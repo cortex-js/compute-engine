@@ -47,6 +47,7 @@ import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
+import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyHypergeometricSum } from './simplify-hypergeometric.js';
 import { simplifyDivide } from './simplify-divide.js';
 import {
@@ -1216,6 +1217,10 @@ export const SIMPLIFY_RULES: Rule[] = [
 
   // Hyperbolic trig simplifications
   simplifyHyperbolic,
+
+  // An integer in a rounding function, a real in `Real`, `Imaginary` and
+  // `Conjugate`, and a factor in `Divides`
+  simplifyOperandFacts,
 
   // The inversion identity of ₂F₁(1, a; a + 1; w) between the terms of a sum
   simplifyHypergeometricSum,

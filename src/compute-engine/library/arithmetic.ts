@@ -532,6 +532,7 @@ import {
   kindValueIsNaN,
   isExpression,
 } from '../boxed-expression/type-guards.js';
+import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
   isElementwiseWhich,
   isRestriction,
@@ -9154,7 +9155,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,
@@ -10283,7 +10285,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,
@@ -10356,6 +10359,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         return undefined;
       },
       evaluate: ([x], { numericApproximation, engine: ce, expression }) => {
+        if (isSymbolicInteger(x)) return ce.Zero;
         // Exact fractional part for an exact real argument: x - floor(x),
         // computed exactly (rational arithmetic) so `Fract(1/2) → 1/2`, not
         // `0.5`. Only an inexact (float) argument numericizes.
@@ -15058,7 +15062,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return roundValue(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : roundValue(x, original);
         return roundToStep(
           x,
           step,
@@ -15594,7 +15599,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,

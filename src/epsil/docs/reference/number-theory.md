@@ -233,7 +233,7 @@ MathJSON `Divides` · `(broadcastable<integer>, broadcastable<integer>) -> boole
 - argument 1 — The divisor; 0 divides only 0. Sample: `3`.
 - argument 2 — The integer to test for divisibility. Sample: `12`.
 
-`divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers; a symbolic operand keeps the relation unevaluated.
+`divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers. A symbolic operand keeps the relation unevaluated, unless the form of `b` shows a multiple of `a`: `divides(a, a·b)` is `True` for integers `a` and `b`.
 
 ```epsil
 divides(3, 12)

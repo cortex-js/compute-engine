@@ -47,6 +47,8 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
+import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
+import { enterContainedRun } from '../compute-engine/contained-writes.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
 import { protocolExtendsConflicts } from '../compute-engine/engine-protocols.js';
@@ -165,6 +167,38 @@ export interface ExecuteEpsilOptions {
    * `ce.withTimeLimit()` span that is earlier still applies. `NaN` or a
    * negative value throws an `Error`. */
   timeLimitMs?: number;
+  /** Keep the writes of the run in the scope of the run (default `false`).
+   * The run is in the current scope of the engine (`ce.context`), which the
+   * host usually pushes for it (`ce.pushScope()`). The run reads the names
+   * of the scopes around it as usual, and these writes are refused:
+   *
+   * - an assignment (`x = 1`, `x += 1`, `L[1] = 9`, `d["a"] = 7`), a
+   *   declaration or a function clause of a name whose binding is in a
+   *   scope around the scope of the run, also when the write comes from
+   *   code that the program builds and evaluates
+   *   (`Evaluate(Parse("x := 3"))`) or from a function of an outer scope
+   *   that the program calls;
+   * - a write of a local that a closure made before the run keeps (a
+   *   counter made outside the run and called in it);
+   * - a `type`, `protocol` or conformance statement, which writes the
+   *   registries of the engine;
+   * - a store into a cell of an array or a field of an object that existed
+   *   when the run started (`a[1] = 9`, `p.age = 43`), because a binding of
+   *   an outer scope can hold it.
+   *
+   * A refused write changes nothing, and its statement has the error value
+   * `["Error", ["ErrorCode", "write-outside-run", name]]`, as for each
+   * runtime error. A name that the run declares (`let x = 1`) is a binding
+   * of the scope of the run: it shadows a name of an outer scope, and the
+   * run writes it. An array or an object that the run makes is writable.
+   * As for every run of `executeEpsilAsync()`, run no other evaluation on
+   * the engine until the run ends: a write of the host while the run waits
+   * is refused too.
+   *
+   * Only the `interpret` mode keeps the writes: the option with the
+   * `compile` or `compile-only` mode throws an `Error`, because compiled
+   * code writes the cells of an array directly. */
+  containWrites?: boolean;
 }
 
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
@@ -389,6 +423,14 @@ function checkRunOptions(
   if (limit !== undefined && !(limit >= 0))
     throw new Error(
       `executeEpsil: \`timeLimitMs\` must be a number of at least 0, got ${String(limit)}`
+    );
+  if (
+    options.containWrites === true &&
+    mode !== undefined &&
+    mode !== 'interpret'
+  )
+    throw new Error(
+      `executeEpsil: \`containWrites\` requires the "interpret" mode, got ${JSON.stringify(mode)}`
     );
 }
 
@@ -794,6 +836,12 @@ function* executeEpsilRun(
   const enclosingResolver = ce.importResolver;
   if (options?.resolveImport !== undefined)
     ce.importResolver = options.resolveImport;
+  // The seals of a contained run (`containWrites`), in place until the run
+  // ends, also while the asynchronous driver waits for a statement.
+  const endContainment =
+    options?.containWrites === true
+      ? enterContainedRun(ce, ce.context.lexicalScope, peekNextSerial(ce))
+      : undefined;
   try {
     // A program runs with no iteration limit: a loop written by its author
     // runs until it ends, and the host's time budget is the bound. A limit
@@ -816,6 +864,7 @@ function* executeEpsilRun(
     ce._epsilStatementResultHook = enclosingStatementHook;
     ce._epsilUndecidedPredicateHook = enclosingUndecidedHook;
     ce.importResolver = enclosingResolver;
+    endContainment?.();
   }
 }
 

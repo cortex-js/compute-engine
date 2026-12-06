@@ -69,6 +69,7 @@ import type {
 } from './global-types.js';
 import type { EffectHandlers } from './types-effects.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
+import { containedWriteErrorValue } from './contained-writes.js';
 import {
   isStackOverflow,
   recursionLimitError,
@@ -4433,7 +4434,10 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
     const name = (error as Error & { importName: string }).importName;
     return ce.error(['read-only-import', name]);
   }
-  return ce._fn('Error', [ce.string(message)]);
+  return (
+    containedWriteErrorValue(ce, error) ??
+    ce._fn('Error', [ce.string(message)])
+  );
 }
 
 /** A run of a list of statements: the scope where its statements run, and
@@ -9254,7 +9258,8 @@ function isHeldLimitReadNode(e: Expression): boolean {
  *   `Integrate` whose limits name no variable, are written by
  *   `writeImplicitVariables()`.
  * - An `Integrate` with no limit becomes the function literal of its
- *   canonical form (`heldIntegrandLiteral()`).
+ *   canonical form (`heldIntegrandLiteral()`), or is `'read'` when its
+ *   canonical form chooses no variable: its operand is then a read.
  *
  * The variables are those that the canonical form of `e` chooses in the
  * current scope, the scope of the caller (`heldCanonicalVariables()`), as
@@ -9278,7 +9283,7 @@ function heldWithImplicitVariables(
   ce: ComputeEngine,
   e: Expression,
   place?: HeldNodePlace
-): Expression | undefined {
+): Expression | 'read' | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
   if (e.operator === 'D' || e.operator === 'Series') {
     const f = e.op1;
@@ -9332,16 +9337,30 @@ function heldWithImplicitVariables(
  * is not that of the same body in a `Function` literal. In a shorthand
  * integrand, the free `_` is written `_1`, the parameter of its canonical
  * form (`anonymousParameters()`).
+ *
+ * `'read'` when the canonical form keeps the integrand as written: a call
+ * whose type is unknown, such as the call `p(x)` of a caller local `p` that
+ * holds a function (`isHeldCallee()`). Such a node chooses no variable in
+ * the caller, so there is no variable to write, and its operand is a read:
+ * a caller local in it is replaced by its value, and the node with the
+ * value is boxed again, as in the argument of a call that is not nested
+ * (`Integrate(p(x))` becomes the integral of `Apply(Function(t^2, t), x)`).
  */
 function heldIntegrandLiteral(
   ce: ComputeEngine,
   e: Expression & FunctionInterface,
   place?: HeldNodePlace
-): Expression | undefined {
+): Expression | 'read' | undefined {
   const f = e.op1;
   if (!isFunction(f) || isFunction(f, 'Function') || !isLibraryOperator(e))
     return undefined;
   const canonical = heldCanonical(ce, e, place);
+  if (
+    isFunction(canonical, 'Integrate') &&
+    canonical.nops === 1 &&
+    isHeldCallee(canonical.op1)
+  )
+    return 'read';
   if (
     !isFunction(canonical, 'Integrate') ||
     canonical.nops !== 1 ||
@@ -9546,7 +9565,9 @@ function heldCanonicalVariables(
  * `HELD_READ_OPERATORS`, of a binder (`heldBinderRoles()`), of a lazy
  * operator whose operands have the roles of reads (`heldLazyReadRoles()`:
  * `If`, `Block`, …), of a `Limit` whose variable is known
- * (`isHeldLimitReadNode()`), or of a local that holds a function. A store,
+ * (`isHeldLimitReadNode()`), of an `Integrate` with no limit whose integrand
+ * is a call of unknown type (`heldIntegrandLiteral()`), or of a local that
+ * holds a function. A store,
  * a declaration and an entry of a dictionary (`Assign`, `Declare`,
  * `KeyValuePair`, …) are read nodes too, but an operand of theirs that is
  * not a read (`heldNotReadOperands()`: a target, a key) goes in `skipped`,
@@ -9653,6 +9674,13 @@ function heldReadNodes(
             inPlace ? { root: operand.root, node: e, written } : undefined
           )
         : undefined;
+    // An integral whose integrand is a call of unknown type (`Integrate(p(x))`
+    // with a caller local `p` that holds a function) chooses no variable in
+    // the caller, so its operand is a read (`heldIntegrandLiteral()`).
+    if (rewritten === 'read') {
+      reads.set(e, []);
+      return held(e.op1, enclosing, operand);
+    }
     if (rewritten !== undefined) {
       written.set(e, rewritten);
       if (inPlace) writtenInPlace.add(e);

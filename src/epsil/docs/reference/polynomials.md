@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Polynomials
 
-The 20 definitions of the polynomials library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 24 definitions of the polynomials library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -202,6 +202,86 @@ groebnerBasis([x^2 + y + z - 1, x + y^2 + z - 1, x + y + z^2 - 1], [x, y, z], {o
 ```epsil
 groebnerBasis([x^2 + 1, x*y - 1], [x, y], {modulus -> 5})
 // ➔ [y^2 + 1,x + y]
+```
+
+### isCollected
+
+MathJSON `IsCollected` · `(any) -> boolean`
+
+- argument 1 — The expression to test, usually in a `Hold`. Sample: `Hold(2/4)`.
+
+True if the expression, as written, has no like terms to collect: no two terms of a sum with the same monomial part (`2x + 3x`, `ab + ba`), no term that repeats a factor (`x·x`) or has two number factors (`2·3x`), and no term `0`, factor `1` or exponent `1`.
+
+Wrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.
+
+```epsil
+isCollected(Hold(2x + 3x))
+// ➔ false
+```
+
+```epsil
+isCollected(Hold(5x + y))
+// ➔ true
+```
+
+### isExpanded
+
+MathJSON `IsExpanded` · `(any) -> boolean`
+
+- argument 1 — The expression to test, usually in a `Hold`. Sample: `Hold(2/4)`.
+
+True if the expression, as written, is a collected sum in which no product has a sum as a factor and no sum is raised to an integer power other than -1: `a^2 + 2ab + b^2`, not `(a + b)^2` or `2(x + 1)`.
+
+Wrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.
+
+```epsil
+isExpanded(Hold((a + b)^2))
+// ➔ false
+```
+
+```epsil
+isExpanded(Hold(a^2 + 2a*b + b^2))
+// ➔ true
+```
+
+### isFactored
+
+MathJSON `IsFactored` · `(any) -> boolean`
+
+- argument 1 — The expression to test, usually in a `Hold`. Sample: `Hold(2/4)`.
+
+True if the expression, as written, is a product of factors irreducible over the rationals, with no integer content left in a factor and like factors written as one power: `(x - 1)(x + 1)` and `2(3x + 2)`, not `x^2 - 1`, `6x + 4` or `(x + 1)(x + 1)`.
+
+Wrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.
+
+```epsil
+isFactored(Hold((x - 1)(x + 1)))
+// ➔ true
+```
+
+```epsil
+isFactored(Hold(x^2 - 1))
+// ➔ false
+```
+
+### isLowestTerms
+
+MathJSON `IsLowestTerms` · `(any) -> boolean`
+
+- argument 1 — The expression to test, usually in a `Hold`. Sample: `Hold(2/4)`.
+
+True if no fraction in the expression, as written, has a numerator and a denominator whose integer coefficients have a common factor: `2/4` and `2x/4` are not in lowest terms. A common factor that is not a number is not looked for.
+
+Wrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.
+
+```epsil
+isLowestTerms(Hold(2/4))
+// ➔ false
+```
+
+```epsil
+isLowestTerms(Hold(x/2))
+// ➔ true
 ```
 
 ### partialFraction

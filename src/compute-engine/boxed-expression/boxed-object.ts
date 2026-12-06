@@ -23,6 +23,7 @@ import {
   hasSymbolOrOperator,
 } from './abstract-boxed-expression.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { assertStoreContained } from '../contained-writes.js';
 import { objectJson } from './object-walk.js';
 import {
   isExpression,
@@ -67,6 +68,12 @@ export function nextSerial(ce: ComputeEngine): number {
   }
   _serialCounters.set(ce, serial + 1);
   return serial;
+}
+
+/** The serial that the next array or object of `ce` gets, with no
+ * construction: an array or an object with a smaller serial exists now. */
+export function peekNextSerial(ce: ComputeEngine): number {
+  return _serialCounters.get(ce) ?? 0;
 }
 
 /**
@@ -461,6 +468,9 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
       );
     }
     if (isRedundantStore(this._slots.get(name), value)) return;
+    // An object that existed before a contained run is read only in the run
+    // (`contained-writes.ts`).
+    assertStoreContained(this.engine, this._serial, 'object');
     if (this._version >= COUNTER_LIMIT) {
       console.assert(false, 'Object version counter exhausted');
       throw new Error(

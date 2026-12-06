@@ -54,6 +54,19 @@
 
 ### New Features
 
+- **The option `containWrites` of `executeEpsil()` and `executeEpsilAsync()`
+  keeps the writes of a program in the scope of the run** (CE-2488), for a
+  host that runs a program it did not write, such as an answer check or a tool
+  of an assistant. The program reads the names of the scopes around it, and a
+  write to them changes nothing and gives the error value
+  `["Error", ["ErrorCode", "write-outside-run", name]]`: with `let draw = 1`
+  outside the run, `Evaluate(Parse("\\mathrm{draw} := 43"))`, `draw = 2` and
+  `L[1] = 9` are refused, also in a function of an outer scope that the
+  program calls. A `type`, `protocol` or conformance statement is refused, and
+  so is a store into an array or an object that existed before the run. A
+  `let` of the program declares a name of the run, which it can change. The
+  option requires the `interpret` mode.
+
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
   written form of an expression**, for example the form of an answer to
   "expand", "factorise" or "reduce the fraction". Wrap the expression in `Hold`
@@ -194,6 +207,21 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is
+  its own real part, and a factor divides a product** (#694, contributed by
+  [enumeratio](https://github.com/enumeratio)). These expressions stayed as
+  written. With `a` and `b` declared `integer`, `Floor(a)`, `Ceil(a)`,
+  `Round(a)` and `Truncate(a)` now give `a`, `Fract(a)` gives `0`, and
+  `Divides(a, a·b)`, `Divides(a, a^2)` and `Divides(3, 6a)` give `True`. With
+  `r` declared `real`, or after `ce.assume(r > 0)`, `Re(r)` and `Conjugate(r)`
+  give `r` and `Im(r)` gives `0`. `evaluate()`, `.N()` and `simplify()` give
+  the same result. `simplify()` also moves an integer term out of `Floor` and
+  `Ceil`, and drops it from `Fract`: with `y` declared `real`,
+  `Floor(y + 1)` simplifies to `Floor(y) + 1` and `Fract(y + 1)` to
+  `Fract(y)`, while `evaluate()` keeps them as written. `Round(y + 1)` and
+  `Truncate(y + 1)` are not rewritten: a tie that goes to the even integer,
+  and a truncation across 0, do not follow an integer shift.
+
 - **`subs()` that replaces the variables of a derivative or of an indefinite
   integral by values one at a time gives the same value as one `subs()` that
   replaces them together** (CE-2475). With `d = D(x²y³, x, y)`,
@@ -230,6 +258,18 @@ host that compares the text must read the code instead.
   integrand with `_` reads the locals too (CE-2495):
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
+
+- **In a function, an integral with no limits of a call of a local that holds a
+  function, inside the argument of a nested call of a hold function, reads the
+  local** (CE-2499):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(Integrate(p(x)))) }
+  f((t) => t^2)  // was Integrate(p(x)), now Integrate(Function(x², x))
+  ```
+
+  This is the value of `id(Integrate(p(x)))`.
 
 - **In a function, a derivative, an integral or a limit that writes no variable
   and names a local of a block or the index of a sum, inside the argument of a
@@ -272,6 +312,13 @@ host that compares the text must read the code instead.
   without `x > 0`, and `√(x⁵) − x²·√x` gives `0`. `√(x⁴y)` gave `|x|²·√y` and
   now gives `x²·√y`. When `n` is odd and `x` has no sign, the factor stays in
   an absolute value: `√(x³)` gives `|x|·√x` and `√(x⁷)` gives `|x|³·√x`.
+
+- **`simplify()` and a product keep `√(x·y)` as one root when two factors can
+  be negative** (CE-2503). For a real `x` and `y`, `√(x³y)` gave `|x|·√x·√y`
+  and `x·√(xy)` gave `x^{3/2}·√y`, which have the wrong sign at
+  `x = y = -1`. They now give `|x|·√(xy)` and `x·√(xy)`. A root of a product
+  is split into a product of roots only when all the factors but one are
+  `≥ 0`: with `p > 0`, `√(px)·√x` still gives `x·√p`.
 
 - **The complex `EllipticPi` is accurate when a branch point of the integrand
   of R_J is next to the integration path** (CE-2443).

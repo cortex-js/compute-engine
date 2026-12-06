@@ -336,6 +336,12 @@ A host that calls \`ce.assign()\` on a constant gets a thrown error with the sam
 
 To hold another value, declare another name. To change the value itself, change it in the program that exports it.`,
 
+  'write-outside-run': `A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (\`executeEpsil()\` with the option \`containWrites\`): the program reads the names of the scopes around it, and may not change them. So, with \`x\` and the list \`L\` declared outside the run, \`x = 3\`, \`x += 1\`, \`L[1] = 9\` and \`Evaluate(Parse("x := 3"))\` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A \`type\`, \`protocol\` or conformance statement is refused too, because it changes the types of the whole engine. A store into a cell of an array or a field of an object that existed before the run (\`a[1] = 9\`, \`p.age = 43\`) is refused, because a name outside the run can hold it; the payload is then \`array\` or \`object\`.
+
+A refused write changes nothing.
+
+To hold a new value, declare a name of the run: \`let x = 3\` makes a new binding that shadows the outer \`x\`, and an assignment to it is valid. An array or an object that the run makes can be changed.`,
+
   'unresolved-import': `An \`import\` names a name that no host or source supplies. The program does not run: the imports of a program are resolved before any of its statements runs.
 
 An \`import\` with no \`from\` (\`import gain\`) asks the host that runs the program, such as a notebook, for the name. A host with no names to give, such as the \`epsil\` command line, gives this error for every such import. With \`from "…"\`, the host or the loader finds the name in that source.

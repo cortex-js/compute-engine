@@ -16,6 +16,7 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
+import { isOnExtendedRealLine } from '../boxed-expression/operand-facts.js';
 import { shouldNumericize } from '../boxed-expression/apply.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { complexParts } from './complex-parts.js';
@@ -553,10 +554,12 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
         return re > 0 ? 'positive' : 'negative';
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
-        if (!isNumber(ops[0]))
+        if (!isNumber(ops[0])) {
+          if (isOnExtendedRealLine(ops[0])) return ops[0];
           return complexParts(ops[0])?.[0].evaluate({
             numericApproximation,
           });
+        }
         // `~oo` has no direction, so no real part (see the table above the
         // type handlers). A signed infinity is its own real part and an
         // anonymous infinity reads its infinite real component: both take
@@ -607,11 +610,14 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
         return im > 0 ? 'positive' : 'negative';
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
-        // See `Real`: the imaginary part of a constant sum (`1 + √2·i`).
-        if (!isNumber(ops[0]))
+        // See `Real`: an operand on the extended real line, and the
+        // imaginary part of a constant sum (`1 + √2·i`).
+        if (!isNumber(ops[0])) {
+          if (isOnExtendedRealLine(ops[0])) return ce.Zero;
           return complexParts(ops[0])?.[1].evaluate({
             numericApproximation,
           });
+        }
         // A NaN operand normally never reaches the handler (the NaN gate
         // propagates it); the arm keeps the handler honest on the routes
         // that call it directly. `~oo` has no imaginary part.
@@ -916,7 +922,10 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       },
       sgn: ([z]) => z.sgn,
       evaluate: (ops, { engine: ce }) => {
-        if (!isNumber(ops[0])) return conjugateOfConstant(ce, ops[0]);
+        if (!isNumber(ops[0])) {
+          if (isOnExtendedRealLine(ops[0])) return ops[0];
+          return conjugateOfConstant(ce, ops[0]);
+        }
         const op = ops[0].numericValue;
         if (typeof op === 'number' || !op.isComplex) return ops[0];
         // Negating the exact imaginary component keeps an exact operand exact

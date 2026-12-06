@@ -446,16 +446,25 @@ export class Product {
 
     if (isFunction(term, 'Multiply')) {
       const e = exp ? reducedRational(exp) : ([1, 1] as Rational);
+      // (u·v)^(p/q) with q even is tallied opaquely, like (−u)^(p/q) above,
+      // in two cases:
+      // - a factor is a number k < 0: k^(p/q) is a complex phase, and
+      //   √(k·u)/√u would collapse to the CONSTANT √k, but the true value
+      //   is region-dependent (±√k across u = 0).
+      // - two factors are not known ≥ 0: (u·v)^(p/q) is u^(p/q)·v^(p/q)
+      //   only when all the factors but one are ≥ 0. For x = y = -1, √(x·y)
+      //   is 1 but √x·√y is i·i = -1. The sign is read from the declared
+      //   types and the assumptions, not from the values held
+      //   (`staticallyTrue()`), so the form stays right after an
+      //   assignment.
       if (
         !isIntegerRational(e) &&
         Number(e[1]) % 2 === 0 &&
-        term.ops.some((o) => isNumber(o) && o.isNegative === true)
+        (term.ops.some((o) => isNumber(o) && o.isNegative === true) ||
+          term.ops.filter(
+            (o) => !staticallyTrue(o, (x) => x.isNonNegative)
+          ).length > 1)
       ) {
-        // (k·u)^(p/q) with k < 0 and q even: k^(p/q) is a complex phase,
-        // and splitting it off is only sound when the cofactor is ≥ 0 —
-        // √(k·u)/√u would collapse to the CONSTANT √k, but the true value
-        // is region-dependent (±√k across u = 0). Tally opaquely, like
-        // (−u)^(p/q) above.
         this.tally(term, e);
         return;
       }

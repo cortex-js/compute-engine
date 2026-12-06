@@ -8,6 +8,7 @@ import type {
 } from '../global-types.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import { dividesByForm } from '../boxed-expression/operand-facts.js';
 import type { Type } from '../../common/type/types.js';
 import { nonNegativeSign } from '../boxed-expression/sgn.js';
 import { broadcastOperandType, operandSgn } from './type-handlers.js';
@@ -705,7 +706,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     Divides: {
       description:
-        '`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers; a symbolic operand keeps the relation unevaluated.',
+        '`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers. A symbolic operand keeps the relation unevaluated, unless the form of `b` shows a multiple of `a`: `Divides(a, a·b)` is `True` for integers `a` and `b`.',
       complexity: 1200,
       // Divisibility is a relation on the integers, so both slots take the
       // `integer` carrier, like the other number-theory heads (`Sigma0`,
@@ -748,7 +749,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (aOp.isInteger !== true || bOp.isInteger !== true) return undefined;
         const a = toBigint(aOp);
         const b = toBigint(bOp);
-        if (a === null || b === null) return undefined;
+        if (a === null || b === null)
+          return dividesByForm(aOp, bOp) ? ce.True : undefined;
         // 0 divides only 0; every non-zero integer divides 0.
         if (a === 0n) return b === 0n ? ce.True : ce.False;
         return b % a === 0n ? ce.True : ce.False;

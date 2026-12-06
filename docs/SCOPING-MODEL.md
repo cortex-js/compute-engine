@@ -850,6 +850,58 @@ directly.
 - Until the first view is bound (in any engine of the process), the checks
   of the writes return at once.
 
+### Contained runs
+
+A contained run (`executeEpsil()` with `containWrites: true`,
+`src/compute-engine/contained-writes.ts`) reads the scopes around its scope
+and does not write them. While it runs, the parent of the current scope and
+each scope above it are sealed, and so is each array and object whose
+construction serial is less than the next serial when the run started. The
+run owns its scope and the scopes under it, the activations made during the
+run (`beginActivationRun()`, `boxed-expression/ambient-chain.ts`), and the
+arrays and objects it constructs. A write to anything else throws a
+`ContainedWriteError` before it changes anything; a `Program` makes the error
+value `["Error", ["ErrorCode", "write-outside-run", name]]` from it.
+
+- The checks sit beside the checks of import views: `setSymbolValue()`,
+  `assignFn()`, `assertAssignable()`, the `value` setter of a boxed symbol
+  and the install of a function clause find the binding from the scope of
+  the write outward. A binding of a sealed scope is refused. A binding of a
+  scope that is neither sealed nor under the scope of the run (the scope of
+  a function made before the run) is allowed only for an activated
+  definition whose activation, found from the current scope, was made during
+  the run or is under its scope: a call of a function of an outer scope
+  writes its own locals, and a closure made before the run does not write
+  the locals it keeps. A constant is left to its own check
+  (`constant-assignment`). So the refusal does not depend on the source of
+  the write: an `Evaluate` of a built definition and a function of an outer
+  scope are refused too.
+- A declaration in a sealed scope (`declareSymbolValue()`,
+  `declareSymbolOperator()` with an explicit scope) is refused. A declaration
+  in the current scope is not: it shadows the outer name. A declaration in
+  another scope that existed before the run is not refused either: the
+  evaluation of the body of a function of an outer scope declares its locals
+  again in the scope of the body. A host function that the program calls and
+  that declares in a scope of its choice is host code, which the option does
+  not contain.
+- A declaration of a type, a sum type, a protocol, a conformance or a value
+  kind writes a registry of the engine and is refused, except in the static
+  pre-pass (`_staticTypeCheckDepth > 0`), which rolls its registry writes
+  back.
+- `BoxedArray._store()`, `BoxedArray._swapWith()` and `BoxedObject._store()`
+  refuse a value that existed before the run, because a binding of a sealed
+  scope can hold it. A value that the run constructs is writable.
+- A write is allowed only when each contained run in progress on the engine
+  allows it, so a run in a run writes neither what the outer run may not
+  write nor the names, the activations and the values that the outer run
+  owns outside the inner scope. An activation records every contained run in
+  progress when it is made (the runs of several engines can be in progress
+  across the waits of their asynchronous routes); a copy of its values for
+  the next iteration keeps that record. Each run ends its own entry, also
+  when it throws and when another run of the engine started after it.
+- Compiled code writes the cells of an array directly, so the option requires
+  the `interpret` mode.
+
 ### Activations
 
 Every evaluation of a function literal, of a binder and of a block makes an

@@ -34,6 +34,7 @@ import { isSubtype, resolveTypeReference } from '../../common/type/subtype.js';
 import { stripMissingFromType } from '../../common/type/utils.js';
 import { nanPoint, pointArity } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { assertStoreContained } from '../contained-writes.js';
 import {
   _BoxedExpression,
   hasSymbolOrOperator,
@@ -481,6 +482,9 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
         `object-foreign-engine: cannot store a value that belongs to a different engine into an array`
       );
     }
+    // An array that existed before a contained run is read only in the run
+    // (`contained-writes.ts`).
+    assertStoreContained(this.engine, this._serial, 'array');
     const i = cellOffset(index, this._count);
     if (i < 0) return outOfRange(this.engine, index, this._count);
     if (!value.isValid) return value;
@@ -543,6 +547,8 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
         `object-foreign-engine: cannot exchange the cells of arrays of two engines`
       );
     }
+    assertStoreContained(this.engine, this._serial, 'array');
+    assertStoreContained(this.engine, other._serial, 'array');
     const a = this._spec;
     const b = other._spec;
     if (

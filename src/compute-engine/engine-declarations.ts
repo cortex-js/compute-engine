@@ -216,6 +216,11 @@ import {
 import { typeToString } from '../common/type/serialize.js';
 import { assertWritableImport } from './boxed-expression/prepared-import-binding.js';
 import { assertNoOwnImportView, assertNotImportView } from './import-views.js';
+import {
+  assertDeclarationContained,
+  assertRegistryWriteContained,
+  assertWriteContained,
+} from './contained-writes.js';
 import { ConstantAssignmentError } from './constant-assignment-error.js';
 import {
   isMacroDef,
@@ -569,6 +574,7 @@ export function declareSymbolValue(
   scope ??= ce.context.lexicalScope;
   assertWritableImport(name, scope, 'definition');
   assertNoOwnImportView(name, scope);
+  assertDeclarationContained(ce, name, scope);
 
   // State event: `shadowsCallable` must be captured BEFORE the placeholder
   // install below, while the chain still shows any shadowed binding — and
@@ -776,6 +782,7 @@ export function declareSymbolOperator(
   def = withLiteralSignature(ce, def);
   assertWritableImport(name, scope, 'definition');
   assertNoOwnImportView(name, scope);
+  assertDeclarationContained(ce, name, scope);
 
   // A VALUE KIND (the `arithmetic` field) is checked BEFORE anything is
   // installed, so a refused kind leaves the previous binding as it was: the
@@ -922,6 +929,7 @@ export function setSymbolValue(
   }
 
   assertNotImportView(id, ce.context.lexicalScope);
+  assertWriteContained(ce, id, ce.context.lexicalScope);
   const def = lookup(id, ce.context.lexicalScope);
   if (!def) throw new Error(`Unknown symbol \`${id}\``);
 
@@ -1128,6 +1136,7 @@ export function declareType(
   } = {}
 ): void {
   assertDocumentRegistryWritable(ce);
+  assertRegistryWriteContained(ce, name);
   // `where` is a reserved word in type strings (the quantifier clause), so it
   // cannot also name a type.
   if (isReservedTypeName(name))
@@ -1792,6 +1801,7 @@ export function declareSumType(
   } = {}
 ): void {
   assertDocumentRegistryWritable(ce);
+  assertRegistryWriteContained(ce, name);
   if (isReservedTypeName(name))
     throw new TypeVariableError(
       'reserved-type-name',
@@ -3503,6 +3513,7 @@ function assignNamedValue(
   options?: AssignFnOptions
 ): IComputeEngine {
   assertNotImportView(id, ce.context.lexicalScope);
+  assertWriteContained(ce, id, ce.context.lexicalScope);
   const previous = ce.lookupDefinition(id);
   assertWritableImport(id, previous);
 
@@ -5112,6 +5123,7 @@ export function assertAssignable(
 ): 'match' | 'overlap' | undefined {
   if (id === 'Nothing') return; // `assignFn` no-ops on it
   assertNotImportView(id, ce.context.lexicalScope);
+  assertWriteContained(ce, id, ce.context.lexicalScope);
   const def = ce.lookupDefinition(id);
   if (def === undefined || !isValueDef(def)) return;
   if (def.value.isConstant) throw new ConstantAssignmentError(id);

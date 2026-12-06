@@ -2785,7 +2785,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers; a symbolic operand keeps the relation unevaluated.",
+      "description": "`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers. A symbolic operand keeps the relation unevaluated, unless the form of `b` shows a multiple of `a`: `Divides(a, a·b)` is `True` for integers `a` and `b`.",
       "examples": [
         "Divides(3, 12)  // \"True\""
       ]
@@ -4813,6 +4813,22 @@
       ]
     },
     {
+      "name": "IsCollected",
+      "category": "Polynomials",
+      "arity": "1",
+      "signature": "(any) -> boolean",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "True if the expression, as written, has no like terms to collect: no two terms of a sum with the same monomial part (`2x + 3x`, `ab + ba`), no term that repeats a factor (`x·x`) or has two number factors (`2·3x`), and no term `0`, factor `1` or exponent `1`.\n\nWrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.",
+      "examples": [
+        "IsCollected(Hold(2x + 3x))",
+        "IsCollected(Hold(5x + y))"
+      ]
+    },
+    {
       "name": "IsCompatibleUnit",
       "category": "Units",
       "arity": "2",
@@ -4905,6 +4921,38 @@
       ]
     },
     {
+      "name": "IsExpanded",
+      "category": "Polynomials",
+      "arity": "1",
+      "signature": "(any) -> boolean",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "True if the expression, as written, is a collected sum in which no product has a sum as a factor and no sum is raised to an integer power other than -1: `a^2 + 2ab + b^2`, not `(a + b)^2` or `2(x + 1)`.\n\nWrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.",
+      "examples": [
+        "IsExpanded(Hold((a + b)^2))",
+        "IsExpanded(Hold(a^2 + 2a*b + b^2))"
+      ]
+    },
+    {
+      "name": "IsFactored",
+      "category": "Polynomials",
+      "arity": "1",
+      "signature": "(any) -> boolean",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "True if the expression, as written, is a product of factors irreducible over the rationals, with no integer content left in a factor and like factors written as one power: `(x - 1)(x + 1)` and `2(3x + 2)`, not `x^2 - 1`, `6x + 4` or `(x + 1)(x + 1)`.\n\nWrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.",
+      "examples": [
+        "IsFactored(Hold((x - 1)(x + 1)))",
+        "IsFactored(Hold(x^2 - 1))"
+      ]
+    },
+    {
       "name": "IsHappy",
       "category": "Number Theory",
       "arity": "1",
@@ -4919,6 +4967,22 @@
       "examples": [
         "IsHappy(19)  // \"True\"",
         "IsHappy(4)  // \"False\""
+      ]
+    },
+    {
+      "name": "IsLowestTerms",
+      "category": "Polynomials",
+      "arity": "1",
+      "signature": "(any) -> boolean",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "True if no fraction in the expression, as written, has a numerator and a denominator whose integer coefficients have a common factor: `2/4` and `2x/4` are not in lowest terms. A common factor that is not a number is not looked for.\n\nWrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.",
+      "examples": [
+        "IsLowestTerms(Hold(2/4))",
+        "IsLowestTerms(Hold(x/2))"
       ]
     },
     {
@@ -5039,10 +5103,11 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Compare two expressions for structural equality",
+      "description": "Compare two expressions for structural equality\n\nThe operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To test the value, write `IsTrue(a == b)`.",
       "examples": [
         "IsSame(x + 1, x + 1)",
-        "IsSame(x + 1, 1 + x)"
+        "IsSame(x + 1, 1 + x)",
+        "IsSame(1 + 1, 2)"
       ]
     },
     {
@@ -5151,6 +5216,22 @@
       "description": "True if n is a triangular number.",
       "examples": [
         "IsTriangular(10)  // \"True\""
+      ]
+    },
+    {
+      "name": "IsTrue",
+      "category": "Logic",
+      "arity": "1",
+      "signature": "(any) -> boolean",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "Return True if the argument evaluates to True, and False otherwise.\n\nA test that is neither True nor False, such as `x == 0` for an `x` with no value, gives False, so `Filter(xs, t => Not(IsTrue(t == 0)))` keeps every element that is not known to be 0.\n\nFor \"not known to be false\", write `Not(IsTrue(Not(p)))`.",
+      "examples": [
+        "IsTrue(1 + 1 == 2)",
+        "IsTrue(x == 0)"
       ]
     },
     {
@@ -6009,16 +6090,17 @@
       "name": "Mean",
       "category": "Statistics",
       "arity": "variadic",
-      "signature": "((collection<number> | number | distribution)+) -> number",
+      "signature": "((collection<number> | number | distribution | collection<tuple>)+) -> number | tuple",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Arithmetic mean (average) of a collection of numbers.",
+      "description": "Arithmetic mean (average) of a collection of numbers, or of a list of points.",
       "examples": [
         "Mean([1, 2, 3, 4])  // 5/2",
-        "Mean(NormalDistribution(3, 2))  // 3"
+        "Mean(NormalDistribution(3, 2))  // 3",
+        "Mean([(1, 2), (3, 6)])  // (2, 4)"
       ]
     },
     {
@@ -8548,17 +8630,18 @@
     {
       "name": "ReplaceAt",
       "category": "Collections",
-      "arity": "variadic",
-      "signature": "((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)",
+      "arity": "1",
+      "signature": "((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.\n\nA negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.\n\nWith more than one position, as `At` takes them, the last operand is the value, and each position selects one level of a nested collection (e.g., a matrix).",
+      "description": "Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.\n\nA negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.\n\nWith more than one position, as `At` takes them, the last operand is the value, and each position selects one level of a nested collection (e.g., a matrix).\n\nOn a dictionary or a record, `ReplaceAt(d, key, value)` returns a copy with the entry `key -> value`: the entry is added when `d` has no entry of the string `key`, and its value is replaced otherwise; `d` does not change.",
       "examples": [
         "ReplaceAt([1, 2, 3], 2, 20)",
-        "ReplaceAt([[1, 2], [3, 4]], 2, 1, 9)"
+        "ReplaceAt([[1, 2], [3, 4]], 2, 1, 9)",
+        "ReplaceAt({a -> 1}, \"b\", 2)"
       ]
     },
     {

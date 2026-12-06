@@ -198,6 +198,17 @@ interpreter's value. A line is removed when the case declines or is fixed.
   which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
   `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
   the lower-tail kernel. CE-1590.
+- `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
+  `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
+  compiled form takes a complex operand, also for an operand of type `real`,
+  and `interval-js` has no complex lane. `javascript` and `glsl` compile them
+  and give the interpreter's values `r`, `0` and `r`.
+- `plausible?` — `javascript` and `glsl`, `p` with `ce.assume(p > 0)` and no
+  declared type: `Real(p)` and `Abs(p)` decline
+  (`the input p of type complex | infinity`). The type of an input comes from
+  its declaration or from the parameter that reads it, not from an
+  assumption; the interpreter reads the assumption and gives `p`. `Floor(p)`,
+  `Sqrt(p)` and `p + 1` compile. The host declares `p` as `real`.
 
 - `javascript` (crafted: a host that runs the fallback of a body taken out
   of its function), the interpreter fallback: the body of a
