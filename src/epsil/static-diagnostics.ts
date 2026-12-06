@@ -2368,7 +2368,7 @@ function constantClauseDiagnostic(
   const error: MathJsonExpression = [
     'Error',
     { str: 'invalid-clause-definition' },
-    { str: `"${name}" is a constant; it cannot be redefined` },
+    { str: `\`${name}\` is a constant; it cannot be redefined` },
   ];
   const [start, end] = statementRange(statement, source);
   return {

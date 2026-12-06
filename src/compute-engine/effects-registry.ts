@@ -73,7 +73,7 @@ export const DEFAULT_EFFECT_HANDLERS: EffectHandlers = Object.freeze({
  */
 export class CapabilityDeniedError extends Error {
   constructor(readonly capability: keyof EffectHandlers) {
-    super(`The host denies the "${capability}" capability`);
+    super(`The host denies the \`${capability}\` capability`);
     this.name = 'CapabilityDeniedError';
   }
 }
@@ -99,7 +99,7 @@ export function deriveEffectHandlers(
   for (const key of Object.keys(overrides)) {
     if (!(CAPABILITY_NAMES as ReadonlyArray<string>).includes(key))
       throw new TypeError(
-        `Unknown effect handler "${key}". The available handlers are: ${CAPABILITY_NAMES.join(', ')}`
+        `Unknown effect handler \`${key}\`. The available handlers are: ${CAPABILITY_NAMES.join(', ')}`
       );
   }
 
@@ -110,14 +110,14 @@ export function deriveEffectHandlers(
       typeof console_.readLine !== 'function'
     )
       throw new TypeError(
-        'The "console" effect handler must have a `log` method and a `readLine` method'
+        'The `console` effect handler must have a `log` method and a `readLine` method'
       );
   }
   const entropy = overrides.entropy;
   if (entropy !== undefined && entropy !== null) {
     if (typeof entropy.random !== 'function')
       throw new TypeError(
-        'The "entropy" effect handler must have a `random` method'
+        'The `entropy` effect handler must have a `random` method'
       );
   }
 

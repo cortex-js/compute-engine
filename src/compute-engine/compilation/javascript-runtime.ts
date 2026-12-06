@@ -2504,7 +2504,7 @@ function checkBigintEntry(binding: string, x: unknown): void {
   if (typeof x === 'bigint') return;
   if (typeof x === 'number' && Number.isSafeInteger(x)) return;
   throw new TypeError(
-    `${binding} was compiled in mode 'bigint' as an integer, and received ${bigintEntryValueText(x)}. Pass a bigint, or a number that is a safe integer.`
+    `${binding} was compiled in mode \`"bigint"\` as an integer, and received ${bigintEntryValueText(x)}. Pass a bigint, or a number that is a safe integer.`
   );
 }
 
@@ -2532,7 +2532,7 @@ function liftBigintList(binding: string, x: unknown, path = ''): unknown {
       y = liftBigintList(binding, cell, `${path}${i + 1}, `);
     else if (typeof cell !== 'bigint')
       throw new TypeError(
-        `${binding} was compiled in mode 'bigint' as a list of integers, and its element ${path}${i + 1} is ${bigintEntryValueText(cell)}. Pass bigints, or numbers that are safe integers.`
+        `${binding} was compiled in mode \`"bigint"\` as a list of integers, and its element ${path}${i + 1} is ${bigintEntryValueText(cell)}. Pass bigints, or numbers that are safe integers.`
       );
     if (y !== cell) {
       out ??= x.slice();
@@ -2621,7 +2621,7 @@ export function checkEntry(
       if (typeof x === 'number') continue;
       if (typeof x === 'string') refuseStringEntry(plan.strings, id);
       if (!isComplexObject(x)) continue;
-      if (!isUnsignedPole(x)) throw entryCheckError(`"${id}"`);
+      if (!isUnsignedPole(x)) throw entryCheckError(`\`${id}\``);
       lifted ??= { ...v };
       lifted[id] = Infinity;
     }
@@ -2635,11 +2635,11 @@ export function checkEntry(
     // `mode: 'bigint'`: the integer inputs, and the cells of the
     // `list<integer>` inputs, which are converted in a copy.
     if (plan.bigints !== undefined)
-      for (const id of plan.bigints) checkBigintEntry(`"${id}"`, v[id]);
+      for (const id of plan.bigints) checkBigintEntry(`\`${id}\``, v[id]);
     if (plan.bigintLists !== undefined)
       for (const id of plan.bigintLists) {
         const x = v[id];
-        const y = liftBigintList(`"${id}"`, x);
+        const y = liftBigintList(`\`${id}\``, x);
         if (y === x) continue;
         lifted ??= { ...v };
         lifted[id] = y;
@@ -2650,7 +2650,7 @@ export function checkEntry(
       const x = v[id];
       if (typeof x === 'string') refuseStringEntry(plan.strings, id);
       else if (isNumericTypedArray(x))
-        refuseTypedArrayEntry(plan.strings.get(id) ?? `"${id}"`);
+        refuseTypedArrayEntry(plan.strings.get(id) ?? `\`${id}\``);
     }
     return lifted === undefined ? argumentsList : [lifted];
   }
@@ -2770,7 +2770,7 @@ function restoreEntryPlan(stored: StoredEntryPlan): EntryPlan {
   // that needs that check is not run without it.
   if (stored.kinds !== undefined && stored.kinds.length > 0)
     throw new Error(
-      `The stored code reads a value of a value kind (${stored.kinds.map((k) => `"${k}"`).join(', ')}), whose entry check is a function of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+      `The stored code reads a value of a value kind (${stored.kinds.map((k) => `\`${k}\``).join(', ')}), whose entry check is a function of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
     );
   return {
     kind: stored.kind,
@@ -3382,7 +3382,7 @@ export function createSysRuntime(
  * no error, so it is refused.
  */
 function kindBroadcastError(kinds: Iterable<string>): Error {
-  const names = [...kinds].map((k) => `'${k}'`).join(', ');
+  const names = [...kinds].map((k) => `\`${k}\``).join(', ');
   return new Error(
     `A value-kind result cannot be broadcast: the code reads or makes a ` +
       `value of the kind type ${names}, and the batch runner reads and ` +
@@ -3402,7 +3402,7 @@ function kindBroadcastError(kinds: Iterable<string>): Error {
  */
 export function bigintBroadcastError(): Error {
   return new Error(
-    `Code compiled in mode 'bigint' cannot be broadcast: it takes and ` +
+    `Code compiled in mode \`"bigint"\` cannot be broadcast: it takes and ` +
       `returns bigint values, and the batch runner reads and writes ` +
       `numbers only. Call \`run()\` for each value.`
   );
@@ -3443,13 +3443,13 @@ function refuseStoredValueKinds(
   const hosts = stored.hostCalls;
   if (hosts !== undefined && hosts.length > 0)
     throw new Error(
-      `The stored code calls the function${hosts.length > 1 ? 's' : ''} ${hosts.map((h) => `"${h}"`).join(', ')} of the host in the engine that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+      `The stored code calls the function${hosts.length > 1 ? 's' : ''} ${hosts.map((h) => `\`${h}\``).join(', ')} of the host in the engine that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
     );
   const kinds = stored.valueKinds;
   if (kinds === undefined || kinds.length === 0) return;
   if (batch) throw kindBroadcastError(kinds);
   throw new Error(
-    `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `'${k}'`).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+    `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `\`${k}\``).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
   );
 }
 

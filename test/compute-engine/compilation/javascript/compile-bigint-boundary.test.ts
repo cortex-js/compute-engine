@@ -27,7 +27,7 @@ ce.declare('L', 'list<integer>');
 type Json = Parameters<typeof ce.box>[0];
 type Vars = Record<string, unknown>;
 
-const MESSAGE_OF_BATCH = /mode 'bigint' cannot be broadcast/;
+const MESSAGE_OF_BATCH = /mode `"bigint"` cannot be broadcast/;
 
 function compiled(json: Json, entryChecks = true) {
   const r = compile(ce.box(json), {
@@ -148,15 +148,15 @@ describe('the conversion of an integer input (§3.5)', () => {
   );
 
   it('the entry check refuses a number that is not a safe integer', () => {
-    bothThrow(['Add', 'n', 1], { n: 2 ** 60 }, TypeError, /"n".*mode 'bigint'/);
-    bothThrow(['Add', 'n', 1], { n: 1.5 }, TypeError, /"n"/);
-    bothThrow(['Add', 'n', 1], { n: NaN }, TypeError, /"n"/);
+    bothThrow(['Add', 'n', 1], { n: 2 ** 60 }, TypeError, /`n`.*mode `"bigint"`/);
+    bothThrow(['Add', 'n', 1], { n: 1.5 }, TypeError, /`n`/);
+    bothThrow(['Add', 'n', 1], { n: NaN }, TypeError, /`n`/);
   });
 
   it('the entry check refuses a string, a boolean and no value', () => {
-    bothThrow(['Add', 'n', 1], { n: '3' }, TypeError, /"n".*the string/);
-    bothThrow(['Add', 'n', 1], { n: true }, TypeError, /"n"/);
-    bothThrow(['Add', 'n', 1], {}, TypeError, /"n".*no value/);
+    bothThrow(['Add', 'n', 1], { n: '3' }, TypeError, /`n`.*the string/);
+    bothThrow(['Add', 'n', 1], { n: true }, TypeError, /`n`/);
+    bothThrow(['Add', 'n', 1], {}, TypeError, /`n`.*no value/);
   });
 
   it('with the entry checks off, a non-integer number fails in BigInt()', () => {
@@ -189,9 +189,9 @@ describe('a list<integer> input (§3.5)', () => {
   });
 
   it('the entry check refuses a cell that is not an integer', () => {
-    bothThrow(json, { L: [1, 2.5], n: 1 }, TypeError, /"L".*element 2/);
-    bothThrow(json, { L: [1, '2'], n: 1 }, TypeError, /"L".*element 2/);
-    bothThrow(json, { L: [1, 2 ** 60], n: 1 }, TypeError, /"L"/);
+    bothThrow(json, { L: [1, 2.5], n: 1 }, TypeError, /`L`.*element 2/);
+    bothThrow(json, { L: [1, '2'], n: 1 }, TypeError, /`L`.*element 2/);
+    bothThrow(json, { L: [1, 2 ** 60], n: 1 }, TypeError, /`L`/);
   });
 
   it('with the entry checks off, the host gives bigint cells', () => {
@@ -231,7 +231,7 @@ describe('the Function literal at the root: the closure returned to the host', (
     const run = r.run as unknown as (k: unknown) => unknown;
     const load = loaded(r);
     for (const fn of [run, load]) {
-      expect(() => fn('5')).toThrow(/argument 1.*mode 'bigint'/);
+      expect(() => fn('5')).toThrow(/argument 1.*mode `"bigint"`/);
       expect(() => fn(2 ** 60)).toThrow(TypeError);
     }
   });

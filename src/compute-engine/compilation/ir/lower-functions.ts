@@ -2743,7 +2743,7 @@ export function functionLowering(
       if (declared.constant !== undefined && cx.known(v) !== declared.constant)
         decline(
           op,
-          `an argument of ${e.operator} that is not the string "${declared.constant}" of the function being lowered`
+          `an argument of ${e.operator} that is not the string \`"${declared.constant}"\` of the function being lowered`
         );
       return [...length, v];
     });

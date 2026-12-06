@@ -66,9 +66,9 @@ describe('a top-level binding of a library constant is refused', () => {
     expect(r.diagnostics.map((d) => d.message)).toEqual([
       [
         'runtime-error',
-        `Cannot declare "${name}" in the global scope: it is a library constant (declare it in a nested scope)`,
+        `Cannot declare \`${name}\` in the global scope: it is a library constant (declare it in a nested scope)`,
         '',
-        `Cannot declare "${name}" in the global scope: it is a library constant (declare it in a nested scope)`,
+        `Cannot declare \`${name}\` in the global scope: it is a library constant (declare it in a nested scope)`,
       ],
     ]);
   });

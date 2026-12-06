@@ -153,8 +153,8 @@ export function checkTypeConstructorNamespace(
 
   throw Error(
     context === 'declare-type'
-      ? `The symbol "${name}" is already declared in the current scope: a type declaration also declares a value constructor of the same name`
-      : `The symbol "${name}" is already declared in the current scope: a function sharing a nominal type's name is its constructor, and cannot replace an existing binding`
+      ? `The symbol \`${name}\` is already declared in the current scope: a type declaration also declares a value constructor of the same name`
+      : `The symbol \`${name}\` is already declared in the current scope: a function sharing a nominal type's name is its constructor, and cannot replace an existing binding`
   );
 }
 
@@ -762,7 +762,7 @@ export function installConstructorFunction(
   literal: Expression
 ): void {
   const body = ref.def;
-  if (body === undefined) throw Error(`The type "${name}" is not defined`);
+  if (body === undefined) throw Error(`The type \`${name}\` is not defined`);
 
   const typeParams = ref.typeParams;
   const generic = typeParams !== undefined;
@@ -830,7 +830,7 @@ export function installConstructorFunction(
 
   if (overlapsRawArm(userArm, rawCheck))
     throw Error(
-      `The constructor function "${name}" overlaps the type's raw-injection constructor: a value that already satisfies the definition "${name}" must construct unchanged, so a constructor parameterization must be distinguishable from the payload itself. Use a different arity, or annotate the parameters with types disjoint from the definition body.`
+      `The constructor function \`${name}\` overlaps the type's raw-injection constructor: a value that already satisfies the definition \`${name}\` must construct unchanged, so a constructor parameterization must be distinguishable from the payload itself. Use a different arity, or annotate the parameters with types disjoint from the definition body.`
     );
 
   const nAryRaw = typeof body === 'object' && body.kind === 'tuple';

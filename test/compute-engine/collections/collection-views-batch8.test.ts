@@ -465,6 +465,6 @@ describe('7. Element over a Filter with an undecided predicate', () => {
       ce
         .box(['CountIf', ['List', 1, 2], ['Function', ['Greter', 'x', 1], 'x']])
         .evaluate()
-    ).toThrow(/Did you mean "Greater"/);
+    ).toThrow(/Did you mean `Greater`/);
   });
 });

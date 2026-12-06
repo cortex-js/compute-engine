@@ -7555,7 +7555,7 @@ export function elementRebindingFailure(
   const notIndexed = (what: string): Expression =>
     ce.error([
       'assignment-to-list-element',
-      `${what} "${name}" is not an indexed collection`,
+      `${what} \`${name}\` is not an indexed collection`,
     ]);
   let level: Expression | undefined = value.op1;
   // A write of one entry of a dictionary that is still unevaluated has a key
@@ -7563,7 +7563,7 @@ export function elementRebindingFailure(
   if (value.nops === 3 && isDictionary(level))
     return ce.error([
       'assignment-to-list-element',
-      `a key of "${name}" with no string value`,
+      `a key of \`${name}\` with no string value`,
     ]);
   if (!isIndexedValue(level)) return notIndexed('the value of');
   const positions = value.ops.slice(1, -1);

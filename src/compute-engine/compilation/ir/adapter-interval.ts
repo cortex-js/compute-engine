@@ -105,7 +105,7 @@ function kindEntries(
       Number.isFinite(v) || (Number.isNaN(v) ? admitsNaN : admitsInfinity);
     entries.push({
       name,
-      label: `"${name}" (type \`${declaredTypeText(t)}\`)`,
+      label: `\`${name}\` (type \`${declaredTypeText(t)}\`)`,
       value: (v) => (typeof v === 'number' ? asNumber(v) : isEnclosureEntry(v)),
       cell: (lo, hi) =>
         numeric && (lo === hi || (Number.isNaN(lo) && Number.isNaN(hi)))

@@ -441,7 +441,7 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
     test('an invalid type string from the handler is reported as the parser reports it', () => {
       const ce = oracle({ type: 'not a type' });
       expect(() => ce.parse('s(x+1)')).toThrow(
-        /resolveSymbol\("s"\) returned invalid type string/
+        /`resolveSymbol\("s"\)` returned invalid type string/
       );
     });
 

@@ -369,7 +369,7 @@ describe('compile: the field is validated', () => {
     expect(() =>
       ce.declare('Beta', { compile: value as never }, { extend: true })
     ).toThrow(
-      /Cannot extend "Beta": `compile` must be 'inherit' or a function/
+      /Cannot extend `Beta`: `compile` must be `"inherit"` or a function/
     );
     expect(ce.lookupDefinition('Beta')!.operator).toBe(before);
   });

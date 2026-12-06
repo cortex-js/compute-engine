@@ -216,12 +216,12 @@ void IR_OPTIONS_CLASSIFIED;
  */
 function assertProfileTarget(options: CompileExpressionOptions | undefined) {
   if (options?.profile === undefined) return;
-  const targets = 'the targets "javascript", "glsl" and "interval-js"';
+  const targets = 'the targets `"javascript"`, `"glsl"` and `"interval-js"`';
   const to = options.to ?? 'javascript';
   if (to !== 'javascript' && to !== 'glsl' && to !== 'interval-js')
     throw new Error(
-      `Invalid compilation option "profile": the profile "${options.profile}" is ` +
-        `defined for ${targets} only, not for "${to}"`
+      `Invalid compilation option \`profile\`: the profile \`"${options.profile}"\` is ` +
+        `defined for ${targets} only, not for \`"${to}"\``
     );
 }
 
@@ -319,7 +319,7 @@ function compileWithReferences<T extends string, R>(
       options.mode === 'bigint')
   )
     return declined(
-      `the option \`references\` on the target ${target}${options.mode === 'bigint' ? " in the mode 'bigint'" : ''} (the locals ${names})`
+      `the option \`references\` on the target ${target}${options.mode === 'bigint' ? ' in the mode `"bigint"`' : ''} (the locals ${names})`
     );
   // A shader has no uniform of a length known only at run time (CE-2100).
   const list = found.find((r) => r.lane === 'list');
@@ -567,7 +567,7 @@ function withReferences<T extends string, R>(
     if (x === undefined || !checkedReferenceValue(r, x))
       throw new StaleReferenceError(
         r.name,
-        `The reference "${r.name}" holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
+        `The reference \`${r.name}\` holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
       );
     // On a shader target a colour is the value of its `vec4` uniform: its
     // sRGB channels and its alpha, as the shader reads a colour input
@@ -584,7 +584,7 @@ function withReferences<T extends string, R>(
     if (!stillBound(v, ce.context.lexicalScope))
       throw new StaleReferenceError(
         v.name,
-        `The reference "${v.name}": the variable was declared again since the code was compiled, or its scope is no longer in force.`
+        `The reference \`${v.name}\`: the variable was declared again since the code was compiled, or its scope is no longer in force.`
       );
     // A formula (`gain = 2 * x`) is not read here: the interpreter
     // evaluates it where the code reads the variable.
@@ -592,7 +592,7 @@ function withReferences<T extends string, R>(
     if (value !== undefined && !isLiteralReferenceValue(value))
       throw new StaleReferenceError(
         v.name,
-        `The reference "${v.name}" holds the expression ${value.toString()}, not a value.`
+        `The reference \`${v.name}\` holds the expression ${value.toString()}, not a value.`
       );
     return converted({ name: v.name, lane: v.lane, typeOf: v.type }, value);
   };
@@ -608,7 +608,7 @@ function withReferences<T extends string, R>(
     if (functionValue !== undefined && chainKeyOf(functionValue) !== key)
       throw new StaleReferenceError(
         reads[0].name,
-        `The reference "${reads[0].name}": the function value given to readReferences() is not a value of the function literal that the code was compiled for.`
+        `The reference \`${reads[0].name}\`: the function value given to readReferences() is not a value of the function literal that the code was compiled for.`
       );
     for (const r of reads) {
       const record =
@@ -619,8 +619,8 @@ function withReferences<T extends string, R>(
         throw new StaleReferenceError(
           r.name,
           functionValue === undefined
-            ? `The reference "${r.name}" is a local of a function value: give the function value to readReferences().`
-            : `The reference "${r.name}": no record of the function value holds the local that the code was compiled for.`
+            ? `The reference \`${r.name}\` is a local of a function value: give the function value to readReferences().`
+            : `The reference \`${r.name}\`: no record of the function value holds the local that the code was compiled for.`
         );
       values[r.name] = converted(
         r,
@@ -649,7 +649,7 @@ function withReferences<T extends string, R>(
             if (!given(r.name))
               throw new StaleReferenceError(
                 r.name,
-                `The reference "${r.name}" is not given: run() takes it in its inputs object, from readReferences(functionValue).`
+                `The reference \`${r.name}\` is not given: run() takes it in its inputs object, from readReferences(functionValue).`
               );
           // A `variable` reference that the inputs object does not give is
           // read from its definition.
@@ -937,7 +937,7 @@ function compileInScope<
       ) as unknown as CompilationResult<T, R>;
 
     throw new Error(
-      `Compilation target "${targetName}" is not a built-in target. ` +
+      `Compilation target \`"${targetName}"\` is not a built-in target. ` +
         `Available targets: ${BUILT_IN_TARGETS.join(', ')}`
     );
   } catch (e) {
@@ -990,7 +990,7 @@ function compileInScope<
         ) as unknown as CompilationResult<T, R>;
       }
       console.warn(
-        `Compilation fallback for "${expr.operator}" (target: ${target}): ${error}`
+        `Compilation fallback for \`${expr.operator}\` (target: ${target}): ${error}`
       );
       // A decline: the result is built with no compiler
       // (`interpreterFallback()`). On a target other than `javascript` it
@@ -1073,7 +1073,7 @@ export function canCompile(
         kind: 'capability',
         message:
           `canCompile() answers for the targets ${BUILT_IN_TARGETS.join(', ')} ` +
-          `only, not for the target '${name}'.`,
+          `only, not for the target \`"${name}"\`.`,
       },
     };
   } catch (e) {

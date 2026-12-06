@@ -197,7 +197,7 @@ let spin = (t: real) => do { theta = theta + pi / 30; theta }`);
     const { run } = compiled(fn(ce, 'advance'));
     ce.assign('s', undefined);
     expect(() => run(16)).toThrow(
-      'The variable "s" that the compiled function assigns holds no value'
+      'The variable `s` that the compiled function assigns holds no value'
     );
   });
 

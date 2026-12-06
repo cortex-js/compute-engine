@@ -250,8 +250,8 @@ describe('broadcast() of the profile ir', () => {
     expect(message(() => r.broadcast!(inputs))).toBe(
       message(() => old.broadcast!(inputs))
     );
-    expect(message(() => r.broadcast!(inputs))).toMatch(/mode 'bigint'/);
-    await expect(r.broadcastAsync!(inputs)).rejects.toThrow(/mode 'bigint'/);
+    expect(message(() => r.broadcast!(inputs))).toMatch(/mode `"bigint"`/);
+    await expect(r.broadcastAsync!(inputs)).rejects.toThrow(/mode `"bigint"`/);
     expect(r.willUsePool!(1e6)).toBe(false);
   });
 

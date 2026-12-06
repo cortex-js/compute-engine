@@ -314,7 +314,7 @@ let f = (t: real) => do { s = s + t; hostBreak(t); s }`;
     executeEpsil(ce, source);
     const run = compiled(ce, 'f').run as Run;
     expect(() => run(1)).toThrow(
-      /The variable "s" that the compiled function assigns holds/
+      /The variable `s` that the compiled function assigns holds/
     );
   });
 
@@ -544,7 +544,7 @@ let f = (t: integer) => do { cur[1] = t; let x = show(t); x + cur[2] }`,
         true,
         'real'
       )
-    ).toThrow(/The variable "cur" was compiled as an array<integer<0..255>>/);
+    ).toThrow(/The variable `cur` was compiled as an array<integer<0..255>>/);
   });
 
   test('a host call in a Sum, in a program that reads an array name, declines', () => {

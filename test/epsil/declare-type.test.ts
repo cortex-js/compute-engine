@@ -1719,7 +1719,7 @@ describe('EPSIL TYPE RE-DECLARATION (dependent arity)', () => {
     expect(r2.value.operator).toBe('Error');
     const s = r2.value.toString();
     expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The definition of \\"a1\\" applies \\"a2\\"');
+    expect(s).toContain('The definition of `a1` applies `a2`');
     expect(s).toContain('surfaced when `a2` was declared');
 
     // Left in run 1's state: both types still usable at their old clauses.
@@ -1777,7 +1777,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The signature of \\"f\\" applies \\"Foo\\"');
+    expect(s).toContain('The signature of `f` applies `Foo`');
     expect(s).toContain('surfaced when `Foo` was declared');
 
     // Rolled back: `Foo` is plain again and `f` is still callable.
@@ -1823,7 +1823,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
       expect(v.operator).toBe('Error');
       const s = v.toString();
       expect(s).toContain('generic-alias-arity');
-      expect(s).toContain('The signature of \\"holder\\" applies \\"Wrap\\"');
+      expect(s).toContain('The signature of `holder` applies `Wrap`');
     }
   });
 
@@ -1840,7 +1840,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The definition of \\"holder\\" applies \\"bx\\"');
+    expect(s).toContain('The definition of `holder` applies `bx`');
     expect(s).toContain('surfaced when `bx` was declared');
 
     // Rolled back: the clause is unbounded again, so `bx<string>` still builds.
@@ -1857,7 +1857,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The signature of \\"h\\" applies \\"cx\\"');
+    expect(s).toContain('The signature of `h` applies `cx`');
 
     expect(recordOf(ce, 'cx').typeParams[0].bound).toBeUndefined();
     expect(ce.box('h').type.toString()).toBe('(cx<string>) -> integer');

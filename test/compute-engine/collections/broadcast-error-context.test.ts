@@ -108,7 +108,7 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
         .evaluate()
         .toString()
     ).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying \`bump\` element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -134,7 +134,7 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
     withBoom(ce);
     ce.assign('pick', ce.box(PICK));
     expect(() => ce.box(['pick', ['List', 1, 2, 3, 4]]).evaluate()).toThrow(
-      /while applying 'pick' element-wise over 4 elements \(element 1\)/
+      /while applying `pick` element-wise over 4 elements \(element 1\)/
     );
   });
 
@@ -200,7 +200,7 @@ describe('BROADCAST ERROR CONTEXT — value-definition route', () => {
       { operator: 'bump', index: 2, length: 3 },
     ]);
     expect(result.toString()).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying \`bump\` element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -210,7 +210,7 @@ describe('BROADCAST ERROR CONTEXT — value-definition route', () => {
     ce.declare('pick', 'function');
     ce.assign('pick', ce.box(PICK));
     expect(() => ce.box(['pick', ['List', 1, 2, 3, 4]]).evaluate()).toThrow(
-      /while applying 'pick' element-wise over 4 elements \(element 1\)/
+      /while applying `pick` element-wise over 4 elements \(element 1\)/
     );
   });
 });
@@ -226,7 +226,7 @@ describe('BROADCAST ERROR CONTEXT — async route', () => {
     await expect(
       ce.box(['pick', ['List', 1, 2, 3]]).evaluateAsync()
     ).rejects.toThrow(
-      /while applying 'pick' element-wise over 3 elements \(element 3\)/
+      /while applying `pick` element-wise over 3 elements \(element 3\)/
     );
   });
 
@@ -255,7 +255,7 @@ describe('BROADCAST ERROR CONTEXT — Epsil route', () => {
       `function bump(n: broadcastable<integer>) { n + 1 }\nbump([1, "b", 3])`
     );
     expect(value.toString()).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying \`bump\` element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -280,7 +280,7 @@ describe('BROADCAST ERROR CONTEXT — Epsil route', () => {
       `function pick(c: broadcastable<number>) { Boom(c) }\npick([1, 2, 3, 4])`
     );
     expect(value.toString()).toContain(
-      `while applying 'pick' element-wise over 4 elements (element 1)`
+      `while applying \`pick\` element-wise over 4 elements (element 1)`
     );
   });
 });
@@ -599,7 +599,7 @@ describe('BROADCAST ERROR CONTEXT — lazy map of a long list', () => {
         .evaluate()
         .toString()
     ).toBe(
-      `Error(ErrorCode("incompatible-type", "list<integer>", "string"), "b", "while applying 'wh' element-wise over 101 elements (element 2)")`
+      `Error(ErrorCode("incompatible-type", "list<integer>", "string"), "b", "while applying \`wh\` element-wise over 101 elements (element 2)")`
     );
   });
 

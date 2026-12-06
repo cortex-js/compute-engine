@@ -211,7 +211,7 @@ let g = (t: real) => if hostPositive(t) { 1 } else { 2 }`);
     const { ce } = engine('let f = (t: real) => hostSq(t)');
     const { result } = compiled(fn(ce, 'f'));
     const runtime = createJavaScriptRuntime();
-    const refused = /calls the function "hostSq" of the host/;
+    const refused = /calls the function `hostSq` of the host/;
     expect(() => runtime.load(result as never)).toThrow(refused);
     ce.declare('u', 'real');
     const e = compile(ce.box(['Add', ['hostSq', 'u'], 1]), { fallback: false });

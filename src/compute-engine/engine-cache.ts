@@ -55,7 +55,7 @@ export class EngineCacheStore {
         // Swallowing it would return `undefined` to the caller and surface as
         // an unrelated TypeError downstream.
         if (e instanceof CancellationError) throw e;
-        console.error(`Fatal error building cache "${cacheName}":\n\t ${e}`);
+        console.error(`Fatal error building cache \`${cacheName}\`:\n\t ${e}`);
       }
     }
 

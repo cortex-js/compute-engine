@@ -302,7 +302,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     expect(() =>
       declareOp('(x: number, factor: number = "a") -> number')
     ).toThrow(
-      /the default value "a" of the parameter "factor" does not match its type "number"/
+      /the default value "a" of the parameter `factor` does not match its type `number`/
     );
     expect(() => declareOp('(x: number, xs: number = []) -> number')).toThrow(
       /does not match its type/
@@ -333,7 +333,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
   test('a symbol default that is not constant is a static error', () => {
     const message = (d: string, k: string) =>
       new RegExp(
-        `the default value ${d} of the parameter "${k}": a default value is a constant: write a number, a string, a boolean, .*, or pass the argument`
+        `the default value ${d} of the parameter \`${k}\`: a default value is a constant: write a number, a string, a boolean, .*, or pass the argument`
       );
     // A symbol that is not declared, at a type that lists no symbol.
     expect(() =>
@@ -369,7 +369,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     // A library constant must match the parameter type.
     expect(() =>
       declareOp('(x: number, k: number = Integers) -> number')
-    ).toThrow(/does not match its type "number"/);
+    ).toThrow(/does not match its type `number`/);
   });
 
   test('a symbol default is refused at the type of a function parameter too', () => {
@@ -460,7 +460,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     ]);
     expect(() =>
       ce.declare('DeclaredBadG', '(number, number = "a") -> number')
-    ).toThrow(/does not match its type "number"/);
+    ).toThrow(/does not match its type `number`/);
   });
 
   test('a value that requires a defaulted parameter of the declared type is accepted', () => {
@@ -593,7 +593,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
           ['Function', ['Add', 'a', 'b'], 'a', 'b'],
         ])
         .evaluate()
-    ).toThrow(/does not match its type "number"/);
+    ).toThrow(/does not match its type `number`/);
     ce.box('UpgradedH');
     ce.box([
       'Declare',
@@ -614,7 +614,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     expect(() => {
       s.type = 'list<(number, number = 2) -> number>';
     }).toThrow(
-      /Symbol "RetypedSym": a default value is allowed only in a top-level function signature/
+      /Symbol `RetypedSym`: a default value is allowed only in a top-level function signature/
     );
     // A function type makes the symbol an operator.
     s.type = '(number, number = 2) -> number';
@@ -624,14 +624,14 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     const op = ce.box(declareOp('(x: number) -> number'));
     expect(() => {
       op.type = '(x: number, k: number = "a") -> number';
-    }).toThrow(/does not match its type "number"/);
+    }).toThrow(/does not match its type `number`/);
   });
 
   test('the `signature` setter of an operator definition checks the defaults', () => {
     const def = operatorDef(declareOp('(x: number) -> number'));
     expect(() => {
       def.signature = ce.type('(x: number, k: number = "a") -> number');
-    }).toThrow(/does not match its type "number"/);
+    }).toThrow(/does not match its type `number`/);
     expect(def.signature.toString()).toBe('(x: number) -> number');
     expect(() => {
       def.signature = ce.type(
@@ -665,7 +665,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
     // A later value default that does not fit refuses the declaration too.
     expect(() =>
       declareOp('(x: number, m: number = 1, k: number = "a") -> number')
-    ).toThrow(/does not match its type "number"/);
+    ).toThrow(/does not match its type `number`/);
   });
 
   test('with `ce.strict` set to `false`, the checks of a symbol default are the same', () => {
@@ -678,7 +678,7 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
         signature: '(x: number, k: number = Integers) -> number',
         evaluate: (ops) => ops[0],
       })
-    ).toThrow(/does not match its type "number"/);
+    ).toThrow(/does not match its type `number`/);
     expect(() =>
       lax.declare('LaxDefaultOp2', {
         signature: '(x: number, k: number = UndeclaredName) -> number',

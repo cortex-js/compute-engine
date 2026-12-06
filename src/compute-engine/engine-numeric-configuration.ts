@@ -66,7 +66,7 @@ export class EngineNumericConfiguration {
     if (precision === this._precision) return false;
 
     if (typeof precision !== 'number' || precision <= 0)
-      throw Error('Expected "machine" or a positive number');
+      throw Error('Expected `"machine"` or a positive number');
 
     this._precision = Math.max(precision, MACHINE_PRECISION);
 
@@ -169,7 +169,7 @@ export class EngineNumericConfiguration {
   setRoundingTies(value: RoundingTies): boolean {
     if (!ROUNDING_TIES.includes(value))
       throw Error(
-        `Expected one of ${ROUNDING_TIES.map((r) => `"${r}"`).join(', ')}`
+        `Expected one of ${ROUNDING_TIES.map((r) => `\`"${r}"\``).join(', ')}`
       );
     if (value === this._roundingTies) return false;
     this._roundingTies = value;

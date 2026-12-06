@@ -1518,7 +1518,7 @@ function oracleHeadType(
     // consistent with one it did.
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `ce.parse(): resolveSymbol("${name}") returned invalid type string "${type}". ${message}`
+      `ce.parse(): \`resolveSymbol("${name}")\` returned invalid type string \`${type}\`. ${message}`
     );
   }
 }

@@ -73,7 +73,7 @@ describe('sortLibraries', () => {
 
   test('a missing dependency is an error', () => {
     expect(() => sortLibraries([lib('a', ['zz'])])).toThrow(
-      'Library "a" requires "zz", which is not available'
+      'Library `a` requires `zz`, which is not available'
     );
   });
 
@@ -88,7 +88,7 @@ describe('sortLibraries', () => {
 
   test('a duplicate name is an error', () => {
     expect(() => sortLibraries([lib('a'), lib('a')])).toThrow(
-      'Duplicate library name: "a"'
+      'Duplicate library name: `a`'
     );
   });
 });
@@ -397,7 +397,7 @@ describe('getStandardLibrary with a subset of categories', () => {
 
   test('an unknown category still throws', () => {
     expect(() => ComputeEngine.getStandardLibrary('nope' as any)).toThrow(
-      'Unknown library category "nope"'
+      'Unknown library category `nope`'
     );
   });
 });

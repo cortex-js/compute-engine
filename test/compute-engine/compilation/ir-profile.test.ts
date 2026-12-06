@@ -203,7 +203,7 @@ describe('the option selects the IR compiler', () => {
     expect(() =>
       compile(box(['Add', 'x', 1]), { ...IR, to: 'wgsl' } as never)
     ).toThrow(
-      /the profile "ir" is defined for the targets "javascript", "glsl" and "interval-js" only/
+      /the profile `"ir"` is defined for the targets `"javascript"`, `"glsl"` and `"interval-js"` only/
     );
   });
 });
@@ -433,7 +433,7 @@ describe('the result', () => {
     const r = compile(box(['At', 'L', 1]), IR);
     expect(r.run!({ L: [5, 6, 7] } as never)).toBe(5);
     expect(() => r.run!({ L: '12' } as never)).toThrow(
-      /"L" is compiled as a JavaScript array/
+      /`L` is compiled as a JavaScript array/
     );
   });
   test('an operator with no definition is named as unknown', () => {
@@ -443,7 +443,7 @@ describe('the result', () => {
   test('the entry check refuses a complex value for a real input', () => {
     const r = compile(box(['Add', 'x', 1]), IR);
     expect(() => r.run!({ x: { re: 1, im: 2 } } as never)).toThrow(
-      /"x" was compiled as a real number/
+      /`x` was compiled as a real number/
     );
     const off = compile(box(['Add', 'x', 1]), { ...IR, entryChecks: false });
     expect(() => off.run!({ x: { re: 1, im: 2 } } as never)).not.toThrow();

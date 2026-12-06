@@ -6768,7 +6768,7 @@ function spellcheckSymbols(expr: Expression): Record<string, string> {
   // `bound` holds the parameters of the enclosing function literals. A
   // parameter is a known name in the body of its literal, although it is not
   // in the scope of the engine: `Filter(xs, y ↦ y > 0)` reported
-  // `Unknown symbol "y". Did you mean "x"?`.
+  // ``Unknown symbol `y`. Did you mean `x`?``.
   const visit = (expr: Expression, bound: ReadonlySet<string>): void => {
     if (isSymbol(expr) && !expr.symbol.startsWith('_')) {
       if (bound.has(expr.symbol)) return;
@@ -6829,12 +6829,12 @@ export function spellCheckMessage(expr: Expression): string {
 
   if (Object.keys(suggestions).length === 1) {
     const [symbol, suggestion] = Object.entries(suggestions)[0];
-    return `Unknown symbol "${symbol}". Did you mean "${suggestion}"?`;
+    return `Unknown symbol \`${symbol}\`. Did you mean \`${suggestion}\`?`;
   }
 
   const lines: string[] = [];
   for (const [symbol, suggestion] of Object.entries(suggestions)) {
-    lines.push(`- "${symbol}" -> "${suggestion}"?`);
+    lines.push(`- \`${symbol}\` -> \`${suggestion}\`?`);
   }
   return `Unknown symbols found:\n${lines.join('\n')}`;
 }

@@ -632,9 +632,9 @@ describe('a local of a block is declared', () => {
       run(
         'do { const f: (integer) -> integer = (x) => x + 1; f = (x) => x; f(2) }'
       )
-    ).toThrow(/constant "f"/);
+    ).toThrow(/constant `f`/);
     expect(() => run('do { const k: integer = 1; k = 2; k }')).toThrow(
-      /constant "k"/
+      /constant `k`/
     );
     expect(
       run('do { const f: (integer) -> integer = (x: string) => x; f(2) }')

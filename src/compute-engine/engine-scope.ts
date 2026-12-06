@@ -548,7 +548,7 @@ function decrementHolders(ce: IComputeEngine, def: BoxedValueDefinition): void {
   if ((d._holders ?? 0) > 0) d._holders! -= 1;
   else if (ce._debugBindings)
     throw new Error(
-      `The holder count of "${(def as unknown as { name: string }).name}" is already 0.`
+      `The holder count of \`${(def as unknown as { name: string }).name}\` is already 0.`
     );
 }
 

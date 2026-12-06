@@ -4805,7 +4805,7 @@ export class ComputeEngine implements IComputeEngine {
               if (symbols.has(name) && !free.has(name))
                 console.assert(
                   false,
-                  `parse-diagnostics: bound-only "${name}" in canonical result — either missing _pruneUndeclared wiring in a binder parselet, or a canonicalization-synthesized binder reusing a free source name (diagnostic retained either way)`
+                  `parse-diagnostics: bound-only \`${name}\` in canonical result — either missing _pruneUndeclared wiring in a binder parselet, or a canonicalization-synthesized binder reusing a free source name (diagnostic retained either way)`
                 );
             }
           } catch {
@@ -5079,7 +5079,7 @@ export class ComputeEngine implements IComputeEngine {
     // development.
     if (!isSingleGraphemeCluster(s))
       throw new Error(
-        `ce.character(): "${s}" is not exactly one grapheme cluster. ` +
+        `ce.character(): \`${s}\` is not exactly one grapheme cluster. ` +
           `A character is exactly one user-perceived character (one UAX #29 ` +
           `extended grapheme cluster); use ce.string() for arbitrary text, ` +
           `or CharacterFrom() to get a diagnostic instead of a throw.`

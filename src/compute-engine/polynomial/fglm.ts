@@ -315,7 +315,7 @@ function readPolynomial(
   const index = p.vars.map((v) => {
     const i = vars.indexOf(v);
     if (i < 0)
-      throw new RangeError(`The variable "${v}" is not in the variable list`);
+      throw new RangeError(`The variable \`${v}\` is not in the variable list`);
     return i;
   });
   const terms: [Monomial, bigint][] = [];

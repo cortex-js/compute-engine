@@ -833,7 +833,7 @@ describe('TYPE ALIASES — an alias with no fixed point is refused', () => {
     const ce = new ComputeEngine();
     const msg = aliasError(ce, name, def);
     expect(msg).toMatch(/^alias-without-fixed-point: /);
-    expect(msg).toContain(`"${name}"`);
+    expect(msg).toContain(`\`${name}\``);
     expect(() => ce.type(name)).toThrow();
   });
 
@@ -841,7 +841,7 @@ describe('TYPE ALIASES — an alias with no fixed point is refused', () => {
     const ce = new ComputeEngine();
     ce.declareType('Neg', '!T', { alias: true, typeParams: ['T'] });
     expect(aliasError(ce, 'g1', 'Neg<g1>')).toMatch(
-      /^alias-without-fixed-point: .*"g1"/
+      /^alias-without-fixed-point: .*`g1`/
     );
     // Two negations cancel: `g2 = !!g2` has fixed points.
     expect(aliasError(ce, 'g2', 'Neg<Neg<g2>>')).toBe('<no error>');

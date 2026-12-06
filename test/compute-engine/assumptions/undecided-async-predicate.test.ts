@@ -115,7 +115,7 @@ describe('A CALL OF A NAME WITH NO DEFINITION IS STILL A MALFORMED PREDICATE', (
         ['Filter', ['Range', 1, 10], UNKNOWN_NAME_PREDICATE],
       ])
     ).toThrow(
-      /Filter predicate must return "True" or "False"\. Unknown symbol "Foo"/
+      /Filter predicate must return "True" or "False"\. Unknown symbol `Foo`/
     );
   });
 
@@ -123,7 +123,7 @@ describe('A CALL OF A NAME WITH NO DEFINITION IS STILL A MALFORMED PREDICATE', (
     expect(() =>
       evaluated(['CountIf', ['List', 1, 2, 3], UNKNOWN_NAME_PREDICATE])
     ).toThrow(
-      /CountIf predicate must return "True" or "False"\. Unknown symbol "Foo"/
+      /CountIf predicate must return "True" or "False"\. Unknown symbol `Foo`/
     );
   });
 });

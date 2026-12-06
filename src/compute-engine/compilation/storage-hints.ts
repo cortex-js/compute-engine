@@ -30,7 +30,7 @@ import { inputNamesRead } from './interpreter-fallback.js';
 export const STORAGE_KINDS: ReadonlyArray<StorageKind> = ['sampler2D'];
 
 function invalid(detail: string): never {
-  throw new Error(`Invalid compilation option "storage": ${detail}`);
+  throw new Error(`Invalid compilation option \`storage\`: ${detail}`);
 }
 
 /**
@@ -50,12 +50,12 @@ function storageKindOf(name: string, value: unknown): StorageKind {
         : undefined;
   if (typeof kind !== 'string')
     invalid(
-      `the hint for "${name}" must be a storage kind (a string such as ` +
-        `"sampler2D") or an object with a \`kind\` field naming one`
+      `the hint for \`${name}\` must be a storage kind (a string such as ` +
+        `\`"sampler2D"\`) or an object with a \`kind\` field naming one`
     );
   if (!(STORAGE_KINDS as ReadonlyArray<string>).includes(kind))
     invalid(
-      `"${name}" names the storage kind "${kind}", which is not one this ` +
+      `\`${name}\` names the storage kind \`"${kind}"\`, which is not one this ` +
         `version knows — the storage kinds are: ${STORAGE_KINDS.join(', ')}`
     );
   return kind as StorageKind;
@@ -110,7 +110,7 @@ function storageHintsOf(
           ? 'the expression has no free symbol'
           : `the free symbols are: ${[...free].join(', ')}`;
       invalid(
-        `"${name}" is not a free symbol of the expression being compiled ` +
+        `\`${name}\` is not a free symbol of the expression being compiled ` +
           `(${listed}), so the hint applies to nothing. A hint names a symbol ` +
           `the caller supplies at run time; a symbol with an assigned value ` +
           `is folded into the generated code, not read from storage`

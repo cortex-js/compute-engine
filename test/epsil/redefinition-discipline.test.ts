@@ -899,7 +899,7 @@ describe('the discipline over function clauses', () => {
         .flatMap((d) => (Array.isArray(d.message) ? d.message : [d.message]))
         .map(String)
         .join(' ');
-      expect(message).toContain('A clause of "g"');
+      expect(message).toContain('A clause of `g`');
       expect(message).toContain('already defined');
       // The first definition's site, so the report points at both ends.
       expect(message).toMatch(/at characters \d+-\d+/);
@@ -948,7 +948,7 @@ describe('the discipline over function clauses', () => {
       const [d] = diagnostics;
       expect(d.message).toEqual([
         'function-redefinition', 'g',
-        expect.stringContaining('A clause of "g" with this parameter list is already defined'),
+        expect.stringContaining('A clause of `g` with this parameter list is already defined'),
       ]);
       // The PRIMARY range is the second definition…
       expect(source.slice(d.range[0], d.range[1])).toBe('g(n) = 2');

@@ -182,7 +182,7 @@ export function loadCombinatorics(
   const requested = options.areas ?? COMBINATORICS_AREAS.map((a) => a.name);
   for (const name of requested)
     if (!COMBINATORICS_AREAS.some((a) => a.name === name))
-      throw new Error(`loadCombinatorics: unknown area "${name}"`);
+      throw new Error(`loadCombinatorics: unknown area \`${name}\``);
 
   let states = loaded.get(ce);
   if (!states) loaded.set(ce, (states = new Map()));

@@ -86,6 +86,6 @@ describe('binding units, rule 7 sites', () => {
     const ce = engine();
     expect(() =>
       ce.box(['GroupBy', ['List', 1, 2, 3, 4], 'Even']).evaluate()
-    ).toThrow(/Unknown function "Even"/);
+    ).toThrow(/Unknown function `Even`/);
   });
 });

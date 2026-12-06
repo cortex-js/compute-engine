@@ -917,16 +917,16 @@ export function setSymbolValue(
   // refusals below.
   if (adoptsForeignEngineObject([value as Expression], ce)) {
     throw new Error(
-      `object-foreign-engine: cannot assign an object that belongs to a different engine to "${id}"`
+      `object-foreign-engine: cannot assign an object that belongs to a different engine to \`${id}\``
     );
   }
 
   assertNotImportView(id, ce.context.lexicalScope);
   const def = lookup(id, ce.context.lexicalScope);
-  if (!def) throw new Error(`Unknown symbol "${id}"`);
+  if (!def) throw new Error(`Unknown symbol \`${id}\``);
 
   if (!isValueDef(def))
-    throw new Error(`Cannot assign a value to operator symbol "${id}"`);
+    throw new Error(`Cannot assign a value to operator symbol \`${id}\``);
 
   // A definition that read the value of `id` as a product operand waits on
   // `id` too (`noteValueProduct()`), and only a function value changes it.
@@ -1006,12 +1006,12 @@ function normalizeDeclaredTypeParams(
         isReservedTypeName(p.name)
           ? 'reserved-type-name'
           : 'unsupported-variable-position',
-        `The type parameter name "${p.name}" of "${typeName}" is invalid`
+        `The type parameter name \`${p.name}\` of \`${typeName}\` is invalid`
       );
     if (seen.has(p.name))
       throw new TypeVariableError(
         'unsupported-variable-position',
-        `The type variable \`${p.name}\` is declared more than once in the clause of "${typeName}"`
+        `The type variable \`${p.name}\` is declared more than once in the clause of \`${typeName}\``
       );
     seen.add(p.name);
     params.push(p);
@@ -1025,7 +1025,7 @@ function normalizeDeclaredTypeParams(
           parsed.error.code === 'reserved-name'
             ? 'reserved-type-name'
             : 'unsupported-variable-position',
-          `Invalid type parameter clause for "${typeName}": ${parsed.error.message}`
+          `Invalid type parameter clause for \`${typeName}\`: ${parsed.error.message}`
         );
       for (const p of parsed.params) push(p);
       continue;
@@ -1052,7 +1052,7 @@ function normalizeDeclaredTypeParams(
   if (params.length === 0)
     throw new TypeVariableError(
       'unsupported-variable-position',
-      `The type parameter clause of "${typeName}" is empty`
+      `The type parameter clause of \`${typeName}\` is empty`
     );
 
   return params;
@@ -1136,14 +1136,15 @@ export function declareType(
       `The type name \`${name}\` is reserved`
     );
 
-  if (!isValidTypeName(name)) throw Error(`The type name "${name}" is invalid`);
+  if (!isValidTypeName(name))
+    throw Error(`The type name \`${name}\` is invalid`);
 
   // P8, the no-dual-role rule, in the type-over-protocol direction: a protocol
   // name is not a type name, so a type may not claim one either. (The
   // protocol-over-type direction is enforced in `declareProtocolImpl()`.)
   if (ce._protocolRegistry[name] !== undefined)
     throw Error(
-      `The type name "${name}" is already a protocol; protocols and types share no names`
+      `The type name \`${name}\` is already a protocol; protocols and types share no names`
     );
 
   // The generic clause is validated FIRST — before any namespace is touched —
@@ -1194,7 +1195,7 @@ export function declareType(
     kindRecord !== undefined && isRegisteredKindTypeRecord(ce, kindRecord);
   if (replacesKindType && (alias === true || mint || params !== undefined))
     throw Error(
-      `The type "${name}" is the type of a value kind: it can only be declared again as a nominal type defined as exactly \`value\`, without type parameters and with \`{ mint: false }\``
+      `The type \`${name}\` is the type of a value kind: it can only be declared again as a nominal type defined as exactly \`value\`, without type parameters and with \`{ mint: false }\``
     );
 
   // Is the type already defined? Types live in the ENGINE-LEVEL registry —
@@ -1287,7 +1288,7 @@ export function declareType(
     if (mismatch !== undefined)
       throw new TypeVariableError(
         'generic-alias-arity',
-        `The type "${name}" is declared with ${declaredArity} type parameter${declaredArity === 1 ? '' : 's'}, but an earlier forward reference applies it to ${mismatch} type argument${mismatch === 1 ? '' : 's'}`
+        `The type \`${name}\` is declared with ${declaredArity} type parameter${declaredArity === 1 ? '' : 's'}, but an earlier forward reference applies it to ${mismatch} type argument${mismatch === 1 ? '' : 's'}`
       );
   }
 
@@ -1302,7 +1303,7 @@ export function declareType(
       (existing as { _declaredByStatement?: boolean })._declaredByStatement !==
         true
     )
-      throw Error(`The type "${name}" is already defined`);
+      throw Error(`The type \`${name}\` is already defined`);
   }
 
   // A statement replacement UPDATES THE RECORD IN PLACE, for the same reason a
@@ -1468,7 +1469,7 @@ export function declareType(
     // used only on the top-level signature of a definition, which boxes and
     // checks it. A type declaration installs no definition, so nothing would
     // use a default in its body.
-    assertNoParameterDefault(`Type "${name}"`, def);
+    assertNoParameterDefault(`Type \`${name}\``, def);
   } catch (e) {
     rollbackTypeHalf();
     throw e;
@@ -1479,7 +1480,7 @@ export function declareType(
   if (replacesKindType && def !== 'value') {
     rollbackTypeHalf();
     throw Error(
-      `The type "${name}" is the type of a value kind: it can only be defined as exactly \`value\`, not as \`${typeToString(def)}\``
+      `The type \`${name}\` is the type of a value kind: it can only be defined as exactly \`value\`, not as \`${typeToString(def)}\``
     );
   }
 
@@ -1501,7 +1502,7 @@ export function declareType(
     rollbackTypeHalf();
     throw new TypeVariableError(
       'generic-alias-self-reference',
-      `The definition of the nominal type "${name}" cannot be just an application of itself: a recursive occurrence must appear under some structure (a tuple field, \`list<${name}<…>>\`, …)`
+      `The definition of the nominal type \`${name}\` cannot be just an application of itself: a recursive occurrence must appear under some structure (a tuple field, \`list<${name}<…>>\`, …)`
     );
   }
 
@@ -1518,7 +1519,7 @@ export function declareType(
     rollbackTypeHalf();
     throw new TypeVariableError(
       'alias-without-fixed-point',
-      `The type alias "${name}" has no fixed point: its definition refers to "${name}" under a negation (\`!\`) that is not inside a constructor such as \`list<…>\` or \`tuple<…>\`, so no set of values satisfies it`
+      `The type alias \`${name}\` has no fixed point: its definition refers to \`${name}\` under a negation (\`!\`) that is not inside a constructor such as \`list<…>\` or \`tuple<…>\`, so no set of values satisfies it`
     );
   }
 
@@ -1579,7 +1580,7 @@ export function declareType(
         'generic-alias-unused-parameter',
         `The type parameter${unused.length === 1 ? '' : 's'} \`${unused
           .map((p) => p.name)
-          .join('`, `')}\` of "${name}" ${
+          .join('`, `')}\` of \`${name}\` ${
           unused.length === 1 ? 'is' : 'are'
         } never used in its definition`
       );
@@ -1796,9 +1797,10 @@ export function declareSumType(
       'reserved-type-name',
       `The type name \`${name}\` is reserved`
     );
-  if (!isValidTypeName(name)) throw Error(`The type name "${name}" is invalid`);
+  if (!isValidTypeName(name))
+    throw Error(`The type name \`${name}\` is invalid`);
   if (variants.length === 0)
-    throw Error(`The sum type "${name}" declares no variants`);
+    throw Error(`The sum type \`${name}\` declares no variants`);
 
   // The clause is validated FIRST, before any namespace is touched.
   const params =
@@ -1866,7 +1868,7 @@ export function declareSumType(
   const seen = new Set<string>();
   for (const v of variants) {
     if (!isValidTypeName(v.name))
-      throw Error(`The variant name "${v.name}" is invalid`);
+      throw Error(`The variant name \`${v.name}\` is invalid`);
     if (isReservedTypeName(v.name))
       throw new TypeVariableError(
         'reserved-type-name',
@@ -1874,11 +1876,11 @@ export function declareSumType(
       );
     if (v.name === name)
       throw Error(
-        `The variant "${v.name}" cannot have the same name as the sum type it belongs to`
+        `The variant \`${v.name}\` cannot have the same name as the sum type it belongs to`
       );
     if (seen.has(v.name))
       throw Error(
-        `The variant "${v.name}" is declared twice in the sum type "${name}"`
+        `The variant \`${v.name}\` is declared twice in the sum type \`${name}\``
       );
     seen.add(v.name);
 
@@ -1897,7 +1899,7 @@ export function declareSumType(
       existing._sumOf !== name
     )
       throw Error(
-        `The variant "${v.name}" of the sum type "${name}" already names a type`
+        `The variant \`${v.name}\` of the sum type \`${name}\` already names a type`
       );
 
     // A PRIMITIVE of the type grammar (`integer`, `list`, `nothing`) is never
@@ -1908,12 +1910,12 @@ export function declareSumType(
     // trap.)
     if (existing === undefined && namesAGrammarType(ce, v.name))
       throw Error(
-        `The variant "${v.name}" of the sum type "${name}" is the name of a built-in type`
+        `The variant \`${v.name}\` of the sum type \`${name}\` is the name of a built-in type`
       );
 
     if (systemScope?.bindings.has(v.name) === true)
       throw Error(
-        `The variant "${v.name}" of the sum type "${name}" is the name of a built-in: its constructor would be unreachable, because \`${v.name}(…)\` still evaluates the builtin. Rename the variant.`
+        `The variant \`${v.name}\` of the sum type \`${name}\` is the name of a built-in: its constructor would be unreachable, because \`${v.name}(…)\` still evaluates the builtin. Rename the variant.`
       );
   }
 
@@ -2204,9 +2206,9 @@ function settleVarianceGroup(
         if (arity !== declaredArity)
           throw new TypeVariableError(
             'generic-alias-arity',
-            `${subject} applies "${replaced.name}" to ${arity} type argument${
+            `${subject} applies \`${replaced.name}\` to ${arity} type argument${
               arity === 1 ? '' : 's'
-            }, but "${replaced.name}" is now declared with ${declaredArity} type parameter${
+            }, but \`${replaced.name}\` is now declared with ${declaredArity} type parameter${
               declaredArity === 1 ? '' : 's'
             } (surfaced when \`${justDeclared}\` was declared)`
           );
@@ -2234,11 +2236,11 @@ function settleVarianceGroup(
           if (satisfiesTypeBound(subjectArg, bound)) continue;
           throw new TypeVariableError(
             'generic-alias-bound',
-            `${subject} applies "${replaced.name}" to the type argument \`${typeToString(
+            `${subject} applies \`${replaced.name}\` to the type argument \`${typeToString(
               arg
             )}\`, which does not satisfy the bound \`${typeToString(bound)}\` of the parameter \`${
               params[i].name
-            }\` of "${replaced.name}" (surfaced when \`${justDeclared}\` was declared)`
+            }\` of \`${replaced.name}\` (surfaced when \`${justDeclared}\` was declared)`
           );
         }
       }
@@ -2250,7 +2252,7 @@ function settleVarianceGroup(
       if (record === replaced || record.def === undefined) continue;
       recheckMentions(
         record.def,
-        `The definition of "${record.name}"`,
+        `The definition of \`${record.name}\``,
         record.typeParams
       );
 
@@ -2312,7 +2314,7 @@ function settleVarianceGroup(
             : undefined;
         recheckMentions(
           declared,
-          `The ${signature ? 'signature' : 'declared type'} of "${bindingName}"`,
+          `The ${signature ? 'signature' : 'declared type'} of \`${bindingName}\``,
           signature?.typeParams
         );
       }
@@ -2487,28 +2489,28 @@ function extendedOperatorDefinition(
     asBoxedType(patch) !== undefined
   )
     throw new Error(
-      `Cannot extend "${id}": with \`{ extend: true }\`, the definition must be an object with the fields to change`
+      `Cannot extend \`${id}\`: with \`{ extend: true }\`, the definition must be an object with the fields to change`
     );
 
   const visible = lookup(id, scope);
   if (visible === undefined)
     throw new Error(
-      `Cannot extend "${id}": it has no definition to extend. Declare it first, without \`extend\``
+      `Cannot extend \`${id}\`: it has no definition to extend. Declare it first, without \`extend\``
     );
   if (!isOperatorDef(visible))
     throw new Error(
-      `Cannot extend "${id}": it is declared as a value, and only an operator definition can be extended`
+      `Cannot extend \`${id}\`: it is declared as a value, and only an operator definition can be extended`
     );
   const old = visible.operator;
   if ((old as { _isMultiClause?: boolean })._isMultiClause)
     throw new Error(
-      `Cannot extend "${id}": it is a function defined by clauses. Add a clause instead`
+      `Cannot extend \`${id}\`: it is a function defined by clauses. Add a clause instead`
     );
 
   const { addSignature, ...fields } = patch as OperatorDefinitionPatch;
   if (addSignature !== undefined && fields.signature !== undefined)
     throw new Error(
-      `Cannot extend "${id}": give either \`signature\` or \`addSignature\`, not both`
+      `Cannot extend \`${id}\`: give either \`signature\` or \`addSignature\`, not both`
     );
 
   // `compile` is `'inherit'` (the new `evaluate` agrees with every call that
@@ -2521,7 +2523,7 @@ function extendedOperatorDefinition(
     typeof statedCompile !== 'function'
   )
     throw new Error(
-      `Cannot extend "${id}": \`compile\` must be 'inherit' or a function, not ${
+      `Cannot extend \`${id}\`: \`compile\` must be \`"inherit"\` or a function, not ${
         typeof statedCompile === 'string'
           ? JSON.stringify(statedCompile)
           : typeof statedCompile
@@ -2684,7 +2686,7 @@ function extendedOperatorDefinition(
       !newType.matches(ce.type(oldSignature))
     )
       throw new Error(
-        `Cannot extend "${id}": the signature "${newType}" is not a subtype of the current signature "${typeToString(oldSignature)}", so some calls that are valid now would become invalid`
+        `Cannot extend \`${id}\`: the signature \`${newType}\` is not a subtype of the current signature \`${typeToString(oldSignature)}\`, so some calls that are valid now would become invalid`
       );
     def.signature = newType;
     def.inferredSignature = false;
@@ -2833,11 +2835,11 @@ export function declareFn(
   // Can't "undeclare" (set to `undefined`/`null`) a symbol either
   // (but its value can be set to `undefined` with `ce.assign()`)
   if (arg2 === undefined || arg2 === null)
-    throw Error(`Expected a definition or type for "${id}"`);
+    throw Error(`Expected a definition or type for \`${id}\``);
 
   // Check the id is valid
   if (typeof id !== 'string' || id.length === 0 || !isValidSymbol(id)) {
-    throw new Error(`Invalid symbol "${id}": ${validateSymbol(id)}`);
+    throw new Error(`Invalid symbol \`${id}\`: ${validateSymbol(id)}`);
   }
 
   scope ??= ce.context.lexicalScope;
@@ -2901,7 +2903,7 @@ export function declareFn(
       (isOperatorDef(existing) &&
         isReplaceableOperatorShell(existing.operator));
     if (!inferred)
-      throw new Error(`The symbol "${id}" is already declared in this scope`);
+      throw new Error(`The symbol \`${id}\` is already declared in this scope`);
   }
 
   //
@@ -2929,7 +2931,7 @@ export function declareFn(
           : undefined;
     if (problem !== undefined)
       throw Error(
-        [`Invalid argument for "${id}"`, fields.join(', '), problem].join(
+        [`Invalid argument for \`${id}\``, fields.join(', '), problem].join(
           '\n|   '
         )
       );
@@ -3125,7 +3127,7 @@ export function declareFn(
     if (!isValidType(type)) {
       throw Error(
         [
-          `Invalid argument for "${id}"`,
+          `Invalid argument for \`${id}\``,
           JSON.stringify(def, undefined, 4),
           `Use a type, a \`OperatorDefinition\` or a \`ValueDefinition\``,
         ].join('\n|   ')
@@ -3185,18 +3187,18 @@ function assertUndeclarable(
   const provenance = ce._libraryProvenance.get(name);
   if (provenance !== undefined && provenance.binding === visible)
     throw new Error(
-      `Cannot undeclare "${name}": it is defined by the library "${provenance.library}"`
+      `Cannot undeclare \`${name}\`: it is defined by the library \`${provenance.library}\``
     );
   const systemScope = ce.contextStack[0]?.lexicalScope;
   if (visible !== undefined && systemScope?.bindings.get(name) === visible)
     throw new Error(
-      `Cannot undeclare "${name}": it is defined in the system scope, which holds the standard library`
+      `Cannot undeclare \`${name}\`: it is defined in the system scope, which holds the standard library`
     );
   if (binding === undefined) {
     throw new Error(
       visible === undefined
-        ? `Cannot undeclare "${name}": it is not declared in the current scope`
-        : `Cannot undeclare "${name}": it is not declared in the current scope. Its declaration is in an enclosing scope, which \`undeclare()\` does not change`
+        ? `Cannot undeclare \`${name}\`: it is not declared in the current scope`
+        : `Cannot undeclare \`${name}\`: it is not declared in the current scope. Its declaration is in an enclosing scope, which \`undeclare()\` does not change`
     );
   }
   if (isOperatorDef(binding) && binding.operator.arithmetic !== undefined)
@@ -3210,7 +3212,7 @@ function assertUndeclarable(
     binderBindingOf(ce, name, scope) !== undefined
   )
     throw new Error(
-      `Cannot undeclare "${name}": it is a variable of an operator such as \`Sum\`, or a parameter of a function, and it is bound only while that expression is evaluated`
+      `Cannot undeclare \`${name}\`: it is a variable of an operator such as \`Sum\`, or a parameter of a function, and it is bound only while that expression is evaluated`
     );
 }
 
@@ -3491,7 +3493,7 @@ function removeAssignedValue(ce: IComputeEngine, id: string): void {
   if (isMacroDef(def)) throw macroWriteError('assign', id);
   if (!isValueDef(def))
     throw new Error(
-      `Cannot remove the value of "${id}": it is defined as a function, and a function definition has no value`
+      `Cannot remove the value of \`${id}\`: it is defined as a function, and a function definition has no value`
     );
   if (def.value.isConstant) throw new ConstantAssignmentError(id);
   // The same setter as for any other value, so the cache versions advance as
@@ -3542,7 +3544,7 @@ function assignNamedValue(
   // object smuggles it in.
   if (adoptsForeignEngineObject([arg2 as Expression], ce)) {
     throw new Error(
-      `object-foreign-engine: cannot assign an object that belongs to a different engine to "${id}"`
+      `object-foreign-engine: cannot assign an object that belongs to a different engine to \`${id}\``
     );
   }
 
@@ -4265,7 +4267,7 @@ function assignNamedValue(
 
     // Update the operator definition.
     const fnDef = assignValueAsOperatorDef(ce, arg2);
-    if (!fnDef) throw Error(`Invalid definition for symbol "${id}"`);
+    if (!fnDef) throw Error(`Invalid definition for symbol \`${id}\``);
     if (shadowBuiltin) {
       ce._declareSymbolOperator(id, fnDef);
       return ce;
@@ -4342,7 +4344,8 @@ function assignNamedValue(
     }
   }
   const fnDef = assignValueAsOperatorDef(ce, arg2);
-  if (fnDef === undefined) throw Error(`Invalid definition for symbol "${id}"`);
+  if (fnDef === undefined)
+    throw Error(`Invalid definition for symbol \`${id}\``);
   if (options?.bindsLocal) markLocalBinding(fnDef);
 
   if (def) {
@@ -4465,7 +4468,7 @@ export function withValuesFn<T>(
   for (const name of names) {
     const appliedByBody = () =>
       new Error(
-        `withValues(): the body of a function applies "${name}" as a function, and a value would change that body for good. Declare "${name}" first`
+        `withValues(): the body of a function applies \`${name}\` as a function, and a value would change that body for good. Declare \`${name}\` first`
       );
     let record = ce.lookupDefinition(name);
     if (record === undefined) {
@@ -4481,7 +4484,7 @@ export function withValuesFn<T>(
     }
     if (record === undefined || !isValueDef(record))
       throw new Error(
-        `withValues(): "${name}" is bound to a function definition. withValues() gives a value to a variable only`
+        `withValues(): \`${name}\` is bound to a function definition. withValues() gives a value to a variable only`
       );
     if (record.value.isConstant) throw new ConstantAssignmentError(name);
     if (isMacroDef(record)) throw macroWriteError('withValues', name);
@@ -4492,7 +4495,7 @@ export function withValuesFn<T>(
       adoptsForeignEngineObject([input as Expression], ce)
     )
       throw new Error(
-        `object-foreign-engine: cannot assign an object that belongs to a different engine to "${name}"`
+        `object-foreign-engine: cannot assign an object that belongs to a different engine to \`${name}\``
       );
     saved.push({
       name,
@@ -4533,13 +4536,13 @@ export function withBindingValuesFn<T>(
   for (const { name, record } of bindings) {
     if (!isValueDef(record))
       throw new Error(
-        `withValues(): "${name}" is bound to a function definition. withValues() gives a value to a variable only`
+        `withValues(): \`${name}\` is bound to a function definition. withValues() gives a value to a variable only`
       );
     if (record.value.isConstant) throw new ConstantAssignmentError(name);
     if (isMacroDef(record)) throw macroWriteError('withValues', name);
     if (hasProvisionalDependents(ce, name))
       throw new Error(
-        `withValues(): the body of a function applies "${name}" as a function, and a value would change that body for good. Declare "${name}" first`
+        `withValues(): the body of a function applies \`${name}\` as a function, and a value would change that body for good. Declare \`${name}\` first`
       );
     const input = values[name];
     if (
@@ -4547,7 +4550,7 @@ export function withBindingValuesFn<T>(
       adoptsForeignEngineObject([input as Expression], ce)
     )
       throw new Error(
-        `object-foreign-engine: cannot assign an object that belongs to a different engine to "${name}"`
+        `object-foreign-engine: cannot assign an object that belongs to a different engine to \`${name}\``
       );
     saved.push({
       name,
@@ -4603,7 +4606,7 @@ function runWithBindingValues<T>(
       const value = assignValueAsValue(ce, input);
       if (value === undefined)
         throw new Error(
-          `withValues(): the value of "${name}" is a function. withValues() gives a value to a variable only`
+          `withValues(): the value of \`${name}\` is a function. withValues() gives a value to a variable only`
         );
       const verdict = assertAssignableValueDef(ce, name, def, value);
       writes.push({ name, def, value, verdict });
@@ -5039,17 +5042,17 @@ function assumptionRefusalError(
 ): TypeCompatibilityError {
   const because =
     fact !== undefined
-      ? `the assumption in force "${fact.toString()}"`
-      : `the assumptions in force, which require the type "${requirement}"`;
+      ? `the assumption in force \`${fact.toString()}\``
+      : `the assumptions in force, which require the type \`${requirement}\``;
   return new TypeCompatibilityError(
     id,
     requirement,
     value.type,
     'value',
     [
-      `Symbol "${id}"`,
-      `The value "${value.toString()}" is refused by ${because}`,
-      `Use forget("${id}") to lift the assumptions about "${id}"`,
+      `Symbol \`${id}\``,
+      `The value \`${value.toString()}\` is refused by ${because}`,
+      `Use \`forget("${id}")\` to lift the assumptions about \`${id}\``,
     ].join('\n|   ')
   );
 }
@@ -5078,7 +5081,7 @@ export function assertDeclarationName(
       const boxed = ce.symbol(id);
       if (isSymbol(boxed) && boxed.symbol === id)
         throw Error(
-          `Cannot declare "${id}" in the global scope: it is a library constant (declare it in a nested scope)`
+          `Cannot declare \`${id}\` in the global scope: it is a library constant (declare it in a nested scope)`
         );
     }
   }
@@ -5642,8 +5645,8 @@ function assertFunctionLiteralArity(
 
   throw new Error(
     [
-      `Symbol "${id}"`,
-      `The function literal "${literal.toString()}" takes ${literalArity} parameter(s), but the declared signature "${declaredDisplay}" accepts ${accepted}`,
+      `Symbol \`${id}\``,
+      `The function literal \`${literal.toString()}\` takes ${literalArity} parameter(s), but the declared signature \`${declaredDisplay}\` accepts ${accepted}`,
     ].join('\n|   ')
   );
 }
@@ -5923,17 +5926,17 @@ function assertBodyResultNotDisjoint(
   if (!provablyDisjoint(own, declared)) return;
   const ce = literal.engine;
   const reason =
-    `its body computes a value of type "${typeToString(own)}", ` +
-    `which has no value in common with the declared result "${typeToString(declared)}"`;
+    `its body computes a value of type \`${typeToString(own)}\`, ` +
+    `which has no value in common with the declared result \`${typeToString(declared)}\``;
   throw new TypeCompatibilityError(
     symbol,
     ce.type(declaredType),
     literal.type,
     'value',
     [
-      `Symbol "${symbol}"`,
-      `The value "${literal.toString()}" of type "${literal.type}" is not compatible with the type "${ce.type(declaredType)}"`,
-      `The body of "${symbol}" computes a value of type "${typeToString(own)}", which has no value in common with the declared result "${typeToString(declared)}"`,
+      `Symbol \`${symbol}\``,
+      `The value \`${literal.toString()}\` of type \`${literal.type}\` is not compatible with the type \`${ce.type(declaredType)}\``,
+      `The body of \`${symbol}\` computes a value of type \`${typeToString(own)}\`, which has no value in common with the declared result \`${typeToString(declared)}\``,
     ].join('\n|   '),
     reason
   );

@@ -443,7 +443,7 @@ export function symbolicInputsRead(
         kind: 'correctness',
         binding: name,
         message:
-          `Could not compile: the name "${name}" of the \`${option}\` option ` +
+          `Could not compile: the name \`${name}\` of the \`${option}\` option ` +
           `is a function, which compiled code cannot take as an input.`,
       });
   }
@@ -460,7 +460,7 @@ export function symbolicInputsRead(
       kind: 'correctness',
       binding: name,
       message:
-        `Could not compile: the name "${name}" of the \`${option}\` option ` +
+        `Could not compile: the name \`${name}\` of the \`${option}\` option ` +
         (v.isConstant
           ? `is a constant.`
           : holdsFunction

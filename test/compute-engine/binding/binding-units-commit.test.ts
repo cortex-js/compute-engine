@@ -416,7 +416,7 @@ describe('RULE 13: trials and rollback frames', () => {
     const ce = engine();
     ce.declareType('GroupDescriptor', 'integer', { alias: true });
     expect(() => loadGroupTheory(ce)).toThrow(
-      'The type "GroupDescriptor" is already defined'
+      'The type `GroupDescriptor` is already defined'
     );
     expect(ce.lookupDefinition('GroupOrder')).toBeUndefined();
     expect(ce.lookupDefinition('Permutation')).toBeUndefined();
@@ -432,7 +432,7 @@ describe('RULE 13: trials and rollback frames', () => {
     const ce = engine();
     ce.declare('GroupDescriptor', 'integer');
     expect(() => loadGroupTheory(ce)).toThrow(
-      'The symbol "GroupDescriptor" is already declared in the current scope: a type declaration also declares a value constructor of the same name'
+      'The symbol `GroupDescriptor` is already declared in the current scope: a type declaration also declares a value constructor of the same name'
     );
     expect(ce._typeRegistry['Permutation']).toBeUndefined();
     expect(ce._typeRegistry['PermutationGroup']).toBeUndefined();

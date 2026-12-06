@@ -5536,7 +5536,7 @@ function declareProtocolStatement(
         return ce.error(
           [
             'invalid-protocol-declaration',
-            `The protocol "${name}" declares the member "${member}" twice`,
+            `The protocol \`${name}\` declares the member \`${member}\` twice`,
           ],
           name
         );
@@ -5744,7 +5744,7 @@ function declareConformanceStatement(
         return ce.error(
           [
             'invalid-protocol-declaration',
-            `The implementation of "${target}" declares the member "${member}" twice`,
+            `The implementation of \`${target}\` declares the member \`${member}\` twice`,
           ],
           target
         );
@@ -9921,7 +9921,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce.error(
             [
               'polytype-comparison-unsupported',
-              'a quantified ("where") type cannot be compared with Subtype',
+              'a quantified (`where`) type cannot be compared with `Subtype`',
             ],
             (isPolytype(pa) ? a : b).toString()
           );
@@ -9996,7 +9996,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce.error(
             [
               'polytype-comparison-unsupported',
-              'a quantified ("where") type cannot be the target of a type test',
+              'a quantified (`where`) type cannot be the target of a type test',
             ],
             tv.toString()
           );
@@ -10067,7 +10067,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (!isString(pv)) return undefined;
           if (ce._protocolRegistry[pv.string] === undefined)
             return ce.error(
-              ['unknown-protocol', `there is no protocol named "${pv.string}"`],
+              [
+                'unknown-protocol',
+                `there is no protocol named \`${pv.string}\``,
+              ],
               p.toString()
             );
           names.push(pv.string);
@@ -10100,7 +10103,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             return ce.error(
               [
                 'polytype-comparison-unsupported',
-                'a quantified ("where") type cannot be tested for conformance',
+                'a quantified (`where`) type cannot be tested for conformance',
               ],
               v.toString()
             );
@@ -15980,12 +15983,12 @@ function* assignSteps(
         [
           'ambiguous-assignment',
           `Assigning a function literal to the subscripted name ` +
-            `"${seqName}_${subscript.toString()}" is ambiguous. To ` +
-            `define a function named "${seqName}_${subscript.toString()}", ` +
-            `write "${seqName}_${subscript.toString()}(…) := ⟨body⟩". To ` +
+            `\`${seqName}_${subscript.toString()}\` is ambiguous. To ` +
+            `define a function named \`${seqName}_${subscript.toString()}\`, ` +
+            `write \`${seqName}_${subscript.toString()}(…) := ⟨body⟩\`. To ` +
             `define a family of functions indexed by ` +
-            `"${subscript.toString()}", assign an expression in ` +
-            `"${subscript.toString()}" instead of a function literal.`,
+            `\`${subscript.toString()}\`, assign an expression in ` +
+            `\`${subscript.toString()}\` instead of a function literal.`,
         ],
         op2.toString()
       );
@@ -17042,7 +17045,7 @@ function* declareValueSteps(
         installParameterDefaults(
           ce,
           existingValueDef.value,
-          `Symbol "${symbolName}"`,
+          `Symbol \`${symbolName}\``,
           ce.type(type!).type
         );
       // Upgrade the existing auto-declared binding in place.

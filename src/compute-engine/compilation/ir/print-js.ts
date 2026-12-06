@@ -1434,7 +1434,7 @@ function hostCaller(
       if (isSymbol(value, 'True')) return true;
       if (isSymbol(value, 'False')) return false;
       throw new TypeError(
-        `The function "${h.name}" of the host gives ${value.toString()}, ` +
+        `The function \`${h.name}\` of the host gives ${value.toString()}, ` +
           `not a boolean.`
       );
     }
@@ -1478,7 +1478,7 @@ export function readAssigned(
   | (number | boolean)[][] {
   const v = x.definition.value;
   if (x.array !== undefined) {
-    arrayEntryCheck(ce, x.array, `The variable "${x.name}"`)(v);
+    arrayEntryCheck(ce, x.array, `The variable \`${x.name}\``)(v);
     if (fetch) syncArray(v);
     return v!;
   }
@@ -1523,7 +1523,7 @@ export function readAssigned(
       ? 'list of values'
       : 'value';
   throw new TypeError(
-    `The variable "${x.name}" that the compiled function assigns holds ` +
+    `The variable \`${x.name}\` that the compiled function assigns holds ` +
       `${v === undefined ? 'no value' : v.toString()}, not a ` +
       `${what} of the lane ${x.lane}.`
   );

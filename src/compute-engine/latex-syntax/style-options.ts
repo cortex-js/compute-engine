@@ -40,10 +40,10 @@ export function validateStyleOptions(options: object): void {
     if (typeof value !== 'string') continue;
     if (!STYLE_OPTIONS[key].includes(value))
       throw new Error(
-        `Invalid value "${value}" for the LaTeX serialization option "${key}". Expected a function, or one of: ${STYLE_OPTIONS[
+        `Invalid value \`"${value}"\` for the LaTeX serialization option \`${key}\`. Expected a function, or one of: ${STYLE_OPTIONS[
           key
         ]
-          .map((x) => `"${x}"`)
+          .map((x) => `\`"${x}"\``)
           .join(', ')}`
       );
   }

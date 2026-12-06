@@ -671,7 +671,7 @@ describe('IR slice: complex inputs through compile()', () => {
     expect(r.run({ Z: 3, x: 2 })).toBe(6);
     expect(r.run({ Z: { re: 1, im: 1 }, x: 2 })).toEqual({ re: 2, im: 2 });
     expect(() => r.run({ Z: 1, x: { re: 1, im: 1 } })).toThrow(
-      /"x" was compiled as a real number/
+      /`x` was compiled as a real number/
     );
     expect(r.mode).toBe('strict');
   });

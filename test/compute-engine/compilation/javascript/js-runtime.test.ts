@@ -344,7 +344,7 @@ describe('load() applies the input conversions of run()', () => {
     expect(result.success).toBe(true);
     const vars = { L: new Float64Array([1, 2, 3]) };
     const refusal =
-      /"L" is compiled as a JavaScript array, and compiled code does not accept a typed array/;
+      /`L` is compiled as a JavaScript array, and compiled code does not accept a typed array/;
     expect(() => result.run!(vars as any)).toThrow(refusal);
     expect(() => createJavaScriptRuntime().load(result)(vars)).toThrow(refusal);
   });

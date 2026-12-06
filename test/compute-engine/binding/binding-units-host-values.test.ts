@@ -40,7 +40,7 @@ describe('withValues() for a free name', () => {
     const ce = engine();
     ce.parse('f(t) := a(t+1)').evaluate();
     const before = ce.parse('f(1)').evaluate().toString();
-    expect(() => ce.withValues({ a: 2 }, () => 0)).toThrow(/Declare "a"/);
+    expect(() => ce.withValues({ a: 2 }, () => 0)).toThrow(/Declare `a`/);
     expect(ce.lookupDefinition('a')).toBeUndefined();
     expect(ce.parse('f(1)').evaluate().toString()).toBe(before);
   });

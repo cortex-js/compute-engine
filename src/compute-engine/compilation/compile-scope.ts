@@ -356,7 +356,7 @@ export function compilationScope(
     kind: 'correctness',
     binding: first,
     message:
-      `Could not compile: the name "${first}" is read from scopes that ` +
+      `Could not compile: the name \`${first}\` is read from scopes that ` +
       `give it different definitions (the expression was built from ` +
       `operands boxed in different scopes). Box the expression in one ` +
       `scope, or bind it again in the current scope with \`ce.rebind()\`.`,

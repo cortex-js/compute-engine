@@ -77,7 +77,7 @@ import { decline, type Fn, type Lowering } from './lower-context.js';
 const ENCLOSURE: KindTypeNames = { has: (name) => name === 'enclosure' };
 
 /** The kind, as the messages of a decline name it. */
-const KIND = "the kind type 'enclosure'";
+const KIND = 'the kind type `enclosure`';
 
 /** The IR type of an input of the engine type `t` that may be an enclosure:
  *  a scalar `real` when `t` has an `enclosure` arm and its other arms are

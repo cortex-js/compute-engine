@@ -280,7 +280,7 @@ function readK(t: real) -> real { kc + t }`
             fallback: false,
             inputs: { [name]: type },
           } as never)
-        ).toThrow(`the name "${name}" of the \`inputs\` option is a constant.`);
+        ).toThrow(`the name \`${name}\` of the \`inputs\` option is a constant.`);
     // A constant raster on javascript, where it is not an input.
     const raster = engine('board.get(a, b)', (ce) => ({
       ...value(ce),
@@ -291,7 +291,7 @@ function readK(t: real) -> real { kc + t }`
         fallback: false,
         inputs: { board: 'Raster' },
       } as never)
-    ).toThrow('the name "board" of the `inputs` option is a constant.');
+    ).toThrow('the name `board` of the `inputs` option is a constant.');
   });
 
   test('declines without the inputs option: its value is never folded', () => {

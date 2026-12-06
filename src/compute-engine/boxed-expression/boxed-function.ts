@@ -2145,7 +2145,7 @@ export class BoxedFunction
       // never see, so the restriction is checked here, not documented away.
       if (operator !== 'List')
         throw new Error(
-          `A numeric store is only valid on a "List", not on "${operator}"`
+          `A numeric store is only valid on a \`List\`, not on \`${operator}\``
         );
       if (ops !== undefined)
         throw new Error(
@@ -2154,7 +2154,9 @@ export class BoxedFunction
       if (!Object.isFrozen(store))
         throw new Error('A numeric store must be frozen');
     } else if (ops === undefined) {
-      throw new Error(`"${operator}" has neither operands nor a numeric store`);
+      throw new Error(
+        `\`${operator}\` has neither operands nor a numeric store`
+      );
     }
     this._numericStore = store;
     this._numericStoreFloats =
@@ -2644,7 +2646,7 @@ export class BoxedFunction
           const fresh = applicationEffects(this);
           if (!sameComputedEffects(this._effects.value, fresh))
             throw new Error(
-              `CE_EFFECTS_PARANOID: stale effects served for "${this._operator}": ` +
+              `CE_EFFECTS_PARANOID: stale effects served for \`${this._operator}\`: ` +
                 `cached ${JSON.stringify(this._effects.value)} vs fresh ${JSON.stringify(fresh)}`
             );
         } finally {
@@ -5402,7 +5404,7 @@ export class BoxedFunction
       ).toString();
       if (a !== b)
         throw new Error(
-          `CE_TYPE_PARANOID: outdated type served for "${this._operator}": ` +
+          `CE_TYPE_PARANOID: outdated type served for \`${this._operator}\`: ` +
             `cached ${a} vs fresh ${b}`
         );
     } finally {
@@ -8656,7 +8658,7 @@ export class BoxedFunction
     // must be backed by an evaluation that actually produced the collection.
     console.assert(
       can !== true || (evaluated !== this && evaluated.isCollection),
-      `canEnumerate for "${this.operator}" answered true but evaluate() declined`
+      `canEnumerate for \`${this.operator}\` answered true but evaluate() declined`
     );
     // Evaluation may DECLINE into an equal-but-distinct instance; delegating
     // to another handler-less function expression would re-enter this
@@ -13123,7 +13125,7 @@ function exactJumpLazyBroadcastOperands(
 /**
  * Record the element-wise application on the errors a LAMBDA broadcast
  * produced, so a failure that only happened because the argument was a
- * collection says so (`while applying 'skipWs' element-wise over 4 elements
+ * collection says so (`while applying `skipWs` element-wise over 4 elements
  * (element 2)`). Returns `results` untouched when every element succeeded.
  *
  * Cost on the happy path is a single `isValid` read per element — the value

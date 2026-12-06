@@ -164,7 +164,7 @@ describe('A CALL BETWEEN THE DECLARED SIGNATURE AND THE DEFINITION', () => {
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]).toContain('incompatible-type');
     expect(diagnostics[0]).toContain(
-      'its body computes a value of type "string"'
+      'its body computes a value of type `string`'
     );
   });
 

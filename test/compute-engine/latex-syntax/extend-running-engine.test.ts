@@ -257,7 +257,7 @@ describe('ce.loadLibrary()', () => {
     expect(
       errorOf(() => ce.loadLibrary({ name: 'b', requires: ['residues'] }))
     ).toBe(
-      `Library "b" requires "residues", which is not loaded. Load "residues" first.`
+      `Library \`b\` requires \`residues\`, which is not loaded. Load \`residues\` first.`
     );
     expect(
       errorOf(() =>
@@ -266,20 +266,20 @@ describe('ce.loadLibrary()', () => {
         )
       )
     ).toBe(
-      `Cannot load the standard library "units" after the engine is constructed: use the "libraries" constructor option`
+      `Cannot load the standard library \`units\` after the engine is constructed: use the \`libraries\` constructor option`
     );
     expect(errorOf(() => ce.loadLibrary({ name: 'arithmetic' }))).toBe(
-      `A library named "arithmetic" is already loaded`
+      `A library named \`arithmetic\` is already loaded`
     );
     expect(
       errorOf(() => ce.loadLibrary('residues' as unknown as LibraryDefinition))
     ).toBe(
-      `Invalid library definition: expected an object with at least a "name" field`
+      `Invalid library definition: expected an object with at least a \`name\` field`
     );
 
     ce.loadLibrary(RESIDUES);
     expect(errorOf(() => ce.loadLibrary(RESIDUES))).toBe(
-      `A library named "residues" is already loaded`
+      `A library named \`residues\` is already loaded`
     );
     expect(
       errorOf(() =>
@@ -288,7 +288,7 @@ describe('ce.loadLibrary()', () => {
           definitions: { Sq: { evaluate: ['Function', 'x', 'x'] } },
         })
       )
-    ).toBe(`Library "other": "Sq" is already defined by library "residues"`);
+    ).toBe(`Library \`other\`: \`Sq\` is already defined by library \`residues\``);
 
     ce.declare('h', 'real');
     expect(
@@ -301,7 +301,7 @@ describe('ce.loadLibrary()', () => {
           ],
         })
       )
-    ).toBe(`Library "partial": "h" is already declared in the global scope`);
+    ).toBe(`Library \`partial\`: \`h\` is already declared in the global scope`);
     // The check runs before any definition is declared
     expect(ce.lookupDefinition('Fresh')).toBeUndefined();
     expect(ce.libraryOf('Fresh')).toBeUndefined();
@@ -316,7 +316,7 @@ describe('ce.loadLibrary()', () => {
           ],
         })
       )
-    ).toBe(`Library "twice" defines "T" more than once`);
+    ).toBe(`Library \`twice\` defines \`T\` more than once`);
     expect(ce.lookupDefinition('T')).toBeUndefined();
   });
 
@@ -332,7 +332,7 @@ describe('ce.loadLibrary()', () => {
           definitions: { Sq: { evaluate: ['Function', 'x', 'x'] } },
         })
       )
-    ).toBe(`Library "other": "Sq" is already declared in the global scope`);
+    ).toBe(`Library \`other\`: \`Sq\` is already declared in the global scope`);
     expect(ce.box(['Sq', 3]).evaluate().toString()).toBe('9');
   });
 
@@ -346,7 +346,7 @@ describe('ce.loadLibrary()', () => {
       },
     } as unknown as LibraryDefinition;
     expect(errorOf(() => ce.loadLibrary(bad))).toBe(
-      `Operator Definition "Bb": unexpected key "bogus"`
+      `Operator Definition \`Bb\`: unexpected key \`bogus\``
     );
     // The definition declared before the rejected one is removed
     expect(ce.libraryOf('Aa')).toBeUndefined();
@@ -384,7 +384,7 @@ describe('ce.loadLibrary()', () => {
       },
     });
     expect(ce.box(['LoadDuringEvaluation']).evaluate().json).toBe(0);
-    expect(message).toBe(`Operator Definition "Bb": unexpected key "bogus"`);
+    expect(message).toBe(`Operator Definition \`Bb\`: unexpected key \`bogus\``);
     expect(ce.lookupDefinition('Aa')).toBeUndefined();
     expect(ce.libraryOf('Aa')).toBeUndefined();
     ce.loadLibrary(RESIDUES);
@@ -401,7 +401,7 @@ describe('ce.loadLibrary()', () => {
           Bb: { signature: '(number) -> number', bogus: 1 },
         },
       } as unknown as LibraryDefinition)
-    ).toThrow(`Operator Definition "Bb": unexpected key "bogus"`);
+    ).toThrow(`Operator Definition \`Bb\`: unexpected key \`bogus\``);
     expect(ce.lookupDefinition('Hh')).toBeUndefined();
     expect(
       (ce as unknown as { _typeRegistry: Record<string, unknown> })
@@ -414,7 +414,7 @@ describe('ce.loadLibrary()', () => {
     expect(
       errorOf(() => ce.loadLibrary({ name: 'z', requires: ['arithmetic'] }))
     ).toBe(
-      `Library "z" requires the standard library "arithmetic", which is not loaded. A standard library cannot be loaded after the engine is constructed: select "arithmetic" with the "libraries" constructor option.`
+      `Library \`z\` requires the standard library \`arithmetic\`, which is not loaded. A standard library cannot be loaded after the engine is constructed: select \`arithmetic\` with the \`libraries\` constructor option.`
     );
   });
 

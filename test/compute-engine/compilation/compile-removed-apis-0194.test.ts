@@ -27,13 +27,13 @@ describe('the compile options that 0.194.0 removed', () => {
       for (const to of ['javascript', 'glsl', 'interval-js'])
         expect(() =>
           compile(ce.parse('x + 1'), { to, [name]: value } as never)
-        ).toThrow(`The compilation option "${name}" was removed in 0.194.0`);
+        ).toThrow(`The compilation option \`${name}\` was removed in 0.194.0`);
     });
 
     test(`canCompile() answers ok: false on \`${name}\``, () => {
       const r = canCompile(ce.parse('x + 1'), { [name]: value } as never);
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.diagnostic.message).toContain(`"${name}"`);
+      if (!r.ok) expect(r.diagnostic.message).toContain(`\`${name}\``);
     });
   }
 
@@ -60,7 +60,7 @@ describe('the definition keys that 0.194.0 removed', () => {
           signature: '(real) -> real',
           [key]: key === 'compileHelpers' ? {} : true,
         } as never)
-      ).toThrow(`the key "${key}" was removed in 0.194.0`);
+      ).toThrow(`the key \`${key}\` was removed in 0.194.0`);
     });
   }
 
@@ -71,7 +71,7 @@ describe('the definition keys that 0.194.0 removed', () => {
         signature: '(integer, integer) -> residue',
         arithmetic: { compile: {} },
       } as never)
-    ).toThrow('the key "arithmetic.compile" was removed in 0.194.0');
+    ).toThrow('the key `arithmetic.compile` was removed in 0.194.0');
   });
 });
 

@@ -509,7 +509,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (!isValidSymbol(name))
       console.assert(
         false,
-        `Invalid symbol "${name}": ${validateSymbol(name)}`
+        `Invalid symbol \`${name}\`: ${validateSymbol(name)}`
       );
     this._id = name;
     this.#def = options?.def;
@@ -1489,7 +1489,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         !isBeingDefined(this.engine, this._id)
       )
         throw new Error(
-          `CE_TYPE_PARANOID: outdated resolution served for free name "${this._id}"`
+          `CE_TYPE_PARANOID: outdated resolution served for free name \`${this._id}\``
         );
     }
     if (
@@ -1521,7 +1521,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         !isBeingDefined(this.engine, this._id)
       )
         throw new Error(
-          `CE_TYPE_PARANOID: outdated resolution served for name "${this._id}"`
+          `CE_TYPE_PARANOID: outdated resolution served for name \`${this._id}\``
         );
       return cached.def;
     }
@@ -1652,7 +1652,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         onChain = true;
         break;
       }
-    if (!onChain) throw new Error(`Unknown symbol "${this._id}"`);
+    if (!onChain) throw new Error(`Unknown symbol \`${this._id}\``);
     let found = freeNameBindingAndScope(
       ce,
       this._id,
@@ -2260,7 +2260,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // writing a constant throws — for a lambda value as much as for `0`.
     if (isValueDef(symbolDef) && symbolDef.value.isConstant)
       throw new Error(
-        `The value of the constant "${this._id}" cannot be changed`
+        `The value of the constant \`${this._id}\` cannot be changed`
       );
 
     if (v?.type.matches('function')) {
@@ -2347,7 +2347,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (this._isFreeName) {
       if (this._id[0] === '_')
         throw new Error(
-          `The type of the wildcard "${this._id}" cannot be changed`
+          `The type of the wildcard \`${this._id}\` cannot be changed`
         );
       this._hostWrite((target) => {
         target.type = t;
@@ -2355,13 +2355,15 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       return;
     }
     if (!this._def)
-      throw new Error(`Cannot set type of non-canonical symbol "${this._id}"`);
+      throw new Error(
+        `Cannot set type of non-canonical symbol \`${this._id}\``
+      );
     // Refuse a retype of a sealed binding before any state changes below.
     assertWritableImport(this._id, this._def, 'definition');
 
     if (this._id[0] === '_')
       throw new Error(
-        `The type of the wildcard "${this._id}" cannot be changed`
+        `The type of the wildcard \`${this._id}\` cannot be changed`
       );
 
     const newType = this.engine.type(t).type;
@@ -2374,8 +2376,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     checkParameterDefaultsUnboxed(
       this.engine,
       newType === 'function' || isSignatureType(newType)
-        ? `Operator Definition "${this._id}"`
-        : `Symbol "${this._id}"`,
+        ? `Operator Definition \`${this._id}\``
+        : `Symbol \`${this._id}\``,
       newType
     );
 
@@ -2428,7 +2430,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         installParameterDefaults(
           this.engine,
           symbolDef.operator,
-          `Operator Definition "${this._id}"`,
+          `Operator Definition \`${this._id}\``,
           signature.type
         );
         symbolDef.operator._setSignature(() => signature);
@@ -2445,7 +2447,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         // `Assign` to `k` was accepted.
         if (symbolDef.value.isConstant)
           throw new Error(
-            `The type of the constant "${this._id}" cannot be changed`
+            `The type of the constant \`${this._id}\` cannot be changed`
           );
         // only legacy advance is `updateDef`'s internal G, emitted there as
         // `binding-repair`), so the event must carry a zero parity mask —
@@ -2477,7 +2479,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         installParameterDefaults(
           this.engine,
           symbolDef.value,
-          `Symbol "${this._id}"`,
+          `Symbol \`${this._id}\``,
           t as Type
         );
         const before = containsSignatureArm(symbolDef.value.type?.type);

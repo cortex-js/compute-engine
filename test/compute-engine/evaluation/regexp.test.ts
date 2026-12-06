@@ -505,7 +505,7 @@ describe('a bad flag SET is reported against the flags', () => {
   test('a repeated flag and the u/v combination each say what is wrong', () => {
     // The host rejects both. Letting them reach it surfaced "not a valid
     // regular expression" — blaming the PATTERN for a bad flag.
-    expect(ce.box(RE('a', 'ii')).toString()).toContain("the flag 'i' is repeated");
+    expect(ce.box(RE('a', 'ii')).toString()).toContain('the flag `i` is repeated');
     expect(ce.box(RE('a', 'uv')).toString()).toContain('alternative Unicode modes');
     // A legitimate combination is untouched.
     expect(ce.box(RE('a', 'im')).type.toString()).toBe('regexp');

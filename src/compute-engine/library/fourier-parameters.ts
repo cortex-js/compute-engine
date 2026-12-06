@@ -34,7 +34,7 @@ export function fourierParameters(
     return fail('the options argument must be a dictionary');
   let result = DEFAULT_PARAMETERS;
   for (const [key, value] of options.entries) {
-    if (key !== 'parameters') return fail(`unknown option "${key}"`);
+    if (key !== 'parameters') return fail(`unknown option \`${key}\``);
     const parts =
       isFunction(value, 'List') ||
       isFunction(value, 'Tuple') ||
@@ -52,7 +52,7 @@ export function fourierParameters(
       (b.re !== 1 && b.re !== -1)
     )
       return fail(
-        'the "parameters" option must be a pair (a, b) of a real number a and b = 1 or -1'
+        'the `parameters` option must be a pair (a, b) of a real number a and b = 1 or -1'
       );
     result = { a: a.re, b: b.re as 1 | -1 };
   }

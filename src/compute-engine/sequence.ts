@@ -1433,7 +1433,7 @@ export function validateSequenceDefinition(
   if (!def.base || Object.keys(def.base).length === 0) {
     return {
       valid: false,
-      error: `Sequence "${name}" requires at least one base case`,
+      error: `Sequence \`${name}\` requires at least one base case`,
     };
   }
 
@@ -1441,7 +1441,7 @@ export function validateSequenceDefinition(
   if (!def.recurrence) {
     return {
       valid: false,
-      error: `Sequence "${name}" requires a recurrence relation`,
+      error: `Sequence \`${name}\` requires a recurrence relation`,
     };
   }
 
@@ -1454,7 +1454,7 @@ export function validateSequenceDefinition(
   if (!recurrence.isValid) {
     return {
       valid: false,
-      error: `Invalid recurrence for "${name}": expression contains errors`,
+      error: `Invalid recurrence for \`${name}\`: expression contains errors`,
     };
   }
 

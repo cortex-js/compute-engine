@@ -7036,12 +7036,12 @@ export function defaultCollectionHandlers(
 
   if (!def.count || !def.iterator)
     throw new Error(
-      'A collection must have at least an "iterator" and a "count" handler'
+      'A collection must have at least an `iterator` and a `count` handler'
     );
 
   if (def.indexWhere && def.at === undefined) {
     throw new Error(
-      'A collection with an "indexWhere" handler must also have an "at" handler'
+      'A collection with an `indexWhere` handler must also have an `at` handler'
     );
   }
 

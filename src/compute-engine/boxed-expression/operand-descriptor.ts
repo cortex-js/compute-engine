@@ -1167,7 +1167,7 @@ function reportAxisMovement(
       moved.push('scratch-scopes');
     if (moved.length > 0)
       throw new Error(
-        `The type handler of "${operator}" ${PURITY_VIOLATION_MARK} ` +
+        `The type handler of \`${operator}\` ${PURITY_VIOLATION_MARK} ` +
           `(moved: ${moved.join(', ')}). A type handler must not declare, ` +
           `canonicalize, or evaluate anything.`
       );

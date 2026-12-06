@@ -90,7 +90,7 @@ export function validateDisplayDigits(d: unknown): DisplayDigits | undefined {
       return { fractional: Math.round(v.fractional) };
   }
   throw new Error(
-    `Invalid \`digits\` option: ${JSON.stringify(d)}. Expected 'auto', 'max', { significant: n } with n ≥ 1, or { fractional: n } with n ≥ 0.`
+    `Invalid \`digits\` option: ${JSON.stringify(d)}. Expected \`"auto"\`, \`"max"\`, { significant: n } with n ≥ 1, or { fractional: n } with n ≥ 0.`
   );
 }
 

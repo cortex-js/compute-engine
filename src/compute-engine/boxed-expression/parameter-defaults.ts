@@ -682,7 +682,7 @@ function checkParameterDefault(
 ): void {
   const d = param.default!;
   const paramName =
-    param.name !== undefined ? `"${param.name}"` : `at position ${index + 1}`;
+    param.name !== undefined ? `\`${param.name}\`` : `at position ${index + 1}`;
   const display = parameterDefaultToString(d);
   if (d.kind === 'symbol') {
     if (!isConstantSymbolDefault(ce, d.name, param.type))
@@ -704,7 +704,7 @@ function checkParameterDefault(
   }
   if (!boxParameterDefault(ce, d).type.matches(param.type))
     throw new Error(
-      `${subject}: the default value ${display} of the parameter ${paramName} does not match its type "${typeToString(param.type)}"`
+      `${subject}: the default value ${display} of the parameter ${paramName} does not match its type \`${typeToString(param.type)}\``
     );
 }
 
@@ -803,8 +803,8 @@ export function checkParameterDefaultsUnboxed(
  * declaration of `def` when {@link inDeclaringScope} gives one for its
  * name, else in the current scope.
  *
- * `subject` starts the error messages (`Operator Definition "F"`,
- * `Symbol "g"`).
+ * `subject` starts the error messages (``Operator Definition `F` ``,
+ * ``Symbol `g` ``).
  */
 export function installParameterDefaults(
   ce: ComputeEngine,

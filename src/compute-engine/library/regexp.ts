@@ -530,7 +530,7 @@ export const REGEXP_LIBRARY: SymbolDefinitions = {
       for (const f of flagText) {
         if (seen.has(f))
           return ce.error(
-            ['invalid-value', `the flag '${f}' is repeated`],
+            ['invalid-value', `the flag \`${f}\` is repeated`],
             flags!.toString()
           );
         seen.add(f);
@@ -539,7 +539,7 @@ export const REGEXP_LIBRARY: SymbolDefinitions = {
         return ce.error(
           [
             'invalid-value',
-            "'u' and 'v' are alternative Unicode modes and cannot be combined",
+            '`u` and `v` are alternative Unicode modes and cannot be combined',
           ],
           flags!.toString()
         );
@@ -549,8 +549,8 @@ export const REGEXP_LIBRARY: SymbolDefinitions = {
           // "unknown flag" would be a misleading diagnostic.
           const why =
             f === 'g' || f === 'y'
-              ? `the '${f}' flag carries mutable match state and is not allowed on a value; use StringMatchAll`
-              : `unknown regular-expression flag '${f}'`;
+              ? `the \`${f}\` flag carries mutable match state and is not allowed on a value; use \`StringMatchAll\``
+              : `unknown regular-expression flag \`${f}\``;
           return ce.error(['invalid-value', why], flags!.toString());
         }
       }

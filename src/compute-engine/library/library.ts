@@ -351,7 +351,7 @@ export function sortLibraries(libs: LibraryDefinition[]): LibraryDefinition[] {
   const byName = new Map<string, LibraryDefinition>();
   for (const lib of libs) {
     if (byName.has(lib.name))
-      throw new Error(`Duplicate library name: "${lib.name}"`);
+      throw new Error(`Duplicate library name: \`${lib.name}\``);
     byName.set(lib.name, lib);
   }
 
@@ -359,7 +359,7 @@ export function sortLibraries(libs: LibraryDefinition[]): LibraryDefinition[] {
     for (const req of lib.requires ?? []) {
       if (!byName.has(req))
         throw new Error(
-          `Library "${lib.name}" requires "${req}", which is not available`
+          `Library \`${lib.name}\` requires \`${req}\`, which is not available`
         );
     }
   }
@@ -409,7 +409,7 @@ export function getStandardLibrary(
   const selected = new Set<LibraryDefinition>();
   const add = (name: string): void => {
     const lib = STANDARD_LIBRARIES.find((l) => l.name === name);
-    if (!lib) throw new Error(`Unknown library category "${name}"`);
+    if (!lib) throw new Error(`Unknown library category \`${name}\``);
     if (selected.has(lib)) return;
     selected.add(lib);
     for (const req of lib.requires ?? []) add(req);
@@ -422,7 +422,9 @@ export function getStandardLibrary(
 function validateDefinitionName(name: string): string {
   name = name.normalize();
   if (isValidSymbol(name)) return name;
-  throw new Error(`Invalid definition name "${name}": ${validateSymbol(name)}`); // @todo: cause
+  throw new Error(
+    `Invalid definition name \`${name}\`: ${validateSymbol(name)}`
+  ); // @todo: cause
 }
 
 /**
@@ -546,7 +548,7 @@ function deferredOperatorBinding(
     get(): BoxedOperatorDefinition {
       if (building)
         throw new Error(
-          `The library definition of "${name}" was read while it was built`
+          `The library definition of \`${name}\` was read while it was built`
         );
       building = true;
       let operator: BoxedOperatorDefinition;
@@ -611,7 +613,7 @@ export function setSymbolDefinitions(
         try {
           if (bindings.has(name))
             throw new Error(
-              `Duplicate operator definition: "${name}"\n${JSON.stringify(
+              `Duplicate operator definition: \`${name}\`\n${JSON.stringify(
                 bindings.get(name)!,
                 undefined,
                 4
@@ -655,7 +657,7 @@ export function setSymbolDefinitions(
       } else if (isValidValueDef(entry)) {
         try {
           if (bindings.has(name))
-            throw new Error(`The symbol "${name}" is already defined`);
+            throw new Error(`The symbol \`${name}\` is already defined`);
 
           bindings.set(name, {
             value: new _BoxedValueDefinition(engine, name, entry, {
@@ -665,7 +667,7 @@ export function setSymbolDefinitions(
         } catch (e) {
           console.error(
             [
-              `\nError in value definition of "${name}"`,
+              `\nError in value definition of \`${name}\``,
               '',
               JSON.stringify(entry, undefined, 4),
               '',
@@ -685,7 +687,7 @@ export function setSymbolDefinitions(
     } catch (e) {
       console.error(
         [
-          `\nError in definition of "${name}"`,
+          `\nError in definition of \`${name}\``,
           '',
           JSON.stringify(entry, undefined, 4),
           '',

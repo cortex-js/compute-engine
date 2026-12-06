@@ -49,7 +49,7 @@ export class ReadOnlyImportError extends Error {
   /** The imported name. */
   readonly importName: string;
   constructor(importName: string) {
-    super(`Cannot write "${importName}": it is an imported name`);
+    super(`Cannot write \`${importName}\`: it is an imported name`);
     this.name = 'ReadOnlyImportError';
     this.importName = importName;
   }
@@ -96,12 +96,12 @@ export function bindImport(
     source.scope.bindings.get(sourceName);
   if (def === undefined)
     throw new Error(
-      `Cannot import "${sourceName}": the source scope has no binding of that name`
+      `Cannot import \`${sourceName}\`: the source scope has no binding of that name`
     );
   const replaced = scope.bindings.get(name);
   if (replaced !== undefined && !isImportView(scope, name))
     throw new Error(
-      `Cannot import "${name}": the scope already declares that name`
+      `Cannot import \`${name}\`: the scope already declares that name`
     );
   if (replaced === def) return;
   const shadowsCallable = defIsCallableShaped(lookup(name, scope));

@@ -26,7 +26,7 @@ export class ConstantAssignmentError extends Error {
    * `noteConstantAssignmentSite()` while the error goes out of the node. */
   sourceOffsets: [start: number, end: number] | undefined = undefined;
   constructor(constantName: string) {
-    super(`Cannot assign a value to the constant "${constantName}"`);
+    super(`Cannot assign a value to the constant \`${constantName}\``);
     this.name = 'ConstantAssignmentError';
     this.constantName = constantName;
   }

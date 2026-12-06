@@ -331,7 +331,7 @@ describe('deriveApplicationType', () => {
         BoxedType.forResult(derive('LeakInner', ops) ?? 'unknown'),
     });
     expect(() => e.box(['Outer', 1]).type).toThrow(
-      /"LeakInner" modified engine state/
+      /`LeakInner` modified engine state/
     );
   });
 });

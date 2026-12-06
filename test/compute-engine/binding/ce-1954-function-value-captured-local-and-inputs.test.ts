@@ -302,7 +302,7 @@ let f = (x) => x + k`);
       im: 10,
     });
     expect(() => run(1, { k: { re: 1, im: 1 }, z: 2, L: [] })).toThrow(
-      /"k" was compiled as a real number/
+      /`k` was compiled as a real number/
     );
     expect(() => run({ re: 1, im: 1 }, { k: 1, z: 2, L: [] })).toThrow(
       /argument 1 was compiled as a real number/
@@ -321,7 +321,7 @@ let f = (x) => x + k`);
     const run = createJavaScriptRuntime().load(stored);
     expect(run(1, { k: 10 })).toBe(11);
     expect(() => run(1, { k: { re: 1, im: 1 } })).toThrow(
-      /"k" was compiled as a real number/
+      /`k` was compiled as a real number/
     );
   });
 

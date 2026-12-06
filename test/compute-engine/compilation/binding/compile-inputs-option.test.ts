@@ -200,7 +200,7 @@ describe('COMPILE the inputs option', () => {
     expect(result.success).toBe(false);
     expect(result.diagnostic?.binding).toBe('H');
     expect(result.diagnostic?.message).toMatch(
-      /the name "H" of the `inputs` option is a constant/
+      /the name `H` of the `inputs` option is a constant/
     );
     // The fallback reads the constant.
     expect(run(result, { x: 5 })).toBe(10);

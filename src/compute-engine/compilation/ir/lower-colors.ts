@@ -940,7 +940,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         if (gamut === undefined)
           decline(
             e,
-            'GamutMap of a gamut that is not the literal "srgb" or "display-p3"'
+            'GamutMap of a gamut that is not the literal `"srgb"` or `"display-p3"`'
           );
         const c = operand(e, e.ops[0]);
         if (c.mixed) decline(e, `GamutMap of ${SEVERAL_SPACES}`);

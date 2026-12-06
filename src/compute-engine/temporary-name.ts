@@ -39,7 +39,7 @@ export function temporaryName(
       // An array of strings is also a MathJSON call: the caller passes the
       // set of its names, or boxes it.
       throw new Error(
-        `temporaryName(): an array is not accepted in "avoid"; pass a Set of names or a boxed expression`
+        `temporaryName(): an array is not accepted in \`avoid\`; pass a Set of names or a boxed expression`
       );
     else if (isExpression(item)) collectNames(item, names, visited);
     else if (

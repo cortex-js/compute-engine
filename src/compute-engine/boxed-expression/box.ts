@@ -863,7 +863,7 @@ function boxFunctionInternal(
 
   if (!isValidSymbol(name)) {
     throw new Error(
-      `Unexpected operator: "${name}" is not a valid symbol: ${validateSymbol(
+      `Unexpected operator: \`${name}\` is not a valid symbol: ${validateSymbol(
         name
       )}`
     );

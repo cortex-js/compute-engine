@@ -503,6 +503,6 @@ describe('a recursive call reaches only the function of its constant', () => {
     const { f } = rec('b');
     expect(() =>
       compile(f as any, { to: 'javascript', fallback: false } as any)
-    ).toThrow(/an argument of rec that is not the string "a"/);
+    ).toThrow(/an argument of rec that is not the string `"a"`/);
   });
 });

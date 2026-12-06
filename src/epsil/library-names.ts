@@ -265,7 +265,7 @@ export function epsilLibraryNames(): ReadonlyMap<string, string> {
         // is a definition mistake, reported here and covered by the test.
         console.assert(
           !map.has(spelling) || map.get(spelling) === name,
-          `Epsil spelling "${spelling}" names both "${map.get(spelling)}" and "${name}"`
+          `Epsil spelling \`${spelling}\` names both \`${map.get(spelling)}\` and \`${name}\``
         );
         map.set(spelling, name);
       }

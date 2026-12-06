@@ -105,7 +105,7 @@ describe('CUSTOM SYMBOL RESOLUTION CALLBACK', () => {
             : undefined,
       })
     ).toThrow(
-      /ce\.parse\(\): resolveSymbol\("f"\) must return a `type` that is a BoxedType or a type string, received object/
+      /ce\.parse\(\): `resolveSymbol\("f"\)` must return a `type` that is a BoxedType or a type string, received object/
     );
   });
 });

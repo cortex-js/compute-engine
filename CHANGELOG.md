@@ -78,6 +78,19 @@ host that compares the text must read the code instead.
 - **The Epsil guides and the explanations of the codes say "function literal"**
   for a function written with `=>`, where they said "lambda" or "anonymous
   function".
+- **The text of the engine's error messages changed; the codes did not.** A
+  name, an operator, a type, a library name, an option name or a fragment of
+  source in a message is now between backticks, as in the Epsil diagnostics,
+  where it was between double quotes or single quotes
+  (`Cannot assign a value to the constant "Pi"` is now
+  ``Cannot assign a value to the constant `Pi` ``). A string value that a
+  message quotes keeps its double quotes inside the backticks
+  (`` `"srgb"` ``). This covers the messages of `ce.declare()`, `ce.assign()`,
+  the libraries and operator definitions, the compiler (`compile()`, the
+  broadcast runtime), `canCompile()` diagnostics, the options of `ce.parse()`
+  and of the LaTeX serializer, and the `epsil` command line and MCP server.
+  A program that compares the text of a message must read the error class, the
+  error `code` or the `ErrorCode` instead.
 
 - **A list that holds a character is refused at a parameter whose element type
   is `string`** (CE-2331), as a character is refused at a parameter of type

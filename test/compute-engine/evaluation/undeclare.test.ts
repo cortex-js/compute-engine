@@ -131,7 +131,7 @@ describe('undeclare: scopes', () => {
     ce.assign('y', 1);
     ce.pushScope();
     expect(() => ce.undeclare('y')).toThrow(
-      'Cannot undeclare "y": it is not declared in the current scope. Its declaration is in an enclosing scope'
+      'Cannot undeclare `y`: it is not declared in the current scope. Its declaration is in an enclosing scope'
     );
     expect(json(ce.parse('y').evaluate())).toBe('1');
   });
@@ -149,18 +149,18 @@ describe('undeclare: refusals', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     expect(() => ce.undeclare('zz')).toThrow(
-      'Cannot undeclare "zz": it is not declared in the current scope'
+      'Cannot undeclare `zz`: it is not declared in the current scope'
     );
   });
 
   test('a name of the standard library', () => {
     const ce = new ComputeEngine();
     expect(() => ce.undeclare('Sin')).toThrow(
-      'Cannot undeclare "Sin": it is defined by the library "trigonometry"'
+      'Cannot undeclare `Sin`: it is defined by the library `trigonometry`'
     );
     ce.pushScope();
     expect(() => ce.undeclare('Pi')).toThrow(
-      'Cannot undeclare "Pi": it is defined by the library'
+      'Cannot undeclare `Pi`: it is defined by the library'
     );
     expect(json(ce.parse('\\sin(0)').evaluate())).toBe('0');
   });
@@ -175,7 +175,7 @@ describe('undeclare: refusals', () => {
       },
     });
     expect(() => ce.undeclare('Sq')).toThrow(
-      'Cannot undeclare "Sq": it is defined by the library "residues"'
+      'Cannot undeclare `Sq`: it is defined by the library `residues`'
     );
     expect(json(ce.box(['Sq', 3]).evaluate())).toBe('9');
   });
@@ -206,9 +206,9 @@ describe('undeclare: refusals', () => {
     );
     expect(json(ce.parse('h(2)').evaluate())).toBe('3');
     expect(messages).toEqual([
-      'Cannot undeclare "k": it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
-      'Cannot undeclare "k": it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
-      'Cannot undeclare "x": it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
+      'Cannot undeclare `k`: it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
+      'Cannot undeclare `k`: it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
+      'Cannot undeclare `x`: it is a variable of an operator such as `Sum`, or a parameter of a function, and it is bound only while that expression is evaluated',
     ]);
   });
 
@@ -217,7 +217,7 @@ describe('undeclare: refusals', () => {
     ce.pushScope();
     ce.assign('y', 1);
     expect(() => ce.undeclare(['y', 'nope'])).toThrow(
-      'Cannot undeclare "nope": it is not declared in the current scope'
+      'Cannot undeclare `nope`: it is not declared in the current scope'
     );
     expect(json(ce.parse('y').evaluate())).toBe('1');
   });
@@ -480,10 +480,10 @@ describe('undeclare: a constant', () => {
     expect(configurationListenerCount(ce)).toBe(before + 1);
 
     expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     expect(() => ce.parse('F_n := F_{n-1} + 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
 
     expect(configurationListenerCount(ce)).toBe(before + 1);
@@ -599,16 +599,16 @@ describe('a constant keeps its type through the type setter', () => {
     ce.declare('k', { type: 'integer', value: 3, isConstant: true });
     expect(() => {
       ce.symbol('k').type = 'real';
-    }).toThrow('The type of the constant "k" cannot be changed');
+    }).toThrow('The type of the constant `k` cannot be changed');
     expect(() => {
       ce.symbol('k').type = '(integer) -> integer';
-    }).toThrow('The type of the constant "k" cannot be changed');
+    }).toThrow('The type of the constant `k` cannot be changed');
     expect(() => {
       ce.symbol('k').type = 'function';
-    }).toThrow('The type of the constant "k" cannot be changed');
+    }).toThrow('The type of the constant `k` cannot be changed');
     // The constant is still a value, and still refuses an assignment.
     expect(() => ce.box(['Assign', 'k', 5]).evaluate()).toThrow(
-      'Cannot assign a value to the constant "k"'
+      'Cannot assign a value to the constant `k`'
     );
     expect(ce.symbol('k').evaluate().json).toEqual(3);
   });

@@ -24,11 +24,11 @@ describe('CONSTANT — a function literal cannot replace a constant', () => {
     const ce = new ComputeEngine();
     ce.declare('c', { value: 5, isConstant: true });
     expect(() => ce.assign('c', LAMBDA)).toThrow(
-      'Cannot assign a value to the constant "c"'
+      'Cannot assign a value to the constant `c`'
     );
     // The same refusal the value branch makes.
     expect(() => ce.assign('c', 6)).toThrow(
-      'Cannot assign a value to the constant "c"'
+      'Cannot assign a value to the constant `c`'
     );
     expect(ce.box('c').evaluate().re).toBe(5);
   });
@@ -36,7 +36,7 @@ describe('CONSTANT — a function literal cannot replace a constant', () => {
   test('host route: a system-scope constant is left intact', () => {
     const ce = new ComputeEngine();
     expect(() => ce.assign('Pi', LAMBDA)).toThrow(
-      'Cannot assign a value to the constant "Pi"'
+      'Cannot assign a value to the constant `Pi`'
     );
     // The definition was previously converted IN PLACE into the operator, so
     // `Pi(3)` answered `6` on this engine.

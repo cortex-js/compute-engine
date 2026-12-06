@@ -389,7 +389,7 @@ function parseModifier(parser: Parser): string | null {
   // rather than looking up the whole comma-joined string as a single key.
   for (const part of modifier.split(',')) {
     if (!Object.keys(CONDITIONS).includes(part))
-      throw new Error(`Unexpected condition "${part}" in a rule`);
+      throw new Error(`Unexpected condition \`${part}\` in a rule`);
   }
   return modifier;
 }
@@ -581,7 +581,7 @@ function ruleEntries(): ReadonlyArray<object> {
         if (parser.match('?')) prefix = '___';
 
         if (wildcards[id] && wildcards[id] !== `${prefix}${id}`)
-          throw new Error(`Duplicate wildcard "${id}"`);
+          throw new Error(`Duplicate wildcard \`${id}\``);
         if (!wildcards[id]) wildcards[id] = `${prefix}${id}`;
 
         // Check for conditions
@@ -735,14 +735,14 @@ function parseRule(
 
     if (!expr.isValid || expr.operator !== 'Rule') {
       throw new Error(
-        `Invalid rule "${rule}"\n|   ${dewildcard(
+        `Invalid rule \`${rule}\`\n|   ${dewildcard(
           expr
         ).toString()}\n|   A rule should be of the form:\n|   <match> -> <replace>; <condition>`
       );
     }
 
     if (!isFunction(expr)) {
-      throw new Error(`Invalid rule "${rule}"`);
+      throw new Error(`Invalid rule \`${rule}\``);
     }
     const [match_, replace_, condition_] = expr.ops;
 
@@ -767,12 +767,12 @@ function parseRule(
     // Check that all the wildcards in the replace also appear in the match
     if (!includesWildcards(replace, match))
       throw new Error(
-        `Invalid rule "${rule}"\n|   The replace expression contains wildcards not present in the match expression`
+        `Invalid rule \`${rule}\`\n|   The replace expression contains wildcards not present in the match expression`
       );
 
     if (match.isSame(replace)) {
       throw new Error(
-        `Invalid rule "${rule}"\n|   The match and replace expressions are the same.\n|   This may be because the rule is not necessary due to canonical simplification`
+        `Invalid rule \`${rule}\`\n|   The match and replace expressions are the same.\n|   This may be because the rule is not necessary due to canonical simplification`
       );
     }
 
@@ -781,7 +781,7 @@ function parseRule(
       // Verify that all the wildcards in the condition also appear in the match
       if (!includesWildcards(condition, match))
         throw new Error(
-          `Invalid rule "${rule}"\n|   The condition expression contains wildcards not present in the match expression`
+          `Invalid rule \`${rule}\`\n|   The condition expression contains wildcards not present in the match expression`
         );
 
       // Evaluate the condition as a predicate, under verification semantics so
@@ -844,9 +844,9 @@ function boxRule(
 
   if (replace === undefined)
     throw new Error(
-      `Invalid rule "${
+      `Invalid rule \`${
         id ?? JSON.stringify(rule, undefined, 4)
-      }"\n|   A rule must include at least a replace property`
+      }\`\n|   A rule must include at least a replace property`
     );
 
   // Normalize the condition to a function
@@ -1277,7 +1277,7 @@ export function applyRule(
         if (!_warnedNonBooleanCondition.has(condition)) {
           _warnedNonBooleanCondition.add(condition);
           console.warn(
-            `\n|   Rule "${rule.id}"\n|   The condition function returned a non-boolean value (${
+            `\n|   Rule \`${rule.id}\`\n|   The condition function returned a non-boolean value (${
               isExpression(outcome) ? outcome.toString() : String(outcome)
             }).\n|   A rule condition must return true or false.\n|   Only \`true\` (or the boxed symbol \`True\`) satisfies the condition.`
           );
@@ -1289,7 +1289,7 @@ export function applyRule(
       // as "the condition failed".
       if (e instanceof CancellationError) throw e;
       console.error(
-        `\n|   Rule "${rule.id}"\n|   Error while checking condition\n|    ${
+        `\n|   Rule \`${rule.id}\`\n|   Error while checking condition\n|    ${
           e instanceof Error ? e.message : e
         }`
       );
@@ -1345,7 +1345,7 @@ export function applyRule(
   } catch (e) {
     if (e instanceof CancellationError) throw e;
     console.error(
-      `\n|   Rule "${rule.id}"\n|   Error while applying replacement\n|    ${
+      `\n|   Rule \`${rule.id}\`\n|   Error while applying replacement\n|    ${
         e instanceof Error ? e.message : e
       }`
     );
