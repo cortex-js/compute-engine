@@ -5,6 +5,7 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { LatexSyntax } from '../../../src/latex-syntax';
+import type { MathJsonExpression } from '../../../src/math-json';
 
 const ce = new ComputeEngine();
 const json = (latex: string) => ce.parse(latex).json;
@@ -13,8 +14,8 @@ const written = (latex: string) => ce.parse(latex).latex;
 const element = (value: unknown, space: unknown) =>
   ce.box(['Element', value, space] as any).evaluate().json;
 
-const R22 = ['MatrixSpace', 'RealNumbers', 2, 2];
-const RMN = ['MatrixSpace', 'RealNumbers', 'm', 'n'];
+const R22: MathJsonExpression = ['MatrixSpace', 'RealNumbers', 2, 2];
+const RMN: MathJsonExpression = ['MatrixSpace', 'RealNumbers', 'm', 'n'];
 
 describe('MATRIX SPACE READINGS', () => {
   test('a \\times between two dimensions on a number set', () => {
@@ -52,9 +53,10 @@ describe('MATRIX SPACE READINGS', () => {
   });
 
   test('other superscripts keep their reading', () => {
-    expect(json('\\mathbb{R}^n')).toEqual(['Power', 'RealNumbers', 'n']);
-    expect(json('\\mathbb{R}^2')).toEqual(['Power', 'RealNumbers', 2]);
-    expect(json('\\mathbb{R}^{2}')).toEqual(['Power', 'RealNumbers', 2]);
+    // A single dimension is a vector space (`vector-space.test.ts`)
+    expect(json('\\mathbb{R}^n')).toEqual(['VectorSpace', 'RealNumbers', 'n']);
+    expect(json('\\mathbb{R}^2')).toEqual(['VectorSpace', 'RealNumbers', 2]);
+    expect(json('\\mathbb{R}^{2}')).toEqual(['VectorSpace', 'RealNumbers', 2]);
     expect(json('\\mathbb{Z}^*')).toEqual(['Superstar', 'Integers']);
     expect(json('A^{m\\times n}')).toEqual([
       'Power',
@@ -63,14 +65,14 @@ describe('MATRIX SPACE READINGS', () => {
     ]);
     // Only a `\times`, once, outside of a group, gives a matrix space
     expect(raw('\\mathbb{R}^{m\\cdot n}')).toEqual([
-      'Power',
+      'VectorSpace',
       'RealNumbers',
       ['Multiply', 'm', 'n'],
     ]);
     expect(raw('\\mathbb{R}^{(m\\times n)}')).toEqual([
-      'Power',
+      'VectorSpace',
       'RealNumbers',
-      ['Delimiter', ['Multiply', 'm', 'n']],
+      ['Multiply', 'm', 'n'],
     ]);
     expect(raw('\\mathbb{R}^{2\\times 2\\times 3}')).toEqual([
       'Power',

@@ -133,12 +133,31 @@
   written back with the `\times`. It was `Power(RealNumbers, 4)`, written
   `\mathbb{R}^4`, and `\mathbb{R}^{m\times n}` was a power with the exponent
   `mn`. Only one `\times` between the dimensions gives a matrix space:
-  `\mathbb{R}^n`, `\mathbb{R}^{m\cdot n}` and `A^{m\times n}` keep their
-  reading. A dimension is a positive integer or a symbol. `Element` decides the
-  membership of a matrix literal from its shape and its entries
-  (`[[1, 2], [3, 4]] \in \mathbb{R}^{2\times 2}` is `True`, a 2×3 matrix or a
-  complex entry gives `False`), and of a symbol from its declared type (`A` of
-  type `matrix<real^2x2>` is a member). `MatrixSpace` does not compile.
+  `\mathbb{R}^n` and `\mathbb{R}^{m\cdot n}` are vector spaces (see below),
+  and `A^{m\times n}` keeps its reading. A dimension is a positive integer or a
+  symbol. `Element` decides the membership of a matrix literal from its shape
+  and its entries (`[[1, 2], [3, 4]] \in \mathbb{R}^{2\times 2}` is `True`, a
+  2×3 matrix or a complex entry gives `False`), and of a symbol from its
+  declared type (`A` of type `matrix<real^2x2>` is a member). `MatrixSpace`
+  does not compile.
+
+- **A new operator `VectorSpace(F, n)` is the set of the vectors of n entries
+  in the number set `F`.** `\mathbb{R}^n` is `VectorSpace(RealNumbers, n)`, of
+  type `set<tuple | vector<real>>`, and `\mathbb{C}^2` is
+  `VectorSpace(ComplexNumbers, 2)`, of type
+  `set<tuple<complex, complex> | vector<complex^2>>`. They were
+  `Power(RealNumbers, n)` and `Square(ComplexNumbers)`, whose evaluation is an
+  error. The exponent is a positive integer, a symbol, or a sum, a difference
+  or a product of those (`\mathbb{R}^{n+1}`, `\mathbb{R}^{2n}`). The other
+  superscripts of a set keep their reading (`\mathbb{R}^1`, `\mathbb{R}^+`,
+  `\mathbb{Z}^*`, `\R^c`, `\R^T`, `\R^{-1}`), and `\mathbb{R}^{2\times 3}` is
+  a matrix space. `Element` decides the membership of a list or a tuple
+  literal from its length and its entries: `[1, 2, 3] \in \mathbb{R}^3` and
+  the point `(1, 2) \in \mathbb{R}^2` are `True`; a list of another length, a
+  matrix or a complex entry gives `False`; a column vector is not decided. A
+  symbol is decided from its declared type (`v` of type `vector<real^2>` or
+  `tuple<real, real>` is a member of `\mathbb{R}^2`). `VectorSpace` does not
+  compile.
 
 - **Popular notations that had another meaning use the type of their operand**
   (CE-2512). Each reading of before stays for the operands it was made for.

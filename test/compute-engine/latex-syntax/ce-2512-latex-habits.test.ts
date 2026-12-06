@@ -178,7 +178,7 @@ describe('CE-2512 GROUP B', () => {
     ]);
     roundTrips('\\mathbb{P}(A)');
     expect(json('\\mathbb{P}')).toBe('Primes');
-    expect(json('\\mathbb{P}^2')).toEqual(['Power', 'Primes', 2]);
+    expect(json('\\mathbb{P}^2')).toEqual(['VectorSpace', 'Primes', 2]);
     expect(json('7 \\in \\mathbb{P}')).toEqual(['Element', 7, 'Primes']);
   });
 

@@ -110,7 +110,7 @@ const SIGNED_SET_SYMBOLS = new Set<string>([
 /** Is the operand of a `*` superscript a set: a number-set symbol, a
  * blackboard-bold letter, a number set with a subscript, or an operation on
  * sets, possibly in parentheses? */
-function isSetOperand(x: MathJsonExpression): boolean {
+export function isSetOperand(x: MathJsonExpression): boolean {
   while (operator(x) === 'Delimiter' && nops(x) === 1) x = operand(x, 1)!;
   const name = symbol(x);
   // A blackboard-bold letter is a set (`\mathbb{K}^*`, `\mathbb{F}_q^*`)

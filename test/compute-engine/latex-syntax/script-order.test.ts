@@ -569,22 +569,22 @@ describe('a symbol whose subscript is read by a dictionary entry', () => {
         // A set read by a dictionary entry. `\R^2_-` was a syntax error,
         // `\R^2_{-}` and `\mathbb{R}^2_{>0}` were a `Subscript` of
         // `RealNumbers` with an error.
-        ['\\R^2_-', '\\R_-^2', '["Power","NegativeNumbers",2]'],
-        ['\\R^2_{-}', '\\R_{-}^2', '["Power","NegativeNumbers",2]'],
+        ['\\R^2_-', '\\R_-^2', '["VectorSpace","NegativeNumbers",2]'],
+        ['\\R^2_{-}', '\\R_{-}^2', '["VectorSpace","NegativeNumbers",2]'],
         [
           '\\mathbb{R}^2_{>0}',
           '\\mathbb{R}_{>0}^2',
-          '["Power","PositiveNumbers",2]',
+          '["VectorSpace","PositiveNumbers",2]',
         ],
         [
           '\\R^n_{\\geq0}',
           '\\R_{\\geq0}^n',
-          '["Power","NonNegativeNumbers","n"]',
+          '["VectorSpace","NonNegativeNumbers","n"]',
         ],
         // White space before the `_` does not stop a dictionary entry, as
         // LaTeX ignores it. `\R^2 _-` was a syntax error, `\mu^2 _0` was
         // `mu_0^2` and `\delta^2 _{nm}` was `delta_nm^2`.
-        ['\\R^2 _-', '\\R_-^2', '["Power","NegativeNumbers",2]'],
+        ['\\R^2 _-', '\\R_-^2', '["VectorSpace","NegativeNumbers",2]'],
         ['\\mu^2 _0', '\\mu_0^2', '["Power","Mu0",2]'],
         [
           '\\delta^2 _{nm}',
@@ -594,7 +594,7 @@ describe('a symbol whose subscript is read by a dictionary entry', () => {
         [
           '\\mathbb{R}^2 _{>0}',
           '\\mathbb{R}_{>0}^2',
-          '["Power","PositiveNumbers",2]',
+          '["VectorSpace","PositiveNumbers",2]',
         ],
         // White space before the `_` does not stop a dictionary entry when
         // the subscript comes first. `\mathbb{R} _{>0}^2` was a `Subscript`
@@ -603,12 +603,12 @@ describe('a symbol whose subscript is read by a dictionary entry', () => {
         [
           '\\mathbb{R} _{>0}^2',
           '\\mathbb{R}_{>0}^2',
-          '["Power","PositiveNumbers",2]',
+          '["VectorSpace","PositiveNumbers",2]',
         ],
         [
           '\\mathbb{N} _0^2',
           '\\mathbb{N}_0^2',
-          '["Power","NonNegativeIntegers",2]',
+          '["VectorSpace","NonNegativeIntegers",2]',
         ],
       ]);
     });

@@ -13,6 +13,7 @@ import {
 import {
   collectionElementType,
   isBooleanOrBroadcastableBooleanType,
+  resolveTypeAlias,
   typeCouldHoldMissing,
 } from '../../common/type/utils.js';
 import {
@@ -51,11 +52,13 @@ import {
   typeWithFacts,
 } from '../boxed-expression/constraint-subject.js';
 import { declaredOperator, domainToType } from '../boxed-expression/utils.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 // The shared type-handler helpers take one `OperandDescriptor` per operand,
 // never the operand expression.
 import {
   adjoinType,
   matrixSpaceType,
+  vectorSpaceType,
   operandLiteralValue as descriptorLiteralValue,
   quotientRingType,
 } from './type-handlers.js';
@@ -78,6 +81,7 @@ import { isPrime as isPrimeExpression } from '../boxed-expression/predicates.js'
 import type { TypeSaturatedSet } from '../collection-utils.js';
 import type {
   Expression,
+  FunctionInterface,
   OperandDescriptor,
   Sign,
   SymbolDefinitions,
@@ -389,12 +393,13 @@ function approxLiteralValue(
 }
 
 /**
- * The value of a dimension of `MatrixSpace` that is a positive integer, as a
- * safe integer, otherwise `undefined` (a symbol). An inexact integer (`2.0`)
- * counts here, while the type handler (`matrixSpaceType`) reads only an
- * exact one and leaves the axis open: the type is an upper bound.
+ * The value of a dimension of `MatrixSpace` or `VectorSpace` that is a
+ * positive integer, as a safe integer, otherwise `undefined` (a symbol). An
+ * inexact integer (`2.0`) counts here, while the type handlers
+ * (`matrixSpaceType`, `vectorSpaceType`) read only an exact one and leave
+ * the axis open: the type is an upper bound.
  */
-function matrixDimension(d: Expression): number | undefined {
+function spaceDimension(d: Expression): number | undefined {
   if (!isNumber(d) || !d.isInteger) return undefined;
   const value = d.re;
   return Number.isSafeInteger(value) && value >= 1 ? value : undefined;
@@ -418,18 +423,18 @@ function matrixSpaceContains(
 ): boolean | undefined {
   if (!isFunction(space, 'MatrixSpace') || space.nops !== 3) return undefined;
   const [field, m, n] = space.ops;
-  const rows = matrixDimension(m);
-  const cols = matrixDimension(n);
+  const rows = spaceDimension(m);
+  const cols = spaceDimension(n);
   const ce = space.engine;
 
-  const data = isFunction(x, 'Matrix') ? x.op1 : x;
-  if (isFunction(data, 'List')) {
+  const data = isLibraryCall(x, 'Matrix') ? x.op1 : x;
+  if (isLibraryCall(data, 'List')) {
     if (data.nops === 0) return false;
     let result: boolean | undefined = true;
     if (rows !== undefined && data.nops !== rows) return false;
     let width: number | undefined;
     for (const row of data.ops) {
-      if (!isFunction(row, 'List')) {
+      if (!isLibraryCall(row, 'List')) {
         if (cannotHoldAList(row.type.type)) return false;
         result = undefined;
         continue;
@@ -447,12 +452,9 @@ function matrixSpaceContains(
     return result;
   }
 
-  const cells = field.type.matches('set<any>')
-    ? (collectionElementType(field.type.type) ?? 'number')
-    : 'number';
   const matrix: Type = {
     kind: 'list',
-    elements: cells,
+    elements: spaceEntryType(field),
     dimensions: [rows ?? -1, cols ?? -1],
   };
   const r = typeMembership(x, matrix);
@@ -463,6 +465,142 @@ function matrixSpaceContains(
   // `Primes` (`set<integer>`).
   if (!EXACT_TYPE_SETS.has(sym(field) ?? '')) return undefined;
   return r;
+}
+
+/** Whether `x` is a call of the library operator `name` (`List`,
+ * `Tuple`, `Matrix`): a user binding of the same name is not a literal. */
+function isLibraryCall(
+  x: Expression,
+  name: string
+): x is Expression & FunctionInterface {
+  return isFunction(x, name) && isLibraryOperator(x, name);
+}
+
+/** The type of the entries of a `MatrixSpace` or `VectorSpace` over the
+ * number set `field`: its element type, `number` when it is not known. */
+function spaceEntryType(field: Expression): Type {
+  return field.type.matches('set<any>')
+    ? (collectionElementType(field.type.type) ?? 'number')
+    : 'number';
+}
+
+/**
+ * Whether `x` is an element of `VectorSpace(F, n)`, three-valued.
+ *
+ * A literal `List` or `Tuple` is decided by its length and by the
+ * membership of each entry in `F`: a point `(1, 2)` is an element of
+ * `VectorSpace(RealNumbers, 2)`, as a list `[1, 2]` is. Another length, or
+ * an entry that is not in `F` (a list, in a matrix) gives `False`. A
+ * matrix with one column or one row of `n` entries (a column vector) is not
+ * decided. Any other operand is decided by its type: `True` when the type is
+ * a vector or a tuple of `n` entries whose type is the element type of `F`,
+ * `False` when no value of the type is a list or a tuple of `n` such
+ * entries, and `undefined` otherwise. A symbolic dimension decides only
+ * `False`. No type is built with `n` slots: `n` can be large.
+ */
+function vectorSpaceContains(
+  space: Expression,
+  x: Expression
+): boolean | undefined {
+  if (!isFunction(space, 'VectorSpace') || space.nops !== 2) return undefined;
+  const [field, n] = space.ops;
+  const length = spaceDimension(n);
+  const ce = space.engine;
+  // A dimension of a matrix that can be `n`
+  const fits = (d: number) => d === -1 || length === undefined || d === length;
+
+  const data = isLibraryCall(x, 'Matrix') ? x.op1 : x;
+  if (
+    isLibraryCall(data, 'List') &&
+    data.nops > 0 &&
+    data.ops.every((row) => isLibraryCall(row, 'List'))
+  ) {
+    const rows = data.ops as ReadonlyArray<Expression & { nops: number }>;
+    const width = rows[0].nops;
+    if (rows.some((row) => row.nops !== width)) return false;
+    if (
+      (width === 1 && fits(rows.length)) ||
+      (rows.length === 1 && fits(width))
+    )
+      return undefined;
+    return false;
+  }
+
+  if (isLibraryCall(x, 'List') || isLibraryCall(x, 'Tuple')) {
+    if (x.nops === 0) return false;
+    if (length !== undefined && x.nops !== length) return false;
+    let result: boolean | undefined = true;
+    for (const entry of x.ops) {
+      const inField = membershipKleene(ce, entry, field, 1);
+      if (inField === false) return false;
+      if (inField === undefined) result = undefined;
+    }
+    return length === undefined ? undefined : result;
+  }
+
+  const entries = spaceEntryType(field);
+  // A transparent alias is read as its definition; a nominal type stays
+  // opaque.
+  const t = resolveTypeAlias(x.type.type);
+  // A declared matrix with one column or one row of `n` entries, or a list
+  // of lists of any shape, is not decided.
+  if (typeof t === 'object' && t.kind === 'list') {
+    const dims = t.dimensions;
+    if (dims?.length === 2) {
+      const [r, c] = dims;
+      if (
+        ((r === 1 || r === -1) && fits(c)) ||
+        ((c === 1 || c === -1) && fits(r))
+      )
+        return undefined;
+    } else if (
+      dims === undefined &&
+      typeof t.elements === 'object' &&
+      t.elements.kind === 'list'
+    )
+      return undefined;
+  }
+  const vector: Type = {
+    kind: 'list',
+    elements: entries,
+    dimensions: [length ?? -1],
+  };
+  const asVector = typeMembership(x, vector);
+  // A tuple of `n` entries: the tuple type of `x` is compared by its own
+  // arity, so no type of `n` slots is built.
+  let asTuple: boolean | undefined;
+  if (typeof t === 'object' && t.kind === 'tuple') {
+    if (length !== undefined && t.elements.length !== length) asTuple = false;
+    else {
+      const r = typeMembership(x, {
+        kind: 'tuple',
+        elements: t.elements.map(() => ({ type: entries })),
+      });
+      asTuple = r === false ? false : length === undefined ? undefined : r;
+    }
+  } else asTuple = typeMembership(x, 'tuple') === false ? false : undefined;
+  if (asVector === false && asTuple === false) {
+    // `False` only when the type settles the shape: a tuple, a list with
+    // dimensions, or a type that is no indexed collection (a scalar) or is a
+    // string. A collection of no fixed length (a `range`, an `array`, a
+    // `list<real>`) can hold a value of `n` entries: `Range(1, 3)` is
+    // `[1, 2, 3]`.
+    const settled =
+      typeof t === 'object'
+        ? t.kind === 'tuple' ||
+          (t.kind === 'list' && t.dimensions !== undefined) ||
+          (t.kind !== 'array' &&
+            typeMembership(x, 'indexed_collection') === false)
+        : typeMembership(x, 'string') === true ||
+          typeMembership(x, 'indexed_collection') === false;
+    return settled ? false : undefined;
+  }
+  if (length === undefined) return undefined;
+  // As for `MatrixSpace`: the type proves membership only over a set that
+  // holds every value of its element type.
+  if (!EXACT_TYPE_SETS.has(sym(field) ?? '')) return undefined;
+  if (asVector === true || asTuple === true) return true;
+  return undefined;
 }
 
 /** The number sets whose members are exactly the values of their element
@@ -1597,6 +1735,42 @@ export const SETS_LIBRARY: SymbolDefinitions = {
           ? false
           : undefined,
       contains: (expr, x) => matrixSpaceContains(expr, x),
+    },
+  },
+
+  // `VectorSpace` is inert, as `MatrixSpace` is.
+  VectorSpace: {
+    examples: [
+      'VectorSpace(RealNumbers, 3)',
+      'Element([1, 2, 3], VectorSpace(RealNumbers, 3))',
+    ],
+    description: [
+      'The set of the vectors with `n` entries that are elements of a number set.',
+      '`VectorSpace(RealNumbers, n)` is ℝ^n, written `\\mathbb{R}^n`.',
+      'The dimension is a positive integer or a symbol. `Element(v, VectorSpace(F, n))` is `True` for a list or a tuple of `n` entries in `F`: the point `(1, 2)` is an element of ℝ^2. It is `False` for another length, a matrix, or an entry that is not in `F`. A symbol is decided from its type when the type settles the answer.',
+    ],
+    signature: '(set<number>, integer<1..>) -> set',
+    parameters: [
+      { description: 'The set of the entries.', sample: 'realNumbers' },
+      { description: 'The number of entries.', sample: '3' },
+    ],
+    type: (ops, context) =>
+      BoxedType.forResult(vectorSpaceType(ops), context.engine._typeResolver),
+    collection: {
+      // The vectors are not listed: a walk of the set yields nothing.
+      iterator: () => undefined,
+      isEnumerable: () => false,
+      // A vector space over an infinite set is infinite. Over a finite set
+      // the count is not computed.
+      count: (expr) =>
+        isFunction(expr) && expr.op1.isFiniteCollection === false
+          ? Infinity
+          : undefined,
+      isFinite: (expr) =>
+        isFunction(expr) && expr.op1.isFiniteCollection === false
+          ? false
+          : undefined,
+      contains: (expr, x) => vectorSpaceContains(expr, x),
     },
   },
 

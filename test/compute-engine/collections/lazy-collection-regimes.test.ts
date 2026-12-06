@@ -168,12 +168,13 @@ describe('lazy collection regimes', () => {
       'SetMinus',
       'SymmetricDifference',
       'Union',
+      'VectorSpace',
     ]);
   });
 
   test('every collection operator lands in exactly one regime', () => {
     const regimes = collectionRegimes();
-    expect(regimes.size).toBe(50);
+    expect(regimes.size).toBe(51);
     for (const [name, regime] of regimes)
       expect([name, regime]).toEqual([
         name,
