@@ -69,6 +69,7 @@ import type {
 } from './global-types.js';
 import type { EffectHandlers } from './types-effects.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
+import { containedWriteErrorValue } from './contained-writes.js';
 import {
   isStackOverflow,
   recursionLimitError,
@@ -4433,7 +4434,10 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
     const name = (error as Error & { importName: string }).importName;
     return ce.error(['read-only-import', name]);
   }
-  return ce._fn('Error', [ce.string(message)]);
+  return (
+    containedWriteErrorValue(ce, error) ??
+    ce._fn('Error', [ce.string(message)])
+  );
 }
 
 /** A run of a list of statements: the scope where its statements run, and

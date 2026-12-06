@@ -215,6 +215,7 @@ import {
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import { isImportView, resolvesToImportView } from '../import-views.js';
+import { containedWriteErrorValue } from '../contained-writes.js';
 import {
   BLOCK_DEFINITION,
   PROGRAM_DEFINITION,
@@ -5318,6 +5319,8 @@ function declareTypeStatement(
     // one problem reads identically on both tiers.
     if (e instanceof RedefinitionError)
       return ce.error([e.code, e.message], e.declaredName);
+    const contained = containedWriteErrorValue(ce, e);
+    if (contained !== undefined) return contained;
     return ce.error(
       ['invalid-type-declaration', e instanceof Error ? e.message : String(e)],
       name
@@ -5435,6 +5438,8 @@ function declareSumTypeStatement(
   } catch (e) {
     if (e instanceof RedefinitionError)
       return ce.error([e.code, e.message], e.declaredName);
+    const contained = containedWriteErrorValue(ce, e);
+    if (contained !== undefined) return contained;
     return ce.error(
       ['invalid-type-declaration', e instanceof Error ? e.message : String(e)],
       name
@@ -5637,6 +5642,8 @@ function declareProtocolStatement(
       return ce.error([e.code, e.message], e.declaredName);
     if (e instanceof ProtocolDeclarationError)
       return ce.error([e.code, e.detail], name);
+    const contained = containedWriteErrorValue(ce, e);
+    if (contained !== undefined) return contained;
     return ce.error(
       [
         'invalid-protocol-declaration',
@@ -5782,6 +5789,8 @@ function declareConformanceStatement(
       fromStatementRoute: onStatementRoute,
     });
   } catch (e) {
+    const contained = containedWriteErrorValue(ce, e);
+    if (contained !== undefined) return contained;
     return ce.error(
       [
         'invalid-protocol-declaration',

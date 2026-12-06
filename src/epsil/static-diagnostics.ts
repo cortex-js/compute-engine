@@ -4917,6 +4917,18 @@ export function describeError(error: MathJsonExpression): string {
           ? 'an imported name is read only'
           : `\`${payload[0]}\` is imported, so it is read only: declare a new name for the new value, or change \`${payload[0]}\` in the program that exports it`;
       break;
+    case 'write-outside-run':
+      // Payload: [name]. A write that a contained run refuses
+      // (`ContainedWriteError`, `compute-engine/contained-writes.ts`): the
+      // name of a binding, a type or a protocol, or `array` or `object` for
+      // a store.
+      detail =
+        payload[0] === 'array' || payload[0] === 'object'
+          ? `this run may not change an ${payload[0]} that existed before it`
+          : payload.length === 0
+            ? 'this run may not change the names outside it'
+            : `this run may not change \`${payload[0]}\`, which is outside it: declare a new name with \`let\``;
+      break;
     case 'unresolved-import':
       // Payload: [name, specifier?, 'whole'?]. The resolver of the host gave
       // nothing for the name, or there is no resolver. `whole` marks

@@ -1,4 +1,5 @@
 import { assertDocumentRegistryWritable } from './document-registry-lifetime.js';
+import { assertRegistryWriteContained } from './contained-writes.js';
 import {
   indexedProtocolsWithFunction,
   indexedProtocolsWithProperty,
@@ -481,6 +482,7 @@ export function declareProtocolImpl(
   }
 ): void {
   assertDocumentRegistryWritable(ce);
+  assertRegistryWriteContained(ce, name);
   if (!isValidTypeName(name))
     throw Error(`The protocol name \`${name}\` is invalid`);
   if (isReservedProtocolName(name))
@@ -2115,6 +2117,7 @@ export function declareConformance(
   }
 ): Expression | null {
   assertDocumentRegistryWritable(ce);
+  assertRegistryWriteContained(ce, protocolNames[0] ?? targetSource);
   if (protocolNames.length === 0)
     return ce.error([
       'protocol-conformance-target-invalid',
@@ -4915,6 +4918,7 @@ export function declareProtocolImplementationImpl(
   options?: { where?: string }
 ): void {
   assertDocumentRegistryWritable(ce);
+  assertRegistryWriteContained(ce, protocolName);
   const whereText = options?.where;
   if (whereText !== undefined && typeof whereText !== 'string')
     throw Error(

@@ -7,6 +7,7 @@ import { isScratchBinding } from '../scratch-scopes.js';
 import { noteKindTypeDeclaration } from './residue-class.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { assertNotImportView } from '../import-views.js';
+import { assertWriteContained } from '../contained-writes.js';
 import type {
   MathJsonExpression,
   MathJsonSymbol,
@@ -2168,6 +2169,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // symbol boxed in an importing scope writes through its view from any
     // scope.
     assertNotImportView(
+      this._id,
+      this._defHome ?? this.engine.context.lexicalScope
+    );
+    assertWriteContained(
+      this.engine,
       this._id,
       this._defHome ?? this.engine.context.lexicalScope
     );

@@ -310,6 +310,31 @@ cancellation model. The option `timeLimitMs` does the same without the span:
 `executeEpsil(ce, source, { timeLimitMs: 500 })`. It bounds the whole run,
 beside `statementTimeLimitMs`, which bounds each statement.
 
+A host that runs a program it did not write (an answer check, a tool of an
+assistant) can keep the writes of the run in a scope of its own with the
+option `containWrites`. The program reads the names of the scopes around it,
+and a write to them is refused:
+
+```ts
+ce.pushScope();
+const result = executeEpsil(ce, source, { containWrites: true });
+ce.popScope();
+```
+
+With `let x = 1` in the global scope, `x = 3`, `x += 1` and
+`Evaluate(Parse("x := 3"))` each give the error value
+`["Error", ["ErrorCode", "write-outside-run", "x"]]` and change nothing, also
+when the write is in a function of an outer scope that the program calls. With
+`let L = [1, 2, 3]`, `L[1] = 9` is refused the same way. A closure made before
+the run that changes a local it keeps (a counter) is refused when the run calls
+it. A
+`type`, `protocol` or conformance statement is refused too, because it changes
+the types of the whole engine, and so is a store into a cell of an array or a
+field of an object that existed before the run (the payload is `array` or
+`object`). The program can declare its own names (`let x = 3` shadows the outer
+`x`) and change the arrays and objects that it makes. The option requires the
+`interpret` mode: with `compile` or `compile-only` it throws an `Error`.
+
 ### What a run reports
 
 Beside `value` and `diagnostics`, the result describes the run statement by

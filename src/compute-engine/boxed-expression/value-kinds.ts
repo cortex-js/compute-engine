@@ -48,6 +48,7 @@ import { declarationOf } from '../../common/type/reference.js';
 import { signatureArms, type KindTypeNames } from '../../common/type/utils.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { assertDocumentRegistryWritable } from '../document-registry-lifetime.js';
+import { assertRegistryWriteContained } from '../contained-writes.js';
 
 /**
  * The kind primitives: the names of the type language that are kind types in
@@ -269,6 +270,7 @@ export function prepareKindRegistration(
   options: KindRegistrationOptions = {}
 ): KindRegistration {
   assertDocumentRegistryWritable(ce, 'Value-kind registrations');
+  assertRegistryWriteContained(ce, name);
   if (
     arithmetic === null ||
     typeof arithmetic !== 'object' ||
