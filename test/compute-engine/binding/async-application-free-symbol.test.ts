@@ -25,8 +25,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 function engine(t?: number): ComputeEngine {
   const ce = new ComputeEngine();
   ce.declare('AsyncOnly', {
-    broadcastable: true,
-    signature: '(number) -> number',
+    signature: '(x: broadcastable<number>) -> number',
     evaluateAsync: async ([x]) => {
       await Promise.resolve();
       if (x.symbols.length > 0) return undefined;

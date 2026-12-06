@@ -30,8 +30,7 @@ function countingEngine(): { ce: ComputeEngine; calls: () => number } {
     // A host operator is cached only when it states its purity (ROADMAP
     // CE-601): the memo that this file tests applies to a pure operator.
     pure: true,
-    signature: '(number) -> number',
-    broadcastable: true,
+    signature: '(x: broadcastable<number>) -> number',
     evaluate: () => {
       calls += 1;
       return undefined;

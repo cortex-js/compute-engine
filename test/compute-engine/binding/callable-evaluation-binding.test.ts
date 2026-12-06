@@ -160,8 +160,7 @@ describe('callable evaluation follows lexical binding', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('h', {
-      signature: '(real) -> real',
-      broadcastable: true,
+      signature: '(x: broadcastable<real>) -> real',
       evaluate: ([x]) => x,
     });
     const view = ce.box(['Map', 'h', ['List', ['List', 1, 2], ['List', 3, 4]]]);

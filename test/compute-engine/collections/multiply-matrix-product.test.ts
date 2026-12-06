@@ -955,8 +955,7 @@ describe('fourth review round', () => {
   it('3. a per-element error result is typed as a list of errors', () => {
     const ce = new ComputeEngine();
     ce.declare('Boom', {
-      signature: '(number) -> error',
-      broadcastable: true,
+      signature: '(x: broadcastable<number>) -> error',
     } as never);
     expect(ce.box(['Boom', ['List', 1, 2]]).type.toString()).toBe(
       'list<error^2>'
