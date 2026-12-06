@@ -125,6 +125,14 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **The derivative of the absolute value of an expression with a non-real part
+  stays unevaluated** (CE-2449). The rule `d|g| = Sign(g)·dg` holds only for a
+  real `g`: `D(Abs(Sin(x) + ImaginaryUnit), x)` gave `cos(x)·Sign(sin(x) + i)`,
+  which is `i` at `x = 0`, where the derivative of `√(sin(x)² + 1)` is `0`. The
+  rule now applies only when no part of `g` is provably non-real (a complex
+  literal, `i`, or a symbol declared `complex` or `imaginary`). `D(Abs(x), x)`
+  is still `Sign(x)`.
+
 - **`Factorial` folds at a half-integer, as `Gamma` does** (#686, contributed by
   [enumeratio](https://github.com/enumeratio)). `Factorial(1/2)` and
   `Factorial(-1/2)` stayed as written while `Gamma(3/2)` gave `√π/2`; they now
