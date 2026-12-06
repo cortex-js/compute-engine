@@ -909,6 +909,68 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual({ dict: { k: 1 } });
   });
 
+  // CE-2509: the body of a function that a held block declares reads a
+  // caller local, as the value of `let g = (x) => …` does.
+  test('a caller local in a function that a block declares', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { p * x^2 }; g(3) })) }; f(2)'
+      )
+    ).toBe(18);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2) }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { g(x) = p * x; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { hold function g(e) { e * p }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    // The function calls itself: its name stays a name.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { if (x <= 0) { p } else { x * g(x - 1) } }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    // A parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(p) { p * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+    // A return type, an effect or a type parameter ascribes the body with a
+    // `Typed`, whose type is not a read.
+    for (const head of ['g(x) -> real', 'g(x) pure', 'g<T>(x: T)'])
+      expect(
+        value(
+          `hold id(e) = e; function f(p) { id(id(do { function ${head} { p * x }; g(3) })) }; f(2)`
+        )
+      ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(real) { id(id(do { function g(x) -> real { real * x }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Typed(p + 1, "integer"))) }; f(2)'
+      )
+    ).toBe(3);
+    // A typed parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(do { function g(x: real) { x * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+  });
+
   test('a caller local in a `Limit`', () => {
     const { value } = fresh();
     expect(

@@ -223,6 +223,21 @@ host that compares the text must read the code instead.
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
 
+- **In a function, a function that a block declares, inside the argument of a
+  nested call of a hold function, reads the locals of the function** (CE-2509):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(do { function g(x) { p * x^2 }; g(3) })) }
+  f(2)  // was 9p, now 18
+  ```
+
+  This is the value of `id(do { function g(x) { p * x^2 }; g(3) })`, and of the
+  same block with `let g = (x) => p * x^2`. With `D(p * x^2)` as the body of
+  `g`, the value was `6p` and is now `12`. A return type, an effect or a type
+  parameter of `g` (`function g(x) -> real { p * x }`), and a type ascription
+  (`Typed(p + 1, "integer")`), read the local too.
+
 - **In a function, a derivative or a series with no variable whose formula has a
   local of the function and an unknown, inside the argument of a nested call of
   a hold function, reads the local** (CE-2507):

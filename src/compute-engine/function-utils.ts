@@ -4440,8 +4440,7 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
     return ce.error(['read-only-import', name]);
   }
   return (
-    containedWriteErrorValue(ce, error) ??
-    ce._fn('Error', [ce.string(message)])
+    containedWriteErrorValue(ce, error) ?? ce._fn('Error', [ce.string(message)])
   );
 }
 
@@ -9256,6 +9255,13 @@ const FIRST_OPERAND: ReadonlySet<number> = new Set([0]);
 /** The empty operand index set. */
 const NO_OPERAND: ReadonlySet<number> = new Set();
 
+/** The operands of a `DefineFunction` that are not reads: the name and the
+ * attributes (`heldNotReadOperands()`). */
+const DEFINE_FUNCTION_NOT_READ: ReadonlySet<number> = new Set([0, 2]);
+
+/** The operand index set `{1}`: the type of a `Typed`. */
+const SECOND_OPERAND: ReadonlySet<number> = new Set([1]);
+
 /**
  * The operands of the node `e` of a held operand that are not reads, when
  * `e` is a store, a declaration or an entry of a dictionary; `undefined`
@@ -9269,13 +9275,30 @@ const NO_OPERAND: ReadonlySet<number> = new Set();
  * - `Dictionary(entry, …)`, when each entry is a `KeyValuePair`: none. A
  *   dictionary with an entry in another spelling (`Tuple(k, 1)`, whose key
  *   is not a read) is not a read node.
+ * - `DefineFunction(name, Function(…), attributes?)`, the `function`
+ *   statement of a held block: the name and the attributes. The `Function`
+ *   literal is read as the value of `let g = (x) => …` is: its body reads
+ *   the names other than its parameters. A `DefineFunction` whose second
+ *   operand is not a `Function` literal is not a read node.
+ * - `Typed(value, type)`, the return type, the effect or the type
+ *   parameters of a `function` statement, which ascribe its body: the type.
  *
  * Such a node shadows the names that it and the statements in it store into
  * (`heldStatementTargets()`): `q` in `q = q + p` stays a name, as it does
- * below a node that is not a read node.
+ * below a node that is not a read node, and so does the name of a
+ * `DefineFunction`, which its body can call.
  */
 function heldNotReadOperands(e: Expression): ReadonlySet<number> | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
+  if (e.operator === 'DefineFunction')
+    return (e.nops === 2 || e.nops === 3) &&
+      isSymbol(e.op1) &&
+      isFunction(e.op2, 'Function') &&
+      isLibraryOperator(e)
+      ? DEFINE_FUNCTION_NOT_READ
+      : undefined;
+  if (e.operator === 'Typed')
+    return e.nops === 2 && isLibraryOperator(e) ? SECOND_OPERAND : undefined;
   if (
     e.operator === 'Assign' ||
     e.operator === 'AddTo' ||
@@ -9737,11 +9760,12 @@ function heldVariablesAfterFrameReads(
  * `Series` that chooses no variable after the reads of its caller locals
  * (`heldVariablesAfterFrameReads()`), or of a local that holds a function.
  * `frameRead` gives the value that a read replaces a caller local with. A
- * store,
- * a declaration and an entry of a dictionary (`Assign`, `Declare`,
- * `KeyValuePair`, …) are read nodes too, but an operand of theirs that is
- * not a read (`heldNotReadOperands()`: a target, a key) goes in `skipped`,
- * and nothing below it is a read node. A calculus node that writes no
+ * store, a declaration, a type ascription and an entry of a dictionary
+ * (`Assign`, `Declare`, `DefineFunction`, `Typed`, `KeyValuePair`, …) are
+ * read nodes too, but an operand of theirs that is not a read
+ * (`heldNotReadOperands()`: a target, a key, the name and the attributes of
+ * a `DefineFunction`, a type) goes in `skipped`, and nothing below it is a
+ * read node. A calculus node that writes no
  * variable (`D(p·x^3)`, `Limit(p·x, 1)`) maps in `written` to the node with
  * its variable written (`heldWithImplicitVariables()`), which is read in its
  * place. Any other node (`Module`, a `Limit` with a `To` operand, …) can
