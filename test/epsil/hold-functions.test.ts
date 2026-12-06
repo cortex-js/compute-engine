@@ -787,9 +787,14 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    // The parameters of an integral with no limit are those of its canonical
+    // form in the caller, where the caller local `x` has a value and is not
+    // a parameter, as in `id(Integrate(x^2))` (CE-2479, CE-2497).
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
-    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    ).toEqual(
+      value('hold id(e) = e; function f(x) { id(Integrate(x^2)) }; f(5)')
+    );
   });
 
   // CE-2294: below a block, an `If`, a relation, a logical operator, and a
@@ -977,6 +982,44 @@ describe('hold: a caller local in a nested held call', () => {
         'hold id(e) = e; function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
       )
     ).not.toBe(2);
+  });
+
+  // CE-2479: the parameters of the integrand of an `Integrate` with no limit
+  // are the unknowns in the scope of the caller, where a caller local has a
+  // value, as outside a nested call.
+  test('a caller local in an integral with no limit', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'Integrate(p * x^2)', '2'],
+      ['p', 'Integrate(p * 3)', '2'],
+      ['z', 'Integrate(a * z)', '3'],
+      ['p', 'Integrate(p * x * y)', '2'],
+      ['x', 'Integrate(x * y)', '2'],
+      ['p', 'Integrate((p * x))', '2'],
+      ['p', 'Integrate(Sin(p * x))', '2'],
+      ['p', 'Integrate(p * x) + Integrate(p * y)', '2'],
+      ['p', 'Integrate(Integrate(p * x * y))', '2'],
+      // A `Function` integrand binds its own parameters.
+      ['p', 'Integrate((x) => p * x)', '2'],
+      ['x', 'Integrate(Function(p * x, x))', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * x^2))) }; f(2)')
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
+    ]);
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * 3))) }; f(2)')
+    ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
   });
 
   // CE-2401: the variable of a set-builder, with a caller local of the same

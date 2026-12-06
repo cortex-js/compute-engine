@@ -125,6 +125,22 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In a function, an integral with no limits, inside the argument of a nested
+  call of a hold function, integrates in the variables that the same integral
+  gets outside a nested call** (CE-2479). A local of the function was a
+  variable too:
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(Integrate(p * x^2))) }
+  f(2)  // was an integral in p and x, now Integrate(Function(2x², x))
+  ```
+
+  This is the value of `id(Integrate(p * x^2))`. A local of the function has a
+  value there, so it is not a variable: with `function f(x)`,
+  `id(id(Integrate(x^2)))` at `f(5)` gave an integral in `x` and now gives the
+  integral of `25` with no variable, as `id(Integrate(x^2))` does.
+
 - **In Epsil, a call of a hold function in the argument of a call of a hold
   function is evaluated when its value has a variable with no value**
   (CE-2477). With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it

@@ -9211,23 +9211,23 @@ function heldNotReadOperands(e: Expression): ReadonlySet<number> | undefined {
 const HELD_LIMIT_OPERATORS = new Set(['Limit', 'NLimit', 'ND', 'NIntegrate']);
 
 /**
- * Whether the node `e` of a held operand is a `Limit`, `NLimit`, `ND` or
- * `NIntegrate` whose operands are reads other than the variable it binds:
- * its formula is a `Function` literal, which binds its own parameters
- * (`Limit(Function(p·x, x), 1)`), or `e` is a `Limit` that writes its
+ * Whether the node `e` of a held operand is a `Limit`, `NLimit`, `ND`,
+ * `NIntegrate`, or an `Integrate` with no limit, whose operands are reads
+ * other than the variables it binds: its formula is a `Function` literal,
+ * which binds its own parameters (`Limit(Function(p·x, x), 1)`,
+ * `Integrate(Function(p·x, x))`), or `e` is a `Limit` that writes its
  * variable as a symbol after its formula (`Limit(p·x, x, 1)`), which
- * `heldBoundNames()` gives. These operators have no `operands` handler, so
- * `heldBinderRoles()` does not see what they bind. A `Limit` that writes its
- * variable in a `To(x, a)` operand is not such a node.
+ * `heldBoundNames()` gives. `heldBinderRoles()` does not see what these
+ * nodes bind: the four limit operators have no `operands` handler, and that
+ * of `Integrate` gives no operand a `bound` or `clause` role when there is
+ * no limit (`heldIntegrandLiteral()`). A `Limit` that writes its variable in
+ * a `To(x, a)` operand is not such a node.
  */
 function isHeldLimitReadNode(e: Expression): boolean {
-  if (
-    !isFunction(e) ||
-    e.isCanonical ||
-    !HELD_LIMIT_OPERATORS.has(e.operator) ||
-    !isLibraryOperator(e)
-  )
-    return false;
+  if (!isFunction(e) || e.isCanonical || !isLibraryOperator(e)) return false;
+  if (e.operator === 'Integrate')
+    return e.nops === 1 && isFunction(e.op1, 'Function');
+  if (!HELD_LIMIT_OPERATORS.has(e.operator)) return false;
   if (isFunction(e.op1, 'Function')) return true;
   return (
     e.operator === 'Limit' &&
@@ -9245,6 +9245,8 @@ function isHeldLimitReadNode(e: Expression): boolean {
  * - The implicit form of `Limit`, `NLimit`, `ND`, `NIntegrate`, and an
  *   `Integrate` whose limits name no variable, are written by
  *   `writeImplicitVariables()`.
+ * - An `Integrate` with no limit becomes the function literal of its
+ *   canonical form (`heldIntegrandLiteral()`).
  *
  * The variables are those that the canonical form of `e` chooses in the
  * current scope, the scope of the caller (`heldCanonicalVariables()`), as
@@ -9281,6 +9283,8 @@ function heldWithImplicitVariables(
       { form: 'raw' }
     );
   }
+  if (e.operator === 'Integrate' && e.nops === 1)
+    return heldIntegrandLiteral(ce, e);
   if (e.operator !== 'Integrate' && !HELD_LIMIT_OPERATORS.has(e.operator))
     return undefined;
   const written = writeImplicitVariables(e, 'raw');
@@ -9296,33 +9300,94 @@ function heldWithImplicitVariables(
 }
 
 /**
- * The variables that the canonical form of the calculus node `e`, which is
- * not canonical, chooses in the current scope: the variables of a `D` and
- * of a `Series`, and the parameters of the function literal of the formula
- * of the other operators. `undefined` when one of them is not a symbol, or
- * when there is none.
+ * The `Integrate` node `e` of a held operand, which has no limit, rebuilt
+ * with its integrand written as the function literal of its canonical form
+ * in the current scope, the scope of the caller, or `undefined`.
  *
- * `e` is boxed again in a scratch scope under the current scope
- * (`withScratchScope()`): a caller local resolves to its binding, as for the
- * argument of a call that is not nested, and the names that the boxing
- * declares are dropped with the scope.
+ * The canonical form of `Integrate(f)` makes each unknown of `f` a parameter
+ * (`canonicalFunctionLiteral()`), and an unknown depends on the scope: with
+ * a caller local `p`, `Integrate(p·x^2)` is `Integrate(Function(p·x^2, x))`
+ * in the caller, and an integral in `p` and `x` in the callee, where `p` has
+ * no value. The written node names the parameters, so its canonical form
+ * does not depend on the scope, and a read of its integrand replaces `p` by
+ * its value. With no unknown (`Integrate(p·3)`), the literal has no
+ * parameter.
+ *
+ * The node is written only when the canonical form of the written node is
+ * that of `e`, in the same scope: the canonical form of a tuple integrand
+ * or of a shorthand with `_` is not that of the same body in a `Function`
+ * literal.
  */
-function heldCanonicalVariables(
+function heldIntegrandLiteral(
   ce: ComputeEngine,
   e: Expression & FunctionInterface
-): string[] | undefined {
-  let canonical: Expression;
+): Expression | undefined {
+  const f = e.op1;
+  if (!isFunction(f) || isFunction(f, 'Function') || !isLibraryOperator(e))
+    return undefined;
+  const canonical = heldCanonical(ce, e);
+  if (
+    !isFunction(canonical, 'Integrate') ||
+    canonical.nops !== 1 ||
+    !isFunction(canonical.op1, 'Function')
+  )
+    return undefined;
+  const params = canonical.op1.ops.slice(1);
+  if (!params.every((x) => isSymbol(x))) return undefined;
+  const written = ce.function(
+    'Integrate',
+    [
+      ce.function(
+        'Function',
+        [f, ...params.map((x) => ce.symbol(x.symbol, { canonical: false }))],
+        { form: 'raw' }
+      ),
+    ],
+    { form: 'raw' }
+  );
+  const check = heldCanonical(ce, written);
+  return check !== undefined &&
+    JSON.stringify(check.json) === JSON.stringify(canonical.json)
+    ? written
+    : undefined;
+}
+
+/**
+ * The canonical form of the node `e`, which is not canonical, boxed again in
+ * a scratch scope under the current scope (`withScratchScope()`), or
+ * `undefined` when the boxing throws. A caller local resolves to its
+ * binding, as for the argument of a call that is not nested, and the names
+ * that the boxing declares are dropped with the scope.
+ */
+function heldCanonical(
+  ce: ComputeEngine,
+  e: Expression
+): Expression | undefined {
   try {
     const scratch: Scope = {
       parent: ce.context.lexicalScope,
       bindings: new Map(),
     };
-    canonical = withScratchScope(ce, scratch, () =>
+    return withScratchScope(ce, scratch, () =>
       ce._inScope(scratch, () => ce.expr(e.json))
     );
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The variables that the canonical form of the calculus node `e`, which is
+ * not canonical, chooses in the current scope: the variables of a `D` and
+ * of a `Series`, and the parameters of the function literal of the formula
+ * of the other operators. `undefined` when one of them is not a symbol, or
+ * when there is none. The canonical form is that of `heldCanonical()`.
+ */
+function heldCanonicalVariables(
+  ce: ComputeEngine,
+  e: Expression & FunctionInterface
+): string[] | undefined {
+  const canonical = heldCanonical(ce, e);
   if (!isFunction(canonical, e.operator)) return undefined;
   let variables: ReadonlyArray<Expression>;
   if (e.operator === 'D') variables = canonical.ops.slice(1);
