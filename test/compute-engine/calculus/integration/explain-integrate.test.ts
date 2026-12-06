@@ -187,7 +187,7 @@ describe('explain("Integrate") — definite integrals (FTC)', () => {
       .steps.map((s) => `${s.id.replace(/^rubi:.*#/, 'rubi:…#')} :: ${s.value.latex}`);
     expect(chain).toMatchInlineSnapshot(`
       [
-        "integrate.antiderivative :: \\int\\!x^2\\, \\mathrm{d}x",
+        "integrate.antiderivative :: \\int\\!x^2\\, \\differentialD x",
         "rubi:…#15 :: \\frac{x^3}{3}",
         "integrate.fundamental-theorem :: \\left.\\left(\\frac{x^3}{3}\\right)\\right|_{x=0}^{1}",
         "integrate.evaluate-bounds :: \\frac{1^3}{3}-\\frac{0^3}{3}",

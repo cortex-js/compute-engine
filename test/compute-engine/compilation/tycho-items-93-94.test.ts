@@ -158,7 +158,7 @@ describe('Tycho item 93 — `Interval` survives a LaTeX round-trip', () => {
       [
         'Subset',
         ['Subset', ['Interval', 0, 1], ['Interval', 2, 3]],
-        '\\lbrack0, 1\\rbrack\\subset\\lbrack2, 3\\rbrack',
+        '\\lbrack0, 1\\rbrack\\subsetneq\\lbrack2, 3\\rbrack',
       ],
       [
         'SubsetEqual',
@@ -168,7 +168,7 @@ describe('Tycho item 93 — `Interval` survives a LaTeX round-trip', () => {
       [
         'Superset',
         ['Superset', ['Interval', 0, 1], ['Interval', 2, 3]],
-        '\\lbrack0, 1\\rbrack\\supset\\lbrack2, 3\\rbrack',
+        '\\lbrack0, 1\\rbrack\\supsetneq\\lbrack2, 3\\rbrack',
       ],
       [
         'SupersetEqual',
@@ -196,7 +196,7 @@ describe('Tycho item 93 — `Interval` survives a LaTeX round-trip', () => {
         ['Union', ['Set', 1, 2], ['Set', 3]],
         '\\lbrace1, 2\\rbrace\\cup\\lbrace3\\rbrace',
       ],
-      ['Subset of symbols', ['Subset', 'A', 'B'], 'A\\subset B'],
+      ['Subset of symbols', ['Subset', 'A', 'B'], 'A\\subsetneq B'],
     ])('%s', (_label, json, expected) => {
       const ce = new ComputeEngine();
       expect(ce.box(json, { canonical: false }).latex).toBe(expected);
@@ -508,9 +508,9 @@ describe('a two-element `List` survives a round-trip through a set operator', ()
     ['Union', '\\cup'],
     ['Intersection', '\\cap'],
     ['SetMinus', '\\setminus'],
-    ['Subset', '\\subset'],
+    ['Subset', '\\subsetneq'],
     ['SubsetEqual', '\\subseteq'],
-    ['Superset', '\\supset'],
+    ['Superset', '\\supsetneq'],
     ['SupersetEqual', '\\supseteq'],
     // `\triangle` had a dictionary entry with neither handler, so it neither
     // read its bracket operands as intervals nor spelled a two-element list

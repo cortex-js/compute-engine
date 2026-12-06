@@ -975,6 +975,18 @@ export class _Parser implements Parser {
     return this._applicationPolicy?.has(expr) ?? false;
   }
 
+  /** @internal See {@link Parser._atInfixInReversedInterval}. */
+  _atInfixInReversedInterval(): boolean {
+    if (this._reversedIntervalDepth === 0) return false;
+    const start = this.index;
+    this.skipSpace();
+    const result =
+      this.peekDefinitions('infix').length > 0 &&
+      this.peekDefinitions('prefix').length === 0;
+    this.index = start;
+    return result;
+  }
+
   /** See `ApplicationPolicy.copied()`. */
   _applicationCopied(before: object, after: MathJsonExpression): void {
     this._applicationPolicy?.copied(before, after);

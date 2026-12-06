@@ -405,7 +405,7 @@ describe('MATCHFIX no redundant wrapping', () => {
   });
 
   test('Abs serializes without extra parens', () => {
-    expect(latex(['Abs', 'x'])).toMatchInlineSnapshot(`\\vert x\\vert`);
+    expect(latex(['Abs', 'x'])).toMatchInlineSnapshot(`\\left|x\\right|`);
   });
 
   test('Floor serializes without extra parens', () => {

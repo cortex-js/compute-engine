@@ -312,7 +312,7 @@ describe('GENERIC SYMBOL SPELLING', () => {
  * The claimed-spelling guard applies to a function HEAD, not just to a symbol
  * used as a value: a head literally named `pi` used to serialize as `\pi(x)`,
  * which reads back as the constant `Pi` (`Pi\cdot x`). The head is spelled
- * upright instead, exactly as the same name in value position is.
+ * as an operator name instead, `\operatorname{pi}(x)` (CE-2512 C2).
  *
  * The yield-to-declaration exemption is derived once, at dictionary index
  * time, so `gamma` — whose command `EulerGamma` yields — keeps `\gamma(x)`
@@ -321,11 +321,11 @@ describe('GENERIC SYMBOL SPELLING', () => {
 describe('CLAIMED SPELLING OF A FUNCTION HEAD', () => {
   // [head name, expected spelling of the head]
   const CASES: [name: string, head: string][] = [
-    ['pi', '\\mathrm{pi}'],
-    ['zeta', '\\mathrm{zeta}'],
-    ['phiLetter', '\\mathrm{phiLetter}'],
+    ['pi', '\\operatorname{pi}'],
+    ['zeta', '\\operatorname{zeta}'],
+    ['phiLetter', '\\operatorname{phiLetter}'],
     // An ordinary unknown head is unaffected
-    ['foo', '\\mathrm{foo}'],
+    ['foo', '\\operatorname{foo}'],
     // ...and so is a name whose entry yields the command to a declaration
     ['gamma', '\\gamma'],
   ];
@@ -376,7 +376,7 @@ describe('CLAIMED SPELLING OF A FUNCTION HEAD', () => {
     });
 
     const latex = syntax.serialize(['pi', 2]);
-    expect(latex).toBe('\\mathrm{piFn}(2)');
+    expect(latex).toBe('\\operatorname{piFn}(2)');
     expect(syntax.parse(latex)).toEqual(['pi', 2]);
 
     // The bare symbol is still spelled upright: `\pi` is not its spelling.
@@ -388,7 +388,7 @@ describe('CLAIMED SPELLING OF A FUNCTION HEAD', () => {
     // dictionary entry still serializes through it.
     const probe = new ComputeEngine();
     expect(probe.box(['Sin', 'x']).toLatex()).toBe('\\sin(x)');
-    expect(probe.box(['Abs', 'x']).toLatex()).toBe('\\vert x\\vert');
+    expect(probe.box(['Abs', 'x']).toLatex()).toBe('\\left|x\\right|');
     expect(probe.box(['Add', 'x', 1]).toLatex()).toBe('x+1');
   });
 });

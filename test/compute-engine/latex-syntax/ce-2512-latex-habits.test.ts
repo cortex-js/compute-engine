@@ -146,7 +146,9 @@ describe('CE-2512 WRITTEN FORMS', () => {
     expect(
       ce.box(['D', ['Integrate', ['g', 't'], 't'], 'x'], { canonical: false })
         .latex
-    ).toBe('\\frac{\\mathrm{d}\\int\\!g(t)\\, \\mathrm{d}t}{\\mathrm{d}x}');
+    ).toBe(
+      '\\frac{\\mathrm{d}\\int\\!g(t)\\, \\differentialD t}{\\mathrm{d}x}'
+    );
     expect(written('\\frac{dy}{dx}')).toBe(
       '\\frac{\\mathrm{d}y}{\\mathrm{d}x}'
     );
@@ -281,6 +283,26 @@ describe('CE-2512 GROUP B', () => {
     ]);
   });
 
+  test('the serialize option bareLogBase writes a log that reads back (CE-2532)', () => {
+    const natural = { bareLogBase: 'e' } as const;
+    for (const [expr, latex] of [
+      [['Log', 'x'], '\\log_{10}(x)'],
+      [['Ln', 'x'], '\\ln(x)'],
+      [['Log', 'x', 2], '\\log_{2}(x)'],
+      ['Log', '\\operatorname{Log}'],
+    ] as const) {
+      const boxed = ce.box(expr);
+      expect(boxed.toLatex(natural)).toBe(latex);
+      expect(ce.parse(latex, natural).json).toEqual(boxed.json);
+    }
+    // The default is unchanged.
+    expect(ce.box(['Log', 'x']).latex).toBe('\\log(x)');
+    // A standalone `LatexSyntax` uses its option for both.
+    const syntax = new LatexSyntax(natural);
+    expect(syntax.parse(syntax.serialize(['Log', 'x']))).toEqual(['Log', 'x']);
+    expect(syntax.parse(syntax.serialize(['Ln', 'x']))).toEqual(['Ln', 'x']);
+  });
+
   test('\\text{word}( is a function application, as \\operatorname{word}( is', () => {
     for (const s of ['\\text{Var}(X)', '\\text{Var}\\left(X\\right)'])
       expect(json(s)).toEqual(json('\\operatorname{Var}(X)'));
@@ -410,5 +432,252 @@ describe('CE-2512 GROUP B', () => {
       'v_bold',
     ]);
     expect(engine.parse('U \\cdot V').json).toEqual(['Multiply', 'U', 'V']);
+  });
+});
+
+describe('CE-2512 GROUP C', () => {
+  // The LaTeX of `expr` with the serialization options `opts`, and a check
+  // that it reads back as the same canonical expression.
+  const writes = (
+    expr: Parameters<typeof ce.box>[0],
+    opts: Parameters<ReturnType<typeof ce.box>['toLatex']>[0] = {}
+  ) => {
+    const boxed = ce.box(expr);
+    const latex = boxed.toLatex(opts);
+    expect(ce.parse(latex).json).toEqual(boxed.json);
+    return latex;
+  };
+
+  test('C1: the exponential is written e^{…}, not \\exp(…)', () => {
+    expect(writes(['Exp', ['Multiply', 2, 'x']])).toBe('\\exponentialE^{2x}');
+    expect(writes(['Exp', ['Multiply', 'ImaginaryUnit', 'theta']])).toBe(
+      '\\exponentialE^{\\imaginaryI\\theta}'
+    );
+    expect(writes(['Exp', 'x'])).toBe('\\exponentialE^{x}');
+    // The base follows the `exponentialE` option.
+    expect(writes(['Exp', ['Multiply', 2, 'x']], { exponentialE: 'e' })).toBe(
+      'e^{2x}'
+    );
+    roundTrips('\\exp(x+1)^2');
+  });
+
+  test('C2: a library function without notation is an operator name', () => {
+    expect(writes(['Variance', 'X'])).toBe('\\operatorname{Variance}(X)');
+    expect(writes(['Mean', 'X'])).toBe('\\operatorname{mean}(X)');
+    expect(writes(['Ceil', 'x', 2])).toBe('\\operatorname{ceil}(x, 2)');
+    // The same mechanism writes a function of the user with a long name.
+    expect(writes(['speed', 'x'])).toBe('\\operatorname{speed}(x)');
+    expect(writes(['f', 'x'])).toBe('f(x)');
+    // `\operatorname{mod}` and `\operatorname{var}` read as `Mod` and
+    // `Variance`, and `\operatorname{f}` as `f`: these keep `\mathrm`.
+    expect(writes(['mod', 'a', 'b'])).toBe('\\mathrm{mod}(a, b)');
+    expect(writes(['var', 'x'])).toBe('\\mathrm{var}(x)');
+    expect(writes(['f_upright', 'x'])).toBe('\\mathrm{f}(x)');
+  });
+
+  test('C3: a word subscript is upright', () => {
+    expect(writes('v_out')).toBe('v_{\\mathrm{out}}');
+    expect(json('v_{\\text{out}}')).toBe('v_out');
+    expect(json('v_{out}')).toBe('v_out');
+    expect(writes('v_max')).toBe('v_{\\mathrm{max}}');
+    expect(writes('v_bold_out')).toBe('\\boldsymbol{v}_{\\mathrm{out}}');
+    // One or two letters, digits, or a name that is upright as a whole:
+    // unchanged.
+    expect(writes('v_i')).toBe('v_{i}');
+    expect(writes('x_ij')).toBe('x_{ij}');
+    expect(writes('v_in')).toBe('v_{in}');
+    expect(writes('v_12')).toBe('v_{12}');
+    expect(writes('speed_max')).toBe('\\mathrm{speed_{max}}');
+    expect(writes('x_1_max')).toBe('{x_1}_{max}');
+  });
+
+  test('C4: an absolute value is written with \\left| \\right|', () => {
+    expect(writes(['Abs', ['Negate', 'x']])).toBe('\\left|-x\\right|');
+    expect(writes(['Abs', ['Add', ['Abs', 'x'], -1]])).toBe(
+      '\\left|\\left|x\\right|-1\\right|'
+    );
+    expect(writes(['Count', ['Set', 1, 2]])).toBe(
+      '\\left|\\lbrace1, 2\\rbrace\\right|'
+    );
+  });
+
+  test('C5: a proper subset is written \\subsetneq', () => {
+    expect(writes(['Subset', 'A', 'B'])).toBe('A\\subsetneq B');
+    expect(writes(['Superset', 'A', 'B'])).toBe('A\\supsetneq B');
+    expect(writes(['SubsetEqual', 'A', 'B'])).toBe('A\\subseteq B');
+    expect(json('A\\subset B')).toEqual(['Subset', 'A', 'B']);
+  });
+
+  test('C6: an assignment is written \\coloneqq', () => {
+    expect(writes(['Assign', 'x', 5])).toBe('x\\coloneqq5');
+    expect(written('f(x) \\coloneq x^2')).toBe('f(x)\\coloneqq x^2');
+    expect(written('x+1 \\text{ where } x \\coloneq 5')).toBe(
+      'x+1\\text{ where }x\\coloneqq5'
+    );
+    // `\\coloneq` is still read, as the same expression.
+    for (const s of ['x\\coloneq 5', 'f(x)\\coloneq x^2', 'x\\coloneq 1; x+1'])
+      expect(json(s.replace('coloneq', 'coloneqq'))).toEqual(json(s));
+  });
+
+  test('C7: a bold symbol is written \\boldsymbol', () => {
+    expect(writes('v_bold')).toBe('\\boldsymbol{v}');
+    expect(writes('x_1_bold')).toBe('\\boldsymbol{x_1}');
+    for (const s of ['\\mathbf{v}', '\\bm{v}', '\\boldsymbol{v}'])
+      expect(json(s)).toBe('v_bold');
+  });
+
+  test('C8: the differential of an integral is \\differentialD', () => {
+    expect(written('\\int \\sin x\\,dx')).toBe(
+      '\\int\\!\\sin(x)\\, \\differentialD x'
+    );
+    roundTrips('\\int \\sin x\\,dx');
+    roundTrips('\\int_0^1 \\sin x\\,dx');
+    roundTrips('\\iint xy\\,dx\\,dy');
+  });
+
+  test('C9: the openIntervalStyle option', () => {
+    const halfOpen = ['Interval', ['Open', 'a'], 'b'];
+    const rightOpen = ['Interval', 'a', ['Open', 'b']];
+    const open = ['Interval', ['Open', 'a'], ['Open', 'b']];
+    // The default is unchanged.
+    expect(writes(halfOpen)).toBe('\\lparen a, b\\rbrack');
+    expect(writes(open)).toBe('\\rbrack a, b\\lbrack');
+    expect(writes(['Element', 'x', open])).toBe('x\\in\\lparen a, b\\rparen');
+    const reversed = { openIntervalStyle: 'reversed-brackets' } as const;
+    // Only an open interval has reversed brackets: `\lbrack a, b\lbrack`
+    // would read as the start of a list.
+    expect(writes(halfOpen, reversed)).toBe('\\lparen a, b\\rbrack');
+    expect(writes(rightOpen, reversed)).toBe('\\lbrack a, b\\rparen');
+    expect(writes(open, reversed)).toBe('\\rbrack a, b\\lbrack');
+    expect(writes(['Element', 'x', open], reversed)).toBe(
+      'x\\in\\rbrack a, b\\lbrack'
+    );
+    expect(writes(['Union', rightOpen, halfOpen], reversed)).toBe(
+      '\\lbrack a, b\\rparen\\cup\\lparen a, b\\rbrack'
+    );
+    // Two open intervals in a row read as two intervals: `b\\lbrack\\cup\\rbrack`
+    // is not an index of `b`.
+    expect(writes(['Union', open, open], reversed)).toBe(
+      '\\rbrack a, b\\lbrack\\cup\\rbrack a, b\\lbrack'
+    );
+    expect(
+      writes(['And', ['Element', 'x', open], ['Element', 'y', open]], reversed)
+    ).toBe('x\\in\\rbrack a, b\\lbrack\\land y\\in\\rbrack a, b\\lbrack');
+    expect(json('v\\lbrack 2\\rbrack')).toEqual(['At', 'v', 2]);
+    // Outside a reversed interval, a malformed index is still an index with
+    // an error in it, and nested indexes parse in linear time.
+    const engine = new ComputeEngine();
+    engine.declare('v', 'list<integer>');
+    engine.declare('A', 'matrix');
+    const indexed = (latex: string) => engine.parse(latex).json;
+    expect(indexed('y+v[\\frac{a}{}]+1')).toEqual([
+      'Add',
+      'y',
+      ['At', 'v', ['Divide', 'a', ['Error', "'missing'"]]],
+      1,
+    ]);
+    expect(indexed('A[1:]')).toEqual([
+      'At',
+      'A',
+      ['Colon', 1, ['Error', "'missing'"]],
+    ]);
+    expect(indexed('v[x,]')).toEqual(['At', 'v', 'x', ['Error', "'missing'"]]);
+    expect(indexed('v[\\cdot]')).toEqual([
+      'At',
+      'v',
+      ['Error', "'unexpected-command'", ['LatexString', "'\\cdot'"]],
+    ]);
+    let deep = '\\frac{1}{}';
+    for (let i = 0; i < 16; i++) deep = `v[${deep}]`;
+    const start = performance.now();
+    engine.parse(deep);
+    expect(performance.now() - start).toBeLessThan(200);
+    // Two half-open intervals in a row read as two intervals.
+    const r = ['Interval', 0, ['Open', 1]];
+    expect(writes(['Union', r, r])).toBe(
+      '\\lbrack0, 1\\rparen\\cup\\lbrack0, 1\\rparen'
+    );
+    expect(writes(['List', r, r])).toBe(
+      '\\bigl\\lbrack\\lbrack0, 1\\rparen, \\lbrack0, 1\\rparen\\bigr\\rbrack'
+    );
+    expect(writes(['And', ['Element', 'x', r], ['Element', 'y', r]])).toBe(
+      'x\\in\\lbrack0, 1\\rparen\\land y\\in\\lbrack0, 1\\rparen'
+    );
+    // A list that holds an index still reads as a list.
+    expect(json('\\lbrack a, v\\lbrack 2\\rbrack\\rbrack')).toEqual([
+      'List',
+      'a',
+      ['At', 'v', 2],
+    ]);
+  });
+
+  test('the differentialSpaceStyle option', () => {
+    const f = ce.parse('\\int \\sin x\\,dx').json;
+    expect(writes(f)).toBe('\\int\\!\\sin(x)\\, \\differentialD x');
+    expect(writes(f, { differentialSpaceStyle: 'none' })).toBe(
+      '\\int\\!\\sin(x) \\differentialD x'
+    );
+  });
+
+  test('the inequalityStyle option', () => {
+    expect(writes(['LessEqual', 'x', 'y'])).toBe('x\\le y');
+    const slanted = { inequalityStyle: 'leqslant' } as const;
+    expect(writes(['LessEqual', 'x', 'y'], slanted)).toBe('x\\leqslant y');
+    // The canonical form of `x \\ge y` is `y \\le x`.
+    const ge = ce.box(['GreaterEqual', 'x', 'y'], { form: 'raw' });
+    expect(ge.toLatex(slanted)).toBe('x\\geqslant y');
+    expect(json('x\\geqslant y')).toEqual(json('x\\ge y'));
+    expect(
+      writes(['And', ['Less', 0, 'x'], ['LessEqual', 'x', 1]], slanted)
+    ).toBe('0\\lt x\\leqslant1');
+  });
+
+  test('the emptySetStyle option', () => {
+    expect(writes('EmptySet')).toBe('\\emptyset');
+    expect(writes('EmptySet', { emptySetStyle: 'varnothing' })).toBe(
+      '\\varnothing'
+    );
+  });
+
+  test('the impliesStyle option', () => {
+    expect(writes(['Implies', 'p', 'q'])).toBe('p\\implies q');
+    expect(writes(['Implies', 'p', 'q'], { impliesStyle: 'Rightarrow' })).toBe(
+      'p\\Rightarrow q'
+    );
+  });
+
+  test('the absoluteValueStyle option', () => {
+    const abs = ['Abs', ['Negate', 'x']];
+    const nested = ['Abs', ['Add', ['Abs', 'x'], -1]];
+    expect(writes(abs, { absoluteValueStyle: 'lvert' })).toBe(
+      '\\lvert-x\\rvert'
+    );
+    expect(writes(nested, { absoluteValueStyle: 'lvert' })).toBe(
+      '\\lvert\\lvert x\\rvert-1\\rvert'
+    );
+    expect(writes(abs, { absoluteValueStyle: 'bar' })).toBe('|-x|');
+    // A nested bar is fenced with \left|{…}\right| so that it reads back.
+    expect(writes(nested, { absoluteValueStyle: 'bar' })).toBe(
+      '\\left|{|x|-1}\\right|'
+    );
+    expect(
+      writes(['Abs', ['Multiply', ['Abs', 'x'], ['Abs', 'y']]], {
+        absoluteValueStyle: 'bar',
+      })
+    ).toBe('\\left|{|x||y|}\\right|');
+    // Bare bars inside \\left| \\right| chosen for the outer level only.
+    const outerScaled = {
+      absoluteValueStyle: (_expr: unknown, level: number) =>
+        level === 0 ? ('left-right' as const) : ('bar' as const),
+    };
+    expect(
+      writes(
+        ['Abs', ['Add', ['Multiply', ['Abs', 'x'], ['Abs', 'y']], -1]],
+        outerScaled
+      )
+    ).toBe('\\left|{|x||y|-1}\\right|');
+    expect(() =>
+      ce.box(abs).toLatex({ absoluteValueStyle: 'double' as 'bar' })
+    ).toThrow(/absoluteValueStyle/);
   });
 });

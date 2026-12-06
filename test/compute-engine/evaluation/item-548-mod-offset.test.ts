@@ -231,7 +231,7 @@ describe('Mod(m, n, d), declined routes', () => {
 describe('Mod(m, n, d), LaTeX', () => {
   test('the offset is kept, and the form round-trips', () => {
     const latex = ce.box(['Mod', ['Multiply', 2, 'x'], 3, 1]).latex;
-    expect(latex).toBe('\\mathrm{Mod}(2x, 3, 1)');
+    expect(latex).toBe('\\operatorname{Mod}(2x, 3, 1)');
     expect(ce.parse(latex).json).toEqual(['Mod', ['Multiply', 2, 'x'], 3, 1]);
   });
   test('the two-operand form is unchanged', () => {

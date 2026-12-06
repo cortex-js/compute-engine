@@ -84,7 +84,7 @@ describe('DICTIONARY LATEX ROUND TRIP', () => {
   test('Count of a dictionary keeps the function spelling', () => {
     const expr = ce.box(['Count', D(['a', 1])] as Expression);
     expect(expr.latex).toBe(
-      '\\mathrm{Count}(\\operatorname{Dictionary}(\\operatorname{KeyValuePair}(\\text{a}, 1)))'
+      '\\operatorname{Count}(\\operatorname{Dictionary}(\\operatorname{KeyValuePair}(\\text{a}, 1)))'
     );
     expect(ce.parse(expr.latex).json).toEqual(expr.json);
   });

@@ -2679,6 +2679,8 @@ export const DEFINITIONS_CORE: LatexDictionary = [
 
   // The mathtools package includes several synonmyms for \colonequals. The
   // preferred one as of summer 2022 is `\coloneq` (see § 3.7.3 https://ctan.math.illinois.edu/macros/latex/contrib/mathtools/mathtools.pdf)
+  // An assignment is written `\coloneqq`, the form most writers use
+  // (CE-2512 C6). `\coloneq` is still read.
   {
     name: 'Assign',
     latexTrigger: '\\coloneq',
@@ -2699,13 +2701,13 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             args.map((x) => serializer.serialize(x)).join(', '),
             serializer.options.applyFunctionStyle(expr, serializer.level)
           ),
-          '\\coloneq',
+          '\\coloneqq',
           serializer.serialize(body),
         ]);
       }
       return joinLatex([
         serializer.serialize(id),
-        '\\coloneq',
+        '\\coloneqq',
         serializer.serialize(operand(expr, 2)),
       ]);
     },
@@ -3746,7 +3748,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             serializer.serialize(name),
             '\\colon',
             typeText,
-            '\\coloneq',
+            '\\coloneqq',
             serializer.serialize(value),
           ]);
         } else if (typeText) {
@@ -3756,7 +3758,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             '\\colon',
             typeText,
             ...(assigns
-              ? ['\\coloneq', serializer.serialize(operand(next, 2))]
+              ? ['\\coloneqq', serializer.serialize(operand(next, 2))]
               : []),
           ]);
         } else if (assigns) latex = serializer.serialize(next);
@@ -8287,7 +8289,7 @@ function serializeWhereBlock(
     items.push(
       joinLatex([
         serializer.serialize(name),
-        '\\coloneq',
+        '\\coloneqq',
         serializer.serialize(whereBindingValue(statement)),
       ])
     );
@@ -8959,6 +8961,14 @@ function parseAt(
       !parser._isApplicationCandidate?.(lhs) &&
       !isFunctionApplication(lhs)
     )
+      return null;
+
+    // In the body of a reversed interval, a bracket followed by an infix
+    // operator is not an index: in `\rbrack a, b\lbrack\cup\rbrack a, b\lbrack`,
+    // `b\lbrack\cup\rbrack` is the end of one interval and the start of the
+    // next. Decline, so that the parser tries that reading. Anywhere else, a
+    // malformed index is read as an index with an error in it (`v[\cdot]`).
+    if (close.length > 0 && parser._atInfixInReversedInterval?.() === true)
       return null;
 
     let rhs: MathJsonExpression | null = null;

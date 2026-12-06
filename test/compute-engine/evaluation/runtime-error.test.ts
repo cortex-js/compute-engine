@@ -100,7 +100,7 @@ describe('RuntimeError — the boxed application', () => {
 
   test('LaTeX round-trips through the generic function spelling', () => {
     const e = ce.box(['RuntimeError', "'neg'"]);
-    expect(e.latex).toBe('\\mathrm{RuntimeError}(\\text{neg})');
+    expect(e.latex).toBe('\\operatorname{RuntimeError}(\\text{neg})');
     expect(ce.parse(e.latex).json).toEqual(['RuntimeError', "'neg'"]);
   });
 

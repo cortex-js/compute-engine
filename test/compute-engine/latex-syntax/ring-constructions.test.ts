@@ -215,9 +215,9 @@ describe('Serialization round-trips', () => {
     // `\mathrm{QuotientRing}(...)` instead (which does round-trip).
     expect(
       ce.box(['QuotientRing', ['Adjoin', 'Integers', ['Sqrt', 2]], 'p']).latex
-    ).toBe('\\mathrm{QuotientRing}(\\mathbb{Z}[\\sqrt{2}], p)');
+    ).toBe('\\operatorname{QuotientRing}(\\mathbb{Z}[\\sqrt{2}], p)');
     expect(ce.box(['Adjoin', ['Adjoin', 'Integers', 'x'], 'y']).latex).toBe(
-      '\\mathrm{Adjoin}(\\mathbb{Z}[x], y)'
+      '\\operatorname{Adjoin}(\\mathbb{Z}[x], y)'
     );
   });
 

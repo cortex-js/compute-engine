@@ -284,12 +284,21 @@ function serializeIntervalBrackets(
   expr: MathJsonExpression
 ): LatexString {
   const { lower, upper, openLower, openUpper } = intervalBounds(expr);
+  // With the `openIntervalStyle` option `'reversed-brackets'`, an open
+  // interval is written with reversed brackets, `\rbrack a, b\lbrack`. A
+  // half-open interval keeps a parenthesis: `\lbrack a, b\lbrack` would be
+  // read as the start of a list (`\lbrack0, 1\lbrack\cup\rbrack2, 3\rbrack`).
+  const reversed =
+    openLower &&
+    openUpper &&
+    serializer.options.openIntervalStyle(expr, serializer.level) ===
+      'reversed-brackets';
   return joinLatex([
-    openLower ? '\\lparen' : '\\lbrack',
+    openLower ? (reversed ? '\\rbrack' : '\\lparen') : '\\lbrack',
     serializer.serialize(lower),
     ', ',
     serializer.serialize(upper),
-    openUpper ? '\\rparen' : '\\rbrack',
+    openUpper ? (reversed ? '\\lbrack' : '\\rparen') : '\\rbrack',
   ]);
 }
 
@@ -1798,7 +1807,9 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Subset', 240, 'chain'),
-    serialize: serializeSetOperator('\\subset', 240, 'both'),
+    // `Subset` is a proper subset. It is written `\subsetneq`, since some
+    // readers take `\subset` for "subset or equal" (CE-2512 C5).
+    serialize: serializeSetOperator('\\subsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\subsetneq'],
@@ -1833,7 +1844,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Superset', 240, 'chain'),
-    serialize: serializeSetOperator('\\supset', 240, 'both'),
+    // A proper superset, written `\supsetneq` as `Subset` is `\subsetneq`.
+    serialize: serializeSetOperator('\\supsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\supsetneq'],

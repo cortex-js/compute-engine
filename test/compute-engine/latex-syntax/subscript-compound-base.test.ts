@@ -34,7 +34,7 @@ describe('SUBSCRIPT OF A COMPOUND BASE', () => {
     [['Subscript', 1.5, 'k'], '1.5_{k}'],
     [['Subscript', ['Sin', 'x'], 1], '\\sin(x)_{1}'],
     [['Subscript', ['Sqrt', 'x'], 1], '\\sqrt{x}_{1}'],
-    [['Subscript', ['Abs', 'x'], 1], '\\vert x\\vert_{1}'],
+    [['Subscript', ['Abs', 'x'], 1], '\\left|x\\right|_{1}'],
     [['Subscript', ['Set', 1, 2], 1], '\\lbrace1, 2\\rbrace_{1}'],
     // The conjugate of a number is braced, so that it does not read as a
     // residue class
@@ -76,7 +76,7 @@ describe('SUBSCRIPT OF A COMPOUND BASE', () => {
 describe('SUBSCRIPT OF A FUNCTION APPLICATION', () => {
   test.each<[MathJsonExpression, string]>([
     [['Subscript', ['g', ['Add', 'x', 1]], 'k'], '(g(x+1))_{k}'],
-    [['Subscript', ['Overline', 'x'], 1], '(\\mathrm{Overline}(x))_{1}'],
+    [['Subscript', ['Overline', 'x'], 1], '(\\operatorname{Overline}(x))_{1}'],
     [['Subscript', ['Gamma', 'x'], 1], '(\\Gamma(x))_{1}'],
     [['Subscript', ['Exp', 'x'], 1], '(\\exponentialE^{x})_{1}'],
     [['Subscript', ['Sin', 'x'], 1], '\\sin(x)_{1}'],

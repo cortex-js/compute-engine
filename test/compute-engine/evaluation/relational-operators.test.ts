@@ -532,7 +532,7 @@ describe('Chained NotEqual (pairwise, not all-distinct)', () => {
     it('NotEqual(1, Random(), 2) stays n-ary', () => {
       const e = engine.box(['NotEqual', 1, ['Random'], 2]);
       expect(e.json).toEqual(['NotEqual', 1, ['Random'], 2]);
-      expect(e.latex).toBe('1\\ne\\mathrm{Random}()\\ne2');
+      expect(e.latex).toBe('1\\ne\\operatorname{Random}()\\ne2');
       // An impure first or last operand is in one pair only.
       expect(engine.box(['NotEqual', ['Random'], 1, 2]).json).toEqual([
         'And',

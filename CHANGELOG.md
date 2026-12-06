@@ -177,8 +177,11 @@
     which reads back as the union of `A` and the complement of `B`.
   - The new parse option `bareLogBase` gives the base of a `\log` with no
     subscript: `10` (the default, `Log(x)`) or `"e"`, with which
-    `ce.parse("\\log x", { bareLogBase: "e" })` is `Ln(x)`. `Log(x)` is still
-    written `\log(x)`.
+    `ce.parse("\\log x", { bareLogBase: "e" })` is `Ln(x)`. The serialize option `bareLogBase` is
+    its counterpart: with `"e"`, `Log(x)` is written `\log_{10}(x)`, which
+    reads back as `Log(x)`, and `Ln(x)` is still written `\ln(x)`. A host
+    that parses the LaTeX it stores again passes the same value to both
+    (CE-2532).
   - With a ComputeEngine, `\text{Var}(X)` is `Var(X)`, as
     `\operatorname{Var}(X)` is: a word in `\text{…}` that starts with an
     uppercase letter and is directly followed by a parenthesis is the name of a
@@ -191,6 +194,43 @@
   - `\mathbf{u} \cdot \mathbf{v}` is `Dot(u_bold, v_bold)` when both bold
     symbols are declared as vectors (`ce.declare("u_bold", "vector")`).
     Otherwise it is a product, as before.
+
+- **The LaTeX that the engine writes uses the forms that most writers use**
+  (CE-2512). Each new form reads back as the same expression, and each old form
+  is still read.
+  - An exponential is written `\exponentialE^{2x}` for every exponent; it was
+    `\exp(2x)` when the exponent was not a symbol or a number. The round trip
+    holds after canonicalization: a non-canonical parse, or a standalone
+    `LatexSyntax`, reads `\exponentialE^{2x}` as `Power(ExponentialE, 2x)`
+    and `\exp(2x)` as `Exp(2x)`.
+  - A function without a notation of its own is written with
+    `\operatorname{…}`: `\operatorname{Variance}(X)`, `\operatorname{mean}(X)`,
+    `\operatorname{artanh}(x)`, `\operatorname{ceil}(x, 2)`, and a function of
+    the user with a name of several letters, `\operatorname{speed}(t)`. They
+    were written with `\mathrm{…}`. A name of one letter, and a name whose
+    `\operatorname{…}` reads as another function (a function of the user named
+    `mod` or `var`), keep `\mathrm{…}`.
+  - The first subscript of a symbol name is upright when it is a word of three
+    or more letters: `v_out` is written `v_{\mathrm{out}}`; it was `v_{out}`.
+    `x_ij` is still written `x_{ij}`.
+  - An absolute value is written `\left|-x\right|`; it was `\vert-x\vert`,
+    which TeX spaces as a subtraction.
+  - A proper subset is written `A\subsetneq B`, and a proper superset
+    `A\supsetneq B`; they were `\subset` and `\supset`.
+  - An assignment is written `x\coloneqq 5`, in a `where` clause and after
+    `let` too; it was `x\coloneq 5`, which is still read.
+  - A bold symbol is written `\boldsymbol{v}` (bold italic); it was
+    `\mathbf{v}`.
+  - The differential of an integral is written `\differentialD x`; it was
+    `\mathrm{d}x`. A derivative keeps `\frac{\mathrm{d}}{\mathrm{d}x}`.
+  - New serialization style options, each with the previous form as its
+    default, except `absoluteValueStyle`: `absoluteValueStyle` (`"left-right"`,
+    `"lvert"` or `"bar"`), `differentialSpaceStyle` (`"thin-space"` or
+    `"none"`), `openIntervalStyle` (`"parentheses"` or `"reversed-brackets"`:
+    `x\in\rbrack a, b\lbrack` for an open interval; a half-open interval
+    keeps a parenthesis), `inequalityStyle` (`"le"` or `"leqslant"`),
+    `emptySetStyle` (`"emptyset"` or `"varnothing"`) and `impliesStyle`
+    (`"implies"` or `"Rightarrow"`).
 
 ### Behavior Changes
 

@@ -118,40 +118,38 @@ describe('281 an unclosed brace group still stops at the enclosing boundary', ()
 
 describe('281 serialization', () => {
   test('a plain absolute value keeps the bare `\\vert` spelling', () => {
-    expect(ce.box(['Abs', 'x']).latex).toBe('\\vert x\\vert');
-    expect(ce.parse('|x+1|').latex).toBe('\\vert x+1\\vert');
+    expect(ce.box(['Abs', 'x']).latex).toBe('\\left|x\\right|');
+    expect(ce.parse('|x+1|').latex).toBe('\\left|x+1\\right|');
     expect(ce.box(['Abs', ['Divide', 'x', 2]]).latex).toBe(
-      '\\vert\\frac{x}{2}\\vert'
+      '\\left|\\frac{x}{2}\\right|'
     );
   });
 
   test('a body that starts with a bar gets `\\left`/`\\right`', () => {
     expect(ce.parse('||x|-0.5|').latex).toBe(
-      '\\left\\vert\\vert x\\vert-0.5\\right\\vert'
+      '\\left|\\left|x\\right|-0.5\\right|'
     );
   });
 
   test('a body that ends with a bar gets `\\left`/`\\right`', () => {
-    expect(ce.parse('|x-|y||').latex).toBe(
-      '\\left\\vert x-\\vert y\\vert\\right\\vert'
-    );
+    expect(ce.parse('|x-|y||').latex).toBe('\\left|x-\\left|y\\right|\\right|');
   });
 
   test('a bar anywhere in the body gets `\\left`/`\\right`', () => {
     expect(ce.parse('|\\frac{|x|}{2}|').latex).toBe(
-      '\\left\\vert\\frac{\\vert x\\vert}{2}\\right\\vert'
+      '\\left|\\frac{\\left|x\\right|}{2}\\right|'
     );
   });
 
   test('each level of a three-deep nesting is fenced', () => {
     expect(ce.parse('|||x|-1|-2|').latex).toBe(
-      '\\left\\vert\\left\\vert\\vert x\\vert-1\\right\\vert-2\\right\\vert'
+      '\\left|\\left|\\left|x\\right|-1\\right|-2\\right|'
     );
   });
 
   test('a norm is not a bar the serializer has to guard against', () => {
     expect(ce.box(['Abs', ['Norm', 'v']]).latex).toBe(
-      '\\vert\\left\\Vert v\\right\\Vert\\vert'
+      '\\left|\\left\\Vert v\\right\\Vert\\right|'
     );
   });
 });
@@ -217,8 +215,8 @@ describe('283 Desmos spellings for the complex parts and error functions', () =>
   test('the aliases are parse-only: serialization is unchanged', () => {
     expect(ce.box(['Real', 'x']).latex).toBe('\\Re(x)');
     expect(ce.box(['Imaginary', 'x']).latex).toBe('\\Im(x)');
-    expect(ce.box(['Erf', 1]).latex).toBe('\\mathrm{Erf}(1)');
-    expect(ce.box(['Erfc', 1]).latex).toBe('\\mathrm{Erfc}(1)');
+    expect(ce.box(['Erf', 1]).latex).toBe('\\operatorname{Erf}(1)');
+    expect(ce.box(['Erfc', 1]).latex).toBe('\\operatorname{Erfc}(1)');
   });
 
   test('a declared symbol of the same name does not shadow the alias', () => {

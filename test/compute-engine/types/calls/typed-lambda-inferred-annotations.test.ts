@@ -41,7 +41,9 @@ describe('inferred parameter annotations are not printed', () => {
     bound.assign('C', bound.parse('\\left[1,2,3\\right]'));
     const e = bound.parse(FILTER);
     expect(e.latex).toBe(bare.parse(FILTER).latex);
-    expect(e.latex).toBe('\\mathrm{Filter}(C, Z\\mapsto0\\lt\\vert Z\\vert)');
+    expect(e.latex).toBe(
+      '\\operatorname{Filter}(C, Z\\mapsto0\\lt\\left|Z\\right|)'
+    );
     expect(e.json).toEqual([
       'Filter',
       'C',
@@ -75,7 +77,7 @@ describe('inferred parameter annotations are not printed', () => {
       '\\operatorname{Filter}\\left(C, (Z\\colon integer)\\mapsto 0<\\left|Z\\right|\\right)'
     );
     expect(written.latex).toBe(
-      '\\mathrm{Filter}(C, (Z\\colon integer)\\mapsto0\\lt\\vert Z\\vert)'
+      '\\operatorname{Filter}(C, (Z\\colon integer)\\mapsto0\\lt\\left|Z\\right|)'
     );
     expect(written.json).toEqual([
       'Filter',
@@ -100,7 +102,7 @@ describe('inferred parameter annotations are not printed', () => {
       operator?: { _lambdaLiteral?: { latex: string } };
     };
     expect(literal?.operator?._lambdaLiteral?.latex).toBe(
-      'n\\mapsto\\mathrm{Filter}(C, Z\\mapsto n\\lt\\vert Z\\vert)+s(n-1)'
+      'n\\mapsto\\operatorname{Filter}(C, Z\\mapsto n\\lt\\left|Z\\right|)+s(n-1)'
     );
   });
 
@@ -159,7 +161,7 @@ describe('inferred parameter annotations are not printed', () => {
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     ce.assign('f', ce.parse(LAMBDA));
     expect(ce.parse('\\operatorname{Filter}\\left(C, f\\right)').latex).toBe(
-      '\\mathrm{Filter}(C, f)'
+      '\\operatorname{Filter}(C, f)'
     );
   });
 });

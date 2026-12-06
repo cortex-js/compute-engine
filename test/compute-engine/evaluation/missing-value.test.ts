@@ -584,7 +584,7 @@ describe('P3 — IsMissing (§3.D)', () => {
     expect(
       ce.parse('\\operatorname{IsMissing}(\\mathrm{Missing})').evaluate().symbol
     ).toBe('True');
-    expect(ce.box(['IsMissing', 3]).toLatex()).toBe('\\mathrm{IsMissing}(3)');
+    expect(ce.box(['IsMissing', 3]).toLatex()).toBe('\\operatorname{IsMissing}(3)');
   });
 });
 

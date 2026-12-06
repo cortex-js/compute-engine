@@ -647,7 +647,7 @@ describe('DISPLAY DIGITS', () => {
         { canonical: false }
       );
       const out = t.toLatex();
-      expect(out).toEqual('K\\times(\\mathrm{ElementMax}(1, 2)-0.1)');
+      expect(out).toEqual('K\\times(\\operatorname{ElementMax}(1, 2)-0.1)');
       expect(ce.parse(out, { strict: false }).operator).toEqual('Multiply');
     });
 
@@ -961,7 +961,7 @@ describe('a float coefficient times a power of a reciprocal', () => {
     [['Multiply', 0.5, ['Power', ['Divide', 1, 'x'], 2]], '\\frac{0.5}{x^2}'],
     [
       ['Multiply', 0.5, ['Abs', 'x'], ['Power', ['Divide', 1, 'x'], 2]],
-      '\\frac{0.5\\vert x\\vert}{x^2}',
+      '\\frac{0.5\\left|x\\right|}{x^2}',
     ],
     [
       [
@@ -971,7 +971,7 @@ describe('a float coefficient times a power of a reciprocal', () => {
         ['Power', 'x', 'n'],
         ['Power', ['Divide', 1, 'x'], 2],
       ],
-      '(0.5\\vert x\\vert x^{n})/x^2',
+      '(0.5\\left|x\\right|x^{n})/x^2',
     ],
     [['Multiply', 2, 'y', ['Power', ['Divide', 1, 'x'], 2]], '\\frac{2y}{x^2}'],
   ])('%j', (json, latex) => {

@@ -181,11 +181,11 @@ describe('|s| OF A VALUE THAT IS A SET ONLY WHEN IT IS EVALUATED', () => {
 
 describe('Count OF A SET SERIALIZES AS |S|', () => {
   test.each([
-    ['|\\{1,2\\}|', '\\vert\\lbrace1, 2\\rbrace\\vert'],
-    ['|S|', '\\vert S\\vert'],
-    ['|A \\cup S|', '\\vert A\\cup S\\vert'],
-    ['|\\mathbb{Z}|', '\\vert\\mathbb{Z}\\vert'],
-    ['|\\text{abc}|', '\\vert\\text{abc}\\vert'],
+    ['|\\{1,2\\}|', '\\left|\\lbrace1, 2\\rbrace\\right|'],
+    ['|S|', '\\left|S\\right|'],
+    ['|A \\cup S|', '\\left|A\\cup S\\right|'],
+    ['|\\mathbb{Z}|', '\\left|\\mathbb{Z}\\right|'],
+    ['|\\text{abc}|', '\\left|\\text{abc}\\right|'],
   ])('%s', (latex, serialized) => {
     const expr = ce.parse(latex);
     expect(expr.latex).toBe(serialized);
@@ -196,7 +196,7 @@ describe('Count OF A SET SERIALIZES AS |S|', () => {
   test('Count of a list keeps the function spelling', () => {
     const expr = box(['Count', ['List', 1, 2]]);
     expect(expr.latex).toBe(
-      '\\mathrm{Count}(\\bigl\\lbrack1, 2\\bigr\\rbrack)'
+      '\\operatorname{Count}(\\bigl\\lbrack1, 2\\bigr\\rbrack)'
     );
     expect(ce.parse(expr.latex).json).toEqual(['Count', ['List', 1, 2]]);
   });
@@ -205,25 +205,25 @@ describe('Count OF A SET SERIALIZES AS |S|', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('L', 'list<integer>');
     const expr = ce2.box(['Count', 'L']);
-    expect(expr.latex).toBe('\\mathrm{Count}(L)');
+    expect(expr.latex).toBe('\\operatorname{Count}(L)');
     expect(ce2.parse(expr.latex).json).toEqual(['Count', 'L']);
   });
 
   test('Count with a second operand keeps the function spelling', () => {
     expect(box(['Count', ['Set', 1, 2], 1]).latex).toMatch(
-      /^\\mathrm\{Count\}/
+      /^\\operatorname\{Count\}/
     );
   });
 
   test('without types, only a set literal, EmptySet or a string get bars', () => {
     const syntax = new LatexSyntax();
     expect(syntax.serialize(['Count', ['Set', 1, 2]])).toBe(
-      '\\vert\\lbrace1, 2\\rbrace\\vert'
+      '\\left|\\lbrace1, 2\\rbrace\\right|'
     );
     expect(syntax.serialize(['Count', 'EmptySet'])).toBe(
-      '\\vert\\emptyset\\vert'
+      '\\left|\\emptyset\\right|'
     );
-    expect(syntax.serialize(['Count', 'S'])).toBe('\\mathrm{Count}(S)');
+    expect(syntax.serialize(['Count', 'S'])).toBe('\\operatorname{Count}(S)');
   });
 });
 
@@ -248,7 +248,7 @@ describe('\\#S AND \\operatorname{card}(S) ARE Count(S)', () => {
   });
 
   test('\\#S serializes as |S|', () => {
-    expect(ce.parse('\\#S').latex).toBe('\\vert S\\vert');
+    expect(ce.parse('\\#S').latex).toBe('\\left|S\\right|');
   });
 
   test('\\# without an operand is the symbol `hash`', () => {
@@ -801,7 +801,7 @@ describe('Count WHEN Abs IS NOT THE LIBRARY Abs', () => {
       evaluate: () => ce2.number(42),
     });
     const expr = ce2.box(['Count', ['Set', 1, 2]]);
-    expect(expr.latex).toBe('\\mathrm{Count}(\\lbrace1, 2\\rbrace)');
+    expect(expr.latex).toBe('\\operatorname{Count}(\\lbrace1, 2\\rbrace)');
     expect(ce2.parse(expr.latex).json).toEqual(['Count', ['Set', 1, 2]]);
   });
 
@@ -818,7 +818,7 @@ describe('Count WHEN Abs IS NOT THE LIBRARY Abs', () => {
   ])('inside an expression that binds %s', (_label, json) => {
     const ce2 = new ComputeEngine();
     const expr = ce2.box(json as Expression);
-    expect(expr.latex).toContain('\\mathrm{Count}(\\lbrace1, 2\\rbrace)');
+    expect(expr.latex).toContain('\\operatorname{Count}(\\lbrace1, 2\\rbrace)');
     expect(JSON.stringify(ce2.parse(expr.latex).json)).toContain(
       '["Count",["Set",1,2]]'
     );
@@ -826,7 +826,7 @@ describe('Count WHEN Abs IS NOT THE LIBRARY Abs', () => {
 
   test('an expression that binds another name keeps the bars', () => {
     const expr = ce.box(['Function', ['Count', ['Set', 1, 2]], 'y']);
-    expect(expr.latex).toBe('y\\mapsto\\vert\\lbrace1, 2\\rbrace\\vert');
+    expect(expr.latex).toBe('y\\mapsto\\left|\\lbrace1, 2\\rbrace\\right|');
   });
 });
 

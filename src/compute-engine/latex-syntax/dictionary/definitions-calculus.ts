@@ -9,7 +9,7 @@ import {
   symbol,
 } from '../../../math-json/utils.js';
 import { LatexDictionary, Parser, Serializer } from '../types.js';
-import { endsTabularCell } from '../tokenizer.js';
+import { endsTabularCell, joinLatex } from '../tokenizer.js';
 import { DEFINITIONS_INEQUALITIES } from './definitions-relational-operators.js';
 import { DEFINITIONS_LOGIC } from './definitions-logic.js';
 
@@ -1929,11 +1929,22 @@ function serializeIntegral(command: string) {
 
     // The first limit is the outermost integral, and the differentials are
     // written innermost first: `Integrate(f, y, x)` is `\iint f\,dx\,dy`.
+    // The differential is `\differentialD`, which a renderer can draw
+    // upright or italic (CE-2512 C8). The `differentialSpaceStyle` option
+    // decides the thin space before the first one.
     let suffix = indexes
       .reverse()
       .filter((x) => symbol(x) !== 'Nothing')
-      .map((arg) => `\\mathrm{d}${serializer.serialize(symbol(arg) ?? 'x')}`);
-    if (suffix.length > 0) suffix = ['\\,', ...suffix];
+      .map((arg) =>
+        joinLatex(['\\differentialD', serializer.serialize(symbol(arg) ?? 'x')])
+      );
+    if (
+      suffix.length > 0 &&
+      serializer.options.differentialSpaceStyle(expr, serializer.level) ===
+        'thin-space'
+    )
+      suffix = ['\\,', ...suffix];
+    else if (suffix.length > 0) suffix = ['', ...suffix];
 
     // A flat, single-level multiple integral (`["Integrate", f, limitsX,
     // limitsY]`, as produced by `\iint` / `\iiint`) serializes back to the

@@ -141,7 +141,7 @@ describe('AssertPresent — type', () => {
 describe('AssertPresent — serialization', () => {
   test('LaTeX spells the operator by name', () => {
     expect(ce.box(['AssertPresent', 'y']).latex).toBe(
-      '\\mathrm{AssertPresent}(y)'
+      '\\operatorname{AssertPresent}(y)'
     );
   });
 });

@@ -189,7 +189,7 @@ describe('Repeat of a value that is not pure (CE-1396)', () => {
     ]);
     const r = ce.box(R as never);
     expect(r.json).toEqual(R);
-    expect(r.latex).toBe('\\mathrm{Repeat}(\\mathrm{Random}(), 3)');
+    expect(r.latex).toBe('\\operatorname{Repeat}(\\operatorname{Random}(), 3)');
   });
 
   test('boxing, serializing, typing and compiling evaluate nothing', () => {

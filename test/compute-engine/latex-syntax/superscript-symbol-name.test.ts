@@ -41,21 +41,21 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
     ['x_1__a_2', '\\operatorname{{x_1}^{a}_2}'],
     ['speed__max_1', '\\operatorname{speed^{max}_1}'],
     // A style or an accent on the base
-    ['x_bold__a', '\\operatorname{\\mathbf{x}^{a}}'],
+    ['x_bold__a', '\\operatorname{\\boldsymbol{x}^{a}}'],
     ['x_hat__a', '\\operatorname{\\hat{x}^{a}}'],
     ['x_prime__a', '\\operatorname{{x^{\\prime}}^{a}}'],
     // A style around the base and the parts before it
-    ['x_1_bold__a', '\\operatorname{\\mathbf{x_1}^{a}}'],
-    ['x__a_1_bold', '\\operatorname{\\mathbf{x^{a}_1}}'],
-    ['x__10_bold', '\\operatorname{\\mathbf{x^{10}}}'],
+    ['x_1_bold__a', '\\operatorname{\\boldsymbol{x_1}^{a}}'],
+    ['x__a_1_bold', '\\operatorname{\\boldsymbol{x^{a}_1}}'],
+    ['x__10_bold', '\\operatorname{\\boldsymbol{x^{10}}}'],
     // A style on the superscript
-    ['x__a_bold', '\\operatorname{x^{\\mathbf{a}}}'],
+    ['x__a_bold', '\\operatorname{x^{\\boldsymbol{a}}}'],
     // Trailing digits of the base are not a subscript
     ['x2__a', '\\operatorname{x2^{a}}'],
     // A wildcard name
     ['_x__a', '\\operatorname{\\_x^{a}}'],
     ['_x_1__a', '\\operatorname{{\\_x_1}^{a}}'],
-    ['_x_bold__a', '\\operatorname{\\mathbf{\\_x}^{a}}'],
+    ['_x_bold__a', '\\operatorname{\\boldsymbol{\\_x}^{a}}'],
   ])('%s is written %s and reads back', (name, latex) => {
     expect(latexOf(name)).toBe(latex);
     expect(roundTrip(name)).toEqual(name);
@@ -130,11 +130,11 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
   });
 
   test.each([
-    ['_x_bold', '\\operatorname{\\mathbf{\\_x}}'],
+    ['_x_bold', '\\operatorname{\\boldsymbol{\\_x}}'],
     ['_x_hat', '\\operatorname{\\hat{\\_x}}'],
-    ['_a_bold_1', '\\operatorname{\\mathbf{\\_a}_1}'],
-    ['_x_1_bold', '\\operatorname{\\mathbf{\\_x_1}}'],
-    ['_alpha_vec_bold', '\\operatorname{\\mathbf{\\vec{\\_\\alpha}}}'],
+    ['_a_bold_1', '\\operatorname{\\boldsymbol{\\_a}_1}'],
+    ['_x_1_bold', '\\operatorname{\\boldsymbol{\\_x_1}}'],
+    ['_alpha_vec_bold', '\\operatorname{\\boldsymbol{\\vec{\\_\\alpha}}}'],
     ['_x_1', '\\operatorname{\\_x_1}'],
     ['_1_2', '\\operatorname{\\_1_2}'],
   ])(
@@ -146,9 +146,9 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
   );
 
   test.each([
-    ['x_bold_1_bold', '\\mathbf{\\mathbf{x}_1}'],
-    ['x_italic_1_bold', '\\mathbf{\\mathit{x}_1}'],
-    ['x_bold_1_2_bold', '\\mathbf{{\\mathbf{x}_1}_2}'],
+    ['x_bold_1_bold', '\\boldsymbol{\\boldsymbol{x}_1}'],
+    ['x_italic_1_bold', '\\boldsymbol{\\mathit{x}_1}'],
+    ['x_bold_1_2_bold', '\\boldsymbol{{\\boldsymbol{x}_1}_2}'],
   ])(
     'the name %s, with a style on the base and after a digit subscript, is written %s and reads back',
     (name, latex) => {
@@ -185,7 +185,7 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
     ['x_star', '\\operatorname{x_{\\star}}'],
     ['x_circle', '\\operatorname{x_{\\circ}}'],
     ['x_plus_1', '\\operatorname{{x_{+}}_1}'],
-    ['x_bold_plus', '\\operatorname{\\mathbf{x}_{+}}'],
+    ['x_bold_plus', '\\operatorname{\\boldsymbol{x}_{+}}'],
     ['speed_1_plus', '\\operatorname{{speed_1}_{+}}'],
   ])(
     'the name %s, with a subscript part that is a symbol, is written %s and reads back',
@@ -207,7 +207,7 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
 
   test.each([
     ['x_deg', '\\mathrm{x\\degree}'],
-    ['x_deg_bold', '\\mathbf{x\\degree}'],
+    ['x_deg_bold', '\\boldsymbol{x\\degree}'],
     ['x_deg__a', '\\operatorname{x\\degree^{a}}'],
   ])(
     'the name %s, with the deg accent, is written %s and reads back',
@@ -224,7 +224,7 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
 
   test('two digit subscripts with a style are written in order', () => {
     expect(latexOf('x_1_bold_1_bold')).toBe(
-      '\\operatorname{\\mathbf{\\mathbf{x_1}_1}}'
+      '\\operatorname{\\boldsymbol{\\boldsymbol{x_1}_1}}'
     );
     expect(roundTrip('x_1_bold_1_bold')).toEqual('x_1_bold_1_bold');
   });

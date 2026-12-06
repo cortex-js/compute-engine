@@ -82,7 +82,7 @@ export interface LatexSyntaxOptions {
   /** @default `"t"` */
   timeDerivativeVariable?: string;
 
-  /** @default `10` */
+  /** For the parse and the serialization. @default `10` */
   bareLogBase?: 10 | 'e';
 
   // --- Serialize-specific ---
@@ -198,6 +198,7 @@ function defaultSerializeOptions(
     dmsFormat: false,
     angleNormalization: 'none' as const,
     tupleStyle: 'auto' as const,
+    bareLogBase: opts.bareLogBase ?? 10,
 
     // Style callbacks -- use same defaults as the engine
     applyFunctionStyle: getApplyFunctionStyle,
@@ -208,6 +209,12 @@ function defaultSerializeOptions(
     powerStyle: getPowerStyle,
     numericSetStyle: getNumericSetStyle,
     indexStyle: getIndexStyle,
+    absoluteValueStyle: () => 'left-right' as const,
+    differentialSpaceStyle: () => 'thin-space' as const,
+    openIntervalStyle: () => 'parentheses' as const,
+    inequalityStyle: () => 'le' as const,
+    emptySetStyle: () => 'emptyset' as const,
+    impliesStyle: () => 'implies' as const,
   };
 }
 

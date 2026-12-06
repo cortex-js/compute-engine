@@ -4,7 +4,7 @@ describe('BLOCK - SERIALIZATION', () => {
   test('Block with Declare, Assign, and body', () => {
     expect(
       latex(['Block', ['Declare', 'x', "'unknown'", 5], ['Add', 'x', 1]])
-    ).toMatchInlineSnapshot(`x+1\\text{ where }x\\coloneq5`);
+    ).toMatchInlineSnapshot(`x+1\\text{ where }x\\coloneqq5`);
   });
 
   test('Block with multiple assignments', () => {
@@ -15,7 +15,7 @@ describe('BLOCK - SERIALIZATION', () => {
         ['Declare', 'b', "'unknown'", 2],
         ['Add', 'a', 'b'],
       ])
-    ).toMatchInlineSnapshot(`a+b\\text{ where }a\\coloneq1, b\\coloneq2`);
+    ).toMatchInlineSnapshot(`a+b\\text{ where }a\\coloneqq1, b\\coloneqq2`);
   });
 
   test('a parsed semicolon block of a local is written as a where clause', () => {
@@ -23,7 +23,7 @@ describe('BLOCK - SERIALIZATION', () => {
     const parsed = ce.parse(input);
     // The parsed local is `Declare(x, "unknown", 5)`, which is written as a
     // `where` clause.
-    expect(parsed.latex).toMatchInlineSnapshot(`x+1\\text{ where }x\\coloneq5`);
+    expect(parsed.latex).toMatchInlineSnapshot(`x+1\\text{ where }x\\coloneqq5`);
   });
 
   test('Block round-trip: serialize → re-parse produces same expression', () => {
@@ -101,7 +101,7 @@ describe('BLOCK - ROUND-TRIP', () => {
   ])('where clause with a %s body round-trips', (_, body) => {
     const block = ['Block', ['Declare', 'a', "'unknown'", 2], body];
     const serialized = ce.box(block as any, { canonical: false }).latex;
-    expect(serialized).toContain('\\text{ where }a\\coloneq2');
+    expect(serialized).toContain('\\text{ where }a\\coloneqq2');
     expect(ce.parse(serialized, { canonical: false }).json).toEqual(block);
   });
 

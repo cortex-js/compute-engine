@@ -22,7 +22,7 @@ describe('SERIALIZING SETS', () => {
     expect(
       latex(['Filter', 'Numbers', ['NotEqual', '_', 0]])
     ).toMatchInlineSnapshot(
-      `\\mathrm{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
+      `\\operatorname{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
     );
   });
 
@@ -935,16 +935,18 @@ describe('CHAINED SET RELATIONS', () => {
   // The relation heads admit one operand (`Subset(D)`). An infix spelling
   // would drop the head, so the form is written in function notation.
   it('serializes a one-operand relation in function notation', () => {
-    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(`\\mathrm{Subset}(D)`);
+    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(
+      `\\operatorname{Subset}(D)`
+    );
     expect(parse('\\mathrm{Subset}(D)').json).toEqual(['Subset', 'D']);
     expect(latex(['Subset', ['Interval', 'a', 'b']])).toMatchInlineSnapshot(
-      `\\mathrm{Subset}(\\mathrm{Interval}(a, b))`
+      `\\operatorname{Subset}(\\mathrm{Interval}(a, b))`
     );
   });
 
   it('serializes a chain and evaluates it', () => {
     expect(latex(['Subset', 'A', 'B', 'C'])).toMatchInlineSnapshot(
-      `A\\subset B\\subset C`
+      `A\\subsetneq B\\subsetneq C`
     );
     expect(
       parse('\\mathbb{Z} \\subset \\mathbb{Q} \\subset \\mathbb{R}').evaluate()

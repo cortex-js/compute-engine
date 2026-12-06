@@ -84,8 +84,8 @@ describe('A DEFINITE INTEGRAL WITH ONLY ONE BOUND', () => {
   });
 
   test.each([
-    '\\int^{2}\\!y^2\\, \\mathrm{d}y',
-    '\\int_{0}\\!y^2\\, \\mathrm{d}y',
+    '\\int^{2}\\!y^2\\, \\differentialD y',
+    '\\int_{0}\\!y^2\\, \\differentialD y',
   ])('%s round-trips', (latex) => {
     const expr = ce.parse(latex);
     expect(expr.latex).toBe(latex);

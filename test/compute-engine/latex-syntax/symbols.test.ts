@@ -287,8 +287,8 @@ describe('SYMBOLS', () => {
 
     test('subscript serialization roundtrip', () => {
       // Compound symbols with subscripts should serialize back correctly
-      expect(ce.parse('A_{max}').latex).toMatch(/A_\{?max\}?/);
-      expect(ce.parse('T_{max}').latex).toMatch(/T_\{?max\}?/);
+      expect(ce.parse('A_{max}').latex).toBe('A_{\\mathrm{max}}');
+      expect(ce.parse('T_{max}').latex).toBe('T_{\\mathrm{max}}');
       expect(ce.parse('x_{ij}').latex).toMatch(/x_\{?ij\}?/);
     });
 
@@ -506,21 +506,21 @@ describe('SYMBOLS', () => {
       expect(latex('`a_check`')).toEqual(`\\mathrm{\\check{a}}`);
       expect(latex('`x_upright`')).toEqual(`\\mathrm{x}`);
       expect(latex('`x_italic`')).toEqual(`\\mathit{x}`);
-      expect(latex('`x_bold`')).toEqual(`\\mathbf{x}`);
+      expect(latex('`x_bold`')).toEqual(`\\boldsymbol{x}`);
       expect(latex('`x_script`')).toEqual(`\\mathscr{x}`);
       expect(latex('`x_fraktur`')).toEqual(`\\mathfrak{x}`);
       expect(latex('`x_doublestruck`')).toEqual(`\\mathbb{x}`);
       expect(latex('`x_blackboard`')).toEqual(`\\mathbb{x}`);
       // The style encloses the base only: `\mathbf{x_{talic}}` would read
       // back as the different symbol `x_talic_bold`.
-      expect(latex('`x_bold_talic`')).toEqual(`\\mathbf{x}_{talic}`);
+      expect(latex('`x_bold_talic`')).toEqual(`\\boldsymbol{x}_{\\mathrm{talic}}`);
       expect(latex('`x_calligraphic`')).toEqual(`\\mathcal{x}`);
-      expect(latex('`x_script_old`')).toEqual(`\\mathscr{x}_{old}`);
-      expect(latex('`x_calligraphic_bold`')).toEqual(`\\mathbf{\\mathcal{x}}`);
-      expect(latex('`x_gothic_bold`')).toEqual(`\\mathbf{\\mathfrak{x}}`);
-      expect(latex('`x_fraktur_bold`')).toEqual(`\\mathbf{\\mathfrak{x}}`);
+      expect(latex('`x_script_old`')).toEqual(`\\mathscr{x}_{\\mathrm{old}}`);
+      expect(latex('`x_calligraphic_bold`')).toEqual(`\\boldsymbol{\\mathcal{x}}`);
+      expect(latex('`x_gothic_bold`')).toEqual(`\\boldsymbol{\\mathfrak{x}}`);
+      expect(latex('`x_fraktur_bold`')).toEqual(`\\boldsymbol{\\mathfrak{x}}`);
       expect(latex('`x_sansserif`')).toEqual(`\\mathsf{x}`);
-      expect(latex('`x_sansserif_bold`')).toEqual(`\\mathbf{\\mathsf{x}}`);
+      expect(latex('`x_sansserif_bold`')).toEqual(`\\boldsymbol{\\mathsf{x}}`);
       expect(latex('`x_sansserif_italic`')).toEqual(`\\mathit{\\mathsf{x}}`);
       expect(latex('`x_monospace`')).toEqual(`\\mathtt{x}`);
       expect(latex('`one_blackboard`')).toEqual(`\\mathbb{1}`);
@@ -535,17 +535,17 @@ describe('SYMBOLS', () => {
       expect(latex('`x_calligraphic_hat_vec`')).toEqual(
         `\\mathcal{x}_{\\vec{hat}}`
       );
-      expect(latex('`x_bold_italic`')).toEqual(`\\mathit{\\mathbf{x}}`);
-      expect(latex('`x_calligraphic_bold`')).toEqual(`\\mathbf{\\mathcal{x}}`);
+      expect(latex('`x_bold_italic`')).toEqual(`\\mathit{\\boldsymbol{x}}`);
+      expect(latex('`x_calligraphic_bold`')).toEqual(`\\boldsymbol{\\mathcal{x}}`);
       expect(latex('`x_vec_bold_I_fraktur`')).toEqual(
-        `\\mathbf{\\vec{x}}_{\\mathfrak{I}}`
+        `\\boldsymbol{\\vec{x}}_{\\mathfrak{I}}`
       );
     });
 
     test('multiletters and non-latin scripts with modifiers and subscripts', () => {
-      expect(latex('`speed_bold`')).toEqual(`\\mathbf{speed}`);
+      expect(latex('`speed_bold`')).toEqual(`\\boldsymbol{speed}`);
       expect(latex('`radius_moon`')).toEqual(`\\mathrm{radius_{moon}}`);
-      expect(latex('`半径_bold`')).toEqual(`\\mathbf{半径}`);
+      expect(latex('`半径_bold`')).toEqual(`\\boldsymbol{半径}`);
       expect(latex('`半径_earth`')).toEqual(`\\mathrm{半径_{earth}}`);
     });
 
@@ -591,7 +591,7 @@ describe('SYMBOLS', () => {
       expect(latex('`alpha_gamma_delta`')).toEqual(
         `{\\alpha_{\\gamma}}_{\\delta}`
       );
-      expect(latex('`beta_bold`')).toEqual(`\\mathbf{\\beta}`);
+      expect(latex('`beta_bold`')).toEqual(`\\boldsymbol{\\beta}`);
       expect(latex('`beta_calligraphic`')).toMatchInlineSnapshot(
         `\\mathcal{\\beta}`
       );

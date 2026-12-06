@@ -102,7 +102,7 @@ describe('345 a Power base is bracketed by precedence, not a fixed head list', (
     expect(ce.parse('\\sin(x)^2').latex).toBe('\\sin(x)^2');
     expect(ce.parse('\\Gamma(x)^2').latex).toBe('\\Gamma(x)^2');
     expect(ce.parse('\\binom{n}{k}^2').latex).toBe('\\binom{n}{k}^2');
-    expect(ce.parse('\\vert x\\vert^2').latex).toBe('\\vert x\\vert^2');
+    expect(ce.parse('\\left|x\\right|^2').latex).toBe('\\left|x\\right|^2');
     expect(ce.parse('x_1^2').latex).toBe('x_1^2');
     expect(ce.parse('e^x').latex).toBe('\\exponentialE^{x}');
     expect(ce.parse('(x+1)^2').latex).toBe('(x+1)^2');
