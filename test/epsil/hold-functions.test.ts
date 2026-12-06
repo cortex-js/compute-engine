@@ -1720,3 +1720,132 @@ describe('hold: a held argument that calls a hold function', () => {
       ).toEqual(expected[i]);
   });
 });
+
+// CE-2521: a caller local below a node that is not a read node (the operand
+// of `Expand`, a lazy operator that the read lists do not hold) would stay a
+// name in the callee. The call is an error that names the local.
+describe('hold: a caller local below a node that is not a read', () => {
+  const ERR = (name: string) => [
+    'Error',
+    ['ErrorCode', "'held-argument-reads-caller-local'", `'${name}'`],
+  ];
+  const H = 'hold id(e) = e; ';
+
+  test('a parameter or a local below a lazy operator is an error', () => {
+    const { value } = fresh();
+    for (const body of [
+      'Expand(p*(x+1)^2)',
+      'Simplify(p*x + p*x)',
+      'Together(p/x + 1/x)',
+      '[p, x] |> Reverse',
+      'Expand(p)',
+      'ReplaceAll(p*x, x -> 3)',
+    ]) {
+      expect(value(`${H}function f(p) { id(${body}) }; f(2)`)).toEqual(
+        ERR('p')
+      );
+      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
+        ERR('p')
+      );
+    }
+    for (const body of [
+      'Numerator(p/x)',
+      'N(p*Pi)',
+      'Evaluate(p*x)',
+      'Residue(p/x, x, 0)',
+      'TrigReduce(p*Sin(x)^2)',
+    ])
+      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
+        ERR('p')
+      );
+    expect(
+      value(`${H}function f() { let q = 2; id(Expand(q*(x+1))) }; f()`)
+    ).toEqual(ERR('q'));
+    // A local that holds a function, called below the lazy operator.
+    expect(
+      value(`${H}function f(g) { id(Expand(g(x))) }; f((t) => t^2)`)
+    ).toEqual(ERR('g'));
+    // In the held operand of a call with a `bind` parameter.
+    expect(
+      value(
+        'hold function mySum(e, bind k, n) { Sum(e, k, 1, n) }; function f(p) { mySum(Expand(p*k), k, 2) }; f(2)'
+      )
+    ).toEqual(ERR('p'));
+  });
+
+  test('a name that a node binds hides only the reads in its scope', () => {
+    const { value } = fresh();
+    // The parameter of a function literal beside a read of the local.
+    expect(
+      value(
+        `${H}function f(p) { id(Expand(Map((p) => p*x, [1, 2]) + p*x)) }; f(2)`
+      )
+    ).toEqual(ERR('p'));
+    // The key of an entry beside a read of the local in its value.
+    expect(
+      value(
+        `${H}function f(k) { id(id(Expand(Dictionary(Tuple(k, k))))) }; f(10)`
+      )
+    ).toEqual(ERR('k'));
+    // A bound of a sum, in the flat and in the clause spelling.
+    expect(
+      value(`${H}function f(n) { id(Expand(Sum(k, k, 1, n))) }; f(3)`)
+    ).toEqual(ERR('n'));
+    expect(
+      value(`${H}function f(n) { id(Expand(Sum(k, (k, 1, n)))) }; f(3)`)
+    ).toEqual(ERR('n'));
+  });
+
+  test('the same call on the asynchronous route', async () => {
+    const { ce } = fresh();
+    const result = await executeEpsilAsync(
+      ce,
+      `${H}function f(p) { id(Expand(p*(x+1)^2)) }; f(2)`
+    );
+    expect(result.value?.json).toEqual(ERR('p'));
+  });
+
+  test('a name that is not a read of the local is not an error', () => {
+    const { value } = fresh();
+    // A name that a node of the argument binds or declares.
+    expect(
+      value(`${H}function f(p) { id(Expand(Map((p) => p*x, [1, 2]))) }; f(2)`)
+    ).toEqual(['List', 'x', ['Multiply', 2, 'x']]);
+    expect(
+      value(`${H}function f(p) { id(do { let r = p; Expand(r*x) }) }; f(2)`)
+    ).toEqual(['Multiply', 2, 'x']);
+    // A `bind` argument.
+    expect(
+      value(
+        'hold function mySum(e, bind k, n) { Sum(e, k, 1, n) }; function f(k) { mySum(Expand(k*x), k, 2) }; f(5)'
+      )
+    ).toEqual(['Multiply', 3, 'x']);
+    // The operand of `Hold`, a qualified name, the key of an entry, the
+    // variable of a set-builder and of a `D`.
+    expect(value(`${H}function f(p) { id(id(Hold(p + x))) }; f(2)`)).toEqual([
+      'Hold',
+      ['Add', 2, 'x'],
+    ]);
+    expect(
+      value(`${H}function f() { let Pi = 3; id(Expand(std::pi)) }; f()`)
+    ).toBe('Pi');
+    expect(
+      value(`${H}function f(k) { id(id(Dictionary(Tuple(k, 1)))) }; f(10)`)
+    ).toEqual({ dict: { k: 1 } });
+    expect(
+      value(`${H}function f(k) { id(id(Set(k, Condition(k > 0)))) }; f(5)`)
+    ).toEqual(['Set', 'k', ['Condition', ['Greater', 'k', 0]]]);
+    expect(value(`${H}function f(x) { id(id(D(x^3, [x, 2]))) }; f(5)`)).toEqual(
+      ['Multiply', 6, 'x']
+    );
+    // A name that the callee reaches: a top-level `let`.
+    expect(
+      value(`let a = 3; ${H}function f(p) { id(Expand(a*x)) }; f(2)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A read of the local outside the lazy operator is replaced.
+    expect(value(`${H}function f(p) { id(id(Sin(p*x))) }; f(2)`)).toEqual([
+      'Sin',
+      ['Multiply', 2, 'x'],
+    ]);
+  });
+});
