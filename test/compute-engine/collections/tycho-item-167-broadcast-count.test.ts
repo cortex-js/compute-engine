@@ -151,7 +151,7 @@ describe('Tycho item 169: count does not outrun the walk', () => {
 // `RandomShuffle`), which is why it survived.
 //
 // Fixed in two parts: `_broadcastCount` is now gated on
-// `operatorDefinition.broadcastable === true` — agreement is the length rule
+// `operatorDefinition._mapsEveryOperand === true` — agreement is the length rule
 // for a LIFTING operator only — and an operator that knows its own length
 // without evaluating declares an `elementCount` handler (the `count` twin of
 // `canEnumerate`). Everything else honestly reports `undefined`.

@@ -14,7 +14,7 @@ import { broadcastFrames } from '../../../src/compute-engine/boxed-expression/er
 // `list<integer | string>`, an `unknown` element, an absence arm — keeps the
 // fail-open admission: the evaluate-time gate reports a mismatch per cell.
 //
-// The refusal is the contract of a `broadcastable: true` LIBRARY OPERATOR. A
+// The refusal is the contract of a LIBRARY OPERATOR that maps every operand. A
 // user function — a value definition, or a lambda promoted to an operator
 // definition by the vectorization default — is broadcast per element by the
 // lambda machinery at evaluation, and each failing cell reports its own error
