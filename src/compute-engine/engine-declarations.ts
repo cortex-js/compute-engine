@@ -2536,7 +2536,7 @@ function extendedOperatorDefinition(
   const def: OperatorDefinition = { ...old, ...fields } as OperatorDefinition;
   // A `broadcastable` flag that the fields give is the host's, not a flag
   // derived from the old signature and carried by the copy: the new
-  // definition keeps it (`_broadcastFlagDerivedFrom`).
+  // definition keeps `false` (`_broadcastFlagDerivedFrom`) and refuses `true`.
   if ('broadcastable' in fields)
     (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven = true;
 

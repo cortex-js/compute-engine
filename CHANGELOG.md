@@ -14,6 +14,19 @@
   Read the GCD with `First` and the coefficients with `Second`. Compiled code
   still declines `ExtendedGCD`.
 
+- **An operator definition that sets `broadcastable: true` throws an error.**
+  The flag was deprecated in 0.209.0; it mapped every parameter. Declare each
+  parameter that maps over a collection as `broadcastable<T>` instead: with
+  `signature: '(x: broadcastable<number>, L: list<number>) -> number'`, a list
+  at `x` maps the call and `L` is taken whole. An extension
+  (`{ extend: true }`) that gives `broadcastable: true` throws too.
+  `broadcastable: false` is still accepted: it turns off the mapping of a copy
+  or an extension of a definition that maps. A copy of a boxed definition
+  (`{ ...ce.lookupDefinition('Sin').operator }`) keeps its flag. The two
+  defects of the flag on a host operator end with it: a call typed as a list
+  that gave one value (CE-2492), and the type of a call with a generic
+  `broadcastable<T>` parameter that did not hold its value (CE-2043).
+
 ### New Features
 
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the

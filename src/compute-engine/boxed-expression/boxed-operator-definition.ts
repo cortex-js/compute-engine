@@ -603,13 +603,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * @internal */
   _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
 
-  /** The definition sets the deprecated `broadcastable: true` flag itself
-   * (not derived from its signature). A spread of a boxed definition
-   * carries it, so a copy of a definition whose flag was derived gives no
-   * deprecation warning (`hostSetsBroadcastFlag`).
-   * @internal */
-  _broadcastFlagSet = false;
-
   /** The parameters (`parameterKey()`) of the signature that the
    * `broadcastable` flag of an operator with a handler was derived from
    * (below, in `_update`), when the definition did not give the flag. A
@@ -2288,11 +2281,16 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     const ownFlag = rederives ? undefined : def.broadcastable;
     this._broadcastFlagDerivedFrom = undefined;
     this.broadcastable = ownFlag ?? this.broadcastable;
-    if (ownFlag !== undefined) {
-      this._broadcastFlagSet =
-        ownFlag === true && hostSetsBroadcastFlag(this, def);
-      if (this._broadcastFlagSet) warnDeprecatedBroadcastFlag(this);
-    }
+    // A host gives only `false`. An extension whose fields give `true` is
+    // refused even when it is installed as library code.
+    if (
+      ownFlag === true &&
+      (flagGiven ||
+        (!this._standardLibrary &&
+          !this._isMultiClause &&
+          hostSetsBroadcastFlag(def)))
+    )
+      throwRemovedBroadcastFlag(this.name);
     this.broadcastExemptions =
       def.broadcastExemptions ?? this.broadcastExemptions;
     this.threadsConditionals =
@@ -3441,49 +3439,34 @@ function assertNoRemovedCompileKey(name: string, def: object): void {
     );
 }
 
-/** The names of the operators that were warned that `broadcastable: true`
- * is deprecated (`warnDeprecatedBroadcastFlag`): once per name, across
- * declarations and engines. */
-const WARNED_BROADCAST_FLAG = new Set<string>();
-
 /**
- * Whether the definition `def`, being installed on `target`, sets
- * `broadcastable: true` as a host's own flag: not a standard-library
- * definition, not a user function the engine derives the flag for
+ * Whether the definition `def` sets `broadcastable: true` as a host's own
+ * flag: not a user function the engine derives the flag for
  * (`_derivedBroadcastable`: a function literal or a clause set), and not a
- * copy of a boxed definition whose flag was derived (a spread of a library
- * definition or of a function literal).
+ * copy of a boxed definition (a spread carries its `_standardLibrary`
+ * field), whose flag the engine set.
  */
-function hostSetsBroadcastFlag(
-  target: _BoxedOperatorDefinition,
-  def: OperatorDefinition
-): boolean {
-  if (target._standardLibrary || target._isMultiClause) return false;
+function hostSetsBroadcastFlag(def: OperatorDefinition): boolean {
   const d = def as OperatorDefinition & {
     _standardLibrary?: boolean;
     _isLambda?: boolean;
     _isMultiClause?: boolean;
-    _broadcastFlagSet?: boolean;
   };
   if (d._derivedBroadcastable === true) return false;
-  if (d._standardLibrary === true || d._isLambda === true) return false;
-  if (d._isMultiClause === true) return false;
-  if (d._broadcastFlagSet === false) return false;
+  if (d._isLambda === true || d._isMultiClause === true) return false;
+  if (typeof d._standardLibrary === 'boolean') return false;
   return true;
 }
 
 /**
- * Warn once per operator name that `broadcastable: true` is deprecated: a
+ * Refuse `broadcastable: true` on a definition that a host declares. A
  * parameter declared `broadcastable<T>` maps the operator over a collection
- * argument at that position (stage A of
- * `docs/plans/2026-11-28-binding-model-phase2-implementation.md`). The flag
- * keeps working: it maps every position.
+ * argument at its own position
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 3).
  */
-function warnDeprecatedBroadcastFlag(def: _BoxedOperatorDefinition): void {
-  if (WARNED_BROADCAST_FLAG.has(def.name)) return;
-  WARNED_BROADCAST_FLAG.add(def.name);
-  console.warn(
-    `Operator definition \`${def.name}\`: \`broadcastable: true\` is deprecated. ` +
+function throwRemovedBroadcastFlag(name: string): never {
+  throw new Error(
+    `Operator definition \`${name}\`: the flag \`broadcastable: true\` was removed. ` +
       `Declare each parameter that maps over a collection as \`broadcastable<T>\` ` +
       `in the signature, for example "(x: broadcastable<number>) -> number".`
   );

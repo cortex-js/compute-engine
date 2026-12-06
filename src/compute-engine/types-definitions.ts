@@ -1045,8 +1045,8 @@ export type OperatorDefinition = Partial<BaseDefinition> &
     _validationSignature?: Type;
 
     /** The engine set `broadcastable` for a user function (a function
-     * literal or a clause set) from its parameters: it is not the deprecated
-     * flag of a host, and no deprecation warning is given for it.
+     * literal or a clause set) from its parameters: it is not a flag of a
+     * host, which is refused.
      *
      * @internal
      */
@@ -2959,19 +2959,20 @@ export type OperatorDefinitionFlags = {
    * operand of one application. An equation is not mapped (`Sin(x = 1)` is
    * an `incompatible-type` error).
    *
-   * **Deprecated** on a definition you declare: declare each parameter that
-   * maps as `broadcastable<T>` in the signature instead, for example
-   * `(x: broadcastable<number>, L: list<number>) -> number`. Such a
-   * parameter maps a collection argument at its own position, and a
-   * parameter of another type takes its argument whole. The flag still
-   * works (it maps every position), and the engine warns once per
-   * definition that sets it.
-   *
    * On a boxed definition the flag is derived: a standard-library operator
    * whose every parameter is declared `broadcastable<T>` has it set, and so
    * does an operator with an `evaluate` handler whose every parameter is
    * declared `broadcastable<T>` with a `T` that holds neither a list nor a
    * tuple.
+   *
+   * On a definition you declare, give only `false`: it turns off the
+   * mapping of a copy or an extension of a definition that maps. To map,
+   * declare each parameter that maps as `broadcastable<T>` in the
+   * signature, for example
+   * `(x: broadcastable<number>, L: list<number>) -> number`. Such a
+   * parameter maps a collection argument at its own position, and a
+   * parameter of another type takes its argument whole. `true` throws an
+   * error, except when it comes from a copy of a boxed definition.
    *
    * **Default**: `false`
    */
