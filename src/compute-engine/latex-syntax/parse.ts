@@ -1728,6 +1728,21 @@ export class _Parser implements Parser {
     );
   }
 
+  /** @internal See {@link Parser._hasDictionaryName}. */
+  _hasDictionaryName(name: string): boolean {
+    const dict = this._dictionary;
+    for (const byTrigger of dict.symbolTriggerDefs.values())
+      if (byTrigger.has(name)) return true;
+    for (const trigger of [`\\operatorname{${name}}`, `\\mathrm{${name}}`])
+      if (
+        dict.functionByTrigger.has(trigger) ||
+        dict.expressionByTrigger.has(trigger) ||
+        dict.symbolByTrigger.has(trigger)
+      )
+        return true;
+    return false;
+  }
+
   /**
    * Shared emission point for a symbol *reference*: records an
    * `undeclared-symbol` diagnostic iff `id` does not resolve (see

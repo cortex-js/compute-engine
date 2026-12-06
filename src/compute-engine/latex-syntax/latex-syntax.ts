@@ -82,6 +82,9 @@ export interface LatexSyntaxOptions {
   /** @default `"t"` */
   timeDerivativeVariable?: string;
 
+  /** @default `10` */
+  bareLogBase?: 10 | 'e';
+
   // --- Serialize-specific ---
 
   /**
@@ -141,6 +144,7 @@ function defaultParseOptions(opts: LatexSyntaxOptions): ParseLatexOptions {
     preserveLatex: opts.preserveLatex ?? false,
     quantifierScope: opts.quantifierScope ?? 'tight',
     timeDerivativeVariable: opts.timeDerivativeVariable ?? 't',
+    bareLogBase: opts.bareLogBase ?? 10,
 
     // Standalone mode has no engine; use the same default as ComputeEngine
     tolerance: 1e-7,

@@ -1572,6 +1572,21 @@ function serializeMultiply(
   return isNegative ? '-' + result : result;
 }
 
+/** Whether `expr` is a bold symbol (`\mathbf{u}`) declared with a vector
+ * type. */
+function isBoldVector(parser: Parser, expr: MathJsonExpression): boolean {
+  const sym = symbol(expr);
+  return (
+    isBoldSymbol(expr) &&
+    parser.resolveSymbol(sym!)?.type.matches('vector') === true
+  );
+}
+
+/** Whether `expr` is a bold symbol (`\mathbf{u}`, the symbol `u_bold`). */
+function isBoldSymbol(expr: MathJsonExpression | null | undefined): boolean {
+  return symbol(expr ?? null)?.endsWith('_bold') === true;
+}
+
 /** A parenthesized group, plain or sized, that starts with a digit. */
 const OPENING_PARENTHESIS_DIGIT = /^(\\(left|bigl|Bigl|biggl|Biggl))?\(\d/;
 
@@ -4308,6 +4323,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // (for example, it's used as a separator in \int)
       if (rhs === null) return null;
 
+      // The product of two bold symbols declared as vectors is their inner
+      // product: `\mathbf{u}\cdot\mathbf{v}` is `Dot(u_bold, v_bold)` after
+      // `ce.declare('u_bold', 'vector')` and the same for `v_bold`. Otherwise
+      // `\cdot` is a product, which maps over the elements of two lists
+      // (`V\cdot W` for two declared lists `V` and `W`).
+      if (isBoldVector(parser, lhs) && isBoldVector(parser, rhs))
+        return ['Dot', lhs, rhs] as MathJsonExpression;
+
       return foldMultiplyChain(parser, lhs, rhs);
     },
   },
@@ -6091,6 +6114,11 @@ function parseLog(
     )
       sub = null;
   }
+
+  // With the parse option `bareLogBase: 'e'`, a `\log` with no base is the
+  // natural logarithm, read as `\ln` is.
+  if (command === 'Log' && sub === null && parser.options.bareLogBase === 'e')
+    command = 'Ln';
 
   // Optional power/inverse superscript, e.g. `\log_2^2 x` → `(\log_2 x)^2`,
   // `\ln^2 x` → `(\ln x)^2`, `\ln^{-1} x` → the inverse (`exp`).

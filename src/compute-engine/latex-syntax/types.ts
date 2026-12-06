@@ -1044,6 +1044,21 @@ export type ParseLatexOptions = NumberFormat & {
   timeDerivativeVariable: string;
 
   /**
+   * The base of a `\log` with no base subscript.
+   *
+   * - `10`: `\log x` is `["Log", "x"]`, the common logarithm.
+   * - `"e"`: `\log x` is `["Ln", "x"]`, the natural logarithm, as `\ln x` is.
+   *
+   * A subscript gives the base in both cases (`\log_2 x`). The option changes
+   * the parse only: `["Log", "x"]` is still written `\log(x)`.
+   * With `"e"`, that `\log(x)` reads back as `["Ln", "x"]`: a host that
+   * stores the written LaTeX and parses it again must not set the option.
+   *
+   * **Default:** `10`
+   */
+  bareLogBase?: 10 | 'e';
+
+  /**
    * The tolerance used when validating inferred range steps from sampled
    * elements (e.g. `[0, 0.1, 0.2, \ldots, 1]`). Two consecutive differences
    * are considered equal when they differ by less than this value.
@@ -1279,6 +1294,15 @@ export interface Parser {
    * function reading.
    */
   isFunctionTriggerName(name: string): boolean;
+
+  /**
+   * @internal
+   * Whether a dictionary entry gives `name` a reading of its own when it is
+   * written `\operatorname{name}`: a `symbolTrigger` of any kind (`sin`,
+   * `mean`), or a `latexTrigger` `\operatorname{name}` or `\mathrm{name}`
+   * (`\operatorname{var}` is `Variance`).
+   */
+  _hasDictionaryName?(name: string): boolean;
 
   pushSymbolTable(): void;
 

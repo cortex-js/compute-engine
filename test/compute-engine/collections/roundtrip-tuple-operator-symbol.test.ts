@@ -57,7 +57,9 @@ describe('ROUND TRIP: singleton tuple', () => {
 
   test('a one-element tuple keeps its trailing comma', () => {
     expect(ce.parse('(x,)').toLatex()).toBe('(x,)');
-    expect(ce.parse('x=1,').toLatex()).toBe('(x=1,)');
+    expect(ce.parse('(x=1,)').toLatex()).toBe('(x=1,)');
+    // Without parentheses, a trailing comma is punctuation (CE-2512).
+    expect(ce.parse('x=1,').toLatex()).toBe('x=1');
   });
 
   test('the emission re-parses to a tuple, not to its element', () => {

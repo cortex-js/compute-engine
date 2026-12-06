@@ -5,6 +5,7 @@ import {
 import {
   isNumberExpression,
   machineValue,
+  matchesNumber,
   mapArgs,
   operand,
   nops,
@@ -4115,9 +4116,19 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       if (isKeywordText(textContent)) textContent = '{}' + textContent;
       parts.push('\\text{' + textContent + '}');
 
-      // Math args after the text run
-      for (let i = lastStr + 1; i < args.length; i++)
-        parts.push(serializer.serialize(args[i]));
+      // Math args after the text run. A capitalized word followed by `(`
+      // would read back as a call (`\text{Set}(1,2)` is `Set(1, 2)`): a thin
+      // space keeps the text reading.
+      for (let i = lastStr + 1; i < args.length; i++) {
+        const latex = serializer.serialize(args[i]);
+        if (
+          i === lastStr + 1 &&
+          /^[A-Z][a-zA-Z0-9]*$/.test(textContent) &&
+          /^(\(|\\left\()/.test(latex)
+        )
+          parts.push('\\,');
+        parts.push(latex);
+      }
 
       return joinLatex(parts);
     },
@@ -4130,7 +4141,61 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     // by the generated prefix/infix keyword entries (see `keywordEntries()`),
     // which are tried before this `expression`-kind entry. Non-keyword
     // `\text{…}` content falls through to here and parses as a text run.
-    parse: (parser: Parser) => parseTextRun(parser),
+    //
+    // A word that starts with an uppercase letter and is followed by `(` is
+    // the name of a function, as with `\operatorname`: `\text{Var}(X)` reads
+    // as `\operatorname{Var}(X)` does, because this entry declines and the
+    // function path of the parser reads it. A lowercase word is prose
+    // (`\text{when}(x>0)`) and stays text.
+    // A keyword (`\text{if}(x)`) and a word declared as a value that is not a
+    // function stay text. So does a word that a dictionary entry reads in its
+    // own way (`\operatorname{sin}(x)` is `Sin(x)`, `\operatorname{var}(X)` is
+    // `Variance(X)`): this entry cannot hand the word to that entry, and the
+    // bare name would be another function. A word that names a library
+    // operator (`\text{If}(x>0)`, `\text{Hold}(x)`) stays text, and so does a
+    // word separated from `(` by a written space (`\text{Speed}\ (\mathrm{m/s})`,
+    // `\text{Area}~(…)`). A limitation: the non-canonical
+    // `InvisibleOperator("'Foo'", Delimiter(x))` is written `\text{Foo}(x)`,
+    // which reads back as a call of `Foo`.
+    parse: (parser: Parser) => {
+      // The trigger is the one token `\text`.
+      const textStart = parser.index - 1;
+      const run = parseTextRun(parser);
+      const word = stringValue(run);
+      // A parser with no engine has no library to tell `\text{If}` from a
+      // function of the user's: the call reading needs a ComputeEngine.
+      if (
+        word === null ||
+        parser.options.isLibraryFunction === undefined ||
+        !/^[A-Z][a-zA-Z0-9]*$/.test(word) ||
+        isKeywordText(word) ||
+        parser._hasDictionaryName?.(word) !== false ||
+        parser.isLibraryFunction(word)
+      )
+        return run;
+      // The tokenizer reads a plain space, `\ ` and `~` as the same
+      // `<space>` token, so any space before `(` keeps the text reading
+      // (`\text{Speed}\ (\mathrm{m/s})`, and also `\text{Var} (X)`).
+      const start = parser.index;
+      const applied =
+        parser.match('(') || (parser.match('\\left') && parser.match('('));
+      parser.index = start;
+      if (!applied) return run;
+      const type = parser.resolveSymbol(word)?.type;
+      if (type !== undefined && !type.isUnknown && !type.matches('function'))
+        return run;
+      // The symbol scanner must read the same name (`\text{F{oo}}` is not a
+      // valid symbol), and the name must not be a MathJSON number
+      // (`Infinity`, `NaN`).
+      parser.index = textStart;
+      const scanned = parser.parseSymbol();
+      parser.index = start;
+      if (scanned !== word || matchesNumber(word)) return run;
+      // Decline: `parseFunction()` reads `\text{Word}` as the symbol `Word`
+      // (`\text` is a symbol prefix in `parse-symbol.ts`), as it reads
+      // `\operatorname{Word}`.
+      return null;
+    },
     serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
       const args = operands(expr);
       if (args.length === 0) return '\\text{}';
