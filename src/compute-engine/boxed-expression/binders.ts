@@ -41,6 +41,10 @@ import {
   type DeclaredBinders,
 } from './binding-sites.js';
 import { isInvalidNonCollection } from './error-value.js';
+import {
+  readHeldArgument,
+  readHeldArgumentAsync,
+} from './held-argument-reads.js';
 import { copyContextStack } from './evaluation-epoch.js';
 import {
   isLibraryOperator,
@@ -1475,10 +1479,19 @@ export function ownBindingRewriteCount(): number {
 export function evaluateInOwnBindings(
   ce: ComputeEngine,
   value: Expression,
-  options?: { numericApproximation?: boolean }
+  options?: Partial<EvaluateOptions>
 ): Expression {
+  // A held argument of a running `hold` application is evaluated as an
+  // expression of the caller (`readHeldArgument()`). The mark goes on the
+  // stack that the applications of the evaluation test: the stack of the
+  // options when they carry one.
   const evaluated = (): Expression =>
-    options?.numericApproximation ? value.N() : value.evaluate(options);
+    readHeldArgument(
+      value,
+      options?._contextStack ?? ce._evalContextStack,
+      () =>
+        options?.numericApproximation ? value.N() : value.evaluate(options)
+    );
 
   // Fast path: a number literal cannot contain a symbol, so there is nothing to
   // protect. Keeps the hot path (loop counters, numeric arguments, `x = 2`) off
@@ -1676,14 +1689,20 @@ export async function evaluateInOwnBindingsAsync(
       ? undefined
       : ownBindingEnvironment(ce, value)
   );
-  if (env === undefined) return value.evaluateAsync(carried);
+  // A held argument of a running `hold` application is evaluated as an
+  // expression of the caller (`readHeldArgumentAsync()`).
+  const evaluated = () =>
+    readHeldArgumentAsync(value, contextStack, () =>
+      value.evaluateAsync(carried)
+    );
+  if (env === undefined) return evaluated();
   const borrowed = [...env];
   inContext(() => {
     _ownBindingRewrites += 1;
     ce.pushScope({ parent: ce.context.lexicalScope, bindings: env });
   });
   try {
-    return await value.evaluateAsync(carried);
+    return await evaluated();
   } finally {
     inContext(() => {
       for (const [name, def] of borrowed)

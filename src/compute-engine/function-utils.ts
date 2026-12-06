@@ -36,6 +36,10 @@ import {
   withCallableBinding,
 } from './boxed-expression/binders.js';
 import {
+  registerHeldArgument,
+  suspendedFramesOf,
+} from './boxed-expression/held-argument-reads.js';
+import {
   binderBoundAt,
   binderShadowAt,
   declaredBinders,
@@ -7621,6 +7625,24 @@ class SymbolicRecursion {
 const activeApplications = new Map<number, number>();
 
 /**
+ * Leave one application of the literal whose structural hash is `key` out
+ * of `activeApplications`, and give the function that puts it back. A held
+ * argument is evaluated so (`readHeldArgument()`): an application in it is
+ * an application of the caller. With no running application of the literal
+ * (an awaited application counts itself for its synchronous part only),
+ * nothing changes. The call frame of the application is left out of
+ * `insideAwaitedApplication()` by the read itself, on its context stack
+ * (`suspendedFramesOf()`).
+ */
+function suspendApplicationCount(key: number): () => void {
+  const count = activeApplications.get(key);
+  if (count === undefined) return () => {};
+  if (count <= 1) activeApplications.delete(key);
+  else activeApplications.set(key, count - 1);
+  return () => activeApplications.set(key, count);
+}
+
+/**
  * The structural hash of the literal of each call frame of a user-function
  * application, and the call frames of the applications that are re-entrant
  * with a free symbol in an argument. `symbolicRecursionTarget()` reads them.
@@ -7768,13 +7790,20 @@ const awaitedApplicationCount = new Map<number, number>();
 
 /** Is one of the frames of `contexts` the call frame of an application of
  * the literal with the structural hash `literal` whose statements are
- * awaited (`awaitedFrames`)? */
+ * awaited (`awaitedFrames`)? The frame of a hold application whose held
+ * argument the evaluation on `contexts` reads is not counted
+ * (`suspendedFramesOf()`). */
 function insideAwaitedApplication(
   literal: number,
   contexts: ReadonlyArray<{ lexicalScope: Scope }>
 ): boolean {
   if (!awaitedApplicationCount.has(literal)) return false;
-  return contexts.some((c) => awaitedFrames.get(c.lexicalScope) === literal);
+  const suspended = suspendedFramesOf(contexts);
+  return contexts.some(
+    (c) =>
+      awaitedFrames.get(c.lexicalScope) === literal &&
+      suspended?.has(c.lexicalScope) !== true
+  );
 }
 
 /** An application of a literal whose statements are awaited
@@ -11595,6 +11624,19 @@ function makeLambda(
     // The scope holds the values of the parameters: its pop must advance the
     // cache version (see `_bindsValues`).
     ce.context._bindsValues = true;
+    // A held argument is an expression of the caller: while the body
+    // evaluates it, the test of a recursion does not see this application,
+    // so an application of this literal in the argument (`id(id(x + 1))`
+    // with `hold id(e) = e`) is not a recursion (`held-argument-reads.ts`).
+    // `cleanup` removes the records.
+    const releaseHeldArguments = options?.holdArguments
+      ? leaves.map((leaf) =>
+          registerHeldArgument(leaf.value, {
+            suspendCount: () => suspendApplicationCount(fnExpr.hash),
+            frame: freshScope,
+          })
+        )
+      : undefined;
     let result: Expression;
     // The numeric request, when the last statement of the body takes it
     // itself (see `resultStatementRequest`). A list-producing recursion
@@ -11715,6 +11757,7 @@ function makeLambda(
       }
     };
     const cleanup = (): void => {
+      releaseHeldArguments?.forEach((release) => release());
       ce.popScope();
       exitAppliedBodyScope(bodyScope);
     };

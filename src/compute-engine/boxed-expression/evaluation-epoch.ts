@@ -30,6 +30,7 @@ import {
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import type { UnitEnvironment } from '../binding-unit.js';
+import { inheritSuspendedFrames } from './held-argument-reads.js';
 import type { PrecisionWindow } from '../types-kernel-evaluation.js';
 
 /**
@@ -339,7 +340,8 @@ export function copyContextStack<T>(
  * part of an evaluation that runs in other contexts than those of `stack`
  * (the evaluation of a lazy view in the context of the function call that
  * made it, `lazy-view-context.ts`) keeps the number and the time limit of
- * the evaluation.
+ * the evaluation. It also keeps the call frames that a read of a held
+ * argument hides from the test of a recursion (`held-argument-reads.ts`).
  */
 export function contextStackLike<T>(
   stack: ReadonlyArray<T>,
@@ -349,5 +351,6 @@ export function contextStackLike<T>(
   if (evaluation !== undefined) asyncEvaluations.set(contexts, evaluation);
   const frame = stackDeadlineFrames.get(stack);
   if (frame !== undefined) stackDeadlineFrames.set(contexts, frame);
+  inheritSuspendedFrames(stack, contexts);
   return contexts;
 }

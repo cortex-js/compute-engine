@@ -1613,12 +1613,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * variable, a block local), the values of the activation that the read
    * finds, so that a read of the same definition in another activation (a
    * recursive call reading the argument that its caller made) is not a
-   * cycle; `def` otherwise.
+   * cycle; `def` otherwise. The activation is found from `scope`, the
+   * current lexical scope by default; an asynchronous read gives the scope
+   * of its own context stack.
    */
-  private _activationKey(def: object): object {
+  private _activationKey(
+    def: object,
+    scope: Scope | null | undefined = this.engine.context?.lexicalScope
+  ): object {
     const half = (def as { value?: object }).value;
     if (half === undefined || !isActivatedDefinition(half)) return def;
-    return activationRecordOf(half, this.engine.context?.lexicalScope) ?? def;
+    return activationRecordOf(half, scope) ?? def;
   }
 
   /**
@@ -3100,8 +3105,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       parent = asyncDereferences.get(stack[i]);
       if (parent !== undefined) break;
     }
+    const definition = this._def;
+    const activation =
+      definition === undefined
+        ? this
+        : this._activationKey(
+            definition,
+            stack[stack.length - 1]?.lexicalScope
+          );
     for (let node = parent; node !== undefined; node = node.parent) {
-      if (node.definition !== this._def) continue;
+      if (node.definition !== definition || node.activation !== activation)
+        continue;
       // Only the frames inside this cycle abandon their results. A sibling
       // evaluation on another context stack cannot poison this chain.
       for (let inner = parent; inner !== node; inner = inner!.parent)
@@ -3109,7 +3123,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       node.cyclic = true;
       return this;
     }
-    const node: AsyncDereference = { definition: this._def, parent };
+    const node: AsyncDereference = { definition, activation, parent };
     const frame = { ...stack[stack.length - 1] };
     asyncDereferences.set(frame, node);
     const carried = {
@@ -3918,9 +3932,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 }
 
 // A dereference chain travels with context frames, so asynchronous siblings
-// and unrelated evaluations do not share the synchronous cycle flags.
+// and unrelated evaluations do not share the synchronous cycle flags. A read
+// is a cycle of an enclosing read of the same `definition` in the same
+// activation (`activation`, the activation key of `_activationKey()`): two
+// applications of one literal share the definition of a parameter, and a
+// read of the parameter in one of them is not a cycle of a read in the
+// other (`id(id(x + 1))` with `hold id(e) = e`). The activation key alone is
+// not enough: it is the record of a whole call, which all the parameters
+// and locals of the call share.
 type AsyncDereference = {
   definition: BoxedDefinition | undefined;
+  activation: object;
   parent: AsyncDereference | undefined;
   cyclic?: boolean;
   abandoned?: boolean;

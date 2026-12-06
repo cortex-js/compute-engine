@@ -1,6 +1,6 @@
 import { operand } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { definitionSites } from '../../src/epsil/definition-sites';
@@ -1239,5 +1239,74 @@ describe('hold: an argument that changes a local of the caller', () => {
     expect(
       value('hold id(e) = e; function f() { let q = 3; q = q + 1; id(q) }; f()')
     ).toBe(4);
+  });
+});
+
+//
+// A call of a hold function in the held argument of another call of a hold
+// function with the same literal is an application of the caller, not a
+// recursion of the body: the test of a recursion with a free symbol
+// (`SymbolicRecursion`) does not see the outer application while its held
+// argument is evaluated (`held-argument-reads.ts`).
+//
+describe('hold: a held argument that calls a hold function', () => {
+  const cases: [string, unknown][] = [
+    ['hold id(e) = e; id(id(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(x))', 'x'],
+    ['hold id(e) = e; id(id(id(x + 1)))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(2 + 1))', 3],
+    // Two functions with the same literal `e ↦ e`.
+    ['hold id(e) = e; hold g(e) = e; id(g(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; function k(e) { e }; id(k(x + 1))', ['Add', 'x', 1]],
+    // A held argument forwarded to another hold function.
+    ['hold p1(e) = e; hold p3(x) = p1(x); p3(p3(y + 1))', ['Add', 'y', 1]],
+    ['hold twice(e) = e + e; twice(twice(x))', ['Multiply', 4, 'x']],
+    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 'x'],
+    [
+      'hold id(e) = e; function f(p) { id(id(Integrate(p * x^2, Limits(Nothing, 0, 1)))) }; f(3)',
+      ['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]],
+    ],
+  ];
+
+  test.each(cases)('%s', (source, expected) => {
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+      expected
+    );
+  });
+
+  test.each(cases)('%s (asynchronous)', async (source, expected) => {
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(result.value?.json).toEqual(expected);
+  });
+
+  test('a recursion of the body with a free symbol still declines', async () => {
+    const sources = [
+      'hold r(e) = r(e + 1); r(x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+      // The held argument of the recursive call applies the function again:
+      // that application is code of the body, not of the caller.
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, 5)',
+      // A read of the held argument next to the recursive call, in the
+      // operands of a broadcast, which the asynchronous route evaluates
+      // together: the read does not hide this application from the call.
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(1, x)',
+    ];
+    const expected = [
+      ['r', 'x'],
+      ['r', 2, 'x'],
+      ['r', 2, 'x'],
+      5,
+      ['r', 1, 'x'],
+    ];
+    sources.forEach((source, i) =>
+      expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+        expected[i]
+      )
+    );
+    for (const [i, source] of sources.entries())
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected[i]);
   });
 });

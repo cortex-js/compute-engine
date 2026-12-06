@@ -125,6 +125,15 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In Epsil, a call of a hold function in the argument of a call of a hold
+  function is evaluated when its value has a variable with no value**
+  (CE-2477). With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it
+  now gives `x + 1`, as `id(x + 1)` does. The same applied to two functions
+  with the same body, such as `id(g(x + 1))` with `hold g(e) = e`, on the
+  synchronous and the asynchronous routes. A recursive hold function called
+  with a variable with no value still stays unevaluated: with
+  `hold r(e) = r(e + 1)`, `r(x)` is `r(x)`.
+
 - **`simplify()` simplifies a square root or an n-th root that is a term of a
   sum** (CE-2481). With `x > 0` assumed, or `x` declared `real<0..>`,
   `√(x²) + 1` stayed `√(x²) + 1` although `√(x²)` alone gave `x`; it now gives
