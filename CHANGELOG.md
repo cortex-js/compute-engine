@@ -581,9 +581,13 @@ host that compares the text must read the code instead.
   `D(sum([x^2, x]), x)` is `2x + 1`. `D` does not use the closed form of `Norm`,
   so its derivative stays unevaluated. A call whose value keeps the operator,
   such as `Mean([x, 3x])`, stays as it is. In a math cell, after
-  `f(x) := \det(…)`, the integral and `Solve` of `f(x)` now evaluate. Inside
-  `D`, a matrix with the bare variable as a cell (`D(det([[x, 1], [1, x]]), x)`)
-  still stays unevaluated.
+  `f(x) := \det(…)`, the integral and `Solve` of `f(x)` now evaluate, and so
+  does the derivative: `f'(2)` stayed `Apply(Derivative(f, 1), 2)`; it is now
+  `0` (CE-2447). `D` reads its variable as a number in such a call, so a cell
+  that is the bare variable keeps the shape of the matrix:
+  `D(det([[x, 1], [1, x]]), x)` is `2x`, and `D(dot([x, 1], [x, 1]), x)` is
+  `2x`. A cell that is another symbol declared as a list (`list<number>`) still
+  gives no closed form.
 
 - **`Correlation`, `Covariance` and `PopulationCovariance` accept a column of
   rows that also hold strings** (CE-2408). With `rows` set to

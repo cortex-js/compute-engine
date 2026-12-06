@@ -178,4 +178,95 @@ describe('A user function whose body is a determinant (LaTeX)', () => {
       ce.parse(String.raw`\operatorname{Solve}(f(x)=0,x)`).evaluate().json
     ).toEqual(['List', 3, 1]);
   });
+
+  // `Derivative` applies `f` to the hole `_`, of type `unknown`: the cells
+  // `2 - _` of the body can be lists, so the closed form is found with the
+  // hole read as a number (CE-2447).
+  test('the derivative at a point', () => {
+    expect(ce.parse("f'(2)").evaluate().json).toEqual(0);
+    expect(ce.parse("f'(5)").evaluate().json).toEqual(6);
+  });
+
+  test('the derivative at a symbol', () => {
+    expect(ce.parse("f'(y)").evaluate().json).toEqual([
+      'Add',
+      ['Multiply', 2, 'y'],
+      -4,
+    ]);
+  });
+});
+
+// The variable of `D` has the type `unknown`, so a matrix or a list with a
+// cell that is the bare variable has no shape. A derivative is taken with
+// respect to a scalar: the closed form is found with the variable read as a
+// number (CE-2447).
+describe('A cell that is the bare variable of D', () => {
+  const X_MATRIX = ['List', ['List', 'x', 1], ['List', 1, 'x']];
+
+  test.each([
+    ['Determinant', ['Determinant', X_MATRIX], ['Multiply', 2, 'x']],
+    ['Trace', ['Trace', X_MATRIX], 2],
+    ['Dot', ['Dot', ['List', 'x', 1], ['List', 'x', 1]], ['Multiply', 2, 'x']],
+  ])('%s', (_, call, expected) => {
+    const ce = new ComputeEngine();
+    expect(evaluate(ce, ['D', call, 'x'])).toEqual(expected);
+  });
+
+  test('also with the variable declared real', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    expect(evaluate(ce, ['D', ['Determinant', X_MATRIX], 'x'])).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+  });
+
+  test('an assigned value of the variable is not substituted', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    expect(evaluate(ce, ['D', ['Determinant', X_MATRIX], 'x'])).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+  });
+
+  test('a name of the scalar variable that the call uses is not taken', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 'x', 'x_1'], ['List', 1, 'x']];
+    expect(evaluate(ce, ['D', ['Determinant', m], 'x'])).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+  });
+
+  test('a symbol with the name of the scalar variable that the evaluation brings in keeps its binding', () => {
+    // The scalar variable is named `x_1`; the value of `a` is the other
+    // symbol `x_1`, which is not the variable. The determinant is
+    // `x² - x_1`, and its derivative is `2x`.
+    const ce = new ComputeEngine();
+    ce.declare('x_1', 'real');
+    ce.assign('a', ce.expr('x_1'));
+    const m = ['List', ['List', 'x', 'a'], ['List', 1, 'x']];
+    expect(evaluate(ce, ['D', ['Determinant', m], 'x'])).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+  });
+
+  test('a cell that is a list stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    const m = ['List', ['List', 'x', 'v'], ['List', 1, 'x']];
+    expect(
+      ce.expr(['D', ['Determinant', m], 'x'] as never).evaluate().operator
+    ).toBe('D');
+  });
+
+  test('the Epsil program', () => {
+    expect(epsil('D(dot([x, 1], [x, 1]), x)')).toBe('2x');
+  });
 });

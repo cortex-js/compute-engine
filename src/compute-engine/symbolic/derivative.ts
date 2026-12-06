@@ -5808,7 +5808,7 @@ function differentiateClosedForm(
 ): Expression | undefined | null {
   if (!isClosedFormCandidate(expr)) return null;
   const closedForm = withValueShield(expr.engine, [v], () =>
-    reduceClosedFormCall(expr)
+    closedFormOverScalarVariable(expr, v)
   );
   if (closedForm === undefined) return null;
   if (containsOperator(closedForm, 'Abs')) return null;
@@ -5816,6 +5816,63 @@ function differentiateClosedForm(
     dPlaceholder(closedForm, v)
   );
   return differentiate(closedForm, v, depth + 1, trace);
+}
+
+/**
+ * The closed form of `expr` (`reduceClosedFormCall()`), where the
+ * differentiation variable `v` is a scalar.
+ *
+ * The variable of a derivative has the type `unknown`: the variable that `D`
+ * binds, and the hole `_` that `Derivative` applies a function to. A cell
+ * that is the bare variable, or arithmetic of it built without type
+ * inference (`2 - _` in the body of `f(x) := det(…)`), can then be a list,
+ * so the matrix has no shape and `Determinant`, `Trace` and `Dot` do not
+ * give a closed form. A derivative is taken with respect to a scalar: when
+ * the call gives no closed form as it is, the call is evaluated again with
+ * the variable replaced by a symbol of type `number`, and the result is
+ * written back in `v`.
+ */
+function closedFormOverScalarVariable(
+  expr: Expression,
+  v: string
+): Expression | undefined {
+  const direct = reduceClosedFormCall(expr);
+  if (direct !== undefined || !expr.has(v)) return direct;
+  const ce = expr.engine;
+  // A variable whose type is known and is not a number (declared
+  // `matrix<2x2>` or `list<number>`) is not read as a number.
+  const variableType = ce.symbol(v).type;
+  if (!variableType.isUnknown && !variableType.matches('number'))
+    return undefined;
+  // The name of the scalar symbol: a name that `expr` does not use. A name
+  // that starts with `_` is a wildcard, so the hole `_` is replaced by `x`,
+  // or `x_1`, ….
+  const used = new Set<string>([
+    v,
+    ...expr.symbols,
+    ...collectBinderNames(expr),
+  ]);
+  const base = v.startsWith('_') ? 'x' : v;
+  let name = base;
+  for (let i = 1; used.has(name); i += 1) name = `${base}_${i}`;
+  const scope: Scope = { parent: ce.context.lexicalScope, bindings: new Map() };
+  ce._inScope(scope, () => ce.declare(name, 'number'));
+  const scalar = ce._bindingSymbol(name, scope);
+  if (scalar === undefined) return undefined;
+  const value = reduceClosedFormCall(expr.subs({ [v]: scalar }));
+  // A binder named `v` in the value (the index of a sum in the body of a
+  // called function) would capture `v` when it is written back.
+  if (value === undefined || collectBinderNames(value).has(v)) return undefined;
+  // The scalar symbol is written back by its binding, not by its name: the
+  // evaluation can bring in another symbol with the same name (the value of
+  // a symbol, the body of a function), which keeps its own binding.
+  const scalarDef = scalar.valueDefinition;
+  const variable = ce.symbol(v);
+  return rewriteWithBinders(value, (s) =>
+    s.symbol === name && sameBindingDef(s.valueDefinition, scalarDef)
+      ? variable
+      : s
+  );
 }
 
 /**
