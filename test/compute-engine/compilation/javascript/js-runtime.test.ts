@@ -262,6 +262,10 @@ describe('the entry point has no engine in it', () => {
       // carry a time limit into an asynchronous evaluation (ROADMAP CE-424):
       // a leaf module that imports one type and no engine code.
       /^src\/compute-engine\/boxed-expression\/evaluation-epoch\.ts$/,
+      // The held-argument records that `evaluation-epoch.ts` copies to a
+      // stack made for a part of the same evaluation: a leaf module that
+      // imports one type and no engine code.
+      /^src\/compute-engine\/boxed-expression\/held-argument-reads\.ts$/,
       /^src\/compute-engine\/numerics\/[\w-]+\.ts$/,
       /^src\/big-decimal\/[\w-]+\.ts$/,
       // `broadcast.ts` is the batch loop of `loadBroadcast()`: it imports
