@@ -30,6 +30,45 @@ export function isOperatorDef(
   return def !== undefined && 'operator' in def;
 }
 
+/**
+ * Whether an application of the operator `def` maps over every collection
+ * operand, element by element: element `k` of the result depends only on
+ * element `k` of each list operand, so `Sin([1, 2, 3])` is
+ * `[Sin(1), Sin(2), Sin(3)]` and `[1, 2] + [3, 4]` is `[4, 6]`.
+ *
+ * The engine derives the answer from the signature of the definition. It
+ * is `true` for:
+ *
+ * - a standard-library operator whose every parameter is declared
+ *   `broadcastable<T>` (`Add`, `Multiply`, `Sin`, `Less`, `And`);
+ * - an operator declared with an `evaluate` handler, neither `lazy` nor
+ *   `scoped`, whose every parameter (required, optional and variadic) is
+ *   declared `broadcastable<T>` with a `T` that holds neither a list nor a
+ *   tuple;
+ * - a function defined by clauses with one signature of that form, when it
+ *   holds no argument and binds no variable;
+ * - a copy or an extension of such a definition, while the types of its
+ *   parameters are the same, or it only adds overloads that take no list
+ *   and no tuple whole.
+ *
+ * It is `false` for every other definition: one with a parameter that takes
+ * its argument whole (`Max`, `Take`, `At`), a host operator whose `T` can
+ * hold a list or a tuple (`broadcastable<value>`,
+ * `broadcastable<tuple<number, number>>`), a function literal, and
+ * `undefined`. A `false` answer does not say that no parameter maps.
+ *
+ * Two standard-library operators map every operand except in one case that
+ * their handlers own: `Equal` and `NotEqual` compare two collections whole,
+ * and `Multiply` of two matrices is the matrix product.
+ *
+ * @category Definitions
+ */
+export function mapsEveryOperand(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  return def?._mapsEveryOperand === true;
+}
+
 /** An inferred, unassigned binding is a guess that external facts may replace.
  * Explicit declarations, including an unknown local binding, shadow the
  * external environment. */
@@ -138,7 +177,7 @@ function isDefaultOperatorFlags(def: BoxedOperatorDefinition): boolean {
     !d.evaluatesOperands &&
     !d.namedArgumentsRequired &&
     // Broadcast and threading flags
-    !d.broadcastable &&
+    !d._mapsEveryOperand &&
     (d.broadcastExemptions === undefined ||
       d.broadcastExemptions.length === 0) &&
     d.threadsConditionals === false &&

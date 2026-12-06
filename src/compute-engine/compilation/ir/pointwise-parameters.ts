@@ -447,7 +447,7 @@ function walkNode(
   // list whole: `String([1, -1])` is `"1-1"`, not a list of two strings.
   if (def.broadcastExemptions.includes('single-collection-join'))
     return 'whole';
-  if (def.broadcastable === true) return siblingsOk(() => true);
+  if (def._mapsEveryOperand === true) return siblingsOk(() => true);
   const plan = handlerBroadcastPlan(def);
   if (plan === undefined) return 'whole';
   return siblingsOk((i) => plan.at(i).mappable === true);

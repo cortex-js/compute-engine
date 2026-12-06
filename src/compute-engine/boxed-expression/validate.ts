@@ -386,7 +386,7 @@ export function setOperandRefused(
   def: BoxedOperatorDefinition,
   operandTypes: ReadonlyArray<Type>
 ): boolean {
-  if (def.broadcastable !== true || def.isUserFunctionDefinition) return false;
+  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition) return false;
   if (operandTypes.some((t) => t === 'never')) return false;
   const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
   if (!operandTypes.some(isSet)) return false;
@@ -439,7 +439,7 @@ function withoutKindCells(t: Type, kinds: KindTypeNames): Type {
  * element type is provably non-numeric (`list<string>` at a `complex` slot):
  * `Ln(["a", "b"])` is an invalid call at boxing, the same as `Ln("a")`, not a
  * valid call that fails in every cell at evaluation. The check runs for a
- * `broadcastable: true` LIBRARY OPERATOR, on the plain boxing path and on the
+ * LIBRARY OPERATOR that maps every operand, on the plain boxing path and on the
  * boxing seam of a `canonical`-handler head alike, so every operator route
  * agrees with the numeric fast path (`checkNumericArgs`). A USER FUNCTION
  * does not opt in (`checkNumericCollections`), whether it is a value
@@ -916,7 +916,7 @@ function carriesMappedNumber(expr: Expression, seen: Set<Expression>): boolean {
     case 'Filter':
       return maps(expr.op1);
   }
-  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   return expr.ops.some(maps);
 }
 
@@ -965,7 +965,7 @@ export function mapsOverUntypedOperand(
   if (!isSubtype(LIST_OF_INTEGERS, slot) || hasMatrixArm(slot)) return false;
   if (isMappedNumberFreeName(expr)) return true;
   if (!isFunction(expr) || !expr.isValid) return false;
-  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   const t = expr.type.type;
   if (t === 'never' || !isSubtype(t, 'number')) return false;
   return expr.ops.some(
@@ -4701,7 +4701,7 @@ export interface ValidateArgumentsInternals {
   diagnostic?: boolean;
   /** Ask threadable numeric slots to reject a collection whose static element
    * carrier is provably non-numeric (`validateThreadableOperand`). Set for a
-   * `broadcastable: true` library operator on both operator routes — the
+   * library operator that maps every operand on both operator routes — the
    * plain boxing path and the canonical-handler seam — so its declaration
    * refuses `Ln(["a", "b"])` at boxing as the numeric fast path does. A user
    * function (`isUserFunctionDefinition`) leaves it unset: its per-element
@@ -5017,7 +5017,7 @@ export function validateArguments(
   ops: ReadonlyArray<Expression>,
   signature: Type,
   lazy?: boolean,
-  /** Global (`opDef.broadcastable`) or PER-POSITION: a
+  /** Global (`opDef._mapsEveryOperand`) or PER-POSITION: a
    * declared `broadcastable<T>` signature threads only the slots it marks
    * elementwise, so a sibling slot that binds its argument whole is validated
    * as usual (`docs/plans/2026-11-28-parameter-binding-model.md`,

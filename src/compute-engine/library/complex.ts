@@ -863,7 +863,6 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Conjugate: {
       description:
         'Complex conjugate of a number, or the pointwise conjugate of a function.',
-      broadcastable: true,
       complexity: 1200,
       // Generic so that the result keeps the operand's own type (the
       // conjugate of an integer is an integer, the conjugate of a function
@@ -895,7 +894,7 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       // check — so `checkNumericArgs` supplies the arity check, the
       // threading over a collection operand and the `number` narrowing of a
       // valueless symbol that the handler-less path used to provide.
-      signature: '(T) -> T where T: number',
+      signature: '(broadcastable<T>) -> T where T: number',
       parameters: [
         {
           description: 'The number, or a collection of numbers.',

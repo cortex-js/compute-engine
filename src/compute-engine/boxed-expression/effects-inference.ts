@@ -1340,7 +1340,7 @@ export function wholeCollectionParameterType(
         : e.valueDefinition === binding;
     if (!isFunction(e)) return false;
     const def = e.operatorDefinition;
-    if (def === undefined || !def.broadcastable) return false;
+    if (def === undefined || !def._mapsEveryOperand) return false;
     const known = reached.get(e);
     if (known !== undefined) return known;
     const result = e.ops.some(reaches);
@@ -1705,7 +1705,7 @@ function wholeCollectionSlotArm(
   operator: string,
   def: BoxedOperatorDefinition
 ): Type | undefined {
-  if (def.broadcastable || operator === 'Norm') return undefined;
+  if (def._mapsEveryOperand || operator === 'Norm') return undefined;
   const sig = def.signature?.type;
   // The signature of a function defined by several clauses is the
   // intersection of the clause signatures. A call of the function binds a

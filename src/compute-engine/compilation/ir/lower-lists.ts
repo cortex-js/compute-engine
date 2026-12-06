@@ -1764,7 +1764,7 @@ export function listLowering(cx: Lowering) {
     // declines.
     const mapped = (x: Expression): boolean =>
       isFunction(x) &&
-      x.operatorDefinition?.broadcastable === true &&
+      x.operatorDefinition?._mapsEveryOperand === true &&
       x.type.matches('number');
     if (e.nops === 0 || !e.ops.every(listy))
       decline(e, 'Join of other than lists');

@@ -294,7 +294,7 @@ function signatureRefusesOperandType(
         engine,
         t,
         param,
-        def.broadcastable === true && typeCouldBeUnkeyedCollection(t)
+        def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(t)
       )
     )
       return false;
@@ -328,7 +328,7 @@ function signatureRefusesOperandType(
     // The parameter is read without the kind types it names beside its
     // numbers (`complex | quantity` is numeric), and those kinds are cells
     // like numbers, as the boxed route reads them.
-    if (def.broadcastable && typeCouldBeUnkeyedCollection(t)) {
+    if (def._mapsEveryOperand && typeCouldBeUnkeyedCollection(t)) {
       const kinds = kindTypeNames(engine);
       return (
         isSubtype(withoutKindArms(param, kinds), 'number') &&
@@ -1118,7 +1118,7 @@ export function deriveApplicationType(
         return d.type;
       }),
       ABSENT_CELLS_STAY_MISSING.has(operator),
-      def.broadcastable
+      def._mapsEveryOperand
     );
     return hasCellsPresent ? withPresentCellAbsence(t, r) : r;
   };
@@ -1252,13 +1252,13 @@ export function deriveApplicationType(
   return absorb(
     lift(
       instantiatedResultTypeOverActuals(sig, actuals, {
-        threadable: def.broadcastable,
+        threadable: def._mapsEveryOperand,
         stripMissing: stripsAt,
         lazy: def.lazy,
         resolver: engine._typeResolver,
       }) ??
         overloadResultType(engine, sig, solvedOperands, actuals, {
-          threadable: def.broadcastable,
+          threadable: def._mapsEveryOperand,
           stripMissing: stripsAt,
           lazy: def.lazy,
         }) ??
@@ -1281,7 +1281,7 @@ export function deriveApplicationType(
     const hooks = broadcastLiftHooks;
     if (hooks === undefined) return perElement;
     const mappable = hooks.mappableSlot(def);
-    if (!(def.broadcastable || mappable !== 'no-plan')) return perElement;
+    if (!(def._mapsEveryOperand || mappable !== 'no-plan')) return perElement;
     if (hooks.isLambda(def)) return perElement;
     // A call with a surplus operand evaluates to one error, so its value is
     // not a collection: it keeps the per-element type, as on the expression
@@ -1691,7 +1691,7 @@ function applySiteArmOverTypes(
     return isApplySite(engine, def, sig, types) ? sig : undefined;
   const n = types.length;
   const threadable = (i: number) =>
-    def.broadcastable === true && typeCouldBeUnkeyedCollection(types[i]);
+    def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(types[i]);
   const taken = arms.filter((arm) => {
     const { min, max } = arityBounds(arm);
     if (n < min || n > max) return false;
@@ -1888,7 +1888,7 @@ export function namedKindResultTypeOverTypes(
   // `Abs(list<quantity^2>)` is `list<quantity^2>`. A cell that may also
   // hold a value with no kind (`list<quantity | integer>`) keeps the
   // declared result of the operator beside the answer.
-  if (def.broadcastable === true) {
+  if (def._mapsEveryOperand === true) {
     const shaped = operandTypes.findIndex((t, i) => {
       const param = paramAt(sig, i);
       return (

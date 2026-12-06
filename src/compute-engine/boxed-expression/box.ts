@@ -2621,8 +2621,8 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
 /**
  * The `threadable` gate `validateArguments` must see for `sig`.
  *
- * `whenUndeclared` is the pre-existing signature-wide answer (the
- * `opDef.broadcastable` flag, or `false` on the value-definition route);
+ * `whenUndeclared` is the signature-wide answer
+ * (`opDef._mapsEveryOperand`, or `false` on the value-definition route);
  * it is returned unchanged for every signature that declares no
  * `broadcastable<T>` parameter, which is every built-in and every signature
  * with no such annotation.
@@ -2643,9 +2643,8 @@ export function threadableGate(
 ): Threadable {
   const plan = broadcastableParamSlots(sig);
   if (plan === undefined) return whenUndeclared;
-  // A `broadcastable` operator maps every position: a definition that sets
-  // the deprecated flag, and one whose every parameter is declared
-  // `broadcastable<T>` (the flag is then derived from the plan).
+  // An operator that maps every operand (`_mapsEveryOperand`) maps every
+  // position: every parameter is declared `broadcastable<T>`.
   if (whenUndeclared) return true;
   // An operator with an `evaluate` handler (`declaredOnly`) maps only the
   // positions declared `broadcastable<T>` (`handlerBroadcastPlan`), and
@@ -3768,7 +3767,7 @@ function declinedCallOperands(
       false,
       threadableGate(
         opDef.signature.type,
-        opDef.broadcastable === true,
+        opDef._mapsEveryOperand === true,
         handlerBroadcastPlan(opDef) !== undefined
       ),
       undefined,
@@ -5531,7 +5530,7 @@ function applyOperatorDefinition(
             // per position — see the value-definition site above.
             threadableGate(
               opDef.signature.type,
-              opDef.broadcastable === true,
+              opDef._mapsEveryOperand === true,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             undefined,
@@ -5721,7 +5720,7 @@ function applyOperatorDefinition(
             opDef.lazy,
             threadableGate(
               opDef.signature.type,
-              opDef.broadcastable === true,
+              opDef._mapsEveryOperand === true,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             (i) => opDef.stripsMissingAt(i),
@@ -5732,11 +5731,11 @@ function applyOperatorDefinition(
               nanPolicyAt: (i) => opDef.resolvedNanBehaviorAt(i),
               refusesAbsentAt: (i) => opDef.refusesAbsentOperandAt(i),
               noInference: true,
-              // A `broadcastable: true` library operator refuses a provably
+              // A library operator that maps every operand refuses a provably
               // non-numeric collection at boxing (see the plain route below
               // for the user-function exception).
               checkNumericCollections:
-                opDef.broadcastable === true && !opDef.isUserFunctionDefinition,
+                opDef._mapsEveryOperand === true && !opDef.isUserFunctionDefinition,
             }
           );
           if (checked && checked.some((x) => !x.isValid)) {
@@ -5873,7 +5872,7 @@ function applyOperatorDefinition(
         // position — see the value-definition site above.
         threadableGate(
           opDef.signature.type,
-          opDef.broadcastable === true,
+          opDef._mapsEveryOperand === true,
           handlerBroadcastPlan(opDef) !== undefined
         ),
         // Strip-before-validate (§3.B): a `propagate`/`handle` operator admits
@@ -5895,7 +5894,7 @@ function applyOperatorDefinition(
           // `nanPolicyAdmitsParam` in `validate.ts`.
           nanPolicyAt: (i) => opDef.resolvedNanBehaviorAt(i),
           refusesAbsentAt: (i) => opDef.refusesAbsentOperandAt(i),
-          // A `broadcastable: true` LIBRARY operator — an elementwise head
+          // A LIBRARY operator that maps every operand — an elementwise head
           // such as `Abs`, `Sin`, `Ln` — refuses a provably non-numeric
           // collection at a threadable numeric slot at boxing
           // (`Abs(["a", "b"])`), as the numeric fast path and the
@@ -5908,7 +5907,7 @@ function applyOperatorDefinition(
           // broadcast frame, so it stays fail-open here
           // (`isUserFunctionDefinition`).
           checkNumericCollections:
-            opDef.broadcastable === true && !opDef.isUserFunctionDefinition,
+            opDef._mapsEveryOperand === true && !opDef.isUserFunctionDefinition,
           // A user function accepts `NaN` at its numeric parameters
           // (`acceptsNaNArgument`, `validate.ts`).
           userFunction: opDef.isUserFunctionDefinition,

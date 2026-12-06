@@ -844,8 +844,8 @@ export type OperatorDerivativeHandler = (
  * collection, or a union with a collection member), the product multiplies
  * each element. It is correct only when the application is the list of the
  * applications of `F` on the elements: its type is a collection, and the
- * definition maps the argument to each element (the `broadcastable` flag
- * with scalar parameters, or a `broadcastable<T>` parameter of scalar `T`).
+ * definition maps the argument to each element (a `broadcastable<T>`
+ * parameter of scalar `T`).
  * Otherwise (an application that is a number, such as a function declared
  * `(list<number>) -> number`, a tuple, or a list that does not map), the
  * derivative of the application stays unevaluated, whatever the key gives.
@@ -1044,13 +1044,14 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     _validationSignature?: Type;
 
-    /** The engine set `broadcastable` for a user function (a function
-     * literal or a clause set) from its parameters: it is not a flag of a
-     * host, which is refused.
+    /** Whether an application maps over every collection operand, stated
+     * by the engine for a user function (a function literal or a clause
+     * set). The engine derives it from the signature for every other
+     * definition; see `BoxedOperatorDefinition._mapsEveryOperand`.
      *
      * @internal
      */
-    _derivedBroadcastable?: boolean;
+    _mapsEveryOperand?: boolean;
 
     /** The definition is the clause set of a function defined by clauses
      * (`multi-clause.ts`). The boxed definition has the flag from its
@@ -2954,30 +2955,6 @@ export type OperatorDefinitionFlags = {
    */
   scoped: boolean;
 
-  /** If `true`, the operator is applied element by element to a collection
-   * operand (a list, a matrix, a tuple): each cell of the collection is an
-   * operand of one application. An equation is not mapped (`Sin(x = 1)` is
-   * an `incompatible-type` error).
-   *
-   * On a boxed definition the flag is derived: a standard-library operator
-   * whose every parameter is declared `broadcastable<T>` has it set, and so
-   * does an operator with an `evaluate` handler whose every parameter is
-   * declared `broadcastable<T>` with a `T` that holds neither a list nor a
-   * tuple.
-   *
-   * On a definition you declare, give only `false`: it turns off the
-   * mapping of a copy or an extension of a definition that maps. To map,
-   * declare each parameter that maps as `broadcastable<T>` in the
-   * signature, for example
-   * `(x: broadcastable<number>, L: list<number>) -> number`. Such a
-   * parameter maps a collection argument at its own position, and a
-   * parameter of another type takes its argument whole. `true` throws an
-   * error, except when it comes from a copy of a boxed definition.
-   *
-   * **Default**: `false`
-   */
-  broadcastable: boolean;
-
   /**
    * Operand and result shapes whose broadcast handling this operator's OWN
    * handlers provide. The generic broadcast machinery — the pre- and
@@ -3012,7 +2989,7 @@ export type OperatorDefinitionFlags = {
    *   chained `Equal`, which must keep broadcasting.
    *
    * **Default**: `[]` — the generic broadcast machinery applies uniformly
-   * whenever `broadcastable` is `true`.
+   * at every parameter declared `broadcastable<T>`.
    */
   broadcastExemptions: ReadonlyArray<BroadcastExemption>;
 
@@ -3707,6 +3684,20 @@ export interface BoxedOperatorDefinition
    * code, not host code (ROADMAP CE-601).
    * @internal */
   readonly _standardLibrary: boolean;
+
+  /** `true` when an application of the operator maps over every collection
+   * operand (a list, a matrix, a tuple), element by element: each cell is
+   * an operand of one application. An equation is not mapped (`Sin(x = 1)`
+   * is an `incompatible-type` error). It is derived from the signature: a
+   * standard-library operator whose every parameter is declared
+   * `broadcastable<T>` maps every operand, and so does an operator with an
+   * `evaluate` handler, or a function defined by clauses, whose every
+   * parameter is declared `broadcastable<T>` with a `T` that holds neither
+   * a list nor a tuple. Any other operator with a `broadcastable<T>`
+   * parameter maps at that parameter only. Hosts read
+   * `mapsEveryOperand()`.
+   * @internal */
+  _mapsEveryOperand: boolean;
 
   /** Write the signature, deriving it inside the write's fact-blind bracket:
    * the thunk and the write both run with the assumptions hidden, so a stored

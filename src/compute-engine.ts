@@ -216,6 +216,9 @@ export {
   sym,
 } from './compute-engine/boxed-expression/type-guards.js';
 
+// ── Queries on a definition ─────────────────────────────────────────
+export { mapsEveryOperand } from './compute-engine/boxed-expression/definition-guards.js';
+
 // ── Boxed expression types ──────────────────────────────────────────
 export type { BoxedNumber } from './compute-engine/boxed-expression/boxed-number.js';
 export type { BoxedSymbol } from './compute-engine/boxed-expression/boxed-symbol.js';

@@ -5530,7 +5530,7 @@ function broadcastingCallbackElementTypeD(
   const s = fn.structureOf?.();
   if (s?.kind !== 'symbol' || s.lookupByName === false) return undefined;
   const def = engine.lookupDefinition(s.name)?.operator;
-  if (def === undefined || !def.broadcastable) return undefined;
+  if (def === undefined || !def._mapsEveryOperand) return undefined;
   // The operator maps over a collection argument only at a scalar
   // parameter. A parameter of another type (`total(t: tree<number>)`)
   // receives the element whole, and its declared result is the type of

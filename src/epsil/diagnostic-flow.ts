@@ -172,7 +172,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
         args,
         definition.signature.type,
         definition.lazy,
-        definition.broadcastable,
+        definition._mapsEveryOperand,
         undefined,
         {
           noInference: true,

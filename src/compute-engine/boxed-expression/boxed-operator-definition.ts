@@ -107,6 +107,7 @@ import {
   type BroadcastableSlotMask,
   marksEverySlot,
   signatureMapsEveryPositionToCells,
+  signatureTakesNoCollectionWhole,
   unwrapBroadcastableParams,
   wrapBroadcastableParams,
 } from './callback-broadcast-admission.js';
@@ -160,7 +161,6 @@ const OPERATOR_DEF_KEYS = new Set([
   'lazy',
   'scoped',
   'bindingSites',
-  'broadcastable',
   'broadcastExemptions',
   'threadsConditionals',
   'inspectsErrors',
@@ -395,9 +395,32 @@ function broadcastCellOf(t: Type | undefined): Type | undefined {
     : t;
 }
 
+/**
+ * Whether the signature `sig` keeps the parameters `from`
+ * (`parameterKey()`) for which a definition maps every operand: it has the
+ * same parameter types, or it is an overload set whose first arms have them
+ * and whose other arms take no list and no tuple whole
+ * (`signatureTakesNoCollectionWhole()`). `addSignature` puts the arms of
+ * the extended definition first: the calls that mapped still map, and a
+ * call of an added arm gets its arguments as the arm declares them. An
+ * added arm that takes a collection whole (`(list<real>) -> real`) ends
+ * the operator-wide map: it would give that arm one element at a time.
+ */
+function keepsMappedParameters(from: string, sig: Type): boolean {
+  if (parameterKey(sig) === from) return true;
+  if (typeof sig === 'string' || sig.kind !== 'intersection') return false;
+  for (let n = sig.types.length - 1; n >= 1; n--) {
+    if (!signatureTakesNoCollectionWhole(sig.types[n])) return false;
+    const arms = sig.types.slice(0, n);
+    const head: Type = n === 1 ? arms[0] : { ...sig, types: arms };
+    if (parameterKey(head) === from) return true;
+  }
+  return false;
+}
+
 /** The parameter types of the signature `sig`, written as a string: two
  * signatures with the same key have parameters of the same meaning, whatever
- * their effects and result (`_broadcastFlagDerivedFrom`). */
+ * their effects and result (`_mapsEveryOperandFrom`). */
 function parameterKey(sig: Type): string {
   if (typeof sig === 'string' || sig.kind !== 'signature')
     return typeToString(sig);
@@ -482,7 +505,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   url?: string;
   wikidata?: string;
 
-  broadcastable = false;
+  /** An application of the operator maps over every collection operand, to
+   * its cells: the operator-wide map. Derived from the signature in
+   * `_update`; see `BoxedOperatorDefinition._mapsEveryOperand`.
+   * @internal */
+  _mapsEveryOperand = false;
   broadcastExemptions: ReadonlyArray<BroadcastExemption> = [];
   threadsConditionals: boolean | number[] = false;
 
@@ -603,15 +630,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * @internal */
   _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
 
-  /** The parameters (`parameterKey()`) of the signature that the
-   * `broadcastable` flag of an operator with a handler was derived from
-   * (below, in `_update`), when the definition did not give the flag. A
+  /** The parameters (`parameterKey()`) of the signature for which
+   * `_mapsEveryOperand` is `true`, and `undefined` when it is `false`. A
    * spread of a boxed definition carries it: a copy or an update whose
-   * parameters differ derives the flag again, so a signature that becomes
-   * mixed maps only its declared positions. A patch that leaves the
-   * parameters alone (`pure: true`) keeps the flag.
+   * parameters differ derives `_mapsEveryOperand` again, so a signature
+   * that becomes mixed maps only its declared positions. A patch that
+   * leaves the parameters alone (`pure: true`) keeps it.
    * @internal */
-  _broadcastFlagDerivedFrom: string | undefined = undefined;
+  _mapsEveryOperandFrom: string | undefined = undefined;
 
   private _declaredSignatureMemo:
     { working: BoxedType; declared: BoxedType } | undefined = undefined;
@@ -1479,7 +1505,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.examples) result.examples = this.examples;
     if (this.parameters) result.parameters = this.parameters;
     if (this.url) result.url = this.url;
-    result.broadcastable = this.broadcastable;
     result.broadcastExemptions = this.broadcastExemptions;
     result.associative = this.associative;
     result.commutative = this.commutative;
@@ -1855,7 +1880,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // list of NaN cells) — is a per-cell fact. Without a lift the gate
     // answers the bare `NaN` for the whole application.
     const lifted =
-      this.broadcastable &&
+      this._mapsEveryOperand &&
       ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE));
     // The NaN policy row runs BEFORE the domain rows (the derived behavior
     // table of `docs/ERROR-MODEL.md` §4, and the runtime gate order: the
@@ -1927,7 +1952,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // never `is-nan`: a NaN element makes ONE cell NaN, not the whole
       // application, and the widening is applied per cell
       // (`widenNumericCellsWithNan`).
-      if (this.broadcastable) {
+      if (this._mapsEveryOperand) {
         const elT = broadcastCellType(opT);
         if (
           elT !== opT &&
@@ -2207,6 +2232,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this._bindsLocal = isLocalBinding(def);
 
     assertNoRemovedCompileKey(this.name, def);
+    // The key `broadcastable` was removed: the signature says which
+    // parameters map.
+    if ((def as { broadcastable?: unknown }).broadcastable !== undefined)
+      throwRemovedBroadcastFlag(this.name);
 
     if (this.engine.strict) {
       for (const key in def) {
@@ -2263,34 +2292,24 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.url = def.url ?? this.url;
     this.wikidata = def.wikidata ?? this.wikidata;
 
-    // A flag derived from the signature (`_broadcastFlagDerivedFrom`), the
-    // one a copy carries or the one this definition derived, is not the
-    // definition's own: it is derived again at the end of `_update`, from
-    // the parameters then known. An explicit `false` wins, and so does a
-    // flag that the fields of an extension give (`_broadcastFlagGiven`, set
-    // by `extendedOperatorDefinition()` and not stored).
-    const flagGiven =
-      (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven === true;
-    const derivedFlagFrom = flagGiven
-      ? undefined
-      : ((def as { _broadcastFlagDerivedFrom?: string })
-          ._broadcastFlagDerivedFrom ?? this._broadcastFlagDerivedFrom);
-    const rederives =
-      derivedFlagFrom !== undefined && def.broadcastable !== false;
-    if (rederives) this.broadcastable = false;
-    const ownFlag = rederives ? undefined : def.broadcastable;
-    this._broadcastFlagDerivedFrom = undefined;
-    this.broadcastable = ownFlag ?? this.broadcastable;
-    // A host gives only `false`. An extension whose fields give `true` is
-    // refused even when it is installed as library code.
-    if (
-      ownFlag === true &&
-      (flagGiven ||
-        (!this._standardLibrary &&
-          !this._isMultiClause &&
-          hostSetsBroadcastFlag(def)))
-    )
-      throwRemovedBroadcastFlag(this.name);
+    // `_mapsEveryOperand` is derived at the end of `_update`, from the
+    // parameters then known. Two inputs can decide it instead:
+    // - a clause set or a function literal states it (`mapsStated`);
+    // - a definition that maps keeps doing so while its parameters keep
+    //   their types (`mapsFrom`, `keepsMappedParameters()`): an update in
+    //   place (`pure: true`), and a spread of a boxed definition, which
+    //   carries `_mapsEveryOperandFrom` of the original. A copy or an
+    //   extension that changes the parameters is decided by its own
+    //   `broadcastable<T>` parameters.
+    const isCopy = '_mapsEveryOperandFrom' in def;
+    const mapsStated = isCopy ? undefined : def._mapsEveryOperand;
+    const mapsFrom =
+      mapsStated !== undefined
+        ? undefined
+        : isCopy
+          ? (def as { _mapsEveryOperandFrom?: string })._mapsEveryOperandFrom
+          : this._mapsEveryOperandFrom;
+    this._mapsEveryOperand = mapsStated ?? false;
     this.broadcastExemptions =
       def.broadcastExemptions ?? this.broadcastExemptions;
     this.threadsConditionals =
@@ -2450,7 +2469,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // `broadcastable<T>` validates and types its applications with its
       // WORKING signature: each parameter read as `T`. The declared
       // signature is kept for printing (`declaredSignature`), and makes the
-      // definition `broadcastable` (below). A mixed signature is the working
+      // definition map every operand (below). A mixed signature is the working
       // one, read through the per-position plan (`handlerBroadcastPlan()`).
       let split = this._standardLibrary
         ? unwrapBroadcastableParams(declaredType)
@@ -3088,33 +3107,35 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     this.evaluate = evaluate;
 
-    // A standard-library definition is `broadcastable` when its declared
+    // A standard-library definition maps every operand when its declared
     // signature marks every parameter `broadcastable<T>` (`_broadcastSlots`;
     // `docs/plans/2026-11-28-binding-model-phase1-implementation.md`), and
-    // so is an operator with a handler whose every parameter is
+    // so does an operator with a handler whose every parameter is
     // `broadcastable<T>` with cells that hold no list and no tuple. Any
-    // other definition keeps its own setting: a user function, where the
-    // flag would add leaf mapping to the one-rank mapping of
-    // `broadcastable<value>`, and a mixed definition, where the flag would
-    // also map a sibling slot that binds whole (`list<number>`); its
-    // per-position plan maps the declared positions.
-    // A flag derived before is kept while the parameters keep their meaning
-    // (an effects patch, `pure: true`).
-    if (!this.broadcastable && !this._isLambda) {
-      if (this._broadcastSlots !== undefined) this.broadcastable = true;
+    // other definition does not: a function literal, where the operator-wide
+    // map would add leaf mapping to the one-rank mapping of
+    // `broadcastable<value>`, and a mixed definition, where it would also
+    // map a sibling slot that binds whole (`list<number>`); the
+    // per-position plan maps the declared positions of both.
+    // A definition that mapped before keeps doing so while its parameters
+    // keep their meaning (`mapsFrom`).
+    if (!this._mapsEveryOperand && !this._isLambda) {
+      if (this._broadcastSlots !== undefined) this._mapsEveryOperand = true;
       else if (
-        (rederives && derivedFlagFrom === parameterKey(this.signature.type)) ||
+        (mapsFrom !== undefined &&
+          keepsMappedParameters(mapsFrom, this.signature.type)) ||
         (!this._isMultiClause &&
           this.lazy !== true &&
           !this.scoped &&
           (typeof def.evaluate === 'function' ||
             typeof def.evaluateAsync === 'function') &&
           signatureMapsEveryPositionToCells(this.signature.type))
-      ) {
-        this.broadcastable = true;
-        this._broadcastFlagDerivedFrom = parameterKey(this.signature.type);
-      }
+      )
+        this._mapsEveryOperand = true;
     }
+    this._mapsEveryOperandFrom = this._mapsEveryOperand
+      ? parameterKey(this.signature.type)
+      : undefined;
 
     // An asynchronous-only operator is what the asynchronous route's held-
     // operand walk looks for; the engine records that one exists so that an
@@ -3440,33 +3461,15 @@ function assertNoRemovedCompileKey(name: string, def: object): void {
 }
 
 /**
- * Whether the definition `def` sets `broadcastable: true` as a host's own
- * flag: not a user function the engine derives the flag for
- * (`_derivedBroadcastable`: a function literal or a clause set), and not a
- * copy of a boxed definition (a spread carries its `_standardLibrary`
- * field), whose flag the engine set.
- */
-function hostSetsBroadcastFlag(def: OperatorDefinition): boolean {
-  const d = def as OperatorDefinition & {
-    _standardLibrary?: boolean;
-    _isLambda?: boolean;
-    _isMultiClause?: boolean;
-  };
-  if (d._derivedBroadcastable === true) return false;
-  if (d._isLambda === true || d._isMultiClause === true) return false;
-  if (typeof d._standardLibrary === 'boolean') return false;
-  return true;
-}
-
-/**
- * Refuse `broadcastable: true` on a definition that a host declares. A
- * parameter declared `broadcastable<T>` maps the operator over a collection
- * argument at its own position
+ * Refuse the key `broadcastable` of an operator definition, with either
+ * value. A parameter declared `broadcastable<T>` maps the operator over a
+ * collection argument at its own position, and a parameter of another type
+ * takes its argument whole
  * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 3).
  */
 function throwRemovedBroadcastFlag(name: string): never {
   throw new Error(
-    `Operator definition \`${name}\`: the flag \`broadcastable: true\` was removed. ` +
+    `Operator definition \`${name}\`: the key \`broadcastable\` was removed. ` +
       `Declare each parameter that maps over a collection as \`broadcastable<T>\` ` +
       `in the signature, for example "(x: broadcastable<number>) -> number".`
   );

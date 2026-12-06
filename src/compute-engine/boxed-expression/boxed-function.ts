@@ -628,7 +628,10 @@ import {
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
-import { cannotHoldATuple } from './callback-broadcast-admission.js';
+import {
+  cannotHoldATuple,
+  signatureMapsEveryPositionToCells,
+} from './callback-broadcast-admission.js';
 import {
   applicationEffects,
   beginEffectsLookups,
@@ -7939,7 +7942,7 @@ export class BoxedFunction
    * report `false`/`undefined` for a `list<number>` by design, and
    * consumers rely on that. This answers the LENGTH question only.
    *
-   * Gated on `broadcastable === true` (2026-08-12): agreement is the length
+   * Gated on `_mapsEveryOperand` (2026-08-12): agreement is the length
    * rule for a LIFTING operator only. Ungated, it answered the OPERANDS' length
    * for any bound, handler-less, collection-typed operator — so a RESHAPING
    * operator inherited its source's length (`Chunk([1,2,3], 2)` reported 3,
@@ -7969,7 +7972,7 @@ export class BoxedFunction
     // can. A call of a user function binds a collection argument whole, so
     // it has no count here: a call that maps over a `broadcastable<T>`
     // parameter is counted by its evaluation.
-    if (this.operatorDefinition?.broadcastable !== true) return undefined;
+    if (this.operatorDefinition?._mapsEveryOperand !== true) return undefined;
     const ops = this.ops;
     if (ops === undefined) return undefined;
     // A tensor product has a length that the operand counts do not give
@@ -8288,7 +8291,7 @@ export class BoxedFunction
     //   reads cannot promise draw coherence. Impure lifted SCALARS
     //   (`[1, 2] + RandomInteger(1, 10)`) do not demote the answer.
     if (
-      this.operatorDefinition.broadcastable === true &&
+      this.operatorDefinition._mapsEveryOperand === true &&
       typeCouldBeUnkeyedCollection(this.type.type)
     ) {
       let result: boolean | undefined = true;
@@ -9691,7 +9694,7 @@ export class BoxedFunction
       // 1c/ A restricted collection with a scalar condition is selected
       // whole, so an operator that maps over its operands lifts the guard
       // instead of zipping the restricted cells (`liftWholeRestrictions`).
-      if (def.broadcastable || isUserFunctionDef(def)) {
+      if (def._mapsEveryOperand || isUserFunctionDef(def)) {
         const lifted = liftWholeRestrictions(this, def, (c) =>
           c.evaluate(options)
         );
@@ -9726,7 +9729,7 @@ export class BoxedFunction
         def.broadcastExemptions.includes('evaluated-operands') &&
         this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
       const operatorBroadcast =
-        def.broadcastable &&
+        def._mapsEveryOperand &&
         // A user function — a function literal, or a multi-clause definition
         // — binds its arguments by its own rules (a `broadcastable<T>`
         // parameter maps by its plan, step 2c), not by this operator
@@ -10267,7 +10270,7 @@ export class BoxedFunction
         // an ordinary whole value, so the policy on its scalar slots still
         // applies.
         !(
-          def.broadcastable === true &&
+          def._mapsEveryOperand === true &&
           tail.some(
             (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
           )
@@ -10328,7 +10331,7 @@ export class BoxedFunction
         !cbIsUserFn &&
         (def.requires !== undefined || def.definedWhen !== undefined) &&
         !(
-          def.broadcastable === true &&
+          def._mapsEveryOperand === true &&
           tail.some(
             (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
           )
@@ -10402,7 +10405,7 @@ export class BoxedFunction
         // the marker of the codomain (user decision 2026-09-25).
         if (
           (behavior === 'propagate' || behavior === 'reject') &&
-          (def.broadcastable
+          (def._mapsEveryOperand
             ? hasAbsentScalarOperand(tail)
             : tail.some(
                 (x, i) =>
@@ -10478,7 +10481,7 @@ export class BoxedFunction
         // An `'evaluated-operands'` exemption means the operator's own
         // evaluate handler maps operands that only became collections at
         // evaluation; this generic post-evaluation arm must not re-map them.
-        def.broadcastable &&
+        def._mapsEveryOperand &&
         !def.broadcastExemptions.includes('evaluated-operands') &&
         // A call with an operand past the declared arity is refused whole by
         // its handler, never fanned over a surplus collection operand
@@ -10649,7 +10652,7 @@ export class BoxedFunction
       // conditional outward so arithmetic and function application flow
       // through it (design: docs/plans/2026-07-12-conditional-values-design.md,
       // "Threading rules"). Structurally the same lift as the broadcast steps
-      // above; gated on `broadcastable` and reusing the evaluated `tail`, so a
+      // above; gated on `_mapsEveryOperand` and reusing the evaluated `tail`, so a
       // scalar call pays only a cheap `isFunction` test. Logic operators are
       // excluded: Kleene logic is not strict (`And(Missing, False)` stays
       // `False`), so lifting a guard out of them would be unsound. `Add`/
@@ -10990,7 +10993,7 @@ export class BoxedFunction
       operands,
       tail.length === this.ops.length ? this.ops : undefined,
       numericApproximation,
-      def.broadcastable === true ? [] : sites
+      def._mapsEveryOperand === true ? [] : sites
     );
   }
 
@@ -11113,7 +11116,7 @@ export class BoxedFunction
       // in the block, where `n` is `2`, into the one cell `n + 1`, and
       // evaluate that cell the same way, with no end.
       const lifting =
-        !afterLift && (def.broadcastable || isUserFunctionDef(def))
+        !afterLift && (def._mapsEveryOperand || isUserFunctionDef(def))
           ? liftWholeRestrictionsAsync(this, def, (c) =>
               c.evaluateAsync(options)
             )
@@ -11175,7 +11178,7 @@ export class BoxedFunction
         (def?.broadcastExemptions.includes('evaluated-operands') ?? false) &&
         this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
       const operatorBroadcast =
-        def?.broadcastable &&
+        def?._mapsEveryOperand &&
         // Mirrors the sync path: a user function (a function literal or a
         // multi-clause definition) takes its own step-2b arm.
         !isUserFunctionDef(def) &&
@@ -11679,7 +11682,7 @@ export class BoxedFunction
         // an ordinary whole value, so the policy on its scalar slots still
         // applies.
         !(
-          def.broadcastable === true &&
+          def._mapsEveryOperand === true &&
           tail.some(
             (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
           )
@@ -11731,7 +11734,7 @@ export class BoxedFunction
         !cbIsUserFn &&
         (def.requires !== undefined || def.definedWhen !== undefined) &&
         !(
-          def.broadcastable === true &&
+          def._mapsEveryOperand === true &&
           tail.some(
             (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
           )
@@ -11795,7 +11798,7 @@ export class BoxedFunction
         // the marker of the codomain (user decision 2026-09-25).
         if (
           (behavior === 'propagate' || behavior === 'reject') &&
-          (def.broadcastable
+          (def._mapsEveryOperand
             ? hasAbsentScalarOperand(tail)
             : tail.some(
                 (x, i) =>
@@ -11882,7 +11885,7 @@ export class BoxedFunction
         const postEvalBroadcast =
           // As on the sync path: an `'evaluated-operands'` exemption means
           // the operator's own evaluate handler owns this case.
-          def.broadcastable &&
+          def._mapsEveryOperand &&
           !def.broadcastExemptions.includes('evaluated-operands') &&
           // A surplus operand keeps the call whole (mirrors the sync path).
           !hasSurplusOperands(def, tail) &&
@@ -12689,7 +12692,7 @@ function isTensorProductBroadcast(expr: Expression): boolean {
 function structuralBroadcastApplies(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
   const def = expr.operatorDefinition;
-  if (def === undefined || def.broadcastable !== true) return false;
+  if (def === undefined || def._mapsEveryOperand !== true) return false;
   if (
     def.broadcastExemptions.includes('whole-collection-compare') ||
     def.broadcastExemptions.includes('single-collection-join')
@@ -12804,7 +12807,7 @@ export function broadcastsOverTuples(
   def: BoxedOperatorDefinition
 ): boolean {
   return (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     !def.broadcastExemptions.includes('tuples') &&
     !TUPLE_NORM_HEADS.has(operator) &&
     !isRelationalOperator(operator) &&
@@ -12829,7 +12832,7 @@ export function typesTupleArmsAsCells(
   def: BoxedOperatorDefinition
 ): boolean {
   return (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     !TUPLE_NORM_HEADS.has(operator) &&
     !isRelationalOperator(operator) &&
     !isLambdaDef(def) &&
@@ -13966,7 +13969,7 @@ function applyWholeRestrictionPlan(
  */
 function liftsRestrictionAt(def: BoxedOperatorDefinition, i: number): boolean {
   if (def.resolvedMissingBehavior === 'handle') return false;
-  if (!isUserFunctionDef(def)) return def.broadcastable;
+  if (!isUserFunctionDef(def)) return def._mapsEveryOperand;
   if (!def._isLambda && def.resolvedMissingBehavior !== 'propagate')
     return false;
   const sig = def.signature.type;
@@ -14270,7 +14273,7 @@ function threadsConditionalsEverywhere(
   def: BoxedOperatorDefinition
 ): boolean {
   if (CONDITIONAL_THREADING_SKIP.has(operator)) return false;
-  return def.broadcastable;
+  return def._mapsEveryOperand;
 }
 
 /**
@@ -17050,7 +17053,7 @@ function type(expr: BoxedFunction): Type | BoxedType {
       if (!answersWithoutFailedCells(expr)) {
         const bound = boundCallType(expr);
         const t = bound instanceof BoxedType ? bound.type : bound;
-        if (expr.operatorDefinition.broadcastable && isListResultType(t))
+        if (expr.operatorDefinition._mapsEveryOperand && isListResultType(t))
           return bound;
         return 'unknown';
       }
@@ -17261,8 +17264,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         // and result typing solve one constraint problem) — per position when
         // the signature declares `broadcastable<T>` slots.
         threadable:
-          declaredSlots === undefined || def.broadcastable === true
-            ? def.broadcastable
+          declaredSlots === undefined || def._mapsEveryOperand === true
+            ? def._mapsEveryOperand
             : (i: number) => declaredSlots.at(i).mappable,
         // An operand absent only in its cells, at an operator that moves
         // cells without computing from them, binds the type variables with
@@ -17470,7 +17473,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           t,
           absenceTypes(),
           ABSENT_CELLS_STAY_MISSING.has(expr.operator),
-          def.broadcastable
+          def._mapsEveryOperand
         );
         // An absent cell answered as it is keeps its `missing` arm
         // (`withPresentCellAbsence`).
@@ -17715,7 +17718,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // not built. `broadcastLiftType` starts with the same test, for its
     // other caller: the two must stay the same test.
     if (
-      (def.broadcastable || declaredSlots) &&
+      (def._mapsEveryOperand || declaredSlots) &&
       !isLambdaDef(def) &&
       !hasSurplusOperands(def, expr.ops) &&
       !expr.ops.every((x) => isNumericScalarOperandView(viewOfExpression(x)))
@@ -19763,7 +19766,7 @@ function resolvedArm(
   const def = expr.operatorDefinition;
   const policies = {
     lazy: def?.lazy,
-    threadable: def?.broadcastable,
+    threadable: def?._mapsEveryOperand,
     couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
   };
   const { selected, selectedInstance, undecidedResults, unresolved } =
@@ -19889,12 +19892,12 @@ function operandRequirement(t: Type): Type | undefined {
  * An operator with an `evaluate` handler that the host declares with
  * `broadcastable<T>` parameters holds the same calls, so its handler does
  * not receive the symbol whole: one that maps by its per-position plan
- * (`handlerBroadcastPlan`), and one whose `broadcastable` flag the engine
- * derived from such a signature (every position maps to the cells,
- * `_broadcastFlagDerivedFrom`). An element application of a map
+ * (`handlerBroadcastPlan`), and one that maps every operand because every
+ * position of its signature maps to the cells
+ * (`signatureMapsEveryPositionToCells`). An element application of a map
  * (`operatorWholeCall`) binds each argument whole, so it holds nothing. A
- * standard-library definition, and a host definition that sets the flag
- * itself, keep the operator-wide map, which applies the handler.
+ * standard-library definition and a copy of one keep the operator-wide
+ * map, which applies the handler.
  */
 function valuelessAtMappedSlot(
   expr: Expression,
@@ -19906,8 +19909,9 @@ function valuelessAtMappedSlot(
   if (WHOLE_BOUND_CALLS.has(expr)) return false;
   const plan =
     handlerBroadcastPlan(def) ??
-    (def instanceof _BoxedOperatorDefinition &&
-    def._broadcastFlagDerivedFrom !== undefined
+    (def._mapsEveryOperand &&
+    !def._standardLibrary &&
+    signatureMapsEveryPositionToCells(def.signature.type)
       ? broadcastableParamSlots(def)
       : undefined);
   return valuelessAtMappedPosition(plan, ops);
@@ -20500,7 +20504,7 @@ export function broadcastableParamSlots(
   if (
     isOperatorDefinition(source) &&
     (source as { _isMultiClause?: boolean })._isMultiClause === true &&
-    source.broadcastable !== true
+    source._mapsEveryOperand !== true
   )
     return undefined;
   const sigType = isOperatorDefinition(source)
@@ -22183,7 +22187,7 @@ function slotMapsOneRank(
 /** For an operator with a handler plan (`handlerBroadcastPlan`), whether
  * slot `i` maps exactly one rank (`slotMapsOneRank`), for the broadcast lift
  * (`BroadcastLiftInput.mapsOneRank`). `undefined` for any other definition:
- * the operator-wide map (`broadcastable: true`) maps to the cells. */
+ * the operator-wide map (`_mapsEveryOperand`) maps to the cells. */
 function handlerOneRankSlots(
   def: BoxedOperatorDefinition
 ): ((i: number) => boolean) | undefined {
@@ -22654,7 +22658,7 @@ const HANDLER_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
 /**
  * The per-position plan of an operator with an `evaluate` handler (not a
  * user function) whose signature declares a `broadcastable<T>` parameter
- * and that the operator-wide map does not map (`broadcastable` is false: a
+ * and that the operator-wide map does not map (`_mapsEveryOperand` is false: a
  * position binds whole, or a `T` can hold a list or a tuple). Only the
  * positions declared `broadcastable<T>` map; every other position binds its
  * argument whole (section 2b of
@@ -22669,7 +22673,7 @@ const HANDLER_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
 export function handlerBroadcastPlan(
   def: BoxedOperatorDefinition | undefined
 ): BroadcastSlotPlan | undefined {
-  if (def === undefined || def.broadcastable === true) return undefined;
+  if (def === undefined || def._mapsEveryOperand === true) return undefined;
   if (def.lazy === true) return undefined;
   if (
     typeof def.evaluate !== 'function' &&
@@ -23065,7 +23069,7 @@ function unindexedCollectionOperandError(
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (!(def instanceof _BoxedOperatorDefinition)) return undefined;
-  if (def.broadcastable !== true || def.lazy === true) return undefined;
+  if (def._mapsEveryOperand !== true || def.lazy === true) return undefined;
   if (!ops.some(isUnindexedCollectionOperand)) return undefined;
   const isUserFn: boolean = isUserFunctionDef(def);
   if (isUserFn) return undefined;
@@ -23155,7 +23159,7 @@ function genericRuntimeConformance(
       ce,
       def,
       declared,
-      def.broadcastable === true,
+      def._mapsEveryOperand === true,
       ops,
       def.name
     );
@@ -23164,7 +23168,7 @@ function genericRuntimeConformance(
     ce,
     def,
     def.signature,
-    def.broadcastable === true,
+    def._mapsEveryOperand === true,
     ops,
     // Contract B NaN policy: an operand the boxing admission carved in must
     // not be re-refuted at dispatch (`docs/ERROR-MODEL.md` §4).
@@ -23614,7 +23618,7 @@ function absentableLazyOperandPositions(
   if (
     def.lazy !== true ||
     def.scoped !== false ||
-    def.broadcastable ||
+    def._mapsEveryOperand ||
     def.resolvedMissingBehavior !== 'propagate'
   )
     return [];
@@ -24037,7 +24041,7 @@ function heldEagerSources(
     return sources;
   }
   if (
-    def.broadcastable &&
+    def._mapsEveryOperand &&
     !def.broadcastExemptions.includes('evaluated-operands')
   ) {
     const signature = def.signature.type;

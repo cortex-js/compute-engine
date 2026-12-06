@@ -877,7 +877,7 @@ function isUserFunction(sym: Expression): boolean {
     if (isOperatorDef(systemDef) && systemDef.operator === opDef) return false;
     // A copy or an extension of the builtin definition that keeps its
     // `evaluate`, `canonical`, `compile` and `derivative` handlers, its
-    // `lazy` and `broadcastable` flags and its `evaluateAsync` handler is the
+    // `lazy` flag, what it maps and its `evaluateAsync` handler is the
     // builtin too (`isShadowOf()`, `library-shadowing.ts`). The test reads
     // the definition of `sym`, not the definition that the name has in the
     // current scope, which is another one for a symbol made in another scope.
@@ -5883,7 +5883,7 @@ function closedFormOverScalarVariable(
  *
  * The slots that map (`mappedSlots()`) are those of the declared
  * `broadcastable<T>` plan of the function, or every scalar parameter of an
- * operator with the `broadcastable` flag. An argument at a slot that does not map
+ * operator that maps every operand. An argument at a slot that does not map
  * stays whole in each call. The rule applies only when the type of the call
  * is a list. An element of a mapped `List` argument that is itself a list is
  * mapped again by the derivative of the element call, as the evaluation
@@ -5958,7 +5958,7 @@ type SlotMap = 'cells' | 'one-rank';
  *   (`u: (broadcastable<number>) -> number`). A slot whose element type can
  *   hold a list (`broadcastable<unknown>`, `broadcastable<list<number>>`)
  *   maps one rank, as `slotMapsOneRank()` in the evaluation reads it.
- * - Otherwise, an operator definition with the `broadcastable` flag (`Sin`)
+ * - Otherwise, an operator definition that maps every operand (`Sin`)
  *   whose fixed parameters are all scalar maps to the cells at each of them.
  *
  * No other call maps (P1 and P2 of
@@ -5987,15 +5987,15 @@ function mappedSlots(
   if (def !== undefined) {
     const declared = broadcastableParamSlots(def);
     if (declared !== undefined) return fromPlan(declared);
-    if (def.broadcastable !== true || def.isUserFunctionDefinition)
+    if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
       return undefined;
     return scalarSlots(def.signature.type);
   }
   return fromPlan(broadcastableParamSlots(opSym.type.type));
 }
 
-/** Each fixed parameter of `sig`, the signature of an operator with the
- * `broadcastable` flag, maps to the cells when they are all scalar. A
+/** Each fixed parameter of `sig`, the signature of an operator that maps
+ * every operand, maps to the cells when they are all scalar. A
  * function-typed parameter (a callback) binds its argument whole, and a
  * signature with a variadic tail is not read. */
 function scalarSlots(

@@ -2913,7 +2913,7 @@ function isBroadcastableHead(
   head: string
 ): boolean {
   return (
-    context.engine.lookupDefinition(head)?.operator?.broadcastable === true
+    context.engine.lookupDefinition(head)?.operator?._mapsEveryOperand === true
   );
 }
 
@@ -10915,7 +10915,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'result, two calls with the same index are the same value, and two',
         'calls with different indexes are independent. It has no value.',
       ],
-      broadcastable: false,
       signature: '(integer) -> number',
       parameters: [
         {
@@ -10937,7 +10936,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'same value, and two calls with different indexes are independent. It',
         'has no value.',
       ],
-      broadcastable: false,
       signature: '(integer) -> integer',
       parameters: [
         {
@@ -12021,9 +12019,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       complexity: 500,
       description:
         'Construct a new symbol with a name formed by concatenating the arguments',
-      broadcastable: true,
       lazy: true,
-      signature: 'function',
+      signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
       // Arity is all the handler reads.
       type: (args, context) => {
@@ -12230,13 +12227,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     String: {
       description:
         'A string created by joining its arguments. The arguments are converted to their default string representation.',
-      broadcastable: true,
       // A LONE collection argument is consumed whole by the evaluate handler
       // (its elements are JOINED — what makes `String(Characters(s)) == s`
       // hold), never mapped over. Multi-argument calls keep the
       // coercing-join-with-broadcast semantics.
       broadcastExemptions: ['single-collection-join'],
-      signature: '(any*) -> string',
+      signature: '(broadcastable<any>*) -> string',
       examples: ['String("x", 2)'],
       evaluate: (ops, { engine }) => {
         if (ops.length === 0) return engine.string('');

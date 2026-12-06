@@ -159,11 +159,12 @@ describe('a copy that replaces a handler shadows the library operator', () => {
     expect(compiled(ce, ['Sin', 'x']).success).toBe(false);
   });
 
-  // `lazy`, `broadcastable` and `evaluateAsync` change how the arguments are
-  // evaluated or compiled, or the value under `evaluateAsync()`: a copy that
-  // changes one of them is a user definition too.
-  test('a copy of `Sin` that changes `broadcastable`', () => {
-    const ce = engineWithCopy('Sin', { broadcastable: false });
+  // `lazy`, the parameters that map and `evaluateAsync` change how the
+  // arguments are evaluated or compiled, or the value under
+  // `evaluateAsync()`: a copy that changes one of them is a user definition
+  // too.
+  test('a copy of `Sin` whose signature has other parameters and no `broadcastable<T>`', () => {
+    const ce = engineWithCopy('Sin', { signature: '(number) -> number' });
     const d = ce.box(['D', ['Sin', ['Multiply', 3, 'x']], 'x']).evaluate();
     expect(d.has('Derivative')).toBe(true);
     const f = compiled(ce, ['Sin', 'x']);
@@ -192,12 +193,6 @@ describe('a copy that replaces a handler shadows the library operator', () => {
         .evaluate()
         .has('Derivative')
     ).toBe(true);
-    expect(compiled(ce, ['Sin', 'x']).success).toBe(false);
-  });
-
-  test('an extension that changes `broadcastable` shadows', () => {
-    const ce = new ComputeEngine();
-    ce.declare('Sin', { broadcastable: false }, { extend: true });
     expect(compiled(ce, ['Sin', 'x']).success).toBe(false);
   });
 

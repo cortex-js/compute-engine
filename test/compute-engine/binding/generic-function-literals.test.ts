@@ -1888,10 +1888,10 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
     ).toBe('3');
   });
 
-  test('re-assignment RE-DERIVES the flag', () => {
-    // An untyped literal sets no signature (`inferredSignature`) and never
-    // touches the flag; assigning an annotated literal over it must set it
-    // (`_BoxedOperatorDefinition.update` merges `def.broadcastable ?? …`).
+  test('re-assignment derives the operator-wide map again', () => {
+    // An untyped literal sets no signature (`inferredSignature`); assigning
+    // an annotated literal over it states `_mapsEveryOperand` again
+    // (`_BoxedOperatorDefinition._update`).
     const ce = fresh();
     ce.assign('f', ce.box(['Function', ['Multiply', 2, 'x'], 'x'] as any));
     expect(
@@ -1933,7 +1933,7 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
     ce.assign('f', lit());
     const first = ce.lookupDefinition('f') as any;
     expect(first.operator).toBeDefined();
-    expect(first.operator.broadcastable).toBe(false);
+    expect(first.operator._mapsEveryOperand).toBe(false);
     expect(first.operator.lambda).toBeDefined();
     expect(first.operator.signature.toString()).toBe('(x: unknown) -> number');
 
@@ -1941,7 +1941,9 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
     const second = ce.lookupDefinition('f') as any;
     expect(second.operator).toBeDefined();
     expect(second.value).toBeUndefined();
-    expect(second.operator.broadcastable).toBe(first.operator.broadcastable);
+    expect(second.operator._mapsEveryOperand).toBe(
+      first.operator._mapsEveryOperand
+    );
     expect(second.operator.lambda).toBeDefined();
     expect(second.operator.signature.toString()).toBe(
       first.operator.signature.toString()

@@ -1746,7 +1746,7 @@ export function extremumRangeType(
  *
  * Each operand is unwrapped to its broadcast element first, so a
  * `list<integer>` operand keeps the sharp per-cell claim under the
- * broadcast lift the family's `broadcastable: true` flag performs.
+ * broadcast lift of the family, whose parameters are `broadcastable<T>`.
  *
  * Ruling recorded in the arithmetic-core record of
  * `docs/plans/2026-08-30-error-model-implementation.md`.

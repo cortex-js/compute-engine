@@ -743,8 +743,8 @@ function isShadowedParameterDeclaration(
 /**
  * `def` with the signature that `assignValueAsOperatorDef` derives from the
  * annotations of its `evaluate` function literal, when `def` states no
- * signature and no `broadcastable` flag: `ce.declare('f', {evaluate:
- * literal})` then reads the annotations of the literal as
+ * signature and is not a copy of a boxed definition:
+ * `ce.declare('f', {evaluate: literal})` then reads the annotations of the literal as
  * `ce.assign('f', literal)` does. With `(x: broadcastable<real>, y:
  * broadcastable<real>) ↦ x + y`, `f([1, 2], [10, 20])` is `[11, 22]`, typed
  * as a list. `def` otherwise.
@@ -756,7 +756,7 @@ function withLiteralSignature(
   const ev = def.evaluate;
   if (
     def.signature !== undefined ||
-    def.broadcastable !== undefined ||
+    def._mapsEveryOperand !== undefined ||
     ev === undefined ||
     typeof ev === 'function'
   )
@@ -2534,12 +2534,6 @@ function extendedOperatorDefinition(
   if (inheritsCompile) delete (fields as { compile?: unknown }).compile;
 
   const def: OperatorDefinition = { ...old, ...fields } as OperatorDefinition;
-  // A `broadcastable` flag that the fields give is the host's, not a flag
-  // derived from the old signature and carried by the copy: the new
-  // definition keeps `false` (`_broadcastFlagDerivedFrom`) and refuses `true`.
-  if ('broadcastable' in fields)
-    (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven = true;
-
   // The collection handlers of a host operator are installed wrapped
   // (`withHostCollectionHandlers`, `shared-evaluation-memo.ts`). The new
   // definition wraps the handlers that the host gave, not the wrapped ones:
@@ -4156,7 +4150,7 @@ function assignNamedValue(
         // the same symbol must land where the first run did (notebook re-run
         // semantics — assign twice ≡ assign once). Migrating it to a VALUE def
         // instead dropped the operator half wholesale, and with it the derived
-        // `broadcastable` flag and every `_isLambda`/`_lambdaLiteral` consumer,
+        // `_mapsEveryOperand` and every `_isLambda`/`_lambdaLiteral` consumer,
         // so the second run of a cell broadcast differently from the first.
         // The DECLARED signature stays authoritative and travels onto the
         // rebuilt def — so this changes the representation only: the
@@ -4180,8 +4174,7 @@ function assignNamedValue(
               : stripArrowEffects(declaredType.type),
             // A user function maps only at a `broadcastable<T>` parameter,
             // by its per-position plan; the flag stays `false`.
-            broadcastable: false,
-            _derivedBroadcastable: true,
+            _mapsEveryOperand: false,
             // R4 — the signature's PROVENANCE travels with it: rebuilding the
             // def must not launder an assign-derived signature into a
             // declaration (nor a declaration into a derived one).
@@ -5360,8 +5353,7 @@ export function assignValueAsOperatorDef(
       // whole, and a declared type other than `broadcastable<T>` is strict
       // (P1 and P2 of the parameter-binding model): the flag is `false`, and
       // a `broadcastable<T>` parameter maps by the per-position plan.
-      broadcastable: false,
-      _derivedBroadcastable: true,
+      _mapsEveryOperand: false,
       // R4 — record that this pinned signature is DERIVED from the literal, not
       // declared on the NAME. A later UNTYPED assign full-replaces it (D6)
       // instead of checking the new body against the old annotation.
