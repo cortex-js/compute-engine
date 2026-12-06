@@ -155,6 +155,14 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In Epsil, a `hold` function defined in a function body or a block is a
+  hold function** (CE-2517). It was an ordinary local function: its arguments
+  were evaluated before the call, and a `bind` parameter bound nothing. With
+  `let a = 3`, `do { hold f(e) = head(e); f(a + 1) }` gave `Integer`; it now
+  gives `Add`, as at the top level. With
+  `function f(q) { hold g(body, bind i, n) = sum(body, (i, 1, n)); g(q^2, q, 3) }`,
+  `f(2)` gave `12`; it now gives `14`.
+
 - **`subs()` renames a function parameter that would capture the variable of
   a derivative** (CE-2505). With `x` assigned `5`,
   `["Function", ["D", ["Multiply", "x", ["Power", "y", 2]], "y"], "x"]` with

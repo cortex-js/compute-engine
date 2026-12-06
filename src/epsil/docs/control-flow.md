@@ -195,6 +195,8 @@ g()
 // ➔ 3
 ```
 
+A [hold function](#hold-functions) statement does not declare a local.
+
 The type of a local function is its declared type, or `function` when it has
 none, and a call of it is typed from that type. A call of a local function
 can name its arguments, also when it has no declared type:
@@ -384,6 +386,24 @@ function f() { let q = 3; id(do { q = q + 1; q }) }
 f()   // ➔ the error held-argument-writes-caller-local
 function g() { let q = 3; q = q + 1; id(q) }
 g()   // ➔ 4
+```
+
+A hold function statement in a function body or a block defines a hold
+function of that block, not a [local function](#local-functions): its calls
+in the block hold their arguments, and its `bind` parameters bind, as at the
+top level. A local function written before it in the block can call it.
+The body reads the locals of the run that defined it. The name is not a
+variable: when the block assigns to it, the statement is the error
+`variable-redeclaration`. A hold function with a `bind` parameter in a
+function body:
+
+```epsil
+function total(n) {
+  hold mySum(body, bind i, m) = sum(body, (i, 1, m))
+  mySum(k^2, k, n)
+}
+total(3)
+// ➔ 14
 ```
 
 `hold` is a contextual keyword, like `type`: it claims a statement only as

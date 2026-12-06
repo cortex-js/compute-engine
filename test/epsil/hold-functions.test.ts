@@ -349,6 +349,90 @@ describe('bind: bound-variable parameters of a hold function', () => {
     ).toBe(14);
   });
 
+  // CE-2517: a hold function that a function body or a block declares is a
+  // hold function, as at the top level: its arguments are held, and a `bind`
+  // parameter binds the name that the call passes.
+  test('a hold function that a function body or a block declares', () => {
+    const { value, messages } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H}; g(q^2, q, 3) }; f(2)`)).toBe(14);
+    expect(value(`do { ${H}; g(k^2, k, 3) }`)).toBe(14);
+    expect(
+      value(
+        `hold id(e) = e; function f(p) { id(id(do { ${H}; g(i^2, i, 3) })) }; f(2)`
+      )
+    ).toBe(14);
+    // A local of the function that the argument reads is the caller's.
+    expect(value(`function f(k) { ${H}; g(k * j, j, 3) }; f(5)`)).toBe(30);
+    expect(value(`do { ${H}; g(k^2, 2, 3) }`)).toEqual([
+      'Error',
+      "'bind-symbol-expected'",
+      ['g', ['Power', 'k', 2], 2, 3],
+    ]);
+    // The arguments are held.
+    expect(
+      value('let a = 3; function f() { hold h(e) = Head(e); h(a + 1) }; f()')
+    ).toBe('Add');
+    expect(value('do { hold h(e) = Head(e); h(a + 1) }')).toBe('Add');
+    // The body reads the locals of the run that defines the function.
+    expect(
+      value('function f(q) { hold h(e) = e * q; h(q + 1) }; [f(2), f(3)]')
+    ).toEqual(['List', 6, 12]);
+    // The definition is local to the block.
+    expect(value('do { hold h2(e) = Head(e); 1 }; h2(x + 1)')).toEqual([
+      'h2',
+      ['Add', 'x', 1],
+    ]);
+    // A local function written before the statement calls it.
+    expect(
+      value(
+        'let b = 3; function f() { function helper() { h3(b + 1) }; hold h3(e) = Head(e); helper() }; f()'
+      )
+    ).toBe('Add');
+    // The name is not a variable: an assignment to it refuses the statement.
+    expect(messages('function f() { hold h4(e) = e; h4 = 3; h4 }')).toContain(
+      'static-type-error'
+    );
+    expect(value('do { hold h5(e) = e; h5 = 3; h5 }')).toEqual(
+      expect.arrayContaining([
+        'Error',
+        ['ErrorCode', "'variable-redeclaration'", "'h5'"],
+      ])
+    );
+    // A hold function calls a later one of the same block.
+    expect(
+      value(
+        'do { hold total(body) = mySum7(body, i, 3); hold mySum7(body, bind k, n) = Sum(body, (k, 1, n)); total(1) }'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'function f(q) { hold a8(e) = b8(e) * q; hold b8(e) = Head(e); a8(x + 1) }; f(2)'
+      )
+    ).toEqual(['Multiply', 2, 'Add']);
+    // An assignment to a nested local of the same name is not one.
+    expect(
+      value('do { hold h6(e) = e; do { let h6 = 0; h6 = 1 }; h6(2) }')
+    ).toBe(2);
+    // Nor is a quoted one.
+    const { ce } = fresh();
+    expect(
+      ce
+        .box([
+          'Block',
+          [
+            'DefineFunction',
+            'h9',
+            ['Function', 'e', 'e'],
+            { dict: { hold: 'True' } },
+          ],
+          ['Hold', ['Assign', 'h9', 3]],
+          ['h9', 2],
+        ])
+        .evaluate().json
+    ).toBe(2);
+  });
+
   test('`bind` on a protocol member is diagnosed', () => {
     const { messages } = fresh();
     // A requirement's parameter list is a type-level signature, where `bind`
