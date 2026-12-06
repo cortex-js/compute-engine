@@ -463,7 +463,105 @@ export const DEFINITIONS_LINEAR_ALGEBRA: LatexDictionary = [
     associativity: 'any',
     precedence: MULTIPLICATION_PRECEDENCE,
   },
+
+  // `\mathbb{R}^{m\times n}` is the set of the m×n real matrices,
+  // `MatrixSpace(RealNumbers, m, n)`, on any number set. Only one `\times`
+  // between the two dimensions gives it: the product of the exponent does
+  // not keep its sign, so the entry reads the tokens of the superscript.
+  // Any other superscript of a set keeps its reading (`\mathbb{R}^n` and
+  // `\mathbb{R}^{m\cdot n}` are `Power`). This entry comes after the `Power`
+  // entry of `definitions-arithmetic.ts`, so it is tried first.
+  {
+    latexTrigger: ['^'],
+    kind: 'infix',
+    parse: (parser: Parser, arg: MathJsonExpression) => {
+      if (operator(arg) !== 'Superscript') return null;
+      const base = operand(arg, 1);
+      const sup = operand(arg, 2);
+      if (typeof base !== 'string' || operator(sup) !== 'Multiply') return null;
+      if (nops(sup) !== 2) return null;
+      // Without a symbol resolver (a standalone `LatexSyntax`), the number
+      // sets that the serializer writes with a superscript are accepted.
+      const info = parser.resolveSymbol(base);
+      if (info !== undefined) {
+        if (!info.type.matches('set<number>')) return null;
+      } else if (
+        parser.options.resolveSymbol !== undefined ||
+        !isWrittenMatrixSpaceBase(base)
+      )
+        return null;
+      const tokens = parser._superscriptTokens?.() ?? null;
+      if (tokens === null || !isOneTopLevelTimes(tokens)) return null;
+      return [
+        'MatrixSpace',
+        base,
+        operand(sup, 1)!,
+        operand(sup, 2)!,
+      ] as MathJsonExpression;
+    },
+  },
+  {
+    name: 'MatrixSpace',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const base = operand(expr, 1);
+      if (
+        nops(expr) !== 3 ||
+        typeof base !== 'string' ||
+        !isWrittenMatrixSpaceBase(base)
+      )
+        return '\\operatorname{MatrixSpace}' + serializer.wrapArguments(expr);
+      // A product is fenced: `k(k+1)` can be written with a `\times`, and
+      // a second `\times` in the superscript would read as a power.
+      const dimension = (d: MathJsonExpression | null) =>
+        operator(d) === 'Multiply'
+          ? serializer.wrapString(serializer.serialize(d), 'normal')
+          : serializer.wrap(d, MULTIPLICATION_PRECEDENCE);
+      const m = dimension(operand(expr, 2));
+      const n = dimension(operand(expr, 3));
+      return joinLatex([serializer.serialize(base), `^{${m}\\times ${n}}`]);
+    },
+  },
 ];
+
+/**
+ * Whether `MatrixSpace` on the set `base` is written with a superscript. The
+ * written form reads back only on a number set whose LaTeX is a symbol:
+ * `AlgebraicNumbers` and `TranscendentalNumbers` are written as a call.
+ */
+function isWrittenMatrixSpaceBase(base: string): boolean {
+  return (
+    KNOWN_SET_SYMBOLS.has(base) &&
+    base !== 'AlgebraicNumbers' &&
+    base !== 'TranscendentalNumbers'
+  );
+}
+
+/**
+ * Whether the tokens of a superscript (braces included) hold exactly one
+ * `\times` outside of a group or a delimiter, and no other sign of a
+ * product there: `{m\times n}`, but not `{m\cdot n}`, `{(m\times n)}` or
+ * `{2\times 2\times 3}`.
+ */
+function isOneTopLevelTimes(tokens: readonly string[]): boolean {
+  let start = 0;
+  let end = tokens.length;
+  if (tokens[0] === '<{>' && tokens[end - 1] === '<}>') {
+    start = 1;
+    end -= 1;
+  }
+  let depth = 0;
+  let times = 0;
+  for (let i = start; i < end; i++) {
+    const t = tokens[i];
+    if (t === '<{>' || t === '(' || t === '[' || t === '\\left') depth++;
+    else if (t === '<}>' || t === ')' || t === ']' || t === '\\right') depth--;
+    else if (depth === 0) {
+      if (t === '\\times') times++;
+      else if (t === '\\cdot' || t === '*' || t === '\\ast') return false;
+    }
+  }
+  return times === 1;
+}
 
 function parseCells(
   parser: Parser

@@ -5,7 +5,11 @@ import { BoxedType } from '../../common/type/boxed-type.js';
 import { kleeneAnd, kleeneNot, kleeneOr } from '../../common/kleene.js';
 import { parseType } from '../../common/type/parse.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
-import { isEmptyType, widenAll } from '../../common/type/subtype.js';
+import {
+  cannotHoldAList,
+  isEmptyType,
+  widenAll,
+} from '../../common/type/subtype.js';
 import {
   collectionElementType,
   isBooleanOrBroadcastableBooleanType,
@@ -51,6 +55,7 @@ import { declaredOperator, domainToType } from '../boxed-expression/utils.js';
 // never the operand expression.
 import {
   adjoinType,
+  matrixSpaceType,
   operandLiteralValue as descriptorLiteralValue,
   quotientRingType,
 } from './type-handlers.js';
@@ -382,6 +387,95 @@ function approxLiteralValue(
   if (magnitude > MAX_EXACT_TERM || q > MAX_EXACT_TERM) return undefined;
   return Number(n) / Number(q);
 }
+
+/**
+ * The value of a dimension of `MatrixSpace` that is a positive integer, as a
+ * safe integer, otherwise `undefined` (a symbol). An inexact integer (`2.0`)
+ * counts here, while the type handler (`matrixSpaceType`) reads only an
+ * exact one and leaves the axis open: the type is an upper bound.
+ */
+function matrixDimension(d: Expression): number | undefined {
+  if (!isNumber(d) || !d.isInteger) return undefined;
+  const value = d.re;
+  return Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+}
+
+/**
+ * Whether `x` is an element of `MatrixSpace(F, m, n)`, three-valued.
+ *
+ * A list of lists (also inside `Matrix`) is decided by its shape and by the
+ * membership of each entry in `F`: a row that is not a list, a row of
+ * another length, a number of rows other than `m`, or an entry that is not
+ * in `F` gives `False`. Any other operand is decided by its type: `True`
+ * when the type is a matrix of that shape whose cells are in `F`, `False`
+ * when no value of the type is such a matrix (a `real`, a matrix of another
+ * shape), and `undefined` otherwise. A symbolic dimension decides only
+ * `False`.
+ */
+function matrixSpaceContains(
+  space: Expression,
+  x: Expression
+): boolean | undefined {
+  if (!isFunction(space, 'MatrixSpace') || space.nops !== 3) return undefined;
+  const [field, m, n] = space.ops;
+  const rows = matrixDimension(m);
+  const cols = matrixDimension(n);
+  const ce = space.engine;
+
+  const data = isFunction(x, 'Matrix') ? x.op1 : x;
+  if (isFunction(data, 'List')) {
+    if (data.nops === 0) return false;
+    let result: boolean | undefined = true;
+    if (rows !== undefined && data.nops !== rows) return false;
+    let width: number | undefined;
+    for (const row of data.ops) {
+      if (!isFunction(row, 'List')) {
+        if (cannotHoldAList(row.type.type)) return false;
+        result = undefined;
+        continue;
+      }
+      if (width === undefined) width = row.nops;
+      if (row.nops !== width || row.nops === 0) return false;
+      if (cols !== undefined && row.nops !== cols) return false;
+      for (const cell of row.ops) {
+        const inField = membershipKleene(ce, cell, field, 1);
+        if (inField === false) return false;
+        if (inField === undefined) result = undefined;
+      }
+    }
+    if (rows === undefined || cols === undefined) return undefined;
+    return result;
+  }
+
+  const cells = field.type.matches('set<any>')
+    ? (collectionElementType(field.type.type) ?? 'number')
+    : 'number';
+  const matrix: Type = {
+    kind: 'list',
+    elements: cells,
+    dimensions: [rows ?? -1, cols ?? -1],
+  };
+  const r = typeMembership(x, matrix);
+  if (r === false) return false;
+  if (rows === undefined || cols === undefined) return undefined;
+  // The type of `x` proves membership only when every value of the element
+  // type of `F` is in `F`: not for `PositiveNumbers` (`set<real>`) or
+  // `Primes` (`set<integer>`).
+  if (!EXACT_TYPE_SETS.has(sym(field) ?? '')) return undefined;
+  return r;
+}
+
+/** The number sets whose members are exactly the values of their element
+ * type (`RealNumbers` is `set<real>` and contains every `real`). */
+const EXACT_TYPE_SETS = new Set([
+  'RealNumbers',
+  'ComplexNumbers',
+  'Integers',
+  'RationalNumbers',
+  'ExtendedRealNumbers',
+  'ExtendedComplexNumbers',
+  'ImaginaryNumbers',
+]);
 
 /**
  * `n` of `QuotientRing(Integers, n)` for a positive integer literal `n`,
@@ -1465,6 +1559,44 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       },
       elttype: (expr) =>
         integerQuotientModulus(expr) === undefined ? undefined : 'residue',
+    },
+  },
+
+  // `MatrixSpace` is inert, as `QuotientRing` is: it has no evaluate handler,
+  // and its collection handlers answer the membership of a matrix.
+  MatrixSpace: {
+    examples: [
+      'MatrixSpace(RealNumbers, 2, 3)',
+      'Element([[1, 2], [3, 4]], MatrixSpace(RealNumbers, 2, 2))',
+    ],
+    description: [
+      'The set of the matrices with `m` rows and `n` columns whose entries are elements of a number set.',
+      '`MatrixSpace(RealNumbers, m, n)` is ℝ^{m×n}, written `\\mathbb{R}^{m\\times n}`.',
+      'A dimension is a positive integer or a symbol. `Element(A, MatrixSpace(F, m, n))` is `True` for a matrix of that shape whose entries are in `F`, and `False` for a matrix of another shape, or with an entry that is not in `F`. A symbol is decided from its type when the type settles the answer.',
+    ],
+    signature: '(set<number>, integer<1..>, integer<1..>) -> set',
+    parameters: [
+      { description: 'The set of the entries.', sample: 'realNumbers' },
+      { description: 'The number of rows.', sample: '2' },
+      { description: 'The number of columns.', sample: '3' },
+    ],
+    type: (ops, context) =>
+      BoxedType.forResult(matrixSpaceType(ops), context.engine._typeResolver),
+    collection: {
+      // The matrices are not listed: a walk of the set yields nothing.
+      iterator: () => undefined,
+      isEnumerable: () => false,
+      // A matrix space over an infinite set is infinite. Over a finite set
+      // the count is not computed.
+      count: (expr) =>
+        isFunction(expr) && expr.op1.isFiniteCollection === false
+          ? Infinity
+          : undefined,
+      isFinite: (expr) =>
+        isFunction(expr) && expr.op1.isFiniteCollection === false
+          ? false
+          : undefined,
+      contains: (expr, x) => matrixSpaceContains(expr, x),
     },
   },
 

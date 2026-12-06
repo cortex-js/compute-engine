@@ -162,6 +162,7 @@ describe('lazy collection regimes', () => {
       'Complement',
       'Intersection',
       'Interval',
+      'MatrixSpace',
       'PowerSet',
       'QuotientRing',
       'SetMinus',
@@ -172,7 +173,7 @@ describe('lazy collection regimes', () => {
 
   test('every collection operator lands in exactly one regime', () => {
     const regimes = collectionRegimes();
-    expect(regimes.size).toBe(49);
+    expect(regimes.size).toBe(50);
     for (const [name, regime] of regimes)
       expect([name, regime]).toEqual([
         name,

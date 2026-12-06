@@ -1100,6 +1100,14 @@ export interface Parser {
     sign: '-' | '+'
   ): MathJsonExpression | null;
 
+  /** @internal The tokens of the superscript that the entries triggered by
+   * `^` are reading, from the token after the `^` to the end of the
+   * superscript, braces included. `null` when the base has more than one
+   * superscript, or when the superscript was read by another route (`**`,
+   * `e^-x`). The `MatrixSpace` entry reads it: only a `\times` gives a
+   * matrix space, and the parsed product does not keep its sign. */
+  _superscriptTokens?(): readonly string[] | null;
+
   /** @internal In non-strict mode, with diagnostics on, report a
    * `ambiguous-letter-run` when the unbraced script that starts at token
    * `scriptStart` and was just read took only the first letter of a run of

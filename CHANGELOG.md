@@ -127,6 +127,19 @@
     `\frac{\partial f(x, y)}{\partial x}`. It was written with `\mathrm{d}`.
     Both spellings read back as the same `D`.
 
+- **A new operator `MatrixSpace(F, m, n)` is the set of the m×n matrices with
+  entries in the number set `F`** (CE-2512). `\mathbb{R}^{2\times 2}` is
+  `MatrixSpace(RealNumbers, 2, 2)`, of type `set<matrix<real^(2x2)>>`, and is
+  written back with the `\times`. It was `Power(RealNumbers, 4)`, written
+  `\mathbb{R}^4`, and `\mathbb{R}^{m\times n}` was a power with the exponent
+  `mn`. Only one `\times` between the dimensions gives a matrix space:
+  `\mathbb{R}^n`, `\mathbb{R}^{m\cdot n}` and `A^{m\times n}` keep their
+  reading. A dimension is a positive integer or a symbol. `Element` decides the
+  membership of a matrix literal from its shape and its entries
+  (`[[1, 2], [3, 4]] \in \mathbb{R}^{2\times 2}` is `True`, a 2×3 matrix or a
+  complex entry gives `False`), and of a symbol from its declared type (`A` of
+  type `matrix<real^2x2>` is a member). `MatrixSpace` does not compile.
+
 - **Popular notations that had another meaning use the type of their operand**
   (CE-2512). Each reading of before stays for the operands it was made for.
   - `\bar{z}` is `Conjugate(z)`, as `\overline{z}` is. It is `Mean(x)` only over

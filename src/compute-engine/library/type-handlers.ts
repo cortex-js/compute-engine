@@ -2853,6 +2853,36 @@ export function quotientRingType(ops: ReadonlyArray<OperandDescriptor>): Type {
 }
 
 /**
+ * `MatrixSpace(F, m, n)` — the set of the m×n matrices with entries in `F`.
+ *
+ * An element is a matrix whose cells are elements of `F`: the type is a
+ * set of `matrix<E^(mxn)>`, with `E` the element type of `F`. A dimension
+ * that is not a positive integer literal (a symbol) is an open axis.
+ */
+export function matrixSpaceType(ops: ReadonlyArray<OperandDescriptor>): Type {
+  const cells =
+    (ops[0] ? collectionElementType(ops[0].type) : undefined) ?? 'number';
+  const dims = [ops[1], ops[2]].map((d) => matrixSpaceDimension(d) ?? -1);
+  return {
+    kind: 'set',
+    elements: { kind: 'list', elements: cells, dimensions: dims },
+  };
+}
+
+/** The value of a dimension of `MatrixSpace` that is a positive integer
+ * literal, as a safe integer, otherwise `undefined`. */
+function matrixSpaceDimension(
+  d: OperandDescriptor | undefined
+): number | undefined {
+  const s = d?.structureOf?.();
+  if (s?.kind !== 'number' || s.rational === undefined) return undefined;
+  const [num, den] = s.rational;
+  if (den !== 1n || num < 1n || num > BigInt(Number.MAX_SAFE_INTEGER))
+    return undefined;
+  return Number(num);
+}
+
+/**
  * The type an operand contributes to a COMPOSITE type a handler builds from
  * its operands — a tuple's component, a list's or set's element, a
  * sequence's slot.

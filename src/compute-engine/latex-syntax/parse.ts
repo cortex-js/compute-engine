@@ -1537,6 +1537,16 @@ export class _Parser implements Parser {
   // diagnostic starts there.
   private _scriptBaseStart = -1;
 
+  // The token span of the superscript that `parseSupsub()` gives to the
+  // entries triggered by `^`, or `null` (see `_superscriptTokens()`).
+  private _superscriptSpan: [number, number] | null = null;
+
+  /** See `Parser._superscriptTokens()` in `types.ts`. */
+  _superscriptTokens(): readonly string[] | null {
+    const span = this._superscriptSpan;
+    return span === null ? null : this._tokens.slice(span[0], span[1]);
+  }
+
   // The token index at which the primary being read by `parsePrimary()`
   // started. A function name parselet calls `parseArguments('implicit')`
   // from inside that primary, before any nested primary is read, so the
@@ -6434,6 +6444,9 @@ export class _Parser implements Parser {
     let joinedBase = false;
     // The token span of the first subscript, from its `_` to its end
     let firstSubscriptSpan: [number, number] | null = null;
+    // The token span of the first superscript, after its `^` (see
+    // `_superscriptTokens()`)
+    let firstSuperscriptSpan: [number, number] | null = null;
     while (this.peek === '_' || this.peek === '^' || this.atDoubleStar()) {
       // A subscript after a superscript on a symbol base has the reading
       // that the symbol parser gives to a subscript before the superscript,
@@ -6605,8 +6618,10 @@ export class _Parser implements Parser {
           }
           this._emitScriptLetterRunSplit(subIndex, sup);
           // A second superscript is an error (see below): not reported
-          if (superscripts.length === 0)
+          if (superscripts.length === 0) {
             this.emitExponentEndAmbiguity(lhs, baseStart, subIndex, sup);
+            if (!doubleStar) firstSuperscriptSpan = [subIndex, this.index];
+          }
           superscripts.push(sup);
         }
       }
@@ -6716,7 +6731,10 @@ export class _Parser implements Parser {
         if (nonEmptySuperscripts.length !== 0) {
           const superscriptExpression: MathJsonExpression =
             nonEmptySuperscripts[0];
+          this._superscriptSpan =
+            superscripts.length === 1 ? firstSuperscriptSpan : null;
           result = this.applySuperscript(result!, superscriptExpression);
+          this._superscriptSpan = null;
         }
       }
     }
