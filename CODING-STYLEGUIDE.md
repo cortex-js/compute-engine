@@ -164,9 +164,14 @@ the relevant documentation when adding an operator or public API.
 
 A message that a user or a host can show (a diagnostic, the reason of a
 compile decline, an error value) writes a type, a name and a fragment of code
-in backticks: "expected a `color` but got a `string`", "Unexpected symbol
-`x`". A host renders the backticks as code, and a reader tells the type from
-the words around it.
+in backticks, as the program writes it: "expected a `color` but got a
+`string`", "Unexpected symbol `x`". A host renders the backticks as code, and
+a reader tells the type from the words around it. Backticks are the only code
+marker; double quotes quote words (the header of
+`src/epsil/error-explanations.ts`). Tycho shows these messages as the engine
+writes them, beside its own, which follow the same convention
+(`~/dev/tycho/src/graph-paper/locales/README.md`, "Messages of an Epsil Code
+Block").
 
 ## Comments
 
