@@ -9751,7 +9751,9 @@ function heldVariablesAfterFrameReads(
  * are reads, for `inlineFrameLocals`. A held operand is an operand of a
  * call of a hold function other than a `bind` argument. Below it, a node
  * whose operands are reads is a call of a hold function (its `bind`
- * arguments excluded), of an operator that is not lazy, of an operator of
+ * arguments excluded), of an operator that is not lazy, of an operator with
+ * no definition (`g(q, x)`, whose canonical form declares `g` as a function
+ * that is not lazy, and so reads each operand), of an operator of
  * `HELD_READ_OPERATORS`, of a binder (`heldBinderRoles()`), of a lazy
  * operator whose operands have the roles of reads (`heldLazyReadRoles()`:
  * `If`, `Block`, …), of a `Limit` whose variable is known
@@ -9897,8 +9899,9 @@ function heldReadNodes(
       lazyRoles === undefined &&
       notReads === undefined &&
       !isHeldLimitReadNode(e) &&
+      def !== undefined &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
-      (def === undefined || !('value' in def))
+      !('value' in def)
     )
       return notRead(e);
     const shadow = new Set(heldBoundNames(e));

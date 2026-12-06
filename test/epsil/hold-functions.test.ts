@@ -909,6 +909,45 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual({ dict: { k: 1 } });
   });
 
+  // CE-2511: a call of a function that is not declared reads its operands,
+  // as its canonical form in a call that is not nested does.
+  test('a caller local in a call of a function that is not declared', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(g(q, x))) }; f(2)')
+    ).toEqual(['g', 2, 'x']);
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(1 + g(q))) }; f(2)')
+    ).toEqual(['Add', 1, ['g', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Integrate(g(q, x)))) }; f(2)'
+      )
+    ).toEqual(['Integrate', ['g', 2, 'x']]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Sum(g(q, k), k, 1, 2))) }; f(2)'
+      )
+    ).toEqual(['Add', ['g', 2, 1], ['g', 2, 2]]);
+    // A function that a block in the argument declares.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { function g(x) { x * 10 }; g(q) })) }; f(2)'
+      )
+    ).toBe(20);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { hold function g(e) { Head(e) }; g(q) })) }; f(2)'
+      )
+    ).toBe('Integer');
+    // A local of the block with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { let q = 5; g(q) })) }; f(2)'
+      )
+    ).toEqual(['g', 5]);
+  });
+
   // CE-2509: the body of a function that a held block declares reads a
   // caller local, as the value of `let g = (x) => …` does.
   test('a caller local in a function that a block declares', () => {

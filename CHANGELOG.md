@@ -223,6 +223,24 @@ host that compares the text must read the code instead.
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
 
+- **In a function, a call of a function that is not declared, inside the
+  argument of a nested call of a hold function, reads the locals of the
+  function** (CE-2511):
+
+  ```
+  hold id(e) = e
+  function f(q) { id(id(g(q, x))) }
+  f(2)  // was g(q, x), now g(2, x)
+  ```
+
+  This is the value of `id(g(q, x))`. The same for `id(id(1 + g(q)))`, which
+  gave `g(q) + 1` and now gives `1 + g(2)`, and for
+  `id(id(Integrate(g(q, x))))`, which gave `Integrate(g(q, x))` and now gives
+  `Integrate(g(2, x))`. A call of a function that a block in the argument
+  declares reads the locals too:
+  `id(id(do { function g(x) { x * 10 }; g(q) }))` gave `10q` and now gives
+  `20`.
+
 - **In a function, a function that a block declares, inside the argument of a
   nested call of a hold function, reads the locals of the function** (CE-2509):
 
