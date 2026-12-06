@@ -249,6 +249,12 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **Epsil: a missing closing bracket inside a block is one error, not two.** In
+  `function f(x) { let y = (1 + x }` the unclosed `(` took the `}` of the block,
+  and the `{` of the function was reported as unclosed too. The `}` now closes
+  the block, and "Expected closing bracket `)`" is the only error. A closer that
+  no open bracket expects (`(1 + 2]`) is still skipped.
+
 - **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is its
   own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as

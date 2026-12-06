@@ -1484,7 +1484,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     this.blockDepth -= 1;
@@ -2899,7 +2899,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     // Protocols are engine-global, exactly like types: a declaration inside a
@@ -3307,7 +3307,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { node: this.wrap(entries, open.start, end), end };
@@ -4564,7 +4564,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     // Irrefutable-case diagnostic: a non-final case whose pattern is a bare
@@ -5271,7 +5271,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', closeText], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { values, open, end };
@@ -10742,11 +10742,23 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', closeText], open.start, open.end);
       end = this.current.start;
-      // A mismatched closer (`{ … )`) is consumed so it does not cascade.
-      if (isCloseToken(this.current.type)) this.advance();
+      // A stray closer (`[ … )` with no open `(`) is consumed so it does not
+      // cascade; a closer of an enclosing construct is left to it.
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { values, open, end, typed, dictMarker, comprehension };
+  }
+
+  /** The current token is a closer that no open bracket expects. A construct
+   * that misses its own closer consumes such a token, so that it does not
+   * cascade (`{ … )`). A closer that an enclosing construct expects is left
+   * to that construct: in `{ y = (1 + x }` the `}` closes the block, and the
+   * missing `)` is the only error. */
+  private atStrayCloser(): boolean {
+    const type = this.current.type;
+    if (!isCloseToken(type)) return false;
+    return !this.brackets.some((open) => closerOf(open.type) === type);
   }
 
   /** Within a bracketed construct, skip to (but do not consume) the matching
@@ -11419,6 +11431,14 @@ function keyToString(key: MathJsonExpression | null): MathJsonExpression {
     return offsets ? { str: sym, sourceOffsets: offsets } : { str: sym };
   }
   return key;
+}
+
+/** The closer of an opening bracket token, or `undefined` for another token. */
+function closerOf(type: TokenType): TokenType | undefined {
+  if (type === 'OPEN_PAREN') return 'CLOSE_PAREN';
+  if (type === 'OPEN_BRACKET') return 'CLOSE_BRACKET';
+  if (type === 'OPEN_BRACE') return 'CLOSE_BRACE';
+  return undefined;
 }
 
 /** Whether a token type closes a bracketed construct. */
