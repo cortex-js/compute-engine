@@ -30,6 +30,13 @@ describe('SERIES AT −∞ OF A ROOT OF A SQUARE', () => {
   const sqrtX2 = ['Sqrt', ['Power', 'x', 2]];
   const cases: [string, unknown][] = [
     ['1/(√(x²) + 1)', ['Divide', 1, ['Add', sqrtX2, 1]]],
+    // `simplify()` writes the root of a term of a sum, `√(1/s²)`, as `1/|s|`.
+    ['√(x²) + 1', ['Add', sqrtX2, 1]],
+    ['x/(√(x²) + x²)', ['Divide', 'x', ['Add', sqrtX2, ['Power', 'x', 2]]]],
+    // At −∞, `f(−x)` holds `|x|`, and `x = 1/s` gives `|1/s|`.
+    ['1/(√(4x²) + 1)', ['Divide', 1, ['Add', ['Sqrt', ['Multiply', 4, ['Power', 'x', 2]]], 1]]],
+    ['√(x⁶) + 1', ['Add', ['Sqrt', ['Power', 'x', 6]], 1]],
+    ['1/(√(x²) + √(x⁶))', ['Divide', 1, ['Add', sqrtX2, ['Sqrt', ['Power', 'x', 6]]]]],
     ['√(x² + 1)', ['Sqrt', ['Add', ['Power', 'x', 2], 1]]],
     ['√(x² + x) − x', ['Subtract', ['Sqrt', ['Add', ['Power', 'x', 2], 'x']], 'x']],
     ['√(x² + x)/x', ['Divide', ['Sqrt', ['Add', ['Power', 'x', 2], 'x']], 'x']],

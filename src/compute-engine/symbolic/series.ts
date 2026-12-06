@@ -2901,6 +2901,49 @@ function allZeroBeyond(coeffs: Coeffs, n: number, W: number): boolean {
   return true;
 }
 
+/** Whether `e` is positive for every `s > 0`: `s`, a positive constant, or a
+ * product, a quotient, a root or a power with a real number exponent of
+ * such terms (`1/s`, `2s`, `√s`, `s³`). */
+function isPositiveForPositive(e: Expression, s: string): boolean {
+  if (!e.has(s)) return e.isPositive === true;
+  if (isSymbol(e)) return e.symbol === s;
+  if (!isFunction(e)) return false;
+  switch (e.operator) {
+    case 'Multiply':
+    case 'Divide':
+      return e.ops.every((op) => isPositiveForPositive(op, s));
+    case 'Sqrt':
+      return isPositiveForPositive(e.op1, s);
+    case 'Root':
+    case 'Power':
+      return (
+        isNumber(e.op2) &&
+        e.op2.im === 0 &&
+        isPositiveForPositive(e.op1, s)
+      );
+  }
+  return false;
+}
+
+/** Rewrite each `Abs(u)` in `e` to `u` when `u` is positive for `s > 0`
+ * (`isPositiveForPositive()`), for a variable `s` that is positive where `e`
+ * is expanded. Rebuilds a function node only when a child changed. */
+function absOfVariable(
+  ce: ComputeEngine,
+  e: Expression,
+  s: string
+): Expression {
+  if (isFunction(e, 'Abs') && isPositiveForPositive(e.op1, s)) return e.op1;
+  if (!isFunction(e) || !e.has(s)) return e;
+  let changed = false;
+  const ops = e.ops.map((op) => {
+    const r = absOfVariable(ce, op, s);
+    if (r !== op) changed = true;
+    return r;
+  });
+  return changed ? ce.function(e.operator, ops) : e;
+}
+
 /** Rewrite the exact atom `Ln(<s>)` to `Negate(Ln(x))` throughout `e` (the ∞
  * substitution `x = 1/s` gives `Ln(s) = −Ln(x)`, which does not fold via
  * `.subs()`). Rebuilds a function node only when a child actually changed. */
@@ -3097,10 +3140,15 @@ function seriesAtInfinity(
     sign > 0
       ? f
       : f.subs({ [x]: ce.function('Negate', [ce.symbol(x)]) }).simplify();
-  const g = reflectedF
-    .subs({ [x]: ce.function('Divide', [ce.One, ce.symbol(s)]) })
-    .simplify();
-  // The simplification can write `√(s²)` as `|s|`.
+  // The simplification can write `√(1/s²)` as `1/|s|`: the expansion is at
+  // `s = 0⁺`, where `|s| = s`.
+  const g = absOfVariable(
+    ce,
+    reflectedF
+      .subs({ [x]: ce.function('Divide', [ce.One, ce.symbol(s)]) })
+      .simplify(),
+    s
+  );
   if (holdsNonSmooth(g, s)) return undefined;
   if (crossesCutAt(g, s, ce.Zero)) return undefined;
 
