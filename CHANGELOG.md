@@ -223,6 +223,22 @@ host that compares the text must read the code instead.
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
 
+- **In a function, a derivative or a series with no variable whose formula has a
+  local of the function and an unknown, inside the argument of a nested call of
+  a hold function, reads the local** (CE-2507):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(D(p * y))) }
+  f(2)  // was D(p·y), now 2
+  ```
+
+  This is the value of `id(D(p * y))`: the variable is chosen with the local
+  replaced by its value. `id(id(D(p * t^2 + Length("ab"))))` gave
+  `D(p·t^2 + Length("ab"))` and now gives `4t`. When no variable can be chosen,
+  the local is read too: `id(id(D(p * y * z)))` gave `D(p·y·z)` and now gives
+  `D(2·y·z)`.
+
 - **In a function, an integral with no limits of a call of a local that holds a
   function, inside the argument of a nested call of a hold function, reads the
   local** (CE-2499):

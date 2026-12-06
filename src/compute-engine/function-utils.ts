@@ -8879,22 +8879,6 @@ function inlineFrameLocals(
       visited.delete(live);
     }
   };
-  // The nodes of held operands whose operands are reads, and the nodes that
-  // replace them, each with the names that it shadows. `symbolOperands`
-  // holds the canonical calls of a hold function whose held operand is a
-  // bare symbol (`id(p)` in `id(id(p))`). `skipped` holds the operands of a
-  // read node that are not reads (the target of a store), and `written` the
-  // node that a calculus node that writes no variable is read as.
-  const symbolOperands: HeldSymbolOperands = new Map();
-  const clauses: HeldClauses = new Map();
-  const skipped = new Map<Expression, ReadonlySet<number>>();
-  const written = new Map<Expression, Expression>();
-  const reads = byName
-    ? heldReadNodes(ce, expr, symbolOperands, clauses, skipped, written)
-    : undefined;
-  const replaced = new WeakMap<Expression, readonly string[]>();
-  const readShadow = (node: Expression): readonly string[] | undefined =>
-    reads?.get(node) ?? replaced.get(node);
   // The value of the caller-frame binding that `name` finds first on the
   // current scope chain, inlined.
   const readByName = (
@@ -8914,6 +8898,30 @@ function inlineFrameLocals(
     }
     return undefined;
   };
+  // The nodes of held operands whose operands are reads, and the nodes that
+  // replace them, each with the names that it shadows. `symbolOperands`
+  // holds the canonical calls of a hold function whose held operand is a
+  // bare symbol (`id(p)` in `id(id(p))`). `skipped` holds the operands of a
+  // read node that are not reads (the target of a store), and `written` the
+  // node that a calculus node that writes no variable is read as.
+  const symbolOperands: HeldSymbolOperands = new Map();
+  const clauses: HeldClauses = new Map();
+  const skipped = new Map<Expression, ReadonlySet<number>>();
+  const written = new Map<Expression, Expression>();
+  const reads = byName
+    ? heldReadNodes(
+        ce,
+        expr,
+        symbolOperands,
+        clauses,
+        skipped,
+        written,
+        readByName
+      )
+    : undefined;
+  const replaced = new WeakMap<Expression, readonly string[]>();
+  const readShadow = (node: Expression): readonly string[] | undefined =>
+    reads?.get(node) ?? replaced.get(node);
   return rewriteWithBinders(
     expr,
     (sym, shadowed) =>
@@ -9348,11 +9356,22 @@ function isHeldLimitReadNode(e: Expression): boolean {
  * in its formula can be replaced by its value without changing the
  * variable: in `D(p·x^3)`, the variable is `x`, and a caller local `p` is a
  * candidate too.
+ *
+ * When the canonical form of a `D` or a `Series` chooses no variable, the
+ * variable is that of the canonical form of the node with the caller locals
+ * replaced by their values (`heldVariablesAfterFrameReads()`): in a call
+ * that is not nested, these locals are replaced before the evaluation
+ * chooses the variable. With a caller local `p`, the canonical form of
+ * `D(p·y)` keeps two candidates, `p` and `y`, and that of `D(2·y)` chooses
+ * `y`. When that canonical form chooses no variable either (`D(p·y·z)`),
+ * the node is `'read'`. `frameRead` gives the value of a caller local that a
+ * read of the node replaces (`inlineFrameLocals()`).
  */
 function heldWithImplicitVariables(
   ce: ComputeEngine,
   e: Expression,
-  place?: HeldNodePlace
+  place: HeldNodePlace | undefined,
+  frameRead: (name: string) => Expression | undefined
 ): Expression | 'read' | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
   if (e.operator === 'D' || e.operator === 'Series') {
@@ -9364,7 +9383,10 @@ function heldWithImplicitVariables(
       !isLibraryOperator(e)
     )
       return undefined;
-    const names = heldCanonicalVariables(ce, e, place);
+    const names =
+      heldCanonicalVariables(ce, e, place) ??
+      heldVariablesAfterFrameReads(ce, e, place, frameRead);
+    if (names === 'read') return names;
     if (names?.length !== 1) return undefined;
     return ce.function(
       e.operator,
@@ -9609,11 +9631,21 @@ function heldCanonicalVariables(
   e: Expression & FunctionInterface,
   place?: HeldNodePlace
 ): string[] | undefined {
-  const canonical = heldCanonical(ce, e, place);
-  if (!isFunction(canonical, e.operator)) return undefined;
+  return canonicalVariableNames(e.operator, heldCanonical(ce, e, place));
+}
+
+/**
+ * The variables that the canonical calculus node `canonical`, whose operator
+ * is `operator`, chooses, as `heldCanonicalVariables()` gives them.
+ */
+function canonicalVariableNames(
+  operator: string,
+  canonical: Expression | undefined
+): string[] | undefined {
+  if (!isFunction(canonical, operator)) return undefined;
   let variables: ReadonlyArray<Expression>;
-  if (e.operator === 'D') variables = canonical.ops.slice(1);
-  else if (e.operator === 'Series')
+  if (operator === 'D') variables = canonical.ops.slice(1);
+  else if (operator === 'Series')
     variables = canonical.ops[1] === undefined ? [] : [canonical.ops[1]];
   else if (isFunction(canonical.op1, 'Function'))
     variables = canonical.op1.ops.slice(1);
@@ -9627,6 +9659,71 @@ function heldCanonicalVariables(
 }
 
 /**
+ * The value of the caller local `name` that a read of a node of a held
+ * operand replaces, inlined, or `undefined` when the name stays: `shadowed`
+ * holds the names that the nodes around the node bind or declare
+ * (`inlineFrameLocals()`).
+ */
+type HeldFrameRead = (
+  name: string,
+  shadowed: ReadonlySet<string>
+) => Expression | undefined;
+
+/**
+ * The variables that the canonical form of the `D` or `Series` node `e`
+ * chooses when each caller local of its formula with a value (`frameRead`)
+ * is replaced by that value, as `heldCanonicalVariables()` gives them.
+ *
+ * `'read'` when that canonical form chooses no variable either
+ * (`D(p·y·z)`): the read of the node replaces the locals, and the
+ * evaluation chooses the variable as in a call that is not nested.
+ *
+ * `undefined` when `e` mentions no such local, when a node of `e` binds one
+ * of them or calls it, or when a chosen variable is one of them: the
+ * replacement of a name by the read of the node is then not that of the
+ * formula here.
+ */
+function heldVariablesAfterFrameReads(
+  ce: ComputeEngine,
+  e: Expression & FunctionInterface,
+  place: HeldNodePlace | undefined,
+  frameRead: (name: string) => Expression | undefined
+): string[] | 'read' | undefined {
+  const values = new Map<string, Expression>();
+  for (const name of e.symbols) {
+    const value = frameRead(name);
+    if (value !== undefined) values.set(name, value);
+  }
+  if (values.size === 0) return undefined;
+  const bindsOrCalls = (x: Expression): boolean =>
+    isFunction(x) &&
+    (values.has(x.operator) ||
+      heldBoundNames(x).some((name) => values.has(name)) ||
+      (x.operator === 'Function' &&
+        x.ops.slice(1).some((p) => isSymbol(p) && values.has(p.symbol))) ||
+      x.ops.some(bindsOrCalls));
+  if (bindsOrCalls(e)) return undefined;
+  const replace = (x: Expression): Expression => {
+    if (isSymbol(x)) return values.get(x.symbol) ?? x;
+    if (!isFunction(x)) return x;
+    const ops = x.ops.map(replace);
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : ce.function(x.operator, ops, { form: 'raw' });
+  };
+  const replaced = replace(e);
+  if (!isFunction(replaced)) return undefined;
+  const canonical = heldCanonical(ce, replaced, place);
+  if (
+    isFunction(canonical, e.operator) &&
+    (e.operator === 'D' ? canonical.nops === 1 : canonical.ops[1] === undefined)
+  )
+    return 'read';
+  const names = canonicalVariableNames(e.operator, canonical);
+  return names?.some((name) => values.has(name)) === true ? undefined : names;
+}
+
+/**
  * The nodes of the held operands in `expr` (not canonical) whose operands
  * are reads, for `inlineFrameLocals`. A held operand is an operand of a
  * call of a hold function other than a `bind` argument. Below it, a node
@@ -9636,8 +9733,11 @@ function heldCanonicalVariables(
  * operator whose operands have the roles of reads (`heldLazyReadRoles()`:
  * `If`, `Block`, …), of a `Limit` whose variable is known
  * (`isHeldLimitReadNode()`), of an `Integrate` with no limit whose integrand
- * is a call of unknown type (`heldIntegrandLiteral()`), or of a local that
- * holds a function. A store,
+ * is a call of unknown type (`heldIntegrandLiteral()`), of a `D` or a
+ * `Series` that chooses no variable after the reads of its caller locals
+ * (`heldVariablesAfterFrameReads()`), or of a local that holds a function.
+ * `frameRead` gives the value that a read replaces a caller local with. A
+ * store,
  * a declaration and an entry of a dictionary (`Assign`, `Declare`,
  * `KeyValuePair`, …) are read nodes too, but an operand of theirs that is
  * not a read (`heldNotReadOperands()`: a target, a key) goes in `skipped`,
@@ -9663,7 +9763,8 @@ function heldReadNodes(
   symbolOperands: HeldSymbolOperands,
   clauses: HeldClauses,
   skipped: Map<Expression, ReadonlySet<number>>,
-  written: Map<Expression, Expression>
+  written: Map<Expression, Expression>,
+  frameRead: HeldFrameRead
 ): Map<Expression, readonly string[]> {
   const reads = new Map<Expression, readonly string[]>();
   const others = new Set<Expression>();
@@ -9741,12 +9842,15 @@ function heldReadNodes(
         ? heldWithImplicitVariables(
             ce,
             e,
-            inPlace ? { root: operand.root, node: e, written } : undefined
+            inPlace ? { root: operand.root, node: e, written } : undefined,
+            (name) => frameRead(name, enclosing)
           )
         : undefined;
     // An integral whose integrand is a call of unknown type (`Integrate(p(x))`
     // with a caller local `p` that holds a function) chooses no variable in
-    // the caller, so its operand is a read (`heldIntegrandLiteral()`).
+    // the caller, so its operand is a read (`heldIntegrandLiteral()`). So is
+    // a `D` or a `Series` that chooses no variable with the caller locals
+    // replaced by their values (`D(p·y·z)`).
     if (rewritten === 'read') {
       reads.set(e, []);
       return held(e.op1, enclosing, operand);

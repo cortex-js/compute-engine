@@ -963,11 +963,11 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(6);
     // The variable is chosen from the canonical formula, as outside a nested
-    // call: in `x/x · p · y^2` it is `y`, not `x`. The node is then not
-    // read, and it does not give 0, the derivative in `x`.
+    // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
+    // 0, the derivative in `x`.
     expect(
       value('hold id(e) = e; function f(p) { id(id(D(x/x * p * y^2))) }; f(2)')
-    ).not.toBe(0);
+    ).toEqual(['Multiply', 4, 'y']);
     // In a held block, a node that does not mention a local of the block is
     // read. One that mentions it is not: the local `x` is the variable,
     // where the constant `x` of the caller is not a candidate, and the node
@@ -1042,6 +1042,44 @@ describe('hold: a caller local in a nested held call', () => {
         H + 'function f() { const x = 5; id(do { let x = 2; D(x * y) }) }; f()'
       )
     );
+  });
+
+  // CE-2507: a `D` or a `Series` whose canonical form keeps two candidates,
+  // a caller local and an unknown, chooses its variable with the caller
+  // locals replaced by their values, as outside a nested call.
+  test('a calculus node whose candidates include a caller local', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'D(p * y)', '2'],
+      ['p', 'D(p * t^2 + Length("ab"))', '2'],
+      ['p', 'do { let G = Sin(t); D(p * G) }', '2'],
+      ['p', 'D(x/x * p * y^2)', '2'],
+      ['p, q', 'D(p * q * y)', '2, 3'],
+      ['p', 'D(p(y))', '(t) => t^2'],
+      ['p', 'D(p * y, y) + D(p * z)', '2'],
+      ['p', 'Series(p * Exp(y))', '2'],
+      // No variable is chosen: the locals are read, and the derivative
+      // stays as outside a nested call.
+      ['p', 'D(p * y * z)', '2'],
+      ['p', 'Series(p * y * z)', '2'],
+      ['p', 'do { let y = 3; D(p * y * t) }', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(value(H + 'function f(p) { id(id(D(p * y))) }; f(2)')).toBe(2);
+    expect(
+      value(H + 'function f(p) { id(id(D(p * t^2 + Length("ab")))) }; f(2)')
+    ).toEqual(['Multiply', 4, 't']);
+    expect(value(H + 'function f(p) { id(id(D(p * y * z))) }; f(2)')).toEqual([
+      'D',
+      ['Multiply', 2, 'y', 'z'],
+    ]);
   });
 
   // CE-2479: the parameters of the integrand of an `Integrate` with no limit
