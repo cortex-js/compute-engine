@@ -160,6 +160,14 @@ Public Compute Engine guides live in the separate
 retired `doc/` directory. Epsil language docs live in `src/epsil/docs/`. Update
 the relevant documentation when adding an operator or public API.
 
+## Messages for the user
+
+A message that a user or a host can show (a diagnostic, the reason of a
+compile decline, an error value) writes a type, a name and a fragment of code
+in backticks: "expected a `color` but got a `string`", "Unexpected symbol
+`x`". A host renders the backticks as code, and a reader tells the type from
+the words around it.
+
 ## Comments
 
 Comments should make the current code easier to understand and change. They are
