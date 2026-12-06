@@ -130,7 +130,8 @@ describe('issue #420: signed-set superscripts on the \\mathbb spelling', () => {
 
   test('a non-set base is untouched', () => {
     expect(ce.parse('x^-').json).toEqual(['Superminus', 'x']);
-    expect(ce.parse('A^*').json).toEqual(['Superstar', 'A']);
+    // `A^*` is the conjugate transpose, as `A^\\ast` is (CE-2512).
+    expect(ce.parse('A^*').json).toEqual(['ConjugateTranspose', 'A']);
     // A symbol named like an inherited object property is not a set.
     expect(ce.parse('\\operatorname{constructor}^-').json).toEqual([
       'Superminus',

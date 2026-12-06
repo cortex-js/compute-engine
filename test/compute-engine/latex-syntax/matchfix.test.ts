@@ -478,9 +478,11 @@ describe('NORM ORDER SUBSCRIPT', () => {
     );
   });
 
-  test('serialize: an explicit order of 2 has no subscript', () => {
+  // `Norm(v)` has no subscript, so an explicit order of 2 keeps its own and
+  // reads back as itself (CE-2512).
+  test('serialize: an explicit order of 2 has a subscript', () => {
     expect(latex(['Norm', ['List', 3, 4], 2])).toBe(
-      '\\left\\Vert \\bigl\\lbrack3, 4\\bigr\\rbrack\\right\\Vert'
+      '\\left\\Vert \\bigl\\lbrack3, 4\\bigr\\rbrack\\right\\Vert_2'
     );
   });
 

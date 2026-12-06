@@ -461,9 +461,11 @@ describe('PARSING A BRACE CONDITION', () => {
   // condition is restricted: the restriction stays over the condition, as in
   // the branch `\{x>0\{c\}: 5, 1\}`.
   it('reads a restricted condition alone as If(condition, 1)', () => {
-    expect(
-      ce.parse('\\{x>0\\{c\\}\\}', { canonical: false }).json
-    ).toEqual(['If', ['If', 'c', ['Greater', 'x', 0]], 1]);
+    expect(ce.parse('\\{x>0\\{c\\}\\}', { canonical: false }).json).toEqual([
+      'If',
+      ['If', 'c', ['Greater', 'x', 0]],
+      1,
+    ]);
   });
 });
 
@@ -950,46 +952,46 @@ describe('CHAINED SET RELATIONS', () => {
   });
 });
 
-// A bar `|` is not a set-builder separator, because it is also the
-// absolute-value delimiter. `\{x | x \ne 0\}` gives one error that names the
-// separator to write (`\mid`), in the strict and in the lenient grammar. A bar
-// that delimits an absolute value inside a set is not affected.
+// A bar `|` after the whole element of a set, followed by an expression that
+// reaches the closing brace, is the set-builder separator: `\{x | x \ne 0\}`
+// reads as `\{x \mid x \ne 0\}` (CE-2512), in the strict and in the lenient
+// grammar. A bar that delimits an absolute value inside a set is not affected.
 describe('A BAR AS THE SET-BUILDER SEPARATOR', () => {
-  const barError = (latex: string) => [
-    'Error',
-    ['ErrorCode', "'expected-set-builder-separator'", "'\\mid'"],
-    ['LatexString', `'${latex}'`],
-  ];
-
   for (const strict of [true, false]) {
     describe(strict ? 'strict grammar' : 'lenient grammar', () => {
-      test('\\{x | x \\ne 0\\} is one error that names \\mid', () => {
+      test('\\{x | x \\ne 0\\} reads as with \\mid', () => {
         const expr = ce.parse('\\{x | x \\ne 0\\}', { strict });
-        expect(expr.json).toEqual(barError('\\{x | x \\ne0\\}'));
-        expect(expr.isValid).toBe(false);
+        expect(expr.json).toEqual([
+          'Set',
+          'x',
+          ['Condition', ['NotEqual', 'x', 0]],
+        ]);
+        expect(expr.isValid).toBe(true);
       });
 
       test('other spellings of the braces and of the bar', () => {
-        for (const [input, span] of [
-          ['\\{x|x>0\\}', '\\{x|x>0\\}'],
-          ['\\{x \\vert x>0\\}', '\\{x \\vert x>0\\}'],
-          ['\\lbrace x | x>0 \\rbrace', '\\lbrace x | x>0 \\rbrace'],
-          ['\\left\\{x | x>0\\right\\}', '\\left\\{x | x>0\\right\\}'],
-          ['\\{|x| | x > 0\\}', '\\{|x| | x > 0\\}'],
-          ['\\{x | x > 0, x < 5\\}', '\\{x | x > 0, x < 5\\}'],
+        for (const [input, withMid] of [
+          ['\\{x|x>0\\}', '\\{x\\mid x>0\\}'],
+          ['\\{x \\vert x>0\\}', '\\{x \\mid x>0\\}'],
+          ['\\lbrace x | x>0 \\rbrace', '\\lbrace x \\mid x>0 \\rbrace'],
+          ['\\left\\{x | x>0\\right\\}', '\\left\\{x \\mid x>0\\right\\}'],
+          ['\\{|x| | x > 0\\}', '\\{|x| \\mid x > 0\\}'],
+          ['\\{x | x > 0, x < 5\\}', '\\{x \\mid x > 0, x < 5\\}'],
+          [
+            '\\{x \\in \\mathbb{R} | x > 0\\}',
+            '\\{x \\in \\mathbb{R} \\mid x > 0\\}',
+          ],
         ])
           expect([input, ce.parse(input, { strict }).json]).toEqual([
             input,
-            barError(span),
+            ce.parse(withMid, { strict }).json,
           ]);
       });
 
-      test('the error is a subexpression like any other', () => {
-        expect(ce.parse('1+\\{x|x>0\\}', { strict }).json).toEqual([
-          'Add',
-          1,
-          barError('\\{x|x>0\\}'),
-        ]);
+      test('the set is a subexpression like any other', () => {
+        expect(ce.parse('1+\\{x|x>0\\}', { strict }).json).toEqual(
+          ce.parse('1+\\{x\\mid x>0\\}', { strict }).json
+        );
       });
 
       test('\\mid and : are still separators', () => {
@@ -1051,7 +1053,8 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
 
   test('{1,2,3,4} \\setminus {2} \\setminus {4} evaluates to {1, 3}', () => {
     expect(
-      ce.parse('\\{1,2,3,4\\}\\setminus\\{2\\}\\setminus\\{4\\}').evaluate().json
+      ce.parse('\\{1,2,3,4\\}\\setminus\\{2\\}\\setminus\\{4\\}').evaluate()
+        .json
     ).toEqual(['Set', 1, 3]);
   });
 
@@ -1061,7 +1064,9 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
     ).toEqual(['SetMinus', 'A', 'B', ['SetMinus', 'C', 'D']]);
     expect(
       ce
-        .parse('\\{1,2,3,4\\}\\setminus\\operatorname{SetMinus}(\\{2,4\\},\\{4\\})')
+        .parse(
+          '\\{1,2,3,4\\}\\setminus\\operatorname{SetMinus}(\\{2,4\\},\\{4\\})'
+        )
         .evaluate().json
     ).toEqual(['Set', 1, 3, 4]);
   });

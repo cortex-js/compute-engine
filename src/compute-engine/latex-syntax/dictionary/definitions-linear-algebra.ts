@@ -13,26 +13,7 @@ import {
   Serializer,
 } from '../types.js';
 import { joinLatex } from '../tokenizer.js';
-import { DELIMITERS_SHORTHAND } from './definitions-core.js';
-
-/** Base number-set symbols. A `+`/`-`/`*` superscript on one of these is a
- * signed-set modifier, not a matrix operation (see the `PseudoInverse`
- * postfix). Includes the parsed names for `\Z`, `\N`, `\Q`, `\R`, `\C` and
- * their extended/derived variants. */
-const KNOWN_SET_SYMBOLS = new Set<string>([
-  'Integers',
-  'RationalNumbers',
-  'RealNumbers',
-  'ComplexNumbers',
-  'NonNegativeIntegers', // \N
-  'AlgebraicNumbers',
-  'TranscendentalNumbers',
-  'ImaginaryNumbers',
-  'ExtendedRealNumbers',
-  'ExtendedIntegers',
-  'ExtendedRationalNumbers',
-  'ExtendedComplexNumbers',
-]);
+import { DELIMITERS_SHORTHAND, KNOWN_SET_SYMBOLS } from './definitions-core.js';
 
 /** Positive-signed-set modifier for a base set (`\Z^+` → positive integers),
  * mirroring the braced `\Z^{+}` triggers in `definitions-sets.ts`. Sets not
@@ -286,6 +267,19 @@ export const DEFINITIONS_LINEAR_ALGEBRA: LatexDictionary = [
       return ['Transpose', lhs];
     },
   },
+
+  // An upright T is the transpose too. Without these entries, `\mathsf{T}`
+  // reads as `True` and `\mathrm{T}` as the unit tesla.
+  ...['\\mathsf{T}', '\\mathrm{T}'].flatMap((t) =>
+    [`^${t}`, `^{${t}}`].map((latexTrigger): LatexDictionary[number] => ({
+      kind: 'postfix',
+      latexTrigger,
+      parse: (_parser: Parser, lhs: MathJsonExpression): MathJsonExpression => [
+        'Transpose',
+        lhs,
+      ],
+    }))
+  ),
 
   {
     name: 'Transpose',

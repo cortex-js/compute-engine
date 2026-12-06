@@ -91,7 +91,7 @@ describe('Series — functions whose derivative is another function', () => {
     expect(
       ce.box(['Series', ['Arctan', 'x'], 'x', 0, 7]).evaluate().latex
     ).toBe(
-      'x-\\frac{x^3}{3}+\\frac{x^5}{5}-\\frac{x^7}{7}+O\\left(x^9\\right)'
+      'x-\\frac{x^3}{3}+\\frac{x^5}{5}-\\frac{x^7}{7}+\\mathcal{O}\\left(x^9\\right)'
     );
   });
 
@@ -123,14 +123,14 @@ describe('Series — agrees with the derivative loop', () => {
       ])
       .evaluate();
     expect(r.latex).toBe(
-      '2x+x^2-\\frac{8x^3}{3}-4x^4+\\frac{22x^5}{5}+O\\left(x^6\\right)'
+      '2x+x^2-\\frac{8x^3}{3}-4x^4+\\frac{22x^5}{5}+\\mathcal{O}\\left(x^6\\right)'
     );
   });
 
   test('Arctan at 1, order 5', () => {
     const r = ce.box(['Series', ['Arctan', 'x'], 'x', 1, 5]).evaluate();
     expect(r.latex).toBe(
-      '\\frac{\\pi}{4}+\\frac{x-1}{2}-\\frac{(x-1)^2}{4}+\\frac{(x-1)^3}{12}-\\frac{(x-1)^5}{40}+O\\left((x-1)^6\\right)'
+      '\\frac{\\pi}{4}+\\frac{x-1}{2}-\\frac{(x-1)^2}{4}+\\frac{(x-1)^3}{12}-\\frac{(x-1)^5}{40}+\\mathcal{O}\\left((x-1)^6\\right)'
     );
   });
 
@@ -139,7 +139,7 @@ describe('Series — agrees with the derivative loop', () => {
       .box(['Series', ['Arcsin', 'x'], 'x', ['Rational', 1, 2], 5])
       .evaluate();
     expect(r.latex).toBe(
-      '\\frac{\\pi}{6}+\\frac{1}{3}\\times2\\sqrt{3}(x-\\frac{1}{2})+\\frac{1}{9}\\times2\\sqrt{3}(x-\\frac{1}{2})^2+\\frac{1}{27}\\times8\\sqrt{3}(x-\\frac{1}{2})^3+\\frac{1}{81}\\times28\\sqrt{3}(x-\\frac{1}{2})^4+\\frac{1}{1\\,215}\\times608\\sqrt{3}(x-\\frac{1}{2})^5+O\\left((x-\\frac{1}{2})^6\\right)'
+      '\\frac{\\pi}{6}+\\frac{1}{3}\\times2\\sqrt{3}(x-\\frac{1}{2})+\\frac{1}{9}\\times2\\sqrt{3}(x-\\frac{1}{2})^2+\\frac{1}{27}\\times8\\sqrt{3}(x-\\frac{1}{2})^3+\\frac{1}{81}\\times28\\sqrt{3}(x-\\frac{1}{2})^4+\\frac{1}{1\\,215}\\times608\\sqrt{3}(x-\\frac{1}{2})^5+\\mathcal{O}\\left((x-\\frac{1}{2})^6\\right)'
     );
   });
 
@@ -148,14 +148,14 @@ describe('Series — agrees with the derivative loop', () => {
   test('Arccot at -1, order 4', () => {
     const r = ce.box(['Series', ['Arccot', 'x'], 'x', -1, 4]).evaluate();
     expect(r.latex).toBe(
-      '\\frac{3\\pi}{4}-\\frac{x+1}{2}-\\frac{(x+1)^2}{4}-\\frac{(x+1)^3}{12}+O\\left((x+1)^5\\right)'
+      '\\frac{3\\pi}{4}-\\frac{x+1}{2}-\\frac{(x+1)^2}{4}-\\frac{(x+1)^3}{12}+\\mathcal{O}\\left((x+1)^5\\right)'
     );
   });
 
   test('Ln at 2, order 4', () => {
     const r = ce.box(['Series', ['Ln', 'x'], 'x', 2, 4]).evaluate();
     expect(r.latex).toBe(
-      '\\ln(2)+\\frac{x-2}{2}-\\frac{(x-2)^2}{8}+\\frac{(x-2)^3}{24}-\\frac{(x-2)^4}{64}+O\\left((x-2)^5\\right)'
+      '\\ln(2)+\\frac{x-2}{2}-\\frac{(x-2)^2}{8}+\\frac{(x-2)^3}{24}-\\frac{(x-2)^4}{64}+\\mathcal{O}\\left((x-2)^5\\right)'
     );
   });
 
@@ -179,14 +179,14 @@ describe('Series — agrees with the derivative loop', () => {
   test('Arctan at -0.5, order 3', () => {
     const r = ce.box(['Series', ['Arctan', 'x'], 'x', -0.5, 3]).evaluate();
     expect(r.latex).toBe(
-      '-0.463\\,647\\,609\\,000\\,806\\,116\\,214+0.8(x+0.5)+\\frac{0.64}{2}(x+0.5)^2-\\frac{0.128}{3}(x+0.5)^3+O\\left((x+0.5)^4\\right)'
+      '-0.463\\,647\\,609\\,000\\,806\\,116\\,214+0.8(x+0.5)+\\frac{0.64}{2}(x+0.5)^2-\\frac{0.128}{3}(x+0.5)^3+\\mathcal{O}\\left((x+0.5)^4\\right)'
     );
   });
 
   test('Arctan at a, order 3', () => {
     const r = ce.box(['Series', ['Arctan', 'x'], 'x', 'a', 3]).evaluate();
     expect(r.latex).toBe(
-      '\\arctan(a)+\\frac{x-a}{a^2+1}-\\frac{a}{(a^2+1)^2}(x-a)^2+\\frac{1}{3}(\\frac{4a^2}{(a^2+1)^3}-\\frac{1}{(a^2+1)^2})(x-a)^3+O\\left((x-a)^4\\right)'
+      '\\arctan(a)+\\frac{x-a}{a^2+1}-\\frac{a}{(a^2+1)^2}(x-a)^2+\\frac{1}{3}(\\frac{4a^2}{(a^2+1)^3}-\\frac{1}{(a^2+1)^2})(x-a)^3+\\mathcal{O}\\left((x-a)^4\\right)'
     );
   });
 

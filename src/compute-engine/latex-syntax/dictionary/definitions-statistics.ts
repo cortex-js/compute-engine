@@ -93,6 +93,15 @@ export const DEFINITIONS_STATISTICS: LatexDictionary = [
     kind: 'function',
     parse: 'Correlation',
   },
+  // `\Pr` (the probability operator of amsmath) is the function `Pr`, as
+  // `\operatorname{Pr}` is. The library does not define `Pr`.
+  {
+    name: 'Pr',
+    latexTrigger: '\\Pr',
+    kind: 'function',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
+      '\\Pr' + serializer.wrapArguments(expr),
+  },
   // Function-style aliases for the error functions, the lowercase spellings
   // Desmos writes. Parse-only: `Erf` and `Erfc` keep serializing as
   // `\mathrm{Erf}` and `\mathrm{Erfc}`.

@@ -4029,10 +4029,11 @@ export class _Parser implements Parser {
           continue;
         }
 
-        const barError = this.parseSetBuilderBar(def, start);
-        if (barError !== null) return barError;
-
-        if (
+        const setBuilder = this.parseSetBuilderBar(def, body);
+        if (setBuilder !== null) {
+          body = setBuilder;
+          authoredBody = false;
+        } else if (
           !this.canSkipMatchfixReparsing(lookupToken, boundary, sameTrigger)
         ) {
           // Re-parse without the boundary to handle ambiguous cases
@@ -4085,15 +4086,13 @@ export class _Parser implements Parser {
 
   /**
    * Called when the body of the set braces `\{…\}` (the `Set` matchfix
-   * `def`, opened at token `start`) stops before the closing brace. If the
-   * body stops at a bar (`|` or `\vert`) and the expression after the bar
-   * reaches the closing brace, as in `\{x | x \ne 0\}`, the bar is used as
-   * the set-builder separator. The bar is not read as a separator, because
-   * it is also the absolute-value delimiter (`\{2|x|, 3\}`). Instead, return
-   * one `expected-set-builder-separator` error over the whole set, with the
-   * detail `\mid`: the separator to write is `\mid` (or `:`). Otherwise,
-   * return `null` with the parser at the same position, and the caller
-   * continues as if this function was not called.
+   * `def`) stops before the closing brace, with `lhs` the part of the body
+   * that was read. If the body stops at a bar (`|` or `\vert`) and the
+   * expression after the bar reaches the closing brace, as in
+   * `\{x | x \ne 0\}`, the bar is the set-builder separator: return the
+   * body that `\mid` in place of the bar gives, with the parser after the
+   * closing brace. Otherwise, return `null` with the parser at the same
+   * position, and the caller continues as if this function was not called.
    *
    * The body does not stop at a bar that opens or closes an absolute value
    * (`\{2|x|, 3\}`): the enclosure parse reads that bar. A body stops at a
@@ -4101,21 +4100,40 @@ export class _Parser implements Parser {
    */
   private parseSetBuilderBar(
     def: IndexedMatchfixEntry,
-    start: number
+    lhs: MathJsonExpression | null
   ): MathJsonExpression | null {
-    if (def.name !== 'Set') return null;
+    if (def.name !== 'Set' || lhs === null) return null;
     if (this.peek !== '|' && this.peek !== '\\vert') return null;
     const barIndex = this.index;
     this.nextToken();
-    this.parseExpression();
+    const rhs = this.parseExpression();
     this.skipSpace();
-    if (this.matchBoundary())
-      return this.error(
-        ['expected-set-builder-separator', { str: '\\mid' }],
-        start
-      );
-    this.index = barIndex;
-    return null;
+    if (rhs === null || !this.matchBoundary()) {
+      this.index = barIndex;
+      return null;
+    }
+    // `\mid` binds less tightly than an operator and more tightly than a
+    // comma: in `\{a, b \mid c, d\}` it joins the last item before it and
+    // the first item after it.
+    const items = (e: MathJsonExpression): MathJsonExpression[] | null =>
+      operator(e) === 'Delimiter' &&
+      stringValue(operand(e, 2)) === ',' &&
+      operator(operand(e, 1)) === 'Sequence'
+        ? [...operands(operand(e, 1))]
+        : null;
+    const before = items(lhs) ?? [lhs];
+    const after = items(rhs) ?? [rhs];
+    if (before.length === 0 || after.length === 0) {
+      this.index = barIndex;
+      return null;
+    }
+    const joined: MathJsonExpression[] = [
+      ...before.slice(0, -1),
+      ['Divides', before[before.length - 1], after[0]],
+      ...after.slice(1),
+    ];
+    if (joined.length === 1) return joined[0];
+    return ['Delimiter', ['Sequence', ...joined], { str: ',' }];
   }
 
   /**
@@ -9192,6 +9210,19 @@ export function parse(
       }
     }
   }
+
+  // A comma after a whole expression and before the end of the input, or
+  // before the punctuation that the recovery above removed
+  // (`a^2+b^2=c^2,`, `x,.`) is the punctuation of the sentence around a displayed
+  // equation, as a period is: the result is the expression, not a tuple of
+  // one element. A tuple of one element is written in parentheses, `(x,)`.
+  if (
+    operator(expr) === 'Delimiter' &&
+    stringValue(operand(expr, 2)) === ',' &&
+    operator(operand(expr, 1)) === 'Sequence' &&
+    nops(operand(expr, 1)) === 1
+  )
+    expr = operand(operand(expr, 1), 1);
 
   // Non-strict mode: the `ambiguous-*` diagnostics that a check of the whole
   // line finds. They run once, on the raw result of the adopted parse, and do

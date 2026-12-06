@@ -2100,7 +2100,11 @@ export const DEFINITIONS_CALCULUS: LatexDictionary = [
     latexTrigger: ['\\mathcal', '<{>', 'O', '<}>'],
     parse: parseBigO,
     serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
-      'O\\left(' + serializer.serialize(operand(expr, 1)) + '\\right)',
+      // `\mathcal{O}`, not `O`: a bare `O(n)` reads back as a call of a
+      // function `O`.
+      '\\mathcal{O}\\left(' +
+      serializer.serialize(operand(expr, 1)) +
+      '\\right)',
   },
   {
     kind: 'expression',
