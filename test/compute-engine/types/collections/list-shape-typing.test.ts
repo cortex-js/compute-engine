@@ -309,8 +309,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     // short-circuit, still sound: both orders pin evaluated ⊆ declared.
     const eng = scopedEngine;
     eng.declare('pg57', {
-      signature: '(T, U) -> T where T: number, U: number',
-      broadcastable: true,
+      signature: '(a: broadcastable<T>, b: broadcastable<U>) -> T where T: number, U: number',
       evaluate: (ops) => ops[0],
     } as any);
     const low = eng.box(['pg57', ['List', 10, 20], M22]);
@@ -321,8 +320,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     expect(dom.evaluate().type.matches(dom.type.toString())).toBe(true);
     // The ground counterpart, for the parity claim above.
     eng.declare('gg57', {
-      signature: '(number, number) -> number',
-      broadcastable: true,
+      signature: '(a: broadcastable<number>, b: broadcastable<number>) -> number',
       evaluate: (ops) => ops[0],
     } as any);
     expect(eng.box(['gg57', M22, ['List', 10, 20]]).type.toString()).toBe(
@@ -338,11 +336,16 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     // again sound.
     const eng = scopedEngine;
     eng.declare('lu57', 'list<integer> | matrix<integer>');
+    // The flag maps every leaf; a `broadcastable<T>` parameter with an
+    // unbounded `T` maps one rank. This test pins the flag's route, so it
+    // keeps the deprecated flag and silences its warning.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     eng.declare('echoU57', {
       signature: '(T) -> T where T',
       broadcastable: true,
       evaluate: (ops) => ops[0],
     } as any);
+    warn.mockRestore();
     const e = eng.box(['echoU57', 'lu57']);
     expect(e.type.toString()).toBe('tensor<integer>');
     expect(e.evaluate().type.matches(e.type.toString())).toBe(true);

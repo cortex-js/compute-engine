@@ -371,12 +371,15 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
       ['Tuple', ['List', 1, 2], 5],
       ['Tuple', ['List', 3, 4], 6],
     ]);
-    // With the flag, the call maps and its type is lifted.
+    // With the flag, the call maps and its type is lifted. The declaration
+    // warns that the flag is deprecated; the warning is tested above.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     engine.declare('m', {
       signature: '(a: broadcastable<number>) -> number',
       broadcastable: true,
       evaluate: ([a], { engine }) => engine.number((a.re ?? 0) * 2),
     });
+    warn.mockRestore();
     const m = engine.box(['m', ['List', 1, 2]]);
     expect(m.type.toString()).toBe('vector<2>');
     expect(m.evaluate().json).toEqual(['List', 2, 4]);
@@ -819,6 +822,8 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       evaluate: ([a, L], { engine }) =>
         engine.number((a.re ?? 0) * 100 + (L.count ?? L.re ?? -1)),
     });
+    // The extension warns that the flag is deprecated.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     engine.declare(
       'g',
       {
@@ -827,6 +832,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       } as any,
       { extend: true } as any
     );
+    warn.mockRestore();
     expect(engine.lookupDefinition('g')!.operator!.broadcastable).toBe(true);
     // `L` maps too: the flag maps every position.
     expect(

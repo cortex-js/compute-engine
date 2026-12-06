@@ -302,8 +302,7 @@ describe('call-head inference follows lexical bindings', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('h', {
-      signature: '(real) -> real',
-      broadcastable: true,
+      signature: '(x: broadcastable<real>) -> real',
       type: () => ce.type('integer'),
       evaluate: ([x]) => x,
     });

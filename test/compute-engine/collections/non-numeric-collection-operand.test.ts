@@ -143,12 +143,17 @@ describe('a collection that could hold numbers keeps the fail-open admission', (
     // The collection verdict rides into the overload arm trials: the numeric
     // arm is not viable for a `list<string>`, so the string arm is selected
     // and the call is valid.
+    // An overload set binds a collection whole even when an arm declares
+    // `broadcastable<T>`, so only the deprecated flag maps it; its warning is
+    // silenced.
     const local = new ComputeEngine();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     local.declare('twoArms', {
       signature: '((number) -> number) & ((string) -> string)',
       broadcastable: true,
       evaluate: ([x]) => x,
     });
+    warn.mockRestore();
     expect(local.box(['twoArms', STRINGS] as any).isValid).toBe(true);
     expect(local.box(['twoArms', ['List', 1, 2]] as any).isValid).toBe(true);
     // The element check is a NUMERIC-slot check: at the `string` arm a list

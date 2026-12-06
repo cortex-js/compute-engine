@@ -346,8 +346,7 @@ describe('END TO END — a user-declared generic operator', () => {
   test('D10 — a broadcastable echo at a collection operand', () => {
     const ce = scopedEngine;
     ce.declare('neg2', {
-      signature: '(T) -> T where T: number',
-      broadcastable: true,
+      signature: '(x: broadcastable<T>) -> T where T: number',
     });
     expect(ce.box(['neg2', 5]).type.toString()).toBe('integer');
     // Admission at the scalar base, `T` bound to the FULL actual.
@@ -359,14 +358,12 @@ describe('END TO END — a user-declared generic operator', () => {
   test('D10 — the OPERATOR route echoes rank ≥ 2 without re-shaping it', () => {
     const ce = scopedEngine;
     ce.declare('pEcho', {
-      signature: '(T) -> T where T: number',
-      broadcastable: true,
+      signature: '(x: broadcastable<T>) -> T where T: number',
     });
     // A GROUND broadcastable is the reference answer: the wrapper builds the
     // operand's shape around the scalar per-element result.
     ce.declare('gEcho', {
-      signature: '(number) -> number',
-      broadcastable: true,
+      signature: '(x: broadcastable<number>) -> number',
     });
     const m22 = ['List', ['List', 1, 2], ['List', 3, 4]] as any;
     expect(ce.box(['gEcho', m22]).type.toString()).toBe('matrix<2x2>');
@@ -397,8 +394,7 @@ describe('END TO END — a user-declared generic operator', () => {
     // `matrix<integer | vector<integer^2>^(2x2)>` — the very
     // mixed encoding the wrapper exists to repair.)
     ce.declare('pRem', {
-      signature: '(T, T) -> T where T: number',
-      broadcastable: true,
+      signature: '(a: broadcastable<T>, b: broadcastable<T>) -> T where T: number',
     });
     expect(ce.box(['pRem', m22, 7]).type.toString()).toBe(
       'matrix<integer^(2x2)>'
@@ -624,11 +620,10 @@ describe('ADMISSION-GATE PARITY (§4.5)', () => {
   test('broadcastable lift', () => {
     const a = fresh();
     a.declare('p', {
-      signature: '(T) -> T where T: number',
-      broadcastable: true,
+      signature: '(x: broadcastable<T>) -> T where T: number',
     });
     const b = fresh();
-    b.declare('p', { signature: '(number) -> number', broadcastable: true });
+    b.declare('p', { signature: '(x: broadcastable<number>) -> number' });
     expect(a.box(['p', ['List', 1, 2]]).isValid).toBe(
       b.box(['p', ['List', 1, 2]]).isValid
     );
@@ -1193,12 +1188,18 @@ describe('A TYPE VARIABLE WHOSE BOUND RESTRICTS THE VALUES', () => {
     // A broadcastable function maps over a list operand, so `T` denotes one
     // element. Binding `T` to the whole list made the result lift add a
     // second list level that the value does not have.
+    // The flag binds `T` to the element; a `broadcastable<T>` parameter
+    // binds it to the bound, a type that the value's type does not match.
+    // This test pins the flag's route, so it keeps the deprecated flag and
+    // silences its warning.
     const ce = scopedEngine;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     ce.declare('g', {
       signature: '(x: T) -> T where T: real<0..10>',
       broadcastable: true,
       evaluate: (ops) => ops[0],
     });
+    warn.mockRestore();
     for (const arg of [
       ['List', 1, 2],
       ['List', ['List', 1, 2]],

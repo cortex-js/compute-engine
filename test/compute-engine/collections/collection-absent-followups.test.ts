@@ -550,8 +550,7 @@ describe('Absent whole collections and absent number cells (CE-44, CE-20)', () =
   test('a custom handle operator keeps the absent arm of its cells', () => {
     const c = new ComputeEngine();
     c.declare('Pick', {
-      signature: '(integer, integer) -> integer | missing',
-      broadcastable: true,
+      signature: '(a: broadcastable<integer>, b: broadcastable<integer>) -> integer | missing',
       missingBehavior: 'handle',
       evaluate: () => c.Missing,
     } as never);

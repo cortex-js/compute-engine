@@ -326,6 +326,9 @@ function modEngine(): {
   const def = ce.lookupDefinition('Mod');
   if (!def || !('operator' in def)) throw new Error('no definition of Mod');
   const mod = def.operator;
+  // The library `Mod` maps with the `broadcastable` flag, so the copy warns
+  // that the flag is deprecated; the warning is silenced.
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   ce.declare('ModH', {
     signature: mod.signature.toString(),
     broadcastable: mod.broadcastable,
@@ -337,6 +340,7 @@ function modEngine(): {
       return numericApproximation ? value.N() : value.evaluate();
     },
   });
+  warn.mockRestore();
   return { ce, received };
 }
 

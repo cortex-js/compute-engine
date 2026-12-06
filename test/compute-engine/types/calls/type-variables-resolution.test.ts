@@ -347,8 +347,7 @@ describe('§4.5 parity on the VALUE-definition route', () => {
   test('(iii) a scalar-bounded polytype echoes the actual, as on the operator route', () => {
     ce.declare('vnum', '(broadcastable<T>) -> T where T: number');
     ce.declare('onum', {
-      signature: '(T) -> T where T: number',
-      broadcastable: true,
+      signature: '(x: broadcastable<T>) -> T where T: number',
     });
     // D10: the lift binds the FULL actual, so both routes echo the operand's
     // own type (this is what the migrated `Conjugate`/`Chop` handlers produce).

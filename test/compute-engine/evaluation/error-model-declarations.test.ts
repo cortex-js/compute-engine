@@ -635,8 +635,7 @@ describe('Contract B — derived application type (Phase C)', () => {
     // `list<real | nan>` — never a top-level union with the list.
     const e = new ComputeEngine();
     e.declare('TBroadcast', {
-      signature: '(real) -> real',
-      broadcastable: true,
+      signature: '(x: broadcastable<real>) -> real',
       partiality: 'may-marker',
       evaluate: ([x]) => x,
     });
@@ -657,8 +656,7 @@ describe('Contract B — derived application type (Phase C)', () => {
       // The `(real)` carrier derives `propagate` mechanically, and the
       // declared `total` discharges the partiality — so the only possible
       // arm is the NaN one, which is exactly what this pin isolates.
-      signature: '(real) -> real',
-      broadcastable: true,
+      signature: '(x: broadcastable<real>) -> real',
       partiality: 'total',
       evaluate: ([x]) => x,
     });

@@ -311,13 +311,12 @@ describe('ABSTRACT COLLECTION: ONLY THE ELEMENT-WISE SLOTS ARE RETYPED', () => {
     // second slot whole (`collection<number>`). Its type handler answers
     // `integer` when it sees a collection in the second slot, and `string`
     // when it does not. Only the first operand is typed as its element when
-    // the handler is called again for the cell. A handler operator maps only
-    // with the `broadcastable` flag (CE-1966).
+    // the handler is called again for the cell. The call maps over the
+    // abstract collection `P`, so its value is a list or a tuple.
     ce.declare('P', 'collection<number>');
     ce.declare('S', 'collection<number>');
     ce.declare('h', {
       signature: '(broadcastable<number>, collection<number>) -> number',
-      broadcastable: true,
       type: (ops: ReadonlyArray<{ type: Type }>) =>
         isSubtype(ops[1].type, {
           kind: 'collection',
@@ -329,7 +328,7 @@ describe('ABSTRACT COLLECTION: ONLY THE ELEMENT-WISE SLOTS ARE RETYPED', () => {
         engine.number(1),
     } as any);
     expect(ce.box(['h', 'P', 'S']).type.toString()).toBe(
-      'broadcastable<integer>'
+      'list<integer> | tuple'
     );
   });
 });

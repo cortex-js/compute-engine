@@ -26,13 +26,11 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 function engine(t?: number | boolean): ComputeEngine {
   const ce = new ComputeEngine();
   ce.declare('AsyncOnly', {
-    broadcastable: true,
-    signature: '(number) -> number',
+    signature: '(x: broadcastable<number>) -> number',
     evaluateAsync: async ([x]) => ce.number(x.re + 5),
   });
   ce.declare('Both', {
-    broadcastable: true,
-    signature: '(number) -> number',
+    signature: '(x: broadcastable<number>) -> number',
     evaluate: ([x]) => ce.number(x.re + 5),
     evaluateAsync: async ([x]) => ce.number(x.re + 5),
   });
@@ -169,8 +167,7 @@ describe('evaluateAsync threads a conditional value out of an async-only operato
       const ce = new ComputeEngine();
       let calls = 0;
       ce.declare('Counted', {
-        broadcastable: true,
-        signature: '(number) -> number',
+        signature: '(x: broadcastable<number>) -> number',
         evaluateAsync: async ([x]) => {
           calls += 1;
           return ce.number(x.re + 5);
