@@ -276,7 +276,10 @@ import {
   evaluateInOwnBindings,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
-import { scopeForRebuild } from '../boxed-expression/binding-sites.js';
+import {
+  scopeForRebuild,
+  withSetBuilderNames,
+} from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
@@ -4310,16 +4313,28 @@ function listedAssignedValueUncached(
  * `Filter`, the function value of a `Map` callback held by a variable. An
  * operand that is itself a lazy collection gets the same replacement. A name
  * that the scope of `e` binds (the index of a comprehension) is not an
- * operand value, and a constant or a user function defined with `function`
- * is not a variable. A function that a `let` gives a name is
- * (`readsVariable`): its value is its literal.
- * The rebuilt collection keeps the activation of `e`.
+ * operand value, nor is a variable of a set-builder, in `e` or in the
+ * collections below it (`withSetBuilderNames()`): `let s = Set(k,
+ * Condition(k > 0))` stores the set-builder, with a variable `k` that has a
+ * value. A constant or a user function defined with `function` is not a
+ * variable. A function that a `let` gives a name is (`readsVariable`): its
+ * value is its literal. The rebuilt collection keeps the activation of `e`.
  */
-function withOperandValues(ce: ComputeEngine, e: Expression): Expression {
+function withOperandValues(
+  ce: ComputeEngine,
+  e: Expression,
+  bound?: ReadonlySet<string>
+): Expression {
   if (!isFunction(e) || !e.isLazyCollection) return e;
+  bound = withSetBuilderNames(e, bound);
   const ops = e.ops.map((op) => {
-    if (isFunction(op)) return withOperandValues(ce, op);
-    if (!isSymbol(op) || e.localScope?.bindings.has(op.symbol)) return op;
+    if (isFunction(op)) return withOperandValues(ce, op, bound);
+    if (
+      !isSymbol(op) ||
+      bound?.has(op.symbol) === true ||
+      e.localScope?.bindings.has(op.symbol)
+    )
+      return op;
     // A free name (boxed before its declaration) reads the binding it has
     // now.
     let def = op.valueDefinition;

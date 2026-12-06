@@ -5793,6 +5793,13 @@ type ParameterSub = readonly [
  * parameter list to `Typed(1, "number")` and gave an `expected-a-symbol`
  * error.
  *
+ * The variables of a set-builder (`setBuilderVariables()`) shadow the walk
+ * too, except in the domains of its memberships, which read the parameter
+ * (the option `setBuilders` of `rewriteWithBinders`). A `Set` has no scope,
+ * so its canonical variable `k` has the binding of a parameter `k`: without
+ * the option, `k ↦ Set(k, Condition(k > 0))` applied to `5` gave
+ * `Set(5, Condition(5 > 0))`.
+ *
  * The substitution is capture-avoiding: a binder that binds a name free in a
  * value, and that holds an occurrence to replace, has that name renamed to a
  * fresh one first (`captureAvoidingBinderVisitor`). Without it, `y ↦ (x ↦
@@ -5883,7 +5890,8 @@ function bindingKeyedSubs(
     undefined,
     visitApplication,
     captureAvoidingBinderVisitor(expr, substituted, binds, kept),
-    binds
+    binds,
+    true
   );
 }
 

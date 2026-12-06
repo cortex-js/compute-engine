@@ -125,6 +125,16 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In Epsil, a set-builder that stays symbolic keeps its variable when a
+  parameter or a variable has the same name** (CE-2483).
+  `function f(k) { Set(k, Condition(k > 0)) }; f(5)` gave
+  `Set(5, Condition(5 > 0))`; it now gives `Set(k, Condition(k > 0))`, as
+  `function f(p) { Set(k, Condition(k > 0)) }; f(5)` does. The same applied to a
+  set-builder stored by `let`: `let k = 5; let s = Set(k, Condition(k > 0))`
+  stored `Set(5, Condition(k > 0))`. The domain of a membership still reads the
+  parameter: `function f(k) { Set(k, Condition(Element(k, [1, k]))) }; f(3)`
+  gives `Set(1, 2, 3)`.
+
 - **In a function, an integral with no limits, inside the argument of a nested
   call of a hold function, integrates in the variables that the same integral
   gets outside a nested call** (CE-2479). A local of the function was a
