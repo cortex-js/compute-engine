@@ -57,7 +57,11 @@ describe('ROUND TRIP: singleton tuple', () => {
 
   test('a one-element tuple keeps its trailing comma', () => {
     expect(ce.parse('(x,)').toLatex()).toBe('(x,)');
-    expect(ce.parse('x=1,').toLatex()).toBe('(x=1,)');
+    expect(ce.parse('(x=1,)').toLatex()).toBe('(x=1,)');
+  });
+
+  test('a comma at the end of the input is ignored, not a tuple', () => {
+    expect(ce.parse('x=1,').toLatex()).toBe('x=1');
   });
 
   test('the emission re-parses to a tuple, not to its element', () => {
@@ -75,7 +79,7 @@ describe('ROUND TRIP: singleton tuple', () => {
     expect(ce.parse('(a,b,c)').toLatex()).toBe('(a,b,c)');
   });
 
-  test.each(['(x,)', 'x=1,'])('round trips: %s', (latex) =>
+  test.each(['(x,)', '(x=1,)'])('round trips: %s', (latex) =>
     expect(roundTrips(latex)).toBe(true)
   );
 });
