@@ -5015,6 +5015,7 @@ function isCancellationCauseOperand(expr: MathJsonExpression | null): boolean {
   return (
     cause === 'timeout' ||
     cause === 'step-budget' ||
+    cause === 'allocation-limit' ||
     cause === 'iteration-limit-exceeded' ||
     cause === 'recursion-depth-exceeded'
   );

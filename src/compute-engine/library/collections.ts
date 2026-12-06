@@ -32,6 +32,7 @@ import {
 import {
   isThenable,
   CancellationError,
+  checkAllocation,
   checkDeadline,
   run,
   runAsync,
@@ -1182,6 +1183,10 @@ function beforeArrayAllocation(
   count: number,
   bytesPerCell: number
 ): boolean {
+  // The allocation limit of a run (`AllocationBudget`): the constructor
+  // charges the cells only after the storage is allocated and filled, so a
+  // storage over the limit is refused here, before it exists.
+  checkAllocation(ce._allocationFrame, count);
   const permit = ce.arrayAllocation;
   if (permit === undefined)
     return count * bytesPerCell <= DEFAULT_MAX_ARRAY_BYTES;
@@ -1282,8 +1287,16 @@ function evaluateArrayFrom(
   } else {
     if (!isWalkableFiniteCollection(xs) || typeof xs.count === 'bigint')
       return undefined;
+    // The allocation limit of a run (`AllocationBudget`): a count that is
+    // known is checked before the walk, and the walk is checked as it grows,
+    // so that the gathered elements cannot exhaust the memory first.
+    const frame = ce._allocationFrame;
+    const known = xs.count;
+    if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
-    for (const x of xs.each()) elements.push(x);
+    for (const x of xs.each())
+      if ((elements.push(x) & 0x3ff) === 0)
+        checkAllocation(frame, elements.length);
     source = { elements };
   }
   cellType ??= 'any';

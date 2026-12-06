@@ -766,7 +766,10 @@ The two kinds of limit end differently:
   after it are not evaluated. Statements that completed before the expiry keep
   their effects. The deadline is checked before every statement (and before
   every statement of the static pass), so a program of many cheap statements
-  is bounded too, not only one whose single statement runs long.
+  is bounded too, not only one whose single statement runs long. A spent
+  **allocation limit** (the `allocationLimit` option: the number of elements
+  that the collections made during the run may have in total) ends the
+  program the same way, with the cause `"allocation-limit"`.
 - A breached **count-based cap** (`iterationLimit`, `recursionLimit`) is
   per-construct: the next statement gets a fresh allowance, so the program
   continues past it. The statement that breached evaluates to the error value,

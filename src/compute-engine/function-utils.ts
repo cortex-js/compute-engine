@@ -12,6 +12,7 @@ import type { EpsilDebugStatement } from './types-debug.js';
 import {
   isThenable,
   CancellationError,
+  checkAllocation,
   checkDeadline,
   budgetCauseOf,
   isTimeoutCancellation,
@@ -4340,6 +4341,10 @@ export function evaluateStatements(
           : program
             ? evaluate()
             : op.evaluate(i === last ? lastStatementOptions : undefined);
+      // A statement can make a collection over the allocation limit of the
+      // run with no check after it (the last act of a handler): the
+      // statement, not the next one, gets the error (`AllocationBudget`).
+      if (program) checkAllocation(ce._allocationFrame);
     } catch (error) {
       if (!program || isDebugHookFailure(error)) throw error;
       failure = error;
@@ -4803,6 +4808,11 @@ export async function evaluateStatementsAsync(
             })()
           : evaluate()
       );
+      // As on the synchronous route: the statement gets the error of a
+      // collection that it made over the allocation limit as its last act.
+      // After the `await`, the frame on the engine is the frame outside the
+      // run, and `_allocationFrame` is the frame of the run.
+      if (program) checkAllocation(ce._allocationFrame);
     } catch (error) {
       if (!program || signal?.aborted || isDebugHookFailure(error)) throw error;
       failure = error;

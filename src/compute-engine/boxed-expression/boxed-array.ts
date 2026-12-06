@@ -47,6 +47,7 @@ import {
   nextSerial,
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
   isExpression,
@@ -219,6 +220,9 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     this._serial = nextSerial(ce);
     this._type = type;
     noteObjectConstructed(ce);
+    // The allocation limit of a run (`AllocationBudget`): each cell is one
+    // element.
+    chargeAllocation(ce._allocationFrame, count);
   }
 
   /** The inert head-word, for display only, as `BoxedObject.operator`. */

@@ -650,6 +650,7 @@ import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import { noteConstantAssignmentSite } from '../constant-assignment-error.js';
 import {
   CancellationError,
+  chargeAllocation,
   checkDeadline,
   checkDeadlineEvery,
 } from '../../common/interruptible.js';
@@ -2180,6 +2181,9 @@ export class BoxedFunction
     this._numericStoreFloats =
       store !== undefined && !!options?.numericStoreFloats;
     this._opsStorage = ops;
+    // The allocation limit of a run (`AllocationBudget`): each operand, or
+    // each number of the store, is one element.
+    chargeAllocation(ce._allocationFrame, (ops ?? store!).length);
     this._localScope = options?.scope;
     // A lazy collection made in the node reads the scope of the node
     // (`noteNodeScope()`, `lazy-view-context.ts`).

@@ -52,6 +52,23 @@
   assumption on a free variable gives `'undecided'`. Use it to check the answer
   of a reader.
 
+- **The option `allocationLimit` of `executeEpsil()` and `executeEpsilAsync()`
+  stops a program that allocates without bound** before it exhausts the memory
+  of the host, which a time limit cannot do: a browser tab can run out of memory
+  in a few seconds. The limit is the number of elements that the collections
+  made during the run may have in total (the operands of a list or another
+  expression, the code units of a string, the cells of an array, the entries of
+  a dictionary, the fields of an object). Over it, the run ends with the error
+  value `["Error", message, "allocation-limit"]`, as it does with `"timeout"`
+  for `timeLimitMs`. With `{ allocationLimit: 1_000_000 }`, a program that sets
+  `let xs = [1, 2, 3, 4]` and then runs
+  `for i in 1..30 { xs = sort(join(xs, xs)) }` ends with this error after about
+  a million elements; with no limit, it goes on to make a list of 2³² elements.
+  The count is the total of what the run makes, also of the collections that it
+  drops. A collection is counted when it is made, so one operation can make one
+  collection past the limit before the run ends, and the collections made by the
+  code of a compiled statement are not counted.
+
 ### Improvements
 
 - **In Epsil, a sum of strings names `join`.** `"hello" + "world"` gave the
