@@ -22,6 +22,15 @@ import {
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc') as () => void;
 
+// The time limit of each test of this file. Each `gc()` is a full
+// collection of the heap of the test worker, which holds what the files that
+// the worker ran before left there: about 100 ms per GB on an idle machine,
+// several times that when other workers load it, and a test can collect up
+// to 160 times. Alone, each test takes less than 1 s. The loops of
+// collection are bounded, so a defect still fails on an expectation, not on
+// this limit.
+jest.setTimeout(60_000);
+
 /** Yield to the event loop, then collect. A `WeakRef` keeps its target
  * alive until the end of the job that made or dereferenced it, so a
  * collection in the same job frees none of the definitions. */
