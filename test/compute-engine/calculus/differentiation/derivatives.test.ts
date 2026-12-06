@@ -1790,6 +1790,62 @@ describe('|v| over a TUPLE is a NORM, not a scalar absolute value', () => {
     expect(d.toString()).toContain('Sign');
   });
 
+  // The sign rule holds only for a real argument: an argument with a part
+  // that is provably not real declines.
+  test.each([
+    ['|sin(x) + i|', ['Abs', ['Add', ['Sin', 'x'], 'ImaginaryUnit']]],
+    ['|i·x|', ['Abs', ['Multiply', 'ImaginaryUnit', 'x']]],
+    ['|x + (1 + 2i)|', ['Abs', ['Add', 'x', ['Complex', 1, 2]]]],
+    ['|z·x|, z complex', ['Abs', ['Multiply', 'z', 'x']]],
+  ])('a SCALAR %s with a non-real part stays unevaluated', (_, abs) => {
+    const ce = new ComputeEngine();
+    ce.declare('z', 'complex');
+    const d = ce.box(['D', abs, 'x'] as never).evaluate();
+    expect(d.operator).toBe('D');
+  });
+
+  test('a provably real factor does not stop the sign rule', () => {
+    const ce = new ComputeEngine();
+    ce.declare('z', 'complex');
+    const d = ce
+      .box(['D', ['Abs', ['Multiply', 'x', ['Re', 'z']]], 'x'])
+      .evaluate();
+    expect(d.toString()).toContain('Sign');
+  });
+
+  test('a constant |z| with z complex differentiates to 0', () => {
+    const ce = new ComputeEngine();
+    ce.declare('z', 'complex');
+    expect(ce.box(['D', ['Abs', 'z'], 'x']).evaluate().toString()).toBe('0');
+    expect(
+      ce
+        .box(['D', ['Multiply', 'x', ['Abs', 'z']], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('|z|');
+  });
+
+  test('a list in the argument is not a non-real part', () => {
+    const ce = new ComputeEngine();
+    const d = ce
+      .box(['D', ['Abs', ['Sum', ['List', ['Sin', 'x'], ['Cos', 'x']]]], 'x'])
+      .evaluate();
+    expect(d.operator).not.toBe('D');
+    expect(d.toString()).toContain('Sign');
+  });
+
+  test.each(['list<complex>', 'list<complex> | complex'])(
+    'a value of type %s in the argument is a non-real part',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('L', type);
+      const d = ce
+        .box(['D', ['Abs', ['Multiply', 'x', ['Sum', 'L']]], 'x'])
+        .evaluate();
+      expect(d.operator).toBe('D');
+    }
+  );
+
   // CE-1563: the components of a call of a point-valued function come from
   // its expansion, `f(t)`, `f′(t)` and `Apply(t ↦ …, t)` alike, with the
   // function declared `function` first (a value definition) or not.

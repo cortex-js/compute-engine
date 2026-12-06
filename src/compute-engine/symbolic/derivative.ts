@@ -4517,6 +4517,16 @@ function differentiateNode(
     );
   }
 
+  // The table rule of a scalar `Abs`, `Sign(g) · g′`, holds only for a real
+  // `g`. An argument with a part that is provably not real
+  // (`|sin(x) + i|`, `|z·x|` with `z` declared `complex`) declines: its
+  // derivative stays unevaluated. An argument that does not mention `v` is
+  // constant, so its derivative is `0` whatever its value (`D(|z|, x)`). An
+  // argument whose realness is unknown (`|sin(x)|`, where `D` binds `x` as
+  // `unknown`) takes the real rule.
+  if (expr.operator === 'Abs' && expr.nops === 1 && hasNonRealPart(expr.op1))
+    return dependsOnVariable(expr.op1, v) ? undefined : ce.Zero;
+
   // The special functions of `SPECIAL_FUNCTION_PARTIALS`: the chain rule over
   // the operands, each partial a closed form or, where none exists, the inert
   // `Apply(Derivative(f, eᵢ), …)` of that slot.
@@ -4603,6 +4613,41 @@ function isInfiniteIndexingSet(set: Expression): boolean {
   if (isFunction(set, 'Element'))
     return set.op2 === undefined || set.op2.isFiniteCollection !== true;
   return false;
+}
+
+/**
+ * Whether `expr` has a subexpression whose value is provably not real: a
+ * number literal with an imaginary part (`i`, `1 + 2i`), or an expression
+ * whose type is complex and excludes every real value (a symbol declared
+ * `complex` or `imaginary`, `√(-2)`). A subexpression that is provably real
+ * (`Re(z)`, `|z|`) is not searched. An unknown realness gives `false`. A
+ * value that is not a number (the list of `Sum([sin(x), cos(x)])`) is not
+ * real, but it is a non-real part only when its type is a collection of
+ * non-real numbers (`L` declared `list<complex>`); otherwise only its
+ * elements are searched.
+ */
+function hasNonRealPart(expr: Expression): boolean {
+  if (expr.isNumber === true) {
+    if (expr.isExtendedReal === true) return false;
+    if (expr.isExtendedReal === false) return true;
+  }
+  if (isNonRealType(expr.type.type)) return true;
+  return isFunction(expr) && expr.ops.some(hasNonRealPart);
+}
+
+/**
+ * Whether `t` is a complex type that is not a subtype of the reals
+ * (`complex`, `imaginary`), or a collection whose elements have such a type,
+ * at any depth (`list<complex>`, `list<list<imaginary>>`), or a union whose
+ * arms all are such types (`list<complex> | complex`). A union with another
+ * arm is not: the type `number` is the union `complex | infinity`.
+ */
+function isNonRealType(t: Type): boolean {
+  if (isSubtype(t, 'complex')) return !isSubtype(t, 'real | signed_infinity');
+  if (typeof t === 'object' && t.kind === 'union')
+    return t.types.every(isNonRealType);
+  const element = collectionElementType(t);
+  return element !== undefined && isNonRealType(element);
 }
 
 /** Whether `expr` has a subexpression with the operator `op`. */
@@ -5748,10 +5793,9 @@ function differentiateUnknownApplication(
  * symbolic.
  *
  * A closed form that holds an `Abs` is not differentiated: the derivative
- * rule of `Abs` takes its argument as real, so the `Abs` that `Norm` puts on
- * each element gives a wrong derivative for an element with a complex value
- * (`Norm([sin(x) + i, 2], 1)`, also inside `Sum([Norm(…), x])`, and also next
- * to an `Abs` of the call). Its derivative stays unevaluated (CE-2449).
+ * rule of `Abs` takes an argument of unknown realness as real, so the `Abs`
+ * that `Norm` puts on each element gives a wrong derivative for an element
+ * whose value is complex. Its derivative stays unevaluated.
  *
  * Returns `null` when the call has no closed form: the caller continues with
  * its other rules.
