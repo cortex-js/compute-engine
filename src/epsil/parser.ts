@@ -950,7 +950,30 @@ export class Parser {
     // missing value of the `let`): keep one. Only the last diagnostics are
     // compared, so a long list of errors costs no quadratic time.
     if (this.repeatsRecentDiagnostic(diagnostic)) return;
+    // A generic error where a recent error starts (`1 + * 2`: the missing
+    // operand, then the `*` itself) is a consequence of that error.
+    if (this.followsRecentError(diagnostic)) return;
     this.diagnostics.push(diagnostic);
+  }
+
+  /** Whether `diagnostic` is a generic error (`unexpected-symbol`,
+   * `expression-expected`) at the start of one of the last errors. A
+   * specific diagnostic is always kept. */
+  private followsRecentError(diagnostic: ParsingDiagnostic): boolean {
+    if (diagnostic.severity !== 'error') return false;
+    const code =
+      typeof diagnostic.message === 'string'
+        ? diagnostic.message
+        : diagnostic.message[0];
+    if (code !== 'unexpected-symbol' && code !== 'expression-expected')
+      return false;
+    const start = diagnostic.range[0];
+    const first = Math.max(0, this.diagnostics.length - 4);
+    for (let i = this.diagnostics.length - 1; i >= first; i--) {
+      const other = this.diagnostics[i];
+      if (other.severity === 'error' && other.range[0] === start) return true;
+    }
+    return false;
   }
 
   /** Whether one of the last diagnostics has the severity, the message and
@@ -2019,14 +2042,22 @@ export class Parser {
 
     let valueNode: MathJsonExpression | undefined;
     if (this.check('OPERATOR') && this.current.text === '=') {
-      this.advance(); // '='
+      const eq = this.advance(); // '='
+      const reported = this.diagnostics.length;
       const init = this.parseExpression(0);
-      if (init === null) {
-        this.error(
-          ['expression-expected'],
-          this.current.start,
-          this.current.end
-        );
+      if (init === null && this.diagnostics.length > reported) {
+        // The parse of the value reported what is missing (`let f = (`).
+      } else if (init === null) {
+        // A value on another line is not there (`let a =` and then
+        // `let b = 2`): the error is at the `=`.
+        if (this.current.type === 'EOF' || this.current.precededByLinebreak)
+          this.error(['expression-expected'], eq.start, eq.end);
+        else
+          this.error(
+            ['expression-expected'],
+            this.current.start,
+            this.current.end
+          );
       } else {
         valueNode = init;
         end = this.outerEnd(init) ?? this.previousEnd();
@@ -7701,23 +7732,33 @@ export class Parser {
       if (def.name === 'MapsTo') this.checkLegacyMapstoArrow();
 
       // Consume the operator token(s).
+      const opStart = this.current.start;
       for (let i = 0; i < op.tokenCount; i++) this.advance();
+      const opEnd = this.previousEnd();
 
       const rightMin =
         def.assoc === 'right' ? def.precedence : def.precedence + 1;
       // A mapsto's right operand is a LAMBDA BODY, so it is a
       // `break`/`continue` boundary: `for x in xs { f(y => break) }` must not
       // let the lambda's `break` bind to the enclosing loop.
+      const reported = this.diagnostics.length;
       let right =
         def.name === 'MapsTo'
           ? this.inLoopContext(0, () => this.parseExpression(rightMin))
           : this.parseExpression(rightMin);
+      if (right === null && this.diagnostics.length > reported) break;
       if (right === null) {
-        this.error(
-          ['expression-expected'],
-          this.current.start,
-          this.current.end
-        );
+        // When the next token is on another line (`let a = 1 +` and then
+        // `let b = 2`), the operand is missing after the operator: the error
+        // is at the operator, not on the next line.
+        if (this.current.type === 'EOF' || this.current.precededByLinebreak)
+          this.error(['expression-expected'], opStart, opEnd);
+        else
+          this.error(
+            ['expression-expected'],
+            this.current.start,
+            this.current.end
+          );
         break;
       }
 
@@ -9496,7 +9537,19 @@ export class Parser {
    * SYMBOL `.` SYMBOL inside the parentheses, nothing else. */
   private parseField(base: MathJsonExpression): MathJsonExpression {
     const start = this.outerStart(base) ?? this.current.start;
-    this.advance(); // '.'
+    const dot = this.advance(); // '.'
+    // A dot at the end of a line before a statement (`[1, 2].` and then
+    // `let b = 2`) has no field name: the error is at the dot, and the
+    // statement on the next line parses.
+    if (
+      this.current.precededByLinebreak &&
+      this.current.type === 'SYMBOL' &&
+      (STATEMENT_ONLY_HEADS.has(this.current.text as string) ||
+        BLOCK_ONLY_HEADS.has(this.current.text as string))
+    ) {
+      this.error(['symbol-expected'], dot.start, dot.end);
+      return base;
+    }
     if (this.current.type === 'OPEN_PAREN')
       return this.parseQualifiedField(base, start);
     const nameTok = this.current;
@@ -9704,6 +9757,16 @@ export class Parser {
         // `control-outside-loop`.
         if (token.text === 'break' || token.text === 'continue')
           return this.parseLoopControl();
+        // `let`, `const`, `while` and `for` head statements and never start
+        // an expression: an operand that is missing before one that starts a
+        // line (`let a = 1 +` and then `let b = 2`) is reported where it is
+        // missing, and the statement that the word heads parses. On the same
+        // line (`y = while`), the word is a `reserved-word` error.
+        if (
+          token.precededByLinebreak &&
+          STATEMENT_ONLY_HEADS.has(token.text as string)
+        )
+          return null;
         // `std::pi`: a qualified name. The `::` abuts the module name, as
         // the dot of a field clause abuts its base.
         if (
@@ -10187,6 +10250,24 @@ export class Parser {
    * `setFrom([…])`, and is recovered as that set.
    */
   private parseBrace(): MathJsonExpression {
+    // A brace whose first word heads a statement (`x => { let s = 0 … }`) is
+    // the block of another language: no dictionary or set starts with such a
+    // word. It is parsed as the `do` block it means, so the statements in it
+    // parse, and the fixit inserts `do`.
+    const first = this.peek();
+    if (first.type === 'SYMBOL' && BLOCK_ONLY_HEADS.has(first.text as string)) {
+      const block = this.parseBlock();
+      const start = this.localStart(block);
+      const end = this.localEnd(block);
+      if (start !== undefined && end !== undefined) {
+        this.reportBraceSet(start, end, 'do {', '}');
+        // The range is the `{`, where `do` goes, not the lines of the block.
+        const reported = this.diagnostics[this.diagnostics.length - 1];
+        reported.range = [this.baseOffset + start, this.baseOffset + start + 1];
+      }
+      return block;
+    }
+
     // `{}` → empty Dictionary.
     if (this.peek().type === 'CLOSE_BRACE') {
       const open = this.advance(); // `{`
@@ -10728,7 +10809,46 @@ export class Parser {
           }
         }
         values.push(element);
-        if (!this.match('COMMA')) break;
+        if (!this.match('COMMA')) {
+          // A `;` between two elements (`[1; 2; 3]`) is a `,`: the fixit
+          // replaces it, and the list goes on.
+          if (this.check('SEMICOLON')) {
+            const semi = this.current;
+            const save = this.pos;
+            this.advance();
+            if (this.startsElementOnSameLine()) {
+              this.diagnostics.push({
+                severity: 'error',
+                message: ['literal-expected', ','],
+                range: [
+                  this.baseOffset + semi.start,
+                  this.baseOffset + semi.end,
+                ],
+                fixits: [
+                  [this.baseOffset + semi.start, this.baseOffset + semi.end, ','],
+                ],
+              });
+              continue;
+            }
+            this.pos = save;
+            break;
+          }
+          // An element that starts on the same line after a complete one
+          // (`[1 2, 3]`, `max(1 2)`) misses the comma between them: the
+          // fixit inserts it, and the list goes on.
+          if (!this.startsElementOnSameLine()) break;
+          const at = this.previousEnd();
+          this.diagnostics.push({
+            severity: 'error',
+            message: ['literal-expected', ','],
+            range: [
+              this.baseOffset + this.current.start,
+              this.baseOffset + this.current.end,
+            ],
+            fixits: [[this.baseOffset + at, this.baseOffset + at, ',']],
+          });
+          continue;
+        }
         if (this.check(closeType)) break; // trailing comma
       }
     }
@@ -10748,6 +10868,31 @@ export class Parser {
     }
 
     return { values, open, end, typed, dictMarker, comprehension };
+  }
+
+  /** The current token starts an element, on the line of the token before
+   * it: a number, a string, a name that is not a keyword, or an opening
+   * bracket. A keyword (`for`, `if`, `in`) continues the construct in
+   * another way, and a token on another line can start a statement. */
+  private startsElementOnSameLine(): boolean {
+    const t = this.current;
+    if (t.precededByLinebreak) return false;
+    switch (t.type) {
+      case 'NUMBER':
+      case 'STRING':
+      case 'VERBATIM_SYMBOL':
+      case 'OPEN_PAREN':
+      case 'OPEN_BRACKET':
+      case 'OPEN_BRACE':
+        return true;
+      case 'SYMBOL':
+        return (
+          !HARD_RESERVED_WORDS.has(t.text as string) &&
+          !CONTEXTUAL_STATEMENT_WORDS.has(t.text as string)
+        );
+      default:
+        return false;
+    }
   }
 
   /** The current token is a closer that no open bracket expects. A construct
@@ -11432,6 +11577,23 @@ function keyToString(key: MathJsonExpression | null): MathJsonExpression {
   }
   return key;
 }
+
+/** The words that head a statement and are never an expression. */
+const STATEMENT_ONLY_HEADS = new Set(['let', 'const', 'while', 'for']);
+
+/** The words that head a statement and never start a dictionary or set
+ * element: a brace that starts with one is a block written without `do`. */
+const BLOCK_ONLY_HEADS = new Set([
+  'let',
+  'const',
+  'function',
+  'if',
+  'while',
+  'for',
+  'match',
+  'break',
+  'continue',
+]);
 
 /** The closer of an opening bracket token, or `undefined` for another token. */
 function closerOf(type: TokenType): TokenType | undefined {

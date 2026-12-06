@@ -274,6 +274,22 @@ host that compares the text must read the code instead.
   the block, and "Expected closing bracket `)`" is the only error. A closer that
   no open bracket expects (`(1 + 2]`) is still skipped.
 
+- **Epsil: one mistake gives one error, at the place of the mistake.**
+  - A function body written with braces and no `do`,
+    `timer(100, t => { let s = 0 … })`, gave five errors. It gives one, "Write a
+    block as `do { … }`", at the `{`, with a fixit that inserts `do`.
+  - A missing operand or value before the next line (`let a = 1 +` or `let a =`,
+    then `let b = 2`) was reported on the next line, as an unexpected `b`. The
+    error is at the `+` or the `=`, and the next statement parses. So is a dot
+    with no field name at the end of a line (`[1, 2].`).
+  - A missing comma between two elements (`[1 2, 3]`, `max(1 2)`) gave
+    "Expected closing bracket" and "Unexpected symbol". It gives "Expected
+    `,`", with a fixit that inserts the comma, and the list keeps its elements.
+    A `;` between elements (`[1; 2; 3]`) gives the same error, with a fixit
+    that replaces it.
+  - A second, generic error at the place of an error is no longer reported:
+    `1 + * 2` gives "Expected an expression" once.
+
 - **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is its
   own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as
