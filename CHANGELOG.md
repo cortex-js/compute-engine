@@ -155,6 +155,12 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **A function defined as a determinant, applied to a symbol with no value,
+  gives the polynomial** (CE-2501). After
+  `f(x) := \det\begin{pmatrix}2-x&1\\1&2-x\end{pmatrix}`, `f(y)` gave
+  `Determinant([[2 - y, 1], [1, 2 - y]])`; it now gives `y^2 - 4y + 3`, as the
+  same determinant written with `y` does.
+
 - **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is
   its own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as
