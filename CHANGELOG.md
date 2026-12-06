@@ -16,6 +16,19 @@
 
 ### New Features
 
+- **The option `containWrites` of `executeEpsil()` and `executeEpsilAsync()`
+  keeps the writes of a program in the scope of the run** (CE-2488), for a
+  host that runs a program it did not write, such as an answer check or a tool
+  of an assistant. The program reads the names of the scopes around it, and a
+  write to them changes nothing and gives the error value
+  `["Error", ["ErrorCode", "write-outside-run", name]]`: with `let draw = 1`
+  outside the run, `Evaluate(Parse("\\mathrm{draw} := 43"))`, `draw = 2` and
+  `L[1] = 9` are refused, also in a function of an outer scope that the
+  program calls. A `type`, `protocol` or conformance statement is refused, and
+  so is a store into an array or an object that existed before the run. A
+  `let` of the program declares a name of the run, which it can change. The
+  option requires the `interpret` mode.
+
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
   written form of an expression**, for example the form of an answer to
   "expand", "factorise" or "reduce the fraction". Wrap the expression in `Hold`
