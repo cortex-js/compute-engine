@@ -1740,13 +1740,16 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     precedence: 240,
     parse: parseSetOperator('Subset', 240, 'chain'),
   },
-  {
-    latexTrigger: ['\\varsubsetneqq'],
-    kind: 'infix',
-    associativity: 'none',
-    precedence: 240,
-    parse: parseSetOperator('Subset', 240, 'chain'),
-  },
+  // The other spellings of a proper subset (amssymb).
+  ...['\\varsubsetneqq', '\\subsetneqq', '\\varsubsetneq'].map(
+    (trigger): LatexDictionary[number] => ({
+      latexTrigger: [trigger],
+      kind: 'infix',
+      associativity: 'none',
+      precedence: 240,
+      parse: parseSetOperator('Subset', 240, 'chain'),
+    })
+  ),
   {
     name: 'SubsetEqual',
     latexTrigger: ['\\subseteq'],
@@ -1772,13 +1775,16 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     precedence: 240,
     parse: parseSetOperator('Superset', 240, 'chain'),
   },
-  {
-    latexTrigger: ['\\varsupsetneq'],
-    kind: 'infix',
-    associativity: 'none',
-    precedence: 240,
-    parse: parseSetOperator('Superset', 240, 'chain'),
-  },
+  // The other spellings of a proper superset (amssymb).
+  ...['\\varsupsetneq', '\\supsetneqq', '\\varsupsetneqq'].map(
+    (trigger): LatexDictionary[number] => ({
+      latexTrigger: [trigger],
+      kind: 'infix',
+      associativity: 'none',
+      precedence: 240,
+      parse: parseSetOperator('Superset', 240, 'chain'),
+    })
+  ),
   {
     name: 'SupersetEqual',
     latexTrigger: ['\\supseteq'],

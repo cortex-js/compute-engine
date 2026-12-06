@@ -87,8 +87,8 @@ export function substituteDeclaredBounds(
 }
 
 /**
- * Threadability of a call: `true`/`false` globally (the legacy
- * `opDef.broadcastable` flag), or a PER-POSITION answer.
+ * Threadability of a call: `true`/`false` globally
+ * (`opDef._mapsEveryOperand`), or a PER-POSITION answer.
  *
  * The per-position spelling is what a DECLARED `broadcastable<T>` signature
  * needs (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b):

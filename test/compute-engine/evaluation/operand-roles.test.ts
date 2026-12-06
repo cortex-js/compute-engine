@@ -313,8 +313,9 @@ describe('THE ROLES OF A DEFINITION', () => {
 });
 
 /** An engine with `ModH`, a host copy of `Mod` that is not lazy and whose
- * first operand is `held`: the signature, the `broadcastable` flag and the
- * `type` handler are those of the library `Mod`. Its `evaluate` handler
+ * first operand is `held`: the declared signature (with its
+ * `broadcastable<real>` parameters) and the `type` handler are those of the
+ * library `Mod`. Its `evaluate` handler
  * records the operands that it receives in `received`, then evaluates the
  * held operand and gives the value of `Mod`. */
 function modEngine(): {
@@ -326,12 +327,8 @@ function modEngine(): {
   const def = ce.lookupDefinition('Mod');
   if (!def || !('operator' in def)) throw new Error('no definition of Mod');
   const mod = def.operator;
-  // The library `Mod` maps with the `broadcastable` flag, so the copy warns
-  // that the flag is deprecated; the warning is silenced.
-  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   ce.declare('ModH', {
-    signature: mod.signature.toString(),
-    broadcastable: mod.broadcastable,
+    signature: mod.declaredSignature.toString(),
     type: mod.type,
     operands: () => [{ kind: 'held' }, { kind: 'value' }],
     evaluate: ([x, p], { engine, numericApproximation }) => {
@@ -340,7 +337,6 @@ function modEngine(): {
       return numericApproximation ? value.N() : value.evaluate();
     },
   });
-  warn.mockRestore();
   return { ce, received };
 }
 
@@ -373,11 +369,14 @@ describe('A HELD OPERAND OF A HOST OPERATOR', () => {
     ['a modulus of 0', [5, 0]],
   ])('%s gives what `Mod` gives', (_, ops) => {
     const { ce } = modEngine();
+    // A host parameter names its declared type in an error
+    // (`broadcastable<real>`); `Mod` names the cell type (`real`).
     expect(
       ce
         .box(['ModH', ...ops])
         .evaluate()
         .toString()
+        .replace('"broadcastable<real>"', '"real"')
     ).toBe(
       ce
         .box(['Mod', ...ops])

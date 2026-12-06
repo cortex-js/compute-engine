@@ -122,7 +122,7 @@ describe('TYCHO 333: nested and non-symbol variables', () => {
     const cases: [json: any, latex: string][] = [
       [
         ['D', ['D', 'f', 'x', 'y'], 'x'],
-        '\\frac{\\mathrm{d}\\frac{\\partial^{2}f}{\\partial x\\,\\partial y}}{\\mathrm{d}x}',
+        '\\frac{\\partial \\frac{\\partial^{2}f}{\\partial x\\,\\partial y}}{\\partial x}',
       ],
       [
         ['D', ['D', 'f', 'x', 'x'], 'x'],

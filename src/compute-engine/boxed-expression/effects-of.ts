@@ -1049,7 +1049,7 @@ function ownEffects(
     return def.effects;
   const { selected } = resolveOverload(ce, ops, arms, {
     lazy: def.lazy,
-    threadable: def.broadcastable,
+    threadable: def._mapsEveryOperand,
     couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
     stripMissing: (i) => def.stripsMissingAt(i),
   });

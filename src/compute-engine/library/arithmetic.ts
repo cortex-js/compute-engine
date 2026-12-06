@@ -3853,7 +3853,7 @@ function isProvenScalarNumberOperand(
   if (!isDeclaredScalarNumberOperand(d, engine)) return false;
   const s = d.structureOf?.();
   if (s === undefined || s.kind !== 'application') return true;
-  if (engine.lookupDefinition(s.head)?.operator?.broadcastable !== true)
+  if (engine.lookupDefinition(s.head)?.operator?._mapsEveryOperand !== true)
     return true;
   return (
     s.children !== undefined &&
@@ -3898,7 +3898,7 @@ function isDeclaredNumberTensorOperand(
   const s = d.structureOf?.();
   if (s?.kind === 'symbol') return s.inferred !== true;
   if (s?.kind !== 'application' || s.children === undefined) return false;
-  if (engine.lookupDefinition(s.head)?.operator?.broadcastable !== true)
+  if (engine.lookupDefinition(s.head)?.operator?._mapsEveryOperand !== true)
     return false;
   return s.children.every(
     (c) =>
@@ -8950,7 +8950,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       associative: true,
       commutative: true,
       commutativeOrder: addOrder,
-      broadcastable: true,
       // The Add handlers own these shapes: tensors and matrices (the matrix
       // sum, `addTensors`), numeric tuples (component-wise), collection-shaped
       // result types (`matrix + scalar` types `matrix`, computed by
@@ -8972,7 +8971,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       canonical: numericCanonicalHandler('Add'),
 
       // Accept numbers, vectors, and matrices for element-wise addition
-      signature: '(value+) -> value',
+      signature: '(broadcastable<value>+) -> value',
       examples: ['1 + x + 2 + x'],
       // The `value`-typed signature would default to `pass-through`; declare
       // `propagate` so an absent operand yields `NaN` (every cell `Add`
@@ -9172,14 +9171,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
     Chop: {
       description: 'Replace tiny numeric values with zero.',
-      broadcastable: true,
       idempotent: true,
       complexity: 1200,
 
       // The optional second operand is the tolerance (Wolfram's `Chop[x, tol]`):
       // a part whose magnitude is at most `tol` becomes 0. Without it the
       // engine's `ce.tolerance` applies.
-      signature: '(x: T, tolerance: real<0..>?) -> T where T: number',
+      signature:
+        '(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number',
       parameters: {
         x: {
           description:
@@ -14849,8 +14848,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'IEEE remainder: the signed remainder after dividing x by y, with the quotient rounded to the nearest integer (ties round toward +Infinity, matching JavaScript `Math.round`)',
       complexity: 2500,
-      broadcastable: true,
-      signature: '(T, T) -> T where T: number',
+      signature: '(broadcastable<T>, broadcastable<T>) -> T where T: number',
       examples: ['[Remainder(7, 3), Remainder(-7, 3)]'],
       parameters: [
         {
@@ -16043,7 +16041,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     GCD: {
       description: 'Greatest Common Divisor',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(any*) -> number',
       parameters: [
@@ -16093,7 +16090,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     LCM: {
       description: 'Least Common Multiple',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       // Integer operands → a positive integer; non-integer real operands →
       // a (non-negative) real via the tolerant float LCM.
@@ -16346,7 +16342,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Max: {
       description: 'Maximum of two or more numbers.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(value*) -> number',
       examples: ['[Max(3, 7, 2), Max([3, 7, 2])]'],
@@ -16405,7 +16400,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Min: {
       description: 'Minimum of two or more numbers.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(value+) -> number',
       examples: ['[Min(3, 7, 2), Min([3, 7, 2])]'],
@@ -16681,7 +16675,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'The least upper bound of numbers, collections and intervals: like `Max`, but the open end of an interval is a bound too.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
 
       signature: '(value*) -> number',
@@ -16708,7 +16701,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'The greatest lower bound of numbers, collections and intervals: like `Min`, but the open end of an interval is a bound too.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
 
       signature: '(value*) -> number',
@@ -16904,7 +16896,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         '`Product(f, (k, a, b))` computes the product of `f` for `k` from `a` to `b`; `Product(L)` multiplies the elements of a collection `L`.',
       wikidata: 'Q901718',
       complexity: 1000,
-      broadcastable: false,
 
       // The body is kept as written for the `canonical` handler. The index
       // of each indexing-set operand (from operand 1) is this operator's
@@ -17327,7 +17318,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['summation', 'sigma'],
       wikidata: 'Q218005',
       complexity: 1000,
-      broadcastable: false,
 
       // The body is kept as written for the `canonical` handler. The index
       // of each indexing-set operand (from operand 1) is this operator's
@@ -18012,7 +18002,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Interpret a notational expression as its mathematical meaning. In v1: a continuation-bearing `Add`/`Multiply` (e.g. `1 + 2 + \\dots + n`) becomes a `Sum`/`Product`. Returns the argument unchanged when the (strict) inference gate does not pass',
       complexity: 9000,
-      broadcastable: false,
 
       // The argument is an inert notational object; keep it unevaluated so the
       // recognizer sees the original operand order and structure.

@@ -282,7 +282,6 @@ type OperatorDefinitionFlags = {
     | { kind: 'bound' | 'clause'; type?: string }
   >;
   scoped: boolean;
-  broadcastable: boolean;
   /** Operand/result shapes whose broadcast handling the operator's own
    * handlers provide, exempting them from the generic broadcast machinery.
    * See `types-definitions.ts` for the meaning of each label. */
@@ -551,6 +550,10 @@ interface BoxedOperatorDefinition
    * member documented in `types-definitions.ts`.
    * @internal */
   readonly _standardLibrary: boolean;
+  /** Whether an application maps over every collection operand — mirror of
+   * the member documented in `types-definitions.ts`.
+   * @internal */
+  _mapsEveryOperand: boolean;
   /** The binding sites that the `bound` and `clause` operand roles of a
    * binder declare — `undefined` for an operator that is not a binder.
    * Narrowed to the operand PATH here: `BindingSiteSelector` lives in

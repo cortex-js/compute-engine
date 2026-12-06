@@ -315,10 +315,11 @@ function collectionAtBroadcastableClause(
   if (!binding || !('operator' in binding)) return false;
   const def = binding.operator as {
     _isMultiClause?: boolean;
-    broadcastable?: boolean;
+    _mapsEveryOperand?: boolean;
     signature?: { type: Type };
   };
-  if (def._isMultiClause !== true || def.broadcastable === true) return false;
+  if (def._isMultiClause !== true || def._mapsEveryOperand === true)
+    return false;
   const sig = def.signature?.type;
   if (sig === undefined || typeof sig !== 'object') return false;
   const arms =
@@ -2771,14 +2772,14 @@ function literalBodyResultTypeInContext(
         const def = expr.operatorDefinition as
           | {
               resolvedMissingBehavior: string;
-              broadcastable: boolean;
+              _mapsEveryOperand: boolean;
               signature: { type: Type };
               stripsMissingAt?: (i: number) => boolean;
             }
           | undefined;
         if (
           def?.resolvedMissingBehavior === 'propagate' &&
-          (def.broadcastable ||
+          (def._mapsEveryOperand ||
             operands.some(
               (_, i) => absentAt(i) && def.stripsMissingAt?.(i) === true
             ))

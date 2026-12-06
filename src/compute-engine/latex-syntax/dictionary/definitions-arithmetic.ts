@@ -69,31 +69,6 @@ import { roundMeasurementForDisplay } from '../../numerics/strings.js';
 const INDEX_BRACKET = /^(\\left\s*)?(\[|\\lbrack(?![a-zA-Z]))/;
 
 /**
- * True when the expression is EXACTLY the number literal 2, the order the norm
- * notation writes without a subscript.
- *
- * The test reads the literal rather than its machine value, because
- * `machineValue()` rounds: it answers 2 for the exact
- * `2.00000000000000000000000001`, and eliding the subscript there would
- * silently turn one norm into another. A literal this does not recognize —
- * `2e0`, say — keeps a `_2` subscript, which is redundant but reads back as
- * the same order, so an unrecognized spelling costs nothing.
- */
-function isExactlyTwo(expr: MathJsonExpression): boolean {
-  if (typeof expr === 'number') return expr === 2;
-  const literal =
-    typeof expr === 'object' && !Array.isArray(expr) && 'num' in expr
-      ? expr.num
-      : typeof expr === 'string'
-        ? expr
-        : undefined;
-  if (typeof literal !== 'string') return false;
-  // `2`, `+2`, `002`, `2.0` — a plain decimal with no exponent and no
-  // non-zero digit after the point.
-  return /^\+?0*2(\.0*)?$/.test(literal.trim());
-}
-
-/**
  * True when the serialized body of an absolute value carries a plain vertical
  * bar of its own — a nested absolute value, written `\vert` or `|`.
  *
@@ -216,8 +191,8 @@ function serializeCount(
  * The subscript that carries the order of a norm: `‖v‖_1`, `‖v‖_\infty`,
  * `‖v‖_F`, `‖v‖_{3/2}`.
  *
- * The 2-norm is the notation without a subscript, so `Norm(v)` and
- * `Norm(v, 2)` both serialize bare. The `Norm` operator spells the maximum
+ * `Norm(v)` is written without a subscript and `Norm(v, 2)` as `‖v‖_2`, so
+ * that each reads back as itself. The `Norm` operator spells the maximum
  * norm as the symbol `PositiveInfinity` or the string `"Infinity"`, and the
  * Frobenius norm as the string `"Frobenius"`. Every other order — a p-norm's
  * `p`, or an expression the operator has no value for — is written as a
@@ -232,7 +207,6 @@ function serializeNormOrder(
   order: MathJsonExpression | null
 ): string {
   if (order === null) return '';
-  if (isExactlyTwo(order)) return '';
   if (symbol(order) === 'PositiveInfinity' || stringValue(order) === 'Infinity')
     return '_\\infty';
   if (stringValue(order) === 'Frobenius') return '_F';
@@ -3285,6 +3259,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\abs'],
     kind: 'function',
     parse: 'Abs',
+  },
+  // `\norm{x}` (the `\DeclarePairedDelimiter` macro of the physics and
+  // mathtools habits) is `Norm(x)`, as `\|x\|` is.
+  {
+    latexTrigger: ['\\norm'],
+    kind: 'function',
+    parse: 'Norm',
   },
   // The number of elements of a set. `|S|` parses as `Abs(S)`, which the
   // compute engine writes as `Count(S)` for a set or a string, and `Count` of

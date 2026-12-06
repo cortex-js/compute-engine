@@ -74,8 +74,10 @@ describe('Tycho item 166: D delimits a compound differentiand', () => {
 
   describe('the compound spelling folds into the numerator', () => {
     test('first order', () => {
+      // A differentiand with another variable than `y` is written with
+      // `\\partial` (CE-2512).
       expect(ce.box(['D', ['Subtract', 'x', 'd_t'], 'y']).latex).toBe(
-        '\\frac{\\mathrm{d}(x-d_{t})}{\\mathrm{d}y}'
+        '\\frac{\\partial (x-d_{t})}{\\partial y}'
       );
     });
 
@@ -98,7 +100,7 @@ describe('Tycho item 166: D delimits a compound differentiand', () => {
 
     test('a function application', () => {
       expect(ce.box(['D', ['Sin', 'x'], 'y']).latex).toBe(
-        '\\frac{\\mathrm{d}\\sin(x)}{\\mathrm{d}y}'
+        '\\frac{\\partial \\sin(x)}{\\partial y}'
       );
     });
 

@@ -2048,7 +2048,7 @@ function mayHoldAnIndexedCollection(t: Type, seen?: AliasDescent): boolean {
  * serves `at()` reads that stay coherent with `each()` across generations.
  *
  * True for any pure expression. Also true for a broadcasting operator
- * (`operatorDefinition.broadcastable`) whose impurity is confined to SCALAR
+ * (`operatorDefinition._mapsEveryOperand`) whose impurity is confined to SCALAR
  * (lifted) operands: the distribute is structural — the random family is
  * inert under `evaluate()` (draws happen at the consumer, `.N()` or compiled
  * code), so `[1, 2] + RandomInteger(1, 10)` evaluates to
@@ -2067,7 +2067,7 @@ function mayHoldAnIndexedCollection(t: Type, seen?: AliasDescent): boolean {
 export function isDrawFreeBroadcast(expr: Expression): boolean {
   if (expr.isPure) return true;
   if (!isFunction(expr)) return false;
-  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   return expr.ops.every(
     (op) => !typeCouldBeCollection(op.type.type) || isDrawFreeBroadcast(op)
   );
@@ -4259,7 +4259,7 @@ function isLibraryBroadcastableApplication(
 ): expr is Expression & FunctionInterface {
   if (!isFunction(expr)) return false;
   const def = expr.operatorDefinition;
-  if (def === undefined || !def.broadcastable) return false;
+  if (def === undefined || !def._mapsEveryOperand) return false;
   const engine = expr.engine;
   if (engine._customLibraryOperators.has(expr.operator)) return false;
   const binding = engine.contextStack[0]?.lexicalScope.bindings.get(
@@ -4416,7 +4416,7 @@ function isProvablyScalarNumberIn(
 ): boolean {
   if (seen.has(expr)) return true;
   if (!isDeclaredScalarNumber(expr)) return false;
-  if (isFunction(expr) && expr.operatorDefinition?.broadcastable) {
+  if (isFunction(expr) && expr.operatorDefinition?._mapsEveryOperand) {
     seen.add(expr);
     return expr.ops.every((op) => isProvablyScalarNumberIn(op, seen));
   }

@@ -14,6 +14,44 @@
   Read the GCD with `First` and the coefficients with `Second`. Compiled code
   still declines `ExtendedGCD`.
 
+- **The `broadcastable` flag of an operator definition is removed: the
+  signature alone says which parameters map** (CE-2510). The flag was
+  deprecated in 0.209.0; it mapped every parameter.
+  - A definition or an extension (`{ extend: true }`) that gives the key
+    `broadcastable` throws an error, with `true` and with `false`. Declare each
+    parameter that maps over a collection as `broadcastable<T>` instead: with
+    `signature: '(x: broadcastable<number>, L: list<number>) -> number'`, a
+    list at `x` maps the call and `L` is taken whole.
+  - A boxed operator definition has no `broadcastable` property. To ask
+    whether an operator maps every collection operand element by element,
+    call the new function `mapsEveryOperand(def)`: it is `true` for `Add`,
+    `Sin` and `Less`, `false` for `Max` and `Take`, and gives the value that
+    the property had for every definition.
+  - A copy of a boxed definition
+    (`{ ...ce.lookupDefinition('Sin').operator }`) and an extension map as the
+    original while the types of the parameters are the same. When they
+    differ, the new signature decides: a copy of `Sin` with
+    `signature: '(number) -> number'` takes its argument whole, and a list is
+    an `incompatible-type` error. To use a library handler without the
+    mapping, declare a new definition with that handler instead of a copy.
+    An extension that adds an overload (`addSignature`) keeps the mapping
+    when no parameter of the added overload takes a list or a tuple whole
+    (`'(string) -> number'`). An added overload that takes one whole
+    (`'(list<real>) -> real'`) ends it: the handler receives each collection
+    argument whole.
+  - The declared signatures of twelve operators now show
+    `broadcastable<T>`: `Add`, `Equal`, `NotEqual`, `Less`, `Greater`,
+    `LessEqual`, `GreaterEqual`, `String`, `Remainder`, `Conjugate`, `Chop`
+    and `Symbol`. For example `Add` is `(broadcastable<value>+) -> value` and
+    `Remainder` is `(broadcastable<T>, broadcastable<T>) -> T where T: number`.
+    Their values and the types of their calls are unchanged. The type of the
+    symbol `Symbol` (`ce.box('Symbol').type`) was `function` and is
+    `(any*) -> unknown`.
+  - The two defects of the flag on a host operator end with it: a call typed
+    as a list that gave one value (CE-2492), and the type of a call with a
+    generic `broadcastable<T>` parameter that did not hold its value
+    (CE-2043).
+
 ### New Features
 
 - **The option `containWrites` of `executeEpsil()` and `executeEpsilAsync()`
@@ -78,6 +116,37 @@
   `add-of-strings`, the range of the sum and the fixit `join("hello", "world")`.
   For `s += "b"` on a string, the fixit is `s = join(s, "b")`. A sum with an
   operand that is not a string (`"n = " + n`) keeps its type error.
+
+- **More common LaTeX notations are read, and more written forms read back as
+  the same expression** (CE-2512).
+  - `A^*` and `A^{*}` are `ConjugateTranspose(A)`, as `A^\ast` is; they were
+    `Superstar(A)`. On a number set, `\mathbb{Z}^*` stays `Superstar` and is
+    written `\mathbb{Z}^*` (it was `\mathrm{Superstar}(\mathbb{Z})`).
+  - `A^{\mathsf{T}}` and `A^{\mathrm{T}}` are `Transpose(A)`. They were a
+    power of `True` and of the unit tesla.
+  - A spacing command after the variable of a quantifier separates it from
+    the body: `\forall x\; P(x)` and `\exists x \quad P(x)` read as with a
+    comma. They were a product `P·x`. After a condition
+    (`\forall x \in S\; P(x)`), a spacing command is not a separator: write
+    a comma.
+  - In a set, a bar after the element is the set-builder separator when the
+    condition reaches the closing brace: `\{x \in \mathbb{R} | x > 0\}` reads
+    as with `\mid`. It was the error `expected-set-builder-separator`, which
+    is no longer reported.
+  - `\norm{x}` is `Norm(x)`, as `\|x\|` is; it was an error.
+  - `\Pr(A)` is the function `Pr`, as `\operatorname{Pr}(A)` is, and is
+    written `\Pr(A)`. `\subsetneqq` and `\varsubsetneq` are `Subset`;
+    `\supsetneqq` and `\varsupsetneqq` are `Superset`. They were errors.
+  - A comma at the end of the input (`a^2+b^2=c^2,`) is ignored, as a period
+    is. It gave a tuple of one element; write `(x,)` for one.
+  - `BigO(n)` is written `\mathcal{O}\left(n\right)`. It was written
+    `O\left(n\right)`, which reads back as a call of a function `O`.
+  - `Norm(x, 2)` is written `\left\Vert x\right\Vert_2`, and `Norm(x)` without
+    a subscript. Both were written without one.
+  - The first derivative of an expression that has another variable than the
+    one of the derivative is written with `\partial`:
+    `D(f(x, y), x)` is `\frac{\partial f(x, y)}{\partial x}`. It was written
+    with `\mathrm{d}`. Both spellings read back as the same `D`.
 
 ### Behavior Changes
 

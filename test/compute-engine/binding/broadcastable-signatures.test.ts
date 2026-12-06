@@ -1,10 +1,11 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine, mapsEveryOperand } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 
 /**
  * Broadcastable signatures identify the parameters that map. Operator
  * handlers use those positions, including tuples when the cell type excludes
- * tuples. The public broadcastable flag reflects the signature.
+ * tuples. `mapsEveryOperand()` reads the signature; the key `broadcastable`
+ * of a definition is refused.
  */
 
 const ce = new ComputeEngine();
@@ -17,11 +18,11 @@ function numeric(json: unknown): unknown {
   return ce.box(json as any).N().json;
 }
 
-describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
+describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
   test.each(['Sin', 'Factorial', 'And', 'BesselJ', 'Ceil'])(
-    '%s is broadcastable without the flag',
+    '%s maps every operand',
     (name) => {
-      expect(ce.lookupDefinition(name)?.operator?.broadcastable).toBe(true);
+      expect(mapsEveryOperand(ce.lookupDefinition(name)?.operator)).toBe(true);
     }
   );
 
@@ -48,7 +49,7 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
 
   test.each(['Power', 'Multiply', 'Floor'])('%s is migrated', (name) => {
     const def = ce.lookupDefinition(name)!.operator!;
-    expect(def.broadcastable).toBe(true);
+    expect(mapsEveryOperand(def)).toBe(true);
     expect(def.signature.toString()).not.toContain('broadcastable<');
     expect(
       (
@@ -59,7 +60,7 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
 
   test.each(['Mandelbrot', 'Julia'])('%s does not map (stage A)', (name) => {
     const def = ce.lookupDefinition(name)!.operator!;
-    expect(def.broadcastable).toBe(false);
+    expect(mapsEveryOperand(def)).toBe(false);
     expect(def.signature.toString()).not.toContain('broadcastable<');
   });
 
@@ -77,13 +78,84 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
     'Chop',
     'Symbol',
   ])(
-    '%s keeps the flag: a parameter can hold a list or is a type variable',
+    '%s declares broadcastable<T> where T can hold a list or is a type variable',
     (name) => {
       const def = ce.lookupDefinition(name)!.operator!;
-      expect(def.broadcastable).toBe(true);
+      expect(mapsEveryOperand(def)).toBe(true);
       expect(ce.box(name).type.toString()).not.toContain('broadcastable<');
+      const declared = (
+        def as unknown as { declaredSignature: { toString(): string } }
+      ).declaredSignature.toString();
+      // Every parameter is marked.
+      const params = declared.slice(1, declared.lastIndexOf(') ->'));
+      for (const p of params.split(/,\s*(?![^<]*>)/))
+        expect(p).toContain('broadcastable<');
     }
   );
+
+  // The operators of Tycho's `cutListToLength` (CE-2510).
+  test.each([
+    'Add',
+    'Multiply',
+    'Negate',
+    'Divide',
+    'Power',
+    'Sin',
+    'Sqrt',
+    'Abs',
+    'Less',
+    'Equal',
+    'And',
+    'Not',
+    'Mod',
+  ])('mapsEveryOperand: %s maps every operand', (name) => {
+    expect(mapsEveryOperand(ce.lookupDefinition(name)?.operator)).toBe(true);
+  });
+
+  test.each([
+    'Max',
+    'Min',
+    'Sum',
+    'Reverse',
+    'Take',
+    'At',
+    'Which',
+    'If',
+    'Tuple',
+  ])('mapsEveryOperand: %s does not', (name) => {
+    expect(mapsEveryOperand(ce.lookupDefinition(name)?.operator)).toBe(false);
+  });
+
+  test('mapsEveryOperand: a host operator, by the cells of its parameters', () => {
+    const engine = new ComputeEngine();
+    const maps = (name: string, signature: string, handler = true) => {
+      engine.declare(name, {
+        signature,
+        ...(handler ? { evaluate: ([x]: any) => x } : {}),
+      });
+      return mapsEveryOperand(engine.lookupDefinition(name)?.operator);
+    };
+    expect(maps('h1', '(broadcastable<number>) -> number')).toBe(true);
+    expect(
+      maps('h2', '(broadcastable<number>, broadcastable<number>?) -> number')
+    ).toBe(true);
+    expect(maps('h3', '(broadcastable<number>+) -> number')).toBe(true);
+    // A parameter that takes its argument whole.
+    expect(
+      maps('h4', '(broadcastable<number>, list<number>) -> number')
+    ).toBe(false);
+    // Cells that hold a list or a tuple: one rank, or the tuple whole.
+    expect(maps('h5', '(broadcastable<value>) -> value')).toBe(false);
+    expect(maps('h6', '(broadcastable<list<number>>) -> number')).toBe(false);
+    expect(
+      maps('h7', '(broadcastable<tuple<number, number>>) -> number')
+    ).toBe(false);
+    // No handler: the call stays as written.
+    expect(maps('h8', '(broadcastable<list<number>>) -> number', false)).toBe(
+      false
+    );
+    expect(mapsEveryOperand(undefined)).toBe(false);
+  });
 
   test('validation and error texts read the working signature', () => {
     expect(ce.box(['Sin', ['List', 'True', 'False']]).isValid).toBe(false);
@@ -96,38 +168,70 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
     expect(engine.box(['BesselJ', 'w', 1]).type.toString()).toBe('number');
   });
 
-  test('an external definition with the flag still maps, and warns once', () => {
-    const engine = new ComputeEngine();
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      engine.declare('twice', {
-        signature: '(number) -> number',
-        broadcastable: true,
-        evaluate: ([x], { engine }) => engine.number((x.re ?? 0) * 2),
-      });
-      expect(engine.box(['twice', ['List', 1, 2]]).evaluate().json).toEqual([
-        'List',
-        2,
-        4,
-      ]);
-      expect(engine.box(['twice', 3]).evaluate().json).toBe(6);
-      // Once per operator name: a second declaration, in another engine,
-      // gives no second warning.
-      new ComputeEngine().declare('twice', {
-        signature: '(number) -> number',
-        broadcastable: true,
-        evaluate: ([x], { engine }) => engine.number((x.re ?? 0) * 2),
-      });
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0][0])).toContain(
-        '`twice`: `broadcastable: true` is deprecated'
-      );
-    } finally {
-      warn.mockRestore();
+  test.each([true, false])(
+    'an external definition that gives `broadcastable: %s` is refused',
+    (flag) => {
+      for (const strict of [true, false]) {
+        const engine = new ComputeEngine();
+        engine.strict = strict;
+        expect(() =>
+          engine.declare('twice', {
+            signature: '(a: broadcastable<number>) -> number',
+            broadcastable: flag,
+            evaluate: ([x], { engine }) => engine.number((x.re ?? 0) * 2),
+          } as any)
+        ).toThrow('`twice`: the key `broadcastable` was removed');
+        expect(engine.lookupDefinition('twice')).toBeUndefined();
+      }
     }
+  );
+
+  test('a copy of a boxed definition maps as the original while it keeps the parameter types', () => {
+    const engine = new ComputeEngine();
+    const sin = engine.lookupDefinition('Sin')!.operator! as any;
+    const copy = (name: string, fields: object = {}) => {
+      engine.declare(name, { ...sin, name, ...fields });
+      return engine.lookupDefinition(name)!.operator!;
+    };
+    expect(mapsEveryOperand(copy('S1'))).toBe(true);
+    // The parameter types of `Sin`, as `ce.box('Sin').type` prints them.
+    expect(
+      mapsEveryOperand(
+        copy('S1b', { signature: '(z: complex | quantity) -> number' })
+      )
+    ).toBe(true);
+    // Other parameter types: the signature of the copy decides, and it has
+    // no `broadcastable<T>` parameter.
+    expect(
+      mapsEveryOperand(copy('S2', { signature: '(number) -> number' }))
+    ).toBe(false);
+    expect(engine.box(['S2', ['List', 1, 2]]).isValid).toBe(false);
+    // The handler of `Sin` in a new definition, not in a copy: the same.
+    engine.declare('S2b', {
+      signature: '(complex | quantity) -> number',
+      evaluate: sin.evaluate,
+    });
+    expect(mapsEveryOperand(engine.lookupDefinition('S2b')!.operator)).toBe(
+      false
+    );
+    expect(
+      mapsEveryOperand(
+        copy('S3', { signature: '(broadcastable<number>) -> number' })
+      )
+    ).toBe(true);
+    expect(engine.box(['S3', ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      ['S3', 1],
+      ['S3', 2],
+    ]);
+    // A patch that leaves the parameters alone keeps the mapping.
+    engine.declare('Cos', { pure: true } as any, { extend: true } as any);
+    expect(mapsEveryOperand(engine.lookupDefinition('Cos')!.operator)).toBe(
+      true
+    );
   });
 
-  test('no warning for the library, a function literal, a clause set, or a spread of a library definition', () => {
+  test('no error and no warning for the library, a function literal, a clause set, or a spread of a library definition', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const engine = new ComputeEngine();
@@ -371,18 +475,6 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
       ['Tuple', ['List', 1, 2], 5],
       ['Tuple', ['List', 3, 4], 6],
     ]);
-    // With the flag, the call maps and its type is lifted. The declaration
-    // warns that the flag is deprecated; the warning is tested above.
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    engine.declare('m', {
-      signature: '(a: broadcastable<number>) -> number',
-      broadcastable: true,
-      evaluate: ([a], { engine }) => engine.number((a.re ?? 0) * 2),
-    });
-    warn.mockRestore();
-    const m = engine.box(['m', ['List', 1, 2]]);
-    expect(m.type.toString()).toBe('vector<2>');
-    expect(m.evaluate().json).toEqual(['List', 2, 4]);
   });
 
   test('an external definition holds a call with a valueless list at a `broadcastable<T>` parameter on the asynchronous route (CE-1966)', async () => {
@@ -552,7 +644,7 @@ describe('BROADCASTABLE SIGNATURES: user functions are unchanged', () => {
       signature: '(x: broadcastable<value>) -> value',
       evaluate: ['Function', ['Length', 'x'], 'x'],
     });
-    expect(engine.lookupDefinition('g')?.operator?.broadcastable).toBe(false);
+    expect(mapsEveryOperand(engine.lookupDefinition('g')?.operator)).toBe(false);
     expect(
       engine.box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]]).evaluate()
         .json
@@ -580,7 +672,9 @@ function epsil(src: string): string {
 describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', () => {
   test('a scalar at the mapped position calls the handler once', () => {
     const engine = mixEngine();
-    expect(engine.lookupDefinition('mix')?.operator?.broadcastable).toBe(false);
+    expect(mapsEveryOperand(engine.lookupDefinition('mix')?.operator)).toBe(
+      false
+    );
     expect(engine.box(['mix', 1, ['List', 1, 2, 3]]).evaluate().json).toBe(103);
   });
 
@@ -685,7 +779,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
         '(a: broadcastable<number>, b: broadcastable<number>) -> number',
       evaluate: handler,
     });
-    expect(engine.lookupDefinition('g')!.operator!.broadcastable).toBe(true);
+    expect(mapsEveryOperand(engine.lookupDefinition('g')!.operator)).toBe(true);
     engine.declare(
       'g',
       // A wider signature, as an extension requires: `L` binds whole.
@@ -693,7 +787,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       { extend: true } as any
     );
     const def = engine.lookupDefinition('g')!.operator!;
-    expect(def.broadcastable).toBe(false);
+    expect(mapsEveryOperand(def)).toBe(false);
     // `L` binds whole: its count is read once per mapped `a`.
     expect(
       engine.box(['g', ['List', 1, 2], ['List', 1, 2, 3]]).evaluate().json
@@ -710,7 +804,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       name: 'g3',
       signature: '(a: broadcastable<number>, L: list<number>) -> number',
     });
-    expect(e2.lookupDefinition('g3')!.operator!.broadcastable).toBe(false);
+    expect(mapsEveryOperand(e2.lookupDefinition('g3')!.operator)).toBe(false);
     expect(
       e2.box(['g3', ['List', 1, 2], ['List', 1, 2, 3]]).evaluate().json
     ).toEqual(['List', 103, 203]);
@@ -737,7 +831,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ]);
   });
 
-  test('an extension of a library definition that keeps its parameters keeps the flag', () => {
+  test('an extension of a library definition that keeps its parameters, or adds an overload, still maps', () => {
     const pure = new ComputeEngine();
     pure.declare('Sin', { pure: true } as any, { extend: true } as any);
     expect(pure.box(['Sin', ['List', 1, 2]]).evaluate().json).toEqual([
@@ -756,6 +850,46 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       ['Sin', 1],
       ['Sin', 2],
     ]);
+  });
+
+  test('an added overload that takes a collection whole ends the operator-wide map', () => {
+    const declared = () => {
+      const engine = new ComputeEngine();
+      engine.declare('f', {
+        signature: '(x: broadcastable<real>) -> real',
+        evaluate: (ops, { engine }) =>
+          engine.number(
+            ops.length === 2
+              ? (ops[0].count ?? -1) * 10 + (ops[1].count ?? -1)
+              : (ops[0].re ?? 0) + 1
+          ),
+      });
+      return engine;
+    };
+    // An overload with scalar parameters: the calls that mapped still map.
+    const scalar = declared();
+    scalar.declare(
+      'f',
+      { addSignature: '(string, string) -> real' } as any,
+      { extend: true } as any
+    );
+    expect(mapsEveryOperand(scalar.lookupDefinition('f')!.operator)).toBe(true);
+    expect(scalar.box(['f', ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      2,
+      3,
+    ]);
+    // An overload that takes two lists whole: the handler receives them.
+    const whole = declared();
+    whole.declare(
+      'f',
+      { addSignature: '(list<real>, list<real>) -> real' } as any,
+      { extend: true } as any
+    );
+    expect(mapsEveryOperand(whole.lookupDefinition('f')!.operator)).toBe(false);
+    expect(
+      whole.box(['f', ['List', 1, 2], ['List', 3, 4, 5]]).evaluate().json
+    ).toBe(23);
   });
 
   test('an asynchronous-only mixed operator maps its broadcastable<T> position', async () => {
@@ -814,7 +948,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     }
   });
 
-  test('an extension that gives broadcastable: true keeps it over a mixed signature', () => {
+  test('an extension that gives the key `broadcastable` is refused, and the old definition stays', () => {
     const engine = new ComputeEngine();
     engine.declare('g', {
       signature:
@@ -822,22 +956,35 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       evaluate: ([a, L], { engine }) =>
         engine.number((a.re ?? 0) * 100 + (L.count ?? L.re ?? -1)),
     });
-    // The extension warns that the flag is deprecated.
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    engine.declare(
-      'g',
-      {
-        signature: '(a: broadcastable<number>, L: value) -> number',
-        broadcastable: true,
-      } as any,
-      { extend: true } as any
-    );
-    warn.mockRestore();
-    expect(engine.lookupDefinition('g')!.operator!.broadcastable).toBe(true);
-    // `L` maps too: the flag maps every position.
+    expect(() =>
+      engine.declare(
+        'g',
+        {
+          signature: '(a: broadcastable<number>, L: value) -> number',
+          broadcastable: true,
+        } as any,
+        { extend: true } as any
+      )
+    ).toThrow('`g`: the key `broadcastable` was removed');
     expect(
       engine.box(['g', ['List', 1, 2], ['List', 3, 4]]).evaluate().json
     ).toEqual(['List', 103, 204]);
+    // An extension of a library operator that does not map is refused too.
+    expect(() =>
+      engine.declare(
+        'Max',
+        { broadcastable: true } as any,
+        {
+          extend: true,
+        } as any
+      )
+    ).toThrow('`Max`: the key `broadcastable` was removed');
+    // `false` is refused too: an extension cannot turn the mapping off.
+    expect(() =>
+      engine.declare('Sin', { broadcastable: false } as any, {
+        extend: true,
+      } as any)
+    ).toThrow('`Sin`: the key `broadcastable` was removed');
   });
 
   test('a tuple beside a list at a user function is typed as the list of tuples it gives', () => {

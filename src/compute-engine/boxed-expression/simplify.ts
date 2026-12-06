@@ -1743,7 +1743,7 @@ function propagatedNanOperand(expr: Expression): Expression | undefined {
   if (!def || def.lazy === true || def.isUserFunctionDefinition)
     return undefined;
   if (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
   )
     return undefined;
@@ -1807,7 +1807,7 @@ function handledNanOperand(expr: Expression): Expression | undefined {
   // reach it here.
   if (ops.some((x) => operandMayActOrFail(x))) return undefined;
   if (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
   )
     return undefined;

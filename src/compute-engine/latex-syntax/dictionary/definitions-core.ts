@@ -63,6 +63,67 @@ const NEGATIVE_SET_MODIFIER: Record<string, string> = {
   RealNumbers: 'NegativeNumbers',
 };
 
+/** Base number-set symbols. A `+`/`-`/`*` superscript on one of these is a
+ * signed-set modifier, not a matrix operation (see the `PseudoInverse`
+ * postfix and the `^*` postfix). Includes the parsed names for `\Z`, `\N`,
+ * `\Q`, `\R`, `\C` and their extended/derived variants. */
+export const KNOWN_SET_SYMBOLS = new Set<string>([
+  'Integers',
+  'RationalNumbers',
+  'RealNumbers',
+  'ComplexNumbers',
+  'NonNegativeIntegers', // \N
+  'AlgebraicNumbers',
+  'TranscendentalNumbers',
+  'ImaginaryNumbers',
+  'ExtendedRealNumbers',
+  'ExtendedIntegers',
+  'ExtendedRationalNumbers',
+  'ExtendedComplexNumbers',
+]);
+
+/** Operators whose value is a set: a `*` superscript on one is a modifier
+ * of the set, not a conjugate transpose. */
+const SET_OPERATORS = new Set<string>([
+  'QuotientRing',
+  'Union',
+  'Intersection',
+  'SetMinus',
+  'Complement',
+  'CartesianProduct',
+  'Set',
+]);
+
+/** Number sets with a sign (`\mathbb{R}_{\geq0}`), also sets for the `^*`
+ * postfix. */
+const SIGNED_SET_SYMBOLS = new Set<string>([
+  'PositiveIntegers',
+  'NegativeIntegers',
+  'NonPositiveIntegers',
+  'PositiveNumbers',
+  'NegativeNumbers',
+  'NonNegativeNumbers',
+  'NonPositiveNumbers',
+]);
+
+/** Is the operand of a `*` superscript a set: a number-set symbol, a
+ * blackboard-bold letter, a number set with a subscript, or an operation on
+ * sets, possibly in parentheses? */
+function isSetOperand(x: MathJsonExpression): boolean {
+  while (operator(x) === 'Delimiter' && nops(x) === 1) x = operand(x, 1)!;
+  const name = symbol(x);
+  // A blackboard-bold letter is a set (`\mathbb{K}^*`, `\mathbb{F}_q^*`)
+  if (name !== null)
+    return (
+      KNOWN_SET_SYMBOLS.has(name) ||
+      SIGNED_SET_SYMBOLS.has(name) ||
+      name.includes('_doublestruck')
+    );
+  // `\mathbb{Z}_n`, the spelling of `QuotientRing(Integers, n)`
+  if (operator(x) === 'Subscript') return isSetOperand(operand(x, 1)!);
+  return SET_OPERATORS.has(operator(x));
+}
+
 // ---------------------------------------------------------------------------
 // Component-access member-name table (C2)
 // ---------------------------------------------------------------------------
@@ -4232,10 +4293,30 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // own in `definitions-sets.ts`; this covers the spellings that do not,
       // such as the Unicode `ℕ^*`.
       if (lhs === 'NonNegativeIntegers') return 'PositiveIntegers';
-      return ['Superstar', lhs] as MathJsonExpression;
+      // On another set, `*` is a modifier of the set (`\mathbb{Z}^*`, the
+      // units, `(\mathbb{Z}/n\mathbb{Z})^*`). On any other operand, `A^*` is
+      // the conjugate transpose, as `A^\ast` and `A^\star` are; on a scalar
+      // it is the conjugate.
+      if (isSetOperand(lhs)) return ['Superstar', lhs] as MathJsonExpression;
+      return ['ConjugateTranspose', lhs] as MathJsonExpression;
     },
   },
-  // { name: 'Superstar', latexTrigger: ['^', '\\star'], kind: 'postfix' },
+  {
+    name: 'Superstar',
+    // `^*` reads back as `Superstar` only on a set (see the `^*` postfix
+    // above); on any other operand, the function call reads back as itself.
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const arg = operand(expr, 1);
+      if (
+        nops(expr) === 1 &&
+        arg !== null &&
+        isSetOperand(arg) &&
+        symbol(arg) !== 'NonNegativeIntegers'
+      )
+        return joinLatex([serializer.wrap(arg, 10000), '^*']);
+      return '\\operatorname{Superstar}' + serializer.wrapArguments(expr);
+    },
+  },
   {
     latexTrigger: ['_', '*'],
     kind: 'postfix',
@@ -4600,6 +4681,20 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // is self-delimiting, and the parser accepts it at every order
       // (`\frac{\mathrm{d}^n f}{\mathrm{d}x^n}`). The parser still accepts
       // the trailing spelling as input.
+      // A first derivative of an expression of several variables (`f(x, y)`,
+      // `x^2 y`) is a partial derivative, and is written with `\partial`.
+      // The parser reads `\frac{\partial f}{\partial x}` back to the same
+      // `D` as `\frac{\mathrm{d}f}{\mathrm{d}x}`. A higher order keeps
+      // `\mathrm{d}`: the parser reads `\partial^2` to a flat `D`, not to
+      // the nested form.
+      // A bare symbol (`\frac{\mathrm{d}y}{\mathrm{d}x}`) is a dependent
+      // variable, not an expression of several variables.
+      if (
+        order === 1 &&
+        symbol(bodyToSerialize) === null &&
+        hasOtherVariable(bodyToSerialize, dVariable)
+      )
+        return `\\frac{\\partial ${fnLatex}}{\\partial ${varLatex}}`;
       if (order === 1)
         return `\\frac{\\mathrm{d}${fnLatex}}{\\mathrm{d}${varLatex}}`;
       return `\\frac{\\mathrm{d}^{${order}}${fnLatex}}{\\mathrm{d}${varLatex}^{${order}}}`;
@@ -8918,6 +9013,77 @@ function derivativeVariables(
     return null;
   }
   return result;
+}
+
+/** Symbols that are constants, not variables, in a differentiand. */
+const DIFFERENTIAND_CONSTANTS = new Set<string>([
+  'Pi',
+  'ExponentialE',
+  'ImaginaryUnit',
+  'GoldenRatio',
+  'EulerGamma',
+  'CatalanConstant',
+  'True',
+  'False',
+  'Nothing',
+  'Missing',
+  'Undefined',
+  'PositiveInfinity',
+  'NegativeInfinity',
+  'ComplexInfinity',
+  'NaN',
+]);
+
+/**
+ * Does `expr` have a symbol, other than the variable `v` and the constants,
+ * in an operand position? An operator name (`f` in `f(x, y)`) and the
+ * function of an inner derivative (`f` in `D(f, x)`) are not variables.
+ */
+function hasOtherVariable(
+  expr: MathJsonExpression,
+  v: MathJsonExpression
+): boolean {
+  const name = symbol(v);
+  if (name === null) return false;
+  const bound = new Set<string>();
+  const visit = (x: MathJsonExpression): boolean => {
+    const s = symbol(x);
+    if (s !== null)
+      return s !== name && !bound.has(s) && !DIFFERENTIAND_CONSTANTS.has(s);
+    const ops = operands(x) ?? [];
+    // The bound variables of a function literal, an integral, a sum or a
+    // product are not variables of the differentiand.
+    const h = operator(x);
+    if (
+      h === 'Function' ||
+      h === 'Integrate' ||
+      h === 'Sum' ||
+      h === 'Product'
+    ) {
+      const names = ops
+        .slice(1)
+        .map((op) => symbol(op) ?? symbol(operand(op, 1)))
+        .filter((n): n is string => n !== null && !bound.has(n));
+      for (const n of names) bound.add(n);
+      const result = ops[0] !== undefined && visit(ops[0]);
+      for (const n of names) bound.delete(n);
+      // The bounds of a `Limits` (`n` in `k = 1..n`) are outside the scope
+      if (result) return true;
+      return ops
+        .slice(1)
+        .some((op) => (operands(op) ?? []).slice(1).some(visit));
+    }
+    // In an inner derivative `D(f, x, y)`, a symbol `f` is the function, not
+    // a variable: read its variables, and its differentiand when it is not a
+    // symbol.
+    if (operator(x) === 'D')
+      return (
+        (symbol(ops[0]) === null && ops[0] !== undefined && visit(ops[0])) ||
+        ops.slice(1).some(visit)
+      );
+    return ops.some(visit);
+  };
+  return visit(expr);
 }
 
 /**

@@ -52,7 +52,7 @@
  * throw reached by a wrong-kind operand is worth a pinned row here either
  * way. `EXPECTED_LAZY_THROWS` pins the offenders found.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine, mapsEveryOperand } from '../../../src/compute-engine';
 import { admissionOf } from '../../../src/compute-engine/boxed-expression/value-membership';
 import { overloadArms } from '../../../src/compute-engine/boxed-expression/overload';
 import { runtimeCheckExemptParam } from '../../../src/compute-engine/boxed-expression/validate';
@@ -156,7 +156,7 @@ function runFuzz(): Row[] {
         ops.push({
           name,
           lazy: op.lazy === true,
-          broadcastable: op.broadcastable === true,
+          broadcastable: mapsEveryOperand(op),
           sig: op.signature.type,
         });
       }

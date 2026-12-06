@@ -1088,6 +1088,137 @@ function isQuantifierBodyShape(expr: MathJsonExpression | null): boolean {
   return PROPOSITION_OPERATORS.has(h);
 }
 
+/** Spacing commands that separate a quantified variable from the body. */
+const QUANTIFIER_SPACE_SEPARATORS = new Set<string>([
+  '\\,',
+  '\\:',
+  '\\;',
+  '\\enskip',
+  '\\enspace',
+  '\\quad',
+  '\\qquad',
+]);
+
+/** Operators that can follow a quantified variable in a condition
+ * (`\forall x \in S`, `\forall x > 0`), and separators: a spacing command
+ * before one of them does not end the variable. */
+const QUANTIFIER_CONDITION_OPERATORS = new Set<string>([
+  '\\in',
+  '\\notin',
+  '\\ni',
+  '\\subset',
+  '\\subseteq',
+  '\\subsetneq',
+  '\\supset',
+  '\\supseteq',
+  '\\supsetneq',
+  '\\cup',
+  '\\cap',
+  '\\setminus',
+  '\\backslash',
+  '\\times',
+  '\\cdot',
+  '\\land',
+  '\\lor',
+  '\\wedge',
+  '\\vee',
+  '\\implies',
+  '\\iff',
+  '\\to',
+  '\\Rightarrow',
+  '\\Leftrightarrow',
+  '=',
+  '<',
+  '>',
+  '+',
+  '-',
+  '*',
+  '/',
+  '^',
+  '_',
+  '\\pm',
+  '\\lt',
+  '\\gt',
+  '\\le',
+  '\\ge',
+  '\\leq',
+  '\\geq',
+  '\\leqslant',
+  '\\geqslant',
+  '\\ne',
+  '\\neq',
+  '\\approx',
+  '\\equiv',
+  '\\mid',
+  '\\colon',
+  ',',
+  ':',
+  '.',
+  '\\not',
+  // The Unicode spellings of the operators above
+  '∈',
+  '∉',
+  '∋',
+  '⊂',
+  '⊆',
+  '⊃',
+  '⊇',
+  '⊊',
+  '⊋',
+  '∪',
+  '∩',
+  '∖',
+  '×',
+  '·',
+  '∧',
+  '∨',
+  '⇒',
+  '⇔',
+  '→',
+  '≤',
+  '≥',
+  '≠',
+  '≈',
+  '≡',
+  '±',
+  '−',
+  '∣',
+]);
+
+/**
+ * If the parser is at a run of spacing commands after a quantified variable
+ * that separates it from the body (`\forall x\; P(x)`), skip it and return
+ * `true`. The run is not a separator when an operator of a condition follows
+ * it (`\forall x\, \in S`), when a separator follows it (it is then spacing
+ * before the separator), or when the quantifier ends after it.
+ *
+ * A spacing command after a condition (`\forall x \in S\; P(x)`) is not a
+ * separator: a condition can hold a spacing command of its own
+ * (`\forall x \ge 2\,\pi, P(x)`), and the number parser reads `0\;` in
+ * `x > 0\;` as part of the number (CE-2512, user decision 2026-12-06).
+ */
+function matchQuantifierSpace(
+  parser: Parser,
+  terminator: Readonly<Terminator> | undefined
+): boolean {
+  const start = parser.index;
+  let spaced = false;
+  while (QUANTIFIER_SPACE_SEPARATORS.has(parser.peek)) {
+    parser.nextToken();
+    parser.skipSpace();
+    spaced = true;
+  }
+  if (
+    spaced &&
+    !parser.atEnd &&
+    !parser.atTerminator(terminator) &&
+    !QUANTIFIER_CONDITION_OPERATORS.has(parser.peek)
+  )
+    return true;
+  parser.index = start;
+  return false;
+}
+
 export function parseQuantifier(
   kind: 'NotForAll' | 'NotExists' | 'ForAll' | 'Exists' | 'ExistsUnique'
 ): (
@@ -1127,7 +1258,12 @@ export function parseQuantifier(
     const boundName = typeof symbol === 'string' ? symbol : null;
     if (symbol) {
       parser.skipSpace();
+      // A spacing command after the variable (`\forall x\; P(x)`, `\forall
+      // x \quad P(x)`) separates it from the body, as a comma does, unless
+      // an operator follows it (`\forall x\, \in S, P(x)`).
+      const spaced = matchQuantifierSpace(parser, terminator);
       if (
+        spaced ||
         parser.match(',') ||
         parser.match('\\mid') ||
         parser.match('.') ||

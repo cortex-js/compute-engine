@@ -489,7 +489,7 @@ function defToString(name: string, def: BoxedDefinition): string {
 
     if (def.operator.lazy) details.push('lazy');
     if (def.operator.scoped) details.push('scoped');
-    if (def.operator.broadcastable) details.push('broadcastable');
+    if (def.operator._mapsEveryOperand) details.push('broadcastable');
     if (def.operator.associative) details.push('associative');
     if (def.operator.commutative) details.push('commutative');
     if (def.operator.idempotent) details.push('idempotent');

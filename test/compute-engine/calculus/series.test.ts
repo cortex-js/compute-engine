@@ -25,11 +25,7 @@ function seriesArgs(
   return args;
 }
 
-function series(
-  fLatex: string,
-  x0Latex?: string,
-  n?: number
-): Expression {
+function series(fLatex: string, x0Latex?: string, n?: number): Expression {
   return ce.function('Series', seriesArgs(fLatex, x0Latex, n)).evaluate();
 }
 
@@ -104,11 +100,11 @@ describe('Series — exact expansions at 0', () => {
 describe('Series — BigO remainder', () => {
   test('sin has O(x^7) tail (next nonzero order, not x^6)', () => {
     const s = series('\\sin x');
-    expect(s.latex).toContain('O\\left(x^7\\right)');
+    expect(s.latex).toContain('\\mathcal{O}\\left(x^7\\right)');
   });
 
   test('exp has O(x^6) tail (all orders nonzero)', () => {
-    expect(series('e^x').latex).toContain('O\\left(x^6\\right)');
+    expect(series('e^x').latex).toContain('\\mathcal{O}\\left(x^6\\right)');
   });
 
   test('polynomial has no remainder (exact)', () => {
@@ -177,9 +173,7 @@ describe('Series — expansion at infinity', () => {
 
   test('arctan at +∞ is pi/2 - 1/x + 1/(3x^3) - ...', () => {
     const p = normal('\\arctan x', '+\\infty', 3);
-    const expected = ce.parse(
-      '\\frac{\\pi}{2} - x^{-1} + \\frac{1}{3} x^{-3}'
-    );
+    const expected = ce.parse('\\frac{\\pi}{2} - x^{-1} + \\frac{1}{3} x^{-3}');
     // Compare as an asymptotic identity (negative-power forms can differ
     // structurally): the difference vanishes.
     expect(p.sub(expected).simplify().isSame(0)).toBe(true);
@@ -235,16 +229,16 @@ describe('Series — deferred singular cases', () => {
     const poly = ce.function('Normal', [s]).evaluate();
     const err = Math.abs(
       poly.subs({ x: ce.number(2.1) }).N().re -
-        ce.parse('x^{\\pi}').subs({ x: ce.number(2.1) }).N().re
+        ce
+          .parse('x^{\\pi}')
+          .subs({ x: ce.number(2.1) })
+          .N().re
     );
     expect(err).toBeLessThan(5e-3);
   });
 
   test('deferred result equals its input (pill guard: no expansion)', () => {
-    const input = ce.function('Series', [
-      ce.parse('e^{1/x}'),
-      ce.symbol('x'),
-    ]);
+    const input = ce.function('Series', [ce.parse('e^{1/x}'), ce.symbol('x')]);
     expect(input.evaluate().isSame(input)).toBe(true);
   });
 });
@@ -341,9 +335,7 @@ describe('BigO under numeric evaluation', () => {
   test('a series at a point keeps its remainder under .N()', () => {
     const s = ce.box(['Series', ['Sin', 'x'], 'x', 0, 3]);
     const n = s.subs({ x: ce.box(['Rational', 1, 2]) }).N();
-    expect(n.toString()).toBe(
-      `0.479166666666666666667 + BigO(0.03125)`
-    );
+    expect(n.toString()).toBe(`0.479166666666666666667 + BigO(0.03125)`);
   });
 
   test('BigO is inert under evaluate', () => {
@@ -361,9 +353,9 @@ describe('BigO under numeric evaluation', () => {
 //
 
 describe('LaTeX — BigO and Series notation', () => {
-  test('BigO serializes as O\\left(...\\right)', () => {
+  test('BigO serializes as \\mathcal{O}\\left(...\\right)', () => {
     expect(ce.function('BigO', [ce.parse('x^7')]).latex).toBe(
-      'O\\left(x^7\\right)'
+      '\\mathcal{O}\\left(x^7\\right)'
     );
   });
 
@@ -433,7 +425,7 @@ describe('Series — order cap', () => {
 describe('series display order', () => {
   test('sin x: ascending degree, O(x^7) last', () => {
     expect(series('\\sin x').latex).toBe(
-      'x-\\frac{x^3}{6}+\\frac{x^5}{120}+O\\left(x^7\\right)'
+      'x-\\frac{x^3}{6}+\\frac{x^5}{120}+\\mathcal{O}\\left(x^7\\right)'
     );
   });
 
@@ -441,7 +433,7 @@ describe('series display order', () => {
     const latex = series('\\sqrt{1+x}', '0', 3).latex;
     expect(latex.startsWith('1+\\frac{x}{2}')).toBe(true);
     expect(latex).toBe(
-      '1+\\frac{x}{2}-\\frac{x^2}{8}+\\frac{x^3}{16}+O\\left(x^4\\right)'
+      '1+\\frac{x}{2}-\\frac{x^2}{8}+\\frac{x^3}{16}+\\mathcal{O}\\left(x^4\\right)'
     );
   });
 
@@ -449,7 +441,7 @@ describe('series display order', () => {
     const latex = series('\\arctan x', '+\\infty').latex;
     expect(latex.startsWith('\\frac{\\pi}{2}-\\frac{1}{x}')).toBe(true);
     expect(latex).toBe(
-      '\\frac{\\pi}{2}-\\frac{1}{x}+\\frac{1}{3x^3}-\\frac{1}{5x^5}+O\\left(\\frac{1}{x^7}\\right)'
+      '\\frac{\\pi}{2}-\\frac{1}{x}+\\frac{1}{3x^3}-\\frac{1}{5x^5}+\\mathcal{O}\\left(\\frac{1}{x^7}\\right)'
     );
   });
 
@@ -483,7 +475,9 @@ function seriesResidue(fLatex: string, x0Latex: string): Expression {
   const p = ce.parse(x0Latex);
   const g = ce.function('Multiply', [ce.symbol('x').sub(p), ce.parse(fLatex)]);
   const s = ce
-    .function('Normal', [ce.function('Series', [g, ce.symbol('x'), p, ce.Zero])])
+    .function('Normal', [
+      ce.function('Series', [g, ce.symbol('x'), p, ce.Zero]),
+    ])
     .evaluate();
   return s.subs({ x: p }).evaluate();
 }
@@ -509,19 +503,21 @@ function expectNumericNearPole(
 describe('Series — Laurent expansions at poles (§6)', () => {
   test('1/sin x = 1/x + x/6 + 7x³/360 + …', () => {
     expect(series('\\frac{1}{\\sin x}').latex).toBe(
-      '\\frac{1}{x}+\\frac{x}{6}+\\frac{7x^3}{360}+\\frac{31x^5}{15\\,120}+O\\left(x^7\\right)'
+      '\\frac{1}{x}+\\frac{x}{6}+\\frac{7x^3}{360}+\\frac{31x^5}{15\\,120}+\\mathcal{O}\\left(x^7\\right)'
     );
   });
 
   test('cot x = 1/x − x/3 − x³/45 + O(x⁵)', () => {
     expect(series('\\cot x', '0', 3).latex).toBe(
-      '\\frac{1}{x}-\\frac{x}{3}-\\frac{x^3}{45}+O\\left(x^5\\right)'
+      '\\frac{1}{x}-\\frac{x}{3}-\\frac{x^3}{45}+\\mathcal{O}\\left(x^5\\right)'
     );
   });
 
   test('1/(x²(1−x)) = x⁻² + x⁻¹ + 1 + x + …', () => {
     const p = normal('\\frac{1}{x^2(1-x)}');
-    const expected = ce.parse('x^{-2} + x^{-1} + 1 + x + x^2 + x^3 + x^4 + x^5');
+    const expected = ce.parse(
+      'x^{-2} + x^{-1} + 1 + x + x^2 + x^3 + x^4 + x^5'
+    );
     expect(p.sub(expected).simplify().isSame(0)).toBe(true);
   });
 
@@ -606,7 +602,7 @@ describe('Series — Laurent expansions at poles (§6)', () => {
     // Before, the expansion stopped at the constant term with `O(x−1)` at
     // every order.
     expect(series('\\zeta(x)', '1', 3).latex).toBe(
-      '\\frac{1}{x-1}+\\operatorname{EulerGamma}-(x-1)\\mathrm{StieltjesGamma}(1)+\\frac{1}{2}\\mathrm{StieltjesGamma}(2)(x-1)^2-\\frac{1}{6}\\mathrm{StieltjesGamma}(3)(x-1)^3+O\\left((x-1)^4\\right)'
+      '\\frac{1}{x-1}+\\operatorname{EulerGamma}-(x-1)\\mathrm{StieltjesGamma}(1)+\\frac{1}{2}\\mathrm{StieltjesGamma}(2)(x-1)^2-\\frac{1}{6}\\mathrm{StieltjesGamma}(3)(x-1)^3+\\mathcal{O}\\left((x-1)^4\\right)'
     );
     expect(seriesResidue('\\zeta(x)', '1').isSame(1)).toBe(true);
 
@@ -659,7 +655,7 @@ describe('Series — Laurent expansions at poles (§6)', () => {
       .evaluate();
     const expected = c31.mul(ce.parse('(x-1)^{31}'));
     expect(s.ops!.some((term) => term.isSame(expected))).toBe(true);
-    expect(s.latex).toContain('O\\left((x-1)^{32}\\right)');
+    expect(s.latex).toContain('\\mathcal{O}\\left((x-1)^{32}\\right)');
     expect(ce.function('StieltjesGamma', [ce.number(31)]).N().operator).toBe(
       'StieltjesGamma'
     );
@@ -667,16 +663,10 @@ describe('Series — Laurent expansions at poles (§6)', () => {
 
   test('pole at +∞: x²/(x−1) = x + 1 + 1/x + 1/x² + …', () => {
     expect(series('\\frac{x^2}{x-1}', '+\\infty').latex).toBe(
-      'x+1+\\frac{1}{x}+\\frac{1}{x^2}+\\frac{1}{x^3}+\\frac{1}{x^4}+\\frac{1}{x^5}+O\\left(\\frac{1}{x^6}\\right)'
+      'x+1+\\frac{1}{x}+\\frac{1}{x^2}+\\frac{1}{x^3}+\\frac{1}{x^4}+\\frac{1}{x^5}+\\mathcal{O}\\left(\\frac{1}{x^6}\\right)'
     );
     const p = normal('\\frac{x^2}{x-1}', '+\\infty');
-    expectNumericNearPole(
-      p,
-      (x) => (x * x) / (x - 1),
-      0,
-      [8, 10, 20],
-      1e-4
-    );
+    expectNumericNearPole(p, (x) => (x * x) / (x - 1), 0, [8, 10, 20], 1e-4);
   });
 });
 
@@ -731,9 +721,11 @@ describe('Series — Laurent numeric equivalence and N()', () => {
   });
 
   test('after Normal, a Laurent series has a real .N()', () => {
-    expect(normal('\\frac{1}{\\sin x}').subs({ x: ce.number(0.3) }).N().isNaN).not.toBe(
-      true
-    );
+    expect(
+      normal('\\frac{1}{\\sin x}')
+        .subs({ x: ce.number(0.3) })
+        .N().isNaN
+    ).not.toBe(true);
   });
 });
 
@@ -803,7 +795,7 @@ describe('Series — Puiseux expansions (§7)', () => {
     // Cross-checked against SymPy: 1 - x/2 + x**2/24 - x**3/720 + O(x**4).
     // A composition with a Puiseux argument that collapses to integer powers.
     expect(series('\\cos(\\sqrt{x})', '0', 3).latex).toBe(
-      '1-\\frac{x}{2}+\\frac{x^2}{24}-\\frac{x^3}{720}+O\\left(x^4\\right)'
+      '1-\\frac{x}{2}+\\frac{x^2}{24}-\\frac{x^3}{720}+\\mathcal{O}\\left(x^4\\right)'
     );
   });
 
@@ -889,14 +881,14 @@ describe('Series — log-aware expansions (§8)', () => {
   test('ln(sin x) = ln x − x²/6 − x⁴/180 + O(x⁶)', () => {
     // Cross-checked against SymPy: log(x) - x**2/6 - x**4/180 + O(x**6).
     expect(series('\\ln(\\sin x)').latex).toBe(
-      '\\ln(x)-\\frac{x^2}{6}-\\frac{x^4}{180}+O\\left(x^6\\right)'
+      '\\ln(x)-\\frac{x^2}{6}-\\frac{x^4}{180}+\\mathcal{O}\\left(x^6\\right)'
     );
   });
 
   test('ln(tan x) = ln x + x²/3 + 7x⁴/90 + O(x⁶)', () => {
     // Cross-checked against SymPy: log(x) + x**2/3 + 7*x**4/90 + O(x**6).
     expect(series('\\ln(\\tan x)').latex).toBe(
-      '\\ln(x)+\\frac{x^2}{3}+\\frac{7x^4}{90}+O\\left(x^6\\right)'
+      '\\ln(x)+\\frac{x^2}{3}+\\frac{7x^4}{90}+\\mathcal{O}\\left(x^6\\right)'
     );
   });
 
@@ -919,14 +911,14 @@ describe('Series — log-aware expansions (§8)', () => {
 
   test('Log(x, 2) = ln x / ln 2', () => {
     expect(series('\\log_2(x)').latex).toBe(
-      '\\frac{\\ln(x)}{\\ln(2)}+O\\left(x^7\\right)'
+      '\\frac{\\ln(x)}{\\ln(2)}+\\mathcal{O}\\left(x^7\\right)'
     );
   });
 
   test('ln(x(1+x)) = ln x + x − x²/2 + x³/3 − x⁴/4 + O(x⁵)', () => {
     // Cross-checked against SymPy: log(x) + x - x**2/2 + x**3/3 - x**4/4.
     expect(series('\\ln(x(1+x))', '0', 4).latex).toBe(
-      '\\ln(x)+x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\frac{x^4}{4}+O\\left(x^5\\right)'
+      '\\ln(x)+x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\frac{x^4}{4}+\\mathcal{O}\\left(x^5\\right)'
     );
   });
 
@@ -978,7 +970,7 @@ describe('Series — logarithms at ±∞', () => {
     // 2 ln x + ln(1 + 1/x) = 2 ln x + Σ (−1)^{k+1}/(k·x^k).
     expect(series('\\ln(x^2+x)', '+\\infty').latex).toBe(
       '2\\ln(x)+\\frac{1}{x}-\\frac{1}{2x^2}+\\frac{1}{3x^3}-\\frac{1}{4x^4}' +
-        '+\\frac{1}{5x^5}+O\\left(\\frac{1}{x^6}\\right)'
+        '+\\frac{1}{5x^5}+\\mathcal{O}\\left(\\frac{1}{x^6}\\right)'
     );
     const p = normal('\\ln(x^2+x)', '+\\infty', 2);
     const approx = p.subs({ x: ce.number(50) }).N().re;
@@ -1006,15 +998,15 @@ describe('Series — exact expansions drop the BigO remainder', () => {
   });
 
   test('1/sin x keeps its BigO (not exact)', () => {
-    expect(series('\\frac{1}{\\sin x}').latex).toContain('O\\left(');
+    expect(series('\\frac{1}{\\sin x}').latex).toContain('\\mathcal{O}\\left(');
   });
 
   test('ζ(x) at 1 keeps its BigO (the next Stieltjes coefficient is nonzero)', () => {
-    expect(series('\\zeta(x)', '1').latex).toContain('O\\left(');
+    expect(series('\\zeta(x)', '1').latex).toContain('\\mathcal{O}\\left(');
   });
 
   test('Γ(x) at 0 keeps its BigO (not exact)', () => {
-    expect(series('\\Gamma(x)', '0').latex).toContain('O\\left(');
+    expect(series('\\Gamma(x)', '0').latex).toContain('\\mathcal{O}\\left(');
   });
 });
 
@@ -1027,7 +1019,7 @@ describe('Series — GammaLn Stirling asymptotics', () => {
     // Cross-checked against SymPy sp.loggamma series at oo.
     expect(series('\\operatorname{GammaLn}(x)', '+\\infty').latex).toBe(
       'x\\times(\\ln(x)-1)-\\frac{\\ln(x)}{2}+\\frac{\\ln(2\\pi)}{2}' +
-        '+\\frac{1}{12x}-\\frac{1}{360x^3}+O\\left(\\frac{1}{x^5}\\right)'
+        '+\\frac{1}{12x}-\\frac{1}{360x^3}+\\mathcal{O}\\left(\\frac{1}{x^5}\\right)'
     );
     const p = normal('\\operatorname{GammaLn}(x)', '+\\infty');
     for (const xv of [10, 20]) {

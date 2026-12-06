@@ -178,7 +178,8 @@ function canonicalShortCircuit(
         args,
         opDef.signature.type,
         false,
-        // `broadcastable: true` — every position threads element-wise.
+        // Every parameter is `broadcastable<T>`: every position threads
+        // element-wise.
         true,
         (i) => opDef.stripsMissingAt(i)
       );

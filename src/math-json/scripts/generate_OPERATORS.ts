@@ -193,13 +193,12 @@ function buildPayload() {
         commutative: Boolean(def.commutative),
         idempotent: Boolean(def.idempotent),
         lazy: Boolean(def.lazy),
-        // The flag of the boxed definition: set, or derived from a parameter
-        // declared `broadcastable<T>` (`unwrapBroadcastableParams`).
+        // A parameter of the signature is declared `broadcastable<T>`
+        // (`unwrapBroadcastableParams`).
         broadcastable:
-          Boolean(def.broadcastable) ||
-          (typeof def.signature === 'string' &&
-            def.signature.includes('broadcastable<') &&
-            unwrapBroadcastableParams(parseType(def.signature)) !== undefined),
+          typeof def.signature === 'string' &&
+          def.signature.includes('broadcastable<') &&
+          unwrapBroadcastableParams(parseType(def.signature)) !== undefined,
       };
 
       const description = asDescription(def);

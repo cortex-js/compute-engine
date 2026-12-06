@@ -1474,11 +1474,10 @@ function installClauseList(
     // of a lone clause, whose every parameter is `broadcastable<T>` with a
     // `T` that holds no list and no tuple. Each element then selects its
     // clause. A hold or binder definition never maps.
-    broadcastable:
+    _mapsEveryOperand:
       !hold &&
       bindPositions.length === 0 &&
       signatureMapsEveryPositionToCells(signature),
-    _derivedBroadcastable: true,
     evaluate: selectingEvaluate(ce, id, frozen, hold, attrs),
   };
 

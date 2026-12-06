@@ -752,7 +752,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'Mean([(1, 2), (3, 6)])  // (2, 4)',
       ],
       complexity: 1200,
-      broadcastable: false,
       signature:
         '((collection<number> | number | distribution | collection<tuple>)+) -> number | tuple',
       parameters: [
@@ -859,7 +858,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
 
     Median: {
       complexity: 1200,
-      broadcastable: false,
       signature:
         '((collection<number> | number)+) -> real | signed_infinity | nan',
       parameters: [
@@ -940,7 +938,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'Variance(PoissonDistribution(3))  // 3',
       ],
       complexity: 1200,
-      broadcastable: false,
       signature:
         '((collection<number> | number | distribution)+) -> real<0..> | nan',
       parameters: [
@@ -1034,7 +1031,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       description: 'Population variance of a collection of numbers.',
       examples: ['PopulationVariance([1, 2, 3, 4])  // 5/4'],
       complexity: 1200,
-      broadcastable: false,
       signature: '((collection<number> | number)+) -> real<0..> | nan',
       parameters: [
         {
@@ -1118,7 +1114,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
 
     StandardDeviation: {
       complexity: 1200,
-      broadcastable: false,
       description: 'Sample Standard Deviation of a collection of numbers.',
       examples: [
         'StandardDeviation([1, 3, 5])  // 2',
@@ -1225,7 +1220,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
 
     PopulationStandardDeviation: {
       complexity: 1200,
-      broadcastable: false,
       description: 'Population Standard Deviation of a collection of numbers.',
       examples: ['PopulationStandardDeviation([2, 4, 4, 4, 5, 5, 7, 9])  // 2'],
       signature: '((collection<number> | number)+) -> real<0..> | nan',
@@ -1327,7 +1321,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       complexity: 1200,
-      broadcastable: false,
       signature: '((collection<number> | number)+) -> real | nan',
       // Complex data is REJECTED here (`nonRealUnivariateError`) and a
       // non-numeric datum with it (`collectData`); an `Error(...)` has a type
@@ -1380,7 +1373,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       description: 'Skewness of a collection of numbers.',
       examples: ['Skewness([1, 2, 3, 10])  // 18/25 sqrt(2)'],
       complexity: 1200,
-      broadcastable: false,
       signature: '((collection<number> | number)+) -> real | nan',
       parameters: [
         {
@@ -1440,7 +1432,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       examples: ['Mode([1, 2, 2, 3])  // 2'],
       description: 'Most frequently occurring value in a collection.',
       complexity: 1200,
-      broadcastable: false,
       signature:
         '((collection<number> | number)+) -> real | signed_infinity | nan',
       parameters: [
@@ -1504,7 +1495,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'sample size is odd.',
       keywords: ['percentile'],
       complexity: 1200,
-      broadcastable: false,
       // Each component carries the same claim `Median` does, for the same
       // reasons: it IS a median, of the sample or of one of its halves. Real
       // for ordinary data, infinite for infinite data
@@ -1597,7 +1587,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       complexity: 1200,
-      broadcastable: false,
       signature: '((collection<number> | number)+) -> real<0..> | +oo | nan',
       // Complex data is REJECTED here (`nonRealUnivariateError`) and a
       // non-numeric datum with it (`collectData`); an `Error(...)` has a type
@@ -1860,7 +1849,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
       },
       complexity: 1200,
-      broadcastable: false,
       signature:
         '(xs: collection<number | tuple>, ys: (collection<number>)?) -> real | nan',
       // A data-consuming aggregate (§3.C). The `nan` arm is the codomain
@@ -1898,7 +1886,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'PopulationCovariance([(1, 2), (2, 4), (3, 7)])  // 5/3',
       ],
       complexity: 1200,
-      broadcastable: false,
       signature:
         '(xs: collection<number | tuple>, ys: (collection<number>)?) -> real | nan',
       parameters: {
@@ -1958,7 +1945,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
       },
       complexity: 1200,
-      broadcastable: false,
       signature:
         '(xs: collection<number | tuple>, ys: (collection<number>)?) -> real<-1..1> | nan',
       // Pearson's r lies in [−1, 1], and the kernel keeps it there at every
@@ -2008,7 +1994,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'standard errors of the coefficients, fit the line with ' +
         '`FindFit(data, a x + b, [a, b], [x])`.',
       complexity: 1200,
-      broadcastable: false,
       examples: [
         'LinearRegression([1, 2, 3], [2, 4, 7])  // (-2/3, 5/2)',
         'LinearRegression([1, 2, 3], [2, 4, 7], x)  // 5/2 x - 2/3',
@@ -2040,7 +2025,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'ascending coefficient List(c0, …, c_deg), or the fitted expression ' +
         'if a trailing variable symbol is given.',
       complexity: 1200,
-      broadcastable: false,
       examples: [
         'PolynomialFit([0, 1, 2, 3], [1, 2, 5, 10], 2)  // [1, 0, 1]',
         'PolynomialFit([0, 1, 2, 3], [1, 2, 5, 10], 2, x)  // x^2 + 1',
@@ -2123,7 +2107,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'every 8 ms, and it keeps the limit of a `withTimeLimit` span that ' +
         'encloses the call.',
       complexity: 1200,
-      broadcastable: false,
       // Hold the arguments: a parameter symbol may carry a seeded document
       // value that must NOT be substituted before the fit (model/params/vars
       // stay held; the data operand is evaluated inside the handler).

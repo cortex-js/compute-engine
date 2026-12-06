@@ -1,5 +1,5 @@
 import type { Expression } from '../../../src/compute-engine';
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine, mapsEveryOperand } from '../../../src/compute-engine';
 
 // The integer functions of number theory and combinatorics (`NthPrime`,
 // `Totient`, `Fibonacci`, `Binomial`, the figurate predicates, …), the
@@ -251,7 +251,7 @@ describe('operators that are deliberately not flagged', () => {
     // the prime mark applied to a list and stays as it is. The nth prime is
     // `NthPrime`.
     const expr = ce.box(['Prime', ['List', 1, 2, 3]]);
-    expect(expr.operatorDefinition?.broadcastable).toBe(false);
+    expect(mapsEveryOperand(expr.operatorDefinition)).toBe(false);
     expect(expr.evaluate().json).toEqual(['Prime', ['List', 1, 2, 3]]);
   });
 

@@ -100,11 +100,16 @@ describe('compile: inherit', () => {
     expect(patched.code).not.toContain('beta');
   });
 
-  test('the other kinds of patch of a definition are kept: a changed flag declines', () => {
+  test('the other kinds of patch of a definition are kept: a new `evaluateAsync` declines', () => {
     const ce = engine();
+    const evaluate = betaWithPoles(ce);
     ce.declare(
       'Beta',
-      { evaluate: betaWithPoles(ce), compile: 'inherit', broadcastable: false },
+      {
+        evaluate,
+        compile: 'inherit',
+        evaluateAsync: async (ops, options) => evaluate(ops, options as never),
+      },
       { extend: true }
     );
     expect(code(ce, ['Beta', 's', 'a']).hostCalls).toEqual(['Beta']);

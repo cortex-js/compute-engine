@@ -1188,28 +1188,19 @@ describe('A TYPE VARIABLE WHOSE BOUND RESTRICTS THE VALUES', () => {
     // A broadcastable function maps over a list operand, so `T` denotes one
     // element. Binding `T` to the whole list made the result lift add a
     // second list level that the value does not have.
-    // The flag binds `T` to the element; a `broadcastable<T>` parameter
-    // binds it to the bound, a type that the value's type does not match.
-    // This test pins the flag's route, so it keeps the deprecated flag and
-    // silences its warning.
+    // The `broadcastable` flag of a library operator binds `T` to the
+    // element: `Remainder` is `(T, T) -> T where T: number` with the flag.
     const ce = scopedEngine;
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    ce.declare('g', {
-      signature: '(x: T) -> T where T: real<0..10>',
-      broadcastable: true,
-      evaluate: (ops) => ops[0],
-    });
-    warn.mockRestore();
     for (const arg of [
-      ['List', 1, 2],
-      ['List', ['List', 1, 2]],
+      ['List', 7, 8],
+      ['List', ['List', 7, 8]],
     ]) {
-      const expr = ce.box(['g', arg]);
+      const expr = ce.box(['Remainder', arg, 3]);
       expect(expr.isValid).toBe(true);
       const value = expr.evaluate();
       expect(expr.type.toString()).toBe(value.type.toString());
     }
-    expect(ce.box(['g', ['List', 1, 2]]).type.toString()).toBe(
+    expect(ce.box(['Remainder', ['List', 7, 8], 3]).type.toString()).toBe(
       'vector<integer^2>'
     );
   });

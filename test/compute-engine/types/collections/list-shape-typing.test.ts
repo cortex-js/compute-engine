@@ -330,23 +330,15 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
 
   test('a UNION-typed operand also takes the wrapper answer', () => {
     // Same re-ruling: a declared `list<integer> | matrix<integer>` operand at
-    // `(T) -> T where T` binds `T` to the union's ELEMENT (`integer` on
+    // `(T, T) -> T where T: number` binds `T` to the union's ELEMENT (`integer` on
     // both arms), and a broadcast over arms of different ranks is a numeric
     // array of any rank, `tensor<integer>`. Again the ground reading, and
     // again sound.
     const eng = scopedEngine;
     eng.declare('lu57', 'list<integer> | matrix<integer>');
-    // The flag maps every leaf; a `broadcastable<T>` parameter with an
-    // unbounded `T` maps one rank. This test pins the flag's route, so it
-    // keeps the deprecated flag and silences its warning.
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    eng.declare('echoU57', {
-      signature: '(T) -> T where T',
-      broadcastable: true,
-      evaluate: (ops) => ops[0],
-    } as any);
-    warn.mockRestore();
-    const e = eng.box(['echoU57', 'lu57']);
+    // The `broadcastable` flag of a library operator maps every leaf:
+    // `Remainder` is `(T, T) -> T where T: number` with the flag.
+    const e = eng.box(['Remainder', 'lu57', 7]);
     expect(e.type.toString()).toBe('tensor<integer>');
     expect(e.evaluate().type.matches(e.type.toString())).toBe(true);
     // `Remainder(M, 7)` no longer widens to a union at all: element-binding

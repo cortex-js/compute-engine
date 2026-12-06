@@ -7114,7 +7114,6 @@ volumes
     Derivative: {
       description: 'Derivative operator that returns a derivative function.',
       keywords: ['differentiate', 'differentiation'],
-      broadcastable: false,
 
       lazy: true,
       // The order argument is a multi-index: one differentiation order per
@@ -7650,7 +7649,6 @@ volumes
         'derivative',
         'partial derivative',
       ],
-      broadcastable: false,
 
       // The differentiation variables are operands 1..n. They used to be bound
       // wherever the CALLER had them — this operator's scope was minted and
@@ -8035,7 +8033,6 @@ volumes
         'ND(G, 1) is cos(1).',
       ],
       examples: ['ND(Sin(x), 1)', 'ND(x => x^3, 2)'],
-      broadcastable: false,
       lazy: true,
       signature: '(function, at:number) -> number | tuple | list<number>',
       parameters: [
@@ -8155,7 +8152,6 @@ volumes
         'JacobianMatrix(x^2 * y, [x, y])',
       ],
       keywords: ['jacobian', 'gradient', 'derivative', 'partial derivative'],
-      broadcastable: false,
 
       // Hold the operands. The variable list must NOT be evaluated: a symbol
       // carrying a value (`x := 5`) would be replaced by that value, leaving
@@ -8327,7 +8323,6 @@ volumes
       description:
         'Closed-path integral. Evaluates supported explicit contours by the residue theorem.',
       keywords: ['contour integral', 'closed integral', 'line integral'],
-      broadcastable: false,
 
       lazy: true,
       // The variable of the limits is bound by the integral, as in
@@ -8462,7 +8457,6 @@ volumes
       description:
         'Symbolic integral over an explicit closed contour or the real line (`RealLineContour`), using the residue theorem.',
       keywords: ['residue theorem', 'contour integral'],
-      broadcastable: false,
       lazy: true,
       // The variable (operand 1) is bound by the integral.
       operands: operandRolesFrom([RAW_ROLE, BOUND_ROLE], RAW_ROLE),
@@ -8508,7 +8502,6 @@ volumes
         'definite integral',
       ],
       wikidata: 'Q80091',
-      broadcastable: false,
       // Its Monte-Carlo fallback samples through a derived sub-stream, so it
       // READS the ambient `WithRandomSeed` frame while consuming none of its
       // indices. Not `drawsRandom` (that would shift every sibling draw), but
@@ -10573,7 +10566,6 @@ volumes
 
     NIntegrate: {
       description: 'Numerical approximation of a definite integral.',
-      broadcastable: false,
       // Its Monte-Carlo fallback samples through a derived sub-stream, so it
       // READS the ambient `WithRandomSeed` frame while consuming none of its
       // indices. Not `drawsRandom` (that would shift every sibling draw), but
@@ -10750,7 +10742,6 @@ volumes
         'DSolve([D(y(x), x) == y(x), y(0) == 2], y, x)',
         'DSolve(D(y(x), x, x) == -y(x), y, x)',
       ],
-      broadcastable: false,
       lazy: true,
       signature:
         '(equation: expression, dependent: symbol, variable: symbol) -> expression',
@@ -10807,7 +10798,6 @@ volumes
         'RSolve([a(n + 1) == 2 * a(n), a(0) == 3], a, n)',
         'RSolve(a(n + 2) == a(n + 1) + a(n), a, n)',
       ],
-      broadcastable: false,
       lazy: true,
       signature:
         '(equation: expression, dependent: symbol, index: symbol) -> expression',
@@ -10853,7 +10843,6 @@ volumes
     NDSolve: {
       description: 'Numerical differential equation solver.',
       examples: ['NDSolve(D(y(x), x) == y(x), y, (x, 0, 1), 1, 4)'],
-      broadcastable: false,
       lazy: true,
       signature:
         '(equation: expression, dependent: symbol, limits:(tuple|symbol), initial: number, steps: number?) -> list',
@@ -10914,7 +10903,6 @@ volumes
         'wrapping an `InterpolatingFunction`), usable at any point of the ' +
         'integration interval. Same arguments as `NDSolve`, without the ' +
         'sample count.',
-      broadcastable: false,
       lazy: true,
       // The ODE's independent variable is this operator's BOUND variable, and
       // it is carried by the `Limits` operand (operand 2) — a position the
@@ -10973,7 +10961,6 @@ volumes
         'per-step coefficient table; applied to a number, it evaluates the ' +
         'solution there (clamping to the covered interval outside it). ' +
         'Stays symbolic for a non-numeric argument.',
-      broadcastable: false,
       lazy: true,
       signature: '(list<any>, number?) -> number',
       examples: ['InterpolatingFunction([[0, 1, 1, 2, 0, 0, 0]], 0.5)'],
@@ -11014,7 +11001,6 @@ volumes
     Limits: {
       description: 'Limits of a function',
       complexity: 5000,
-      broadcastable: false,
 
       lazy: true,
       signature:
@@ -11047,7 +11033,6 @@ volumes
         'Limit(1/x, 0, -1)',
       ],
       complexity: 5000,
-      broadcastable: false,
 
       lazy: true,
       signature: '(function, point:number, direction:number?) -> number',
@@ -11255,7 +11240,6 @@ volumes
       description:
         'Residue of a function at a point (the coefficient of (x-a)⁻¹ in its Laurent expansion)',
       complexity: 5000,
-      broadcastable: false,
 
       lazy: true,
       signature: '(expression, variable:symbol, point:value) -> number',
@@ -11294,7 +11278,6 @@ volumes
       ],
       examples: ['NLimit((1 + 1/x)^x, Infinity)', 'NLimit(Abs(x)/x, 0, -1)'],
       complexity: 5000,
-      broadcastable: false,
 
       lazy: true,
       signature: '(function, point:number, direction:number?) -> number',
@@ -11369,7 +11352,6 @@ volumes
         'points. Only essential singularities, irrational exponents, and ' +
         'nested/reciprocal logarithms are left unevaluated.',
       examples: ['Series(Sin(x), x)'],
-      broadcastable: false,
       lazy: true,
       // The expansion variable is this operator's BOUND variable: operand 1.
       // The framework declares it in this node's own scope before the handler
@@ -11495,7 +11477,6 @@ volumes
         '(.N()) keeps the term and approximates its operand. Strip it ' +
         'with Normal.',
       examples: ['N(x / 3 + BigO(x^2))', 'Normal(1 + x + BigO(x^2))'],
-      broadcastable: false,
       signature: '(value) -> number',
       parameters: [
         {
@@ -11516,7 +11497,6 @@ volumes
         'Strip Big-O remainder terms from a series, yielding the truncated ' +
         'polynomial.',
       examples: ['Normal(Series(Sin(x), x))'],
-      broadcastable: false,
       signature: '(value) -> value',
       parameters: [
         {
