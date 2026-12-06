@@ -323,3 +323,207 @@ describe('A BINDER THAT CANNOT BE RENAMED BEFORE IT RUNS', () => {
     ]);
   });
 });
+
+// CE-2505: the variable of a `D`, `Series` or indefinite `Integrate` is free
+// for `subs()`: the value of the node is a function of it, and `subs()`
+// replaces it at a point. A binder above the node that binds the name of a
+// free name of the replacement captures that name, so `subs()` renames the
+// binder. The rename also renames the variable of a nested node that is the
+// renamed name, because that node's value is a function of the renamed
+// parameter.
+
+describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => {
+  test('the variable of D is replaced by the name of the parameter', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const f = ce
+      .box(['Function', ['D', ['Multiply', 'x', ['Power', 'y', 2]], 'y'], 'x'])
+      .subs({ y: 'x' });
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'EvaluateAt',
+          [
+            'Function',
+            ['Block', ['D', ['Multiply', 'x_1', ['Power', 'y', 2]], 'y']],
+            'y',
+          ],
+          'x',
+        ],
+      ],
+      'x_1',
+    ]);
+    // 2·x·y at x = 2, y = 5
+    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('20');
+  });
+
+  test('a variable of D is the parameter that is renamed', () => {
+    const ce = new ComputeEngine();
+    const d = ce.box([
+      'D',
+      ['Multiply', ['Power', 'x', 2], ['Power', 'y', 3]],
+      'x',
+      'y',
+    ]);
+    // ∂²(x²y³)/∂x∂y = 6xy², at x = 2: 12y², at y = x: 12x²
+    expect(d.subs({ x: 2 }).subs({ y: 'x' }).evaluate().toString()).toBe(
+      '12x^2'
+    );
+    expect(d.subs({ x: 2, y: 'x' }).evaluate().toString()).toBe('12x^2');
+  });
+
+  test('a function literal with both variables of D', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const f = ce
+      .box([
+        'Function',
+        ['D', ['Multiply', ['Power', 'x', 2], ['Power', 'y', 3]], 'x', 'y'],
+        'x',
+      ])
+      .subs({ y: 'x' });
+    // 6xy² at x = 2, y = 5
+    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('300');
+  });
+
+  test('the variable of an indefinite Integrate', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const f = ce
+      .box(['Function', ['Integrate', ['Multiply', 'x', 'y'], 'y'], 'x'])
+      .subs({ y: 'x' });
+    // x·y²/2 at x = 2, y = 5
+    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('25');
+  });
+
+  test('an indefinite limit that takes a parameter of the integrand', () => {
+    const ce = new ComputeEngine();
+    const f = ce
+      .box([
+        'Function',
+        [
+          'Add',
+          'z',
+          [
+            'Integrate',
+            ['Function', ['Multiply', ['Power', 'x', 2], 'y'], 'x', 'y'],
+            ['Limits', 'y', 0, 1],
+            ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+          ],
+        ],
+        'x',
+      ])
+      .subs({ z: 'x' });
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Add',
+          'x',
+          [
+            'Integrate',
+            [
+              'Function',
+              ['Block', ['Multiply', 'y', ['Power', 'x_1', 2]]],
+              'x_1',
+              'y',
+            ],
+            ['Limits', 'y', 0, 1],
+            ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+          ],
+        ],
+      ],
+      'x_1',
+    ]);
+    // the outer x, plus x_1³/6 at x_1 = 2
+    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('x + 4/3');
+  });
+
+  test('the expansion variable of Series', () => {
+    const ce = new ComputeEngine();
+    const f = ce
+      .box([
+        'Function',
+        ['Series', ['Multiply', 'x', ['Exp', 'y']], 'y', 0, 2],
+        'x',
+      ])
+      .subs({ y: 'x' });
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'EvaluateAt',
+          [
+            'Function',
+            [
+              'Block',
+              [
+                'Series',
+                ['Multiply', 'x_1', ['Power', 'ExponentialE', 'y']],
+                'y',
+                0,
+                2,
+              ],
+            ],
+            'y',
+          ],
+          'x',
+        ],
+      ],
+      'x_1',
+    ]);
+  });
+
+  test('a Sum whose index is the replacement', () => {
+    const ce = new ComputeEngine();
+    ce.assign('k', 5);
+    const s = ce
+      .box([
+        'Sum',
+        ['D', ['Multiply', 'k', ['Power', 'y', 2]], 'y'],
+        ['Limits', 'k', 1, 3],
+      ])
+      .subs({ y: 'k' });
+    // Σ 2·k·y for k = 1..3, at y = 5
+    expect(s.evaluate().toString()).toBe('60');
+  });
+
+  test('a raw function literal', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const f = ce
+      .box(
+        ['Function', ['D', ['Multiply', 'x', ['Power', 'y', 2]], 'y'], 'x'],
+        { form: 'raw' }
+      )
+      .subs({ y: 'x' });
+    expect(ce.box(['Apply', f.canonical, 2]).evaluate().toString()).toBe('20');
+  });
+
+  test('a nested binder of the same name keeps the variable', () => {
+    const ce = new ComputeEngine();
+    const f = ce
+      .box([
+        'Function',
+        ['Function', ['D', ['Multiply', 'x', ['Power', 'y', 2]], 'y'], 'y'],
+        'x',
+      ])
+      .subs({ y: 'x' });
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Function',
+          ['Block', ['D', ['Multiply', 'x', ['Power', 'y', 2]], 'y']],
+          'y',
+        ],
+      ],
+      'x',
+    ]);
+  });
+});

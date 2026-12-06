@@ -6559,8 +6559,18 @@ const SUBSTITUTES = { substitutes: true };
  * An occurrence bound to such a binding that is also below a real binder of
  * its name is then counted as free too. That can only cause a rename that is
  * not necessary, never a capture.
+ *
+ * With `pointVariables` set, a variable of a `D`, `Series` or indefinite
+ * `Integrate` node (`pointVariableNames()`) that no binder above the node
+ * binds is free too, as `subs()` reads it: the value of the node is a
+ * function of the variable. The occurrences of the variable in the operands
+ * of the node are still bound by the node.
  */
-function freeNamesOf(expr: Expression, operators = true): ReadonlySet<string> {
+function freeNamesOf(
+  expr: Expression,
+  operators = true,
+  pointVariables = false
+): ReadonlySet<string> {
   const names = new Set<string>();
   const placeholders = placeholderBindings(expr);
   const isFree = (
@@ -6585,7 +6595,14 @@ function freeNamesOf(expr: Expression, operators = true): ReadonlySet<string> {
       if (operators && isFree(app.operator, app.valueDefinition, shadowed))
         names.add(app.operator);
       return undefined;
-    }
+    },
+    pointVariables
+      ? (node, shadowed) => {
+          for (const name of pointVariableNames(node) ?? [])
+            if (shadowed?.has(name) !== true) names.add(name);
+          return undefined;
+        }
+      : undefined
   );
   return names;
 }
@@ -6705,41 +6722,55 @@ export function renameCapturingBinder(
     const used = namesIn([node, ...values]);
     const chosen = new Map<string, string>();
     const renamed = renameBoundVariables(node, names, used, chosen);
-    if (!readsFunctionBody || !isFunction(renamed)) return renamed;
-    // `subs()` reads a `Function` literal operand of a node with index
-    // variables (the integrand of a definite `Integrate`) by its body, with
-    // the index variables of the node as the bound names
-    // (`subsBinderView()`, `boxed-function.ts`), and so does the evaluation
-    // of the node: the parameters of the literal and the index variables are
-    // the same variables. The rename above does not enter the literal, which
-    // binds the name again, so each parameter of the literal that is a
-    // renamed name gets the same fresh name too. Without it,
-    // `Integrate(j·x, Limits(x, 0, 1))` with `j` replaced by `x` gave
-    // `Integrate(Function(x·x, x), Limits(x_1, 0, 1))`, whose value is `x²`,
-    // not `x/2`.
-    let changed = false;
-    const ops = renamed.ops.map((op) => {
-      if (!isFunction(op, 'Function')) return op;
-      const params = boundVariableNames(op).filter((name) =>
-        names.includes(name)
-      );
-      if (params.length === 0) return op;
-      const literal = renameBoundVariables(op, params, used, chosen);
-      if (literal === undefined || literal === op) return op;
-      changed = true;
-      return literal;
-    });
-    if (!changed) return renamed;
-    const ce = node.engine;
-    if (renamed.isCanonical)
-      return ce._fn(renamed.operator, ops, { scope: renamed.localScope });
-    return ce.function(renamed.operator, ops, {
-      form: renamed.isStructural ? 'structural' : 'raw',
-    });
+    if (!readsFunctionBody || renamed === undefined) return renamed;
+    return renameIntegrandParameters(renamed, names, used, chosen);
   } catch (e) {
     if (e instanceof UnavoidableCapture) return undefined;
     throw e;
   }
+}
+
+/**
+ * The node `renamed`, a binder whose bound names `names` were renamed
+ * (`renameBoundVariables`), with each parameter of a `Function` literal
+ * operand that is one of `names` renamed to the same fresh name (`chosen`).
+ *
+ * `subs()` reads a `Function` literal operand of a node with index variables
+ * (the integrand of a definite `Integrate`) by its body, with the index
+ * variables of the node as the bound names (`subsBinderView()`,
+ * `boxed-function.ts`), and so does the evaluation of the node: the
+ * parameters of the literal and the index variables are the same variables.
+ * The rename of the node does not enter the literal, which binds the name
+ * again. Without this step, `Integrate(j·x, Limits(x, 0, 1))` with `j`
+ * replaced by `x` gave `Integrate(Function(x·x, x), Limits(x_1, 0, 1))`,
+ * whose value is `x²`, not `x/2`.
+ */
+function renameIntegrandParameters(
+  renamed: Expression,
+  names: ReadonlyArray<string>,
+  used: Set<string>,
+  chosen: Map<string, string>
+): Expression {
+  if (!isFunction(renamed)) return renamed;
+  let changed = false;
+  const ops = renamed.ops.map((op) => {
+    if (!isFunction(op, 'Function')) return op;
+    const params = boundVariableNames(op).filter((name) =>
+      names.includes(name)
+    );
+    if (params.length === 0) return op;
+    const literal = renameBoundVariables(op, params, used, chosen);
+    if (literal === undefined || literal === op) return op;
+    changed = true;
+    return literal;
+  });
+  if (!changed) return renamed;
+  const ce = renamed.engine;
+  if (renamed.isCanonical)
+    return ce._fn(renamed.operator, ops, { scope: renamed.localScope });
+  return ce.function(renamed.operator, ops, {
+    form: renamed.isStructural ? 'structural' : 'raw',
+  });
 }
 
 /**
@@ -6893,12 +6924,18 @@ export function heldBlockUndecidedLocals(
  * operators of the calls that no binder of `expr` binds. With `operators`
  * set to `false`, the operators of the calls are left out: `subs()`
  * replaces a symbol operand, not the name of a call.
+ *
+ * The variable of a `D`, `Series` or indefinite `Integrate` node is free
+ * too, when no binder above the node binds it: `subs()` replaces it at a
+ * point (`pointEntries()`, `boxed-expression/boxed-function.ts`). So
+ * `Function(D(x·y², y), x)` has the free name `y`, and a replacement of `y`
+ * by `x` renames the parameter `x`.
  */
 export function freeNamesForSubs(
   expr: Expression,
   operators = true
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, operators);
+  return freeNamesOf(expr, operators, true);
 }
 
 /**
@@ -7171,7 +7208,30 @@ function renameBoundVariables(
           form: app.isCanonical ? 'canonical' : 'raw',
         });
       },
-      undefined,
+      // The variable of a nested `D`, `Series` or indefinite `Integrate`
+      // (`pointVariableNames()`) is declared in the scope of that node, but
+      // the value of the node is a function of the renamed name: the node is
+      // renamed with the same fresh name (`chosen`). Without it,
+      // `Function(D(x²y³, x, y), x_1)` was a constant function of `x_1`.
+      // The parameters of the integrand of an `Integrate` are renamed too
+      // (`renameIntegrandParameters`): an indefinite limit that names no
+      // variable takes one of them. The walk visits the result again, so
+      // a result that still has one of these variables would be renamed
+      // again with no end: the rename then declines.
+      (node, shadowed) => {
+        const point = [...(pointVariableNames(node) ?? [])].filter(
+          (name) =>
+            targets.has(name) && shadowed?.has(name) !== true && inScope(name)
+        );
+        if (point.length === 0) return undefined;
+        const renamed = renameBoundVariables(node, point, used, chosen);
+        if (renamed === undefined) throw new UnavoidableCapture();
+        const result = renameIntegrandParameters(renamed, point, used, chosen);
+        const left = pointVariableNames(result);
+        if (point.some((name) => left?.has(name) === true))
+          throw new UnavoidableCapture();
+        return result;
+      },
       renameBinds
     );
 

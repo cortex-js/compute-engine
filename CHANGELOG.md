@@ -155,6 +155,16 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **`subs()` renames a function parameter that would capture the variable of
+  a derivative** (CE-2505). With `x` assigned `5`,
+  `["Function", ["D", ["Multiply", "x", ["Power", "y", 2]], "y"], "x"]` with
+  `y` replaced by `x` gave a function whose value at `2` was `8`; the
+  parameter is now renamed to `x_1`, and the value is `20` (`2·x·y` at
+  `x = 2`, `y = 5`). The same applies to the expansion variable of `Series`
+  and to the variable of an indefinite `Integrate`. `D(x²y³, x, y)` with `x`
+  replaced by `2`, and then `y` replaced by `x`, gave `24x`; it now gives
+  `12x^2`.
+
 - **A function defined as a determinant, applied to a symbol with no value,
   gives the polynomial** (CE-2501). After
   `f(x) := \det\begin{pmatrix}2-x&1\\1&2-x\end{pmatrix}`, `f(y)` gave
