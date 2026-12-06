@@ -157,7 +157,10 @@ host that compares the text must read the code instead.
   This is the value of `id(Integrate(p * x^2))`. A local of the function has a
   value there, so it is not a variable: with `function f(x)`,
   `id(id(Integrate(x^2)))` at `f(5)` gave an integral in `x` and now gives the
-  integral of `25` with no variable, as `id(Integrate(x^2))` does.
+  integral of `25` with no variable, as `id(Integrate(x^2))` does. A shorthand
+  integrand with `_` reads the locals too (CE-2495):
+  `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
+  and now gives `Integrate(Function(2·_1, _1))`.
 
 - **In Epsil, a call of a hold function in the argument of a call of a hold
   function is evaluated when its value has a variable with no value**

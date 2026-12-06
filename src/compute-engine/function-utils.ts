@@ -9323,8 +9323,9 @@ function heldWithImplicitVariables(
  *
  * The node is written only when the canonical form of the written node is
  * that of `e`, in the same scope: the canonical form of a tuple integrand
- * or of a shorthand with `_` is not that of the same body in a `Function`
- * literal.
+ * is not that of the same body in a `Function` literal. In a shorthand
+ * integrand, the free `_` is written `_1`, the parameter of its canonical
+ * form (`anonymousParameters()`).
  */
 function heldIntegrandLiteral(
   ce: ComputeEngine,
@@ -9342,12 +9343,15 @@ function heldIntegrandLiteral(
     return undefined;
   const params = canonical.op1.ops.slice(1);
   if (!params.every((x) => isSymbol(x))) return undefined;
+  // A shorthand integrand (`_·p`) has the parameter `_1`, which does not
+  // bind the `_` of `f`: write the body with its free `_` renamed `_1`.
+  const [body] = anonymousParameters(f);
   const written = ce.function(
     'Integrate',
     [
       ce.function(
         'Function',
-        [f, ...params.map((x) => ce.symbol(x.symbol, { canonical: false }))],
+        [body, ...params.map((x) => ce.symbol(x.symbol, { canonical: false }))],
         { form: 'raw' }
       ),
     ],

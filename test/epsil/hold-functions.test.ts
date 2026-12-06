@@ -1003,6 +1003,11 @@ describe('hold: a caller local in a nested held call', () => {
       // A `Function` integrand binds its own parameters.
       ['p', 'Integrate((x) => p * x)', '2'],
       ['x', 'Integrate(Function(p * x, x))', '2'],
+      // A shorthand integrand: its parameter `_1` binds the `_` (CE-2495).
+      ['p', 'Integrate(_ * p)', '2'],
+      ['p', 'Integrate(_ * p * x)', '2'],
+      ['p', 'Integrate(_ * p + _2)', '2'],
+      ['p', 'Integrate(_1 * p + _2)', '2'],
     ]) {
       const nested = value(
         `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
@@ -1020,6 +1025,12 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value(H + 'function f(p) { id(id(Integrate(p * 3))) }; f(2)')
     ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(_ * p))) }; f(2)')
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, '_1']], '_1'],
+    ]);
   });
 
   // CE-2401: the variable of a set-builder, with a caller local of the same
