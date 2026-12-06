@@ -64,6 +64,44 @@ then stop in the middle of an item. Each session marks its item `in-progress`
 with `issues.mjs start` and removes it (or sets `fixed` for a Tycho issue) in
 its commit.
 
+Before the launch, check two things:
+
+- **The index is free** (`node ~/.claude/scripts/staging-queue.mjs status`).
+  While another session holds `CHANGELOG.md` staged, the commit of every item
+  is refused, because each item changes that file. Ask the user to commit or
+  unstage that set, and launch after it.
+- **On the Windows machine (univac), no remote Jest can start in WSL.** A run
+  of `~/.claude/scripts/remote-jest.mjs` from the other machine fills WSL to
+  its memory limit, and Claude Code then stops the runner for low memory. Hold
+  the two `flock` slots of that script for the time of the batch, as a
+  background task of its own:
+
+  ```sh
+  MSYS_NO_PATHCONV=1 wsl.exe -e bash -c 'mkdir -p ~/.remote-jest; exec 8>>~/.remote-jest/slot0 9>>~/.remote-jest/slot1; flock 8; flock 9; echo "HELD both slots at $(date -u +%H:%M:%S)"; while sleep 60 8>&- 9>&-; do :; done' remote-jest-hold
+  ```
+
+  A remote run then waits for a slot, with no time limit and no message, so
+  tell the user that the hold is in place, and stop the task when the last
+  runner of the batch has ended. When WSL already holds several GB, ask the
+  user to run `wsl --shutdown` first.
+
+When Claude Code stops the runner for low memory, its sessions end in the middle
+of an item, and the batch goes on in a new runner:
+
+1. The test runs and reviews of the stopped sessions go on without them. Find
+   the processes with `wt-cebatch`, `jest-worker` or `codex exec` in their
+   command line and stop each tree (`taskkill //F //T //PID <root>` on
+   Windows).
+2. For each item that `issues.mjs in-progress` lists, read the end of its
+   `<out>/<id>.jsonl` and the diff of its worktree. When the main tree holds
+   its patch (the session stopped during the delivery), run the checks of the
+   delivery and commit it. Otherwise set it back
+   (`issues.mjs set <id> state open`), add a `## State of the work` section
+   to the issue file that says what is done, what remains and where the
+   worktree is, and leave the worktree: the next session resumes from it.
+3. Write a new queue file and launch the items that did not end, the reopened
+   ones first.
+
 The sessions of the items do not run the full suite. The runner starts a session
 of its own (`suite-<n>` in the summary, brief
 `scripts/roadmap-batch-suite-brief.md`) after each five items that committed and
