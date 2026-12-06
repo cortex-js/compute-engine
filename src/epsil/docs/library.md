@@ -708,7 +708,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `eulerE` | `EulerE` | `(n: broadcastable<integer>, x: broadcastable<number>?) -> number` | Return the nth Euler number Eₙ (1, 0, -1, 0, 5, 0, -61, …) for `eulerE(n)`, or the Euler polynomial Eₙ(x) for `eulerE(n, x)`. |
 | `eulerPhi` | `EulerPhi` | `(broadcastable<integer>) -> integer` | `eulerPhi` is an alias for `totient`, which is the preferred name. |
 | `eulerian` | `Eulerian` | `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer` | Eulerian number A(n, m): number of permutations of &#123;1..n&#125; with exactly m ascents. |
-| `extendedGCD` | `ExtendedGCD` | `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple` | Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). |
+| `extendedGCD` | `ExtendedGCD` | `(broadcastable<integer>, broadcastable<integer>*) -> tuple` | Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. |
 | `factorInteger` | `FactorInteger` | `(broadcastable<rational>) -> list<tuple<integer, integer>>` | Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. |
 | `fromContinuedFraction` | `FromContinuedFraction` | `(collection<any>) -> number` | Reconstruct the value of a continued fraction given its list of integer terms `[a0, a1, …]`. |
 | `fromDigits` | `FromDigits` | `(digits: collection<any>, base: number?) -> number` | Reconstruct a number from its digits (most-significant first) in the given `base` (default 10). |

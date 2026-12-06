@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **`ExtendedGCD(a₁, …, aₙ)` is `(g, [x₁, …, xₙ])`: the GCD and a `List` of the
+  Bézout coefficients, typed `tuple<integer, list<integer^n>>`** (#672,
+  contributed by [enumeratio](https://github.com/enumeratio)). It was the flat
+  tuple `(g, x₁, …, xₙ)`; Wolfram nests the coefficients too,
+  `{g, {x₁, …, xₙ}}`. `ExtendedGCD(12, 18)` was `(6, -1, 1)` and is
+  `(6, [-1, 1])`; `ExtendedGCD(12, 18, 27)` was `(3, 4, -4, 1)` and is
+  `(3, [4, -4, 1])`. One operand is accepted: `ExtendedGCD(-12)` was a
+  `missing` error and is `(12, [-1])`. When every operand is 0, every
+  coefficient is 0: `ExtendedGCD(0, 0)` was `(0, 1, 0)` and is `(0, [0, 0])`.
+  Read the GCD with `First` and the coefficients with `Second`. Compiled code
+  still declines `ExtendedGCD`.
+
 ### New Features
 
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
@@ -45,6 +59,37 @@
   `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is still `-2b`.
 
 ### Resolved Issues
+
+- **`Factorial` folds at a half-integer, as `Gamma` does** (#686, contributed by
+  [enumeratio](https://github.com/enumeratio)). `Factorial(1/2)` and
+  `Factorial(-1/2)` stayed as written while `Gamma(3/2)` gave `√π/2`; they now
+  give `√π/2` and `√π`, and `Factorial(-3/2)` gives `-2√π`, the values of
+  `Gamma(x + 1)`. A float operand and `.N()` take the numeric path, and
+  `Factorial(1/3)` stays exact.
+
+- **`EllipticF(φ, 0)` and `EllipticE(φ, 0)` are `φ`, the infinities included**
+  (#688, contributed by [enumeratio](https://github.com/enumeratio)).
+  `EllipticF(∞, 0)` and `EllipticE(−∞, 0)` stayed as written, `EllipticF(x, 0)`
+  stayed symbolic, and the compiled JavaScript gave `NaN` at an infinite
+  amplitude; they now give `∞`, `−∞` and `x` (DLMF 19.6.1), on `evaluate()`,
+  `.N()` and the compiled code.
+
+- **The inverse circular functions fold a radical denominator at the special
+  angles** (#690, contributed by [enumeratio](https://github.com/enumeratio)).
+  `Arccsc(2/√(2+√2))` and `Arccsc(2/√(2−√2))` were left as written and now
+  give `3π/8` and `π/8`; `Arcsec` of the same arguments gives `π/8` and
+  `3π/8`, `Arctan(1/(√2−1))` gives `3π/8`, and the negative arguments reflect
+  as for the table's own spellings. The table matched `√(4−2√2)` but not
+  `2/√(2+√2)`, the same number, because the squares `4/(2+√2)` and `4−2√2`
+  differ as written.
+
+- **`simplify()` reduces `Tan`, `Sec`, `Cot`, `Csc` and `e^(2πim)` at an integer
+  multiple of π** (#692, contributed by
+  [enumeratio](https://github.com/enumeratio)). With `m` declared or assumed
+  an integer, `Sin(πm)` and `Cos(πm)` already gave `0` and `(-1)^m`, but
+  `Tan(πm)`, `Sec(πm)`, `Cot(πm)`, `Csc(πm)`, `e^(2πim)` and `e^(πim)` stayed
+  as written. They now give `0`, `(-1)^m`, `~oo`, `~oo`, `1` and `(-1)^m`.
+  `evaluate()` is unchanged: it does not read the declared integer.
 
 - **`PolynomialGCD` of a polynomial with a product of sums inside a sum is
   correct** (CE-2445). Such an operand was read as the zero polynomial, so
