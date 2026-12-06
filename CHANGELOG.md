@@ -162,6 +162,18 @@ host that compares the text must read the code instead.
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
 
+- **In a function, an integral with no limits of a call of a local that holds a
+  function, inside the argument of a nested call of a hold function, reads the
+  local** (CE-2499):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(Integrate(p(x)))) }
+  f((t) => t^2)  // was Integrate(p(x)), now Integrate(Function(x², x))
+  ```
+
+  This is the value of `id(Integrate(p(x)))`.
+
 - **In a function, a derivative, an integral or a limit that writes no variable
   and names a local of a block or the index of a sum, inside the argument of a
   nested call of a hold function, reads the locals of the function** (CE-2493):

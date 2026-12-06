@@ -1093,6 +1093,41 @@ describe('hold: a caller local in a nested held call', () => {
     ]);
   });
 
+  // CE-2499: an integral with no limit of a call of a caller local that
+  // holds a function chooses its variables from the value of its integrand,
+  // so its integrand is read, as outside a nested call.
+  test('an integral with no limit of a call of a caller local', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'Integrate(p(x))', '(t) => t^2'],
+      ['p', 'Integrate(p(x))', '(t) => t^2 + y'],
+      ['p', 'Integrate(p(x))', '(t) => a * t^2'],
+      ['p', 'Integrate(p(y))', '(t) => t * x'],
+      ['p', 'Integrate(p(x)) + 1', '(t) => t^2'],
+      ['p, q', 'Integrate(p(q, x))', '(s, t) => s * t^2, 2'],
+      ['p', 'Integrate(Integrate(p(x)))', '(t) => t^2'],
+      ['p', 'do { let x = 3; Integrate(p(x)) }', '(t) => t^2'],
+      ['p', 'do { let g = p; Integrate(g(x)) }', '(t) => t^2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p(x)))) }; f((t) => t^2)')
+    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    expect(
+      value(
+        H +
+          'function f(p) { id(id(do { let x = 3; Integrate(p(x)) })) }; f((t) => t^2)'
+      )
+    ).toEqual(['Integrate', ['Function', ['Block', 9]]]);
+  });
+
   // CE-2401: the variable of a set-builder, with a caller local of the same
   // name, is the variable; the domain of its membership reads the caller
   // local.
