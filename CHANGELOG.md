@@ -324,6 +324,17 @@ host that compares the text must read the code instead.
   count the elements. It now gives `[6, 6]`. The same applies to a list of one
   positive index, `L[[1]]`.
 
+- **The last element of a list comprehension over a collection that draws random
+  numbers is its last element, not `NaN`** (CE-2471). In Epsil, with
+  `let L = [x for x in 1..5 if random() < 2]` and `let M = [x^2 for x in L]`,
+  `last(M)` and `M[-1]` gave `NaN`, and `M[-2]` too. They now give `25`, and
+  `M[-2]` gives `16`: a read from the end, a mask or a list of several indices
+  of a comprehension whose collection or condition is not pure walks it once,
+  and reads the elements of that walk. When the collection cannot be walked, the
+  read stays unevaluated: with `let c = 5` and
+  `let L = [b for a in [1], b in (do { c = c + 1; [c] })]`, `[L[-1], c]` gave
+  `[NaN, 8]`, and gives `[L[-1], 5]`.
+
 - **An element of a list, or the result of a call, piped into a protocol member
   named as a library function reaches the member** (CE-2335). With a type
   `Stack` that has a member `map`, `function f(s) { s[1] |> map(k => k) }` gave

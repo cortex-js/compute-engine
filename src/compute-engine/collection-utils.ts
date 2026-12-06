@@ -301,6 +301,56 @@ function walkCanAnswerCount(xs: Expression): boolean {
 }
 
 /**
+ * Whether the domain or the guard of a clause of a comprehension is not
+ * transitively pure: it can draw a random number (`Random()`) or run another
+ * side effect, so two evaluations of it can give two different results.
+ */
+export function comprehensionClausesAreImpure(
+  clauses: ReadonlyArray<Expression>
+): boolean {
+  return clauses.some(
+    (clause) =>
+      isFunction(clause, 'Element') &&
+      clause.ops
+        .slice(1, 3)
+        .some((op) => sym(op) !== 'Nothing' && !isTransitivelyPure(op))
+  );
+}
+
+/**
+ * Whether `xs` is a comprehension whose count is not read by an element
+ * read: a clause domain or guard is not pure, and the finiteness of `xs` is
+ * not known.
+ *
+ * The count of such a comprehension evaluates its domains in an evaluation
+ * of its own, apart from the walk that gives the elements, so the count can
+ * differ from the number of elements of the walk, and each read of the
+ * count or of the emptiness evaluates the domains again: with
+ * `L = [b for a in [1], b in (do { c = c + 1; [c] })]`, each read adds 1 to
+ * `c`. And `at()` reads no position from the end of a collection whose
+ * finiteness is not known, so its miss there is not a proof that the
+ * position is outside `xs`.
+ *
+ * So an element read of `xs` reads no count:
+ * - a read at a position from the end, or with a mask, lists `xs` by one
+ *   walk (`listImpureComprehension()`), and stays unevaluated when the
+ *   walk cannot list it;
+ * - a read at a position that the walk does not reach gives the absence
+ *   marker only when the elements of `xs` can be enumerated (the walk then
+ *   gave all of them), and stays unevaluated otherwise.
+ *
+ * A read at a position that the walk reaches gives the element: `L[1]` is
+ * `6`, and `c` is then `6`.
+ */
+export function countIsApartFromWalk(xs: Expression): boolean {
+  return (
+    isFunction(xs, 'Comprehension') &&
+    comprehensionClausesAreImpure(xs.ops.slice(1)) &&
+    xs.isFiniteCollection === undefined
+  );
+}
+
+/**
  * Whether the collection `xs` is, or reads from, a `FlatMap`: the collection
  * operator whose count is known only after its callback is applied to each
  * element. A view over it (`Take`, `Map`, `Reverse`, …) has no count for the
@@ -343,6 +393,78 @@ export function listFiniteUncountedCollection(
     const listed = listedFlatMapView(xs);
     return isFunction(listed, 'List') ? [...listed.ops] : undefined;
   }
+  return listedByOneWalk(xs);
+}
+
+/**
+ * The elements of `xs`, a comprehension whose count is not read
+ * (`countIsApartFromWalk()`), listed by one walk, for a read that needs its
+ * count: a position from the end, a mask. The list gives the count and the
+ * elements of one evaluation of the domains.
+ *
+ * The answer is `undefined`, and the read stays unevaluated, when the
+ * elements of `xs` cannot be enumerated (a domain whose form does not show
+ * that it can be walked, such as `do { c = c + 1; [c] }`), and for the
+ * reasons of {@link listFiniteUncountedCollection}. The finiteness of `xs`
+ * is not known, so the walk can stop at `engine.maxCollectionSize`
+ * elements.
+ */
+export function listImpureComprehension(
+  xs: Expression
+): Expression[] | undefined {
+  if (xs.isEnumerableCollection !== true) return undefined;
+  return listedByOneWalk(xs);
+}
+
+/**
+ * The elements of `xs`, a comprehension whose count is not read
+ * (`countIsApartFromWalk()`), at the positive `positions`, read by one walk,
+ * for a gather of several positions. The gather reads all its positions from
+ * the elements of one evaluation of the domains. The walk stops at the
+ * largest position, and keeps only the elements at `positions`.
+ *
+ * A position that is not in the answer is outside `xs`: the walk ended
+ * before it, and the elements of `xs` can be enumerated, so the walk gave
+ * every element. The answer is `undefined`, and the read stays unevaluated,
+ * when the walk ends before the largest position and the elements of `xs`
+ * cannot be enumerated (the walk can then miss elements), when it stops at
+ * the iteration limit, or when it misses elements (`incomplete-walks.ts`).
+ */
+export function impureComprehensionElementsAt(
+  xs: Expression,
+  positions: ReadonlySet<number>
+): Map<number, Expression> | undefined {
+  let last = 0;
+  for (const k of positions) if (k > last) last = k;
+  const before = incompleteWalkCount();
+  const found = new Map<number, Expression>();
+  let i = 0;
+  try {
+    if (last > 0)
+      for (const x of xs.each()) {
+        i += 1;
+        if (positions.has(i)) found.set(i, x);
+        if (i >= last) break;
+      }
+  } catch (e) {
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return undefined;
+    throw e;
+  }
+  if (incompleteWalkCount() !== before) return undefined;
+  if (i < last && xs.isEnumerableCollection !== true) return undefined;
+  return found;
+}
+
+/**
+ * The elements of `xs`, listed by one walk, or `undefined` when the walk
+ * passes `engine.maxCollectionSize` elements, stops at the iteration limit,
+ * or misses elements (`incomplete-walks.ts`).
+ */
+function listedByOneWalk(xs: Expression): Expression[] | undefined {
   const cap = xs.engine.maxCollectionSize;
   const before = incompleteWalkCount();
   const elements: Expression[] = [];

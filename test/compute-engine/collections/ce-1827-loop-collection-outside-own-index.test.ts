@@ -281,3 +281,66 @@ describe('CE-2377 a read of one element of a comprehension with an impure collec
     ]);
   });
 });
+
+// CE-2471: the count of a comprehension whose collection is not pure, and
+// whose finiteness is not known, comes from an evaluation of the collection
+// apart from the walk of the elements. An element read does not read it: a
+// read that needs it (a position from the end, a mask, a gather of several
+// positions) lists the comprehension by one walk, and stays unevaluated when
+// the collection cannot be walked.
+describe('CE-2471 a read from the end of a comprehension with an impure collection', () => {
+  const L = 'let c = 5\nlet L = [b for a in [1], b in (do { c = c + 1; [c] })]';
+
+  test.each([
+    ['L[-1]', 'At'],
+    ['last(L)', 'Last'],
+    ['L[[true]]', 'At'],
+  ])(
+    'a collection that cannot be walked: %s stays unevaluated, and c is not changed',
+    (read, operator) => {
+      const v = epsil(`${L}\nlet n = ${read}\n[n, c]`) as unknown[];
+      expect((v[1] as unknown[])[0]).toBe(operator);
+      expect(v[2]).toBe(5);
+    }
+  );
+
+  test('a position that the walk does not reach stays unevaluated', () => {
+    // Read in the list: an unevaluated `n` would be evaluated again, by a
+    // second walk.
+    const v = epsil(`${L}\n[L[2], c]`) as unknown[];
+    expect((v[1] as unknown[])[0]).toBe('At');
+    expect(v[2]).toBe(6);
+  });
+
+  test('a gather of several positions reads one walk up to its largest position', () => {
+    expect(epsil(`${L}\n[L[[1, 1]], c]`)).toEqual(['List', ['List', 6, 6], 6]);
+    // The walk ends before position 2, and the collection cannot be walked
+    // by its form: the read stays unevaluated.
+    const v = epsil(`${L}\n[L[[1, 2]], c]`) as unknown[];
+    expect((v[1] as unknown[])[0]).toBe('At');
+    expect(v[2]).toBe(6);
+    // An empty gather walks nothing.
+    expect(epsil(`${L}\n[L[[]], c]`)).toEqual(['List', ['List'], 5]);
+    // A range of positions is read as a list: one walk, and no count.
+    expect(
+      epsil(
+        'let c = 5\nlet L = [b for a in [1], b in (do { c = c + 1; [c, c + 1] })]\n[L[1..2], c]'
+      )
+    ).toEqual(['List', ['List', 6, 7], 6]);
+  });
+
+  test('a collection that can be walked is listed by one walk', () => {
+    // The guard draws a random number, so the collection `L` of `M` is not
+    // pure, and the finiteness of `M` is not known.
+    const M =
+      'let L = [x for x in 1..5 if random() < 2]\nlet M = [x^2 for x in L]';
+    expect(
+      epsil(
+        `${M}\n[last(M), M[-2], M[6], M[[true, false, true]], M[[-1, 1]], M[1]]`
+      )
+    ).toEqual(['List', 25, 16, 'NaN', ['List', 1, 9], ['List', 25, 1], 1]);
+    // A gather of positive positions: past the end of a walk that gave every
+    // element, an entry is the absence marker.
+    expect(epsil(`${M}\nM[[2, 1, 7]]`)).toEqual(['List', 4, 1, 'NaN']);
+  });
+});

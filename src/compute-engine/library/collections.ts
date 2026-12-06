@@ -111,6 +111,9 @@ import {
   isWalkableFiniteCollection,
   finiteUncountedIsEmpty,
   innerCollectionCannotBeWalked,
+  countIsApartFromWalk,
+  impureComprehensionElementsAt,
+  listImpureComprehension,
   listFiniteUncountedCollection,
   listedFlatMapView,
   listedFlatMapViewAsync,
@@ -10632,6 +10635,13 @@ function missIsNotAProof(walksBefore: number): boolean {
  */
 function isProvablyOutOfRange(xs: Expression, index: number): boolean {
   if (index === 0) return true;
+  // The count of a comprehension whose domain is not pure is not read
+  // (`countIsApartFromWalk()`): it comes from an evaluation of the domains
+  // apart from the walk of `at()`, and a read of it evaluates them again.
+  // `at()` reads no position from the end of such a comprehension, and its
+  // miss at a positive index is a proof when the walk gave every element.
+  if (countIsApartFromWalk(xs))
+    return index > 0 && xs.isEnumerableCollection === true;
   // An enumerable collection that is not known to be finite is answered
   // before `isEmptyCollection` is read: its emptiness check is the same walk,
   // bounded by the same limit, so it could not decide the miss either, and
@@ -11021,6 +11031,18 @@ function componentAt(
     // is not a proof that the position is outside the collection (see
     // `missIsNotAProof()`).
     if (missIsNotAProof(walksBefore)) return undefined;
+    // The count of a comprehension whose domain is not pure is not read
+    // (`countIsApartFromWalk()`). A position from the end is read in a list
+    // of one walk, and a missed positive position is decided by
+    // `isProvablyOutOfRange()`.
+    if (position < 0 && countIsApartFromWalk(xs)) {
+      const listed = listImpureComprehension(xs);
+      if (listed === undefined) return undefined;
+      return (
+        listed[listed.length + position] ??
+        absenceMarker(ce, xs, expression?.type.type)
+      );
+    }
     // A position from the end needs the count. A finite collection with no
     // count (`Last(FlatMap([1, 2, 3], x ↦ [x, x]))`) is listed once, and the
     // list is read.
@@ -19272,7 +19294,53 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the test walks it, and the gather below walks it again.
         const indexTestIsCheap =
           isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
+        // When the source of a comprehension is not pure, its count is not
+        // read at all (`countIsApartFromWalk()`): a read that needs it lists
+        // the comprehension by one walk, and reads the list. A gather of
+        // several positive positions reads its elements from one walk
+        // (`gathered`, below): one walk for each position could read two
+        // evaluations of the source. The entries of a collection index are
+        // read once (`indexEntries`), before the source is walked, and the
+        // count probe below is skipped.
+        let gathered: Map<number, Expression> | undefined;
+        let indexEntries: Expression[] | undefined;
+        const apart = key === undefined && countIsApartFromWalk(expr);
+        if (apart) {
+          if (
+            !isNumber(opAtIndex) &&
+            opAtIndex.isCollection &&
+            isWalkableFiniteCollection(opAtIndex)
+          )
+            indexEntries = Array.from(opAtIndex.each());
+          const needsCount =
+            indexEntries === undefined
+              ? indexNeedsCount(opAtIndex)
+              : indexEntries.some(
+                  (m) =>
+                    sym(m) === 'True' ||
+                    sym(m) === 'False' ||
+                    (isNumber(m) && m.re < 0)
+                );
+          if (needsCount) {
+            const listed = listImpureComprehension(expr);
+            if (listed === undefined) return undefined;
+            expr = ce._fn('List', listed);
+          } else if (indexEntries !== undefined && indexEntries.length > 1) {
+            const positions = new Set<number>();
+            for (const m of indexEntries) {
+              const k = m.re;
+              // An entry that is not a safe integer could be inside the
+              // comprehension past the walk: the read stays unevaluated.
+              if (Number.isInteger(k) && !Number.isSafeInteger(k))
+                return undefined;
+              if (Number.isInteger(k) && k > 0) positions.add(k);
+            }
+            gathered = impureComprehensionElementsAt(expr, positions);
+            if (gathered === undefined) return undefined;
+          }
+        }
         if (
+          !apart &&
           key === undefined &&
           expr.isIndexedCollection === true &&
           (indexTestIsCheap
@@ -19341,7 +19409,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
         // Case B: finite collection index — boolean mask or integer list.
         if (opAtIndex.isCollection && isWalkableFiniteCollection(opAtIndex)) {
-          const indices = Array.from(opAtIndex.each()) as Expression[];
+          const indices =
+            indexEntries ?? (Array.from(opAtIndex.each()) as Expression[]);
           // A MASK: every member `True`, `False` or undefined (`Missing`,
           // `NaN`), with at least one `True` or `False`. An undefined member
           // keeps nothing. An EMPTY index list, and one of undefined members
@@ -19419,6 +19488,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 if (!isProvablyNonIntegerIndex(m)) return undefined;
                 picked.push(
                   (marker ??= absenceMarker(ce, expr, gatherReadType))
+                );
+                continue;
+              }
+              // A position that the one walk of an impure comprehension did
+              // not give is outside it (`impureComprehensionElementsAt()`).
+              if (gathered !== undefined) {
+                picked.push(
+                  gathered.get(k) ??
+                    (marker ??= absenceMarker(ce, expr, gatherReadType))
                 );
                 continue;
               }

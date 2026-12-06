@@ -97,6 +97,7 @@ import {
   isTupleOrTupleUnionShapedType,
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
+  comprehensionClausesAreImpure,
   isCollectionShaped,
   isWalkableFiniteCollection,
   mayCarryDimensions,
@@ -8026,23 +8027,6 @@ function comprehensionCount(expr: Expression): number | undefined {
   return guarded || s.patternBeforeLast
     ? comprehensionEnumeratedCount(expr)
     : s.product;
-}
-
-/**
- * Whether the domain or the guard of a clause is not transitively pure: it
- * can draw a random number (`Random()`) or run another side effect, so two
- * evaluations of it can give two different results.
- */
-function comprehensionClausesAreImpure(
-  clauses: ReadonlyArray<Expression>
-): boolean {
-  return clauses.some(
-    (clause) =>
-      isFunction(clause, 'Element') &&
-      clause.ops
-        .slice(1, 3)
-        .some((op) => sym(op) !== 'Nothing' && !isTransitivelyPure(op))
-  );
 }
 
 /**
