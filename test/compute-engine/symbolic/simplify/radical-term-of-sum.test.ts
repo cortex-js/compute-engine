@@ -23,15 +23,17 @@ describe('A RADICAL TERM OF A SUM', () => {
     ['\\sqrt{x^2+2x+1}+1', 'x + 2'],
     ['\\sqrt{y^2}+1', '|y| + 1'],
     ['\\sqrt{x}+\\sqrt{x}', '2sqrt(x)'],
-    // The root alone gives the longer `√x·|x|²`: the sum keeps the root.
-    ['\\sqrt{x^5}+1', 'sqrt(x^5) + 1'],
-    ['x-\\sqrt{x^5}', 'x - sqrt(x^5)'],
+    ['\\sqrt{x^5}+1', 'x^(5/2) + 1'],
+    ['x-\\sqrt{x^5}', 'x - x^(5/2)'],
+    // With no sign of y, the root alone gives the longer `|y|·√y`: the sum
+    // keeps the root.
+    ['\\sqrt{y^3}+1', 'sqrt(y^3) + 1'],
   ])('%s', (input, expected) => {
     expect(ce.parse(input).simplify().toString()).toBe(expected);
   });
 
   test('explain() shows the steps of a kept root term only', () => {
-    expect(ce.parse('\\sqrt{x^5}+1').explain().steps).toEqual([]);
+    expect(ce.parse('\\sqrt{y^3}+1').explain().steps.length).toBe(0);
     const steps = ce.parse('\\sqrt{x^2}+1').explain().steps;
     expect(steps.map((s) => s.id).join('; ')).toContain('sqrt(x^2) -> x');
   });

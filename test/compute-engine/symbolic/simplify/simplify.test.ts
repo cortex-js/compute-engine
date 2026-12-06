@@ -509,6 +509,47 @@ describe('Rules: Powers and Roots', () => {
   test('root4(x^4) = |x|', () => checkSimplify('\\sqrt[4]{x^4}', '|x|'));
 });
 
+// The factor that a perfect square pulls out of a root is `x^n`, not
+// `|x|^n`, when `x ≥ 0` or `n` is even (CE-2491).
+describe('Rules: a perfect square out of a root of a real base', () => {
+  const real = new ComputeEngine();
+  real.declare('x', 'real');
+  real.declare('y', 'real');
+  const positive = new ComputeEngine();
+  positive.declare('x', 'real');
+  positive.declare('y', 'real');
+  positive.assume(positive.parse('x > 0'));
+  test.each([
+    ['\\sqrt{x^5}', 'x^(5/2)', 'x^(5/2)'],
+    ['\\sqrt{x^9}', 'x^(9/2)', 'x^(9/2)'],
+    ['\\sqrt{x^3}', '|x| * sqrt(x)', 'x^(3/2)'],
+    ['\\sqrt{x^6}', '|x|^3', 'x^3'],
+    ['\\sqrt{x^4 y}', 'x^2 * sqrt(y)', 'x^2 * sqrt(y)'],
+    ['\\sqrt{x^2 y}', '|x| * sqrt(y)', 'x * sqrt(y)'],
+    ['\\sqrt[4]{x^8}', 'x^2', 'x^2'],
+    ['\\sqrt[4]{x^{12}}', '|x|^3', 'x^3'],
+    ['\\sqrt{x^5}-x^2\\sqrt{x}', '0', '0'],
+  ])('%s', (input, forReal, forPositive) => {
+    expect(real.parse(input).simplify().toString()).toBe(forReal);
+    expect(positive.parse(input).simplify().toString()).toBe(forPositive);
+  });
+
+  test('the value at a negative x is the value of the root', () => {
+    for (const input of ['\\sqrt{x^5}', '\\sqrt{x^9}', '\\sqrt[4]{x^8}']) {
+      const e = real.parse(input);
+      const at = (v: ReturnType<typeof real.parse>) => v.subs({ x: -2 }).N();
+      expect(at(e.simplify()).re).toBeCloseTo(at(e).re, 10);
+      expect(at(e.simplify()).im).toBeCloseTo(at(e).im, 10);
+    }
+  });
+
+  test('a declared-complex base keeps the root', () => {
+    const local = new ComputeEngine();
+    local.declare('z', 'complex');
+    expect(local.parse('\\sqrt{z^5}').simplify().toString()).toBe('sqrt(z^5)');
+  });
+});
+
 describe('Rules: Common Denominator', () => {
   test('3/x-1/x = 2/x', () => checkSimplify('3/x-1/x', '2/x'));
   test.skip('1/(x+1)-1/x = -1/(x^2+x) -- common denominator for rational expressions not yet implemented', () =>

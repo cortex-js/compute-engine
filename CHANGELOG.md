@@ -166,6 +166,13 @@ host that compares the text must read the code instead.
   `x + 1`, and `x − √(x²)` gives `0`. Without a sign for `x`, `√(x²) + 1` gives
   `|x| + 1`.
 
+- **`simplify()` gives `x^n` in place of `|x|^n` when it takes a perfect power
+  of a real `x` out of an even root, if `x ≥ 0` or `n` is even** (CE-2491).
+  For a real `x`, `√(x⁵)` gave `|x|²·√x` and now gives `x^{5/2}`, with or
+  without `x > 0`, and `√(x⁵) − x²·√x` gives `0`. `√(x⁴y)` gave `|x|²·√y` and
+  now gives `x²·√y`. When `n` is odd and `x` has no sign, the factor stays in
+  an absolute value: `√(x³)` gives `|x|·√x` and `√(x⁷)` gives `|x|³·√x`.
+
 - **The complex `EllipticPi` is accurate when a branch point of the integrand
   of R_J is next to the integration path** (CE-2443).
   `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now
