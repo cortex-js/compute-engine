@@ -14,7 +14,7 @@
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
-} from '../global-types';
+} from '../global-types.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
