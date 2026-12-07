@@ -71,9 +71,12 @@ describe('epsilDiagnosticMessage', () => {
           source.slice(d.range[0], d.range[1]),
         ]);
     // The range is the call, wider than the operand `"a"`.
-    expect(runtime('take([1, 2, 3], "a")\n1')).toEqual([
-      ['Expected `number`, got `string` at `a`', 'take([1, 2, 3], "a")'],
+    expect(runtime('function g(x) { take([1, 2, 3], x) }\ng("a")\n1')).toEqual([
+      ['Expected `number`, got `string` at `a`', 'g("a")'],
     ]);
+    // The check reports `"a"` in `take([1, 2, 3], "a")`, so the run does not
+    // report it again (CE-2549).
+    expect(runtime('take([1, 2, 3], "a")\n1')).toEqual([]);
     // The fifth element of the message is the description without the site,
     // present when the range is the site.
     const text = (message: (string | number)[]) =>
@@ -96,6 +99,22 @@ describe('epsilDiagnosticMessage', () => {
     expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
       's'
     );
+  });
+
+  test('a loop condition that is not a boolean gives one diagnostic (CE-2549)', () => {
+    const source = 'let n = 3\nwhile n { break }\nn';
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => [d.message[0], d.code])).toEqual([
+      ['static-type-error', 'incompatible-type'],
+    ]);
+    expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
+      'n'
+    );
+    // An `if` gives the same single diagnostic.
+    expect(
+      executeEpsil(new ComputeEngine(), 'let n = 3\nif n { 1 } else { 2 }')
+        .diagnostics.length
+    ).toBe(1);
   });
 
   test('an error message that the program wrote is unchanged', () => {

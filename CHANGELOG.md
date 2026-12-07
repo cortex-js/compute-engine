@@ -198,6 +198,17 @@
   The warning `assign-in-condition` is removed, and the sentence of the error
   says to write `==` to compare in a condition.
 
+- **Epsil: a `while` loop whose condition is not a boolean gives one
+  diagnostic** (CE-2549). `let n = 3` then `while n { break }` gave the static
+  error ``expected `boolean`, got `number` at `n` `` and, when the program ran,
+  the same error again as a `runtime-error` with the range of the whole loop.
+  The run no longer repeats it, as for an `if`. The same applies to every
+  `runtime-error` whose error value names the operand that a static error
+  reports, with the same code and description: the call
+  `take([1, 2, 3], "a")`, a `for` header such as `[1, 1/"a", 3]`, the
+  definition of a function whose body has a static type error, and
+  `a(x, y) = x + y` after `g(t) = 2a(t)`.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes

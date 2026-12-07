@@ -1971,8 +1971,11 @@ function listedFinalValue(
  * statement (`Error(…)` for the operand `s` of `s * 2`), so the run of a
  * statement whose value is discarded finds the same error a second time.
  *
- * The descriptions are not compared: the run names the value of the operand
- * and the check names the operand as written.
+ * On the same range, the descriptions are not compared: the run names the
+ * value of the operand and the check names the operand as written. On
+ * another range, the `runtime-error` repeats the static error when its error
+ * value names the operand at the range of the check and the two descriptions
+ * are equal.
  */
 function withoutRepeatedStaticErrors(
   diagnostics: ParsingDiagnostic[]
@@ -2006,6 +2009,23 @@ function repeatsStaticError(
   // The same engine code on the same range.
   if (checked.code !== runtime.message[3]) return false;
   if (sameRange) return true;
+  // `while n { … }`: the check reports the condition `n`, and the run reports
+  // the error with the range of the whole loop. The error is the same when
+  // the operand that the error value names is the operand at the range of
+  // the check, the one that the check put in place. The same description is
+  // not enough: a call `g("a")` whose body refuses `"a"` fails with the same
+  // description as `take([1, 2, 3], "a")`, at another site. A source range
+  // is advisory (`withSourceOffsets()`): a stale range can at most hide a
+  // `runtime-error` with the same code and description as the static error.
+  const site = errorSites.get(runtime);
+  if (
+    checked.message[0] === 'static-type-error' &&
+    site !== undefined &&
+    site[0] === checked.range[0] &&
+    site[1] === checked.range[1] &&
+    checked.message[1] === runtime.message[1]
+  )
+    return true;
   // `s + "b"`: the check reports the sum, and the run reports an operand that
   // the sum refuses. An error inside an operand has another innermost frame.
   return (
@@ -2946,7 +2966,22 @@ function errorValueDiagnostic(
     boxedError: error,
   });
   if (notes.length > 0) diagnostic.notes = notes;
+  const site = errorSite(error);
+  if (site !== undefined) errorSites.set(diagnostic, site);
   return diagnostic;
+}
+
+/** The source range of the operand that an error value names, for each
+ * `runtime-error` diagnostic whose error value has one (see
+ * {@link repeatsStaticError}). */
+const errorSites = new WeakMap<ParsingDiagnostic, [number, number]>();
+
+/** The source range of the operand of the error value `error` (`"a"` in
+ * `Error(code, "a")`): an operand that the static check put in place keeps
+ * the range of the source text. */
+function errorSite(error: Expression): [number, number] | undefined {
+  if (error.operator !== 'Error' || !isFunction(error)) return undefined;
+  return error.ops[1]?.sourceOffsets;
 }
 
 /**
