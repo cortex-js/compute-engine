@@ -415,6 +415,7 @@ import type { BigDecimal } from '../../big-decimal/index.js';
 import { findUnivariateRoots } from './solve.js';
 import {
   emptyRootsAnswer,
+  filterPeriodicRootsByAssumptions,
   filterRootsByAssumptions,
   partialRootListReason,
   guardedRealPolynomialRoots,
@@ -7585,7 +7586,14 @@ export class BoxedFunction
     // recursive `findUnivariateRoots`, which re-enters with substituted
     // variables) so both `expr.solve('n')` and the `Solve` operator benefit.
     // An assumption that is not decided at a root gives no answer: `null`.
-    const kept = filterRootsByAssumptions(this.engine, roots, varNames[0]);
+    // So does an assumption that removes a root of a periodic equation,
+    // whose family can hold other roots (`filterPeriodicRootsByAssumptions()`).
+    const kept = filterPeriodicRootsByAssumptions(
+      this.engine,
+      this,
+      varNames[0],
+      roots
+    );
     if (kept === undefined) return null;
     // One root of each family of a periodic equation: `sin(x) = -1` gives
     // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).

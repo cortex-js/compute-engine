@@ -1580,6 +1580,63 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     expect(e.parse('x^2 = 4').solve('x')!.map(String)).toEqual(['2']);
   });
 
+  test('CE-2561: a bound that removes a principal root of a periodic equation', () => {
+    // `x > 0` removes the principal root `0` of `cos(x) = 1`, but its family
+    // `2πt` holds `2π`: there is no answer, not an empty list.
+    const e = new ComputeEngine();
+    e.assume(e.box(['Greater', 'x', 0]));
+    expect(e.box(['Equal', ['Cos', 'x'], 1]).solve('x')).toBeNull();
+    expect(
+      e.box(['Solve', ['Equal', ['Cos', 'x'], 1], 'x']).evaluate().operator
+    ).toBe('Solve');
+    expect(
+      e
+        .box(['Solve', ['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]], 'x'])
+        .evaluate().operator
+    ).toBe('Solve');
+    // `sin(x) = 0`: the family of `0` is lost when only `π` is kept.
+    expect(e.box(['Equal', ['Sin', 'x'], 0]).solve('x')).toBeNull();
+    // `cos(x) = 0`: the family of `-π/2` holds `3π/2`.
+    expect(e.box(['Equal', ['Cos', 'x'], 0]).solve('x')).toBeNull();
+    expect(
+      e.box(['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]]).solve('x')
+    ).toBeNull();
+    // A trig function in a factor of a product: the family `2πt` of
+    // `cos(x) = 1` holds `2π`.
+    expect(
+      e
+        .box([
+          'Equal',
+          ['Multiply', ['Subtract', 'x', 5], ['Subtract', ['Cos', 'x'], 1]],
+          0,
+        ])
+        .solve('x')
+    ).toBeNull();
+    expect(
+      e.box(['Equal', ['Multiply', 'x', ['Sin', 'x']], 0]).solve('x')
+    ).toBeNull();
+    // `sin(x) = -1`: `-π/2` is removed, and `3π/2` of the same family is kept.
+    expect(
+      e
+        .box(['Equal', ['Sin', 'x'], -1])
+        .solve('x')!
+        .map((r) => r.toString())
+    ).toEqual(['3/2 * pi']);
+    // A bound that keeps each principal root: one root of each family.
+    expect(
+      e
+        .box(['Equal', ['Sin', 'x'], ['Rational', 1, 2]])
+        .solve('x')!
+        .map((r) => r.toString())
+    ).toEqual(['1/6 * pi', '5/6 * pi']);
+    // No root at all is still an empty list.
+    expect(e.box(['Equal', ['Cos', 'x'], 2]).solve('x')).toEqual([]);
+    // A polynomial equation is still filtered.
+    expect(
+      e.box(['Equal', ['Power', 'x', 2], 4]).solve('x')!.map(String)
+    ).toEqual(['2']);
+  });
+
   test('popScope restores unfiltered behavior', () => {
     const e = new ComputeEngine();
     e.pushScope();

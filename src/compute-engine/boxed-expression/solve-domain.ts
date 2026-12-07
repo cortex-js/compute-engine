@@ -1105,9 +1105,6 @@ function solveReducedOperands(
           if (kept === undefined) return undefined;
           roots = kept;
         } else {
-          const kept = filterRootsByAssumptions(ce, found, names[0]);
-          if (kept === undefined) return undefined;
-          roots = kept;
           // A list that is only a part of the roots is not an answer
           // (`partialRootListReason()`): the unknown is in a function that
           // the root finder cannot invert and that is not periodic
@@ -1127,22 +1124,32 @@ function solveReducedOperands(
               equationHasNestedPeriodicHead(ceq, names[0]))
           )
             return undefined;
-          if (roots.length === 0)
-            return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
           // The principal roots of a periodic equation become its families of
           // roots, with a fresh integer parameter (`periodicRootFamilies()`).
           // A side condition cannot remove the members of a family that it
-          // excludes (`x > 0` for `πt`): there is then no answer.
-          const families = periodicRootFamilies(
-            ce,
-            ceq,
-            names[0],
-            roots,
-            stats.userRule
-          );
-          if (families === undefined) return undefined;
-          if (families.periodic && conditioned) return undefined;
-          roots = families.roots;
+          // excludes (`x > 0` for `πt`): there is then no answer. The
+          // assumptions on the unknown apply to the families, not to the
+          // principal roots: `x > 0` removes the principal root `0` of
+          // `cos(x) = 1`, but not its family `2πt`, which is not decided
+          // (`filterRootsByAssumptions()`), thus there is no answer.
+          let candidates = found;
+          if (found.length > 0) {
+            const families = periodicRootFamilies(
+              ce,
+              ceq,
+              names[0],
+              found,
+              stats.userRule
+            );
+            if (families === undefined) return undefined;
+            if (families.periodic && conditioned) return undefined;
+            candidates = families.roots;
+          }
+          const kept = filterRootsByAssumptions(ce, candidates, names[0]);
+          if (kept === undefined) return undefined;
+          if (kept.length === 0)
+            return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
+          roots = kept;
         }
       } else if (
         isFunction(ceq, 'Or') &&
@@ -5690,6 +5697,42 @@ export function filterRootsByAssumptions(
     else kept.push(root);
   }
   return undecided ? undefined : kept;
+}
+
+/**
+ * The roots `roots` of `equation` in `unknown` that satisfy the assumptions
+ * in effect on `unknown` (`filterRootsByAssumptions()`), or `undefined` when
+ * there is no answer.
+ *
+ * When the unknown is in a trig function of the equation (`trigTerms()`),
+ * also in a factor of a product, a root can stand for its family of roots
+ * (`withoutPeriodicDuplicates()`). An assumption that removes a root does
+ * not remove the members of its family for which the assumption holds:
+ * `x > 0` removes the root `0` of `cos(x) = 1`, and its family holds `2π`.
+ * The result is then `undefined`, unless each family of `roots` still has a
+ * kept root: `x > 0` removes `-π/2` of `sin(x) = -1` and keeps `3π/2`, of
+ * the same family. The families are counted with
+ * `withoutPeriodicDuplicates()`, which keeps one root of each family: as
+ * the kept roots are a part of `roots`, an equal count means that no family
+ * is lost. When the equation is not periodic (`(x - 5)(cos(x) - 1) = 0`),
+ * `withoutPeriodicDuplicates()` keeps each root, and a removed root gives
+ * `undefined`.
+ */
+export function filterPeriodicRootsByAssumptions(
+  ce: ComputeEngine,
+  equation: Expression,
+  unknown: string,
+  roots: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> | undefined {
+  const kept = filterRootsByAssumptions(ce, roots, unknown);
+  if (kept === undefined || kept.length === roots.length) return kept;
+  // A trig function of the unknown anywhere in the equation, also in a
+  // factor of a product: `(x - 5)(cos(x) - 1) = 0` has the family `2πt`.
+  const terms = trigTerms(classifyPredicate(equation).predBody, unknown);
+  if (terms !== undefined && terms.length === 0) return kept;
+  const families = (list: ReadonlyArray<Expression>) =>
+    withoutPeriodicDuplicates(ce, equation, unknown, list).length;
+  return families(kept) === families(roots) ? kept : undefined;
 }
 
 /**

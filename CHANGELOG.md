@@ -118,6 +118,18 @@
   `solve()` returns `null`, and `["Solve", …]` stays unevaluated. `x^2 = 4`
   still gives `[2]`.
 
+- **An assumption on the unknown no longer removes the roots of a periodic
+  equation** (CE-2561). With `x > 0` assumed, `["Solve", ["Equal", ["Cos",
+  "x"], 1], "x"]` gave the empty list, and `ce.box(["Equal", ["Sin", "x"],
+  0]).solve("x")` gave `[pi]`: the assumption removed the principal root `0`,
+  but its family of roots holds `2π`. An assumption on the unknown now applies
+  to the families of roots, and an assumption that is not decided for a family
+  gives no answer: `solve()` returns `null`, and `["Solve", …]` stays
+  unevaluated. With `x > 0`, `solve()` still gives one root of each family
+  when each family keeps a root: `sin(x) = 1/2` gives `[π/6, 5π/6]`, and
+  `sin(x) = -1` gives `[3π/2]` (`-π/2` is removed, and `3π/2` is in the same
+  family).
+
 - **A capture of a `match` case keeps its value when a function returns the
   case** (CE-2547). The pattern `k` of a case binds `k` in its guard and its
   body, but when a function with a parameter `k` returned the case (held, or

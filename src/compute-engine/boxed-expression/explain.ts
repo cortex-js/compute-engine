@@ -13,6 +13,7 @@ import { simplifyFromOutside } from './simplify.js';
 import { findUnivariateRoots, rootsAsEquations } from './solve.js';
 import {
   emptyRootsAnswer,
+  filterPeriodicRootsByAssumptions,
   filterRootsByAssumptions,
   guardedRealPolynomialRoots,
   partialRootListReason,
@@ -218,7 +219,10 @@ function explainSolveUnivariate(
   const reason = partialRootListReason(canonical, x, roots, stats);
   if (reason !== undefined)
     return incompleteSolveExplanation(ce, initial, x, trace, reason, verbosity);
-  const decided = filterRootsByAssumptions(ce, roots, x);
+  // An assumption that removes a root of a periodic equation, whose family
+  // can hold other roots, gives no answer, as in `solve()`
+  // (`filterPeriodicRootsByAssumptions()`).
+  const decided = filterPeriodicRootsByAssumptions(ce, canonical, x, roots);
   if (decided === undefined)
     return incompleteSolveExplanation(
       ce,
@@ -468,7 +472,7 @@ function explainSolveOr(
         reason,
         verbosity
       );
-    const decided = filterRootsByAssumptions(ce, roots, x);
+    const decided = filterPeriodicRootsByAssumptions(ce, op, x, roots);
     if (decided === undefined)
       return incompleteSolveExplanation(
         ce,
