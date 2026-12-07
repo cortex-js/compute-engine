@@ -98,7 +98,7 @@ export type DiagnosticCode =
   | 'unused-variable' // (warning) %0 = name — a `let` or `const` of a block or of a function body whose name nothing reads. Not for a binding at the top level of a program, nor for a name that starts with `_`. Static tier only
   | 'overwritten-before-read' // (warning) %0 = name — a value given to a local variable (by its `let` or by an assignment statement) that the next statement of the same block that uses the name replaces with an assignment, before anything reads it. Static tier only
   | 'add-of-strings' // `"a" + "b"`, or `s += "b"` on a string — a sum whose operands are all strings: `+` adds numbers and does not concatenate; write `join("a", "b")`. Replaces the `incompatible-type` message of the sum, and keeps its `code`. Static tier only
-  | 'nominal-tuple-comparison'// (warning) %0 = nominal type name, %1 = comparison result for values
+  | 'nominal-tuple-comparison' // (warning) %0 = nominal type name, %1 = comparison result for values
   | 'list-changed-in-place' // %0 = the receiver as written, %1 = `push` or `append`, %2 = the element as written — `xs.push(e)` or `xs.append(e)` on a list: a list does not change in place; write `xs = append(xs, e)`. Static tier only
   | 'add-to-one-element-list' // (warning; an error when the list has no element type) %0 = the target as written, %1 = the element as written — `xs += [e]` on a list adds `e` to each element of `xs`, as `+` does on lists; to append, write `xs = append(xs, e)`. Static tier only
   | 'if-let-equal-expected' // an `if let` head is missing the `=` between its pattern and its subject
@@ -128,6 +128,7 @@ export type DiagnosticCode =
   | 'default-value-invalid' // %0 = the reason — a parameter default (`k = …`) that is not a number, a string, a boolean, a symbol, `[]` or `{}`; or that names a parameter of the same list, or is `Nothing` or `Missing`; or a default on a `bind` parameter, in a clause of a multi-clause function, or in a parameter list with a rest parameter
   | 'symbol-expected'
   | 'unbalanced-verbatim-symbol' // %0 = symbol name
+  | 'other-language-syntax' // %0 = the construct of another language: `return`, `++`, `--`, `elif`, `#`, `def`, `function` (a function literal `function(x) { … }`) or `c-for` (`for (init; test; step)`). Each has a sentence that gives the Epsil spelling; a fixit when the rewrite is local and safe
   | 'unexpected-symbol'; // %0 symbol, %1 = trace
 
 export type DiagnosticMessage = DiagnosticCode | [DiagnosticCode, ...any];

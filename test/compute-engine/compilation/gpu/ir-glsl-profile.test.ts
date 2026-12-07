@@ -578,18 +578,18 @@ ce.assign(
  *  user function. */
 // prettier-ignore
 const AT_OUTSIDE_INPUT: [label: string, json: Json, options: object, cause: string][] = [
-  ['At(L6, 0)', ['At', 'L6', 0], {}, 'the index 0 of At is outside the 6 elements of its list'],
-  ['At(L6, 7)', ['At', 'L6', 7], {}, 'the index 7 of At is outside the 6 elements of its list'],
-  ['At(L6, -7)', ['At', 'L6', -7], {}, 'the index -7 of At'],
-  ['At(L6, 1.5)', ['At', 'L6', 1.5], {}, 'the index 1.5 of At'],
-  ['At(P3, 5)', ['At', 'P3', 5], {}, 'the index 5 of At is outside the 3 elements of its list'],
-  ['At(P3, 0)', ['At', 'P3', 0], {}, 'the index 0 of At'],
-  ['At(L6, k) with k a local of value 7', ['Block', ['Declare', 'k', 'integer', 7], ['At', 'L6', 'k']], {}, 'the index 7 of At'],
-  ['At(L6, Length(L6) + 1)', ['At', 'L6', ['Add', ['Length', 'L6'], 1]], {}, 'the index 7 of At'],
-  ['At(L6, 7) with constantFold: false', ['At', 'L6', 7], { constantFold: false }, 'the index 7 of At'],
-  ['At(S, 8) of a list in storage', ['Multiply', 'x', ['At', 'S', 8]], { storage: { S: 'sampler2D' } }, 'the index 8 of At is outside the 7 elements of its list'],
-  ['At(P3, 0) in a user function', ['gAt', 'x'], {}, 'the index 0 of At is outside the 3 elements of its list'],
-  ['At(List(x, y, 3), 4) of a literal list', ['At', ['List', 'x', 'y', 3], 4], {}, 'the index 4 of At is outside the 3 elements of its list'],
+  ['At(L6, 0)', ['At', 'L6', 0], {}, 'the index 0 of `At` is outside the 6 elements of its list'],
+  ['At(L6, 7)', ['At', 'L6', 7], {}, 'the index 7 of `At` is outside the 6 elements of its list'],
+  ['At(L6, -7)', ['At', 'L6', -7], {}, 'the index -7 of `At`'],
+  ['At(L6, 1.5)', ['At', 'L6', 1.5], {}, 'the index 1.5 of `At`'],
+  ['At(P3, 5)', ['At', 'P3', 5], {}, 'the index 5 of `At` is outside the 3 elements of its list'],
+  ['At(P3, 0)', ['At', 'P3', 0], {}, 'the index 0 of `At`'],
+  ['At(L6, k) with k a local of value 7', ['Block', ['Declare', 'k', 'integer', 7], ['At', 'L6', 'k']], {}, 'the index 7 of `At`'],
+  ['At(L6, Length(L6) + 1)', ['At', 'L6', ['Add', ['Length', 'L6'], 1]], {}, 'the index 7 of `At`'],
+  ['At(L6, 7) with constantFold: false', ['At', 'L6', 7], { constantFold: false }, 'the index 7 of `At`'],
+  ['At(S, 8) of a list in storage', ['Multiply', 'x', ['At', 'S', 8]], { storage: { S: 'sampler2D' } }, 'the index 8 of `At` is outside the 7 elements of its list'],
+  ['At(P3, 0) in a user function', ['gAt', 'x'], {}, 'the index 0 of `At` is outside the 3 elements of its list'],
+  ['At(List(x, y, 3), 4) of a literal list', ['At', ['List', 'x', 'y', 3], 4], {}, 'the index 4 of `At` is outside the 3 elements of its list'],
 ];
 
 describe('IR profile on GLSL: At with a constant index outside its list', () => {
@@ -1068,9 +1068,9 @@ describe('IR profile on GLSL: storage', () => {
     ['S as a value', 'S', STORAGE, /a list in storage as a value/],
     ['S in an arm of an If', ['If', ['Less', 'x', 0], 'S', ['Multiply', 2, 'S']], STORAGE, /a list in storage as a value/],
     ['a function that returns S', ['At', ['same', 'S'], 1], STORAGE, /a list in storage as a value/],
-    ['one function called with S and with a uniform array', ['Add', ['gq', 'S'], ['gq', 'S7']], STORAGE, /a call of \w+ with a list in storage and one not/],
-    ['a boolean list in storage', ['If', ['At', 'BL2', 1], 'x', 'y'], { storage: { BL2: 'sampler2D' } }, /the storage of BL2, which is not a list of numbers/],
-    ['a name in vars and in storage', ['At', 'S', 1], { ...STORAGE, vars: { S: 'u_s' } }, /the vars entry of S in storage/],
+    ['one function called with S and with a uniform array', ['Add', ['gq', 'S'], ['gq', 'S7']], STORAGE, /a call of `\w+` with a list in storage and one not/],
+    ['a boolean list in storage', ['If', ['At', 'BL2', 1], 'x', 'y'], { storage: { BL2: 'sampler2D' } }, /the storage of `BL2`, which is not a list of numbers/],
+    ['a name in vars and in storage', ['At', 'S', 1], { ...STORAGE, vars: { S: 'u_s' } }, /the vars entry of `S` in storage/],
   ])('declined: %s', (_, json, options, message) => {
     const d = declined(json, options);
     expect(d?.code).toBe('outside-profile');
@@ -1111,7 +1111,7 @@ describe('IR profile on GLSL: storage', () => {
       const d = declined(mapped('E65'), options);
       expect(d?.code).toBe('outside-profile');
       expect(d?.message).toMatch(
-        /an element-wise Multiply over a list of more than 64 elements/
+        /an element-wise `Multiply` over a list of more than 64 elements/
       );
       const r = glsl(['Sum', mapped('E65')], options);
       expect(r.code).not.toContain('float[65](');
@@ -1121,7 +1121,7 @@ describe('IR profile on GLSL: storage', () => {
 
   test('a function that reads a list input of 6 elements declines on GLSL and compiles on JavaScript', () => {
     expect(declined(['gL', 'ix'])?.message).toMatch(
-      /the function gL reads the input L6, a list of 6 elements, which glsl would copy at each call/
+      /the function `gL` reads the input `L6`, a list of 6 elements, which glsl would copy at each call/
     );
     const r = compile(ce.box(['gL', 'ix']), { profile: 'ir', fallback: false });
     expect(r.run!({ L6, ix: -1 } as never)).toBe(6.5);
@@ -1131,7 +1131,7 @@ describe('IR profile on GLSL: storage', () => {
     // The declared result settles the recursive call (CE-1471); GLSL has no
     // recursion.
     expect(declined(['rt', 'x'])?.message).toMatch(
-      /a recursive function \(u0_rt\) on glsl/
+      /a recursive function \(`u0_rt`\) on glsl/
     );
     const r = compile(ce.box(['rt', 'x']), { profile: 'ir', fallback: false });
     expect(r.run!({ x: -2.5 } as never)).toEqual([0.5, 0.5]);
@@ -1428,18 +1428,18 @@ function declined(json: Json, options: object = {}) {
 describe('IR profile on GLSL: declines', () => {
   // prettier-ignore
   test.each([
-    ['a tuple of several shapes', ['Tuple', 'x', 'L'], {}, /a Tuple of elements of several shapes/],
-    ['a list input of run-time length', ['Sum', 'D'], {}, /the list D has a run-time length/],
-    ['a tuple<complex, complex> result of a user function', ['At', ['pc', 'x'], 1], {}, /the result of pc is not a scalar/],
-    ['a tuple<integer, integer> result of a real body', ['At', ['pi2', 'x'], 1], {}, /a body of pi2 that is not tuple<integer, integer>/],
-    ['a vars text that is an expression', ['Add', 'x', 1], { vars: { x: '(u_x + 1.0)' } }, /the vars entry of x/],
-    ['a vars text that calls', ['Add', 'x', 1], { vars: { x: 'f(u)' } }, /the vars entry of x/],
-    ['a vars name with a value', ['Add', 'h', 'x'], { vars: { h: 'u_h' } }, /the vars entry of h/],
-    ['a vars text named as a word of GLSL', ['Add', 'x', 1], { vars: { x: 'float' } }, /the vars entry of x/],
-    ['a vars member named as a word of GLSL', ['Add', 'x', 1], { vars: { x: 'u.sample' } }, /the vars entry of x/],
-    ['a vars member with a gl_ prefix', ['Add', 'x', 1], { vars: { x: 'u.gl_x' } }, /the vars entry of x/],
-    ['a vars member with __', ['Add', 'x', 1], { vars: { x: 'u.a__b' } }, /the vars entry of x/],
-    ['a root Function literal', ['Function', ['Add', 'u', 1], 'u'], {}, /a Function literal/],
+    ['a tuple of several shapes', ['Tuple', 'x', 'L'], {}, /a `Tuple` of elements of several shapes/],
+    ['a list input of run-time length', ['Sum', 'D'], {}, /the list `D` has a run-time length/],
+    ['a tuple<complex, complex> result of a user function', ['At', ['pc', 'x'], 1], {}, /the result of `pc` is not a scalar/],
+    ['a tuple<integer, integer> result of a real body', ['At', ['pi2', 'x'], 1], {}, /a body of `pi2` that is not `tuple<integer, integer>`/],
+    ['a vars text that is an expression', ['Add', 'x', 1], { vars: { x: '(u_x + 1.0)' } }, /the vars entry of `x`/],
+    ['a vars text that calls', ['Add', 'x', 1], { vars: { x: 'f(u)' } }, /the vars entry of `x`/],
+    ['a vars name with a value', ['Add', 'h', 'x'], { vars: { h: 'u_h' } }, /the vars entry of `h`/],
+    ['a vars text named as a word of GLSL', ['Add', 'x', 1], { vars: { x: 'float' } }, /the vars entry of `x`/],
+    ['a vars member named as a word of GLSL', ['Add', 'x', 1], { vars: { x: 'u.sample' } }, /the vars entry of `x`/],
+    ['a vars member with a gl_ prefix', ['Add', 'x', 1], { vars: { x: 'u.gl_x' } }, /the vars entry of `x`/],
+    ['a vars member with __', ['Add', 'x', 1], { vars: { x: 'u.a__b' } }, /the vars entry of `x`/],
+    ['a root Function literal', ['Function', ['Add', 'u', 1], 'u'], {}, /a `Function` literal/],
     ['mode', ['Add', 'x', 1], { mode: 'bigint' }, /the bigint mode on glsl/],
     ['a Loop of more passes than the iterationBudget', ['Block', ['Declare', 's', 'real', 0],
       ['Loop', ['Assign', 's', ['Add', 's', 'k']], ['Element', 'k', ['Range', 1, 5]]], 's'],
@@ -1987,7 +1987,7 @@ describe('IR profile, batch G6: a valued name read in a function body', () => {
     } catch (x) {
       cause = (x as Error).message;
     }
-    expect(cause).toMatch(/reads av, which is not a parameter/);
+    expect(cause).toMatch(/reads `av`, which is not a parameter/);
     e.popScope();
   });
 

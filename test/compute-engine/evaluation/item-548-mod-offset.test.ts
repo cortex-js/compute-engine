@@ -171,7 +171,7 @@ describe('Mod(m, n, d), declined routes', () => {
   for (const to of targets) {
     test(`${to} declines, and fallback gives the interpreter's value`, () => {
       expect(() => compile(ce.box(body), { to, fallback: false })).toThrow(
-        /Mod with 3 operands/
+        /`Mod` with 3 operands/
       );
       const r = compile(ce.box(body), { to, fallback: true });
       expect(r.success).toBe(false);
@@ -187,7 +187,7 @@ describe('Mod(m, n, d), declined routes', () => {
   test('bigint mode declines', () => {
     const e = ce.box(['Mod', ['Add', 'n', 2], 3, 1]);
     expect(() => compile(e, { mode: 'bigint', fallback: false })).toThrow(
-      /Mod with 3 operands/
+      /`Mod` with 3 operands/
     );
     const r = compile(e, { mode: 'bigint', fallback: true });
     expect(r.success).toBe(false);
@@ -231,7 +231,7 @@ describe('Mod(m, n, d), declined routes', () => {
 describe('Mod(m, n, d), LaTeX', () => {
   test('the offset is kept, and the form round-trips', () => {
     const latex = ce.box(['Mod', ['Multiply', 2, 'x'], 3, 1]).latex;
-    expect(latex).toBe('\\mathrm{Mod}(2x, 3, 1)');
+    expect(latex).toBe('\\operatorname{Mod}(2x, 3, 1)');
     expect(ce.parse(latex).json).toEqual(['Mod', ['Multiply', 2, 'x'], 3, 1]);
   });
   test('the two-operand form is unchanged', () => {

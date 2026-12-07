@@ -145,7 +145,7 @@ describe('CE-712.2: an argument with no settled shape declines (R3)', () => {
     const ce = engine();
     const expr = ce.box(['Function', ['f', 'a'], ['Typed', 'a', "'any'"]]);
     expect(() => compile(expr, { fallback: false })).toThrow(
-      /the input a of type any/
+      /the input `a` of type `any`/
     );
     const r = compile(expr);
     expect(r.success).toBe(false);

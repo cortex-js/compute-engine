@@ -59,7 +59,7 @@ describe('CE-605 — a Map inside the lambda of another Map on the GPU', () => {
           to,
           fallback: false,
         } as never)
-      ).toThrow(/the input L of type/);
+      ).toThrow(/the input `L` of type/);
   });
 
   it('an element that an inner binder would capture: the decline stays', () => {

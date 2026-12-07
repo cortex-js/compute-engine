@@ -161,7 +161,7 @@ describe('serialization', () => {
 
   test.each([
     ['t \\mapsto (t, t^2)', 't\\mapsto(t, t^2)'],
-    ['f(t) := (t, 1)', 'f(t)\\coloneq(t, 1)'],
+    ['f(t) := (t, 1)', 'f(t)\\coloneqq(t, 1)'],
     ['t \\mapsto (t, t^2, 2t)', 't\\mapsto(t, t^2, 2t)'],
     // The inner literal shadows `t` with a parameter declared `real`.
     [

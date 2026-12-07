@@ -91,12 +91,12 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   const cell = arrayCellType(t);
   if (cell === undefined)
     return resolveTypeAlias(t) === 'array'
-      ? 'a value of the bare type array, whose cell type the type does not state'
+      ? 'a value of the bare type `array`, whose cell type the type does not state'
       : undefined;
   const { storage, tuple } = arrayStorageKind(cell);
   const c = throughTransparentAliases(cell) ?? cell;
   if (storage === 'expression')
-    return `an array of expression cells (array<${engineTypeToString(c)}>), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as integer<0..255>, real, a tuple of four bytes, or color)`;
+    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
   const lane = storage === 'float64' ? 'real' : 'integer';
   // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
   // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).
@@ -173,7 +173,7 @@ export function arrayEntryCheck(
     )
       return true;
     throw new TypeError(
-      `${label} was compiled as an array<${cells.cell}>, and received ${describe(a)}. Pass the engine's array of that cell type.`
+      `${label} was compiled as an \`array<${cells.cell}>\`, and received ${describe(a)}. Pass the engine's array of that cell type.`
     );
   };
 }
@@ -181,7 +181,7 @@ export function arrayEntryCheck(
 function describe(x: Expression | undefined): string {
   if (x === undefined || x === null) return 'no value';
   if (isMutableArray(x))
-    return `an array<${engineTypeToString(x.cellType.type)}>`;
+    return `an \`array<${engineTypeToString(x.cellType.type)}>\``;
   if (typeof x !== 'object') return `the ${typeof x} ${String(x)}`;
   return typeof (x as { toString?: unknown }).toString === 'function'
     ? `the value ${String(x)}`
@@ -321,7 +321,7 @@ export function arrayLowering(
     if (!javascript && !glsl)
       decline(
         e,
-        'an array (array<T>), which compiles on javascript and glsl in the default mode only (not interval-js, the bigint and the complex modes)'
+        'an array (`array<T>`), which compiles on javascript and glsl in the default mode only (not interval-js, the bigint and the complex modes)'
       );
     if (typeof cells === 'string') decline(e, cells);
     if (glsl) exact(e, cells);
@@ -344,7 +344,7 @@ export function arrayLowering(
     )
       decline(
         e,
-        `an array<${cells.cell}> on glsl, where an integer is exact within -16777216 to 16777216 only: declare a narrower range, or a tuple cell of four bytes for a pixel`
+        `an \`array<${cells.cell}>\` on glsl, where an integer is exact within -16777216 to 16777216 only: declare a narrower range, or a tuple cell of four bytes for a pixel`
       );
   };
 
@@ -354,7 +354,7 @@ export function arrayLowering(
     if (glsl)
       decline(
         e,
-        `${what} on glsl, where an array is an input of the program that the code reads with At and Length`
+        `${what} on glsl, where an array is an input of the program that the code reads with \`At\` and \`Length\``
       );
   };
 
@@ -372,7 +372,10 @@ export function arrayLowering(
   const cellsOfValue = (e: Expression, a: V): ArrayCells => {
     const t = type(a);
     if (t.lane !== 'array' || t.array === undefined)
-      decline(e, `a value of type ${typeToString(t)} where an array is read`);
+      decline(
+        e,
+        `a value of type \`${typeToString(t)}\` where an array is read`
+      );
     return t.array;
   };
 
@@ -383,7 +386,7 @@ export function arrayLowering(
     if (t.shape.length > 0 || !isSubLane(t.lane, 'real'))
       decline(
         x,
-        `an index of an array that is not a number (${typeToString(t)})`
+        `an index of an array that is not a number (\`${typeToString(t)}\`)`
       );
     return i;
   };
@@ -525,7 +528,7 @@ export function arrayLowering(
     const mismatch = (): never =>
       decline(
         e,
-        `a store of a value of type ${typeToString(t, cx.tuples.get(v) ?? -1)} in an array<${cells.cell}>`,
+        `a store of a value of type \`${typeToString(t, cx.tuples.get(v) ?? -1)}\` in an \`array<${cells.cell}>\``,
         LANE_MISMATCH
       );
     // A `color` cell: the byte of each field `r`, `g`, `b` and of the
@@ -610,7 +613,7 @@ export function arrayLowering(
   const heldValue = (e: Expression, name: string): void =>
     readOnly(
       e,
-      `the name ${name}, which holds an array value (not an input: a name declared with an array type and no value, or a name of the inputs option)`
+      `the name \`${name}\`, which holds an array value (not an input: a name declared with an array type and no value, or a name of the inputs option)`
     );
 
   return {
@@ -675,7 +678,7 @@ export function arrayLowering(
       if (t.shape.length > 0 || !isSubLane(t.lane, 'real'))
         decline(
           x,
-          `an index of an array that is not a number (${typeToString(t)})`
+          `an index of an array that is not a number (\`${typeToString(t)}\`)`
         );
       return cell(e, a, i);
     },
@@ -696,7 +699,7 @@ export function arrayLowering(
       if (j < 0)
         decline(
           e,
-          `${typeof k === 'string' ? `the field ${k}` : `the element ${k}`} of a tuple cell of array<${cells.cell}>, which it does not have`
+          `${typeof k === 'string' ? `the field \`${k}\`` : `the element ${k}`} of a tuple cell of \`array<${cells.cell}>\`, which it does not have`
         );
       site(e);
       cellAccess = true;
@@ -779,12 +782,12 @@ export function arrayLowering(
 
     /** `ListFrom(a)`: a copy of the cells, in the list carrier of the code. */
     listFrom: (e: Fn, a: V): V => {
-      readOnly(e, 'ListFrom of an array');
+      readOnly(e, '`ListFrom` of an array');
       const cells = cellsOfValue(e, a);
       if (cells.tuple !== undefined || cells.color === true)
         decline(
           e,
-          `ListFrom of an array of ${cells.color ? 'color' : 'tuple'} cells (it compiles for cells of one number)`
+          `\`ListFrom\` of an array of ${cells.color ? 'color' : 'tuple'} cells (it compiles for cells of one number)`
         );
       return gather(e, a, {
         length: length(e, a),
@@ -811,12 +814,12 @@ export function arrayLowering(
       const target = e.ops[0];
       const a = base(target);
       if (a === undefined) return undefined;
-      readOnly(e, 'AddTo of a cell of an array');
+      readOnly(e, '`AddTo` of a cell of an array');
       const cells = cellsOfValue(e, a);
       if (cells.tuple !== undefined)
-        decline(e, 'AddTo of a tuple cell (a tuple is not a number)');
+        decline(e, '`AddTo` of a tuple cell (a tuple is not a number)');
       if (cells.color === true)
-        decline(e, 'AddTo of a color cell (a colour is not a number)');
+        decline(e, '`AddTo` of a color cell (a colour is not a number)');
       const i = index(e, (target as Fn).ops[1]);
       const old = cell(e, a, i);
       const sum = cx.apply(e, 'Add', [old, cx.scalar(e.ops[1])]);
@@ -825,14 +828,14 @@ export function arrayLowering(
 
     /** `Swap(a, b)` of two arrays of one cell type. */
     swap: (e: Fn): V => {
-      readOnly(e, 'Swap of two arrays');
-      if (e.nops !== 2) decline(e, 'Swap of other than two arrays');
+      readOnly(e, '`Swap` of two arrays');
+      if (e.nops !== 2) decline(e, '`Swap` of other than two arrays');
       const [x, y] = e.ops.map((op) => cx.value(op)!);
       const [s, t] = [cellsOfValue(e.ops[0], x), cellsOfValue(e.ops[1], y)];
       if (!sameArrayCells(s, t))
         decline(
           e,
-          `Swap of an array<${s.cell}> and an array<${t.cell}> (the interpreter gives incompatible-type)`
+          `\`Swap\` of an \`array<${s.cell}>\` and an \`array<${t.cell}>\` (the interpreter gives \`incompatible-type\`)`
         );
       site(e);
       stores = true;
@@ -848,10 +851,10 @@ export function arrayLowering(
       if (cells === undefined)
         decline(
           e,
-          `ArrayFrom whose type ${engineTypeToString(e.type.type)} is not an array type`
+          `\`ArrayFrom\` whose type \`${engineTypeToString(e.type.type)}\` is not an array type`
         );
       if (e.nops === 2 && !isString(e.ops[1]))
-        decline(e, 'ArrayFrom whose cell type is not a string literal');
+        decline(e, '`ArrayFrom` whose cell type is not a string literal');
       site(e);
       const t = arrayType(cells);
       const k = () => b.constant(makers.length, 'integer');
@@ -867,7 +870,7 @@ export function arrayLowering(
         if (!record && (vt.shape.length > 0 || !isSubLane(vt.lane, 'real')))
           decline(
             e,
-            `ArrayFrom of a Repeat of a value of type ${typeToString(vt)} for an array<${cells.cell}>`
+            `\`ArrayFrom\` of a \`Repeat\` of a value of type \`${typeToString(vt)}\` for an \`array<${cells.cell}>\``
           );
         const out = b.op(
           record ? 'arr.from.fillrec' : 'arr.from.fill',
@@ -893,7 +896,7 @@ export function arrayLowering(
       )
         decline(
           e,
-          `ArrayFrom of a source of type ${typeToString(xt, cx.tuples.get(x) ?? -1)}, not a list of numbers, a Repeat or an array`
+          `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
         );
       const out = b.op('arr.from.list', [x, k()], t);
       makers.push({ call: e, source: 'list' });

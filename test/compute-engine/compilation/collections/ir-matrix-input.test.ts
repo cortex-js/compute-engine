@@ -551,16 +551,16 @@ describe('a matrix input: operations on its elements', () => {
   // The interpreter's value of these is not the value element by element,
   // or the shape of the value is not settled.
   test.each([
-    ['a list of lists whose rows can differ', ['Add', 'g', 'g'], /g of type list<list<real>> other than in an element read g\[i\]\[j\]/],
+    ['a list of lists whose rows can differ', ['Add', 'g', 'g'], /`g` of type `list<list<real>>` other than in an element read `g`\[i\]\[j\]/],
     ['a matrix and a list', ['Add', 'M', 'v'], /lists of different lengths or ranks/],
-    ['a product of two matrices', ['Multiply', 'M', 'A'], /Multiply of a matrix/],
-    ['a product of a matrix and a list', ['Multiply', 'M', 'v'], /Multiply of a matrix/],
-    ['a power of a matrix', ['Power', 'M', 'n'], /Power of a matrix/],
-    ['a matrix and a list of lists', ['Add', 'M', 'g'], /g of type list<list<real>> other than in an element read/],
-    ['Equal of two matrices', ['Equal', 'M', 'A'], /Equal of a list/],
-    ['RowReduce', ['RowReduce', ['Multiply', 2, 'M']], /RowReduce of a matrix whose number of rows is known at run time only/],
+    ['a product of two matrices', ['Multiply', 'M', 'A'], /`Multiply` of a matrix/],
+    ['a product of a matrix and a list', ['Multiply', 'M', 'v'], /`Multiply` of a matrix/],
+    ['a power of a matrix', ['Power', 'M', 'n'], /`Power` of a matrix/],
+    ['a matrix and a list of lists', ['Add', 'M', 'g'], /`g` of type `list<list<real>>` other than in an element read/],
+    ['Equal of two matrices', ['Equal', 'M', 'A'], /`Equal` of a list/],
+    ['RowReduce', ['RowReduce', ['Multiply', 2, 'M']], /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['a row of the result as the value', ['At', ['Add', 'M', 'A'], 1], /a row at an index known at run time as the result/],
-    ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a call result', ['Add', ['inc', 'M'], 1], /a list of lists of run-time length read whole/],
     ['a join', ['Add', ['Join', 'M', 'A'], 1], /a list of lists of run-time length read whole/],
   ])('declines: %s', (_, json, message) => {
@@ -598,7 +598,7 @@ describe('a matrix input: operations on its elements', () => {
     ['the bigint mode', { mode: 'bigint' }],
   ])('%s declines the input', (_, options) => {
     expect(declines(['Add', 'I', 1], options)).toMatch(
-      /the input I of type matrix<integer>/
+      /the input `I` of type `matrix<integer>`/
     );
   });
 });
@@ -704,9 +704,9 @@ describe('the reductions of a matrix', () => {
   // of lists that can have no row has no settled shape (R3). A value of a
   // matrix type has a row.
   test.each([
-    ['a table of a run-time number of rows', ['Sum', table('n', 3)], /Sum of a list of lists that can have no row/],
-    ['a transpose (a matrix can have rows of no element)', ['Sum', ['Transpose', 'M']], /Sum of a list of lists that can have no row/],
-    ['a Filter of the rows', ['Sum', ['Filter', 'M', F(['Greater', ['Sum', 'r'], 5], 'r')]], /Sum of a list of lists that can have no row/],
+    ['a table of a run-time number of rows', ['Sum', table('n', 3)], /`Sum` of a list of lists that can have no row/],
+    ['a transpose (a matrix can have rows of no element)', ['Sum', ['Transpose', 'M']], /`Sum` of a list of lists that can have no row/],
+    ['a Filter of the rows', ['Sum', ['Filter', 'M', F(['Greater', ['Sum', 'r'], 5], 'r')]], /`Sum` of a list of lists that can have no row/],
     // The canonical form of a `Product` of a function expression is a
     // `Reduce`, which reads no matrix.
     ['a Product whose canonical form is a Reduce', ['Product', ['List', ['List', 1, 'n'], ['List', 3, 4.5]]], /a term that is not a number/],
@@ -763,12 +763,12 @@ describe('a parameter of no declared type that the body reads as a matrix', () =
   // Uses that give a union which holds a matrix, or a collection, do not
   // settle a shape.
   test.each([
-    ['Trace', F(['Trace', 'm'], 'm'), /the parameter m of no declared type, read as tensor \| value/],
-    ['a product', F(['MatrixMultiply', 'm', 'm'], 'm'), /the parameter m of no declared type, read as matrix \| vector/],
-    ['Sum', F(['Sum', 'm'], 'm'), /the parameter m of no declared type, read as collection/],
-    ['Transpose', F(['Transpose', 'm'], 'm'), /the parameter m of no declared type \(its uses give it the type value\)/],
-    ['RowReduce, of a run-time size', F(['RowReduce', 'm'], 'm'), /RowReduce of a matrix whose number of rows is known at run time only/],
-    ['GLSL', F(['Determinant', 'm'], 'm'), /the parameter m of no declared type, read as matrix/, { to: 'glsl' }],
+    ['Trace', F(['Trace', 'm'], 'm'), /the parameter `m` of no declared type, read as `tensor \| value`/],
+    ['a product', F(['MatrixMultiply', 'm', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix \| vector`/],
+    ['Sum', F(['Sum', 'm'], 'm'), /the parameter `m` of no declared type, read as `collection`/],
+    ['Transpose', F(['Transpose', 'm'], 'm'), /the parameter `m` of no declared type \(its uses give it the type `value`\)/],
+    ['RowReduce, of a run-time size', F(['RowReduce', 'm'], 'm'), /`RowReduce` of a matrix whose number of rows is known at run time only/],
+    ['GLSL', F(['Determinant', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix`/, { to: 'glsl' }],
   ])('declines: %s', (_, json, message, options = {}) => {
     expect(declines(json, options as object)).toMatch(message as RegExp);
   });
@@ -829,12 +829,12 @@ describe('a parameter of a matrix type', () => {
   // which takes a value whose rows have one length only (the interpreter
   // gives `incompatible-type` for rows of different lengths).
   test.each([
-    ['Transpose of a call', ['Transpose', ['tr', 'M']], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a call of a call', ['tr', ['tr', 'M']], /an argument of tr for the parameter 1, a matrix, whose rows can have different lengths/],
-    ['a list<list<real>> argument', ['tr', 'g'], /an argument of tr for the parameter 1, a matrix, whose rows can have different lengths/],
-    ['a list<list<real>> argument of Apply', ['Apply', F(['Length', 'm'], typed('m', 'matrix<real>')), 'g'], /an argument of Apply for the parameter m, a matrix, whose rows can have different lengths/],
-    ['a Filter inside the rows', ['tr', ['Map', F(['Filter', 'r', F(['Greater', 'x', 1], 'x')], 'r'), 'M']], /an argument of tr for the parameter 1, a matrix, whose rows can have different lengths/],
-    ['reals at a parameter of integers', ['Apply', F(['Transpose', 'm'], typed('m', 'matrix<integer>')), 'K'], /an argument of Apply of type matrix<real\^\(2x3\)> for the parameter m of lists of integers/],
+    ['Transpose of a call', ['Transpose', ['tr', 'M']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a call of a call', ['tr', ['tr', 'M']], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
+    ['a list<list<real>> argument', ['tr', 'g'], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
+    ['a list<list<real>> argument of Apply', ['Apply', F(['Length', 'm'], typed('m', 'matrix<real>')), 'g'], /an argument of `Apply` for the parameter `m`, a matrix, whose rows can have different lengths/],
+    ['a Filter inside the rows', ['tr', ['Map', F(['Filter', 'r', F(['Greater', 'x', 1], 'x')], 'r'), 'M']], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
+    ['reals at a parameter of integers', ['Apply', F(['Transpose', 'm'], typed('m', 'matrix<integer>')), 'K'], /an argument of `Apply` of type `matrix<real\^\(2x3\)>` for the parameter `m` of lists of integers/],
   ])('%s declines', (_, json, cause) => {
     expect(declines(json)).toMatch(cause);
   });
@@ -884,7 +884,7 @@ describe('an argument of one row length at a parameter of a matrix type', () => 
   test('Trace of a parameter bound to a 2 × 3 matrix declines', () => {
     expect(
       declines(['Apply', F(['Trace', 'm'], typed('m', 'matrix<real>')), 'K'])
-    ).toMatch(/Trace of a matrix that is not square/);
+    ).toMatch(/`Trace` of a matrix that is not square/);
   });
 });
 
@@ -960,7 +960,7 @@ test('a named matrix result requires proof of uniform row width (CE-1901)', () =
   engine.assign('transpose', engine.expr(F(['Transpose', 'm'], 'm') as never));
 
   expect(() => compile(engine.expr(['clip', 'M']), { fallback: false })).toThrow(
-    /matrix<real> of lengths that the body settles/
+    /`matrix<real>` of lengths that the body settles/
   );
   const input = { M: [[1, 2, 3], [4, 5, 6]] };
   expect(compile(engine.expr(['rows', 'M']), { fallback: false }).run!(input)).toEqual([
@@ -1020,16 +1020,16 @@ describe('a matrix type of stated dimensions keeps its code', () => {
 
 describe('what declines', () => {
   test.each([
-    ['RowReduce', ['RowReduce', 'M'], {}, /RowReduce of a matrix whose number of rows is known at run time only/],
-    ['Determinant of a list<list<real>> input', ['Determinant', 'g'], {}, /Determinant of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['Transpose of a list<list<real>> input', ['Transpose', 'g'], {}, /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a complex matrix', ['Transpose', 'C'], {}, /the input C of type matrix<complex>/],
-    ['a boolean matrix', ['Transpose', 'Z'], {}, /the input Z of type matrix<boolean>/],
-    ['a matrix of one stated dimension', ['Transpose', 'H'], {}, /the input H of type matrix<real\^\(2x\?\)>/],
-    ['a matrix of numbers in the complex mode', ['Transpose', 'Q'], { mode: 'complex' }, /the input Q of type matrix/],
-    ['GLSL', ['Transpose', 'M'], { to: 'glsl' }, /the input M of type matrix<real>/],
+    ['RowReduce', ['RowReduce', 'M'], {}, /`RowReduce` of a matrix whose number of rows is known at run time only/],
+    ['Determinant of a list<list<real>> input', ['Determinant', 'g'], {}, /`Determinant` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['Transpose of a list<list<real>> input', ['Transpose', 'g'], {}, /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a complex matrix', ['Transpose', 'C'], {}, /the input `C` of type `matrix<complex>`/],
+    ['a boolean matrix', ['Transpose', 'Z'], {}, /the input `Z` of type `matrix<boolean>`/],
+    ['a matrix of one stated dimension', ['Transpose', 'H'], {}, /the input `H` of type `matrix<real\^\(2x\?\)>`/],
+    ['a matrix of numbers in the complex mode', ['Transpose', 'Q'], { mode: 'complex' }, /the input `Q` of type `matrix`/],
+    ['GLSL', ['Transpose', 'M'], { to: 'glsl' }, /the input `M` of type `matrix<real>`/],
     ['the interval mode', ['Transpose', 'M'], { to: 'interval-js' }, /Transpose on interval-js/],
-    ['the bigint mode', ['Length', 'M'], { mode: 'bigint' }, /the input M of type matrix<real>/],
+    ['the bigint mode', ['Length', 'M'], { mode: 'bigint' }, /the input `M` of type `matrix<real>`/],
   ] as [string, Json, object, RegExp][])('%s', (_, json, options, cause) => {
     expect(declines(json, options)).toMatch(cause);
   });

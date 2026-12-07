@@ -115,13 +115,13 @@ describe('Apply of a function literal with typed parameters', () => {
   // type of its parameter: it reads the list whole.
   // prettier-ignore
   test.each<[string, Json, string | undefined, RegExp, string?]>([
-    ['a list of no stated length at a list<real^3> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real^3>')], 'L'], '2.5', /not vector<real\^3>, the type of its parameter H/],
+    ['a list of no stated length at a list<real^3> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real^3>')], 'L'], '2.5', /not `vector<real\^3>`, the type of its parameter `H`/],
     // The canonical form gives the error, of the static type `error`.
     ['a point at a list parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real>')], ['Tuple', 'x', 1]], 'Apply((H) => At(H, 1), Error(ErrorCode("incompatible-type", "list<real>", "tuple<real, integer>"), (0.5, 1)))', /static type error/],
     // A `broadcastable` parameter read by the condition of an `If` is not
     // point-wise: the map declines.
     ['a list of extended reals mapped at a real parameter', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'broadcastable<real>')], 'E'], undefined, /a list where a scalar is required/],
-    ['a union type', ['Apply', ['Function', ['Add', ['At', 'H', 1], 'k'], typed('H', 'list<real>'), typed('k', 'real | list<real>')], 'L', 1], '3.5', /a parameter of Apply whose type is not a scalar, a list or a tuple of numbers/],
+    ['a union type', ['Apply', ['Function', ['Add', ['At', 'H', 1], 'k'], typed('H', 'list<real>'), typed('k', 'real | list<real>')], 'L', 1], '3.5', /a parameter of `Apply` whose type is not a scalar, a list or a tuple of numbers/],
   ])('%s declines', (_, json, interpreted, cause) => {
     const ce = engine();
     const e = ce.box(json as never);

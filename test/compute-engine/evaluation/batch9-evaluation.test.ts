@@ -341,7 +341,7 @@ describe('an If with no else branch round-trips through LaTeX', () => {
     const lone = engine.box(['If', ['Equal', 'k', 2], ['Assign', 'a', 5]], {
       form: 'raw',
     } as any);
-    expect(lone.latex).toBe('\\mathrm{If}(k=2, a\\coloneq5)');
+    expect(lone.latex).toBe('\\operatorname{If}(k=2, a\\coloneqq5)');
     expect(engine.parse(lone.latex, { form: 'raw' } as any).json).toEqual([
       'If',
       ['Equal', 'k', 2],

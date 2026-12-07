@@ -177,7 +177,7 @@ describe('A whole read of a list local written in place (CE-1485)', () => {
         { n: 0 }
       )
     ).toMatch(
-      /the list local L, written in place, read in a function literal/
+      /the list local `L`, written in place, read in a function literal/
     ));
 
   // The Othello action body of Tycho, reduced: the local `R` of the board
@@ -316,7 +316,7 @@ describe('ReplaceAt as a value (CE-1487)', () => {
         compile(ce.box(['ReplaceAt', 'H', i, 'v'] as never), {
           fallback: false,
         } as never)
-      ).toThrow(/of ReplaceAt \(the interpreter gives no list\)/);
+      ).toThrow(/of `ReplaceAt` \(the interpreter gives no list\)/);
   });
 
   test('a run-time index out of range throws', () => {
@@ -340,7 +340,7 @@ describe('ReplaceAt as a value (CE-1487)', () => {
           fallback: false,
         })
       )
-    ).toMatch(/the index 3 of ReplaceAt of a list of 2 elements/);
+    ).toMatch(/the index 3 of `ReplaceAt` of a list of 2 elements/);
   });
 
   test('a real in a list of integers is a list of reals; booleans', () => {
@@ -409,6 +409,6 @@ describe('ReplaceAt as a value (CE-1487)', () => {
           fallback: false,
         })
       )
-    ).toMatch(/ReplaceAt at an index known at run time \(JavaScript only\)/);
+    ).toMatch(/`ReplaceAt` at an index known at run time \(JavaScript only\)/);
   });
 });

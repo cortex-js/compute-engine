@@ -656,7 +656,7 @@ export const PROGRAMS: Json[] = [
 // prettier-ignore
 export const DECLINES: Record<string, Json> = {
   'not supported by the compiler': ['LogGamma', 'x'],
-  'Less of complex': ['If', ['Less', 'Z', 1], 1, 2],
+  '`Less` of `complex`': ['If', ['Less', 'Z', 1], 1, 2],
   'bound that is not a real number': ['Sum', 'k', ['Limits', 'k', 1, 'Z']],
   // `L + [1, 2]` is the canonical `incompatible-dimensions` error (CE-1915):
   // the lengths of `Sin(L)` are not read when the sum is built.
@@ -664,12 +664,12 @@ export const DECLINES: Record<string, Json> = {
   'a capture': ['cap', 1],
   'declared result type': ['rec3', 'n'],
   'not a flat list': ['g', ['List', ['List', 1, 'x'], ['List', 3, 4]]],
-  'Range of an operand that is not a real': ['Range', 'Z', 5],
+  '`Range` of an operand that is not a real': ['Range', 'Z', 5],
   'not a literal': ['Map', ['If', 'p', 'g', 'h2'], 'D'],
   'in a loop': ['Block', ['Declare', 't', 'real', 0], ['Sum', ['Block', ['Assign', 't', 'k'], 'k'], ['Limits', 'k', 1, 3]], 't'],
   'symbol with a value that is not': ['Add', 'GoldenRatio', 1],
   'LogGamma': ['LogGamma', 'x'],
-  'Equal of a list': ['If', ['Equal', 'Q', 'L'], 1, 2],
+  '`Equal` of a list': ['If', ['Equal', 'Q', 'L'], 1, 2],
   'canonical form': ['Add', 'p', 1],
   'two types': ['If', ['Less', 'x', 0], 'L', 1],
   'not integer': ['Block', ['Declare', 't', 'integer', 0], ['Assign', 't', 'x'], 't'],

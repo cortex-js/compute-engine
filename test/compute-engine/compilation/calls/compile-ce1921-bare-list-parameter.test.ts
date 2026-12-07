@@ -240,6 +240,6 @@ describe('CE-1921: the declines that remain', () => {
     expectDeclines(ce, ['size', mixed], /a scalar where a list is required/);
     // A body that the declared list result does not admit (the interpreter:
     // incompatible-type).
-    expectDeclines(ce, ['asRS', ['List', 't', 'True']], /the result of asRS/);
+    expectDeclines(ce, ['asRS', ['List', 't', 'True']], /the result of `asRS`/);
   });
 });

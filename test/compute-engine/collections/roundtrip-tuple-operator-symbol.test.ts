@@ -61,6 +61,7 @@ describe('ROUND TRIP: singleton tuple', () => {
   });
 
   test('a comma at the end of the input is ignored, not a tuple', () => {
+    // Without parentheses, a trailing comma is punctuation (CE-2512).
     expect(ce.parse('x=1,').toLatex()).toBe('x=1');
   });
 

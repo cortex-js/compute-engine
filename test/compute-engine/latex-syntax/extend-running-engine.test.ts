@@ -50,7 +50,7 @@ describe('LatexSyntax.addEntries()', () => {
     const ce = new ComputeEngine();
     ce.declare('IntegerModRing', { signature: '(integer) -> any' });
     const expr = ce.box(['IntegerModRing', 5]);
-    expect(expr.latex).toBe('\\mathrm{IntegerModRing}(5)');
+    expect(expr.latex).toBe('\\operatorname{IntegerModRing}(5)');
 
     ce.latexSyntax!.addEntries!([INTEGER_MOD_RING]);
 
@@ -75,7 +75,7 @@ describe('LatexSyntax.addEntries()', () => {
       '\\mathbb{Z}/5\\mathbb{Z}'
     );
     expect(ce2.box(['IntegerModRing', 5]).latex).toBe(
-      '\\mathrm{IntegerModRing}(5)'
+      '\\operatorname{IntegerModRing}(5)'
     );
   });
 

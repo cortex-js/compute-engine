@@ -57,7 +57,7 @@ describe('strict mode — LaneMismatch declines at the §3 boundaries', () => {
     const ce = engineWith();
     const d = declineOf(ce, ['b', 'z']);
     expect(d).toBeDefined();
-    expect(d!.message).toContain('an argument of b that is not real');
+    expect(d!.message).toContain('an argument of `b` that is not `real`');
     expect(d!.value).toBe('z');
     // The payload reaches a `success: false` result as `diagnostic`.
     const r = compile(ce.box(['b', 'z']), { mode: 'strict' });
@@ -70,10 +70,10 @@ describe('strict mode — LaneMismatch declines at the §3 boundaries', () => {
     const ce = engineWith();
     expect(declineOf(ce, ['b', ['Add', 't', 'z']])?.value).toBe('Add(t, z)');
     expect(declineOf(ce, ['h', 'z', 2])?.message).toContain(
-      'an argument of h that is not real'
+      'an argument of `h` that is not `real`'
     );
     expect(declineOf(ce, ['h', 2, 'z'])?.message).toContain(
-      'an argument of h that is not real'
+      'an argument of `h` that is not `real`'
     );
   });
 

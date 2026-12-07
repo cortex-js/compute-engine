@@ -192,7 +192,7 @@ let half = (t: real) => do { K = K + 0.5 }`);
     expect(valueOf(ce, 'K')).toEqual(['List', 2, 3]);
     // The interpreter refuses a list of reals for the variable.
     expect(declined(fn(ce, 'half'))).toMatch(
-      'a value of type list<real> written to a list local of type list<integer>'
+      'a value of type `list<real>` written to a list local of type `list<integer>`'
     );
   });
 
@@ -202,7 +202,7 @@ let half = (t: real) => do { K = K + 0.5 }`);
     const ce = engine(`let g = [[1, 0], [0, 1]]
 let f = (t: real) => do { g = g + 1 }`);
     expect(declined(fn(ce, 'f'))).toMatch(
-      'g of type list<list<number>> other than in an element read'
+      '`g` of type `list<list<number>>` other than in an element read'
     );
   });
 

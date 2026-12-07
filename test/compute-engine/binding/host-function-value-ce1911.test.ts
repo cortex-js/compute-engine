@@ -205,7 +205,7 @@ let frame = (t: integer) => wrap(inc)`
       declined(
         `let frame = (t: integer) => hostApply(cells, (i: integer) => do { t = t + i; t })`
       )
-    ).toMatch(/reads t/);
+    ).toMatch(/reads `t`/);
   });
 
   test('a literal that reads t in a dictionary declines', () => {
@@ -258,7 +258,7 @@ describe('A DICTIONARY PARAMETER', () => {
 
   test('a default of a function literal that is a name of the program declines', () => {
     expect(declined('let frame = (t: integer) => addC0(t)')).toMatch(
-      /addC0 with 1 arguments/
+      /`addC0` with 1 arguments/
     );
   });
 

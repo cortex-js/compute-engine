@@ -266,7 +266,7 @@ const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
 /** The decline of a read of the rows of `Chunk` or `Partition`, which
  *  have no element lane, as a list. */
 const CHUNK_ROWS =
-  'the rows of a Chunk or a Partition read as a list (the result of the program only)';
+  'the rows of a `Chunk` or a `Partition` read as a list (the result of the program only)';
 
 export function listLowering(cx: Lowering) {
   const { b, type } = cx;
@@ -455,16 +455,20 @@ export function listLowering(cx: Lowering) {
       if (scalars) return l;
       decline(e, 'a scalar where a list is required');
     }
-    if (e.nops < 2 || e.nops > 3) decline(e, `a Range of ${e.nops} operands`);
+    if (e.nops < 2 || e.nops > 3)
+      decline(e, `a \`Range\` of ${e.nops} operands`);
     // Real operands: the elements are the reals `lo + k·step`, as the
     // interpreter's (`Range(0.5, 3.7)` is `[0.5, 1.5, 2.5, 3.5]`).
     const [lo, hi, given] = e.ops.map((x) => {
       const v = cx.scalar(x);
       if (type(v).lane !== 'integer' && type(v).lane !== 'real')
-        decline(x, 'a Range of an operand that is not a real number');
+        decline(x, 'a `Range` of an operand that is not a real number');
       const c = cx.constant(v);
       if (c !== undefined && !Number.isFinite(c))
-        decline(x, 'a Range of an operand that is a constant infinity or NaN');
+        decline(
+          x,
+          'a `Range` of an operand that is a constant infinity or NaN'
+        );
       return v;
     });
     // Integer constant operands give a constant count, so that a build over
@@ -570,7 +574,7 @@ export function listLowering(cx: Lowering) {
               () => cx.value(body)!
             );
             if (b.changes() !== before)
-              decline(e, 'a Comprehension with an effect');
+              decline(e, 'a `Comprehension` with an effect');
             return v;
           },
         };
@@ -994,7 +998,7 @@ export function listLowering(cx: Lowering) {
     if (!cx.positive(n))
       decline(
         e,
-        `${e.operator} of a list of lists that can have no row, where the interpreter gives a number (an input or a parameter of a matrix type and a matrix of a stated number of rows have a row)`
+        `\`${e.operator}\` of a list of lists that can have no row, where the interpreter gives a number (an input or a parameter of a matrix type and a matrix of a stated number of rows have a row)`
       );
     const init = integer(REDUCTIONS.get(e.operator)!.identity);
     const rows = listSource(m);
@@ -1101,7 +1105,7 @@ export function listLowering(cx: Lowering) {
     if (e.ops.slice(1).some((x) => isFunction(x, 'Element')))
       decline(
         e,
-        `${e.operator} over the elements of a list (an Element clause)`
+        `\`${e.operator}\` over the elements of a list (an \`Element\` clause)`
       );
     // A literal list of scalars is read as its elements, with no array:
     // `Max(List(x, y))` is `Max(x, y)`, and `Sum(List(x, y))` is `Sum(x, y)`,
@@ -1165,7 +1169,7 @@ export function listLowering(cx: Lowering) {
     if (!isFunction(f, 'Function') || f.nops !== 2 || param === undefined)
       decline(
         e,
-        `${e.operator} of a function that is not a literal of one parameter`
+        `\`${e.operator}\` of a function that is not a literal of one parameter`
       );
     const s = source(l);
     // The element of a list that the interpreter holds is a value that it
@@ -1199,14 +1203,14 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        `Map of ${ls.length} lists and a function that is not a literal of ${ls.length} parameters of distinct names`
+        `\`Map\` of ${ls.length} lists and a function that is not a literal of ${ls.length} parameters of distinct names`
       );
     const before = b.changes();
     const sources = ls.map((l) => source(l));
     if (b.changes() > before)
       decline(
         e,
-        'Map of a list with an effect (the interpreter reads the lists up to the shortest)'
+        '`Map` of a list with an effect (the interpreter reads the lists up to the shortest)'
       );
     const length = shortest(e, sources);
     // The source's element is the index: `over()` binds it to the first
@@ -1532,7 +1536,7 @@ export function listLowering(cx: Lowering) {
               e.ops[i],
               type(v).lane === 'rows'
                 ? CHUNK_ROWS
-                : `an operand of ${e.operator} of a list of lists of run-time length that is not a list of lists of numbers`,
+                : `an operand of \`${e.operator}\` of a list of lists of run-time length that is not a list of lists of numbers`,
             ];
             return undefined;
           }
@@ -1563,7 +1567,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        'a Comprehension that is not of one clause Element(i, L) or Element(i, L, condition)'
+        'a `Comprehension` that is not of one clause `Element(i, L)` or `Element(i, L, condition)`'
       );
     const name = c.ops[0].symbol;
     let s = source(c.ops[1]);
@@ -1580,7 +1584,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > before)
       decline(
         e,
-        'a Comprehension with an effect (the interpreter evaluates its elements lazily)'
+        'a `Comprehension` with an effect (the interpreter evaluates its elements lazily)'
       );
     return v;
   };
@@ -1594,7 +1598,10 @@ export function listLowering(cx: Lowering) {
       c.nops !== 2 ||
       !isSymbol(c.ops[0])
     )
-      decline(e, 'a parallel comprehension needs one unguarded Element clause');
+      decline(
+        e,
+        'a parallel comprehension needs one unguarded `Element` clause'
+      );
     const name = c.ops[0].symbol;
     const before = b.effects;
     const s = source(c.ops[1]);
@@ -1637,7 +1644,7 @@ export function listLowering(cx: Lowering) {
       )
         decline(
           e,
-          'a Comprehension of several clauses that are not each Element(i, L) of a list that reads no index'
+          'a `Comprehension` of several clauses that are not each `Element(i, L)` of a list that reads no index'
         );
       names.push(c.ops[0].symbol);
       return source(c.ops[1]);
@@ -1671,7 +1678,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > before)
       decline(
         e,
-        'a Comprehension of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)'
+        'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)'
       );
     return v;
   };
@@ -1681,7 +1688,7 @@ export function listLowering(cx: Lowering) {
    *  not splice): a build over the sum of the lengths, whose element at `k`
    *  is the element of the first list whose end is after `k`. */
   const join = (e: Fn): V => {
-    if (e.nops === 0) decline(e, 'ListJoin with no operand');
+    if (e.nops === 0) decline(e, '`ListJoin` with no operand');
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
     const parts = e.ops.map((x) => {
@@ -1701,7 +1708,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        'ListJoin of a string (the interpreter spreads its characters)'
+        '`ListJoin` of a string (the interpreter spreads its characters)'
       );
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
@@ -1767,7 +1774,7 @@ export function listLowering(cx: Lowering) {
       x.operatorDefinition?._mapsEveryOperand === true &&
       x.type.matches('number');
     if (e.nops === 0 || !e.ops.every(listy))
-      decline(e, 'Join of other than lists');
+      decline(e, '`Join` of other than lists');
     return join(e);
   };
 
@@ -1824,7 +1831,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        `${e.operator} of other than ${e.nops === 2 && STATISTICS.has(e.operator) ? 'two lists' : 'one list'} of real numbers`
+        `\`${e.operator}\` of other than ${e.nops === 2 && STATISTICS.has(e.operator) ? 'two lists' : 'one list'} of real numbers`
       );
     return l;
   };
@@ -1852,13 +1859,13 @@ export function listLowering(cx: Lowering) {
     if (ku === undefined || kv === undefined)
       decline(
         e,
-        'Dot of other than vectors, points or lists of points of real numbers'
+        '`Dot` of other than vectors, points or lists of points of real numbers'
       );
     const inner = (a: V, c: V): V => {
       const [sa, sc] = [listSource(a), listSource(c)];
       const [na, nc] = [knownLength(sa.length), knownLength(sc.length)];
       if (na !== undefined && nc !== undefined && na !== nc)
-        decline(e, 'Dot of vectors of two lengths');
+        decline(e, '`Dot` of vectors of two lengths');
       // Lengths that can differ are compared (`agree()`).
       const { base, zero } = agree(sa.length, sc.length) ?? {
         base: sa.length,
@@ -1877,12 +1884,12 @@ export function listLowering(cx: Lowering) {
       (ku === 'vector' && !cx.tuples.has(u)) ||
       (kv === 'vector' && !cx.tuples.has(v))
     )
-      decline(e, 'Dot of a list of points and a value that is not a point');
+      decline(e, '`Dot` of a list of points and a value that is not a point');
     const [su, sv] = [listSource(u), listSource(v)];
     if (ku === 'points' && kv === 'points') {
       const [nu, nv] = [knownLength(su.length), knownLength(sv.length)];
       if (nu !== undefined && nv !== undefined && nu !== nv)
-        decline(e, 'Dot of lists of points of two lengths');
+        decline(e, '`Dot` of lists of points of two lengths');
     }
     const s = ku === 'points' ? su : sv;
     // Two lists of points pair by pair: lengths that can differ are
@@ -1923,10 +1930,11 @@ export function listLowering(cx: Lowering) {
     if (t.lane === 'complex' && t.shape.length === 0 && p > 0)
       return cx.apply(e, 'Abs', [x]);
     if (!isSubLane(t.lane, 'real'))
-      decline(e, 'Norm of a value that is not real');
+      decline(e, '`Norm` of a value that is not real');
     // An order that is not a positive number (a symbol, 0, -1) has no
     // value in the interpreter, or one this code does not compute.
-    if (!(p > 0)) decline(e, 'Norm of an order that is not a positive number');
+    if (!(p > 0))
+      decline(e, '`Norm` of an order that is not a positive number');
     if (t.shape.length === 0 || (cx.tuples.has(x) && p === 2))
       return cx.apply(e, 'Abs', [x]);
     if (
@@ -1936,7 +1944,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        'Norm of a matrix, of a point with an order other than 2, or of an order other than 1, 2 and Infinity'
+        '`Norm` of a matrix, of a point with an order other than 2, or of an order other than 1, 2 and Infinity'
       );
     const s = listSource(x);
     const abs = (k: V) => cx.apply(e, 'Abs', [s.at(k)]);
@@ -2042,7 +2050,7 @@ export function listLowering(cx: Lowering) {
       (j) => {
         const [p, q] = [sx.at(j), sy.at(j)];
         if (!real(p) || !real(q))
-          decline(e, `${e.operator} of other than lists of real numbers`);
+          decline(e, `\`${e.operator}\` of other than lists of real numbers`);
         return type(p).lane === 'integer' && type(q).lane === 'integer'
           ? cx.apply(e, 'Equal', [p, q])
           : same(e, p, q);
@@ -2104,7 +2112,7 @@ export function listLowering(cx: Lowering) {
     if (!xs.every(heldList))
       decline(
         e,
-        `${e.operator} of a list of lists that the interpreter may hold as a lazy view`
+        `\`${e.operator}\` of a list of lists that the interpreter may hold as a lazy view`
       );
     const integers =
       l.type.matches('list<list<integer>>') &&
@@ -2112,7 +2120,7 @@ export function listLowering(cx: Lowering) {
     if (!integers && !xs.every(exactDoubles))
       decline(
         e,
-        `${e.operator} of a value that the interpreter may hold exactly`
+        `\`${e.operator}\` of a value that the interpreter may hold exactly`
       );
   };
 
@@ -2142,7 +2150,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > effects)
       decline(
         e,
-        `${e.operator} of a list with an effect (the interpreter stops at the first match)`
+        `\`${e.operator}\` of a list with an effect (the interpreter stops at the first match)`
       );
     return found(e, kept);
   };
@@ -2184,14 +2192,14 @@ export function listLowering(cx: Lowering) {
       if (!isFunction(f, 'Function') || f.nops !== 2 || param === undefined)
         decline(
           e,
-          `${e.operator} of a function that is not a literal of one parameter`
+          `\`${e.operator}\` of a function that is not a literal of one parameter`
         );
       kept = over(e, s, param, f.ops[0], true, f);
     }
     if (b.changes() > effects)
       decline(
         e,
-        `${e.operator} with an effect (the interpreter stops at the first element that decides)`
+        `\`${e.operator}\` with an effect (the interpreter stops at the first element that decides)`
       );
     const n = listSource(kept).length;
     return e.operator === 'Any'
@@ -2291,7 +2299,7 @@ export function listLowering(cx: Lowering) {
     if (!integers && !lane && !(doubles(l) && doubles(needle)))
       decline(
         e,
-        `${e.operator} of a value that the interpreter may hold exactly`
+        `\`${e.operator}\` of a value that the interpreter may hold exactly`
       );
     const effects = b.changes();
     const s = source(l);
@@ -2299,16 +2307,17 @@ export function listLowering(cx: Lowering) {
     if (lane && (type(v).lane !== 'integer' || type(v).shape.length !== 0))
       decline(
         e,
-        `${e.operator} of a value that the interpreter may hold exactly`
+        `\`${e.operator}\` of a value that the interpreter may hold exactly`
       );
-    if (!real(v)) decline(e, `${e.operator} of other than real numbers`);
+    if (!real(v)) decline(e, `\`${e.operator}\` of other than real numbers`);
     const kept = over(
       e,
       { length: s.length, at: (k) => k },
       '',
       (_x, k) => {
         const x = s.at(k);
-        if (!real(x)) decline(e, `${e.operator} of other than real numbers`);
+        if (!real(x))
+          decline(e, `\`${e.operator}\` of other than real numbers`);
         return same(e, x, v);
       },
       true,
@@ -2317,7 +2326,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > effects)
       decline(
         e,
-        `${e.operator} of a list with an effect (the interpreter stops at the first match)`
+        `\`${e.operator}\` of a list with an effect (the interpreter stops at the first match)`
       );
     return found(e, kept);
   };
@@ -2341,7 +2350,7 @@ export function listLowering(cx: Lowering) {
     // signature (`Floor`, whose second
     // parameter is optional, is a comparator there).
     if (isSymbol(g) && rowOfHead(cx.rows, g.symbol)?.arity === 'variadic')
-      decline(e, 'Sort by a variadic operator');
+      decline(e, '`Sort` by a variadic operator');
     const user = isSymbol(g)
       ? userBinding({
           operator: g.symbol,
@@ -2363,7 +2372,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        'Sort by a function that is not a literal of one or two parameters of distinct names'
+        '`Sort` by a function that is not a literal of one or two parameters of distinct names'
       );
     const s = source(e.ops[0]);
     const at = (order: V) => (k: V) =>
@@ -2376,7 +2385,7 @@ export function listLowering(cx: Lowering) {
         cx.tuples.has(keys) ||
         !isSubLane(t.lane, 'real')
       )
-        decline(e, 'Sort by a key that is not a real number');
+        decline(e, '`Sort` by a key that is not a real number');
       const order = cx.apply(e, op('ordering'), [keys]);
       return reindexed(e, s, s.length, (k) =>
         cx.apply(e, 'Subtract', [at(order)(k), integer(1)])
@@ -2402,7 +2411,7 @@ export function listLowering(cx: Lowering) {
             if (type(v).shape.length > 0 || !isSubLane(type(v).lane, 'real'))
               decline(
                 e,
-                'Sort by a comparator of elements that are not real numbers'
+                '`Sort` by a comparator of elements that are not real numbers'
               );
           frame.names.set(params[0]!, { v: x, role: 'index' });
           frame.names.set(params[1]!, { v: y, role: 'index' });
@@ -2417,7 +2426,7 @@ export function listLowering(cx: Lowering) {
             if (!isSubLane(type(r).lane, 'real'))
               decline(
                 e,
-                'Sort by a comparator that is not a boolean or a real number'
+                '`Sort` by a comparator that is not a boolean or a real number'
               );
             const above = () =>
               sign(
@@ -2447,7 +2456,7 @@ export function listLowering(cx: Lowering) {
       e
     );
     if (b.changes() > effects)
-      decline(e, 'Sort by a comparator with an effect');
+      decline(e, '`Sort` by a comparator with an effect');
     return reindexed(e, s, s.length, at(order));
   };
 
@@ -2460,8 +2469,8 @@ export function listLowering(cx: Lowering) {
    *  integer `x0` keeps the integer lane when `f` gives an integer of one.
    *  The interpreter's list is lazy and memoized, so an effect declines. */
   const iterated = (e: Fn, it: Fn, n: V): V => {
-    if (cx.interval) decline(it, 'Iterate on interval-js');
-    if (it.nops > 2) decline(it, `Iterate of ${it.nops} operands`);
+    if (cx.interval) decline(it, '`Iterate` on interval-js');
+    if (it.nops > 2) decline(it, `\`Iterate\` of ${it.nops} operands`);
     const g = it.ops[0];
     const user = isSymbol(g)
       ? userBinding({
@@ -2484,7 +2493,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         it,
-        `Iterate of a function that is not a literal of ${arity} parameters of distinct names`
+        `\`Iterate\` of a function that is not a literal of ${arity} parameters of distinct names`
       );
     // With no initial value the accumulator of the first pass is
     // `Nothing`: a function of the index that does not name it (any
@@ -2493,7 +2502,10 @@ export function listLowering(cx: Lowering) {
     const names = (x: Expression): boolean =>
       isSymbol(x) ? x.symbol === params[1] : isFunction(x) && x.ops.some(names);
     if (it.nops !== 2 && (arity === 1 || names((f as Fn).ops[0])))
-      decline(it, 'Iterate with no initial value of a function that reads it');
+      decline(
+        it,
+        '`Iterate` with no initial value of a function that reads it'
+      );
     const effects = b.changes();
     const real = (v: V) =>
       type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
@@ -2501,7 +2513,7 @@ export function listLowering(cx: Lowering) {
     if (!real(init))
       decline(
         it.ops[1],
-        'an initial value of Iterate that is not a real number'
+        'an initial value of `Iterate` that is not a real number'
       );
     /** The parameters of a pass whose accumulator is on `lane`, and its
      *  yield. */
@@ -2522,7 +2534,7 @@ export function listLowering(cx: Lowering) {
           if (!real(y))
             decline(
               it,
-              'Iterate of a function whose value is not a real number'
+              '`Iterate` of a function whose value is not a real number'
             );
           return [y];
         });
@@ -2546,7 +2558,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > effects)
       decline(
         it,
-        'Iterate with an effect (the interpreter computes its elements lazily)'
+        '`Iterate` with an effect (the interpreter computes its elements lazily)'
       );
     return out;
   };
@@ -2559,7 +2571,7 @@ export function listLowering(cx: Lowering) {
    *  (none for `i < 1`), which an `At` of `i` reads. */
   const iterateTo = (e: Fn, it: Fn, i: V): V => {
     if (type(i).lane !== 'integer' || type(i).shape.length > 0)
-      decline(e, 'an index of Iterate that is not an integer');
+      decline(e, 'an index of `Iterate` that is not an integer');
     return iterated(e, it, int(e, 'Max', i, integer(0)));
   };
 
@@ -2572,7 +2584,7 @@ export function listLowering(cx: Lowering) {
     if (c !== undefined && c < 0)
       decline(
         e,
-        'Take of a negative count of an unbounded list (the interpreter leaves it unevaluated)'
+        '`Take` of a negative count of an unbounded list (the interpreter leaves it unevaluated)'
       );
     const n =
       c !== undefined
@@ -2591,7 +2603,7 @@ export function listLowering(cx: Lowering) {
     const items = e.ops.map((x) => source(x, true, true));
     const sum = reduce(e, rowOfHead(cx.rows, 'Add')!, items, integer(0));
     if (type(sum).lane === 'complex')
-      decline(e, `${e.operator} of complex numbers`);
+      decline(e, `\`${e.operator}\` of complex numbers`);
     const n = items
       .map((x) => (typeof x === 'number' ? integer(1) : x.length))
       .reduce((a, c) => int(e, 'Add', a, c));
@@ -2719,7 +2731,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        `${e.operator} of a function that is not a literal of ${n === 1 ? 'one parameter' : `${n} parameters of distinct names`}`
+        `\`${e.operator}\` of a function that is not a literal of ${n === 1 ? 'one parameter' : `${n} parameters of distinct names`}`
       );
     return { names: names as string[], body: f.ops[0], site: f };
   };
@@ -2760,7 +2772,7 @@ export function listLowering(cx: Lowering) {
     const s = source(l);
     const x = elementOf(s);
     if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
-      decline(e, `${e.operator} of a list of other than real numbers`);
+      decline(e, `\`${e.operator}\` of a list of other than real numbers`);
     return s;
   };
 
@@ -2777,19 +2789,19 @@ export function listLowering(cx: Lowering) {
     if (c !== undefined && (c === 0 || !Number.isInteger(c)))
       decline(
         e,
-        `the index ${c} of ${e.operator} (the interpreter gives no list)`
+        `the index ${c} of \`${e.operator}\` (the interpreter gives no list)`
       );
     if (m !== undefined && c !== undefined) {
       const at = elementIndex(m, c);
       if (at === undefined)
         decline(
           e,
-          `the index ${c} of ${e.operator} of a list of ${m} elements (the interpreter leaves it unevaluated)`
+          `the index ${c} of \`${e.operator}\` of a list of ${m} elements (the interpreter leaves it unevaluated)`
         );
       return integer(at);
     }
     if (!cx.runtimeLengths || cx.interval)
-      decline(e, `${e.operator} at an index known at run time`);
+      decline(e, `\`${e.operator}\` at an index known at run time`);
     return cx.apply(e, op('wix'), [n, i]);
   };
 
@@ -2815,7 +2827,7 @@ export function listLowering(cx: Lowering) {
     if (b.changes() > effects)
       decline(
         e,
-        `${e.operator} with an effect (the interpreter stops at the first element that decides)`
+        `\`${e.operator}\` with an effect (the interpreter stops at the first element that decides)`
       );
     return kept;
   };
@@ -3107,7 +3119,7 @@ export function listLowering(cx: Lowering) {
       // `Chunk` above `MAX_CHUNK_COUNT`.
       if (q !== undefined && q < 1) decline(e, `${h} of a count below 1`);
       if (h === 'Chunk' && q !== undefined && q > MAX_CHUNK_COUNT)
-        decline(e, `Chunk of a count above ${MAX_CHUNK_COUNT}`);
+        decline(e, `\`Chunk\` of a count above ${MAX_CHUNK_COUNT}`);
       // Rows of one length: a list of lists.
       if (m !== undefined && q !== undefined) {
         const size = h === 'Chunk' ? Math.ceil(m / q) : q;
@@ -3150,7 +3162,7 @@ export function listLowering(cx: Lowering) {
           at: () =>
             decline(
               e,
-              'a group of Partition by a predicate read one by one (the interpreter leaves Map of the groups unevaluated)'
+              'a group of `Partition` by a predicate read one by one (the interpreter leaves `Map` of the groups unevaluated)'
             ),
         }),
         rows: () => cx.apply(e, op('rows.pair'), groups),
@@ -3204,7 +3216,7 @@ export function listLowering(cx: Lowering) {
     const real = (v: V) =>
       type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
     if (!real(x0))
-      decline(e, `${e.operator} from a value that is not a real number`);
+      decline(e, `\`${e.operator}\` from a value that is not a real number`);
     const pass = (lane: Lane): [V[], () => V[]] => {
       const [k, acc] = [
         b.newValue(scalarType('integer')),
@@ -3215,7 +3227,7 @@ export function listLowering(cx: Lowering) {
         if (!real(y))
           decline(
             e,
-            `${e.operator} of a function whose value is not a real number`
+            `\`${e.operator}\` of a function whose value is not a real number`
           );
         return [y];
       };
@@ -3253,7 +3265,7 @@ export function listLowering(cx: Lowering) {
    *  (`README.md`, "Lists"). `List()` has no type, so its lane is the
    *  body's. */
   const reduceBy = (e: Fn): V => {
-    if (cx.interval) decline(e, 'Reduce by a function on interval-js');
+    if (cx.interval) decline(e, '`Reduce` by a function on interval-js');
     const { names, body } = literalOf(e, e.ops[1], 2);
     const effects = b.changes();
     const s = source(e.ops[0]);
@@ -3266,7 +3278,7 @@ export function listLowering(cx: Lowering) {
         ? undefined
         : cx.wholeRows(seed);
     if (b.changes() > effects)
-      decline(e, 'Reduce of a list or an initial value with an effect');
+      decline(e, '`Reduce` of a list or an initial value with an effect');
     if (init !== undefined && type(init).lane === 'rows')
       return reduceRows(e, names, body, s, init, effects);
     if (
@@ -3307,7 +3319,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        'Reduce from a value that is not a real number, a Boolean, or a flat list or tuple of them'
+        '`Reduce` from a value that is not a real number, a Boolean, or a flat list or tuple of them'
       );
     const fits = (lane: Lane, l: Lane) =>
       lane === 'boolean' ? l === 'boolean' : isSubLane(l, lane);
@@ -3342,7 +3354,7 @@ export function listLowering(cx: Lowering) {
           (cx.tuples.get(y) === 0) !== tuple
         )
           throw new Mismatch(
-            `${e.operator} by a function whose value is not of the accumulator's kind`
+            `\`${e.operator}\` by a function whose value is not of the accumulator's kind`
           );
         if (!fits(lane, t.lane)) throw new Mismatch('a lane', t.lane);
         if (fixed !== undefined && t.shape[0] !== fixed)
@@ -3412,12 +3424,12 @@ export function listLowering(cx: Lowering) {
       if (last instanceof Mismatch && last.why === 'a length')
         decline(
           e,
-          `${e.operator} by a function that changes the length of a tuple`
+          `\`${e.operator}\` by a function that changes the length of a tuple`
         );
       return decline(
         e,
         empty
-          ? `${e.operator} from List(), whose element type the body does not fix: ${why}`
+          ? `\`${e.operator}\` from \`List()\`, whose element type the body does not fix: ${why}`
           : why
       );
     };
@@ -3425,7 +3437,7 @@ export function listLowering(cx: Lowering) {
     if (kind === 'list' && fixed === undefined && !cx.runtimeLengths)
       decline(
         e,
-        `${e.operator} of a list of a run-time length (JavaScript only)`
+        `\`${e.operator}\` of a list of a run-time length (JavaScript only)`
       );
     const keepTuple = (from: V, to: V): V => {
       if (cx.tuples.get(from) === 0) cx.tuples.set(to, 0);
@@ -3465,7 +3477,7 @@ export function listLowering(cx: Lowering) {
       body: region,
     });
     if (b.changes() > effects)
-      decline(e, 'Reduce by a function with an effect');
+      decline(e, '`Reduce` by a function with an effect');
     const out = outs[outs.length - 1];
     if (foldListed(e, names[0], body, s, init, empty, region.yields))
       cx.listed.set(out, true);
@@ -3540,7 +3552,7 @@ export function listLowering(cx: Lowering) {
     if (lane0 === undefined)
       decline(
         e,
-        `${e.operator} from a list of lists of run-time length of no element lane`
+        `\`${e.operator}\` from a list of lists of run-time length of no element lane`
       );
     const pass = (lane: 'integer' | 'real') => {
       const k = b.newValue(scalarType('integer'));
@@ -3554,7 +3566,7 @@ export function listLowering(cx: Lowering) {
         if (type(y).lane !== 'rows' || elements === undefined)
           decline(
             e,
-            `${e.operator} from a list of lists of run-time length by a function whose value is not one`
+            `\`${e.operator}\` from a list of lists of run-time length by a function whose value is not one`
           );
         return [y];
       });
@@ -3581,7 +3593,7 @@ export function listLowering(cx: Lowering) {
       body: region,
     });
     if (b.changes() > effects)
-      decline(e, 'Reduce by a function with an effect');
+      decline(e, '`Reduce` by a function with an effect');
     return out;
   };
 
@@ -3609,7 +3621,7 @@ export function listLowering(cx: Lowering) {
       if (!isSubType(type(y), carried, cx.constant))
         decline(
           e,
-          `${e.operator} from a record by a function whose value is not a record of its type`,
+          `\`${e.operator}\` from a record by a function whose value is not a record of its type`,
           LANE_MISMATCH
         );
       return [y];
@@ -3626,7 +3638,7 @@ export function listLowering(cx: Lowering) {
       body: region,
     });
     if (b.changes() > effects)
-      decline(e, 'Reduce by a function with an effect');
+      decline(e, '`Reduce` by a function with an effect');
     return out;
   };
 
@@ -3655,12 +3667,12 @@ export function listLowering(cx: Lowering) {
     if (!integers && !(doubles(l) && doubles(p)))
       decline(
         e,
-        `${e.operator} of a value that the interpreter may hold exactly`
+        `\`${e.operator}\` of a value that the interpreter may hold exactly`
       );
     const effects = b.changes();
     const [s, t] = [numbers(e, l), numbers(e, p)];
     if (b.changes() > effects)
-      decline(e, `${e.operator} of a list with an effect`);
+      decline(e, `\`${e.operator}\` of a list with an effect`);
     const [n, m] = [s.length, t.length];
     const and = rowOfHead(cx.rows, 'And')!;
     // Every element of the needle is the element of the list at `o` after
@@ -3715,7 +3727,7 @@ export function listLowering(cx: Lowering) {
       const real = (x: Expression) => {
         const v = cx.scalar(x);
         if (!isSubLane(type(v).lane, 'real'))
-          decline(x, 'an operand of Linspace that is not a real number');
+          decline(x, 'an operand of `Linspace` that is not a real number');
         return v;
       };
       const [a, z] =
@@ -3737,7 +3749,7 @@ export function listLowering(cx: Lowering) {
       // the indices from 1; a count below 1 is an empty list. A real count
       // is tested at run time (the interpreter's value is an error where it
       // is not an integer).
-      if (e.nops < 2) decline(e, 'Tabulate with no count');
+      if (e.nops < 2) decline(e, '`Tabulate` with no count');
       const { names, body } = literalOf(e, e.ops[0], e.nops - 1);
       const lengths = e.ops
         .slice(1)
@@ -3762,7 +3774,7 @@ export function listLowering(cx: Lowering) {
       if (b.changes() > effects)
         decline(
           e,
-          'Tabulate with an effect (the interpreter evaluates its elements lazily)'
+          '`Tabulate` with an effect (the interpreter evaluates its elements lazily)'
         );
       return v;
     }
@@ -3775,7 +3787,7 @@ export function listLowering(cx: Lowering) {
         if (names.length !== args.length || names.includes(''))
           decline(
             e,
-            'ApplyWhole of a function literal that is not of one untyped parameter per argument'
+            '`ApplyWhole` of a function literal that is not of one untyped parameter per argument'
           );
         const values = args.map((a) => cx.value(a)!);
         return applied(names, values, g.ops[0]);
@@ -3801,7 +3813,7 @@ export function listLowering(cx: Lowering) {
         return cx.value(g.engine.function(g.symbol, args))!;
       decline(
         e,
-        'ApplyWhole of a value that is not a function literal or a library operator'
+        '`ApplyWhole` of a value that is not a function literal or a library operator'
       );
     }
     if (h === 'Chunk' || (h === 'Partition' && e.nops === 2)) {
@@ -3836,7 +3848,7 @@ export function listLowering(cx: Lowering) {
           if (type(v).shape.length !== 1 || cx.tuples.has(v))
             decline(
               x,
-              'an element of Append of a list of lists of run-time length that is not a flat list of numbers'
+              'an element of `Append` of a list of lists of run-time length that is not a flat list of numbers'
             );
           return v;
         });
@@ -3882,7 +3894,7 @@ export function listLowering(cx: Lowering) {
     if (h === 'Append') {
       // Each operand after the list is one element: a list or a tuple
       // operand is an element of its own (a list of lists), which declines.
-      if (e.nops < 2) decline(e, 'Append with no element');
+      if (e.nops < 2) decline(e, '`Append` with no element');
       // A list of points and points of the same number of coordinates.
       const first = elementOf(s);
       if (cx.tuples.get(first) === 0) {
@@ -3896,7 +3908,7 @@ export function listLowering(cx: Lowering) {
           )
             decline(
               x,
-              'an element of Append of a list of points that is not a point of real numbers of the same dimension'
+              'an element of `Append` of a list of points that is not a point of real numbers of the same dimension'
             );
           return v;
         });
@@ -3912,7 +3924,7 @@ export function listLowering(cx: Lowering) {
         )
           decline(
             x,
-            'an element of Append that is not a number of a list of numbers or a boolean of a list of booleans'
+            'an element of `Append` that is not a number of a list of numbers or a boolean of a list of booleans'
           );
         return v;
       });
@@ -3944,7 +3956,7 @@ export function listLowering(cx: Lowering) {
       )
         decline(
           e.ops[2],
-          'an element of Insert that is not a number of a list of numbers or a boolean of a list of booleans'
+          'an element of `Insert` that is not a number of a list of numbers or a boolean of a list of booleans'
         );
       return built(e, n1, (k) =>
         when(
@@ -3995,10 +4007,10 @@ export function listLowering(cx: Lowering) {
       // forms of two operands are `chunks()`).
       const k = e.ops[1];
       if (!k.type.matches('number'))
-        decline(e, 'Partition by a predicate with a step');
+        decline(e, '`Partition` by a predicate with a step');
       const c = cx.constant(count(k));
       if (c === undefined)
-        decline(e, 'Partition in windows of a size that is not a constant');
+        decline(e, '`Partition` in windows of a size that is not a constant');
       // The interpreter leaves a count below 1 unevaluated.
       if (c < 1) decline(e, `${h} of a count below 1`);
       // A step known at run time can be below 1, where the interpreter
@@ -4044,7 +4056,7 @@ export function listLowering(cx: Lowering) {
       if (h === 'Find') {
         const x = elementOf(s);
         if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
-          decline(e, 'Find in a list of other than real numbers');
+          decline(e, '`Find` in a list of other than real numbers');
       }
       const kept = where(e, s, e.ops[1]);
       return when(
@@ -4082,7 +4094,7 @@ export function listLowering(cx: Lowering) {
       if (b.changes() > before)
         decline(
           e,
-          'FlatMap with an effect (the interpreter evaluates its elements lazily)'
+          '`FlatMap` with an effect (the interpreter evaluates its elements lazily)'
         );
       const t = type(rows);
       const lane = cx.rowsElements.get(rows);
@@ -4095,13 +4107,13 @@ export function listLowering(cx: Lowering) {
           e
         )[1];
       if (cx.tuples.has(rows))
-        decline(e, 'FlatMap of a function whose value is a tuple');
+        decline(e, '`FlatMap` of a function whose value is a tuple');
       if (t.shape.length === 1) return rows;
       const m = t.shape[1];
       if (t.shape.length !== 2 || typeof m !== 'number')
         decline(
           e,
-          'FlatMap of a function whose value is not a list of numbers'
+          '`FlatMap` of a function whose value is not a list of numbers'
         );
       const r = listSource(rows);
       const total = cx.constant(n);
@@ -4135,7 +4147,7 @@ export function listLowering(cx: Lowering) {
       if (b.changes() > before)
         decline(
           e,
-          'Scan with an effect (the interpreter evaluates its elements lazily)'
+          '`Scan` with an effect (the interpreter evaluates its elements lazily)'
         );
       return v;
     }
@@ -4147,7 +4159,7 @@ export function listLowering(cx: Lowering) {
       if (!isSubLane(type(k).lane, 'real'))
         decline(e.ops[1], 'a count that is not a real number');
       if (!cx.runtimeLengths || cx.interval)
-        decline(e, 'RandomSample on a target with no draw of a list');
+        decline(e, '`RandomSample` on a target with no draw of a list');
       const [c, ix] = cx.region('sample', [n, k], [], () => [], e);
       const at = listSource(ix);
       return reindexed(e, s, c, (j) => at.at(j));
@@ -4197,7 +4209,7 @@ export function listLowering(cx: Lowering) {
           collectionElementType(e.ops[0].type.type) ?? 'any',
         ]);
         if (order === undefined)
-          decline(e, 'Sort of a list of characters and strings');
+          decline(e, '`Sort` of a list of characters and strings');
         const at = cx.apply(
           e,
           op(order === 'points' ? 'text.ordering.cp' : 'text.ordering'),
@@ -4224,7 +4236,7 @@ export function listLowering(cx: Lowering) {
         const effects = b.changes();
         const rows = rowReader(e.ops[0]);
         if (b.changes() > effects)
-          decline(e, 'Unique of a list with an effect');
+          decline(e, '`Unique` of a list with an effect');
         // The element kept is the row of `source()`; the rows compared
         // are read in place.
         return over(

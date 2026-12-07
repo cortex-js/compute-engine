@@ -791,7 +791,7 @@ export class Lexer {
         // Interpolation `\(…)`
         parts.push(current);
         current = '';
-        parts.push(this.scanInterpolationSpan(diagnostics));
+        parts.push(this.scanInterpolationSpan(diagnostics, true));
       } else if (c === BACKSLASH) {
         current += this.scanEscapeSequence(diagnostics);
       } else {
@@ -829,8 +829,15 @@ export class Lexer {
    * not skip over a `)` that appears inside a nested string literal within the
    * interpolation. The Phase 2 sub-parse tolerates this; a nested-string-aware
    * scan can be added then if needed.
+   *
+   * In a single-line string (`inLine`), a hole that reaches the end of its
+   * line without its `)` ends before the last `"` of the line, which then
+   * closes the string: `"n = \(n"` misses one `)`, not a `)` and a `"`.
    */
-  private scanInterpolationSpan(diagnostics: DiagnosticMessage[]): SourceSpan {
+  private scanInterpolationSpan(
+    diagnostics: DiagnosticMessage[],
+    inLine = false
+  ): SourceSpan {
     this.pos += 2; // consume `\(`
     const start = this.pos;
     let depth = 1;
@@ -843,6 +850,10 @@ export class Lexer {
         if (depth === 0) break;
       }
       this.pos += codePointLength(c);
+    }
+    if (this.cp() !== RPAREN && inLine) {
+      const lastQuote = this.source.lastIndexOf('"', this.pos - 1);
+      if (lastQuote >= start) this.pos = lastQuote;
     }
     const span: SourceSpan = { start, end: this.pos };
     if (this.cp() === RPAREN) this.pos += 1;

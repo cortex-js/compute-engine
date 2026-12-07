@@ -271,20 +271,20 @@ const STATISTIC_DECLINES: [label: string, json: Json, options: object, cause: st
     { to: 'interval-js' },
     `${h} on interval-js`,
   ]),
-  ['Mode on GLSL', ['Mode', 'L3'], { to: 'glsl' }, 'the operation mode'],
-  ['Quartiles on GLSL', ['Quartiles', 'L3'], { to: 'glsl' }, 'the operation quartile1'],
-  ['Skewness on GLSL', ['Skewness', 'L3'], { to: 'glsl' }, 'the operation skewness'],
-  ['Kurtosis on GLSL', ['Kurtosis', 'L3'], { to: 'glsl' }, 'the operation kurtosis'],
-  ['Covariance on GLSL', ['Covariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation covariance'],
-  ['PopulationCovariance on GLSL', ['PopulationCovariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation pcovariance'],
-  ['Correlation on GLSL', ['Correlation', 'L3', 'M3'], { to: 'glsl' }, 'the operation correlation'],
+  ['Mode on GLSL', ['Mode', 'L3'], { to: 'glsl' }, 'the operation `mode`'],
+  ['Quartiles on GLSL', ['Quartiles', 'L3'], { to: 'glsl' }, 'the operation `quartile1`'],
+  ['Skewness on GLSL', ['Skewness', 'L3'], { to: 'glsl' }, 'the operation `skewness`'],
+  ['Kurtosis on GLSL', ['Kurtosis', 'L3'], { to: 'glsl' }, 'the operation `kurtosis`'],
+  ['Covariance on GLSL', ['Covariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation `covariance`'],
+  ['PopulationCovariance on GLSL', ['PopulationCovariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation `pcovariance`'],
+  ['Correlation on GLSL', ['Correlation', 'L3', 'M3'], { to: 'glsl' }, 'the operation `correlation`'],
   ['Mode of two operands', ['Mode', 'L', 'x'], {}, 'Mode of 2 operands is not supported by the compiler'],
-  ['Skewness of a scalar', ['Skewness', 'x'], {}, 'Skewness of other than one list of real numbers'],
-  ['Kurtosis of a tuple', ['Kurtosis', 'T'], {}, 'Kurtosis of other than one list of real numbers'],
-  ['Mode of complex numbers', ['Mode', ['List', 'z', 1]], {}, 'Mode of other than one list of real numbers'],
+  ['Skewness of a scalar', ['Skewness', 'x'], {}, '`Skewness` of other than one list of real numbers'],
+  ['Kurtosis of a tuple', ['Kurtosis', 'T'], {}, '`Kurtosis` of other than one list of real numbers'],
+  ['Mode of complex numbers', ['Mode', ['List', 'z', 1]], {}, '`Mode` of other than one list of real numbers'],
   ['Covariance of one list of pairs', ['Covariance', 'PL'], {}, 'Covariance of 1 operands is not supported by the compiler'],
-  ['Correlation of a list and a tuple', ['Correlation', 'L2', 'P'], {}, 'Correlation of other than two lists of real numbers'],
-  ['Covariance of a tuple and a list', ['Covariance', 'P', 'L2'], {}, 'Covariance of other than two lists of real numbers'],
+  ['Correlation of a list and a tuple', ['Correlation', 'L2', 'P'], {}, '`Correlation` of other than two lists of real numbers'],
+  ['Covariance of a tuple and a list', ['Covariance', 'P', 'L2'], {}, '`Covariance` of other than two lists of real numbers'],
 ];
 
 describe('IR statistics: declines', () => {
@@ -334,7 +334,7 @@ describe('IR Binomial and Choose over a list', () => {
   });
 
   test('a tuple and lists of two stated lengths decline', () => {
-    expect(failure(['Binomial', 'P', 2])).toContain('Binomial of a tuple');
+    expect(failure(['Binomial', 'P', 2])).toContain('`Binomial` of a tuple');
     expect(failure(['Binomial', 'N3', ['List', 1, 2]])).toContain(
       'lists of different lengths'
     );
@@ -455,19 +455,19 @@ describe('IR Equal and NotEqual of booleans, lists and tuples', () => {
 
   // prettier-ignore
   test.each([
-    ['a tuple and a list', ['Equal', 'P', 'L2'], /Equal of a tuple/, {}],
-    ['a tuple and a scalar', ['Equal', 'P', 'x'], /Equal of a tuple/, {}],
-    ['two lists of points', ['NotEqual', 'PL', 'PL'], /NotEqual of a tuple/, {}],
-    ['two lists of lists', ['Equal', 'G', 'G'], /Equal of a list/, {}],
-    ['a list of booleans and a list of numbers', ['Equal', 'B', 'L'], /Equal of a list/, {}],
-    ['two lists of booleans', ['Equal', 'B', 'C'], /Equal of a list/, {}],
-    ['two lists of booleans of a stated length', ['NotEqual', 'B3', 'C3'], /NotEqual of a list/, {}],
-    ['two tuples of booleans', ['Equal', 'PB', 'QB'], /Equal of a tuple/, {}],
-    ['lists of complex numbers', ['Equal', ['List', 'z', 1], ['List', 'z', 1]], /Equal of a list/, {}],
+    ['a tuple and a list', ['Equal', 'P', 'L2'], /`Equal` of a tuple/, {}],
+    ['a tuple and a scalar', ['Equal', 'P', 'x'], /`Equal` of a tuple/, {}],
+    ['two lists of points', ['NotEqual', 'PL', 'PL'], /`NotEqual` of a tuple/, {}],
+    ['two lists of lists', ['Equal', 'G', 'G'], /`Equal` of a list/, {}],
+    ['a list of booleans and a list of numbers', ['Equal', 'B', 'L'], /`Equal` of a list/, {}],
+    ['two lists of booleans', ['Equal', 'B', 'C'], /`Equal` of a list/, {}],
+    ['two lists of booleans of a stated length', ['NotEqual', 'B3', 'C3'], /`NotEqual` of a list/, {}],
+    ['two tuples of booleans', ['Equal', 'PB', 'QB'], /`Equal` of a tuple/, {}],
+    ['lists of complex numbers', ['Equal', ['List', 'z', 1], ['List', 'z', 1]], /`Equal` of a list/, {}],
     ['a chain of three lists', ['Equal', 'L', 'M', 'L'], /a chain of three or more operands with a list/, {}],
     ['a chain of three tuples', ['Equal', 'P', 'Q', 'P'], /a chain of three or more operands with a list/, {}],
-    ['a boolean and a number', ['Equal', 'b', 1], /Equal of boolean, integer/, {}],
-    ['a tuple of booleans and a boolean', ['Equal', 'PB', 'b'], /Equal of a tuple/, {}],
+    ['a boolean and a number', ['Equal', 'b', 1], /Equal` of `boolean`, `integer/, {}],
+    ['a tuple of booleans and a boolean', ['Equal', 'PB', 'b'], /`Equal` of a tuple/, {}],
     ['lists of a run-time length on GLSL', ['Equal', 'L', 'M'], /run-time length/, { to: 'glsl' }],
   ] as [string, Json, RegExp, object][])('%s declines', (_label, json, cause, options) =>
     expect(failure(json, options)).toMatch(cause)

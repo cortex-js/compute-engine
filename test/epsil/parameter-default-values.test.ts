@@ -688,7 +688,7 @@ let p = Pen("black", 3, 0)`
     expect(r.diagnostics).toEqual([]);
     const call = ce.box(['stroke', 'p', { str: 'red' }]);
     expect(call.json).toEqual(['stroke', 'p', "'red'"]);
-    expect(call.latex).toBe('\\mathrm{stroke}(p, \\text{red})');
+    expect(call.latex).toBe('\\operatorname{stroke}(p, \\text{red})');
     expect(serializeEpsil(call.json)).toBe('stroke(p, "red")');
     expect(call.isSame(ce.box(['stroke', 'p', { str: 'red' }]))).toBe(true);
     // A position that a named argument skips holds the placeholder, which

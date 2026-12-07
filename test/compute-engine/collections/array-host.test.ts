@@ -147,7 +147,7 @@ describe('ce.array()', () => {
 
   test('throws a TypeError for a cell type of another storage kind', () => {
     expect(() => ce.array(new Uint8Array(4), 'integer<0..65535>')).toThrow(
-      'the storage of an array<integer<0..65535>> must be a Uint16Array, not a Uint8Array'
+      'the storage of an `array<integer<0..65535>>` must be a Uint16Array, not a Uint8Array'
     );
     expect(() => ce.array(new Float64Array(4), 'integer<0..255>')).toThrow(
       TypeError

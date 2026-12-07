@@ -29,7 +29,7 @@ ce.declare('x', 'real');
 ce.declare('y', 'real');
 
 const TARGETS = ['javascript', 'interval-js', 'glsl'];
-const NOTHING = /the value of a Loop \(Nothing\)/;
+const NOTHING = /the value of a `Loop` \(Nothing\)/;
 
 const range = (a: number, b: number) => ['Range', a, b];
 

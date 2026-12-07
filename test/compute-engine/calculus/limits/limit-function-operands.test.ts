@@ -53,9 +53,11 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
     // `\lim_{x\to a}` notation. A symbol names a function or holds a
     // formula: the serializer cannot tell, and the call keeps it as it is.
     expect(ce.box(['Limit', arcsin, 0]).latex).toBe(
-      '\\mathrm{Limit}(\\sin^{-1}, 0)'
+      '\\operatorname{Limit}(\\sin^{-1}, 0)'
     );
-    expect(ce.box(['Limit', 'Sin', 0]).latex).toBe('\\mathrm{Limit}(\\sin, 0)');
+    expect(ce.box(['Limit', 'Sin', 0]).latex).toBe(
+      '\\operatorname{Limit}(\\sin, 0)'
+    );
     for (const json of [
       ['Limit', arcsin, 0],
       ['Limit', sinCos, 0, -1],
@@ -68,7 +70,7 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
     const scoped = new ComputeEngine();
     scoped.assign('G', scoped.parse('\\sin(x)'));
     const latex = scoped.box(['Limit', 'G', 2]).latex;
-    expect(latex).toBe('\\mathrm{Limit}(G, 2)');
+    expect(latex).toBe('\\operatorname{Limit}(G, 2)');
     expect(scoped.parse(latex).N().re).toBeCloseTo(Math.sin(2), 10);
   });
 });

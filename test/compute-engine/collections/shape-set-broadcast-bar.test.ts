@@ -511,11 +511,13 @@ describe('\\bar over a number is the conjugate', () => {
     expect(ce.parse(latex).json).toEqual(expected);
   });
 
+  // Over a symbol that is not declared as a list, `\\bar` is the conjugate
+  // too (CE-2512); over a list it is the mean (`ce-2512-latex-habits.test.ts`).
   test.each<[string, Json]>([
-    ['\\bar{x}', ['Mean', 'x']],
-    ['\\bar{z}', ['Mean', 'z']],
-    ['\\bar z', ['Mean', 'z']],
-  ])('positive control: %s over a symbol is still %j', (latex, expected) => {
+    ['\\bar{x}', ['Conjugate', 'x']],
+    ['\\bar{z}', ['Conjugate', 'z']],
+    ['\\bar z', ['Conjugate', 'z']],
+  ])('%s over an undeclared symbol is %j', (latex, expected) => {
     expect(ce.parse(latex).json).toEqual(expected);
   });
 

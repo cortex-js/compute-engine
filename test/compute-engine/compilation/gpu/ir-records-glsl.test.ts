@@ -120,14 +120,14 @@ describe('A HOST INPUT OF A NAMED NUMERIC TUPLE TYPE', () => {
   test('other records and unsupported modes decline', () => {
     for (const to of ['javascript', 'glsl'] as const)
       expect(() => compile(ce.box('labels'), { to, fallback: false })).toThrow(
-        'the input labels of type S2'
+        'the input `labels` of type `S2`'
       );
     expect(() =>
       compile(ce.box(field), { to: 'interval-js', fallback: false })
-    ).toThrow('the input q of type P2');
+    ).toThrow('the input `q` of type `P2`');
     expect(() =>
       compile(ce.box(field), { mode: 'bigint', fallback: false })
-    ).toThrow('the input q of type P2');
+    ).toThrow('the input `q` of type `P2`');
   });
 });
 
@@ -217,17 +217,17 @@ describe('THE DECLINES', () => {
     [
       'Equal of two nominal types of the same fields',
       ['Equal', P, ['V2', 'x', 'y']],
-      'Equal of P2(x: real, y: real), V2(x: real, y: real)',
+      'Equal` of `P2(x: real, y: real)`, `V2(x: real, y: real)',
     ],
     [
       'NotEqual of two nominal types',
       ['NotEqual', P, ['V2', 'x', 'y']],
-      'Equal of P2(x: real, y: real), V2(x: real, y: real)',
+      'Equal` of `P2(x: real, y: real)`, `V2(x: real, y: real)',
     ],
     [
       'Equal of a P2 and an unnamed tuple (False in the interpreter)',
       ['Equal', P, ['Tuple', 'x', 'y']],
-      'Equal of a tuple: its value on a tuple is not its value on a list',
+      '`Equal` of a tuple: its value on a tuple is not its value on a list',
     ],
     [
       'an If of two nominal types',
@@ -248,38 +248,38 @@ describe('THE DECLINES', () => {
     [
       'a boolean field',
       ['B2', 'c', 'c'],
-      `a value of the type B2, a record whose field x is of type boolean, not a real or an integer number: ${vector}`,
+      `a value of the type \`B2\`, a record whose field \`x\` is of type \`boolean\`, not a real or an integer number: ${vector}`,
     ],
     [
       'a string field',
       ['S2', "'a'", 'x'],
-      `a value of the type S2, a record whose field x is of type string, not a real or an integer number: ${vector}`,
+      `a value of the type \`S2\`, a record whose field \`x\` is of type \`string\`, not a real or an integer number: ${vector}`,
     ],
     [
       'a list field',
       ['L2', ['List', 'x'], 'x'],
-      `a record whose field x is of type list<real>, not a real or an integer number: ${vector}`,
+      `a record whose field \`x\` is of type \`list<real>\`, not a real or an integer number: ${vector}`,
     ],
     [
       'a nested record',
       ['N2', P, 'x'],
-      `a record whose field p is of type P2, not a real or an integer number: ${vector}`,
+      `a record whose field \`p\` is of type \`P2\`, not a real or an integer number: ${vector}`,
     ],
     [
       'a complex field',
       ['Z2', 'x', 'y'],
-      `a record whose field x is of type complex, not a real or an integer number: ${vector}`,
+      `a record whose field \`x\` is of type \`complex\`, not a real or an integer number: ${vector}`,
     ],
     [
       'an array field',
       ['AR', ['ArrayFrom', ['List', 1, 2], "'real'"], 'x'],
-      `a record whose field a is of type array<real>, not a real or an integer number: ${vector}`,
+      `a record whose field \`a\` is of type \`array<real>\`, not a real or an integer number: ${vector}`,
     ],
-    ['one field', ['One', 'x'], `a value of the type One, a record of 1 field, not two to four: ${vector}`],
+    ['one field', ['One', 'x'], `a value of the type \`One\`, a record of 1 field, not two to four: ${vector}`],
     [
       'five fields',
       ['Five', 'x', 'x', 'x', 'x', 'x'],
-      `a value of the type Five, a record of 5 fields, not two to four: ${vector}`,
+      `a value of the type \`Five\`, a record of 5 fields, not two to four: ${vector}`,
     ],
     ['a list of P2 values', ['List', P, Q], 'a list of records'],
     [

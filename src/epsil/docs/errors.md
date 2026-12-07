@@ -188,7 +188,21 @@ Write `{x -> 1}`; the fixit in the diagnostic replaces the `:` by `->`. The entr
 
 Braces make a dictionary: `{x -> 1, y -> 2}`, the empty dictionary `{}`, a merge `{...d1, ...d2}` and a comprehension `{k -> v for k in ks}`. A set is written with its constructor, `set(1, 2, 3)`, so a brace literal never has to wait for its first element to tell a set from a dictionary.
 
-Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. In a `match` pattern, a set is `set(a, b)` too. A brace that holds one `name = value`, as the block of another language does (`x => { a = 2 }`), is a block written without `do`: write `do { a = 2 }`. The fixit in the diagnostic makes that rewrite. The literal was read as the set it meant, so any other diagnostic reported here is a separate problem.
+Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. In a `match` pattern, a set is `set(a, b)` too. A brace that holds one `name = value`, as the block of another language does (`x => { a = 2 }`), is a block written without `do`: write `do { a = 2 }`. So is a brace whose first word starts a statement (`t => { let s = 0; … }`, a brace that starts with `let`, `const`, `function`, `if`, `while`, `for`, `match`, `break` or `continue`): it is read as that block, so the statements in it are checked. The fixit in the diagnostic makes that rewrite. The literal was read as what it meant, so any other diagnostic reported here is a separate problem.
+
+## `other-language-syntax`
+
+A construct of another language that Epsil spells another way. The diagnostic names the construct and gives the Epsil spelling.
+
+- `return x`: Epsil has no `return`. A function gives the value of its last expression, so `function f(x) { x + 1 }` returns `x + 1`. When the `return` ends the body of a function, the fixit removes it; an early `return` in a nested block has no local rewrite: restructure with `if … else`, whose branches are values.
+- `i++`, `i--`: write `i += 1`, `i -= 1` (the fixit).
+- `elif`: write `else if` (the fixit).
+- `# note`: a comment starts with `//` (the fixit). A `#` followed by a name is a pragma (`#error`).
+- `def f(x):`: write `function f(x) { … }`, or `f(x) = …` for a formula. The line and its indented body are skipped.
+- `function(x) { … }` as a value: write `(x) => …`, or `(x) => do { … }` for a body of statements (the fixit).
+- `for (let i = 0; i < 3; i++)`: write `for i in 0..2 { … }`. The body is checked.
+
+The rest of the program was parsed as if the Epsil spelling were there, so any other diagnostic reported here is a separate problem.
 
 ## `chained-assignment`
 
@@ -479,6 +493,14 @@ A name that the program imports was assigned. An `import` makes the name a read-
 `epsil check` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A `let`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
 
 To hold another value, declare another name. To change the value itself, change it in the program that exports it.
+
+## `write-outside-run`
+
+A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (`executeEpsil()` with the option `containWrites`): the program reads the names of the scopes around it, and may not change them. So, with `x` and the list `L` declared outside the run, `x = 3`, `x += 1`, `L[1] = 9` and `Evaluate(Parse("x := 3"))` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A `type`, `protocol` or conformance statement is refused too, because it changes the types of the whole engine. A store into a cell of an array or a field of an object that existed before the run (`a[1] = 9`, `p.age = 43`) is refused, because a name outside the run can hold it; the payload is then `array` or `object`.
+
+A refused write changes nothing.
+
+To hold a new value, declare a name of the run: `let x = 3` makes a new binding that shadows the outer `x`, and an assignment to it is valid. An array or an object that the run makes can be changed.
 
 ## `unresolved-import`
 

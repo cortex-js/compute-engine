@@ -172,7 +172,7 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
     ce.declare('r', 'real');
     ce.assign('r', ce.box('z'));
     expect(() => compile(ce.parse('r + 1'), { fallback: false })).toThrow(
-      /the value of r, of another type than real/
+      /the value of `r`, of another type than `real`/
     );
     const result = compile(ce.parse('r + 1'));
     expect(result.success).toBe(false);
@@ -189,7 +189,7 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
     const zs = [ce.box(['Complex', 2, 0])];
     for (const expr of [['Add', ['At', 'L', 1], 1], ['Sum', 'L']]) {
       expect(() => compile(ce.box(expr), { fallback: false })).toThrow(
-        /the input zs of type list<complex>/
+        /the input `zs` of type `list<complex>`/
       );
     }
     const at = compile(ce.box(['Add', ['At', 'L', 1], 1]));
@@ -204,7 +204,7 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
     ce.assign('P2', ce.box('w'));
     const first = ce.box(['Add', ['At', 'P2', 1], 1]);
     expect(() => compile(first, { fallback: false })).toThrow(
-      /the input w of type tuple<complex, real>/
+      /the input `w` of type `tuple<complex, real>`/
     );
     const result = compile(first);
     expect(result.success).toBe(false);

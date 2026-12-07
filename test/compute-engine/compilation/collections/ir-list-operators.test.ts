@@ -146,7 +146,7 @@ describe('IR profile, batch G17: ListJoin', () => {
   test('GLSL declines it (a build)', () => {
     ce.declare('L4', 'list<real^4>');
     expect(failure(() => glsl(['Sum', ['ListJoin', 'L3', 'L4']]))).toMatch(
-      /the region build/
+      /the region `build`/
     );
   });
 });
@@ -178,7 +178,7 @@ describe('IR profile, batch G17: Zip', () => {
       failure(() =>
         js(['Zip', ['Range', 1, 'n'], drawing], { constantFold: false })
       )
-    ).toMatch(/Zip of a list with an effect/);
+    ).toMatch(/`Zip` of a list with an effect/);
   });
 });
 
@@ -232,7 +232,7 @@ describe('IR profile, batch G17: a Comprehension of several clauses', () => {
         ['Element', 'j', ['Range', 1, 3]],
       ],
     ];
-    expect(failure(() => glsl(json))).toMatch(/the region build/);
+    expect(failure(() => glsl(json))).toMatch(/the region `build`/);
   });
 });
 
@@ -275,7 +275,7 @@ describe('IR profile, batch G17: Choose', () => {
     check(['Choose', 'x', 'y'], points);
     check(['Binomial', 'x', 'y'], points);
     expect(failure(() => glsl(['Choose', 'x', 'y']))).toMatch(
-      /the operation rbinomial/
+      /the operation `rbinomial`/
     );
   });
 });
@@ -357,8 +357,8 @@ describe('IR profile, batch G17: RandomChoice and RandomShuffle', () => {
 
   // prettier-ignore
   test.each([
-    ['RandomChoice of a list', ['RandomChoice', 'A', 2], /another domain than Interval\(0, 1\)/],
-    ['RandomChoice of another interval', ['RandomChoice', ['Interval', 0, 2], 2], /another domain than Interval\(0, 1\)/],
+    ['RandomChoice of a list', ['RandomChoice', 'A', 2], /another domain than `Interval\(0, 1\)`/],
+    ['RandomChoice of another interval', ['RandomChoice', ['Interval', 0, 2], 2], /another domain than `Interval\(0, 1\)`/],
     ['RandomShuffle of a list of points', ['RandomShuffle', ['PointList', 'A', 'B']], /not a list of numbers/],
     ['RandomShuffle of a tuple', ['RandomShuffle', ['Tuple', 'x', 'y']], /not a list of numbers/],
   ])('%s declines', (_, json, cause) => {
@@ -380,21 +380,21 @@ describe('IR profile, batch G17: RandomChoice and RandomShuffle', () => {
 
   // prettier-ignore
   test.each([
-    ['Zip of a RandomChoice', ['Zip', 'A', RC('n')], /Zip of a list with an effect/],
-    ['a Comprehension whose body draws a list', ['Comprehension', ['Sum', RC(2)], ['Element', 'k', ['Range', 1, 3]]], /a Comprehension with an effect/],
+    ['Zip of a RandomChoice', ['Zip', 'A', RC('n')], /`Zip` of a list with an effect/],
+    ['a Comprehension whose body draws a list', ['Comprehension', ['Sum', RC(2)], ['Element', 'k', ['Range', 1, 3]]], /a `Comprehension` with an effect/],
     ['a later clause list that draws', ['Comprehension', 'j', ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['List', ['Random']]]], /several clauses with an effect/],
     ['a later clause list that is a RandomChoice', ['Comprehension', 'j', ['Element', 'k', ['Range', 1, 2]], ['Element', 'j', RC('n')]], /several clauses with an effect/],
     ['a later clause list that is shuffled', ['Comprehension', ['Add', ['Multiply', 10, 'k'], 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['RandomShuffle', ['Range', 1, 4]]]], /several clauses with an effect/],
     ['an integrand that draws a list', ['Integrate', ['Multiply', 't', ['Sum', RC(2)]], ['Limits', 't', 0, 1]], /an integrand with an effect/],
-    ['an interval that is the unit interval within the tolerance only', ['RandomChoice', ['Interval', ['Rational', 1, 100000000000], 1], 2], /another domain than Interval\(0, 1\)/],
-    ['ListJoin with no operand', ['ListJoin'], /ListJoin with no operand/],
+    ['an interval that is the unit interval within the tolerance only', ['RandomChoice', ['Interval', ['Rational', 1, 100000000000], 1], 2], /another domain than `Interval\(0, 1\)`/],
+    ['ListJoin with no operand', ['ListJoin'], /`ListJoin` with no operand/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
 
   test('GLSL declines them', () => {
     expect(failure(() => glsl(['Sum', ['RandomShuffle', 'L3']]))).toMatch(
-      /the operation shuffle/
+      /the operation `shuffle`/
     );
     expect(failure(() => glsl(['Sum', ['WithRandomSeed', 1, RC(3)]]))).toMatch(
       /WithRandomSeed/

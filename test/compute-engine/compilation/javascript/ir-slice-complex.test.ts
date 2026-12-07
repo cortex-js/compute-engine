@@ -462,7 +462,7 @@ describe('IR slice: the complex mode', () => {
           mode: 'complex',
         })
       ).cause
-    ).toMatch(/Less of complex/);
+    ).toMatch(/Less` of `complex/);
     expect(
       run(['Equal', 'Z', 'W'], { Z: { re: 1, im: 2 }, W: { re: 1, im: 2 } })
     ).toBe(true);
@@ -480,7 +480,7 @@ describe('IR slice: the complex mode', () => {
     const d = declineOf(() =>
       compileSlice(box(['Arccot', 'Z']), { target: 'glsl' })
     );
-    expect(d.cause).toMatch(/the operation cacot\) on glsl/);
+    expect(d.cause).toMatch(/the operation `cacot`\) on glsl/);
     const l = declineOf(() =>
       compileSlice(box(['List', 'Z', 'W']), { target: 'glsl' })
     );
@@ -564,7 +564,7 @@ describe('IR slice: names with a value', () => {
           target: 'javascript',
         })
       ).cause
-    ).toMatch(/the value of r, which has an effect/);
+    ).toMatch(/the value of `r`, which has an effect/);
     for (const [json, value] of [
       [['Add', 'hx', 1], 4],
       [['Add', ['At', 'tp', 2], 1], 6],
@@ -610,7 +610,7 @@ describe('IR slice: names with a value', () => {
         declineOf(() =>
           compileSlice(engine.box(json as never), { target: 'javascript' })
         ).cause
-      ).toMatch(/reads v, which is not a parameter/);
+      ).toMatch(/reads `v`, which is not a parameter/);
     engine.popScope();
   });
   test('a value that is not a number or a list of numbers declines; the name is the dependency', () => {
@@ -624,7 +624,7 @@ describe('IR slice: names with a value', () => {
           { target: 'javascript' }
         )
       ).cause
-    ).toMatch(/the value of r, which has an effect/);
+    ).toMatch(/the value of `r`, which has an effect/);
     // A value with a name: the name has a binding of its own, which the
     // interpreter reads (an outer `a2` = 2 gives 3 below, where the
     // innermost `a2` = 10 would give 11). A name of the library whose
@@ -637,7 +637,7 @@ describe('IR slice: names with a value', () => {
     for (const [json, cause] of [
       [
         ['Add', 'v2', 'x'],
-        /the value of v2, which reads a2 of another binding/,
+        /the value of `v2`, which reads a2 of another binding/,
       ],
       [['Add', 'GoldenRatio', 'x'], /a symbol with a value that is not/],
     ] as const)
@@ -694,7 +694,7 @@ describe('IR slice: complex inputs through compile()', () => {
     expect(
       declineOf(() => sliceProgram(box(['Sum', 'C']), { target: 'javascript' }))
         .cause
-    ).toMatch(/the input C of type (list|vector)<complex/);
+    ).toMatch(/the input `C` of type `(list|vector)<complex/);
   });
   test('a positional complex parameter is lifted', () => {
     const r = compile(
@@ -765,7 +765,7 @@ describe('IR slice: the fixes of the review of cov2', () => {
     const wide = { inputs: { u: 'number' } };
     expect(() =>
       pub(['If', ['Less', 'u', 0], 1, 2], { mode: 'complex', ...wide })
-    ).toThrow(/Less of complex/);
+    ).toThrow(/Less` of `complex/);
     expect(pub(['If', ['Less', 'u', 0], 1, 2], wide).run({ u: -1 })).toBe(1);
     expect(pub(['Add', 'x', 1], { mode: 'complex' }).run({ x: 1 })).toBe(2);
   });

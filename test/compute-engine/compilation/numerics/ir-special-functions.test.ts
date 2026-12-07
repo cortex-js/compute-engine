@@ -218,7 +218,7 @@ describe('a form the kernels do not cover declines', () => {
     'Equal of one operand on %s',
     (to) => {
       const d = declines(['Equal', 'x'], { to });
-      expect(d?.message).toMatch(/Equal with 1 operands/);
+      expect(d?.message).toMatch(/`Equal` with 1 operands/);
     }
   );
 });

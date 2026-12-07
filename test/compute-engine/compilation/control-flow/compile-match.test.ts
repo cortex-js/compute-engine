@@ -132,7 +132,7 @@ describe('N(x, p)', () => {
 
   test('of a real is its value', () =>
     expectAgrees(ce, ['nr', 'x'], [{ x: 1.5 }, { x: -0.1 }], {
-      interval: /N of a number in the interval mode/,
+      interval: /`N` of a number in the interval mode/,
     }));
 
   test('of a string is the string', () =>
@@ -157,7 +157,7 @@ describe('N(x, p)', () => {
     expectDeclines(
       ce,
       ['n5', 'x'],
-      /N of a precision that is not a literal integer of at least 15 digits/
+      /`N` of a precision that is not a literal integer of at least 15 digits/
     ));
 
   test('of a list is the list (CE-1652, step 4b)', () => {
@@ -171,7 +171,7 @@ describe('N(x, p)', () => {
     const iv = compileTo(ce, ['nl', 'x'], 'interval-js');
     expect(iv.ok).toBe(false);
     expect((iv as { message: string }).message).toMatch(
-      /N of a list or of a value of type any in the interval mode/
+      /`N` of a list or of a value of type `any` in the interval mode/
     );
   });
 });
@@ -212,7 +212,7 @@ describe('MatchesType(x, T): a constant from the static type of x', () => {
     expectDeclines(
       ce,
       ['isInteger', 'x'],
-      /MatchesType of a value of type real, which neither proves nor excludes integer/
+      /MatchesType` of a value of type `real`, which neither proves nor excludes `integer/
     ));
 
   test('declines a subject whose static type comes from a Match (CE-1731)', () => {
@@ -224,7 +224,7 @@ describe('MatchesType(x, T): a constant from the static type of x', () => {
     expectDeclines(
       ce,
       ['matchIsInteger', 's', 'x'],
-      /MatchesType of a value of type unknown, which neither proves nor excludes integer/
+      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `integer/
     );
   });
 
@@ -235,7 +235,7 @@ describe('MatchesType(x, T): a constant from the static type of x', () => {
     expectDeclines(
       ce,
       ['noCaseIsInteger', 'n'],
-      /MatchesType of a value of type unknown, which neither proves nor excludes integer/
+      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `integer/
     );
   });
 });
@@ -266,7 +266,7 @@ describe('MatchesType of a local', () => {
     expectDeclines(
       ce,
       ['localIsText', ['Tuple', 'x', 2]],
-      /MatchesType of a value of type unknown, which neither proves nor excludes string/
+      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `string/
     );
   });
 
@@ -275,21 +275,21 @@ describe('MatchesType of a local', () => {
     expectDeclines(
       ce,
       ['shadowed', 'n', ['Tuple', 'x', 2]],
-      /MatchesType of a value of type unknown, which neither proves nor excludes integer/
+      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `integer/
     ));
 
   test('declines a subject that calls, by name, a function whose body is a Match', () =>
     expectDeclines(
       ce,
       ['mapped', 'x'],
-      /MatchesType of a value of type list<unknown\^1>, which neither proves nor excludes list<real>/
+      /MatchesType` of a value of type `list<unknown\^1>`, which neither proves nor excludes `list<real>/
     ));
 
   test('keeps a declared result after a let: a body that contradicts it declines', () =>
     expectDeclines(
       ce,
       ['declaredLet', 's', 'x'],
-      /a body of declaredLet that is not boolean/,
+      /a body of `declaredLet` that is not `boolean`/,
       { 'glsl': TEXT, 'interval-js': TEXT }
     ));
 });
@@ -389,13 +389,13 @@ describe('Match', () => {
   });
 
   test('a case with a guard declines', () =>
-    expectDeclines(ce, ['guarded', 'x'], /a case of a Match with a guard/));
+    expectDeclines(ce, ['guarded', 'x'], /a case of a `Match` with a guard/));
 
   test('a pattern of another kind declines', () =>
     expectDeclines(
       ce,
       ['binding', 'x'],
-      /a pattern of a Match that is not a string, a real number, _ or a Tuple of distinct names/
+      /a pattern of a `Match` that is not a string, a real number, _ or a `Tuple` of distinct names/
     ));
 
   test('cases whose results differ in shape decline', () =>
@@ -405,14 +405,14 @@ describe('Match', () => {
     expectDeclines(
       ce,
       ['noDefault', 'n'],
-      /a Match with no case that takes every value/
+      /a `Match` with no case that takes every value/
     ));
 
   test('a body that contradicts a declared result declines', () =>
     expectDeclines(
       ce,
       ['declared', 's', 'x'],
-      /a body of declared that is not boolean/,
+      /a body of `declared` that is not `boolean`/,
       { 'glsl': TEXT, 'interval-js': TEXT }
     ));
 
@@ -429,7 +429,7 @@ describe('Match', () => {
     expectDeclines(
       ce,
       ['hostDeclared', 's', 'x'],
-      /a body of hostDeclared that is not boolean/,
+      /a body of `hostDeclared` that is not `boolean`/,
       { 'glsl': TEXT, 'interval-js': TEXT }
     );
   });
@@ -446,7 +446,7 @@ describe('Match', () => {
 
   test('a Tuple pattern on a list declines', () => {
     ce.declare('L', 'list<real>');
-    expectDeclines(ce, ['onList', 'L'], /a Tuple pattern of a Match on a list/);
+    expectDeclines(ce, ['onList', 'L'], /a `Tuple` pattern of a `Match` on a list/);
   });
 });
 
@@ -505,7 +505,7 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     expectDeclines(
       ce,
       ['Element', 'x', 'Integers'],
-      /Element of a value that the interpreter may hold exactly/,
+      /`Element` of a value that the interpreter may hold exactly/,
       { 'interval-js': /Element on interval-js/ }
     );
     // `NonNegativeIntegers` is not a set of `domainToType()`: the type of
@@ -513,7 +513,7 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     expectDeclines(
       ce,
       ['Element', 'n', 'NonNegativeIntegers'],
-      /Element of a value that the interpreter may hold exactly/,
+      /`Element` of a value that the interpreter may hold exactly/,
       { 'interval-js': /Element on interval-js/ }
     );
   });
@@ -530,7 +530,7 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     expectDeclines(
       ce,
       ['Element', ['byMatch', 's', 'x'], 'Integers'],
-      /Element of a value that the interpreter may hold exactly/,
+      /`Element` of a value that the interpreter may hold exactly/,
       { 'interval-js': /Element on interval-js/ }
     );
     // `NotElement` has no list lowering: a decline shows that the type of
@@ -538,7 +538,7 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     expectDeclines(
       ce,
       ['NotElement', ['byMatch', 's', 'x'], 'Integers'],
-      /the operator NotElement is not supported/
+      /the operator `NotElement` is not supported/
     );
   });
 
@@ -552,7 +552,7 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     expectDeclines(
       ce,
       ['NotElement', 'x', 'Integers'],
-      /the operator NotElement is not supported/
+      /the operator `NotElement` is not supported/
     );
   });
 });

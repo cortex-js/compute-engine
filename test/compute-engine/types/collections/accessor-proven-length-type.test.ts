@@ -529,7 +529,7 @@ describe('compiling tuple coordinates reads the explicit nothing arm', () => {
       );
       expect(result.success).toBe(false);
       expect(result.diagnostic?.message ?? '').toMatch(
-        /the input D of type/
+        /the input `D` of type/
       );
     }
   );

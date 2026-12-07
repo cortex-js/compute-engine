@@ -123,8 +123,8 @@ describe('The interval target compiles a chained At', () => {
 describe('Shader targets decline a chained At', () => {
   // The compiler declines an `At` with an index for each level.
   test.each([
-    ['glsl', 'matrix<real^2x2>', /At with an index for each level/],
-    ['glsl', 'list<list<real>>', /At with an index for each level/],
+    ['glsl', 'matrix<real^2x2>', /`At` with an index for each level/],
+    ['glsl', 'list<list<real>>', /`At` with an index for each level/],
   ] as const)('%s, %s', (to, type, message) => {
     const ce = engine(type);
     expect(() =>

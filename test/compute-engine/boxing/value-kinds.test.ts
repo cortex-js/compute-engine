@@ -779,13 +779,13 @@ describe('VALUE KINDS: the sites that read the kind types', () => {
     ce.declare('x', 'real');
     expect(() =>
       compile(ce.box(['Add', 'x', ['GF8', 1]]), { fallback: false })
-    ).toThrow('GF8 is not the library operator here');
+    ).toThrow('`GF8` is not the library operator here');
     // A residue class keeps its message.
     expect(() =>
       compile(ce.box(['Add', 'x', ['ResidueClass', 1, 5]]), {
         fallback: false,
       })
-    ).toThrow('the operator ResidueClass is not supported by the compiler');
+    ).toThrow('the operator `ResidueClass` is not supported by the compiler');
   });
 });
 

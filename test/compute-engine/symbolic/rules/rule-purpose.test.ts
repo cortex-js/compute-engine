@@ -233,7 +233,7 @@ describe('rule purpose: existing whitelist behaviors are unchanged', () => {
     // Even exponent: the sound form is 6·ln|x| (6·ln(x) is wrong for x < 0).
     // SYM P0-2 / D4.
     const ce = new ComputeEngine();
-    expect(ce.parse('\\ln(x^6)').simplify().latex).toBe('6\\ln(\\vert x\\vert)');
+    expect(ce.parse('\\ln(x^6)').simplify().latex).toBe('6\\ln(\\left|x\\right|)');
   });
 
   it('abs rule: |xy| - |x||y| -> 0', () => {

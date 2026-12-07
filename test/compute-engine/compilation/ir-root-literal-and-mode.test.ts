@@ -44,7 +44,7 @@ describe('a root function literal whose parameter the body reads as a collection
   ])('%s declines, naming the parameter', (_, json) => {
     const d = decline(json);
     expect(d?.code).toBe('outside-profile');
-    expect(d?.message).toMatch(/the parameter w of no declared type/);
+    expect(d?.message).toMatch(/the parameter `w` of no declared type/);
   });
 
   test('a parameter declared a list compiles, with the interpreter value', () => {

@@ -166,11 +166,11 @@ describe('row 389: a nested Block', () => {
 
   test('a comparison after it stays outside it', () => {
     const r = roundTrip(['Less', block, 1]);
-    expect(r.latex).toBe('\\left(d\\text{ where }z\\coloneq Z+1\\right)\\lt1');
+    expect(r.latex).toBe('\\left(d\\text{ where }z\\coloneqq Z+1\\right)\\lt1');
     expect(r.same).toBe(true);
     // At the top level a block is written bare.
     expect(roundTrip(block)).toEqual({
-      latex: 'd\\text{ where }z\\coloneq Z+1',
+      latex: 'd\\text{ where }z\\coloneqq Z+1',
       same: true,
     });
   });
@@ -590,7 +590,7 @@ describe('the outer assignment without an engine', () => {
       await import('../../../src/compute-engine/latex-syntax/latex-syntax');
     const ls = new LatexSyntax({});
     const latex = ls.serialize(['Block', ['Assign', 's', 2], ['Add', 's', 1]]);
-    expect(latex).toBe('\\mathrm{Assign}(s, 2); s+1');
+    expect(latex).toBe('\\operatorname{Assign}(s, 2); s+1');
     expect(ls.parse(latex)).toEqual([
       'Block',
       ['Assign', 's', 2],

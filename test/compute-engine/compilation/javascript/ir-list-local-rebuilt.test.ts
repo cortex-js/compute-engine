@@ -327,14 +327,14 @@ describe('A list local written whole (CE-1481)', () => {
         'function f(n: integer) { let L = [1]; L = [...L, 2]; L[1] = 5; L }',
         ['f', 5]
       )
-    ).toMatch(/or to a list local other than ReplaceAt or AddTo/);
+    ).toMatch(/or to a list local other than `ReplaceAt` or `AddTo`/);
     // The interpreter gives an `incompatible-type` error for both.
     expect(
       declines(
         'function f(n: integer) { let L: list<integer> = [1, 2]; L = [0.5]; L }',
         ['f', 4]
       )
-    ).toMatch(/written to a list local of type list<integer>/);
+    ).toMatch(/written to a list local of type `list<integer>`/);
     expect(
       declines(
         'function f(n: integer) { let P: list<tuple<real, real>> = []; P = [...P, (1, 2, 3)]; P }',

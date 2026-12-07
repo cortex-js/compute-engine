@@ -160,7 +160,7 @@ describe('a symbol a body CAPTURES carries its own evidence', () => {
     const ce = captured(false);
     const r = build(ce, ['g', ['f', 1]]);
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/the function f reads the input y of type/);
+    expect(r.error).toMatch(/the function `f` reads the input `y` of type/);
   });
 
 });

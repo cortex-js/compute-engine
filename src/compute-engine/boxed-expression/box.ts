@@ -5735,7 +5735,8 @@ function applyOperatorDefinition(
               // non-numeric collection at boxing (see the plain route below
               // for the user-function exception).
               checkNumericCollections:
-                opDef._mapsEveryOperand === true && !opDef.isUserFunctionDefinition,
+                opDef._mapsEveryOperand === true &&
+                !opDef.isUserFunctionDefinition,
             }
           );
           if (checked && checked.some((x) => !x.isValid)) {

@@ -218,7 +218,7 @@ test('Scan with a runtime callback declines', () => {
   ]);
   const r = compile(expr);
   expect(r.success).toBe(false);
-  expect(r.error).toMatch(/the input h of type/);
+  expect(r.error).toMatch(/the input `h` of type/);
 });
 
 test('a generated literal row round-trips without a hidden callable name', () => {

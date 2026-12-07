@@ -38,7 +38,7 @@ describe('`restriction` serializes a literal `0` operand', () => {
     // A condition `a = v` with a bare symbol on the left is serialized with
     // `\mathrm{If}`, and the zero is kept there too.
     const eq = ce.box(['If', ['Equal', 'x', 'x'], 0]);
-    expect(eq.latex).toEqual('\\mathrm{If}(x=x, 0)');
+    expect(eq.latex).toEqual('\\operatorname{If}(x=x, 0)');
     expect(ce.parse(eq.latex).json).toEqual(['If', ['Equal', 'x', 'x'], 0]);
   });
 
@@ -129,7 +129,7 @@ describe('a literal `0` operand survives the sibling serializers', () => {
   });
 
   test('an integral keeps a zero integrand', () => {
-    expect(raw(['Integrate', 0, 'x'])).toEqual('\\int\\!0\\, \\mathrm{d}x');
+    expect(raw(['Integrate', 0, 'x'])).toEqual('\\int\\!0\\, \\differentialD x');
     expect(raw(['Integrate'])).toEqual('\\int');
   });
 

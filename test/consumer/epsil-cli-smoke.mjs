@@ -49,7 +49,7 @@ try {
 const syntaxError = run(['-e', '1 +']);
 if (syntaxError.status !== 1)
   fail(`syntax error exited ${syntaxError.status}, expected 1`);
-if (!syntaxError.stderr.includes('Unexpected symbol "+"'))
+if (!syntaxError.stderr.includes('Unexpected symbol `+`'))
   fail(`syntax error diagnostic missing:\n${syntaxError.stderr}`);
 
 // MCP server: the language card must ship beside the CLI bundle, and the

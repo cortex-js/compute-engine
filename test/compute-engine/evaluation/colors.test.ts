@@ -786,7 +786,7 @@ describe('GPU compile: typed color heads', () => {
       expect(compiled.success).toBe(false);
       expect(compiled.diagnostic?.code).toBe('outside-profile');
       expect(compiled.error).toMatch(
-        /the operator ColorFromColorspace is not supported by the compiler/
+        /the operator `ColorFromColorspace` is not supported by the compiler/
       );
     }
   });

@@ -14,7 +14,7 @@ import type {
   Expression,
   TaggedOperatorDefinition,
   TaggedValueDefinition,
-} from '../global-types';
+} from '../global-types.js';
 import type { TypeReference } from '../../common/type/types.js';
 import { DEFAULT_COMPLEXITY } from './constants.js';
 

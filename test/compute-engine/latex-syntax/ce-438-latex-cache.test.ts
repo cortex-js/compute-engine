@@ -178,9 +178,9 @@ describe('CE-1018: a product with a number literal factor', () => {
   test.each([
     [
       '\\frac{1}{8}|\\sin(8x+\\frac{1}{1000})|',
-      '\\frac{1}{8}\\vert\\sin(8x+\\frac{1}{1\\,000})\\vert',
+      '\\frac{1}{8}\\left|\\sin(8x+\\frac{1}{1\\,000})\\right|',
     ],
-    ['-\\frac{3}{4}|x|', '-\\frac{3\\vert x\\vert}{4}'],
+    ['-\\frac{3}{4}|x|', '-\\frac{3\\left|x\\right|}{4}'],
     ['\\frac{2}{3}\\sqrt{2}y', '\\frac{2\\sqrt{2}y}{3}'],
     ['0.5\\sin(x)', '0.5\\sin(x)'],
   ])('%s is written %s, with no split', (input, expected) => {
@@ -201,8 +201,8 @@ describe('CE-1018: a product with a number literal factor', () => {
   // same expression, except the LaTeX of the first, which reads back as a
   // quotient (CE-1779).
   test.each([
-    ['|x|\\cdot2^{-n}', '\\frac{\\vert x\\vert}{2^{n}}', false],
-    ['xe^{-2x}', 'x\\exp(-2x)', true],
+    ['|x|\\cdot2^{-n}', '\\frac{\\left|x\\right|}{2^{n}}', false],
+    ['xe^{-2x}', 'x\\exponentialE^{-2x}', true],
     [
       'y\\cdot(\\frac{n}{e})^n',
       'y\\times(\\frac{n}{\\exponentialE})^{n}',

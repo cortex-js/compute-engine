@@ -221,7 +221,7 @@ describe('what still declines', () => {
     // no value has.
     expectDeclines(
       'let x: list<real> = []\nfunction c(...args) { listFrom(args)[1] }\nfunction f(t: real) { c(t, x) + t }',
-      /ListFrom of arguments with an empty list/
+      /`ListFrom` of arguments with an empty list/
     );
   });
 

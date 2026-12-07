@@ -66,8 +66,7 @@ describe('EPSIL FIXIT — unclosed string', () => {
   });
 
   test.each([
-    // The insertion of `"` or `)` would leave the hole open.
-    'let s = "\\(x + 1"',
+    // One `)` would leave the hole open.
     'let s = "\\(f(x + 1"',
     // The insertion of `"` would be the escape `\"`.
     'let s = "C:\\',
@@ -191,5 +190,22 @@ describe('EPSIL FIXIT — unclosed string, at the caret', () => {
       (d) => d.message[0] === STRING
     );
     expect(d!.fixits![0][3]).toBeUndefined();
+  });
+});
+
+describe('EPSIL RECOVERY — a closer of an enclosing construct', () => {
+  // An unclosed bracket does not take the closer of the block around it: the
+  // `}` closes the block, and the missing bracket is the only error.
+  test.each([
+    'function f(x: integer) {\nlet y = x;\nif (x > 0) {\n  y = (1 + x\n  }\n}',
+    'function f(x: integer) {\n  let y = [1, x\n}',
+    'function f(x: integer) {\n  let y = sin(x\n}',
+  ])('%j', (source) => {
+    expect(codesOf(source)).toEqual([BRACKET]);
+  });
+
+  // A closer that no construct expects is still consumed.
+  test.each(['let a = (1 + 2]\na', 'let a = [1, 2}\na'])('%j', (source) => {
+    expect(codesOf(source)).toEqual([BRACKET]);
   });
 });

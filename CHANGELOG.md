@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **The messages about mutable arrays and colours write their types between
+  backticks too** (`array<integer<0..255>>`, `real<0..1>`, `sampler2D`), as the
+  other messages do since 0.213.0.
+
+- **Epsil: a string interpolation without its `)` gives one error, on its `\(`,**
+  where it gave two or three: `"n = \(n"` gave "Expected `)`", an unclosed
+  string and an unexpected `"`, because the hole ran over the closing quote.
+  The hole now ends before the last `"` of the line, and the fixit inserts the
+  `)` when the brackets inside the hole are balanced.
+
+## 0.213.0 _2026-12-06_
+
 ### Breaking Changes
 
 - **`ExtendedGCD(a₁, …, aₙ)` is `(g, [x₁, …, xₙ])`: the GCD and a `List` of the
@@ -8,64 +22,61 @@
   tuple `(g, x₁, …, xₙ)`; Wolfram nests the coefficients too,
   `{g, {x₁, …, xₙ}}`. `ExtendedGCD(12, 18)` was `(6, -1, 1)` and is
   `(6, [-1, 1])`; `ExtendedGCD(12, 18, 27)` was `(3, 4, -4, 1)` and is
-  `(3, [4, -4, 1])`. One operand is accepted: `ExtendedGCD(-12)` was a
-  `missing` error and is `(12, [-1])`. When every operand is 0, every
-  coefficient is 0: `ExtendedGCD(0, 0)` was `(0, 1, 0)` and is `(0, [0, 0])`.
-  Read the GCD with `First` and the coefficients with `Second`. Compiled code
-  still declines `ExtendedGCD`.
+  `(3, [4, -4, 1])`. One operand is accepted: `ExtendedGCD(-12)` was a `missing`
+  error and is `(12, [-1])`. When every operand is 0, every coefficient is 0:
+  `ExtendedGCD(0, 0)` was `(0, 1, 0)` and is `(0, [0, 0])`. Read the GCD with
+  `First` and the coefficients with `Second`. Compiled code still declines
+  `ExtendedGCD`.
 
-- **The `broadcastable` flag of an operator definition is removed: the
-  signature alone says which parameters map** (CE-2510). The flag was
-  deprecated in 0.209.0; it mapped every parameter.
+- **The `broadcastable` flag of an operator definition is removed: the signature
+  alone says which parameters map** (CE-2510). The flag was deprecated in
+  0.209.0; it mapped every parameter.
   - A definition or an extension (`{ extend: true }`) that gives the key
     `broadcastable` throws an error, with `true` and with `false`. Declare each
     parameter that maps over a collection as `broadcastable<T>` instead: with
-    `signature: '(x: broadcastable<number>, L: list<number>) -> number'`, a
-    list at `x` maps the call and `L` is taken whole.
-  - A boxed operator definition has no `broadcastable` property. To ask
-    whether an operator maps every collection operand element by element,
-    call the new function `mapsEveryOperand(def)`: it is `true` for `Add`,
-    `Sin` and `Less`, `false` for `Max` and `Take`, and gives the value that
-    the property had for every definition.
-  - A copy of a boxed definition
-    (`{ ...ce.lookupDefinition('Sin').operator }`) and an extension map as the
-    original while the types of the parameters are the same. When they
-    differ, the new signature decides: a copy of `Sin` with
-    `signature: '(number) -> number'` takes its argument whole, and a list is
-    an `incompatible-type` error. To use a library handler without the
-    mapping, declare a new definition with that handler instead of a copy.
-    An extension that adds an overload (`addSignature`) keeps the mapping
-    when no parameter of the added overload takes a list or a tuple whole
+    `signature: '(x: broadcastable<number>, L: list<number>) -> number'`, a list
+    at `x` maps the call and `L` is taken whole.
+  - A boxed operator definition has no `broadcastable` property. To ask whether
+    an operator maps every collection operand element by element, call the new
+    function `mapsEveryOperand(def)`: it is `true` for `Add`, `Sin` and `Less`,
+    `false` for `Max` and `Take`, and gives the value that the property had for
+    every definition.
+  - A copy of a boxed definition (`{ ...ce.lookupDefinition('Sin').operator }`)
+    and an extension map as the original while the types of the parameters are
+    the same. When they differ, the new signature decides: a copy of `Sin` with
+    `signature: '(number) -> number'` takes its argument whole, and a list is an
+    `incompatible-type` error. To use a library handler without the mapping,
+    declare a new definition with that handler instead of a copy. An extension
+    that adds an overload (`addSignature`) keeps the mapping when no parameter
+    of the added overload takes a list or a tuple whole
     (`'(string) -> number'`). An added overload that takes one whole
     (`'(list<real>) -> real'`) ends it: the handler receives each collection
     argument whole.
-  - The declared signatures of twelve operators now show
-    `broadcastable<T>`: `Add`, `Equal`, `NotEqual`, `Less`, `Greater`,
-    `LessEqual`, `GreaterEqual`, `String`, `Remainder`, `Conjugate`, `Chop`
-    and `Symbol`. For example `Add` is `(broadcastable<value>+) -> value` and
-    `Remainder` is `(broadcastable<T>, broadcastable<T>) -> T where T: number`.
-    Their values and the types of their calls are unchanged. The type of the
-    symbol `Symbol` (`ce.box('Symbol').type`) was `function` and is
-    `(any*) -> unknown`.
-  - The two defects of the flag on a host operator end with it: a call typed
-    as a list that gave one value (CE-2492), and the type of a call with a
-    generic `broadcastable<T>` parameter that did not hold its value
-    (CE-2043).
+  - The declared signatures of twelve operators now show `broadcastable<T>`:
+    `Add`, `Equal`, `NotEqual`, `Less`, `Greater`, `LessEqual`, `GreaterEqual`,
+    `String`, `Remainder`, `Conjugate`, `Chop` and `Symbol`. For example `Add`
+    is `(broadcastable<value>+) -> value` and `Remainder` is
+    `(broadcastable<T>, broadcastable<T>) -> T where T: number`. Their values
+    and the types of their calls are unchanged. The type of the symbol `Symbol`
+    (`ce.box('Symbol').type`) was `function` and is `(any*) -> unknown`.
+  - The two defects of the flag on a host operator end with it: a call typed as
+    a list that gave one value (CE-2492), and the type of a call with a generic
+    `broadcastable<T>` parameter that did not hold its value (CE-2043).
 
 ### New Features
 
 - **The option `containWrites` of `executeEpsil()` and `executeEpsilAsync()`
-  keeps the writes of a program in the scope of the run** (CE-2488), for a
-  host that runs a program it did not write, such as an answer check or a tool
-  of an assistant. The program reads the names of the scopes around it, and a
-  write to them changes nothing and gives the error value
+  keeps the writes of a program in the scope of the run** (CE-2488), for a host
+  that runs a program it did not write, such as an answer check or a tool of an
+  assistant. The program reads the names of the scopes around it, and a write to
+  them changes nothing and gives the error value
   `["Error", ["ErrorCode", "write-outside-run", name]]`: with `let draw = 1`
   outside the run, `Evaluate(Parse("\\mathrm{draw} := 43"))`, `draw = 2` and
-  `L[1] = 9` are refused, also in a function of an outer scope that the
-  program calls. A `type`, `protocol` or conformance statement is refused, and
-  so is a store into an array or an object that existed before the run. A
-  `let` of the program declares a name of the run, which it can change. The
-  option requires the `interpret` mode.
+  `L[1] = 9` are refused, also in a function of an outer scope that the program
+  calls. A `type`, `protocol` or conformance statement is refused, and so is a
+  store into an array or an object that existed before the run. A `let` of the
+  program declares a name of the run, which it can change. The option requires
+  the `interpret` mode.
 
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
   written form of an expression**, for example the form of an answer to
@@ -122,31 +133,135 @@
   - `A^*` and `A^{*}` are `ConjugateTranspose(A)`, as `A^\ast` is; they were
     `Superstar(A)`. On a number set, `\mathbb{Z}^*` stays `Superstar` and is
     written `\mathbb{Z}^*` (it was `\mathrm{Superstar}(\mathbb{Z})`).
-  - `A^{\mathsf{T}}` and `A^{\mathrm{T}}` are `Transpose(A)`. They were a
-    power of `True` and of the unit tesla.
-  - A spacing command after the variable of a quantifier separates it from
-    the body: `\forall x\; P(x)` and `\exists x \quad P(x)` read as with a
-    comma. They were a product `P·x`. After a condition
-    (`\forall x \in S\; P(x)`), a spacing command is not a separator: write
-    a comma.
+  - `A^{\mathsf{T}}` and `A^{\mathrm{T}}` are `Transpose(A)`. They were a power
+    of `True` and of the unit tesla.
+  - A spacing command after the variable of a quantifier separates it from the
+    body: `\forall x\; P(x)` and `\exists x \quad P(x)` read as with a comma.
+    They were a product `P·x`. After a condition (`\forall x \in S\; P(x)`), a
+    spacing command is not a separator: write a comma.
   - In a set, a bar after the element is the set-builder separator when the
-    condition reaches the closing brace: `\{x \in \mathbb{R} | x > 0\}` reads
-    as with `\mid`. It was the error `expected-set-builder-separator`, which
-    is no longer reported.
+    condition reaches the closing brace: `\{x \in \mathbb{R} | x > 0\}` reads as
+    with `\mid`. It was the error `expected-set-builder-separator`, which is no
+    longer reported.
   - `\norm{x}` is `Norm(x)`, as `\|x\|` is; it was an error.
-  - `\Pr(A)` is the function `Pr`, as `\operatorname{Pr}(A)` is, and is
-    written `\Pr(A)`. `\subsetneqq` and `\varsubsetneq` are `Subset`;
-    `\supsetneqq` and `\varsupsetneqq` are `Superset`. They were errors.
-  - A comma at the end of the input (`a^2+b^2=c^2,`) is ignored, as a period
-    is. It gave a tuple of one element; write `(x,)` for one.
+  - `\Pr(A)` is the function `Pr`, as `\operatorname{Pr}(A)` is, and is written
+    `\Pr(A)`. `\subsetneqq` and `\varsubsetneq` are `Subset`; `\supsetneqq` and
+    `\varsupsetneqq` are `Superset`. They were errors.
+  - A comma at the end of the input (`a^2+b^2=c^2,`) is ignored, as a period is.
+    It gave a tuple of one element; write `(x,)` for one.
   - `BigO(n)` is written `\mathcal{O}\left(n\right)`. It was written
     `O\left(n\right)`, which reads back as a call of a function `O`.
-  - `Norm(x, 2)` is written `\left\Vert x\right\Vert_2`, and `Norm(x)` without
-    a subscript. Both were written without one.
-  - The first derivative of an expression that has another variable than the
-    one of the derivative is written with `\partial`:
-    `D(f(x, y), x)` is `\frac{\partial f(x, y)}{\partial x}`. It was written
-    with `\mathrm{d}`. Both spellings read back as the same `D`.
+  - `Norm(x, 2)` is written `\left\Vert x\right\Vert_2`, and `Norm(x)` without a
+    subscript. Both were written without one.
+  - The first derivative of an expression that has another variable than the one
+    of the derivative is written with `\partial`: `D(f(x, y), x)` is
+    `\frac{\partial f(x, y)}{\partial x}`. It was written with `\mathrm{d}`.
+    Both spellings read back as the same `D`.
+
+- **A new operator `MatrixSpace(F, m, n)` is the set of the m×n matrices with
+  entries in the number set `F`** (CE-2512). `\mathbb{R}^{2\times 2}` is
+  `MatrixSpace(RealNumbers, 2, 2)`, of type `set<matrix<real^(2x2)>>`, and is
+  written back with the `\times`. It was `Power(RealNumbers, 4)`, written
+  `\mathbb{R}^4`, and `\mathbb{R}^{m\times n}` was a power with the exponent
+  `mn`. Only one `\times` between the dimensions gives a matrix space:
+  `\mathbb{R}^n` and `\mathbb{R}^{m\cdot n}` are vector spaces (see below),
+  and `A^{m\times n}` keeps its reading. A dimension is a positive integer or a
+  symbol. `Element` decides the membership of a matrix literal from its shape
+  and its entries (`[[1, 2], [3, 4]] \in \mathbb{R}^{2\times 2}` is `True`, a
+  2×3 matrix or a complex entry gives `False`), and of a symbol from its
+  declared type (`A` of type `matrix<real^2x2>` is a member). `MatrixSpace`
+  does not compile.
+
+- **A new operator `VectorSpace(F, n)` is the set of the vectors of n entries
+  in the number set `F`.** `\mathbb{R}^n` is `VectorSpace(RealNumbers, n)`, of
+  type `set<tuple | vector<real>>`, and `\mathbb{C}^2` is
+  `VectorSpace(ComplexNumbers, 2)`, of type
+  `set<tuple<complex, complex> | vector<complex^2>>`. They were
+  `Power(RealNumbers, n)` and `Square(ComplexNumbers)`, whose evaluation is an
+  error. The exponent is a positive integer, a symbol, or a sum, a difference
+  or a product of those (`\mathbb{R}^{n+1}`, `\mathbb{R}^{2n}`). The other
+  superscripts of a set keep their reading (`\mathbb{R}^1`, `\mathbb{R}^+`,
+  `\mathbb{Z}^*`, `\R^c`, `\R^T`, `\R^{-1}`), and `\mathbb{R}^{2\times 3}` is
+  a matrix space. `Element` decides the membership of a list or a tuple
+  literal from its length and its entries: `[1, 2, 3] \in \mathbb{R}^3` and
+  the point `(1, 2) \in \mathbb{R}^2` are `True`; a list of another length, a
+  matrix or a complex entry gives `False`; a column vector is not decided. A
+  symbol is decided from its declared type (`v` of type `vector<real^2>` or
+  `tuple<real, real>` is a member of `\mathbb{R}^2`). `VectorSpace` does not
+  compile.
+
+- **Popular notations that had another meaning use the type of their operand**
+  (CE-2512). Each reading of before stays for the operands it was made for.
+  - `\bar{z}` is `Conjugate(z)`, as `\overline{z}` is. It is `Mean(x)` only over
+    a list: a symbol declared as a list, a vector or a tuple, or a list literal
+    (`\bar{[1, 2, 3]}`). It was `Mean(z)` over every symbol.
+  - `\mathbb{P}(A)` is an application of the function `P_doublestruck`; it was
+    `Primes(A)`. A bare `\mathbb{P}` is still `Primes`. `\mathbb{E}[X]` is
+    `E_doublestruck(X)`, as `\mathbb{E}(X)` is; it was the index
+    `At(E_doublestruck, X)`, which it stays when `E_doublestruck` is declared.
+  - `A^c`, `A^{c}` and `\overline{A}` are `Complement(A)` when `A` is a set: a
+    symbol declared as a set, a number set such as `\mathbb{Q}`, or a set
+    expression (`(A \cup B)^c`). Otherwise they are a power and a conjugate, as
+    before. A braced number set with a closure, `\overline{\mathbb{R}}`, keeps
+    the conjugate reading. `Complement` of a compound set is written with
+    parentheses, `(A\cup B)^\complement`; it was written `A\cup B^\complement`,
+    which reads back as the union of `A` and the complement of `B`.
+  - The new parse option `bareLogBase` gives the base of a `\log` with no
+    subscript: `10` (the default, `Log(x)`) or `"e"`, with which
+    `ce.parse("\\log x", { bareLogBase: "e" })` is `Ln(x)`. The serialize option `bareLogBase` is
+    its counterpart: with `"e"`, `Log(x)` is written `\log_{10}(x)`, which
+    reads back as `Log(x)`, and `Ln(x)` is still written `\ln(x)`. A host
+    that parses the LaTeX it stores again passes the same value to both
+    (CE-2532).
+  - With a ComputeEngine, `\text{Var}(X)` is `Var(X)`, as
+    `\operatorname{Var}(X)` is: a word in `\text{…}` that starts with an
+    uppercase letter and is directly followed by a parenthesis is the name of a
+    function. It was the text `Text('Var', X)`. A lowercase word
+    (`\text{when}`), a keyword, a word with a reading of its own, the name of a
+    library operator (`\text{If}`, `\text{Hold}`), a symbol declared as a value
+    that is not a function, and a word followed by a space keep the text
+    reading. A parser with no engine (`parse()` from the LaTeX syntax module)
+    keeps the text reading for every word.
+  - `\mathbf{u} \cdot \mathbf{v}` is `Dot(u_bold, v_bold)` when both bold
+    symbols are declared as vectors (`ce.declare("u_bold", "vector")`).
+    Otherwise it is a product, as before.
+
+- **The LaTeX that the engine writes uses the forms that most writers use**
+  (CE-2512). Each new form reads back as the same expression, and each old form
+  is still read.
+  - An exponential is written `\exponentialE^{2x}` for every exponent; it was
+    `\exp(2x)` when the exponent was not a symbol or a number. The round trip
+    holds after canonicalization: a non-canonical parse, or a standalone
+    `LatexSyntax`, reads `\exponentialE^{2x}` as `Power(ExponentialE, 2x)`
+    and `\exp(2x)` as `Exp(2x)`.
+  - A function without a notation of its own is written with
+    `\operatorname{…}`: `\operatorname{Variance}(X)`, `\operatorname{mean}(X)`,
+    `\operatorname{artanh}(x)`, `\operatorname{ceil}(x, 2)`, and a function of
+    the user with a name of several letters, `\operatorname{speed}(t)`. They
+    were written with `\mathrm{…}`. A name of one letter, and a name whose
+    `\operatorname{…}` reads as another function (a function of the user named
+    `mod` or `var`), keep `\mathrm{…}`.
+  - The first subscript of a symbol name is upright when it is a word of three
+    or more letters: `v_out` is written `v_{\mathrm{out}}`; it was `v_{out}`.
+    `x_ij` is still written `x_{ij}`.
+  - An absolute value is written `\left|-x\right|`; it was `\vert-x\vert`,
+    which TeX spaces as a subtraction.
+  - A proper subset is written `A\subsetneq B`, and a proper superset
+    `A\supsetneq B`; they were `\subset` and `\supset`.
+  - An assignment is written `x\coloneqq 5`, in a `where` clause and after
+    `let` too; it was `x\coloneq 5`, which is still read.
+  - A bold symbol is written `\boldsymbol{v}` (bold italic); it was
+    `\mathbf{v}`.
+  - The differential of an integral is written `\differentialD x`; it was
+    `\mathrm{d}x`. A derivative keeps `\frac{\mathrm{d}}{\mathrm{d}x}`.
+  - New serialization style options, each with the previous form as its
+    default, except `absoluteValueStyle`: `absoluteValueStyle` (`"left-right"`,
+    `"lvert"` or `"bar"`), `differentialSpaceStyle` (`"thin-space"` or
+    `"none"`), `openIntervalStyle` (`"parentheses"` or `"reversed-brackets"`:
+    `x\in\rbrack a, b\lbrack` for an open interval; a half-open interval
+    keeps a parenthesis), `inequalityStyle` (`"le"` or `"leqslant"`),
+    `emptySetStyle` (`"emptyset"` or `"varnothing"`) and `impliesStyle`
+    (`"implies"` or `"Rightarrow"`).
 
 ### Behavior Changes
 
@@ -197,13 +312,18 @@ host that compares the text must read the code instead.
   where it was between double quotes or single quotes
   (`Cannot assign a value to the constant "Pi"` is now
   ``Cannot assign a value to the constant `Pi` ``). A string value that a
-  message quotes keeps its double quotes inside the backticks
-  (`` `"srgb"` ``). This covers the messages of `ce.declare()`, `ce.assign()`,
-  the libraries and operator definitions, the compiler (`compile()`, the
-  broadcast runtime), `canCompile()` diagnostics, the options of `ce.parse()`
-  and of the LaTeX serializer, and the `epsil` command line and MCP server.
-  A program that compares the text of a message must read the error class, the
-  error `code` or the `ErrorCode` instead.
+  message quotes keeps its double quotes inside the backticks (`` `"srgb"` ``).
+  This covers the messages of `ce.declare()`, `ce.assign()`, the libraries and
+  operator definitions, the compiler (`compile()`, the broadcast runtime),
+  `canCompile()` diagnostics, the options of `ce.parse()` and of the LaTeX
+  serializer, and the `epsil` command line and MCP server. A program that
+  compares the text of a message must read the error class, the error `code` or
+  the `ErrorCode` instead. The reason of a compile decline and the errors of
+  mutable arrays now also write each type, operator and name between backticks:
+  `an argument of sq that is not real` is now
+  ``an argument of `sq` that is not `real` ``, and
+  `a store of a value of type string in an array<color>` is now
+  ``a store of a value of type `string` in an `array<color>` ``.
 
 - **A list that holds a character is refused at a parameter whose element type
   is `string`** (CE-2331), as a character is refused at a parameter of type
@@ -235,6 +355,39 @@ host that compares the text must read the code instead.
   the expression into a local first (`let e = Expand(p*(x+1)^2); id(e)`), or
   give the variable as an argument of the hold function. A variable in the
   operand of `Hold` is not this error.
+
+- **Epsil: a missing closing bracket inside a block is one error, not two.** In
+  `function f(x) { let y = (1 + x }` the unclosed `(` took the `}` of the block,
+  and the `{` of the function was reported as unclosed too. The `}` now closes
+  the block, and "Expected closing bracket `)`" is the only error. A closer that
+  no open bracket expects (`(1 + 2]`) is still skipped.
+
+- **Epsil: one mistake gives one error, at the place of the mistake.**
+  - A function body written with braces and no `do`,
+    `timer(100, t => { let s = 0 … })`, gave five errors. It gives one, "Write a
+    block as `do { … }`", at the `{`, with a fixit that inserts `do`.
+  - A missing operand or value before the next line (`let a = 1 +` or `let a =`,
+    then `let b = 2`) was reported on the next line, as an unexpected `b`. The
+    error is at the `+` or the `=`, and the next statement parses. So is a dot
+    with no field name at the end of a line (`[1, 2].`).
+  - A missing comma between two elements (`[1 2, 3]`, `max(1 2)`) gave
+    "Expected closing bracket" and "Unexpected symbol". It gives "Expected
+    `,`", with a fixit that inserts the comma, and the list keeps its elements.
+    A `;` between elements (`[1; 2; 3]`) gives the same error, with a fixit
+    that replaces it.
+  - A second, generic error at the place of an error is no longer reported:
+    `1 + * 2` gives "Expected an expression" once.
+
+- **Epsil: the habits of other languages get a message that gives the Epsil
+  spelling,** where they gave "Unexpected symbol" (new code
+  `other-language-syntax`): `return x` ("a function gives the value of its last
+  expression"; the fixit removes `return` when it ends a function body), `i++`
+  and `i--` (fixit `i += 1`), `elif` (fixit `else if`), a `#` comment (fixit
+  `//`), `def f(x):` (with its indented body, one error), `function(x) { … }` as
+  a value (fixit `(x) => do { … }`) and `for (let i = 0; i < 3; i++)`. A missing
+  `=` (`let a 3`) and a missing `in` (`for i 1..3`) give "Expected `=`" and
+  "Expected `in`", with a fixit. `return(1)` was read as a call of an unknown
+  function `return` and gave the wrong value with no error.
 
 - **In Epsil, a `hold` function defined in a function body or a block is a
   hold function** (CE-2517). It was an ordinary local function: its arguments
@@ -269,21 +422,21 @@ host that compares the text must read the code instead.
   `Round(a)` and `Truncate(a)` now give `a`, `Fract(a)` gives `0`, and
   `Divides(a, a·b)`, `Divides(a, a^2)` and `Divides(3, 6a)` give `True`. With
   `r` declared `real`, or after `ce.assume(r > 0)`, `Re(r)` and `Conjugate(r)`
-  give `r` and `Im(r)` gives `0`. `evaluate()`, `.N()` and `simplify()` give
-  the same result. `simplify()` also moves an integer term out of `Floor` and
-  `Ceil`, and drops it from `Fract`: with `y` declared `real`,
-  `Floor(y + 1)` simplifies to `Floor(y) + 1` and `Fract(y + 1)` to
-  `Fract(y)`, while `evaluate()` keeps them as written. `Round(y + 1)` and
-  `Truncate(y + 1)` are not rewritten: a tie that goes to the even integer,
-  and a truncation across 0, do not follow an integer shift.
+  give `r` and `Im(r)` gives `0`. `evaluate()`, `.N()` and `simplify()` give the
+  same result. `simplify()` also moves an integer term out of `Floor` and
+  `Ceil`, and drops it from `Fract`: with `y` declared `real`, `Floor(y + 1)`
+  simplifies to `Floor(y) + 1` and `Fract(y + 1)` to `Fract(y)`, while
+  `evaluate()` keeps them as written. `Round(y + 1)` and `Truncate(y + 1)` are
+  not rewritten: a tie that goes to the even integer, and a truncation across 0,
+  do not follow an integer shift.
 
 - **`subs()` that replaces the variables of a derivative or of an indefinite
   integral by values one at a time gives the same value as one `subs()` that
   replaces them together** (CE-2475). With `d = D(x²y³, x, y)`,
-  `d.subs({x: 2}).subs({y: 3}).evaluate()` gave `54x`, not `108`. The same
-  error occurred for a derivative in the body of a function literal, a `Sum`
-  or a `Block`: in a `Block` with a local `a`, the value was an error that
-  `a` is read before its initialization.
+  `d.subs({x: 2}).subs({y: 3}).evaluate()` gave `54x`, not `108`. The same error
+  occurred for a derivative in the body of a function literal, a `Sum` or a
+  `Block`: in a `Block` with a local `a`, the value was an error that `a` is
+  read before its initialization.
 
 - **In Epsil, a set-builder that stays symbolic keeps its variable when a
   parameter or a variable has the same name** (CE-2483).
@@ -297,8 +450,8 @@ host that compares the text must read the code instead.
 
 - **In a function, an integral with no limits, inside the argument of a nested
   call of a hold function, integrates in the variables that the same integral
-  gets outside a nested call** (CE-2479). A local of the function was a
-  variable too:
+  gets outside a nested call** (CE-2479). A local of the function was a variable
+  too:
 
   ```
   hold id(e) = e
@@ -310,9 +463,9 @@ host that compares the text must read the code instead.
   value there, so it is not a variable: with `function f(x)`,
   `id(id(Integrate(x^2)))` at `f(5)` gave an integral in `x` and now gives the
   integral of `25` with no variable, as `id(Integrate(x^2))` does. A shorthand
-  integrand with `_` reads the locals too (CE-2495):
-  `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
-  and now gives `Integrate(Function(2·_1, _1))`.
+  integrand with `_` reads the locals too (CE-2495): `id(id(Integrate(_ * p)))`
+  at `f(2)` gave `Integrate(Function(_1·p, _1))` and now gives
+  `Integrate(Function(2·_1, _1))`.
 
 - **In a function, a call of a function that is not declared, inside the
   argument of a nested call of a hold function, reads the locals of the
@@ -387,17 +540,16 @@ host that compares the text must read the code instead.
 
   This is the value of `id(do { let x = 3; D(p * x^2) })`. The same applies to
   `Integrate(p * x)` in the block, to a function literal in a local of the
-  block, and to `id(id(Sum(D(p * k * x^2), k, 1, 2)))`, which gave `6px` and
-  now gives `12x`.
+  block, and to `id(id(Sum(D(p * k * x^2), k, 1, 2)))`, which gave `6px` and now
+  gives `12x`.
 
 - **In Epsil, a call of a hold function in the argument of a call of a hold
-  function is evaluated when its value has a variable with no value**
-  (CE-2477). With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it
-  now gives `x + 1`, as `id(x + 1)` does. The same applied to two functions
-  with the same body, such as `id(g(x + 1))` with `hold g(e) = e`, on the
-  synchronous and the asynchronous routes. A recursive hold function called
-  with a variable with no value still stays unevaluated: with
-  `hold r(e) = r(e + 1)`, `r(x)` is `r(x)`.
+  function is evaluated when its value has a variable with no value** (CE-2477).
+  With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it now gives
+  `x + 1`, as `id(x + 1)` does. The same applied to two functions with the same
+  body, such as `id(g(x + 1))` with `hold g(e) = e`, on the synchronous and the
+  asynchronous routes. A recursive hold function called with a variable with no
+  value still stays unevaluated: with `hold r(e) = r(e + 1)`, `r(x)` is `r(x)`.
 
 - **`simplify()` simplifies a square root or an n-th root that is a term of a
   sum** (CE-2481). With `x > 0` assumed, or `x` declared `real<0..>`,
@@ -411,25 +563,25 @@ host that compares the text must read the code instead.
   gave `x + 1`; they now give `(x + 1)/y`, and `(|x| + 1)/(x + 1)` gives `1`.
 
 - **`simplify()` gives `x^n` in place of `|x|^n` when it takes a perfect power
-  of a real `x` out of an even root, if `x ≥ 0` or `n` is even** (CE-2491).
-  For a real `x`, `√(x⁵)` gave `|x|²·√x` and now gives `x^{5/2}`, with or
-  without `x > 0`, and `√(x⁵) − x²·√x` gives `0`. `√(x⁴y)` gave `|x|²·√y` and
-  now gives `x²·√y`. When `n` is odd and `x` has no sign, the factor stays in
-  an absolute value: `√(x³)` gives `|x|·√x` and `√(x⁷)` gives `|x|³·√x`.
+  of a real `x` out of an even root, if `x ≥ 0` or `n` is even** (CE-2491). For
+  a real `x`, `√(x⁵)` gave `|x|²·√x` and now gives `x^{5/2}`, with or without
+  `x > 0`, and `√(x⁵) − x²·√x` gives `0`. `√(x⁴y)` gave `|x|²·√y` and now gives
+  `x²·√y`. When `n` is odd and `x` has no sign, the factor stays in an absolute
+  value: `√(x³)` gives `|x|·√x` and `√(x⁷)` gives `|x|³·√x`.
 
-- **`simplify()` and a product keep `√(x·y)` as one root when two factors can
-  be negative** (CE-2503). For a real `x` and `y`, `√(x³y)` gave `|x|·√x·√y`
-  and `x·√(xy)` gave `x^{3/2}·√y`, which have the wrong sign at
-  `x = y = -1`. They now give `|x|·√(xy)` and `x·√(xy)`. A root of a product
-  is split into a product of roots only when all the factors but one are
-  `≥ 0`: with `p > 0`, `√(px)·√x` still gives `x·√p`.
+- **`simplify()` and a product keep `√(x·y)` as one root when two factors can be
+  negative** (CE-2503). For a real `x` and `y`, `√(x³y)` gave `|x|·√x·√y` and
+  `x·√(xy)` gave `x^{3/2}·√y`, which have the wrong sign at `x = y = -1`. They
+  now give `|x|·√(xy)` and `x·√(xy)`. A root of a product is split into a
+  product of roots only when all the factors but one are `≥ 0`: with `p > 0`,
+  `√(px)·√x` still gives `x·√p`.
 
-- **The complex `EllipticPi` is accurate when a branch point of the integrand
-  of R_J is next to the integration path** (CE-2443).
+- **The complex `EllipticPi` is accurate when a branch point of the integrand of
+  R_J is next to the integration path** (CE-2443).
   `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now
-  gives `-0.15182298474781 - 2.54101664107880i`, as mpmath gives; the error
-  was the same for `2 − 10⁻⁶i`. The integration segment of the complex R_J is
-  now split at each singularity of the integrand.
+  gives `-0.15182298474781 - 2.54101664107880i`, as mpmath gives; the error was
+  the same for `2 − 10⁻⁶i`. The integration segment of the complex R_J is now
+  split at each singularity of the integrand.
 
 - **The derivative of the absolute value of an expression with a non-real part
   stays unevaluated** (CE-2449). The rule `d|g| = Sign(g)·dg` holds only for a
@@ -455,24 +607,23 @@ host that compares the text must read the code instead.
 
 - **The inverse circular functions fold a radical denominator at the special
   angles** (#690, contributed by [enumeratio](https://github.com/enumeratio)).
-  `Arccsc(2/√(2+√2))` and `Arccsc(2/√(2−√2))` were left as written and now
-  give `3π/8` and `π/8`; `Arcsec` of the same arguments gives `π/8` and
-  `3π/8`, `Arctan(1/(√2−1))` gives `3π/8`, and the negative arguments reflect
-  as for the table's own spellings. The table matched `√(4−2√2)` but not
-  `2/√(2+√2)`, the same number, because the squares `4/(2+√2)` and `4−2√2`
-  differ as written.
+  `Arccsc(2/√(2+√2))` and `Arccsc(2/√(2−√2))` were left as written and now give
+  `3π/8` and `π/8`; `Arcsec` of the same arguments gives `π/8` and `3π/8`,
+  `Arctan(1/(√2−1))` gives `3π/8`, and the negative arguments reflect as for the
+  table's own spellings. The table matched `√(4−2√2)` but not `2/√(2+√2)`, the
+  same number, because the squares `4/(2+√2)` and `4−2√2` differ as written.
 
 - **`simplify()` reduces `Tan`, `Sec`, `Cot`, `Csc` and `e^(2πim)` at an integer
   multiple of π** (#692, contributed by
-  [enumeratio](https://github.com/enumeratio)). With `m` declared or assumed
-  an integer, `Sin(πm)` and `Cos(πm)` already gave `0` and `(-1)^m`, but
-  `Tan(πm)`, `Sec(πm)`, `Cot(πm)`, `Csc(πm)`, `e^(2πim)` and `e^(πim)` stayed
-  as written. They now give `0`, `(-1)^m`, `~oo`, `~oo`, `1` and `(-1)^m`.
-  `evaluate()` is unchanged: it does not read the declared integer.
+  [enumeratio](https://github.com/enumeratio)). With `m` declared or assumed an
+  integer, `Sin(πm)` and `Cos(πm)` already gave `0` and `(-1)^m`, but `Tan(πm)`,
+  `Sec(πm)`, `Cot(πm)`, `Csc(πm)`, `e^(2πim)` and `e^(πim)` stayed as written.
+  They now give `0`, `(-1)^m`, `~oo`, `~oo`, `1` and `(-1)^m`. `evaluate()` is
+  unchanged: it does not read the declared integer.
 
 - **`PolynomialGCD` of a polynomial with a product of sums inside a sum is
-  correct** (CE-2445). Such an operand was read as the zero polynomial, so
-  the GCD was the other operand, also when it did not divide the first:
+  correct** (CE-2445). Such an operand was read as the zero polynomial, so the
+  GCD was the other operand, also when it did not divide the first:
   `PolynomialGCD((a+b)((a+b)a+b)+a, (a+b)^3, a)` gave `(a + b)^3`. Now the
   operand is expanded first, and this GCD is `1`.
 

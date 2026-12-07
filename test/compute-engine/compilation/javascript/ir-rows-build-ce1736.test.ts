@@ -320,15 +320,15 @@ describe('CE-1736: rows made by a List literal, Join and Append', () => {
 describe('CE-1736: what declines', () => {
   // prettier-ignore
   test.each([
-    ['a Fold from the rows whose step is not rows', ['Fold', F(['Length', 'a'], 'a', 'i'), 'g', count], /Reduce from a list of lists of run-time length by a function whose value is not one/],
-    ['Scan of the rows', ['Scan', count, F(['Map', F('r', 'r'), 'a'], 'a', 'i'), 'g'], /g of type list<list<integer>> other than/],
+    ['a Fold from the rows whose step is not rows', ['Fold', F(['Length', 'a'], 'a', 'i'), 'g', count], /`Reduce` from a list of lists of run-time length by a function whose value is not one/],
+    ['Scan of the rows', ['Scan', count, F(['Map', F('r', 'r'), 'a'], 'a', 'i'), 'g'], /`g` of type `list<list<integer>>` other than/],
     ['a List literal of rows of booleans', ['List', count, ['List', 'c']], /a list of lists of run-time length of booleans/],
-    ['a Join of the rows and a flat list', ['Join', 'g', 'P'], /an operand of Join of a list of lists of run-time length that is not a list of lists of numbers/],
-    ['an Append of a scalar to the rows', ['Append', 'g', 'n'], /an element of Append of a list of lists of run-time length that is not a flat list of numbers/],
-    ['a parallel write of a local of the rows', ['Block', ['Declare', 't', "'unknown'", 'g'], ['Declare', 'm', "'unknown'", 0], ['Assign', ['Tuple', 't', 'm'], ['Tuple', step('t'), 1]], 't'], /a parallel write of t, a local that holds a list of lists of run-time length/],
-    ['Transpose', ['Transpose', tri], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['MatrixMultiply', ['MatrixMultiply', tri, tri], /MatrixMultiply of a list of lists of run-time length/],
-    ['Determinant', ['Determinant', tri], /Determinant of a list of lists of run-time length/],
+    ['a Join of the rows and a flat list', ['Join', 'g', 'P'], /an operand of `Join` of a list of lists of run-time length that is not a list of lists of numbers/],
+    ['an Append of a scalar to the rows', ['Append', 'g', 'n'], /an element of `Append` of a list of lists of run-time length that is not a flat list of numbers/],
+    ['a parallel write of a local of the rows', ['Block', ['Declare', 't', "'unknown'", 'g'], ['Declare', 'm', "'unknown'", 0], ['Assign', ['Tuple', 't', 'm'], ['Tuple', step('t'), 1]], 't'], /a parallel write of `t`, a local that holds a list of lists of run-time length/],
+    ['Transpose', ['Transpose', tri], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['MatrixMultiply', ['MatrixMultiply', tri, tri], /`MatrixMultiply` of a list of lists of run-time length/],
+    ['Determinant', ['Determinant', tri], /`Determinant` of a list of lists of run-time length/],
     ['rows of booleans', ['Map', F(['Map', F(['Greater', 'j', 1], 'j'), ['Range', 1, 'i']]), count], /a list of lists of run-time length of booleans/],
     ['rows of complex numbers', ['Map', F(['Map', F(['Multiply', 'j', 'ImaginaryUnit'], 'j'), ['Range', 1, 'i']]), count], /a list of lists of run-time length of complex numbers/],
     ['rows of points', ['Map', F(['Map', F(['Tuple', 'j', 'j'], 'j'), ['Range', 1, 'i']]), count], /a list of lists of run-time length/],
@@ -425,14 +425,14 @@ describe('CE-1736: the matrix operators of a table whose rows have one length', 
 
   // prettier-ignore
   test.each([
-    ['a ragged table', ['Transpose', tri], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a product of ragged tables', ['MatrixMultiply', tri, tri], /MatrixMultiply of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['an input', ['Transpose', 'g'], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a product of an input', ['MatrixMultiply', 'h', nm], /MatrixMultiply of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a value after an If', ['Transpose', ['If', 'c', nm, nm]], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a value after a Loop', ['Block', ['Declare', 't', "'unknown'", nm], ['Loop', ['Assign', 't', step('t')], ['Element', 'j', count]], ['Transpose', 't']], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a call result', ['Transpose', ['square', 'n']], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a Join', ['Transpose', ['Join', nm, nm]], /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a ragged table', ['Transpose', tri], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a product of ragged tables', ['MatrixMultiply', tri, tri], /`MatrixMultiply` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['an input', ['Transpose', 'g'], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a product of an input', ['MatrixMultiply', 'h', nm], /`MatrixMultiply` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a value after an If', ['Transpose', ['If', 'c', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a value after a Loop', ['Block', ['Declare', 't', "'unknown'", nm], ['Loop', ['Assign', 't', step('t')], ['Element', 'j', count]], ['Transpose', 't']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a call result', ['Transpose', ['square', 'n']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a Join', ['Transpose', ['Join', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
   ])('%s declines', (_, json, cause) => {
     expect(declines(json)).toMatch(cause);
   });
@@ -526,7 +526,7 @@ describe('CE-1736: an operand is lowered once', () => {
     expect(
       declines(['Fold', F(['addRow', 'a', 'i'], 'a', 'i'), ['List'], count])
     ).toMatch(
-      /Transpose of a list of lists of run-time length \(its rows can have different lengths\)/
+      /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/
     );
   });
 });

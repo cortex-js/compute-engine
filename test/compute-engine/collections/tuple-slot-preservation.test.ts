@@ -292,6 +292,6 @@ describe('data tuples preserve positions', () => {
     ce.declare('xs', 'list<integer | nothing>');
     const result = compile(ce.box(['Zip', 'xs', ['List', 7, 8]]));
     expect(result.success).toBe(false);
-    expect(result.error).toContain('the input xs of type list<integer | nothing>');
+    expect(result.error).toContain('the input `xs` of type `list<integer | nothing>`');
   });
 });

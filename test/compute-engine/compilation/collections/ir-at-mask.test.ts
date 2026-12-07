@@ -427,8 +427,8 @@ describe('IR profile, batch G29: JavaScript', () => {
     ['a Which with no default', ['At', 'A', ['Map', fn(['Which', gt('k', 2), 'True'], 'k'), 'A']], /arms of two types/],
     // A list of booleans and a number is a record (CE-1652), which is not
     // an index.
-    ['a literal Missing member', ['At', 'A', ['List', 'True', 'Missing', 'True']], /At of a list/],
-    ['a literal NaN member', ['At', 'A', ['List', 'True', 'NaN', gt('x', 1)]], /At of a list/],
+    ['a literal Missing member', ['At', 'A', ['List', 'True', 'Missing', 'True']], /`At` of a list/],
+    ['a literal NaN member', ['At', 'A', ['List', 'True', 'NaN', gt('x', 1)]], /`At` of a list/],
   ])('an undefined member, %s: the existing compiler’s value is the interpreter’s; the profile declines', (_, json, cause) => {
     for (const p of POINTS)
       expect(agree(existing(json).run!(p as never), interpreted(json, p))).toBe(true);
@@ -437,12 +437,12 @@ describe('IR profile, batch G29: JavaScript', () => {
 
   // prettier-ignore
   test.each([
-    ['Equal of two lists of points (the interpreter compares them)', ['If', ['Equal', 'P', 'P'], 1, 2], /Equal of a tuple/],
+    ['Equal of two lists of points (the interpreter compares them)', ['If', ['Equal', 'P', 'P'], 1, 2], /`Equal` of a tuple/],
     ['a chain of Equal with a list', ['At', 'A', ['Equal', 'K', 1, 1]], /a chain of three or more operands with a list/],
-    ['Equal of a list of points and a point', ['Equal', 'P', ['Tuple', 1, 2]], /Equal of a tuple/],
-    ['an And of a list with an effect', ['At', 'A', ['And', 'M', gt(['Random'], 0.5)]], /And of a list with an effect/],
-    ['an index typed as a union', ['At', 'A', 'U'], /the input U of type/],
-    ['an untyped index', ['At', 'A', 'X'], /the input X of type/],
+    ['Equal of a list of points and a point', ['Equal', 'P', ['Tuple', 1, 2]], /`Equal` of a tuple/],
+    ['an And of a list with an effect', ['At', 'A', ['And', 'M', gt(['Random'], 0.5)]], /`And` of a list with an effect/],
+    ['an index typed as a union', ['At', 'A', 'U'], /the input `U` of type/],
+    ['an untyped index', ['At', 'A', 'X'], /the input `X` of type/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -478,11 +478,11 @@ describe('IR profile, batch G29: the interval mode', () => {
 describe('IR profile, batch G29: GLSL', () => {
   test('a mask declines: GLSL has no list of a run-time length', () => {
     expect(failure(() => glsl(['At', 'L3', gt('L3', 'x')]))).toMatch(
-      /the region filter/
+      /the region `filter`/
     );
     expect(
       failure(() => glsl(['At', 'L3', ['List', 'True', 'False', 'True']]))
-    ).toMatch(/the region filter/);
+    ).toMatch(/the region `filter`/);
     expect(failure(() => glsl(['At', 'A', 'M']))).toMatch(/run-time length/);
   });
 

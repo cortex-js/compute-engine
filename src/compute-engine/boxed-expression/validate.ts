@@ -386,7 +386,8 @@ export function setOperandRefused(
   def: BoxedOperatorDefinition,
   operandTypes: ReadonlyArray<Type>
 ): boolean {
-  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition) return false;
+  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
+    return false;
   if (operandTypes.some((t) => t === 'never')) return false;
   const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
   if (!operandTypes.some(isSet)) return false;

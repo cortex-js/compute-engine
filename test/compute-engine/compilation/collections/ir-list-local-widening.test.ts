@@ -306,7 +306,7 @@ describe('A list argument of Apply bound whole (CE-1483)', () => {
           { fallback: false } as never
         )
       )
-    ).toMatch(/an argument of Apply that is not/);
+    ).toMatch(/an argument of `Apply` that is not/);
     // A real scalar at an integer parameter binds: a value outside the
     // parameter's type is unspecified (user decision 2026-11-19, CE-1503;
     // `ir-apply-typed-params.test.ts`).
@@ -485,7 +485,7 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
     ])
       expect(
         failure(() => run(source, ['g', 'L'], real, { L: [2.5, 1] }).compiled())
-      ).toMatch(/a body of g that is not integer/);
+      ).toMatch(/a body of `g` that is not `integer`/);
     // The interpreter refuses the list (CE-2272).
     expect(
       failure(() =>
@@ -496,6 +496,6 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
           { L: [2.5, 1], k: 3 }
         ).compiled()
       )
-    ).toMatch(/a recursive call of g between the lanes of its parameters/);
+    ).toMatch(/a recursive call of `g` between the lanes of its parameters/);
   });
 });

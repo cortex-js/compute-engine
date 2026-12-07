@@ -89,7 +89,7 @@ let frame = (x: integer, t: real) => at(x, 1) + scale(x) + scale(t)`
       compiled(
         `let at = (x, y) => grid.get(x, y)\nlet frame = (t: real) => at(t, 1)`
       )
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 
   // `floor(ln(t))` is on the integer lane, and is `-Infinity` at `t = 0`,
@@ -105,7 +105,7 @@ let frame = (x: integer, t: real) => at(x, 1) + scale(x) + scale(t)`
       'let at = (x, y) => grid.get(x, y)\nlet frame = (t: real) => at(floor(ln(t)), 1)',
     ],
   ])('a floor of a real %s still declines', (_, program) => {
-    expect(() => compiled(program)).toThrow(/does not prove integer/);
+    expect(() => compiled(program)).toThrow(/does not prove `integer`/);
   });
 
   test('a type test of an untyped parameter given a floor of a real declines', () => {
@@ -121,7 +121,7 @@ let frame = (x: integer, t: real) => at(x, 1) + scale(x) + scale(t)`
       compiled(
         `let at = (x, y) => grid.get(x / 2, y)\nlet frame = (x: integer, y: integer) => at(x, y)`
       )
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 });
 
@@ -153,7 +153,7 @@ describe('CE-2094: a clamped coordinate given to a protocol member with integer 
       compiled(
         `let kernel = (x, t) => grid.get(min(x, t), 1)\nlet frame = (x: integer, t: real) => kernel(x, t)`
       )
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 
   // `floor(ln(t))` is on the integer lane, and is `-Infinity` at `t = 0`,
@@ -161,7 +161,7 @@ describe('CE-2094: a clamped coordinate given to a protocol member with integer 
   test('a minimum with a floor of a real still declines', () => {
     expect(() =>
       compiled('let frame = (t: real) => grid.get(min(floor(ln(t)), 63), 1)')
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 });
 
@@ -200,12 +200,12 @@ describe('CE-2076: a wrapped coordinate given to a protocol member with integer 
       compiled(
         `let kernel = ${kernel}\nlet frame = (x: integer, y: integer) => kernel(x, y)`
       )
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 
   test('a remainder of a floor of a real still declines', () => {
     expect(() =>
       compiled('let frame = (t: real) => grid.get(floor(ln(t)) % 4, 1)')
-    ).toThrow(/does not prove integer/);
+    ).toThrow(/does not prove `integer`/);
   });
 });

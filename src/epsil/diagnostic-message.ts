@@ -240,6 +240,27 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The program could not be formatted: ${args[0]}. The source is unchanged`;
     case 'parameter-name-mismatch':
       return `The parameter is named \`${args[0]}\` in the function literal and \`${args[1]}\` in the type annotation. Give it one name, or leave the parameters of the annotation unnamed`;
+    case 'other-language-syntax':
+      switch (args[0]) {
+        case 'return':
+          return 'Epsil has no `return`: a function gives the value of its last expression';
+        case '++':
+          return 'Epsil has no `++`. Write `x += 1`';
+        case '--':
+          return 'Epsil has no `--`. Write `x -= 1`';
+        case 'elif':
+          return 'Write `else if`';
+        case '#':
+          return 'A comment starts with `//`';
+        case 'def':
+          return 'Write a function as `function f(x) { … }`';
+        case 'function':
+          return 'Write a function literal as `(x) => …`, or `(x) => do { … }` for a body of statements';
+        case 'c-for':
+          return 'Write a loop over a range as `for i in 0..2 { … }`';
+        default:
+          return `\`${args[0]}\` is not Epsil`;
+      }
     case 'unexpected-symbol':
       return `Unexpected symbol \`${args[0]}\``;
     case 'dictionary-entry-expected':

@@ -364,7 +364,7 @@ export function entryInputs(
     const free = inputs.find((name) => !given.includes(name));
     if (free !== undefined)
       throw decline(
-        `a Function literal that reads the free name \`${free}\`: its code is called with its arguments only${hostInputs ? '. Give the name in the option `inputs` to pass its value in an object after the arguments' : ''}`,
+        `a \`Function\` literal that reads the free name \`${free}\`: its code is called with its arguments only${hostInputs ? '. Give the name in the option `inputs` to pass its value in an object after the arguments' : ''}`,
         { binding: free }
       );
   }
@@ -476,7 +476,7 @@ function compileIr(
   const vars: Record<string, string> = Object.create(null);
   for (const [name, text] of Object.entries(options?.vars ?? {})) {
     if (typeof text !== 'string' || text.trim() === '' || /\$#?\d/.test(text))
-      throw decline(`the vars entry of ${name} is not a source text`);
+      throw decline(`the vars entry of \`${name}\` is not a source text`);
     vars[name] = text;
   }
   // The code reads the exponent of a negative base to the digits of the

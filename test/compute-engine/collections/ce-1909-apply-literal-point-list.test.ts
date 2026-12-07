@@ -80,7 +80,7 @@ describe('Apply of a literal to a list of points (CE-1909)', () => {
       'p',
     ];
     expect(() => compile(ce.box(json as never), { fallback: false })).toThrow(
-      /a parameter of Apply whose type is not a scalar/
+      /a parameter of `Apply` whose type is not a scalar/
     );
   });
 
@@ -95,7 +95,7 @@ describe('Apply of a literal to a list of points (CE-1909)', () => {
       ['Tuple', 1, 2],
     ];
     expect(() => compile(ce.box(json as never), { fallback: false })).toThrow(
-      /a parameter of Apply whose type is not a scalar/
+      /a parameter of `Apply` whose type is not a scalar/
     );
   });
 });

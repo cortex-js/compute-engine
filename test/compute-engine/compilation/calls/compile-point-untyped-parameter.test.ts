@@ -203,7 +203,7 @@ describe('A complex point at an untyped parameter', () => {
     test(`${label} (strict) declines`, () =>
       expect(() =>
         compile(ce.box(json as any), { fallback: false, mode: 'strict' })
-      ).toThrow(/the input (Q|qc) of type/));
+      ).toThrow(/the input `(Q|qc)` of type/));
   }
 });
 
@@ -299,7 +299,7 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
         ],
         ['Map', 'g', 'P'],
       ],
-      /a function value that is not the program or the literal of a Map, a Filter or an Apply/,
+      /a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`/,
     ],
   ];
   for (const [label, json, message] of declines)
@@ -340,7 +340,7 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
     test('strict declines', () =>
       expect(() =>
         compile(lane.box(json as any), { fallback: false, mode: 'strict' })
-      ).toThrow(/a function value that is not the program or the literal of a Map, a Filter or an Apply/));
+      ).toThrow(/a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`/));
   });
 
   // A complex coordinate: in `strict`, a lane mismatch. In `complex`, the
@@ -350,7 +350,7 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
   test('Map(gm, Q) (strict) declines', () =>
     expect(() =>
       compile(ce.box(['Map', 'gm', 'Q']), { fallback: false, mode: 'strict' })
-    ).toThrow(/the input Q of type/));
+    ).toThrow(/the input `Q` of type/));
 
   // The point may be absent, and a shader has no test of an absent value.
   for (const to of ['glsl'] as const)

@@ -188,7 +188,7 @@ describe('IR profile, batch G26: Map of several lists', () => {
     ['a literal of another arity (an error of the canonical form)', ['Map', fn('a', 'a'), 'A', 'B'], /static type error/],
     ['a scalar source (an error of the interpreter)', ['Map', add2, 'A', 'x'], /static type error/],
     ['a tuple source', ['Map', add2, 'A', ['Tuple', 1, 'x']], /a tuple where a list is read/],
-    ['a list with an effect', ['Map', add2, 'A', ['RandomShuffle', 'B']], /Map of a list with an effect/],
+    ['a list with an effect', ['Map', add2, 'A', ['RandomShuffle', 'B']], /`Map` of a list with an effect/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -266,10 +266,10 @@ describe('IR profile, batch G26: ListFrom', () => {
 
   // prettier-ignore
   test.each([
-    ['a scalar (the interpreter: a list of one element)', ['ListFrom', 'x'], /ListFrom of other than one list/],
-    ['a tuple (the interpreter: the list of its elements)', ['ListFrom', ['Tuple', 'x', 1]], /ListFrom of other than one list/],
-    ['a string (the interpreter: a list of characters)', ['ListFrom', "'ab'"], /ListFrom of other than one list/],
-    ['two lists (the interpreter: their concatenation)', ['ListFrom', 'A', 'B'], /ListFrom of other than one list/],
+    ['a scalar (the interpreter: a list of one element)', ['ListFrom', 'x'], /`ListFrom` of other than one list/],
+    ['a tuple (the interpreter: the list of its elements)', ['ListFrom', ['Tuple', 'x', 1]], /`ListFrom` of other than one list/],
+    ['a string (the interpreter: a list of characters)', ['ListFrom', "'ab'"], /`ListFrom` of other than one list/],
+    ['two lists (the interpreter: their concatenation)', ['ListFrom', 'A', 'B'], /`ListFrom` of other than one list/],
   ])('of %s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });

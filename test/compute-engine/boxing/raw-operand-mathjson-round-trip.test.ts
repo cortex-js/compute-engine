@@ -123,9 +123,9 @@ describe('RAW OPERAND: MathJSON round trip', () => {
 
   test('a held form parsed from LaTeX keeps its LaTeX', () => {
     const ce = new ComputeEngine();
-    expect(ce.parse('\\mathrm{Hold}(x - 1)').latex).toBe('\\mathrm{Hold}(x-1)');
+    expect(ce.parse('\\mathrm{Hold}(x - 1)').latex).toBe('\\operatorname{Hold}(x-1)');
     expect(ce.box(['Hold', ['Multiply', 'x', ['Power', 'y', -1]]]).latex).toBe(
-      '\\mathrm{Hold}(\\frac{x}{y})'
+      '\\operatorname{Hold}(\\frac{x}{y})'
     );
   });
 

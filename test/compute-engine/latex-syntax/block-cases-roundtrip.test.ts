@@ -127,7 +127,7 @@ describe('Block → one-column `cases` (serializer)', () => {
     // block, and is written in the function spelling, which the parser reads
     // back without a `Declare`.
     expect(r.latex).toBe(
-      '\\begin{cases}\\left(\\mathrm{Assign}(t, 2); t+1\\right)\\\\u+1\\end{cases}'
+      '\\begin{cases}\\left(\\operatorname{Assign}(t, 2); t+1\\right)\\\\u+1\\end{cases}'
     );
     expect(r.after).toBe(r.before);
   });
@@ -144,12 +144,12 @@ describe('Block spellings left byte-identical', () => {
       ['Declare', 's', "'unknown'", 2],
       ['Add', 's', 1],
     ]);
-    expect(local.latex).toBe('s+1\\text{ where }s\\coloneq2');
+    expect(local.latex).toBe('s+1\\text{ where }s\\coloneqq2');
     expect(local.after).toBe(
       JSON.stringify(['Block', ['Declare', 's', "'unknown'", 2], ['Add', 's', 1]])
     );
     const r = roundtrip(['Block', ['Assign', 's', 2], ['Add', 's', 1]], ['s']);
-    expect(r.latex).toBe('\\mathrm{Assign}(s, 2); s+1');
+    expect(r.latex).toBe('\\operatorname{Assign}(s, 2); s+1');
     expect(r.after).toBe(r.before);
   });
 
@@ -162,7 +162,7 @@ describe('Block spellings left byte-identical', () => {
   test('a typed `Declare` with a value is ONE emitted statement → trailing `;`', () => {
     // A typed `Declare` is written with `let`, which keeps the type.
     const r = roundtrip(['Block', ['Declare', 's', "'number'", 2]]);
-    expect(r.latex).toBe('\\text{let }s\\colon number\\coloneq2;');
+    expect(r.latex).toBe('\\text{let }s\\colon number\\coloneqq2;');
     expect(r.after).toBe(r.before);
   });
 
@@ -247,7 +247,7 @@ describe('fence interplay — the cases block in operand/body position', () => {
       3,
     ]);
     expect(r.latex).toBe(
-      '\\mathrm{Repeat}(\\begin{cases}s+1\\\\s+2\\end{cases}, 3)'
+      '\\operatorname{Repeat}(\\begin{cases}s+1\\\\s+2\\end{cases}, 3)'
     );
     expect(r.after).toBe(r.before);
   });
@@ -292,7 +292,7 @@ describe('fence interplay — the cases block in operand/body position', () => {
       ],
       3,
     ], ['q']);
-    expect(r.latex.startsWith('\\mathrm{Repeat}(\\left(')).toBe(true);
+    expect(r.latex.startsWith('\\operatorname{Repeat}(\\left(')).toBe(true);
     // The reparse keeps `3` as Repeat's second operand — nothing swallowed.
     expect(JSON.parse(r.after)[0]).toBe('Repeat');
     expect(JSON.parse(r.after).length).toBe(3);
@@ -306,7 +306,7 @@ describe('fence interplay — the cases block in operand/body position', () => {
       3,
     ]);
     expect(r.latex).toBe(
-      '\\mathrm{Repeat}(\\left(\\text{let }q\\colon integer\\coloneq2; q+1\\right), 3)'
+      '\\operatorname{Repeat}(\\left(\\text{let }q\\colon integer\\coloneqq2; q+1\\right), 3)'
     );
     expect(r.after).toBe(r.before);
   });
@@ -363,7 +363,7 @@ describe('fence skip requires the WHOLE string to be the environment', () => {
   test('nested Block as a Repeat operand (wrapArguments)', () => {
     const r = roundtrip(['Repeat', nested, 3]);
     expect(r.latex).toBe(
-      '\\mathrm{Repeat}(\\left(\\begin{cases}s+1\\\\s+2\\end{cases};\\right), 3)'
+      '\\operatorname{Repeat}(\\left(\\begin{cases}s+1\\\\s+2\\end{cases};\\right), 3)'
     );
     expect(r.after).toBe(r.before);
   });
@@ -388,14 +388,14 @@ describe('fence skip requires the WHOLE string to be the environment', () => {
     // `startsWith` true, `endsWith` false — at top level nothing follows, so
     // the `; ` list is already faithful.
     const r = roundtrip(mixed, ['q']);
-    expect(r.latex).toBe('\\begin{cases}s+1\\\\s+2\\end{cases}; \\mathrm{Assign}(q, 2)');
+    expect(r.latex).toBe('\\begin{cases}s+1\\\\s+2\\end{cases}; \\operatorname{Assign}(q, 2)');
     expect(r.after).toBe(r.before);
   });
 
   test('the mixed sibling in operand and body position IS fenced', () => {
     const r1 = roundtrip(['Repeat', mixed, 3], ['q']);
     expect(r1.latex).toBe(
-      '\\mathrm{Repeat}(\\left(\\begin{cases}s+1\\\\s+2\\end{cases}; \\mathrm{Assign}(q, 2)\\right), 3)'
+      '\\operatorname{Repeat}(\\left(\\begin{cases}s+1\\\\s+2\\end{cases}; \\operatorname{Assign}(q, 2)\\right), 3)'
     );
     expect(r1.after).toBe(r1.before);
 
@@ -404,7 +404,7 @@ describe('fence skip requires the WHOLE string to be the environment', () => {
       ['q']
     );
     expect(r2.latex).toBe(
-      '\\left[\\left(\\begin{cases}s+1\\\\s+2\\end{cases}; \\mathrm{Assign}(q, 2)\\right) \\operatorname{for} n = 1..3\\right]'
+      '\\left[\\left(\\begin{cases}s+1\\\\s+2\\end{cases}; \\operatorname{Assign}(q, 2)\\right) \\operatorname{for} n = 1..3\\right]'
     );
     expect(r2.after).toBe(r2.before);
   });
@@ -490,7 +490,7 @@ describe('all-relation Block → `\\operatorname{Block}(…)` (USER RULING 2026-
 
   test('CONTROL (with an Assign): relations + an Assign keep the `; ` list', () => {
     const r = roundtrip(['Block', ['Assign', 'q', 2], ['Equal', 'x', 1]], ['q']);
-    expect(r.latex).toBe('\\mathrm{Assign}(q, 2); x=1');
+    expect(r.latex).toBe('\\operatorname{Assign}(q, 2); x=1');
     expect(r.after).toBe(r.before);
   });
 
@@ -499,7 +499,7 @@ describe('all-relation Block → `\\operatorname{Block}(…)` (USER RULING 2026-
   //
   test('operand position: Repeat(Block(x=1, y=2), 3) — unfenced', () => {
     const r = roundtrip(['Repeat', B2, 3]);
-    expect(r.latex).toBe('\\mathrm{Repeat}(\\operatorname{Block}(x=1, y=2), 3)');
+    expect(r.latex).toBe('\\operatorname{Repeat}(\\operatorname{Block}(x=1, y=2), 3)');
     expect(r.after).toBe(r.before);
     expect(ce().parse(r.latex).op1.operator).toBe('Block');
   });
@@ -538,7 +538,7 @@ describe('all-relation Block → `\\operatorname{Block}(…)` (USER RULING 2026-
   test('nested call-spelled Block, single statement → fenced', () => {
     const r = roundtrip(['Repeat', ['Block', B2], 3]);
     expect(r.latex).toBe(
-      '\\mathrm{Repeat}(\\left(\\operatorname{Block}(x=1, y=2);\\right), 3)'
+      '\\operatorname{Repeat}(\\left(\\operatorname{Block}(x=1, y=2);\\right), 3)'
     );
     expect(r.after).toBe(r.before);
   });
@@ -550,7 +550,7 @@ describe('all-relation Block → `\\operatorname{Block}(…)` (USER RULING 2026-
     const mixed = ['Block', B2, ['Assign', 'q', ['Sin', 2]]] as any;
     const r = roundtrip(['Repeat', mixed, 3], ['q']);
     expect(r.latex).toBe(
-      '\\mathrm{Repeat}(\\left(\\operatorname{Block}(x=1, y=2); \\mathrm{Assign}(q, \\sin(2))\\right), 3)'
+      '\\operatorname{Repeat}(\\left(\\operatorname{Block}(x=1, y=2); \\operatorname{Assign}(q, \\sin(2))\\right), 3)'
     );
     expect(r.after).toBe(r.before);
   });

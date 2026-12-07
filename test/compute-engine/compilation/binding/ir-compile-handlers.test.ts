@@ -188,7 +188,7 @@ describe('IR profile, batch G28: a handler that defers', () => {
       );
       if (to === 'javascript')
         expect(failure(() => ir(ce, json, to))).toMatch(
-          /the definition of At has a `compile` handler that returns code text/
+          /the definition of `At` has a `compile` handler that returns code text/
         );
       else expect(ir(ce, json, to).success).toBe(true);
     }
@@ -498,7 +498,7 @@ describe('IR profile, batch G28: a handler that declines', () => {
       throw new Error('no such index');
     });
     expect(failure(() => ir(ce, ['At', L3, 'i']))).toMatch(
-      /the compile handler of At throws: no such index/
+      /the compile handler of `At` throws: no such index/
     );
   });
 
@@ -509,7 +509,7 @@ describe('IR profile, batch G28: a handler that declines', () => {
       return ce.function('At', [...args]);
     });
     expect(failure(() => ir(ce, ['At', L3, 'i']))).toMatch(
-      /the definition of At has a `compile` handler that returns code text/
+      /the definition of `At` has a `compile` handler that returns code text/
     );
   });
 });
@@ -572,13 +572,13 @@ describe('IR profile, batch G28: review round 2', () => {
     attach(ce, 'At', floorIndex(ce));
     const at = ['At', ['List', 1, 2, 3], 'x'];
     expect(failure(() => ir(ce, ['D', ['Multiply', 'x', at], 'x']))).toMatch(
-      /D of an operator that a compile handler lowers/
+      /`D` of an operator that a compile handler lowers/
     );
     expect(
       failure(() =>
         ir(ce, ['Integrate', ['Multiply', 'x', at], ['Limits', 'x', 0, 1]])
       )
-    ).toMatch(/Integrate of an operator that a compile handler lowers/);
+    ).toMatch(/`Integrate` of an operator that a compile handler lowers/);
   });
 
   test('F3: the memo of a handled node reads the names of its answer', () => {

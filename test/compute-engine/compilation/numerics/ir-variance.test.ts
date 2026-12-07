@@ -143,8 +143,8 @@ describe('IR variances on JavaScript', () => {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, options: object, cause: string][] = [
-  ['complex elements', ['Variance', ['List', 1, ['Complex', 1, 2], 'x']], {}, 'Variance of complex numbers'],
-  ['a complex scalar', ['StandardDeviation', 'L', ['Multiply', 'ImaginaryUnit', 'x']], {}, 'StandardDeviation of complex numbers'],
+  ['complex elements', ['Variance', ['List', 1, ['Complex', 1, 2], 'x']], {}, '`Variance` of complex numbers'],
+  ['a complex scalar', ['StandardDeviation', 'L', ['Multiply', 'ImaginaryUnit', 'x']], {}, '`StandardDeviation` of complex numbers'],
   ['a distribution', ['StandardDeviation', ['NormalDistribution', 0, 1]], {}, 'StandardDeviation of other than numbers and lists of numbers'],
   ['a run-time length on GLSL', ['Variance', 'L'], { to: 'glsl' }, 'run-time length'],
 ];

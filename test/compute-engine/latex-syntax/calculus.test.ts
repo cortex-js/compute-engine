@@ -430,7 +430,7 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
   test('\\iint round-trips with the same order', () => {
     const expr = ce.parse('\\iint xy\\,dx\\,dy');
     expect(expr.latex).toMatchInlineSnapshot(
-      `\\iint\\!xy\\, \\mathrm{d}x \\mathrm{d}y`
+      `\\iint\\!xy\\, \\differentialD x \\differentialD y`
     );
     expect(ce.parse(expr.latex).isSame(expr)).toBe(true);
   });
@@ -445,7 +445,7 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
       ['Limits', 'x', 0, ['Multiply', 2, 'y']],
     ]);
     expect(expr.latex).toMatchInlineSnapshot(
-      `\\int_{0}^{1}\\int_{0}^{2y}\\!xy\\, \\mathrm{d}x \\mathrm{d}y`
+      `\\int_{0}^{1}\\int_{0}^{2y}\\!xy\\, \\differentialD x \\differentialD y`
     );
     // The plain-text form also writes the differentials innermost first
     expect(expr.toString()).toBe('int_(0)^(1)_(0)^(2y)(x * y dx  dy)');
@@ -472,7 +472,9 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
     // (the last parameter) first, so that a parse of the LaTeX gets the
     // variables back.
     const single = ce.box(['Integrate', ['Function', ['Square', 'x'], 'x']]);
-    expect(single.latex).toMatchInlineSnapshot(`\\int\\!x^2\\, \\mathrm{d}x`);
+    expect(single.latex).toMatchInlineSnapshot(
+      `\\int\\!x^2\\, \\differentialD x`
+    );
     expect(JSON.stringify(ce.parse(single.latex).json)).toBe(
       '["Integrate",["Function",["Block",["Power","x",2]],"x"],["Limits","x","Nothing","Nothing"]]'
     );
@@ -482,7 +484,7 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
       ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
     ]);
     expect(double.latex).toMatchInlineSnapshot(
-      `\\iint\\!xy\\, \\mathrm{d}y \\mathrm{d}x`
+      `\\iint\\!xy\\, \\differentialD y \\differentialD x`
     );
     expect(JSON.stringify(ce.parse(double.latex).json)).toBe(
       '["Integrate",["Function",["Block",["Multiply","x","y"]],"x","y"],["Limits","x","Nothing","Nothing"],["Limits","y","Nothing","Nothing"]]'
@@ -503,7 +505,7 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
       ['Limits', 'y', 0, 1],
     ]);
     expect(expr.latex).toMatchInlineSnapshot(
-      `\\int_{0}^{2y}\\int_{0}^{1}\\!xy\\, \\mathrm{d}y \\mathrm{d}x`
+      `\\int_{0}^{2y}\\int_{0}^{1}\\!xy\\, \\differentialD y \\differentialD x`
     );
     expect(expr.evaluate().toString()).toBe('y^2');
     expect(ce.parse(expr.latex).evaluate().toString()).toBe('y^2');

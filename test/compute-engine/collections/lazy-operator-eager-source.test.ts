@@ -145,7 +145,7 @@ describe('A LAZY OPERATOR EVALUATES AN EAGER SOURCE ONCE', () => {
     // `q` holds the call `m(L)`, which is not a collection value.
     ce.assign('q', ce.box(['m', 'L']));
     const e = ce.box(['Dedup', 'q']);
-    expect(e.latex).toBe('\\mathrm{Dedup}(q)');
+    expect(e.latex).toBe('\\operatorname{Dedup}(q)');
     ce.assign('T', 1);
     expect(json(e.evaluate({ materialization: true }))).toBe('["List",4,2,3]');
   });
@@ -267,9 +267,9 @@ describe('A SOURCE WHOSE VALUE IS NOT A COLLECTION IS AN ERROR', () => {
 
 describe('THE DISPLAY PREVIEW DOES NOT EVALUATE THE SOURCE OF A VIEW', () => {
   test.each([
-    [['Reverse', SRC], '\\mathrm{Reverse}(t[1])'],
-    [['Dedup', SRC], '\\mathrm{Dedup}(t[1])'],
-    [['Scan', SRC, 'Add'], '\\mathrm{Scan}(t[1], \\mathrm{Add})'],
+    [['Reverse', SRC], '\\operatorname{Reverse}(t[1])'],
+    [['Dedup', SRC], '\\operatorname{Dedup}(t[1])'],
+    [['Scan', SRC, 'Add'], '\\operatorname{Scan}(t[1], \\mathrm{Add})'],
   ])('%j', (input, latex) => {
     const ce = engine();
     const e = ce.box(input as never);
@@ -301,7 +301,7 @@ describe('THE DISPLAY PREVIEW DOES NOT EVALUATE THE SOURCE OF A VIEW', () => {
     }
     expect(calls).toBe(0);
     expect(views[2].toLatex()).toBe(
-      '\\mathrm{Join}(\\mathrm{src}(1), \\bigl\\lbrack4\\bigr\\rbrack)'
+      '\\operatorname{Join}(\\operatorname{src}(1), \\bigl\\lbrack4\\bigr\\rbrack)'
     );
     // An explicit materialization evaluates the source, once per view.
     expect(json(views[1].evaluate({ materialization: true }))).toBe(

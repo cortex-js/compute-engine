@@ -8,7 +8,7 @@ import {
   stringValue,
   symbol,
 } from '../../../math-json/utils.js';
-import { joinLatex } from '../tokenizer.js';
+import { endsWithSuperscript, joinLatex } from '../tokenizer.js';
 import { RING_CONSTANTS } from '../utils.js';
 import { MathJsonExpression } from '../../../math-json/types.js';
 import {
@@ -284,12 +284,21 @@ function serializeIntervalBrackets(
   expr: MathJsonExpression
 ): LatexString {
   const { lower, upper, openLower, openUpper } = intervalBounds(expr);
+  // With the `openIntervalStyle` option `'reversed-brackets'`, an open
+  // interval is written with reversed brackets, `\rbrack a, b\lbrack`. A
+  // half-open interval keeps a parenthesis: `\lbrack a, b\lbrack` would be
+  // read as the start of a list (`\lbrack0, 1\lbrack\cup\rbrack2, 3\rbrack`).
+  const reversed =
+    openLower &&
+    openUpper &&
+    serializer.options.openIntervalStyle(expr, serializer.level) ===
+      'reversed-brackets';
   return joinLatex([
-    openLower ? '\\lparen' : '\\lbrack',
+    openLower ? (reversed ? '\\rbrack' : '\\lparen') : '\\lbrack',
     serializer.serialize(lower),
     ', ',
     serializer.serialize(upper),
-    openUpper ? '\\rparen' : '\\rbrack',
+    openUpper ? (reversed ? '\\lbrack' : '\\rparen') : '\\rbrack',
   ]);
 }
 
@@ -697,6 +706,37 @@ function isRingConstant(expr: MathJsonExpression | null | undefined): boolean {
   return name !== null && RING_CONSTANTS.has(name);
 }
 
+/** The heads of the set expressions that `isKnownSet()` accepts. */
+const SET_EXPRESSION_HEADS = new Set([
+  'Set',
+  'Union',
+  'Intersection',
+  'SetMinus',
+  'Complement',
+  'SymmetricDifference',
+  'Interval',
+]);
+
+/**
+ * Whether `expr` is known at parse time to be a set: a symbol whose type is a
+ * set (a declared set, or a number set such as `\mathbb{Q}`), or a set
+ * expression (`\{1, 2\}`, `A \cup B`). `A^{c}` and `\overline{A}` read as the
+ * complement only for such an `A`, and keep their other reading otherwise.
+ */
+export function isKnownSet(
+  parser: Parser,
+  expr: MathJsonExpression | null
+): boolean {
+  if (expr === null) return false;
+  // `(A \cup B)^{c}`: the parenthesized base is a `Delimiter`.
+  if (operator(expr) === 'Delimiter' && nops(expr) === 1)
+    return isKnownSet(parser, operand(expr, 1));
+  const sym = symbol(expr);
+  if (sym !== null)
+    return parser.resolveSymbol(sym)?.type.matches('set') === true;
+  return SET_EXPRESSION_HEADS.has(operator(expr));
+}
+
 /**
  * `\frac{\Z}{n\Z}` — a quotient ring written as a fraction.
  *
@@ -776,7 +816,22 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   { name: 'Integers', standaloneSymbol: true, latexTrigger: '\\mathbb{Z}' },
   { latexTrigger: '\\Z', parse: 'Integers' },
   { latexTrigger: 'ℤ', parse: 'Integers' }, // U+2124 DOUBLE-STRUCK CAPITAL Z
-  { name: 'Primes', standaloneSymbol: true, latexTrigger: ['\\mathbb{P}'] },
+  // A bare `\mathbb{P}` is the set of primes. Applied, `\mathbb{P}(A)` is a
+  // probability: the entry declines, and `\mathbb{P}` reads as the function
+  // symbol `P_doublestruck`, as `\mathbb{E}(X)` reads as `E_doublestruck`.
+  {
+    name: 'Primes',
+    standaloneSymbol: true,
+    latexTrigger: ['\\mathbb{P}'],
+    parse: (parser: Parser): MathJsonExpression | null => {
+      const start = parser.index;
+      parser.skipSpace();
+      const applied =
+        parser.match('(') || (parser.match('\\left') && parser.match('('));
+      parser.index = start;
+      return applied ? null : 'Primes';
+    },
+  },
   {
     name: 'RationalNumbers',
     standaloneSymbol: true,
@@ -1197,16 +1252,37 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     },
     // precedence: 240,
   },
+  // `A^{c}` and `A^c` are the complement of `A` when `A` is known to be a set
+  // (`isKnownSet()`); otherwise they are the power `A^c`, as before.
+  ...[
+    ['^', '<{>', 'c', '<}>'],
+    ['^', 'c'],
+  ].map((latexTrigger) => ({
+    latexTrigger,
+    kind: 'postfix' as const,
+    parse: (parser: Parser, lhs: MathJsonExpression) =>
+      isKnownSet(parser, lhs)
+        ? (['Complement', lhs] as MathJsonExpression)
+        : null,
+  })),
   {
     name: 'Complement',
     latexTrigger: ['^', '<{>', '\\complement', '<}>'],
     kind: 'postfix',
     // precedence: 240,
     serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
-      return joinLatex([
-        serializer.serialize(operand(expr, 1)),
-        '^\\complement',
-      ]);
+      // The base is fenced as the base of a power is: `(A\cup B)^\complement`,
+      // not `A\cup B^\complement`, which reads as `A \cup B^\complement`.
+      // A base that ends with a superscript (`A^\complement`, `A^2`) is
+      // fenced too: a second superscript is a TeX error.
+      const base = operand(expr, 1);
+      let latex = serializer.wrapPowerBase(base);
+      if (base !== null && endsWithSuperscript(latex))
+        latex = serializer.wrapString(
+          latex,
+          serializer.options.groupStyle(base, serializer.level + 1)
+        );
+      return joinLatex([latex, '^\\complement']);
     },
   },
   {
@@ -1731,7 +1807,9 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Subset', 240, 'chain'),
-    serialize: serializeSetOperator('\\subset', 240, 'both'),
+    // `Subset` is a proper subset. It is written `\subsetneq`, since some
+    // readers take `\subset` for "subset or equal" (CE-2512 C5).
+    serialize: serializeSetOperator('\\subsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\subsetneq'],
@@ -1766,7 +1844,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Superset', 240, 'chain'),
-    serialize: serializeSetOperator('\\supset', 240, 'both'),
+    // A proper superset, written `\supsetneq` as `Subset` is `\subsetneq`.
+    serialize: serializeSetOperator('\\supsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\supsetneq'],

@@ -20,7 +20,7 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 // The pipeline's reasons for declining a call of a function whose body gives
 // a list where its declaration or its position needs a scalar.
 const PIPELINE_DECLINE =
-  /a body of [ab] that is not a scalar or a point of numbers|is not the library operator here \(a user definition\)|a list where a scalar is required/;
+  /a body of `[ab]` that is not a scalar or a point of numbers|is not the library operator here \(a user definition\)|a list where a scalar is required/;
 
 describe('list-valued function applications keep their signature under numeric use (item 121)', () => {
   test('a prior parse of the free parameter name does not widen the callee signature', () => {

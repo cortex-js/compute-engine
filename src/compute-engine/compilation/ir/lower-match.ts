@@ -175,7 +175,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  `DOUBLE_DIGITS`: the interpreter rounds to `p` digits. */
   const numeric = (e: Fn, want: boolean): V | undefined => {
     if (e.nops < 1 || e.nops > 2)
-      decline(e, 'N of other than one or two operands');
+      decline(e, '`N` of other than one or two operands');
     const [x, p] = e.ops;
     if (
       p !== undefined &&
@@ -183,7 +183,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     )
       decline(
         e,
-        `N of a precision that is not a literal integer of at least ${DOUBLE_DIGITS} digits`
+        `\`N\` of a precision that is not a literal integer of at least ${DOUBLE_DIGITS} digits`
       );
     const t = x.type.type;
     const number = isSubtype(t, 'number');
@@ -192,8 +192,8 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       // value need not hold that number, and a bigint is not a machine
       // number.
       if (number && cx.interval)
-        decline(e, 'N of a number in the interval mode');
-      if (cx.bigint) decline(e, 'N in the bigint mode');
+        decline(e, '`N` of a number in the interval mode');
+      if (cx.bigint) decline(e, '`N` in the bigint mode');
       return cx.value(x, want);
     }
     // A list or a tuple of reals, or of lists and tuples of reals (a pair
@@ -218,11 +218,14 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     if (!list && !dictionary && !isUntyped(t))
       decline(
         e,
-        `N of a value of type ${typeToString(t)} (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
+        `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
       );
     if (cx.interval)
-      decline(e, 'N of a list or of a value of type any in the interval mode');
-    if (cx.bigint) decline(e, 'N in the bigint mode');
+      decline(
+        e,
+        '`N` of a list or of a value of type `any` in the interval mode'
+      );
+    if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
     // A value whose `N` is the value itself: a scalar string, boolean,
@@ -259,7 +262,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     if (!ok)
       decline(
         e,
-        `N of a value of type ${typeToString(t)}, here ${irTypeToString(vt, mark ?? -1)} (only a number, a string, a boolean, a colour, Nothing, a list or a tuple of real numbers or of such lists and tuples, or a dictionary or a record of no type name of such values)`
+        `\`N\` of a value of type \`${typeToString(t)}\`, here \`${irTypeToString(vt, mark ?? -1)}\` (only a number, a string, a boolean, a colour, Nothing, a list or a tuple of real numbers or of such lists and tuples, or a dictionary or a record of no type name of such values)`
       );
     return v;
   };
@@ -284,10 +287,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         ? t.ops[0].string
         : undefined;
     if (text === undefined)
-      decline(e, 'MatchesType of a type that is not a literal');
+      decline(e, '`MatchesType` of a type that is not a literal');
     const settled = settleTypeText(e.engine, text);
     if ('error' in settled || isPolytype(settled.type))
-      decline(e, 'MatchesType of an invalid or a quantified type');
+      decline(e, '`MatchesType` of an invalid or a quantified type');
     // The subject is held raw: its type is the type of its canonical form
     // in the scope of the walk.
     const subject = inScope(e, () => x.canonical);
@@ -295,7 +298,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     if (s === 'error')
       decline(
         e,
-        'MatchesType of a subject of the static type error',
+        '`MatchesType` of a subject of the static type error',
         STATIC_TYPE_ERROR
       );
     const decide = (t: Type) =>
@@ -420,7 +423,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     if (known === undefined)
       decline(
         e,
-        `MatchesType of a value of type ${typeToString(s)}, which neither proves nor excludes ${settled.canonicalText}`
+        `\`MatchesType\` of a value of type \`${typeToString(s)}\`, which neither proves nor excludes \`${settled.canonicalText}\``
       );
     cx.typeTests.set(e, known);
     return b.constant(known, 'boolean');
@@ -446,7 +449,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     if (s === 'error')
       decline(
         e,
-        `${e.operator} of a value of the static type error`,
+        `\`${e.operator}\` of a value of the static type error`,
         STATIC_TYPE_ERROR
       );
     // `nothing` is the type of an absent value, and `never` is a subtype
@@ -469,8 +472,8 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  does not read. */
   const arm = (c: Expression): Arm => {
     if (!isFunction(c, 'MatchCase') || c.nops < 2 || c.nops > 3)
-      decline(c, 'a case of a Match that is not a MatchCase');
-    if (c.nops === 3) decline(c, 'a case of a Match with a guard');
+      decline(c, 'a case of a `Match` that is not a `MatchCase`');
+    if (c.nops === 3) decline(c, 'a case of a `Match` with a guard');
     const [p, body] = c.ops;
     if (isSymbol(p, '_')) return { kind: 'default', body };
     if (isString(p))
@@ -491,7 +494,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     }
     decline(
       c,
-      'a pattern of a Match that is not a string, a real number, _ or a Tuple of distinct names'
+      'a pattern of a `Match` that is not a string, a real number, _ or a `Tuple` of distinct names'
     );
   };
 
@@ -509,7 +512,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const bound = names.filter((n): n is string => n !== undefined);
     const closure = inScope(e, () => buildCaseClosure(e.engine, body, bound));
     if (!isFunction(closure, 'Function'))
-      decline(e, 'a case of a Match whose body is not valid');
+      decline(e, 'a case of a `Match` whose body is not valid');
     return cx.withFrame(false, (frame) => {
       names.forEach((n, k) => {
         if (n === undefined) return;
@@ -550,14 +553,17 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       let test: V | undefined;
       if (a.kind === 'tuple') {
         if (t.shape.length > 0 && !point)
-          decline(e, 'a Tuple pattern of a Match on a list');
+          decline(e, 'a `Tuple` pattern of a `Match` on a list');
         // A value of a named tuple type is not taken by a `Tuple` pattern
         // (the interpreter's); a record of a `Tuple` or a `List` literal of
         // several lanes is not told apart here.
         if (t.lane === 'record' && t.names === undefined)
-          decline(e, 'a Tuple pattern of a Match on a record with no names');
+          decline(
+            e,
+            'a `Tuple` pattern of a `Match` on a record with no names'
+          );
         if (t.lane === 'record' && t.shape.length > 0)
-          decline(e, 'a Tuple pattern of a Match on a list of records');
+          decline(e, 'a `Tuple` pattern of a `Match` on a list of records');
         if (!point || t.shape[0] !== a.names.length) continue;
         const values = a.names.map((_, k) =>
           b.op('elem', [s, b.constant(k, 'integer')], scalarType(t.lane))
@@ -573,7 +579,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         if (t.shape.length > 0) continue;
         if (text ? t.lane !== 'string' : !isSubLane(t.lane, 'real')) {
           if (t.lane === 'complex')
-            decline(e, 'a number pattern of a Match on a complex value');
+            decline(e, 'a number pattern of a `Match` on a complex value');
           continue;
         }
         // A constant subject is decided here; a `bigint` constant (the
@@ -591,7 +597,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       if (test === undefined) break;
     }
     if (live.length === 0 || live[live.length - 1][0] !== undefined)
-      decline(e, 'a Match with no case that takes every value (_)');
+      decline(e, 'a `Match` with no case that takes every value (_)');
     const chain = (i: number): V | undefined => {
       const [test, body] = live[i];
       if (test === undefined) return body();

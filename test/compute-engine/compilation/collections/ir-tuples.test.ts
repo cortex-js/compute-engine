@@ -268,9 +268,9 @@ describe('the tuple-consumption rule', () => {
     // `Equal(Tuple(1, 2), List(1, 2))` is False. Two tuples of numbers are
     // compared (`ir-statistics-binomial-equality.test.ts`).
     expect(declined(['Equal', ['Tuple', 'x', 1], ['List', 'x', 1]])).toMatch(
-      /Equal of a tuple/
+      /`Equal` of a tuple/
     );
-    expect(declined(['Less', ['Tuple', 'x', 1], 3])).toMatch(/Less of a tuple/);
+    expect(declined(['Less', ['Tuple', 'x', 1], 3])).toMatch(/`Less` of a tuple/);
     expect(
       declined(['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['List', 1, 'x']])
     ).toMatch(/arms of a tuple and a list/);
@@ -288,7 +288,7 @@ describe('the tuple-consumption rule', () => {
     // A tuple typed as a list reaches the check of a call.
     expect(
       declined(['sumsq', ['Typed', ['Tuple', 'x', 1], "'list<real>'"]])
-    ).toMatch(/an argument of sumsq/);
+    ).toMatch(/an argument of `sumsq`/);
   });
   test('a tuple input of scalars is an array of its elements, a tuple', () => {
     ce.declare('Pt', 'tuple<real, real>');
@@ -320,15 +320,15 @@ describe('the tuple-consumption rule', () => {
         );
         expect(agree(ir(json).run!({ Pt, Qt } as never), want)).toBe(true);
       }
-    expect(declined(['Less', 'Pt', 3])).toMatch(/Less of a tuple/);
+    expect(declined(['Less', 'Pt', 3])).toMatch(/`Less` of a tuple/);
     expect(
       declined(['At', 'P2', 1], { inputs: { P2: 'tuple<real, boolean>' } })
-    ).toMatch(/the input P2/);
+    ).toMatch(/the input `P2`/);
     // An element of type `unknown` or `any` declines, as in a list; a
     // `number` element is a real.
     for (const T of ['tuple<unknown, unknown>', 'tuple<any, real>'])
       expect(declined(['Add', ['At', 'T', 1], 1], { inputs: { T } })).toMatch(
-        /the input T/
+        /the input `T`/
       );
     expect(
       ir(['Add', ['At', 'T', 1], 1], {
@@ -388,7 +388,7 @@ describe('the static type error and effects', () => {
           ['Random'],
         ],
       ])
-    ).toMatch(/a Comprehension with an effect/);
+    ).toMatch(/a `Comprehension` with an effect/);
     check(
       [
         'WithRandomSeed',
@@ -679,13 +679,13 @@ describe('Prelude statements of a list or a tuple', () => {
       /static type error/
     );
     expect(declined(['Block', ['Declare', 't', "'real'", 'D'], 0])).toMatch(
-      /a list value for a local declared real/
+      /a list value for a local declared `real`/
     );
   });
   test('GLSL declines a root Tuple of several shapes', () => {
     expect(() =>
       compileSlice(box(['Tuple', ['List', 1, 'x'], 'x']), { target: 'glsl' })
-    ).toThrow(/a Tuple of elements of several shapes/);
+    ).toThrow(/a `Tuple` of elements of several shapes/);
   });
 });
 
@@ -762,7 +762,7 @@ describe('list results of user functions', () => {
     // A declared complex element: a real body would take the real lane
     // (`Sqrt(At(pairz(x), 1))` at x = -4 is 2i in the interpreter).
     expect(declined(['Sqrt', ['At', ['pairz', 'x'], 1]])).toMatch(
-      /the result of pairz is not a scalar/
+      /the result of `pairz` is not a scalar/
     );
   });
   test('stored code loads and gives the values of run()', () => {
@@ -802,7 +802,7 @@ describe('list results of user functions', () => {
         target: 'glsl',
       })
     ).toThrow(
-      /the list made by the program \(a Range or a Filter\) has a run-time length/
+      /the list made by the program \(a `Range` or a `Filter`\) has a run-time length/
     );
   });
 });

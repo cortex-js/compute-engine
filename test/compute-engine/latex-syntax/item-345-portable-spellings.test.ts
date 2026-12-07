@@ -66,25 +66,27 @@ describe('345 the MathLive-only spellings still parse', () => {
 
 describe('345 a wrong number of arguments is written as a function call', () => {
   test('Mod(a, n, 1)', () => {
-    expect(raw(['Mod', 'a', 'n', 1])).toBe('\\mathrm{Mod}(a, n, 1)');
+    expect(raw(['Mod', 'a', 'n', 1])).toBe('\\operatorname{Mod}(a, n, 1)');
   });
 
   test('Mod(a)', () => {
-    expect(raw(['Mod', 'a'])).toBe('\\mathrm{Mod}(a)');
+    expect(raw(['Mod', 'a'])).toBe('\\operatorname{Mod}(a)');
   });
 
   test('Interval(List(0, 1)) has no trailing comma', () => {
     expect(raw(['Interval', ['List', 0, 1]])).toBe(
-      '\\mathrm{Interval}(\\bigl\\lbrack0, 1\\bigr\\rbrack)'
+      '\\operatorname{Interval}(\\bigl\\lbrack0, 1\\bigr\\rbrack)'
     );
   });
 
   test('Interval(0, 1, 2)', () => {
-    expect(raw(['Interval', 0, 1, 2])).toBe('\\mathrm{Interval}(0, 1, 2)');
+    expect(raw(['Interval', 0, 1, 2])).toBe(
+      '\\operatorname{Interval}(0, 1, 2)'
+    );
   });
 
   test('Log2(x, y) and LCM() keep their arguments', () => {
-    expect(raw(['Log2', 'x', 'y'])).toBe('\\mathrm{Log2}(x, y)');
+    expect(raw(['Log2', 'x', 'y'])).toBe('\\operatorname{Log2}(x, y)');
     expect(raw(['LCM'])).toBe('\\operatorname{lcm}()');
   });
 });

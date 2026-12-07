@@ -28,7 +28,7 @@ import type { listLowering } from './lower-lists.js';
 /** The decline of the operator `head` of a matrix whose rows have a
  *  run-time length. */
 const RUN_TIME_SIZE = (head: string) =>
-  `${head} of a matrix whose number of rows is known at run time only (a list of lists of run-time length)`;
+  `\`${head}\` of a matrix whose number of rows is known at run time only (a list of lists of run-time length)`;
 
 /** The heads that `matrix()` lowers. */
 export const MATRIX_HEADS: readonly string[] = Object.freeze([
@@ -88,19 +88,19 @@ export function matrixLowering(
       if (e.operator === 'Flatten' && cx.rowsElements.has(v)) return v;
       decline(
         e,
-        `${e.operator} of a list of lists of run-time length (its rows can have different lengths)`
+        `\`${e.operator}\` of a list of lists of run-time length (its rows can have different lengths)`
       );
     }
     if (cx.tuples.has(v))
-      decline(e, `${e.operator} of a tuple or of a list of tuples`);
+      decline(e, `\`${e.operator}\` of a tuple or of a list of tuples`);
     const { lane, shape } = type(v);
     if (!isSubLane(lane, 'real') && !(allowComplex && lane === 'complex'))
       decline(
         e,
-        `${e.operator} of other than ${allowComplex ? 'real or complex' : 'real'} numbers`
+        `\`${e.operator}\` of other than ${allowComplex ? 'real or complex' : 'real'} numbers`
       );
     if (shape.length > 2)
-      decline(e, `${e.operator} of a list of rank ${shape.length}`);
+      decline(e, `\`${e.operator}\` of a list of rank ${shape.length}`);
     return v;
   };
 
@@ -111,14 +111,14 @@ export function matrixLowering(
   const order = (e: Fn, m: V): number => {
     const shape = type(m).shape;
     if (shape.length !== 2)
-      decline(e, `${e.operator} of a value that is not a matrix`);
+      decline(e, `\`${e.operator}\` of a value that is not a matrix`);
     const [r, c] = shape;
     if (typeof r !== 'number' || typeof c !== 'number')
       decline(
         e,
-        `${e.operator} of a matrix whose number of rows is known at run time only`
+        `\`${e.operator}\` of a matrix whose number of rows is known at run time only`
       );
-    if (r !== c) decline(e, `${e.operator} of a matrix that is not square`);
+    if (r !== c) decline(e, `\`${e.operator}\` of a matrix that is not square`);
     return r;
   };
 
@@ -237,7 +237,7 @@ export function matrixLowering(
     const [n, w] = type(m).shape.map(length);
     const [cn, cw] = [cx.constant(n), cx.constant(w)];
     if (cn !== undefined && cw !== undefined && cn !== cw)
-      decline(e, `${e.operator} of a matrix that is not square`);
+      decline(e, `\`${e.operator}\` of a matrix that is not square`);
     const order = same(n, w)
       ? n
       : b.op('rows.order', [n, w], scalarType('integer'));
@@ -269,10 +269,13 @@ export function matrixLowering(
   const exponent = (e: Fn): V => {
     const x = e.ops[1];
     if (isNumber(x) && Math.abs(x.re) > MAX_MATRIX_POWER_EXPONENT)
-      decline(e, 'MatrixPower by an exponent past the cap of the interpreter');
+      decline(
+        e,
+        '`MatrixPower` by an exponent past the cap of the interpreter'
+      );
     const p = cx.scalar(e.ops[1]);
     if (type(p).lane !== 'integer')
-      decline(e, 'MatrixPower by an exponent that is not an integer');
+      decline(e, '`MatrixPower` by an exponent that is not an integer');
     return p;
   };
 
@@ -288,11 +291,11 @@ export function matrixLowering(
     });
     const [sa, sc] = [type(a).shape, type(c).shape];
     if (sa.length === 0 || sc.length === 0)
-      decline(e, 'MatrixMultiply of a scalar');
+      decline(e, '`MatrixMultiply` of a scalar');
     const [ka, kc] = [length(sa[sa.length - 1]), length(sc[0])];
     const [ca, cc] = [cx.constant(ka), cx.constant(kc)];
     if (ca !== undefined && cc !== undefined && ca !== cc)
-      decline(e, 'MatrixMultiply of operands of two inner lengths');
+      decline(e, '`MatrixMultiply` of operands of two inner lengths');
     // A constant inner length, when there is one, so that a short sum is
     // written out.
     const k = ca !== undefined ? ka : kc;
@@ -349,9 +352,9 @@ export function matrixLowering(
     )
       decline(
         e,
-        'Reshape to a shape that is not a tuple of constant positive integers'
+        '`Reshape` to a shape that is not a tuple of constant positive integers'
       );
-    if (type(x).shape.length === 0) decline(e, 'Reshape of a scalar');
+    if (type(x).shape.length === 0) decline(e, '`Reshape` of a scalar');
     if (type(x).shape.length === 2 && typeof type(x).shape[1] !== 'number')
       decline(e, RUN_TIME_SIZE('Reshape'));
     const flat = type(x).shape.length === 1 ? x : flatten(e, x);
@@ -384,12 +387,12 @@ export function matrixLowering(
         t.shape[0] !== 3 ||
         (cx.tuples.has(w) && cx.tuples.get(w) !== 0)
       )
-        decline(e, 'Cross of other than two vectors of three real numbers');
+        decline(e, '`Cross` of other than two vectors of three real numbers');
       return w;
     });
     const tuple = cx.tuples.has(u) && cx.tuples.has(v);
     if (cx.tuples.has(u) !== cx.tuples.has(v))
-      decline(e, 'Cross of a tuple and a list');
+      decline(e, '`Cross` of a tuple and a list');
     const [x, y] = [u, v].map((w) => [0, 1, 2].map((k) => at(w, integer(k))));
     const term = (i: number, j: number) =>
       cx.apply(e, 'Subtract', [
@@ -416,7 +419,7 @@ export function matrixLowering(
     )
       decline(
         e,
-        'Flatten to a depth that is not a constant non-negative integer'
+        '`Flatten` to a depth that is not a constant non-negative integer'
       );
     return depth;
   };
@@ -442,7 +445,7 @@ export function matrixLowering(
     if (flattenDepth(e) === 0)
       decline(
         e,
-        'Flatten to the depth 0 of a list of rows of different lengths (its value is the rows)'
+        '`Flatten` to the depth 0 of a list of rows of different lengths (its value is the rows)'
       );
     return rowsFlat(e, r.rows(), r.lane ?? lane);
   };
@@ -476,10 +479,10 @@ export function matrixLowering(
       };
       if (h === 'MatrixExp') {
         if (e.nops !== 1 || shape.length !== 2)
-          decline(e, 'MatrixExp requires a square matrix');
+          decline(e, '`MatrixExp` requires a square matrix');
         const [r, c] = shape;
         if (typeof r === 'number' && typeof c === 'number' && r !== c)
-          decline(e, 'MatrixExp of a matrix that is not square');
+          decline(e, '`MatrixExp` of a matrix that is not square');
         if (typeof r !== 'number' || typeof c !== 'number') {
           const [rows, columns] = shape.map(length);
           if (!same(rows, columns))
@@ -532,7 +535,7 @@ export function matrixLowering(
       if (flattenDepth(e) === 0)
         decline(
           e,
-          'Flatten to the depth 0 of a list of rows of different lengths (its value is the rows)'
+          '`Flatten` to the depth 0 of a list of rows of different lengths (its value is the rows)'
         );
       return rowsFlat(e, m, cx.rowsElements.get(m)!);
     }
@@ -548,7 +551,7 @@ export function matrixLowering(
     // a known limitation of `docs/COMPILATION-MODEL.md`.
     if (h === 'Rank') return integer(rank);
     if (h === 'Shape') {
-      if (rank === 0) decline(e, 'Shape of a scalar (an empty tuple)');
+      if (rank === 0) decline(e, '`Shape` of a scalar (an empty tuple)');
       const v = cx.list(e, shape.map(length));
       cx.tuples.set(v, 0);
       return v;
@@ -573,18 +576,18 @@ export function matrixLowering(
     }
     if (h === 'Trace') {
       if (rank === 0) return m;
-      if (rank !== 2) decline(e, 'Trace of a value that is not a matrix');
+      if (rank !== 2) decline(e, '`Trace` of a value that is not a matrix');
       // The numbers of rows and of columns are compared (`agree()`): the
       // interpreter's value of a matrix that is not square is the error
       // `expected-square-matrix`.
       const [n, w] = shape.map(length);
       const [cn, cw] = [cx.constant(n), cx.constant(w)];
       if (cn !== undefined && cw !== undefined && cn !== cw)
-        decline(e, 'Trace of a matrix that is not square');
+        decline(e, '`Trace` of a matrix that is not square');
       if (sized && !checks && !same(n, w))
         decline(
           e,
-          'Trace of a matrix whose number of rows is known at run time only'
+          '`Trace` of a matrix whose number of rows is known at run time only'
         );
       return sum(e, n, (k) => at(at(m, k), k), agree(n, w, 'rows.square'));
     }
@@ -603,7 +606,7 @@ export function matrixLowering(
       if (typeof r !== 'number')
         decline(
           e,
-          'Diagonal of a vector of run-time length (a list of lists of run-time length)'
+          '`Diagonal` of a vector of run-time length (a list of lists of run-time length)'
         );
       const n = integer(r);
       return build(e, n, (i) =>
@@ -621,7 +624,7 @@ export function matrixLowering(
     // The kernels of the runtime, of a square matrix (`RowReduce`: any
     // matrix).
     if (h === 'RowReduce') {
-      if (rank !== 2) decline(e, 'RowReduce of a value that is not a matrix');
+      if (rank !== 2) decline(e, '`RowReduce` of a value that is not a matrix');
       if (free) decline(e, RUN_TIME_SIZE(h));
       // The interpreter chops the entries at the engine's tolerance at the
       // evaluation (`ce.chop()`); the code holds it at the compilation.

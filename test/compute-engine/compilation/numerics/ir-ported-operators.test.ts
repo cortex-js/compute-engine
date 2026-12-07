@@ -371,7 +371,7 @@ describe('EvaluateAt', () => {
     ['two parameters at one point', ['EvaluateAt', ['Function', ['Multiply', 't', 'u'], 't', 'u'], 'x']],
     ['an effect between two bounds', ['EvaluateAt', ['Function', ['Add', 't', ['Random']], 't'], 'x', 'y']],
   ])('declines: %s', (_, json) => {
-    expect(decline(json)).toMatch(/EvaluateAt of a value that is not a function literal of one parameter/);
+    expect(decline(json)).toMatch(/`EvaluateAt` of a value that is not a function literal of one parameter/);
   });
 });
 
@@ -406,8 +406,8 @@ describe('Argument of a real in the interval mode', () => {
 describe('a target with no spelling declines', () => {
   // prettier-ignore
   test.each([
-    ['HarmonicNumber in the interval mode', ['HarmonicNumber', 'x'], 'interval-js', /the operation harmonic/],
-    ['Gamma of two operands on GLSL', ['Gamma', 'x', 'y'], 'glsl', /the operation gammaupper/],
+    ['HarmonicNumber in the interval mode', ['HarmonicNumber', 'x'], 'interval-js', /the operation `harmonic`/],
+    ['Gamma of two operands on GLSL', ['Gamma', 'x', 'y'], 'glsl', /the operation `gammaupper`/],
     ['ND on GLSL', ['ND', ['Function', ['Sin', 't'], 't'], 'x'], 'glsl', /ND on another target than javascript/],
   ])('%s', (_, json, to, cause) => {
     expect(decline(json, { to })).toMatch(cause);

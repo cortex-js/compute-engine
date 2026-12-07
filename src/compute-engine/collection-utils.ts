@@ -8315,9 +8315,9 @@ export function holdsConditionalValue(x: Expression): boolean {
  * - A literal `List`, `Set` or `Tuple`: an element that is not the same
  *   expression as `value`, where either side has unknowns, keeps the answer
  *   open.
- * - A set named by a symbol (`EmptySet`, `Integers`), a `Range` and an
- *   `Interval` answer membership mathematically, so their "not a member" is
- *   settled.
+ * - A set named by a symbol (`EmptySet`, `Integers`), a `Range`, an
+ *   `Interval`, a `MatrixSpace` and a `VectorSpace` answer membership
+ *   mathematically, so their "not a member" is settled.
  * - Any other collection (a lazy view such as `Take`, `Reverse`, `Filter`)
  *   compares structurally, so the answer stays open while `value` or the
  *   collection expression has unknowns (`1 ∈ Reverse([x, 2])`). Its elements
@@ -8343,7 +8343,13 @@ export function searchMayStillMatch(
         !x.isSame(value) &&
         (x.unknowns.length > 0 || value.unknowns.length > 0)
     );
-  if (isSymbol(xs) || isFunction(xs, 'Range') || isFunction(xs, 'Interval'))
+  if (
+    isSymbol(xs) ||
+    isFunction(xs, 'Range') ||
+    isFunction(xs, 'Interval') ||
+    isFunction(xs, 'MatrixSpace') ||
+    isFunction(xs, 'VectorSpace')
+  )
     return false;
   // The unknowns of the collection expression are read from its structure;
   // the view is not walked.

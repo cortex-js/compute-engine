@@ -206,7 +206,7 @@ describe('Anonymous functions, parameters with no \\mapsto notation', () => {
     ],
     [
       ['Function', ['Length', 's'], ['Optional', 's', "'abc'"]],
-      '\\mathrm{Function}(\\mathrm{Length}(s), \\mathrm{Optional}(s, \\text{abc}))',
+      '\\mathrm{Function}(\\operatorname{Length}(s), \\mathrm{Optional}(s, \\text{abc}))',
     ],
     // A typed parameter keeps its type, also a type with no `\colon`
     // notation.
@@ -217,7 +217,7 @@ describe('Anonymous functions, parameters with no \\mapsto notation', () => {
         ['Typed', 'a', "'list<integer>'"],
         ['Spread', 'r'],
       ],
-      '\\mathrm{Function}(a+\\mathrm{Length}(r), \\mathrm{Typed}(a, \\text{list<integer>}), \\mathrm{Spread}(r))',
+      '\\mathrm{Function}(a+\\operatorname{Length}(r), \\mathrm{Typed}(a, \\text{list<integer>}), \\mathrm{Spread}(r))',
     ],
     // A body of several statements is a `Block` with its operands: the fenced
     // form `\left(…; …\right)` would read back as a `Block` in a `Block`.
@@ -227,7 +227,7 @@ describe('Anonymous functions, parameters with no \\mapsto notation', () => {
         ['Block', ['Declare', 'a', "'unknown'", 'x'], ['Multiply', 'a', 'y']],
         ['Tuple', 'x', 'y'],
       ],
-      '\\mathrm{Function}(\\mathrm{Block}(\\mathrm{Declare}(a, \\text{unknown}, x), ay), \\mathrm{Tuple}(x, y))',
+      '\\mathrm{Function}(\\mathrm{Block}(\\operatorname{Declare}(a, \\text{unknown}, x), ay), \\mathrm{Tuple}(x, y))',
     ],
     // An assigned function value keeps the type of its parameter: the
     // shorthand `g(t)\coloneq t` would drop it.
@@ -246,7 +246,7 @@ describe('Anonymous functions, parameters with no \\mapsto notation', () => {
         ],
         ['Spread', 'r'],
       ],
-      '\\mathrm{Function}(\\mathrm{Block}(\\mathrm{Declare}(g, \\text{unknown}, (t\\colon integer)\\mapsto t), g(r)), \\mathrm{Spread}(r))',
+      '\\mathrm{Function}(\\mathrm{Block}(\\operatorname{Declare}(g, \\text{unknown}, (t\\colon integer)\\mapsto t), g(r)), \\mathrm{Spread}(r))',
     ],
   ];
   test.each(cases)('%j', (json, latex) => {

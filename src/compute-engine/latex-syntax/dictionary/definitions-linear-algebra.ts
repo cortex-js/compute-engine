@@ -5,6 +5,8 @@ import {
   operand,
   operator,
   nops,
+  machineValue,
+  symbol,
 } from '../../../math-json/utils.js';
 import {
   LatexDictionary,
@@ -13,7 +15,11 @@ import {
   Serializer,
 } from '../types.js';
 import { joinLatex } from '../tokenizer.js';
-import { DELIMITERS_SHORTHAND, KNOWN_SET_SYMBOLS } from './definitions-core.js';
+import {
+  DELIMITERS_SHORTHAND,
+  KNOWN_SET_SYMBOLS,
+  isSetOperand,
+} from './definitions-core.js';
 
 /** Positive-signed-set modifier for a base set (`\Z^+` → positive integers),
  * mirroring the braced `\Z^{+}` triggers in `definitions-sets.ts`. Sets not
@@ -463,7 +469,293 @@ export const DEFINITIONS_LINEAR_ALGEBRA: LatexDictionary = [
     associativity: 'any',
     precedence: MULTIPLICATION_PRECEDENCE,
   },
+
+  // `\mathbb{R}^{m\times n}` is the set of the m×n real matrices,
+  // `MatrixSpace(RealNumbers, m, n)`, on any number set. Only one `\times`
+  // between the two dimensions gives it: the product of the exponent does
+  // not keep its sign, so the entry reads the tokens of the superscript.
+  // Any other superscript of a set keeps its reading (`\mathbb{R}^n` and
+  // `\mathbb{R}^{m\cdot n}` are `VectorSpace`, see below). This entry comes
+  // after the `Power` entry of `definitions-arithmetic.ts`, so it is tried
+  // first.
+  {
+    latexTrigger: ['^'],
+    kind: 'infix',
+    parse: (parser: Parser, arg: MathJsonExpression) => {
+      if (operator(arg) !== 'Superscript') return null;
+      const base = operand(arg, 1);
+      const sup = operand(arg, 2);
+      if (typeof base !== 'string' || operator(sup) !== 'Multiply') return null;
+      if (nops(sup) !== 2) return null;
+      if (!isSpaceBase(parser, base)) return null;
+      const tokens = parser._superscriptTokens?.() ?? null;
+      if (tokens === null) return null;
+      const signs = topLevelProductSigns(tokens);
+      if (signs.times !== 1 || signs.other) return null;
+      return [
+        'MatrixSpace',
+        base,
+        operand(sup, 1)!,
+        operand(sup, 2)!,
+      ] as MathJsonExpression;
+    },
+  },
+  {
+    name: 'MatrixSpace',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const base = operand(expr, 1);
+      if (
+        nops(expr) !== 3 ||
+        typeof base !== 'string' ||
+        !isWrittenSpaceBase(base)
+      )
+        return '\\operatorname{MatrixSpace}' + serializer.wrapArguments(expr);
+      // A product is fenced: `k(k+1)` can be written with a `\times`, and
+      // a second `\times` in the superscript would read as a power.
+      const dimension = (d: MathJsonExpression | null) =>
+        operator(d) === 'Multiply'
+          ? serializer.wrapString(serializer.serialize(d), 'normal')
+          : serializer.wrap(d, MULTIPLICATION_PRECEDENCE);
+      const m = dimension(operand(expr, 2));
+      const n = dimension(operand(expr, 3));
+      return joinLatex([serializer.serialize(base), `^{${m}\\times ${n}}`]);
+    },
+  },
+
+  // `\mathbb{R}^n` is the set of the real vectors of n entries,
+  // `VectorSpace(RealNumbers, n)`, on any number set. The exponent is a
+  // positive integer, a symbol that can be an integer (not a set, and not
+  // `c`, the complement), or a sum, a difference, a product or a power of
+  // integers and such symbols (`\mathbb{R}^{n+1}`, `\mathbb{R}^{2n}`). An
+  // exponent with a `\times` outside of a group is left to the `MatrixSpace`
+  // entry above, or keeps the `Power` reading (`2\times 2\times 3`). The
+  // superscripts that other entries read first keep their reading
+  // (`\mathbb{R}^+`, `\mathbb{Z}^*`, `\mathbb{R}^{\geq 0}`, `A^c`, `A^T`), and
+  // so do the exponents that cannot be a dimension (`\mathbb{R}^{-1}`,
+  // `\mathbb{R}^0`, `\mathbb{R}^{\mathbb{N}}`). `\mathbb{R}^1` keeps its
+  // reading too: the power is `RealNumbers`.
+  {
+    latexTrigger: ['^'],
+    kind: 'infix',
+    parse: (parser: Parser, arg: MathJsonExpression) => {
+      if (operator(arg) !== 'Superscript') return null;
+      const base = operand(arg, 1);
+      let sup = operand(arg, 2);
+      if (typeof base !== 'string' || sup === null) return null;
+      if (operator(sup) === 'Delimiter' && nops(sup) === 1)
+        sup = operand(sup, 1)!;
+      if (symbol(sup) === 'c') return null;
+      if (!isDimension(parser, sup, true)) return null;
+      if (!isSpaceBase(parser, base)) return null;
+      const tokens = parser._superscriptTokens?.() ?? null;
+      if (tokens === null || topLevelProductSigns(tokens).times !== 0)
+        return null;
+      // A leading sign is a negative exponent (`\mathbb{R}^{-2n}`)
+      if (tokens[tokens[0] === '<{>' ? 1 : 0] === '-') return null;
+      return ['VectorSpace', base, sup] as MathJsonExpression;
+    },
+  },
+  {
+    name: 'VectorSpace',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const base = operand(expr, 1);
+      if (
+        nops(expr) !== 2 ||
+        typeof base !== 'string' ||
+        !isWrittenSpaceBase(base)
+      )
+        return '\\operatorname{VectorSpace}' + serializer.wrapArguments(expr);
+      // A `\times` in the exponent would read as a matrix space: it is
+      // fenced.
+      let n = serializer.serialize(operand(expr, 2));
+      if (n.includes('\\times')) n = serializer.wrapString(n, 'normal');
+      // A sign, or a superscript that another entry reads (`^T` is a
+      // transpose), is written as a call
+      if (
+        !isWrittenDimension(operand(expr, 2)) ||
+        n.startsWith('-') ||
+        SPECIAL_SUPERSCRIPTS.has(n.trim())
+      )
+        return '\\operatorname{VectorSpace}' + serializer.wrapArguments(expr);
+      return joinLatex([
+        serializer.serialize(base),
+        /^[0-9]$/.test(n) ? `^${n}` : `^{${n}}`,
+      ]);
+    },
+  },
 ];
+
+/**
+ * Whether `base` is the number set of a `MatrixSpace` or a `VectorSpace`
+ * written with a superscript: a symbol of type `set<number>`. Without a
+ * symbol resolver (a standalone `LatexSyntax`), the number sets that the
+ * serializer writes with a superscript are accepted.
+ */
+function isSpaceBase(parser: Parser, base: string): boolean {
+  const info = parser.resolveSymbol(base);
+  if (info !== undefined) return info.type.matches('set<number>');
+  return parser.options.resolveSymbol === undefined && isWrittenSpaceBase(base);
+}
+
+/** The constants that are not a dimension when no resolver gives their
+ * type (`\\mathbb{R}^e` keeps its reading as a power). */
+const NOT_A_DIMENSION = new Set([
+  'Pi',
+  'ExponentialE',
+  'e',
+  'ImaginaryUnit',
+  'i',
+  // The other constants of the dictionary (`\\infty`, `\\varphi`, `\\gamma`)
+  'PositiveInfinity',
+  'NegativeInfinity',
+  'ComplexInfinity',
+  'GoldenRatio',
+  'EulerGamma',
+  'CatalanConstant',
+  'MachineEpsilon',
+  'NaN',
+  'Indeterminate',
+  'EmptySet',
+  'True',
+  'False',
+  'Nothing',
+  'Missing',
+  'Mu0',
+  'VacuumPermittivity',
+  'ContinuationPlaceholder',
+]);
+
+/** The superscripts that other entries read (`A^T`, `A^*`, `A^c`): a
+ * dimension written as one of them is written as a call. */
+const SPECIAL_SUPERSCRIPTS = new Set([
+  'T',
+  '\\top',
+  '\\intercal',
+  '\\ast',
+  '*',
+  '\\star',
+  '\\dagger',
+  '+',
+  '\\circ',
+  '\\prime',
+  'c',
+]);
+
+/** The operators of a dimension read from an exponent (`n+1`, `2n`).
+ * `Square` is the serialized form of `Power(n, 2)`. */
+const DIMENSION_OPERATORS = new Set([
+  'Add',
+  'Subtract',
+  'Multiply',
+  'InvisibleOperator',
+  'Power',
+  'Square',
+  'Negate',
+  'Delimiter',
+]);
+
+/**
+ * Whether `d` can be the dimension of a `VectorSpace` read from an exponent:
+ * an integer greater than 1, a symbol that can be an integer, or a sum, a
+ * difference, a product or a power of such operands (inside one, a negation
+ * and any integer too).
+ */
+function isDimension(
+  parser: Parser,
+  d: MathJsonExpression,
+  top: boolean
+): boolean {
+  const value = machineValue(d);
+  if (value !== null) return Number.isInteger(value) && (!top || value >= 2);
+  const name = symbol(d);
+  if (name !== null) {
+    const info = parser.resolveSymbol(name);
+    if (info !== undefined)
+      return (
+        info.type.couldMatch('integer') ||
+        // A letter that names a library operator (`N`, `D`) is a symbol
+        // here, as in `\mathbb{R}^{N\times D}`
+        (name.length === 1 && parser.isLibraryFunction(name))
+      );
+    return !NOT_A_DIMENSION.has(name) && !isSetOperand(name);
+  }
+  const head = operator(d);
+  if (head === 'Negate' && top) return false;
+  if (!DIMENSION_OPERATORS.has(head)) return false;
+  const ops = operands(d);
+  return ops.length > 0 && ops.every((x) => isDimension(parser, x, false));
+}
+
+/**
+ * Whether the dimension `d` of a `VectorSpace` reads back from a
+ * superscript whatever the resolver: the structural counterpart of
+ * `isDimension()`. Not 1 (`\mathbb{R}^1` is `RealNumbers`), not `c` (a
+ * complement), no symbol of `NOT_A_DIMENSION` or set, and no operator other
+ * than those of `DIMENSION_OPERATORS` (`\mathbb{R}^{\binom{n}{2}}` would be a
+ * power). Otherwise the space is written as a call.
+ */
+function isWrittenDimension(d: MathJsonExpression | null, top = true): boolean {
+  if (d === null) return false;
+  const value = machineValue(d);
+  if (value !== null) return Number.isInteger(value) && (!top || value >= 2);
+  const name = symbol(d);
+  if (name !== null)
+    return (
+      !NOT_A_DIMENSION.has(name) &&
+      !isSetOperand(name) &&
+      !(top && name === 'c')
+    );
+  const head = operator(d);
+  if (head === 'Negate' && top) return false;
+  if (!DIMENSION_OPERATORS.has(head)) return false;
+  const ops = operands(d);
+  return ops.length > 0 && ops.every((x) => isWrittenDimension(x, false));
+}
+
+/**
+ * Whether `MatrixSpace` or `VectorSpace` on the set `base` is written with a
+ * superscript. The written form reads back only on a number set whose LaTeX
+ * is a symbol: `AlgebraicNumbers` and `TranscendentalNumbers` are written as
+ * a call.
+ */
+function isWrittenSpaceBase(base: string): boolean {
+  return (
+    KNOWN_SET_SYMBOLS.has(base) &&
+    base !== 'AlgebraicNumbers' &&
+    base !== 'TranscendentalNumbers'
+  );
+}
+
+/**
+ * The signs of a product in the tokens of a superscript (braces included),
+ * outside of a group or a delimiter: the number of `\times`, and whether
+ * another sign of a product (`\cdot`, `*`, `\ast`) is there. `{m\times n}`
+ * has one `\times`; `{(m\times n)}` has none.
+ */
+function topLevelProductSigns(tokens: readonly string[]): {
+  times: number;
+  other: boolean;
+} {
+  let start = 0;
+  let end = tokens.length;
+  if (tokens[0] === '<{>' && tokens[end - 1] === '<}>') {
+    start = 1;
+    end -= 1;
+  }
+  let depth = 0;
+  let times = 0;
+  let other = false;
+  for (let i = start; i < end; i++) {
+    const t = tokens[i];
+    if (t === '<{>' || t === '(' || t === '[' || t === '\\left') depth++;
+    else if (t === '<}>' || t === ')' || t === ']' || t === '\\right') depth--;
+    else if (depth === 0) {
+      if (t === '\\times') times++;
+      else if (t === '\\cdot' || t === '*' || t === '\\ast') other = true;
+    }
+  }
+  return { times, other };
+}
 
 function parseCells(
   parser: Parser

@@ -529,6 +529,10 @@ export class Parser {
   private deadlineTick = 0;
   private readonly deadline?: DeadlineFrame;
 
+  /** The `blockDepth` of the body of the `function` being parsed, or -1:
+   * a `return` at that depth before its `}` ends the function. */
+  private functionBodyDepth = -1;
+
   /** Stack of open-bracket tokens, for bracket-level panic recovery. */
   private brackets: Token[] = [];
 
@@ -950,7 +954,30 @@ export class Parser {
     // missing value of the `let`): keep one. Only the last diagnostics are
     // compared, so a long list of errors costs no quadratic time.
     if (this.repeatsRecentDiagnostic(diagnostic)) return;
+    // A generic error where a recent error starts (`1 + * 2`: the missing
+    // operand, then the `*` itself) is a consequence of that error.
+    if (this.followsRecentError(diagnostic)) return;
     this.diagnostics.push(diagnostic);
+  }
+
+  /** Whether `diagnostic` is a generic error (`unexpected-symbol`,
+   * `expression-expected`) at the start of one of the last errors. A
+   * specific diagnostic is always kept. */
+  private followsRecentError(diagnostic: ParsingDiagnostic): boolean {
+    if (diagnostic.severity !== 'error') return false;
+    const code =
+      typeof diagnostic.message === 'string'
+        ? diagnostic.message
+        : diagnostic.message[0];
+    if (code !== 'unexpected-symbol' && code !== 'expression-expected')
+      return false;
+    const start = diagnostic.range[0];
+    const first = Math.max(0, this.diagnostics.length - 4);
+    for (let i = this.diagnostics.length - 1; i >= first; i--) {
+      const other = this.diagnostics[i];
+      if (other.severity === 'error' && other.range[0] === start) return true;
+    }
+    return false;
   }
 
   /** Whether one of the last diagnostics has the severity, the message and
@@ -1135,12 +1162,26 @@ export class Parser {
 
   /** Collect any lexical diagnostics carried by a token. A lexical
    * `closing-bracket-expected` is an unclosed `\(` hole of a string: the
-   * fixits of the parser do not apply to it, and the token then gets none. */
+   * fixits of the parser do not apply to it, and the string then gets none.
+   * The diagnostic of the hole names its `\(`; when the string is closed
+   * (`"n = \(n"`) and the brackets inside the hole are balanced, its fixit
+   * inserts the `)` at the end of the hole (one `)` would not close
+   * `"\(f(x"`). */
   private harvest(token: Token): void {
     const diagnostics = token.diagnostics;
     if (!diagnostics) return;
     const openHole = diagnostics.some(
       (m) => Array.isArray(m) && m[0] === 'closing-bracket-expected'
+    );
+    const hole = openHole
+      ? (token.parts ?? []).find(
+          (part): part is { start: number; end: number } =>
+            typeof part !== 'string' && this.source[part.end] !== ')'
+        )
+      : undefined;
+    const stringClosed = !diagnostics.some(
+      (m) =>
+        Array.isArray(m) && m[0] === 'string-literal-closing-delimiter-expected'
     );
     for (const message of diagnostics) {
       const diagnostic: ParsingDiagnostic = {
@@ -1148,6 +1189,25 @@ export class Parser {
         message,
         range: [this.baseOffset + token.start, this.baseOffset + token.end],
       };
+      if (
+        hole !== undefined &&
+        Array.isArray(message) &&
+        message[0] === 'closing-bracket-expected'
+      ) {
+        diagnostic.range = [
+          this.baseOffset + hole.start - 2,
+          this.baseOffset + hole.start,
+        ];
+        let depth = 0;
+        for (const ch of this.source.slice(hole.start, hole.end)) {
+          if (ch === '(') depth += 1;
+          else if (ch === ')') depth -= 1;
+        }
+        if (stringClosed && depth === 0)
+          diagnostic.fixits = [
+            [this.baseOffset + hole.end, this.baseOffset + hole.end, ')'],
+          ];
+      }
       if (
         !openHole &&
         Array.isArray(message) &&
@@ -1313,8 +1373,46 @@ export class Parser {
    */
   private parseStatement(): MathJsonExpression | null {
     const t = this.current;
+    if (this.atHashComment()) return this.parseHashComment();
     if (t.type === 'SYMBOL') {
       switch (t.text) {
+        case 'return': {
+          // `return x`: Epsil has no `return` statement (`return` is not an
+          // active word, so it heads a statement only before a value on the
+          // same line). The value is parsed as the statement. The fixit
+          // removes `return` when it ends the body of a `function`; an
+          // early `return` in a nested block has no local rewrite.
+          if (!this.startsElement(this.peek(1))) break;
+          const kw = this.advance();
+          const value = this.parseExpression(0);
+          const valueStart =
+            value === null ? undefined : this.localStart(value);
+          const fixits: Fixit[] =
+            valueStart !== undefined &&
+            this.blockDepth === this.functionBodyDepth &&
+            this.check('CLOSE_BRACE')
+              ? [[this.baseOffset + kw.start, this.baseOffset + valueStart, '']]
+              : [];
+          this.reportOtherLanguage('return', kw.start, kw.end, fixits);
+          return value;
+        }
+        case 'def': {
+          // `def f(x):`, a Python definition: reported, and skipped with its
+          // indented body.
+          const name = this.peek(1);
+          if (
+            name.type !== 'SYMBOL' ||
+            name.precededByLinebreak ||
+            this.peek(2).type !== 'OPEN_PAREN'
+          )
+            break;
+          const kw = this.advance();
+          this.skipToLineEnd();
+          const end = this.previousEnd();
+          this.reportOtherLanguage('def', kw.start, end);
+          this.skipIndentedLines();
+          return this.wrap({ sym: 'Nothing' }, kw.start, end);
+        }
         case 'let':
           return this.parseDeclaration(false);
         case 'const':
@@ -1454,6 +1552,7 @@ export class Parser {
         break;
       }
       stmts.push(stmt);
+      while (this.consumeOtherLanguageTail());
       // Separator: `;`, a linebreak, or the closing brace/EOF.
       if (this.check('SEMICOLON')) {
         this.advance();
@@ -1484,7 +1583,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     this.blockDepth -= 1;
@@ -1495,6 +1594,28 @@ export class Parser {
       open.start,
       end
     );
+  }
+
+  /** `function(x) { … }` in expression position: reported, with a fixit
+   * to `(x) => do { … }` when a block follows the parameters. */
+  private parseFunctionKeywordLiteral(): MathJsonExpression {
+    const kw = this.advance(); // 'function'
+    const paren = this.current;
+    this.skipParenthesized();
+    const fixits: Fixit[] = [];
+    let end = this.previousEnd();
+    let body: MathJsonExpression | undefined;
+    if (this.check('OPEN_BRACE') && !this.current.precededByLinebreak) {
+      const brace = this.current;
+      fixits.push(
+        [this.baseOffset + kw.start, this.baseOffset + paren.start, ''],
+        [this.baseOffset + brace.start, this.baseOffset + brace.start, '=> do ']
+      );
+      body = this.inLoopContext(0, () => this.parseBlock());
+      end = this.localEnd(body) ?? this.previousEnd();
+    }
+    this.reportOtherLanguage('function', kw.start, kw.end, fixits);
+    return body ?? this.wrap({ sym: 'Nothing' }, kw.start, end);
   }
 
   /** `do { … }`: a statement block in expression position. The `do` keyword
@@ -2018,15 +2139,43 @@ export class Parser {
     }
 
     let valueNode: MathJsonExpression | undefined;
-    if (this.check('OPERATOR') && this.current.text === '=') {
-      this.advance(); // '='
+    // `let a 3`: a value on the same line after the name misses its `=`.
+    // The fixit inserts it, and the value is parsed.
+    // A `(` after the name is not a value (`let f(x) = …` stays an
+    // unexpected symbol).
+    const missingEq =
+      !(this.check('OPERATOR') && this.current.text === '=') &&
+      this.current.type !== 'OPEN_PAREN' &&
+      this.startsElementOnSameLine();
+    if (missingEq) {
+      const at = this.previousEnd();
+      this.diagnostics.push({
+        severity: 'error',
+        message: ['literal-expected', '='],
+        range: [
+          this.baseOffset + this.current.start,
+          this.baseOffset + this.current.end,
+        ],
+        fixits: [[this.baseOffset + at, this.baseOffset + at, ' =']],
+      });
+    }
+    if (missingEq || (this.check('OPERATOR') && this.current.text === '=')) {
+      const eq = missingEq ? this.current : this.advance(); // '='
+      const reported = this.diagnostics.length;
       const init = this.parseExpression(0);
-      if (init === null) {
-        this.error(
-          ['expression-expected'],
-          this.current.start,
-          this.current.end
-        );
+      if (init === null && this.diagnostics.length > reported) {
+        // The parse of the value reported what is missing (`let f = (`).
+      } else if (init === null) {
+        // A value on another line is not there (`let a =` and then
+        // `let b = 2`): the error is at the `=`.
+        if (this.current.type === 'EOF' || this.current.precededByLinebreak)
+          this.error(['expression-expected'], eq.start, eq.end);
+        else
+          this.error(
+            ['expression-expected'],
+            this.current.start,
+            this.current.end
+          );
       } else {
         valueNode = init;
         end = this.outerEnd(init) ?? this.previousEnd();
@@ -2899,7 +3048,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     // Protocols are engine-global, exactly like types: a declaration inside a
@@ -3307,7 +3456,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { node: this.wrap(entries, open.start, end), end };
@@ -3926,6 +4075,20 @@ export class Parser {
     let end = this.localEnd(thenBlock) ?? this.previousEnd();
     const parts: MathJsonExpression[] = ['If', cond, thenBlock];
 
+    // `elif`, the `else if` of Python: the fixit spells it, and it is read
+    // as `else if`.
+    if (this.check('SYMBOL') && this.current.text === 'elif') {
+      const elif = this.current;
+      this.reportOtherLanguage('elif', elif.start, elif.end, [
+        [this.baseOffset + elif.start, this.baseOffset + elif.end, 'else if'],
+      ]);
+      const nested = this.parseIf(); // consumes `elif` as its `if`
+      if (nested !== null) {
+        parts.push(nested);
+        end = this.localEnd(nested) ?? end;
+      }
+      return this.wrap(parts, kw.start, end);
+    }
     // A dangling `else` binds to this `if`, even across a linebreak.
     if (this.check('SYMBOL') && this.current.text === 'else') {
       this.advance(); // 'else'
@@ -4283,6 +4446,16 @@ export class Parser {
   private parseFor(parallelTok?: Token): MathJsonExpression | null {
     const kw = parallelTok ?? this.current;
     this.advance(); // 'for'
+    // `for (let i = 0; i < 3; i++) { … }`, the loop of C: reported, and the
+    // body is parsed so that its own errors show.
+    if (this.check('OPEN_PAREN') && this.parenHoldsSemicolon()) {
+      const open = this.current;
+      this.skipParenthesized();
+      this.reportOtherLanguage('c-for', open.start, this.previousEnd());
+      if (this.check('OPEN_BRACE'))
+        return this.inLoopContext(this.loopDepth + 1, () => this.parseBlock());
+      return this.wrap({ sym: 'Nothing' }, kw.start, this.previousEnd());
+    }
     const binding = this.parseIterationBinding();
     if (binding === null) return null;
     const { node: varNode, start: varStart } = binding;
@@ -4361,6 +4534,27 @@ export class Parser {
 
     // The contextual `in` keyword (a SYMBOL token, consumed directly — not as
     // the `Element` infix operator).
+    // `for i 1..3`: a collection on the same line misses its `in`. The
+    // fixit inserts it, and the collection is parsed.
+    // A binding spelled `in` (`[x for in xs]`) is a missing binding, not a
+    // missing `in`.
+    if (
+      !(this.check('SYMBOL') && this.current.text === 'in') &&
+      !(varTok.type === 'SYMBOL' && varTok.text === 'in') &&
+      this.startsElementOnSameLine()
+    ) {
+      const at = this.previousEnd();
+      this.diagnostics.push({
+        severity: 'error',
+        message: ['literal-expected', 'in'],
+        range: [
+          this.baseOffset + this.current.start,
+          this.baseOffset + this.current.end,
+        ],
+        fixits: [[this.baseOffset + at, this.baseOffset + at, ' in']],
+      });
+      return { node: varNode, start: varTok.start };
+    }
     if (!(this.check('SYMBOL') && this.current.text === 'in')) {
       this.error(
         this.check('EOF')
@@ -4564,7 +4758,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', '}'], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     // Irrefutable-case diagnostic: a non-final case whose pattern is a bare
@@ -5271,7 +5465,7 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', closeText], open.start, open.end);
       end = this.current.start;
-      if (isCloseToken(this.current.type)) this.advance();
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { values, open, end };
@@ -5547,7 +5741,14 @@ export class Parser {
       return null;
     }
     // A function body is a `break`/`continue` BOUNDARY, not just a new block.
-    const body = this.inLoopContext(0, () => this.parseBlock());
+    const enclosingBodyDepth = this.functionBodyDepth;
+    this.functionBodyDepth = this.blockDepth + 1;
+    let body: MathJsonExpression;
+    try {
+      body = this.inLoopContext(0, () => this.parseBlock());
+    } finally {
+      this.functionBodyDepth = enclosingBodyDepth;
+    }
     const end = this.localEnd(body) ?? this.previousEnd();
     // Recorded only now, when the statement gives a definition: a statement
     // that does not parse (`function Sin x { 5 }`) defines nothing, so a later
@@ -7443,6 +7644,7 @@ export class Parser {
    * recovery so exactly one diagnostic is reported.
    */
   private expectStatementSeparator(): void {
+    while (this.consumeOtherLanguageTail());
     if (this.check('SEMICOLON')) {
       this.advance();
       return;
@@ -7701,23 +7903,33 @@ export class Parser {
       if (def.name === 'MapsTo') this.checkLegacyMapstoArrow();
 
       // Consume the operator token(s).
+      const opStart = this.current.start;
       for (let i = 0; i < op.tokenCount; i++) this.advance();
+      const opEnd = this.previousEnd();
 
       const rightMin =
         def.assoc === 'right' ? def.precedence : def.precedence + 1;
       // A mapsto's right operand is a LAMBDA BODY, so it is a
       // `break`/`continue` boundary: `for x in xs { f(y => break) }` must not
       // let the lambda's `break` bind to the enclosing loop.
+      const reported = this.diagnostics.length;
       let right =
         def.name === 'MapsTo'
           ? this.inLoopContext(0, () => this.parseExpression(rightMin))
           : this.parseExpression(rightMin);
+      if (right === null && this.diagnostics.length > reported) break;
       if (right === null) {
-        this.error(
-          ['expression-expected'],
-          this.current.start,
-          this.current.end
-        );
+        // When the next token is on another line (`let a = 1 +` and then
+        // `let b = 2`), the operand is missing after the operator: the error
+        // is at the operator, not on the next line.
+        if (this.current.type === 'EOF' || this.current.precededByLinebreak)
+          this.error(['expression-expected'], opStart, opEnd);
+        else
+          this.error(
+            ['expression-expected'],
+            this.current.start,
+            this.current.end
+          );
         break;
       }
 
@@ -9496,7 +9708,19 @@ export class Parser {
    * SYMBOL `.` SYMBOL inside the parentheses, nothing else. */
   private parseField(base: MathJsonExpression): MathJsonExpression {
     const start = this.outerStart(base) ?? this.current.start;
-    this.advance(); // '.'
+    const dot = this.advance(); // '.'
+    // A dot at the end of a line before a statement (`[1, 2].` and then
+    // `let b = 2`) has no field name: the error is at the dot, and the
+    // statement on the next line parses.
+    if (
+      this.current.precededByLinebreak &&
+      this.current.type === 'SYMBOL' &&
+      (STATEMENT_ONLY_HEADS.has(this.current.text as string) ||
+        BLOCK_ONLY_HEADS.has(this.current.text as string))
+    ) {
+      this.error(['symbol-expected'], dot.start, dot.end);
+      return base;
+    }
     if (this.current.type === 'OPEN_PAREN')
       return this.parseQualifiedField(base, start);
     const nameTok = this.current;
@@ -9696,6 +9920,15 @@ export class Parser {
         // the same `["Block", …]` an `if`/`function` body produces, so block
         // scoping and the final-statement value come from the engine unchanged.
         if (token.text === 'do') return this.parseDoBlock();
+        // `function(x) { … }`, the function literal of JavaScript: the
+        // fixit makes it `(x) => do { … }`. The body is parsed so that its
+        // own errors show.
+        if (
+          token.text === 'function' &&
+          this.peek(1).type === 'OPEN_PAREN' &&
+          !this.peek(1).precededByLinebreak
+        )
+          return this.parseFunctionKeywordLiteral();
         // `break`/`continue` are statements, but Epsil's statement-bearing
         // forms are expressions: a `match` case body and a conditional branch
         // are expressions, not blocks. Admitting them here is what makes
@@ -9704,6 +9937,16 @@ export class Parser {
         // `control-outside-loop`.
         if (token.text === 'break' || token.text === 'continue')
           return this.parseLoopControl();
+        // `let`, `const`, `while` and `for` head statements and never start
+        // an expression: an operand that is missing before one that starts a
+        // line (`let a = 1 +` and then `let b = 2`) is reported where it is
+        // missing, and the statement that the word heads parses. On the same
+        // line (`y = while`), the word is a `reserved-word` error.
+        if (
+          token.precededByLinebreak &&
+          STATEMENT_ONLY_HEADS.has(token.text as string)
+        )
+          return null;
         // `std::pi`: a qualified name. The `::` abuts the module name, as
         // the dot of a field clause abuts its base.
         if (
@@ -10187,6 +10430,24 @@ export class Parser {
    * `setFrom([…])`, and is recovered as that set.
    */
   private parseBrace(): MathJsonExpression {
+    // A brace whose first word heads a statement (`x => { let s = 0 … }`) is
+    // the block of another language: no dictionary or set starts with such a
+    // word. It is parsed as the `do` block it means, so the statements in it
+    // parse, and the fixit inserts `do`.
+    const first = this.peek();
+    if (first.type === 'SYMBOL' && BLOCK_ONLY_HEADS.has(first.text as string)) {
+      const block = this.parseBlock();
+      const start = this.localStart(block);
+      const end = this.localEnd(block);
+      if (start !== undefined && end !== undefined) {
+        this.reportBraceSet(start, end, 'do {', '}');
+        // The range is the `{`, where `do` goes, not the lines of the block.
+        const reported = this.diagnostics[this.diagnostics.length - 1];
+        reported.range = [this.baseOffset + start, this.baseOffset + start + 1];
+      }
+      return block;
+    }
+
     // `{}` → empty Dictionary.
     if (this.peek().type === 'CLOSE_BRACE') {
       const open = this.advance(); // `{`
@@ -10728,7 +10989,50 @@ export class Parser {
           }
         }
         values.push(element);
-        if (!this.match('COMMA')) break;
+        if (!this.match('COMMA')) {
+          // A `;` between two elements (`[1; 2; 3]`) is a `,`: the fixit
+          // replaces it, and the list goes on.
+          if (this.check('SEMICOLON')) {
+            const semi = this.current;
+            const save = this.pos;
+            this.advance();
+            if (this.startsElementOnSameLine()) {
+              this.diagnostics.push({
+                severity: 'error',
+                message: ['literal-expected', ','],
+                range: [
+                  this.baseOffset + semi.start,
+                  this.baseOffset + semi.end,
+                ],
+                fixits: [
+                  [
+                    this.baseOffset + semi.start,
+                    this.baseOffset + semi.end,
+                    ',',
+                  ],
+                ],
+              });
+              continue;
+            }
+            this.pos = save;
+            break;
+          }
+          // An element that starts on the same line after a complete one
+          // (`[1 2, 3]`, `max(1 2)`) misses the comma between them: the
+          // fixit inserts it, and the list goes on.
+          if (!this.startsElementOnSameLine()) break;
+          const at = this.previousEnd();
+          this.diagnostics.push({
+            severity: 'error',
+            message: ['literal-expected', ','],
+            range: [
+              this.baseOffset + this.current.start,
+              this.baseOffset + this.current.end,
+            ],
+            fixits: [[this.baseOffset + at, this.baseOffset + at, ',']],
+          });
+          continue;
+        }
         if (this.check(closeType)) break; // trailing comma
       }
     }
@@ -10742,11 +11046,167 @@ export class Parser {
     } else {
       this.error(['closing-bracket-expected', closeText], open.start, open.end);
       end = this.current.start;
-      // A mismatched closer (`{ … )`) is consumed so it does not cascade.
-      if (isCloseToken(this.current.type)) this.advance();
+      // A stray closer (`[ … )` with no open `(`) is consumed so it does not
+      // cascade; a closer of an enclosing construct is left to it.
+      if (this.atStrayCloser()) this.advance();
     }
 
     return { values, open, end, typed, dictMarker, comprehension };
+  }
+
+  /** Report a construct of another language (`other-language-syntax`)
+   * from the local `start` to `end`. */
+  private reportOtherLanguage(
+    key: string,
+    start: number,
+    end: number,
+    fixits?: Fixit[]
+  ): void {
+    const diagnostic: ParsingDiagnostic = {
+      severity: 'error',
+      message: ['other-language-syntax', key],
+      range: [this.baseOffset + start, this.baseOffset + end],
+    };
+    if (fixits !== undefined && fixits.length > 0) diagnostic.fixits = fixits;
+    this.diagnostics.push(diagnostic);
+  }
+
+  /** Skip the tokens to the end of the line, and stop before a `}` so that
+   * the block around keeps its closer. */
+  private skipToLineEnd(): void {
+    while (
+      this.current.type !== 'EOF' &&
+      !this.current.precededByLinebreak &&
+      this.current.type !== 'CLOSE_BRACE'
+    )
+      this.advance();
+  }
+
+  /** Skip the lines that start with white space: the body of a Python
+   * `def`. */
+  private skipIndentedLines(): void {
+    while (this.current.type !== 'EOF') {
+      const lineStart =
+        this.source.lastIndexOf('\n', this.current.start - 1) + 1;
+      if (!/^[ \t]/.test(this.source.slice(lineStart, this.current.start)))
+        return;
+      this.advance();
+      this.skipToLineEnd();
+    }
+  }
+
+  /** Whether the current token is a `#` that starts a comment of another
+   * language. A `#!` is a misplaced shebang, and keeps its diagnostic. */
+  private atHashComment(): boolean {
+    const t = this.current;
+    return t.type === 'ERROR' && t.text === '#' && this.source[t.end] !== '!';
+  }
+
+  /** A `#` comment, the comment of Python and of the shell: reported with a
+   * fixit to `//`, and skipped to the end of the line. */
+  private parseHashComment(): MathJsonExpression {
+    const hash = this.advance();
+    this.skipToLineEnd();
+    this.reportOtherLanguage('#', hash.start, hash.end, [
+      [this.baseOffset + hash.start, this.baseOffset + hash.end, '//'],
+    ]);
+    return this.wrap({ sym: 'Nothing' }, hash.start, this.previousEnd());
+  }
+
+  /** After a statement, a construct of another language that ends it: `i++`,
+   * `i--` (a fixit to `+= 1`, `-= 1`), or a `#` comment. Reported and
+   * consumed; `false` when there is none. */
+  private consumeOtherLanguageTail(): boolean {
+    const t = this.current;
+    if (t.precededByLinebreak) return false;
+    if (this.atHashComment()) {
+      this.parseHashComment();
+      return true;
+    }
+    if (t.type === 'OPERATOR' && (t.text === '++' || t.text === '--')) {
+      this.advance();
+      this.reportOtherLanguage(t.text, t.start, t.end, [
+        [
+          this.baseOffset + t.start,
+          this.baseOffset + t.end,
+          t.text === '++' ? ' += 1' : ' -= 1',
+        ],
+      ]);
+      return true;
+    }
+    return false;
+  }
+
+  /** Whether the `(` at the current token holds a `;` at its own level
+   * before its closer: the head of a C-style `for`. */
+  private parenHoldsSemicolon(): boolean {
+    let depth = 0;
+    for (let k = 0; ; k++) {
+      const t = this.peek(k);
+      if (t.type === 'EOF') return false;
+      if (t.type === 'OPEN_PAREN' || t.type === 'OPEN_BRACKET') depth += 1;
+      else if (t.type === 'CLOSE_PAREN' || t.type === 'CLOSE_BRACKET') {
+        depth -= 1;
+        if (depth === 0) return false;
+      } else if (t.type === 'SEMICOLON' && depth === 1) return true;
+      else if (t.type === 'OPEN_BRACE' || t.type === 'CLOSE_BRACE')
+        return false;
+    }
+  }
+
+  /** Skip the tokens to the closer of the `(` at the current token, and the
+   * closer too. */
+  private skipParenthesized(): void {
+    let depth = 0;
+    while (this.current.type !== 'EOF') {
+      const t = this.advance();
+      if (t.type === 'OPEN_PAREN' || t.type === 'OPEN_BRACKET') depth += 1;
+      else if (t.type === 'CLOSE_PAREN' || t.type === 'CLOSE_BRACKET') {
+        depth -= 1;
+        if (depth === 0) return;
+      }
+    }
+  }
+
+  /** The current token starts an element, on the line of the token before
+   * it: a number, a string, a name that is not a keyword, `(` or `[`. A
+   * keyword (`for`, `if`, `in`) continues the construct in another way, a
+   * `{` after an unclosed `(` is a block (`if (x > 0 { 1 }`), and a token
+   * on another line can start a statement. */
+  private startsElementOnSameLine(): boolean {
+    return this.startsElement(this.current);
+  }
+
+  /** Whether `t` starts an element on the line of the token before it (see
+   * {@link startsElementOnSameLine}). */
+  private startsElement(t: Token): boolean {
+    if (t.precededByLinebreak) return false;
+    switch (t.type) {
+      case 'NUMBER':
+      case 'STRING':
+      case 'VERBATIM_SYMBOL':
+      case 'OPEN_PAREN':
+      case 'OPEN_BRACKET':
+        return true;
+      case 'SYMBOL':
+        return (
+          !HARD_RESERVED_WORDS.has(t.text as string) &&
+          !CONTEXTUAL_STATEMENT_WORDS.has(t.text as string)
+        );
+      default:
+        return false;
+    }
+  }
+
+  /** The current token is a closer that no open bracket expects. A construct
+   * that misses its own closer consumes such a token, so that it does not
+   * cascade (`{ … )`). A closer that an enclosing construct expects is left
+   * to that construct: in `{ y = (1 + x }` the `}` closes the block, and the
+   * missing `)` is the only error. */
+  private atStrayCloser(): boolean {
+    const type = this.current.type;
+    if (!isCloseToken(type)) return false;
+    return !this.brackets.some((open) => closerOf(open.type) === type);
   }
 
   /** Within a bracketed construct, skip to (but do not consume) the matching
@@ -11419,6 +11879,31 @@ function keyToString(key: MathJsonExpression | null): MathJsonExpression {
     return offsets ? { str: sym, sourceOffsets: offsets } : { str: sym };
   }
   return key;
+}
+
+/** The words that head a statement and are never an expression. */
+const STATEMENT_ONLY_HEADS = new Set(['let', 'const', 'while', 'for']);
+
+/** The words that head a statement and never start a dictionary or set
+ * element: a brace that starts with one is a block written without `do`. */
+const BLOCK_ONLY_HEADS = new Set([
+  'let',
+  'const',
+  'function',
+  'if',
+  'while',
+  'for',
+  'match',
+  'break',
+  'continue',
+]);
+
+/** The closer of an opening bracket token, or `undefined` for another token. */
+function closerOf(type: TokenType): TokenType | undefined {
+  if (type === 'OPEN_PAREN') return 'CLOSE_PAREN';
+  if (type === 'OPEN_BRACKET') return 'CLOSE_BRACKET';
+  if (type === 'OPEN_BRACE') return 'CLOSE_BRACE';
+  return undefined;
 }
 
 /** Whether a token type closes a bracketed construct. */

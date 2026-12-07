@@ -121,8 +121,8 @@ export class UntypedInputs extends Decline {
     super(
       'program',
       names.length === 1
-        ? `the input ${names[0]} has no type`
-        : `the inputs ${names.join(', ')} have no type`
+        ? `the input \`${names[0]}\` has no type`
+        : `the inputs \`${names.join('`, `')}\` have no type`
     );
   }
 }
@@ -229,7 +229,7 @@ export function handlerAnswer(
   e: Fn,
   language: string
 ): Expression | string | undefined {
-  const own = `the definition of ${e.operator} has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
+  const own = `the definition of \`${e.operator}\` has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
   const handler = e.operatorDefinition?.compile;
   if (handler === undefined) return own;
   let asked = false;
@@ -243,7 +243,7 @@ export function handlerAnswer(
   } catch (error) {
     if (error instanceof Error && error.name === 'CancellationError')
       throw error;
-    return `the compile handler of ${e.operator} throws: ${error instanceof Error ? error.message : String(error)}`;
+    return `the compile handler of \`${e.operator}\` throws: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -840,7 +840,7 @@ export function userBinding(
   )
     decline(
       e,
-      `a call of ${e.operator}, a function value held by a local of a function value (the option references)`
+      `a call of \`${e.operator}\`, a function value held by a local of a function value (the option references)`
     );
   return { key, literal: value as Fn };
 }

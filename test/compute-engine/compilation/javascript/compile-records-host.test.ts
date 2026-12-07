@@ -282,7 +282,7 @@ describe('a function with a rest parameter that calls the host', () => {
 
 describe('a rest parameter or a host argument that declines', () => {
   test('a read of the rest parameter other than ListFrom or At', () => {
-    expectDeclines('(t: real) => plus(t, 2)', /Add of List\(real, integer\)/);
+    expectDeclines('(t: real) => plus(t, 2)', /Add` of `List\(real, integer\)/);
   });
 
   test('a lazy collection of the interpreter', () => {
@@ -372,7 +372,7 @@ describe('a function of declared result nothing', () => {
     const r = compileTo(ce, '(t: real) => rec3(t)');
     expect(r.ok).toBe(false);
     expect((r as { message: string }).message).toMatch(
-      /a call of rec3, whose value Nothing is read/
+      /a call of `rec3`, whose value Nothing is read/
     );
   });
   // Its value is `Nothing` (NaN in the code) after the effects of its body,
@@ -404,7 +404,7 @@ describe('a function of declared result nothing', () => {
     expect(v.operator).toBe('Error');
     expectDeclines(
       '(t: real) => readsT(t)',
-      /a body of readsT whose value is not Nothing/
+      /a body of `readsT` whose value is not Nothing/
     );
   });
 
@@ -433,7 +433,7 @@ describe('a function of declared result nothing', () => {
             fallback: false,
           } as any
         )
-      ).toThrow(/a call of show, whose value Nothing is read/);
+      ).toThrow(/a call of `show`, whose value Nothing is read/);
     }
   });
 });

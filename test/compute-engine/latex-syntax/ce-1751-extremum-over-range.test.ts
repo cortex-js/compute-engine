@@ -117,7 +117,7 @@ describe('CE-1751: an extremum over a range or a filtered set', () => {
       [['Range', 1, 3], '\\max_{i\\in1..3}i'],
       [
         ['Filter', 'S', ['Function', ['Greater', 'y', 1], 'y']],
-        '\\max_{i\\in\\mathrm{Filter}(S, y\\mapsto1\\lt y)}i',
+        '\\max_{i\\in\\operatorname{Filter}(S, y\\mapsto1\\lt y)}i',
       ],
     ] as [MathJsonExpression, string][]) {
       const expr = ce.box(['Max', ['Map', ['Function', 'i', 'i'], set]]);

@@ -114,7 +114,7 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
     ['Rest', ['Rest', ['If', positive, 'L']]],
   ])('the value read by %s declines', (_, json) => {
     expect(failure(() => js(json))).toMatch(
-      /an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction/
+      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/
     );
   });
 
@@ -126,7 +126,7 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
       r,
     ]);
     expect(failure(() => compile(e, OPTIONS))).toMatch(
-      /an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction/
+      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/
     );
   });
 
@@ -142,7 +142,7 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
   test('a length made in the arm declines', () => {
     expect(
       failure(() => js(['If', positive, ['Range', 1, ['Floor', 'x']]]))
-    ).toMatch(/an If with no else whose list arm has a length made in the arm/);
+    ).toMatch(/an `If` with no else whose list arm has a length made in the arm/);
   });
 
   test('a Which with no True clause still declines', () => {

@@ -36,7 +36,7 @@ const cases: AliasCase[] = [
     ],
     wrongType: "'a'",
     symbolic: 'n',
-    latex: '\\mathrm{Totient}(n)',
+    latex: '\\operatorname{Totient}(n)',
   },
   {
     alias: 'PartitionsP',
@@ -54,7 +54,7 @@ const cases: AliasCase[] = [
     ],
     wrongType: 2.5,
     symbolic: 'n',
-    latex: '\\mathrm{NPartition}(n)',
+    latex: '\\operatorname{NPartition}(n)',
   },
   {
     alias: 'Det',

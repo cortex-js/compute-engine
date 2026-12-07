@@ -254,15 +254,15 @@ describe('CE-1549: declines', () => {
   // prettier-ignore
   test.each([
     ['a consumer that yields a row, on GLSL', ['Map', ['Function', 'r', 'r'], ['Chunk', 'L', 3]], 'glsl', ''],
-    ['Map of the groups of a predicate (the interpreter leaves it unevaluated)', ['Map', size, ['Partition', 'L', pred('Less', 3)]], 'javascript', 'a group of Partition by a predicate read one by one'],
-    ['At of a run-time count of rows', ['At', ['Partition', 'L', 2], 1], 'javascript', 'At of a Chunk or a Partition'],
+    ['Map of the groups of a predicate (the interpreter leaves it unevaluated)', ['Map', size, ['Partition', 'L', pred('Less', 3)]], 'javascript', 'a group of `Partition` by a predicate read one by one'],
+    ['At of a run-time count of rows', ['At', ['Partition', 'L', 2], 1], 'javascript', 'At` of a `Chunk` or a `Partition'],
     ['a Range', ['Chunk', ['Range', 1, 10001], 2], 'javascript', 'Chunk of a computed list'],
     ['a Map', ['Chunk', ['Map', pred('Add', 1), 'L'], 2], 'javascript', 'Chunk of a computed list'],
     ['a count of 0', ['Chunk', 'L', 0], 'javascript', 'Chunk of a count below 1'],
-    ['a count above the cap', ['Chunk', 'L', 10_001], 'javascript', 'Chunk of a count above 10000'],
-    ['a count above the cap, of rows of one length', ['Chunk', ['List', ...range(10_001).map((_, i) => i)], 10_001], 'javascript', 'Chunk of a count above 10000'],
+    ['a count above the cap', ['Chunk', 'L', 10_001], 'javascript', '`Chunk` of a count above 10000'],
+    ['a count above the cap, of rows of one length', ['Chunk', ['List', ...range(10_001).map((_, i) => i)], 10_001], 'javascript', '`Chunk` of a count above 10000'],
     ['a size of 0', ['Partition', 'L', 0], 'javascript', 'Partition of a count below 1'],
-    ['windows of a size known at run time', ['Partition', 'L', 'n', 1], 'javascript', 'Partition in windows of a size that is not a constant'],
+    ['windows of a size known at run time', ['Partition', 'L', 'n', 1], 'javascript', '`Partition` in windows of a size that is not a constant'],
     ['a list of points', ['Chunk', 'P', 2], 'javascript', 'Chunk of a list of other than numbers or booleans'],
     ['a list of complex numbers', ['Chunk', ['List', 1, 'ImaginaryUnit', 2], 2], 'javascript', 'Chunk of a list of other than numbers or booleans'],
     ['a literal list of rows of two lengths, on GLSL', ['List', ['List', 'x', 1], ['List', 'x']], 'glsl', 'elements of two types'],
@@ -286,7 +286,7 @@ describe('CE-1549: declines', () => {
 
   test('in the bigint mode', () => {
     expect(failure(() => js(['Chunk', 'J', 2], { mode: 'bigint' }))).toContain(
-      'rows.chunk (the operation rows.chunk) on javascript in the bigint mode'
+      '`rows.chunk` (the operation `rows.chunk`) on javascript in the bigint mode'
     );
   });
 });

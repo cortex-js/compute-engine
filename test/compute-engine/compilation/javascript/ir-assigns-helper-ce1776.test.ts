@@ -296,7 +296,7 @@ let tick = (dt: real) => map((x) => moveBall(x), [dt, dt])[1]`)
     expect(
       declined(`function moveBall(dt: broadcastable<real>) scope { ballX = ballX + dt; ballX }
 let tick = (dt: real) => moveBall([dt, dt])[1]`)
-    ).toMatch('a call of moveBall that maps over a list');
+    ).toMatch('a call of `moveBall` that maps over a list');
   });
 
   test('a lazy view that reads the state only through a user function', () => {
@@ -339,7 +339,7 @@ let tick = (dt: real) => map(setX, [dt, dt])[1]`)
     expect(
       declined(`function moveBall(k: integer) scope -> real { ballX = ballX + 1; if (k > 0) { moveBall(k - 1) } else { ballX } }
 let tick = (dt: real) => moveBall(2)`)
-    ).toMatch('a recursive call of moveBall, which assigns the variable ballX');
+    ).toMatch('a recursive call of `moveBall`, which assigns the variable `ballX`');
   });
 
   test('a list variable', () => {
@@ -347,6 +347,6 @@ let tick = (dt: real) => moveBall(2)`)
       declined(`let L = [0, 0]
 function push(dt: real) scope { L = L + [dt, dt]; 0 }
 let tick = (dt: real) => do { push(dt); L[1] }`)
-    ).toMatch('an assignment of L, a list, by a user function that the body calls');
+    ).toMatch('an assignment of `L`, a list, by a user function that the body calls');
   });
 });

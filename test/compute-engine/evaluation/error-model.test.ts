@@ -779,7 +779,7 @@ describe('ERROR-MODEL §6 — compiled lane must agree with the interpreter (fai
   test('IsComposite declines on the JavaScript target — a missing lowering fails closed', () => {
     const result = compiled(ce.box(['IsComposite', 'x']));
     expect(result.success).toBe(false);
-    expect(result.error).toContain('the operator IsComposite is not supported by the compiler');
+    expect(result.error).toContain('the operator `IsComposite` is not supported by the compiler');
   });
 
 });

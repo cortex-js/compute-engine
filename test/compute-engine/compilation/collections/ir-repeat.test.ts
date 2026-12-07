@@ -293,13 +293,13 @@ describe('a value that is not pure (CE-1396)', () => {
 describe('the declines', () => {
   test('a complex count', () => {
     expect(failure(() => js(['Repeat', 'x', 'Z']))).toMatch(
-      /a count of Repeat that is not a real number/
+      /a count of `Repeat` that is not a real number/
     );
   });
 
   test('Repeat(v): an unbounded list', () => {
     expect(failure(() => js(['Repeat', 'x']))).toMatch(
-      /Repeat with no count \(an unbounded list\)/
+      /`Repeat` with no count \(an unbounded list\)/
     );
   });
 
@@ -330,7 +330,7 @@ describe('the declines', () => {
 
   test('on GLSL, an unbounded run-time count declines', () => {
     expect(failure(() => glsl(['Sum', ['Repeat', 'x', 'n']]))).toMatch(
-      /rangecount \(the operation rangecount\) on glsl/
+      /`rangecount` \(the operation `rangecount`\) on glsl/
     );
   });
 

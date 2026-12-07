@@ -160,6 +160,34 @@ Public Compute Engine guides live in the separate
 retired `doc/` directory. Epsil language docs live in `src/epsil/docs/`. Update
 the relevant documentation when adding an operator or public API.
 
+## Messages for the user
+
+A message that a user or a host can show (a diagnostic, an error, the reason
+of a compile decline) follows these rules:
+
+- A name, an operator, a type, an option or a fragment of source is between
+  backticks, as the program writes it: ``Unknown type `T` ``. A string value
+  keeps its double quotes inside the backticks (`` `"srgb"` ``). Backticks are
+  the only code marker; double quotes quote words.
+- A type mismatch reads "expected `T`, got `U`": `T` is what the context
+  requires, `U` what the value has.
+- The text has no label (`Type error:`): it starts with the description,
+  with a capital. The code of the diagnostic tells its kind.
+- The text does not quote the source that the range of the diagnostic names:
+  the host underlines the range. It names a part ("at `x`") only when the
+  range is wider than that part.
+- A sentence says what is wrong, then what to write. The reason goes in the
+  explanation of the code, which `epsil doc <code>` prints
+  (`src/epsil/error-explanations.ts`).
+- A message does not say "host", "conformance" or "lambda" ("function
+  literal").
+- A host reads the code of an error (`ErrorCode`, the diagnostic code), never
+  its text.
+
+Tycho words its own messages with the same backticks
+(`~/dev/tycho/src/graph-paper/locales/README.md`, "Messages of an Epsil Code
+Block"), and shows the messages of the engine as the engine writes them.
+
 ## Comments
 
 Comments should make the current code easier to understand and change. They are

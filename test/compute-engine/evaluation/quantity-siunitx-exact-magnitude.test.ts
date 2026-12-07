@@ -66,7 +66,7 @@ describe('A QUANTITY WHOSE MAGNITUDE IS NOT A NUMBER LITERAL', () => {
     expect(
       roundTrip(['Quantity', ['Sqrt', 2], ['Power', 'm', ['Add', 'n', 1]]])
     ).toEqual([
-      '\\mathrm{Quantity}(\\sqrt{2}, m^{n+1})',
+      '\\operatorname{Quantity}(\\sqrt{2}, m^{n+1})',
       ['Quantity', ['Sqrt', 2], ['Power', 'm', ['Add', 'n', 1]]],
     ]);
   });

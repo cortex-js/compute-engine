@@ -88,9 +88,9 @@ describe('IR on GLSL: a list of points of a stated length (CE-1474)', () => {
     // A list of points as the result is an array of vectors
     // (`ir-glsl-point-arrays.test.ts`, CE-1538).
     // A component of a run-time length.
-    [['Abs', ['PointList', 'D', 'y']], /D has a run-time length/],
+    [['Abs', ['PointList', 'D', 'y']], /`D` has a run-time length/],
     // Past 64 points (`SCALARIZE_LIMIT`), the build of the points stays.
-    [['Abs', ['PointList', ['Range', 1, 65], 'y']], /the region build/],
+    [['Abs', ['PointList', ['Range', 1, 65], 'y']], /the region `build`/],
   ])('%j declines on glsl', (json, message) => {
     expect(() => glsl(json)).toThrow(message);
   });

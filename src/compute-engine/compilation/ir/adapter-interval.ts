@@ -184,7 +184,7 @@ function compileInterval(
     for (const [name, text] of Object.entries(options?.vars ?? {})) {
       if (typeof text !== 'string' || !readsVarsObject(text))
         throw decline(
-          `the vars entry of ${name}, which is not a read of the inputs object, on interval-js`,
+          `the vars entry of \`${name}\`, which is not a read of the inputs object, on interval-js`,
           { binding: name }
         );
       vars[name] = text;

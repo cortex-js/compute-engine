@@ -77,7 +77,7 @@ describe('CE-2193 THE VALUE OF A CALL TYPED MORE NARROWLY THAN ITS FUNCTION', ()
     const ce = new ComputeEngine();
     ce.declare('Th', { type: 'integer', value: ce.box(['Divide', 'x', 2]) });
     expect(run(ce, ['Add', 'Th', 0])).toMatch(
-      /declined: .*the value of Th, of another type than integer/
+      /declined: .*the value of `Th`, of another type than `integer`/
     );
   });
 });

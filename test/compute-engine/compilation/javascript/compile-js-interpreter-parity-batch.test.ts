@@ -117,7 +117,7 @@ function expectUnsettledDecline(
   const r = compile(fn, { to: 'javascript' } as never);
   expect(r.success).toBe(false);
   expect(r.diagnostic?.code).toBe('unsettled-shape');
-  expect(r.error).toContain(`the input ${symbol} of type any`);
+  expect(r.error).toContain(`the input \`${symbol}\` of type \`any\``);
 }
 
 /** `g := t ↦ [t, 2t]`, `h := (t: number) ↦ [t, 2t]` and `x` of type
@@ -177,7 +177,7 @@ describe('CE-221: the sum of a point and a number declines', () => {
     const expr = ce.box(['Add', ['At', 'P', 1], 1] as never);
     expect(() =>
       compile(expr, { to: 'javascript', fallback: false } as never)
-    ).toThrow(/the input P of type broadcastable/);
+    ).toThrow(/the input `P` of type `broadcastable/);
     // The interpreter answers an error for a list of points.
     ce.assign('P', ce.box(['List', ['Tuple', 3, 4], ['Tuple', 6, 8]] as never));
     expect(expr.evaluate().toString()).toContain('incompatible-type');

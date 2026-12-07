@@ -4,6 +4,7 @@
  * back as the same expression.
  */
 import { ComputeEngine } from '../../../src/compute-engine';
+import { LatexSyntax } from '../../../src/latex-syntax';
 
 const ce = new ComputeEngine();
 const json = (latex: string) => ce.parse(latex).json;
@@ -145,9 +146,538 @@ describe('CE-2512 WRITTEN FORMS', () => {
     expect(
       ce.box(['D', ['Integrate', ['g', 't'], 't'], 'x'], { canonical: false })
         .latex
-    ).toBe('\\frac{\\mathrm{d}\\int\\!g(t)\\, \\mathrm{d}t}{\\mathrm{d}x}');
+    ).toBe(
+      '\\frac{\\mathrm{d}\\int\\!g(t)\\, \\differentialD t}{\\mathrm{d}x}'
+    );
     expect(written('\\frac{dy}{dx}')).toBe(
       '\\frac{\\mathrm{d}y}{\\mathrm{d}x}'
     );
+  });
+});
+
+describe('CE-2512 GROUP B', () => {
+  test('\\bar is the mean over a list, else the conjugate', () => {
+    expect(json('\\bar{z}')).toEqual(['Conjugate', 'z']);
+    expect(json('\\bar z')).toEqual(['Conjugate', 'z']);
+    expect(json('\\bar{[1, 2, 3]}')).toEqual(['Mean', ['List', 1, 2, 3]]);
+    const engine = new ComputeEngine();
+    engine.declare('x', 'list<real>');
+    engine.declare('v', 'vector');
+    engine.declare('r', 'real');
+    engine.declare('A', 'set<real>');
+    expect(engine.parse('\\bar{x}').json).toEqual(['Mean', 'x']);
+    expect(engine.parse('\\bar v').json).toEqual(['Mean', 'v']);
+    expect(engine.parse('\\bar{r}').json).toEqual(['Conjugate', 'r']);
+    // Over a set, \bar reads as \overline does.
+    expect(engine.parse('\\bar{A}').json).toEqual(['Complement', 'A']);
+  });
+
+  test('an applied \\mathbb{P} is a function; a bare one is the primes', () => {
+    expect(json('\\mathbb{P}(A)')).toEqual(['P_doublestruck', 'A']);
+    expect(json('\\mathbb{P}\\left(A\\right)')).toEqual([
+      'P_doublestruck',
+      'A',
+    ]);
+    roundTrips('\\mathbb{P}(A)');
+    expect(json('\\mathbb{P}')).toBe('Primes');
+    expect(json('\\mathbb{P}^2')).toEqual(['VectorSpace', 'Primes', 2]);
+    expect(json('7 \\in \\mathbb{P}')).toEqual(['Element', 7, 'Primes']);
+  });
+
+  test('\\mathbb{E}[X] is an application, as \\mathbb{E}(X) is', () => {
+    expect(json('\\mathbb{E}[X]')).toEqual(['E_doublestruck', 'X']);
+    expect(json('\\mathbb{E}\\left[X\\right]')).toEqual([
+      'E_doublestruck',
+      'X',
+    ]);
+    expect(json('\\mathbb{E}[X]')).toEqual(json('\\mathbb{E}(X)'));
+    roundTrips('\\mathbb{E}[X^2]');
+    // A declared list keeps the index reading.
+    const engine = new ComputeEngine();
+    engine.declare('E_doublestruck', 'list<real>');
+    expect(engine.parse('\\mathbb{E}[2]').json).toEqual([
+      'At',
+      'E_doublestruck',
+      2,
+    ]);
+    // A function declaration, or one inferred by an earlier parse, keeps the
+    // application.
+    const inferred = new ComputeEngine();
+    expect(inferred.parse('\\mathbb{E}[X]').json).toEqual([
+      'E_doublestruck',
+      'X',
+    ]);
+    expect(inferred.parse('\\mathbb{E}[X]').json).toEqual([
+      'E_doublestruck',
+      'X',
+    ]);
+    const declared = new ComputeEngine();
+    declared.declare('E_doublestruck', 'function');
+    expect(declared.parse('\\mathbb{E}[X]').json).toEqual([
+      'E_doublestruck',
+      'X',
+    ]);
+  });
+
+  test('A^c and \\overline{A} are the complement of a set', () => {
+    const engine = new ComputeEngine();
+    engine.declare('A', 'set<real>');
+    engine.declare('B', 'set<real>');
+    for (const s of ['A^{c}', 'A^c', '\\overline{A}'])
+      expect(engine.parse(s).json).toEqual(['Complement', 'A']);
+    expect(engine.parse('(A \\cup B)^c').json).toEqual([
+      'Complement',
+      ['Union', 'A', 'B'],
+    ]);
+    expect(engine.parse('\\overline{A \\cup B}').json).toEqual([
+      'Complement',
+      ['Union', 'A', 'B'],
+    ]);
+    // The complement of a compound set is written with parentheses.
+    expect(engine.parse('\\overline{A \\cup B}').latex).toBe(
+      '(A\\cup B)^\\complement'
+    );
+    expect(engine.parse('(A\\cup B)^\\complement').json).toEqual([
+      'Complement',
+      ['Union', 'A', 'B'],
+    ]);
+    expect(json('\\mathbb{Q}^c')).toEqual(['Complement', 'RationalNumbers']);
+    expect(json('\\{1, 2\\}^c')).toEqual(['Complement', ['Set', 1, 2]]);
+    // Not a set: as before.
+    expect(json('A^{c}')).toEqual(['Power', 'A', 'c']);
+    expect(json('\\overline{A}')).toEqual(['Conjugate', 'A']);
+    expect(json('x^c')).toEqual(['Power', 'x', 'c']);
+    // A braced number set keeps the conjugate reading: `\overline\R` is the
+    // closure, `ExtendedRealNumbers`.
+    expect(json('\\overline{\\mathbb{R}}')).toEqual([
+      'Conjugate',
+      'RealNumbers',
+    ]);
+  });
+
+  test('the complement of a complement is fenced', () => {
+    const engine = new ComputeEngine();
+    engine.declare('A', 'set<real>');
+    const expr = engine.box(['Complement', ['Complement', 'A']]);
+    expect(expr.latex).toBe('(A^\\complement)^\\complement');
+    expect(engine.parse(expr.latex).json).toEqual([
+      'Complement',
+      ['Complement', 'A'],
+    ]);
+  });
+
+  test('the parse option bareLogBase sets the base of a bare \\log', () => {
+    expect(json('\\log x')).toEqual(['Log', 'x']);
+    const ln = (latex: string) => ce.parse(latex, { bareLogBase: 'e' }).json;
+    expect(ln('\\log x')).toEqual(['Ln', 'x']);
+    expect(ln('\\log(x)')).toEqual(['Ln', 'x']);
+    expect(ln('\\log')).toBe('Ln');
+    expect(ln('\\log^{-1} x')).toEqual(['Power', 'ExponentialE', 'x']);
+    // A subscript gives the base.
+    expect(ln('\\log_2 x')).toEqual(['Log', 'x', 2]);
+    expect(ln('\\log_{10} x')).toEqual(['Log', 'x']);
+    expect(ce.parse('\\log x', { bareLogBase: 10 }).json).toEqual(['Log', 'x']);
+    expect(new LatexSyntax({ bareLogBase: 'e' }).parse('\\log x')).toEqual([
+      'Ln',
+      'x',
+    ]);
+  });
+
+  test('the serialize option bareLogBase writes a log that reads back (CE-2532)', () => {
+    const natural = { bareLogBase: 'e' } as const;
+    for (const [expr, latex] of [
+      [['Log', 'x'], '\\log_{10}(x)'],
+      [['Ln', 'x'], '\\ln(x)'],
+      [['Log', 'x', 2], '\\log_{2}(x)'],
+      ['Log', '\\operatorname{Log}'],
+    ] as const) {
+      const boxed = ce.box(expr);
+      expect(boxed.toLatex(natural)).toBe(latex);
+      expect(ce.parse(latex, natural).json).toEqual(boxed.json);
+    }
+    // The default is unchanged.
+    expect(ce.box(['Log', 'x']).latex).toBe('\\log(x)');
+    // A standalone `LatexSyntax` uses its option for both.
+    const syntax = new LatexSyntax(natural);
+    expect(syntax.parse(syntax.serialize(['Log', 'x']))).toEqual(['Log', 'x']);
+    expect(syntax.parse(syntax.serialize(['Ln', 'x']))).toEqual(['Ln', 'x']);
+  });
+
+  test('\\text{word}( is a function application, as \\operatorname{word}( is', () => {
+    for (const s of ['\\text{Var}(X)', '\\text{Var}\\left(X\\right)'])
+      expect(json(s)).toEqual(json('\\operatorname{Var}(X)'));
+    expect(json('\\text{Var}(X)')).toEqual(['Var', 'X']);
+    expect(json('\\text{Cov}(X, Y)')).toEqual(['Cov', 'X', 'Y']);
+    roundTrips('\\text{Var}(X)');
+    // For a declared function, the raw forms are the same as well.
+    const declared = new ComputeEngine();
+    declared.declare('Foo', 'function');
+    const raw = (s: string) => declared.parse(s, { form: 'raw' }).json;
+    expect(raw('\\text{Foo}(x)')).toEqual(['Foo', 'x']);
+    expect(raw('\\text{Foo}(x)')).toEqual(raw('\\operatorname{Foo}(x)'));
+    // The parser's function path reads both spellings: the raw forms, the
+    // reading of a half-open interval, the application policy and the
+    // diagnostics are the same.
+    const rawForm = (s: string, opts = {}) =>
+      ce.parse(s, { form: 'raw', ...opts }).json;
+    expect(rawForm('\\text{Var}(X)')).toEqual(
+      rawForm('\\operatorname{Var}(X)')
+    );
+    expect(rawForm('\\text{Domain}(0,1]')).toEqual(
+      rawForm('\\operatorname{Domain}(0,1]')
+    );
+    expect(json('\\text{Domain}(0,1]')).toEqual(
+      json('\\operatorname{Domain}(0,1]')
+    );
+    const multiply = { resolveApplication: () => 'multiply' as const };
+    expect(rawForm('\\text{Foo}(2)', multiply)).toEqual(
+      rawForm('\\operatorname{Foo}(2)', multiply)
+    );
+    expect(ce.parse('\\text{Foo}(2)', multiply).json).toEqual(
+      ce.parse('\\operatorname{Foo}(2)', multiply).json
+    );
+    const undeclared = (s: string) =>
+      (ce.parse(s, { diagnostics: true }).parseDiagnostics ?? [])
+        .filter((d) => d.code === 'undeclared-symbol')
+        .map((d) => d.detail?.name);
+    expect(undeclared('\\text{Foo}(2)')).toEqual(['Foo']);
+    expect(undeclared('\\text{Foo}(2)')).toEqual(
+      undeclared('\\operatorname{Foo}(2)')
+    );
+    // The tokenizer reads a space, `\\ ` and `~` as one space token: any space
+    // before the parenthesis keeps the text reading.
+    expect(json('\\text{Var} (X)')).toEqual(['Text', "'Var'", 'X']);
+    // A word that the symbol scanner reads as another name, or a number name,
+    // keeps the text reading.
+    for (const s of [
+      '\\text{F{oo}}(x)',
+      '\\text{F{o}o}(x)',
+      '\\text{F{}oo}(x)',
+    ])
+      expect(json(s)).toEqual(['Text', "'Foo'", 'x']);
+    expect(json('\\text{Infinity}(x)')).toEqual(['Text', "'Infinity'", 'x']);
+    // With no engine, there is no library to tell `If` from a user function:
+    // every word keeps the text reading.
+    const standalone = new LatexSyntax();
+    expect(standalone.parse('\\text{If}(x>0)')).toEqual([
+      'InvisibleOperator',
+      "'If'",
+      ['Delimiter', ['Greater', 'x', { num: '0' }]],
+    ]);
+    expect(standalone.parse('\\text{Var}(X)')).toEqual([
+      'InvisibleOperator',
+      "'Var'",
+      ['Delimiter', 'X'],
+    ]);
+    // A word that names a library operator stays text.
+    expect(json('\\text{If}(x>0)')).toEqual(['Text', "'If'", ['Less', 0, 'x']]);
+    expect(json('\\text{Hold}(x)')).toEqual(['Text', "'Hold'", 'x']);
+    // A written space before the parenthesis keeps the text reading.
+    expect(json('\\text{Speed}\\ (\\mathrm{m/s})')).toEqual([
+      'Text',
+      "'Speed'",
+      ['Divide', 'm', 's'],
+    ]);
+    expect(json('\\text{Area}~(\\mathrm{m}^2)')).toEqual([
+      'Text',
+      "'Area'",
+      ['Power', 'm', 2],
+    ]);
+    // Text followed by a parenthesis is written with a thin space, and reads
+    // back as text.
+    const text = ce.box(['Text', "'Set'", ['Tuple', 1, 2]]);
+    expect(text.latex).toBe('\\text{Set}\\,(1,2)');
+    expect(json(text.latex)).toEqual(['Text', "'Set'", ['Tuple', 1, 2]]);
+    roundTrips('\\text{Area}\\,(x,y)');
+    // A lowercase word is prose and stays text.
+    expect(json('f(x) = 2 \\text{when}(x>0)')).toEqual([
+      'Equal',
+      ['f', 'x'],
+      ['Text', 2, "'when'", ['Less', 0, 'x']],
+    ]);
+    // Text that is not followed by a parenthesis stays text.
+    expect(json('\\text{Var}X')).toEqual(['Text', "'Var'", 'X']);
+    // A keyword, a name with a reading of its own, and a word with a space
+    // keep the text reading.
+    expect(json('\\text{if}(x)')).toEqual(['Text', "'if'", 'x']);
+    expect(json('\\text{var}(X)')).toEqual(['Text', "'var'", 'X']);
+    expect(json('\\text{sin}(x)')).toEqual(['Text', "'sin'", 'x']);
+    expect(json('\\text{a b}(x)')).toEqual(['Text', "'a b'", 'x']);
+    expect(json('\\text{hello}\\left\\{a>0\\right\\}')).toEqual([
+      'If',
+      ['Less', 0, 'a'],
+      "'hello'",
+    ]);
+  });
+
+  test('\\mathbf{u} \\cdot \\mathbf{v} is Dot for two declared vectors', () => {
+    expect(json('\\mathbf{u} \\cdot \\mathbf{v}')).toEqual([
+      'Multiply',
+      'u_bold',
+      'v_bold',
+    ]);
+    const engine = new ComputeEngine();
+    engine.declare('u_bold', 'vector');
+    engine.declare('v_bold', 'vector');
+    engine.declare('U', 'list<real>');
+    engine.declare('V', 'list<real>');
+    const dot = engine.parse('\\mathbf{u} \\cdot \\mathbf{v}');
+    expect(dot.json).toEqual(['Dot', 'u_bold', 'v_bold']);
+    expect(engine.parse(dot.latex).json).toEqual(['Dot', 'u_bold', 'v_bold']);
+    // A juxtaposition is a product; two lists that are not bold multiply
+    // element by element.
+    expect(engine.parse('\\mathbf{u}\\mathbf{v}').json).toEqual([
+      'Multiply',
+      'u_bold',
+      'v_bold',
+    ]);
+    expect(engine.parse('U \\cdot V').json).toEqual(['Multiply', 'U', 'V']);
+  });
+});
+
+describe('CE-2512 GROUP C', () => {
+  // The LaTeX of `expr` with the serialization options `opts`, and a check
+  // that it reads back as the same canonical expression.
+  const writes = (
+    expr: Parameters<typeof ce.box>[0],
+    opts: Parameters<ReturnType<typeof ce.box>['toLatex']>[0] = {}
+  ) => {
+    const boxed = ce.box(expr);
+    const latex = boxed.toLatex(opts);
+    expect(ce.parse(latex).json).toEqual(boxed.json);
+    return latex;
+  };
+
+  test('C1: the exponential is written e^{…}, not \\exp(…)', () => {
+    expect(writes(['Exp', ['Multiply', 2, 'x']])).toBe('\\exponentialE^{2x}');
+    expect(writes(['Exp', ['Multiply', 'ImaginaryUnit', 'theta']])).toBe(
+      '\\exponentialE^{\\imaginaryI\\theta}'
+    );
+    expect(writes(['Exp', 'x'])).toBe('\\exponentialE^{x}');
+    // The base follows the `exponentialE` option.
+    expect(writes(['Exp', ['Multiply', 2, 'x']], { exponentialE: 'e' })).toBe(
+      'e^{2x}'
+    );
+    roundTrips('\\exp(x+1)^2');
+  });
+
+  test('C2: a library function without notation is an operator name', () => {
+    expect(writes(['Variance', 'X'])).toBe('\\operatorname{Variance}(X)');
+    expect(writes(['Mean', 'X'])).toBe('\\operatorname{mean}(X)');
+    expect(writes(['Ceil', 'x', 2])).toBe('\\operatorname{ceil}(x, 2)');
+    // The same mechanism writes a function of the user with a long name.
+    expect(writes(['speed', 'x'])).toBe('\\operatorname{speed}(x)');
+    expect(writes(['f', 'x'])).toBe('f(x)');
+    // `\operatorname{mod}` and `\operatorname{var}` read as `Mod` and
+    // `Variance`, and `\operatorname{f}` as `f`: these keep `\mathrm`.
+    expect(writes(['mod', 'a', 'b'])).toBe('\\mathrm{mod}(a, b)');
+    expect(writes(['var', 'x'])).toBe('\\mathrm{var}(x)');
+    expect(writes(['f_upright', 'x'])).toBe('\\mathrm{f}(x)');
+  });
+
+  test('C3: a word subscript is upright', () => {
+    expect(writes('v_out')).toBe('v_{\\mathrm{out}}');
+    expect(json('v_{\\text{out}}')).toBe('v_out');
+    expect(json('v_{out}')).toBe('v_out');
+    expect(writes('v_max')).toBe('v_{\\mathrm{max}}');
+    expect(writes('v_bold_out')).toBe('\\boldsymbol{v}_{\\mathrm{out}}');
+    // One or two letters, digits, or a name that is upright as a whole:
+    // unchanged.
+    expect(writes('v_i')).toBe('v_{i}');
+    expect(writes('x_ij')).toBe('x_{ij}');
+    expect(writes('v_in')).toBe('v_{in}');
+    expect(writes('v_12')).toBe('v_{12}');
+    expect(writes('speed_max')).toBe('\\mathrm{speed_{max}}');
+    expect(writes('x_1_max')).toBe('{x_1}_{max}');
+  });
+
+  test('C4: an absolute value is written with \\left| \\right|', () => {
+    expect(writes(['Abs', ['Negate', 'x']])).toBe('\\left|-x\\right|');
+    expect(writes(['Abs', ['Add', ['Abs', 'x'], -1]])).toBe(
+      '\\left|\\left|x\\right|-1\\right|'
+    );
+    expect(writes(['Count', ['Set', 1, 2]])).toBe(
+      '\\left|\\lbrace1, 2\\rbrace\\right|'
+    );
+  });
+
+  test('C5: a proper subset is written \\subsetneq', () => {
+    expect(writes(['Subset', 'A', 'B'])).toBe('A\\subsetneq B');
+    expect(writes(['Superset', 'A', 'B'])).toBe('A\\supsetneq B');
+    expect(writes(['SubsetEqual', 'A', 'B'])).toBe('A\\subseteq B');
+    expect(json('A\\subset B')).toEqual(['Subset', 'A', 'B']);
+  });
+
+  test('C6: an assignment is written \\coloneqq', () => {
+    expect(writes(['Assign', 'x', 5])).toBe('x\\coloneqq5');
+    expect(written('f(x) \\coloneq x^2')).toBe('f(x)\\coloneqq x^2');
+    expect(written('x+1 \\text{ where } x \\coloneq 5')).toBe(
+      'x+1\\text{ where }x\\coloneqq5'
+    );
+    // `\\coloneq` is still read, as the same expression.
+    for (const s of ['x\\coloneq 5', 'f(x)\\coloneq x^2', 'x\\coloneq 1; x+1'])
+      expect(json(s.replace('coloneq', 'coloneqq'))).toEqual(json(s));
+  });
+
+  test('C7: a bold symbol is written \\boldsymbol', () => {
+    expect(writes('v_bold')).toBe('\\boldsymbol{v}');
+    expect(writes('x_1_bold')).toBe('\\boldsymbol{x_1}');
+    for (const s of ['\\mathbf{v}', '\\bm{v}', '\\boldsymbol{v}'])
+      expect(json(s)).toBe('v_bold');
+  });
+
+  test('C8: the differential of an integral is \\differentialD', () => {
+    expect(written('\\int \\sin x\\,dx')).toBe(
+      '\\int\\!\\sin(x)\\, \\differentialD x'
+    );
+    roundTrips('\\int \\sin x\\,dx');
+    roundTrips('\\int_0^1 \\sin x\\,dx');
+    roundTrips('\\iint xy\\,dx\\,dy');
+  });
+
+  test('C9: the openIntervalStyle option', () => {
+    const halfOpen = ['Interval', ['Open', 'a'], 'b'];
+    const rightOpen = ['Interval', 'a', ['Open', 'b']];
+    const open = ['Interval', ['Open', 'a'], ['Open', 'b']];
+    // The default is unchanged.
+    expect(writes(halfOpen)).toBe('\\lparen a, b\\rbrack');
+    expect(writes(open)).toBe('\\rbrack a, b\\lbrack');
+    expect(writes(['Element', 'x', open])).toBe('x\\in\\lparen a, b\\rparen');
+    const reversed = { openIntervalStyle: 'reversed-brackets' } as const;
+    // Only an open interval has reversed brackets: `\lbrack a, b\lbrack`
+    // would read as the start of a list.
+    expect(writes(halfOpen, reversed)).toBe('\\lparen a, b\\rbrack');
+    expect(writes(rightOpen, reversed)).toBe('\\lbrack a, b\\rparen');
+    expect(writes(open, reversed)).toBe('\\rbrack a, b\\lbrack');
+    expect(writes(['Element', 'x', open], reversed)).toBe(
+      'x\\in\\rbrack a, b\\lbrack'
+    );
+    expect(writes(['Union', rightOpen, halfOpen], reversed)).toBe(
+      '\\lbrack a, b\\rparen\\cup\\lparen a, b\\rbrack'
+    );
+    // Two open intervals in a row read as two intervals: `b\\lbrack\\cup\\rbrack`
+    // is not an index of `b`.
+    expect(writes(['Union', open, open], reversed)).toBe(
+      '\\rbrack a, b\\lbrack\\cup\\rbrack a, b\\lbrack'
+    );
+    expect(
+      writes(['And', ['Element', 'x', open], ['Element', 'y', open]], reversed)
+    ).toBe('x\\in\\rbrack a, b\\lbrack\\land y\\in\\rbrack a, b\\lbrack');
+    expect(json('v\\lbrack 2\\rbrack')).toEqual(['At', 'v', 2]);
+    // Outside a reversed interval, a malformed index is still an index with
+    // an error in it, and nested indexes parse in linear time.
+    const engine = new ComputeEngine();
+    engine.declare('v', 'list<integer>');
+    engine.declare('A', 'matrix');
+    const indexed = (latex: string) => engine.parse(latex).json;
+    expect(indexed('y+v[\\frac{a}{}]+1')).toEqual([
+      'Add',
+      'y',
+      ['At', 'v', ['Divide', 'a', ['Error', "'missing'"]]],
+      1,
+    ]);
+    expect(indexed('A[1:]')).toEqual([
+      'At',
+      'A',
+      ['Colon', 1, ['Error', "'missing'"]],
+    ]);
+    expect(indexed('v[x,]')).toEqual(['At', 'v', 'x', ['Error', "'missing'"]]);
+    expect(indexed('v[\\cdot]')).toEqual([
+      'At',
+      'v',
+      ['Error', "'unexpected-command'", ['LatexString', "'\\cdot'"]],
+    ]);
+    let deep = '\\frac{1}{}';
+    for (let i = 0; i < 16; i++) deep = `v[${deep}]`;
+    const start = performance.now();
+    engine.parse(deep);
+    expect(performance.now() - start).toBeLessThan(200);
+    // Two half-open intervals in a row read as two intervals.
+    const r = ['Interval', 0, ['Open', 1]];
+    expect(writes(['Union', r, r])).toBe(
+      '\\lbrack0, 1\\rparen\\cup\\lbrack0, 1\\rparen'
+    );
+    expect(writes(['List', r, r])).toBe(
+      '\\bigl\\lbrack\\lbrack0, 1\\rparen, \\lbrack0, 1\\rparen\\bigr\\rbrack'
+    );
+    expect(writes(['And', ['Element', 'x', r], ['Element', 'y', r]])).toBe(
+      'x\\in\\lbrack0, 1\\rparen\\land y\\in\\lbrack0, 1\\rparen'
+    );
+    // A list that holds an index still reads as a list.
+    expect(json('\\lbrack a, v\\lbrack 2\\rbrack\\rbrack')).toEqual([
+      'List',
+      'a',
+      ['At', 'v', 2],
+    ]);
+  });
+
+  test('the differentialSpaceStyle option', () => {
+    const f = ce.parse('\\int \\sin x\\,dx').json;
+    expect(writes(f)).toBe('\\int\\!\\sin(x)\\, \\differentialD x');
+    expect(writes(f, { differentialSpaceStyle: 'none' })).toBe(
+      '\\int\\!\\sin(x) \\differentialD x'
+    );
+  });
+
+  test('the inequalityStyle option', () => {
+    expect(writes(['LessEqual', 'x', 'y'])).toBe('x\\le y');
+    const slanted = { inequalityStyle: 'leqslant' } as const;
+    expect(writes(['LessEqual', 'x', 'y'], slanted)).toBe('x\\leqslant y');
+    // The canonical form of `x \\ge y` is `y \\le x`.
+    const ge = ce.box(['GreaterEqual', 'x', 'y'], { form: 'raw' });
+    expect(ge.toLatex(slanted)).toBe('x\\geqslant y');
+    expect(json('x\\geqslant y')).toEqual(json('x\\ge y'));
+    expect(
+      writes(['And', ['Less', 0, 'x'], ['LessEqual', 'x', 1]], slanted)
+    ).toBe('0\\lt x\\leqslant1');
+  });
+
+  test('the emptySetStyle option', () => {
+    expect(writes('EmptySet')).toBe('\\emptyset');
+    expect(writes('EmptySet', { emptySetStyle: 'varnothing' })).toBe(
+      '\\varnothing'
+    );
+  });
+
+  test('the impliesStyle option', () => {
+    expect(writes(['Implies', 'p', 'q'])).toBe('p\\implies q');
+    expect(writes(['Implies', 'p', 'q'], { impliesStyle: 'Rightarrow' })).toBe(
+      'p\\Rightarrow q'
+    );
+  });
+
+  test('the absoluteValueStyle option', () => {
+    const abs = ['Abs', ['Negate', 'x']];
+    const nested = ['Abs', ['Add', ['Abs', 'x'], -1]];
+    expect(writes(abs, { absoluteValueStyle: 'lvert' })).toBe(
+      '\\lvert-x\\rvert'
+    );
+    expect(writes(nested, { absoluteValueStyle: 'lvert' })).toBe(
+      '\\lvert\\lvert x\\rvert-1\\rvert'
+    );
+    expect(writes(abs, { absoluteValueStyle: 'bar' })).toBe('|-x|');
+    // A nested bar is fenced with \left|{…}\right| so that it reads back.
+    expect(writes(nested, { absoluteValueStyle: 'bar' })).toBe(
+      '\\left|{|x|-1}\\right|'
+    );
+    expect(
+      writes(['Abs', ['Multiply', ['Abs', 'x'], ['Abs', 'y']]], {
+        absoluteValueStyle: 'bar',
+      })
+    ).toBe('\\left|{|x||y|}\\right|');
+    // Bare bars inside \\left| \\right| chosen for the outer level only.
+    const outerScaled = {
+      absoluteValueStyle: (_expr: unknown, level: number) =>
+        level === 0 ? ('left-right' as const) : ('bar' as const),
+    };
+    expect(
+      writes(
+        ['Abs', ['Add', ['Multiply', ['Abs', 'x'], ['Abs', 'y']], -1]],
+        outerScaled
+      )
+    ).toBe('\\left|{|x||y|-1}\\right|');
+    expect(() =>
+      ce.box(abs).toLatex({ absoluteValueStyle: 'double' as 'bar' })
+    ).toThrow(/absoluteValueStyle/);
   });
 });

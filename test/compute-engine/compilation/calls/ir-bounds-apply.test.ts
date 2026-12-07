@@ -342,7 +342,7 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     // On GLSL a vars name with a value in the engine declines (README); a
     // vars name with no value is floored.
     expect(failure(() => glsl(json, { vars: { Tv: 'u_T' } }))?.message).toMatch(
-      /the vars entry of Tv/
+      /the vars entry of `Tv`/
     );
     expect(
       glsl(['Sum', 'k', ['Limits', 'k', 1, 'r']], { vars: { r: 'u_r' } }).code
@@ -393,18 +393,18 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
 
   // prettier-ignore
   test.each([
-    ['Apply of a wrong number of arguments', ['Apply', fn(['Subtract', 'p', 'q'], 'p', 'q'), 'x'], /Apply of a value that is not a function literal/],
+    ['Apply of a wrong number of arguments', ['Apply', fn(['Subtract', 'p', 'q'], 'p', 'q'), 'x'], /`Apply` of a value that is not a function literal/],
     ['a complex bound', ['Sum', 'k', ['Limits', 'k', 1, 'Z']], /a bound that is not a real number/],
-    ['a complex Range', ['Range', 'Z', 5], /a Range of an operand that is not a real number/],
+    ['a complex Range', ['Range', 'Z', 5], /a `Range` of an operand that is not a real number/],
     ['an infinite upper bound', ['Sum', ['Divide', ['Power', 'x', 'k'], ['Factorial', 'k']], ['Limits', 'k', 0, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
     ['an infinite bound of a series', ['Sum', ['Divide', 1, ['Power', 'k', 2]], ['Limits', 'k', 1, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
     ['an infinite bound of a Product', ['Product', ['Subtract', 1, ['Power', 'x', 'k']], ['Limits', 'k', 1, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
     ['an infinite lower bound', ['Sum', ['Exp', ['Multiply', 'k', 'x']], ['Limits', 'k', 'NegativeInfinity', 0]], /a bound that is a constant infinity or NaN/],
-    ['a Range to NaN', ['Sum', ['Range', 0.5, 'NaN']], /a Range of an operand that is a constant infinity or NaN/],
-    ['a Range from NaN', ['Sum', ['Range', 'NaN', 5]], /a Range of an operand that is a constant infinity or NaN/],
-    ['a Range of a NaN step', ['Sum', ['Range', 1, 5, 'NaN']], /a Range of an operand that is a constant infinity or NaN/],
-    ['a Range of an infinite step', ['Multiply', 'x', ['Range', 0, 1, 'PositiveInfinity']], /a Range of an operand that is a constant infinity or NaN/],
-    ['an element of an infinite Range', ['At', ['Range', 0.5, 'PositiveInfinity'], 3], /a Range of an operand that is a constant infinity or NaN/],
+    ['a Range to NaN', ['Sum', ['Range', 0.5, 'NaN']], /a `Range` of an operand that is a constant infinity or NaN/],
+    ['a Range from NaN', ['Sum', ['Range', 'NaN', 5]], /a `Range` of an operand that is a constant infinity or NaN/],
+    ['a Range of a NaN step', ['Sum', ['Range', 1, 5, 'NaN']], /a `Range` of an operand that is a constant infinity or NaN/],
+    ['a Range of an infinite step', ['Multiply', 'x', ['Range', 0, 1, 'PositiveInfinity']], /a `Range` of an operand that is a constant infinity or NaN/],
+    ['an element of an infinite Range', ['At', ['Range', 0.5, 'PositiveInfinity'], 3], /a `Range` of an operand that is a constant infinity or NaN/],
   ])('%s declines, with the cause', (_, json, cause) => {
     for (const run of [js, glsl]) {
       const d = failure(() => run(json));

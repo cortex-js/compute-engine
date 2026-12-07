@@ -409,7 +409,7 @@ describe('CE-1988 references: the declines of section 5.1', () => {
     );
     const r = quiet(() => compile(fvs[0], { references: true }));
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/writes the local turn/);
+    expect(r.error).toMatch(/writes the local `turn`/);
   });
 
   test('the name of the local and of another variable: the loop form', () => {
@@ -439,7 +439,7 @@ describe('CE-1988 references: the declines of section 5.1', () => {
       const r = quiet(() => compile(loop, { references: true })) as any;
       expect(r.success).toBe(false);
       expect(r.error).toMatch(
-        /turn, the name of a local of a function value that is a reference, read as another variable/
+        /`turn`, the name of a local of a function value that is a reference, read as another variable/
       );
       const interpreted = ce
         .function('Apply', [loop, ce.number(0)])
@@ -532,7 +532,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
       const r = quiet(() => compile(e, { references: true })) as any;
       expect(r.success).toBe(false);
       expect(r.error).toMatch(
-        /turn, the name of a local of a function value that is a reference, read as another variable/
+        /`turn`, the name of a local of a function value that is a reference, read as another variable/
       );
       // The interpreter: (1 + 0 + 1) + (0 + 100).
       expect(quiet(() => r.run(0))).toBe(102);
@@ -565,7 +565,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     );
     const r = quiet(() => compile(fvs[0], { references: true })) as any;
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/reads the local L of type list<list</);
+    expect(r.error).toMatch(/reads the local `L` of type `list<list</);
   });
 
   test('a local of another type: the loop form declines, and without the option the value is in the code', () => {
@@ -596,7 +596,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     expect(results).toEqual([
       [
         false,
-        expect.stringMatching(/reads the local L of type list<list</),
+        expect.stringMatching(/reads the local `L` of type `list<list</),
         8,
       ],
       [true, ['L', 'kernelFn'], 8],
@@ -718,7 +718,7 @@ describe('CE-1988 references: the text of the function value', () => {
     );
     for (const [success, error, value, interpreted] of rows) {
       expect(success).toBe(false);
-      expect(error).toMatch(/calls wave, a function value held by a local/);
+      expect(error).toMatch(/calls `wave`, a function value held by a local/);
       expect(value).toBe(interpreted);
     }
   });
@@ -730,7 +730,7 @@ describe('CE-1988 references: the text of the function value', () => {
     );
     for (const [success, error, value, interpreted] of rows) {
       expect(success).toBe(false);
-      expect(error).toMatch(/calls bump, a function value held by a local/);
+      expect(error).toMatch(/calls `bump`, a function value held by a local/);
       expect(value).toBe(interpreted);
     }
   });
@@ -764,7 +764,7 @@ describe('CE-1988 references: the text of the function value', () => {
     );
     expect(errors).toEqual([
       expect.stringMatching(
-        /a call of wave, a function value held by a local of a function value/
+        /a call of `wave`, a function value held by a local of a function value/
       ),
     ]);
   });
@@ -775,7 +775,7 @@ describe('CE-1988 references: the text of the function value', () => {
       [1]
     );
     expect(rows[0][0]).toBe(false);
-    expect(rows[0][1]).toMatch(/reads the local name of type string/);
+    expect(rows[0][1]).toMatch(/reads the local `name` of type `string`/);
     expect(rows[0][2]).toBe(rows[0][3]);
   });
 
@@ -794,7 +794,7 @@ describe('CE-1988 references: the text of the function value', () => {
       error = e;
     }
     expect(String(error?.message)).toMatch(
-      /the local turn of a function value is not a reference of the compilation/
+      /the local `turn` of a function value is not a reference of the compilation/
     );
   });
 });

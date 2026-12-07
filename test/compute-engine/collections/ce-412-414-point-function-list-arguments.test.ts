@@ -347,7 +347,7 @@ describe('CE-414.2: AN unknown SLOT BESIDE A POINT PARAMETER', () => {
     );
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('unsettled-shape');
-    expect(r.diagnostic?.message).toContain('the input x of type any');
+    expect(r.diagnostic?.message).toContain('the input `x` of type `any`');
   });
 });
 
@@ -728,7 +728,7 @@ describe('review round 3 (compiler)', () => {
     if (type === 'any') {
       // An input of type `any` is refused.
       expect(r.diagnostic?.code).toBe('unsettled-shape');
-      expect(r.diagnostic?.message).toContain('the input t of type any');
+      expect(r.diagnostic?.message).toContain('the input `t` of type `any`');
     } else {
       // `Ps`, a list of points at the bare point parameter, is an
       // `incompatible-type` error at boxing.

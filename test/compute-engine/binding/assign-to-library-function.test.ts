@@ -37,7 +37,8 @@ describe('an assignment to a library function is a parse error', () => {
     ['a parenthesized pair', '(a,b)\\coloneq 5', 'Delimiter'],
     ['a product', 'ab\\coloneq 5', 'InvisibleOperator'],
     ['a product with a number', '2x\\coloneq 5', 'InvisibleOperator'],
-    ['a mean', '\\bar{x}\\coloneq 5', 'Mean'],
+    // An undeclared `x` is not a list, so `\\bar{x}` is its conjugate (CE-2512).
+    ['a conjugate', '\\bar{x}\\coloneq 5', 'Conjugate'],
     ['a time derivative', '\\dot{x}\\coloneq 5', 'D'],
     ["a derivative head", "f'(x)\\coloneq 5", 'Apply'],
     // A library name in the source.

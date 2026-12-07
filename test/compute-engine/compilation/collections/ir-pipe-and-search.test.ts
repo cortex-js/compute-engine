@@ -169,8 +169,8 @@ describe('IR: Pipe', () => {
 
   // prettier-ignore
   test.each([
-    ['a stage that is not applicable here (a free slot in a call)', ['Pipe', 'L', ['Map', ['Multiply', '_', 2]]], /Pipe of a stage that is not/],
-    ['a composition', ['Pipe', 'x', ['Compose', 'Sin', 'Cos']], /Pipe of a stage that is not/],
+    ['a stage that is not applicable here (a free slot in a call)', ['Pipe', 'L', ['Map', ['Multiply', '_', 2]]], /`Pipe` of a stage that is not/],
+    ['a composition', ['Pipe', 'x', ['Compose', 'Sin', 'Cos']], /`Pipe` of a stage that is not/],
   ])('declines %s', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -262,7 +262,7 @@ describe('IR: Any, All, Contains and IndexOf', () => {
 
   test('GLSL and the interval mode decline them', () => {
     expect(failure(() => js(['Contains', 'L3', 'x'], { to: 'glsl' }))).toMatch(
-      /the region filter/
+      /the region `filter`/
     );
     expect(
       failure(() => js(['Any', ['Greater', 'L3', 0]], { to: 'interval-js' }))
@@ -380,8 +380,8 @@ describe('IR: Sort by a key or a comparator', () => {
 
   // prettier-ignore
   test.each([
-    ['a variadic operator (the interpreter reads its signature)', ['Sort', 'L', 'Max'], /Sort by a variadic operator/],
-    ['a comparator with an effect', ['Sort', 'L', lambda(['Less', 'a', ['Multiply', 'b', ['Random']]], 'a', 'b')], /Sort by a comparator with an effect/],
+    ['a variadic operator (the interpreter reads its signature)', ['Sort', 'L', 'Max'], /`Sort` by a variadic operator/],
+    ['a comparator with an effect', ['Sort', 'L', lambda(['Less', 'a', ['Multiply', 'b', ['Random']]], 'a', 'b')], /`Sort` by a comparator with an effect/],
   ])('declines %s', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -405,7 +405,7 @@ describe('the forms the interpreter reads another way decline', () => {
     // The interpreter calls `Floor(a, b)` as a comparator: `Floor` has an
     // optional second parameter.
     for (const g of ['Floor', 'Round', 'Ln'])
-      expect(failure(() => js(['Sort', 'L', g]))).toMatch(/Sort by a function/);
+      expect(failure(() => js(['Sort', 'L', g]))).toMatch(/`Sort` by a function/);
   });
 
   test('Contains and IndexOf of a value the interpreter holds exactly', () => {

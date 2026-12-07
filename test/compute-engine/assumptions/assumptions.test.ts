@@ -283,7 +283,7 @@ describe('ASSUMPTION-BASED SIMPLIFICATION', () => {
 
   test('sqrt(x^2) returns |x| without assumptions', () => {
     const ce = new ComputeEngine();
-    expect(ce.parse('\\sqrt{x^2}').simplify().latex).toBe('\\vert x\\vert');
+    expect(ce.parse('\\sqrt{x^2}').simplify().latex).toBe('\\left|x\\right|');
   });
 
   test('|x| simplifies to x when x > 0', () => {
@@ -354,7 +354,7 @@ describe('ASSUMPTION-BASED SIMPLIFICATION', () => {
 
     const ce2 = new ComputeEngine();
     // x should have unknown sign in ce2
-    expect(ce2.parse('\\sqrt{x^2}').simplify().latex).toBe('\\vert x\\vert');
+    expect(ce2.parse('\\sqrt{x^2}').simplify().latex).toBe('\\left|x\\right|');
     expect(ce2.expr('x').isPositive).toBe(undefined);
   });
 });
