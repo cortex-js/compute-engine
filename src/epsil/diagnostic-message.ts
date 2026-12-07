@@ -145,6 +145,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `Each element of a destructuring pattern must be a name, \`_\` to skip the position, or a nested pattern \`(…)\`. To compare with a value, write a \`match\` expression`;
     case 'default-value-invalid':
       return `Invalid default value: ${args[0]}`;
+    case 'pattern-too-short':
+      return `A destructuring pattern must have at least two elements, as in \`(a, b)\`. To bind the whole value, write one name without parentheses`;
     case 'pattern-element-annotation':
       return `An element of a destructuring pattern cannot have a type. Remove the annotation, as in \`((p, q)) => …\`, or give the tuple one parameter name and take it apart in the body`;
     case 'range-pattern-bounds':

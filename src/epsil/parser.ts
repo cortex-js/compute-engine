@@ -2049,9 +2049,13 @@ export class Parser {
   ): MathJsonExpression | null {
     const open = this.advance(); // '('
     const elements: MathJsonExpression[] = [];
+    // The number of elements written, with the nested patterns that have an
+    // error, so that `((a), b)` is not reported as too short.
+    let count = 0;
     let ok = true;
     if (!this.check('CLOSE_PAREN')) {
       for (;;) {
+        count += 1;
         if (this.current.type === 'OPEN_PAREN') {
           const nested = this.parseDeclarationPattern(names);
           if (nested === null) ok = false;
@@ -2092,8 +2096,8 @@ export class Parser {
       this.error(['closing-bracket-expected', ')'], open.start, open.end);
       return null;
     }
-    if (elements.length < 2) {
-      this.error(['symbol-expected'], open.start, end);
+    if (count < 2) {
+      this.error(['pattern-too-short'], open.start, end);
       return null;
     }
     if (!ok) return null;
@@ -9817,8 +9821,9 @@ export class Parser {
 
   /** The parenthesized qualified field name `( Protocol . name )`, positioned
    * just after the `(` (P6). Anything that is not exactly SYMBOL `.` SYMBOL
-   * `)` takes the same `symbol-expected` recovery an ordinary bad field name
-   * does. */
+   * `)` takes the recovery of an ordinary bad field name, with the code of
+   * the token that is missing: `symbol-expected` for a name,
+   * `literal-expected` for the `.`, `closing-bracket-expected` for the `)`. */
   private parseQualifiedField(
     base: MathJsonExpression,
     start: number
@@ -9835,21 +9840,53 @@ export class Parser {
       return tok.type === 'VERBATIM_SYMBOL' ? (tok.value ?? '') : tok.text;
     };
 
-    this.advance(); // '('
+    /** After a diagnostic, skip the rest of the parentheses on the line, and
+     * their `)`, so that the enclosing construct (a statement, the argument
+     * list of a call) does not report the same tokens again. A closer of
+     * another bracket, a `;`, a line break or the end of the input stops the
+     * skip: the parentheses are not closed, and what follows belongs to the
+     * enclosing construct. */
+    const recover = (): MathJsonExpression => {
+      // The closers that the skipped tokens expect, the `)` of the field
+      // first. A closer that is not the last one expected belongs to an
+      // enclosing construct (the `}` of `do { p.(P [ }`), and is left to it.
+      const expected: TokenType[] = ['CLOSE_PAREN'];
+      for (;;) {
+        const t = this.current;
+        if (t.type === 'EOF' || t.precededByLinebreak) return base;
+        if (t.type === 'SEMICOLON' && expected.length === 1) return base;
+        if (isCloseToken(t.type)) {
+          if (t.type !== expected[expected.length - 1]) return base;
+          expected.pop();
+          this.advance();
+          if (expected.length === 0) return base;
+          continue;
+        }
+        const closer = closerOf(t.type);
+        if (closer !== undefined) expected.push(closer);
+        this.advance();
+      }
+    };
+
+    const open = this.advance(); // '('
     const protocol = symbolName();
-    if (protocol === null) return base;
+    if (protocol === null) return recover();
     const dot = this.current;
     if (dot.type !== 'OPERATOR' || dot.text !== '.') {
-      this.error(['symbol-expected'], dot.start, dot.end);
-      return base;
+      this.error(['literal-expected', '.'], dot.start, dot.end);
+      return recover();
     }
     this.advance(); // '.'
     const name = symbolName();
-    if (name === null) return base;
+    if (name === null) return recover();
     const close = this.current;
     if (close.type !== 'CLOSE_PAREN') {
-      this.error(['symbol-expected'], close.start, close.end);
-      return base;
+      // At the end of the input the `(` is unclosed, and the diagnostic is at
+      // it, as for every unclosed bracket. Before another token it is at
+      // that token.
+      const at = close.type === 'EOF' ? open : close;
+      this.error(['closing-bracket-expected', ')'], at.start, at.end);
+      return recover();
     }
     const end = close.end;
     this.advance(); // ')'

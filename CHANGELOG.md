@@ -17,6 +17,20 @@
   ordinary parameter of such a function cannot be declared `broadcastable<T>`
   (the error `hold-unsupported`): its calls take every argument whole.
 
+### Behavior Changes
+
+- **Epsil: three parse errors name what is missing** (CE-2466). They gave
+  `symbol-expected` ("Expected a name") where a name was not what was missing:
+  - a destructuring pattern with fewer than two elements, `let (a) = (1, 2)` or
+    `for (a) in xs`, is the new error `pattern-too-short`: "A destructuring
+    pattern must have at least two elements, as in `(a, b)`";
+  - `v.(P q)` is "Expected `.`" (`literal-expected`);
+  - `v.(P.q r)` is "Expected closing bracket `)`" (`closing-bracket-expected`),
+    on `r`.
+
+  In the argument of a call, `f(v.(P q))`, the error is also the only one: the
+  `,` that the argument list expected is no longer reported.
+
 ### Resolved Issues
 
 - **The messages about mutable arrays and colours write their types between

@@ -58,6 +58,8 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     ['function f', ['opening-bracket-expected']],
     ['let', ['symbol-expected']],
     ['a.', ['symbol-expected']],
+    ['v.(P', ['literal-expected']],
+    ['v.(P.q', ['closing-bracket-expected']],
     ['x if c', ['conditional-else-expected']],
     ['if let x', ['if-let-equal-expected']],
     ['while let x', ['while-let-equal-expected']],
@@ -100,7 +102,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     // A line break ended the string.
     ['let s = "abc\n', ['string-literal-closing-delimiter-expected']],
     // The pattern is closed.
-    ['let ()', ['symbol-expected']],
+    ['let ()', ['pattern-too-short']],
     ['x @', ['unexpected-symbol']],
     // An infix operator where an operand starts.
     ['let a = *', ['expression-expected']],
