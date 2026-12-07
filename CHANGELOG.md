@@ -174,6 +174,16 @@
 
 ### Resolved Issues
 
+- **Adding a term to a sum keeps the exact coefficients of the sum**
+  (CE-1287). When a sum had an exact coefficient and a float coefficient with
+  an integer value, `add()` of that sum and another term turned the exact
+  coefficient into a float. With
+  `s = ce.expr(['Add', ['Multiply', 6, 'x'], ['Multiply', {num: '4.0'}, 'y']])`,
+  `s.add(ce.expr('z'))` gave `6.0x + 4.0y + z`. It now gives
+  `6x + 4.0y + z`, as the evaluation of the three terms in one `Add` does.
+  The sum is also no longer factored before its terms are added, so the
+  derivative of a deeply nested radical takes less time.
+
 - **`\operatorname{stddev}(…)` is the standard deviation** (CE-2577).
   `ce.parse('\\operatorname{stddev}([1, 2, 3, 4])')` gave the unknown function
   `StandarDeviation`, which no evaluation reduced. It is now

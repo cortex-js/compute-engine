@@ -1338,7 +1338,15 @@ export class Terms {
         return;
       }
 
-      const [coef, rest] = exactSplit(ce, term);
+      // A term that is a sum is not split: `_add()` adds its terms one by
+      // one, and splits each of them. The split of the whole sum
+      // (`toNumericValue()`) factors it, which costs as much as the sum is
+      // large, and its common factor is a float when one coefficient is a
+      // float with an integer value: `(6x + 4.0y) + z` became
+      // `6.0x + 4.0y + z`.
+      const [coef, rest] = isFunction(term, 'Add')
+        ? [ce._numericValue(1), term]
+        : exactSplit(ce, term);
       // An infinite coefficient absorbs the sum only when the sign of the
       // term is known: a pure `±∞`, or `±∞·c` with a `c` of decided sign,
       // which can flip it. With a `c` of unknown sign the term stays in the
