@@ -163,10 +163,6 @@ The rest of the program was parsed as if the Epsil spelling were there, so any o
 
 Write two statements, \`b := 5; a := b\`, or \`a := (b == 5)\` if the comparison was the intent.`,
 
-  'assign-in-condition': `Inside a condition, \`:=\` assigns — and the assigned value, not a comparison, becomes the test: \`if flag := true { … }\` sets flag and then tests \`true\`.
-
-Use \`==\` to compare, or perform the assignment on its own line before the condition. (A bare \`=\` in a condition already compares, so only an explicit \`:=\` reaches this diagnostic.)`,
-
   'floor-division-comment': `\`//\` starts a line comment, not floor division — everything after it on the line is ignored, which silently truncates an expression like \`a // b\`.
 
 Use \`Floor(a / b)\` for the integer quotient.`,
@@ -326,7 +322,9 @@ An inner loop of the body can use \`break\` and \`continue\`: they leave or skip
 
 To add to a variable in each pass, use the statement form: \`parallel for x in xs { s += f(x) }\`. The body of the comprehension can declare and change its own locals in a \`do { … }\` block.`,
 
-  'assignment-in-operand': `An assignment is a statement, not a value. In \`f(a := 2)\` and in \`x = (a := 2) + 1\` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: \`a := 2; f(a)\`. The compound assignment \`+=\` is an assignment too: write \`s += 1; f(s)\`, not \`f(s += 1)\`.`,
+  'assignment-in-operand': `An assignment is a statement, not a value. In \`f(a := 2)\` and in \`x = (a := 2) + 1\` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: \`a := 2; f(a)\`. The compound assignment \`+=\` is an assignment too: write \`s += 1; f(s)\`, not \`f(s += 1)\`.
+
+The condition of an \`if\` or a \`while\` and a guard are operands too: \`if flag := true { … }\` does not assign. Write \`==\` to compare, \`if flag == true { … }\`, or assign in a statement before the condition.`,
 
   'held-argument-writes-caller-local': `The argument of a call of a hold function changes a variable of the calling function: \`id(do { q = q + 1; q })\` in a function with the local \`q\`. The body of a hold function evaluates its argument where it reads the parameter, outside the calling function, so the change cannot reach the variable. The call is this error, also when the body does not read the parameter.
 

@@ -80,6 +80,14 @@
   there was `NaN`; it is now `0`, with the factor reduced to
   `1/√(cosh(x) + 1)`.
 
+- **Epsil: an assignment in the condition of an `if`, a `while` or
+  `a if c else b`, or in a guard, gives one diagnostic** (CE-2464).
+  `if flag := true { … }` gave the warning `assign-in-condition`, which said
+  that the assigned value is the test, and the error `assignment-in-operand`.
+  The assignment does not happen: an assignment is a statement, not a value.
+  The warning `assign-in-condition` is removed, and the sentence of the error
+  says to write `==` to compare in a condition.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes

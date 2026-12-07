@@ -4870,7 +4870,7 @@ export function describeError(error: MathJsonExpression): string {
       detail =
         payload.length === 0
           ? 'an assignment is a statement, not a value'
-          : `the assignment of \`${payload[0]}\` is a statement, not a value: assign \`${payload[0]}\` in a statement of its own before the expression`;
+          : `the assignment of \`${payload[0]}\` is a statement, not a value: assign \`${payload[0]}\` in a statement of its own before the expression; in a condition, write \`==\` to compare`;
       break;
     case 'assignment-type-mismatch':
       // Payload: [name, local type, value type].

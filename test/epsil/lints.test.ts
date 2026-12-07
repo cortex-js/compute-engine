@@ -75,31 +75,17 @@ describe('positional `=`', () => {
     expect(validEpsil('x := 5')).toStrictEqual(['Assign', 'x', 5]);
   });
 
-  test('`:=` in a condition warns — the assigned VALUE becomes the test', () => {
-    // Positional `=` closed the implicit form of this trap; `:=` is
-    // unconditional, so the explicit spelling still reaches a condition.
-    // `if flag := true { … }` takes the branch and assigns, with no type error
-    // to catch it, which is what makes a boolean assignment the sharp case.
+  test('`:=` in a condition parses, with no diagnostic of the parser', () => {
+    // `:=` always assigns, so it can be written in a condition. The static
+    // check refuses it there, as in every other operand (next test).
     for (const src of [
       'if i := 5 { 1 } else { 2 }',
       'if flag := true { 1 }',
       'while i := 5 { }',
       '1 if (flag := true) else 2',
-    ])
-      expect([src, parseCodes(src)]).toEqual([src, ['assign-in-condition']]);
-
-    // It is a WARNING: `:=` is the deliberate spelling, and the program parses.
-    const [, diags] = parseEpsil('if flag := true { 1 }');
-    expect(diags.map((d) => d.severity)).toEqual(['warning']);
-  });
-
-  test('…but only where a value is consumed AS a boolean', () => {
-    // A bare `=` in a condition is already `Equal`, so there is nothing to
-    // warn about; and an argument or element is odd but unambiguous.
-    for (const src of [
+      'match x { y if flag := true => 1 }',
       'if i = 5 { 1 } else { 2 }',
       'if i == 5 { 1 } else { 2 }',
-      'if (i := 5) == 5 { 1 }',
       'f(a := 1)',
       '[a := 1]',
       'i := 5',
@@ -107,12 +93,30 @@ describe('positional `=`', () => {
       expect([src, parseCodes(src)]).toEqual([src, []]);
   });
 
-  test('a match GUARD is a condition too', () => {
-    // A guard consumes its value as a boolean exactly like `if`/`while`.
-    expect(parseCodes('match x { y if flag := true => 1 }')).toEqual([
-      'assign-in-condition',
-    ]);
-    expect(parseCodes('match x { y if flag == true => 1 }')).toEqual([]);
+  test('`:=` in a condition or a guard is one error, `assignment-in-operand`', () => {
+    // An assignment is a statement, not a value: the condition of an `if` or a
+    // `while`, a ternary condition and a match guard are operands. The
+    // assignment does not happen, and the program gets one diagnostic.
+    for (const src of [
+      'let flag = false\nif flag := true { print(1) }\nflag',
+      'let flag = false\nwhile flag := false { }\nflag',
+      'let flag = false\n1 if (flag := true) else 2',
+      'let flag = false\nmatch 3 { _ if flag := true => 1; _ => 2 }',
+    ]) {
+      const diagnostics = executeEpsil(new ComputeEngine(), src).diagnostics;
+      expect([src, diagnostics.map((d) => [d.severity, d.code])]).toEqual([
+        src,
+        [['error', 'assignment-in-operand']],
+      ]);
+    }
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let flag = false\nif flag := true { 1 }\nflag'
+    );
+    expect(r.value.json).toBe('False');
+    expect(String((r.diagnostics[0].message as unknown[])[1])).toContain(
+      'in a condition, write `==` to compare'
+    );
   });
 
   test('the target must be a WRITTEN name, not one a fold produced', () => {

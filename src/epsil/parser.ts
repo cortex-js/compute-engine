@@ -4068,7 +4068,6 @@ export class Parser {
       this.error(['expression-expected'], this.current.start, this.current.end);
       return null;
     }
-    this.checkConditionAssign(cond);
     if (!this.check('OPEN_BRACE')) {
       // `if cond else …` — no `{` and a dangling `else`: this is a
       // conditional-expression TAIL (`value if cond else other`) whose `if`
@@ -4354,7 +4353,6 @@ export class Parser {
       this.error(['expression-expected'], this.current.start, this.current.end);
       return null;
     }
-    this.checkConditionAssign(cond);
     if (!this.check('OPEN_BRACE')) {
       this.error(
         ['opening-bracket-expected', '{'],
@@ -4661,7 +4659,6 @@ export class Parser {
           );
           return null;
         }
-        this.checkConditionAssign(guard);
         clause.push(guard);
         end = this.outerEnd(guard) ?? this.previousEnd();
       }
@@ -4929,9 +4926,6 @@ export class Parser {
         );
         return null;
       }
-      // A match guard is a boolean consumer, exactly like an `if`/`while`
-      // condition — an assignment here is the same trap.
-      this.checkConditionAssign(explicitGuard);
     }
 
     return { pattern, typeGuards, explicitGuard };
@@ -8024,7 +8018,6 @@ export class Parser {
       this.error(['expression-expected'], this.current.start, this.current.end);
       return null;
     }
-    this.checkConditionAssign(cond);
 
     if (!(this.check('SYMBOL') && this.current.text === 'else')) {
       // `k in xs if cond` as an argument of a call is an indexing set with a
@@ -8997,32 +8990,6 @@ export class Parser {
     const text = this.source.slice(start, end);
     if (LITERAL_WORDS.has(text))
       this.error(['reserved-word', text], start, end);
-  }
-
-  /**
-   * `if flag := true { … }` assigns and then uses the assigned value as the
-   * test. Positional `=` closed the IMPLICIT form of this trap — a bare `=` in
-   * a condition is now `Equal` — but `:=` is unconditional, so the explicit
-   * spelling still reaches here.
-   *
-   * A WARNING, not an error: `:=` is the deliberate assignment spelling, and
-   * refusing it in a position where the author typed it on purpose would
-   * repeat the mistake positional `=` was adopted to fix. Epsil has no
-   * `if init; cond` form, so the assigned value really is the test — which is
-   * what makes it worth remarking on.
-   *
-   * Scoped to the two positions that consume a value AS a boolean (an
-   * `if`/`while` condition, including the `a if c else b` ternary). A call
-   * argument or a collection element — `f(a := 1)`, `[a := 1]` — is odd but
-   * unambiguous, and the type system already handles it.
-   */
-  private checkConditionAssign(cond: MathJsonExpression): void {
-    if (operator(cond) !== 'Assign') return;
-    const start = this.localStart(cond);
-    const end = this.localEnd(cond);
-    if (start === undefined || start === null) return;
-    if (end === undefined || end === null) return;
-    this.error(['assign-in-condition'], start, end, 'warning');
   }
 
   /**

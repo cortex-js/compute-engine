@@ -108,8 +108,6 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported yet. Remove \`export\`: for now, every program can use it without an import`;
     case 'control-outside-loop':
       return `\`${args[0]}\` is valid only in the body of a \`while\` or \`for\` loop, and not in a function inside that body`;
-    case 'assign-in-condition':
-      return `\`:=\` cannot be used in a condition. Write \`==\` to compare, or assign in a statement before the condition`;
     case 'chained-assignment':
       return `Two assignments cannot be chained. Write two statements, \`b := 5; a := b\`, or \`a := (b == 5)\` to compare`;
     case 'add-to-target':

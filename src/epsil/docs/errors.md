@@ -210,12 +210,6 @@ An assignment is a statement, not a value, so assignments do not chain. In `a = 
 
 Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was the intent.
 
-## `assign-in-condition`
-
-Inside a condition, `:=` assigns — and the assigned value, not a comparison, becomes the test: `if flag := true { … }` sets flag and then tests `true`.
-
-Use `==` to compare, or perform the assignment on its own line before the condition. (A bare `=` in a condition already compares, so only an explicit `:=` reaches this diagnostic.)
-
 ## `floor-division-comment`
 
 `//` starts a line comment, not floor division — everything after it on the line is ignored, which silently truncates an expression like `a // b`.
@@ -459,6 +453,8 @@ To add to a variable in each pass, use the statement form: `parallel for x in xs
 ## `assignment-in-operand`
 
 An assignment is a statement, not a value. In `f(a := 2)` and in `x = (a := 2) + 1` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: `a := 2; f(a)`. The compound assignment `+=` is an assignment too: write `s += 1; f(s)`, not `f(s += 1)`.
+
+The condition of an `if` or a `while` and a guard are operands too: `if flag := true { … }` does not assign. Write `==` to compare, `if flag == true { … }`, or assign in a statement before the condition.
 
 ## `held-argument-writes-caller-local`
 
