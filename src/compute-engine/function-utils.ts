@@ -10300,6 +10300,9 @@ function makeLambda(
     // only some arguments: the positions of the kept parameters are not
     // those of the literal.
     const keptHeld: boolean[] = [];
+    // The written argument behind each kept argument
+    // (`ApplyOptions.exactSources`), at the position of that argument.
+    const keptSources: (Expression | undefined)[] = [];
     for (let i = 0; i < params.length; i++) {
       const name = functionLiteralParameterName(params[i]);
       const arg = args[i];
@@ -10337,7 +10340,10 @@ function makeLambda(
       }
       keptParams.push(params[i]);
       keptHeld.push(held);
-      if (arg !== undefined) keptArgs.push(arg);
+      if (arg !== undefined) {
+        keptArgs.push(arg);
+        keptSources.push(options.exactSources?.[i]);
+      }
     }
     if (Object.keys(substitutions).length === 0)
       return invoke(args, { ...options, bindParameters: undefined });
@@ -10458,13 +10464,31 @@ function makeLambda(
       }
     );
     const reduced = ce.function('Function', [newBody, ...keptParams]);
-    return apply(reduced, keptArgs, {
+    const result = apply(reduced, keptArgs, {
       ...options,
       bindParameters: undefined,
+      exactSources:
+        options.exactSources !== undefined ? keptSources : undefined,
       ...(Array.isArray(options.holdArguments)
         ? { holdArguments: keptHeld.includes(true) ? keptHeld : false }
         : {}),
     });
+    // An application of the reduced literal that waits on an ordinary
+    // argument is an application of this literal to the arguments as the
+    // caller gave them, so that the caller's `declined` answer (the named
+    // call, `selectClause()` in multi-clause.ts) takes its place, rather than
+    // an `Apply` of the reduced literal with the held body substituted.
+    const undecided = (value: Expression | undefined) => {
+      if (!isUndecidedLiteralApplication(value, reduced)) return value;
+      const whole = ce._fn('Apply', [fnExpr, ...args]);
+      UNDECIDED_APPLICATIONS.add(whole);
+      return whole;
+    };
+    if (isThenable(result))
+      return (result as unknown as Promise<Expression | undefined>).then(
+        undecided
+      ) as unknown as Expression;
+    return undecided(result);
   };
 
   // The element function of a lazy `Map` under `.N()` is a literal whose

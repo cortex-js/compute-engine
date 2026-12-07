@@ -13,7 +13,9 @@
   of the wrong type, `let o = {title -> 5}; plot(x => x^2, o)`, gave the
   record unchanged and is the `incompatible-type` error when the call runs.
   In MathJSON, `DefineFunction` carries the names of the held parameters:
-  `{hold: ["series"]}`. The `hold` prefix still holds every parameter.
+  `{hold: ["series"]}`. The `hold` prefix still holds every parameter. An
+  ordinary parameter of such a function cannot be declared `broadcastable<T>`
+  (the error `hold-unsupported`): its calls take every argument whole.
 
 ### Resolved Issues
 

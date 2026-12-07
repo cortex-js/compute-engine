@@ -1882,7 +1882,17 @@ export function serializeEpsil(
         symbol(name) !== null &&
         rhs !== null &&
         operator(rhs) === 'Function' &&
-        paramsAreSpellable(operands(rhs).slice(1))
+        paramsAreSpellable(operands(rhs).slice(1)) &&
+        // A held rest parameter has no spelling: the parser reads a `hold`
+        // marker only before a name, not before `...xs`.
+        !operands(rhs)
+          .slice(1)
+          .some(
+            (p) =>
+              operator(p) === 'Spread' &&
+              Array.isArray(attrs?.hold) &&
+              attrs.hold.includes(symbol(operand(p, 1)) ?? '')
+          )
       ) {
         const def = serializeNamedDef(name, rhs, attrs ?? {});
         // The doc comment is re-emitted as `///` lines above the definition

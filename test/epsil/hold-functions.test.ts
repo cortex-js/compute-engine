@@ -625,6 +625,43 @@ describe('hold: a held parameter', () => {
     );
   });
 
+  test('the default description of a function with a held parameter', () => {
+    const { ce, run } = fresh();
+    run('f(hold e, n) = n; hold g(e) = e');
+    expect(ce.lookupDefinition('f')?.operator?.description).toBe(
+      'Hold function (held arguments are bound unevaluated)'
+    );
+    expect(ce.lookupDefinition('g')?.operator?.description).toBe(
+      'Hold function (arguments are bound unevaluated)'
+    );
+  });
+
+  test('under N, an ordinary argument is read exactly near a jump', () => {
+    const { value } = fresh();
+    // The float of `(25! - 1)/24!` is 25; the exact value is just under 25.
+    expect(
+      value('f(hold e, x: real) = Floor(x); N(f(0, (25! - 1)/24!))')
+    ).toEqual({ num: '24.0' });
+    expect(
+      value(
+        'function h(hold e, bind i, x: real) { Floor(x) }; N(h(k, k, (25! - 1)/24!))'
+      )
+    ).toEqual({ num: '24.0' });
+  });
+
+  test('an ordinary parameter cannot be broadcastable', () => {
+    const { run } = fresh();
+    const diags = run(
+      'f(hold e, n: broadcastable<integer>) = Head(n); f(x + 1, [1, 2])'
+    ).diagnostics;
+    expect(diags.map((d) => d.message.at(-1))).toEqual(['hold-unsupported']);
+    // A function with no held parameter maps.
+    const { value } = fresh();
+    expect(
+      value('g(e, n: broadcastable<integer>) = Head(n); g(x + 1, [1, 2])')
+    ).toEqual(['List', 'Integer', 'Integer']);
+  });
+
   test('a function with a held parameter in a block', () => {
     const { value } = fresh();
     expect(
@@ -657,6 +694,19 @@ describe('hold: a held parameter', () => {
     expect(call.json).toEqual(['f', ['Add', 'a', 1], 'u']);
     ce.assign('u', 2);
     expect(call.evaluate().json).toEqual(['List', 'Add', 4]);
+  });
+
+  test('with `bind`, a call that waits on an ordinary argument is the named call', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    executeEpsil(
+      ce,
+      'function mySum(hold body, bind i, n: integer) { Sum(body, i, 1, n) }'
+    );
+    const call = ce.box(['mySum', ['Power', 'k', 2], 'k', 'u']).evaluate();
+    expect(call.json).toEqual(['mySum', ['Power', 'k', 2], 'k', 'u']);
+    ce.assign('u', 3);
+    expect(call.evaluate().json).toBe(14);
   });
 
   test('`{hold: False}` holds nothing', () => {
@@ -698,6 +748,31 @@ describe('hold: a held parameter', () => {
         { dict: { hold: ['e'] } },
       ])
     ).toBe('f(hold e, n) = e');
+  });
+
+  test('a held rest parameter has no marker: the call form round-trips', () => {
+    const def = [
+      'DefineFunction',
+      'f',
+      ['Function', 'n', 'n', ['Spread', 'xs']],
+      { dict: { hold: ['xs'] } },
+    ] as const;
+    const text = serializeEpsil(def as never);
+    expect(text).toBe('DefineFunction(f, (n, ...xs) => n, {"hold" -> ["xs"]})');
+    const [expr, diags] = parseEpsil(text);
+    expect(diags).toHaveLength(0);
+    const json = JSON.parse(
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
+    );
+    expect(json.fn[3].fn).toEqual([
+      'Dictionary',
+      {
+        fn: ['KeyValuePair', { str: 'hold' }, { fn: ['List', { str: 'xs' }] }],
+      },
+    ]);
+    expect(serializeEpsil(expr)).toBe(text);
   });
 
   test('box route: a list of held names, and a name that is not a parameter', () => {

@@ -470,11 +470,13 @@ plot(a + 1, o)
 ```
 
 The held parameters follow the rules of this section, and the function is a
-hold function: it is single-clause and has no literal parameter. A `bind`
-parameter needs the prefix or at least one `hold` parameter. A `hold` marker
-on every parameter is the same as the prefix; with the prefix, a marker
-changes nothing. `DefineFunction` carries the names of the held parameters
-as the attribute `{hold: ["series"]}`.
+hold function: it is single-clause and has no literal parameter. Its calls
+take every argument whole, so an ordinary parameter cannot be declared
+`broadcastable<T>`: `f(hold e, n: broadcastable<integer>) = n` is the error
+`hold-unsupported`. A `bind` parameter needs the prefix or at least one
+`hold` parameter. A `hold` marker on every parameter is the same as the
+prefix; with the prefix, a marker changes nothing. `DefineFunction` carries
+the names of the held parameters as the attribute `{hold: ["series"]}`.
 
 `hold` is a contextual keyword, like `type`: it claims a statement only as
 the prefix of a function definition, and a parameter only when a name follows

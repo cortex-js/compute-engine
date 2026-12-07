@@ -73,7 +73,13 @@ import {
   EffectContractError,
   inferFunctionLiteralEffects,
 } from './boxed-expression/effects-inference.js';
-import { apply, lookup, type ApplyOptions } from './function-utils.js';
+import {
+  apply,
+  exactArgumentSources,
+  lookup,
+  recordsWrittenArguments,
+  type ApplyOptions,
+} from './function-utils.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
 import { copyContextStack } from './boxed-expression/evaluation-epoch.js';
 import { isMintedConstructor } from './type-constructors.js';
@@ -796,6 +802,23 @@ export function defineFunctionClause(
           'invalid-definition-attribute',
           `\`${id}\` has no parameter named \`${h}\` to hold`
         );
+  // A definition that holds only some parameters does not map over a list
+  // argument: its calls take every argument whole. So an ordinary parameter
+  // of it cannot be declared `broadcastable<T>`, which promises the map.
+  if (Array.isArray(attributes.hold) && attributes.hold.length > 0)
+    for (const p of functionLiteralParameters(literal)) {
+      const t = p.type;
+      if (
+        typeof t === 'object' &&
+        t.kind === 'broadcastable' &&
+        !attributes.hold.includes(p.name) &&
+        !bind.includes(p.name)
+      )
+        throw new ClauseDefinitionError(
+          'hold-unsupported',
+          `\`${id}\` has a held parameter, so its parameter \`${p.name}\` cannot be broadcastable: the arguments of a function with a held parameter are not mapped`
+        );
+    }
   if (algebraic.length > 0 && hold)
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
@@ -1548,7 +1571,9 @@ function installClauseList(
     description:
       documented?.attributes?.description ??
       (hold
-        ? 'Hold function (arguments are bound unevaluated)'
+        ? held === true
+          ? 'Hold function (arguments are bound unevaluated)'
+          : 'Hold function (held arguments are bound unevaluated)'
         : `Multi-clause function (${clauses.length} clause${clauses.length === 1 ? '' : 's'})`),
     ...(row !== undefined && !isPureEffectSet(row)
       ? { effects: row }
@@ -1645,7 +1670,7 @@ function selectAndApply(
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
-  options: { numericApproximation?: boolean },
+  options: { numericApproximation?: boolean; expression?: Expression },
   hold: HeldArguments = false,
   attrs: ClauseAttributes = {}
 ): Expression | undefined {
@@ -1747,7 +1772,7 @@ function selectingEvaluate(
 ): NonNullable<OperatorDefinition['evaluate']> {
   const evaluate = (
     ops: ReadonlyArray<Expression>,
-    options: { numericApproximation?: boolean }
+    options: { numericApproximation?: boolean; expression?: Expression }
   ) => selectAndApply(ce, id, clauses, ops, options, hold, attrs);
   Object.defineProperty(evaluate, 'applyAwaiting', {
     value: (xs: ReadonlyArray<Expression>, options: ApplyOptions) => {
@@ -1796,7 +1821,7 @@ function selectClause(
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
-  options: { numericApproximation?: boolean },
+  options: { numericApproximation?: boolean; expression?: Expression },
   hold: HeldArguments,
   attrs: ClauseAttributes
 ): ClauseChoice {
@@ -1858,6 +1883,34 @@ function selectClause(
           hold.map((h) => !h)
         ) as FunctionSignature)
       : clauses[0].signature;
+    // Under `.N()`, the written operands of the parameters that are not held
+    // are recorded behind their activations, as for a function with no held
+    // parameter (`exactSources` in boxed-operator-definition.ts), so that a
+    // jump in the body reads the exact value of its operand: with
+    // `f(hold e, x: real) = Floor(x)`, `f(0, (25! − 1)/24!).N()` is 24, not
+    // the 25 of the float. A held operand is not recorded: it is bound as
+    // written, and the caller does not evaluate it, so it is not one of the
+    // arguments whose effects `exactArgumentSources()` weighs. A rest
+    // parameter's flag is the last one.
+    const written = options.expression;
+    let exactSources: (Expression | undefined)[] | undefined;
+    if (
+      Array.isArray(hold) &&
+      written !== undefined &&
+      isFunction(written) &&
+      written.nops === ops.length &&
+      recordsWrittenArguments(ce, options.numericApproximation)
+    ) {
+      const isHeld = (i: number) => hold[Math.min(i, hold.length - 1)];
+      const recorded = exactArgumentSources(
+        ce,
+        written.ops.filter((_, i) => !isHeld(i))
+      );
+      let k = 0;
+      exactSources = written.ops.map((_, i) =>
+        isHeld(i) ? undefined : recorded[k++]
+      );
+    }
     if (
       armAdmission(ops, admissionSignature, /* relaxUnheldError */ true) !==
       'refute'
@@ -1868,6 +1921,7 @@ function selectClause(
         ops,
         options: {
           numericApproximation: options.numericApproximation,
+          ...(exactSources !== undefined ? { exactSources } : {}),
           ...(hold ? { holdArguments: hold } : {}),
           ...(hold && attrs.bind !== undefined && attrs.bind.length > 0
             ? { bindParameters: attrs.bind }
