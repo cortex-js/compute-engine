@@ -977,12 +977,26 @@ export class _Parser implements Parser {
 
   /** @internal See {@link Parser._atInfixInReversedInterval}. */
   _atInfixInReversedInterval(): boolean {
-    if (this._reversedIntervalDepth === 0) return false;
+    // Only at the level of the body itself: inside a group or an enclosure
+    // nested in the body (`x_{v[\cdot]}`), the bracket cannot close the
+    // interval.
+    if (
+      this._reversedIntervalDepth === 0 ||
+      this._boundaries.length !== this._reversedIntervalBodyLevel
+    )
+      return false;
     const start = this.index;
     this.skipSpace();
+    // A token that can also start an expression (`\ldots`, a prefix `-`, an
+    // opening `|`) is read as the start of the index, not as an operator
+    // after the interval.
     const result =
       this.peekDefinitions('infix').length > 0 &&
-      this.peekDefinitions('prefix').length === 0;
+      this.peekDefinitions('prefix').length === 0 &&
+      this.peekDefinitions('expression').length === 0 &&
+      this.peekDefinitions('symbol').length === 0 &&
+      this.peekDefinitions('function').length === 0 &&
+      !this._dictionary.matchfixByOpen.has(this.peek);
     this.index = start;
     return result;
   }
@@ -1029,6 +1043,11 @@ export class _Parser implements Parser {
   // its two endpoints (no inner `]`), so forbidding re-entry caps the nesting
   // at depth 1 without rejecting any valid interval. See parseEnclosure.
   private _reversedIntervalDepth = 0;
+
+  // The length of `_boundaries` when the body of the innermost reversed
+  // interval started, or -1 outside such a body. A longer stack means that
+  // the parser is inside a group or an enclosure nested in the body.
+  private _reversedIntervalBodyLevel = -1;
 
   // A run of two or more letters that `tryParseBareRun()` left to the
   // per-letter path, so that `parsePrimary()` can report it as a
@@ -3417,6 +3436,7 @@ export class _Parser implements Parser {
       this.objectId(until.condition),
       this._boundaryBarrier,
       this._reversedIntervalDepth,
+      this._reversedIntervalBodyLevel,
       this._quantifierScopeDepth,
       this._authoredNothingEnd,
       this.objectId(this._visualSpaceStops),
@@ -3891,6 +3911,26 @@ export class _Parser implements Parser {
   }
 
   /**
+   * Parse the body of an enclosure. In the body of a reversed interval,
+   * record its depth and its level in `_boundaries`, which
+   * `_atInfixInReversedInterval()` reads.
+   */
+  private parseEnclosureBody(
+    isReversedInterval: boolean
+  ): MathJsonExpression | null {
+    if (!isReversedInterval) return this.parseExpression();
+    const savedLevel = this._reversedIntervalBodyLevel;
+    this._reversedIntervalDepth += 1;
+    this._reversedIntervalBodyLevel = this._boundaries.length;
+    try {
+      return this.parseExpression();
+    } finally {
+      this._reversedIntervalDepth -= 1;
+      this._reversedIntervalBodyLevel = savedLevel;
+    }
+  }
+
+  /**
    * An enclosure is an opening matchfix operator, an optional expression,
    * optionally followed multiple times by a separator and another expression,
    * and finally a closing matching operator.
@@ -4000,9 +4040,7 @@ export class _Parser implements Parser {
       // body is what triggers the re-parse that reads the inner bars as a
       // nested absolute value.
       this.skipVisualSpace();
-      if (isReversedInterval) this._reversedIntervalDepth += 1;
-      let body = this.parseExpression();
-      if (isReversedInterval) this._reversedIntervalDepth -= 1;
+      let body = this.parseEnclosureBody(isReversedInterval);
       // An authored `\mathrm{Nothing}` body is an operand, not an empty body,
       // although both are the symbol `Nothing`: `f(\mathrm{Nothing})` has one
       // argument, `f()` has none.
@@ -4043,13 +4081,11 @@ export class _Parser implements Parser {
         // stays visible.
         const savedBarrier = this._boundaryBarrier;
         this._boundaryBarrier = this._boundaries.length - 1;
-        if (isReversedInterval) this._reversedIntervalDepth += 1;
         try {
-          body = this.parseExpression();
+          body = this.parseEnclosureBody(isReversedInterval);
         } finally {
           this._boundaryBarrier = savedBarrier;
         }
-        if (isReversedInterval) this._reversedIntervalDepth -= 1;
         authoredBody = this.isAuthoredNothing(body, bodyStart);
         this.skipSpace();
         if (!this.matchBoundary()) {
@@ -4077,9 +4113,7 @@ export class _Parser implements Parser {
           this.removeBoundary();
           this.index = bodyStart;
           this.skipSpace();
-          if (isReversedInterval) this._reversedIntervalDepth += 1;
-          body = this.parseExpression();
-          if (isReversedInterval) this._reversedIntervalDepth -= 1;
+          body = this.parseEnclosureBody(isReversedInterval);
           authoredBody = this.isAuthoredNothing(body, bodyStart);
           this.skipSpace();
           if (!this.matchAll(boundary)) {

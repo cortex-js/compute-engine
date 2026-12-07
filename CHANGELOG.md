@@ -66,6 +66,19 @@
 
 ### Resolved Issues
 
+- **An index whose body starts with `\ldots` reads as an index again inside an
+  open interval written with reversed brackets** (CE-2540).
+  `\rbrack 0, v[\ldots]\lbrack` gave a sequence with `unexpected-command`
+  errors; it is again an open interval whose upper bound is
+  `["At", "v", "ContinuationPlaceholder"]`. In a group or parentheses inside
+  the interval, a malformed index keeps its error in the index: in
+  `\rbrack 0, x_{v[\cdot]}\lbrack`, the index of `v` was an
+  `expected-closing-delimiter` error and is again an `At` with an
+  `unexpected-command` error for `\cdot`.
+  `\rbrack a, b\lbrack\cup\rbrack c, d\lbrack` is still the union of two
+  intervals. `\rbrack a, b\lbrack\ldots\rbrack c, d\lbrack` is no longer a
+  `Range` of two intervals.
+
 - **In Epsil, a local annotated with `Self` in the initializer of another local
   of a conformance member no longer makes the call an error** (CE-2473). In
   `type real is Sized { function size(self: real) -> string { let b = if (true) { let s: Self = self; s } else { self }; "ok" } }`,

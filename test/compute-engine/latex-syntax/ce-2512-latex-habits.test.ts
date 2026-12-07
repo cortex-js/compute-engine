@@ -611,6 +611,61 @@ describe('CE-2512 GROUP C', () => {
     ]);
   });
 
+  test('CE-2540: an index in a reversed interval declines only before an operator, at the level of the body', () => {
+    const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
+    const cdotError = [
+      'Error',
+      "'unexpected-command'",
+      ['LatexString', "'\\cdot'"],
+    ];
+    // `\ldots` can start an expression: it is the index.
+    expect(raw('\\rbrack 0, v[\\ldots]\\lbrack')).toEqual([
+      'Interval',
+      ['Open', 0],
+      ['Open', ['At', 'v', 'ContinuationPlaceholder']],
+    ]);
+    expect(
+      raw('\\rbrack 0, v[\\ldots]\\lbrack\\cup\\rbrack 1, 2\\lbrack')
+    ).toEqual([
+      'Union',
+      [
+        'Interval',
+        ['Open', 0],
+        ['Open', ['At', 'v', 'ContinuationPlaceholder']],
+      ],
+      ['Interval', ['Open', 1], ['Open', 2]],
+    ]);
+    // So can an opening bar.
+    expect(raw('\\rbrack 0, v[|x|]\\lbrack')).toEqual([
+      'Interval',
+      ['Open', 0],
+      ['Open', ['At', 'v', ['Abs', 'x']]],
+    ]);
+    // In a group or an enclosure nested in the body, the bracket cannot
+    // close the interval, so a malformed index keeps its error locally.
+    expect(raw('\\rbrack 0, x_{v[\\cdot]}\\lbrack')).toEqual([
+      'Interval',
+      ['Open', 0],
+      ['Open', ['Subscript', 'x', ['At', 'v', cdotError]]],
+    ]);
+    expect(raw('\\rbrack 0, (v[\\cdot])\\lbrack')).toEqual([
+      'Interval',
+      ['Open', 0],
+      ['Open', ['Delimiter', ['At', 'v', cdotError]]],
+    ]);
+    // Two intervals joined by an operator still read as two intervals.
+    expect(raw(']a, b[\\cup]c, d[')).toEqual([
+      'Union',
+      ['Interval', ['Open', 'a'], ['Open', 'b']],
+      ['Interval', ['Open', 'c'], ['Open', 'd']],
+    ]);
+    expect(raw('\\rbrack a, b\\lbrack\\cap\\rbrack c, d\\lbrack')).toEqual([
+      'Intersection',
+      ['Interval', ['Open', 'a'], ['Open', 'b']],
+      ['Interval', ['Open', 'c'], ['Open', 'd']],
+    ]);
+  });
+
   test('the differentialSpaceStyle option', () => {
     const f = ce.parse('\\int \\sin x\\,dx').json;
     expect(writes(f)).toBe('\\int\\!\\sin(x)\\, \\differentialD x');
