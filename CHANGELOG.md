@@ -95,6 +95,15 @@
 
 ### Resolved Issues
 
+- **The type `range` can match a list type with a fixed length** (CE-2528).
+  `ce.type('range').couldMatch('list<integer^3>')` was `false`, although
+  `Range(1, 3)` is the list `[1, 2, 3]`; it is now `true`. The intersection
+  of the two types was `never`, and a membership test against a list type of
+  fixed length could refuse a range of that length. A list type that no
+  non-empty list of positive integers is a value of still does not match
+  `range`: `list<string^3>`, `list<integer^0>` and `list<integer<..0>^3>` give
+  `false`.
+
 - **A number set with a relation and a bound in its superscript reads as the
   set** (CE-2526). `\mathbb{R}^{>0}` was `Power(RealNumbers, Error)`, while
   `\R^{>0}` and `\mathbb{R}_{>0}` were `PositiveNumbers`. Now each of `>`,

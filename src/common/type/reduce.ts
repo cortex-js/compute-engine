@@ -18,6 +18,7 @@ import {
   meetNumericRangeMembers,
   provablyDisjoint,
   meetPrimitiveTypes,
+  rangeSharesValueWithList,
   registerCollectionKindsMeet,
 } from './subtype.js';
 import type {
@@ -698,6 +699,12 @@ function meet2Uncached(a: Type, b: Type): Type | undefined {
     }
     return undefined;
   }
+
+  // `range` and a list type that is not a supertype of it
+  // (`list<integer^3>`): no type spells the ranges of length 3, so a pair
+  // that shares a value is kept as written.
+  const rangeAndList = rangeSharesValueWithList(a, b);
+  if (rangeAndList !== undefined) return rangeAndList ? undefined : 'never';
 
   if (typeof a === 'string' && typeof b === 'string') {
     const maximals = meetPrimitiveTypes(a as PrimitiveType, b as PrimitiveType);
