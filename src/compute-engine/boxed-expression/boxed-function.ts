@@ -11629,7 +11629,8 @@ export class BoxedFunction
             });
           return value;
         },
-        options?.signal
+        options?.signal,
+        (fn) => this.engine.withEvaluationContext(options, fn)
       );
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>

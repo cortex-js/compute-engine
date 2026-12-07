@@ -6932,7 +6932,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     ReleaseHold: {
-      description: 'Release an expression held by `Hold`',
+      description: [
+        'Release an expression held by `Hold`',
+        'As an operand of `IsSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `Evaluate`.',
+      ],
       lazy: true,
       // FORCES a quote: the effects `Hold` deferred resurface here (the
       // held-operand clause of `docs/EFFECTS-MODEL.md`), so the projection
@@ -10221,7 +10224,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Evaluate: {
-      description: 'Evaluate an expression.',
+      description: [
+        'Evaluate an expression.',
+        'As an operand of `IsSame`, which compares its operands as written, the expression is evaluated before the comparison: `IsSame(Evaluate(1 + 1), 2)` is True.',
+      ],
       lazy: true,
       signature: '(any) -> unknown',
       parameters: [

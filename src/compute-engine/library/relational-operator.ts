@@ -1444,17 +1444,18 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   IsSame: {
     description: [
       'Compare two expressions for structural equality',
-      'The operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To test the value, write `IsTrue(a == b)`.',
+      'The operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To compare the value of an operand, wrap it in `Evaluate` (or `ReleaseHold`): `IsSame(Evaluate(1 + 1), 2)` is True. To test mathematical equality, write `IsTrue(a == b)`.',
     ],
     examples: [
       'IsSame(x + 1, x + 1)',
       'IsSame(x + 1, 1 + x)',
       'IsSame(1 + 1, 2)',
+      'IsSame(Evaluate(1 + 1), 2)',
     ],
     parameters: [
       {
         description:
-          'One expression, compared as written, before it is put in canonical form.',
+          'One expression, compared as written, before it is put in canonical form. An operand wrapped in `Evaluate` or `ReleaseHold` is compared by its value.',
         sample: 'x + 1',
       },
       { description: 'The other expression.', sample: '1 + x' },

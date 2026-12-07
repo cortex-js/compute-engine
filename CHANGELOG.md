@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **`IsSame` compares the value of an operand wrapped in `Evaluate` or
+  `ReleaseHold`** (CE-2438). `IsSame` compares its operands as written; an
+  operand wrapped in `Evaluate` or `ReleaseHold` is now evaluated in the
+  current scope before the comparison. With `a` assigned `0`,
+  `["IsSame", ["Evaluate", "a"], 0]` and
+  `["IsSame", ["ReleaseHold", ["Add", 1, 1]], 2]` are `True`; they were
+  `False`. In Epsil, `filter(all, t => !isSame(evaluate(t[2]), 0))` now drops
+  the pairs whose second element is `0`. Only the operand itself is forced,
+  not an expression nested in it. The other lazy operators do not change: a
+  `Block`, a `Sum` or `WithRandomSeed` evaluates such an operand itself, after
+  the statements before it, for each index, or under its seed.
+
 - **Epsil: a `hold` marker on a parameter holds only that parameter**
   (CE-2530). In `function plot(hold series, options: record{title: string?} = {}) { … }`,
   `series` receives the expression as written, and `options` is an ordinary
