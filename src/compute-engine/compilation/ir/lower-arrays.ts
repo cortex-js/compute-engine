@@ -62,7 +62,7 @@ import {
 } from './ir.js';
 import {
   decline,
-  LANE_MISMATCH,
+  typeMismatch,
   type Binding,
   type Fn,
   type Lowering,
@@ -525,12 +525,14 @@ export function arrayLowering(
     const t = type(v);
     stores = true;
     cellAccess = true;
-    const mismatch = (): never =>
-      decline(
+    const mismatch = (): never => {
+      const actual = typeToString(t, cx.tuples.get(v) ?? -1);
+      return decline(
         e,
-        `a store of a value of type \`${typeToString(t, cx.tuples.get(v) ?? -1)}\` in an \`array<${cells.cell}>\``,
-        LANE_MISMATCH
+        `a store of a value of type \`${actual}\` in an \`array<${cells.cell}>\``,
+        typeMismatch(cells.cell, actual)
       );
+    };
     // A `color` cell: the byte of each field `r`, `g`, `b` and of the
     // alpha (`colors.stored()`), stored through the clamped view of the
     // cells, as the interpreter stores the colour.

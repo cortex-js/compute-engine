@@ -89,5 +89,12 @@ describe('a local of a stated list type that no statement writes', () => {
     expect(() => compiled(ce)).toThrow(
       /a value of type `.*` for a local declared `list<integer>`/
     );
+    // The diagnostic gives the two types (CE-2538).
+    const result = compile(ce.box(['frame', 't']), { to: 'javascript' });
+    expect(result.diagnostic).toMatchObject({
+      code: 'outside-profile',
+      expected: 'list<integer>',
+      actual: 'vector<real^1>',
+    });
   });
 });

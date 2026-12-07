@@ -15,6 +15,12 @@
 
 import type { Expression } from '../../global-types.js';
 import type { Type } from '../../../common/type/types.js';
+import type { MathJsonExpression } from '../../../math-json/types.js';
+import {
+  isDictionary,
+  isFunction,
+  isObjectOrArray,
+} from '../../boxed-expression/type-guards.js';
 import type {
   CompilationResult,
   CompileDiagnostic,
@@ -372,6 +378,21 @@ export function entryInputs(
   return inputs;
 }
 
+/** The MathJSON of the node `e` of a decline, or `undefined` when its tree
+ *  has more than 1000 nodes (a tree that shares its sub-expressions can
+ *  have a MathJSON of exponential size) or holds a mutable array or an
+ *  object, whose MathJSON writes each of its cells. */
+function jsonOf(e: Expression): MathJsonExpression | undefined {
+  let budget = 1000;
+  const small = (x: Expression): boolean => {
+    if (--budget < 0 || isObjectOrArray(x)) return false;
+    if (isFunction(x)) return x.ops.every(small);
+    if (isDictionary(x)) return x.values.every(small);
+    return true;
+  };
+  return small(e) ? e.json : undefined;
+}
+
 /** The error of `compile()` for the error `e` of the slice or the adapter:
  *  a cancellation or a decline of `compile()` as it is, an input with no
  *  type as `'untyped-input'`, a
@@ -381,14 +402,20 @@ export function sliceError(e: unknown): unknown {
   if ((e as Error | undefined)?.name === 'CancellationError') return e;
   if (e instanceof CompileDeclineError) return e;
   if (e instanceof UntypedInputs) throwUntypedInputs(e.names);
-  if (e instanceof Decline)
+  if (e instanceof Decline) {
+    const r = e.reason;
+    const expression = e.expr === undefined ? undefined : jsonOf(e.expr);
     return decline(e.message, {
-      ...(e.reason === undefined
+      ...(r === undefined
         ? {}
-        : { code: e.reason.code, kind: e.reason.kind ?? 'capability' }),
+        : { code: r.code, kind: r.kind ?? 'capability' }),
       ...(e.head === undefined ? {} : { operator: e.head }),
       value: e.node,
+      ...(r?.expected === undefined ? {} : { expected: r.expected }),
+      ...(r?.actual === undefined ? {} : { actual: r.actual }),
+      ...(expression === undefined ? {} : { expression }),
     });
+  }
   // A stack overflow of a walk of the pipeline: a program too deep for it.
   if (e instanceof RangeError && /call stack/.test(e.message))
     return decline('an expression too deep to compile');

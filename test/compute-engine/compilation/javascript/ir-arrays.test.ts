@@ -537,6 +537,55 @@ let ok = (i: integer) => a[i] + 1
     expect(declined(ce, name)).toMatch(message);
   });
 
+  test('the diagnostic of a store of another type has the two types and the MathJSON (CE-2538)', () => {
+    const { ce } = engine(source);
+    const d8 = compile(fn(ce, 'd8'), { to: 'javascript' });
+    expect(d8.success).toBe(false);
+    expect(d8.diagnostic).toMatchObject({
+      code: 'lane-mismatch',
+      operator: 'Assign',
+      expected: 'integer<0..255>',
+      actual: 'real',
+      expression: ['Assign', ['At', 'a', 'i'], 0.5],
+    });
+    const colors = engine(`let b = arrayFrom(repeat(rgb(0, 0, 0), 4), "color")
+let paint = (i: integer, x: real, y: real) => do { b[i] = if x > y { "red" } else { "blue" }; 0 }`);
+    const paint = compile(fn(colors.ce, 'paint'), { to: 'javascript' });
+    expect(paint.success).toBe(false);
+    expect(paint.diagnostic).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'color',
+      actual: 'string',
+      expression: [
+        'Assign',
+        ['At', 'b', 'i'],
+        ['If', ['Less', 'y', 'x'], ['Block', "'red'"], ['Block', "'blue'"]],
+      ],
+    });
+  });
+
+  test('the diagnostic of a write of another type to a local or a list element has the two types (CE-2538)', () => {
+    const diagnostic = (body: string) => {
+      const { ce } = engine(`let f = (x: real) => do { ${body}; 0 }`);
+      return compile(fn(ce, 'f'), { to: 'javascript' }).diagnostic;
+    };
+    expect(diagnostic('let y = 1.5; y = x + 2i')).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'real',
+      actual: 'complex',
+    });
+    expect(diagnostic('let l = [1, 2]; l[1] = "a"')).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'integer',
+      actual: 'string',
+    });
+    expect(diagnostic('let y = [x, x]; y = [x, x, x] + 2i')).toMatchObject({
+      code: 'outside-profile',
+      expected: 'list<real>',
+      actual: 'list<complex^3>',
+    });
+  });
+
   test('an assignment of a name that holds an array compiles (section 10.7)', () => {
     const { ce } = engine(source);
     const result = compile(fn(ce, 'd11'), { to: 'javascript', fallback: false });

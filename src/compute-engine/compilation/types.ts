@@ -1,4 +1,7 @@
-import type { MathJsonSymbol } from '../../math-json/types.js';
+import type {
+  MathJsonExpression,
+  MathJsonSymbol,
+} from '../../math-json/types.js';
 import type {
   BoolInterval,
   Interval,
@@ -126,6 +129,20 @@ export type CompileDiagnosticKind = 'capability' | 'correctness';
  *   target (`Integrate`), and for an `'outside-profile'` decline, the head
  *   of the first node outside the profile. A host counts declines by head
  *   with it, without parsing `value`.
+ * - `expected` and `actual` — for a decline of a value whose type is not
+ *   the type that its place requires (a store in an array cell or a list
+ *   element, an argument of a typed parameter, a write to a typed local;
+ *   the code is `'lane-mismatch'` or `'outside-profile'`), the required
+ *   type and the type of the value, each written as `message` writes it: a
+ *   type string (`'color'`, `'string'`, `'array<color>'`), or for a
+ *   record, its name and the types of its fields
+ *   (`'V(kind: string, fill: nothing)'`). A host writes its own message
+ *   from them ("expected a `color` but got a `string`") without parsing
+ *   `message`.
+ * - `expression` — for a decline of the lowering, the MathJSON of the node
+ *   that declined, so that a host can write it in its own syntax (`value`
+ *   writes it as `toString()` does). Not set when the node is too large to
+ *   write out, or holds a mutable array or an object.
  */
 export type CompileDiagnostic = {
   code: string;
@@ -135,6 +152,9 @@ export type CompileDiagnostic = {
   binding?: string;
   value?: string;
   operator?: string;
+  expected?: string;
+  actual?: string;
+  expression?: MathJsonExpression;
 };
 
 /**

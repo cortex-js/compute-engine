@@ -30,6 +30,7 @@ import {
   recursiveFunctions,
   regionsOf,
   scalarType,
+  typeToString,
   type Instr,
   type IRType,
   type Lane,
@@ -50,8 +51,8 @@ import {
   decline,
   Decline,
   fullyListed,
-  LANE_MISMATCH,
   listedOf,
+  typeMismatch,
   WidenList,
   type Binding,
   type Fn,
@@ -3622,7 +3623,7 @@ export function listLowering(cx: Lowering) {
         decline(
           e,
           `\`${e.operator}\` from a record by a function whose value is not a record of its type`,
-          LANE_MISMATCH
+          typeMismatch(typeToString(carried, -1), typeToString(type(y), -1))
         );
       return [y];
     });

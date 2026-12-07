@@ -155,6 +155,8 @@ import {
   isDeclaredRecordType,
   isUntyped,
   LANE_MISMATCH,
+  OUTSIDE_PROFILE,
+  typeMismatch,
   listedOf,
   POSSIBLE_NOTHING,
   type DeclineReason,
@@ -704,7 +706,13 @@ function lowerWide(
       )
         throw (
           first ??
-          new Decline(error.node, error.cause, error.head, error.reason)
+          new Decline(
+            error.node,
+            error.cause,
+            error.head,
+            error.reason,
+            error.expr
+          )
         );
       (error.marked ? marked : wide).add(error.declaration);
     }
@@ -7352,9 +7360,13 @@ function lowerOnce(
       decline(
         s,
         `a value that is not ${lane}`,
-        type(v).lane === 'complex' && isSubLane(lane, 'real')
-          ? LANE_MISMATCH
-          : undefined
+        typeMismatch(
+          lane,
+          typeToString(type(v), tuples.get(v) ?? -1),
+          type(v).lane === 'complex' && isSubLane(lane, 'real')
+            ? LANE_MISMATCH
+            : OUTSIDE_PROFILE
+        )
       );
     return widen(v, lane);
   };
@@ -7438,16 +7450,23 @@ function lowerOnce(
   const asRecordType = (s: Expression, v: V, t: FieldType): V => {
     if (isSubType(type(v), t, constant)) return v;
     const u = type(v);
+    const mismatch = (): never => {
+      const [expected, actual] = [
+        typeToString(t as IRType, -1),
+        typeToString(u, -1),
+      ];
+      return decline(
+        s,
+        `a value of type \`${actual}\` where a record of type \`${expected}\` is read`,
+        typeMismatch(expected, actual)
+      );
+    };
     if (
       !isRecord(u) ||
       t.lane !== 'record' ||
       u.fields!.length !== t.fields?.length
     )
-      decline(
-        s,
-        `a value of type \`${typeToString(u)}\` where a record of type \`${typeToString(t as IRType)}\` is read`,
-        LANE_MISMATCH
-      );
+      mismatch();
     // An opaque field is copied as it is: its type is not its value's.
     const values = u.fields!.map((f, k) => {
       const x = records.copying(s, () => records.field(s, v, k));
@@ -7472,12 +7491,7 @@ function lowerOnce(
       fields,
       u.head
     );
-    if (!isSubType(type(out), t, constant))
-      decline(
-        s,
-        `a value of type \`${typeToString(u)}\` where a record of type \`${typeToString(t as IRType)}\` is read`,
-        LANE_MISMATCH
-      );
+    if (!isSubType(type(out), t, constant)) mismatch();
     return out;
   };
 
@@ -7705,7 +7719,10 @@ function lowerOnce(
               decline(
                 s,
                 `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
-                LANE_MISMATCH
+                typeMismatch(
+                  typeName,
+                  typeToString(type(v), tuples.get(v) ?? -1)
+                )
               );
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
@@ -7724,7 +7741,8 @@ function lowerOnce(
             if (!isSubtype(value.type.type, stated))
               decline(
                 s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``
+                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
             const v = cx.value(value)!;
             if (type(v).lane !== 'record')
@@ -7743,7 +7761,8 @@ function lowerOnce(
             if (!isSubtype(value.type.type, stated))
               decline(
                 s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``
+                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
             const v = withPlacedEmptyLists(value, stated, () =>
               wholeRows(value)
@@ -8898,11 +8917,15 @@ function lowerOnce(
         t.shape.length !== 2 ||
         tuples.has(x!) ||
         !isSubLane(t.lane, binding.grid)
-      )
+      ) {
+        const actual =
+          t === undefined ? 'nothing' : typeToString(t, tuples.get(x!) ?? -1);
         decline(
           e,
-          `a value of type \`${t === undefined ? 'nothing' : typeToString(t, tuples.get(x!) ?? -1)}\` written to a list of lists of ${binding.grid} elements`
+          `a value of type \`${actual}\` written to a list of lists of ${binding.grid} elements`,
+          typeMismatch(`list<list<${binding.grid}>>`, actual, OUTSIDE_PROFILE)
         );
+      }
       binding.v = x!;
       return binding.v;
     }
@@ -8985,12 +9008,15 @@ function lowerOnce(
         x === undefined ||
         (!isSubType(type(x), binding.record, constant) &&
           !isSubType(integerAsReal(type(x)), binding.record, constant))
-      )
+      ) {
+        const expected = typeToString(binding.record as IRType, -1);
+        const actual = x === undefined ? 'nothing' : typeToString(type(x), -1);
         decline(
           e,
-          `a value of type \`${x === undefined ? 'nothing' : typeToString(type(x))}\` written to a local that holds a record of type \`${typeToString(binding.record as IRType)}\``,
-          LANE_MISMATCH
+          `a value of type \`${actual}\` written to a local that holds a record of type \`${expected}\``,
+          typeMismatch(expected, actual)
         );
+      }
       // An integer field where the widened local holds a real (CE-1953).
       const y = asRecordType(e, x, binding.record);
       binding.v = y;
@@ -9003,7 +9029,10 @@ function lowerOnce(
         decline(
           e,
           `a value of type \`${typeToString(type(x))}\` written to a local that holds an \`${typeToString(type(binding.v))}\``,
-          LANE_MISMATCH
+          typeMismatch(
+            typeToString(type(binding.v), tuples.get(binding.v) ?? -1),
+            typeToString(type(x), tuples.get(x) ?? -1)
+          )
         );
       binding.v = x;
       stageWrite(name, binding);
@@ -9023,7 +9052,7 @@ function lowerOnce(
         decline(
           e,
           `a value of type \`${typeToString(type(x))}\` written to a local that holds a colour`,
-          LANE_MISMATCH
+          typeMismatch('color', typeToString(type(x), tuples.get(x) ?? -1))
         );
       binding.v = binding.color.wide
         ? colors.mixed(e, x)
@@ -9308,7 +9337,11 @@ function lowerOnce(
         decline(
           e,
           `a ${type(x).lane} value written to a list of ${t.lane} elements (the interpreter changes the type of the list)`,
-          type(x).shape.length === 0 ? LANE_MISMATCH : undefined
+          typeMismatch(
+            typeToString(element, -1),
+            typeToString(type(x), tuples.get(x) ?? -1),
+            type(x).shape.length === 0 ? LANE_MISMATCH : OUTSIDE_PROFILE
+          )
         );
       // A real written to a list of integers of no declared type: the
       // interpreter widens the list to reals, and the lowering again puts
@@ -9824,11 +9857,18 @@ function lowerOnce(
       (tuples.get(x) === 1) === whole.points &&
       tuples.get(x) !== 0;
     if (shaped && isSubLane(t.lane, lane)) return x;
-    const mismatch = () =>
-      decline(
-        e,
-        `a value of type \`${typeToString(t, tuples.get(x) ?? -1)}\` written to a list local of type \`${typeToString({ lane, shape: [{ v: 0 }, ...whole.inner] }, whole.points ? 1 : -1)}\``
+    const mismatch = () => {
+      const actual = typeToString(t, tuples.get(x) ?? -1);
+      const expected = typeToString(
+        { lane, shape: [{ v: 0 }, ...whole.inner] },
+        whole.points ? 1 : -1
       );
+      return decline(
+        e,
+        `a value of type \`${actual}\` written to a list local of type \`${expected}\``,
+        typeMismatch(expected, actual, OUTSIDE_PROFILE)
+      );
+    };
     if (shaped && whole.widen !== undefined && t.lane === 'real')
       try {
         mismatch();

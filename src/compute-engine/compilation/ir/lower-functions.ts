@@ -59,6 +59,8 @@ import {
   hasUnsettledShape,
   isUntyped,
   LANE_MISMATCH,
+  OUTSIDE_PROFILE,
+  typeMismatch,
   listedOf,
   provenInteger,
   tupleBody,
@@ -1246,7 +1248,7 @@ export function functionLowering(
         decline(
           op ?? cx.root,
           `an argument of type \`${typeToString(t)}\` for a parameter of type \`color\``,
-          LANE_MISMATCH
+          typeMismatch('color', typeToString(t, cx.tuples.get(v) ?? -1))
         );
       return colorType(t);
     }
@@ -1260,7 +1262,10 @@ export function functionLowering(
         decline(
           op ?? cx.root,
           `an argument of type \`${typeToString(t)}\` for a parameter of type \`${engineTypeToString(p.array)}\``,
-          LANE_MISMATCH
+          typeMismatch(
+            engineTypeToString(p.array),
+            typeToString(t, cx.tuples.get(v) ?? -1)
+          )
         );
       return t;
     }
@@ -2708,15 +2713,19 @@ export function functionLowering(
         decline(
           op,
           `an argument of \`${e.operator}\` that is not \`${typeToString(declared, p.tuple ?? -1)}\``,
-          // A complex value at a real parameter of the same shape (not an
-          // input with no type, which the complex mode reads as complex).
-          t.lane === 'complex' &&
-            !isUntyped(op.type.type) &&
-            isSubLane(declared.lane, 'real') &&
-            cx.tuples.get(v) === p.tuple &&
-            sameShape(t.shape, declared.shape)
-            ? LANE_MISMATCH
-            : undefined
+          typeMismatch(
+            typeToString(declared, p.tuple ?? -1),
+            typeToString(t, cx.tuples.get(v) ?? -1),
+            // A complex value at a real parameter of the same shape (not an
+            // input with no type, which the complex mode reads as complex).
+            t.lane === 'complex' &&
+              !isUntyped(op.type.type) &&
+              isSubLane(declared.lane, 'real') &&
+              cx.tuples.get(v) === p.tuple &&
+              sameShape(t.shape, declared.shape)
+              ? LANE_MISMATCH
+              : OUTSIDE_PROFILE
+          )
         );
       // A parameter that holds a proven real (`realAt()`): an argument that
       // proves less revokes the proof, or declines where a static type of

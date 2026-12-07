@@ -17,6 +17,19 @@
   ordinary parameter of such a function cannot be declared `broadcastable<T>`
   (the error `hold-unsupported`): its calls take every argument whole.
 
+- **The diagnostic of a compilation that declines gives the two types and the
+  MathJSON of the expression** (CE-2538). When a value has a type that its
+  place does not accept (a store in a cell of a typed array, an argument of a
+  typed parameter, a write to a typed local), `diagnostic.expected` is the
+  type that the place requires and `diagnostic.actual` is the type of the
+  value: for `b[i] = if x > y { "red" } else { "blue" }` with `b` an
+  `array<color>`, `'color'` and `'string'`. A host writes its own message from
+  them ("expected a `color` but got a `string`") without parsing
+  `diagnostic.message`. `diagnostic.expression` is the MathJSON of the
+  expression that declined, which a host writes in its own syntax
+  (`serializeEpsil(diagnostic.expression)` gives
+  `b[i] := if y < x {"red"} else {"blue"}`).
+
 ### Behavior Changes
 
 - **Epsil: three parse errors name what is missing** (CE-2466). They gave
