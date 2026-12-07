@@ -75,7 +75,7 @@ describe('a block local assigned a vector, then a matrix', () => {
       'Error(ErrorCode("incompatible-type", "(vector<integer^2>) any -> unknown", "(t: real) -> real"), (t) => 2t)'
     );
     expect(() => compile(e, { to: 'javascript', fallback: false })).toThrow(
-      /a local of type list<integer \| list<integer>>/
+      /a local of type `list<integer \| list<integer>>`/
     );
   });
 });

@@ -116,17 +116,17 @@ describe('CE-1949: the fields of a declared record type', () => {
   test('a list of records', () => {
     same('[R("a", [], nothing, nothing), R("b", ["q"], "red", t)]');
   });
-  test('a test of the type of a union parameter declines', () => {
-    // The static type `string | nothing` decides the test, not the lane of
-    // the argument.
-    expect(run('reads("c", "red")', 2).error).toMatch(
-      /neither proves nor excludes/
-    );
+  test('a test of the type of a union parameter', () => {
+    // The type of the argument of each call decides the test (CE-2544): one
+    // function per type of argument.
+    same('reads("c", "red")');
+    same('reads("c", nothing)');
+    same('[reads("c", "red").n, reads("c", nothing).n]');
   });
   test('an argument whose static type does not prove the union declines', () => {
     // The interpreter refuses `sqrt(t - 5)` at `real | nothing` for `t < 5`.
     expect(run('R("c", [], nothing, sqrt(t - 5))', 2).error).toMatch(
-      /not a scalar/
+      /an argument of `R` of type `complex` for the parameter `w` of type `nothing \| real`, which does not prove an arm of the union/
     );
   });
   test('a copied union field of another union declines', () => {
@@ -137,7 +137,9 @@ describe('CE-1949: the fields of a declared record type', () => {
         'R("c", [], if t > 1 { R("c", [], "red", 1) } else { R("c", [], nothing, nothing) }.w, nothing)',
         2
       ).error
-    ).toMatch(/the parameter fill of R is not a scalar/);
+    ).toMatch(
+      /an argument of `R` of type `nothing \| real` for the parameter `fill` of type `nothing \| string`, which does not prove an arm of the union/
+    );
   });
   test('a copied union field read by a test declines', () => {
     // `withFill`'s parameter holds a field of either lane, which `test`

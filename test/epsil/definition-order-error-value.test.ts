@@ -40,9 +40,14 @@ describe('A TYPE ERROR OF A BODY IS AN ERROR VALUE IN EITHER DEFINITION ORDER', 
   });
 
   test('the caller first: the definition of the callee is the error', () => {
-    expect(runtimeErrors('g(t) = 2a(t)\na(x, y) = x + y\n0')).toEqual([
-      [TYPE_ERROR, 'incompatible-type'],
-    ]);
+    // The error value of the definition of `a` names the operand `a(t)`
+    // that the static check reported, so the run does not report it a
+    // second time either (CE-2549).
+    const source = 'g(t) = 2a(t)\na(x, y) = x + y\n0';
+    expect(runtimeErrors(source)).toEqual([]);
+    expect(
+      run(source).diagnostics.map((d) => [d.message[0], d.message[1]])
+    ).toEqual([['static-type-error', TYPE_ERROR]]);
   });
 
   test('the error is the value of the definition of the callee', () => {

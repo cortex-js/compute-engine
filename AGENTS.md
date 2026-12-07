@@ -75,11 +75,12 @@ nightly run, tell the user; do not take over that investigation unless asked.
   `unsupported`. A value with no settled shape declines: an `If` whose branches
   differ in shape, a local that is assigned values of two shapes in one scope, a
   call whose result shape depends on a run-time value. A declared union of
-  shapes at an input or a parameter declines too (`outside-profile`): the host
-  declares one shape or compiles one function per shape. A parameter
-  declared `broadcastable<A | B>` is the exception: the argument of each call
-  gives its shape when that shape is settled and is an arm of the union, one
-  function per shape (R4). The host supplies
+  shapes at an input declines too (`outside-profile`): the host
+  declares one shape or compiles one function per shape. A parameter of a
+  user function declared with a union (`real | dictionary`,
+  `broadcastable<A | B>`) is settled by the argument of each call, when the
+  static type of the argument proves an arm of the union: one function per
+  type of argument, and no test of a type (R4). The host supplies
   every input with a value of its declared type; otherwise the result is
   undefined and can differ between targets. The rule is in
   `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time" (R1 to R6).

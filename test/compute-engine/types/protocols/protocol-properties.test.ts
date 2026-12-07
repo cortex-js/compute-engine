@@ -493,13 +493,48 @@ let x = "hi"`);
     );
   });
 
-  test('anything but SYMBOL `.` SYMBOL keeps the bad-field-name recovery', () => {
-    for (const source of ['p.(P)', 'p.()', 'p.(1.2)', 'p.(P.)']) {
+  test('anything but SYMBOL `.` SYMBOL ) names the token that is missing', () => {
+    for (const [source, message, at] of [
+      ['p.()', ['symbol-expected'], ')'],
+      ['p.(1.2)', ['symbol-expected'], '1.2'],
+      ['p.(P.)', ['symbol-expected'], ')'],
+      ['p.(P)', ['literal-expected', '.'], ')'],
+      ['p.(P q)', ['literal-expected', '.'], 'q'],
+      ['p.(P.q r)', ['closing-bracket-expected', ')'], 'r'],
+      ['f(p.(P q))', ['literal-expected', '.'], 'q'],
+      ['f(p.(P.q r), 2)', ['closing-bracket-expected', ')'], 'r'],
+    ] as const) {
       const [, diags] = parseEpsil(source);
-      expect((diags ?? []).map((d) => d.message[0])).toContain(
-        'symbol-expected'
-      );
+      // One diagnostic: the parser skips the rest of the parentheses, so
+      // that the statement or the argument list does not report the same
+      // tokens again.
+      expect(
+        (diags ?? []).map((d) => [
+          d.message,
+          source.slice(d.range[0], d.range[1]),
+        ])
+      ).toEqual([[message, at]]);
     }
+  });
+
+  test('the recovery of a bad qualified field stops at a `;` and a line break', () => {
+    for (const source of ['p.(P q; let kept = 1', 'p.(P q\nlet kept = 1']) {
+      const [expr, diags] = parseEpsil(source);
+      expect((diags ?? []).map((d) => d.message)).toEqual([
+        ['literal-expected', '.'],
+      ]);
+      expect(JSON.stringify(expr)).toContain('"kept"');
+    }
+  });
+
+  test('the recovery leaves the closer of an enclosing block to the block', () => {
+    const [expr, diags] = parseEpsil('do { p.(P [ }; let kept = 1');
+    expect((diags ?? []).map((d) => d.message)).toEqual([
+      ['literal-expected', '.'],
+    ]);
+    // `kept` is the second statement of the program, not a statement of the
+    // block.
+    expect(JSON.stringify(operand(expr as any, 2))).toContain('"kept"');
   });
 
   test('the UNQUALIFIED field grammar is unchanged', () => {

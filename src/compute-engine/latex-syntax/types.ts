@@ -1044,6 +1044,21 @@ export type ParseLatexOptions = NumberFormat & {
   timeDerivativeVariable: string;
 
   /**
+   * The base of a `\log` with no base subscript.
+   *
+   * - `10`: `\log x` is `["Log", "x"]`, the common logarithm.
+   * - `"e"`: `\log x` is `["Ln", "x"]`, the natural logarithm, as `\ln x` is.
+   *
+   * A subscript gives the base in both cases (`\log_2 x`). A host that
+   * stores the written LaTeX and parses it again passes the same value to the
+   * serialize option `bareLogBase`: with `"e"`, `["Log", "x"]` is then
+   * written `\log_{10}(x)`, which reads back as `["Log", "x"]`.
+   *
+   * **Default:** `10`
+   */
+  bareLogBase?: 10 | 'e';
+
+  /**
    * The tolerance used when validating inferred range steps from sampled
    * elements (e.g. `[0, 0.1, 0.2, \ldots, 1]`). Two consecutive differences
    * are considered equal when they differ by less than this value.
@@ -1076,6 +1091,12 @@ export interface Parser {
   /** @internal A retained application-shaped juxtaposition, before policy resolution. */
   _isApplicationCandidate?(expr: MathJsonExpression): boolean;
 
+  /** @internal Whether the parser is in the body of a reversed interval
+   * (`\rbrack a, b\lbrack`) and the next token (after spaces) is an infix
+   * operator that is not also a prefix operator (`\cup`, `\land`), so that
+   * an expression cannot start with it. The index is not moved. */
+  _atInfixInReversedInterval?(): boolean;
+
   /** @internal In non-strict mode, read the signed exponent after `^-` or
    * `^+` (`e^-x` is `Power(e, Negate(x))`). Called by the postfix entries
    * triggered by these tokens, with the index after the sign. Returns `null`
@@ -1084,6 +1105,14 @@ export interface Parser {
     lhs: MathJsonExpression,
     sign: '-' | '+'
   ): MathJsonExpression | null;
+
+  /** @internal The tokens of the superscript that the entries triggered by
+   * `^` are reading, from the token after the `^` to the end of the
+   * superscript, braces included. `null` when the base has more than one
+   * superscript, or when the superscript was read by another route (`**`,
+   * `e^-x`). The `MatrixSpace` entry reads it: only a `\times` gives a
+   * matrix space, and the parsed product does not keep its sign. */
+  _superscriptTokens?(): readonly string[] | null;
 
   /** @internal In non-strict mode, with diagnostics on, report a
    * `ambiguous-letter-run` when the unbraced script that starts at token
@@ -1279,6 +1308,15 @@ export interface Parser {
    * function reading.
    */
   isFunctionTriggerName(name: string): boolean;
+
+  /**
+   * @internal
+   * Whether a dictionary entry gives `name` a reading of its own when it is
+   * written `\operatorname{name}`: a `symbolTrigger` of any kind (`sin`,
+   * `mean`), or a `latexTrigger` `\operatorname{name}` or `\mathrm{name}`
+   * (`\operatorname{var}` is `Variance`).
+   */
+  _hasDictionaryName?(name: string): boolean;
 
   pushSymbolTable(): void;
 
@@ -1758,6 +1796,46 @@ export type NumericSetStyle =
  */
 export type IndexStyle = 'subscript' | 'bracket';
 
+/** The bars of an absolute value: `\left|x\right|`, `\lvert x\rvert` or
+ * `|x|`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type AbsoluteValueStyle = 'left-right' | 'lvert' | 'bar';
+
+/** Whether a thin space `\,` is written before the differential of an
+ * integral: `\int f(x)\, \differentialD x` or `\int f(x) \differentialD x`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type DifferentialSpaceStyle = 'thin-space' | 'none';
+
+/** The brackets of an open interval: parentheses, `(a, b)`, or reversed
+ * brackets, `]a, b[`. A half-open interval keeps its parenthesis, `(a, b]`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type OpenIntervalStyle = 'parentheses' | 'reversed-brackets';
+
+/** The command of `LessEqual` and `GreaterEqual`: `\le`/`\ge` or
+ * `\leqslant`/`\geqslant`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type InequalityStyle = 'le' | 'leqslant';
+
+/** The command of `EmptySet`: `\emptyset` or `\varnothing`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type EmptySetStyle = 'emptyset' | 'varnothing';
+
+/** The command of `Implies`: `\implies` or `\Rightarrow`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type ImpliesStyle = 'implies' | 'Rightarrow';
+
 /** A serialization style option: either a constant, or a function of the
  * expression and of its nesting level.
  *
@@ -1811,6 +1889,20 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
    * @default `\exponentialE`
    */
   exponentialE?: LatexString;
+
+  /**
+   * The base of a `\log` with no base subscript in the LaTeX that is
+   * written, the counterpart of the parse option `bareLogBase`. Pass the same
+   * value to both when the written LaTeX is parsed again.
+   *
+   * - `10`: `["Log", "x"]` is written `\log(x)`.
+   * - `"e"`: `["Log", "x"]` is written `\log_{10}(x)`, so that it is not
+   *   read as the natural logarithm. `["Ln", "x"]` is written `\ln(x)` with
+   *   either value.
+   *
+   * @default `10`
+   */
+  bareLogBase?: 10 | 'e';
 
   /**
    * LaTeX string used to render an invisible multiply, e.g. in '2x'.
@@ -1886,6 +1978,68 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
   powerStyle: StyleOption<PowerStyle>;
 
   numericSetStyle: StyleOption<NumericSetStyle>;
+
+  /**
+   * The bars of an absolute value (`Abs`, and `Count` of a set written
+   * `|S|`).
+   *
+   * - `'left-right'` (default): `\left|x\right|`
+   * - `'lvert'`: `\lvert x\rvert`
+   * - `'bar'`: `|x|`. A body with a bar of its own (a nested absolute
+   *   value) is written `\left|{…}\right|`, `\left|{|x|-1}\right|`, so that it
+   *   reads back as written.
+   *
+   * The `groupStyle` option `'big'` writes `\Bigl\vert x\Bigr\vert`.
+   */
+  absoluteValueStyle: StyleOption<AbsoluteValueStyle>;
+
+  /**
+   * Whether a thin space is written before the differential of an
+   * integral.
+   *
+   * - `'thin-space'` (default): `\int\!\sin(x)\, \differentialD x`
+   * - `'none'`: `\int\!\sin(x) \differentialD x`
+   */
+  differentialSpaceStyle: StyleOption<DifferentialSpaceStyle>;
+
+  /**
+   * The brackets of an open interval.
+   *
+   * - `'parentheses'` (default): `x\in\lparen a, b\rparen`. An open interval
+   *   in a position where nothing else marks it as a set is written
+   *   `\rbrack a, b\lbrack`, since `(a, b)` reads back as a pair.
+   * - `'reversed-brackets'`: `x\in\rbrack a, b\lbrack` (the ISO 80000-2
+   *   notation).
+   *
+   * Only a fully open interval gets reversed brackets. A half-open interval
+   * keeps its parenthesis with either value, `\lparen a, b\rbrack`:
+   * `\lbrack a, b\lbrack` would read as the start of a list.
+   */
+  openIntervalStyle: StyleOption<OpenIntervalStyle>;
+
+  /**
+   * The command of `LessEqual` and `GreaterEqual`.
+   *
+   * - `'le'` (default): `x\le y`, `x\ge y`
+   * - `'leqslant'`: `x\leqslant y`, `x\geqslant y`
+   */
+  inequalityStyle: StyleOption<InequalityStyle>;
+
+  /**
+   * The command of `EmptySet`.
+   *
+   * - `'emptyset'` (default): `\emptyset`
+   * - `'varnothing'`: `\varnothing`
+   */
+  emptySetStyle: StyleOption<EmptySetStyle>;
+
+  /**
+   * The command of `Implies`.
+   *
+   * - `'implies'` (default): `p\implies q`
+   * - `'Rightarrow'`: `p\Rightarrow q`
+   */
+  impliesStyle: StyleOption<ImpliesStyle>;
 
   /**
    * Notation used to serialize collection indexing (the `At` operator), e.g.
@@ -2120,6 +2274,12 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'powerStyle'
   | 'numericSetStyle'
   | 'indexStyle'
+  | 'absoluteValueStyle'
+  | 'differentialSpaceStyle'
+  | 'openIntervalStyle'
+  | 'inequalityStyle'
+  | 'emptySetStyle'
+  | 'impliesStyle'
   | 'readsAsPointList'
   | 'readsBackAsPointList'
   | 'readsAsCardinality'
@@ -2148,6 +2308,21 @@ export type ResolvedSerializeLatexOptions = Omit<
   powerStyle: (expr: MathJsonExpression, level: number) => PowerStyle;
   numericSetStyle: (expr: MathJsonExpression, level: number) => NumericSetStyle;
   indexStyle: (expr: MathJsonExpression, level: number) => IndexStyle;
+  absoluteValueStyle: (
+    expr: MathJsonExpression,
+    level: number
+  ) => AbsoluteValueStyle;
+  differentialSpaceStyle: (
+    expr: MathJsonExpression,
+    level: number
+  ) => DifferentialSpaceStyle;
+  openIntervalStyle: (
+    expr: MathJsonExpression,
+    level: number
+  ) => OpenIntervalStyle;
+  inequalityStyle: (expr: MathJsonExpression, level: number) => InequalityStyle;
+  emptySetStyle: (expr: MathJsonExpression, level: number) => EmptySetStyle;
+  impliesStyle: (expr: MathJsonExpression, level: number) => ImpliesStyle;
 };
 
 /** @internal */

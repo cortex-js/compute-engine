@@ -105,7 +105,7 @@ describe('a point argument with a complex-shaped coordinate', () => {
     // its user-function operands first, so the more specific decline of the
     // inner call is the one reported.
     expect(() => compile(call, { fallback: false, mode: 'complex' })).toThrow(
-      /a body of A that is not a scalar or a point of numbers/
+      /a body of `A` that is not a scalar or a point of numbers/
     );
   });
 

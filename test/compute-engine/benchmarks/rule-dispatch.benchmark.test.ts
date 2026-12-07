@@ -14,7 +14,7 @@
  * budget is deliberately VERY generous so this suite never fails CI on the
  * pre-index baseline (machine-independent: we assert a ratio between two
  * in-process measurements, never absolute milliseconds — same approach as
- * `performance.test.ts`).
+ * `parse.benchmark.test.ts`).
  *
  * M4 will tighten the budget to the Feature-A acceptance criterion
  * (+1,500 indexed rules ≤ 1.5x standard baseline) once the index is in.

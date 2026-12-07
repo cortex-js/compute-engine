@@ -594,22 +594,22 @@ describe('the interval mode, Loop: the contract', () => {
 describe('the interval mode, lists: declines', () => {
   ce.declare('Q', 'list<tuple<real, real>>');
   test.each([
-    [['Range', 0.5, x], /a Range of a real operand on interval-js/],
+    [['Range', 0.5, x], /a `Range` of a real operand on interval-js/],
     [['At', 'Q', ['Floor', x]], /an index that can be out of range/],
     [['Linspace', 0, 1, 5], /Linspace on interval-js/],
-    [['RandomChoice', 'L', 2], /RandomChoice of another domain than Interval\(0, 1\)/],
+    [['RandomChoice', 'L', 2], /RandomChoice` of another domain than `Interval\(0, 1\)/],
     // Two clauses whose counts are both run-time values: the length of the
     // list has no bound below 2^53.
     [['Comprehension', ['Multiply', 'j', 'k'], ['Element', 'j', ['Range', 1, 'n']], ['Element', 'k', ['Range', 1, 'n']]], /a list whose length is not one number/],
     // `Apply` over a list still declines where the interpreter does not map
     // a flat list: a nested list, a tuple.
-    [['Apply', K(['Multiply', 'k', x]), ['List', ['List', 1, 2], ['List', 3, 4]]], /a list or a tuple argument of Apply/],
-    [['Apply', K(['Multiply', 'k', x]), 'P'], /a list or a tuple argument of Apply/],
-    [['Apply', K(['Multiply', 'k', x]), ['Tuple', x, y]], /a list or a tuple argument of Apply/],
+    [['Apply', K(['Multiply', 'k', x]), ['List', ['List', 1, 2], ['List', 3, 4]]], /a list or a tuple argument of `Apply`/],
+    [['Apply', K(['Multiply', 'k', x]), 'P'], /a list or a tuple argument of `Apply`/],
+    [['Apply', K(['Multiply', 'k', x]), ['Tuple', x, y]], /a list or a tuple argument of `Apply`/],
     // A `Break` that is not a statement of a `Loop` body, and a `Return`,
     // decline in the pipeline.
-    [loopOf(['Loop', addTo(['If', ['Greater', 't', 3], ['Break'], x]), ['Element', 'k', ['Range', 1, 9]]]), /a Break that is not a statement of a Loop body/],
-    [['If', ['Greater', x, 3], ['Continue'], x], /a Continue that is not a statement of a Loop body/],
+    [loopOf(['Loop', addTo(['If', ['Greater', 't', 3], ['Break'], x]), ['Element', 'k', ['Range', 1, 9]]]), /a `Break` that is not a statement of a `Loop` body/],
+    [['If', ['Greater', x, 3], ['Continue'], x], /a `Continue` that is not a statement of a `Loop` body/],
     [loopOf(['Loop', ['If', ['Greater', 't', 3], ['Return', 't'], addTo(x)], ['Element', 'k', ['Range', 1, 9]]]), /Return/],
   ])('%j', (json, cause) => {
     expect(() => mode(json)).toThrow(cause);

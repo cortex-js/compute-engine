@@ -22,7 +22,7 @@ describe('SERIALIZING SETS', () => {
     expect(
       latex(['Filter', 'Numbers', ['NotEqual', '_', 0]])
     ).toMatchInlineSnapshot(
-      `\\mathrm{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
+      `\\operatorname{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
     );
   });
 
@@ -728,6 +728,45 @@ describe('RANGE AND INTERVAL SERIALIZATION', () => {
       expect(expr1.json[0]).toBe('Interval');
     }
   });
+
+  // CE-2534: a half-open interval that ends just before the closing delimiter
+  // of a tuple or a list. The interval entry with the other closing spelling
+  // (`\lbrack … )`) must not read `\rparen` as an error in its body and take
+  // the `)` of the tuple.
+  it('should round-trip a half-open interval at the end of a tuple or list', () => {
+    const closedOpen = ['Interval', 0, ['Open', 1]];
+    const openClosed = ['Interval', ['Open', 0], 1];
+    for (const expr of [
+      ['Tuple', closedOpen, closedOpen],
+      ['Tuple', 2, closedOpen],
+      ['Tuple', openClosed, openClosed],
+      ['List', closedOpen, closedOpen],
+      ['List', 2, openClosed],
+    ]) {
+      const boxed = ce.expr(expr as any);
+      expect(ce.parse(boxed.latex).isSame(boxed)).toBe(true);
+    }
+    expect(ce.expr(['Tuple', closedOpen, closedOpen]).latex).toBe(
+      '(\\lbrack0, 1\\rparen,\\lbrack0, 1\\rparen)'
+    );
+  });
+
+  it('should read a stray closing delimiter command as a stray `)`', () => {
+    expect(parse('x\\rparen').json).toMatchInlineSnapshot(`
+      [
+        Sequence,
+        x,
+        [
+          Error,
+          'unexpected-delimiter',
+          [
+            LatexString,
+            '\\rparen',
+          ],
+        ],
+      ]
+    `);
+  });
 });
 
 describe('SET BUILDER NOTATION', () => {
@@ -935,16 +974,18 @@ describe('CHAINED SET RELATIONS', () => {
   // The relation heads admit one operand (`Subset(D)`). An infix spelling
   // would drop the head, so the form is written in function notation.
   it('serializes a one-operand relation in function notation', () => {
-    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(`\\mathrm{Subset}(D)`);
+    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(
+      `\\operatorname{Subset}(D)`
+    );
     expect(parse('\\mathrm{Subset}(D)').json).toEqual(['Subset', 'D']);
     expect(latex(['Subset', ['Interval', 'a', 'b']])).toMatchInlineSnapshot(
-      `\\mathrm{Subset}(\\mathrm{Interval}(a, b))`
+      `\\operatorname{Subset}(\\mathrm{Interval}(a, b))`
     );
   });
 
   it('serializes a chain and evaluates it', () => {
     expect(latex(['Subset', 'A', 'B', 'C'])).toMatchInlineSnapshot(
-      `A\\subset B\\subset C`
+      `A\\subsetneq B\\subsetneq C`
     );
     expect(
       parse('\\mathbb{Z} \\subset \\mathbb{Q} \\subset \\mathbb{R}').evaluate()
@@ -1076,4 +1117,32 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
     expect(expr.latex).toBe('A\\setminus B\\setminus C');
     expect(ce.parse(expr.latex).json).toEqual(['SetMinus', 'A', 'B', 'C']);
   });
+});
+
+describe('A SPACING COMMAND AFTER A SET OPERATOR IS NOT ITS OPERAND', () => {
+  // The space was read as the right operand of `\setminus`, and the
+  // expression became a tuple with an `incompatible-type` error.
+  const cases: [string, any][] = [
+    ['A \\setminus\\, B', ['SetMinus', 'A', 'B']],
+    ['A\\setminus \\; B', ['SetMinus', 'A', 'B']],
+    ['A \\backslash\\, B', ['SetMinus', 'A', 'B']],
+    ['A \\setminus\\, B \\setminus\\, C', ['SetMinus', 'A', 'B', 'C']],
+    ['A \\subset\\, B \\subset\\, C', ['Subset', 'A', 'B', 'C']],
+    // The bracket pair after the space is still read as an interval.
+    ['A \\setminus\\, [0, 1)', ['SetMinus', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['A \\cup\\, [0, 1)', ['Union', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['x \\in\\, [0, 1)', ['Element', 'x', ['Interval', 0, ['Open', 1]]]],
+    [
+      '\\forall x \\in A \\setminus\\, B, P(x)',
+      [
+        'ForAll',
+        ['Element', 'x', ['SetMinus', 'A', 'B']],
+        ['Predicate', 'P', 'x'],
+      ],
+    ],
+  ];
+  for (const [src, json] of cases)
+    test(`${src} parses as ${JSON.stringify(json)}`, () => {
+      expect(ce.parse(src).json).toEqual(json);
+    });
 });

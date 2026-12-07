@@ -1950,16 +1950,20 @@ function cmpWithTolerance(
 
     // Handle function expressions (e.g., Negate(Pi)) compared to a number
     if (isFunction(a)) {
+      // Against a zero, a strict sign is final. A weak sign (`|t| ≥ 0`) is
+      // returned only when the value of `a` does not give a stricter order
+      // (`|sin(0.5)| > 0`).
+      let weak: '>=' | '<=' | undefined = undefined;
       if (b === 0) {
         const s = a.sgn;
         if (s === 'zero') return '=';
         if (s === 'positive') return '>';
         if (s === 'negative') return '<';
-        if (s === 'non-negative') return '>=';
-        if (s === 'non-positive') return '<=';
+        if (s === 'non-negative') weak = '>=';
+        if (s === 'non-positive') weak = '<=';
       }
       if (Number.isNaN(b)) return undefined;
-      return orderByValue(a, a.engine.number(b), tolerance, strict);
+      return orderByValue(a, a.engine.number(b), tolerance, strict) ?? weak;
     }
     return undefined;
   }
@@ -1986,6 +1990,12 @@ function cmpWithTolerance(
     // `undefined` (unknown) fall through to the numeric comparison below.
     const cmp = a.operatorDefinition?.eq?.(a, b);
     if (cmp === true) return '=';
+
+    // Against a zero, the sign of `a` is read first, as for the operands in
+    // the other order (`cmp(0, a)`, in the number branch above). Without
+    // this, `√a < 0` had no answer with `a > 0`, while `0 < √a` had one.
+    if (isFunction(a) && isNumber(b) && b.isSame(0))
+      return cmpWithTolerance(a, 0, tolerance, strict);
 
     return orderByValue(a, b, tolerance, strict);
   }

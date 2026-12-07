@@ -1359,6 +1359,47 @@ describe('explain: a solve with no complete answer', () => {
     expect(ex.steps[ex.steps.length - 1].id).toBe('solve.incomplete-no-roots');
   });
 
+  test('CE-2551: a bound on the unknown that is not decided at a root', () => {
+    // `x > 0` is not decided at `-√a`: no answer, as `solve()` gives.
+    const lastId = (e: ComputeEngine, latex: string) => {
+      const ex = e.parse(latex).explain('solve', { variable: 'x' });
+      expect(ex.result.operator).toBe('Solve');
+      return ex.steps[ex.steps.length - 1].id;
+    };
+    const e1 = new ComputeEngine();
+    e1.assume(e1.parse('x > 0'));
+    expect(lastId(e1, 'x^2=a')).toBe('solve.incomplete-undecided');
+    expect(lastId(e1, 'x=1 \\lor x^2=a')).toBe('solve.incomplete-undecided');
+    // An unknown declared `real`: the roots with their conditions.
+    const e2 = new ComputeEngine();
+    e2.declare('x', 'real');
+    e2.assume(e2.parse('x > 0'));
+    expect(lastId(e2, 'x^2=a')).toBe('solve.incomplete-undecided');
+    expect(e2.parse('x^2=a').solve('x')).toBeNull();
+  });
+
+  test('CE-2561: a bound that removes a principal root of a periodic equation', () => {
+    // `x > 0` removes `0`, but its family `2πt` holds `2π`: no answer, as
+    // `solve()` gives.
+    const e = new ComputeEngine();
+    e.assume(e.parse('x > 0'));
+    for (const latex of [
+      '\\cos(x)=1',
+      'x=3 \\lor \\cos(x)=1',
+      '(x-5)(\\cos(x)-1)=0',
+    ]) {
+      const ex = e.parse(latex).explain('solve', { variable: 'x' });
+      expect(ex.result.operator).toBe('Solve');
+      expect(ex.steps[ex.steps.length - 1].id).toBe(
+        'solve.incomplete-undecided'
+      );
+    }
+    // `-π/2` is removed, and `3π/2` of the same family is kept.
+    expect(
+      e.parse('\\sin(x)=-1').explain('solve', { variable: 'x' }).result.toString()
+    ).toBe('[3/2 * pi]');
+  });
+
   test('a decided empty list is still the answer', () => {
     // `e^x = 0` has no root, real or complex. `e^x = -1` has the complex
     // roots `(2k + 1)·π·i`, and has no answer with no domain (#526).

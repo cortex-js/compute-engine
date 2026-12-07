@@ -34,6 +34,7 @@ import {
 } from './utils.js';
 import {
   findUnivariateRoots,
+  hasHostSolveRules,
   realRootGuard,
   temporaryUnknownName,
   unknownType,
@@ -519,6 +520,8 @@ function commonRoots(
     const stats = { candidates: false, undecided: false };
     const found = findUnivariateRoots(source, x, 0, undefined, stats);
     const candidates = filterRootsByAssumptions(ce, found, x);
+    // An assumption on the unknown that is not decided at a root.
+    if (candidates === undefined) return 'undecided';
     if (partialRootListReason(source, x, found, stats) !== undefined)
       partialSources.add(source);
     if (
@@ -1080,42 +1083,74 @@ function solveReducedOperands(
           complexRootRemoved: false,
         };
         const found = findUnivariateRoots(ceq, names[0], 0, undefined, stats);
-        roots = filterRootsByAssumptions(ce, found, names[0]);
-        // A list that is only a part of the roots is not an answer
-        // (`partialRootListReason()`): the unknown is in a function that
-        // the root finder cannot invert and that is not periodic
-        // (`(x - 1)·BesselJ(0, x) = 0` gives only `1`), or a factor of a
-        // product gave no root.
-        if (partialRootListReason(ceq, names[0], found, stats) !== undefined)
-          return undefined;
-        // Over the complex numbers, a list from which a strategy removed a
-        // root that is not real is only a part of the roots:
-        // `(sin(x) - 2)(sin(x) - 1/2) = 0` has the roots of `sin(x) = 2`. So
-        // has a trig function of a periodic argument: `sin(sin(x)) = 0`
-        // holds where `sin(x) = kπ`, which has complex roots for `k ≠ 0`,
-        // and the root finder gives only the real ones.
-        if (
-          complexUnknown &&
-          (stats.complexRootRemoved ||
-            equationHasNestedPeriodicHead(ceq, names[0]))
-        )
-          return undefined;
-        if (roots.length === 0)
-          return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
-        // The principal roots of a periodic equation become its families of
-        // roots, with a fresh integer parameter (`periodicRootFamilies()`).
-        // A side condition cannot remove the members of a family that it
-        // excludes (`x > 0` for `πt`): there is then no answer.
-        const families = periodicRootFamilies(
-          ce,
-          ceq,
-          names[0],
-          roots,
-          stats.userRule
-        );
-        if (families === undefined) return undefined;
-        if (families.periodic && conditioned) return undefined;
-        roots = families.roots;
+        // A polynomial root with a parameter can be real for some values of
+        // the parameter only (`x² + a·x + b = 0`). For an unknown declared
+        // `real`, the root finder removed such a root without a decision:
+        // the roots are those of `x ∈ RealNumbers`, each with its condition
+        // (`guardedRealPolynomialRoots()`). The list holds every root, and
+        // the conditions below apply to it.
+        const realRoots = stats.undecided
+          ? guardedRealPolynomialRoots(
+              ce,
+              ceq,
+              names[0],
+              specs[0].condition,
+              sideConditions.length > 0
+            )
+          : undefined;
+        // An assumption on the unknown that is not decided at a root gives
+        // no answer (`filterRootsByAssumptions()`).
+        if (realRoots !== undefined) {
+          const kept = filterRootsByAssumptions(ce, realRoots, names[0]);
+          if (kept === undefined) return undefined;
+          roots = kept;
+        } else {
+          // A list that is only a part of the roots is not an answer
+          // (`partialRootListReason()`): the unknown is in a function that
+          // the root finder cannot invert and that is not periodic
+          // (`(x - 1)·BesselJ(0, x) = 0` gives only `1`), or a factor of a
+          // product gave no root.
+          if (partialRootListReason(ceq, names[0], found, stats) !== undefined)
+            return undefined;
+          // Over the complex numbers, a list from which a strategy removed a
+          // root that is not real is only a part of the roots:
+          // `(sin(x) - 2)(sin(x) - 1/2) = 0` has the roots of `sin(x) = 2`. So
+          // has a trig function of a periodic argument: `sin(sin(x)) = 0`
+          // holds where `sin(x) = kπ`, which has complex roots for `k ≠ 0`,
+          // and the root finder gives only the real ones.
+          if (
+            complexUnknown &&
+            (stats.complexRootRemoved ||
+              equationHasNestedPeriodicHead(ceq, names[0]))
+          )
+            return undefined;
+          // The principal roots of a periodic equation become its families of
+          // roots, with a fresh integer parameter (`periodicRootFamilies()`).
+          // A side condition cannot remove the members of a family that it
+          // excludes (`x > 0` for `πt`): there is then no answer. The
+          // assumptions on the unknown apply to the families, not to the
+          // principal roots: `x > 0` removes the principal root `0` of
+          // `cos(x) = 1`, but not its family `2πt`, which is not decided
+          // (`filterRootsByAssumptions()`), thus there is no answer.
+          let candidates = found;
+          if (found.length > 0) {
+            const families = periodicRootFamilies(
+              ce,
+              ceq,
+              names[0],
+              found,
+              stats.userRule
+            );
+            if (families === undefined) return undefined;
+            if (families.periodic && conditioned) return undefined;
+            candidates = families.roots;
+          }
+          const kept = filterRootsByAssumptions(ce, candidates, names[0]);
+          if (kept === undefined) return undefined;
+          if (kept.length === 0)
+            return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
+          roots = kept;
+        }
       } else if (
         isFunction(ceq, 'Or') &&
         ceq.ops.some((alt) => {
@@ -1303,7 +1338,11 @@ function solveWithRenamedUnknowns(
       i += 1;
     const id = `${name}_${i}`;
     used.add(id);
-    const type = unknownType(ce, name);
+    // The type without the assumptions about `name`: they are assumed again
+    // for `id` below. A type that holds them makes each of them true, and
+    // `assume()` does not record a fact that is already true, so the root
+    // filter, which reads the recorded facts, did not see `k > 0`.
+    const type = unknownType(ce, name, false);
     const def = ce.symbol(name).valueDefinition;
     ce._inScope(scope, () =>
       ce.declare(id, {
@@ -1465,6 +1504,15 @@ export function solveOverDomain(
       : values.filter((v) =>
           passesSideConditions(sideConditions, { [unknown]: v.evaluate() })
         );
+  // The values that satisfy the side conditions and the assumptions on the
+  // unknown. An assumption that is not decided at a value that the side
+  // conditions keep gives no answer (`filterRootsByAssumptions()`).
+  const filterAssumedAndSide = (
+    values: ReadonlyArray<Expression>
+  ): Expression[] | undefined => {
+    const kept = filterRootsByAssumptions(ce, filterSide([...values]), unknown);
+    return kept === undefined ? undefined : [...kept];
+  };
 
   // `ceq` is the canonical equation/predicate. Classify it: an `Equal` (or a
   // bare numeric expression, read as `= 0`) is an equation and gets a
@@ -1550,7 +1598,7 @@ export function solveOverDomain(
       const inDomain = result.roots.filter((r) =>
         keepInDomain(ce, domain, unknown, r, condition)
       );
-      return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+      return filterAssumedAndSide(inDomain);
     }
     const stats = {
       candidates: false,
@@ -1648,7 +1696,7 @@ export function solveOverDomain(
       // Assumptions and the explicit domain restrict conjunctively: also drop
       // roots ruled out by an in-scope bound assumption on the unknown (e.g.
       // `assume(n > 3)` alongside `n ∈ -10..10`).
-      return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+      return filterAssumedAndSide(inDomain);
     }
 
     // The type-refined solve found no roots in the domain's element type. For
@@ -1684,7 +1732,7 @@ export function solveOverDomain(
           sideConditions.length > 0
         );
         if (inDomain === undefined) return undefined;
-        return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+        return filterAssumedAndSide(inDomain);
       }
     }
 
@@ -1788,7 +1836,7 @@ export function solveOverDomain(
   // the unknown, so the sweep above is unaffected. (Enumeration candidates are
   // concrete domain members, so an assumption like `n > 3` is usually already
   // implied by the domain — but not always, e.g. `n > 3` with `n ∈ 1..10`.)
-  return filterSide([...filterRootsByAssumptions(ce, results, unknown)]);
+  return filterAssumedAndSide(results);
 }
 
 /**
@@ -4169,7 +4217,9 @@ function alternativeRootFamilies(
     );
     if (result === undefined) return undefined;
     if (!result.periodic) {
-      others.push(...filterRootsByAssumptions(ce, found, x));
+      const kept = filterRootsByAssumptions(ce, found, x);
+      if (kept === undefined) return undefined;
+      others.push(...kept);
       continue;
     }
     families.push(...result.families);
@@ -5610,15 +5660,19 @@ function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
 }
 
 /**
- * Drop roots that a stored assumption definitely rules out.
+ * The roots of `roots` that satisfy the assumptions in effect on `unknown`,
+ * or `undefined` when this is not decided: there is then no answer.
  *
  * For each assumption in the current context whose ONLY free symbol is
  * `unknown` and whose operator is a filterable constraint (inequality,
- * disequality, or set membership), substitute each root and evaluate; a root is
- * dropped ONLY on a definite `False`. `True` and undecidable (anything that does
- * not reduce to `False`) keep the root — the same conservative Kleene posture as
- * `keepInDomain`/`validateRoots`, so an undecidable bound (e.g. a symbolic root
- * whose sign the engine cannot settle) never silently loses a valid solution.
+ * disequality, or set membership), each root is substituted and the
+ * assumption is evaluated. A root at which an assumption is `False` is
+ * removed. A root at which each assumption is `True` is kept. When an
+ * assumption is not decided at a root that no assumption removes, the result
+ * is `undefined`: the root is not kept, because it can be outside the
+ * assumption (`x > 0` and the root `-√a` of `x² = a`), and it is not removed,
+ * because it can be a solution (`x > 0` and the root `√a`). This is the
+ * posture of `polynomialRootsInDomain()` for a guarded root.
  *
  * Assumptions mentioning any other free symbol are skipped: substituting the
  * root would leave them symbolic (undecidable), so they can never decide a drop.
@@ -5631,18 +5685,58 @@ export function filterRootsByAssumptions(
   ce: ComputeEngine,
   roots: ReadonlyArray<Expression>,
   unknown: string
-): ReadonlyArray<Expression> {
+): ReadonlyArray<Expression> | undefined {
   const relevant = unknownAssumptions(ce, unknown);
   if (relevant.length === 0) return roots;
 
-  return roots.filter((root) => {
+  const kept: Expression[] = [];
+  let undecided = false;
+  for (const root of roots) {
     const value = root.evaluate();
-    for (const a of relevant) {
-      const v = a.subs({ [unknown]: value }).evaluate();
-      if (sym(v) === 'False') return false; // definite contradiction → drop
-    }
-    return true;
-  });
+    const verdicts = relevant.map((a) =>
+      sym(a.subs({ [unknown]: value }).evaluate())
+    );
+    if (verdicts.includes('False')) continue;
+    if (verdicts.some((v) => v !== 'True')) undecided = true;
+    else kept.push(root);
+  }
+  return undecided ? undefined : kept;
+}
+
+/**
+ * The roots `roots` of `equation` in `unknown` that satisfy the assumptions
+ * in effect on `unknown` (`filterRootsByAssumptions()`), or `undefined` when
+ * there is no answer.
+ *
+ * When the unknown is in a trig function of the equation (`trigTerms()`),
+ * also in a factor of a product, a root can stand for its family of roots
+ * (`withoutPeriodicDuplicates()`). An assumption that removes a root does
+ * not remove the members of its family for which the assumption holds:
+ * `x > 0` removes the root `0` of `cos(x) = 1`, and its family holds `2π`.
+ * The result is then `undefined`, unless each family of `roots` still has a
+ * kept root: `x > 0` removes `-π/2` of `sin(x) = -1` and keeps `3π/2`, of
+ * the same family. The families are counted with
+ * `withoutPeriodicDuplicates()`, which keeps one root of each family: as
+ * the kept roots are a part of `roots`, an equal count means that no family
+ * is lost. When the equation is not periodic (`(x - 5)(cos(x) - 1) = 0`),
+ * `withoutPeriodicDuplicates()` keeps each root, and a removed root gives
+ * `undefined`.
+ */
+export function filterPeriodicRootsByAssumptions(
+  ce: ComputeEngine,
+  equation: Expression,
+  unknown: string,
+  roots: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> | undefined {
+  const kept = filterRootsByAssumptions(ce, roots, unknown);
+  if (kept === undefined || kept.length === roots.length) return kept;
+  // A trig function of the unknown anywhere in the equation, also in a
+  // factor of a product: `(x - 5)(cos(x) - 1) = 0` has the family `2πt`.
+  const terms = trigTerms(classifyPredicate(equation).predBody, unknown);
+  if (terms !== undefined && terms.length === 0) return kept;
+  const families = (list: ReadonlyArray<Expression>) =>
+    withoutPeriodicDuplicates(ce, equation, unknown, list).length;
+  return families(kept) === families(roots) ? kept : undefined;
 }
 
 /**
@@ -5746,6 +5840,70 @@ function polynomialRootsInDomain(
     if (guarded !== null) result.push(guarded);
   }
   return result;
+}
+
+/**
+ * The roots of the polynomial equation `equation` for the unknown `x`
+ * declared `real`, the same roots as for `x ∈ RealNumbers`
+ * (`polynomialRootsInDomain()`): a root whose realness depends on a
+ * parameter is kept with the condition on the parameter that holds where
+ * the root is real. `x² + a·x + b = 0` gives `If(0 ≤ a² − 4b, (−a ± √(a² −
+ * 4b))/2)`, and `x² = a` gives `If(0 ≤ a, ±√a)`.
+ *
+ * The root finder removes such a root for an unknown declared real, because
+ * its type does not show that it is real (`filterRootsByType()`), and the
+ * list is then not an answer. Here the polynomial is solved for an unknown
+ * of type `number`, which gives all its roots, and each root is decided as
+ * over `RealNumbers`.
+ *
+ * The result is `undefined` when this does not apply or does not decide: the
+ * type of `x` is not exactly `real` (`integer`, `real<0..1>`, or a type
+ * narrowed by an assumption), `equation` is not a polynomial in `x`, the
+ * list of its roots is not complete (`partialRootListReason()`), or a root
+ * has no such condition (`polynomialRootsInDomain()`). It is also
+ * `undefined` when the host added root templates to `ce.solveRules`
+ * (`hasHostSolveRules()`): the second solve would run their conditions and
+ * replacements again, and a host callback runs once for each solve.
+ */
+export function guardedRealPolynomialRoots(
+  ce: ComputeEngine,
+  equation: Expression,
+  x: string,
+  condition: Expression | undefined,
+  hasSideConditions: boolean
+): Expression[] | undefined {
+  if (unknownType(ce, x).type !== 'real' || hasHostSolveRules(ce))
+    return undefined;
+  const { predBody, isEquation } = classifyPredicate(equation);
+  if (
+    !isEquation ||
+    !getPolynomialCoefficients(
+      withExactIntegerExponents(predBody, x) ?? predBody,
+      x
+    )
+  )
+    return undefined;
+  const stats = {
+    candidates: false,
+    undecided: false,
+    partial: false,
+    userRule: false,
+  };
+  const roots = symbolicRoots(ce, equation, x, 'number', stats);
+  if (
+    roots.length === 0 ||
+    stats.userRule ||
+    partialRootListReason(equation, x, roots, stats) !== undefined
+  )
+    return undefined;
+  return polynomialRootsInDomain(
+    ce,
+    ce.symbol('RealNumbers'),
+    x,
+    roots,
+    condition,
+    hasSideConditions
+  );
 }
 
 /**

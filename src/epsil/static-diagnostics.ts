@@ -1293,6 +1293,7 @@ function canonicalizationDiagnostics(
             'incompatible-type',
           ],
           code: 'incompatible-type',
+          args: declMismatch.args,
           range: [start, end, start],
         });
       // One diagnostic per distinct problem: every error in a statement shares
@@ -1491,6 +1492,7 @@ function canonicalizationDiagnostics(
               : []),
           ],
           code,
+          ...errorArgs(error),
           range: [from, to, from],
         };
         const callee = pipeStageFrames.has(error)
@@ -1583,6 +1585,8 @@ function canonicalizationDiagnostics(
             if (stringSums.has(sumKey)) continue;
             stringSums.add(sumKey);
             diagnostic.message = ['add-of-strings'];
+            // The types of one operand error do not describe the sum.
+            delete diagnostic.args;
             diagnostic.range = [sum.range[0], sum.range[1], sum.range[0]];
             if (sum.fixits === undefined) delete diagnostic.fixits;
             else diagnostic.fixits = sum.fixits;
@@ -2694,6 +2698,7 @@ function registerConstant(
         'constant-assignment',
       ],
       code: 'constant-assignment',
+      args: [group.name],
       range: [start, end, start],
       notes: [
         {
@@ -3036,6 +3041,7 @@ function importWriteDiagnostics(
           'read-only-import',
         ],
         code: 'read-only-import',
+        args: [local],
         range: [from, to, from],
         ...(item.range === undefined
           ? {}
@@ -3249,7 +3255,7 @@ function constantDeclarationName(
 function declaredTypeMismatch(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>
-): { message: string; provable: boolean } | undefined {
+): { message: string; provable: boolean; args: [string, string] } | undefined {
   if (!isFunction(boxed, 'Declare')) return undefined;
   // `["Declare", sym, "'type'", {dict}]` — the annotation is positional and
   // optional; without one there is nothing to check against.
@@ -3261,6 +3267,12 @@ function declaredTypeMismatch(
   if (value === undefined) return undefined;
   // A deferred value (`holdUntil`) is not this pass's to judge.
   if (attributes.get('holdUntil') !== undefined) return undefined;
+  // A value that holds an `Error` node (`let n: string = "a" * 2`) has no
+  // type to compare with the declaration until that error is corrected: its
+  // static type is the type of the error, or of an expression built around
+  // it. The error is reported at its own site, and a second diagnostic here
+  // would show the internal form of the error.
+  if (!value.isValid) return undefined;
 
   let declared: ReturnType<ComputeEngine['type']>;
   try {
@@ -3339,7 +3351,11 @@ function declaredTypeMismatch(
         `\`${operand}?!\` to assert that it is not \`NaN\`, ` +
         `\`${operand} ?? fallback\` to replace \`NaN\`, ` +
         `or declare \`${declared} | nan\``;
-      return { message, provable: false };
+      return {
+        message,
+        provable: false,
+        args: [declared.toString(), value.type.toString()],
+      };
     }
     return undefined;
   }
@@ -3357,6 +3373,7 @@ function declaredTypeMismatch(
   return {
     message: hint === undefined ? lead : `${lead}. ${hint}`,
     provable: true,
+    args: [declared.toString(), value.type.toString()],
   };
 }
 
@@ -4622,6 +4639,16 @@ export function errorCode(error: MathJsonExpression): string {
   return text(cause);
 }
 
+/** The `args` field of the diagnostic of an `["Error", cause, where?]` node:
+ * the operands of its `ErrorCode` payload after the code, as text. An empty
+ * object when the cause is not an `ErrorCode` or has no such operand. */
+function errorArgs(error: MathJsonExpression): { args?: string[] } {
+  const cause = operand(error, 1);
+  if (cause === null || operator(cause) !== 'ErrorCode') return {};
+  const args = [...operands(cause)].slice(1).map(text);
+  return args.length === 0 ? {} : { args };
+}
+
 /** The site of an `["Error", cause, where?]` node: its second operand, or
  * `null` when the error has none. */
 function errorSite(error: MathJsonExpression): MathJsonExpression | null {
@@ -4864,7 +4891,7 @@ export function describeError(error: MathJsonExpression): string {
       detail =
         payload.length === 0
           ? 'an assignment is a statement, not a value'
-          : `the assignment of \`${payload[0]}\` is a statement, not a value: assign \`${payload[0]}\` in a statement of its own before the expression`;
+          : `the assignment of \`${payload[0]}\` is a statement, not a value: assign \`${payload[0]}\` in a statement of its own before the expression; in a condition, write \`==\` to compare`;
       break;
     case 'assignment-type-mismatch':
       // Payload: [name, local type, value type].
@@ -4928,6 +4955,16 @@ export function describeError(error: MathJsonExpression): string {
           : payload.length === 0
             ? 'this run may not change the names outside it'
             : `this run may not change \`${payload[0]}\`, which is outside it: declare a new name with \`let\``;
+      break;
+    case 'scope-not-declared':
+      // Payload: [name]. A function with no effect specifier whose body
+      // changes a variable outside it, makes an assumption, or calls a
+      // function that does (`effectContractErrorValue`,
+      // `compute-engine/boxed-expression/effects-inference.ts`).
+      detail =
+        payload.length === 0
+          ? 'a function that changes a variable outside it or makes an assumption must declare the `scope` effect'
+          : `\`${payload[0]}\` changes a variable outside it or makes an assumption: declare the \`scope\` effect, \`function ${payload[0]}(…) scope { … }\``;
       break;
     case 'unresolved-import':
       // Payload: [name, specifier?, 'whole'?]. The resolver of the host gave
@@ -5015,6 +5052,7 @@ function isCancellationCauseOperand(expr: MathJsonExpression | null): boolean {
   return (
     cause === 'timeout' ||
     cause === 'step-budget' ||
+    cause === 'allocation-limit' ||
     cause === 'iteration-limit-exceeded' ||
     cause === 'recursion-depth-exceeded'
   );

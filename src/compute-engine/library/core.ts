@@ -168,6 +168,7 @@ import {
   rangeLast,
 } from './collections.js';
 import {
+  checkAllocation,
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
@@ -322,6 +323,7 @@ import {
   isGenericTarget,
   noteCanonInstallSkipped,
   loosenForClauseDefinition,
+  multiClauseState,
   type ClauseAttributes,
 } from '../multi-clause.js';
 import {
@@ -366,7 +368,10 @@ import {
   protocolPropertyResultType,
   typePrimitiveConformanceProblem,
 } from '../engine-protocols.js';
-import { errorValue } from '../boxed-expression/error-value.js';
+import {
+  errorValue,
+  literalErrorValue,
+} from '../boxed-expression/error-value.js';
 import { walkInvariantApplicable } from '../boxed-expression/walk-invariant-values.js';
 import {
   NESTED_DEFAULT_MESSAGE,
@@ -5808,8 +5813,9 @@ function declareConformanceStatement(
  * `multi-clause.ts` for what each one means). Booleans are read in both
  * dictionary encodings, exactly as `DeclareType` reads its `alias` attribute:
  * the `{dict: …}` shorthand boxes an unquoted `True` as a STRING, the
- * operator `Dictionary` encoding as the SYMBOL. `bind` is a list of parameter
- * names (strings or symbols); `description` is a string.
+ * operator `Dictionary` encoding as the SYMBOL. `hold` is `True` or a list of
+ * parameter names, `bind` a list of parameter names (strings or symbols);
+ * `description` is a string.
  */
 function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
   if (attrs === undefined) return {};
@@ -5819,8 +5825,24 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
     const v = dict.get(key);
     return v !== undefined && (isString(v) ? v.string : sym(v)) === 'True';
   };
+  const names = (key: string): string[] | undefined => {
+    const v = dict.get(key);
+    if (v === undefined) return undefined;
+    const items = isFunction(v, 'List') ? v.ops : [v];
+    // A `True` or `False` flag is not a name: `{hold: False}` holds nothing.
+    const result = items
+      .map((x) => (isString(x) ? x.string : sym(x)))
+      .filter(
+        (x): x is string => x !== undefined && x !== 'True' && x !== 'False'
+      );
+    return result.length > 0 ? result : undefined;
+  };
   const out: ClauseAttributes = {};
   if (flag('hold')) out.hold = true;
+  else {
+    const held = names('hold');
+    if (held !== undefined) out.hold = held;
+  }
   for (const f of [
     'commutative',
     'associative',
@@ -5828,14 +5850,8 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
     'involution',
   ] as const)
     if (flag(f)) out[f] = true;
-  const bind = dict.get('bind');
-  if (bind !== undefined) {
-    const items = isFunction(bind, 'List') ? bind.ops : [bind];
-    const names = items
-      .map((x) => (isString(x) ? x.string : sym(x)))
-      .filter((x): x is string => x !== undefined);
-    if (names.length > 0) out.bind = names;
-  }
+  const bind = names('bind');
+  if (bind !== undefined) out.bind = bind;
   const description = dict.get('description');
   if (description !== undefined && isString(description))
     out.description = description.string;
@@ -6919,7 +6935,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     ReleaseHold: {
-      description: 'Release an expression held by `Hold`',
+      description: [
+        'Release an expression held by `Hold`',
+        'As an operand of `IsSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `Evaluate`.',
+      ],
       lazy: true,
       // FORCES a quote: the effects `Hold` deferred resurface here (the
       // held-operand clause of `docs/EFFECTS-MODEL.md`), so the projection
@@ -7286,15 +7305,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             // ≥2 clauses by construction (§4.2): a single clause installs
             // as an ordinary function and has no clause listing — EXCEPT a
             // `hold` function, which always lives in clause storage as its
-            // lone clause (see `FunctionClause.hold`, multi-clause.ts).
+            // lone clause (see `FunctionClause.hold`, multi-clause.ts), also
+            // when it holds only some parameters.
             const fnDef = ce.lookupDefinition(x.symbol);
             if (
               clauses.length === 1 &&
-              fnDef !== undefined &&
-              isOperatorDef(fnDef) &&
-              fnDef.operator.lazy === true
+              multiClauseState(fnDef)?.clauses[0]?.hold === true
             )
-              add('kind', 'hold function (arguments are bound unevaluated)');
+              add(
+                'kind',
+                isOperatorDef(fnDef) && fnDef.operator.lazy === true
+                  ? 'hold function (arguments are bound unevaluated)'
+                  : 'hold function (held arguments are bound unevaluated)'
+              );
             else
               add('kind', `multi-clause function (${clauses.length} clauses)`);
             add(
@@ -8863,6 +8886,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // The definition is installed, but a definition that waited on
           // this name could not be rebuilt: its error is the value.
           if (isDependentRebuildError(e)) return e.errorValue;
+          // The install refused a body that holds an error (`Invalid
+          // function`). An error that is not under a selecting operator is
+          // the value of this statement before this handler runs; one under
+          // an `If` (the condition of `while n { … }` with `n` a number) is
+          // the value here. A later clause with such a body is installed
+          // (`defineFunctionClause()`), and does not come here. Another
+          // refusal (a write through an import view) keeps its own error.
+          const bodyError =
+            e instanceof Error &&
+            e.message.startsWith('Invalid function ') &&
+            isFunction(op2, 'Function')
+              ? literalErrorValue(op2, {
+                  operator: 'DefineFunction',
+                  index: 2,
+                })
+              : undefined;
+          if (bodyError !== undefined) return bodyError;
           throw e;
         }
         return ce.Nothing;
@@ -10204,7 +10244,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Evaluate: {
-      description: 'Evaluate an expression.',
+      description: [
+        'Evaluate an expression.',
+        'As an operand of `IsSame`, which compares its operands as written, the expression is evaluated before the comparison: `IsSame(Evaluate(1 + 1), 2)` is True.',
+      ],
       lazy: true,
       signature: '(any) -> unknown',
       parameters: [
@@ -11713,9 +11756,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // collection-element reading further down. Mirroring the same test
         // here matters now that a string is an indexed collection of
         // characters: a subscript that is not a usable base (`"abc"_x`) fell
-        // through and reported `character`, while `canonical` produced the
-        // `Baseform(…, Error("invalid-base"))` node — an error, not a
-        // character.
+        // through and reported `character`, while `canonical` produced
+        // `Error("invalid-base")` — an error, not a character.
         if (base1?.kind === 'string') {
           // The base's value comes from the literal's handler-visible type,
           // the only value channel a descriptor carries.
@@ -11825,10 +11867,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             }
             return ce.number(exactInteger(value, exact));
           }
-          return ce._fn('Baseform', [
-            op1,
-            ce.error(['invalid-base', op2.toString()]),
-          ]);
+          return ce.error(['invalid-base', op2.toString()], op1.toString());
         }
 
         // A subscript on a blackboard-bold RING constant is the quotient ring
@@ -12805,6 +12844,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             'unexpected-argument',
             'StringRepeat: n must be a non-negative integer'
           );
+        // The allocation limit of a run (`AllocationBudget`): the string is
+        // charged only when it is boxed, so a string over the limit is
+        // refused before it is made.
+        checkAllocation(ce._allocationFrame, text.length * count);
         return ce.string(text.repeat(count));
       },
     },

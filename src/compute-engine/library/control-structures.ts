@@ -54,8 +54,10 @@ import {
   noteProgramSourceOrder,
 } from '../statement-position.js';
 import {
+  BOUND_ROLE,
   CLAUSE_ROLE,
   everyOperand,
+  HELD_ROLE,
   operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
@@ -66,7 +68,10 @@ import {
   withEvaluationEffects,
 } from '../effects-registry.js';
 import { checkConditions } from '../boxed-expression/rules.js';
-import { rangeElementIndexType } from '../boxed-expression/binding-sites.js';
+import {
+  declaredBinders,
+  rangeElementIndexType,
+} from '../boxed-expression/binding-sites.js';
 import {
   collectTuplePattern,
   tuplePatternNames,
@@ -205,6 +210,7 @@ import {
   isStatementArm,
 } from '../boxed-expression/conditional-value.js';
 import { isValueDef } from '../boxed-expression/utils.js';
+import { isOperatorDef } from '../boxed-expression/definition-guards.js';
 import {
   initializeLocalContract,
   isWidenedDictionary,
@@ -4579,6 +4585,132 @@ function isConstantDeclare(op: Expression): boolean {
         );
 }
 
+/** The entry `key` of the attributes dictionary of the `DefineFunction`
+ * statement `op`, read structurally, without canonicalizing the dictionary. */
+function definitionAttribute(
+  op: Expression,
+  key: string
+): Expression | undefined {
+  if (!isFunction(op, 'DefineFunction')) return undefined;
+  const attributes = op.ops[2];
+  if (isDictionary(attributes)) return attributes.get(key);
+  if (!isFunction(attributes, 'Dictionary')) return undefined;
+  const pair = attributes.ops.find(
+    (p) =>
+      isFunction(p, 'KeyValuePair') &&
+      (isString(p.op1) ? p.op1.string : sym(p.op1)) === key
+  );
+  return isFunction(pair) ? pair.op2 : undefined;
+}
+
+/** The names in the attribute `entry`: a list of names, or one name. A
+ * `True` or `False` flag is not a name. */
+function attributeNames(entry: Expression | undefined): string[] {
+  return (isFunction(entry, 'List') ? entry.ops : entry ? [entry] : [])
+    .map((x) => (isString(x) ? x.string : sym(x)))
+    .filter(
+      (x): x is string => x !== undefined && x !== 'True' && x !== 'False'
+    );
+}
+
+/** Whether the attribute `entry` is the flag `True`. */
+function isTrueAttribute(entry: Expression | undefined): boolean {
+  return (
+    entry !== undefined &&
+    (isString(entry) ? entry.string : sym(entry)) === 'True'
+  );
+}
+
+/** True when the `DefineFunction` statement `op` defines a hold function:
+ * its attributes dictionary has `hold: True`, or a list of held parameters
+ * (`f(hold e, n)`). */
+function isHoldDefinition(op: Expression): boolean {
+  const hold = definitionAttribute(op, 'hold');
+  return isTrueAttribute(hold) || attributeNames(hold).length > 0;
+}
+
+/** Declare in the current scope the operator definition that the hold
+ * function statement `op` installs, before any statement is canonicalized,
+ * as `installClauseList()` (`multi-clause.ts`) installs it: with `hold: True`
+ * or every parameter held, a `lazy` definition with the role `bound` at each
+ * `bind` parameter; with only some parameters held, a definition that is not
+ * lazy, with the role `bound` at a `bind` parameter, `held` at a held one and
+ * `value` at the others. */
+function reserveHoldDefinition(ce: ComputeEngine, op: Expression): void {
+  if (!isFunction(op, 'DefineFunction')) return;
+  const name = sym(op.op1);
+  const literal = op.ops[1];
+  if (name === undefined || !isFunction(literal, 'Function')) return;
+  const bind = attributeNames(definitionAttribute(op, 'bind'));
+  const holdEntry = definitionAttribute(op, 'hold');
+  const params = literal.ops.slice(1).map(functionLiteralParameterName);
+  const positions = bind.map((b) => params.indexOf(b)).filter((i) => i >= 0);
+  const heldNames = new Set([...attributeNames(holdEntry), ...bind]);
+  const partial =
+    !isTrueAttribute(holdEntry) &&
+    params.some((p) => p === undefined || !heldNames.has(p));
+  if (partial) {
+    const roles = params.map((p, i) =>
+      positions.includes(i)
+        ? BOUND_ROLE
+        : p !== undefined && heldNames.has(p)
+          ? HELD_ROLE
+          : VALUE_ROLE
+    );
+    ce.declare(name, {
+      lazy: false,
+      signature: 'function',
+      operands: () => roles,
+    });
+    return;
+  }
+  const roles = Array.from(
+    { length: Math.max(-1, ...positions) + 1 },
+    (_, i) => (positions.includes(i) ? BOUND_ROLE : RAW_ROLE)
+  );
+  ce.declare(name, {
+    lazy: true,
+    signature: 'function',
+    ...(positions.length > 0 ? { operands: () => roles } : {}),
+  });
+}
+
+/** True when `expr`, a statement of a block (not canonical), has an
+ * `Assign` whose target is `name` of the scope of the block. The walk does
+ * not enter a node that binds `name` again: a `Block` with a `Declare` or a
+ * function statement of `name`, a `Function` literal with a parameter
+ * `name`, or an operator that binds it (`declaredBinders()`), such as a
+ * `Sum` or a loop with the index `name`. It does not enter the operand of a
+ * quoting operator (`holdClass: 'quote'`, such as `Hold`), which is data. */
+function assignsOuterName(expr: Expression, name: string): boolean {
+  if (!isFunction(expr)) return false;
+  const def = expr.engine.lookupDefinition(expr.operator);
+  if (isOperatorDef(def) && def.operator.holdClass === 'quote') return false;
+  if (isFunction(expr, 'Assign')) {
+    const target = expr.op1;
+    if (
+      sym(target) === name ||
+      (isFunction(target, 'Tuple') && tuplePatternNames(target).includes(name))
+    )
+      return true;
+  }
+  if (
+    isFunction(expr, 'Block') &&
+    expr.ops.some((statement) => {
+      const op = typedStatement(statement);
+      if (isFunction(op, 'DefineFunction')) return sym(op.op1) === name;
+      if (!isFunction(op, 'Declare')) return false;
+      return isFunction(op.op1, 'Tuple')
+        ? tuplePatternNames(op.op1).includes(name)
+        : sym(op.op1) === name;
+    })
+  )
+    return false;
+  if (declaredBinders(expr, 'pre')?.visibleFrom.has(name) === true)
+    return false;
+  return expr.ops.some((x) => assignsOuterName(x, name));
+}
+
 export function staticDeclarations(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -5433,6 +5565,22 @@ function canonicalSequence(
       )
         singleFunctionLocals.add(name);
   }
+  // A hold function of a block is an operator definition, not a variable
+  // (see the hoist of the function statements below): an assignment of the
+  // block to its name would write nothing. The statement is refused, as a
+  // second declaration of the name is.
+  if (!program)
+    for (const statement of ops) {
+      const typed = typedStatement(statement);
+      const name = localFunctionName(ce, typed);
+      if (
+        name !== undefined &&
+        !refused.has(statement) &&
+        isHoldDefinition(typed) &&
+        ops.some((op) => assignsOuterName(op, name))
+      )
+        refused.set(statement, ce.error(['variable-redeclaration', name]));
+    }
   constantDeclarations = declaredConstants;
   if (program)
     for (const statement of acceptedStatements) {
@@ -5563,11 +5711,18 @@ function canonicalSequence(
     // literal for the whole block, and a named call of it (`pw(a, n: 2)`) is
     // matched against the parameter names of the literal
     // (`markSingleFunctionLocal()`, `literalNamesSignature()`).
+    //
+    // A hold function statement makes no local: a function value has no
+    // hold form. Its `DefineFunction` installs a `lazy` operator definition
+    // in the block scope when it is canonicalized, as at the top level, so
+    // that a later call of the block reads its operands held, with the
+    // `bound` role at a `bind` parameter.
     for (const statement of program ? [] : ops) {
       const typed = typedStatement(statement);
       const name = localFunctionName(ce, typed);
       if (name === undefined || scope.bindings.has(name)) continue;
       if (refused.has(statement)) continue;
+      if (isHoldDefinition(typed)) continue;
       const type = writtenSignatureOf(ce, typed);
       const hoisted = ce._declareSymbolValue(
         name,
@@ -5657,8 +5812,28 @@ function canonicalSequence(
   try {
     // We canonicalize the statements in the local scope. A refused
     // re-declaration stands as its error value.
-    statements = ce._inScope(scope, () =>
-      ops.map((op) => {
+    //
+    // A hold function statement of a block is canonicalized first: it
+    // installs the `lazy` definition in the block scope (see the hoist of
+    // the function statements above), and a call in the body of a local
+    // function written before it must find that definition, as it finds a
+    // hoisted local. With more than one, each definition is declared first
+    // (`reserveHoldDefinition()`), so that a call of a later hold function in
+    // the body of an earlier one reads its operands with the roles of that
+    // definition (a `bind` operand `i` stays a symbol). The statement then
+    // replaces the reserved definition.
+    const holdDefinitions = new Map<Expression, Expression>();
+    statements = ce._inScope(scope, () => {
+      const holds = program
+        ? []
+        : ops.filter(
+            (op) => !refused.has(op) && isHoldDefinition(typedStatement(op))
+          );
+      if (holds.length > 1)
+        for (const op of holds) reserveHoldDefinition(ce, typedStatement(op));
+      for (const op of holds)
+        holdDefinitions.set(op, canonicalizeStatement(op));
+      return ops.map((op) => {
         const refusal = refused.get(op);
         if (refusal !== undefined && isFunction(refusal)) {
           const result = ce._fn(refusal.operator, refusal.ops, {
@@ -5702,6 +5877,7 @@ function canonicalSequence(
         const statement =
           moduleResults?.get(op) ??
           early?.get(op) ??
+          holdDefinitions.get(op) ??
           canonicalizeStatement(prepared);
         if (
           program &&
@@ -5736,8 +5912,8 @@ function canonicalSequence(
           : statement;
         completed?.set(op, result);
         return result;
-      })
-    );
+      });
+    });
   } finally {
     exitBody();
     ce._popShadowedParameters();

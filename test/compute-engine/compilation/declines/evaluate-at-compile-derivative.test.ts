@@ -85,7 +85,7 @@ describe('THE COMPILED FORM OF AN EVALUATEAT', () => {
     expect(() =>
       compile(ce.box(['EvaluateAt', square]), { fallback: false })
     ).toThrow(
-      /EvaluateAt of a value that is not a function literal of one parameter/
+      /`EvaluateAt` of a value that is not a function literal of one parameter/
     );
     expect(() =>
       compile(
@@ -97,7 +97,7 @@ describe('THE COMPILED FORM OF AN EVALUATEAT', () => {
         { fallback: false }
       )
     ).toThrow(
-      /EvaluateAt of a value that is not a function literal of one parameter/
+      /`EvaluateAt` of a value that is not a function literal of one parameter/
     );
   });
 
@@ -116,7 +116,7 @@ describe('THE COMPILED FORM OF AN EVALUATEAT', () => {
         { fallback: false }
       )
     ).toThrow(
-      /EvaluateAt of a value that is not a function literal of one parameter/
+      /`EvaluateAt` of a value that is not a function literal of one parameter/
     ));
 });
 
@@ -137,7 +137,7 @@ describe('THE COMPILED FORM OF AN EVALUATEAT WITH AN EFFECT', () => {
         { fallback: false }
       )
     ).toThrow(
-      /EvaluateAt of a value that is not a function literal of one parameter/
+      /`EvaluateAt` of a value that is not a function literal of one parameter/
     );
   });
 });

@@ -174,10 +174,10 @@ describe('At of a list of indexes into a list of points', () => {
     );
     const nested = ['List', ['List', 1, 2], ['List', 3, 4]];
     expect(failure(() => js(['At', nested, 'L', 1]))).toMatch(
-      /At with an index for each level/
+      /`At` with an index for each level/
     );
     expect(failure(() => js(['At', nested, 1, 'L']))).toMatch(
-      /At with an index for each level/
+      /`At` with an index for each level/
     );
     for (const f of [glsl, interval])
       expect(failure(() => f(['At', 'P3', ['List', 3, 1]]))).toMatch(

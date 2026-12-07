@@ -71,9 +71,12 @@ describe('epsilDiagnosticMessage', () => {
           source.slice(d.range[0], d.range[1]),
         ]);
     // The range is the call, wider than the operand `"a"`.
-    expect(runtime('take([1, 2, 3], "a")\n1')).toEqual([
-      ['Expected `number`, got `string` at `a`', 'take([1, 2, 3], "a")'],
+    expect(runtime('function g(x) { take([1, 2, 3], x) }\ng("a")\n1')).toEqual([
+      ['Expected `number`, got `string` at `a`', 'g("a")'],
     ]);
+    // The check reports `"a"` in `take([1, 2, 3], "a")`, so the run does not
+    // report it again (CE-2549).
+    expect(runtime('take([1, 2, 3], "a")\n1')).toEqual([]);
     // The fifth element of the message is the description without the site,
     // present when the range is the site.
     const text = (message: (string | number)[]) =>
@@ -98,6 +101,86 @@ describe('epsilDiagnosticMessage', () => {
     );
   });
 
+  test('a loop condition that is not a boolean gives one diagnostic (CE-2549)', () => {
+    const source = 'let n = 3\nwhile n { break }\nn';
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => [d.message[0], d.code])).toEqual([
+      ['static-type-error', 'incompatible-type'],
+    ]);
+    expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
+      'n'
+    );
+    // An `if` gives the same single diagnostic.
+    expect(
+      executeEpsil(new ComputeEngine(), 'let n = 3\nif n { 1 } else { 2 }')
+        .diagnostics.length
+    ).toBe(1);
+  });
+
+  test('a function whose loop condition is not a boolean gives one diagnostic (CE-2553)', () => {
+    // The definition of `h` gave a second error, `Invalid function () =>
+    // Loop(…)`, with the range of the `function` statement.
+    const diagnosticsOf = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics.map((d) => [
+        d.message[0],
+        d.code,
+        source.slice(d.range[0], d.range[1]),
+      ]);
+    const one = [['static-type-error', 'incompatible-type', 'n']];
+    expect(
+      diagnosticsOf(
+        'let n = 3\nfunction h() { while n { break } }\nh()\nh()\n0'
+      )
+    ).toEqual(one);
+    expect(
+      diagnosticsOf('let n = 3\nfunction h() { if n { 1 } else { 2 } }\nh()\n0')
+    ).toEqual(one);
+    expect(diagnosticsOf('let n = 3\nh() = if n { 1 } else { 2 }\n0')).toEqual(
+      one
+    );
+    // A function statement in a function body, and an error in a list
+    // literal of the body.
+    expect(
+      diagnosticsOf(
+        'let n = 3\nfunction f() { function h() { while n { break } }\n1 }\nf()\n0'
+      )
+    ).toEqual(one);
+    expect(
+      diagnosticsOf('let n = 3\nfunction h() { [1, if n { 1 } else { 2 }] }\n0')
+    ).toEqual(one);
+  });
+
+  test('the definition of a function whose body holds an error is that error (CE-2553)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('m', 'integer');
+    const value = ce
+      .box(['DefineFunction', 'h', ['Function', ['If', 'm', 1, 2]]])
+      .evaluate();
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain('incompatible-type');
+    expect(JSON.stringify(value.json)).toContain(`["ErrorFrame","'If'",1]`);
+    // A later clause with such a body is installed: its definition is not
+    // an error.
+    ce.box([
+      'DefineFunction',
+      'k',
+      ['Function', 1, ['Typed', 'x', "'string'"]],
+    ]).evaluate();
+    const second = ce
+      .box([
+        'DefineFunction',
+        'k',
+        [
+          'Function',
+          ['If', ['Greater', 'x', 0], 7, ['If', 'm', 1, 2]],
+          ['Typed', 'x', "'integer'"],
+        ],
+      ])
+      .evaluate();
+    expect(second.isSame(ce.Nothing)).toBe(true);
+    expect(ce.box(['k', 5]).evaluate().re).toBe(7);
+  });
+
   test('an error message that the program wrote is unchanged', () => {
     const source =
       'function chk(n) { if n < 0 { Error("n must be positive") } else { n } }\nchk(-1)\n1';
@@ -119,6 +202,59 @@ describe('epsilDiagnosticMessage', () => {
     // An assignment is the remedy for a variable only.
     expect(messages('const k = 1\nconst k = 2')).toEqual([
       '`k` is already declared in this scope. Choose another name. To change the value of a variable, write `k = …`',
+    ]);
+  });
+
+  test('a limit that stops a statement is a sentence, not the error value (CE-2522)', () => {
+    const recursion = executeEpsil(
+      new ComputeEngine(),
+      'function f(n) { f(n + 1) + 1 }\nlet r = f(1)\n1'
+    ).diagnostics;
+    // The cause stays in `message[1]` for a host; `message[2]` is the
+    // description of the error value, as for a `runtime-error`.
+    expect(recursion.map((d) => d.message)).toEqual([
+      [
+        'evaluation-canceled',
+        'recursion-depth-exceeded',
+        'Recursion limit exceeded',
+      ],
+    ]);
+    expect(recursion.map(epsilDiagnosticMessage)).toEqual([
+      'Recursion limit exceeded: a function calls itself without end, or deeper than the recursion limit allows',
+    ]);
+
+    const ce = new ComputeEngine();
+    ce.iterationLimit = 100;
+    expect(
+      executeEpsil(
+        ce,
+        'let c = 0\nwhile c >= 0 { c = c + 1 }\n1'
+      ).diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual([
+      'Iteration limit exceeded: a loop ran more times than the iteration limit allows, possibly without end',
+    ]);
+
+    // A time limit ends the program. A span of 0 ms has expired when it
+    // starts, so the result does not depend on the speed of the machine.
+    const timed = new ComputeEngine();
+    expect(
+      timed
+        .withTimeLimit({ ms: 0, label: 'test:ce-2522' }, () =>
+          executeEpsil(timed, 'x = 1\ny = 2\nz = 3')
+        )
+        .diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual(['Time limit exceeded: the program stopped']);
+
+    // A description that says more than the name of the limit is the text:
+    // here it names the option that sets the limit.
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let k = 0\nfor i in 1..1000 { k += i }\nlet after = 1\nafter',
+        { mode: 'compile', iterationBudget: 10 }
+      ).diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual([
+      'Compiled code ran more than 10 `Loop` passes in one call, the limit that the `iterationBudget` option sets',
     ]);
   });
 

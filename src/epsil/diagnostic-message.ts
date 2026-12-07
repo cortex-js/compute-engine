@@ -6,6 +6,17 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The messages of a `CancellationError` that name only the limit
+ * (`common/interruptible.ts`, `engine-runtime-state.ts`): an
+ * `evaluation-canceled` diagnostic with one of them gets the sentence of its
+ * cause. */
+const CANCELLATION_LABELS = new Set([
+  'Operation canceled',
+  'Recursion limit exceeded',
+  'Timeout exceeded',
+  'Step budget exhausted',
+]);
+
 /** The text of a `static-type-error` or a `runtime-error` from the arguments
  * of its message: the description without the site when the message has one
  * (`args[3]`), with a capital. A message that the program wrote
@@ -108,8 +119,6 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported yet. Remove \`export\`: for now, every program can use it without an import`;
     case 'control-outside-loop':
       return `\`${args[0]}\` is valid only in the body of a \`while\` or \`for\` loop, and not in a function inside that body`;
-    case 'assign-in-condition':
-      return `\`:=\` cannot be used in a condition. Write \`==\` to compare, or assign in a statement before the condition`;
     case 'chained-assignment':
       return `Two assignments cannot be chained. Write two statements, \`b := 5; a := b\`, or \`a := (b == 5)\` to compare`;
     case 'add-to-target':
@@ -145,6 +154,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `Each element of a destructuring pattern must be a name, \`_\` to skip the position, or a nested pattern \`(…)\`. To compare with a value, write a \`match\` expression`;
     case 'default-value-invalid':
       return `Invalid default value: ${args[0]}`;
+    case 'pattern-too-short':
+      return `A destructuring pattern must have at least two elements, as in \`(a, b)\`. To bind the whole value, write one name without parentheses`;
     case 'pattern-element-annotation':
       return `An element of a destructuring pattern cannot have a type. Remove the annotation, as in \`((p, q)) => …\`, or give the tuple one parameter name and take it apart in the body`;
     case 'range-pattern-bounds':
@@ -192,8 +203,29 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       // in the source. `args[3]` is the description without the site, when
       // the range is the site.
       return described(args);
-    case 'evaluation-canceled':
-      return `Evaluation canceled (${args[0]}): ${args[1]}`;
+    case 'evaluation-canceled': {
+      // `args[1]` is the description of the error value. A description that
+      // says more than the name of the limit (the value of the limit, the
+      // operator, the option that sets it) is the text. Otherwise the text
+      // is the sentence of the cause (`args[0]`).
+      const detail = String(args[1] ?? '');
+      if (detail !== '' && !CANCELLATION_LABELS.has(detail))
+        return capitalized(detail);
+      switch (args[0]) {
+        case 'recursion-depth-exceeded':
+          return 'Recursion limit exceeded: a function calls itself without end, or deeper than the recursion limit allows';
+        case 'iteration-limit-exceeded':
+          return 'Iteration limit exceeded: a loop ran more times than the iteration limit allows, possibly without end';
+        case 'timeout':
+          return 'Time limit exceeded: the program stopped';
+        case 'step-budget':
+          return 'Step budget exceeded: the program stopped';
+        case 'allocation-limit':
+          return 'Allocation limit exceeded: the program made more elements than the limit allows, and stopped';
+        default:
+          return 'Evaluation canceled';
+      }
+    }
     case 'host-pragma-disabled':
       return `\`${args[0]}\` is turned off here: it reads information about this computer`;
     case 'closing-bracket-expected':
@@ -240,6 +272,27 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The program could not be formatted: ${args[0]}. The source is unchanged`;
     case 'parameter-name-mismatch':
       return `The parameter is named \`${args[0]}\` in the function literal and \`${args[1]}\` in the type annotation. Give it one name, or leave the parameters of the annotation unnamed`;
+    case 'other-language-syntax':
+      switch (args[0]) {
+        case 'return':
+          return 'Epsil has no `return`: a function gives the value of its last expression';
+        case '++':
+          return 'Epsil has no `++`. Write `x += 1`';
+        case '--':
+          return 'Epsil has no `--`. Write `x -= 1`';
+        case 'elif':
+          return 'Write `else if`';
+        case '#':
+          return 'A comment starts with `//`';
+        case 'def':
+          return 'Write a function as `function f(x) { … }`';
+        case 'function':
+          return 'Write a function literal as `(x) => …`, or `(x) => do { … }` for a body of statements';
+        case 'c-for':
+          return 'Write a loop over a range as `for i in 0..2 { … }`';
+        default:
+          return `\`${args[0]}\` is not Epsil`;
+      }
     case 'unexpected-symbol':
       return `Unexpected symbol \`${args[0]}\``;
     case 'dictionary-entry-expected':
@@ -269,7 +322,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'exponent-expected':
       return 'Expected an exponent';
     case 'bind-requires-hold':
-      return `\`${args[0]}\` has a \`bind\` parameter, so its definition must start with \`hold\``;
+      return `\`${args[0]}\` has a \`bind\` parameter, so its definition must start with \`hold\` or have a \`hold\` parameter`;
     case 'conditional-else-expected':
       return `A conditional expression needs an \`else\` branch: \`a if c else b\``;
     case 'destructuring-bare-equal':
@@ -295,7 +348,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'expression-nesting-limit':
       return `This expression is nested more than ${args[0]} levels deep. Give a name to a part of it`;
     case 'hold-literal-parameter':
-      return `\`${args[0]}\` is a \`hold\` function, which does not evaluate its arguments, so it cannot have a literal parameter`;
+      return `\`${args[0]}\` is a \`hold\` function, which does not evaluate its held arguments, so it cannot have a literal parameter`;
     case 'invalid-escape-sequence':
       return `\`${args[0]}\` is not an escape sequence`;
     case 'invalid-symbol-name':
@@ -340,10 +393,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'unbalanced-verbatim-symbol':
       return `A name that starts with a backtick must end with one`;
     case 'unexpected-definition-attribute':
-      // `bind` is reported on a protocol member only; an algebraic word,
-      // also on a `hold` definition.
-      return args[0] === 'bind'
-        ? `\`bind\` is not valid here: a member of a protocol has no \`bind\` parameter`
+      // `bind` and `hold` are reported on a protocol member only; an
+      // algebraic word, also on a `hold` definition.
+      return args[0] === 'bind' || args[0] === 'hold'
+        ? `\`${args[0]}\` is not valid here: a member of a protocol has no \`${args[0]}\` parameter`
         : `\`${args[0]}\` is not valid here: it has no meaning on a \`hold\` definition or on a protocol member`;
     case 'unknown-module':
       return `There is no module \`${args[0]}\`. The only module is \`std\``;

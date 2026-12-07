@@ -355,7 +355,7 @@ describe('A tuple with a list coordinate is a list of points — shader targets'
         // The GLSL fragment refuses the list that has no static count.
         latex.startsWith('P')
           ? /a parameter: a list of rank 2 on glsl/
-          : /the list A has a run-time length/
+          : /the list `A` has a run-time length/
       );
   });
 });
@@ -679,7 +679,7 @@ describe('A point parameter called with a list of points maps over the points', 
         )
       ).toThrow(
         param.startsWith('tuple<broadcastable')
-          ? /the parameter P of k is not a scalar/
+          ? /the parameter `P` of `k` is not a scalar/
           : /incompatible-type/
       );
     }
@@ -969,7 +969,7 @@ describe('A list of points at a parameter that also admits a matrix', () => {
     ce.declare('M', 'matrix<real^(2x2)>');
     expect(() =>
       compile(ce.box(['k', 'M']), { to: 'javascript', fallback: false } as any)
-    ).toThrow(/the parameter P of k is not a scalar/);
+    ).toThrow(/the parameter `P` of `k` is not a scalar/);
   });
 
 });

@@ -141,7 +141,7 @@ describe('AssertPresent — type', () => {
 describe('AssertPresent — serialization', () => {
   test('LaTeX spells the operator by name', () => {
     expect(ce.box(['AssertPresent', 'y']).latex).toBe(
-      '\\mathrm{AssertPresent}(y)'
+      '\\operatorname{AssertPresent}(y)'
     );
   });
 });
@@ -161,7 +161,7 @@ describe('AssertPresent — compiled', () => {
     const r = compile(ce.box(['AssertPresent', 'w']), { to: 'javascript' });
     expect(r.success).toBe(false);
     expect(r.error ?? '').toContain(
-      'the input w of type integer | nothing'
+      'the input `w` of type `integer | nothing`'
     );
   });
 });

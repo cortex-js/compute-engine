@@ -45,7 +45,7 @@ let exchange = () => do { swap(old, replacement); old[1].r }`);
   expect(entry(original)).toBe(17);
   expect(() => entry(ce.expr('replacement').evaluate())).toThrow(TypeError);
   expect(ce.expr(['Swap', 'old', 'replacement']).evaluate().isValid).toBe(false);
-  expect(() => compileReader('exchange')).toThrow(/Swap of an array/);
+  expect(() => compileReader('exchange')).toThrow(/`Swap` of an `array/);
   runSource('type alias B = integer<0..127>');
   expect(entry(original)).toBe(17);
   expect(captured()).toBe(17);
@@ -544,7 +544,7 @@ let f = (t: integer) => do { cur[1] = t; let x = show(t); x + cur[2] }`,
         true,
         'real'
       )
-    ).toThrow(/The variable `cur` was compiled as an array<integer<0..255>>/);
+    ).toThrow(/The variable `cur` was compiled as an `array<integer<0..255>>`/);
   });
 
   test('a host call in a Sum, in a program that reads an array name, declines', () => {
@@ -558,7 +558,7 @@ let f = (t: integer) => do { cur[1] = t; let x = show(t); x + cur[2] }`,
       head + 'let f = (t: integer) => sum(hostVal(k), k, 1, 3) + cur[1]'
     );
     expect(declined(ce, 'f')).toMatch(
-      /hostVal of the host, in a body that is evaluated several times .* the variable cur of the engine/
+      /`hostVal` of the host, in a body that is evaluated several times .* the variable `cur` of the engine/
     );
   });
 });
@@ -612,7 +612,7 @@ describe('WHAT DECLINES (section 10.7)', () => {
     const { ce } = engine(`let L = [1, 2]
 let f = (t: real) => do { L = L + [t]; hostDraw(t) }`);
     expect(declined(ce, 'f')).toMatch(
-      /hostDraw of the host, in a function that assigns the list variable L/
+      /hostDraw` of the host, in a function that assigns the list variable `L/
     );
   });
 
@@ -620,7 +620,7 @@ let f = (t: real) => do { L = L + [t]; hostDraw(t) }`);
     const { ce } = engine(`let g = [[1, 0], [0, 1]]
 let f = (t: real) => do { g = [[t, 0], [0, t]]; hostDraw(t) }`);
     expect(declined(ce, 'f')).toMatch(
-      /hostDraw of the host, in a function that assigns the list variable g/
+      /hostDraw` of the host, in a function that assigns the list variable `g/
     );
   });
 
@@ -644,7 +644,7 @@ let f = (t: real) => do { s = s + t; ${body} }`
     return declined(ce, 'f');
   };
   const several =
-    /hostVal of the host, in a body that is evaluated several times .* in a function that assigns the variable s of the engine/;
+    /`hostVal` of the host, in a body that is evaluated several times .* in a function that assigns the variable `s` of the engine/;
 
   test.each([
     ['in a Sum', 'sum(hostVal(k), k, 1, 3)'],
@@ -658,19 +658,19 @@ let f = (t: real) => do { s = s + t; ${body} }`
 
   test('a user function that calls the host, mapped over a list', () => {
     expect(many('let L = g([1, 2]); L[1]')).toMatch(
-      /a call of g that maps over a list, which calls the function hostVal of the host, in a function that assigns the variable s/
+      /a call of `g` that maps over a list, which calls the function `hostVal` of the host, in a function that assigns the variable `s`/
     );
   });
 
   test('a recursive function that calls the host', () => {
     expect(many('r(2)')).toMatch(
-      /a recursive call of r, which calls the function hostVal of the host, in a function that assigns the variable s/
+      /a recursive call of `r`, which calls the function `hostVal` of the host, in a function that assigns the variable `s`/
     );
   });
 
   test('a cycle of functions that calls the host', () => {
     expect(many('p(2)')).toMatch(
-      /a recursive call of p, .*a function on a cycle of calls/
+      /a recursive call of `p`, .*a function on a cycle of calls/
     );
   });
 
@@ -743,6 +743,6 @@ test('an allocation cannot replace a parameter with a helper’s global array', 
       board[1] + readGlobal()
     }`);
   expect(() => compile(ce.box('f').evaluate(), { fallback: false })).toThrow(
-    /parameter that hides the engine variable board/
+    /parameter that hides the engine variable `board`/
   );
 });

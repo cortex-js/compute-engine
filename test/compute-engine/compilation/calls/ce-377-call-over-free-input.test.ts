@@ -132,7 +132,7 @@ describe('THE DECLINE NAMES AN OPERAND THAT ONLY MAY BE A LIST (CE-377)', () => 
         mode: 'complex',
         fallback: false,
       } as any)
-    ).toThrow(/h is not the library operator here/);
+    ).toThrow(/`h` is not the library operator here/);
   });
 });
 

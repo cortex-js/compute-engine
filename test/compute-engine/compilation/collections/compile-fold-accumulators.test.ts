@@ -358,7 +358,7 @@ describe('what still declines', () => {
     ];
     expect(() =>
       compile(ce.box(fold(step, ['Tuple', 0, 1])), { fallback: false })
-    ).toThrow(/Join of other than lists/);
+    ).toThrow(/`Join` of other than lists/);
   });
 
   it('Join of an input typed indexed_collection<integer>', () => {
@@ -366,7 +366,7 @@ describe('what still declines', () => {
     ce2.declare('X', 'indexed_collection<integer>');
     expect(() =>
       compile(ce2.box(['Join', 'X', ['List', 1]]), { fallback: false })
-    ).toThrow(/Join of other than lists/);
+    ).toThrow(/`Join` of other than lists/);
   });
 });
 

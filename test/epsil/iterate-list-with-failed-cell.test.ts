@@ -168,8 +168,10 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     expect(r.at).toEqual([LET_XS, `${inHeader}:x`]);
   });
 
-  test('a header that the static check reports is also reported by the run', () => {
-    // As for the statement `let ys = [1, 1/"a", 3]`.
+  test('a header that the static check reports is not reported again by the run', () => {
+    // The run finds the error of the static check at the cell `1/"a"`, and
+    // does not repeat it (CE-2549). The `runtime-error` is the one of
+    // `let xs`.
     const body = 'let n = 0\nfor x in [1, 1/"a", 3] { n = n + 1 }\nn';
     const r = report(body);
     expect(r.value).toBe('3');
@@ -177,9 +179,8 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     expect(r.messages.map((m) => (m as unknown[])[0])).toEqual([
       'static-type-error',
       'runtime-error',
-      'runtime-error',
     ]);
-    expect(r.at[2]).toBe(atText(body, '1/"a"'));
+    expect(r.at).toEqual([atText(body, '"a"'), LET_XS]);
   });
 
   test('a comprehension header is reported when the run reads the list', () => {

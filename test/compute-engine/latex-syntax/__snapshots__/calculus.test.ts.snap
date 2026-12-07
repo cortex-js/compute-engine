@@ -15,13 +15,13 @@ lim_(x -> +oo) {f(x)}
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds 1`] = `
-\\int_{0}^{1}\\!\\sin(x)\\, \\mathrm{d}x
+\\int_{0}^{1}\\!\\sin(x)\\, \\differentialD x
 int_(0)^(1)(sin(x) dx)
 ["Integrate", ["Function", ["Sin", "x"], "x"], ["Limits", "x", 0, 1]]
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds with \\limits 1`] = `
-\\int_{0}^{1}\\!\\sin(x)\\, \\mathrm{d}x
+\\int_{0}^{1}\\!\\sin(x)\\, \\differentialD x
 int_(0)^(1)(sin(x) dx)
 ["Integrate", ["Function", ["Sin", "x"], "x"], ["Limits", "x", 0, 1]]
 `;
@@ -37,7 +37,7 @@ int_(0)^(1)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Lower bound only (malformed) 1`] = `
-\\int_{0}\\!\\sin(x)\\, \\mathrm{d}x
+\\int_{0}\\!\\sin(x)\\, \\differentialD x
 int_(0)(sin(x) dx)
 [
   "Integrate",
@@ -47,7 +47,7 @@ int_(0)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Symbolic lower bound (regions) 1`] = `
-\\int_{G}\\!\\sin(x)\\, \\mathrm{d}x
+\\int_{G}\\!\\sin(x)\\, \\differentialD x
 int_(G)(sin(x) dx)
 [
   "Integrate",
@@ -57,7 +57,7 @@ int_(G)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Upper bound only (malformed) 1`] = `
-\\int^{1}\\!\\sin(x)\\, \\mathrm{d}x
+\\int^{1}\\!\\sin(x)\\, \\differentialD x
 int^(1)(sin(x) dx)
 [
   "Integrate",
@@ -97,7 +97,7 @@ D(f(x), x)
 `;
 
 exports[`EXOTIC INTEGRALS \\iiint 1`] = `
-\\iiint_{V}\\!f(x, y, z)\\, \\mathrm{d}x \\mathrm{d}y \\mathrm{d}z
+\\iiint_{V}\\!f(x, y, z)\\, \\differentialD x \\differentialD y \\differentialD z
 int_(V)(f(x, y, z) dx  dy  dz)
 [
   "Integrate",
@@ -109,7 +109,7 @@ int_(V)(f(x, y, z) dx  dy  dz)
 `;
 
 exports[`EXOTIC INTEGRALS \\iint 1`] = `
-\\iint_{D}\\!f(x, y)\\, \\mathrm{d}x \\mathrm{d}y
+\\iint_{D}\\!f(x, y)\\, \\differentialD x \\differentialD y
 int_(D)(f(x, y) dx  dy)
 [
   "Integrate",
@@ -138,7 +138,7 @@ exports[`EXOTIC INTEGRALS \\intop 1`] = `
 `;
 
 exports[`EXOTIC INTEGRALS \\oint - contour integral 1`] = `
-\\oint_{V}\\!f(s)\\, \\mathrm{d}s
+\\oint_{V}\\!f(s)\\, \\differentialD s
 CircularIntegrate(f(s), Limits(s, V, "Nothing"))
 ["CircularIntegrate", ["f", "s"], ["Limits", "s", "V", "Nothing"]]
 `;
@@ -186,7 +186,7 @@ int(InvisibleOperator(3, x) / Error("unexpected-differential")) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index \\alpha 1`] = `
-\\int\\!\\alpha\\, \\mathrm{d}\\alpha+1=2
+\\int\\!\\alpha\\, \\differentialD\\alpha+1=2
 int(alpha) + 1 == 2
 [
   "Equal",
@@ -200,7 +200,7 @@ int(alpha) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index after delimiter 1`] = `
-\\int\\!x^2+3x\\, \\mathrm{d}x=2
+\\int\\!x^2+3x\\, \\differentialD x=2
 int(x^2 + 3x dx) == 2
 [
   "Equal",
@@ -214,7 +214,7 @@ int(x^2 + 3x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index after implicit trig argument 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x=2
+\\int\\!\\sin(x)\\, \\differentialD x=2
 int(sin(x) dx) == 2
 [
   "Equal",
@@ -228,7 +228,7 @@ int(sin(x) dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index in addition 1`] = `
-\\int\\!kx+3x\\, \\mathrm{d}x=2
+\\int\\!kx+3x\\, \\differentialD x=2
 int(k * x + 3x dx) == 2
 [
   "Equal",
@@ -246,7 +246,7 @@ int(k * x + 3x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index in negate 1`] = `
-\\int\\!-x\\, \\mathrm{d}x=2
+\\int\\!-x\\, \\differentialD x=2
 int(-x dx) == 2
 [
   "Equal",
@@ -260,7 +260,7 @@ int(-x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index in numerator 1`] = `
-\\int\\!\\frac{3x}{5}\\, \\mathrm{d}x=2
+\\int\\!\\frac{3x}{5}\\, \\differentialD x=2
 int(3/5 * x dx) == 2
 [
   "Equal",
@@ -274,7 +274,7 @@ int(3/5 * x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index in numerator with mathrm 1`] = `
-\\int\\!\\frac{3x}{5}\\, \\mathrm{d}x=2
+\\int\\!\\frac{3x}{5}\\, \\differentialD x=2
 int(3/5 * x dx) == 2
 [
   "Equal",
@@ -288,7 +288,7 @@ int(3/5 * x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index inside delimiter 1`] = `
-\\int\\!x^2+3x\\, \\mathrm{d}x=2
+\\int\\!x^2+3x\\, \\differentialD x=2
 int(x^2 + 3x dx) == 2
 [
   "Equal",
@@ -302,7 +302,7 @@ int(x^2 + 3x dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index with \\differentialD 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x+1=2
+\\int\\!\\sin(x)\\, \\differentialD x+1=2
 int(sin(x) dx) + 1 == 2
 [
   "Equal",
@@ -320,7 +320,7 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index with d 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x+1=2
+\\int\\!\\sin(x)\\, \\differentialD x+1=2
 int(sin(x) dx) + 1 == 2
 [
   "Equal",
@@ -338,7 +338,7 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index with mathrm 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x+1=2
+\\int\\!\\sin(x)\\, \\differentialD x+1=2
 int(sin(x) dx) + 1 == 2
 [
   "Equal",
@@ -356,7 +356,7 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Index with operatorname 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x+1=2
+\\int\\!\\sin(x)\\, \\differentialD x+1=2
 int(sin(x) dx) + 1 == 2
 [
   "Equal",
@@ -388,7 +388,7 @@ int(sin(x) + 1 dx) == 2
 `;
 
 exports[`INDEFINITE INTEGRAL Non-standard typesetting (\\cdot) 1`] = `
-\\int\\!f(t)\\, \\mathrm{d}t
+\\int\\!f(t)\\, \\differentialD t
 int(f(t) dt)
 [
   "Integrate",
@@ -398,7 +398,7 @@ int(f(t) dt)
 `;
 
 exports[`INDEFINITE INTEGRAL Spacing commands 1`] = `
-\\int\\!\\sin(x)\\, \\mathrm{d}x+1=2
+\\int\\!\\sin(x)\\, \\differentialD x+1=2
 int(sin(x) dx) + 1 == 2
 [
   "Equal",
@@ -458,7 +458,7 @@ Apply(Derivative(g, 1), t)
 `;
 
 exports[`MULTIPLE INTEGRALS Double integral 1`] = `
-\\int_{1}^{2}\\!\\int_{0}^{1}\\!x^2+y^2\\, \\mathrm{d}x\\, \\mathrm{d}y
+\\int_{1}^{2}\\!\\int_{0}^{1}\\!x^2+y^2\\, \\differentialD x\\, \\differentialD y
 int_(1)^(2)(int_(0)^(1)(x^2 + y^2 dx) dy)
 [
   "Integrate",
@@ -476,7 +476,7 @@ int_(1)^(2)(int_(0)^(1)(x^2 + y^2 dx) dy)
 `;
 
 exports[`MULTIPLE INTEGRALS Double integral with repeated index 1`] = `
-\\int_{1}^{2}\\!\\int_{0}^{1}\\!x^2\\, \\mathrm{d}x\\, \\mathrm{d}x
+\\int_{1}^{2}\\!\\int_{0}^{1}\\!x^2\\, \\differentialD x\\, \\differentialD x
 int_(1)^(2)(int_(0)^(1)(x^2 dx) dx)
 [
   "Integrate",
@@ -494,7 +494,7 @@ int_(1)^(2)(int_(0)^(1)(x^2 dx) dx)
 `;
 
 exports[`MULTIPLE INTEGRALS Triple integral 1`] = `
-\\int_{1}^{2}\\!\\int_{0}^{1}\\!\\int_{3}^{4}\\!x^2+y^2+z^2\\, \\mathrm{d}x\\, \\mathrm{d}y\\, \\mathrm{d}z
+\\int_{1}^{2}\\!\\int_{0}^{1}\\!\\int_{3}^{4}\\!x^2+y^2+z^2\\, \\differentialD x\\, \\differentialD y\\, \\differentialD z
 int_(1)^(2)(int_(0)^(1)(int_(3)^(4)(x^2 + y^2 + z^2 dx) dy) dz)
 [
   "Integrate",
@@ -524,7 +524,7 @@ int_(1)^(2)(int_(0)^(1)(int_(3)^(4)(x^2 + y^2 + z^2 dx) dy) dz)
 `;
 
 exports[`MULTIPLE INTEGRALS Triple integral with \\limits and spacing 1`] = `
-\\int_{1}^{2}\\!\\int_{0}^{1}\\!\\int_{3}^{4}\\!x^2+y^2+z^2\\, \\mathrm{d}x\\, \\mathrm{d}y\\, \\mathrm{d}z
+\\int_{1}^{2}\\!\\int_{0}^{1}\\!\\int_{3}^{4}\\!x^2+y^2+z^2\\, \\differentialD x\\, \\differentialD y\\, \\differentialD z
 int_(1)^(2)(int_(0)^(1)(int_(3)^(4)(x^2 + y^2 + z^2 dx) dy) dz)
 [
   "Integrate",
@@ -588,7 +588,7 @@ D(D(D((t) => y, t), t), t)
 `;
 
 exports[`REAL WORLD INTEGRALS Integral with non standard typesetting 1`] = `
-S_{t}=S_0+\\int_{t_{i}}^{t_{e}}\\!G-F\\, \\mathrm{d}t
+S_{t}=S_0+\\int_{t_{i}}^{t_{e}}\\!G-F\\, \\differentialD t
 "S_t" == "S_0" + int_("t_i")^("t_e")(-F + G dt)
 [
   "Equal",

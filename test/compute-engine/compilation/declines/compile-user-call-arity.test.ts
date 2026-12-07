@@ -43,7 +43,7 @@ describe('A user-function call with the wrong number of arguments', () => {
     const r = compile(ce.parse('a(3, 4)'), { to } as never);
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('outside-profile');
-    expect(r.error).toMatch(/a with 2 arguments/);
+    expect(r.error).toMatch(/`a` with 2 arguments/);
   });
 
   test.each(TARGETS)('too many arguments declines on %s', (to) => {
@@ -51,7 +51,7 @@ describe('A user-function call with the wrong number of arguments', () => {
     const r = compile(ce.parse('a(1, 2, 3, 4)'), { to } as never);
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('outside-profile');
-    expect(r.error).toMatch(/a with 4 arguments/);
+    expect(r.error).toMatch(/`a` with 4 arguments/);
   });
 
   test('the interpreter answers the declined call', () => {
@@ -89,11 +89,11 @@ describe('A user-function call with the wrong number of arguments', () => {
     ] as const) {
       const r = compile(ce.box(json as never));
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/a rest parameter of r beside other parameters/);
+      expect(r.error).toMatch(/a rest parameter of `r` beside other parameters/);
       expect(r.run!({ t: 1 } as never)).toBe(value);
     }
     const none = compile(ce.box(['r'] as never));
     expect(none.success).toBe(false);
-    expect(none.error).toMatch(/a rest parameter of r beside other parameters/);
+    expect(none.error).toMatch(/a rest parameter of `r` beside other parameters/);
   });
 });

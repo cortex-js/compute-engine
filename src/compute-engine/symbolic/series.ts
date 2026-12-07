@@ -2917,9 +2917,7 @@ function isPositiveForPositive(e: Expression, s: string): boolean {
     case 'Root':
     case 'Power':
       return (
-        isNumber(e.op2) &&
-        e.op2.im === 0 &&
-        isPositiveForPositive(e.op1, s)
+        isNumber(e.op2) && e.op2.im === 0 && isPositiveForPositive(e.op1, s)
       );
   }
   return false;

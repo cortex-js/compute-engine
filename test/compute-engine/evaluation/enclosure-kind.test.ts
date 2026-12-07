@@ -95,8 +95,8 @@ describe('THE KIND TYPE `enclosure`', () => {
   });
 
   test('LaTeX: `\\mathrm{Enclosure}(a, b)` round trip, `\\operatorname` parses', () => {
-    expect(ce.box(E(0, 1)).latex).toBe('\\mathrm{Enclosure}(0, 1)');
-    expect(ce.parse('\\mathrm{Enclosure}(0, 1)').json).toEqual([
+    expect(ce.box(E(0, 1)).latex).toBe('\\operatorname{Enclosure}(0, 1)');
+    expect(ce.parse('\\operatorname{Enclosure}(0, 1)').json).toEqual([
       'Enclosure',
       0,
       1,

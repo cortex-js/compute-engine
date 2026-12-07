@@ -596,6 +596,18 @@ let defaults = {"verbose" -> false, "depth" -> 3}
 so they keep the literal rule — first wins, with a
 `duplicate-dictionary-key` diagnostic.)
 
+The type of a merge is `dictionary<V>`, with `V` the join of the value types
+of its parts (the copy of a value of a declared record type keeps the fields
+of the record), so a dictionary variable can take a merge of itself with a
+new entry:
+
+```epsil-live
+let counts: dictionary<integer> = {"a" -> 1}
+counts = {...counts, "b" -> 2}
+counts
+// ➔ {"a" -> 1, "b" -> 2}
+```
+
 A brace of only spreads is a dictionary merge. The union of two sets is a
 spread in `set(…)`:
 
@@ -975,17 +987,17 @@ of a free name, of a constant, of a parameter or of a pattern variable, or of
 an element or a field of one, stay silent. See
 [`equation-not-assignment`](/epsil/errors/#equation-not-assignment).
 
-**An assignment in a condition is a warning.** `:=` is unconditional, so it
-reaches a condition where a bare `=` no longer can — and Epsil has no
-`if init; cond` form, so the assigned value *is* the test:
+**An assignment in a condition is an error.** `:=` always assigns, so it
+can be written in a condition where a bare `=` compares. An assignment is a
+statement, not a value, and the condition of an `if` or a `while` and a guard
+are operands like any other:
 
 ```epsil
-if flag := true { 1 }   // warning: assign-in-condition
+if flag := true { 1 }   // error: assignment-in-operand
 ```
 
-It is a warning rather than an error, since `:=` is the deliberate spelling.
-It fires only where a value is consumed as a boolean — an `if`/`while`
-condition — not for `f(a := 1)` or `[a := 1]`, which are unambiguous.
+Write `==` to compare, or assign in a statement before the condition. See
+[`assignment-in-operand`](/epsil/errors/#assignment-in-operand).
 
 **Serialization uses the explicit spellings.** An expression written back out
 by the formatter or serializer always uses `:=` for assignment and `==` for

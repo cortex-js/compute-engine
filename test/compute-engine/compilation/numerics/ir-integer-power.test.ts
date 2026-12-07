@@ -164,7 +164,7 @@ function seedState(N: integer) -> list<real> {
     ce.declare('k', 'integer');
     expect(
       failure(() => compiled(ce.box(['g', ['Power', 'n', 'k']] as never)))
-    ).toMatch(/an argument of g that is not integer/);
+    ).toMatch(/an argument of `g` that is not `integer`/);
     const x = compiled(ce.box(['Power', 'n', 'k'] as never));
     expect(x.run({ n: 2, k: -2 })).toBe(0.25);
   });

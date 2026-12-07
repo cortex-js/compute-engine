@@ -22,6 +22,7 @@ import {
   functionLiteralParameterNames,
 } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
+import { collectCaptures } from './pattern-utils.js';
 import { isAssignedLocal } from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
@@ -879,6 +880,15 @@ export function declaredBinders(
         };
   }
 
+  // A `MatchCase` binds the captures of its pattern in its guard and its
+  // body (`matchCaseCaptureNames()`). The pattern is outside their scope:
+  // a `Pin` in it reads the enclosing scope.
+  const captures = matchCaseCaptureNames(expr);
+  if (captures.length > 0) {
+    const at = new Map<string, number>(captures.map((name) => [name, 1]));
+    return { visibleFrom: at, boundAt: at, firstClause: 0, clauseLocal };
+  }
+
   // A `Limit` that is not canonical writes its variable in its second
   // operand (`heldLimitVariable()`). The definition of `Limit` declares no
   // site: the canonical form binds the variable in a function literal.
@@ -918,6 +928,41 @@ export function declaredBinders(
     ? undefined
     : { visibleFrom, boundAt, firstClause, clauseLocal };
 }
+
+/**
+ * The names that the `MatchCase` node `expr` binds: the bare names of the
+ * named wildcards of its pattern (`collectCaptures()`, `pattern-utils.ts`),
+ * `k` for `_k`. An empty list for every other node, and for a call of a
+ * user function named `MatchCase` (`isLibraryOperator()`).
+ *
+ * A `MatchCase` keeps its operands as written and has no scope, so
+ * `boundVariableNames` (`binders.ts`) reads its names here. `Match` runs the
+ * guard and the body as function literals whose parameters are the
+ * captures (`buildCaseClosure()`, `match-dispatch.ts`), so an occurrence of
+ * `k` in them denotes the capture. A walk that did not see the binding
+ * replaced it: with `f = k ↦ Hold(Match(3, MatchCase(_k, k·x)))`, `f(5)`
+ * gave `Hold(Match(3, MatchCase(_k, 5x)))`.
+ */
+export function matchCaseCaptureNames(expr: Expression): readonly string[] {
+  if (expr.operator !== 'MatchCase' || !isFunction(expr)) return NO_CAPTURES;
+  if (expr.nops !== 2 && expr.nops !== 3) return NO_CAPTURES;
+  // A call of a user function named `MatchCase` binds nothing. The test
+  // reads the current scope, so its answer is not cached.
+  if (!isLibraryOperator(expr, 'MatchCase')) return NO_CAPTURES;
+  let names = matchCaseCaptures.get(expr);
+  if (names === undefined) {
+    const found = collectCaptures(expr.ops[0]).map((c) => c.name);
+    names = found.length === 0 ? NO_CAPTURES : found;
+    matchCaseCaptures.set(expr, names);
+  }
+  return names;
+}
+
+const NO_CAPTURES: readonly string[] = [];
+
+/** The names of `matchCaseCaptureNames()`, per node: the walks ask for them
+ * at each visit of the node, and the operands of a node do not change. */
+const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
 
 /**
  * The name of the variable of the `Limit` node `expr`, when the node is not

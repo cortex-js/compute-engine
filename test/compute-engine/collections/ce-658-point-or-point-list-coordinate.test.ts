@@ -102,7 +102,7 @@ describe('CE-658: the declines that stay', () => {
         expect(diagnostic?.operator).toBe('Add');
       } else
         expect(declineOf(ce.box(sum as any), to)).toMatch(
-          /Add of a tuple: its value on a tuple is not its value on a list/
+          /`Add` of a tuple: its value on a tuple is not its value on a list/
         );
     }
   );

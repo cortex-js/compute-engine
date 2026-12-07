@@ -455,15 +455,15 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], cause: RegExp][] = [
-  ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], ['javascript', 'glsl'], /a local of type color/],
+  ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], ['javascript', 'glsl'], /a local of type `color`/],
   ['a list of colours on GLSL', ['List', ['Oklch', 'x', 0.1, 250], ['Rgb', 'x', 0, 0]], ['glsl'], /a list of colours/],
   ['a constructor of a list on GLSL', ['Rgb', ['List', 1, 2], 0, 0], ['glsl'], /a list of colours/],
-  ['a tuple of components with an alpha', ['AsOklab', ['Tuple', 'x', 0.2, 0.3, 0.5]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],
+  ['a tuple of components with an alpha', ['AsOklab', ['Tuple', 'x', 0.2, 0.3, 0.5]], ['javascript', 'glsl'], /`AsOklab` of a tuple that is not three real numbers/],
   ['a list of tuples of components on GLSL', ['AsOklab', ['List', ['Tuple', 'x', 0, 0], ['Tuple', 0, 'x', 0]]], ['glsl'], /a list of colours/],
-  ['a tuple of two components',['AsOklab', ['Tuple', 'x', 0.2]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],
+  ['a tuple of two components',['AsOklab', ['Tuple', 'x', 0.2]], ['javascript', 'glsl'], /`AsOklab` of a tuple that is not three real numbers/],
   ['a colour string', ['AsOklab', { str: 'red' }], ['javascript', 'glsl'], /./],
   ['a Which with no True clause', ['Which', ['Less', 'x', 0], ['Rgb', 'x', 0, 0], ['Less', 'x', 1], ['Oklch', 'x', 0.1, 250]], ['javascript', 'glsl'], /arms of two types/],
-  ['ColorMix of a tuple with an alpha', ['ColorMix', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0], 0.5], ['javascript', 'glsl'], /ColorMix of a tuple that is not three real numbers/],
+  ['ColorMix of a tuple with an alpha', ['ColorMix', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0], 0.5], ['javascript', 'glsl'], /`ColorMix` of a tuple that is not three real numbers/],
   ['an operator of colours not in the slice', ['ColorFromColorspace', ['Tuple', 'x', 0, 0], { str: 'hsl' }], ['javascript', 'glsl'], /ColorFromColorspace/],
 ];
 

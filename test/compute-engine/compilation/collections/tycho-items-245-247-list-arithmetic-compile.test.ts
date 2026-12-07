@@ -342,18 +342,18 @@ describe('Tycho item 247 — toLatex({ materialization: false }) never evaluates
   test('Join over a symbolic carrier serializes as its name with zero evaluations', () => {
     const { ce, calls } = setup();
     expect(ce.box(['Join', 'q_2']).toLatex({ materialization: false })).toBe(
-      '\\mathrm{Join}(q_2)'
+      '\\operatorname{Join}(q_2)'
     );
     expect(calls()).toBe(0);
     expect(
       ce.box(['Join', 'q_2', 'L']).toLatex({ materialization: false })
-    ).toBe('\\mathrm{Join}(q_2, L)');
+    ).toBe('\\operatorname{Join}(q_2, L)');
     expect(calls()).toBe(0);
   });
 
   test('the default serialization is unchanged', () => {
     const { ce, calls } = setup();
-    expect(ce.box(['Join', 'q_2']).toLatex()).toBe('\\mathrm{Join}(q_2)');
+    expect(ce.box(['Join', 'q_2']).toLatex()).toBe('\\operatorname{Join}(q_2)');
     expect(calls()).toBe(0);
     // An explicit `materialization: true` still materializes a lazy
     // collection whose elements are available.

@@ -296,7 +296,7 @@ describe('a row at an index known at run time', () => {
     [
       'AssertPresent of the row',
       ['Length', ['AssertPresent', at]],
-      'AssertPresent of a row',
+      '`AssertPresent` of a row',
     ],
     ['an If of two rows as the result', either, 'as the result'],
     [
@@ -307,17 +307,17 @@ describe('a row at an index known at run time', () => {
     [
       'a user function that returns the row',
       ['fr', 'L', 'n'],
-      'a row at an index known at run time as the result of fr',
+      'a row at an index known at run time as the result of `fr`',
     ],
     [
       'IsMissing of a user function that returns the row',
       ['IsMissing', ['fr', 'L', 'n']],
-      'as the result of fr',
+      'as the result of `fr`',
     ],
     [
       'Length of a Coalesce of a user function that returns the row',
       ['Length', ['Coalesce', ['fr', 'L', 'n'], ['List', 9]]],
-      'as the result of fr',
+      'as the result of `fr`',
     ],
     [
       'IsMissing of a local that a Loop assigns the row',
@@ -353,7 +353,7 @@ describe('a row at an index known at run time', () => {
     [
       'a row of a Chunk at a run-time index',
       ['Length', ['At', ['Chunk', ['List', 1, 2, 3], 2], 'n']],
-      'At of a Chunk or a Partition',
+      'At` of a `Chunk` or a `Partition',
     ],
   ] as [string, MathJsonExpression, string][])(
     '%s declines',
@@ -389,7 +389,7 @@ describe('a function that reads a free input of the lane', () => {
     for (const o of [{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])
       expect(() =>
         compile(local.box(['size', 1]), { fallback: false, ...o } as any)
-      ).toThrow(/input A of type list<list<integer>>/);
+      ).toThrow(/input `A` of type `list<list<integer>>`/);
     const A = [[2, 3], [4], [], []];
     local.assign('A', local.box(['List', ...A.map((r) => ['List', ...r])]));
     expect(local.box(['size', 1]).evaluate().re).toBe(4);
@@ -615,7 +615,7 @@ describe('what still declines', () => {
     (options) =>
       expect(() =>
         compile(ce.box(['Count', 'L']), { fallback: false, ...options } as any)
-      ).toThrow(/the input L of type list<list<integer>>/)
+      ).toThrow(/the input `L` of type `list<list<integer>>`/)
   );
 });
 

@@ -54,43 +54,43 @@ const CASES: [string, unknown, string, string][] = [
     'Dedup',
     ['Dedup', IMPURE_LIST],
     'Dedup([1,H(1),2])',
-    '\\mathrm{Dedup}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack)',
+    '\\operatorname{Dedup}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack)',
   ],
   [
     'Reverse',
     ['Reverse', IMPURE_LIST],
     'Reverse([1,H(1),2])',
-    '\\mathrm{Reverse}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack)',
+    '\\operatorname{Reverse}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack)',
   ],
   [
     'Take',
     ['Take', IMPURE_LIST, 2],
     'Take([1,H(1),2], 2)',
-    '\\mathrm{Take}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack, 2)',
+    '\\operatorname{Take}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack, 2)',
   ],
   [
     'nested view',
     ['Reverse', ['Dedup', IMPURE_LIST]],
     'Reverse(Dedup([1,H(1),2]))',
-    '\\mathrm{Reverse}(\\mathrm{Dedup}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack))',
+    '\\operatorname{Reverse}(\\operatorname{Dedup}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack))',
   ],
   [
     'nested list cell',
     ['Reverse', ['List', 1, ['List', ['H', 1]], 2]],
     'Reverse([1,[H(1)],2])',
-    '\\mathrm{Reverse}(\\bigl\\lbrack1, \\bigl\\lbrack H(1)\\bigr\\rbrack, 2\\bigr\\rbrack)',
+    '\\operatorname{Reverse}(\\bigl\\lbrack1, \\bigl\\lbrack H(1)\\bigr\\rbrack, 2\\bigr\\rbrack)',
   ],
   [
     'Filter',
     ['Filter', IMPURE_LIST, ['Function', ['Greater', 'x', 0], 'x']],
     'Filter([1,H(1),2], (x) => 0 < x)',
-    '\\mathrm{Filter}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack, x\\mapsto0\\lt x)',
+    '\\operatorname{Filter}(\\bigl\\lbrack1, H(1), 2\\bigr\\rbrack, x\\mapsto0\\lt x)',
   ],
   [
     'Map with an impure callback',
     ['Map', ['Function', ['H', 'x'], 'x'], ['List', 1, 2]],
     'Map((x) => H(x), [1,2])',
-    '\\mathrm{Map}(x\\mapsto H(x), \\bigl\\lbrack1, 2\\bigr\\rbrack)',
+    '\\operatorname{Map}(x\\mapsto H(x), \\bigl\\lbrack1, 2\\bigr\\rbrack)',
   ],
 ];
 
@@ -137,7 +137,7 @@ describe('PRINTING A VIEW THAT IS NOT PURE CALLS NO FUNCTION', () => {
     expect(view.toString()).toBe('Reverse([1,Random(),2])');
     expect(view.toString()).toBe('Reverse([1,Random(),2])');
     expect(view.latex).toBe(
-      '\\mathrm{Reverse}(\\bigl\\lbrack1, \\mathrm{Random}(), 2\\bigr\\rbrack)'
+      '\\operatorname{Reverse}(\\bigl\\lbrack1, \\operatorname{Random}(), 2\\bigr\\rbrack)'
     );
     expect(json(view)).toBe('["Reverse",["List",1,["Random"],2]]');
   });

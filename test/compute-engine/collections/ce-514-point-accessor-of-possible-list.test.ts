@@ -98,7 +98,7 @@ describe('a coordinate accessor of a possible list of points in PointList', () =
     const undeclared = compile(ce.parse('\\mathrm{PointList}(p.y, p.x)'));
     expect(undeclared.success).toBe(false);
     expect(undeclared.diagnostic?.code).toBe('outside-profile');
-    expect(undeclared.diagnostic?.message).toContain('the input p');
+    expect(undeclared.diagnostic?.message).toContain('the input `p`');
   });
 
   test('a free plot variable keeps the scalar slot', () => {

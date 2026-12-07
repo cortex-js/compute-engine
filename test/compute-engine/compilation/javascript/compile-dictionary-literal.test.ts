@@ -176,7 +176,7 @@ describe('a dictionary declines', () => {
   test('a read at a position, not a key', () =>
     expectDeclines(
       'let d = {w -> t, a -> 3}; d[2]',
-      /At of a dictionary at an index that is not a constant key/
+      /`At` of a dictionary at an index that is not a constant key/
     ));
 
   test('the key __proto__', () =>
@@ -196,7 +196,7 @@ describe('a dictionary declines', () => {
     const f = executeEpsil(ce, `(t: real) => ${call}`).value!;
     expect(() =>
       compile(f as any, { to: 'javascript', fallback: false } as any)
-    ).toThrow(/does not know as a List or a Tuple literal/);
+    ).toThrow(/does not know as a `List` or a `Tuple` literal/);
   });
 
   // A list of NaN does not stand for the absent list of an `If` with no
@@ -217,7 +217,7 @@ describe('a dictionary declines', () => {
     ]);
     expect(() =>
       compile(program as any, { to: 'javascript', fallback: false } as any)
-    ).toThrow(/an If with no else of a list arm/);
+    ).toThrow(/an `If` with no else of a list arm/);
   });
 
   test('the bigint mode', () => {

@@ -58,11 +58,12 @@ describe('CE-1748: a function whose body reads a Nothing self-call', () => {
   test.each([
     ['after another statement', `const a = 1\n${READS_SELF_CALL}`],
     ['before another statement', `${READS_SELF_CALL}\nconst a = 1`],
-  ])('%s, the run reports the error of the body', (_, src) => {
-    // The error of the static check (CE-1933), then the refusal of the
-    // definition when it runs.
+  ])('%s, the error of the body is reported once', (_, src) => {
+    // The error of the static check (CE-1933). The refusal of the definition
+    // when it runs has the same description inside the range of the
+    // statement, so the run does not report it again (CE-2549).
     const { errors } = run(src);
-    expect(errors).toHaveLength(2);
+    expect(errors).toHaveLength(1);
     for (const error of errors) {
       expect(error).toContain(BODY_ERROR);
       expect(error).not.toContain('initializer is not a function');
@@ -125,13 +126,12 @@ fib(5)`,
     expect(r.value.toString()).toBe('[1,2]');
   });
 
-  test('the run reports the static error, then the refusal of the definition', () => {
+  test('the run does not repeat the static error when it refuses the definition', () => {
     // As for a body that calls a function defined before, whose error the
-    // static check always reported.
+    // static check always reported (CE-2549).
     const r = executeEpsil(engine(), `${READS_SELF_CALL}\nconst a = 1\na`);
     expect(r.diagnostics.map((d) => d.message[0])).toEqual([
       'static-type-error',
-      'runtime-error',
     ]);
     expect(r.value.toString()).toBe('1');
   });

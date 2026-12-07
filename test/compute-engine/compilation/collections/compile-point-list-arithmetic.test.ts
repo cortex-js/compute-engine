@@ -167,7 +167,7 @@ describe('CE-1537, CE-1539: arithmetic over lists of points compiles', () => {
           to: 'interval-js',
           fallback: false,
         })
-      ).toThrow(/Power of a matrix/);
+      ).toThrow(/`Power` of a matrix/);
     const r = compile(ce.box(['Power', 'P', 2]), {
       to: 'interval-js',
       fallback: false,

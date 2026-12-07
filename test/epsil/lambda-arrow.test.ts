@@ -259,13 +259,15 @@ describe('EPSIL LAMBDA ARROW `=>` — sharing the glyph with `match`', () => {
     ]);
   });
 
-  test('an assignment in a guard is still diagnosed, not mis-parsed', () => {
+  test('an assignment in a guard parses as the guard, not mis-parsed', () => {
     // Reserving the arrow by POSITION rather than by precedence is what keeps
     // this working: `:=` binds looser than the arrow, so a precedence floor
-    // above the arrow would have ended the guard at the `:=` instead.
-    expect(codes('match x { y if flag := true => 1 }')).toEqual([
-      'assign-in-condition',
-    ]);
+    // above the arrow would have ended the guard at the `:=` instead. The
+    // static check then refuses the assignment (`assignment-in-operand`).
+    expect(codes('match x { y if flag := true => 1 }')).toEqual([]);
+    expect(
+      JSON.stringify(parse('match x { y if flag := true => 1 }'))
+    ).toContain('["Assign","flag","True"]');
   });
 });
 

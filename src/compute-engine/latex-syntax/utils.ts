@@ -1,5 +1,7 @@
 import { joinLatex } from './tokenizer.js';
 import { DEFINITIONS_INEQUALITIES } from './dictionary/definitions-relational-operators.js';
+import type { IndexedLatexDictionary } from './dictionary/indexed-types.js';
+import type { SerializerDictionary } from './types.js';
 
 export function isLatexString(s: unknown): s is string {
   if (typeof s === 'string') return s.startsWith('$') && s.endsWith('$');
@@ -115,4 +117,45 @@ export function escapeText(s: string): string {
       TEXT_ESCAPES[c] ??
       `\\char"${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}{}`
   );
+}
+
+/**
+ * The spelling of a function name in an application: a name spelled upright,
+ * `\mathrm{Variance}`, is written `\operatorname{Variance}`, with the spacing
+ * of an operator name, as amsmath writes `\sin` and `\log` (CE-2512 C2). Both
+ * spellings read back as the same name. Any other spelling (`f`, `\Gamma`, a
+ * name with scripts) is returned unchanged.
+ *
+ * The upright spelling is kept for a name of one letter (`\operatorname{f}`
+ * reads back as `f`, not `f_upright`), and for a name whose
+ * `\operatorname{name}` is read by `dictionary` as another name:
+ * `\operatorname{mod}(a, b)` reads back as `Mod`, not as the user function
+ * `mod`.
+ */
+export function functionNameSpelling(
+  latex: string,
+  name: string | null,
+  dictionary: SerializerDictionary
+): string {
+  const m = /^\\mathrm\{([a-zA-Z][a-zA-Z0-9]*)\}$/.exec(latex);
+  if (!m || m[1].length === 1) return latex;
+  if (isTriggerOfOtherName(dictionary, m[1], name)) return latex;
+  return `\\operatorname{${m[1]}}`;
+}
+
+/**
+ * Whether `\operatorname{word}` is read by `dictionary` as a name other than
+ * `name`, or by a parse handler. A command `\word` does not count: `\pi`
+ * reads as `Pi`, but `\operatorname{pi}` reads as `pi`. A dictionary that is
+ * not indexed (only the type of the serializer's dictionary is narrower)
+ * reads no word.
+ */
+function isTriggerOfOtherName(
+  dictionary: SerializerDictionary,
+  word: string,
+  name: string | null
+): boolean {
+  if (!('operatorNameReadings' in dictionary)) return false;
+  const readings = (dictionary as IndexedLatexDictionary).operatorNameReadings;
+  return readings.get(word)?.some((reading) => reading !== name) ?? false;
 }

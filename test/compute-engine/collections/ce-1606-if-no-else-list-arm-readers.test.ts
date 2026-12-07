@@ -78,7 +78,7 @@ function failure(f: () => unknown): string | undefined {
 }
 
 const DECLINED =
-  /an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction/;
+  /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/;
 
 const inside = ['LessEqual', 0, 'x', 6];
 // `If(0 ≤ x ≤ 6, x + [0, 4, 2])`: at `x = 1.5`, `[1.5, 5.5, 3.5]`.

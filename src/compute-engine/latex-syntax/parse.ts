@@ -864,6 +864,19 @@ const BAR_DELIMITER_COMMANDS = new Set<string>([
 ]);
 
 /**
+ * The closing delimiter commands: `\rparen`, `\rbrack`, `\rbrace`, `\}`,
+ * `\rangle`, ... A bare `)` or `]` that no enclosure claimed stops the
+ * expression parse, so that `parseEnclosure()` can try the next matchfix
+ * entry. These spellings must behave the same, so `parsePrimary()` does not
+ * gobble them as an unknown command. Otherwise, the entry for `\lbrack … )`
+ * reads `\lbrack0, 1\rparen)` with `\rparen` as an error in its body, and
+ * takes the `)` of the enclosing parenthesis.
+ */
+const CLOSE_DELIMITER_COMMANDS = new Set<string>(
+  Object.values(CLOSE_DELIMITER).filter((tok) => tok.startsWith('\\'))
+);
+
+/**
  * True for the value of a bracketed group that is a collection: a list
  * (`[1,2]`), a comprehension (`[u+1 \operatorname{for} u = L]`) or a range
  * (`[1...5]`). `parseBrackets()` returns a comprehension or a range as is, not
@@ -975,6 +988,32 @@ export class _Parser implements Parser {
     return this._applicationPolicy?.has(expr) ?? false;
   }
 
+  /** @internal See {@link Parser._atInfixInReversedInterval}. */
+  _atInfixInReversedInterval(): boolean {
+    // Only at the level of the body itself: inside a group or an enclosure
+    // nested in the body (`x_{v[\cdot]}`), the bracket cannot close the
+    // interval.
+    if (
+      this._reversedIntervalDepth === 0 ||
+      this._boundaries.length !== this._reversedIntervalBodyLevel
+    )
+      return false;
+    const start = this.index;
+    this.skipSpace();
+    // A token that can also start an expression (`\ldots`, a prefix `-`, an
+    // opening `|`) is read as the start of the index, not as an operator
+    // after the interval.
+    const result =
+      this.peekDefinitions('infix').length > 0 &&
+      this.peekDefinitions('prefix').length === 0 &&
+      this.peekDefinitions('expression').length === 0 &&
+      this.peekDefinitions('symbol').length === 0 &&
+      this.peekDefinitions('function').length === 0 &&
+      !this._dictionary.matchfixByOpen.has(this.peek);
+    this.index = start;
+    return result;
+  }
+
   /** See `ApplicationPolicy.copied()`. */
   _applicationCopied(before: object, after: MathJsonExpression): void {
     this._applicationPolicy?.copied(before, after);
@@ -1017,6 +1056,11 @@ export class _Parser implements Parser {
   // its two endpoints (no inner `]`), so forbidding re-entry caps the nesting
   // at depth 1 without rejecting any valid interval. See parseEnclosure.
   private _reversedIntervalDepth = 0;
+
+  // The length of `_boundaries` when the body of the innermost reversed
+  // interval started, or -1 outside such a body. A longer stack means that
+  // the parser is inside a group or an enclosure nested in the body.
+  private _reversedIntervalBodyLevel = -1;
 
   // A run of two or more letters that `tryParseBareRun()` left to the
   // per-letter path, so that `parsePrimary()` can report it as a
@@ -1537,6 +1581,16 @@ export class _Parser implements Parser {
   // diagnostic starts there.
   private _scriptBaseStart = -1;
 
+  // The token span of the superscript that `parseSupsub()` gives to the
+  // entries triggered by `^`, or `null` (see `_superscriptTokens()`).
+  private _superscriptSpan: [number, number] | null = null;
+
+  /** See `Parser._superscriptTokens()` in `types.ts`. */
+  _superscriptTokens(): readonly string[] | null {
+    const span = this._superscriptSpan;
+    return span === null ? null : this._tokens.slice(span[0], span[1]);
+  }
+
   // The token index at which the primary being read by `parsePrimary()`
   // started. A function name parselet calls `parseArguments('implicit')`
   // from inside that primary, before any nested primary is read, so the
@@ -1726,6 +1780,21 @@ export class _Parser implements Parser {
     return (
       this._dictionary.symbolTriggerDefs.get('function')?.has(name) ?? false
     );
+  }
+
+  /** @internal See {@link Parser._hasDictionaryName}. */
+  _hasDictionaryName(name: string): boolean {
+    const dict = this._dictionary;
+    for (const byTrigger of dict.symbolTriggerDefs.values())
+      if (byTrigger.has(name)) return true;
+    for (const trigger of [`\\operatorname{${name}}`, `\\mathrm{${name}}`])
+      if (
+        dict.functionByTrigger.has(trigger) ||
+        dict.expressionByTrigger.has(trigger) ||
+        dict.symbolByTrigger.has(trigger)
+      )
+        return true;
+    return false;
   }
 
   /**
@@ -3380,6 +3449,7 @@ export class _Parser implements Parser {
       this.objectId(until.condition),
       this._boundaryBarrier,
       this._reversedIntervalDepth,
+      this._reversedIntervalBodyLevel,
       this._quantifierScopeDepth,
       this._authoredNothingEnd,
       this.objectId(this._visualSpaceStops),
@@ -3854,6 +3924,26 @@ export class _Parser implements Parser {
   }
 
   /**
+   * Parse the body of an enclosure. In the body of a reversed interval,
+   * record its depth and its level in `_boundaries`, which
+   * `_atInfixInReversedInterval()` reads.
+   */
+  private parseEnclosureBody(
+    isReversedInterval: boolean
+  ): MathJsonExpression | null {
+    if (!isReversedInterval) return this.parseExpression();
+    const savedLevel = this._reversedIntervalBodyLevel;
+    this._reversedIntervalDepth += 1;
+    this._reversedIntervalBodyLevel = this._boundaries.length;
+    try {
+      return this.parseExpression();
+    } finally {
+      this._reversedIntervalDepth -= 1;
+      this._reversedIntervalBodyLevel = savedLevel;
+    }
+  }
+
+  /**
    * An enclosure is an opening matchfix operator, an optional expression,
    * optionally followed multiple times by a separator and another expression,
    * and finally a closing matching operator.
@@ -3963,9 +4053,7 @@ export class _Parser implements Parser {
       // body is what triggers the re-parse that reads the inner bars as a
       // nested absolute value.
       this.skipVisualSpace();
-      if (isReversedInterval) this._reversedIntervalDepth += 1;
-      let body = this.parseExpression();
-      if (isReversedInterval) this._reversedIntervalDepth -= 1;
+      let body = this.parseEnclosureBody(isReversedInterval);
       // An authored `\mathrm{Nothing}` body is an operand, not an empty body,
       // although both are the symbol `Nothing`: `f(\mathrm{Nothing})` has one
       // argument, `f()` has none.
@@ -4006,13 +4094,11 @@ export class _Parser implements Parser {
         // stays visible.
         const savedBarrier = this._boundaryBarrier;
         this._boundaryBarrier = this._boundaries.length - 1;
-        if (isReversedInterval) this._reversedIntervalDepth += 1;
         try {
-          body = this.parseExpression();
+          body = this.parseEnclosureBody(isReversedInterval);
         } finally {
           this._boundaryBarrier = savedBarrier;
         }
-        if (isReversedInterval) this._reversedIntervalDepth -= 1;
         authoredBody = this.isAuthoredNothing(body, bodyStart);
         this.skipSpace();
         if (!this.matchBoundary()) {
@@ -4040,9 +4126,7 @@ export class _Parser implements Parser {
           this.removeBoundary();
           this.index = bodyStart;
           this.skipSpace();
-          if (isReversedInterval) this._reversedIntervalDepth += 1;
-          body = this.parseExpression();
-          if (isReversedInterval) this._reversedIntervalDepth -= 1;
+          body = this.parseEnclosureBody(isReversedInterval);
           authoredBody = this.isAuthoredNothing(body, bodyStart);
           this.skipSpace();
           if (!this.matchAll(boundary)) {
@@ -6419,6 +6503,9 @@ export class _Parser implements Parser {
     let joinedBase = false;
     // The token span of the first subscript, from its `_` to its end
     let firstSubscriptSpan: [number, number] | null = null;
+    // The token span of the first superscript, after its `^` (see
+    // `_superscriptTokens()`)
+    let firstSuperscriptSpan: [number, number] | null = null;
     while (this.peek === '_' || this.peek === '^' || this.atDoubleStar()) {
       // A subscript after a superscript on a symbol base has the reading
       // that the symbol parser gives to a subscript before the superscript,
@@ -6590,8 +6677,10 @@ export class _Parser implements Parser {
           }
           this._emitScriptLetterRunSplit(subIndex, sup);
           // A second superscript is an error (see below): not reported
-          if (superscripts.length === 0)
+          if (superscripts.length === 0) {
             this.emitExponentEndAmbiguity(lhs, baseStart, subIndex, sup);
+            if (!doubleStar) firstSuperscriptSpan = [subIndex, this.index];
+          }
           superscripts.push(sup);
         }
       }
@@ -6701,7 +6790,10 @@ export class _Parser implements Parser {
         if (nonEmptySuperscripts.length !== 0) {
           const superscriptExpression: MathJsonExpression =
             nonEmptySuperscripts[0];
+          this._superscriptSpan =
+            superscripts.length === 1 ? firstSuperscriptSpan : null;
           result = this.applySuperscript(result!, superscriptExpression);
+          this._superscriptSpan = null;
         }
       }
     }
@@ -7609,7 +7701,8 @@ export class _Parser implements Parser {
       if (
         result === null &&
         this.peek.startsWith('\\') &&
-        !BAR_DELIMITER_COMMANDS.has(this.peek)
+        !BAR_DELIMITER_COMMANDS.has(this.peek) &&
+        !CLOSE_DELIMITER_COMMANDS.has(this.peek)
       ) {
         // Tolerate a stray bare `\` at end of input (e.g. Desmos trailing `\`).
         // Some sources emit a trailing `\` that the tokenizer surfaces as a

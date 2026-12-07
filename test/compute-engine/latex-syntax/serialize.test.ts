@@ -129,7 +129,10 @@ describe('LATEX SERIALIZING', () => {
   test('Pure imaginary factors in a product', () => {
     const cases: [MathJsonExpression, string][] = [
       [['Multiply', 'ImaginaryUnit', 'x'], '\\imaginaryI x'],
-      [['Exp', ['Multiply', 'ImaginaryUnit', 'Pi']], '\\exp(\\imaginaryI\\pi)'],
+      [
+        ['Exp', ['Multiply', 'ImaginaryUnit', 'Pi']],
+        '\\exponentialE^{\\imaginaryI\\pi}',
+      ],
       [['Multiply', ['Complex', 0, 2], 'x'], '2\\imaginaryI x'],
       [
         ['Multiply', ['Complex', 0, ['Sqrt', 2]], 'x'],
@@ -228,7 +231,7 @@ describe('LATEX SERIALIZING', () => {
   test('Functions', () => {
     expect(latex(['f', 'x', 1, 0])).toMatchInlineSnapshot(`f(x, 1, 0)`);
     expect(latex(['foo', 'x', 1, 0])).toMatchInlineSnapshot(
-      `\\mathrm{foo}(x, 1, 0)`
+      `\\operatorname{foo}(x, 1, 0)`
     );
     expect(latex(['Divide', 'n', 4])).toMatchInlineSnapshot(`\\frac{n}{4}`);
 
@@ -313,9 +316,9 @@ describe('LATEX SERIALIZING', () => {
   test('Integral', () => {
     expect(
       latex(['Integrate', 'x', ['Tuple', 'x', 1, 8]])
-    ).toMatchInlineSnapshot(`\\int_{1}^{8}\\!x\\, \\mathrm{d}x`);
+    ).toMatchInlineSnapshot(`\\int_{1}^{8}\\!x\\, \\differentialD x`);
     expect(latex(['Integrate', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(
-      `\\int\\!\\sin(x)\\, \\mathrm{d}x`
+      `\\int\\!\\sin(x)\\, \\differentialD x`
     );
   });
 

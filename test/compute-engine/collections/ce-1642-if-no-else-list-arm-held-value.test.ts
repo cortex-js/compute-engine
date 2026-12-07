@@ -70,7 +70,7 @@ function failure(e: unknown, options: object = JS): string | undefined {
 }
 
 const DECLINED =
-  /an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction/;
+  /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/;
 
 const point = (x: number) => ({ kind: 'interval', value: { lo: x, hi: x } });
 const EMPTY = { kind: 'empty' };

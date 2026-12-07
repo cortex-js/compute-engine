@@ -463,9 +463,9 @@ describe('ResidueClass: LaTeX \\overline{k}_{n} (#399)', () => {
     [
       'a symbolic modulus is a call',
       RC(2, 'n'),
-      '\\mathrm{ResidueClass}(2, n)',
+      '\\operatorname{ResidueClass}(2, n)',
     ],
-    ['modulus 0 is a call', RC(2, 0), '\\mathrm{ResidueClass}(2, 0)'],
+    ['modulus 0 is a call', RC(2, 0), '\\operatorname{ResidueClass}(2, 0)'],
   ];
   for (const [name, input, expected] of serializes) {
     test(`${name} serializes as ${expected}`, () => {

@@ -415,8 +415,10 @@ import type { BigDecimal } from '../../big-decimal/index.js';
 import { findUnivariateRoots } from './solve.js';
 import {
   emptyRootsAnswer,
+  filterPeriodicRootsByAssumptions,
   filterRootsByAssumptions,
   partialRootListReason,
+  guardedRealPolynomialRoots,
   withoutPeriodicDuplicates,
 } from './solve-domain.js';
 import { solveSystem, solveOr } from './solve-system.js';
@@ -653,6 +655,7 @@ import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import { noteConstantAssignmentSite } from '../constant-assignment-error.js';
 import {
   CancellationError,
+  chargeAllocation,
   checkDeadline,
   checkDeadlineEvery,
 } from '../../common/interruptible.js';
@@ -2183,6 +2186,9 @@ export class BoxedFunction
     this._numericStoreFloats =
       store !== undefined && !!options?.numericStoreFloats;
     this._opsStorage = ops;
+    // The allocation limit of a run (`AllocationBudget`): each operand, or
+    // each number of the store, is one element.
+    chargeAllocation(ce._allocationFrame, (ops ?? store!).length);
     this._localScope = options?.scope;
     // A lazy collection made in the node reads the scope of the node
     // (`noteNodeScope()`, `lazy-view-context.ts`).
@@ -7539,10 +7545,9 @@ export class BoxedFunction
     if (this.operator === 'Congruent') {
       const congruenceRoots = solveCongruence(this.engine, this, varNames[0]);
       if (congruenceRoots !== undefined)
-        return filterRootsByAssumptions(
-          this.engine,
-          congruenceRoots,
-          varNames[0]
+        return (
+          filterRootsByAssumptions(this.engine, congruenceRoots, varNames[0]) ??
+          null
         );
     }
 
@@ -7557,6 +7562,22 @@ export class BoxedFunction
     const stats = { candidates: false, undecided: false };
     const roots = findUnivariateRoots(this, varNames[0], 0, undefined, stats);
     if (roots === null) return null;
+    // For an unknown declared `real`, a polynomial root that is real for
+    // some values of a parameter only is kept with its condition, as the
+    // `Solve` operator does (`guardedRealPolynomialRoots()`).
+    if (stats.undecided) {
+      const realRoots = guardedRealPolynomialRoots(
+        this.engine,
+        this,
+        varNames[0],
+        undefined,
+        false
+      );
+      if (realRoots !== undefined)
+        return (
+          filterRootsByAssumptions(this.engine, realRoots, varNames[0]) ?? null
+        );
+    }
     if (partialRootListReason(this, varNames[0], roots, stats) !== undefined)
       return null;
     // Route in-scope bound assumptions on the unknown through the same root
@@ -7564,7 +7585,16 @@ export class BoxedFunction
     // root of `n^2 = 16`. Applied at this OUTER boundary (not inside the
     // recursive `findUnivariateRoots`, which re-enters with substituted
     // variables) so both `expr.solve('n')` and the `Solve` operator benefit.
-    const kept = filterRootsByAssumptions(this.engine, roots, varNames[0]);
+    // An assumption that is not decided at a root gives no answer: `null`.
+    // So does an assumption that removes a root of a periodic equation,
+    // whose family can hold other roots (`filterPeriodicRootsByAssumptions()`).
+    const kept = filterPeriodicRootsByAssumptions(
+      this.engine,
+      this,
+      varNames[0],
+      roots
+    );
+    if (kept === undefined) return null;
     // One root of each family of a periodic equation: `sin(x) = -1` gives
     // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
     if (kept.length > 0)
@@ -11610,7 +11640,8 @@ export class BoxedFunction
             });
           return value;
         },
-        options?.signal
+        options?.signal,
+        (fn) => this.engine.withEvaluationContext(options, fn)
       );
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>

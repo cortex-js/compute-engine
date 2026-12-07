@@ -78,6 +78,9 @@ kernel run to check every reference row at all three precisions. The full
 nightly pipeline also runs this grid. The standalone `npm run test:nightly`
 command selects only the files under `test/compute-engine/nightly/`.
 
+The OEIS tests (`test/compute-engine/evaluation/oeis.test.ts`) query oeis.org,
+so they run only when `CE_NETWORK=1` is set.
+
 See the [test layout](test/compute-engine/README.md) for suite ownership.
 The `test/compute-engine/compilation/` directory is the starting point for
 compiler tests. Some other suites exercise the compiler as part of a larger

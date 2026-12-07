@@ -299,3 +299,58 @@ describe('COMPARISON CHAINS IN ASSUMPTIONS', () => {
     expect(ce.verify(ce.box(['Less', 0, xy, 5])).value).toBe(true);
   });
 });
+
+describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () => {
+  const ce = new ComputeEngine();
+  ce.assume(ce.parse('a > 0'));
+  const value = (json: any) => ce.box(json).evaluate().toString();
+
+  test('the sign of √a decides √a < 0 and 0 < √a', () => {
+    expect(ce.box(['Sqrt', 'a']).sgn).toBe('positive');
+    expect(value(['Less', ['Sqrt', 'a'], 0])).toBe('"False"');
+    expect(value(['Less', 0, ['Sqrt', 'a']])).toBe('"True"');
+    expect(value(['LessEqual', ['Sqrt', 'a'], 0])).toBe('"False"');
+    expect(value(['GreaterEqual', ['Sqrt', 'a'], 0])).toBe('"True"');
+  });
+
+  test('the sign of -√a decides -√a < 0 and -√a > 0', () => {
+    expect(value(['Less', ['Negate', ['Sqrt', 'a']], 0])).toBe('"True"');
+    expect(value(['Greater', ['Negate', ['Sqrt', 'a']], 0])).toBe('"False"');
+  });
+
+  test('isLess and isGreater agree in each order', () => {
+    const r = ce.box(['Sqrt', 'a']);
+    const zero = ce.box(0);
+    expect(r.isLess(zero)).toBe(false);
+    expect(r.isGreater(zero)).toBe(true);
+    expect(zero.isLess(r)).toBe(true);
+    expect(zero.isGreater(r)).toBe(false);
+  });
+
+  test('a weak sign does not hide an order that the value decides', () => {
+    // `Abs` and `Heaviside` report only `non-negative`; the value decides.
+    const e = new ComputeEngine();
+    e.assign('t', 0.5);
+    const zero = e.box(0);
+    for (const json of [
+      ['Abs', ['Sin', 't']],
+      ['Heaviside', 't'],
+      ['Abs', 't'],
+    ] as any[]) {
+      const x = e.box(json);
+      expect(x.isGreater(zero)).toBe(true);
+      expect(zero.isLess(x)).toBe(true);
+    }
+  });
+
+  test('a weak sign alone gives a weak order', () => {
+    expect(value(['Less', ['Abs', 'y'], 0])).toBe('"False"');
+    expect(ce.box(['Abs', 'y']).isGreaterEqual(ce.box(0))).toBe(true);
+    expect(ce.box(['Abs', 'y']).isGreater(ce.box(0))).toBeUndefined();
+  });
+
+  test('an expression of unknown sign stays undecided', () => {
+    expect(value(['Less', ['Sqrt', 'b'], 0])).toBe('sqrt(b) < 0');
+    expect(ce.box(['Sqrt', 'b']).isLess(ce.box(0))).toBeUndefined();
+  });
+});

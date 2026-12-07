@@ -285,7 +285,7 @@ own loop; the lambda given to `filter` only reads it. Nothing outside a
 call of `f` can observe the writes, so `f` infers pure and a bare
 definition is accepted. Before the amendment the lambda's reference to
 `acc` made the loop's write escaping, and the definition was refused
-with "writes outside a function require a declared `scope` effect".
+as a body that writes outside a function with no `scope` effect.
 
 `Assume` is **never** confined. Destructuring and compound
 targets are judged per target symbol; a `Field` target
@@ -459,8 +459,10 @@ zero in the real-program corpus. Mechanics:
   single point where `inferFunctionLiteralEffects` stamps a definition).
   The violation is an `EffectContractError` with a dedicated rendering
   that names the fix; the `Assign`/`Declare` operator routes convert it to
-  the `incompatible-type` error value, like every other contract
-  violation.
+  the error value `["ErrorCode", "'scope-not-declared'", "'f'"]` (the
+  payload is the name of the function), whose Epsil
+  message names the declaration to write
+  (`function f(…) scope { … }`).
 - **Anonymous literals are not gated.** They have no annotation surface
   (the lambda specifier slot is deferred), and they are never installed
   through the seam; their arrows carry the inferred `scope` honestly, so

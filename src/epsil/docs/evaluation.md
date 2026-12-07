@@ -245,9 +245,10 @@ f(a + 1)
 // ➔ Add
 ```
 
-Every parameter of a `hold` function is held (there is no per-parameter
-form), and a parameter read twice is evaluated twice — read it once into a
-`let` when that matters. See
+The `hold` prefix holds every parameter; a `hold` marker on one parameter
+(`f(hold e, n) = …`) holds only that one, and the other arguments are
+evaluated as usual. A held parameter read twice is evaluated twice — read
+it once into a `let` when that matters. See
 [Hold functions](/epsil/control-flow/#hold-functions).
 
 ## Collections: literals are values, pipelines are generators
@@ -766,7 +767,10 @@ The two kinds of limit end differently:
   after it are not evaluated. Statements that completed before the expiry keep
   their effects. The deadline is checked before every statement (and before
   every statement of the static pass), so a program of many cheap statements
-  is bounded too, not only one whose single statement runs long.
+  is bounded too, not only one whose single statement runs long. A spent
+  **allocation limit** (the `allocationLimit` option: the number of elements
+  that the collections made during the run may have in total) ends the
+  program the same way, with the cause `"allocation-limit"`.
 - A breached **count-based cap** (`iterationLimit`, `recursionLimit`) is
   per-construct: the next statement gets a fresh allowance, so the program
   continues past it. The statement that breached evaluates to the error value,

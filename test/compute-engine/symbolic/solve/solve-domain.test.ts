@@ -1531,17 +1531,115 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     ).toEqual([-4, 4]);
   });
 
-  test('symbolic/parametric root kept when the bound is undecidable', () => {
-    // x^2 = a → {±√a}. With `x > 0` we test `-√a < 0` / `√a < 0`; even with
-    // `a > 0` the engine does not settle the sign of `√a`, so BOTH roots are
-    // undecidable → conservatively kept (never silently drop a valid solution).
+  test('CE-2559: with a > 0, the bound x > 0 is decided at each root', () => {
+    // x^2 = a → {±√a}. With `x > 0` the filter tests `-√a < 0` and
+    // `√a < 0` (the stored form of `x > 0` is `-x < 0`). With `a > 0`, the
+    // sign of `√a` decides both: `√a` is kept and `-√a` is removed.
     const e = new ComputeEngine();
     e.assume(e.parse('a > 0'));
     e.assume(e.parse('x > 0'));
-    const m = e.parse('x^2 = a').solve('x') as Expression[];
-    expect(m.map((x) => x.toString()).sort()).toEqual(
-      ['-sqrt(a)', 'sqrt(a)'].sort()
-    );
+    expect(e.parse('x^2 = a').solve('x')!.map(String)).toEqual(['sqrt(a)']);
+  });
+
+  test('CE-2559: with a > 0, the bound x < 0 keeps -√a', () => {
+    const e = new ComputeEngine();
+    e.assume(e.parse('a > 0'));
+    e.assume(e.parse('x < 0'));
+    expect(e.parse('x^2 = a').solve('x')!.map(String)).toEqual(['-sqrt(a)']);
+  });
+
+  test('CE-2551: with x > 0, -√a is not a solution of x^2 = a', () => {
+    const e = new ComputeEngine();
+    e.declare('x', 'real');
+    e.assume(e.parse('x > 0'));
+    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+    expect(e.parse('x^2 + x + a = 0').solve('x')).toBeNull();
+    // The `Solve` operator stays unevaluated.
+    const r = e.box(['Solve', ['Equal', ['Power', 'x', 2], 'a'], 'x']);
+    expect(r.evaluate().operator).toBe('Solve');
+    // Over the real numbers, as before.
+    expect(
+      e
+        .box([
+          'Solve',
+          ['Equal', ['Power', 'x', 2], 'a'],
+          ['Element', 'x', 'RealNumbers'],
+        ])
+        .evaluate().operator
+    ).toBe('Solve');
+    // A root at which the bound is decided is still kept or removed.
+    expect(e.parse('x^2 = 4').solve('x')!.map(String)).toEqual(['2']);
+  });
+
+  test('CE-2551: an undeclared unknown with x > 0', () => {
+    const e = new ComputeEngine();
+    e.assume(e.parse('x > 0'));
+    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+  });
+
+  test('CE-2551: two bounds, each decided at each root', () => {
+    // `x > 0` removes `-2`, and `x ≠ 5` is `True` at `2`.
+    const e = new ComputeEngine();
+    e.assume(e.parse('x > 0'));
+    e.assume(e.parse('x \\ne 5'));
+    expect(e.parse('x^2 = 4').solve('x')!.map(String)).toEqual(['2']);
+  });
+
+  test('CE-2561: a bound that removes a principal root of a periodic equation', () => {
+    // `x > 0` removes the principal root `0` of `cos(x) = 1`, but its family
+    // `2πt` holds `2π`: there is no answer, not an empty list.
+    const e = new ComputeEngine();
+    e.assume(e.box(['Greater', 'x', 0]));
+    expect(e.box(['Equal', ['Cos', 'x'], 1]).solve('x')).toBeNull();
+    expect(
+      e.box(['Solve', ['Equal', ['Cos', 'x'], 1], 'x']).evaluate().operator
+    ).toBe('Solve');
+    expect(
+      e
+        .box(['Solve', ['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]], 'x'])
+        .evaluate().operator
+    ).toBe('Solve');
+    // `sin(x) = 0`: the family of `0` is lost when only `π` is kept.
+    expect(e.box(['Equal', ['Sin', 'x'], 0]).solve('x')).toBeNull();
+    // `cos(x) = 0`: the family of `-π/2` holds `3π/2`.
+    expect(e.box(['Equal', ['Cos', 'x'], 0]).solve('x')).toBeNull();
+    expect(
+      e.box(['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]]).solve('x')
+    ).toBeNull();
+    // A trig function in a factor of a product: the family `2πt` of
+    // `cos(x) = 1` holds `2π`.
+    expect(
+      e
+        .box([
+          'Equal',
+          ['Multiply', ['Subtract', 'x', 5], ['Subtract', ['Cos', 'x'], 1]],
+          0,
+        ])
+        .solve('x')
+    ).toBeNull();
+    expect(
+      e.box(['Equal', ['Multiply', 'x', ['Sin', 'x']], 0]).solve('x')
+    ).toBeNull();
+    // `sin(x) = -1`: `-π/2` is removed, and `3π/2` of the same family is kept.
+    expect(
+      e
+        .box(['Equal', ['Sin', 'x'], -1])
+        .solve('x')!
+        .map((r) => r.toString())
+    ).toEqual(['3/2 * pi']);
+    // A bound that keeps each principal root: one root of each family.
+    expect(
+      e
+        .box(['Equal', ['Sin', 'x'], ['Rational', 1, 2]])
+        .solve('x')!
+        .map((r) => r.toString())
+    ).toEqual(['1/6 * pi', '5/6 * pi']);
+    // No root at all is still an empty list.
+    expect(e.box(['Equal', ['Cos', 'x'], 2]).solve('x')).toEqual([]);
+    // A polynomial equation is still filtered.
+    expect(
+      e.box(['Equal', ['Power', 'x', 2], 4]).solve('x')!.map(String)
+    ).toEqual(['2']);
   });
 
   test('popScope restores unfiltered behavior', () => {

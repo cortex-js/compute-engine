@@ -379,6 +379,24 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
       expect(Math.abs(at(x0 + 1e-6) - at(x0 - 1e-6))).toBeLessThan(1e-4);
     });
 
+    // CE-2455: the answer in u has `√(u−1)/√(u²−1)`, which is 0/0 at u = 1;
+    // the split `√(u²−1) = √(u−1)·√(u+1)` cancels it, so F has the value 0 at
+    // the point v = 0 itself.
+    test('∫√(a+a·Sech(c+d·x)) dx has a value at c+d·x = 0 (CE-2455)', () => {
+      if (process.env.RUBI_NO_R29 !== undefined) return;
+      for (const [latex, params, x0] of [
+        ['\\sqrt{1+\\operatorname{sech}(x)}', {}, 0],
+        [
+          '\\sqrt{a+a\\operatorname{sech}(c+dx)}',
+          { a: 1.3, c: 0.7, d: 0.5 },
+          -1.4,
+        ],
+      ] as const) {
+        const F = ce.parse(`\\int ${latex} \\, dx`).evaluate();
+        expect(F.subs({ ...params, x: x0 }).N().re).toBeCloseTo(0, 12);
+      }
+    });
+
     test('∫√(a+b·Cosh(x)) dx on both sides of x = 0 (CE-2426)', () => {
       if (process.env.RUBI_NO_R29 !== undefined) return;
       const latex = '\\sqrt{a+b\\cosh(x)}';

@@ -178,7 +178,7 @@ describe('COMPILE lazy infinite collections', () => {
           ),
           { fallback: false }
         )
-      ).toThrow(/a Range of an operand that is a constant infinity or NaN/);
+      ).toThrow(/a `Range` of an operand that is a constant infinity or NaN/);
     });
 
     it('a bare infinite Range does not compile', () => {
@@ -186,7 +186,7 @@ describe('COMPILE lazy infinite collections', () => {
         compile(ce.parse(String.raw`\mathrm{Sum}(1..\infty)`), {
           fallback: false,
         })
-      ).toThrow(/a Range of an operand that is a constant infinity or NaN/);
+      ).toThrow(/a `Range` of an operand that is a constant infinity or NaN/);
     });
 
     it('a sign-mismatched step (inert in the interpreter) does not compile', () => {

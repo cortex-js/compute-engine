@@ -925,6 +925,17 @@ A function value keeps the activation it was made in. With
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
 
+A held argument is made canonical in the scope of the caller, and each local
+of the caller in it that the callee cannot reach is replaced by its value
+(`heldArgumentValue()`, `inlineFrameLocals()`, `function-utils.ts`). The held
+operands of a call of another hold function in the argument (`id(id(p·x))`)
+are made canonical in the same scope first, at every depth, except a `bind`
+operand (`bindHeldOperands()`): their locals have their bindings and are
+replaced too, so the nested call gives the value of the same call alone. An
+operand that a lazy operator of the library keeps as written
+(`Expand(p·x)`) has no binding: a local of the caller in it is the error
+`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`).
+
 `Block` is sequential: later statements observe earlier declarations and
 assignments. A consumer translating a simultaneous assignment must snapshot
 all right-hand sides before committing any left-hand side.

@@ -40,6 +40,7 @@ describe('global registration slot', () => {
       canCompile: 'function',
       functionLiteralKey: 'function',
       createDocumentEnvironment: 'function',
+      mapsEveryOperand: 'function',
     };
     for (const [name, type] of Object.entries(contract))
       expect(`${name}: ${typeof slot[name]}`).toBe(`${name}: ${type}`);
@@ -68,6 +69,17 @@ describe('global registration slot', () => {
     expect(functionLiteralKey(f)).toBeDefined();
     expect(functionLiteralKey(f)).toBe(functionLiteralKey(f));
     expect(functionLiteralKey(f)).not.toBe(functionLiteralKey(g));
+  });
+
+  it('slot mapsEveryOperand answers for an operator definition', () => {
+    const mapsEveryOperand = slot.mapsEveryOperand as (def: unknown) => boolean;
+    const ComputeEngine = slot.ComputeEngine as new () => {
+      lookupDefinition: (name: string) => { operator?: unknown } | undefined;
+    };
+    const ce = new ComputeEngine();
+    expect(mapsEveryOperand(ce.lookupDefinition('Sin')?.operator)).toBe(true);
+    expect(mapsEveryOperand(ce.lookupDefinition('Take')?.operator)).toBe(false);
+    expect(mapsEveryOperand(undefined)).toBe(false);
   });
 
   it('slot canCompile answers for a string, usable without an engine', () => {

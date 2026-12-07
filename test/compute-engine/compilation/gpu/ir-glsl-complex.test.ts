@@ -425,14 +425,14 @@ function uniforms(
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, cause: RegExp, options?: object][] = [
-  ['Arccot', ['Arccot', 'z'], /Arccot \(the operation cacot\) on glsl/],
-  ['Arcsch', ['Arcsch', 'z'], /Arcsch \(the operation cacsch\)/],
-  ['the upper incomplete Gamma of a complex', ['Gamma', 2, 'z'], /Gamma \(the operation cgammaupper\) on glsl/],
-  ['a comparison of complex values', ['Less', 'z', 'w'], /Less of complex/],
+  ['Arccot', ['Arccot', 'z'], /`Arccot` \(the operation `cacot`\) on glsl/],
+  ['Arcsch', ['Arcsch', 'z'], /`Arcsch` \(the operation `cacsch`\)/],
+  ['the upper incomplete Gamma of a complex', ['Gamma', 2, 'z'], /`Gamma` \(the operation `cgammaupper`\) on glsl/],
+  ['a comparison of complex values', ['Less', 'z', 'w'], /Less` of `complex/],
   ['a list of complex values', ['List', 'z', 'w'], /a list of complex numbers on glsl/],
   ['a tuple of complex values', ['Tuple', 'z', ['Exp', 'z']], /a list of complex numbers on glsl/],
   ['an input list of complex numbers', ['At', 'Lz', 1], /Lz|complex/],
-  ['a tuple<complex, complex> result of a user function', ['At', ['pc', 'x'], 1], /the result of pc is not a scalar/],
+  ['a tuple<complex, complex> result of a user function', ['At', ['pc', 'x'], 1], /the result of `pc` is not a scalar/],
   ['the bigint mode', ['Add', 'n', 1], /the bigint mode on glsl/, { mode: 'bigint' }],
 ];
 

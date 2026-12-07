@@ -144,7 +144,7 @@ describe('a list that Reduce builds, given to a function of the host', () => {
   ])('%s declines', (_, source) => {
     const { compiled } = calls(source);
     expect(compiled).toEqual({
-      declined: expect.stringContaining('a call of the function host'),
+      declined: expect.stringContaining('a call of the function `host`'),
     });
   });
 
@@ -157,7 +157,7 @@ describe('a list that Reduce builds, given to a function of the host', () => {
     );
     expect((interpreted[0] as unknown[])[0]).toBe('ListJoin');
     expect(compiled).toEqual({
-      declined: expect.stringContaining('a call of the function host'),
+      declined: expect.stringContaining('a call of the function `host`'),
     });
   });
 
@@ -265,7 +265,7 @@ describe('a list that ListFrom builds, given to a function of the host (CE-2170)
   ])('%s declines', (_, source) => {
     const { compiled } = calls(source);
     expect(compiled).toEqual({
-      declined: expect.stringContaining('a call of the function host'),
+      declined: expect.stringContaining('a call of the function `host`'),
     });
   });
 });

@@ -200,7 +200,7 @@ describe('CE-1607: every other read declines', () => {
 
   test('a list of lists of booleans', () => {
     expect(declined(epsil('(g: list<list<boolean>>) => g[1][1]'))).toContain(
-      'the input g of type list<list<boolean>>'
+      'the input `g` of type `list<list<boolean>>`'
     );
   });
 
@@ -211,7 +211,7 @@ describe('CE-1607: every other read declines', () => {
   ])('%s', (_, options) => {
     expect(
       declined(epsil('(g: list<list<integer>>) => g[1][1]'), options)
-    ).toContain('the input g of type list<list<integer>>');
+    ).toContain('the input `g` of type `list<list<integer>>`');
   });
 });
 

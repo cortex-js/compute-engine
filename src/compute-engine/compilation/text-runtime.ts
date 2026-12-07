@@ -73,8 +73,8 @@ function padText(
   atStart: boolean,
   head: string
 ): string {
-  domi(n, 0, `${head}: n must be a non-negative integer`);
-  doms(pad, `${head}: the padding must not be empty`);
+  domi(n, 0, `\`${head}\`: n must be a non-negative integer`);
+  doms(pad, `\`${head}\`: the padding must not be empty`);
   const cs = splitGraphemeClusters(s);
   if (cs.length >= n) return s;
   const ps = splitGraphemeClusters(pad);
@@ -87,7 +87,7 @@ function padText(
  *  `limit` non-overlapping occurrences, left to right, over the clusters of
  *  the subject; the replacement is never scanned again. */
 function srep(s: string, target: string, by: string, limit: number): string {
-  doms(target, 'StringReplace: the target must not be empty');
+  doms(target, '`StringReplace`: the target must not be empty');
   const subject = splitGraphemeClusters(s);
   const needle = splitGraphemeClusters(target);
   const out: string[] = [];
@@ -139,7 +139,7 @@ export const TEXT_HELPERS = {
   /** `StringRepeat(s, n)`. */
   trepeat: (s: string, n: number): string =>
     condition(
-      s.repeat(domi(n, 0, 'StringRepeat: n must be a non-negative integer'))
+      s.repeat(domi(n, 0, '`StringRepeat`: n must be a non-negative integer'))
     ),
   srep: (s: string, target: string, by: string, n?: number): string =>
     srep(
@@ -148,7 +148,7 @@ export const TEXT_HELPERS = {
       by,
       n === undefined
         ? Infinity
-        : domi(n, 1, 'StringReplace: count must be a positive integer')
+        : domi(n, 1, '`StringReplace`: count must be a positive integer')
     ),
   /** `StringReplace` of a literal pattern (`replaceByPattern()` of
    *  `library/regexp.ts`): `pattern` is the host flags, `/`, the source. */
@@ -156,7 +156,7 @@ export const TEXT_HELPERS = {
     const limit =
       n === undefined
         ? Infinity
-        : domi(n, 1, 'StringReplace: count must be a positive integer');
+        : domi(n, 1, '`StringReplace`: count must be a positive integer');
     const k = pattern.indexOf('/');
     const flags = pattern.slice(0, k);
     const re = new RegExp(

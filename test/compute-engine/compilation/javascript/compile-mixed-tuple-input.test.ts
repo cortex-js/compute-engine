@@ -158,7 +158,7 @@ describe('a part of a tuple literal of a number and a list', () => {
     // A record is read at a constant index in range (its list field has a
     // carried length).
     expect(() => compile(ce2.box(expr), { fallback: false })).toThrow(
-      /At of a record at an index that is not a constant in range/
+      /`At` of a record at an index that is not a constant in range/
     )
   );
 });
@@ -190,7 +190,7 @@ describe('what declines', () => {
       declines(
         ['Multiply', ['At', 'T', 2], 2],
         options,
-        /the input T of type tuple<string, integer>/
+        /the input `T` of type `tuple<string, integer>`/
       )
   );
 

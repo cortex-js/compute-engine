@@ -60,7 +60,7 @@ describe('HarmonicNumber compiles on GLSL', () => {
   test('of two operands declines in the complex mode', () => {
     expect(() =>
       glsl(['HarmonicNumber', 'x', 'y'], { mode: 'complex' })
-    ).toThrow(/HarmonicNumber of real, real/);
+    ).toThrow(/HarmonicNumber` of `real`, `real/);
   });
 });
 

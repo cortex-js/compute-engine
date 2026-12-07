@@ -279,7 +279,7 @@ describe('CE-1987: AN ASSIGNMENT OF A COLOUR VARIABLE', () => {
       '(t: real) => do { if (t > 1) { tint = rgb255(t, 10, 20) }; 0 }'
     );
     expect(() => compile(fn, { to: 'javascript', fallback: false })).toThrow(
-      /an assignment of tint, of type color/
+      /an assignment of `tint`, of type `color`/
     );
   });
 });

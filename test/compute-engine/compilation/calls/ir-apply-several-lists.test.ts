@@ -274,12 +274,12 @@ describe('the declines', () => {
     expect(interpret(ce, box(json), {})).toBe('none');
     for (const to of [js, glsl, interval])
       expect(failure(() => to(json))).toMatch(
-        /Apply of lists of different lengths/
+        /`Apply` of lists of different lengths/
       );
   });
 
   const MESSAGE =
-    /a list or a tuple argument of Apply \(the interpreter may map the function over it\)/;
+    /a list or a tuple argument of `Apply` \(the interpreter may map the function over it\)/;
 
   test('a tuple, a nested list, a list of booleans', () => {
     // A tuple or a list of booleans bound whole makes the body `a + b` an

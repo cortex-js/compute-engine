@@ -303,7 +303,7 @@ describe('THE WHERE CLAUSE', () => {
     expect(op(expr[2])).toBe('Equal');
     expect(parseRaw(stored)).toEqual(expr);
     expect(expectRoundTrip(stored)).toMatchInlineSnapshot(
-      `c_{lavinga}=\\operatorname{hsv}(12+10a, 0.87+\\frac{a}{5}, 0.8-0.4a)\\text{ where }a\\coloneq R_{ec}(x+y,z)`
+      `c_{\\mathrm{lavinga}}=\\operatorname{hsv}(12+10a, 0.87+\\frac{a}{5}, 0.8-0.4a)\\text{ where }a\\coloneqq R_{ec}(x+y,z)`
     );
   });
 
@@ -332,7 +332,7 @@ describe('THE WHERE CLAUSE', () => {
     expect(parseRaw(where)).toEqual(expected);
     expect(parseRaw(stored)).toEqual(expected);
     expect(expectRoundTrip(stored)).toMatchInlineSnapshot(
-      `(d\\text{ where }z\\coloneq z+Z)\\lt1`
+      `(d\\text{ where }z\\coloneqq z+Z)\\lt1`
     );
   });
 

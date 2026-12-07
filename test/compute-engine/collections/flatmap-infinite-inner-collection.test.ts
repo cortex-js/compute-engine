@@ -122,7 +122,7 @@ describe('FlatMap with a callback that returns an infinite collection', () => {
       'FlatMap([1,2], (n) => Range(1, +oo))'
     );
     expect(limited(() => expr.latex)).toBe(
-      '\\mathrm{FlatMap}(\\bigl\\lbrack1, 2\\bigr\\rbrack, n\\mapsto1..\\infty)'
+      '\\operatorname{FlatMap}(\\bigl\\lbrack1, 2\\bigr\\rbrack, n\\mapsto1..\\infty)'
     );
   });
 

@@ -489,6 +489,25 @@ describe('Solve with a renamed unknown keeps its constraints', () => {
     ).toBe('[2]');
   });
 
+  // The fresh unknown is declared with the type of `k` without its
+  // assumptions, so `k₁ < 0` is recorded for the renamed solve, not dropped
+  // as a fact that the type already makes true.
+  test('an assumption of a negative sign keeps the other root', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.parse('a \\mapsto a + k'));
+    ce.assume(ce.parse('k < 0'));
+    expect(
+      ce
+        .box([
+          'Solve',
+          ['Equal', ['Add', ['Power', 'k', 2], ['h', 0]], ['Add', 4, ['h', 0]]],
+          'k',
+        ] as never)
+        .evaluate()
+        .toString()
+    ).toBe('[-2]');
+  });
+
   // `k + h(0) = h(0) + c` is `k₁ = c`, and `k` holds integers only.
   test('a type inferred from the uses of a valueless unknown', () => {
     const ce = new ComputeEngine();

@@ -461,9 +461,8 @@ export class Product {
         !isIntegerRational(e) &&
         Number(e[1]) % 2 === 0 &&
         (term.ops.some((o) => isNumber(o) && o.isNegative === true) ||
-          term.ops.filter(
-            (o) => !staticallyTrue(o, (x) => x.isNonNegative)
-          ).length > 1)
+          term.ops.filter((o) => !staticallyTrue(o, (x) => x.isNonNegative))
+            .length > 1)
       ) {
         this.tally(term, e);
         return;

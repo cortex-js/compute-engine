@@ -1357,7 +1357,7 @@ describe('PRODUCT before a parenthesized group', () => {
     ],
     [
       ['Multiply', ['InvisibleOperator', 2, 'v_einO'], ['Add', 'x', 1]],
-      '2v_{einO}\\times(x+1)',
+      '2v_{\\mathrm{einO}}\\times(x+1)',
     ],
     [
       ['Multiply', ['InvisibleOperator', 2, 'alpha'], ['Add', 'x', 1]],
@@ -1402,7 +1402,7 @@ describe('PRODUCT before a parenthesized group', () => {
       [['Multiply', 2, 'v', ['Add', 'x', 1]], '2v\\times(x+1)'],
       [
         ['Multiply', 'V_einColor', ['InvisibleOperator', 0.03, 'v_einO'], SUM],
-        '0.03V_{einColor}v_{einO}\\times(\\sum_{k=0}^3k)',
+        '0.03V_{\\mathrm{einColor}}v_{\\mathrm{einO}}\\times(\\sum_{k=0}^3k)',
       ],
     ] as [Expression, string][]) {
       const expr = new ComputeEngine().box(input);

@@ -150,7 +150,7 @@ describe('D8 lock: an operator with NO lowering entry declines on every target',
       expect(r.success).toBe(false);
       expect(r.diagnostic?.code).toBe('outside-profile');
       expect(r.error).toMatch(
-        /the operator NumberFrom is not supported by the compiler/
+        /the operator `NumberFrom` is not supported by the compiler/
       );
     }
   );

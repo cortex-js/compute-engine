@@ -540,7 +540,7 @@ describe('A NOTHING THAT IS THE ONLY CONTENT OF AN ENCLOSURE', () => {
       ).toBe(true);
     }
     expect(syntax.serialize(['Hold', 'Nothing'])).toBe(
-      '\\mathrm{Hold}(\\mathrm{Nothing})'
+      '\\operatorname{Hold}(\\mathrm{Nothing})'
     );
     const declared = new ComputeEngine();
     declared.declare('f', 'function');

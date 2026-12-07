@@ -524,7 +524,7 @@ describe('CE-1652 acceptance: declines', () => {
     );
     expectDeclines(
       '(t: real) => group(circle((t, 0), 1)).center()',
-      /a recursive call of figureBox, on a cycle of calls with a record parameter/
+      /a recursive call of `figureBox`, on a cycle of calls with a record parameter/
     );
   });
 
@@ -538,7 +538,7 @@ describe('CE-1652 acceptance: declines', () => {
     // `draw`.
     expectDeclines(
       '(t: real) => do { g = step(g)\n draw(bitmap(g, ((0, 0), (n, n)))) }',
-      /a call of the function figureBitmapRaster of the host, in a function that assigns the list variable g of the engine/,
+      /a call of the function `figureBitmapRaster` of the host, in a function that assigns the list variable `g` of the engine/,
       'javascript',
       LIFE
     );
@@ -568,7 +568,7 @@ describe('CE-1652 acceptance: declines', () => {
     );
     expectDeclines(
       '(t: real) => do { g = step(g) }',
-      /an assignment of g, a variable of the engine, on this target/,
+      /an assignment of `g`, a variable of the engine, on this target/,
       to,
       LIFE
     );

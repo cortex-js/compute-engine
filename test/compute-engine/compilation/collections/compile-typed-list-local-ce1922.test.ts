@@ -87,7 +87,14 @@ describe('a local of a stated list type that no statement writes', () => {
     // The interpreter gives an `incompatible-type` error.
     const ce = engine('do { let b: list<integer> = [1.5]; sum(b) + t }');
     expect(() => compiled(ce)).toThrow(
-      /a value of type .* for a local declared list<integer>/
+      /a value of type `.*` for a local declared `list<integer>`/
     );
+    // The diagnostic gives the two types (CE-2538).
+    const result = compile(ce.box(['frame', 't']), { to: 'javascript' });
+    expect(result.diagnostic).toMatchObject({
+      code: 'outside-profile',
+      expected: 'list<integer>',
+      actual: 'vector<real^1>',
+    });
   });
 });

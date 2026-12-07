@@ -71,7 +71,7 @@ describe('CE-1597 \\psi^{(m)}(z) parses as PolyGamma', () => {
       expect(ce2.parse(e.latex).isSame(e)).toBe(true);
     }
     expect(ce2.expr(['PolyGamma', 1, 'x']).latex).toBe(
-      '\\mathrm{PolyGamma}(1, x)'
+      '\\operatorname{PolyGamma}(1, x)'
     );
   });
 });
@@ -110,7 +110,7 @@ describe('CE-1597 \\Phi(z, s, a) parses as LerchPhi', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('Phi', 'function');
     const e = ce2.expr(['LerchPhi', 'z', 's', 'a']);
-    expect(e.latex).toBe('\\mathrm{LerchPhi}(z, s, a)');
+    expect(e.latex).toBe('\\operatorname{LerchPhi}(z, s, a)');
     expect(ce2.parse(e.latex).isSame(e)).toBe(true);
   });
 });

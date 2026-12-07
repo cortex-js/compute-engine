@@ -234,9 +234,13 @@ expression, so the math form does not take it; the **`hold`** prefix
 (a contextual keyword — `hold` is an ordinary identifier elsewhere) makes a
 definition whose arguments are bound unevaluated, see
 [Hold functions](/epsil/control-flow/#hold-functions); it does not combine
-with a type-parameter clause or a literal parameter. A parameter of a `hold`
-definition may be marked **`bind`** (`hold mySum(body, bind i, n)`): it
-receives a symbol, the bound variable. The _effect-specifier_ slot also
+with a type-parameter clause or a literal parameter. Without the prefix, a
+parameter may be marked **`hold`** (`function plot(hold series, options)`):
+only the arguments of the marked parameters are bound unevaluated, see
+[Held parameters](/epsil/control-flow/#held-parameters). A parameter of a
+`hold` definition, or of a definition with a `hold` parameter, may be marked
+**`bind`** (`hold mySum(body, bind i, n)`): it receives a symbol, the bound
+variable. The _effect-specifier_ slot also
 accepts the algebraic words **`commutative`**, **`associative`**,
 **`idempotent`**, **`involution`** (definition attributes, not effects). A
 doc comment (`///` lines or `/** … */`) immediately before a definition is

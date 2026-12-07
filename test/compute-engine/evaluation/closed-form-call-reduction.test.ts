@@ -194,6 +194,43 @@ describe('A user function whose body is a determinant (LaTeX)', () => {
       -4,
     ]);
   });
+
+  // The evaluation of the body rebuilds the cell `2 - y` with `.add()`, which
+  // gives it the type of a sum that can broadcast: the literal reads the cell
+  // as a number, so the determinant is the polynomial (CE-2501).
+  test('the application to a symbol with no value', () => {
+    expect(ce.parse('f(y)').evaluate().json).toEqual([
+      'Add',
+      ['Power', 'y', 2],
+      ['Multiply', -4, 'y'],
+      3,
+    ]);
+    expect(ce.parse('f(y)+1').evaluate().json).toEqual([
+      'Add',
+      ['Power', 'y', 2],
+      ['Multiply', -4, 'y'],
+      4,
+    ]);
+  });
+
+  test('the variable also off the diagonal', () => {
+    ce.parse(
+      String.raw`h(x) := \det\begin{pmatrix}2-x&x\\x&2-x\end{pmatrix}`
+    ).evaluate();
+    ce.parse(
+      String.raw`g(x) := \det\begin{pmatrix}1-x&-x\\-x&1-x\end{pmatrix}`
+    ).evaluate();
+    expect(ce.parse('h(y)').evaluate().json).toEqual([
+      'Add',
+      ['Multiply', -4, 'y'],
+      4,
+    ]);
+    expect(ce.parse('g(y)').evaluate().json).toEqual([
+      'Add',
+      ['Multiply', -2, 'y'],
+      1,
+    ]);
+  });
 });
 
 // The variable of `D` has the type `unknown`, so a matrix or a list with a

@@ -16,7 +16,7 @@ describe('BOOLE LATEX ROUND TRIP', () => {
     [['Boole', 'P'], String.raw`\operatorname{Boole}(P)`],
     [
       ['Boole', ['IsPrime', 'n']],
-      String.raw`\operatorname{Boole}(\mathrm{IsPrime}(n))`,
+      String.raw`\operatorname{Boole}(\operatorname{IsPrime}(n))`,
     ],
     [['Boole', 'True'], String.raw`\operatorname{Boole}(\top)`],
     [

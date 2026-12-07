@@ -195,6 +195,8 @@ g()
 // ➔ 3
 ```
 
+A [hold function](#hold-functions) statement does not declare a local.
+
 The type of a local function is its declared type, or `function` when it has
 none, and a call of it is typed from that type. A call of a local function
 can name its arguments, also when it has no declared type:
@@ -357,13 +359,14 @@ hold unless(cond, body) = if !cond { body } else { nothing }
 unless(a > 5, random())
 ```
 
-`hold` applies to the **whole definition** — every parameter is held — and
-it maps to the engine's `lazy` operator flag: the definition is installed as
-a `lazy` operator, and `DefineFunction` carries it as the attribute
-`{hold: True}`. Three consequences:
+The `hold` prefix applies to the **whole definition** — every parameter is
+held — and it maps to the engine's `lazy` operator flag: the definition is
+installed as a `lazy` operator, and `DefineFunction` carries it as the
+attribute `{hold: True}`. To hold only some parameters, mark each of them
+instead ([Held parameters](#held-parameters)). For every hold function:
 
 - A hold function is **single-clause**: a literal parameter selects a clause
-  by an argument's *value*, which a hold function never has, so
+  by an argument's *value*, which a held argument does not have, so
   `hold f(0) = …` is refused (`hold-literal-parameter`), and a second clause
   of a hold function — hold or not — at a different parameter list is refused
   (`hold-single-clause`). Redefining the lone clause replaces it as usual.
@@ -386,9 +389,100 @@ function g() { let q = 3; q = q + 1; id(q) }
 g()   // ➔ 4
 ```
 
+- An argument cannot read a variable of the calling function in the operand
+  of `Expand`, `Simplify`, `Together`, `ReplaceAll` or another operator that
+  holds its operands: the call cannot replace the variable with its value there,
+  and the body would get the name of the variable. Such a call is the error
+  `held-argument-reads-caller-local`, also when the body does not read the
+  parameter. Evaluate the expression into a local first, as `g` does below,
+  or give the variable as an argument of the hold function. A variable in the
+  operand of `Hold` is not this error.
+
+```epsil
+hold id(e) = e
+function f(p) { id(Expand(p * (x + 1)^2)) }
+f(2)   // ➔ the error held-argument-reads-caller-local
+function g(p) { let e = Expand(p * (x + 1)^2); id(e) }
+g(2)   // ➔ 2x^2 + 4x + 2
+hold scaled(e, a) = Expand(a * e)
+function h(p) { scaled((x + 1)^2, p) }
+h(2)   // ➔ 2x^2 + 4x + 2
+```
+
+- A call of a hold function in the argument of another one gives the value
+  of the same call alone: its arguments are bound in the calling function
+  too, except a `bind` argument, which the hold function binds. The rule
+  above applies at each level.
+
+```epsil
+hold id(e) = e
+function f(p) { id(id(Numerator(p / x))) }
+f(2)   // ➔ 2, as id(Numerator(p / x))
+```
+
+A hold function statement in a function body or a block defines a hold
+function of that block, not a [local function](#local-functions): its calls
+in the block hold their arguments, and its `bind` parameters bind, as at the
+top level. A local function written before it in the block can call it.
+The body reads the locals of the run that defined it. The name is not a
+variable: when the block assigns to it, the statement is the error
+`variable-redeclaration`. A hold function with a `bind` parameter in a
+function body:
+
+```epsil
+function total(n) {
+  hold mySum(body, bind i, m) = sum(body, (i, 1, m))
+  mySum(k^2, k, n)
+}
+total(3)
+// ➔ 14
+```
+
+#### Held parameters {#held-parameters}
+
+To hold only some arguments, write `hold` before each parameter to hold,
+and no prefix:
+
+```epsil
+function plot(hold series, options: record{title: string?} = {}) {
+  [head(series), options.title]
+}
+let a = 3
+plot(a + 1, {title -> "Squares"})
+// ➔ [Add, "Squares"]
+```
+
+A parameter without the marker is an ordinary parameter. The call evaluates
+its argument once, before the body runs, in the order of the arguments, and
+checks it against the type of the parameter, as for a function without
+`hold`. An argument whose type is known before the run (a literal, a
+`const`, a `let` with a type) is checked before the program runs, and a
+variable whose value has the wrong type gives the same error when the call
+runs:
+
+```epsil
+plot(a + 1, {title -> 5})
+// ➔ the error incompatible-type, before the run:
+//   expected `record{title: string?}`, got `record{title: integer}`
+let o = {title -> 5}
+plot(a + 1, o)
+// ➔ the error incompatible-type, when the call runs
+```
+
+The held parameters follow the rules of this section, and the function is a
+hold function: it is single-clause and has no literal parameter. Its calls
+take every argument whole, so an ordinary parameter cannot be declared
+`broadcastable<T>`: `f(hold e, n: broadcastable<integer>) = n` is the error
+`hold-unsupported`. A `bind` parameter needs the prefix or at least one
+`hold` parameter. A `hold` marker on every parameter is the same as the
+prefix; with the prefix, a marker changes nothing. `DefineFunction` carries
+the names of the held parameters as the attribute `{hold: ["series"]}`.
+
 `hold` is a contextual keyword, like `type`: it claims a statement only as
-the prefix of a function definition, and stays a legal identifier everywhere
-else (`let hold = 5`, `hold(2)`). Function literals have no hold form.
+the prefix of a function definition, and a parameter only when a name follows
+it (`f(hold e)`; `f(hold)` has a parameter named `hold`). It stays a legal
+identifier everywhere else (`let hold = 5`, `hold(2)`). Function literals
+have no hold form.
 
 ### Bound-variable parameters: `bind`
 
@@ -410,9 +504,12 @@ sum runs over the caller's `k`. The call declares that symbol in its own
 scope, exactly as `sum` does with its index: a `let k = 5` outside the call
 does not leak in, and `mySum(k * j, j, 3)` with `k = 5` is `30`. `bind` is
 contextual (`f(bind) = …` declares an ordinary parameter named `bind`) and
-requires `hold` (`bind-requires-hold`): a bound variable can only be received
-unevaluated. Every parameter of the function is held; `bind` says which of
-them names a variable.
+requires the `hold` prefix or a `hold` parameter (`bind-requires-hold`): a
+bound variable can only be received unevaluated. A `bind` parameter is held;
+`bind` says that it names a variable. In a function with `hold` parameters,
+the other parameters are evaluated
+(`function mySum(hold body, bind i, n) { … }` evaluates `n` before the body
+runs).
 
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it

@@ -14,6 +14,7 @@ import { isWildcard, wildcardName } from './pattern-utils.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { splitGraphemeClusters } from '../../common/grapheme-splitter.js';
 import { toWellFormedString } from '../../common/well-formed-string.js';
+import { chargeAllocation } from '../../common/interruptible.js';
 
 /**
  * BoxedString
@@ -88,6 +89,9 @@ export class BoxedString extends _BoxedExpression implements StringInterface {
     }
     this._isAscii = isAscii;
     this._string = wellFormed ? normalized : toWellFormedString(normalized);
+    // The allocation limit of a run (`AllocationBudget`): each UTF-16 code
+    // unit is one element.
+    chargeAllocation(ce._allocationFrame, this._string.length);
   }
   get json(): string {
     // A MathJSON string literal must always be wrapped in single quotes.

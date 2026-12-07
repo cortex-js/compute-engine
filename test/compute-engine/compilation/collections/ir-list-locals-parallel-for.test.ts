@@ -166,13 +166,13 @@ describe('A list local written in place (4.1)', () => {
         'function f(n: integer) -> list<integer> { let L = [0, 0, n]; L[1] += 0.5; L }',
         { n: 3 }
       )
-    ).toMatch(/a body of f that is not list<integer>/);
+    ).toMatch(/a body of `f` that is not `list<integer>`/);
     expect(
       declines(
         'function f(n: integer) -> integer { let L = [0, 0, n]; L[1] += 0.5; L[1] }',
         { n: 3 }
       )
-    ).toMatch(/a body of f that is not integer/);
+    ).toMatch(/a body of `f` that is not `integer`/);
   });
 
   test('a list local declared list<real> takes a real', () =>
@@ -217,7 +217,7 @@ describe('A list local written in place (4.1)', () => {
         'function f(n: integer) -> list<integer> { let L = [0, n]; L[1] += 1; map(x => L[x], [1, 2]) }',
         { n: 0 }
       )
-    ).toMatch(/the list local L, written in place, read in a function literal/);
+    ).toMatch(/the list local `L`, written in place, read in a function literal/);
   });
 
   test('a constant, a local of a range and a write inside ReplaceAt decline', () => {
@@ -247,7 +247,7 @@ describe('A list local written in place (4.1)', () => {
         { n: 1 }
       )
     ).toMatch(
-      /a write to a constant \(the interpreter refuses it\) or to a list local other than ReplaceAt/
+      /a write to a constant \(the interpreter refuses it\) or to a list local other than `ReplaceAt`/
     );
     // The same for `L[i] += e`, and for a write in a `let` value.
     for (const body of [
@@ -263,7 +263,7 @@ describe('A list local written in place (4.1)', () => {
           { n: 2 }
         )
       ).toMatch(
-        /a write to a constant \(the interpreter refuses it\) or to a list local other than ReplaceAt/
+        /a write to a constant \(the interpreter refuses it\) or to a list local other than `ReplaceAt`/
       );
   });
 
@@ -391,7 +391,7 @@ describe('ParallelLoop runs in order (4.4)', () => {
           fallback: false,
         })
       )
-    ).toMatch(/assigns s, declared outside it \(parallel-outer-write\)/);
+    ).toMatch(/assigns `s`, declared outside it \(parallel-outer-write\)/);
     expect(
       failure(() =>
         compile(
@@ -403,7 +403,7 @@ describe('ParallelLoop runs in order (4.4)', () => {
           { fallback: false }
         )
       )
-    ).toMatch(/a Break or a Continue of a parallel for \(parallel-exit\)/);
+    ).toMatch(/a `Break` or a `Continue` of a parallel for \(parallel-exit\)/);
   });
 
   test('a program with a draw or a random frame declines', () => {

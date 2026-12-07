@@ -4497,9 +4497,23 @@ tuple, the discharges of `absent()`.
   a parameter (`figureScaling(k)` in `scale(self, k: any)`), and, on JavaScript,
   `Nothing` (written as the argument, or a value of the lane `nothing`). A
   parameter that takes the shape of its argument (a point, a list of points, a
-  flat list; below) is in `heldParams` too: every call gives that shape.
+  flat list; below) is in `heldParams` too: every call gives that shape. A
+  parameter of a stated union type (`radius: real | dictionary`; CE-2544; a
+  type annotated in the literal, `statedAt` of `signatureTypes()`, not one that
+  the engine inferred from the body) holds what one of type `any` holds, where the static type of the argument proves
+  the union (`isUnionParam()`, `held()`), and its function is lowered from the
+  literal boxed again with the parameter declared `any` (`asAny()`), so that
+  the body has the static types of the function of the `any` parameter:
+  `k * s.x` of `k: real | tuple<real, real>` has the static type of the union,
+  which proves no `real` field. `asAny()` keeps the literal as written when the
+  copy is not the same program: another canonical structure, or a name that the
+  literal does not bind with another definition (the copy is boxed in the scope
+  that holds the function, found from the scope of the walk), or a literal of
+  more than `MAX_FOLD_EXPANDED_NODES` nodes as a tree, which is not written out. A union of scalar
+  types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
+  proves the payload of a declared record type that its body copies it to.
   `MatchesType` of such a parameter whose static type does not decide (`any`,
-  `unknown`) is decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a
+  `unknown`, a union) is decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a
   scalar of the lane `string`, `color`, `boolean`, `integer`, `real` or
   `nothing` by that type; a record, a point or a list by an engine type that
   holds every value of the IR type (`valueTypeOf()`): a record by its nominal

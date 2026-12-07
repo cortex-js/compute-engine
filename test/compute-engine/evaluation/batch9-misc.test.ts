@@ -33,7 +33,7 @@ describe('LaTeX of a quantity whose unit has a symbolic exponent', () => {
     ['a sum magnitude', ['Quantity', ['Add', 1, 'Pi'], ['Power', 'm', 'n']]],
   ])('%s', (_, json) => {
     const [latex, parsed] = roundTrip(json);
-    expect(latex).toMatch(/^\\mathrm\{Quantity\}\(/);
+    expect(latex).toMatch(/^\\operatorname\{Quantity\}\(/);
     expect(latex).not.toMatch(/Add|Multiply|Power/);
     expect(parsed).toEqual(ce.box(json).json);
   });
@@ -45,7 +45,7 @@ describe('LaTeX of a quantity whose unit has a symbolic exponent', () => {
       ['Power', ['Power', 'm', 1e200], 1e200],
     ];
     const [latex, parsed] = roundTrip(json);
-    expect(latex).toMatch(/^\\mathrm\{Quantity\}\(/);
+    expect(latex).toMatch(/^\\operatorname\{Quantity\}\(/);
     expect(parsed).toEqual([
       'Quantity',
       1,
@@ -64,7 +64,7 @@ describe('LaTeX of a quantity whose unit has a symbolic exponent', () => {
 
   test('a symbol that is not a known unit is written as a function', () => {
     expect(roundTrip(['Quantity', 3, 'foo'])).toEqual([
-      '\\mathrm{Quantity}(3, \\mathrm{foo})',
+      '\\operatorname{Quantity}(3, \\mathrm{foo})',
       ['Quantity', 3, 'foo'],
     ]);
   });

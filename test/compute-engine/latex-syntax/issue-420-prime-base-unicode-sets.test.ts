@@ -59,7 +59,7 @@ describe('issue #420: prime on a compound operand', () => {
 
   test('a single-group base stays bare', () => {
     expect(latex(['Prime', ['Sqrt', 'x']])).toBe('\\sqrt{x}^{\\prime}');
-    expect(latex(['Prime', ['Abs', 'x']])).toBe('\\vert x\\vert^{\\prime}');
+    expect(latex(['Prime', ['Abs', 'x']])).toBe('\\left|x\\right|^{\\prime}');
     expect(latex(['Prime', ['Delimiter', ['Add', 'x', 1]]])).toBe(
       '(x+1)^{\\prime}'
     );

@@ -413,7 +413,7 @@ describe('COMPILE Loop - iterationBudget on the other targets', () => {
           mode: 'bigint',
           ...options,
         } as any)
-      ).toThrow(/the value of a Loop/);
+      ).toThrow(/the value of a `Loop`/);
   });
 });
 

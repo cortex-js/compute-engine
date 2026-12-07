@@ -91,7 +91,7 @@ describe('compiled Map declines a result type with a `nothing` arm', () => {
     // element, and a list of functions is no input of compiled code.
     const result = compile(ce.box(['Map', 'Invoke', 'callbacks']));
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/the input callbacks of type list<function>/);
+    expect(result.error).toMatch(/the input `callbacks` of type `list<function>`/);
   });
 
   test('a loop callback cannot borrow the contract of a shadowed parameter', () => {
@@ -131,10 +131,10 @@ describe('compiled Map declines a result type with a `nothing` arm', () => {
     // without a visible `Nothing`.
     const omitted = build(source);
     expect(omitted.success).toBe(false);
-    expect(omitted.error).toMatch(/a local of type \(real\) -> real/);
+    expect(omitted.error).toMatch(/a local of type `\(real\) -> real`/);
     const numeric = build(source.replace('Return(Nothing)', 'Return(9)'));
     expect(numeric.success).toBe(false);
-    expect(numeric.error).toMatch(/a local of type \(real\) -> real/);
+    expect(numeric.error).toMatch(/a local of type `\(real\) -> real`/);
   });
 
   test('a numeric callback does not justify a source that can hold Nothing', () => {

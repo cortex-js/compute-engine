@@ -137,6 +137,20 @@ size(Box(n: 4))`);
     expect(diagnostics).toEqual([]);
   });
 
+  test('`Self` in an annotation inside the initializer of an unannotated local resolves', () => {
+    // The second operand of the unannotated local's `Declare` holds its
+    // attributes with the initializer, not a type text: the rewrite must
+    // walk into it to reach the `Declare` of `s`.
+    const { value } = run(`${SIZED}
+type Box = object{n: integer} is Sized {
+  function size(self: Self) -> number {
+    let b = if (true) { let s: Self = self; s } else { self }
+    b.n }
+}
+size(Box(n: 4))`);
+    expect(value).toBe('4');
+  });
+
   test('an annotated `get` accessor is callable, and an unannotated one still is', () => {
     const AGED = `protocol Aged { readonly age: integer }`;
     expect(

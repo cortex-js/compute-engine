@@ -36,6 +36,7 @@ import {
   binderBoundAt,
   declaredBinders,
   mapOwnIndexClause,
+  matchCaseCaptureNames,
   ownIndexClauseAt,
   setBuilderVariables,
   type DeclaredBinders,
@@ -60,9 +61,11 @@ import {
 /**
  * The names bound BY THIS NODE (not by its descendants).
  *
- * Two sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns a
- * `localScope` whose bindings are its bound variables, and a `Function`
- * literal binds its parameter list.
+ * Three sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns
+ * a `localScope` whose bindings are its bound variables, a `Function` literal
+ * binds its parameter list, and a `MatchCase` binds the captures of its
+ * pattern (`matchCaseCaptureNames()`, `binding-sites.ts`) in its guard and
+ * its body.
  *
  * Lives in its own module because both the traversal in `utils.ts`
  * (`collectBinderNames`, for capture-avoiding substitution) and the equality
@@ -76,7 +79,8 @@ export function boundVariableNames(expr: Expression): readonly string[] {
   // fresh one keeps the equality walk allocation-free on the hot path.
   const bindings = expr.localScope?.bindings;
   const isLambda = isFunction(expr, 'Function');
-  if (!isLambda && !bindings?.size) return NO_BINDERS;
+  // A `MatchCase` has no scope: it binds the captures of its pattern.
+  if (!isLambda && !bindings?.size) return matchCaseCaptureNames(expr);
 
   const names: string[] = [];
   if (bindings) names.push(...bindings.keys());

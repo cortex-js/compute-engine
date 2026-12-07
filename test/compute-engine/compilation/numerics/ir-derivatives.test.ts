@@ -224,7 +224,7 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     // `Gamma(x)·Digamma(x)`: the interval mode has no `Digamma`.
     expect(
       failure(() => interval(['Apply', ['Derivative', 'Gamma'], 'x']))
-    ).toMatch(/Digamma \(the operation digamma\) on interval-js/);
+    ).toMatch(/`Digamma` \(the operation `digamma`\) on interval-js/);
     check(['Apply', ['Derivative', 'Gamma'], 'x']);
   });
 
@@ -658,7 +658,7 @@ describe('IR profile, batch G22: the review’s fixes', () => {
     const [v, want] = run(['D', ['Gamma', 'x'], 'x'], {}, { x: 0.7 });
     expect(agree(v, want)).toBe(true);
     expect(fails(['D', ['Gamma', 'x'], 'x'], { to: 'interval-js' })).toMatch(
-      /Digamma \(the operation digamma\) on interval-js/
+      /`Digamma` \(the operation `digamma`\) on interval-js/
     );
   });
 

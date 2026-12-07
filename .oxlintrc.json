@@ -42,6 +42,10 @@
     "node_modules/**"
   ],
   "rules": {
+    // A relative import names its `.js` extension: the declarations are
+    // published as written, and a consumer that resolves with `nodenext`
+    // rejects an extensionless path (TS2834).
+    "import/extensions": ["error", "always", { "ignorePackages": true }],
     "import/named": "error",
     "import/no-absolute-path": "error",
     "import/no-cycle": "error",

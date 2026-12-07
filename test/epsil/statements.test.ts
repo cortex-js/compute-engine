@@ -564,7 +564,7 @@ describe('EPSIL STATEMENTS — destructuring declarations', () => {
   test('a single-element pattern is a diagnostic (parenthesized name)', () => {
     const [, diags] = parseEpsil('let (x) = p');
     expect(diags.length).toBeGreaterThan(0);
-    expect(diags[0].message).toStrictEqual(['symbol-expected']);
+    expect(diags[0].message).toStrictEqual(['pattern-too-short']);
   });
 
   test('a non-symbol pattern element is a diagnostic', () => {

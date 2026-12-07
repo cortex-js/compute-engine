@@ -183,6 +183,18 @@ describe('EPSIL TUPLE PARAMETER DESTRUCTURING — diagnostics', () => {
     expect(codes('((1, q)) => q')).toEqual(['pattern-binding-expected']);
   });
 
+  test('a declaration pattern with fewer than two elements is too short', () => {
+    expect(codes('let (a) = (1, 2)')).toEqual(['pattern-too-short']);
+    expect(codes('let () = 5')).toEqual(['pattern-too-short']);
+    expect(codes('let (a,) = 5')).toEqual(['pattern-too-short']);
+    expect(codes('for (a) in [1] { a }')).toEqual(['pattern-too-short']);
+  });
+
+  test('a nested pattern that is too short is reported once', () => {
+    // The outer pattern has two elements, so only the nested one is short.
+    expect(codes('let ((a), b) = (1, 2)')).toEqual(['pattern-too-short']);
+  });
+
   test('a per-element type annotation is rejected, once', () => {
     expect(codes('((p: integer, q: integer)) => p + q')).toEqual([
       'pattern-element-annotation',

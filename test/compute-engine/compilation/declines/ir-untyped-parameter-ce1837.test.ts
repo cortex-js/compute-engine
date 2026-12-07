@@ -50,7 +50,7 @@ describe('CE-1837: a root function literal of an untyped parameter', () => {
     expect(r.diagnostic?.kind).toBe('correctness');
     expect(r.diagnostic?.value).toBe(name);
     expect(r.diagnostic?.message).toContain(
-      `the parameter ${name} of no declared type`
+      `the parameter \`${name}\` of no declared type`
     );
     expect(r.diagnostic?.message).toContain(`(${name}: matrix<real>) ↦ …`);
   });

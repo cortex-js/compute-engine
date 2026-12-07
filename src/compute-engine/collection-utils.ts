@@ -64,7 +64,11 @@ import {
 import { typeToString } from '../common/type/serialize.js';
 import { Type } from '../common/type/types.js';
 import type { EvaluateOptions, Scope } from './types-evaluation.js';
-import { CancellationError, checkDeadline } from '../common/interruptible.js';
+import {
+  CancellationError,
+  checkAllocation,
+  checkDeadline,
+} from '../common/interruptible.js';
 import { incompleteWalkCount } from './boxed-expression/incomplete-walks.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
@@ -693,7 +697,16 @@ export function walkedElements(
   }
   const before = incompleteWalkCount();
   const elements: Expression[] = [];
-  for (const x of xs.each()) elements.push(x);
+  // The collection made from the walk is charged to the allocation limit of
+  // a run only when it is made (`AllocationBudget`): the array is checked
+  // against the limit as it grows, so that it cannot exhaust the memory
+  // first.
+  const frame = xs.engine._allocationFrame;
+  if (frame === undefined) for (const x of xs.each()) elements.push(x);
+  else
+    for (const x of xs.each())
+      if ((elements.push(x) & 0x3ff) === 0)
+        checkAllocation(frame, elements.length);
   if (memo !== undefined && !memo.replay && incompleteWalkCount() === before)
     memo.walks.set(position, { operand: xs, elements });
   return elements;
@@ -8302,9 +8315,9 @@ export function holdsConditionalValue(x: Expression): boolean {
  * - A literal `List`, `Set` or `Tuple`: an element that is not the same
  *   expression as `value`, where either side has unknowns, keeps the answer
  *   open.
- * - A set named by a symbol (`EmptySet`, `Integers`), a `Range` and an
- *   `Interval` answer membership mathematically, so their "not a member" is
- *   settled.
+ * - A set named by a symbol (`EmptySet`, `Integers`), a `Range`, an
+ *   `Interval`, a `MatrixSpace` and a `VectorSpace` answer membership
+ *   mathematically, so their "not a member" is settled.
  * - Any other collection (a lazy view such as `Take`, `Reverse`, `Filter`)
  *   compares structurally, so the answer stays open while `value` or the
  *   collection expression has unknowns (`1 ∈ Reverse([x, 2])`). Its elements
@@ -8330,7 +8343,13 @@ export function searchMayStillMatch(
         !x.isSame(value) &&
         (x.unknowns.length > 0 || value.unknowns.length > 0)
     );
-  if (isSymbol(xs) || isFunction(xs, 'Range') || isFunction(xs, 'Interval'))
+  if (
+    isSymbol(xs) ||
+    isFunction(xs, 'Range') ||
+    isFunction(xs, 'Interval') ||
+    isFunction(xs, 'MatrixSpace') ||
+    isFunction(xs, 'VectorSpace')
+  )
     return false;
   // The unknowns of the collection expression are read from its structure;
   // the view is not walked.

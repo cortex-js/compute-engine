@@ -20,6 +20,7 @@ import {
   INDEXED_COLLECTION_SHAPE_TYPE,
 } from '../../common/type/primitive.js';
 import { flatten, flattenHoldingBarriers } from './flatten.js';
+import { unlessWalkMissedElements } from './incomplete-walks.js';
 import {
   functionLiteralBody,
   functionLiteralDeclaredSignature,
@@ -386,7 +387,8 @@ export function setOperandRefused(
   def: BoxedOperatorDefinition,
   operandTypes: ReadonlyArray<Type>
 ): boolean {
-  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition) return false;
+  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
+    return false;
   if (operandTypes.some((t) => t === 'never')) return false;
   const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
   if (!operandTypes.some(isSet)) return false;
@@ -2924,12 +2926,21 @@ export function pointComponentRefuted(op: Expression, param: Type): boolean {
  * evaluated. The evaluation reads the list then. The answer is `false` for
  * a list whose refused shape no element shows (three elements at
  * `vector<integer^2>`): the types decide that case.
+ *
+ * `shapeType` is the type whose shape an arm must overlap, when `op` holds
+ * only some elements of the argument (`argumentListElementVerdict()`): three
+ * elements of a view of 200 elements are judged at
+ * `vector<real^200> | list<integer>` with the type of the view.
  */
-export function listElementRefuted(op: Expression, param: Type): boolean {
+export function listElementRefuted(
+  op: Expression,
+  param: Type,
+  shapeType?: Type
+): boolean {
   if (!isFunction(op, 'List')) return false;
   // `admissionOf()` requires a ground type.
   if (freeTypeVariables(param).size > 0) return false;
-  return listRefusal(op, param) === 'element';
+  return listRefusal(op, param, shapeType) === 'element';
 }
 
 /**
@@ -2990,15 +3001,20 @@ export function listElementsAdmitted(op: Expression, param: Type): boolean {
  * of `t` can hold the list and an arm with an element type refuses one of
  * its elements, `'type'` when no arm states an element type and no arm
  * overlaps the type of the list (`[2]` at `integer`), and `undefined` when
- * an arm can hold the list.
+ * an arm can hold the list. The shape of each arm is compared with that of
+ * `shapeType`, the type of the list unless the caller gives another
+ * (`listElementRefuted()`).
  */
 function listRefusal(
   list: Expression & { ops: ReadonlyArray<Expression> },
-  t: Type
+  t: Type,
+  shapeType?: Type
 ): 'element' | 'type' | undefined {
-  const listType = list.type.type;
+  const listType = shapeType ?? list.type.type;
   // The element type of the list holds the type of each element.
-  const elementArms = paramArms(collectionElementType(listType) ?? 'unknown');
+  const elementArms = paramArms(
+    collectionElementType(list.type.type) ?? 'unknown'
+  );
   let refusal: 'element' | 'type' = 'type';
   for (const arm of paramArms(t)) {
     if (
@@ -4753,8 +4769,19 @@ export interface ValidateArgumentsInternals {
    * for a function that holds its arguments, whose argument is not
    * evaluated, so that a read would evaluate it. When a call is boxed, the
    * source of a view is not evaluated yet, so the view is not read. A trial
-   * of an overload arm receives the answer of the call it is a trial for. */
+   * of an overload arm receives the answer of the call it is a trial for.
+   * Longer views are read in part (`argumentListElementVerdict`). */
   lazyListElementCheck?: boolean;
+  /** Whether the check of `lazyListElementCheck` also reads a view that
+   * computes its elements (`Map`, `Filter`, `readsByComputing`) of at most
+   * `MAX_SIZE_EAGER_COLLECTION` source elements, and passes the `List` of
+   * its elements in place of the view (`argumentListElementVerdict`). The
+   * application of a function literal sets it (`makeLambda()`,
+   * `function-utils.ts`): `true` when it holds no argument, and a function
+   * of the position of the argument when it holds some: the read of a held
+   * argument would compute it, and the `List` would replace the expression
+   * that the body holds. */
+  readsComputedViews?: boolean | ((index: number) => boolean);
   /** The arguments are those of the application of a function literal to
    * all its arguments (`makeLambda()`, `function-utils.ts`), after the
    * application mapped any list argument (`applyLiteralMaps`). A free name
@@ -4780,41 +4807,128 @@ function checksListElements(
 }
 
 /**
- * Whether the argument `op` is a list that the parameter type `param` of a
- * user function refuses by an element (`listElementRefuted`), when the call
- * checks the elements of a list (`checksListElements`).
+ * The verdict of the check of the elements of the argument `op` at the
+ * parameter type `param` of a user function, when the call checks the
+ * elements of a list (`checksListElements`): `'refuted'` when the parameter
+ * refuses an element (`listElementRefuted`), a `List` to pass in place of
+ * `op` (see below), or `undefined` when the check decides nothing.
  *
- * With `lazyListElementCheck`, a view whose elements are read without a
- * computation (`readsElementsWithoutComputing`) and that has at most
- * `MAX_SIZE_EAGER_COLLECTION` elements is read as the `List` of its
- * elements. Its type alone does not refuse it: with
- * `h: (list<integer>) -> integer` and the body `x ↦ x[1]`,
- * `h(Reverse([2, 1.5]))` has an argument typed `vector<real^2>`, which
- * overlaps `list<integer>`, and the call gave `1.5` with no error, while
- * `h([1.5, 2])` is an `incompatible-type` error. A longer view, and a view
- * that computes its elements (`Map`, `Filter`, a comprehension), are not
- * read, and are admitted as before: reading them would compute each
- * element, also the elements that the body does not read.
+ * With `lazyListElementCheck`, the elements of a view are read, because its
+ * type alone does not refuse it: with `h: (list<integer>) -> integer` and
+ * the body `x ↦ x[1]`, `h(Reverse([2, 1.5]))` has an argument typed
+ * `vector<real^2>`, which overlaps `list<integer>`, and the call gave `1.5`
+ * with no error, while `h([1.5, 2])` is an `incompatible-type` error.
+ *
+ * - A view whose elements are read with no computation
+ *   (`readsElementsWithoutComputing`) is read whole when it has at most
+ *   `MAX_SIZE_EAGER_COLLECTION` elements. A longer one is read at its first,
+ *   second and last elements: those decide the elements of a `Range` and of
+ *   a `Reverse`, `Take` or `Drop` of a `Range`, which are an arithmetic
+ *   progression, at a numeric element type (`h(Reverse(Range(0.5, 200)))`
+ *   is refused). A longer view of a `List` is checked at these three
+ *   elements only. The three elements are judged with the shape of the
+ *   view: `vector<real^200> | list<integer>` holds `Range(0.5, 199.5)`.
+ * - With `readsComputedViews` at the position `index`, a view that computes
+ *   its elements (a `Map` or a `Filter`, `readsByComputing`) whose sources
+ *   have at most `MAX_SIZE_EAGER_COLLECTION` elements is read once, and the
+ *   `List` of its elements is passed in place of the view, unless the
+ *   parameter refuses an element: each element is then computed once, at the
+ *   call, also an element that the body does not read, and the body reads
+ *   the `List`. So `h(Map(y ↦ y/2, [1, 2]))` is refused. When the type of
+ *   the `List` does not match the parameter (an element of unknown type),
+ *   the later checks of `validateArguments` judge the `List` in place of the
+ *   view, as they judge a `List` argument. The trial of an
+ *   overload arm receives no `readsComputedViews` (`mkArmTrial`), so the
+ *   elements are not computed once for each arm: the final validation reads
+ *   the view.
+ *
+ * A read that meets an element that cannot be computed now
+ * (`unlessWalkMissedElements()`: a `Filter` whose predicate is undecided
+ * skips the element) decides nothing: the view is passed as before.
+ *
+ * A longer computing view, a comprehension and a view of another source
+ * are not read, and are admitted as before.
  */
-function argumentListElementRefuted(
+function argumentListElementVerdict(
   op: Expression,
   param: Type,
-  internals: ValidateArgumentsInternals | undefined
-): boolean {
-  if (!checksListElements(internals)) return false;
-  if (listElementRefuted(op, param)) return true;
+  internals: ValidateArgumentsInternals | undefined,
+  index: number
+): 'refuted' | Expression | undefined {
+  if (!checksListElements(internals)) return undefined;
+  if (listElementRefuted(op, param)) return 'refuted';
+  if (internals?.lazyListElementCheck !== true) return undefined;
+  const withoutComputing = readsElementsWithoutComputing(op);
+  // A computing view is judged by its position and the size of its sources
+  // before any query of the view: the finiteness of a `Map` evaluates its
+  // sources, which a held argument must not do.
+  if (!withoutComputing) {
+    const reads = internals.readsComputedViews;
+    if (typeof reads === 'function' ? !reads(index) : reads !== true)
+      return undefined;
+    const size = readsByComputing(op);
+    if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
+      return undefined;
+  }
+  if (!op.isLazyCollection || !isFiniteIndexedCollection(op)) return undefined;
+  const ce = op.engine;
+  if (withoutComputing) {
+    const count = op.count === undefined ? undefined : Number(op.count);
+    if (count === undefined || !Number.isFinite(count)) return undefined;
+    const whole = count <= MAX_SIZE_EAGER_COLLECTION;
+    const elements = unlessWalkMissedElements(() =>
+      whole ? Array.from(op.each()) : [op.at(1), op.at(2), op.at(count)]
+    );
+    if (elements === undefined || (whole && elements.length !== count))
+      return undefined;
+    if (elements.some((x) => x === undefined)) return undefined;
+    return listElementRefuted(
+      ce._fn('List', elements as Expression[]),
+      param,
+      whole ? undefined : op.type.type
+    )
+      ? 'refuted'
+      : undefined;
+  }
+  const elements = unlessWalkMissedElements(() => Array.from(op.each()));
+  if (elements === undefined) return undefined;
+  const list = ce._fn('List', elements);
+  return listElementRefuted(list, param) ? 'refuted' : list;
+}
+
+/** When `op` is a view that computes its elements, a `Map` or a `Filter`,
+ * possibly under a `Reverse`, `Take` or `Drop`, whose sources are `List`,
+ * `Range` or such views, the largest number of elements of a source, which
+ * bounds the number of computations of a read of all its elements; else
+ * `undefined`. The bound is read with no computation: a `Filter` gives its
+ * count only after it tests each element of its source. */
+function readsByComputing(op: Expression): number | undefined {
+  const size = (x: Expression): number | undefined => {
+    if (isFunction(x, 'List')) return x.nops;
+    if (isFunction(x, 'Range')) {
+      const n = x.count === undefined ? undefined : Number(x.count);
+      return n !== undefined && Number.isFinite(n) ? n : undefined;
+    }
+    return readsByComputing(x);
+  };
+  if (isFunction(op, 'Map')) {
+    if (op.nops < 2) return undefined;
+    let max = 0;
+    for (const source of op.ops.slice(1)) {
+      const n = size(source);
+      if (n === undefined) return undefined;
+      max = Math.max(max, n);
+    }
+    return max;
+  }
+  if (isFunction(op, 'Filter')) return size(op.op1);
   if (
-    internals?.lazyListElementCheck !== true ||
-    !readsElementsWithoutComputing(op) ||
-    !op.isLazyCollection ||
-    !isFiniteIndexedCollection(op)
+    isFunction(op, 'Reverse') ||
+    isFunction(op, 'Take') ||
+    isFunction(op, 'Drop')
   )
-    return false;
-  const count = op.count === undefined ? undefined : Number(op.count);
-  if (count === undefined || count > MAX_SIZE_EAGER_COLLECTION) return false;
-  const elements = Array.from(op.each());
-  if (elements.length !== count) return false;
-  return listElementRefuted(op.engine._fn('List', elements), param);
+    return readsByComputing(op.op1);
+  return undefined;
 }
 
 /** Whether `op` is a view whose elements are read with no computation: a
@@ -5600,7 +5714,7 @@ export function validateArguments(
   // Iterate over any required parameters
   for (const param of params) {
     const idx = i;
-    const op = ops[i++];
+    let op = ops[i++];
     if (!op) {
       result.push(ce.error('missing'));
       isValid = false;
@@ -5829,11 +5943,25 @@ export function validateArguments(
       }
       // A list with an element that the parameter of a user function
       // refuses is refused before any provisional admission — see
-      // `listElementRefuted`.
-      if (argumentListElementRefuted(op, param, internals)) {
+      // `listElementRefuted`. A view whose elements were computed to check
+      // them is passed as the `List` of its elements — see
+      // `argumentListElementVerdict`.
+      const listVerdict = argumentListElementVerdict(op, param, internals, idx);
+      if (listVerdict === 'refuted') {
         result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
         isValid = false;
         continue;
+      }
+      if (listVerdict !== undefined) {
+        // The later checks judge the `List`, so that the body does not
+        // compute the elements again.
+        op = listVerdict;
+        substituted = true;
+        if (op.type.matches(param)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
+          continue;
+        }
       }
       // A list that the parameter holds by its elements — see
       // `listElementsAdmitted`.
@@ -5995,7 +6123,7 @@ export function validateArguments(
 
   // Iterate over any optional parameters
   for (const param of optParams) {
-    const op = ops[i];
+    let op = ops[i];
     if (!op) {
       // No more ops, we're done
       break;
@@ -6126,12 +6254,23 @@ export function validateArguments(
         continue;
       }
       // An absent argument at an annotated parameter of a function literal —
-      // see the required-param gate.
-      if (
-        refusesAbsentArgument(ce, op, param, internals, i) ||
-        // A list with a refused element — see the required-param gate.
-        argumentListElementRefuted(op, param, internals)
-      ) {
+      // see the required-param gate. A list with a refused element, or a
+      // view passed as the `List` of its elements — see the required-param
+      // gate.
+      const listVerdict = refusesAbsentArgument(ce, op, param, internals, i)
+        ? 'refuted'
+        : argumentListElementVerdict(op, param, internals, i);
+      if (listVerdict !== undefined && listVerdict !== 'refuted') {
+        op = listVerdict;
+        substituted = true;
+        if (op.type.matches(param)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
+          i += 1;
+          continue;
+        }
+      }
+      if (listVerdict === 'refuted') {
         result.push(
           ce.typeError(
             displayOptParams[i - params.length] ?? param,
@@ -6280,7 +6419,7 @@ export function validateArguments(
   // Iterate over any remaining ops
   if (varParam) {
     let additionalParam = 0;
-    for (const op of ops.slice(i)) {
+    for (let op of ops.slice(i)) {
       i += 1;
       additionalParam += 1;
       if (lazy) {
@@ -6404,11 +6543,27 @@ export function validateArguments(
           deferredIdx.add(result.length - 1);
           continue;
         }
-        // A list with a refused element — see the required-param gate.
-        if (argumentListElementRefuted(op, varParam, internals)) {
+        // A list with a refused element, or a view passed as the `List` of
+        // its elements — see the required-param gate.
+        const listVerdict = argumentListElementVerdict(
+          op,
+          varParam,
+          internals,
+          i - 1
+        );
+        if (listVerdict === 'refuted') {
           result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
           isValid = false;
           continue;
+        }
+        if (listVerdict !== undefined) {
+          op = listVerdict;
+          substituted = true;
+          if (op.type.matches(varParam)) {
+            result.push(op);
+            deferredIdx.add(result.length - 1);
+            continue;
+          }
         }
         // A list that the parameter holds by its elements — see the
         // required-param gate.

@@ -13,7 +13,7 @@
  * interpreter's.
  */
 
-import { compile } from '../../../../src/compile';
+import { compile, type CompileDiagnostic } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
 
@@ -48,7 +48,12 @@ function intTest(opts: dictionary = {->}) -> real { h(opts["n"]) }
 function run(
   program: string,
   t = 3
-): { compiled?: unknown; error?: string; expected: unknown } {
+): {
+  compiled?: unknown;
+  error?: string;
+  diagnostic?: CompileDiagnostic;
+  expected: unknown;
+} {
   const ce = new ComputeEngine();
   const diags = [
     ...executeEpsil(ce, PRELUDE).diagnostics,
@@ -63,7 +68,11 @@ function run(
     } as any) as any;
     return { compiled: r.run(t), expected };
   } catch (e) {
-    return { error: (e as Error).message.split('\n')[0], expected };
+    return {
+      error: (e as Error).message.split('\n')[0],
+      diagnostic: (e as { diagnostic?: CompileDiagnostic }).diagnostic,
+      expected,
+    };
   }
 }
 
@@ -119,6 +128,12 @@ describe('CE-1919: a record local written with whole values', () => {
     // `fill` is `nothing`, then a string: two shapes of one local (R6).
     const r = run('do { let out = V("c", Nothing); out = V("c", "red"); 0 }');
     expect(r.error).toMatch(/written to a local that holds a record/);
+    // The diagnostic gives the two types (CE-2538).
+    expect(r.diagnostic).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'V(kind: string, fill: nothing)',
+      actual: 'V(kind: string, fill: string)',
+    });
   });
 });
 

@@ -425,6 +425,88 @@ many heads that seem missing exist under CE names (`NthPrime`, `NPartition`,
 - **CE-168.6** Hypothesis testing (`MeanTest` and others), not declared. Do it
   only if the statistics work needs it.
 
+### CE-2558. `simplify()` combines a sum of fractions over a common denominator
+
+**Status:** waits for user (approval); capability, M.
+
+`simplify()` leaves `1/(x+1) - 1/x` as it is; the expected form is
+`-1/(x^2+x)`, and `1/x - 1/(x+1)` should give `1/(x^2+x)`. A rule that brings
+the terms of a sum of rational expressions to one denominator, and keeps the
+result only when the cost function prefers it, would give both. The two cases
+are skipped tests in `test/compute-engine/symbolic/simplify/simplify.test.ts`,
+"Rules: Common Denominator"; unskip them when the rule lands.
+
+### CE-2560. `simplify()` rewrites logarithms and arctangents as inverse hyperbolic and inverse trigonometric functions
+
+**Status:** waits for user (approval); capability, M.
+
+`simplify()` keeps these forms unchanged; each has a skipped test in
+`test/compute-engine/symbolic/simplify/simplify.test.ts` ("Rules: Inverse
+Hyperbolic Trig identities", "Rules: Inverse Trig identities") with the
+expected result:
+
+- `ln(x + sqrt(x^2+1))` → `arsinh(x)`
+- `ln(x + sqrt(x^2-1))` → `arcosh(x)`
+- `1/2 ln((1+x)/(1-x))` → `artanh(x)`
+- `1/2 ln((x+1)/(x-1))` → `arcoth(x)`
+- `ln((1+sqrt(1-x^2))/x)` → `arsech(x)`
+- `ln(1/x + sqrt(1/x^2+1))` → `arcsch(x)`
+- `arctan(x/sqrt(1-x^2))` → `arcsin(x)`
+
+Several of these identities hold only on part of the real line (`arcosh` for
+`x ≥ 1`, `arcoth` for `|x| > 1`, `arsech` for `0 < x ≤ 1`), so each rule needs
+the condition on `x` from the assumptions or the declared type, and declines
+without it. Canonical forms change some inputs before a rule sees them (the
+`arsech` input is now `ln(1/x (sqrt(1-x^2)+1))`), so the rules match the
+canonical spelling.
+
+### CE-2562. `simplify()` removes a common factor of a sum in a relation
+
+**Status:** waits for user (approval); capability, S.
+
+`(2π + 2πe) < 4π` simplifies to `eπ - π < 0`; the expected form is `1 + e < 2`,
+which needs the factor `2π` taken out of the sum before the common factor of
+both sides is removed (`2π < 4π` already gives `True`). The case is a skipped
+test in `test/compute-engine/symbolic/simplify/simplify.test.ts`,
+"Canonicalization: Others".
+
+### CE-2564. Fu's multi-step trigonometric identity `1 - sin²(2x)/4 - sin²(y) - cos⁴(x) = sin(x+y) sin(x-y)`
+
+**Status:** waits for user (approval); capability, M.
+**Witness:** corpus; the test problems of Fu, Zhong and Zeng, "Automated and
+readable simplification of trigonometric expressions" (2006).
+
+The Fu simplifier does not reach `sin(x+y) sin(x-y)` from
+`1 - (1/4) sin²(2x) - sin²(y) - cos⁴(x)`; the identity needs several rule
+passes in sequence (Phase 14 of `requirements/done/FU.md`). The case is the skipped test "Fu
+paper: 1-(1/4)sin^2(2x)-sin^2(y)-cos^4(x)" in
+`test/compute-engine/symbolic/simplify/simplify.test.ts`.
+
+### CE-2566. Denesting radicals nested more than one level deep
+
+**Status:** waits for user (approval); capability, M.
+**Witness:** corpus; Wester problem 9 (a Putnam problem).
+
+`simplify()` denests `sqrt(a + b sqrt(c))` one level only, so
+`sqrt(14 + 3 sqrt(3 + 2 sqrt(5 - 12 sqrt(3 - 2 sqrt(2)))))` stays as it is;
+the expected result is `3 + sqrt(2)`. A first approach to try: apply the
+one-level denesting to the innermost radical, then outward. The case is the skipped test "Wester
+9" in `test/compute-engine/evaluation/wester.test.ts`.
+
+### CE-2568. Keyhole contours for integrands with a branch cut
+
+**Status:** waits for user (approval); capability, L.
+**Witness:** corpus; the contour-integration textbook corpus, target
+`O-10.4-E1` (`∫₀^∞ x^(1/3)/(1+x²) dx = π/√3`).
+
+The contour integrator has no branch-aware paths, so this target is a skipped
+test of `test/compute-engine/calculus/integration/contour-textbook.test.ts`
+(it runs with `CE_CONTOUR_TEXTBOOK_STRICT=1`). What it needs (a declared branch,
+values on both banks of the cut, the limits on the small and the large circle,
+and the jump relation) is described in `docs/CONTOUR-INTEGRATION.md`, "Shared CE
+capabilities needed next", item 1. When it lands, remove the `gap` field of the
+target in `test/compute-engine/fixtures/contour-textbook.ts`.
+
 ### CE-170. Rubi: integration coverage by chapter
 
 **Status:** ready; capability. Rung history: `docs/rubi/RUBI.md` §5. Approved

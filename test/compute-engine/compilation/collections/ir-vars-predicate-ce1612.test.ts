@@ -112,6 +112,6 @@ describe('CE-1612: a vars name in the element of a list operator', () => {
       ['Function', ['Greater', 't', ['Add', 'T', ['Random']]], 't'],
     ];
     expect(failure(() => compile(ce.box(json as never), OPTIONS as never)))
-      .toMatch(/CountIf with an effect/);
+      .toMatch(/`CountIf` with an effect/);
   });
 });

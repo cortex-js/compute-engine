@@ -8,7 +8,7 @@
  *
  * @internal
  */
-import { CancellationError } from '../common/interruptible';
+import { CancellationError } from '../common/interruptible.js';
 
 type CacheEntry = {
   value: unknown;

@@ -35,8 +35,8 @@ describe('A FUNCTION REDEFINED WITH A BODY THAT WRITES OUTSIDE', () => {
   test('the run refuses the redefinition', () => {
     const { diagnostics } = run(source);
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toContain(
-      'writes outside a function require a declared `scope` effect'
+    expect(diagnostics[0]).toBe(
+      'runtime-error `g` changes a variable outside it or makes an assumption: declare the `scope` effect, `function g(…) scope { … }`  scope-not-declared'
     );
   });
 

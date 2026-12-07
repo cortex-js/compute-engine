@@ -1,12 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
-// These tests require network access to oeis.org
-// They may be slow or fail if the network is unavailable
+// These tests query oeis.org, so they run only when `CE_NETWORK=1` is set:
+// without it a test run does not depend on the network.
+const NETWORK = process.env.CE_NETWORK === '1';
 
-// Skip these tests in CI environments or when network is not available
-const SKIP_NETWORK_TESTS = 'true'; // process.env.CI === 'true' || process.env.SKIP_OEIS_TESTS === 'true';
-
-const describeIfNetwork = SKIP_NETWORK_TESTS ? describe.skip : describe;
+const describeIfNetwork = NETWORK ? describe : describe.skip;
 
 describeIfNetwork('OEIS Integration (SUB-12)', () => {
   // Increase timeout for network requests

@@ -173,7 +173,7 @@ describe('D13: GLSL rejects strings and characters, as before', () => {
       );
       const r = compile(ce.box(['g', 'u']), { to, constantFold: false });
       expect(r.success).toBe(false);
-      expect(r.error ?? '').toMatch(/reads the input sv of type string/);
+      expect(r.error ?? '').toMatch(/reads the input `sv` of type `string`/);
     }
   );
 

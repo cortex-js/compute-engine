@@ -299,7 +299,7 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
         '(t: real) => do { let k = t; sum(map((i) => hostApply((x: real) => x + k), [1, 2])) }'
       )
     ).toMatch(
-      /reads k, a name of the compiled code, in a body that is evaluated several times/
+      /reads `k`, a name of the compiled code, in a body that is evaluated several times/
     );
   });
 
@@ -308,7 +308,7 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
       declined(
         '(t: real) => do { hostApply((x: real) => do { t = t + x; t }); t }'
       )
-    ).toMatch(/writes t, a parameter of the compiled function/);
+    ).toMatch(/writes `t`, a parameter of the compiled function/);
   });
 
   test('a function that writes a local of another lane', () => {
@@ -316,7 +316,7 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
       declined(
         '(t: real) => do { let c = rgb(t, 0, 0); hostApply((x: real) => do { c = rgb(0, t, 0); x }) }'
       )
-    ).toMatch(/writes c, a local of type color.*real, integer or boolean/);
+    ).toMatch(/writes `c`, a local of type `color.*real, integer or boolean/);
   });
 
   test.each([
@@ -331,7 +331,7 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
       declined(`(t: real) => do { ${local}; hostApply((x: real) => ${body}) }`)
     ).toMatch(
       new RegExp(
-        `${name} is of type (${type}).*holds only a real, an integer, a boolean or a colour`
+        `\`${name}\` is of type \`(${type}).*holds only a real, an integer, a boolean or a colour`
       )
     );
   });
@@ -341,7 +341,7 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
       declined(
         '(t: real) => do { let k = t; pass((x: real) => do { k = k + x; k }) }'
       )
-    ).toMatch(/writes k, and is given to a user function/);
+    ).toMatch(/writes `k`, and is given to a user function/);
   });
 
   test('an input of the compilation', () => {
@@ -401,7 +401,7 @@ let frame = (t: real) => do { let q = t; hostApply((x: real) => addQ(x)) }`;
     const { ce } = engine(program);
     const r = compile(ce.expr('frame').evaluate(), { to: 'javascript' });
     expect(r.diagnostic?.message).toMatch(
-      /calls addQ, which reads or writes q/
+      /calls `addQ`, which reads or writes `q`/
     );
   });
 
@@ -429,7 +429,7 @@ let frame = (t: integer) => rec2(t)`,
     const r = compile(f, { to: 'javascript' });
     expect(r.success).toBe(false);
     expect(r.diagnostic?.message).toMatch(
-      new RegExp(`in the function ${holder}, which is on a cycle of calls`)
+      new RegExp(`in the function \`${holder}\`, which is on a cycle of calls`)
     );
     const run = r.run as (t: number) => unknown;
     const b = engine(program);
@@ -446,13 +446,13 @@ let frame = (t: integer) => rec2(t)`,
         '(t: real) => do { let s = 0; parallel for i in 1..3 { s += i }; let k = t; hostApply((x: real) => x + k) + s }'
       )
     ).toMatch(
-      /a parallel for in a program that gives the host a function literal that reads k/
+      /a parallel for in a program that gives the host a function literal that reads `k`/
     );
   });
 
   test.each([['glsl'], ['interval-js']])('the target %s', (to) => {
     expect(declined(WITNESS, { to })).toMatch(
-      /hostApply of the host, on this target/
+      /`hostApply` of the host, on this target/
     );
   });
 });

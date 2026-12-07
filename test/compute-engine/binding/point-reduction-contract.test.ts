@@ -28,7 +28,7 @@ describe('a coordinate that reduces the parameter', () => {
       '(t, \\operatorname{Mean}(t))',
       ['[(1, 2),(2, 2),(3, 2)]', 'list<tuple<integer, nan | rational>^3>'],
       ['(3, 3)', 'tuple<integer, rational>'],
-      't\\mapsto(t, \\mathrm{mean}(t))',
+      't\\mapsto(t, \\operatorname{mean}(t))',
       [
         [1, 2],
         [2, 2],
@@ -50,7 +50,7 @@ describe('a coordinate that reduces the parameter', () => {
       '(t, \\operatorname{Length}(t))',
       ['[(1, 3),(2, 3),(3, 3)]', 'list<tuple<integer, integer>^3>'],
       [ERR('collection'), 'tuple<integer, integer | signed_infinity>'],
-      't\\mapsto(t, \\mathrm{Length}(t))',
+      't\\mapsto(t, \\operatorname{Length}(t))',
       [
         [1, 3],
         [2, 3],
@@ -72,7 +72,7 @@ describe('a coordinate that reduces the parameter', () => {
       '(t, \\operatorname{Sum}(t) / \\operatorname{Length}(t))',
       ['[(1, 2),(2, 2),(3, 2)]', 'any'],
       [ERR('collection'), 'any'],
-      't\\mapsto(t, \\frac{\\sum t}{\\mathrm{Length}(t)})',
+      't\\mapsto(t, \\frac{\\sum t}{\\operatorname{Length}(t)})',
       [
         [1, 2],
         [2, 2],
@@ -85,7 +85,7 @@ describe('a coordinate that reduces the parameter', () => {
       '(\\operatorname{Sum}(t), \\operatorname{Mean}(t))',
       ['(6, 2)', 'tuple<number, number>'],
       ['(3, 3)', 'tuple<number, number>'],
-      't\\mapsto(\\sum t, \\mathrm{mean}(t))',
+      't\\mapsto(\\sum t, \\operatorname{mean}(t))',
       [6, 2],
     ],
   ] as const)(

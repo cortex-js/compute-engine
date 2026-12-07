@@ -166,7 +166,7 @@ function expectAnyParameterDecline(
   );
   expect(r.success).toBe(false);
   expect(r.diagnostic?.code).toBe('unsettled-shape');
-  expect(r.diagnostic?.message).toMatch(/the input z of type any/);
+  expect(r.diagnostic?.message).toMatch(/the input `z` of type `any`/);
   expectAgreement(compiledAndInterpreted(ce, json, runs, true));
 }
 
@@ -332,7 +332,7 @@ describe('CE-360: compiled operators over an element that may be a list', () => 
         ce.box(['Function', ['Add', 'z', 1], ['Typed', 'z', { str: 'any' }]]),
         { to: 'javascript', fallback: false } as never
       )
-    ).toThrow(/the input z of type any/);
+    ).toThrow(/the input `z` of type `any`/);
   });
 });
 

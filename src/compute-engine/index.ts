@@ -2218,12 +2218,17 @@ export class ComputeEngine implements IComputeEngine {
    * `replace()` tries is also a step of this budget, and only of the
    * budgets that set it (see `StepBudget`).
    *
+   * With `allocation`, the span may make collections with at most that many
+   * elements in total (see `AllocationBudget`). The budget is charged with
+   * the budget of the enclosing frame, if any.
+   *
    * @internal
    */
   _withBudget<T>(
     limit: {
       ms?: number;
       steps?: number;
+      allocation?: number;
       label?: string;
       ruleSteps?: boolean;
       host?: true;
@@ -2231,7 +2236,7 @@ export class ComputeEngine implements IComputeEngine {
     },
     fn: () => T
   ): T {
-    const { ms, steps, label, ruleSteps, host } = limit;
+    const { ms, steps, allocation, label, ruleSteps, host } = limit;
     const prevFrame = this._runtimeState.deadlineFrame;
     // A span inside a debug run is on the pause clock of the run
     // (`PauseClock`), which it inherits from the enclosing frame: the time a
@@ -2270,6 +2275,20 @@ export class ComputeEngine implements IComputeEngine {
     const framePaused = keepPrev ? prevFrame.paused : paused;
     if (framePaused !== undefined) frame.paused = framePaused;
     if (budgets !== undefined) frame.budgets = budgets;
+    // After an `await` of an asynchronous run, the run's budget is not in
+    // `prevFrame` but in `_allocationFrame`.
+    const enclosingAllocation = this._allocationFrame?.allocation;
+    if (allocation !== undefined)
+      frame.allocation =
+        enclosingAllocation === undefined
+          ? { left: allocation, limit: allocation }
+          : {
+              left: allocation,
+              limit: allocation,
+              parent: enclosingAllocation,
+            };
+    else if (enclosingAllocation !== undefined)
+      frame.allocation = enclosingAllocation;
 
     this._runtimeState.deadlineFrame = frame;
     try {
@@ -2389,6 +2408,27 @@ export class ComputeEngine implements IComputeEngine {
   /** @internal */
   set _deadlineFrame(value: DeadlineFrame | undefined) {
     this._runtimeState.deadlineFrame = value;
+  }
+
+  /** The frames with an allocation budget of the runs of
+   * `executeEpsilAsync()` that are in progress, in the order they started.
+   * See `_allocationFrame`.
+   * @internal
+   */
+  readonly _asyncAllocationFrames: DeadlineFrame[] = [];
+
+  /** The frame whose allocation budget a new collection is charged to and
+   * checked against (`AllocationBudget`): the deadline frame when it has an
+   * allocation budget, or else the frame of the last asynchronous run in
+   * progress that has one. After an `await` of an asynchronous run, the
+   * deadline frame on the engine is the frame outside the run, but the
+   * collections that the run makes still count.
+   * @internal
+   */
+  get _allocationFrame(): DeadlineFrame | undefined {
+    const frame = this._runtimeState.deadlineFrame;
+    if (frame?.allocation !== undefined) return frame;
+    return this._asyncAllocationFrames.at(-1);
   }
 
   /** @internal */

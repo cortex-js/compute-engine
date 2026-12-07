@@ -23,6 +23,7 @@ import {
   hasSymbolOrOperator,
 } from './abstract-boxed-expression.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { chargeAllocation } from '../../common/interruptible.js';
 import { assertStoreContained } from '../contained-writes.js';
 import { objectJson } from './object-walk.js';
 import {
@@ -209,6 +210,9 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
     // commit point short-circuits to a single boolean check
     // (`object-deps.ts`, `anyObjectExists`).
     noteObjectConstructed(ce);
+    // The allocation limit of a run (`AllocationBudget`): each field is one
+    // element, and an object with no field is one element too.
+    chargeAllocation(ce._allocationFrame, Math.max(1, slots.size));
   }
 
   /** The inert head-word, for display only: objects are values, not

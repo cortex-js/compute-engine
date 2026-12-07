@@ -328,12 +328,12 @@ describe('review fixes', () => {
     expectDeclines(
       ce,
       ['otherNames', 't'],
-      /a body of otherNames that is not a record of the field names of tuple<x: real, s: string>/
+      /a body of `otherNames` that is not a record of the field names of `tuple<x: real, s: string>`/
     );
     expectDeclines(
       ce,
       ['noNames', 't'],
-      /a body of noNames that is not a record of the field names/
+      /a body of `noNames` that is not a record of the field names/
     );
   });
 });
@@ -364,14 +364,14 @@ describe('a record declines', () => {
   });
 
   test('a variant of a sum type (its tag is a value at run time)', () => {
-    expectDeclines(ce, ['Leaf', 't'], /Leaf is not the library operator/);
+    expectDeclines(ce, ['Leaf', 't'], /`Leaf` is not the library operator/);
   });
 
   test('At of an index that is not a constant', () =>
     expectDeclines(
       ce,
       ['At', ['g', 't'], 'n'],
-      /At of a record at an index that is not a constant/
+      /`At` of a record at an index that is not a constant/
     ));
 
   // A list of records compiles on JavaScript (`compile-records-lists.test.ts`).
@@ -382,7 +382,7 @@ describe('a record declines', () => {
     expectDeclines(
       ce,
       ['matchPair', 't'],
-      /a Tuple pattern of a Match on a record with no names/
+      /a `Tuple` pattern of a `Match` on a record with no names/
     ));
 
   test('Length and Reverse of a record', () => {
@@ -408,7 +408,7 @@ describe('a record declines', () => {
   });
 
   test('Equal of two records', () => {
-    expectDeclines(ce, ['Equal', ['g', 't'], ['g', 't']], /Equal of record/);
+    expectDeclines(ce, ['Equal', ['g', 't'], ['g', 't']], /Equal` of `record/);
   });
 
   test('on GLSL and interval-js', () => {
@@ -576,7 +576,7 @@ describe('records as arguments of user functions', () => {
     expectDeclines(
       ce,
       ['viaUntyped', ['Q', 't', 1]],
-      /an argument of fill for the parameter fig of type Figure that is a record of the type Q/
+      /an argument of `fill` for the parameter `fig` of type `Figure` that is a record of the type `Q`/
     );
   });
 
@@ -584,13 +584,13 @@ describe('records as arguments of user functions', () => {
     expectDeclines(
       ce,
       ['walk', ['P', 't', 1], 3],
-      /a recursive call of walk, on a cycle of calls with a record parameter or result/
+      /a recursive call of `walk`, on a cycle of calls with a record parameter or result/
     );
     // A record that grows at each call.
     expectDeclines(
       ce,
       ['wrap', ['Tuple', 't', { str: 'b' }], 3],
-      /a recursive call of wrap, on a cycle of calls with a record parameter or result/
+      /a recursive call of `wrap`, on a cycle of calls with a record parameter or result/
     );
   });
 

@@ -43,7 +43,7 @@ describe('A block-local function called with complex arguments', () => {
           fallback: false,
           mode: 'strict',
         } as any)
-      ).toThrow(/the input L of type list<complex>/);
+      ).toThrow(/the input `L` of type `list<complex>`/);
     }
   });
 

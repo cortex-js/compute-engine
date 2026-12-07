@@ -97,6 +97,13 @@ export function signatureNotes(
   const frame = innermostFrame(error) ?? options?.enclosingFrame;
   if (frame === undefined) return [];
 
+  // An `incompatible-type` error that the check of the signature did not
+  // make names a call that did not fail: in `let r = (1, 2) + 3`, `Add`
+  // refuses the sum of a point and a number, and the frame is the
+  // `KeyValuePair` of the `let`, which holds the error as its value.
+  if (errorCodeOf(error) === 'incompatible-type' && !hasSiteOperand(error))
+    return [];
+
   const notes: DiagnosticNote[] = [];
 
   const arms = signatureArms(options?.calleeType ?? calleeType(ce, frame.name));
@@ -340,6 +347,21 @@ function noteFromHistory(
     };
   }
   return undefined;
+}
+
+/**
+ * Whether the error holds the operand at fault after its code
+ * (`["Error", code, operand, …]`). The check of a call's arguments against the
+ * signature of the callee always gives that operand (`ce.typeError(expected,
+ * op.type, op)` in `boxed-expression/validate.ts`). An `incompatible-type`
+ * error without it was made by another check, which replaced a whole call by
+ * the error: `ce.error(['incompatible-type', 'tuple', 'number'])` for the sum
+ * of a point and a number. The breadcrumb `ErrorTrace` is not an operand at
+ * fault.
+ */
+function hasSiteOperand(error: MathJsonExpression): boolean {
+  const site = operand(error, 2);
+  return site !== null && operator(site) !== 'ErrorTrace';
 }
 
 /** The error code of an `["Error", cause, …]` node — the head of its

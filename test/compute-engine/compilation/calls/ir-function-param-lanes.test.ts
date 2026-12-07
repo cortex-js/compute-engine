@@ -95,7 +95,7 @@ describe('a parameter of no stated type takes the lane of its argument', () => {
     expectClose(run(ce, json, at, COMPLEX), interpret(ce, json, at));
     // The strict mode (the default) declines a complex value at a parameter
     // of no stated type (`compile-mode-strict.test.ts`).
-    expect(failure(() => run(ce, json, at))).toMatch(/an argument of f that is not real/);
+    expect(failure(() => run(ce, json, at))).toMatch(/an argument of `f` that is not `real`/);
   });
 
   // The real call of a negative real: the interpreter's value is complex,
@@ -125,7 +125,7 @@ describe('a parameter of no stated type takes the lane of its argument', () => {
       ['w', 'n']
     );
     expect(failure(() => run(ce, ['f', 'x', 2], { x: 0.5 }, COMPLEX))).toMatch(
-      /a recursive call of f, which has no declared result type/
+      /a recursive call of `f`, which has no declared result type/
     );
   });
 
@@ -154,7 +154,7 @@ describe('a parameter of no stated type takes the lane of its argument', () => {
     const ce = engine(['Power', 'w', 2], '(real) -> real');
     expect(
       failure(() => run(ce, ['Arg', ['f', IY]], { x: 0.5, y: 0.3 }, COMPLEX))
-    ).toMatch(/an argument of f that is not real/);
+    ).toMatch(/an argument of `f` that is not `real`/);
   });
 
   test('a recursive call back to a lane still being lowered declines', () => {
@@ -177,7 +177,7 @@ describe('a parameter of no stated type takes the lane of its argument', () => {
     );
     expect(
       failure(() => run(ce, ['f', 1, 2], { x: 0.5, y: 0 }, COMPLEX))
-    ).toMatch(/a recursive call of f between the lanes of its parameters/);
+    ).toMatch(/a recursive call of `f` between the lanes of its parameters/);
   });
 });
 

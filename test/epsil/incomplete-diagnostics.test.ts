@@ -58,6 +58,8 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     ['function f', ['opening-bracket-expected']],
     ['let', ['symbol-expected']],
     ['a.', ['symbol-expected']],
+    ['v.(P', ['literal-expected']],
+    ['v.(P.q', ['closing-bracket-expected']],
     ['x if c', ['conditional-else-expected']],
     ['if let x', ['if-let-equal-expected']],
     ['while let x', ['while-let-equal-expected']],
@@ -91,7 +93,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
 
   test.each([
     // The input continues after the construct.
-    ['let a = 1 +\nlet b = 2', ['unexpected-symbol']],
+    ['let a = 1 +\nlet b = 2', ['expression-expected']],
     ['let s = "abc\nlet t = 1', ['string-literal-closing-delimiter-expected']],
     ['f(1]', ['closing-bracket-expected']],
     ['match x { 1 }', ['match-case-arrow-expected']],
@@ -100,14 +102,14 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     // A line break ended the string.
     ['let s = "abc\n', ['string-literal-closing-delimiter-expected']],
     // The pattern is closed.
-    ['let ()', ['symbol-expected']],
+    ['let ()', ['pattern-too-short']],
     ['x @', ['unexpected-symbol']],
     // An infix operator where an operand starts.
-    ['let a = *', ['expression-expected', 'unexpected-symbol']],
+    ['let a = *', ['expression-expected']],
     ['let a = 1; *', ['unexpected-symbol']],
     ['return *', ['unexpected-symbol']],
     ['let a = not *', ['unexpected-symbol']],
-    ['x |> |>', ['expression-expected', 'unexpected-symbol']],
+    ['x |> |>', ['expression-expected']],
     [
       'let s = `abc\nlet t = 1',
       ['unbalanced-verbatim-symbol', 'unexpected-symbol'],
@@ -152,7 +154,8 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
       'Expected `in`',
     ]);
     expect(parseEpsil('for x y')[1].map(epsilDiagnosticMessage)).toEqual([
-      'Unexpected symbol `y`',
+      'Expected `in`',
+      'Expected opening bracket `{`',
     ]);
   });
 

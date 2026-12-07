@@ -1637,6 +1637,36 @@ export function couldMatchNonEmpty(a: Type, b: Type): boolean {
   );
 }
 
+/**
+ * Whether the type `range` and a list type share a value, or `undefined`
+ * when the pair is not `range` and a list type.
+ *
+ * A value of the type `range` is a non-empty list of positive integers
+ * (`Range` gets this type only when `1 <= lower <= upper` and the step is
+ * 1, `isIndexSpanD` in `library/collections.ts`). So `range` shares a value
+ * with a list type when a non-empty list of positive integers is a value of
+ * that type: `range` and `list<integer^3>` share `[1, 2, 3]`, `range` and
+ * `list<integer^0>`, `list<string^3>` or `list<integer<..0>^3>` share no
+ * value. The subtype test `range <: list<integer>` cannot answer for a list
+ * with a fixed length, since a range of another length is not in it.
+ *
+ * The answer can be `true` for a list type that holds no run of
+ * consecutive integers (`list<integer<1..2>^3>`): it is never `false` for a
+ * pair that shares a value.
+ */
+export function rangeSharesValueWithList(
+  a: Type,
+  b: Type
+): boolean | undefined {
+  const list = a === 'range' ? b : b === 'range' ? a : undefined;
+  if (list === undefined || typeof list !== 'object' || list.kind !== 'list')
+    return undefined;
+  return couldMatchNonEmpty(
+    { kind: 'list', elements: makeNumericRangeType('integer', 1, Infinity) },
+    list
+  );
+}
+
 /** The arms of `t` for `couldMatchNonEmpty`: the arms of a union, the two
  * arms of a `broadcastable<T>` (`T` and its collection arm), and the
  * definition of a transparent alias, read to a bounded depth. A bare
@@ -1804,6 +1834,10 @@ function couldMatchStructure(a: Type, b: Type): boolean {
   // union shared by its own arms (`Uₙ = Uₙ₋₁ | Uₙ₋₁`) costs no more than
   // its distribution.
   if (inhabitation(a) === 'empty' || inhabitation(b) === 'empty') return false;
+
+  // `range` beside a list type: a range is a non-empty list of integers.
+  const rangeAndList = rangeSharesValueWithList(a, b);
+  if (rangeAndList !== undefined) return rangeAndList;
 
   // Bare collection constructors have unrestricted contents; expand them
   // so the structural overlap probes below
@@ -4582,6 +4616,16 @@ function narrow2(a: Readonly<Type>, b: Readonly<Type>): Readonly<Type> {
   // operand-order-dependent.
   if (isSubtype(a, b)) return a;
   if (isSubtype(b, a)) return b;
+
+  // `range` and a list type that is not a supertype of it
+  // (`list<integer^3>`): no type spells the ranges of length 3, so a pair
+  // that shares a value is kept as an intersection, as the intersection
+  // reducer keeps it.
+  const rangeAndList = rangeSharesValueWithList(a as Type, b as Type);
+  if (rangeAndList !== undefined)
+    return rangeAndList
+      ? { kind: 'intersection', types: [a as Type, b as Type] }
+      : 'never';
 
   // Two list types meet by the rules of `meetListTypes` (two plain lists
   // elementwise, two tensors cellwise with their axes met, a plain list

@@ -272,7 +272,7 @@ describe('ANNOTATED WITH A DICTIONARY IN THE OPERATOR FORM', () => {
       .evaluate();
     expect(result.json).toEqual([
       'LatexString',
-      "'\\mathrm{Hold}(\\textcolor{blue}{\\pi})'",
+      "'\\operatorname{Hold}(\\textcolor{blue}{\\pi})'",
     ]);
   });
 });
@@ -818,7 +818,7 @@ describe('STYLE - RECIPROCAL FRACTION STYLE ROUND TRIP', () => {
       'symbol over absolute value',
       'x',
       ['Abs', 'y'],
-      'x\\times\\vert y\\vert^{-1}',
+      'x\\times\\left|y\\right|^{-1}',
     ],
     ['numerator 1', 1, D, '(y^2+z^2)^{-1}'],
   ];
@@ -870,7 +870,7 @@ describe('STYLE - FACTOR FRACTION STYLE ROUND TRIP', () => {
       'symbol over absolute value',
       'x',
       ['Abs', 'y'],
-      '\\frac{1}{\\vert y\\vert}x',
+      '\\frac{1}{\\left|y\\right|}x',
     ],
   ];
 

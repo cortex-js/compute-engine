@@ -591,7 +591,7 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
       expect(() =>
         compile(ce.box(['legal', 'B']), { to, fallback: false } as never)
       ).toThrow(
-        /^Could not compile: B: an argument of legal that is not list<integer>$/
+        /^Could not compile: B: an argument of `legal` that is not `list<integer>`$/
       );
     }
   );

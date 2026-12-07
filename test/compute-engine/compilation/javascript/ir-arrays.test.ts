@@ -381,7 +381,7 @@ let f = (x: array<Byte>, i: integer) => do { x[i] += 3; x[i] }`);
     expect(cells(ce, 'a')).toEqual([1, 5, 3]);
     expect(() => run(array(ce, 'b'), 2)).toThrow(TypeError);
     expect(() => run([1, 2, 3], 2)).toThrow(
-      /argument 1 was compiled as an array<integer<0..255>>/
+      /argument 1 was compiled as an `array<integer<0..255>>`/
     );
     const unchecked = compile(fn(ce, 'f'), {
       to: 'javascript',
@@ -522,19 +522,68 @@ let ok = (i: integer) => a[i] + 1
 `;
 
   test.each([
-    ['d1', /an array of expression cells \(array<rational>\)/],
-    ['d2', /a value of the bare type array/],
+    ['d1', /an array of expression cells \(`array<rational>`\)/],
+    ['d2', /a value of the bare type `array`/],
     ['d3', /an array as the result of the compiled code/],
     ['d4', /an array as the result of the compiled code/],
     ['d5', /in the body of a function literal that is an operand or a value/],
     ['d6', /a list or a tuple of arrays/],
     ['d7', /an array in a parallel for/],
-    ['d8', /a store of a value of type real in an array<integer<0..255>>/],
-    ['d9', /a store of a value of type boolean/],
+    ['d8', /a store of a value of type `real` in an `array<integer<0..255>>`/],
+    ['d9', /a store of a value of type `boolean`/],
     ['d10', /in the body of a function literal that is an operand or a value/],
   ])('%s declines: %p', (name, message) => {
     const { ce } = engine(source);
     expect(declined(ce, name)).toMatch(message);
+  });
+
+  test('the diagnostic of a store of another type has the two types and the MathJSON (CE-2538)', () => {
+    const { ce } = engine(source);
+    const d8 = compile(fn(ce, 'd8'), { to: 'javascript' });
+    expect(d8.success).toBe(false);
+    expect(d8.diagnostic).toMatchObject({
+      code: 'lane-mismatch',
+      operator: 'Assign',
+      expected: 'integer<0..255>',
+      actual: 'real',
+      expression: ['Assign', ['At', 'a', 'i'], 0.5],
+    });
+    const colors = engine(`let b = arrayFrom(repeat(rgb(0, 0, 0), 4), "color")
+let paint = (i: integer, x: real, y: real) => do { b[i] = if x > y { "red" } else { "blue" }; 0 }`);
+    const paint = compile(fn(colors.ce, 'paint'), { to: 'javascript' });
+    expect(paint.success).toBe(false);
+    expect(paint.diagnostic).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'color',
+      actual: 'string',
+      expression: [
+        'Assign',
+        ['At', 'b', 'i'],
+        ['If', ['Less', 'y', 'x'], ['Block', "'red'"], ['Block', "'blue'"]],
+      ],
+    });
+  });
+
+  test('the diagnostic of a write of another type to a local or a list element has the two types (CE-2538)', () => {
+    const diagnostic = (body: string) => {
+      const { ce } = engine(`let f = (x: real) => do { ${body}; 0 }`);
+      return compile(fn(ce, 'f'), { to: 'javascript' }).diagnostic;
+    };
+    expect(diagnostic('let y = 1.5; y = x + 2i')).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'real',
+      actual: 'complex',
+    });
+    expect(diagnostic('let l = [1, 2]; l[1] = "a"')).toMatchObject({
+      code: 'lane-mismatch',
+      expected: 'integer',
+      actual: 'string',
+    });
+    expect(diagnostic('let y = [x, x]; y = [x, x, x] + 2i')).toMatchObject({
+      code: 'outside-profile',
+      expected: 'list<real>',
+      actual: 'list<complex^3>',
+    });
   });
 
   test('an assignment of a name that holds an array compiles (section 10.7)', () => {
@@ -563,19 +612,19 @@ let ok = (i: integer) => a[i] + 1
     });
     executeEpsil(ce, 'let f = (t: real) => load(t)[1]');
     expect(declined(ce, 'f')).toMatch(
-      /of type array<integer<0..255>>, not real/
+      /of type `array<integer<0..255>>`, not real/
     );
   });
 
   // GLSL reads an array input only (`ir-arrays-glsl.test.ts`): a name
   // whose value is an array declines there.
   const mode =
-    /an array \(array<T>\), which compiles on javascript and glsl in the default mode only/;
+    /an array \(`array<T>`\), which compiles on javascript and glsl in the default mode only/;
   test.each([
     [{ to: 'interval-js' }, mode],
     [{ to: 'javascript', mode: 'bigint' }, mode],
     [{ to: 'javascript', mode: 'complex' }, mode],
-    [{ to: 'glsl' }, /the name a, which holds an array value .* on glsl/],
+    [{ to: 'glsl' }, /the name `a`, which holds an array value .* on glsl/],
   ])('%p declines an array', (options, message) => {
     const { ce } = engine(source);
     const result = compile(fn(ce, 'ok'), { ...(options as object) } as never);
@@ -622,7 +671,7 @@ let ua = (i: integer) => ha(px[i])
     (name) => {
       const { ce } = engine(source);
       expect(declined(ce, name)).toMatch(
-        /of a value of a nominal type that is a tuple cell \(array<Pixel>\)/
+        /of a value of a nominal type that is a tuple cell \(`array<Pixel>`\)/
       );
     }
   );
@@ -676,7 +725,7 @@ describe('THE STORED CODE (load)', () => {
     });
     expect(result.success).toBe(true);
     expect(() => createJavaScriptRuntime().load(result as never)).toThrow(
-      /reads or writes a mutable array of the engine \(array<T>\): it cannot be loaded/
+      /reads or writes a mutable array of the engine \(`array<T>`\): it cannot be loaded/
     );
   });
 
@@ -718,7 +767,7 @@ describe('A LOCAL HELPER IN A CALLBACK', () => {
 let f = (n: integer) => do { let get = (k) => a[k]; let L = map(k => get(k), 1..n); a[1] = 9; L[1] }`;
     const { ce } = engine(source);
     expect(declined(ce, 'f')).toMatch(
-      /a function value that is not the program or the literal of a Map/
+      /a function value that is not the program or the literal of a `Map`/
     );
     const ref = engine(source).ce;
     expect(interpreted(ref, 'f', 3)).toBe(1);
@@ -736,7 +785,7 @@ let wt = (i: integer) => do { q[i] = (5, 6, 7, 8); 0 }
   test('a list declines (the interpreter gives incompatible-type)', () => {
     const { ce } = engine(source);
     expect(declined(ce, 'wl')).toMatch(
-      /a store of a value of type .* in an array<tuple</
+      /a store of a value of type .* in an `array<tuple</
     );
     expect(ce.box(['wl', 1]).evaluate().toString()).toMatch(
       /incompatible-type/
@@ -862,7 +911,7 @@ let hd = (n: integer) => do { for k in 1..n { draw(k) } }
 
   test('a loop whose value is read declines', () => {
     const { ce } = engine(source);
-    expect(declined(ce, 'rd')).toMatch(/the value of a Loop \(Nothing\)/);
+    expect(declined(ce, 'rd')).toMatch(/the value of a `Loop` \(Nothing\)/);
   });
 
   test('a loop of host calls with no array', () => {
@@ -970,7 +1019,7 @@ function h(x: array, i: integer) { 1 }
 let f = (i: integer) => g(e, i)
 let k = (i: integer) => h(a, i)`);
     expect(declined(ce, 'f')).toMatch(/an array of expression cells/);
-    expect(declined(ce, 'k')).toMatch(/the bare type array/);
+    expect(declined(ce, 'k')).toMatch(/the bare type `array`/);
   });
 
   // CE-2096: `"integer"` with no bound is an expression cell; the message
@@ -981,7 +1030,7 @@ let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
 let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
 let g = (i: integer) => do { s[i] = -1; s[i] }`);
     expect(declined(ce, 'f')).toMatch(
-      /array<integer>\).*an integer type with a range such as integer<0\.\.255>/
+      /`array<integer>`\).*an integer type with a range such as `integer<0\.\.255>`/
     );
     expect(compiled(ce, 'g').run(2)).toBe(-1);
     expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);

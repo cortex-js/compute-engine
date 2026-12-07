@@ -182,7 +182,7 @@ let g = map(i => map(j => Mod(i + j, 2), Range(1, n)), Range(1, n))
 step(g: list) = map(i => map(j => 1 - g[i][j], Range(1, n)), Range(1, n))
 let tick = (t: real) => ${body}`);
     expect(declined(fn(ce, 'tick'))).toMatch(
-      'an assignment of g, a list of lists, other than by an Assign that is a statement of the body'
+      'an assignment of `g`, a list of lists, other than by an `Assign` that is a statement of the body'
     );
   });
 
@@ -200,7 +200,7 @@ let tick = (t: real) => ${body}`);
   test("the mode 'complex' declines a grid of numbers", () => {
     const ce = engine(WITNESS);
     expect(declined(fn(ce, 'tick'), { mode: 'complex' })).toMatch(
-      'an assignment of g, of type list<list<number>>'
+      'an assignment of `g`, of type `list<list<number>>`'
     );
   });
 });
@@ -217,7 +217,7 @@ describe('a list of lists of numbers, and a parameter g: list', () => {
     ).toBe(3.75);
     // An element there can be a complex number.
     expect(declined(fn(ce, 'f'), { mode: 'complex' })).toMatch(
-      'the input g of type list<list<number>>'
+      'the input `g` of type `list<list<number>>`'
     );
   });
 

@@ -466,4 +466,131 @@ describe('EXECUTE EPSIL RESULTS — options', () => {
     // No limit is left on the engine after the run.
     expect(String(executeEpsil(ce, '1 + 1').value)).toBe('2');
   });
+
+  // CE-2490: a program that allocates without bound ends with an error value
+  // before it exhausts the memory of the host.
+  test('allocationLimit bounds the elements that the run makes', async () => {
+    const ce = new ComputeEngine();
+    for (const bad of [-1, NaN, 1.5])
+      expect(() => executeEpsil(ce, '1', { allocationLimit: bad })).toThrow(
+        /allocationLimit/
+      );
+    // Each pass makes a sorted list twice as long as the last one.
+    const doubling =
+      'let xs = [1, 2, 3, 4]\nfor i in 1..30 { xs = sort(join(xs, xs)) }\nlet after = 1\nafter';
+    for (const r of [
+      executeEpsil(ce, doubling, { allocationLimit: 100_000 }),
+      await executeEpsilAsync(new ComputeEngine(), doubling, {
+        allocationLimit: 100_000,
+      }),
+    ]) {
+      expect(r.value.operator).toBe('Error');
+      expect(r.value.op2.toString()).toBe('"allocation-limit"');
+      // The loop is the last statement that ran.
+      expect(r.statements.map((s) => s.names)).toEqual([['xs'], ['xs']]);
+    }
+    // A string that doubles is counted by its code units.
+    const strings = 'let s = "abcd"\nfor i in 1..30 { s = join(s, s) }\ns';
+    const r = executeEpsil(ce, strings, { allocationLimit: 100_000 });
+    expect(r.value.op2.toString()).toBe('"allocation-limit"');
+    // The count is the total of what the run makes: each `append` makes a
+    // new list, so 1,000 passes make about 500,000 elements.
+    const appends =
+      'let xs = []\nfor i in 1..1000 { xs = append(xs, i) }\nlength(xs)';
+    expect(
+      executeEpsil(ce, appends, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(executeEpsil(ce, appends, { allocationLimit: 10_000_000 }).value)
+    ).toBe('1000');
+    // `Infinity` sets no limit, and no limit is left on the engine after the
+    // run.
+    expect(
+      String(executeEpsil(ce, appends, { allocationLimit: Infinity }).value)
+    ).toBe('1000');
+    expect(String(executeEpsil(ce, appends).value)).toBe('1000');
+  });
+
+  test('allocationLimit stops a listing and a last statement', async () => {
+    const ce = new ComputeEngine();
+    // The walk of `listFrom` gathers the elements before it makes the list:
+    // the walk is checked as it grows, so it stops long before 50,000,000.
+    const listing = 'let xs = listFrom(repeat(0, 50000000))\nlength(xs)';
+    expect(
+      executeEpsil(ce, listing, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // `stringRepeat` checks the length of the string before it makes it.
+    const repeat = 'let n = 200000\nstringRepeat("x", n)';
+    expect(
+      executeEpsil(ce, repeat, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The string of `join` is made by the last act of the last statement: no
+    // later check would see it, so the run checks after each statement, on
+    // both routes. On the asynchronous route, the statement runs after an
+    // `await`, when the frame on the engine is the frame outside the run.
+    const last = 'let s = stringRepeat("x", 60000)\njoin(s, s)';
+    expect(
+      executeEpsil(ce, last, { allocationLimit: 100_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      (
+        await executeEpsilAsync(ce, last, { allocationLimit: 100_000 })
+      ).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The asynchronous route counts what a statement after an `await` makes.
+    const afterAwait =
+      'let s = stringRepeat("x", 60000)\nlet t = join(s, s)\nlet u = 1\nu';
+    const r = await executeEpsilAsync(ce, afterAwait, {
+      allocationLimit: 100_000,
+    });
+    expect(r.value.op2.toString()).toBe('"allocation-limit"');
+    expect(r.statements.map((s) => s.names)).toEqual([['s'], ['t']]);
+    // The engine keeps no frame of the run after it.
+    expect(ce._asyncAllocationFrames).toEqual([]);
+    // The elements of `arrayFrom` are checked as they are gathered.
+    expect(
+      executeEpsil(ce, 'let a = arrayFrom(1..250000000, "real")\nlength(a)', {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The storage of an array is checked before it is allocated: 250,000,000
+    // cells would take 2 GB.
+    const array =
+      'let n = 250000000\nlet a = arrayFrom(repeat(0, n), "real")\nlength(a)';
+    expect(
+      executeEpsil(ce, array, { allocationLimit: 100_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(
+        executeEpsil(ce, array.replace('250000000', '2000'), {
+          allocationLimit: 100_000,
+        }).value
+      )
+    ).toBe('2000');
+    // Each object counts: 10,000 objects of one field pass a limit of 5,000.
+    const objects =
+      'type Node = object{v: integer}\nlet n = Node(v: 0)\nfor i in 1..10000 { n = Node(v: i) }\nn.v';
+    expect(
+      executeEpsil(ce, objects, { allocationLimit: 5_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(executeEpsil(ce, objects, { allocationLimit: 100_000 }).value)
+    ).toBe('10000');
+  });
+
+  test('allocationLimit of a nested run does not raise the limit around it', () => {
+    const ce = new ComputeEngine();
+    const appends =
+      'let xs = []\nfor i in 1..1000 { xs = append(xs, i) }\nlength(xs)';
+    const value = ce._withBudget({ allocation: 100_000 }, () =>
+      executeEpsil(ce, appends, { allocationLimit: 10_000_000 })
+    ).value;
+    expect(value.op2.toString()).toBe('"allocation-limit"');
+  });
 });

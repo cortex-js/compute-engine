@@ -246,7 +246,7 @@ describe('CE-2100: A LIST AS A REFERENCE', () => {
         false
       );
       expect(fill.compiles[0].success).toBe(false);
-      expect(fill.compiles[0].error).toMatch(/reads the local L of type/);
+      expect(fill.compiles[0].error).toMatch(/reads the local `L` of type/);
     }
   });
 
@@ -280,7 +280,7 @@ describe('CE-2100: A LIST AS A REFERENCE', () => {
     ce.function('Apply', [frame, ce.number(3)]).evaluate();
     expect(results[0].success).toBe(false);
     expect(results[0].error).toMatch(
-      /xs, a list, as a reference on the target glsl/
+      /`xs`, a list, as a reference on the target glsl/
     );
 
     executeEpsil(ce, 'let table = [1, 2, 3]\nlet shadeX: real = 0');

@@ -284,21 +284,96 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
       3
     );
     expect(ce.box(['h', ['Range', 1, 3]]).evaluate().json).toBe(1);
-    // A view of more than 100 elements is not read: the element 0.5 is not
-    // seen.
+    // CE-2463: a view of more than 100 elements is read at its first, second
+    // and last elements, which decide a view of a `Range`.
+    expect(refused(['Reverse', ['Range', 0.5, 200]])).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "list<real>"), Reverse(Range(0.5, 200)))'
+    );
+    expect(refused(['Range', 1, 200, 0.5])).toContain('incompatible-type');
+    expect(ce.box(['h', ['Reverse', ['Range', 1, 200]]]).evaluate().json).toBe(
+      200
+    );
+  });
+
+  // CE-2463: a view that computes its elements (`Map`, `Filter`) of at most
+  // 100 source elements is read once at the call, and the body receives the
+  // list of its elements.
+  test('a computing view of such a list is refused when the call is evaluated', () => {
+    const ce = engine(INTEGERS);
+    const half = ['Function', ['Divide', 'y', 2], 'y'];
+    const refused = (arg: unknown) =>
+      ce
+        .box(['h', arg] as never)
+        .evaluate()
+        .toString();
+    expect(refused(['Map', half, ['List', 1, 2]])).toContain(
+      'incompatible-type'
+    );
     expect(
-      ce.box(['h', ['Reverse', ['Range', 0.5, 200]]]).evaluate().json
-    ).toBe(199.5);
-    // A view that computes its elements is not read: the check would compute
-    // the elements that the body does not read.
+      refused(['Filter', ['List', 0.5, 1], ['Function', 'True', 'z']])
+    ).toContain('incompatible-type');
+    expect(refused(['Take', ['Map', half, ['List', 1, 2, 4]], 1])).toContain(
+      'incompatible-type'
+    );
+    // A view whose elements fit is bound.
+    expect(ce.box(['h', ['Map', half, ['List', 4, 2]]]).evaluate().json).toBe(
+      2
+    );
     expect(
       ce
         .box([
           'h',
-          ['Map', ['Function', ['Divide', 'y', 2], 'y'], ['List', 1, 2]],
+          ['Filter', ['Range', 1, 50], ['Function', ['Greater', 'z', 10], 'z']],
         ])
         .evaluate().json
-    ).toEqual(['Rational', 1, 2]);
+    ).toBe(11);
+    // A view whose sources have more than 100 elements is not read.
+    expect(
+      ce.box(['h', ['Map', half, ['Range', 3, 300]]]).evaluate().json
+    ).toEqual(['Rational', 3, 2]);
+  });
+
+  test('the body receives the list of the elements of a computing view', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('half', '(real) -> real');
+    ce.assign('half', (args) => {
+      calls += 1;
+      return ce.number(args[0].re / 2);
+    });
+    ce.declare('id', '(list<integer>) -> list<integer>');
+    ce.assign('id', ce.box(['Function', 'x', 'x']));
+    ce.declare('twice', '(list<integer>) -> integer');
+    ce.assign(
+      'twice',
+      ce.box(['Function', ['Add', ['At', 'x', 1], ['At', 'x', 1]], 'x'])
+    );
+    expect(
+      ce.box(['id', ['Map', 'half', ['List', 2, 4]]]).evaluate().json
+    ).toEqual(['List', 1, 2]);
+    // Each element is computed once, at the call.
+    calls = 0;
+    expect(
+      ce.box(['twice', ['Map', 'half', ['List', 2, 4, 6]]]).evaluate().json
+    ).toBe(2);
+    expect(calls).toBe(3);
+    // Also when the parameter neither refuses nor admits the elements.
+    ce.declare('q', 'real');
+    ce.declare('tag', '(real) -> real');
+    ce.assign('tag', (args) => {
+      calls += 1;
+      return ce.box(['Add', 'q', args[0]]);
+    });
+    ce.declare('first', '(list<integer>) -> any');
+    ce.assign('first', ce.box(['Function', ['At', 'x', 1], 'x']));
+    calls = 0;
+    expect(
+      ce
+        .box(['first', ['Map', 'tag', ['List', 2, 4]]])
+        .evaluate()
+        .toString()
+    ).toBe('q + 2');
+    expect(calls).toBe(2);
   });
 
   test('the view held by a hold function is not read', () => {
@@ -308,6 +383,66 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
 f(reverse([1.5, 2]))`
     );
     expect(r.value!.json).toBe(7);
+    const mapped = executeEpsil(
+      new ComputeEngine(),
+      `hold f(xs: list<integer>) = 7
+f(map((y) => y / 2, [1, 2]))`
+    );
+    expect(mapped.value!.json).toBe(7);
+  });
+
+  test('a function that holds one parameter reads a computing view at another', () => {
+    const call = (list: string) =>
+      executeEpsil(
+        new ComputeEngine(),
+        `function f(hold e, xs: list<integer>) { xs[1] }
+f(0, map((y) => y / 2, ${list}))`
+      ).value!.toString();
+    expect(call('[1, 2]')).toContain('incompatible-type');
+    expect(call('[2, 4]')).toBe('1');
+  });
+
+  test('a computing view at a held parameter does not evaluate its source', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('src', '() -> list<integer>');
+    ce.assign('src', () => {
+      calls += 1;
+      return ce.box(['List', 1, 2]);
+    });
+    const r = executeEpsil(
+      ce,
+      `function f(hold xs: list<integer>, y) { 7 }
+f(map((x) => x / 2, src()), 1)`
+    );
+    expect(r.value!.json).toBe(7);
+    expect(calls).toBe(0);
+  });
+
+  test('a long view is judged with its own shape at a union parameter', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', '(list<integer> | vector<real^200>) -> real');
+    ce.assign('u', ce.box(['Function', ['At', 'x', 1], 'x']));
+    expect(ce.box(['u', ['Range', 0.5, 199.5]]).evaluate().json).toBe(0.5);
+    expect(
+      ce.box(['u', ['Reverse', ['Range', 0.5, 199.5]]]).evaluate().json
+    ).toBe(199.5);
+  });
+
+  test('a filter whose predicate is undecided is not read', () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', 'real');
+    ce.declare('len', '(list<integer>) -> integer');
+    ce.assign('len', ce.box(['Function', ['Length', 'x'], 'x']));
+    expect(
+      ce
+        .box([
+          'len',
+          ['Filter', ['List', 2, 1], ['Function', ['Greater', 'y', 'w'], 'y']],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('Length(Filter([2,1], (y) => w < y))');
   });
 
   test('the Epsil call of a function on a reversed list is refused', () => {

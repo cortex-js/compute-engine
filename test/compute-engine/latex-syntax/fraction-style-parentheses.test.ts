@@ -52,7 +52,7 @@ describe('RECIPROCAL FRACTION STYLE: PARENTHESES', () => {
     ['\\frac{1}{b}', 'b^{-1}'],
     ['\\frac{a}{\\sin b}', 'a\\times\\sin(b)^{-1}'],
     ['\\frac{a}{\\sqrt{b}}', 'a\\times\\sqrt{b}^{-1}'],
-    ['\\frac{a}{|b|}', 'a\\times\\vert b\\vert^{-1}'],
+    ['\\frac{a}{|b|}', 'a\\times\\left|b\\right|^{-1}'],
     // Parentheses where they are necessary
     ['\\frac{a+c}{b}', '(a+c)b^{-1}'],
     ['\\frac{a}{b+c}', 'a\\times(b+c)^{-1}'],
@@ -84,7 +84,7 @@ describe('FACTOR FRACTION STYLE: PARENTHESES', () => {
     ['\\frac{x^2}{b}', '\\frac{1}{b}x^2'],
     ['\\frac{\\sin x}{b}', '\\frac{1}{b}\\sin(x)'],
     ['\\frac{xy}{b}', '\\frac{1}{b}xy'],
-    ['\\frac{|a|}{b}', '\\frac{1}{b}\\vert a\\vert'],
+    ['\\frac{|a|}{b}', '\\frac{1}{b}\\left|a\\right|'],
     ['\\frac{a}{b+c}', '\\frac{1}{b+c}a'],
     ['\\frac{a}{2b}', '\\frac{1}{2b}a'],
     ['\\frac{(a+c)(a-c)}{b}', '\\frac{1}{b}(a+c)(a-c)'],

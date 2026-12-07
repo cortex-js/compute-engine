@@ -13,7 +13,9 @@ import { simplifyFromOutside } from './simplify.js';
 import { findUnivariateRoots, rootsAsEquations } from './solve.js';
 import {
   emptyRootsAnswer,
+  filterPeriodicRootsByAssumptions,
   filterRootsByAssumptions,
+  guardedRealPolynomialRoots,
   partialRootListReason,
   withoutPeriodicDuplicates,
 } from './solve-domain.js';
@@ -183,11 +185,54 @@ function explainSolveUnivariate(
   const trace: RuleSteps = [];
   const stats = { candidates: false, undecided: false };
   const roots = findUnivariateRoots(canonical, x, 0, trace, stats);
+  // For an unknown declared `real`, the polynomial roots with their
+  // conditions, as `solve()` gives them (`guardedRealPolynomialRoots()`).
+  const realRoots = stats.undecided
+    ? guardedRealPolynomialRoots(ce, canonical, x, undefined, false)
+    : undefined;
+  if (realRoots !== undefined) {
+    const solutions = filterRootsByAssumptions(ce, realRoots, x);
+    // An assumption on the unknown that is not decided at a root: `solve()`
+    // returns `null`
+    if (solutions === undefined)
+      return incompleteSolveExplanation(
+        ce,
+        initial,
+        x,
+        trace,
+        'undecided',
+        verbosity
+      );
+    if (solutions.length > 0)
+      trace.push({
+        value: rootsAsEquations(ce, x, solutions),
+        because: 'solve.roots',
+      });
+    return {
+      operation: 'solve',
+      initial,
+      result: ce.function('List', [...solutions]),
+      steps: curateChain(initial, trace, verbosity),
+    };
+  }
   // A list that is only a part of the roots: `solve()` returns `null`
   const reason = partialRootListReason(canonical, x, roots, stats);
   if (reason !== undefined)
     return incompleteSolveExplanation(ce, initial, x, trace, reason, verbosity);
-  let filtered = filterRootsByAssumptions(ce, roots, x);
+  // An assumption that removes a root of a periodic equation, whose family
+  // can hold other roots, gives no answer, as in `solve()`
+  // (`filterPeriodicRootsByAssumptions()`).
+  const decided = filterPeriodicRootsByAssumptions(ce, canonical, x, roots);
+  if (decided === undefined)
+    return incompleteSolveExplanation(
+      ce,
+      initial,
+      x,
+      trace,
+      'undecided',
+      verbosity
+    );
+  let filtered = decided;
 
   if (filtered.length < roots.length) {
     const dropped = roots.filter((r) => !filtered.some((f) => f.isSame(r)));
@@ -355,7 +400,8 @@ function systemSolutionToExpression(
  * is not an answer: a factor of a product gave no root and is not shown to
  * have none (`'solve.incomplete-factor'`), or the unknown is in a function
  * that the root finder cannot invert (`'solve.incomplete-non-invertible'`),
- * or a check did not decide whether a candidate is a root
+ * or a check did not decide whether a candidate is a root, or an assumption
+ * on the unknown is not decided at a root (`filterRootsByAssumptions()`)
  * (`'solve.incomplete-undecided'`),
  * or the root finder gave no root and cannot show that there is none
  * (`'solve.incomplete-no-roots'`, see `emptyRootsAnswer()`).
@@ -426,7 +472,17 @@ function explainSolveOr(
         reason,
         verbosity
       );
-    let filtered = filterRootsByAssumptions(ce, roots, x);
+    const decided = filterPeriodicRootsByAssumptions(ce, op, x, roots);
+    if (decided === undefined)
+      return incompleteSolveExplanation(
+        ce,
+        canonical,
+        x,
+        trace,
+        'undecided',
+        verbosity
+      );
+    let filtered = decided;
     if (filtered.length < roots.length) {
       const dropped = roots.filter((r) => !filtered.some((f) => f.isSame(r)));
       trace.push({

@@ -230,14 +230,14 @@ describe('IR: Iterate', () => {
   test.each([
     ['a negative constant count', ['Take', ['Iterate', double, 1], -2], /negative count/],
     ['a real count', ['Take', ['Iterate', double, 1], 2.5], /count that is not an integer/],
-    ['a real index', ['At', ['Iterate', double, 1], 'x'], /index of Iterate that is not an integer/],
+    ['a real index', ['At', ['Iterate', double, 1], 'x'], /index of `Iterate` that is not an integer/],
     ['Last (Missing)', ['Last', ['Iterate', double, 1]], /Iterate/],
-    ['a draw in the function', ['Take', ['Iterate', lambda(['Add', 'a', ['Random']], 'a'), 0], 3], /Iterate with an effect/],
+    ['a draw in the function', ['Take', ['Iterate', lambda(['Add', 'a', ['Random']], 'a'), 0], 3], /`Iterate` with an effect/],
     ['no initial value read by the function', ['Take', ['Iterate', lambda(['Add', 'a', 'i'], 'i', 'a')], 3], /no initial value/],
     ['no initial value of a unary function', ['Take', ['Iterate', double], 3], /no initial value/],
     ['a list accumulator', ['Take', ['Iterate', lambda(['Reverse', 'a'], 'a'), ['List', 0, 1]], 3], /scalar/],
     ['another consumer (Drop)', ['Take', ['Drop', ['Iterate', double, 1], 2], 3], /Iterate/],
-    ['a literal with a defaulted parameter (unary by its required parameters)', ['Take', ['Iterate', lambda(['Add', 'a', 'b'], 'a', ['Optional', 'b', 1]), 1], 3], /Iterate of a function that is not a literal of 1 parameters/],
+    ['a literal with a defaulted parameter (unary by its required parameters)', ['Take', ['Iterate', lambda(['Add', 'a', 'b'], 'a', ['Optional', 'b', 1]), 1], 3], /`Iterate` of a function that is not a literal of 1 parameters/],
   ])('declines %s', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -246,7 +246,7 @@ describe('IR: Iterate', () => {
     const json = ['Take', ['Iterate', double, 'x'], 4];
     expect(failure(() => js(json, { to: 'glsl' }))).toMatch(/iterate/);
     expect(failure(() => js(json, { to: 'interval-js' }))).toMatch(
-      /Iterate on interval-js/
+      /`Iterate` on interval-js/
     );
   });
 });
@@ -286,6 +286,6 @@ describe('IR: default values of parameters', () => {
   test('declines a root function literal with a default (run() takes every argument)', () => {
     expect(
       failure(() => js(lambda(['Add', 'a', 'b'], 'a', ['Optional', 'b', 3])))
-    ).toMatch(/the parameter b with a default value/);
+    ).toMatch(/the parameter `b` with a default value/);
   });
 });

@@ -122,7 +122,7 @@ function failure(f: () => unknown): string | undefined {
 }
 
 const DECLINED =
-  /an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction/;
+  /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/;
 
 const point = (x: number) => ({ kind: 'interval', value: { lo: x, hi: x } });
 const EMPTY = { kind: 'empty' };
@@ -252,7 +252,7 @@ describe('CE-1648: a recursive function', () => {
     expect(interpreted(['At', ['U', 'x'], 1], 2.5)).toBe('3');
     expect(
       failure(() => compile(box(['At', ['U', 'x'], 1]), JS as never))
-    ).toMatch(/a recursive call of U whose value can be an absent list/);
+    ).toMatch(/a recursive call of `U` whose value can be an absent list/);
   });
 
   test('a recursive call on another lane declines, with no deep recursion', () => {

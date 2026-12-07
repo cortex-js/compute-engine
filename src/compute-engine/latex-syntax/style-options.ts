@@ -26,6 +26,12 @@ const STYLE_OPTIONS: Record<string, readonly string[]> = {
   powerStyle: ['root', 'solidus', 'quotient'],
   numericSetStyle: ['compact', 'regular', 'interval', 'set-builder'],
   indexStyle: ['subscript', 'bracket'],
+  absoluteValueStyle: ['left-right', 'lvert', 'bar'],
+  differentialSpaceStyle: ['thin-space', 'none'],
+  openIntervalStyle: ['parentheses', 'reversed-brackets'],
+  inequalityStyle: ['le', 'leqslant'],
+  emptySetStyle: ['emptyset', 'varnothing'],
+  impliesStyle: ['implies', 'Rightarrow'],
 };
 
 /**

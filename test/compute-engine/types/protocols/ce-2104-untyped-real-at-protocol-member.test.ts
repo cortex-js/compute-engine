@@ -89,7 +89,7 @@ describe('CE-2104: an untyped real given to a protocol member with a real parame
   test('a square root of the untyped parameter still declines', () => {
     // `sqrt(-4)` is complex in the interpreter, an error at `a: real`.
     expect(() => compiled('let frame = (t) => s.rot(sqrt(t)).angle')).toThrow(
-      /of type complex, which does not prove real/
+      /of type `complex`, which does not prove `real`/
     );
   });
 
@@ -103,7 +103,7 @@ describe('CE-2104: an untyped real given to a protocol member with a real parame
     [
       'first',
       '[turn(sqrt(u)), turn(u)]',
-      /of type number, which does not prove real/,
+      /of type `number`, which does not prove `real`/,
     ],
   ])(
     'a helper that relies on the real, called with a square root %s, declines',
@@ -143,18 +143,18 @@ describe('CE-2104: an untyped real given to a protocol member with a real parame
       compiled(
         'let turn = (t) => s.rot(t / 100).angle\nlet outer = (x) => turn(x)\nlet frame = (u: real) => [outer(u), outer(sqrt(u))]'
       )
-    ).toThrow(/outer of type .*relies on a real at the parameter 1/);
+    ).toThrow(/outer` of type `.*relies on a real at the parameter 1/);
   });
 
   test('a parameter declared number still declines', () => {
     expect(() =>
       compiled('let frame = (t: number) => s.rot(t / 100).angle')
-    ).toThrow(/of type number, which does not prove real/);
+    ).toThrow(/of type `number`, which does not prove `real`/);
   });
 
   test('the complex mode reads an untyped parameter as complex', () => {
     expect(() =>
       compiled('let frame = (t) => s.rot(t / 100).angle', { mode: 'complex' })
-    ).toThrow(/protocol method rot of type number, which does not prove real/);
+    ).toThrow(/protocol method `rot` of type `number`, which does not prove `real`/);
   });
 });

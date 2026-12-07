@@ -172,7 +172,7 @@ describe('CE-1610: targets', () => {
 
   // prettier-ignore
   test.each([
-    ['ArgMax of a run-time length on GLSL', ['ArgMax', 'L'], 'glsl', 'the list L has a run-time length: it needs a stated length (an input declared list<real^n>) on glsl'],
+    ['ArgMax of a run-time length on GLSL', ['ArgMax', 'L'], 'glsl', 'the list `L` has a run-time length: it needs a stated length (an input declared `list<real^n>`) on glsl'],
     ['ArgMax on interval-js', ['ArgMax', 'L4'], 'interval-js', 'ArgMax on interval-js'],
     ['MinBy on interval-js', ['MinBy', 'L4', distance], 'interval-js', 'MinBy on interval-js'],
   ] as [string, Json, string, string][])('%s declines', (_name, json, to, message) => {
@@ -222,8 +222,8 @@ describe('CE-1610: declines', () => {
     ['a boolean key', ['ArgMax', 'L', ['Function', ['Greater', 't', 1], 't']], 'ArgMax by a key that is not a real number'],
     ['a complex key', ['MaxBy', 'L', ['Function', ['Add', 't', 'z'], 't']], 'MaxBy by a key that is not a real number'],
     // The NaN of `MaxBy` stands for an unevaluated form, which is not absent.
-    ['IsMissing of MaxBy', ['IsMissing', ['MaxBy', 'L', negate]], 'IsMissing of MaxBy (the interpreter leaves it unevaluated where it has no value)'],
-    ['Coalesce of MinBy', ['Coalesce', ['MinBy', 'L', negate], -1], 'Coalesce of MinBy (the interpreter leaves it unevaluated where it has no value)'],
+    ['IsMissing of MaxBy', ['IsMissing', ['MaxBy', 'L', negate]], '`IsMissing` of `MaxBy` (the interpreter leaves it unevaluated where it has no value)'],
+    ['Coalesce of MinBy', ['Coalesce', ['MinBy', 'L', negate], -1], '`Coalesce` of `MinBy` (the interpreter leaves it unevaluated where it has no value)'],
     ['MaxBy of strings', ['MaxBy', 'S', ['Function', 1, 't']], 'MaxBy of a list of other than real numbers or points'],
   ] as [string, Json, string][])('%s', (_name, json, message) => {
     expect(failure(() => js(json))).toContain(`: ${message}`);
@@ -231,7 +231,7 @@ describe('CE-1610: declines', () => {
 
   test('IsMissing of MaxBy of points', () => {
     const json = ['IsMissing', ['MaxBy', 'P', coordinate(1)]];
-    expect(failure(() => js(json))).toContain(': IsMissing of MaxBy (');
+    expect(failure(() => js(json))).toContain(': `IsMissing` of `MaxBy` (');
   });
 
   test('the locations of the maximum of a function over a set', () => {

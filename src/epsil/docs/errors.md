@@ -188,19 +188,27 @@ Write `{x -> 1}`; the fixit in the diagnostic replaces the `:` by `->`. The entr
 
 Braces make a dictionary: `{x -> 1, y -> 2}`, the empty dictionary `{}`, a merge `{...d1, ...d2}` and a comprehension `{k -> v for k in ks}`. A set is written with its constructor, `set(1, 2, 3)`, so a brace literal never has to wait for its first element to tell a set from a dictionary.
 
-Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. In a `match` pattern, a set is `set(a, b)` too. A brace that holds one `name = value`, as the block of another language does (`x => { a = 2 }`), is a block written without `do`: write `do { a = 2 }`. The fixit in the diagnostic makes that rewrite. The literal was read as the set it meant, so any other diagnostic reported here is a separate problem.
+Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. In a `match` pattern, a set is `set(a, b)` too. A brace that holds one `name = value`, as the block of another language does (`x => { a = 2 }`), is a block written without `do`: write `do { a = 2 }`. So is a brace whose first word starts a statement (`t => { let s = 0; … }`, a brace that starts with `let`, `const`, `function`, `if`, `while`, `for`, `match`, `break` or `continue`): it is read as that block, so the statements in it are checked. The fixit in the diagnostic makes that rewrite. The literal was read as what it meant, so any other diagnostic reported here is a separate problem.
+
+## `other-language-syntax`
+
+A construct of another language that Epsil spells another way. The diagnostic names the construct and gives the Epsil spelling.
+
+- `return x`: Epsil has no `return`. A function gives the value of its last expression, so `function f(x) { x + 1 }` returns `x + 1`. When the `return` ends the body of a function, the fixit removes it; an early `return` in a nested block has no local rewrite: restructure with `if … else`, whose branches are values.
+- `i++`, `i--`: write `i += 1`, `i -= 1` (the fixit).
+- `elif`: write `else if` (the fixit).
+- `# note`: a comment starts with `//` (the fixit). A `#` followed by a name is a pragma (`#error`).
+- `def f(x):`: write `function f(x) { … }`, or `f(x) = …` for a formula. The line and its indented body are skipped.
+- `function(x) { … }` as a value: write `(x) => …`, or `(x) => do { … }` for a body of statements (the fixit).
+- `for (let i = 0; i < 3; i++)`: write `for i in 0..2 { … }`. The body is checked.
+
+The rest of the program was parsed as if the Epsil spelling were there, so any other diagnostic reported here is a separate problem.
 
 ## `chained-assignment`
 
 An assignment is a statement, not a value, so assignments do not chain. In `a = b = 5` the OUTER `=` assigns and the inner one compares: `a` would receive the boolean of `b = 5`. In `a := b := 5` the inner assignment is an operand, which is not allowed.
 
 Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was the intent.
-
-## `assign-in-condition`
-
-Inside a condition, `:=` assigns — and the assigned value, not a comparison, becomes the test: `if flag := true { … }` sets flag and then tests `true`.
-
-Use `==` to compare, or perform the assignment on its own line before the condition. (A bare `=` in a condition already compares, so only an explicit `:=` reaches this diagnostic.)
 
 ## `floor-division-comment`
 
@@ -446,11 +454,19 @@ To add to a variable in each pass, use the statement form: `parallel for x in xs
 
 An assignment is a statement, not a value. In `f(a := 2)` and in `x = (a := 2) + 1` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: `a := 2; f(a)`. The compound assignment `+=` is an assignment too: write `s += 1; f(s)`, not `f(s += 1)`.
 
+The condition of an `if` or a `while` and a guard are operands too: `if flag := true { … }` does not assign. Write `==` to compare, `if flag == true { … }`, or assign in a statement before the condition.
+
 ## `held-argument-writes-caller-local`
 
 The argument of a call of a hold function changes a variable of the calling function: `id(do { q = q + 1; q })` in a function with the local `q`. The body of a hold function evaluates its argument where it reads the parameter, outside the calling function, so the change cannot reach the variable. The call is this error, also when the body does not read the parameter.
 
 Write the change as a statement before the call, and give the variable: `q = q + 1; id(q)`. A variable that the hold function can see, of the top level or of the function where the hold function is defined, is not this error: the body of the hold function changes it. A store into a cell of an array or into a field of an object is not this error either: it changes the array or the object in place, which the calling function has too.
+
+## `held-argument-reads-caller-local`
+
+The argument of a call of a hold function reads a variable of the calling function in an operand that the call cannot replace with the value of the variable: `id(Expand(p * (x + 1)^2))` in a function with the parameter `p`. The operand of `Expand`, `Simplify`, `Together`, `N` and other operators that hold their operands is not evaluated before the call. The body of a hold function evaluates its argument outside the calling function, where the variable does not exist, so the result would keep the name `p`. The call is this error, also when the body does not read the parameter.
+
+Evaluate the expression into a local first, and give the local: `let e = Expand(p * (x + 1)^2); id(e)`. Or give the variable as an argument of its own, and use it in the body of the hold function: with `hold scaled(e, a) = Expand(a * e)`, write `scaled((x + 1)^2, p)`. A variable that the hold function can see, of the top level or of the function where the hold function is defined, is not this error. A name that the argument binds itself (the parameter of a function literal, the index of a sum, a local of a `do` block) and a name in the operand of `Hold` are not this error either.
 
 ## `assignment-type-mismatch`
 
@@ -473,6 +489,22 @@ A name that the program imports was assigned. An `import` makes the name a read-
 `epsil check` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A `let`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
 
 To hold another value, declare another name. To change the value itself, change it in the program that exports it.
+
+## `write-outside-run`
+
+A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (`executeEpsil()` with the option `containWrites`): the program reads the names of the scopes around it, and may not change them. So, with `x` and the list `L` declared outside the run, `x = 3`, `x += 1`, `L[1] = 9` and `Evaluate(Parse("x := 3"))` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A `type`, `protocol` or conformance statement is refused too, because it changes the types of the whole engine. A store into a cell of an array or a field of an object that existed before the run (`a[1] = 9`, `p.age = 43`) is refused, because a name outside the run can hold it; the payload is then `array` or `object`.
+
+A refused write changes nothing.
+
+To hold a new value, declare a name of the run: `let x = 3` makes a new binding that shadows the outer `x`, and an assignment to it is valid. An array or an object that the run makes can be changed.
+
+## `scope-not-declared`
+
+A function changes a variable outside it or makes an assumption, and it does not declare the `scope` effect. A function that writes outside itself must say so: an assignment to a top-level `let`, to a parameter or to a local of an enclosing function, an `assume`, or a call of a function that does one of these, in its body. A new function is not defined, and each call of it is not evaluated; a function that had a definition keeps it.
+
+With `let a = 1`, `function f(x) { a = 2; x }` is this error. Declare the effect after the parameters: `function f(x) scope { a = 2; x }`. A function literal cannot declare effects, so a function assigned as `g = (k) => do { a = k }` is written as a `function` statement: `function g(k) scope { a = k }`.
+
+To keep the function pure, declare a local instead with `let`: `function f(x) { let a = 2; x }` writes a new local `a`, and the outer `a` keeps its value.
 
 ## `unresolved-import`
 
