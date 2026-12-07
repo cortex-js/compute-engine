@@ -46,6 +46,14 @@
 
 ### Resolved Issues
 
+- **A space after a set operator is not its right operand** (CE-2514).
+  `A \setminus\, B` and `A \backslash\, B` gave a tuple with an
+  `incompatible-type` error, and now give `["SetMinus", "A", "B"]`, as
+  `A \setminus B` does. A bracket pair after a space is read as an interval,
+  as without the space: `x \in\, [0, 1)` gave an `unexpected-operator` error,
+  and now gives `["Element", "x", ["Interval", 0, ["Open", 1]]]`. The same is
+  true for `\cup`, `\cap` and the other set operators.
+
 - **Epsil: a declaration whose value has a type error gets one diagnostic**
   (CE-2468). `let n: string = "a" * 2` gave the error "expected `number`, got
   `string`" on `"a"`, and a second error on the statement that showed the

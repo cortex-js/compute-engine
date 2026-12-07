@@ -464,6 +464,12 @@ function parseSetOperator(
       sides === 'rhs' || operator(lhs) === name
         ? lhs
         : parsedIntervalLhs(parser, lhs);
+    // A spacing command after the operator (`A \setminus\, B`) is not the
+    // right operand. Skip it before the probe, so that a bracket pair after
+    // it is still read as an interval, and before the parse: in a chain the
+    // right operand is read above the precedence of juxtaposition, so the
+    // space alone would be the operand.
+    parser.skipVisualSpace();
     const openIndex = ambiguousOpenDelimiterIndex(parser);
     const ambiguousRhs = openIndex >= 0;
     const rawRhs = missingIfEmpty(

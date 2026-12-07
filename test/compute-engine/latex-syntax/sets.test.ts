@@ -1079,3 +1079,31 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
     expect(ce.parse(expr.latex).json).toEqual(['SetMinus', 'A', 'B', 'C']);
   });
 });
+
+describe('A SPACING COMMAND AFTER A SET OPERATOR IS NOT ITS OPERAND', () => {
+  // The space was read as the right operand of `\setminus`, and the
+  // expression became a tuple with an `incompatible-type` error.
+  const cases: [string, any][] = [
+    ['A \\setminus\\, B', ['SetMinus', 'A', 'B']],
+    ['A\\setminus \\; B', ['SetMinus', 'A', 'B']],
+    ['A \\backslash\\, B', ['SetMinus', 'A', 'B']],
+    ['A \\setminus\\, B \\setminus\\, C', ['SetMinus', 'A', 'B', 'C']],
+    ['A \\subset\\, B \\subset\\, C', ['Subset', 'A', 'B', 'C']],
+    // The bracket pair after the space is still read as an interval.
+    ['A \\setminus\\, [0, 1)', ['SetMinus', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['A \\cup\\, [0, 1)', ['Union', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['x \\in\\, [0, 1)', ['Element', 'x', ['Interval', 0, ['Open', 1]]]],
+    [
+      '\\forall x \\in A \\setminus\\, B, P(x)',
+      [
+        'ForAll',
+        ['Element', 'x', ['SetMinus', 'A', 'B']],
+        ['Predicate', 'P', 'x'],
+      ],
+    ],
+  ];
+  for (const [src, json] of cases)
+    test(`${src} parses as ${JSON.stringify(json)}`, () => {
+      expect(ce.parse(src).json).toEqual(json);
+    });
+});
