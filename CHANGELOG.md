@@ -72,6 +72,15 @@
 
 ### Resolved Issues
 
+- **Epsil: the type error of a sum of a point and a number has no note about
+  the call that holds the sum** (CE-2518). For `let r = (1, 2) + 3`, the
+  diagnostic "expected `tuple`, got `number`" had the note "`KeyValuePair`
+  has signature `(key: string, value: T) -> …`", a function that the program
+  does not call. In `f((1, 2) + 3)`, the notes named the signature and the
+  definition of `f`, which did not refuse its argument. An error that the
+  check of an operator makes on its own operands (here, `Add`) now gets no
+  note on the signature or the definition of another function.
+
 - **Epsil: a statement that a limit stops gives a sentence, not the internal
   form of the error** (CE-2522). For `function f(n) { f(n + 1) + 1 }` then
   `let r = f(1)`, the `evaluation-canceled` diagnostic read
