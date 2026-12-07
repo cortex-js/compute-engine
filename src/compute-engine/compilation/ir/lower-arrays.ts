@@ -96,7 +96,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   const { storage, tuple } = arrayStorageKind(cell);
   const c = throughTransparentAliases(cell) ?? cell;
   if (storage === 'expression')
-    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as integer<0..255>, real, a tuple of four bytes, or color)`;
+    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
   const lane = storage === 'float64' ? 'real' : 'integer';
   // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
   // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).
@@ -173,7 +173,7 @@ export function arrayEntryCheck(
     )
       return true;
     throw new TypeError(
-      `${label} was compiled as an array<${cells.cell}>, and received ${describe(a)}. Pass the engine's array of that cell type.`
+      `${label} was compiled as an \`array<${cells.cell}>\`, and received ${describe(a)}. Pass the engine's array of that cell type.`
     );
   };
 }
@@ -321,7 +321,7 @@ export function arrayLowering(
     if (!javascript && !glsl)
       decline(
         e,
-        'an array (array<T>), which compiles on javascript and glsl in the default mode only (not interval-js, the bigint and the complex modes)'
+        'an array (`array<T>`), which compiles on javascript and glsl in the default mode only (not interval-js, the bigint and the complex modes)'
       );
     if (typeof cells === 'string') decline(e, cells);
     if (glsl) exact(e, cells);
@@ -344,7 +344,7 @@ export function arrayLowering(
     )
       decline(
         e,
-        `an array<${cells.cell}> on glsl, where an integer is exact within -16777216 to 16777216 only: declare a narrower range, or a tuple cell of four bytes for a pixel`
+        `an \`array<${cells.cell}>\` on glsl, where an integer is exact within -16777216 to 16777216 only: declare a narrower range, or a tuple cell of four bytes for a pixel`
       );
   };
 
@@ -699,7 +699,7 @@ export function arrayLowering(
       if (j < 0)
         decline(
           e,
-          `${typeof k === 'string' ? `the field ${k}` : `the element ${k}`} of a tuple cell of array<${cells.cell}>, which it does not have`
+          `${typeof k === 'string' ? `the field \`${k}\`` : `the element ${k}`} of a tuple cell of \`array<${cells.cell}>\`, which it does not have`
         );
       site(e);
       cellAccess = true;
@@ -835,7 +835,7 @@ export function arrayLowering(
       if (!sameArrayCells(s, t))
         decline(
           e,
-          `\`Swap\` of an array<${s.cell}> and an array<${t.cell}> (the interpreter gives incompatible-type)`
+          `\`Swap\` of an \`array<${s.cell}>\` and an \`array<${t.cell}>\` (the interpreter gives \`incompatible-type\`)`
         );
       site(e);
       stores = true;

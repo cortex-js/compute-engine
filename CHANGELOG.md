@@ -2,6 +2,10 @@
 
 ### Resolved Issues
 
+- **The messages about mutable arrays and colours write their types between
+  backticks too** (`array<integer<0..255>>`, `real<0..1>`, `sampler2D`), as the
+  other messages do since 0.213.0.
+
 - **Epsil: a string interpolation without its `)` gives one error, on its `\(`,**
   where it gave two or three: `"n = \(n"` gave "Expected `)`", an unclosed
   string and an unexpected `"`, because the hole ran over the closing quote.

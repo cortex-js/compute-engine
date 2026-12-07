@@ -381,7 +381,7 @@ let f = (x: array<Byte>, i: integer) => do { x[i] += 3; x[i] }`);
     expect(cells(ce, 'a')).toEqual([1, 5, 3]);
     expect(() => run(array(ce, 'b'), 2)).toThrow(TypeError);
     expect(() => run([1, 2, 3], 2)).toThrow(
-      /argument 1 was compiled as an array<integer<0..255>>/
+      /argument 1 was compiled as an `array<integer<0..255>>`/
     );
     const unchecked = compile(fn(ce, 'f'), {
       to: 'javascript',
@@ -570,7 +570,7 @@ let ok = (i: integer) => a[i] + 1
   // GLSL reads an array input only (`ir-arrays-glsl.test.ts`): a name
   // whose value is an array declines there.
   const mode =
-    /an array \(array<T>\), which compiles on javascript and glsl in the default mode only/;
+    /an array \(`array<T>`\), which compiles on javascript and glsl in the default mode only/;
   test.each([
     [{ to: 'interval-js' }, mode],
     [{ to: 'javascript', mode: 'bigint' }, mode],
@@ -676,7 +676,7 @@ describe('THE STORED CODE (load)', () => {
     });
     expect(result.success).toBe(true);
     expect(() => createJavaScriptRuntime().load(result as never)).toThrow(
-      /reads or writes a mutable array of the engine \(array<T>\): it cannot be loaded/
+      /reads or writes a mutable array of the engine \(`array<T>`\): it cannot be loaded/
     );
   });
 
@@ -981,7 +981,7 @@ let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
 let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
 let g = (i: integer) => do { s[i] = -1; s[i] }`);
     expect(declined(ce, 'f')).toMatch(
-      /`array<integer>`\).*an integer type with a range such as integer<0\.\.255>/
+      /`array<integer>`\).*an integer type with a range such as `integer<0\.\.255>`/
     );
     expect(compiled(ce, 'g').run(2)).toBe(-1);
     expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);

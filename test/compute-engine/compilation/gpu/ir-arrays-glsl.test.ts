@@ -298,7 +298,7 @@ describe('THE DECLINES', () => {
       'integer cells of a range outside ±2^24',
       ['At', 'W', 'i'],
       {},
-      'an array<integer<0..4294967295>> on glsl, where an integer is exact within -16777216 to 16777216 only',
+      'an `array<integer<0..4294967295>>` on glsl, where an integer is exact within -16777216 to 16777216 only',
     ],
     [
       'the constant index 0',
@@ -340,7 +340,7 @@ describe('THE DECLINES', () => {
       'a normalized texture of cells that are not bytes',
       ['At', 'S', 'i'],
       { storage: { S: 'sampler2D' } },
-      'the storage sampler2D of `S`, an array<integer<-30000..30000>>: a normalized texture holds cells of 0 to 255',
+      'the storage `sampler2D` of `S`, an `array<integer<-30000..30000>>`: a normalized texture holds cells of 0 to 255',
     ],
     [
       'a function called with arrays in two kinds of texture',
@@ -352,7 +352,7 @@ describe('THE DECLINES', () => {
       'the complex mode',
       ['At', 'A', 'i'],
       { mode: 'complex' },
-      'an array (array<T>), which compiles on javascript and glsl in the default mode only',
+      'an array (`array<T>`), which compiles on javascript and glsl in the default mode only',
     ],
   ])('%s', (_, json, options, message) => {
     expect(() => glsl(json, options)).toThrow(message);

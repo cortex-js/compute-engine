@@ -45,7 +45,7 @@ let exchange = () => do { swap(old, replacement); old[1].r }`);
   expect(entry(original)).toBe(17);
   expect(() => entry(ce.expr('replacement').evaluate())).toThrow(TypeError);
   expect(ce.expr(['Swap', 'old', 'replacement']).evaluate().isValid).toBe(false);
-  expect(() => compileReader('exchange')).toThrow(/`Swap` of an array/);
+  expect(() => compileReader('exchange')).toThrow(/`Swap` of an `array/);
   runSource('type alias B = integer<0..127>');
   expect(entry(original)).toBe(17);
   expect(captured()).toBe(17);
@@ -544,7 +544,7 @@ let f = (t: integer) => do { cur[1] = t; let x = show(t); x + cur[2] }`,
         true,
         'real'
       )
-    ).toThrow(/The variable `cur` was compiled as an array<integer<0..255>>/);
+    ).toThrow(/The variable `cur` was compiled as an `array<integer<0..255>>`/);
   });
 
   test('a host call in a Sum, in a program that reads an array name, declines', () => {

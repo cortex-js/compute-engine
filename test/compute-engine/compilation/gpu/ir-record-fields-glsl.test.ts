@@ -197,7 +197,7 @@ describe('THE READS AT THE ENTRY', () => {
         storage: { [key]: 'sampler2D' },
       })
     ).toThrow(
-      `the storage sampler2D of \`${name}\`: a record input is in storage by its array fields, each named by its path (g.cells) on glsl`
+      `the storage \`sampler2D\` of \`${name}\`: a record input is in storage by its array fields, each named by its path (\`g.cells\`) on glsl`
     );
   });
 });

@@ -731,7 +731,7 @@ function holdArrays(
     const { storage } = arrayStorageKind(t.array!.type);
     if (normalized.includes(name)) {
       if (storage !== 'uint8')
-        return `the storage sampler2D of \`${name}\`, an array<${t.array!.cell}>: a normalized texture holds cells of 0 to 255 (integer<0..255>, or a tuple of four of them)`;
+        return `the storage \`sampler2D\` of \`${name}\`, an \`array<${t.array!.cell}>\`: a normalized texture holds cells of 0 to 255 (\`integer<0..255>\`, or a tuple of four of them)`;
       p.types[v] = { ...t, storage: 'sampler2D' };
     } else if (storage === 'int8' || storage === 'int16' || storage === 'int32')
       p.types[v] = { ...t, storage: 'isampler2D' };
@@ -807,13 +807,13 @@ function fieldStorage(
     const record = /^(.+)\.[^.]+$/.exec(name)?.[1] ?? name;
     const paths = arrays.get(name) ?? arrays.get(record);
     if (paths?.includes(name) === false)
-      return `the storage sampler2D of \`${name}\`: a record input is in storage by its array fields, each named by its path (${paths.join(', ') || 'none'})`;
+      return `the storage \`sampler2D\` of \`${name}\`: a record input is in storage by its array fields, each named by its path (${paths.map((p) => `\`${p}\``).join(', ') || 'none'})`;
     if (
       paths === undefined &&
       record !== name &&
       !entry.paramNames.includes(name)
     )
-      return `the storage sampler2D of \`${name}\`, which names no array field of a record input`;
+      return `the storage \`sampler2D\` of \`${name}\`, which names no array field of a record input`;
   }
   return undefined;
 }

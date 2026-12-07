@@ -994,7 +994,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         )
           decline(
             e,
-            '`Colormap` of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as real<0..1>',
+            '`Colormap` of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as `real<0..1>`',
             UNSETTLED_SHAPE
           );
         return runtime(e, 'colormap', [b.constant(k, 'integer'), cx.value(t)!]);
@@ -1160,7 +1160,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       if (c.mixed && c.space !== 'rgb')
         decline(
           e,
-          'a store in an array<color> of a colour that can be of several spaces at run time (an `If` or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with asRgb'
+          'a store in an `array<color>` of a colour that can be of several spaces at run time (an `If` or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with `asRgb`'
         );
       return [...[0, 1, 2].map((i) => srgbField(e, c, i)), c.parts[3]].map(
         (x) => cx.apply(e, opRow('cbyte'), [x])
