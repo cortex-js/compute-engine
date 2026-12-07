@@ -95,6 +95,22 @@
 
 ### Resolved Issues
 
+- **A number set with a relation and a bound in its superscript reads as the
+  set** (CE-2526). `\mathbb{R}^{>0}` was `Power(RealNumbers, Error)`, while
+  `\R^{>0}` and `\mathbb{R}_{>0}` were `PositiveNumbers`. Now each of `>`,
+  `\gt`, `<`, `\lt`, `\geq`, `\ge`, `\geqslant`, `\leq`, `\le` and `\leqslant`
+  with the bound `0`, in the subscript or the superscript of `\mathbb{R}`,
+  `\R`, `\mathbb{Z}` or `\Z`, reads as the named set. After `\mathbb{N}` or
+  `\N`, `>0` and `\geq1` read as `PositiveIntegers` and `\geq0` as
+  `NonNegativeIntegers`, in either script. A space between `>` or `<` and the
+  bound (`\mathbb{R}_{> 0}`) still gives an error (CE-2555).
+
+  ```
+  \mathbb{R}^{>0}      // was Power(RealNumbers, Error), now PositiveNumbers
+  \mathbb{R}^{\geq 0}  // was Power(RealNumbers, Error), now NonNegativeNumbers
+  \Z^{>0}              // was Power(Integers, Error), now PositiveIntegers
+  ```
+
 - **A function with a list parameter refuses a mapped or filtered list, and a
   long reversed range, that holds an element of another type** (CE-2463). With
   `h` declared `(list<integer>) -> integer` and `h := x ↦ x[1]`,

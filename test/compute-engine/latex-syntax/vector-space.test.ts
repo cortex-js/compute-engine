@@ -126,9 +126,7 @@ describe('VECTOR SPACE READINGS', () => {
       'NonNegativeIntegers',
     ]);
     expect(json('\\R^\\pi')).toEqual(['Power', 'RealNumbers', 'Pi']);
-    expect((json('\\mathbb{R}^{\\geq 0}') as unknown as unknown[])[0]).toBe(
-      'Power'
-    );
+    expect(json('\\mathbb{R}^{\\geq 0}')).toEqual('NonNegativeNumbers');
     // Not a number set
     expect(json('A^n')).toEqual(['Power', 'A', 'n']);
     expect(json('x^2')).toEqual(['Power', 'x', 2]);

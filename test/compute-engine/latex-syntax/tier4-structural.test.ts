@@ -42,7 +42,9 @@ describe('Tier 4 #1 — alignment environments → system (List)', () => {
   });
 
   test('`&=` rows are reassembled into a single relation', () => {
-    expect(json(`\\begin{aligned}\na+b+c+d & = 13 \\\\\na^2 & = 43\n\\end{aligned}`)).toEqual([
+    expect(
+      json(`\\begin{aligned}\na+b+c+d & = 13 \\\\\na^2 & = 43\n\\end{aligned}`)
+    ).toEqual([
       'List',
       ['Equal', ['Add', 'a', 'b', 'c', 'd'], 13],
       ['Equal', ['Power', 'a', 2], 43],
@@ -51,7 +53,9 @@ describe('Tier 4 #1 — alignment environments → system (List)', () => {
 
   test('trailing sentence punctuation inside a row is dropped', () => {
     // `x + 2y,` — the trailing comma must not become a Tuple/Sequence.
-    expect(json(`\\begin{aligned}\nx &= x + 2y, \\\\\ny &= x + 2y.\n\\end{aligned}`)).toEqual([
+    expect(
+      json(`\\begin{aligned}\nx &= x + 2y, \\\\\ny &= x + 2y.\n\\end{aligned}`)
+    ).toEqual([
       'List',
       ['Equal', 'x', ['Add', 'x', ['Multiply', 2, 'y']]],
       ['Equal', 'y', ['Add', 'x', ['Multiply', 2, 'y']]],
@@ -95,6 +99,66 @@ describe('Tier 4 #2 — subscript/superscript-qualified blackboard sets', () => 
     expect(json('\\mathbb{R}_{<0}')).toEqual('NegativeNumbers');
     expect(json('\\mathbb{N}_{>0}')).toEqual('PositiveIntegers');
     expect(json('\\mathbb{N}_0')).toEqual('NonNegativeIntegers');
+  });
+
+  test('a relation and a bound read as the set in either script and after either spelling of the base', () => {
+    // `\mathbb{R}^{>0}` was `Power(RealNumbers, Error)`, as were
+    // `\Z^{>0}`, `\N^{>0}` and `\R^{\geq0}`.
+    const cases: [string[], [string[], string, string][]][] = [
+      [
+        ['\\mathbb{R}', '\\R'],
+        [
+          [['>', '\\gt'], '0', 'PositiveNumbers'],
+          [['\\geq', '\\ge', '\\geqslant'], '0', 'NonNegativeNumbers'],
+          [['<', '\\lt'], '0', 'NegativeNumbers'],
+          [['\\leq', '\\le', '\\leqslant'], '0', 'NonPositiveNumbers'],
+        ],
+      ],
+      [
+        ['\\mathbb{Z}', '\\Z'],
+        [
+          [['>', '\\gt'], '0', 'PositiveIntegers'],
+          [['\\geq', '\\ge', '\\geqslant'], '0', 'NonNegativeIntegers'],
+          [['<', '\\lt'], '0', 'NegativeIntegers'],
+          [['\\leq', '\\le', '\\leqslant'], '0', 'NonPositiveIntegers'],
+        ],
+      ],
+      [
+        ['\\mathbb{N}', '\\N'],
+        [
+          [['>', '\\gt'], '0', 'PositiveIntegers'],
+          [['\\geq', '\\ge', '\\geqslant'], '0', 'NonNegativeIntegers'],
+          [['\\geq', '\\ge', '\\geqslant'], '1', 'PositiveIntegers'],
+        ],
+      ],
+    ];
+    const wrong: string[] = [];
+    for (const [bases, restrictions] of cases)
+      for (const base of bases)
+        for (const script of ['_', '^'])
+          for (const [relations, bound, set] of restrictions)
+            for (const rel of relations) {
+              const latex = `${base}${script}{${rel}${bound}}`;
+              const result = JSON.stringify(json(latex));
+              if (result !== JSON.stringify(set))
+                wrong.push(`${latex} → ${result}`);
+            }
+    expect(wrong).toEqual([]);
+  });
+
+  test('a superscript relation in a larger expression', () => {
+    expect(json('\\mathbb{R}^{>0}')).toEqual('PositiveNumbers');
+    expect(json('\\mathbb{R}^{\\geq 0}')).toEqual('NonNegativeNumbers');
+    expect(json('x \\in \\mathbb{Z}^{<0}')).toEqual([
+      'Element',
+      'x',
+      'NegativeIntegers',
+    ]);
+    expect(json('\\mathbb{R}^2_{>0}')).toEqual([
+      'VectorSpace',
+      'PositiveNumbers',
+      2,
+    ]);
   });
 
   test('white space before the `_` does not change the set', () => {
@@ -146,9 +210,11 @@ describe('Tier 4 #2 — subscript/superscript-qualified blackboard sets', () => 
   });
 
   test('qualified sets with `\\geqslant` in a `\\mapsto` function signature', () => {
-    expect(isClean('f: \\mathbb{N}_{\\geqslant 1} \\mapsto \\mathbb{N}_{\\geqslant 0}')).toBe(
-      true
-    );
+    expect(
+      isClean(
+        'f: \\mathbb{N}_{\\geqslant 1} \\mapsto \\mathbb{N}_{\\geqslant 0}'
+      )
+    ).toBe(true);
   });
 });
 
@@ -214,9 +280,9 @@ describe('Tier 4 #3b — inferred-type narrowing in argument checking', () => {
     // the narrowing is gated on `inferredType`, protecting declared types.
     const ce = new ComputeEngine();
     ce.declare('kstr', 'string');
-    expect(
-      JSON.stringify(ce.parse('kstr \\setminus A').json)
-    ).toContain('incompatible-type');
+    expect(JSON.stringify(ce.parse('kstr \\setminus A').json)).toContain(
+      'incompatible-type'
+    );
   });
 });
 
@@ -229,7 +295,11 @@ describe('Tier 4 #4 — quantifiers & angle brackets', () => {
       ['LessEqual', 1, 'n'],
       'True',
     ]);
-    expect(json('\\exists x > 0')).toEqual(['Exists', ['Less', 0, 'x'], 'True']);
+    expect(json('\\exists x > 0')).toEqual([
+      'Exists',
+      ['Less', 0, 'x'],
+      'True',
+    ]);
   });
 
   test('non-regression: bare `\\forall x` (no condition, no body) still errors', () => {
