@@ -55,6 +55,16 @@
 
 ### Resolved Issues
 
+- **`Solve` gives the roots of a polynomial with parameters for an unknown
+  declared `real`** (CE-2458). After `ce.declare("x", "real")`,
+  `Solve(x^2 + a x + b = 0, x)` stayed unevaluated, and `expr.solve("x")` was
+  `null`: a root that is real only for some values of the parameters was
+  removed, and the list was then no answer. Now each such root has the
+  condition where it is real, as for `x ∈ RealNumbers`:
+  `If(0 <= a^2 - 4b, (-a ± sqrt(a^2 - 4b))/2)`. An assumption decides the
+  condition: with `a < 0`, `Solve(x^2 = a, x)` is `[]`. A root with no such
+  condition (`x^4 = a`) still gives no answer.
+
 - **Epsil: a dictionary variable can take a merge of itself with a new entry**
   (CE-2440). After `let d: dictionary<integer> = {"a" -> 1}`, the assignment
   `d = {...d, "b" -> 2}` gave the error `assignment-type-mismatch` ("the value

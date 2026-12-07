@@ -1119,6 +1119,15 @@ const SOLVE_RULE_PARTS = new WeakMap<
 >();
 
 /**
+ * Whether the host added root templates to `ce.solveRules`
+ * (`hostSolveRules()`).
+ */
+export function hasHostSolveRules(ce: ComputeEngine): boolean {
+  const rules = ce.getRuleSet('solve-univariate');
+  return rules !== undefined && hostSolveRules(rules).host.rules.length > 0;
+}
+
+/**
  * The rules of the boxed rule set `rules` (the boxed `ce.solveRules`), in
  * two parts: the built-in root templates (`BUILT_IN_SOLVE_RULES`), and the
  * rules that the host added.

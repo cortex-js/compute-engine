@@ -3334,6 +3334,101 @@ describe('SOLVE: A LIST IS AN ANSWER ONLY WHEN EACH REMOVAL IS DECIDED', () => {
     noAnswer(integer, '2x=a');
   });
 
+  test('a real unknown: a polynomial root with a parameter has a condition (CE-2458)', () => {
+    // The roots are those of `x ∈ RealNumbers`: each root that is real only
+    // for some values of the parameters has the condition where it is real.
+    const quadratic = [
+      'If(0 <= a^2 - 4b, 1/2 * (-a + sqrt(a^2 - 4b)))',
+      'If(0 <= a^2 - 4b, 1/2 * (-a - sqrt(a^2 - 4b)))',
+    ];
+    for (const declared of [false, true]) {
+      const real = new ComputeEngine();
+      real.declare('x', 'real');
+      if (declared) {
+        real.declare('a', 'real');
+        real.declare('b', 'real');
+      }
+      expect(solveOp(real, 'x^2+ax+b=0').ops!.map((r) => r.toString())).toEqual(
+        quadratic
+      );
+      expect(
+        (real.parse('x^2+ax+b=0').solve('x') as Expression[]).map((r) =>
+          r.toString()
+        )
+      ).toEqual(quadratic);
+    }
+    // Each guarded root is a root where its condition holds: a = 3, b = 1
+    const real = new ComputeEngine();
+    real.declare('x', 'real');
+    for (const r of real.parse('x^2+ax+b=0').solve('x') as Expression[]) {
+      const v = r.op2.subs({ a: 3, b: 1 }).N().re;
+      expect(Math.abs(v * v + 3 * v + 1)).toBeLessThan(1e-9);
+    }
+    expect(solveOp(real, '(x-1)(x^2-a)=0').toString()).toBe(
+      '[1,If(0 <= a, sqrt(a)),If(0 <= a, -sqrt(a))]'
+    );
+    // An assumption decides the condition
+    const negative = new ComputeEngine();
+    negative.declare('x', 'real');
+    negative.assume(negative.parse('a < 0'));
+    expect(solveOp(negative, 'x^2=a').toString()).toBe('[]');
+    const positive = new ComputeEngine();
+    positive.declare('x', 'real');
+    positive.assume(positive.parse('a > 0'));
+    expect(solveOp(positive, 'x^2=a').toString()).toBe('[sqrt(a),-sqrt(a)]');
+    // No condition is found: a root of a quartic, a parameter declared
+    // complex, an unknown of a narrower type
+    noAnswer(real, 'x^4=a');
+    const complexA = new ComputeEngine();
+    complexA.declare('x', 'real');
+    complexA.declare('a', 'complex');
+    noAnswer(complexA, 'x^2=a');
+    const integer = new ComputeEngine();
+    integer.declare('x', 'integer');
+    noAnswer(integer, 'x^2=a');
+    // A side condition: a guarded root that it does not decide gives no
+    // answer, and a decided root is filtered
+    expect(
+      real
+        .box([
+          'Solve',
+          ['And', ['Equal', ['Power', 'x', 2], 'a'], ['Greater', 'x', 0]],
+          'x',
+        ])
+        .evaluate().operator
+    ).toBe('Solve');
+    expect(
+      real
+        .box([
+          'Solve',
+          [
+            'And',
+            ['Equal', ['Add', ['Power', 'x', 2], -1], 0],
+            ['Greater', 'x', 5],
+          ],
+          'x',
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('[]');
+    // `explain('solve')` gives the same list as `solve()`
+    expect(
+      real
+        .parse('x^2-a=0')
+        .explain('solve', { variable: 'x' })
+        .result.toString()
+    ).toBe('[If(0 <= a, sqrt(a)),If(0 <= a, -sqrt(a))]');
+    // With a host root template, the polynomial is not solved a second
+    // time (a host callback runs once for each solve): no answer
+    const host = new ComputeEngine();
+    host.declare('x', 'real');
+    host.solveRules.push({
+      match: ['Add', ['Coth', '_x'], '__b'],
+      replace: 42,
+    });
+    noAnswer(host, 'x^2=a');
+  });
+
   test('an exponential with an exponent that is not real', () => {
     // e^(i·x + 1) = -e has the root π: e^(iπ) = -1. `Solve` gives the
     // families of roots (CE-1713), `π + 2πk`; `solve()` has no answer.

@@ -34,6 +34,7 @@ import {
 } from './utils.js';
 import {
   findUnivariateRoots,
+  hasHostSolveRules,
   realRootGuard,
   temporaryUnknownName,
   unknownType,
@@ -1080,42 +1081,61 @@ function solveReducedOperands(
           complexRootRemoved: false,
         };
         const found = findUnivariateRoots(ceq, names[0], 0, undefined, stats);
-        roots = filterRootsByAssumptions(ce, found, names[0]);
-        // A list that is only a part of the roots is not an answer
-        // (`partialRootListReason()`): the unknown is in a function that
-        // the root finder cannot invert and that is not periodic
-        // (`(x - 1)·BesselJ(0, x) = 0` gives only `1`), or a factor of a
-        // product gave no root.
-        if (partialRootListReason(ceq, names[0], found, stats) !== undefined)
-          return undefined;
-        // Over the complex numbers, a list from which a strategy removed a
-        // root that is not real is only a part of the roots:
-        // `(sin(x) - 2)(sin(x) - 1/2) = 0` has the roots of `sin(x) = 2`. So
-        // has a trig function of a periodic argument: `sin(sin(x)) = 0`
-        // holds where `sin(x) = kπ`, which has complex roots for `k ≠ 0`,
-        // and the root finder gives only the real ones.
-        if (
-          complexUnknown &&
-          (stats.complexRootRemoved ||
-            equationHasNestedPeriodicHead(ceq, names[0]))
-        )
-          return undefined;
-        if (roots.length === 0)
-          return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
-        // The principal roots of a periodic equation become its families of
-        // roots, with a fresh integer parameter (`periodicRootFamilies()`).
-        // A side condition cannot remove the members of a family that it
-        // excludes (`x > 0` for `πt`): there is then no answer.
-        const families = periodicRootFamilies(
-          ce,
-          ceq,
-          names[0],
-          roots,
-          stats.userRule
-        );
-        if (families === undefined) return undefined;
-        if (families.periodic && conditioned) return undefined;
-        roots = families.roots;
+        // A polynomial root with a parameter can be real for some values of
+        // the parameter only (`x² + a·x + b = 0`). For an unknown declared
+        // `real`, the root finder removed such a root without a decision:
+        // the roots are those of `x ∈ RealNumbers`, each with its condition
+        // (`guardedRealPolynomialRoots()`). The list holds every root, and
+        // the conditions below apply to it.
+        const realRoots = stats.undecided
+          ? guardedRealPolynomialRoots(
+              ce,
+              ceq,
+              names[0],
+              specs[0].condition,
+              sideConditions.length > 0
+            )
+          : undefined;
+        if (realRoots !== undefined)
+          roots = filterRootsByAssumptions(ce, realRoots, names[0]);
+        else {
+          roots = filterRootsByAssumptions(ce, found, names[0]);
+          // A list that is only a part of the roots is not an answer
+          // (`partialRootListReason()`): the unknown is in a function that
+          // the root finder cannot invert and that is not periodic
+          // (`(x - 1)·BesselJ(0, x) = 0` gives only `1`), or a factor of a
+          // product gave no root.
+          if (partialRootListReason(ceq, names[0], found, stats) !== undefined)
+            return undefined;
+          // Over the complex numbers, a list from which a strategy removed a
+          // root that is not real is only a part of the roots:
+          // `(sin(x) - 2)(sin(x) - 1/2) = 0` has the roots of `sin(x) = 2`. So
+          // has a trig function of a periodic argument: `sin(sin(x)) = 0`
+          // holds where `sin(x) = kπ`, which has complex roots for `k ≠ 0`,
+          // and the root finder gives only the real ones.
+          if (
+            complexUnknown &&
+            (stats.complexRootRemoved ||
+              equationHasNestedPeriodicHead(ceq, names[0]))
+          )
+            return undefined;
+          if (roots.length === 0)
+            return emptyRootsAnswer(ce, ceq, names[0], stats, conditioned);
+          // The principal roots of a periodic equation become its families of
+          // roots, with a fresh integer parameter (`periodicRootFamilies()`).
+          // A side condition cannot remove the members of a family that it
+          // excludes (`x > 0` for `πt`): there is then no answer.
+          const families = periodicRootFamilies(
+            ce,
+            ceq,
+            names[0],
+            roots,
+            stats.userRule
+          );
+          if (families === undefined) return undefined;
+          if (families.periodic && conditioned) return undefined;
+          roots = families.roots;
+        }
       } else if (
         isFunction(ceq, 'Or') &&
         ceq.ops.some((alt) => {
@@ -5746,6 +5766,70 @@ function polynomialRootsInDomain(
     if (guarded !== null) result.push(guarded);
   }
   return result;
+}
+
+/**
+ * The roots of the polynomial equation `equation` for the unknown `x`
+ * declared `real`, the same roots as for `x ∈ RealNumbers`
+ * (`polynomialRootsInDomain()`): a root whose realness depends on a
+ * parameter is kept with the condition on the parameter that holds where
+ * the root is real. `x² + a·x + b = 0` gives `If(0 ≤ a² − 4b, (−a ± √(a² −
+ * 4b))/2)`, and `x² = a` gives `If(0 ≤ a, ±√a)`.
+ *
+ * The root finder removes such a root for an unknown declared real, because
+ * its type does not show that it is real (`filterRootsByType()`), and the
+ * list is then not an answer. Here the polynomial is solved for an unknown
+ * of type `number`, which gives all its roots, and each root is decided as
+ * over `RealNumbers`.
+ *
+ * The result is `undefined` when this does not apply or does not decide: the
+ * type of `x` is not exactly `real` (`integer`, `real<0..1>`, or a type
+ * narrowed by an assumption), `equation` is not a polynomial in `x`, the
+ * list of its roots is not complete (`partialRootListReason()`), or a root
+ * has no such condition (`polynomialRootsInDomain()`). It is also
+ * `undefined` when the host added root templates to `ce.solveRules`
+ * (`hasHostSolveRules()`): the second solve would run their conditions and
+ * replacements again, and a host callback runs once for each solve.
+ */
+export function guardedRealPolynomialRoots(
+  ce: ComputeEngine,
+  equation: Expression,
+  x: string,
+  condition: Expression | undefined,
+  hasSideConditions: boolean
+): Expression[] | undefined {
+  if (unknownType(ce, x).type !== 'real' || hasHostSolveRules(ce))
+    return undefined;
+  const { predBody, isEquation } = classifyPredicate(equation);
+  if (
+    !isEquation ||
+    !getPolynomialCoefficients(
+      withExactIntegerExponents(predBody, x) ?? predBody,
+      x
+    )
+  )
+    return undefined;
+  const stats = {
+    candidates: false,
+    undecided: false,
+    partial: false,
+    userRule: false,
+  };
+  const roots = symbolicRoots(ce, equation, x, 'number', stats);
+  if (
+    roots.length === 0 ||
+    stats.userRule ||
+    partialRootListReason(equation, x, roots, stats) !== undefined
+  )
+    return undefined;
+  return polynomialRootsInDomain(
+    ce,
+    ce.symbol('RealNumbers'),
+    x,
+    roots,
+    condition,
+    hasSideConditions
+  );
 }
 
 /**

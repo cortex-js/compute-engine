@@ -14,6 +14,7 @@ import { findUnivariateRoots, rootsAsEquations } from './solve.js';
 import {
   emptyRootsAnswer,
   filterRootsByAssumptions,
+  guardedRealPolynomialRoots,
   partialRootListReason,
   withoutPeriodicDuplicates,
 } from './solve-domain.js';
@@ -183,6 +184,25 @@ function explainSolveUnivariate(
   const trace: RuleSteps = [];
   const stats = { candidates: false, undecided: false };
   const roots = findUnivariateRoots(canonical, x, 0, trace, stats);
+  // For an unknown declared `real`, the polynomial roots with their
+  // conditions, as `solve()` gives them (`guardedRealPolynomialRoots()`).
+  const realRoots = stats.undecided
+    ? guardedRealPolynomialRoots(ce, canonical, x, undefined, false)
+    : undefined;
+  if (realRoots !== undefined) {
+    const solutions = filterRootsByAssumptions(ce, realRoots, x);
+    if (solutions.length > 0)
+      trace.push({
+        value: rootsAsEquations(ce, x, solutions),
+        because: 'solve.roots',
+      });
+    return {
+      operation: 'solve',
+      initial,
+      result: ce.function('List', [...solutions]),
+      steps: curateChain(initial, trace, verbosity),
+    };
+  }
   // A list that is only a part of the roots: `solve()` returns `null`
   const reason = partialRootListReason(canonical, x, roots, stats);
   if (reason !== undefined)

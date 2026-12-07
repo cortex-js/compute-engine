@@ -417,6 +417,7 @@ import {
   emptyRootsAnswer,
   filterRootsByAssumptions,
   partialRootListReason,
+  guardedRealPolynomialRoots,
   withoutPeriodicDuplicates,
 } from './solve-domain.js';
 import { solveSystem, solveOr } from './solve-system.js';
@@ -7561,6 +7562,20 @@ export class BoxedFunction
     const stats = { candidates: false, undecided: false };
     const roots = findUnivariateRoots(this, varNames[0], 0, undefined, stats);
     if (roots === null) return null;
+    // For an unknown declared `real`, a polynomial root that is real for
+    // some values of a parameter only is kept with its condition, as the
+    // `Solve` operator does (`guardedRealPolynomialRoots()`).
+    if (stats.undecided) {
+      const realRoots = guardedRealPolynomialRoots(
+        this.engine,
+        this,
+        varNames[0],
+        undefined,
+        false
+      );
+      if (realRoots !== undefined)
+        return filterRootsByAssumptions(this.engine, realRoots, varNames[0]);
+    }
     if (partialRootListReason(this, varNames[0], roots, stats) !== undefined)
       return null;
     // Route in-scope bound assumptions on the unknown through the same root
