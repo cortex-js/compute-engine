@@ -1269,7 +1269,7 @@ function arrayMaker(
     const r = call._withSameBinding([source, ...type]).evaluate();
     if (!isMutableArray(r))
       throw new Error(
-        `ArrayFrom of compiled code gives ${r.toString()}, not an array`
+        `\`ArrayFrom\` of compiled code gives ${r.toString()}, not an array`
       );
     return r;
   };

@@ -76,7 +76,7 @@ describe('CE-1309: a condition on a call of a function that calls another', () =
   test('unannotated numeric locals do not establish integer results', () => {
     const original = engine(OTHELLO);
     expect(() => compile(original.box(['legal', 'L', 1]), { fallback: false }))
-      .toThrow(/not integer/);
+      .toThrow(/not `integer`/);
   });
   test.each(['javascript', 'interval-js'])('compiles on %s', (to) => {
     const exprs = [
@@ -137,6 +137,6 @@ describe('CE-1309: the lane of a local with no declared type', () => {
   test('a real write to a counted local still declines at an integer result', () => {
     expect(() =>
       run('let t = 0\nfor j in 1..k { t = t + 0.5 }\nt', 'integer')
-    ).toThrow(/a body of f that is not integer/);
+    ).toThrow(/a body of `f` that is not `integer`/);
   });
 });

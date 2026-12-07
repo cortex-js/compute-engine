@@ -287,7 +287,7 @@ describe('the interval mode: the result contract', () => {
     ];
     const e = declineOf(() => mode(loop));
     expect(e.diagnostic.code).toBe('outside-profile');
-    expect(e.message).toMatch(/a Loop with no Element clause/);
+    expect(e.message).toMatch(/a `Loop` with no `Element` clause/);
   });
 
   test('the options', () => {
@@ -303,7 +303,7 @@ describe('the interval mode: the result contract', () => {
     for (const [options, cause] of [
       [
         { vars: { c: 'Math.random()' } },
-        /the vars entry of c, which is not a read of the inputs object/,
+        /the vars entry of `c`, which is not a read of the inputs object/,
       ],
       [{ mode: 'complex' }, /the option `mode` with the value `"complex"`/],
     ] as const)
@@ -336,14 +336,14 @@ describe('the interval mode: the declines', () => {
   test.each([
     // Lists compile since batch 3 (`ir-interval-lists.test.ts`); a Range of
     // a real operand declines.
-    [['Range', 0.5, 'x'], /a Range of a real operand/],
+    [['Range', 0.5, 'x'], /a `Range` of a real operand/],
     [['Add', 'Z', 'x'], /the lane complex/],
     // A recursive function compiles (the describe 'recursive functions').
-    [['Zeta', 'x'], /Zeta \(the operation zeta\)/],
+    [['Zeta', 'x'], /`Zeta` \(the operation `zeta`\)/],
     // `_IA.gcd` and `_IA.lcm` round their operands to integers, where the
     // interpreter's `GCD(7.5, 2)` is 0.5.
-    [['GCD', 'x', 'n'], /GCD \(the operation rgcd\)/],
-    [['LCM', 'x', 'n'], /LCM \(the operation rlcm\)/],
+    [['GCD', 'x', 'n'], /`GCD` \(the operation `rgcd`\)/],
+    [['LCM', 'x', 'n'], /`LCM` \(the operation `rlcm`\)/],
     // Integrals compile since batch 6 (`ir-interval-integrals.test.ts`),
     // a `Loop` with no early exit too (`ir-interval-lists.test.ts`).
   ])('%j', (json, cause) => {
@@ -362,7 +362,7 @@ describe('the interval mode: the declines', () => {
   test('a vars text that is not a read of the inputs object', () => {
     expect(
       declineOf(() => mode(['Add', 'x', 'c'], { vars: { c: 'f()' } })).message
-    ).toMatch(/the vars entry of c, which is not a read of the inputs object/);
+    ).toMatch(/the vars entry of `c`, which is not a read of the inputs object/);
   });
 });
 

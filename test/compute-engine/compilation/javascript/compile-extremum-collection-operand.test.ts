@@ -129,7 +129,7 @@ describe('ITERATION-ONLY OPERATORS OVER AN ABSTRACT COLLECTION (issue #385)', ()
       const ce = new ComputeEngine();
       if (!declinesOverExpressions(label, 'collection<expression>'))
         expect(() => compiled(ce, body, 'collection<expression>')(4)).toThrow(
-          /the input w of type collection<expression>/
+          /the input `w` of type `collection<expression>`/
         );
       expect(
         ce
@@ -250,7 +250,7 @@ describe('ITERATION-ONLY OPERATORS OVER AN ABSTRACT COLLECTION (issue #385)', ()
         compile(lambda(new ComputeEngine(), body, 'collection<expression>'), {
           fallback: false,
         })
-      ).toThrow(/the input w of type collection<expression>/);
+      ).toThrow(/the input `w` of type `collection<expression>`/);
   });
 });
 
@@ -273,7 +273,7 @@ describe('MAX/MIN OF AN INFERRED COLLECTION PARAMETER', () => {
       // An element of `collection<any>` can be a collection, which
       // `Max` and `Min` would read as a number.
       expect(() => compile(ce.box('h'), { fallback: false })).toThrow(
-        /the input h of type/
+        /the input `h` of type/
       );
       expect(ce.box(['h', ['List', 3, 1, 2]] as any).evaluate().re).toBe(
         expected

@@ -193,6 +193,6 @@ describe('other targets are unaffected', () => {
     ce.declare('xs', 'list<real>');
     const r = compile(ce.box(['Less', 'xs', 3] as any), { to: 'glsl' } as any)!;
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/the list xs has a run-time length/);
+    expect(r.error).toMatch(/the list `xs` has a run-time length/);
   });
 });

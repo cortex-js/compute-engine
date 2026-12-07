@@ -66,7 +66,7 @@ function bothRoutes(
 ): { compiled: unknown; evaluated: Value } {
   const ce = new ComputeEngine();
   expect(() => compile(anyFunction(ce, expr), { fallback: false })).toThrow(
-    /the input [pq] of type any/
+    /the input `[pq]` of type `any`/
   );
   const result = compile(anyFunction(ce, expr));
   expect(result.success).toBe(false);
@@ -154,7 +154,7 @@ describe('CE-366: arithmetic over symbols declared any declines', () => {
     const ce = new ComputeEngine();
     expect(() =>
       compile(anyFunction(ce, ['Add', 'p', 'q']), { fallback: false })
-    ).toThrow(/the input p of type any/);
+    ).toThrow(/the input `p` of type `any`/);
   });
 
   test('a parameter declared value declines too', () => {
@@ -217,7 +217,7 @@ describe('CE-366: a symbol declared any or value with a value gives the interpre
     const expr = ce.box(['Add', 'p', 1]);
     const options = { to: 'javascript', constantFold: false } as const;
     expect(() => compile(expr, { ...options, fallback: false })).toThrow(
-      /the value of p, of another type than any/
+      /the value of `p`, of another type than `any`/
     );
     const result = compile(expr, options);
     expect(result.success).toBe(false);
@@ -264,7 +264,7 @@ describe('CE-366: a shared expression is walked once', () => {
         ]),
         { fallback: false }
       )
-    ).toThrow(/the input p of type any/);
+    ).toThrow(/the input `p` of type `any`/);
     expect(Date.now() - start).toBeLessThan(30_000);
   });
 });

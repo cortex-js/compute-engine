@@ -311,7 +311,7 @@ describe('IR profile, batch G9: a colour name of a popped scope', () => {
     }
     for (const target of ['javascript', 'glsl'] as const) {
       expect(() => compileSlice(inBody, { target })).toThrow(
-        /the function fp reads Cp, which is not a parameter/
+        /the function `fp` reads `Cp`, which is not a parameter/
       );
       // A colour input, as a number of the popped scope is (CE-1952 item D).
       expect(compileSlice(atRoot, { target }).code).toMatch(
@@ -527,7 +527,7 @@ describe('IR profile, batch G9: the declines', () => {
       compile(e.box(['AsOklab', 'Cn']), { ...IR, to: 'glsl' })
     );
     expect(d?.code).toBe('outside-profile');
-    expect(d?.message).toMatch(/colormap \(the operation colormap\) on glsl/);
+    expect(d?.message).toMatch(/`colormap` \(the operation `colormap`\) on glsl/);
     // JavaScript compiles `Colormap` (CE-1535): the interpreter's colour.
     const v = compile(e.box(['AsOklab', 'Cm']), IR).run!() as unknown as {
       c0: number;

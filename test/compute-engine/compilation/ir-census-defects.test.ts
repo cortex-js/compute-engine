@@ -465,7 +465,7 @@ describe('IR profile, batch G13: the declines of D4 and D6', () => {
     ];
     expect(interpreted(json, { y: 5 })).toBe(15);
     expect(failure(() => js(json))?.message).toMatch(
-      /a Range of an operand that is a constant infinity or NaN/
+      /a `Range` of an operand that is a constant infinity or NaN/
     );
   });
 
@@ -492,7 +492,7 @@ describe('IR profile, batch G13: the declines of D4 and D6', () => {
       for (const json of [first, later]) {
         expect(interpreted(json, {})).toBe(0);
         expect(failure(() => js(json))?.message).toMatch(
-          new RegExp(`a bound of ${op} that assigns a name outside it`)
+          new RegExp(`a bound of \`${op}\` that assigns a name outside it`)
         );
       }
       // A bound that assigns a local of its own is not pure either: the

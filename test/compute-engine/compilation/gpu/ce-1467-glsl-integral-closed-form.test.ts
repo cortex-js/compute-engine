@@ -80,7 +80,7 @@ describe('CE-1467: Integrate on GLSL', () => {
         ['Function', ['Exp', ['Sin', 't']], 't'],
         ['Limits', 't', 0, 'x'],
       ])
-    ).toThrow(/the region integrate/);
+    ).toThrow(/the region `integrate`/);
   });
 
   test('a closed form that a guard refuses declines', () => {
@@ -92,13 +92,13 @@ describe('CE-1467: Integrate on GLSL', () => {
         ['Function', ['Cos', ['Multiply', 'a', 't']], 't'],
         ['Limits', 't', 0, 'x'],
       ])
-    ).toThrow(/the region integrate/);
+    ).toThrow(/the region `integrate`/);
   });
 
   test('NIntegrate declines', () => {
     expect(() =>
       glsl(['NIntegrate', ['Function', ['Sin', 't'], 't'], 0, 'x'])
-    ).toThrow(/the region integrate/);
+    ).toThrow(/the region `integrate`/);
   });
 
   test('JavaScript keeps the quadrature where the closed form is NaN', () => {

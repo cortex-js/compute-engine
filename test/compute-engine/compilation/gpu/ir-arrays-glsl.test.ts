@@ -223,7 +223,7 @@ describe('THE PARAMETERS OF THE SLICE', () => {
         target: 'javascript',
         storage: ['A'],
       })
-    ).toThrow('the storage of A, which is not a list of numbers on javascript');
+    ).toThrow('the storage of `A`, which is not a list of numbers on javascript');
     expect(
       compile(ce.box(['At', 'A', 'i']), {
         to: 'javascript',
@@ -236,13 +236,13 @@ describe('THE PARAMETERS OF THE SLICE', () => {
 
 describe('THE DECLINES', () => {
   const where =
-    'on glsl, where an array is an input of the program that the code reads with At and Length';
+    'on glsl, where an array is an input of the program that the code reads with `At` and `Length`';
   test.each([
     [
       'a name with an array value, not in inputs',
       ['At', 'V', 'i'],
       {},
-      `the name V, which holds an array value (not an input: a name declared with an array type and no value, or a name of the inputs option) ${where}`,
+      `the name \`V\`, which holds an array value (not an input: a name declared with an array type and no value, or a name of the inputs option) ${where}`,
     ],
     [
       'a store',
@@ -254,16 +254,16 @@ describe('THE DECLINES', () => {
       'AddTo of a cell',
       ['Block', ['AddTo', ['At', 'A', 'i'], 3], 1],
       {},
-      `AddTo of a cell of an array ${where}`,
+      `\`AddTo\` of a cell of an array ${where}`,
     ],
-    ['Swap', ['Block', ['Swap', 'A', 'G'], 1], {}, `Swap of two arrays ${where}`],
+    ['Swap', ['Block', ['Swap', 'A', 'G'], 1], {}, `\`Swap\` of two arrays ${where}`],
     [
       'ArrayFrom',
       ['At', ['ArrayFrom', ['List', 1, 2], "'integer<0..255>'"], 1],
       {},
       `ArrayFrom (a construction) ${where}`,
     ],
-    ['ListFrom', ['Length', ['ListFrom', 'A']], {}, `ListFrom of an array ${where}`],
+    ['ListFrom', ['Length', ['ListFrom', 'A']], {}, `\`ListFrom\` of an array ${where}`],
     [
       'a range as the index',
       ['At', ['At', 'A', ['Range', 1, 3]], 1],
@@ -286,13 +286,13 @@ describe('THE DECLINES', () => {
       'an If of two arrays',
       ['At', ['If', 'c', 'A', 'G'], 1],
       {},
-      'an array as a value (a result, an arm of an If, a local assigned in a loop) on glsl',
+      'an array as a value (a result, an arm of an `If`, a local assigned in a loop) on glsl',
     ],
     [
       'an array in a record',
       ['At', ['Field', 'Q', "'px'"], 'i'],
       {},
-      `the input Q of type tuple<w: integer, px: array<${BYTE}>>`,
+      `the input \`Q\` of type \`tuple<w: integer, px: array<${BYTE}>>\``,
     ],
     [
       'integer cells of a range outside ±2^24',
@@ -304,49 +304,49 @@ describe('THE DECLINES', () => {
       'the constant index 0',
       ['At', 'A', 0],
       {},
-      'the index 0 of At of an array, which names no cell, on glsl',
+      'the index 0 of `At` of an array, which names no cell, on glsl',
     ],
     [
       'a constant index that is not an integer',
       ['At', 'A', 1.5],
       {},
-      'the index 1.5 of At of an array, which names no cell, on glsl',
+      'the index 1.5 of `At` of an array, which names no cell, on glsl',
     ],
     [
       'another input named as the count',
       ['Add', ['At', 'A', 'i'], 'A_count'],
       {},
-      'the input A_count, spelled A_count, which is the name of the count of the array A, on glsl',
+      'the input `A_count`, spelled `A_count`, which is the name of the count of the array `A`, on glsl',
     ],
     [
       'a vars text spelled as the count',
       ['Add', ['At', 'A', 'i'], 'x'],
       { vars: { x: 'A_count' } },
-      'the input x, spelled A_count, which is the name of the count of the array A, on glsl',
+      'the input `x`, spelled `A_count`, which is the name of the count of the array `A`, on glsl',
     ],
     [
       'a vars text spelled as the sampler',
       ['Add', ['At', 'A', 'i'], 'x'],
       { vars: { x: 'A.y' } },
-      'the input x, spelled A, which is the name of the sampler of the array A, on glsl',
+      'the input `x`, spelled `A`, which is the name of the sampler of the array `A`, on glsl',
     ],
     [
       'a vars entry for an array',
       ['At', 'A', 'i'],
       { vars: { A: 'u_A' } },
-      'the vars entry of A, an array, on glsl',
+      'the vars entry of `A`, an array, on glsl',
     ],
     [
       'a normalized texture of cells that are not bytes',
       ['At', 'S', 'i'],
       { storage: { S: 'sampler2D' } },
-      'the storage sampler2D of S, an array<integer<-30000..30000>>: a normalized texture holds cells of 0 to 255',
+      'the storage sampler2D of `S`, an array<integer<-30000..30000>>: a normalized texture holds cells of 0 to 255',
     ],
     [
       'a function called with arrays in two kinds of texture',
       ['Add', ['at2', 'A', 'i'], ['at2', 'G', 'i']],
       { storage: { A: 'sampler2D' } },
-      'a call of u0_at2 with arrays in two kinds of texture on glsl',
+      'a call of `u0_at2` with arrays in two kinds of texture on glsl',
     ],
     [
       'the complex mode',
@@ -515,22 +515,22 @@ function opaque() -> Pixel { (1, 2, 3, 4) }
     [
       'an operand that does not prove a Byte',
       ['Pixel', ['Mod', 'x', 256], 1, 2, 3],
-      'Mod(x, 256): the field r of Pixel: a value of type integer, which does not prove Byte',
+      'Mod(x, 256): the field `r` of `Pixel`: a value of type `integer`, which does not prove `Byte`',
     ],
     [
       'Equal of a Pixel and an unnamed tuple (False in the interpreter)',
       ['Equal', ['At', 'src', 'i'], ['Tuple', 255, 255, 255, 255]],
-      'Equal of a tuple: its value on a tuple is not its value on a list',
+      'Equal` of a tuple: its value on a tuple is not its value on a list',
     ],
     [
       'NotEqual of a Pixel and an unnamed tuple',
       ['NotEqual', ['At', 'src', 'i'], ['Tuple', 255, 255, 255, 255]],
-      'Equal of a tuple: its value on a tuple is not its value on a list',
+      'Equal` of a tuple: its value on a tuple is not its value on a list',
     ],
     [
       'Equal of two nominal types',
       ['Equal', ['At', 'src', 'i'], ['Quad', 255, 255, 255, 255]],
-      'Equal of Pixel(r: integer, g: integer, b: integer, a: integer), Quad(w: integer, x: integer, y: integer, z: integer)',
+      'Equal` of `Pixel(r: integer, g: integer, b: integer, a: integer)`, `Quad(w: integer, x: integer, y: integer, z: integer)',
     ],
     [
       'an If of a Pixel arm and a tuple arm',
@@ -545,7 +545,7 @@ function opaque() -> Pixel { (1, 2, 3, 4) }
     [
       'a Pixel for a parameter declared tuple (an error in the interpreter)',
       ['tup', ['At', 'src', 'i']],
-      'a scalar argument of tup for the parameter 1, a list or a point',
+      'a scalar argument of `tup` for the parameter 1, a list or a point',
     ],
     [
       'a tuple for a parameter declared Pixel (an error in the interpreter)',
@@ -555,22 +555,22 @@ function opaque() -> Pixel { (1, 2, 3, 4) }
     [
       'a tuple returned where Pixel is declared (an error in the interpreter)',
       ['opaque'],
-      'the result of opaque is not a scalar (Pixel)',
+      'the result of `opaque` is not a scalar (`Pixel`)',
     ],
     [
       'IsMissing (an out-of-range read is a tuple of NaN)',
       ['IsMissing', ['At', 'src', 'i']],
-      'IsMissing of a value of a nominal type that is a tuple cell (array<Pixel>): the read of such a cell out of range is a tuple of NaN, which compiled code does not test',
+      '`IsMissing` of a value of a nominal type that is a tuple cell (`array<Pixel>`): the read of such a cell out of range is a tuple of NaN, which compiled code does not test',
     ],
     [
       'Coalesce',
       ['Coalesce', ['At', 'src', 'i'], ['Pixel', 0, 0, 0, 0]],
-      'Coalesce of a value of a nominal type that is a tuple cell (array<Pixel>)',
+      '`Coalesce` of a value of a nominal type that is a tuple cell (`array<Pixel>`)',
     ],
     [
       'AssertPresent',
       ['AssertPresent', ['At', 'src', 'i']],
-      'AssertPresent of a value of a nominal type that is a tuple cell (array<Pixel>)',
+      '`AssertPresent` of a value of a nominal type that is a tuple cell (`array<Pixel>`)',
     ],
     [
       'arithmetic on a whole Pixel (an error in the interpreter)',

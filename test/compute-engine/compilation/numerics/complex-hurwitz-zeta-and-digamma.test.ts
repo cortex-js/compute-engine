@@ -81,10 +81,10 @@ describe('complex Zeta and Digamma lowering (CE-1732)', () => {
   test('a complex a declines', () => {
     ce.declare('w', 'complex');
     expect(() => compileTo(['Zeta', 'z', 'w'], { to: 'glsl' })).toThrow(
-      'Zeta of complex, complex'
+      'Zeta` of `complex`, `complex'
     );
     expect(() => compileTo(['Zeta', 'z', 'w'])).toThrow(
-      'Zeta of complex, complex'
+      'Zeta` of `complex`, `complex'
     );
   });
 });

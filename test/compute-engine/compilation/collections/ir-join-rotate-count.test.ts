@@ -202,10 +202,10 @@ describe('CE-1466: Join of lists', () => {
 
   // prettier-ignore
   test.each([
-    ['a tuple (one element of the interpreter\'s list)', ['Join', 'L', 'T'], /Join of other than lists/],
-    ['two tuples', ['Join', 'T', 'T'], /Join of other than lists/],
-    ['strings (the interpreter concatenates them)', ['Join', 's', 's'], /Join of other than lists/],
-    ['a set (the interpreter gives a set)', ['Join', 'L', ['Set', 1, 2]], /Join of other than lists/],
+    ['a tuple (one element of the interpreter\'s list)', ['Join', 'L', 'T'], /`Join` of other than lists/],
+    ['two tuples', ['Join', 'T', 'T'], /`Join` of other than lists/],
+    ['strings (the interpreter concatenates them)', ['Join', 's', 's'], /`Join` of other than lists/],
+    ['a set (the interpreter gives a set)', ['Join', 'L', ['Set', 1, 2]], /`Join` of other than lists/],
     ['numbers and booleans', ['Join', 'L', 'B'], /arms of two types/],
     ['numbers and points', ['Join', 'L', 'P'], /arms of two types/],
   ])('%s declines', (_, json, message) => {

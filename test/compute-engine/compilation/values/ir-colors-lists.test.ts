@@ -380,20 +380,20 @@ describe('IR profile, batch G24: a colour constructor of a list (JavaScript)', (
 
   test('a tuple operand declines', () => {
     expect(failure(() => js(['Hsv', ['Tuple', 1, 2], 0, 0.5]))).toMatch(
-      /Hsv of a tuple/
+      /`Hsv` of a tuple/
     );
     // A conversion of a tuple of colours: an `incompatible-type` error of
     // the interpreter.
     for (const head of ['AsOklab', 'AsRgb', 'AsOklch', 'AsHsv']) {
       expect(failure(() => js([head, ['Tuple', 'Cv', 'Cr']]))).toMatch(
-        `${head} of an operand that is not a colour`
+        `\`${head}\` of an operand that is not a colour`
       );
       expect(failure(() => glsl([head, ['Tuple', 'Cv', 'Cr']]))).toMatch(
-        `${head} of a tuple that is not three real numbers`
+        `\`${head}\` of a tuple that is not three real numbers`
       );
     }
     // prettier-ignore
-    expect(failure(() => js(['AsOklab', ['List', ['Tuple', 'Cv', 'Cr'], ['Tuple', 'Cr', 'Cv']]]))).toMatch(/AsOklab of an operand that is not a colour/);
+    expect(failure(() => js(['AsOklab', ['List', ['Tuple', 'Cv', 'Cr'], ['Tuple', 'Cr', 'Cv']]]))).toMatch(/`AsOklab` of an operand that is not a colour/);
   });
 });
 
@@ -495,7 +495,7 @@ describe('IR profile, batch G24: a colour of a list on GLSL and in the interval 
     ])
       expect(
         failure(() => compile(box(json), { ...IR, to: 'interval-js' }))
-      ).toMatch(/the operation color\.[\w.]+\) on interval-js/);
+      ).toMatch(/the operation `color\.[\w.]+`\) on interval-js/);
   });
 });
 

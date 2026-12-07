@@ -327,16 +327,16 @@ describe('CE-1535: colour operators on GLSL, the text', () => {
 const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], cause: RegExp, code?: string][] = [
   // On JavaScript it compiles (CE-1548, compile-ir-list-of-strings.test.ts).
   ['ColorToString (a string value)', ['ColorToString', ['Rgb', 'x', 0.4, 0.6]], ['glsl'], /string/],
-  ['Color of a string that is not a colour', ['Color', { str: 'nosuchcolor' }], ['javascript', 'glsl'], /Color of an operand that is not a literal colour string/],
-  ['Colormap of a real position', ['Colormap', { str: 'viridis' }, 'x'], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
-  ['Colormap of a literal integer of 2 or more', ['Colormap', { str: 'viridis' }, 5], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
-  ['Colormap of an unknown palette', ['Colormap', { str: 'nosuchpalette' }, 't'], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name/],
-  ['Colormap of no position', ['Colormap', { str: 'viridis' }], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name, or with no position/],
-  ['Colormap on GLSL', ['Colormap', { str: 'viridis' }, 't'], ['glsl'], /colormap \(the operation colormap\) on glsl/],
-  ['GamutMap of an unknown gamut', ['GamutMap', ['Rgb', 'x', 0, 0], { str: 'rec2020' }], ['javascript', 'glsl'], /GamutMap of a gamut that is not the literal/],
-  ['ColorToColorspace of an unknown space', ['ColorToColorspace', ['Rgb', 'x', 0, 0], { str: 'cmyk' }], ['javascript', 'glsl'], /ColorToColorspace of a space that is not a literal colour space name/],
-  ['ContrastingColor of two operands', ['ContrastingColor', ['Rgb', 'x', 0, 0], ['Rgb', 1, 1, 1]], ['javascript', 'glsl'], /ContrastingColor of 2 operands/],
-  ['ColorContrast of a tuple with an alpha', ['ColorContrast', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0]], ['javascript', 'glsl'], /ColorContrast of a tuple that is not three real numbers/],
+  ['Color of a string that is not a colour', ['Color', { str: 'nosuchcolor' }], ['javascript', 'glsl'], /`Color` of an operand that is not a literal colour string/],
+  ['Colormap of a real position', ['Colormap', { str: 'viridis' }, 'x'], ['javascript', 'glsl'], /`Colormap` of a position that can be an integer of 2 or more/, 'unsettled-shape'],
+  ['Colormap of a literal integer of 2 or more', ['Colormap', { str: 'viridis' }, 5], ['javascript', 'glsl'], /`Colormap` of a position that can be an integer of 2 or more/, 'unsettled-shape'],
+  ['Colormap of an unknown palette', ['Colormap', { str: 'nosuchpalette' }, 't'], ['javascript', 'glsl'], /`Colormap` of a name that is not a literal palette name/],
+  ['Colormap of no position', ['Colormap', { str: 'viridis' }], ['javascript', 'glsl'], /`Colormap` of a name that is not a literal palette name, or with no position/],
+  ['Colormap on GLSL', ['Colormap', { str: 'viridis' }, 't'], ['glsl'], /`colormap` \(the operation `colormap`\) on glsl/],
+  ['GamutMap of an unknown gamut', ['GamutMap', ['Rgb', 'x', 0, 0], { str: 'rec2020' }], ['javascript', 'glsl'], /`GamutMap` of a gamut that is not the literal/],
+  ['ColorToColorspace of an unknown space', ['ColorToColorspace', ['Rgb', 'x', 0, 0], { str: 'cmyk' }], ['javascript', 'glsl'], /`ColorToColorspace` of a space that is not a literal colour space name/],
+  ['ContrastingColor of two operands', ['ContrastingColor', ['Rgb', 'x', 0, 0], ['Rgb', 1, 1, 1]], ['javascript', 'glsl'], /`ContrastingColor` of 2 operands/],
+  ['ColorContrast of a tuple with an alpha', ['ColorContrast', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0]], ['javascript', 'glsl'], /`ColorContrast` of a tuple that is not three real numbers/],
 ];
 
 describe('ColorToString of Color of a string', () => {

@@ -32,7 +32,7 @@ describe('an Apply whose callee is not a function value declines', () => {
     const r = compile(ce.box(WITNESS));
     expect(r.success).toBe(false);
     expect(r.diagnostic?.message).toContain(
-      'Apply of a value that is not a function literal'
+      '`Apply` of a value that is not a function literal'
     );
   });
 
@@ -95,7 +95,7 @@ describe('a callee of a function type reaches the call', () => {
       );
       expect(r.success).toBe(false);
       expect(r.diagnostic?.message).toContain(
-        'Apply of a value that is not a function literal'
+        '`Apply` of a value that is not a function literal'
       );
     }
   );

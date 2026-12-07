@@ -90,7 +90,7 @@ describe('Filter and Nothing', () => {
     ce.declare('xs', 'list<integer | nothing>');
     const result = compile(ce.box(['Count', 'xs', ['Function', 'True', 'x']]));
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/the input xs of type/);
+    expect(result.error).toMatch(/the input `xs` of type/);
   });
 
   test('positive indexing scans only through the requested survivor', () => {
@@ -182,7 +182,7 @@ describe('Filter and Nothing', () => {
         const compiled = compile(expr, { to });
         expect(compiled.success).toBe(false);
         if (expr === filter || to === 'javascript')
-          expect(compiled.error).toMatch(/the input xs of type list<integer \| nothing>/);
+          expect(compiled.error).toMatch(/the input `xs` of type `list<integer \| nothing>`/);
       }
     }
   );
@@ -196,21 +196,21 @@ describe('Filter and Nothing', () => {
       expect(filtered.isValid).toBe(true);
       const result = compile(filtered, { to });
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/the input xs of type/);
+      expect(result.error).toMatch(/the input `xs` of type/);
       ce.declare('zs', 'list<integer | nothing> | integer');
       const scalarOrList = compile(
         ce.box(['Filter', 'zs', ['Function', 'True', 'x']]),
         { to }
       );
       expect(scalarOrList.success).toBe(false);
-      expect(scalarOrList.error).toMatch(/the input zs of type/);
+      expect(scalarOrList.error).toMatch(/the input `zs` of type/);
       ce.declare('ys', 'list<integer | nothing> | tuple<integer, integer>');
       const union = compile(
         ce.box(['Filter', 'ys', ['Function', 'True', 'x']]),
         { to }
       );
       expect(union.success).toBe(false);
-      expect(union.error).toMatch(/the input ys of type/);
+      expect(union.error).toMatch(/the input `ys` of type/);
     }
   );
 
@@ -224,7 +224,7 @@ describe('Filter and Nothing', () => {
       const result = compile(ce.box(['Take', source, 'n']));
       expect(result.success).toBe(false);
       expect(result.error).toMatch(
-        /Map of a function that is not a literal|a Range of an operand that is a constant infinity/
+        /`Map` of a function that is not a literal|a Range of an operand that is a constant infinity/
       );
     }
   });

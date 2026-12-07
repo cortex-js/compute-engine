@@ -224,7 +224,7 @@ describe('CE-1472: a Comprehension of the calls of a recursive function', () => 
   });
 
   test('a function that draws declines', () => {
-    const effect = /a Comprehension with an effect/;
+    const effect = /a `Comprehension` with an effect/;
     const recursive = {
       sigs: { d: '(real) -> real' },
       fns: {

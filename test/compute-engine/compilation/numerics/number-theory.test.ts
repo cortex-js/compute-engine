@@ -1127,7 +1127,7 @@ describe('ExtendedGCD answers the GCD and a list of the Bézout coefficients (#6
         to: 'javascript',
         fallback: false,
       } as any)
-    ).toThrow(/ExtendedGCD is not supported/);
+    ).toThrow(/`ExtendedGCD` is not supported/);
   });
 });
 

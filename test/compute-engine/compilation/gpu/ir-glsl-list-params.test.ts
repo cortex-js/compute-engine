@@ -287,16 +287,16 @@ describe('IR profile, batch G10: a list parameter that takes the length of its a
 
   // prettier-ignore
   test.each([
-    ['f of two lengths', ['Add', ['f', 'A'], ['f', 'D4']], /"D4": an argument of f of another length than at its first call: the list parameter L has the length 3 of that call \(list<real\^4> here/],
-    ['f of a stated length, then of a literal of another', ['Add', ['f', 'A'], ['f', ['List', 1, 2]]], /the list parameter L has the length 3/],
-    ['d of two lengths, one through c2', ['Add', ['c2', 'H10', 'x'], ['d', 'H7', 1]], /an argument of d of another length than at its first call: the list parameter H has the length (7|10)/],
-    ['f of an input of no stated length', ['f', 'R'], /the list R has a run-time length/],
-    ['f of a stated length, then of no stated length', ['Add', ['f', 'A'], ['f', 'R']], /the list parameter L has the length 3 of that call/],
+    ['f of two lengths', ['Add', ['f', 'A'], ['f', 'D4']], /"D4": an argument of `f` of another length than at its first call: the list parameter `L` has the length 3 of that call \(`list<real\^4>` here/],
+    ['f of a stated length, then of a literal of another', ['Add', ['f', 'A'], ['f', ['List', 1, 2]]], /the list parameter `L` has the length 3/],
+    ['d of two lengths, one through c2', ['Add', ['c2', 'H10', 'x'], ['d', 'H7', 1]], /an argument of `d` of another length than at its first call: the list parameter `H` has the length (7|10)/],
+    ['f of an input of no stated length', ['f', 'R'], /the list `R` has a run-time length/],
+    ['f of a stated length, then of no stated length', ['Add', ['f', 'A'], ['f', 'R']], /the list parameter `L` has the length 3 of that call/],
     ['a parameter of a stated length, a list of another', ['f3', 'D4'], /a sub-expression of the static type error/],
-    ['a recursive function', ['rec', 'A', 2], /a recursive function \(u0_rec\)/],
-    ['g of two lengths', ['Add', ['g', 'H10', 'x'], ['g', 'H7', 'x']], /an argument of g of another length than at its first call: the list parameter H has the length (7|10)/],
-    ['g of a call of g of another length', ['g', 'H10', ['g', 'H7', 'x']], /"H10": an argument of g of another length than at its first call: the list parameter H has the length 7/],
-    ['g of three lengths, nested', ['g', 'H10', ['g', 'H7', ['g', 'H3', 'x']]], /"H7": an argument of g of another length than at its first call: the list parameter H has the length 3/],
+    ['a recursive function', ['rec', 'A', 2], /a recursive function \(`u0_rec`\)/],
+    ['g of two lengths', ['Add', ['g', 'H10', 'x'], ['g', 'H7', 'x']], /an argument of `g` of another length than at its first call: the list parameter `H` has the length (7|10)/],
+    ['g of a call of g of another length', ['g', 'H10', ['g', 'H7', 'x']], /"H10": an argument of `g` of another length than at its first call: the list parameter `H` has the length 7/],
+    ['g of three lengths, nested', ['g', 'H10', ['g', 'H7', ['g', 'H3', 'x']]], /"H7": an argument of `g` of another length than at its first call: the list parameter `H` has the length 3/],
     ['f of a stated length, then of no stated length: the message', ['Add', ['f', 'A'], ['f', 'R']], /\(a list of no stated length here;/],
   ])('GLSL declines %s, with the cause', (_, json, cause) => {
     const d = failure(() => glsl(json));

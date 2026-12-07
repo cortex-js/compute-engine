@@ -199,6 +199,6 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
         to: 'javascript',
         fallback: false,
       })
-    ).toThrow(/not a scalar \(number \| tuple\)/);
+    ).toThrow(/not a scalar \(`number \| tuple`\)/);
   });
 });

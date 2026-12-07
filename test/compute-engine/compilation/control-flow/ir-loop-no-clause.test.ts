@@ -181,7 +181,7 @@ describe('COMPILE Loop with no Element clause', () => {
   test('GLSL and the interval mode decline it', () => {
     for (const to of ['glsl', 'interval-js'])
       expect(() => js(UNTIL_M, { to })).toThrow(
-        /a Loop with no Element clause \(JavaScript only\)/
+        /a `Loop` with no `Element` clause \(JavaScript only\)/
       );
   });
 });

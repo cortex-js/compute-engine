@@ -154,7 +154,7 @@ describe('a field declared with a union type is opaque', () => {
   });
   test('a read of an opaque field other than a copy declines', () => {
     expect(run('styled(plain("c"), {fill -> "red"}).fill').error).toMatch(
-      /a read of the field fill of F, of a union type/
+      /a read of the field `fill` of `F`, of a union type/
     );
   });
   test('a copy of a field that holds a list in one arm and nothing in the other', () => {
@@ -182,7 +182,7 @@ describe('a field declared with a union type is opaque', () => {
       'cp8(mk(t > 4)) + t',
     ])
       expect(run(p).error).toMatch(
-        /a read of the field v of G, of a union type/
+        /a read of the field `v` of `G`, of a union type/
       );
   });
   test('CE-2084: a colour at a union field is opaque', () => {
@@ -212,7 +212,7 @@ describe('a field declared with a union type is opaque', () => {
     // A read other than a copy declines: the code would read the channels
     // of one space in the other.
     expect(run(`(${fig}).fill == rgb(0, 1, 0)`).error).toMatch(
-      /a read of the field fill/
+      /a read of the field `fill`/
     );
     // Of one space, the field stays exact and is read.
     same(

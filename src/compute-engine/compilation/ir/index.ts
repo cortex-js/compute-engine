@@ -155,7 +155,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [
         op,
-        'Chunk or Partition with rows of different lengths, other than as the result of the program',
+        '`Chunk` or `Partition` with rows of different lengths, other than as the result of the program',
       ])
     ),
     syntax: JS,
@@ -224,12 +224,12 @@ export function admits(
       const f = p.functions.find((f) => f.body.params.includes(n));
       const list =
         k >= 0
-          ? entry.paramNames[k]
+          ? `\`${entry.paramNames[k]}\``
           : f !== undefined
-            ? `parameter ${f.paramNames[f.body.params.indexOf(n)]} of ${f.source ?? f.name}`
-            : 'made by the program (a Range or a Filter)';
+            ? `parameter \`${f.paramNames[f.body.params.indexOf(n)]}\` of \`${f.source ?? f.name}\``
+            : 'made by the program (a `Range` or a `Filter`)';
       return {
-        cause: `the list ${list} has a run-time length: it needs a stated length (an input declared list<real^n>)`,
+        cause: `the list ${list} has a run-time length: it needs a stated length (an input declared \`list<real^n>\`)`,
       };
     }
     return undefined;
@@ -249,10 +249,10 @@ export function admits(
       )
         return {
           head,
-          cause: `an element-wise ${head ?? i.op} over a list of more than ${SCALARIZE_LIMIT} elements`,
+          cause: `an element-wise \`${head ?? i.op}\` over a list of more than ${SCALARIZE_LIMIT} elements`,
         };
       if (spellingOf(profile.syntax, i.op) === undefined)
-        return { head, cause: `${head ?? i.op} (the operation ${i.op})` };
+        return { head, cause: `\`${head ?? i.op}\` (the operation \`${i.op}\`)` };
       // An `at` that the passes left: its index can be out of range, where
       // the interpreter gives `Missing` and `_at` the number NaN.
       if (i.op === 'at' && p.types[i.args[0]].lane === 'color')
@@ -280,7 +280,7 @@ export function admits(
       if (profile.syntax.regions[i.op] === undefined)
         return {
           site: i.site,
-          cause: `the region ${i.op} (a Map, a Filter or a Range)`,
+          cause: `the region \`${i.op}\` (a \`Map\`, a \`Filter\` or a \`Range\`)`,
         };
     }
     for (const v of outsOf(i)) {
@@ -317,10 +317,10 @@ export function admits(
     if (m !== undefined) return m;
   }
   if (entry.tuple === true && profile.syntax.retTuple === undefined)
-    return { head: 'Tuple', cause: 'a Tuple of elements of several shapes' };
+    return { head: 'Tuple', cause: 'a `Tuple` of elements of several shapes' };
   if (!profile.recursion && recursiveFunctions(p.functions).size > 0)
     return {
-      cause: `a recursive function (${[...recursiveFunctions(p.functions)].join(', ')})`,
+      cause: `a recursive function (\`${[...recursiveFunctions(p.functions)].join('`, `')}\`)`,
     };
   return undefined;
 }
@@ -398,12 +398,12 @@ function stringListRefusal(p: Program): Refusal | undefined {
     p.types[v].lane === 'string' && p.types[v].shape.length > 0;
   const refusal: Refusal = {
     cause:
-      'a list of strings other than a literal, Characters, a list operation or an input, read by StringJoin, an element read, Sort or as the result',
+      'a list of strings other than a literal, Characters, a list operation or an input, read by `StringJoin`, an element read, `Sort` or as the result',
   };
   const absent: Refusal = {
     head: 'At',
     cause:
-      'a string read of a list that can be out of range, other than as the result or in IsMissing, Coalesce or AssertPresent',
+      'a string read of a list that can be out of range, other than as the result or in `IsMissing`, `Coalesce` or `AssertPresent`',
   };
   // The values of `text.at`, and the operand of each `text.isundef`.
   const reads = new Set<V>();
@@ -469,7 +469,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
       const read = i.k === 'op' && TEXT_LIST_READS.includes(i.op);
       if (read && !listOf(i.args[0])) {
         const head = i.op.startsWith('text.joinl') ? 'StringJoin' : 'At';
-        return { head, cause: `${head} of a list that is not of strings` };
+        return { head, cause: `\`${head}\` of a list that is not of strings` };
       }
       // A field of a record, and an argument of a function of the host,
       // hold the list as it is: the host receives its `List` (`boxValue()`
@@ -538,7 +538,7 @@ function seededWarnings(p: Program, rows: readonly OperatorRow[]): Warning[] {
         return n;
       }
       if (i.k === 'call' && fx.of(i) === 'effectful')
-        why.push(`a call of ${i.fn}`);
+        why.push(`a call of \`${i.fn}\``);
       // A draw, or a region that draws by itself (`choice`); not a write
       // of a list local.
       if (
@@ -562,7 +562,7 @@ function seededWarnings(p: Program, rows: readonly OperatorRow[]): Warning[] {
     if (why.length > 0)
       warnings.push({
         code: 'seeded-draw-order',
-        message: `${i.site ?? 'WithRandomSeed'}: ${why.join(', ')}; the draws are made in the compiler's order, which can differ from the interpreter's`,
+        message: `\`${i.site ?? 'WithRandomSeed'}\`: ${why.join(', ')}; the draws are made in the compiler's order, which can differ from the interpreter's`,
       });
   };
   const walk = (r: Region) =>
@@ -661,7 +661,7 @@ function holdStorage(
     // An array on GLSL: `holdArrays()`.
     if (v === undefined || (glsl && p.types[v].lane === 'array')) continue;
     if (p.types[v].lane === 'boolean' || p.types[v].shape.length !== 1)
-      return `the storage of ${name}, which is not a list of numbers`;
+      return `the storage of \`${name}\`, which is not a list of numbers`;
     hold(v);
   }
   let refusal: string | undefined;
@@ -680,13 +680,13 @@ function holdStorage(
             hold(param);
           }
           if (last && held.has(param) && !held.has(a))
-            refusal ??= `a call of ${i.fn} with a list in storage and one not`;
+            refusal ??= `a call of \`${i.fn}\` with a list in storage and one not`;
         } else if (
           held.has(a) &&
           (i.k !== 'op' || (i.op !== 'elem' && i.op !== 'at') || k > 0)
         ) {
           const what = i.k === 'op' ? rowOfOp(OPERATORS, i.op)?.row.head : i.k;
-          refusal ??= `a read of a list in storage by ${what ?? i.k} (only At reads it)`;
+          refusal ??= `a read of a list in storage by \`${what ?? i.k}\` (only \`At\` reads it)`;
         }
       });
       for (const x of regionsOf(i)) changed = walk(x, last) || changed;
@@ -728,7 +728,7 @@ function holdArrays(
     const { storage } = arrayStorageKind(t.array!.type);
     if (normalized.includes(name)) {
       if (storage !== 'uint8')
-        return `the storage sampler2D of ${name}, an array<${t.array!.cell}>: a normalized texture holds cells of 0 to 255 (integer<0..255>, or a tuple of four of them)`;
+        return `the storage sampler2D of \`${name}\`, an array<${t.array!.cell}>: a normalized texture holds cells of 0 to 255 (integer<0..255>, or a tuple of four of them)`;
       p.types[v] = { ...t, storage: 'sampler2D' };
     } else if (storage === 'int8' || storage === 'int16' || storage === 'int32')
       p.types[v] = { ...t, storage: 'isampler2D' };
@@ -739,7 +739,7 @@ function holdArrays(
   // that one of them reaches.
   const given = new Set(entry.body.params.filter(isArray));
   const value =
-    'an array as a value (a result, an arm of an If, a local assigned in a loop)';
+    'an array as a value (a result, an arm of an `If`, a local assigned in a loop)';
   let refusal: string | undefined;
   /** Gives each parameter that a settled array reaches its texture;
    *  `last`: checks every use. */
@@ -762,13 +762,13 @@ function holdArrays(
             p.types[q] = { ...p.types[q], storage: p.types[a].storage };
             changed = true;
           } else if (last && p.types[q].storage !== p.types[a].storage)
-            refusal ??= `a call of ${i.fn} with arrays in two kinds of texture`;
+            refusal ??= `a call of \`${i.fn}\` with arrays in two kinds of texture`;
         } else if (
           last &&
           !(i.k === 'op' && i.op.startsWith('arr.') && k === 0)
         ) {
           const what = i.k === 'op' ? rowOfOp(OPERATORS, i.op)?.row.head : i.k;
-          refusal ??= `a read of an array by ${what ?? i.k} (At and Length read it)`;
+          refusal ??= `a read of an array by \`${what ?? i.k}\` (\`At\` and \`Length\` read it)`;
         }
       });
       for (const x of regionsOf(i)) changed = walk(x, last) || changed;
@@ -804,13 +804,13 @@ function fieldStorage(
     const record = /^(.+)\.[^.]+$/.exec(name)?.[1] ?? name;
     const paths = arrays.get(name) ?? arrays.get(record);
     if (paths?.includes(name) === false)
-      return `the storage sampler2D of ${name}: a record input is in storage by its array fields, each named by its path (${paths.join(', ') || 'none'})`;
+      return `the storage sampler2D of \`${name}\`: a record input is in storage by its array fields, each named by its path (${paths.join(', ') || 'none'})`;
     if (
       paths === undefined &&
       record !== name &&
       !entry.paramNames.includes(name)
     )
-      return `the storage sampler2D of ${name}, which names no array field of a record input`;
+      return `the storage sampler2D of \`${name}\`, which names no array field of a record input`;
   }
   return undefined;
 }
@@ -893,7 +893,7 @@ function splitRecords(p: Program): string | undefined {
           const array = t.fields![j].lane === 'array';
           for (const u of array ? [x.name, `${x.name}_count`] : [x.name]) {
             if (uniforms.has(u))
-              clash ??= `the uniform ${u} of the fields ${uniforms.get(u)} and ${path}`;
+              clash ??= `the uniform \`${u}\` of the fields \`${uniforms.get(u)}\` and \`${path}\``;
             uniforms.set(u, path);
           }
         });
@@ -929,10 +929,10 @@ function splitRecords(p: Program): string | undefined {
   if (clash !== undefined) return clash;
   for (const [uniform, field] of uniforms)
     if (others.has(uniform))
-      return `the input ${uniform}, which is the name of a uniform of the field ${field}`;
+      return `the input \`${uniform}\`, which is the name of a uniform of the field \`${field}\``;
   const value = (v: V) => valueOf(nominal(v));
   const valueOf = (nominal: string) =>
-    `a record of the type ${nominal} as a value (a result, an arm of an If, a local assigned in a loop): its fields are inputs of the shader, read one by one`;
+    `a record of the type \`${nominal}\` as a value (a result, an arm of an \`If\`, a local assigned in a loop): its fields are inputs of the shader, read one by one`;
   let refusal: string | undefined;
   // The read of a field: the parameter of that field.
   const sub = new Map<V, V>();
@@ -949,7 +949,7 @@ function splitRecords(p: Program): string | undefined {
         const k = c?.k === 'const' ? Number(c.value.value) : -1;
         const field = parts.get(i.args[0])![k];
         if (field === undefined)
-          refusal ??= `a read of a field of a record of the type ${nominal(i.args[0])} at an index that is not a constant`;
+          refusal ??= `a read of a field of a record of the type \`${nominal(i.args[0])}\` at an index that is not a constant`;
         else sub.set(i.out, field);
         return field === undefined;
       }
@@ -958,14 +958,14 @@ function splitRecords(p: Program): string | undefined {
         if (
           i.args.some((a, k) => parts.has(a) && !split(callee.body.params[k]))
         )
-          refusal ??= `a call of ${callee.source ?? i.fn} with a record of the type ${nominal(i.args.find((a) => parts.has(a))!)} for a parameter that is not one`;
+          refusal ??= `a call of \`${callee.source ?? i.fn}\` with a record of the type \`${nominal(i.args.find((a) => parts.has(a))!)}\` for a parameter that is not one`;
         i.args = i.args.flatMap((a) => parts.get(a) ?? [a]);
       } else {
         const a = argsOf(i).find((x) => parts.has(x));
         if (a !== undefined) {
           const head =
             i.k === 'op' ? (rowOfOp(OPERATORS, i.op)?.row.head ?? i.op) : i.k;
-          refusal ??= `a read of a record of the type ${nominal(a)} by ${head} (its fields are inputs of the shader: a field read and a call read it)`;
+          refusal ??= `a read of a record of the type \`${nominal(a)}\` by \`${head}\` (its fields are inputs of the shader: a field read and a call read it)`;
         }
       }
       const out = outsOf(i).find(split);

@@ -369,12 +369,12 @@ describe('two stated lengths that differ decline', () => {
     [
       'Dot([1, 2], [1, 2, 3])',
       ['Dot', ['List', 1, 2], ['List', 1, 2, 3]],
-      /Dot of vectors of two lengths|incompatible/,
+      /`Dot` of vectors of two lengths|incompatible/,
     ],
     [
       'h([1, 2], [1, 2, 3])',
       ['h', ['List', 1, 2], ['List', 1, 2, 3]],
-      /list arguments of h whose lengths are not one value/,
+      /list arguments of `h` whose lengths are not one value/,
     ],
   ])('%s', (_, json, cause) => {
     expect(declines(json)).toMatch(cause);
@@ -656,7 +656,7 @@ describe('the other targets compare no length', () => {
   test('interval-js and glsl: a call mapped over two lists declines', () => {
     for (const to of ['interval-js', 'glsl'])
       expect(declines(['h', 'L', 'M'], { to })).toMatch(
-        /list arguments of h whose lengths are not one value/
+        /list arguments of `h` whose lengths are not one value/
       );
   });
 });

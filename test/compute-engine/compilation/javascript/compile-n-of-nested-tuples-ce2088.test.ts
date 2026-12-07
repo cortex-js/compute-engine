@@ -111,7 +111,7 @@ describe('CE-2088: N of a tuple of tuples of real numbers', () => {
   });
   test('a value whose N is not the value declines', () => {
     // `sqrt(t - 5)` is complex in the interpreter.
-    declines('host(N(((0, 0), (sqrt(t - 5), 1)), 15))', 'N of a value of type');
-    declines('host(N(((0, 0), (t, "a")), 15))', 'N of a value of type');
+    declines('host(N(((0, 0), (sqrt(t - 5), 1)), 15))', '`N` of a value of type');
+    declines('host(N(((0, 0), (t, "a")), 15))', '`N` of a value of type');
   });
 });

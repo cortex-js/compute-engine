@@ -207,7 +207,7 @@ describe('CE-2066: A POINT AS A REFERENCE', () => {
         false
       );
       expect(host.compiles[0].success).toBe(false);
-      expect(host.compiles[0].error).toMatch(/reads the local p of type/);
+      expect(host.compiles[0].error).toMatch(/reads the local `p` of type/);
     }
   });
 
@@ -231,7 +231,7 @@ describe('CE-2066: A POINT AS A REFERENCE', () => {
     );
     expect(host.shades[0].glsl.success).toBe(false);
     expect(host.shades[0].glsl.error).toMatch(
-      /p, a tuple of more than 4 elements, as a reference on the target glsl/
+      /`p`, a tuple of more than 4 elements, as a reference on the target glsl/
     );
   });
 

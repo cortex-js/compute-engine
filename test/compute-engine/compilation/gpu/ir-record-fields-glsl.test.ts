@@ -197,7 +197,7 @@ describe('THE READS AT THE ENTRY', () => {
         storage: { [key]: 'sampler2D' },
       })
     ).toThrow(
-      `the storage sampler2D of ${name}: a record input is in storage by its array fields, each named by its path (g.cells) on glsl`
+      `the storage sampler2D of \`${name}\`: a record input is in storage by its array fields, each named by its path (g.cells) on glsl`
     );
   });
 });
@@ -299,7 +299,7 @@ function readK(t: real) -> real { kc + t }`
     expect(() =>
       glsl(ce, ['kernel', 'x', 'y'], { constantFold: false })
     ).toThrow(
-      'a value of the type Raster, a record whose field pixels is of type array<Pixel>, not a real or an integer number'
+      'a value of the type `Raster`, a record whose field `pixels` is of type `array<Pixel>`, not a real or an integer number'
     );
   });
 });
@@ -309,12 +309,12 @@ describe('THE DECLINES', () => {
     [
       'a store to a cell of an array field',
       'board.pixels[1] = Pixel(1, 2, 3, 4); Pixel(0, 0, 0, 0)',
-      'a store to a cell of an array on glsl, where an array is an input of the program that the code reads with At and Length',
+      'a store to a cell of an array on glsl, where an array is an input of the program that the code reads with `At` and `Length`',
     ],
     [
       'the whole value as the result of a function',
       'same(board).get(a, b)',
-      'a record of the type Raster as a value (a result, an arm of an If, a local assigned in a loop): its fields are inputs of the shader, read one by one on glsl',
+      'a record of the type `Raster` as a value (a result, an arm of an `If`, a local assigned in a loop): its fields are inputs of the shader, read one by one on glsl',
     ],
   ])('%s', (_, body, message) => {
     expect(() =>
@@ -342,22 +342,22 @@ describe('THE DECLINES', () => {
     [
       'an arm of an If',
       ['Field', ['If', 'c', 'board', 'other'], "'width'"],
-      'a record of the type Raster as a value (a result, an arm of an If, a local assigned in a loop)',
+      'a record of the type `Raster` as a value (a result, an arm of an `If`, a local assigned in a loop)',
     ],
     [
       'an equality of two such values',
       ['Equal', 'board', 'other'],
-      'Equal of Raster(width: integer, height: integer, pixels: array<Pixel>), Raster(width: integer, height: integer, pixels: array<Pixel>)',
+      'Equal` of `Raster(width: integer, height: integer, pixels: array<Pixel>)`, `Raster(width: integer, height: integer, pixels: array<Pixel>)',
     ],
     [
       'another input named as the uniform of a field',
       ['Add', ['Field', 'board', "'width'"], 'board_width'],
-      'the input board_width, which is the name of a uniform of the field board.width on glsl',
+      'the input `board_width`, which is the name of a uniform of the field `board.width` on glsl',
     ],
     [
       'another input named as the count of an array field',
       ['Add', ['Field', 'board', "'width'"], 'board_pixels_count'],
-      'the input board_pixels_count, which is the name of a uniform of the field board.pixels on glsl',
+      'the input `board_pixels_count`, which is the name of a uniform of the field `board.pixels` on glsl',
     ],
   ])('%s', (_, json, message) => {
     expect(() => glsl(ce, json)).toThrow(message);
@@ -373,7 +373,7 @@ describe('THE DECLINES', () => {
       'function readL(r: Raster) -> real { L[1] + board.width + r.width }'
     );
     expect(() => glsl(ce, ['readL', 'other'])).toThrow(
-      'the function readL reads the input L, a list of 6 elements, which glsl would copy at each call'
+      'the function `readL` reads the input `L`, a list of 6 elements, which glsl would copy at each call'
     );
   });
 
@@ -388,7 +388,7 @@ describe('THE DECLINES', () => {
     }
     expect(error).toMatchObject({
       message: expect.stringContaining(
-        'the input name `v1_width` of the field v1.width on glsl'
+        'the input name `v1_width` of the field `v1.width` on glsl'
       ),
       diagnostic: { binding: 'v1' },
     });

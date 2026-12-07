@@ -325,7 +325,7 @@ function compileWithReferences<T extends string, R>(
   const list = found.find((r) => r.lane === 'list');
   if (list !== undefined && target === 'glsl')
     return declined(
-      `the local ${list.name}, a list, as a reference on the target glsl (a shader reads no list of a length known at run time)`
+      `the local \`${list.name}\`, a list, as a reference on the target glsl (a shader reads no list of a length known at run time)`
     );
   // A point is a uniform `vec2` to `vec4` (CE-2066).
   const long = found.find(
@@ -333,7 +333,7 @@ function compileWithReferences<T extends string, R>(
   );
   if (long !== undefined && target === 'glsl')
     return declined(
-      `the local ${long.name}, a tuple of more than 4 elements, as a reference on the target glsl (a point is a uniform vec2 to vec4)`
+      `the local \`${long.name}\`, a tuple of more than 4 elements, as a reference on the target glsl (a point is a uniform vec2 to vec4)`
     );
   // A local with the name of an input of the options: the code reads both
   // by that name.
@@ -345,7 +345,7 @@ function compileWithReferences<T extends string, R>(
   const clash = found.find((r) => given.has(r.name));
   if (clash !== undefined)
     return declined(
-      `the local ${clash.name} of a function value has the name of an input of the options \`inputs\`, \`symbolic\` or \`vars\``
+      `the local \`${clash.name}\` of a function value has the name of an input of the options \`inputs\`, \`symbolic\` or \`vars\``
     );
   let deps = new Set<string>();
   // Each local of a record on the chain of the primary function value
@@ -567,7 +567,7 @@ function withReferences<T extends string, R>(
     if (x === undefined || !checkedReferenceValue(r, x))
       throw new StaleReferenceError(
         r.name,
-        `The reference \`${r.name}\` holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
+        `The reference \`${r.name}\` holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type \`${referenceTypeString(r.typeOf)}\`.`
       );
     // On a shader target a colour is the value of its `vec4` uniform: its
     // sRGB channels and its alpha, as the shader reads a colour input

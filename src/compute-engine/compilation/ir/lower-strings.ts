@@ -103,7 +103,7 @@ export function checkTextDomains(e: Fn): void {
     !isText(e.ops[0]) &&
     !isSubtype(e.ops[0].type.type, 'list<string | character>')
   )
-    decline(e, 'StringJoin of an operand that is not a list of strings');
+    decline(e, '`StringJoin` of an operand that is not a list of strings');
   for (const [i, d] of TEXT_DOMAINS[e.operator] ?? []) {
     const x = e.ops[i];
     if (
@@ -116,7 +116,7 @@ export function checkTextDomains(e: Fn): void {
             x.re > SMALL_INTEGER
           : (d > 0 ? x.isPositive : x.isNonNegative) === false)
     )
-      decline(e, `${e.operator} of an operand out of its domain`);
+      decline(e, `\`${e.operator}\` of an operand out of its domain`);
   }
 }
 
@@ -179,12 +179,12 @@ export function patternReplace(
   const re = e.ops[1];
   if (!isFunction(re, 'RegExp') || e.nops < 3) return undefined;
   if (!isLibraryLowering(re as never, 'RegExp'))
-    decline(e, 'StringReplace of a RegExp that is not the library operator');
+    decline(e, '`StringReplace` of a RegExp that is not the library operator');
   const [src, flags] = re.ops;
   const f =
     flags === undefined ? '' : isString(flags) ? flags.string : undefined;
   if (!isString(src) || f === undefined || re.nops > 2)
-    decline(e, 'StringReplace of a pattern that is not a literal');
+    decline(e, '`StringReplace` of a pattern that is not a literal');
   const pattern = cx.text(`${/[uv]/.test(f) ? f : `${f}u`}/${src.string}`);
   return cx.apply(
     `text.rerep${e.nops === 4 ? '.count' : ''}`,
@@ -197,10 +197,10 @@ export function patternReplace(
  *  length. */
 export function characters(e: Fn, cx: Lowering): V {
   if (e.nops !== 1 || !isText(e.ops[0]))
-    decline(e, `${e.operator} of an operand that is not a string`);
+    decline(e, `\`${e.operator}\` of an operand that is not a string`);
   const s = cx.scalar(e.ops[0]);
   if (cx.type(s).lane !== 'string')
-    decline(e, `${e.operator} of an operand that is not a string`);
+    decline(e, `\`${e.operator}\` of an operand that is not a string`);
   return cx.region('text.chars', [s], [], () => [], e)[1];
 }
 
@@ -221,12 +221,12 @@ export function colorToString(
   const format =
     f === undefined ? 'hex' : isString(f) ? f.string.toLowerCase() : undefined;
   if (e.nops < 1 || e.nops > 2 || format === undefined)
-    decline(e, 'ColorToString of a format that is not a string literal');
+    decline(e, '`ColorToString` of a format that is not a string literal');
   if (!COLOR_STRING_FORMATS.includes(format))
-    decline(e, `ColorToString of \`"${format}"\`, which is not a format`);
-  if (isText(c)) decline(e, 'ColorToString of a string');
+    decline(e, `\`ColorToString\` of \`"${format}"\`, which is not a format`);
+  if (isText(c)) decline(e, '`ColorToString` of a string');
   const read = cx.channels(c);
   if (read === undefined)
-    decline(e, `ColorToString of a list of colours, or of ${SEVERAL_SPACES}`);
+    decline(e, `\`ColorToString\` of a list of colours, or of ${SEVERAL_SPACES}`);
   return cx.apply(`colortostring.${read[0]}.${format}`, read[1]);
 }

@@ -451,7 +451,7 @@ export function localReferences(
       const other = readsOf(f).reads[0];
       if (other !== undefined)
         return {
-          decline: `the local ${other.symbol} of a function value is read in a function that is not the function value of the compilation (the value of another name, the body of a named function)`,
+          decline: `the local \`${other.symbol}\` of a function value is read in a function that is not the function value of the compilation (the value of another name, the body of a named function)`,
         };
     }
     return undefined;
@@ -473,7 +473,7 @@ export function localReferences(
   );
   if (direct !== undefined)
     return {
-      decline: `the local ${direct.symbol} of a call in progress is read in the text of the compilation, not through a function value`,
+      decline: `the local \`${direct.symbol}\` of a call in progress is read in the text of the compilation, not through a function value`,
     };
   const key = chainKeyOf(primary);
   const found = new Map<BoxedValueDefinition, LocalReference>();
@@ -482,7 +482,7 @@ export function localReferences(
     const value = record.get(def) as Expression | undefined;
     if (isFunction(value, 'Function'))
       return {
-        decline: `the function value of the compilation calls ${symbol}, a function value held by a local of a record: its body is not put in the code`,
+        decline: `the function value of the compilation calls \`${symbol}\`, a function value held by a local of a record: its body is not put in the code`,
       };
     let type = def.type.type;
     let lane = referenceLane(type);
@@ -504,7 +504,7 @@ export function localReferences(
     if (tuple !== undefined) [lane, type] = ['tuple', tuple];
     if (lane === undefined)
       return {
-        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference, nor a tuple or a list of real numbers or of tuples of real numbers`,
+        decline: `the function reads the local \`${symbol}\` of type \`${typeToString(def.type.type)}\`, which is not of the type \`real\`, \`integer\`, \`boolean\` or \`color\` of a reference, nor a tuple or a list of real numbers or of tuples of real numbers`,
       };
     found.set(def, { name: symbol, definition: def, record, lane, type });
   }
@@ -513,14 +513,14 @@ export function localReferences(
   for (const r of refs) {
     if (byName.has(r.name))
       return {
-        decline: `two references named ${r.name} have two definitions`,
+        decline: `two references named \`${r.name}\` have two definitions`,
       };
     byName.add(r.name);
   }
   const write = refs.find((r) => writes.has(r.name));
   if (write !== undefined)
     return {
-      decline: `the code writes the local ${write.name} of a function value (a reference is read only; apply the function value on the interpreter)`,
+      decline: `the code writes the local \`${write.name}\` of a function value (a reference is read only; apply the function value on the interpreter)`,
     };
   return others() ?? { references: refs, primary, key };
 }

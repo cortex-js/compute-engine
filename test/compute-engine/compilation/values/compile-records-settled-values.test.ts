@@ -308,14 +308,14 @@ describe('x is T of a parameter of type any or of no stated type', () => {
     expectDeclines(
       ce,
       '(t: real) => isInteger(t)',
-      /MatchesType of a value of type any, which neither proves nor excludes integer/
+      /MatchesType` of a value of type `any`, which neither proves nor excludes `integer/
     );
     // A number at a parameter of no stated type keeps the real lane of
     // today, which does not hold the type of the argument.
     expectDeclines(
       ce,
       '(t: real) => untypedIsText(t)',
-      /MatchesType of a value of type unknown/
+      /MatchesType` of a value of type `unknown/
     );
   });
 });
@@ -370,7 +370,7 @@ describe('x is T of a point, a list, a box or Nothing at a parameter of type any
     expectDeclines(
       ce,
       '(t: real) => shapeOf(((t, "a"), (1, 1)))',
-      /neither proves nor excludes list/
+      /neither proves nor excludes `list`/
     );
     expect(
       expectAgrees(
@@ -391,19 +391,19 @@ describe('x is T of a point, a list, a box or Nothing at a parameter of type any
     expectDeclines(
       ce,
       '(t: real) => isPoint((t, sqrt(t - 5)))',
-      /neither proves nor excludes tuple<real, real>/
+      /neither proves nor excludes `tuple<real, real>`/
     );
     // `(t, "a")` and `[t, "a"]` are records of one IR type: a tuple for the
     // interpreter, and a list.
     expectDeclines(
       ce,
       '(t: real) => isTuple((t, "a"))',
-      /neither proves nor excludes tuple/
+      /neither proves nor excludes `tuple`/
     );
     expectDeclines(
       ce,
       '(t: real) => isTuple([t, "a"])',
-      /neither proves nor excludes tuple/
+      /neither proves nor excludes `tuple`/
     );
   });
 });

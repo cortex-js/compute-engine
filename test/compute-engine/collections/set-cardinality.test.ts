@@ -750,7 +750,7 @@ describe('COMPILED Abs OF AN OPERAND THAT CAN HOLD A SET OR A STRING', () => {
     );
     expect(f.success).toBe(false);
     expect(f.diagnostic?.code).toBe('unsettled-shape');
-    expect(f.diagnostic?.message).toContain('the input z of type any');
+    expect(f.diagnostic?.message).toContain('the input `z` of type `any`');
     const run = f.run as unknown as (z: unknown) => unknown;
     expect(run(-3)).toBe(3);
     expect(run([-1, 2])).toEqual([1, 2]);

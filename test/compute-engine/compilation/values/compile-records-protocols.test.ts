@@ -370,7 +370,7 @@ describe('the defaults of a protocol member', () => {
     expectDeclines(
       ce2,
       '(t: real) => P(t, 1).m()',
-      /the default Auto of the protocol method m, whose value reads a name of the program or has no value/
+      /the default `Auto` of the protocol method `m`, whose value reads a name of the program or has no value/
     );
   });
 
@@ -388,7 +388,7 @@ describe('the defaults of a protocol member', () => {
     expectDeclines(
       ce2,
       '(t: real) => P(t, 1).m()',
-      /the default mode0 of the protocol method m, whose value reads a name/
+      /the default `mode0` of the protocol method `m`, whose value reads a name/
     );
   });
 
@@ -422,7 +422,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce,
       '(t: real) => circle((t, 0), 1).fill([t, 2])',
-      /a list argument of the protocol method fill at a parameter of type any/
+      /a list argument of the protocol method `fill` at a parameter of type `any`/
     );
   });
 
@@ -430,7 +430,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce,
       '(t: real) => moveUntyped((t, "a"))',
-      /the protocol method translate on a record of no named type/
+      /the protocol method `translate` on a record of no named type/
     );
   });
 
@@ -442,7 +442,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce2,
       '(t: real) => describe(t)',
-      /the protocol method describe on a value that is not a record/
+      /the protocol method `describe` on a value that is not a record/
     );
   });
 
@@ -459,7 +459,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce2,
       WITNESSES[0],
-      /the protocol method rotateAbout on a value of type Figure, which 2 implementations can serve \(Drawable\(Figure\), Spinnable\(Figure\)\)/
+      /the protocol method `rotateAbout` on a value of type `Figure`, which 2 implementations can serve \(`Drawable\(Figure\)`, `Spinnable\(Figure\)`\)/
     );
   });
 
@@ -479,7 +479,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce2,
       '(t: real) => Box(t).bump()',
-      /Box is not the library operator/
+      /`Box` is not the library operator/
     );
   });
 
@@ -507,7 +507,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce2,
       '(t: real) => P(t, 1).check()',
-      /a body of check that is not boolean/
+      /a body of `check` that is not `boolean`/
     );
     expectAgrees(ce2, '(t: real) => P(t, 1).good()');
   });
@@ -523,7 +523,7 @@ describe('a protocol method declines', () => {
     expectDeclines(
       ce2,
       '(t: real) => tag(P(t, 1))',
-      /the protocol method tag implemented by a function of the host/
+      /the protocol method `tag` implemented by a function of the host/
     );
   });
 

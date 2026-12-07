@@ -186,7 +186,7 @@ function bump(p: P) -> integer {
     expect(String(result.error)).toContain('Could not compile');
     // The pipeline refuses the function value as an input of a type outside
     // its profile.
-    expect(String(result.error)).toContain('the input bump of type');
+    expect(String(result.error)).toContain('the input `bump` of type');
   });
 
   test('the QUALIFIED spelling of the same store fails closed too', () => {
@@ -213,7 +213,7 @@ function bumpQualified(p: P) -> integer {
     expect(String(result.error)).toContain('Could not compile');
     // The pipeline refuses the function value as an input of a type outside
     // its profile.
-    expect(String(result.error)).toContain('the input bumpQualified of type');
+    expect(String(result.error)).toContain('the input `bumpQualified` of type');
   });
 
   test('a SET on a value receiver never reaches the compiler at all', () => {

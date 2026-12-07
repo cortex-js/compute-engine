@@ -667,7 +667,7 @@ describe('a lazy collection that leaves an Epsil block or function', () => {
     const src = 'function f(xs) { let h = (k) => k + 1; map(h, xs) }\nf([1, 2])';
     expect(run(src)).toBe('[2,3]');
     expect(() => compiled(src)).toThrow(
-      /a function value that is not the program or the literal of a Map, a Filter or an Apply/
+      /a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`/
     );
   });
 

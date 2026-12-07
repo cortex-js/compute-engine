@@ -206,7 +206,7 @@ describe('Tycho item 218: shapes the zip lowering must refuse (fail closed, the 
       // A list of strings is admitted as an input (CE-1548): it declines at
       // the first operation that reads its elements as numbers.
       expect(r.diagnostic?.message).toMatch(
-        /the input S of type|Add of integer, string/
+        /the input `S` of type|Add` of `integer`, `string/
       );
     }
   );
@@ -242,7 +242,7 @@ describe('Tycho item 218: shapes the zip lowering must refuse (fail closed, the 
       constantFold: false,
     });
     expect(r.success).toBe(false);
-    expect(r.diagnostic?.message).toContain('Map of a list with an effect');
+    expect(r.diagnostic?.message).toContain('`Map` of a list with an effect');
     // `Zip` materializes every source the same way, so it refuses the same
     // source; a pure `Zip` still compiles.
     const zip = compile(ce.box(['Zip', ['Range', 1, 'N'], drawing]), {
@@ -250,7 +250,7 @@ describe('Tycho item 218: shapes the zip lowering must refuse (fail closed, the 
       constantFold: false,
     });
     expect(zip.success).toBe(false);
-    expect(zip.diagnostic?.message).toContain('Zip of a list with an effect');
+    expect(zip.diagnostic?.message).toContain('`Zip` of a list with an effect');
     const pure = compile<'javascript', number[][]>(
       ce.box(['Zip', ['Range', 1, 'N'], ['Range', 2, 'N']]),
       { to: 'javascript' }

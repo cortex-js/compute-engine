@@ -148,7 +148,7 @@ describe('a finite lazy collection given to a function of the host', () => {
       'hostSum List ["List",1,2,3]',
     ]);
     expect(compiled(src)).toEqual({
-      declined: expect.stringMatching(/Tabulate with an effect/),
+      declined: expect.stringMatching(/`Tabulate` with an effect/),
     });
   });
 

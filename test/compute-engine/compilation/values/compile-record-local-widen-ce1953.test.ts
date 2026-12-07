@@ -125,7 +125,7 @@ describe('CE-1953: a record local whose first value has an integer field', () =>
     );
     expect(() =>
       compile(ce.box(['frame', 't']) as never, { fallback: false } as never)
-    ).toThrow(/an argument of N that is not integer/);
+    ).toThrow(/an argument of `N` that is not `integer`/);
   });
   test('a string field widened alone, with an integer field', () => {
     same('renamed(3)');

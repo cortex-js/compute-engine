@@ -343,17 +343,17 @@ describe('CE-1531: declines', () => {
     ['Element of an exact rational', ['Element', ['Rational', 1, 3], 'L'], 'javascript', 'may hold exactly'],
     ['StartsWith of an exact rational', ['StartsWith', 'L', ['List', ['Rational', 1, 2]]], 'javascript', 'may hold exactly'],
     // A constant index out of a stated length.
-    ['DeleteAt out of a stated length', ['DeleteAt', 'L6', 7], 'javascript', 'the index 7 of DeleteAt'],
-    ['Insert at 0', ['Insert', 'L', 0, 'x'], 'javascript', 'the index 0 of Insert'],
-    ['Append of a list', ['Append', 'L', 'K'], 'javascript', 'an element of Append'],
+    ['DeleteAt out of a stated length', ['DeleteAt', 'L6', 7], 'javascript', 'the index 7 of `DeleteAt`'],
+    ['Insert at 0', ['Insert', 'L', 0, 'x'], 'javascript', 'the index 0 of `Insert`'],
+    ['Append of a list', ['Append', 'L', 'K'], 'javascript', 'an element of `Append`'],
     ['Append of a point of another dimension', ['Append', 'P', ['Tuple', 'x', 2, 3]], 'javascript', 'the same dimension'],
     // GLSL and the interval mode.
-    ['RandomSample on GLSL', ['RandomSample', 'L6', 2], 'glsl', 'RandomSample on a target with no draw of a list'],
-    ['Insert at a run-time index on GLSL', ['Insert', 'L6', 'n', 'x'], 'glsl', 'Insert at an index known at run time'],
+    ['RandomSample on GLSL', ['RandomSample', 'L6', 2], 'glsl', '`RandomSample` on a target with no draw of a list'],
+    ['Insert at a run-time index on GLSL', ['Insert', 'L6', 'n', 'x'], 'glsl', '`Insert` at an index known at run time'],
     ['Linspace on interval-js', ['Linspace', 0, 1, 5], 'interval-js', 'Linspace on interval-js'],
     ['Find on interval-js', ['Find', 'L', pred('Greater', 2)], 'interval-js', 'Find on interval-js'],
     ['Scan on interval-js', ['Scan', 'L', 'Add'], 'interval-js', 'Scan on interval-js'],
-    ['Reduce by a function on interval-js', ['Reduce', 'L', add2, 0], 'interval-js', 'Reduce by a function on interval-js'],
+    ['`Reduce` by a function on interval-js', ['Reduce', 'L', add2, 0], 'interval-js', '`Reduce` by a function on interval-js'],
   ])('%s', (_, json, to, cause) => {
     expect(failure(() => js(json, { to }))).toContain(cause);
   });

@@ -78,7 +78,7 @@ describe('CE-569 — javascript: When over a condition', () => {
     const ce = engine();
     expect(ce.box(['If', 1, 5]).evaluate().operator).toBe('Error');
     expect(() => js(ce, ['If', 'b', 5])).toThrow(
-      /the input b of type boolean \| real/
+      /the input `b` of type `boolean \| real`/
     );
   });
 

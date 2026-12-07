@@ -514,7 +514,7 @@ export const colorHelpers = {
     const s = channelsColorString(space, c0, c1, c2, format, alpha);
     if (s === undefined)
       throw new RangeError(
-        `ColorToString: the channels (${c0}, ${c1}, ${c2}) do not make a colour`
+        `\`ColorToString\`: the channels (${c0}, ${c1}, ${c2}) do not make a colour`
       );
     return s;
   },
@@ -582,7 +582,7 @@ function isMask(i: unknown[]): boolean {
 function integerOperand(operator: string, x: number): number {
   if (isBeyondSafeInteger(x))
     throw new RangeError(
-      `${operator}: ${String(x)} is beyond the safe integer range of ` +
+      `\`${operator}\`: ${String(x)} is beyond the safe integer range of ` +
         `compiled code (±${Number.MAX_SAFE_INTEGER}); evaluate with the ` +
         `interpreter for the exact result`
     );
@@ -715,7 +715,7 @@ function enterIntegral(): boolean {
 function chunkCount(k: number): number {
   if (!(k >= 1 && k <= MAX_CHUNK_COUNT))
     throw new RangeError(
-      `Chunk: expected a count in 1..${MAX_CHUNK_COUNT}, got ${String(k)}`
+      `\`Chunk\`: expected a count in 1..${MAX_CHUNK_COUNT}, got ${String(k)}`
     );
   return k;
 }
@@ -725,7 +725,7 @@ function chunkCount(k: number): number {
 function partitionSize(n: number): number {
   if (!(n >= 1))
     throw new RangeError(
-      `Partition: expected a size of 1 or more, got ${String(n)}`
+      `\`Partition\`: expected a size of 1 or more, got ${String(n)}`
     );
   return n;
 }
@@ -1466,11 +1466,11 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
     domainInterval: (op, lo, hi) => {
       if (!Number.isFinite(lo) || !Number.isFinite(hi))
         throw new Error(
-          `Could not compile \`${op}\`: expected a bounded Interval, got (${lo}, ${hi})`
+          `Could not compile \`${op}\`: expected a bounded \`Interval\`, got (${lo}, ${hi})`
         );
       if (!(hi > lo))
         throw new Error(
-          `Could not compile \`${op}\`: expected a non-empty Interval, got (${lo}, ${hi})`
+          `Could not compile \`${op}\`: expected a non-empty \`Interval\`, got (${lo}, ${hi})`
         );
       return { continuous: true, lo, hi };
     },
@@ -1483,7 +1483,7 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
       const n = rangeCount(a, b, step);
       if (!Number.isFinite(n) || n <= 0)
         throw new Error(
-          `Could not compile \`${op}\`: expected a finite, non-empty Range, got Range(${a}, ${b}, ${step})`
+          `Could not compile \`${op}\`: expected a finite, non-empty \`Range\`, got Range(${a}, ${b}, ${step})`
         );
       return { continuous: false, n, at: (i) => a + step * i };
     },
@@ -1865,7 +1865,7 @@ function primePi(x: number): number {
   if (n < 2) return 0;
   if (n > SIEVE_LIMIT)
     throw new RangeError(
-      `PrimePi: ${n} is beyond the bound of compiled code (${SIEVE_LIMIT}); ` +
+      `\`PrimePi\`: ${n} is beyond the bound of compiled code (${SIEVE_LIMIT}); ` +
         `the interpreter gives an error there too`
     );
   const s = sieveTo(n);
@@ -1882,7 +1882,7 @@ function nthPrime(n: number): number {
   if (!Number.isInteger(n) || n < 1) return NaN;
   if (n > PRIMES_TO_LIMIT)
     throw new RangeError(
-      `NthPrime: the prime ${n} is beyond the bound of compiled code ` +
+      `\`NthPrime\`: the prime ${n} is beyond the bound of compiled code ` +
         `(${SIEVE_LIMIT}); the interpreter gives an error there too`
     );
   // The `n`th prime is less than n·(ln n + ln ln n) for n ≥ 6.
@@ -1892,7 +1892,7 @@ function nthPrime(n: number): number {
   const blocks = s.before.length - 1;
   if (s.before[blocks] < n)
     throw new RangeError(
-      `NthPrime: the prime ${n} is beyond the bound of compiled code ` +
+      `\`NthPrime\`: the prime ${n} is beyond the bound of compiled code ` +
         `(${SIEVE_LIMIT}); the interpreter gives an error there too`
     );
   // The last block whose count of the primes before it is less than `n`.
@@ -2580,7 +2580,7 @@ function refuseTypedArrayEntry(label: string): never {
  */
 function entryCheckError(binding: string): TypeError {
   return new TypeError(
-    `${binding} was compiled as a real number but received a complex {re, im} value. Declare it complex, or compile with \`mode: 'complex'\`.`
+    `${binding} was compiled as a real number but received a complex {re, im} value. \`Declare\` it complex, or compile with \`mode: 'complex'\`.`
   );
 }
 
@@ -3289,7 +3289,7 @@ export function createSysRuntime(
         const workers = loadOptions.workers;
         if (workers !== undefined && !isKernelPool(workers))
           throw new TypeError(
-            'loadBroadcastAsync: `workers` must be a pool from createKernelPool()'
+            'loadBroadcastAsync: `workers` must be a pool from `createKernelPool()`'
           );
         // A copy of the stored fields, taken now. A stored result is plain
         // data that the host can change; the pool keys its kernel id and its

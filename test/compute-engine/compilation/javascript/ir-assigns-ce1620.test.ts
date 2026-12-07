@@ -188,7 +188,7 @@ let spin = (t: real) => do { theta = theta + pi / 30; theta }`);
       { inputs: { s: 'real' } },
     ])
       expect(declined(fn(ce, 'advance'), options)).toMatch(
-        'an assignment of s, a name with no value at the compilation, or an input'
+        'an assignment of `s`, a name with no value at the compilation, or an input'
       );
   });
 
@@ -222,17 +222,17 @@ let f = (t: real) => do { s = s + 1; get() }`);
       't',
     ]);
     expect(declined(f)).toMatch(
-      'an assignment of u, whose type is inferred from its value: declare its type'
+      'an assignment of `u`, whose type is inferred from its value: declare its type'
     );
   });
 
   test('another target declines', () => {
     const ce = engine(SOURCE);
     expect(declined(fn(ce, 'advance'), { to: 'glsl' })).toMatch(
-      'an assignment of s, a variable of the engine, on this target'
+      'an assignment of `s`, a variable of the engine, on this target'
     );
     expect(declined(fn(ce, 'advance'), { mode: 'bigint' })).toMatch(
-      'an assignment of s'
+      'an assignment of `s`'
     );
   });
 

@@ -228,11 +228,11 @@ describe('IR profile, batch G23: what declines', () => {
     ],
     [
       ['If', ['Greater', 'x', 3], ['Break'], 'x'],
-      /a Break that is not a statement of a Loop body/,
+      /a `Break` that is not a statement of a `Loop` body/,
     ],
     [
       ['Block', ['If', ['Greater', 'x', 3], ['Break']], 'x'],
-      /a Break that is not a statement of a Loop body/,
+      /a `Break` that is not a statement of a `Loop` body/,
     ],
     [
       locals([
@@ -240,7 +240,7 @@ describe('IR profile, batch G23: what declines', () => {
         ['Assign', 's', ['If', ['Greater', 'k', 'x'], ['Break'], 'k']],
         range('k', 1, 9),
       ]),
-      /a Break that is not a statement of a Loop body/,
+      /a `Break` that is not a statement of a `Loop` body/,
     ],
     [
       locals([
@@ -248,7 +248,7 @@ describe('IR profile, batch G23: what declines', () => {
         ['Apply', ['Function', ['Block', ['Break'], 'j'], 'j'], 'k'],
         range('k', 1, 9),
       ]),
-      /a Break or a Continue in a function literal in a Loop/,
+      /a `Break` or a `Continue` in a function literal in a `Loop`/,
     ],
   ] as [Json, RegExp][])('%j', (json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);

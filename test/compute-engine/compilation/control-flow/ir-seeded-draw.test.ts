@@ -78,7 +78,7 @@ describe('CE-1524, a value of seeded draws', () => {
     // Not folded: the held value declines, as a value with an effect.
     expect(() =>
       compile(local.box(['Add', 'x', 'b'] as never), options as never)
-    ).toThrow(/the value of b, which has an effect/);
+    ).toThrow(/the value of `b`, which has an effect/);
     // Written in place, the draws read `T` at run time.
     const inPlace = compile(
       local.box([
@@ -105,7 +105,7 @@ describe('CE-1524, a value of seeded draws', () => {
     const options = { ...IR, vars: { T: '_.T' } };
     expect(() =>
       compile(local.box(['Add', 'x', 'b'] as never), options as never)
-    ).toThrow(/the value of b/);
+    ).toThrow(/the value of `b`/);
   });
 
   test('a user function named as a library head is not evaluated', () => {
@@ -463,7 +463,7 @@ describe('CE-1614, a value of seeded draws that reads an input', () => {
     ['a draw in a user function', ['Add', 't', 'drawInFunction']],
   ])('%s declines', (_, json) => {
     expect(() => compile(ce.box(json as never), IR)).toThrow(
-      /the value of \w+, which has an effect/
+      /the value of `\w+`, which has an effect/
     );
   });
 

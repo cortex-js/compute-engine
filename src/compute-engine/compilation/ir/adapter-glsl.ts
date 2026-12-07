@@ -258,7 +258,7 @@ export function compileWithIrProfileGlsl(
           'value' in binding &&
           binding.value.value !== undefined)
       )
-        throw decline(`the vars entry of ${name} on glsl`, { binding: name });
+        throw decline(`the vars entry of \`${name}\` on glsl`, { binding: name });
       vars[name] = text;
     }
     // `storage`: a list input in a `sampler2D` (the one kind, which
@@ -266,7 +266,7 @@ export function compileWithIrProfileGlsl(
     const storage = Object.keys(options?.storage ?? {});
     const both = storage.find((name) => Object.hasOwn(vars, name));
     if (both !== undefined)
-      throw decline(`the vars entry of ${both} in storage on glsl`, {
+      throw decline(`the vars entry of \`${both}\` in storage on glsl`, {
         binding: both,
       });
     // The default cap of the passes on GLSL: a `Sum` or a `Product` of more passes
@@ -286,7 +286,7 @@ export function compileWithIrProfileGlsl(
     const p = s.program;
     const entry = entryOf(p);
     if (entry.literal === true)
-      throw decline('a Function literal on glsl', { operator: 'Function' });
+      throw decline('a `Function` literal on glsl', { operator: 'Function' });
     // A function takes an input that its body reads as a parameter: GLSL
     // copies an array argument at each call, so only a point (`vecN`) or a
     // sampler is lifted.
@@ -295,7 +295,7 @@ export function compileWithIrProfileGlsl(
         const n = p.types[v].shape[0];
         if (p.types[v].storage === undefined && typeof n === 'number' && n > 4)
           throw decline(
-            `the function ${f.source} reads the input ${f.paramNames[f.lifted! + k]}, a list of ${n} elements, which glsl would copy at each call`
+            `the function \`${f.source}\` reads the input \`${f.paramNames[f.lifted! + k]}\`, a list of ${n} elements, which glsl would copy at each call`
           );
       });
     // The rule of `At` with a constant index (README, "Selecting the
@@ -313,7 +313,7 @@ export function compileWithIrProfileGlsl(
           const x = c?.k === 'const' ? Number(c.value.value) : 1;
           if (!Number.isInteger(x) || x === 0)
             throw decline(
-              `the index ${x} of At of an array, which names no cell, on glsl`,
+              `the index ${x} of \`At\` of an array, which names no cell, on glsl`,
               { operator: 'At' }
             );
           return;
@@ -326,7 +326,7 @@ export function compileWithIrProfileGlsl(
         const x = Number(k.value.value);
         if (!Number.isInteger(x) || x === 0 || Math.abs(x) > n)
           throw decline(
-            `the index ${x} of At is outside the ${n} elements of its list on glsl`,
+            `the index ${x} of \`At\` is outside the ${n} elements of its list on glsl`,
             { operator: 'At' }
           );
       });
@@ -355,7 +355,7 @@ export function compileWithIrProfileGlsl(
       }
     /** An input in a message: a field parameter is its field. */
     const what = (name: string) =>
-      path.has(name) ? `the field ${path.get(name)}` : `the input ${name}`;
+      path.has(name) ? `the field \`${path.get(name)}\`` : `the input \`${name}\``;
     const lowered: Record<string, string> = {};
     // The uniform of the count of each array input (`A_count`).
     const counts: Record<string, string> = {};
@@ -363,7 +363,7 @@ export function compileWithIrProfileGlsl(
       const name = inputs[k];
       if (p.types[v].lane !== 'array') return;
       if (Object.hasOwn(vars, name))
-        throw decline(`the vars entry of ${name}, an array, on glsl`, {
+        throw decline(`the vars entry of \`${name}\`, an array, on glsl`, {
           binding: name,
         });
       counts[name] = `${name}_count`;
@@ -377,7 +377,7 @@ export function compileWithIrProfileGlsl(
         const id = /^[^.[]*/.exec(vars[other] ?? other)![0];
         if (id === array || id === count)
           throw decline(
-            `${what(other)}, spelled ${id}, which is the name of the ${id === array ? 'sampler' : 'count'} of ${path.has(array) ? `the field ${path.get(array)}` : `the array ${array}`}, on glsl`,
+            `${what(other)}, spelled \`${id}\`, which is the name of the ${id === array ? 'sampler' : 'count'} of ${path.has(array) ? `the field \`${path.get(array)}\`` : `the array \`${array}\``}, on glsl`,
             { binding: owner.get(other) ?? other }
           );
       }
@@ -399,7 +399,7 @@ export function compileWithIrProfileGlsl(
         (counts[name] !== undefined && id.endsWith('_'))
       )
         throw decline(
-          `the input name \`${id}\`${path.has(name) ? ` of the field ${path.get(name)}` : ''} on glsl`,
+          `the input name \`${id}\`${path.has(name) ? ` of the field \`${path.get(name)}\`` : ''} on glsl`,
           { binding: owner.get(name) ?? name }
         );
       // A list in storage: its array type (`float[5]`); an array: its
@@ -418,7 +418,7 @@ export function compileWithIrProfileGlsl(
         const id = /^[^.[]*/.exec(vars[other] ?? other)![0];
         if (id === param || id === counts[param])
           throw decline(
-            `the input ${other}, spelled ${id}, which is the name of a uniform of the field ${param.slice(name.length + 1)} of ${name}, on glsl`,
+            `the input \`${other}\`, spelled \`${id}\`, which is the name of a uniform of the field \`${param.slice(name.length + 1)}\` of \`${name}\`, on glsl`,
             { binding: other }
           );
       }

@@ -304,7 +304,12 @@ host that compares the text must read the code instead.
   `canCompile()` diagnostics, the options of `ce.parse()` and of the LaTeX
   serializer, and the `epsil` command line and MCP server. A program that
   compares the text of a message must read the error class, the error `code` or
-  the `ErrorCode` instead.
+  the `ErrorCode` instead. The reason of a compile decline and the errors of
+  mutable arrays now also write each type, operator and name between backticks:
+  `an argument of sq that is not real` is now
+  ``an argument of `sq` that is not `real` ``, and
+  `a store of a value of type string in an array<color>` is now
+  ``a store of a value of type `string` in an `array<color>` ``.
 
 - **A list that holds a character is refused at a parameter whose element type
   is `string`** (CE-2331), as a character is refused at a parameter of type

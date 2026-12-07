@@ -304,9 +304,9 @@ describe('what declines', () => {
     expect(
       interpreted(ce, ['missingAt', 'n', 'i'], { n: 2, i: 5 }).symbol
     ).toBe('True');
-    expectDeclines(ce, ['missingAt', 'n', 'i'], /IsMissing of a record/);
-    expectDeclines(ce, ['coalesceAt', 'n', 'i'], /Coalesce of a record/);
-    expectDeclines(ce, ['assertAt', 'n', 'i'], /AssertPresent of a record/);
+    expectDeclines(ce, ['missingAt', 'n', 'i'], /`IsMissing` of a record/);
+    expectDeclines(ce, ['coalesceAt', 'n', 'i'], /`Coalesce` of a record/);
+    expectDeclines(ce, ['assertAt', 'n', 'i'], /`AssertPresent` of a record/);
   });
 
   test('a discharge of an element at an index proven in range compiles', () => {

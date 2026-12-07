@@ -156,7 +156,7 @@ export function protocolLowering(cx: Lowering) {
       return undefined;
     const ce = e.engine as unknown as IComputeEngine;
     const member = e.operator;
-    const what = `the protocol method ${member}`;
+    const what = `the protocol method \`${member}\``;
     const receiver = e.ops[0];
     if (receiver === undefined) decline(e, `${what} with no argument`);
     // The interpreter selects the implementation by the type of the value
@@ -167,19 +167,19 @@ export function protocolLowering(cx: Lowering) {
     if (!isRecord(t))
       decline(
         receiver,
-        `${what} on a value that is not a record (${typeToString(t)}): the implementation is selected at run time`
+        `${what} on a value that is not a record (\`${typeToString(t)}\`): the implementation is selected at run time`
       );
     if (t.nominal === undefined)
       decline(receiver, `${what} on a record of no named type`);
     const T = ce._typeResolver.resolve(t.nominal) as TypeReference | undefined;
     if (T === undefined)
-      decline(receiver, `${what} on a record of the unknown type ${t.nominal}`);
+      decline(receiver, `${what} on a record of the unknown type \`${t.nominal}\``);
     // A value of a parameterized type has a type of its arguments at run
     // time (`Box(1)` is a `Box<integer>`), which the record does not hold.
     if ((T.typeParams?.length ?? 0) > 0)
       decline(
         receiver,
-        `${what} on a record of the parameterized type ${t.nominal} (the type of its arguments selects the implementation at run time)`
+        `${what} on a record of the parameterized type \`${t.nominal}\` (the type of its arguments selects the implementation at run time)`
       );
     // The edges that can serve a value of `T`: the interpreter selects the
     // most specific edge whose target holds the type of the value, a
@@ -191,12 +191,12 @@ export function protocolLowering(cx: Lowering) {
     if (candidates.length === 0)
       decline(
         e,
-        `${what}: no implementation applies to a value of type ${T.name}`
+        `${what}: no implementation applies to a value of type \`${T.name}\``
       );
     if (candidates.length > 1)
       decline(
         e,
-        `${what} on a value of type ${T.name}, which ${candidates.length} implementations can serve (${candidates.map((c) => `${c.record.name}(${c.edge.targetKey})`).join(', ')}): the interpreter decides between them at run time, by the type of the value`
+        `${what} on a value of type \`${T.name}\`, which ${candidates.length} implementations can serve (${candidates.map((c) => `\`${c.record.name}(${c.edge.targetKey})\``).join(', ')}): the interpreter decides between them at run time, by the type of the value`
       );
     const c = candidates[0];
     if (c.conditional)
@@ -205,7 +205,7 @@ export function protocolLowering(cx: Lowering) {
     if (!isSubtype(T, c.target))
       decline(
         e,
-        `${what} on a value of type ${T.name}, which the implementation for ${engineTypeToString(c.target)} serves for some values only`
+        `${what} on a value of type \`${T.name}\`, which the implementation for \`${engineTypeToString(c.target)}\` serves for some values only`
       );
     // The arguments, with the defaults that the call leaves out.
     const filled = protocolCallArguments(ce, c.record, member, e.ops);
@@ -281,7 +281,7 @@ export function protocolLowering(cx: Lowering) {
       if (captured !== undefined && !libraryOnly(op))
         decline(
           op,
-          `the default ${captured} of ${what}, whose value reads a name of the program or has no value`
+          `the default \`${captured}\` of ${what}, whose value reads a name of the program or has no value`
         );
       const v = cx.value(op)!;
       const d = params[i]?.type;
@@ -307,7 +307,7 @@ export function protocolLowering(cx: Lowering) {
       )
         decline(
           op,
-          `an argument of ${what} of type ${engineTypeToString(s!)}, which does not prove ${engineTypeToString(d)}`
+          `an argument of ${what} of type \`${engineTypeToString(s!)}\`, which does not prove \`${engineTypeToString(d)}\``
         );
       // The interpreter binds a list whole: at a parameter of the
       // implementation that is not a list, a user function would map over
@@ -320,7 +320,7 @@ export function protocolLowering(cx: Lowering) {
       )
         decline(
           op,
-          `a list argument of ${what} at a parameter of type ${p === undefined ? 'unknown' : engineTypeToString(p)} (the interpreter binds the list whole)`
+          `a list argument of ${what} at a parameter of type \`${p === undefined ? 'unknown' : engineTypeToString(p)}\` (the interpreter binds the list whole)`
         );
       if (captured !== undefined) cx.b.captures.add(captured);
       return v;

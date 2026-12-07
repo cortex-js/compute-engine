@@ -282,7 +282,7 @@ describe('IR profile: a Sum or a Product of list terms (CE-1470)', () => {
     ['a tuple over run-time bounds', sum(['Multiply', 'i', ['At', 'P', 1]], 1, 'N'), /over a range that can be empty/],
     ['a list of tuples over run-time bounds', sum(['Multiply', 'i', 'P'], 1, 'N'), /run-time length|over a range that can be empty/],
     // A product of two tuples is not element by element.
-    ['a product of tuples', product(['Multiply', 'i', ['At', 'P', 1]], 1, 3), /Multiply of a tuple/],
+    ['a product of tuples', product(['Multiply', 'i', ['At', 'P', 1]], 1, 3), /`Multiply` of a tuple/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });

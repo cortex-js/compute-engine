@@ -443,15 +443,15 @@ describe('IR profile, batch G11: arithmetic on points', () => {
     ['a point plus a list of numbers', ['Add', 'P', 'L2'], ['javascript', 'glsl'], /an error of the canonical form/],
     ['a sum of points of two lengths', ['Add', 'P', 'P3'], ['javascript', 'glsl'], /lists of different lengths/],
     ['Distance of points of two lengths', ['Distance', 'P', 'P3'], ['javascript', 'glsl'], /lists of different lengths/],
-    ['Distance of a point and a list of numbers', ['Distance', 'P', 'L2'], ['javascript', 'glsl'], /Distance of a value that is not a point/],
+    ['Distance of a point and a list of numbers', ['Distance', 'P', 'L2'], ['javascript', 'glsl'], /`Distance` of a value that is not a point/],
     ['Distance of lists of points of two lengths', ['Distance', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 1, 2], ['Tuple', 'u', 'v']]], ['javascript'], /lists of different lengths/],
     // A scalar after a point: a function of its own (CE-1652, step 4b),
     // which declines as a scalar first does.
-    ['an untyped parameter: a point, then a scalar', ['Add', ['Cmod', 'P'], ['Cmod', 'x']], ['javascript', 'glsl'], /the parameter p of Cmod is not a scalar \(collection<any> \| tuple\)/],
-    ['an untyped parameter that is not a scalar, a scalar first', ['Cmod', 'x'], ['javascript', 'glsl'], /the parameter p of Cmod is not a scalar \(collection<any> \| tuple\)/],
+    ['an untyped parameter: a point, then a scalar', ['Add', ['Cmod', 'P'], ['Cmod', 'x']], ['javascript', 'glsl'], /the parameter `p` of `Cmod` is not a scalar \(`collection<any> \| tuple`\)/],
+    ['an untyped parameter that is not a scalar, a scalar first', ['Cmod', 'x'], ['javascript', 'glsl'], /the parameter `p` of `Cmod` is not a scalar \(`collection<any> \| tuple`\)/],
     ['nrm of an empty tuple', ['nrm', ['Tuple']], ['javascript', 'glsl'], /Tuple\(\): an empty list/],
     ['a mutual recursion on GLSL', ['ev', 'P', 5], ['glsl'], /a recursive function/],
-    ['a recursive call, a result tuple<unknown, unknown>', ['PointX', ['Xr', 'x', 'y']], ['javascript'], /a recursive call of Xr, a function with a list or tuple result/],
+    ['a recursive call, a result tuple<unknown, unknown>', ['PointX', ['Xr', 'x', 'y']], ['javascript'], /a recursive call of `Xr`, a function with a list or tuple result/],
     // A point plus a list of points and `PointList` of lists compile on
     // GLSL, an array of vectors (CE-1538, `ir-glsl-point-arrays.test.ts`).
     // `PointX` of a `PointList` of a stated length compiles on GLSL

@@ -137,7 +137,7 @@ describe('CE-1949: the fields of a declared record type', () => {
         'R("c", [], if t > 1 { R("c", [], "red", 1) } else { R("c", [], nothing, nothing) }.w, nothing)',
         2
       ).error
-    ).toMatch(/the parameter fill of R is not a scalar/);
+    ).toMatch(/the parameter `fill` of `R` is not a scalar/);
   });
   test('a copied union field read by a test declines', () => {
     // `withFill`'s parameter holds a field of either lane, which `test`

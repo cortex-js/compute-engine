@@ -156,7 +156,7 @@ describe('a jump declines everywhere else', () => {
     ] as any);
     for (const to of SHADERS)
       expect(() => compile(expr, { to, fallback: false })).toThrow(
-        /a Break that is not a statement of a Loop body/
+        /a `Break` that is not a statement of a `Loop` body/
       );
   });
 });

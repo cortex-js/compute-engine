@@ -68,7 +68,7 @@ describe('Issue #373: predicate consumers over a finite Range compile to a count
     it('an infinite range still fails closed', () => {
       expect(() =>
         compileJs(['Count', ['Filter', ['Range', 1, 'PositiveInfinity'], DIV3]])
-      ).toThrow(/a Range of an operand that is a constant infinity or NaN/);
+      ).toThrow(/a `Range` of an operand that is a constant infinity or NaN/);
     });
   });
 

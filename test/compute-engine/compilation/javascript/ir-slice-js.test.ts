@@ -587,7 +587,7 @@ describe('IR slice: declines', () => {
     const engine = new ComputeEngine();
     engine.declare('U', 'list<unknown>');
     expect(declineOf(() => js(['At', 'U', 1], engine)).message).toMatch(
-      /the input U/
+      /the input `U`/
     );
     // An undeclared scalar is a real.
     expect(js(['Add', 'zz', 1], engine).run({ zz: 2 })).toBe(3);
@@ -886,12 +886,12 @@ describe('IR slice: lists of run-time length', () => {
   });
   test('GLSL declines a list of run-time length, naming it', () => {
     for (const [json, name] of [
-      [['Sum', 'D'], 'the list D has a run-time length'],
+      [['Sum', 'D'], 'the list `D` has a run-time length'],
       // The count of a Range has no GLSL spelling.
       [['Range', 1, 'n'], 'rangecount'],
       [
         ['Filter', 'L', ['Function', ['Less', 'z', 0], 'z']],
-        'the region filter',
+        'the region `filter`',
       ],
     ] as [unknown, string][]) {
       const d = declineOf(() =>
@@ -915,7 +915,7 @@ describe('IR slice: lists of run-time length', () => {
           { target: 'glsl' }
         )
       ).message
-    ).toMatch(/the list D has a run-time length/);
+    ).toMatch(/the list `D` has a run-time length/);
   });
 });
 
@@ -1490,7 +1490,7 @@ describe('IR slice: a root function literal', () => {
           { target: 'glsl' }
         )
       ).cause
-    ).toMatch(/the list L has a run-time length/));
+    ).toMatch(/the list `L` has a run-time length/));
 });
 
 describe('IR slice: runtime', () => {
@@ -1513,7 +1513,7 @@ describe('IR slice: runtime', () => {
     const d = declineOf(() => js(['LogGamma', 'x']));
     expect([d.head, d.cause]).toEqual([
       'LogGamma',
-      'the operator LogGamma is not supported by the compiler',
+      'the operator `LogGamma` is not supported by the compiler',
     ]);
     const g = declineOf(() =>
       compileSlice(ce.box(['Random'] as never), { target: 'glsl' })
@@ -1709,7 +1709,7 @@ describe('IR slice: Loop', () => {
           ['Assign', 's', ['If', ['Less', 'n', 'k'], ['Break'], 'k']],
           range('k', 1, 9)
         ),
-        /a Break that is not a statement of a Loop body/,
+        /a `Break` that is not a statement of a `Loop` body/,
       ],
       [
         total(
@@ -1721,9 +1721,9 @@ describe('IR slice: Loop', () => {
           ],
           range('k', 1, 9)
         ),
-        /a Break or a Continue in a function literal in a Loop/,
+        /a `Break` or a `Continue` in a function literal in a `Loop`/,
       ],
-      [['Loop', ['Add', 'x', 'k'], range('k', 1, 3)], /value of a Loop/],
+      [['Loop', ['Add', 'x', 'k'], range('k', 1, 3)], /value of a `Loop`/],
       [total(0, ['Assign', 'k', 2], range('k', 1, 3)), /not a local/],
     ] as [Json, RegExp][])
       expect(declineOf(() => js(json)).message).toMatch(cause);

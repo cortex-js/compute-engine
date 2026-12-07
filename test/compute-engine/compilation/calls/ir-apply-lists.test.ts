@@ -171,10 +171,10 @@ describe('IR profile, batch G18: Min and Max of one operand', () => {
 
   test('of a boolean or a complex number: a decline (the interpreter has no value)', () => {
     expect(failure(() => js(['Min', ['Less', 'x', 1]]))).toMatch(
-      /Min with 1 operands/
+      /`Min` with 1 operands/
     );
     expect(failure(() => js(['Max', ['Complex', 'x', 1]]))).toMatch(
-      /Max with 1 operands/
+      /`Max` with 1 operands/
     );
   });
 });
@@ -245,10 +245,10 @@ describe('IR profile, batch G18: Apply of a literal over a list (CE-1344)', () =
   // Each name gives the interpreter's value.
   // prettier-ignore
   test.each([
-    ['a nested list (maps to the leaves: [[2, 2.3], [4, 5]])', ['Apply', ['Function', ['Add', 'k', 1], 'k'], ['List', ['List', 1, 'x'], ['List', 3, 4]]], /a list or a tuple argument of Apply/],
+    ['a nested list (maps to the leaves: [[2, 2.3], [4, 5]])', ['Apply', ['Function', ['Add', 'k', 1], 'k'], ['List', ['List', 1, 'x'], ['List', 3, 4]]], /a list or a tuple argument of `Apply`/],
     ['a tuple (atomic: an incompatible-type error)', ['Apply', ['Function', ['Add', 'k', 1], 'k'], ['Tuple', 1, 'x']], /of the static type error/],
     ['a list of points (a point is atomic: a list of errors)', ['Apply', ['Function', ['Add', 'k', 1], 'k'], ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /of the static type error/],
-    ['a list of booleans (maps: [False, True])', ['Apply', ['Function', ['Not', 'k'], 'k'], ['List', 'True', ['Less', 'x', 0]]], /a list or a tuple argument of Apply/],
+    ['a list of booleans (maps: [False, True])', ['Apply', ['Function', ['Not', 'k'], 'k'], ['List', 'True', ['Less', 'x', 0]]], /a list or a tuple argument of `Apply`/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });
@@ -324,9 +324,9 @@ describe('IR profile, batch G18: Map of a list of a constant length on GLSL', ()
   test.each([
     ['a list of run-time length', ['Sum', ['Map', W, 'D']], /it needs a stated length/],
     ['a Range of a run-time length', ['Sum', ['Map', W, ['Range', 1, 'n']]], /rangecount/],
-    ['a Range of real operands', ['Sum', ['Map', W, ['Range', 0.5, 3.7]]], /the region build/],
-    ['a Range of a real step', ['Sum', ['Map', W, ['Range', 1, 2, 0.25]]], /the region build/],
-    ['a Comprehension of two clauses', ['Sum', ['Comprehension', ['Multiply', 'k', 'j'], ['Element', 'k', 'L'], ['Element', 'j', 'L']]], /the region build/],
+    ['a Range of real operands', ['Sum', ['Map', W, ['Range', 0.5, 3.7]]], /the region `build`/],
+    ['a Range of a real step', ['Sum', ['Map', W, ['Range', 1, 2, 0.25]]], /the region `build`/],
+    ['a Comprehension of two clauses', ['Sum', ['Comprehension', ['Multiply', 'k', 'j'], ['Element', 'k', 'L'], ['Element', 'j', 'L']]], /the region `build`/],
     ['a draw', ['Map', ['Function', ['Add', 'k', ['Random']], 'k'], 'L'], /Random/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => glsl(json))).toMatch(cause);

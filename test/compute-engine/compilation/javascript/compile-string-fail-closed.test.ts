@@ -321,7 +321,7 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
         const r = compile(expr);
         expect(r.success).toBe(false);
         // The honest reason, naming the input — NOT "string-valued operands".
-        expect(r.error).toContain(`the input ag1 of type ${type}`);
+        expect(r.error).toContain(`the input \`ag1\` of type \`${type}\``);
         expect(r.error).not.toMatch(/string-valued operands/);
         expect(r.error).toMatch(/Could not compile/);
         // The interpreter's answer: the comparison stays inert.
@@ -339,7 +339,7 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
       const less = ce.box(['Less', 'ag1', 'ag2']);
       const r = compile(less);
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/Less of a tuple/);
+      expect(r.error).toMatch(/`Less` of a tuple/);
       expect(less.evaluate().operator).toBe('Less');
     });
   });
@@ -407,7 +407,7 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
       ]);
       const r = compile(expr, { constantFold: false });
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/IndexOf of a value that the interpreter may hold exactly/);
+      expect(r.error).toMatch(/`IndexOf` of a value that the interpreter may hold exactly/);
       expect(expr.evaluate().re).toBe(2);
     });
   });
@@ -480,7 +480,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     const f = ce.box(['Function', ['Equal', 'pt', ['Tuple', 0, 0]], 'pt']);
     const r = compile(f);
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/Equal of a tuple/);
+    expect(r.error).toMatch(/Equal` of a tuple/);
   });
 
   test('a tuple with a STRING component still declines', () => {
@@ -504,7 +504,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
       expect(r.success).toBe(false);
       // A tuple of a number and a string is a record (CE-1652), which
       // `Equal` does not read.
-      expect(r.error).toMatch(/Equal of record|NotEqual of record/);
+      expect(r.error).toMatch(/Equal` of `record|NotEqual of `record/);
       expect(expr.evaluate().toString()).toBe(expected);
     }
   });
@@ -526,7 +526,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
       const expr = ce.box([head, a, b] as any);
       const r = compile(expr, { constantFold: false });
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/elements of two types|Equal of a tuple/);
+      expect(r.error).toMatch(/elements of two types|Equal` of a tuple/);
       expect(expr.evaluate().toString()).toBe(interpreted);
     }
   );
@@ -537,7 +537,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     for (const head of ['Equal', 'NotEqual'] as const) {
       const r = compile(ce.box([head, 'bt1', 'bt2'] as any));
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/Equal of a tuple/);
+      expect(r.error).toMatch(/Equal` of a tuple/);
     }
   });
 
@@ -555,7 +555,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     ] as const) {
       const r = compile(ce.box(['Equal', a, b] as any));
       expect(r.success).toBe(false);
-      expect(r.error).toContain(`the input ${a} of type`);
+      expect(r.error).toContain(`the input \`${a}\` of type`);
     }
   });
 
@@ -633,7 +633,7 @@ describe('tier 2: scalar string equality lowers to exact content equality', () =
     ce.declare('dq', 'dictionary<integer>');
     const r = compile(ce.box(['Equal', 'dq', { str: 'a' }]));
     expect(r.success).toBe(false);
-    expect(r.error).toContain('the input dq of type dictionary<integer>');
+    expect(r.error).toContain('the input `dq` of type `dictionary<integer>`');
   });
 });
 
@@ -708,7 +708,7 @@ describe('tier 2: Characters / GraphemeClusters', () => {
     ce.declare('mq', 'string | number');
     const r = compile(ce.box(['Characters', 'mq']));
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/Characters of an operand that is not a string/);
+    expect(r.error).toMatch(/`Characters` of an operand that is not a string/);
   });
 });
 
@@ -760,7 +760,7 @@ describe('tier 2: StringJoin', () => {
     expect(r.success).toBe(false);
     if (ownGate)
       expect(r.error).toMatch(
-        /StringJoin of an operand that is not a list of strings/
+        /`StringJoin` of an operand that is not a list of strings/
       );
   });
 
@@ -799,7 +799,7 @@ describe('a wide index-slot union is not string evidence', () => {
       const r = compile(ce.box(json as any));
       expect(r.success).toBe(false);
       expect(r.error).toMatch(
-        /Less of string, integer|the input (sn|wq) of type/
+        /Less` of `string`, `integer|the input `(sn|wq)` of type/
       );
     }
     // The broadcast-route gate is untouched.
@@ -820,7 +820,7 @@ describe('a wide index-slot union is not string evidence', () => {
       const expr = ce.box(['Less', 'wq', 1]);
       const r = compile(expr);
       expect(r.success).toBe(false);
-      expect(r.error).toContain(`the input wq of type`);
+      expect(r.error).toContain(`the input \`wq\` of type`);
       // The interpreter's answer: an inert comparison, not a boolean.
       expect(expr.evaluate().operator).toBe('Less');
     }

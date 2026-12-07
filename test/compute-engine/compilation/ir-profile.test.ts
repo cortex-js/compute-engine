@@ -323,7 +323,7 @@ describe('a decline', () => {
   test('a vars name in a function, as a call, or of a list type declines', () => {
     for (const [json, vars, cause] of [
       [['Function', ['Add', 'a', 't'], 't'], { a: '2' }, /in a function/],
-      [['g', 'x'], { g: '((t) => t)' }, /a call of the vars name g/],
+      [['g', 'x'], { g: '((t) => t)' }, /a call of the vars name `g`/],
       [['Add', 'q', 1], { q: '$1' }, /not a source text/],
       // `$#0` is a placeholder of a spelling too (the length of a list).
       [['Add', 'q', 1], { q: "_['$#0']" }, /not a source text/],
@@ -1214,14 +1214,14 @@ describe('a user function that reads an input of the compilation', () => {
     e.assign('Q', step('P', 1));
     const o = outcome(box(['P', 'k'], e));
     expect('message' in o && o.message).toMatch(
-      /a recursive call of P, which reads the input n \(a function on a cycle of calls through another function reads no input\)/
+      /a recursive call of `P`, which reads the input `n` \(a function on a cycle of calls through another function reads no input\)/
     );
     // P reads n before the call of Q: the call of P in Q declines.
     e.assign('P', box(['Function', ['Add', 'n', ['Q', 'j']], 'j'], e));
     e.assign('Q', step('P', 1));
     const first = outcome(box(['P', 'k'], e));
     expect('message' in first && first.message).toMatch(
-      /P\(Add\(j, -1\)\): a recursive call of P, which reads the input n \(a function on a cycle of calls through another function reads no input\)/
+      /P\(Add\(j, -1\)\): a recursive call of `P`, which reads the input `n` \(a function on a cycle of calls through another function reads no input\)/
     );
   });
   test('a name that holds a value in a body is that value; a local of the name at the call leaves the body reading the input', () => {
@@ -1335,7 +1335,7 @@ describe('a recursive function with no declared result is a real scalar', () => 
       const o = outcome(box(json, e));
       expect('message' in o && o.message).toMatch(
         new RegExp(
-          `${name}\\(Add\\(n, -1\\)\\): a recursive call of ${name}, which has no declared result type`
+          `${name}\\(Add\\(n, -1\\)\\): a recursive call of \`${name}\`, which has no declared result type`
         )
       );
     }
@@ -1420,7 +1420,7 @@ describe('a recursive function with no declared result is a real scalar', () => 
   test('GLSL declines a recursive function', () => {
     const o = outcome(box(['s', 'x', 3], e), { to: 'glsl' });
     expect('message' in o && o.message).toMatch(
-      /a recursive function \(u\d+_s\) on glsl/
+      /a recursive function \(`u\d+_s`\) on glsl/
     );
   });
 });
@@ -1573,7 +1573,7 @@ describe('a name whose held value is an expression is that expression where it i
       ['Gn', 4],
     ])
       expect(failure(e, json)).toMatch(
-        /the value of Rn, which reads n, a local or a parameter here/
+        /the value of `Rn`, which reads n, a local or a parameter here/
       );
     againstInterpreter(
       e,
@@ -1609,7 +1609,7 @@ describe('a name whose held value is an expression is that expression where it i
         cause = String((x as { cause?: string }).cause);
       }
       expect(cause).toMatch(
-        /the value of Rw, which reads w of another binding/
+        /the value of `Rw`, which reads w of another binding/
       );
     }
     e.popScope();
@@ -1695,7 +1695,7 @@ describe('a name whose held value is an expression is that expression where it i
     const e = engine();
     e.declare('aa', { type: 'real', value: box(['Add', 'aa', 1], e) });
     expect(failure(e, ['Add', 'aa', 'x'])).toMatch(
-      /the value of aa, which reads aa again/
+      /the value of `aa`, which reads aa again/
     );
     e.declare('p1', 'real');
     e.declare('p2', { type: 'real', value: box(['Add', 'p1', 1], e) });
@@ -1703,7 +1703,7 @@ describe('a name whose held value is an expression is that expression where it i
     expect(failure(e, ['Add', 'p1', 'x'])).toMatch(/which reads p1 again/);
     e.declare('dr', { type: 'real', value: box(['Add', ['Random'], 1], e) });
     expect(failure(e, ['Add', 'dr', 'dr'])).toMatch(
-      /the value of dr, which has an effect/
+      /the value of `dr`, which has an effect/
     );
   });
 
@@ -1718,7 +1718,7 @@ describe('a name whose held value is an expression is that expression where it i
     // The host's text of cc is read where it is used: not the stored 5.
     for (const to of ['javascript', 'interval-js'])
       expect(failure(e, json, { to, vars: { cc: '_.cc' } })).toMatch(
-        /the value of Rc, which has an effect/
+        /the value of `Rc`, which has an effect/
       );
     for (const options of [{ symbolic: ['cc'] }, { inputs: { cc: 'real' } }]) {
       const r = outcome(box(json, e), options);
@@ -1734,7 +1734,7 @@ describe('a name whose held value is an expression is that expression where it i
     const e = engine();
     e.declare('Th', { type: 'integer', value: box(['Divide', 'x', 2], e) });
     expect(failure(e, ['Add', 'Th', 0])).toMatch(
-      /the value of Th, of another type than integer/
+      /the value of `Th`, of another type than `integer`/
     );
     e.declare('ke', {
       type: 'real',
@@ -1990,7 +1990,7 @@ describe('a list argument of a user function of scalar parameters: the function 
     }
     // Other targets compare no length: they decline.
     expect(message(['h', 'D', 'G'], { to: 'interval-js' })).toMatch(
-      /list arguments of h whose lengths are not one value/
+      /list arguments of `h` whose lengths are not one value/
     );
   });
 
@@ -2014,12 +2014,12 @@ describe('a list argument of a user function of scalar parameters: the function 
 
   // prettier-ignore
   test.each([
-    ['lists of two stated lengths (the interpreter: incompatible-dimensions)', ['h', ['List', 2, 4], ['List', 1, 2, 3]], /list arguments of h whose lengths are not one value/],
-    ['a nested list (the interpreter maps to the leaves)', ['f', ['List', ['List', 1.5, 2.25], ['List', 3.5, 'x']]], /a list argument of f that is not a flat list/],
-    ['a tuple, bound whole', ['twice', ['Tuple', 1.5, 'x']], /a list argument of twice \(the interpreter maps the function over the list\)/],
-    ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of twice \(the interpreter maps the function over the list\)/],
-    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of two that is not a scalar, a point, or a list of numbers, booleans or points/],
-    ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of rec/],
+    ['lists of two stated lengths (the interpreter: incompatible-dimensions)', ['h', ['List', 2, 4], ['List', 1, 2, 3]], /list arguments of `h` whose lengths are not one value/],
+    ['a nested list (the interpreter maps to the leaves)', ['f', ['List', ['List', 1.5, 2.25], ['List', 3.5, 'x']]], /a list argument of `f` that is not a flat list/],
+    ['a tuple, bound whole', ['twice', ['Tuple', 1.5, 'x']], /a list argument of `twice` \(the interpreter maps the function over the list\)/],
+    ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of `twice` \(the interpreter maps the function over the list\)/],
+    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of `two` that is not a scalar, a point, or a list of numbers, booleans or points/],
+    ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of `rec`/],
     ['a list of booleans bound whole (the interpreter: an error)', ['f', ['List', 'True', ['Less', 'x', 0]]], /a sub-expression of the static type error/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);
@@ -2191,8 +2191,8 @@ describe('a user function whose result is a list of elements of no stated type: 
 
   // prettier-ignore
   test.each([
-    ['a recursive function with an open list result', ['At', ['rl', 'x', 'y'], 1], /a recursive call of rl, a function with a list or tuple result/],
-    ['a declared settled result that the body contradicts', ['At', ['vd', 'x', 'y'], 1], /a body of vd that is not vector<real\^3>/],
+    ['a recursive function with an open list result', ['At', ['rl', 'x', 'y'], 1], /a recursive call of `rl`, a function with a list or tuple result/],
+    ['a declared settled result that the body contradicts', ['At', ['vd', 'x', 'y'], 1], /a body of `vd` that is not `vector<real\^3>`/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);
   });
@@ -2375,7 +2375,7 @@ describe('a user function of no stated result whose body is a list: the shape of
   test.each([
     ['a recursive function', ['At', ['rl', 'x', 'y'], 1], /arms of two types/],
     ['a body of two shapes', ['At', ['un', 'x'], 1], /arms of two types/],
-    ['a list of lists', ['At', ['nest', 'x'], 1], /a body of nest that is not a scalar, a point, or a list of numbers, booleans or points \(a result of no stated type\)/],
+    ['a list of lists', ['At', ['nest', 'x'], 1], /a body of `nest` that is not a scalar, a point, or a list of numbers, booleans or points \(a result of no stated type\)/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);
   });
@@ -2491,7 +2491,7 @@ describe('a lifted input: its type, the other modes and targets', () => {
     expect('message' in o && o.message).toMatch(/different definitions/);
     expect(() =>
       compileSlice(box(['B', 2], e), { target: 'javascript' })
-    ).toThrow(/a read with two types/);
+    ).toThrow(/`a` read with two types/);
     e.popScope();
   });
   test('in mode bigint a lifted input is exact at 10^20', () => {
@@ -2687,7 +2687,7 @@ describe('a library operator whose definition the host changed in place', () => 
       change(e.lookupDefinition('At')!.operator as never);
       const o = outcome(box(PROGRAM, e));
       expect('message' in o && o.message).toMatch(
-        /the definition of At has a `compile` handler that returns code text/
+        /the definition of `At` has a `compile` handler that returns code text/
       );
     }
   });
@@ -2712,7 +2712,7 @@ describe('a library operator whose definition the host changed in place', () => 
         () => '(-777)';
       const o = outcome(box(json, e));
       expect('message' in o && o.message).toMatch(
-        /the definition of Range has a `compile` handler that returns code text/
+        /the definition of `Range` has a `compile` handler that returns code text/
       );
     }
   });
@@ -2738,7 +2738,7 @@ describe('a library operator whose definition the host changed in place', () => 
     ).compile = () => '0';
     const h = outcome(box(json, e));
     expect('message' in h && h.message).toMatch(
-      /the definition of PointList has a `compile` handler that returns code text/
+      /the definition of `PointList` has a `compile` handler that returns code text/
     );
   });
   test('a reduction of a List that is not the library one declines, not its elements', () => {
@@ -2759,7 +2759,7 @@ describe('a library operator whose definition the host changed in place', () => 
       ).compile = () => '0';
       const o = outcome(box(json, host));
       expect('message' in o && o.message).toMatch(
-        /the definition of List has a `compile` handler that returns code text/
+        /the definition of `List` has a `compile` handler that returns code text/
       );
       // A user function named `List` is called: `Max(List(1, 2))` is
       // `Max(1 - 2)`, not the largest element.
@@ -2795,7 +2795,7 @@ describe('a library operator whose definition the host changed in place', () => 
         () => '(-777)';
       const o = outcome(box(json, e));
       expect('message' in o && o.message).toMatch(
-        /the definition of Range has a `compile` handler that returns code text/
+        /the definition of `Range` has a `compile` handler that returns code text/
       );
     }
   });
@@ -2883,7 +2883,7 @@ describe('a vars name that reads the inputs object, in a function body', () => {
       vars: { P: 'Math.PI', Q: '_.Q' },
     });
     expect('message' in o && o.message).toMatch(
-      /the vars name P in a function/
+      /the vars name `P` in a function/
     );
   });
 });
@@ -4326,7 +4326,7 @@ describe('equal sub-expressions written as separate nodes are lowered once', () 
     // prettier-ignore
     const json = ['Add', ['Sin', ['Multiply', 2, ['Foo', 'x']]], ['Sin', ['Multiply', 2, ['Foo', 'x']]]];
     const o = outcome(box(json));
-    expect('message' in o && o.message).toMatch(/Foo is an unknown operator/);
+    expect('message' in o && o.message).toMatch(/`Foo` is an unknown operator/);
   });
 });
 
@@ -4625,7 +4625,7 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
       }
       return undefined;
     };
-    expect(message(true)).toMatch(/Foo is an unknown operator/);
+    expect(message(true)).toMatch(/`Foo` is an unknown operator/);
     expect(message(true)).toBe(message(false));
   });
 
