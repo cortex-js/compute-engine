@@ -520,6 +520,8 @@ function commonRoots(
     const stats = { candidates: false, undecided: false };
     const found = findUnivariateRoots(source, x, 0, undefined, stats);
     const candidates = filterRootsByAssumptions(ce, found, x);
+    // An assumption on the unknown that is not decided at a root.
+    if (candidates === undefined) return 'undecided';
     if (partialRootListReason(source, x, found, stats) !== undefined)
       partialSources.add(source);
     if (
@@ -1096,10 +1098,16 @@ function solveReducedOperands(
               sideConditions.length > 0
             )
           : undefined;
-        if (realRoots !== undefined)
-          roots = filterRootsByAssumptions(ce, realRoots, names[0]);
-        else {
-          roots = filterRootsByAssumptions(ce, found, names[0]);
+        // An assumption on the unknown that is not decided at a root gives
+        // no answer (`filterRootsByAssumptions()`).
+        if (realRoots !== undefined) {
+          const kept = filterRootsByAssumptions(ce, realRoots, names[0]);
+          if (kept === undefined) return undefined;
+          roots = kept;
+        } else {
+          const kept = filterRootsByAssumptions(ce, found, names[0]);
+          if (kept === undefined) return undefined;
+          roots = kept;
           // A list that is only a part of the roots is not an answer
           // (`partialRootListReason()`): the unknown is in a function that
           // the root finder cannot invert and that is not periodic
@@ -1485,6 +1493,15 @@ export function solveOverDomain(
       : values.filter((v) =>
           passesSideConditions(sideConditions, { [unknown]: v.evaluate() })
         );
+  // The values that satisfy the side conditions and the assumptions on the
+  // unknown. An assumption that is not decided at a value that the side
+  // conditions keep gives no answer (`filterRootsByAssumptions()`).
+  const filterAssumedAndSide = (
+    values: ReadonlyArray<Expression>
+  ): Expression[] | undefined => {
+    const kept = filterRootsByAssumptions(ce, filterSide([...values]), unknown);
+    return kept === undefined ? undefined : [...kept];
+  };
 
   // `ceq` is the canonical equation/predicate. Classify it: an `Equal` (or a
   // bare numeric expression, read as `= 0`) is an equation and gets a
@@ -1570,7 +1587,7 @@ export function solveOverDomain(
       const inDomain = result.roots.filter((r) =>
         keepInDomain(ce, domain, unknown, r, condition)
       );
-      return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+      return filterAssumedAndSide(inDomain);
     }
     const stats = {
       candidates: false,
@@ -1668,7 +1685,7 @@ export function solveOverDomain(
       // Assumptions and the explicit domain restrict conjunctively: also drop
       // roots ruled out by an in-scope bound assumption on the unknown (e.g.
       // `assume(n > 3)` alongside `n ∈ -10..10`).
-      return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+      return filterAssumedAndSide(inDomain);
     }
 
     // The type-refined solve found no roots in the domain's element type. For
@@ -1704,7 +1721,7 @@ export function solveOverDomain(
           sideConditions.length > 0
         );
         if (inDomain === undefined) return undefined;
-        return filterSide([...filterRootsByAssumptions(ce, inDomain, unknown)]);
+        return filterAssumedAndSide(inDomain);
       }
     }
 
@@ -1808,7 +1825,7 @@ export function solveOverDomain(
   // the unknown, so the sweep above is unaffected. (Enumeration candidates are
   // concrete domain members, so an assumption like `n > 3` is usually already
   // implied by the domain — but not always, e.g. `n > 3` with `n ∈ 1..10`.)
-  return filterSide([...filterRootsByAssumptions(ce, results, unknown)]);
+  return filterAssumedAndSide(results);
 }
 
 /**
@@ -4189,7 +4206,9 @@ function alternativeRootFamilies(
     );
     if (result === undefined) return undefined;
     if (!result.periodic) {
-      others.push(...filterRootsByAssumptions(ce, found, x));
+      const kept = filterRootsByAssumptions(ce, found, x);
+      if (kept === undefined) return undefined;
+      others.push(...kept);
       continue;
     }
     families.push(...result.families);
@@ -5630,15 +5649,19 @@ function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
 }
 
 /**
- * Drop roots that a stored assumption definitely rules out.
+ * The roots of `roots` that satisfy the assumptions in effect on `unknown`,
+ * or `undefined` when this is not decided: there is then no answer.
  *
  * For each assumption in the current context whose ONLY free symbol is
  * `unknown` and whose operator is a filterable constraint (inequality,
- * disequality, or set membership), substitute each root and evaluate; a root is
- * dropped ONLY on a definite `False`. `True` and undecidable (anything that does
- * not reduce to `False`) keep the root — the same conservative Kleene posture as
- * `keepInDomain`/`validateRoots`, so an undecidable bound (e.g. a symbolic root
- * whose sign the engine cannot settle) never silently loses a valid solution.
+ * disequality, or set membership), each root is substituted and the
+ * assumption is evaluated. A root at which an assumption is `False` is
+ * removed. A root at which each assumption is `True` is kept. When an
+ * assumption is not decided at a root that no assumption removes, the result
+ * is `undefined`: the root is not kept, because it can be outside the
+ * assumption (`x > 0` and the root `-√a` of `x² = a`), and it is not removed,
+ * because it can be a solution (`x > 0` and the root `√a`). This is the
+ * posture of `polynomialRootsInDomain()` for a guarded root.
  *
  * Assumptions mentioning any other free symbol are skipped: substituting the
  * root would leave them symbolic (undecidable), so they can never decide a drop.
@@ -5651,18 +5674,22 @@ export function filterRootsByAssumptions(
   ce: ComputeEngine,
   roots: ReadonlyArray<Expression>,
   unknown: string
-): ReadonlyArray<Expression> {
+): ReadonlyArray<Expression> | undefined {
   const relevant = unknownAssumptions(ce, unknown);
   if (relevant.length === 0) return roots;
 
-  return roots.filter((root) => {
+  const kept: Expression[] = [];
+  let undecided = false;
+  for (const root of roots) {
     const value = root.evaluate();
-    for (const a of relevant) {
-      const v = a.subs({ [unknown]: value }).evaluate();
-      if (sym(v) === 'False') return false; // definite contradiction → drop
-    }
-    return true;
-  });
+    const verdicts = relevant.map((a) =>
+      sym(a.subs({ [unknown]: value }).evaluate())
+    );
+    if (verdicts.includes('False')) continue;
+    if (verdicts.some((v) => v !== 'True')) undecided = true;
+    else kept.push(root);
+  }
+  return undecided ? undefined : kept;
 }
 
 /**

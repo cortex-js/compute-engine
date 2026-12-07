@@ -1531,17 +1531,53 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     ).toEqual([-4, 4]);
   });
 
-  test('symbolic/parametric root kept when the bound is undecidable', () => {
-    // x^2 = a → {±√a}. With `x > 0` we test `-√a < 0` / `√a < 0`; even with
-    // `a > 0` the engine does not settle the sign of `√a`, so BOTH roots are
-    // undecidable → conservatively kept (never silently drop a valid solution).
+  test('a bound that is not decided at a root gives no answer', () => {
+    // x^2 = a → {±√a}. With `x > 0` the filter tests `√a < 0` and
+    // `-√a < 0` (the stored form of `x > 0` is `-x < 0`). Neither is decided
+    // even with `a > 0` (CE-2559). A root that is not decided is neither
+    // kept (`-√a` is never positive) nor removed (`√a` can be a solution):
+    // there is no answer.
     const e = new ComputeEngine();
     e.assume(e.parse('a > 0'));
     e.assume(e.parse('x > 0'));
-    const m = e.parse('x^2 = a').solve('x') as Expression[];
-    expect(m.map((x) => x.toString()).sort()).toEqual(
-      ['-sqrt(a)', 'sqrt(a)'].sort()
-    );
+    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+  });
+
+  test('CE-2551: with x > 0, -√a is not a solution of x^2 = a', () => {
+    const e = new ComputeEngine();
+    e.declare('x', 'real');
+    e.assume(e.parse('x > 0'));
+    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+    expect(e.parse('x^2 + x + a = 0').solve('x')).toBeNull();
+    // The `Solve` operator stays unevaluated.
+    const r = e.box(['Solve', ['Equal', ['Power', 'x', 2], 'a'], 'x']);
+    expect(r.evaluate().operator).toBe('Solve');
+    // Over the real numbers, as before.
+    expect(
+      e
+        .box([
+          'Solve',
+          ['Equal', ['Power', 'x', 2], 'a'],
+          ['Element', 'x', 'RealNumbers'],
+        ])
+        .evaluate().operator
+    ).toBe('Solve');
+    // A root at which the bound is decided is still kept or removed.
+    expect(e.parse('x^2 = 4').solve('x')!.map(String)).toEqual(['2']);
+  });
+
+  test('CE-2551: an undeclared unknown with x > 0', () => {
+    const e = new ComputeEngine();
+    e.assume(e.parse('x > 0'));
+    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+  });
+
+  test('CE-2551: two bounds, each decided at each root', () => {
+    // `x > 0` removes `-2`, and `x ≠ 5` is `True` at `2`.
+    const e = new ComputeEngine();
+    e.assume(e.parse('x > 0'));
+    e.assume(e.parse('x \\ne 5'));
+    expect(e.parse('x^2 = 4').solve('x')!.map(String)).toEqual(['2']);
   });
 
   test('popScope restores unfiltered behavior', () => {

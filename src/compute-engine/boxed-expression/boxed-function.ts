@@ -7544,10 +7544,9 @@ export class BoxedFunction
     if (this.operator === 'Congruent') {
       const congruenceRoots = solveCongruence(this.engine, this, varNames[0]);
       if (congruenceRoots !== undefined)
-        return filterRootsByAssumptions(
-          this.engine,
-          congruenceRoots,
-          varNames[0]
+        return (
+          filterRootsByAssumptions(this.engine, congruenceRoots, varNames[0]) ??
+          null
         );
     }
 
@@ -7574,7 +7573,9 @@ export class BoxedFunction
         false
       );
       if (realRoots !== undefined)
-        return filterRootsByAssumptions(this.engine, realRoots, varNames[0]);
+        return (
+          filterRootsByAssumptions(this.engine, realRoots, varNames[0]) ?? null
+        );
     }
     if (partialRootListReason(this, varNames[0], roots, stats) !== undefined)
       return null;
@@ -7583,7 +7584,9 @@ export class BoxedFunction
     // root of `n^2 = 16`. Applied at this OUTER boundary (not inside the
     // recursive `findUnivariateRoots`, which re-enters with substituted
     // variables) so both `expr.solve('n')` and the `Solve` operator benefit.
+    // An assumption that is not decided at a root gives no answer: `null`.
     const kept = filterRootsByAssumptions(this.engine, roots, varNames[0]);
+    if (kept === undefined) return null;
     // One root of each family of a periodic equation: `sin(x) = -1` gives
     // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
     if (kept.length > 0)

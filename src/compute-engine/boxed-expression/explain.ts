@@ -191,6 +191,17 @@ function explainSolveUnivariate(
     : undefined;
   if (realRoots !== undefined) {
     const solutions = filterRootsByAssumptions(ce, realRoots, x);
+    // An assumption on the unknown that is not decided at a root: `solve()`
+    // returns `null`
+    if (solutions === undefined)
+      return incompleteSolveExplanation(
+        ce,
+        initial,
+        x,
+        trace,
+        'undecided',
+        verbosity
+      );
     if (solutions.length > 0)
       trace.push({
         value: rootsAsEquations(ce, x, solutions),
@@ -207,7 +218,17 @@ function explainSolveUnivariate(
   const reason = partialRootListReason(canonical, x, roots, stats);
   if (reason !== undefined)
     return incompleteSolveExplanation(ce, initial, x, trace, reason, verbosity);
-  let filtered = filterRootsByAssumptions(ce, roots, x);
+  const decided = filterRootsByAssumptions(ce, roots, x);
+  if (decided === undefined)
+    return incompleteSolveExplanation(
+      ce,
+      initial,
+      x,
+      trace,
+      'undecided',
+      verbosity
+    );
+  let filtered = decided;
 
   if (filtered.length < roots.length) {
     const dropped = roots.filter((r) => !filtered.some((f) => f.isSame(r)));
@@ -375,7 +396,8 @@ function systemSolutionToExpression(
  * is not an answer: a factor of a product gave no root and is not shown to
  * have none (`'solve.incomplete-factor'`), or the unknown is in a function
  * that the root finder cannot invert (`'solve.incomplete-non-invertible'`),
- * or a check did not decide whether a candidate is a root
+ * or a check did not decide whether a candidate is a root, or an assumption
+ * on the unknown is not decided at a root (`filterRootsByAssumptions()`)
  * (`'solve.incomplete-undecided'`),
  * or the root finder gave no root and cannot show that there is none
  * (`'solve.incomplete-no-roots'`, see `emptyRootsAnswer()`).
@@ -446,7 +468,17 @@ function explainSolveOr(
         reason,
         verbosity
       );
-    let filtered = filterRootsByAssumptions(ce, roots, x);
+    const decided = filterRootsByAssumptions(ce, roots, x);
+    if (decided === undefined)
+      return incompleteSolveExplanation(
+        ce,
+        canonical,
+        x,
+        trace,
+        'undecided',
+        verbosity
+      );
+    let filtered = decided;
     if (filtered.length < roots.length) {
       const dropped = roots.filter((r) => !filtered.some((f) => f.isSame(r)));
       trace.push({

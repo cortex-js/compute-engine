@@ -110,6 +110,14 @@
 
 ### Resolved Issues
 
+- **An assumption on the unknown no longer keeps a root that can violate it**
+  (CE-2551). With `x > 0` assumed, `ce.parse('x^2 = a').solve('x')` gave
+  `[sqrt(a), -sqrt(a)]`, and `-sqrt(a)` is never positive. A root is kept only
+  when each assumption on the unknown is true at the root, and removed when one
+  is false. When an assumption is not decided at a root, there is no answer:
+  `solve()` returns `null`, and `["Solve", …]` stays unevaluated. `x^2 = 4`
+  still gives `[2]`.
+
 - **A capture of a `match` case keeps its value when a function returns the
   case** (CE-2547). The pattern `k` of a case binds `k` in its guard and its
   body, but when a function with a parameter `k` returned the case (held, or

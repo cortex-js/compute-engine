@@ -122,8 +122,9 @@ describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
     // set the sign channel was invisible to it.
     ce.assume(ce.parse('a > 0'));
     ce.assume(ce.parse('x > 0'));
-    const roots = (ce.parse('x^2 = a').solve('x') ?? []).map(String).sort();
-    expect(roots).toEqual(['-sqrt(a)', 'sqrt(a)'].sort());
+    // The roots `±√a` pass the type filter and reach the assumption filter,
+    // which cannot decide `x > 0` at them (CE-2559): no answer (CE-2551).
+    expect(ce.parse('x^2 = a').solve('x')).toBeNull();
     expect(ce.box(['Sqrt', 'a']).type.toString()).toBe('number');
   });
 });
