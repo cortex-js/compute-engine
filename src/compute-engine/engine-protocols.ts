@@ -3885,7 +3885,12 @@ function groundedImplementationLiteral(
    * of it. */
   const typeSlot = (node: Expression): number | undefined => {
     if (isFunction(node, 'Typed') && node.nops === 2) return 1;
-    if (isFunction(node, 'Declare') && node.nops >= 2) return 1;
+    if (
+      isFunction(node, 'Declare') &&
+      node.nops >= 2 &&
+      typeTextOf(node.ops[1]) !== undefined
+    )
+      return 1;
     return undefined;
   };
 

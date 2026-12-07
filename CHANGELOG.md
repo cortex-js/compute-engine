@@ -66,6 +66,12 @@
 
 ### Resolved Issues
 
+- **In Epsil, a local annotated with `Self` in the initializer of another local
+  of a conformance member no longer makes the call an error** (CE-2473). In
+  `type real is Sized { function size(self: real) -> string { let b = if (true) { let s: Self = self; s } else { self }; "ok" } }`,
+  `size(1.5)` gave the error `invalid-type-declaration` (`Unknown type "Self"`).
+  It now gives `"ok"`, as when `let s: Self = self` is directly in the body.
+
 - **A string numeral in a base that is not an integer from 2 to 36 is an
   `invalid-base` error** (CE-2524). `"12"_{99}` in LaTeX gave
   `["Baseform", "'12'", ["Error", ["ErrorCode", "'invalid-base'", "'99'"]]]`,
