@@ -101,6 +101,25 @@
   boolean clauses with no `True` clause now compiles too, and gives `NaN`
   where no clause holds (the interpreter gives `Missing`).
 
+- **`Integrate` of `Boole(condition)` times a polynomial over a box is exact**
+  (#703, contributed by [enumeratio](https://github.com/enumeratio)). The region
+  is reduced to iterated bounds by a cylindrical decomposition of polynomial
+  inequalities of degree at most 2 in the inner variable, joined by `And`,
+  `Or` and `Not`, and each piece is integrated in closed form. The area of two
+  overlapping discs, `Integrate(Boole(x^2 + y^2 < 1 && (x - 1)^2 + y^2 < 2), x,
+  y)` over the plane, is `π - 1`, and their union is `1 + 2π`; the annulus
+  `∫∫ x^2 Boole(1 < x^2 + y^2 < 2)` is `3π/4`; the length of `x^2 < 2` is
+  `2√2`. They were left unevaluated, and `.N()` gave a quadrature estimate
+  with an error bar. A radicand of degree 2 gives `π` and `asin`, and a
+  hyperbola gives a logarithm. The nested form that `\int\int` parses to is
+  the same integral, and a decimal literal in the integrand or a bound gives a
+  float. A region outside the class stays unevaluated, and no part of it is
+  answered alone: an inner degree above 2, an inner coefficient that depends
+  on `x`, an equality, a condition that is not a polynomial, critical values
+  that are not rational, quadratic or even-quartic roots, a region that
+  reaches infinity. Compiled code is as before: an integral of a `Boole` does
+  not compile.
+
 ### Behavior Changes
 
 - **A closing delimiter command that no enclosure opened gives the same error
