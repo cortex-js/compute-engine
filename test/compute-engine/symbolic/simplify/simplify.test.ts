@@ -648,7 +648,7 @@ describe('Rules: Ln', () => {
   test('e^{ln(x)/3} = x^{1/3}', () =>
     checkSimplify('e^{\\ln(x)/3}', 'x^{1/3}'));
   test('ln(e^x*y) = x+ln(y)', () => checkSimplify('\\ln(e^x*y)', 'x+\\ln(y)'));
-  test.skip('ln((x+1)/e^{2x}) = ln(x+1)-2x -- canonicalization expands (x+1)/e^{2x} before log rules can fire', () =>
+  test('ln((x+1)/e^{2x}) = ln(x+1)-2x', () =>
     checkSimplify('\\ln((x+1)/e^{2x})', '\\ln(x+1)-2x'));
 });
 

@@ -10,6 +10,18 @@ import { CancellationError } from '../../src/common/interruptible';
 // of section 4.4 and the tests of W5.
 
 /** The route of each statement, with the code of its decline. */
+/** An engine whose `print(...)` writes to `lines`, not to the test output. */
+function printingEngine(lines: string[]): ComputeEngine {
+  const ce = new ComputeEngine();
+  ce.effects = {
+    console: {
+      log: (line) => void lines.push(line),
+      readLine: () => undefined,
+    },
+  };
+  return ce;
+}
+
 const routesOf = (r: ExecuteEpsilResult) =>
   r.statements.map((s) =>
     s.declined === undefined ? s.route : `${s.route}:${s.declined.code}`
@@ -321,9 +333,11 @@ describe('EXECUTE EPSIL COMPILE — the fallback to the interpreter', () => {
     expect(z.value.isExact).toBe(false);
     expect(Math.abs(z.value.im - 2 * Math.sqrt(3))).toBeLessThan(1e-12);
     // The value of an interpreted statement.
-    const l = executeEpsil(new ComputeEngine(), 'do { print(1); ln(2) }', {
+    const printed: string[] = [];
+    const l = executeEpsil(printingEngine(printed), 'do { print(1); ln(2) }', {
       mode: 'compile',
     });
+    expect(printed).toEqual(['1']);
     expect(l.value.isExact).toBe(false);
     expect(Math.abs(l.value.re - Math.log(2))).toBeLessThan(1e-12);
   });
@@ -521,9 +535,11 @@ describe('EXECUTE EPSIL COMPILE — the fallback to the interpreter', () => {
   });
 
   test('effects run in the interpreter', () => {
-    const r = executeEpsil(new ComputeEngine(), 'let a = 1\nprint(a)\na', {
+    const printed: string[] = [];
+    const r = executeEpsil(printingEngine(printed), 'let a = 1\nprint(a)\na', {
       mode: 'compile',
     });
+    expect(printed).toEqual(['1']);
     expect(routesOf(r)[1]).toMatch(/^interpreted:/);
     expect(r.value.toString()).toBe('1');
   });
