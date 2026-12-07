@@ -1162,12 +1162,26 @@ export class Parser {
 
   /** Collect any lexical diagnostics carried by a token. A lexical
    * `closing-bracket-expected` is an unclosed `\(` hole of a string: the
-   * fixits of the parser do not apply to it, and the token then gets none. */
+   * fixits of the parser do not apply to it, and the string then gets none.
+   * The diagnostic of the hole names its `\(`; when the string is closed
+   * (`"n = \(n"`) and the brackets inside the hole are balanced, its fixit
+   * inserts the `)` at the end of the hole (one `)` would not close
+   * `"\(f(x"`). */
   private harvest(token: Token): void {
     const diagnostics = token.diagnostics;
     if (!diagnostics) return;
     const openHole = diagnostics.some(
       (m) => Array.isArray(m) && m[0] === 'closing-bracket-expected'
+    );
+    const hole = openHole
+      ? (token.parts ?? []).find(
+          (part): part is { start: number; end: number } =>
+            typeof part !== 'string' && this.source[part.end] !== ')'
+        )
+      : undefined;
+    const stringClosed = !diagnostics.some(
+      (m) =>
+        Array.isArray(m) && m[0] === 'string-literal-closing-delimiter-expected'
     );
     for (const message of diagnostics) {
       const diagnostic: ParsingDiagnostic = {
@@ -1175,6 +1189,25 @@ export class Parser {
         message,
         range: [this.baseOffset + token.start, this.baseOffset + token.end],
       };
+      if (
+        hole !== undefined &&
+        Array.isArray(message) &&
+        message[0] === 'closing-bracket-expected'
+      ) {
+        diagnostic.range = [
+          this.baseOffset + hole.start - 2,
+          this.baseOffset + hole.start,
+        ];
+        let depth = 0;
+        for (const ch of this.source.slice(hole.start, hole.end)) {
+          if (ch === '(') depth += 1;
+          else if (ch === ')') depth -= 1;
+        }
+        if (stringClosed && depth === 0)
+          diagnostic.fixits = [
+            [this.baseOffset + hole.end, this.baseOffset + hole.end, ')'],
+          ];
+      }
       if (
         !openHole &&
         Array.isArray(message) &&

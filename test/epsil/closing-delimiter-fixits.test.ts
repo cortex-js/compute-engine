@@ -66,8 +66,7 @@ describe('EPSIL FIXIT — unclosed string', () => {
   });
 
   test.each([
-    // The insertion of `"` or `)` would leave the hole open.
-    'let s = "\\(x + 1"',
+    // One `)` would leave the hole open.
     'let s = "\\(f(x + 1"',
     // The insertion of `"` would be the escape `\"`.
     'let s = "C:\\',

@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **Epsil: a string interpolation without its `)` gives one error, on its `\(`,**
+  where it gave two or three: `"n = \(n"` gave "Expected `)`", an unclosed
+  string and an unexpected `"`, because the hole ran over the closing quote.
+  The hole now ends before the last `"` of the line, and the fixit inserts the
+  `)` when the brackets inside the hole are balanced.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes

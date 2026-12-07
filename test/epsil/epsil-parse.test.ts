@@ -1033,19 +1033,11 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
             closing-bracket-expected,
             ),
           ],
-          [
-            string-literal-closing-delimiter-expected,
-            ",
-          ],
-          [
-            string-literal-opening-delimiter-expected,
-            ",
-          ],
         ],
       ]
     `);
-    // `+` in the interpolation is now a prefix operator; its operand is the
-    // (unterminated) closing `"`, which yields the string-delimiter diagnostics.
+    // `+` in the interpolation is a prefix operator with no operand: the
+    // closing `"` ends the hole and the string.
     expect(invalidEpsil('"start \\(+"')).toMatchInlineSnapshot(`
       [
         Error,
@@ -1056,12 +1048,7 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
             ),
           ],
           [
-            string-literal-closing-delimiter-expected,
-            ",
-          ],
-          [
-            string-literal-opening-delimiter-expected,
-            ",
+            expression-expected,
           ],
         ],
       ]
@@ -1076,14 +1063,6 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
             closing-bracket-expected,
             ),
           ],
-          [
-            string-literal-closing-delimiter-expected,
-            ",
-          ],
-          [
-            unexpected-symbol,
-            ",
-          ],
         ],
       ]
     `);
@@ -1095,14 +1074,6 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
           [
             closing-bracket-expected,
             ),
-          ],
-          [
-            string-literal-closing-delimiter-expected,
-            ",
-          ],
-          [
-            unexpected-symbol,
-            ",
           ],
         ],
       ]

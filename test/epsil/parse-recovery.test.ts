@@ -194,3 +194,24 @@ describe('EPSIL RECOVERY — a missing `=` or `in`', () => {
     ]);
   });
 });
+
+describe('EPSIL RECOVERY — an interpolation without its `)`', () => {
+  test.each([
+    ['let n = 3\n"n = \\(n"', 'let n = 3\n"n = \\(n)"'],
+    ['let s = "x \\(1) y \\(2"', 'let s = "x \\(1) y \\(2)"'],
+    ['let s = "\\(x + 1"', 'let s = "\\(x + 1)"'],
+  ])('%j', (source, result) => {
+    expect(diagnosticsOf(source)).toEqual([
+      ['closing-bracket-expected', '\\('],
+    ]);
+    expect(fixed(source)).toBe(result);
+    expect(diagnosticsOf(result)).toEqual([]);
+  });
+
+  test('a string that the line ends keeps its own error', () => {
+    expect(diagnosticsOf('let s = "n = \\(n\nlet t = 2')).toEqual([
+      ['closing-bracket-expected', '\\('],
+      ['string-literal-closing-delimiter-expected', '"n = \\(n'],
+    ]);
+  });
+});
