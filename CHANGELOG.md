@@ -53,6 +53,14 @@
   `incompatible-type`, without reading the source at `range` or the description
   in the message.
 
+- **The global slot carries `mapsEveryOperand`** (CE-2542). A page that loads
+  the Compute Engine with a `<script>` tag, or a component that finds the
+  engine through `globalThis[Symbol.for("io.cortexjs.compute-engine")]`, can
+  now ask whether an operator maps over every collection operand:
+  `global.mapsEveryOperand(ce.lookupDefinition("Sin").operator)` is `true`.
+  The function reads a field of the definition, so it works on a definition
+  made by another copy of the bundle. `ComputeEngineGlobal` has the new member.
+
 ### Behavior Changes
 
 - **A closing delimiter command that no enclosure opened gives the same error
