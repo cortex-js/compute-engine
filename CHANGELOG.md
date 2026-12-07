@@ -55,6 +55,13 @@
 
 ### Behavior Changes
 
+- **A closing delimiter command that no enclosure opened gives the same error
+  as a bare `)`** (CE-2534). This applies to `\rparen`, `\rbrack`, `\rbrace`,
+  `\rangle`, `\rceil` and the other closing commands. `x\rparen` was
+  `InvisibleOperator(x, Error("unexpected-command"))`; it is now `x` followed
+  by the error `unexpected-delimiter`. In a braced group, `{x\rparen}` now
+  gives the error `expected-closing-delimiter`.
+
 - **A function with no effect specifier that changes a variable outside it or
   makes an assumption is the error `scope-not-declared`** (CE-2520), not
   `incompatible-type`. The payload is the name of the function. In Epsil,
@@ -94,6 +101,12 @@
   of all its values (`let opts: dictionary<number | string> = …`).
 
 ### Resolved Issues
+
+- **A half-open interval at the end of a tuple or a list reads back**
+  (CE-2534). `(\lbrack0, 1\rparen,\lbrack0, 1\rparen)`, the LaTeX of
+  `["Tuple", ["Interval", 0, ["Open", 1]], ["Interval", 0, ["Open", 1]]]`,
+  was the error `unexpected-delimiter`; it is now that tuple. The same
+  applies to `[2, \lparen0, 1\rbrack]`.
 
 - **The type `range` can match a list type with a fixed length** (CE-2528).
   `ce.type('range').couldMatch('list<integer^3>')` was `false`, although

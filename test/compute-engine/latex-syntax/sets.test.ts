@@ -728,6 +728,45 @@ describe('RANGE AND INTERVAL SERIALIZATION', () => {
       expect(expr1.json[0]).toBe('Interval');
     }
   });
+
+  // CE-2534: a half-open interval that ends just before the closing delimiter
+  // of a tuple or a list. The interval entry with the other closing spelling
+  // (`\lbrack … )`) must not read `\rparen` as an error in its body and take
+  // the `)` of the tuple.
+  it('should round-trip a half-open interval at the end of a tuple or list', () => {
+    const closedOpen = ['Interval', 0, ['Open', 1]];
+    const openClosed = ['Interval', ['Open', 0], 1];
+    for (const expr of [
+      ['Tuple', closedOpen, closedOpen],
+      ['Tuple', 2, closedOpen],
+      ['Tuple', openClosed, openClosed],
+      ['List', closedOpen, closedOpen],
+      ['List', 2, openClosed],
+    ]) {
+      const boxed = ce.expr(expr as any);
+      expect(ce.parse(boxed.latex).isSame(boxed)).toBe(true);
+    }
+    expect(ce.expr(['Tuple', closedOpen, closedOpen]).latex).toBe(
+      '(\\lbrack0, 1\\rparen,\\lbrack0, 1\\rparen)'
+    );
+  });
+
+  it('should read a stray closing delimiter command as a stray `)`', () => {
+    expect(parse('x\\rparen').json).toMatchInlineSnapshot(`
+      [
+        Sequence,
+        x,
+        [
+          Error,
+          'unexpected-delimiter',
+          [
+            LatexString,
+            '\\rparen',
+          ],
+        ],
+      ]
+    `);
+  });
 });
 
 describe('SET BUILDER NOTATION', () => {

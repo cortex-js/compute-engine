@@ -864,6 +864,19 @@ const BAR_DELIMITER_COMMANDS = new Set<string>([
 ]);
 
 /**
+ * The closing delimiter commands: `\rparen`, `\rbrack`, `\rbrace`, `\}`,
+ * `\rangle`, ... A bare `)` or `]` that no enclosure claimed stops the
+ * expression parse, so that `parseEnclosure()` can try the next matchfix
+ * entry. These spellings must behave the same, so `parsePrimary()` does not
+ * gobble them as an unknown command. Otherwise, the entry for `\lbrack … )`
+ * reads `\lbrack0, 1\rparen)` with `\rparen` as an error in its body, and
+ * takes the `)` of the enclosing parenthesis.
+ */
+const CLOSE_DELIMITER_COMMANDS = new Set<string>(
+  Object.values(CLOSE_DELIMITER).filter((tok) => tok.startsWith('\\'))
+);
+
+/**
  * True for the value of a bracketed group that is a collection: a list
  * (`[1,2]`), a comprehension (`[u+1 \operatorname{for} u = L]`) or a range
  * (`[1...5]`). `parseBrackets()` returns a comprehension or a range as is, not
@@ -7688,7 +7701,8 @@ export class _Parser implements Parser {
       if (
         result === null &&
         this.peek.startsWith('\\') &&
-        !BAR_DELIMITER_COMMANDS.has(this.peek)
+        !BAR_DELIMITER_COMMANDS.has(this.peek) &&
+        !CLOSE_DELIMITER_COMMANDS.has(this.peek)
       ) {
         // Tolerate a stray bare `\` at end of input (e.g. Desmos trailing `\`).
         // Some sources emit a trailing `\` that the tokenizer surfaces as a
