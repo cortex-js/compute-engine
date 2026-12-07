@@ -46,6 +46,14 @@
 
 ### Resolved Issues
 
+- **Epsil: a declaration whose value has a type error gets one diagnostic**
+  (CE-2468). `let n: string = "a" * 2` gave the error "expected `number`, got
+  `string`" on `"a"`, and a second error on the statement that showed the
+  internal form of the first: "The value `error(ErrorCode(…` of type `error` is
+  not compatible with the declared type `string`". The second error is no longer
+  given: the value has no type to compare with the declared type until its own
+  error is corrected.
+
 - **The messages about mutable arrays and colours write their types between
   backticks too** (`array<integer<0..255>>`, `real<0..1>`, `sampler2D`), as the
   other messages do since 0.213.0.

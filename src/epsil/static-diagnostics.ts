@@ -3261,6 +3261,12 @@ function declaredTypeMismatch(
   if (value === undefined) return undefined;
   // A deferred value (`holdUntil`) is not this pass's to judge.
   if (attributes.get('holdUntil') !== undefined) return undefined;
+  // A value that holds an `Error` node (`let n: string = "a" * 2`) has no
+  // type to compare with the declaration until that error is corrected: its
+  // static type is the type of the error, or of an expression built around
+  // it. The error is reported at its own site, and a second diagnostic here
+  // would show the internal form of the error.
+  if (!value.isValid) return undefined;
 
   let declared: ReturnType<ComputeEngine['type']>;
   try {

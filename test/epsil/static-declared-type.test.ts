@@ -94,6 +94,26 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — unproven stays silent', () => {
     expect(value.re).toBe(4);
   });
 
+  test('a value that holds an error gets the diagnostic of the error alone (CE-2468)', () => {
+    // The value has no type to compare with the declaration until its own
+    // error is corrected, so the declared-type check is left out.
+    const diagnosticsOf = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics;
+    expect(staticErrors('let n: string = "a" * 2')).toEqual([
+      'expected `number`, got `string` at `a`',
+    ]);
+    expect(
+      diagnosticsOf('let n: string = "a" + "b"').map((d) => d.message[0])
+    ).toEqual(['add-of-strings']);
+    // An error in an element: the list type is not the declaration's
+    // business either.
+    expect(staticErrors('let n: string = [1, "a" * 2]')).toEqual([
+      'expected `number`, got `string` at `a`',
+    ]);
+    // The same list without the error is still reported.
+    expect(staticErrors('let n: string = [1, 2]')).toHaveLength(1);
+  });
+
   test('a declaration without an annotation is skipped', () => {
     expect(staticErrors('let z = 42\nz')).toHaveLength(0);
     // Reserving a typed slot without reading it is valid.
