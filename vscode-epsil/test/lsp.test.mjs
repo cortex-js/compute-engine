@@ -255,7 +255,7 @@ await scenario('user-defined callee', undefined, async (c) => {
   const [first] = diagnostics;
   check(
     'a wrong call to a local function is reported, headline only',
-    first?.message.includes('a required argument is missing') === true &&
+    first?.message.includes('A required argument is missing') === true &&
       !first.message.includes('note:') &&
       !first.message.includes('has signature'),
     JSON.stringify(diagnostics)
@@ -423,7 +423,7 @@ await scenario('fixit diagnostic', undefined, async (c) => {
   );
   check(
     'and carries the explanation as its message',
-    diagnostics[0]?.message.includes('use the mapsto arrow "=>"') === true,
+    diagnostics[0]?.message.includes('use the arrow `=>`') === true,
     JSON.stringify(diagnostics[0]?.message)
   );
 
