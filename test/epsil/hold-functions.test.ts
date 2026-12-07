@@ -2122,6 +2122,42 @@ describe('hold: a caller local below a node that is not a read', () => {
     expect(
       value(`${H}function f(n) { id(Expand(Sum(k, (k, 1, n)))) }; f(3)`)
     ).toEqual(ERR('n'));
+    // CE-2523: a bound of the clause of an index reads the enclosing name,
+    // also when it is the name of the index, in each spelling of the clause.
+    for (const sum of [
+      'Sum(k, (k, 1, k))',
+      'Sum(k, k, 1, k)',
+      'Product(k, (k, 1, k))',
+      'Sum(k, Element(k, [1, k]))',
+      'Integrate(k, k, 0, k)',
+    ])
+      expect(value(`${H}function f(k) { id(Expand(${sum})) }; f(3)`)).toEqual(
+        ERR('k')
+      );
+    // The order of an order pair of `D` reads the enclosing scope.
+    expect(
+      value(`${H}function f(p) { id(Expand(D(p*x^3, [x, p]))) }; f(2)`)
+    ).toEqual(ERR('p'));
+  });
+
+  test('an index hides the name where it is in scope (CE-2523)', () => {
+    const { value } = fresh();
+    expect(
+      value(`${H}function f(k) { id(Expand(Sum(k, (k, 1, 3)))) }; f(10)`)
+    ).toEqual(['Sum', 'k', ['Limits', 'k', 1, 3]]);
+    expect(
+      value(`${H}function f(k) { id(Expand(Sum(k, k, 1, 3))) }; f(10)`)
+    ).toEqual(['Sum', 'k', ['Limits', 'k', 1, 3]]);
+    // An index is in scope in the bounds of the other clauses.
+    expect(
+      value(
+        `${H}function f(k) { id(Expand(Sum(j, (j, 1, k), (k, 1, 3)))) }; f(10)`
+      )
+    ).toEqual(['Sum', 'j', ['Limits', 'j', 1, 'k'], ['Limits', 'k', 1, 3]]);
+    // The variable of an order pair of `D`.
+    expect(
+      value(`${H}function f(x) { id(Expand(D(x^3, [x, 2]))) }; f(5)`)
+    ).toEqual(['D', ['Power', 'x', 3], 'x', 'x']);
   });
 
   test('the same call on the asynchronous route', async () => {

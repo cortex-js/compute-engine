@@ -72,6 +72,16 @@
 
 ### Resolved Issues
 
+- **Epsil: a variable of the calling function in a bound of a sum, or in the
+  order of a derivative, is the error `held-argument-reads-caller-local`**
+  (CE-2523). With `hold id(e) = e`,
+  `function f(k) { id(Expand(Sum(k, (k, 1, k)))) }; f(3)` gave
+  `Sum(k, Limits(k, 1, k))`, with the name `k` of the parameter in the upper
+  bound, and `function f(p) { id(Expand(D(p*x^3, [x, p]))) }; f(2)` kept the
+  name `p`. Each call is now this error, as for a bound with another name
+  (`Sum(k, (k, 1, n))`). Where the index is in scope, as in the body of its
+  sum, the name `k` is the index and not the variable.
+
 - **Epsil: the type error of a sum of a point and a number has no note about
   the call that holds the sum** (CE-2518). For `let r = (1, 2) + 3`, the
   diagnostic "expected `tuple`, got `number`" had the note "`KeyValuePair`

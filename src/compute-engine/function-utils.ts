@@ -43,6 +43,7 @@ import {
 import {
   binderBoundAt,
   declaredBinders,
+  flatBoundIndexAt,
   mapOwnIndexClause,
   ownIndexClause,
   ownIndexClauseAt,
@@ -8999,18 +9000,20 @@ function isHeldNameNode(e: Expression): boolean {
  *
  * A name is not such a read where a node around it binds or declares it:
  * `enclosing` at the node of `unread`, and below it the names that a node
- * binds in its operands (`heldBoundNames()`, which reads the indexes of the
- * clauses of a binder in each spelling, `pointVariableNames()`, each name in
- * a `bound` operand of a binder and the `bind` arguments of a call of a hold
- * function), the variables of a set-builder (`setBuilderVariables()`) and the
- * targets of the statements of a scope (`heldStatementTargets()`). Nor is a
+ * binds in its operands: the locals of a `Block`, the variables of
+ * `pointVariableNames()`, each name in a `bound` operand of a binder and the
+ * `bind` arguments of a call of a hold function, the variables of a
+ * set-builder (`setBuilderVariables()`) and the targets of the statements of
+ * a scope (`heldStatementTargets()`), each in every operand; and the indexes
+ * of the clauses of a binder in each spelling (`heldBoundNames()`), each in
+ * the operands where it is in scope (`binderBoundAt()`), so not in a bound
+ * of its own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`): the upper
+ * bound `k` of `Sum(k, Limits(k, 1, k))` reads the enclosing `k`. Nor is a
  * name in an operand that `heldNotReadOperands()` skips (a target, a key, a
  * type), in a `bound` operand, in the key of an entry of a `Dictionary`, or
- * in the operand of `Hold` or `Module` (`isHeldNameNode()`). A name that a
- * node binds is hidden in each of its operands, also where it is not in
- * scope (the bounds of the clause of the index, an order in a `bound`
- * operand of `D`): the check can miss such a read, and the call then keeps
- * the value it had.
+ * in the operand of `Hold` or `Module` (`isHeldNameNode()`). The order of an
+ * order pair in a `bound` operand (`p` in `D(p·x^3, [x, p])`) is a read: of
+ * the pair, only its variable is bound.
  */
 function heldUnreadCallerLocal(
   ce: ComputeEngine,
@@ -9058,34 +9061,86 @@ function heldUnreadCallerLocal(
       op?.bindingSites !== undefined || isHoldFunction(op)
         ? op?.operandRoles(x.ops)
         : undefined;
+    // The names hidden in every operand: the locals of a `Block`, the
+    // variables of a `D`, a `Series` or an indefinite integral, of a
+    // set-builder, and the targets of the statements of a scope.
+    const isBlock = x.operator === 'Block';
     const names = [
-      ...heldBoundNames(x),
+      ...(isBlock ? heldBoundNames(x) : []),
       ...(pointVariableNames(x) ?? []),
       ...(setBuilderVariables(x)?.names ?? []),
       ...(root || isScope(x) ? heldStatementTargets(x) : []),
     ];
-    // Each name in a `bound` operand (`[x, 2]` in `D(x^3, [x, 2])`), and the
-    // index of a `clause` operand.
+    // The variable of each `bound` operand: the operand itself, or the first
+    // operand of an order pair (`x` in `[x, p]` of `D(p·x^3, [x, p])`),
+    // whose order reads the enclosing scope. Any other `bound` operand is
+    // not read, and each of its names is hidden.
+    const orderPairs = new Set<number>();
     const boundNames = (y: Expression): void => {
       if (isSymbol(y)) names.push(y.symbol);
       else if (isFunction(y)) for (const z of y.ops) boundNames(z);
     };
     x.ops.forEach((y, i) => {
-      if (roles?.[i] === 'bound') boundNames(y);
+      if (roles?.[i] !== 'bound') return;
+      if (
+        isFunction(y) &&
+        (y.operator === 'List' || y.operator === 'Set') &&
+        y.nops === 2 &&
+        isSymbol(y.op1)
+      ) {
+        orderPairs.add(i);
+        names.push(y.op1.symbol);
+      } else boundNames(y);
     });
     const inner = names.length === 0 ? hidden : new Set([...hidden, ...names]);
+    // The indexes of the clauses of a binder, each hidden in the operands
+    // where it is in scope (`binderBoundAt()`), but not in a bound of its
+    // own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`), which reads
+    // the enclosing scope: in `Sum(k, Limits(k, 1, k))`, the upper bound is
+    // the enclosing `k`.
+    const binders = isBlock ? undefined : declaredBinders(x, 'pre');
+    const indexes = isBlock ? [] : heldBoundNames(x);
+    const hiddenAt = (
+      i: number,
+      outside: readonly string[] = []
+    ): ReadonlySet<string> => {
+      const flat = flatBoundIndexAt(x, i, binders);
+      const here = indexes.filter(
+        (name) =>
+          binderBoundAt(binders, name, i) &&
+          name !== flat &&
+          !outside.includes(name)
+      );
+      return here.length === 0 ? inner : new Set([...inner, ...here]);
+    };
     const skip = heldNotReadOperands(x);
     for (let i = 0; i < x.nops; i++) {
-      if (skip?.has(i) === true || roles?.[i] === 'bound') continue;
+      if (skip?.has(i) === true) continue;
       const y = x.ops[i];
-      // The key of an entry of a dictionary is not a read.
-      const name =
+      let name: string | undefined;
+      if (roles?.[i] === 'bound') {
+        // The order of an order pair reads the enclosing scope.
+        if (!orderPairs.has(i) || !isFunction(y)) continue;
+        name = find(y.op2, hidden, false);
+      } else if (
         x.operator === 'Dictionary' &&
         isFunction(y) &&
         (y.operator === 'Tuple' || y.operator === 'Pair') &&
         y.nops === 2
-          ? find(y.op2, inner, false)
-          : find(y, inner, false);
+      ) {
+        // The key of an entry of a dictionary is not a read.
+        name = find(y.op2, inner, false);
+      } else {
+        const own = ownIndexClauseAt(x, i, binders);
+        if (own !== undefined && isFunction(y) && !y.isCanonical) {
+          for (let j = 0; j < y.nops && name === undefined; j++)
+            name = find(
+              y.ops[j],
+              hiddenAt(i, own.outside(j) ? own.names : []),
+              false
+            );
+        } else name = find(y, hiddenAt(i), false);
+      }
       if (name !== undefined) return name;
     }
     return undefined;
