@@ -81,6 +81,23 @@
   a parameter, and an input of the compiled expression declared with a union
   still declines.
 
+- **`ce.declare(name, { evaluate, calculus: 'inherit' }, { extend: true })`
+  keeps the library calculus of the operator.** An extension that replaces
+  `evaluate` is a user definition for `D`, `Series` and `Integrate`, which read
+  the library by name and would bypass the new `evaluate`: after
+  `ce.declare('Sin', { evaluate, compile: 'inherit' }, { extend: true })`,
+  `D(Sin(x), x)` is `Apply(Derivative(Sin, 1), x)` and `Integrate(Sin(x), x)`
+  stays unevaluated. With `calculus: 'inherit'` the host says that its
+  `evaluate` agrees with the library on what these read, and they give
+  `cos(x)`, the Taylor polynomial and `-cos(x)`, as without the extension. The
+  same holds for `Gamma`, `Erf` and every head with a `derivative` or an
+  antiderivative rule, and for the definite, discrete and piecewise integration
+  paths (`Integrate(Sin(x)^2, x)`, `Integrate(Floor(x), [x, 0, 3])`). A later
+  extension that keeps the `evaluate` keeps it. The option throws when the patch
+  names a `derivative` or `canonical` other than the library's, and on an
+  operator that extends no library definition. Without the option nothing
+  changes (#678, contributed by [enumeratio](https://github.com/enumeratio)).
+
 ### Behavior Changes
 
 - **A closing delimiter command that no enclosure opened gives the same error
@@ -1510,23 +1527,6 @@ host that compares the text must read the code instead.
   unchanged, and `LinearRegression` still returns the pair `(b0, b1)`: for the
   standard error of a slope, fit `FindFit(data, a x + b, [a, b], [x])`. For x =
   [1..5] and y = [2.1, 3.9, 6.2, 7.8, 10.1] the slope is 1.99 ± 0.0597.
-
-- **`ce.declare(name, { evaluate, calculus: 'inherit' }, { extend: true })`
-  keeps the library calculus of the operator.** An extension that replaces
-  `evaluate` is a user definition for `D`, `Series` and `Integrate`, which read
-  the library by name and would bypass the new `evaluate`: after
-  `ce.declare('Sin', { evaluate, compile: 'inherit' }, { extend: true })`,
-  `D(Sin(x), x)` is `Apply(Derivative(Sin, 1), x)` and `Integrate(Sin(x), x)`
-  stays unevaluated. With `calculus: 'inherit'` the host says that its
-  `evaluate` agrees with the library on what these read, and they give
-  `cos(x)`, the Taylor polynomial and `-cos(x)`, as without the extension. The
-  same holds for `Gamma`, `Erf` and every head with a `derivative` or an
-  antiderivative rule, and for the definite, discrete and piecewise integration
-  paths (`Integrate(Sin(x)^2, x)`, `Integrate(Floor(x), [x, 0, 3])`). A later
-  extension that keeps the `evaluate` keeps it. The option throws when the patch
-  names a `derivative` or `canonical` other than the library's, and on an
-  operator that extends no library definition. Without the option nothing
-  changes (#678, contributed by [enumeratio](https://github.com/enumeratio)).
 
 ### Behavior Changes
 
