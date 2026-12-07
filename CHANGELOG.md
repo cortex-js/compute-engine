@@ -110,6 +110,19 @@
 
 ### Resolved Issues
 
+- **A capture of a `match` case keeps its value when a function returns the
+  case** (CE-2547). The pattern `k` of a case binds `k` in its guard and its
+  body, but when a function with a parameter `k` returned the case (held, or
+  in a function literal), the `k` of the guard and of the body was replaced
+  by the value of the parameter. In Epsil,
+  `function f(k) { Hold(match 3 { k if k > 1 => k * x; _ => 0 }) }; f(5)`
+  gave `Hold(Match(3, MatchCase(_k, 5 > 1, 5x), …))`, which released to `5x`;
+  it now keeps `k`, and releases to `3x`, the value of the same `match` with
+  no `Hold`. `function c(k) { x => match 3 { k => k * x } }; c(5)(2)` gave
+  `10` and now gives `6`. A hold function that receives such a `match` no
+  longer gives the error `held-argument-reads-caller-local` for a capture.
+  A pin in a pattern (`== k`) still reads the parameter.
+
 - **A half-open interval at the end of a tuple or a list reads back**
   (CE-2534). `(\lbrack0, 1\rparen,\lbrack0, 1\rparen)`, the LaTeX of
   `["Tuple", ["Interval", 0, ["Open", 1]], ["Interval", 0, ["Open", 1]]]`,

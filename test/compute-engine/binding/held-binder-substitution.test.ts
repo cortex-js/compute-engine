@@ -434,3 +434,72 @@ describe('HELD D AND SERIES INSIDE OTHER NODES', () => {
     expect(released(ce, r.json)).toEqual(['Multiply', 12, 'k']);
   });
 });
+
+// A `MatchCase` binds the captures of its pattern (`_k` binds `k`) in its
+// guard and its body, not in its pattern, where a `Pin` reads the enclosing
+// scope. Before, the substitution replaced the `k` of the guard and of the
+// body with the value of a parameter `k` (CE-2547).
+describe('MATCHCASE: A CAPTURE SHADOWS A PARAMETER OF THE SAME NAME', () => {
+  const match = (pattern: unknown, ...rest: unknown[]) => [
+    'Match',
+    3,
+    ['MatchCase', pattern, ...rest],
+    ['MatchCase', '_', 0],
+  ];
+
+  test('a held case: the capture in the guard and the body is kept', () => {
+    const ce = new ComputeEngine();
+    const body = match('_k', ['Greater', 'k', 1], ['Multiply', 'k', 'x']);
+    const r = apply(ce, body, 'k', 5);
+    expect(r.json).toEqual(['Hold', body]);
+    expect(released(ce, r.json)).toEqual(['Multiply', 3, 'x']);
+  });
+
+  test('a held case: a parameter with another name is replaced', () => {
+    const ce = new ComputeEngine();
+    const r = apply(
+      ce,
+      match('_j', ['Greater', 'j', 'k'], ['Multiply', 'k', 'j']),
+      'k',
+      2
+    );
+    expect(r.json).toEqual([
+      'Hold',
+      match('_j', ['Greater', 'j', 2], ['Multiply', 2, 'j']),
+    ]);
+    expect(released(ce, r.json)).toBe(6);
+  });
+
+  test('a pin in the pattern reads the parameter', () => {
+    const ce = new ComputeEngine();
+    const r = apply(ce, match(['Pin', 'k'], ['Multiply', 'k', 'x']), 'k', 3);
+    expect(r.json).toEqual(['Hold', match(['Pin', 3], ['Multiply', 3, 'x'])]);
+  });
+
+  test('a value that holds the name of a capture declines', () => {
+    const ce = new ComputeEngine();
+    const body = match('_k', ['Add', 'k', 'j']);
+    // The free `k` of the value would be captured by `_k`.
+    expect(apply(ce, body, 'j', 'k').operator).toBe('Apply');
+    // Another free name is substituted.
+    const r = apply(ce, body, 'j', 'm');
+    expect(r.json).toEqual(['Hold', match('_k', ['Add', 'k', 'm'])]);
+    expect(released(ce, r.json)).toEqual(['Add', 'm', 3]);
+  });
+
+  test('a closure that a call returns keeps the capture', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Function',
+      [
+        'Function',
+        match('_k', ['Greater', 'k', 1], ['Multiply', 'k', 'x']),
+        'x',
+      ],
+      'k',
+    ] as any);
+    expect(ce.box(['Apply', ['Apply', f, 5], 2] as any).evaluate().json).toBe(
+      6
+    );
+  });
+});

@@ -2160,6 +2160,57 @@ describe('hold: a caller local below a node that is not a read', () => {
     ).toEqual(['D', ['Power', 'x', 3], 'x', 'x']);
   });
 
+  test('a capture of a match case hides the name in its guard and body (CE-2547)', () => {
+    const { value } = fresh();
+    const CASES = 'k if k > 1 => k * x; _ => 0';
+    expect(
+      value(`${H}function f(k) { id(match 3 { ${CASES} }) }; f(5)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A pin in the pattern and a guard of another capture read the local.
+    expect(
+      value(`${H}function f(k) { id(match 3 { == k => 1; _ => 0 }) }; f(3)`)
+    ).toEqual(ERR('k'));
+    expect(
+      value(
+        `${H}function f(k) { id(match 3 { j if j > k => 1; _ => 0 }) }; f(2)`
+      )
+    ).toEqual(ERR('k'));
+    // A held `match` in a function keeps the capture: released, it gives the
+    // value of the same `match` with no `Hold`.
+    const held = value(`function g(k) { Hold(match 3 { ${CASES} }) }; g(5)`);
+    expect(held).toEqual([
+      'Hold',
+      [
+        'Match',
+        3,
+        ['MatchCase', '_k', ['Greater', 'k', 1], ['Multiply', 'k', 'x']],
+        ['MatchCase', '_', 0],
+      ],
+    ]);
+    expect(
+      value(`function h(k) { ReleaseHold(Hold(match 3 { ${CASES} })) }; h(5)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A closure that the call returns.
+    expect(value(`function c(k) { x => match 3 { ${CASES} } }; c(5)(2)`)).toBe(
+      6
+    );
+    // An assignment to the capture is not a write of the parameter.
+    expect(
+      value(
+        'function d(k) { x => match 3 { k => do { k := k + x; k } } }; d(5)(2)'
+      )
+    ).toBe(5);
+  });
+
+  test('a call of a user function named MatchCase binds nothing (CE-2547)', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function MatchCase(p, b) { b }; function f(k) { Hold(MatchCase(_k, k)) }; f(5)'
+      )
+    ).toEqual(['Hold', ['MatchCase', '_k', 5]]);
+  });
+
   test('the same call on the asynchronous route', async () => {
     const { ce } = fresh();
     const result = await executeEpsilAsync(

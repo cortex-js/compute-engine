@@ -45,6 +45,7 @@ import {
   declaredBinders,
   flatBoundIndexAt,
   mapOwnIndexClause,
+  matchCaseCaptureNames,
   ownIndexClause,
   ownIndexClauseAt,
   type OwnIndexClause,
@@ -6193,7 +6194,9 @@ function isEnclosingParameterEntry(
  * its own clause are outside its scope (`boundVariableNamesInOperand`,
  * `ownIndexClauseAt`). `'held'`: like `'scope'`, for a node that is not
  * canonical (held content), which has no scope: an index of its clauses
- * binds the name, read from its syntax (`heldBoundNames`). A held `Block`
+ * binds the name, read from its syntax (`heldBoundNames`); and for a
+ * `MatchCase`, canonical or not, whose capture binds the name in its guard
+ * and its body (`matchCaseCaptureNames`). A held `Block`
  * whose `Declare` makes the name a local gives `'all'`. `'none'`: in no
  * operand. A scope entry that holds the binding of the parameter does not
  * bind the name (`parameterSubBinds`).
@@ -6212,6 +6215,9 @@ function parameterOwnBinding(
       heldBoundNames(node).includes(name)
     )
       return node.operator === 'Block' ? 'all' : 'held';
+    // A canonical `MatchCase` has no scope either: a capture binds the name
+    // in the guard and the body, read as for a held binder.
+    if (matchCaseCaptureNames(node).includes(name)) return 'held';
     if (blockLocals(node).has(name)) return 'all';
     const entry = node.localScope?.bindings.get(name);
     if (entry !== undefined && !isParameterEntry(subs, entry, name))
@@ -7071,10 +7077,15 @@ function renameBoundVariables(
   // returns before it calls this function.
   // A node that is not canonical (a held operand) has no scope either, and
   // binds by its syntax (`heldBoundNames`): it is renamed by name below.
+  // A `MatchCase` binds each capture through the wildcard `_k` of its
+  // pattern, which the rename by name does not reach, so its rename
+  // declines too: with a free `k`, `j ↦ Hold(Match(3, MatchCase(_k, k + j)))`
+  // applied to `k` stays unevaluated.
   if (
-    !isLiteral &&
-    node.isCanonical &&
-    (holder === undefined || !isFunction(holder) || scope === undefined)
+    (!isLiteral &&
+      node.isCanonical &&
+      (holder === undefined || !isFunction(holder) || scope === undefined)) ||
+    node.operator === 'MatchCase'
   )
     throw new UnavoidableCapture();
 
@@ -9333,8 +9344,14 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
     const roles = isHoldFunctionDefinition(def)
       ? def!.operandRoles(e.ops)
       : undefined;
+    // A `MatchCase` keeps its operands as written and binds the captures of
+    // its pattern in its guard and its body, not in the pattern, where a
+    // `Pin` reads the enclosing scope (`matchCaseCaptureNames()`).
+    const captures = matchCaseCaptureNames(e);
+    const inCase =
+      captures.length === 0 ? inner : new Set([...inner, ...captures]);
     e.ops.forEach((x, i) => {
-      if (roles?.[i] !== 'bound') visit(x, inner);
+      if (roles?.[i] !== 'bound') visit(x, i > 0 ? inCase : inner);
     });
   };
   visit(expr, new Set());
