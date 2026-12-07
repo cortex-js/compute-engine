@@ -368,7 +368,10 @@ import {
   protocolPropertyResultType,
   typePrimitiveConformanceProblem,
 } from '../engine-protocols.js';
-import { errorValue } from '../boxed-expression/error-value.js';
+import {
+  errorValue,
+  literalErrorValue,
+} from '../boxed-expression/error-value.js';
 import { walkInvariantApplicable } from '../boxed-expression/walk-invariant-values.js';
 import {
   NESTED_DEFAULT_MESSAGE,
@@ -8883,6 +8886,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // The definition is installed, but a definition that waited on
           // this name could not be rebuilt: its error is the value.
           if (isDependentRebuildError(e)) return e.errorValue;
+          // The install refused a body that holds an error (`Invalid
+          // function`). An error that is not under a selecting operator is
+          // the value of this statement before this handler runs; one under
+          // an `If` (the condition of `while n { … }` with `n` a number) is
+          // the value here. A later clause with such a body is installed
+          // (`defineFunctionClause()`), and does not come here. Another
+          // refusal (a write through an import view) keeps its own error.
+          const bodyError =
+            e instanceof Error &&
+            e.message.startsWith('Invalid function ') &&
+            isFunction(op2, 'Function')
+              ? literalErrorValue(op2, {
+                  operator: 'DefineFunction',
+                  index: 2,
+                })
+              : undefined;
+          if (bodyError !== undefined) return bodyError;
           throw e;
         }
         return ce.Nothing;

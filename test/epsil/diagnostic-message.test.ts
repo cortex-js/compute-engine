@@ -117,6 +117,70 @@ describe('epsilDiagnosticMessage', () => {
     ).toBe(1);
   });
 
+  test('a function whose loop condition is not a boolean gives one diagnostic (CE-2553)', () => {
+    // The definition of `h` gave a second error, `Invalid function () =>
+    // Loop(…)`, with the range of the `function` statement.
+    const diagnosticsOf = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics.map((d) => [
+        d.message[0],
+        d.code,
+        source.slice(d.range[0], d.range[1]),
+      ]);
+    const one = [['static-type-error', 'incompatible-type', 'n']];
+    expect(
+      diagnosticsOf(
+        'let n = 3\nfunction h() { while n { break } }\nh()\nh()\n0'
+      )
+    ).toEqual(one);
+    expect(
+      diagnosticsOf('let n = 3\nfunction h() { if n { 1 } else { 2 } }\nh()\n0')
+    ).toEqual(one);
+    expect(diagnosticsOf('let n = 3\nh() = if n { 1 } else { 2 }\n0')).toEqual(
+      one
+    );
+    // A function statement in a function body, and an error in a list
+    // literal of the body.
+    expect(
+      diagnosticsOf(
+        'let n = 3\nfunction f() { function h() { while n { break } }\n1 }\nf()\n0'
+      )
+    ).toEqual(one);
+    expect(
+      diagnosticsOf('let n = 3\nfunction h() { [1, if n { 1 } else { 2 }] }\n0')
+    ).toEqual(one);
+  });
+
+  test('the definition of a function whose body holds an error is that error (CE-2553)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('m', 'integer');
+    const value = ce
+      .box(['DefineFunction', 'h', ['Function', ['If', 'm', 1, 2]]])
+      .evaluate();
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain('incompatible-type');
+    expect(JSON.stringify(value.json)).toContain(`["ErrorFrame","'If'",1]`);
+    // A later clause with such a body is installed: its definition is not
+    // an error.
+    ce.box([
+      'DefineFunction',
+      'k',
+      ['Function', 1, ['Typed', 'x', "'string'"]],
+    ]).evaluate();
+    const second = ce
+      .box([
+        'DefineFunction',
+        'k',
+        [
+          'Function',
+          ['If', ['Greater', 'x', 0], 7, ['If', 'm', 1, 2]],
+          ['Typed', 'x', "'integer'"],
+        ],
+      ])
+      .evaluate();
+    expect(second.isSame(ce.Nothing)).toBe(true);
+    expect(ce.box(['k', 5]).evaluate().re).toBe(7);
+  });
+
   test('an error message that the program wrote is unchanged', () => {
     const source =
       'function chk(n) { if n < 0 { Error("n must be positive") } else { n } }\nchk(-1)\n1';

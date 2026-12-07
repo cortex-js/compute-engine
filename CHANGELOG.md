@@ -310,6 +310,16 @@
   definition of a function whose body has a static type error, and
   `a(x, y) = x + y` after `g(t) = 2a(t)`.
 
+- **Epsil: a function whose `while` or `if` condition is not a boolean gives
+  one diagnostic** (CE-2553). With `let n = 3`, the definition
+  `function h() { while n { break } }` gave the static error
+  ``expected `boolean`, got `number` at `n` `` and a second error,
+  `Invalid function () => Loop(…)`, that showed the internal form of the
+  loop. A definition that cannot be installed because its body holds an error
+  now gives that error as its value, also when the error is in the condition
+  of an `if` or a `while`, or in a list literal, so the run does not report it
+  a second time. Such a function is not defined, as before.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes
