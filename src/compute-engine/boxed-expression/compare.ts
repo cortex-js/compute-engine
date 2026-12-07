@@ -1,4 +1,5 @@
 import { cacheOff } from '../../common/cache-switches.js';
+import { CancellationError } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
@@ -6,6 +7,7 @@ import type {
   BoxedBaseDefinition,
   BoxedValueDefinition,
   Expression,
+  IdentityCheck,
   IntervalBounds,
   Scope,
 } from '../global-types.js';
@@ -13,6 +15,7 @@ import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
   compareBounds,
+  contextAssumptions,
   exactCompareNumbers,
   exactRealValueOf,
   factsAreAbout,
@@ -35,10 +38,14 @@ import {
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
-import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  isShadowedSymbol,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
-import { stochasticEqual } from './stochastic-equal.js';
+import { sampledDifference, stochasticEqual } from './stochastic-equal.js';
 import {
   isComparableKindValue,
   isKindValuePair,
@@ -605,6 +612,14 @@ export function same(
     if (a.operator !== b.operator) return false;
     if (!isFunction(b)) return false;
     if (a.nops !== b.nops) return false;
+    if (
+      pairResults !== undefined &&
+      boundA === undefined &&
+      boundB === undefined
+    ) {
+      const known = knownPairResult(a, b, syntactic);
+      if (known !== undefined) return known;
+    }
     if (syntactic !== true && !sameCallHead(a, b, boundA, boundB)) return false;
     // Two function values of one literal are the same only when they read
     // the same activation records (`sameActivationRecords()`). The modes
@@ -639,11 +654,7 @@ export function same(
     const innerB = extendBinders(boundB, boundVariableBindings(b));
     // The elements of a set literal are not ordered: `Set(2, 1)` is the same
     // as `Set(1, 2)`. `isUnorderedSet` is the test `hash` uses too.
-    if (isUnorderedSet(a.operator, a.ops) && isUnorderedSet(b.operator, b.ops))
-      return sameUnordered(a.ops, b.ops, innerA, innerB, syntactic);
-    return a.ops.every((op, i) =>
-      same(op, b.ops[i], innerA, innerB, syntactic)
-    );
+    return sameOperandsOf(a, b, boundA, boundB, innerA, innerB, syntactic);
   }
 
   //
@@ -730,6 +741,123 @@ export function same(
   }
 
   return false;
+}
+
+/**
+ * The answer of `same()` for a pair of function expressions that no binder
+ * encloses, during the current walk, with the mode of that comparison: the
+ * answer depends on the two expressions and the mode only.
+ */
+type PairResult = { syntactic: SameMode; result: boolean };
+
+/** The function nodes that a walk compares before it remembers its pairs. */
+const MEMO_AFTER_VISITS = 64;
+
+/** Is a walk of operands by `same()` in progress? */
+let walkActive = false;
+
+/** The function nodes whose operands the current walk compared. */
+let walkVisits = 0;
+
+/**
+ * The answers of the current walk for pairs of function expressions, keyed
+ * by the first expression, then by the second. `undefined` until the walk
+ * has compared `MEMO_AFTER_VISITS` function nodes.
+ *
+ * An expression can hold the same node at several places (a DAG), and the
+ * number of paths to a node can grow as 2^depth: a loop that reads the
+ * value of the pass before twice makes such a value. Two such expressions
+ * built separately are distinct objects with the same structure, so the
+ * `a === b` exit does not stop the walk at a shared node, and the walk
+ * follows each path (CE-2158). With the memo, each pair of nodes is compared
+ * once. An unequal answer is kept too: `sameUnordered()` tries several
+ * candidates, and a failed candidate does not end the walk. The memo lives
+ * for one outermost call only: a binding can change between two calls, and
+ * an expression is immutable during one.
+ *
+ * Only a pair that no binder encloses (no binder maps) is kept: the answer
+ * for a pair inside a binder depends on the binder maps, and a binder node
+ * makes new maps for its operands at each visit (`extendBinders()`), so a
+ * key with the maps would rarely match and would grow the list of each
+ * pair. Inside a binder, a shared node is compared once for each path, as
+ * before.
+ */
+let pairResults: Map<Expression, Map<Expression, PairResult[]>> | undefined;
+
+/** The answer kept for `a` and `b` in the mode `syntactic`, if any. Each
+ * pair has at most one entry per mode, so at most three. */
+function knownPairResult(
+  a: Expression,
+  b: Expression,
+  syntactic: SameMode
+): boolean | undefined {
+  const results = pairResults?.get(a)?.get(b);
+  if (results === undefined) return undefined;
+  for (const r of results) if (r.syntactic === syntactic) return r.result;
+  return undefined;
+}
+
+/**
+ * Compare the operands of the function expressions `a` and `b`, which have
+ * the same operator, operand count and head. `innerA` and `innerB` are the
+ * binder maps of the operands; `boundA` and `boundB` those of `a` and `b`:
+ * the memo of pairs (`pairResults`) keeps the answer only when both are
+ * `undefined`.
+ *
+ * The outermost call starts a walk and ends it, also on an exception. The
+ * hot path (`Terms.find`, small expressions) compares fewer than
+ * `MEMO_AFTER_VISITS` nodes and allocates nothing.
+ */
+function sameOperandsOf(
+  a: Expression & { ops: ReadonlyArray<Expression> },
+  b: Expression & { ops: ReadonlyArray<Expression> },
+  boundA: BinderMap | undefined,
+  boundB: BinderMap | undefined,
+  innerA: BinderMap | undefined,
+  innerB: BinderMap | undefined,
+  syntactic: SameMode
+): boolean {
+  if (!walkActive) {
+    walkActive = true;
+    try {
+      return compareOperands(a, b, innerA, innerB, syntactic);
+    } finally {
+      walkActive = false;
+      walkVisits = 0;
+      pairResults = undefined;
+    }
+  }
+  walkVisits += 1;
+  if (pairResults === undefined && walkVisits > MEMO_AFTER_VISITS)
+    pairResults = new Map();
+  const result = compareOperands(a, b, innerA, innerB, syntactic);
+  if (
+    pairResults !== undefined &&
+    boundA === undefined &&
+    boundB === undefined
+  ) {
+    let byB = pairResults.get(a);
+    if (byB === undefined) pairResults.set(a, (byB = new Map()));
+    const entry = { syntactic, result };
+    const results = byB.get(b);
+    if (results === undefined) byB.set(b, [entry]);
+    else results.push(entry);
+  }
+  return result;
+}
+
+function compareOperands(
+  a: Expression & { ops: ReadonlyArray<Expression> },
+  b: Expression & { ops: ReadonlyArray<Expression> },
+  innerA: BinderMap | undefined,
+  innerB: BinderMap | undefined,
+  syntactic: SameMode
+): boolean {
+  // The elements of a set literal are not ordered: `Set(2, 1)` is the same
+  // as `Set(1, 2)`. `isUnorderedSet` is the test `hash` uses too.
+  if (isUnorderedSet(a.operator, a.ops) && isUnorderedSet(b.operator, b.ops))
+    return sameUnordered(a.ops, b.ops, innerA, innerB, syntactic);
+  return a.ops.every((op, i) => same(op, b.ops[i], innerA, innerB, syntactic));
 }
 
 /**
@@ -849,6 +977,118 @@ export function eqIdentical(
   inputB: number | Expression
 ): boolean | undefined {
   return eqImpl(a, inputB, true);
+}
+
+/**
+ * `eqIdentical()` with a third outcome, for a host that must tell a wrong
+ * answer from one that the engine could not decide: two expressions that
+ * have finite values that differ at a point of their free variables are
+ * `'different'`, with that point. See `Expression.checkIdentity()`.
+ *
+ * `eqIdentical()` answers `undefined` for such a pair, since an assumption
+ * could make them equal. So a point is a witness only when it is in the
+ * type of each variable, and when no assumption names one of the variables
+ * (the simple, sound version: an assumption is not tested at the point).
+ */
+export function checkIdentity(
+  a: Expression,
+  inputB: number | Expression
+): IdentityCheck {
+  const verdict = eqIdentical(a, inputB);
+  if (verdict === true) return { result: 'identical' };
+  if (verdict === false) return { result: 'different' };
+  if (typeof inputB === 'number') inputB = a.engine.number(inputB);
+  if (!a.isCanonical) a = a.canonical;
+  const b = inputB.isCanonical ? inputB : inputB.canonical;
+  // Two draws of a random function are not one value at a point
+  if (!isMergeable(a) || !isMergeable(b)) return { result: 'undecided' };
+  const unknowns = new Set([...a.unknowns, ...b.unknowns]);
+  if (unknowns.size === 0) return { result: 'undecided' };
+  for (const [fact] of contextAssumptions(a.engine))
+    if (fact.unknowns.some((u) => unknowns.has(u)))
+      return { result: 'undecided' };
+  const point = sampledDifference(a, b);
+  if (point === undefined) return { result: 'undecided' };
+  // The values at the point are floats, and at machine precision the
+  // rounding error of a sum that cancels large terms (`(x+y)^4` against
+  // its expansion at `x ≈ -y`) can exceed any margin. So the point is
+  // confirmed again with its exact value (each float is a rational number):
+  // a polynomial then has an exact value, and two exact constants are
+  // compared at a raised precision. A float literal of machine precision
+  // in an operand (`1e16`, given by a host as a JavaScript number) is read
+  // as its exact value too, or `evaluate()` computes in floats.
+  const ce = a.engine;
+  const exact = Object.fromEntries(
+    Object.entries(point).map(([k, v]) => [k, exactNumber(ce, v)])
+  );
+  // A real float literal (a decimal of the reader, `0.6`) is read as the
+  // decimal it spells, `significand · 10^exponent`. A float of machine
+  // precision has no big decimal (`bignumRe`): its decimal is the shortest
+  // one that gives the float (`String(re)`), so that `0.1` is `1/10` at
+  // each precision, and `6 · 0.1^2` is `0.06`, as the reader means.
+  const exactLiteral = (node: Expression): Expression => {
+    if (!isNumber(node) || node.isExact || node.im !== 0) return node;
+    if (!Number.isFinite(node.re)) return node;
+    const nv = node.numericValue;
+    const big =
+      (typeof nv === 'number' ? undefined : nv.bignumRe) ??
+      new BigDecimal(String(node.re));
+    // A power of 10 of more digits than a float has (`1e-100000000` is a
+    // big decimal) is not built: the literal stays a float, and the point
+    // is not confirmed (`hasFloat`)
+    if (!big.isFinite() || Math.abs(big.exponent) > 1000) return node;
+    return big.exponent >= 0
+      ? ce.number([big.significand * 10n ** BigInt(big.exponent), 1n])
+      : ce.number([big.significand, 10n ** BigInt(-big.exponent)]);
+  };
+  const exactValue = (x: Expression) =>
+    x.map(exactLiteral).subs(exact).evaluate();
+  // A value that is still a float (a complex literal, a symbol whose value
+  // is a float, a head that gives a float) carries the rounding error that
+  // the exact values remove, and `eq()` compares two floats with no
+  // tolerance: such a point is not confirmed.
+  // A constant of the library (`Pi`) has a float value too, but `eq()`
+  // compares an exact constant by enclosures at a raised precision.
+  const hasFloat = (x: Expression): boolean => {
+    if (isNumber(x)) return !x.isExact;
+    if (isSymbol(x)) {
+      const value = x.value;
+      if (value === undefined || !isNumber(value) || value.isExact)
+        return false;
+      const library = ce.contextStack[0]?.lexicalScope.bindings.get(x.symbol);
+      return library === undefined || shadowsLibraryName(ce, x.symbol);
+    }
+    return isFunction(x) && x.ops.some(hasFloat);
+  };
+  try {
+    const va = exactValue(a);
+    const vb = exactValue(b);
+    if (hasFloat(va) || hasFloat(vb) || eq(va, vb) !== false)
+      return { result: 'undecided' };
+  } catch (e) {
+    // A deadline expiry must unwind. Any other error leaves it undecided.
+    if (e instanceof CancellationError) throw e;
+    return { result: 'undecided' };
+  }
+  return {
+    result: 'different',
+    at: Object.fromEntries(
+      Object.entries(point).map(([k, v]) => [k, ce.number(v)])
+    ),
+  };
+}
+
+/** The exact rational value of the finite float `v`, as a number literal. */
+function exactNumber(ce: Expression['engine'], v: number): Expression {
+  if (!Number.isFinite(v)) throw new Error(`exactNumber: ${v} is not finite`);
+  // Each doubling of a float is exact, and a float is an integer after at
+  // most 1074 doublings
+  let den = 1n;
+  while (!Number.isInteger(v)) {
+    v *= 2;
+    den *= 2n;
+  }
+  return ce.number([BigInt(v), den]);
 }
 
 /**
@@ -1710,16 +1950,20 @@ function cmpWithTolerance(
 
     // Handle function expressions (e.g., Negate(Pi)) compared to a number
     if (isFunction(a)) {
+      // Against a zero, a strict sign is final. A weak sign (`|t| ≥ 0`) is
+      // returned only when the value of `a` does not give a stricter order
+      // (`|sin(0.5)| > 0`).
+      let weak: '>=' | '<=' | undefined = undefined;
       if (b === 0) {
         const s = a.sgn;
         if (s === 'zero') return '=';
         if (s === 'positive') return '>';
         if (s === 'negative') return '<';
-        if (s === 'non-negative') return '>=';
-        if (s === 'non-positive') return '<=';
+        if (s === 'non-negative') weak = '>=';
+        if (s === 'non-positive') weak = '<=';
       }
       if (Number.isNaN(b)) return undefined;
-      return orderByValue(a, a.engine.number(b), tolerance, strict);
+      return orderByValue(a, a.engine.number(b), tolerance, strict) ?? weak;
     }
     return undefined;
   }
@@ -1746,6 +1990,12 @@ function cmpWithTolerance(
     // `undefined` (unknown) fall through to the numeric comparison below.
     const cmp = a.operatorDefinition?.eq?.(a, b);
     if (cmp === true) return '=';
+
+    // Against a zero, the sign of `a` is read first, as for the operands in
+    // the other order (`cmp(0, a)`, in the number branch above). Without
+    // this, `√a < 0` had no answer with `a > 0`, while `0 < √a` had one.
+    if (isFunction(a) && isNumber(b) && b.isSame(0))
+      return cmpWithTolerance(a, 0, tolerance, strict);
 
     return orderByValue(a, b, tolerance, strict);
   }

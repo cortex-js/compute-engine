@@ -63,7 +63,7 @@ import {
 import {
   type FactIndex,
   contextAssumedValues,
-  contextAssumptions,
+  hasAssumptions,
   exclusionsFor,
   getFactIndex,
   isDeclaredTypeOnly,
@@ -347,6 +347,12 @@ export class _BoxedValueDefinition
   /** A sequence initializer or annotation fixed this binding's static contract. */
   _fixedInitializationType = false;
 
+  /** The contract of this local is a dictionary type that its initializer
+   * gave, widened from a dictionary or a record (`widenLocalType()`), not a
+   * written annotation. Read by `widenedDictionaryLocalAdmission()`
+   * (`validate.ts`). */
+  _widenedDictionaryContract = false;
+
   /** The source declaration reserves a slot without an initial value. */
   _requiresInitialization = false;
 
@@ -559,9 +565,10 @@ export class _BoxedValueDefinition
           : parseType(def.type, ce._typeResolver);
       if (!isValidType(type))
         throw new Error(
-          [`Symbol "${this.name}"`, `The type "${def.type}" is invalid `].join(
-            '\n|   '
-          )
+          [
+            `Symbol \`${this.name}\``,
+            `The type \`${def.type}\` is invalid `,
+          ].join('\n|   ')
         );
       // A declared type may not name the marker `missing`: `Missing` is a
       // result only (`declaredTypeNamesMissing()`). The same channel as an
@@ -574,8 +581,8 @@ export class _BoxedValueDefinition
       )
         throw new Error(
           [
-            `Symbol "${this.name}"`,
-            `The type "${typeToString(type)}" is invalid: ${DECLARED_MISSING_MESSAGE}`,
+            `Symbol \`${this.name}\``,
+            `The type \`${typeToString(type)}\` is invalid: ${DECLARED_MISSING_MESSAGE}`,
           ].join('\n|   ')
         );
 
@@ -585,7 +592,7 @@ export class _BoxedValueDefinition
       // declared type is refused. An inferred type is not checked: it is
       // derived from a value, not written by the author.
       if (!def.inferred)
-        installParameterDefaults(ce, this, `Symbol "${this.name}"`, type);
+        installParameterDefaults(ce, this, `Symbol \`${this.name}\``, type);
 
       this._type = new BoxedType(type, ce._typeResolver);
       this.inferredType = def.inferred ?? false;
@@ -660,7 +667,7 @@ export class _BoxedValueDefinition
             // evaluation inside it) entirely.
             console.assert(
               trustedValueInhabitsDeclaredType(ce, this._value, this._type),
-              `Symbol "${this.name}": the standard-library value "${this._value.toString()}" does not inhabit the declared type "${this._type.toString()}"`
+              `Symbol \`${this.name}\`: the standard-library value \`${this._value.toString()}\` does not inhabit the declared type \`${this._type.toString()}\``
             );
           } else {
             throw declaredTypeError(this.name, this._value, this._type);
@@ -707,8 +714,8 @@ export class _BoxedValueDefinition
     if (this.holdUntil === 'never' && !this.isConstant)
       throw new Error(
         [
-          `Symbol "${this.name}"`,
-          `The "holdUntil" property cannot be "never" for a non-constant symbol`,
+          `Symbol \`${this.name}\``,
+          `The \`holdUntil\` property cannot be \`"never"\` for a non-constant symbol`,
         ].join('\n|   ')
       );
 
@@ -756,6 +763,11 @@ export class _BoxedValueDefinition
    * @internal */
   get _presentValue(): Expression | undefined {
     return this._value ?? undefined;
+  }
+
+  /** Whether reading this constant can call its host value provider. */
+  get _hasValueProvider(): boolean {
+    return typeof this._defValue === 'function';
   }
 
   /** The value STORED on this definition — what `assign()`, a
@@ -877,7 +889,7 @@ export class _BoxedValueDefinition
       this._isConstant &&
       (record === undefined || record.get(this) !== undefined)
     )
-      throw new Error(`Cannot set value of constant "${this.name}"`);
+      throw new Error(`Cannot set value of constant \`${this.name}\``);
     // An activated definition has no value outside its activations, as its
     // read gives: a write with no activation on the links changes nothing.
     if (record === undefined && isActivatedDefinition(this)) return;
@@ -989,6 +1001,7 @@ export class _BoxedValueDefinition
       _signatureSkeleton: this._signatureSkeleton,
       // Finalization is restored with the contract it protects.
       _fixedInitializationType: this._fixedInitializationType,
+      _widenedDictionaryContract: this._widenedDictionaryContract,
       _requiresInitialization: this._requiresInitialization,
       // Effects annotation provenance rides in the tuple: the typed-`let`
       // upgrade writes it alongside `type`/`inferredType`
@@ -1025,11 +1038,13 @@ export class _BoxedValueDefinition
       _placeholderSkeleton: Type | undefined;
       _signatureSkeleton: Type | undefined;
       _fixedInitializationType: boolean;
+      _widenedDictionaryContract: boolean;
       _requiresInitialization: boolean;
       effectsDeclared: boolean;
     };
     this._type = s._type;
     this._fixedInitializationType = s._fixedInitializationType;
+    this._widenedDictionaryContract = s._widenedDictionaryContract;
     this._requiresInitialization = s._requiresInitialization;
     this._placeholderSkeleton = s._placeholderSkeleton;
     this._signatureSkeleton = s._signatureSkeleton;
@@ -1091,6 +1106,7 @@ export class _BoxedValueDefinition
       _placeholderSkeleton: this._placeholderSkeleton,
       _signatureSkeleton: this._signatureSkeleton,
       _fixedInitializationType: this._fixedInitializationType,
+      _widenedDictionaryContract: this._widenedDictionaryContract,
       _requiresInitialization: this._requiresInitialization,
       _mappedNumberInitializer: this._mappedNumberInitializer,
       // COPIED, not aliased: provenance is appended to in place, so a
@@ -1137,6 +1153,7 @@ export class _BoxedValueDefinition
     this._placeholderSkeleton = s._placeholderSkeleton as Type | undefined;
     this._signatureSkeleton = s._signatureSkeleton as Type | undefined;
     this._fixedInitializationType = s._fixedInitializationType as boolean;
+    this._widenedDictionaryContract = s._widenedDictionaryContract as boolean;
     this._requiresInitialization = s._requiresInitialization as boolean;
     this._mappedNumberInitializer = s._mappedNumberInitializer as
       Expression | undefined;
@@ -1726,7 +1743,7 @@ export class _BoxedValueDefinition
    * supply a narrower base for an individual occurrence. */
   _typeWithFacts(declared: BoxedType, memoize: boolean): BoxedType {
     const ce = this._engine;
-    if (contextAssumptions(ce).size === 0) return declared;
+    if (!hasAssumptions(ce)) return declared;
     // A constant is never a fact's subject (`soleSelfSubject` filters it out),
     // so there is nothing to merge — and answering before the `storedValue`
     // probe below matters: reading that value FORCES a constant's lazy value,
@@ -1860,7 +1877,7 @@ export class _BoxedValueDefinition
     // entry point — say so instead of storing a nonsense type.
     if (typeof t === 'function')
       throw new Error(
-        `The type of "${this.name}" was set to a function. Use "_setType()" to compute a type inside the write's fact-blind bracket.`
+        `The type of \`${this.name}\` was set to a function. Use \`_setType()\` to compute a type inside the write's fact-blind bracket.`
       );
     const callableBefore = containsSignatureArm(this._type?.type);
     this._setType(() => t);
@@ -1907,7 +1924,7 @@ export class _BoxedValueDefinition
       )
     )
       throw new Error(
-        `The type of the constant "${this.name}" cannot be changed`
+        `The type of the constant \`${this.name}\` cannot be changed`
       );
 
     this._type =
@@ -2521,19 +2538,49 @@ function givesSignature(v: Expression): boolean {
 /**
  * The type that a local of a block takes from its first value, the value
  * type `t` widened: every numeric type to `number`, a string type to
- * `string`, a boolean type to `boolean`, and the element types of a list, a
- * set and a tuple the same way (a list loses its dimensions). Any other type
- * is kept.
- *
+ * `string`, `character` to `character | string`, a boolean type to
+ * `boolean`, and the element types of a list, a set and a tuple the same way
+ * (a list loses its dimensions). A dictionary widens its value type, and a
+ * record whose field types all widen to one type is a dictionary of that type
+ * (`record{a: integer, b: real}` gives `dictionary<number>`): its keys are
+ * not kept, so a local can hold a dictionary with other keys later
+ * (`d["c"] = 2`), as a list can hold a longer list. A record with fields of
+ * several widened types (`record{ok: boolean, x: real}`, a result with
+ * named parts) is kept: a read of each field keeps its own type. Only the
+ * type of the local (`top`) becomes a dictionary: a record or a dictionary
+ * inside a list, a set or a tuple is kept.
+ * Any other type is kept.
  */
-export function widenLocalType(ce: ComputeEngine, t: Type): Type {
+export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
   if (t === 'never') return 'unknown';
+  // The dictionary of a local is the target of `d["k"] = v`, so only the
+  // type of the local itself, or of an arm of its union, becomes a
+  // dictionary. A dictionary or a record in a list, a set or a tuple is
+  // kept: an element read (`points[1]`) keeps the fields of its record. A
+  // transparent alias is read as its definition.
+  const own = top ? resolveTypeAlias(t) : t;
+  if (top && typeof own === 'object') {
+    if (own.kind === 'dictionary')
+      return {
+        kind: 'dictionary',
+        values: widenLocalType(ce, own.values, false),
+      };
+    if (own.kind === 'record') {
+      const fields = Object.values(own.elements).map((f) =>
+        widenLocalType(ce, f, false)
+      );
+      if (fields.length === 0) return { kind: 'dictionary', values: 'unknown' };
+      const key = typeToString(fields[0]);
+      if (fields.some((f) => typeToString(f) !== key)) return t;
+      return { kind: 'dictionary', values: fields[0] };
+    }
+  }
   if (typeof t === 'object') {
     if (t.kind === 'list') {
       // A list with n dimensions (a matrix `matrix<integer^(2x2)>` has two)
       // widens to n nested lists: `list<list<number>>`. The lengths are not
       // kept, so a local can hold a longer list later.
-      let widened: Type = widenLocalType(ce, t.elements);
+      let widened: Type = widenLocalType(ce, t.elements, false);
       const rank = Math.max(1, t.dimensions?.length ?? 1);
       for (let i = 0; i < rank; i++)
         widened = { kind: 'list', elements: widened };
@@ -2542,14 +2589,14 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
     if (t.kind === 'set')
       return {
         kind: 'set',
-        elements: widenLocalType(ce, t.elements),
+        elements: widenLocalType(ce, t.elements, false),
       };
     if (t.kind === 'tuple')
       return {
         kind: 'tuple',
         elements: t.elements.map((e) => ({
           ...e,
-          type: widenLocalType(ce, e.type),
+          type: widenLocalType(ce, e.type, false),
         })),
       };
     if (t.kind === 'union') {
@@ -2558,11 +2605,19 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
       const arms: Type[] = [];
       const seen = new Set<string>();
       for (const x of t.types) {
-        const arm = widenLocalType(ce, x);
-        const key = typeToString(arm);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        arms.push(arm);
+        const widened = widenLocalType(ce, x, top);
+        // `character` widens to the union `character | string`: its arms
+        // join the others.
+        const parts =
+          typeof widened === 'object' && widened.kind === 'union'
+            ? widened.types
+            : [widened];
+        for (const arm of parts) {
+          const key = typeToString(arm);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          arms.push(arm);
+        }
       }
       return arms.length === 1 ? arms[0] : { ...t, types: arms };
     }
@@ -2570,9 +2625,35 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
   }
   const bt = ce.type(t);
   if (bt.matches('number')) return 'number';
-  if (bt.matches('string') || bt.matches('character')) return 'string';
+  if (bt.matches('string')) return 'string';
+  // `character` and `string` are disjoint, so `string` would refuse the
+  // value the local holds: a list element of a local `kept = Characters(s)`
+  // typed `string` is refused at a parameter `list<string>` that the call
+  // infers from the type of the local.
+  if (bt.matches('character'))
+    return { kind: 'union', types: ['character', 'string'] };
   if (bt.matches('boolean')) return 'boolean';
   return t;
+}
+
+/** Whether `widened`, the contract that `widenLocalType()` gave for the
+ * initializer type `type`, is a dictionary made from a dictionary or a
+ * record. */
+export function isWidenedDictionary(type: Type, widened: Type): boolean {
+  if (typeof widened !== 'object' || widened.kind !== 'dictionary')
+    return false;
+  const own = resolveTypeAlias(type);
+  // A union of records (`if c then {w -> 1} else {w -> 1, h -> 2}`) widens
+  // to one dictionary too.
+  const arms =
+    typeof own === 'object' && own.kind === 'union' ? own.types : [own];
+  return arms.every((a) => {
+    const arm = resolveTypeAlias(a);
+    return (
+      typeof arm === 'object' &&
+      (arm.kind === 'dictionary' || arm.kind === 'record')
+    );
+  });
 }
 
 /** Establish a sequence local's contract from its initializer, without evaluating it. */
@@ -2596,6 +2677,8 @@ export function initializeLocalContract(
   const wasCallable = containsSignatureArm(target.type.type);
   target._setType(() => ce.type(next));
   target._fixedInitializationType = true;
+  target._widenedDictionaryContract =
+    !constant && isWidenedDictionary(type, next);
   // A precise constant arrow records inferred parameter requirements, not
   // authored annotations; calls keep the existing inferred-call admission.
   target.inferredType = constant && ce.type(next).matches('function');

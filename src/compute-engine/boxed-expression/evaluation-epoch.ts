@@ -27,9 +27,11 @@
  */
 import {
   frameWallDeadline,
+  type AllocationBudget,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import type { UnitEnvironment } from '../binding-unit.js';
+import { inheritSuspendedFrames } from './held-argument-reads.js';
 import type { PrecisionWindow } from '../types-kernel-evaluation.js';
 
 /**
@@ -142,6 +144,7 @@ export function mergeDeadlineFrames(
     (sameClock || a.paused === undefined) &&
     frameWallDeadline(a) <= frameWallDeadline(b) &&
     (b.budgets ?? []).every((x) => (a.budgets ?? []).includes(x)) &&
+    chargesAllocation(a.allocation, b.allocation) &&
     b.spans.every((x) => a.spans.includes(x));
   if (covers(outer, inner)) return outer;
   if (covers(inner, outer)) return inner;
@@ -162,7 +165,28 @@ export function mergeDeadlineFrames(
     ...innerBudgets.filter((x) => !outerBudgets.includes(x)),
   ];
   if (budgets.length > 0) frame.budgets = budgets;
+  // A charge counts against a budget and its parents, so the budget whose
+  // parents hold the other one charges both. Two budgets of which neither
+  // holds the other cannot be charged together by one frame: the inner one
+  // applies, as it is the budget of the code that runs now.
+  const allocation = chargesAllocation(inner.allocation, outer.allocation)
+    ? inner.allocation
+    : chargesAllocation(outer.allocation, inner.allocation)
+      ? outer.allocation
+      : inner.allocation;
+  if (allocation !== undefined) frame.allocation = allocation;
   return frame;
+}
+
+/** Does a charge of the allocation budget `a` (`chargeAllocation()`) also
+ * charge `b`: is `b` absent, `a` itself or one of its parents? */
+function chargesAllocation(
+  a: AllocationBudget | undefined,
+  b: AllocationBudget | undefined
+): boolean {
+  if (b === undefined) return true;
+  for (let x = a; x !== undefined; x = x.parent) if (x === b) return true;
+  return false;
 }
 
 /** Record the start of a synchronous top-level evaluation on `engine`. */
@@ -339,7 +363,8 @@ export function copyContextStack<T>(
  * part of an evaluation that runs in other contexts than those of `stack`
  * (the evaluation of a lazy view in the context of the function call that
  * made it, `lazy-view-context.ts`) keeps the number and the time limit of
- * the evaluation.
+ * the evaluation. It also keeps the call frames that a read of a held
+ * argument hides from the test of a recursion (`held-argument-reads.ts`).
  */
 export function contextStackLike<T>(
   stack: ReadonlyArray<T>,
@@ -349,5 +374,6 @@ export function contextStackLike<T>(
   if (evaluation !== undefined) asyncEvaluations.set(contexts, evaluation);
   const frame = stackDeadlineFrames.get(stack);
   if (frame !== undefined) stackDeadlineFrames.set(contexts, frame);
+  inheritSuspendedFrames(stack, contexts);
   return contexts;
 }

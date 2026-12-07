@@ -234,9 +234,13 @@ expression, so the math form does not take it; the **`hold`** prefix
 (a contextual keyword — `hold` is an ordinary identifier elsewhere) makes a
 definition whose arguments are bound unevaluated, see
 [Hold functions](/epsil/control-flow/#hold-functions); it does not combine
-with a type-parameter clause or a literal parameter. A parameter of a `hold`
-definition may be marked **`bind`** (`hold mySum(body, bind i, n)`): it
-receives a symbol, the bound variable. The _effect-specifier_ slot also
+with a type-parameter clause or a literal parameter. Without the prefix, a
+parameter may be marked **`hold`** (`function plot(hold series, options)`):
+only the arguments of the marked parameters are bound unevaluated, see
+[Held parameters](/epsil/control-flow/#held-parameters). A parameter of a
+`hold` definition, or of a definition with a `hold` parameter, may be marked
+**`bind`** (`hold mySum(body, bind i, n)`): it receives a symbol, the bound
+variable. The _effect-specifier_ slot also
 accepts the algebraic words **`commutative`**, **`associative`**,
 **`idempotent`**, **`involution`** (definition attributes, not effects). A
 doc comment (`///` lines or `/** … */`) immediately before a definition is
@@ -399,13 +403,13 @@ interest(rate: 0.05, 1000)              // ✘ positional after named
 The names checked are the ones the callee's **declaration** carries — a
 `function` definition's parameters, a
 [named function-type annotation](/epsil/declarations/#function-type-annotations-bind-their-parameter-names),
-a lambda that a `let` declares, annotated or not
+a function literal that a `let` declares, annotated or not
 (`let f = (x: number, y: string) => x + 3` then `f(y: "ok", x: 1)`, or
 `let h = (x, y) => x - y` then `h(y: 2, x: 10)`, which is `8`), or a
 protocol member's requirement (both the bare call
 `compare(other: y, self: x)` and the qualified
 `Comparable.compare(other: y, self: x)`, which dispatch on `self`
-wherever it is written). An inline lambda applied directly reads its
+wherever it is written). An inline function literal applied directly reads its
 names from the expression itself — `((x: number) => x + 1)(x: 5)` is
 `6`, and unannotated parameters work there too,
 `((x, y) => x - y)(y: 2, x: 10)` is `8`.
@@ -440,11 +444,11 @@ A parameter without a declared name is positional-only, and a callee
 whose parameter names the engine cannot read cannot take named
 arguments at all: a forward reference (a call *before* the statement
 that pins the callee's signature), a value typed only as `function`,
-or a local of a function body declared with `let` and a lambda, with
+or a local of a function body declared with `let` and a function literal, with
 no type, when an assignment of the body writes the local — after
 `let h = (x, y) => x - y` and `h = (y, x) => x - y`, the call
 `h(x: 1, y: 2)` is an error, because the local can hold either
-lambda; declare the type of the local as a signature with parameter
+function literal; declare the type of the local as a signature with parameter
 names to call it by name. A function can call itself by name in its
 own body with named arguments (`function pw(x, n) { … pw(x, n: n - 1)
 … }`): the names are those of its own parameters. In a later clause of
@@ -539,7 +543,7 @@ on the same line (`p .x`) is still a diagnosed stray token.
 - **Tuple**: `(a, b)`. A single parenthesized element, `(a)`, is just the
   parenthesized expression `a`, not a one-element tuple; `()` is a diagnostic
   (`expression-expected`) — there is no empty tuple — **except** immediately
-  before a mapsto arrow, where `() => expr` is a zero-parameter lambda.
+  before a mapsto arrow, where `() => expr` is a zero-parameter function literal.
 - **Dictionary**: `{k -> v}`; an unquoted key becomes a string key. The empty
   dictionary is spelled `{}`. (`{->}` is still accepted.) The `key: value` of
   JSON and Python (`{"a": 1}`) is a `dictionary-arrow-expected` error, with a

@@ -210,8 +210,9 @@ export const OPERATORS: OperatorDef[] = [
   //
   // The reservation is positional rather than a precedence floor because this
   // row is not the loosest: `Assign` `:=` (10) is looser still, and a floor
-  // above `MapsTo` would also have ended a guard at a `:=`, losing the
-  // `assign-in-condition` diagnostic that `n if flag := true => 1` earns.
+  // above `MapsTo` would also have ended a guard at a `:=`, so that
+  // `n if flag := true => 1` would not parse as a guard whose operand is an
+  // assignment (the static error `assignment-in-operand`).
   {
     name: 'MapsTo',
     symbol: '=>',

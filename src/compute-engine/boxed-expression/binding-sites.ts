@@ -22,6 +22,8 @@ import {
   functionLiteralParameterNames,
 } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
+import { collectCaptures } from './pattern-utils.js';
+import { isAssignedLocal } from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
@@ -141,9 +143,49 @@ export function recordScalarBinderNames(
   }
 }
 
+/**
+ * Record the parameters of the function literal `literal` as variables that
+ * take one scalar value at a time. The integrand of an `Integrate` is such a
+ * literal: its parameters are the integration variables, which the scope of
+ * its body binds, not the scope of the `Integrate`, so
+ * {@link recordScalarBinderNames} does not see them.
+ *
+ * `operand` is the operand that the binder received. When `literal` is that
+ * operand, or is inside it under parentheses (`Delimiter`, `Sequence`), it
+ * is a canonical `Function` that the caller boxed, and nothing is recorded:
+ * the caller can also use the literal outside the binder, where a parameter
+ * can get a list, and a type of its body may have been read already. Only a
+ * literal that the binder built is marked, before the type of a node of its
+ * body is read. A rest parameter takes a list and is not marked; a parameter
+ * with a type annotation (`Typed(x, …)`) is.
+ */
+export function recordScalarBinderParameters(
+  literal: Expression,
+  operand: Expression | undefined
+): void {
+  if (!isFunction(literal, 'Function')) return;
+  const holds = (op: Expression | undefined): boolean =>
+    op === literal ||
+    ((isFunction(op, 'Delimiter') || isFunction(op, 'Sequence')) &&
+      op.ops.some(holds));
+  if (holds(operand)) return;
+  const scope = literal.op1.localScope;
+  if (scope === undefined) return;
+  for (const param of literal.ops.slice(1)) {
+    if (isFunction(param, 'Spread')) continue;
+    const name = functionLiteralParameterName(param);
+    if (name === '') continue;
+    const binding = scope.bindings.get(name);
+    // A parameter that the body assigns (`x := [0, 0]`) can hold another
+    // value than the one the binder gives, a list among them.
+    if (isValueDef(binding) && !isAssignedLocal(binding.value))
+      scalarBinderDefinitions.add(binding.value);
+  }
+}
+
 /** True when `def` is the value definition of a variable that a scalar
- * binder binds (`recordScalarBinderNames`): it takes one scalar value at a
- * time. */
+ * binder binds (`recordScalarBinderNames`, `recordScalarBinderParameters`):
+ * it takes one scalar value at a time. */
 export function isScalarBinderDefinition(def: object | undefined): boolean {
   return def !== undefined && scalarBinderDefinitions.has(def);
 }
@@ -838,6 +880,15 @@ export function declaredBinders(
         };
   }
 
+  // A `MatchCase` binds the captures of its pattern in its guard and its
+  // body (`matchCaseCaptureNames()`). The pattern is outside their scope:
+  // a `Pin` in it reads the enclosing scope.
+  const captures = matchCaseCaptureNames(expr);
+  if (captures.length > 0) {
+    const at = new Map<string, number>(captures.map((name) => [name, 1]));
+    return { visibleFrom: at, boundAt: at, firstClause: 0, clauseLocal };
+  }
+
   // A `Limit` that is not canonical writes its variable in its second
   // operand (`heldLimitVariable()`). The definition of `Limit` declares no
   // site: the canonical form binds the variable in a function literal.
@@ -877,6 +928,41 @@ export function declaredBinders(
     ? undefined
     : { visibleFrom, boundAt, firstClause, clauseLocal };
 }
+
+/**
+ * The names that the `MatchCase` node `expr` binds: the bare names of the
+ * named wildcards of its pattern (`collectCaptures()`, `pattern-utils.ts`),
+ * `k` for `_k`. An empty list for every other node, and for a call of a
+ * user function named `MatchCase` (`isLibraryOperator()`).
+ *
+ * A `MatchCase` keeps its operands as written and has no scope, so
+ * `boundVariableNames` (`binders.ts`) reads its names here. `Match` runs the
+ * guard and the body as function literals whose parameters are the
+ * captures (`buildCaseClosure()`, `match-dispatch.ts`), so an occurrence of
+ * `k` in them denotes the capture. A walk that did not see the binding
+ * replaced it: with `f = k ↦ Hold(Match(3, MatchCase(_k, k·x)))`, `f(5)`
+ * gave `Hold(Match(3, MatchCase(_k, 5x)))`.
+ */
+export function matchCaseCaptureNames(expr: Expression): readonly string[] {
+  if (expr.operator !== 'MatchCase' || !isFunction(expr)) return NO_CAPTURES;
+  if (expr.nops !== 2 && expr.nops !== 3) return NO_CAPTURES;
+  // A call of a user function named `MatchCase` binds nothing. The test
+  // reads the current scope, so its answer is not cached.
+  if (!isLibraryOperator(expr, 'MatchCase')) return NO_CAPTURES;
+  let names = matchCaseCaptures.get(expr);
+  if (names === undefined) {
+    const found = collectCaptures(expr.ops[0]).map((c) => c.name);
+    names = found.length === 0 ? NO_CAPTURES : found;
+    matchCaseCaptures.set(expr, names);
+  }
+  return names;
+}
+
+const NO_CAPTURES: readonly string[] = [];
+
+/** The names of `matchCaseCaptureNames()`, per node: the walks ask for them
+ * at each visit of the node, and the operands of a node do not change. */
+const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
 
 /**
  * The name of the variable of the `Limit` node `expr`, when the node is not
@@ -1134,6 +1220,27 @@ export function setBuilderVariables(
 }
 
 /**
+ * `bound` with the variables of `expr` added when `expr` is a set-builder of
+ * the library `Set` (`setBuilderVariables()`), else `bound`.
+ *
+ * A walk that replaces the variables of the operands of a lazy collection by
+ * their values reads it: a `Set` has no scope, so the variable `k` of
+ * `Set(k, Condition(k > 0))` has the binding of an enclosing `k`, and is not
+ * a variable to replace. Such a walk enters only the operands that are lazy
+ * collections, so it does not reach the domains of the memberships, which
+ * read the enclosing `k`.
+ */
+export function withSetBuilderNames(
+  expr: Expression,
+  bound: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  if (!isLibraryOperator(expr, 'Set')) return bound;
+  const names = setBuilderVariables(expr)?.names;
+  if (names === undefined || names.length === 0) return bound;
+  return new Set([...(bound ?? []), ...names]);
+}
+
+/**
  * Whether the target of an `Assign`, `Declare` or `DefineFunction` operand of
  * `expr` is a local of `expr`. Only a `Block` has locals: in
  * `If(z > 0, Assign(z, 5), Assign(z, 6))` the `z` of the condition is the
@@ -1185,6 +1292,126 @@ export function implicitFormulaVariables(
     return implicitIntegralVariables(expr, candidatesOf);
   const name = implicitLimitVariable(expr, candidatesOf);
   return name === undefined ? undefined : new Set([name]);
+}
+
+/**
+ * The variables, in order, that the non-canonical calculus node `expr`
+ * chooses from its formula when it writes no variable, or `undefined` when
+ * there is none: the variable of the implicit form of `Limit`, `NLimit`,
+ * `ND` and `NIntegrate` (`implicitLimitVariable()`), and the first
+ * candidates of the integrand of an `Integrate` whose limits name no
+ * variable, one for each limit, as the canonical form chooses them
+ * (`implicitLiteralParameters()`, `library/calculus.ts`). The variable of an
+ * indefinite limit is in the list, although the node does not bind it
+ * (`implicitIntegralVariables()`). An `Integrate` with fewer candidates than
+ * limits, and a user definition of `Integrate`, give `undefined`.
+ *
+ * `subs()` reads it to keep the variables of such a node when a
+ * replacement changes the candidates of its formula
+ * (`writeImplicitVariables()`).
+ */
+export function implicitFormulaParameters(
+  expr: Expression
+): string[] | undefined {
+  return implicitFormulaChoice(expr)?.names;
+}
+
+function implicitFormulaChoice(expr: Expression):
+  | {
+      names: string[];
+      limits?: {
+        index?: Expression;
+        lower?: Expression;
+        upper?: Expression;
+      }[];
+    }
+  | undefined {
+  const candidatesOf = (formula: Expression) =>
+    implicitVariableCandidates(formula);
+  if (isFunction(expr, 'Integrate')) {
+    const implicit = implicitIntegralNames(expr, candidatesOf);
+    if (
+      implicit?.fromFormula !== true ||
+      implicit.names.length < implicit.limits.length
+    )
+      return undefined;
+    // `fromFormula` holds only when every limit is read (`limitParts()`):
+    // the filter only narrows the type.
+    const limits = implicit.limits.filter((l) => l !== undefined);
+    return { names: implicit.names.slice(0, limits.length), limits };
+  }
+  const name = implicitLimitVariable(expr, candidatesOf);
+  return name === undefined ? undefined : { names: [name] };
+}
+
+/**
+ * The node `expr` with the variables that it chooses from its formula
+ * (`implicitFormulaParameters()`) written, in the form `form`, or
+ * `undefined` when it chooses none. The formula of a `Limit`, `NLimit`, `ND`
+ * or `NIntegrate` becomes the function literal of its variable, as the
+ * canonical form holds it: `Limit(y·z, 1)` gives
+ * `Limit(Function(y·z, y), 1)`. So does the integrand of an `Integrate`
+ * whose limits are all definite: `Integrate(y·z, Limits(Nothing, 0, 1))`
+ * gives `Integrate(Function(y·z, y), Limits(Nothing, 0, 1))`, and the
+ * literal binds its variables in the integrand only, as the node does.
+ *
+ * The variable of an indefinite limit is free (the value of the node is a
+ * function of it), and a literal would bind it: each limit of an
+ * `Integrate` with an indefinite limit names its variable instead,
+ * `Integrate(y·z, Limits(y, Nothing, Nothing))`. A named variable is bound
+ * in the bounds of the later limits too, so the node is not written
+ * (`undefined`) when a bound reads the variable of an earlier limit:
+ * `Integrate(x·y, Limits(Nothing, 0, 1), Limits(Nothing, x, Nothing))`. A
+ * bound that reads the variable of its own limit reads the enclosing value
+ * in the two forms.
+ */
+export function writeImplicitVariables(
+  expr: Expression,
+  form: 'raw' | 'structural'
+): Expression | undefined {
+  if (!isFunction(expr)) return undefined;
+  const choice = implicitFormulaChoice(expr);
+  if (choice === undefined) return undefined;
+  const ce = expr.engine;
+  const symbol = (name: string) => ce.symbol(name, { canonical: false });
+  const literal = () =>
+    ce.function(
+      'Function',
+      [expr.ops[0], ...choice.names.map((name) => symbol(name))],
+      { form }
+    );
+  if (choice.limits === undefined)
+    return ce.function(expr.operator, [literal(), ...expr.ops.slice(1)], {
+      form,
+    });
+  const absent = (x: Expression | undefined) =>
+    x === undefined || isSymbol(x, 'Nothing');
+  if (choice.limits.every((l) => !absent(l.lower) || !absent(l.upper)))
+    return ce.function('Integrate', [literal(), ...expr.ops.slice(1)], {
+      form,
+    });
+  // The bounds of a limit read the enclosing value of its own variable, and
+  // are in the scope of the variables of the earlier limits only.
+  if (
+    choice.limits.some((l, i) =>
+      [l.lower, l.upper].some(
+        (b) => b !== undefined && choice.names.slice(0, i).some((n) => b.has(n))
+      )
+    )
+  )
+    return undefined;
+  const limits = choice.limits.map((l, i) =>
+    ce.function(
+      'Limits',
+      [
+        symbol(choice.names[i]),
+        l.lower ?? symbol('Nothing'),
+        l.upper ?? symbol('Nothing'),
+      ],
+      { form }
+    )
+  );
+  return ce.function('Integrate', [expr.ops[0], ...limits], { form });
 }
 
 /**
@@ -1314,11 +1541,52 @@ function implicitIntegralVariables(
   candidatesOf: (integrand: Expression) => string[] = (integrand) =>
     implicitVariableCandidates(integrand)
 ): ReadonlySet<string> | undefined {
+  const implicit = implicitIntegralNames(expr, candidatesOf);
+  if (implicit === undefined) return undefined;
+  const { names, limits } = implicit;
+  let result: Set<string> | undefined;
+  let position = 0;
+  for (const l of limits) {
+    if (l === undefined || !isAbsent(l.index)) continue;
+    const name = names[position];
+    position += 1;
+    if (name === undefined) break;
+    if (isAbsent(l.lower) && isAbsent(l.upper)) continue;
+    (result ??= new Set()).add(name);
+  }
+  return result;
+}
+
+/** Is `x` an absent part of a limit: `undefined` or `Nothing`? */
+function isAbsent(x: Expression | undefined): boolean {
+  return x === undefined || isSymbol(x, 'Nothing');
+}
+
+/**
+ * The names that the limits of the `Integrate` node `expr` that name no
+ * variable take, in order, with the parts of each limit, as
+ * `implicitIntegralVariables()` reads them, or `undefined` when there is
+ * none. `fromFormula` is `true` when the names are the sorted candidates of
+ * an integrand that is neither a function literal nor a symbol (a
+ * non-canonical node).
+ */
+function implicitIntegralNames(
+  expr: Expression,
+  candidatesOf: (integrand: Expression) => string[]
+):
+  | {
+      names: string[];
+      limits: (
+        | { index?: Expression; lower?: Expression; upper?: Expression }
+        | undefined
+      )[];
+      fromFormula: boolean;
+    }
+  | undefined {
   if (!isFunction(expr, 'Integrate')) return undefined;
   const f = expr.ops[0];
   if (f === undefined || expr.nops < 2) return undefined;
-  const absent = (x: Expression | undefined): boolean =>
-    x === undefined || isSymbol(x, 'Nothing');
+  const absent = isAbsent;
   // The index and the bounds of a limit, as `canonicalLimits()`
   // (`library/utils.ts`) reads them. A canonical limit is
   // `Limits(index, lower, upper)`. A non-canonical `Integrate` holds its
@@ -1382,7 +1650,8 @@ function implicitIntegralVariables(
   } else if (
     !expr.isCanonical &&
     limits.every((l) => l !== undefined && absent(l.index)) &&
-    freeAnonymousSlots(f).size === 0
+    freeAnonymousSlots(f).size === 0 &&
+    isLibraryOperator(expr, 'Integrate')
   ) {
     // A non-canonical `Integrate` holds its integrand as written
     // (`Integrate(x·y, Limits(Nothing, 0, 1))`), not as a function literal.
@@ -1395,7 +1664,9 @@ function implicitIntegralVariables(
     // anonymous slot (`_`, read by `freeAnonymousSlots()`, the walk that the
     // canonical form uses) keeps the slots as the parameters of its literal,
     // and binds no symbol here. A slot that a nested literal or a `Pipe`
-    // stage binds is not free and does not change the choice.
+    // stage binds is not free and does not change the choice. A user
+    // definition of `Integrate` binds nothing, as for `Limit`
+    // (`implicitLimitVariable()`).
     //
     // Limitation: the candidates are read from the body as written, and the
     // canonical form reads them from the canonical body. The two differ when
@@ -1407,19 +1678,9 @@ function implicitIntegralVariables(
     // `subs()`, and binding none is the defect that this branch removes.
     // Reading the canonical body would need a canonicalization, which
     // declares symbols in the current scope.
-    names = candidatesOf(f).sort();
+    return { names: candidatesOf(f).sort(), limits, fromFormula: true };
   } else return undefined;
-  let result: Set<string> | undefined;
-  let position = 0;
-  for (const l of limits) {
-    if (l === undefined || !absent(l.index)) continue;
-    const name = names[position];
-    position += 1;
-    if (name === undefined) break;
-    if (absent(l.lower) && absent(l.upper)) continue;
-    (result ??= new Set()).add(name);
-  }
-  return result;
+  return { names, limits, fromFormula: false };
 }
 
 /**
@@ -1432,6 +1693,10 @@ function implicitIntegralVariables(
  * declares it in its own scope: the value of an indefinite integral is a
  * function of it (`∫ a·x dx = a·x²/2`), as the value of `D(f, x)` is. So the
  * free-variable walk reports it free and `subs()` replaces it.
+ *
+ * An indefinite limit that names no variable
+ * (`Limits(Nothing, Nothing, Nothing)`) has the variable that the
+ * evaluation integrates in (`implicitIndefiniteVariables()`).
  */
 export function indefiniteIntegralVariables(
   expr: Expression
@@ -1447,12 +1712,67 @@ export function indefiniteIntegralVariables(
     else if (
       isFunction(op, 'Limits') &&
       isSymbol(op.op1) &&
+      !absent(op.op1) &&
       absent(op.ops[1]) &&
       absent(op.ops[2])
     )
       name = op.op1.symbol;
     if (name !== undefined) (result ??= new Set()).add(name);
   });
+  for (const name of implicitIndefiniteVariables(expr))
+    (result ??= new Set()).add(name);
+  return result;
+}
+
+/**
+ * The variables of the indefinite limits of the `Integrate` node `expr`
+ * that name no variable (`Limits(Nothing, Nothing, Nothing)`), in any form.
+ * Such a limit has the variable that the evaluation integrates in: the
+ * limits that name no variable take, in order, the parameters of the
+ * function literal of the integrand that no named limit uses
+ * (`implicitIntegralNames()`, the rule of `implicitIntegrationVariable()`
+ * in `integration-variables.ts`). In
+ * `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the
+ * variable is `y`, so `subs({y: b})` gives the antiderivative at `b`, as
+ * for `Integrate(y·z, y)`.
+ *
+ * A non-canonical integrand that is neither a literal nor a symbol
+ * (`Integrate(y·z, Limits(Nothing, Nothing, Nothing))` in the raw form)
+ * gives no variable here: `subs()` writes the variable of its canonical
+ * form in each limit first (`writeImplicitVariables()`).
+ *
+ * There is no variable either, so that no name is read wrongly, when a
+ * clause has a spelling that `implicitIntegralNames()` does not read (a flat
+ * `x, 0, 1`, whose `x` is a named variable), when a parameter of the literal
+ * is not a name (a destructuring pattern, for which the evaluation chooses
+ * no variable), and for a user definition of `Integrate`, which binds
+ * nothing.
+ */
+function implicitIndefiniteVariables(expr: Expression): string[] {
+  if (!isFunction(expr, 'Integrate') || !isLibraryOperator(expr, 'Integrate'))
+    return [];
+  const f = expr.ops[0];
+  if (
+    isFunction(f, 'Function') &&
+    f.ops.slice(1).some((p) => functionLiteralParameterName(p) === '')
+  )
+    return [];
+  const implicit = implicitIntegralNames(expr, () => []);
+  if (
+    implicit === undefined ||
+    implicit.fromFormula ||
+    implicit.limits.some((l) => l === undefined)
+  )
+    return [];
+  const result: string[] = [];
+  let position = 0;
+  for (const l of implicit.limits) {
+    if (l === undefined || !isAbsent(l.index)) continue;
+    const name = implicit.names[position];
+    position += 1;
+    if (name === undefined) break;
+    if (isAbsent(l.lower) && isAbsent(l.upper)) result.push(name);
+  }
   return result;
 }
 
@@ -1528,6 +1848,7 @@ function heldIndefiniteIntegralVariables(
       i += span - 1;
     }
   }
+  for (const name of implicitIndefiniteVariables(expr)) add(name);
   return result;
 }
 

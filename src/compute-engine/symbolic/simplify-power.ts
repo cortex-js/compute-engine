@@ -22,6 +22,18 @@ import {
 } from '../boxed-expression/matrix-operand.js';
 
 /**
+ * The factor `|x|^n` that a perfect power pulls out of an even root:
+ * `√(x^{2n}) = |x|^n`, `⁴√(x^{4n}) = |x|^n`. It is `x^n` when `x ≥ 0` or
+ * when `n` is even, because `|x|^n = x^n` for a real `x` in both cases;
+ * otherwise it is `|x|^n`. The caller checks that `x` is eligible for a real
+ * rewrite.
+ */
+function absPower(base: Expression, n: Expression): Expression {
+  if (base.isNonNegative === true || n.isEven === true) return base.pow(n);
+  return base.engine._fn('Abs', [base]).pow(n);
+}
+
+/**
  * Denest a nested square root √(a + b√c) → √x + sign(b)·√y.
  *
  * With x + y = a and 2√(xy) = |b|√c, the values x, y are the roots of
@@ -816,9 +828,10 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
           // Only simplify if m/n is simpler than root form
           // (i.e., m/n is a rational with smaller denominator than n, or an integer)
           if (resultExp.isInteger === true) {
-            // root(x^m, n) -> |x|^k when m/n = k is integer
+            // root(x^m, n) -> |x|^k when m/n = k is integer (x^k when
+            // x >= 0 or k is even)
             return {
-              value: ce._fn('Abs', [base]).pow(resultExp),
+              value: absPower(base, resultExp),
               because: 'root(x^m, n) -> |x|^{m/n} when m/n is integer',
               // Cost-gate exempt, with the rest of the `|·|`-extraction
               // family: introducing an `Abs` always grows the expression
@@ -1039,17 +1052,19 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             };
           }
 
-          // sqrt(x^{2n}) -> |x|^n for positive integer n
+          // sqrt(x^{2n}) -> |x|^n for positive integer n (x^n when x >= 0
+          // or n is even)
           if (exp.isEven === true && exp.isPositive === true) {
             return {
-              value: ce._fn('Abs', [base]).pow(exp.div(2)),
+              value: absPower(base, exp.div(2)),
               because: 'sqrt(x^{2n}) -> |x|^n',
               purpose: 'transform',
             };
           }
 
           // sqrt(x^{2n+1}) -> |x|^n * sqrt(x) for positive integer n
-          // e.g., sqrt(x^5) = sqrt(x^4 * x) = |x|^2 * sqrt(x)
+          // e.g., sqrt(x^3) = sqrt(x^2 * x) = |x| * sqrt(x), and
+          // sqrt(x^5) = x^2 * sqrt(x) (x^n when x >= 0 or n is even)
           if (
             exp.isOdd === true &&
             exp.isInteger === true &&
@@ -1058,10 +1073,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             const n = exp.sub(ce.One).div(2);
             if (n.isPositive === true) {
               return {
-                value: ce
-                  ._fn('Abs', [base])
-                  .pow(n)
-                  .mul(ce._fn('Sqrt', [base])),
+                value: absPower(base, n).mul(ce._fn('Sqrt', [base])),
                 because: 'sqrt(x^{2n+1}) -> |x|^n * sqrt(x)',
                 // Cost-gate exempt: this is a branch-cut correctness rewrite
                 // (it is what keeps √(x³) real-valued as |x|√x), not a
@@ -1092,13 +1104,14 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         ) {
           const base = factor.op1;
           const exp = factor.op2;
-          // x^2 -> |x| outside, nothing inside
+          // x^2 -> |x| outside (x when x >= 0), nothing inside
           if (exp.isSame(2)) {
-            perfectSquares.push(ce._fn('Abs', [base]));
+            perfectSquares.push(absPower(base, ce.One));
           }
-          // x^{2n} -> |x|^n outside, nothing inside
+          // x^{2n} -> |x|^n outside (x^n when x >= 0 or n is even), nothing
+          // inside
           else if (exp.isEven === true && exp.isPositive === true) {
-            perfectSquares.push(ce._fn('Abs', [base]).pow(exp.div(2)));
+            perfectSquares.push(absPower(base, exp.div(2)));
           }
           // x^{2n+1} -> |x|^n outside, x inside (for positive even part)
           else if (
@@ -1110,7 +1123,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             // sqrt(x^{2n+1}) = |x|^n * sqrt(x)
             const n = exp.sub(ce.One).div(2);
             if (n.isPositive === true) {
-              perfectSquares.push(ce._fn('Abs', [base]).pow(n));
+              perfectSquares.push(absPower(base, n));
             }
             remaining.push(base);
           } else {

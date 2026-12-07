@@ -34,6 +34,7 @@ import { isSubtype, resolveTypeReference } from '../../common/type/subtype.js';
 import { stripMissingFromType } from '../../common/type/utils.js';
 import { nanPoint, pointArity } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { assertStoreContained } from '../contained-writes.js';
 import {
   _BoxedExpression,
   hasSymbolOrOperator,
@@ -46,6 +47,7 @@ import {
   nextSerial,
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
   isExpression,
@@ -218,6 +220,9 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     this._serial = nextSerial(ce);
     this._type = type;
     noteObjectConstructed(ce);
+    // The allocation limit of a run (`AllocationBudget`): each cell is one
+    // element.
+    chargeAllocation(ce._allocationFrame, count);
   }
 
   /** The inert head-word, for display only, as `BoxedObject.operator`. */
@@ -481,6 +486,9 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
         `object-foreign-engine: cannot store a value that belongs to a different engine into an array`
       );
     }
+    // An array that existed before a contained run is read only in the run
+    // (`contained-writes.ts`).
+    assertStoreContained(this.engine, this._serial, 'array');
     const i = cellOffset(index, this._count);
     if (i < 0) return outOfRange(this.engine, index, this._count);
     if (!value.isValid) return value;
@@ -543,6 +551,8 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
         `object-foreign-engine: cannot exchange the cells of arrays of two engines`
       );
     }
+    assertStoreContained(this.engine, this._serial, 'array');
+    assertStoreContained(this.engine, other._serial, 'array');
     const a = this._spec;
     const b = other._spec;
     if (
@@ -600,11 +610,11 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
   markStale(fetch: (array: ArrayInterface) => void): void {
     if (typeof fetch !== 'function')
       throw new TypeError(
-        `markStale(): the fetch must be a function, not ${describeStorage(fetch)}`
+        `\`markStale()\`: the fetch must be a function, not ${describeStorage(fetch)}`
       );
     if (this._spec.storage === 'expression')
       throw new TypeError(
-        `markStale(): the cells of an array of ${this.cellType.toString()} are expressions, not machine cells that a fetch can write`
+        `\`markStale()\`: the cells of an array of \`${this.cellType.toString()}\` are expressions, not machine cells that a fetch can write`
       );
     this._beforeChange();
     this._fetch = fetch;
@@ -652,23 +662,23 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     const spec = this._spec;
     if (spec.storage === 'expression')
       throw new TypeError(
-        `swapCells(): an array<${spec.cellType.toString()}> has expression cells, which a typed array cannot hold`
+        `\`swapCells()\`: an \`array<${spec.cellType.toString()}>\` has expression cells, which a typed array cannot hold`
       );
     if (!isStorageOf(storage, spec.storage))
       throw new TypeError(
-        `swapCells(): the storage of an array<${spec.cellType.toString()}> must be ${storageName(spec.storage)}, not ${describeStorage(storage)}`
+        `\`swapCells()\`: the storage of an \`array<${spec.cellType.toString()}>\` must be ${storageName(spec.storage)}, not ${describeStorage(storage)}`
       );
     if (isSharedView(storage))
       throw new TypeError(
-        `swapCells(): the storage is a view of a SharedArrayBuffer, which an array cannot take as its cells`
+        `\`swapCells()\`: the storage is a view of a SharedArrayBuffer, which an array cannot take as its cells`
       );
     if (isResizableView(storage))
       throw new TypeError(
-        `swapCells(): the storage is a view of a resizable ArrayBuffer, whose length can change, which an array cannot take as its cells`
+        `\`swapCells()\`: the storage is a view of a resizable ArrayBuffer, whose length can change, which an array cannot take as its cells`
       );
     if (storage.length !== this._cells.length)
       throw new TypeError(
-        `swapCells(): the storage must have the length of the cells, ${this._cells.length}, not ${storage.length}`
+        `\`swapCells()\`: the storage must have the length of the cells, ${this._cells.length}, not ${storage.length}`
       );
     // The host gives the cells: a pending fetch is not called.
     if (this._fetch !== undefined) {
@@ -1236,11 +1246,11 @@ function checkAdoptable(
 ): void {
   if (!isStorageOf(cells, storage))
     fail(
-      `the storage of an array<${cellType.toString()}> must be ${storageName(storage)}, not ${describeStorage(cells)}`
+      `the storage of an \`array<${cellType.toString()}>\` must be ${storageName(storage)}, not ${describeStorage(cells)}`
     );
   if (four && cells.length % 4 !== 0)
     fail(
-      `the storage of an array<${cellType.toString()}> holds 4 bytes for each cell: its length, ${cells.length}, is not a multiple of 4`
+      `the storage of an \`array<${cellType.toString()}>\` holds 4 bytes for each cell: its length, ${cells.length}, is not a multiple of 4`
     );
 }
 
@@ -1280,7 +1290,7 @@ export function hostArray(
   cellType: Type | TypeString | BoxedType | undefined
 ): BoxedArray {
   const fail = (message: string): never => {
-    throw new TypeError(`ce.array(): ${message}`);
+    throw new TypeError(`\`ce.array()\`: ${message}`);
   };
   // The kind is read from the brand, so that a view of another realm is
   // adopted, and refused, as one of this realm (`machineStorageOf()`).

@@ -2,10 +2,15 @@ import { initializationType } from '../boxed-expression/proved-absent-domain.js'
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
+  boxParameterDefault,
   literalConstantDeclarationDefault,
+  uncanonicalParameterDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
-import { scopeActivation } from '../boxed-expression/ambient-chain.js';
+import {
+  scopeActivation,
+  scopeWithoutBindings,
+} from '../boxed-expression/ambient-chain.js';
 import {
   carryLazyViewContexts,
   inLazyViewContext,
@@ -49,8 +54,10 @@ import {
   noteProgramSourceOrder,
 } from '../statement-position.js';
 import {
+  BOUND_ROLE,
   CLAUSE_ROLE,
   everyOperand,
+  HELD_ROLE,
   operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
@@ -61,7 +68,10 @@ import {
   withEvaluationEffects,
 } from '../effects-registry.js';
 import { checkConditions } from '../boxed-expression/rules.js';
-import { rangeElementIndexType } from '../boxed-expression/binding-sites.js';
+import {
+  declaredBinders,
+  rangeElementIndexType,
+} from '../boxed-expression/binding-sites.js';
 import {
   collectTuplePattern,
   tuplePatternNames,
@@ -92,6 +102,7 @@ import {
   isTupleOrTupleUnionShapedType,
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
+  comprehensionClausesAreImpure,
   isCollectionShaped,
   isWalkableFiniteCollection,
   mayCarryDimensions,
@@ -116,16 +127,25 @@ import {
   isSubtype,
   provablyDisjoint,
 } from '../../common/type/subtype.js';
-import type { ParameterDefault, Type } from '../../common/type/types.js';
-import { isPolymorphicType } from '../../common/type/instantiate.js';
+import type {
+  NamedElement,
+  ParameterDefault,
+  Type,
+} from '../../common/type/types.js';
+import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
+import {
+  hasFreeTypeVariables,
+  isPolymorphicType,
+} from '../../common/type/instantiate.js';
 import {
   functionLiteralDeclaredSignature,
   functionLiteralParameterName,
   functionLiteralParameterType,
   functionLiteralReturnType,
   isDestructuringParameter,
-  restParameterIndex,
+  optionalParameterDefault,
   requiredParameterCount,
+  restParameterIndex,
   restParameterSignatureTail,
 } from '../boxed-expression/function-literal.js';
 import { isGenericTarget } from '../multi-clause.js';
@@ -190,8 +210,10 @@ import {
   isStatementArm,
 } from '../boxed-expression/conditional-value.js';
 import { isValueDef } from '../boxed-expression/utils.js';
+import { isOperatorDef } from '../boxed-expression/definition-guards.js';
 import {
   initializeLocalContract,
+  isWidenedDictionary,
   widenAssignedType,
   widenLocalType,
 } from '../boxed-expression/boxed-value-definition.js';
@@ -207,6 +229,7 @@ import {
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
   isNearTiePair,
@@ -219,7 +242,9 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markFunctionStatementLocal,
   markSingleFunctionLocal,
+  recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
 import {
   isImportView,
@@ -2419,10 +2444,17 @@ function evaluateCondition(
     //   as `g(n) := If(n < 1, 0, If(g(n − 1) > 5, 1, 2))`, a second
     //   evaluation of `g(n − 1)` at each level can make the cost
     //   exponential.
+    // In an exact evaluation, an operand that reads a parameter bound to
+    // the float of its argument is given as written in the same way
+    // (`readsApproximatedParameter`): a statement of a recursive body runs
+    // exactly under `.N()`, and the relation then re-reads the recorded
+    // argument near the tie, as `Floor(x)` in the same body does. With
+    // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
     if (
-      numericApproximation &&
       ops.length === c.nops &&
+      (numericApproximation ||
+        c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
       c.ops.every((x) => isTransitivelyPure(x))
     ) {
       relationOps = ops.map((v, i) =>
@@ -4553,6 +4585,132 @@ function isConstantDeclare(op: Expression): boolean {
         );
 }
 
+/** The entry `key` of the attributes dictionary of the `DefineFunction`
+ * statement `op`, read structurally, without canonicalizing the dictionary. */
+function definitionAttribute(
+  op: Expression,
+  key: string
+): Expression | undefined {
+  if (!isFunction(op, 'DefineFunction')) return undefined;
+  const attributes = op.ops[2];
+  if (isDictionary(attributes)) return attributes.get(key);
+  if (!isFunction(attributes, 'Dictionary')) return undefined;
+  const pair = attributes.ops.find(
+    (p) =>
+      isFunction(p, 'KeyValuePair') &&
+      (isString(p.op1) ? p.op1.string : sym(p.op1)) === key
+  );
+  return isFunction(pair) ? pair.op2 : undefined;
+}
+
+/** The names in the attribute `entry`: a list of names, or one name. A
+ * `True` or `False` flag is not a name. */
+function attributeNames(entry: Expression | undefined): string[] {
+  return (isFunction(entry, 'List') ? entry.ops : entry ? [entry] : [])
+    .map((x) => (isString(x) ? x.string : sym(x)))
+    .filter(
+      (x): x is string => x !== undefined && x !== 'True' && x !== 'False'
+    );
+}
+
+/** Whether the attribute `entry` is the flag `True`. */
+function isTrueAttribute(entry: Expression | undefined): boolean {
+  return (
+    entry !== undefined &&
+    (isString(entry) ? entry.string : sym(entry)) === 'True'
+  );
+}
+
+/** True when the `DefineFunction` statement `op` defines a hold function:
+ * its attributes dictionary has `hold: True`, or a list of held parameters
+ * (`f(hold e, n)`). */
+function isHoldDefinition(op: Expression): boolean {
+  const hold = definitionAttribute(op, 'hold');
+  return isTrueAttribute(hold) || attributeNames(hold).length > 0;
+}
+
+/** Declare in the current scope the operator definition that the hold
+ * function statement `op` installs, before any statement is canonicalized,
+ * as `installClauseList()` (`multi-clause.ts`) installs it: with `hold: True`
+ * or every parameter held, a `lazy` definition with the role `bound` at each
+ * `bind` parameter; with only some parameters held, a definition that is not
+ * lazy, with the role `bound` at a `bind` parameter, `held` at a held one and
+ * `value` at the others. */
+function reserveHoldDefinition(ce: ComputeEngine, op: Expression): void {
+  if (!isFunction(op, 'DefineFunction')) return;
+  const name = sym(op.op1);
+  const literal = op.ops[1];
+  if (name === undefined || !isFunction(literal, 'Function')) return;
+  const bind = attributeNames(definitionAttribute(op, 'bind'));
+  const holdEntry = definitionAttribute(op, 'hold');
+  const params = literal.ops.slice(1).map(functionLiteralParameterName);
+  const positions = bind.map((b) => params.indexOf(b)).filter((i) => i >= 0);
+  const heldNames = new Set([...attributeNames(holdEntry), ...bind]);
+  const partial =
+    !isTrueAttribute(holdEntry) &&
+    params.some((p) => p === undefined || !heldNames.has(p));
+  if (partial) {
+    const roles = params.map((p, i) =>
+      positions.includes(i)
+        ? BOUND_ROLE
+        : p !== undefined && heldNames.has(p)
+          ? HELD_ROLE
+          : VALUE_ROLE
+    );
+    ce.declare(name, {
+      lazy: false,
+      signature: 'function',
+      operands: () => roles,
+    });
+    return;
+  }
+  const roles = Array.from(
+    { length: Math.max(-1, ...positions) + 1 },
+    (_, i) => (positions.includes(i) ? BOUND_ROLE : RAW_ROLE)
+  );
+  ce.declare(name, {
+    lazy: true,
+    signature: 'function',
+    ...(positions.length > 0 ? { operands: () => roles } : {}),
+  });
+}
+
+/** True when `expr`, a statement of a block (not canonical), has an
+ * `Assign` whose target is `name` of the scope of the block. The walk does
+ * not enter a node that binds `name` again: a `Block` with a `Declare` or a
+ * function statement of `name`, a `Function` literal with a parameter
+ * `name`, or an operator that binds it (`declaredBinders()`), such as a
+ * `Sum` or a loop with the index `name`. It does not enter the operand of a
+ * quoting operator (`holdClass: 'quote'`, such as `Hold`), which is data. */
+function assignsOuterName(expr: Expression, name: string): boolean {
+  if (!isFunction(expr)) return false;
+  const def = expr.engine.lookupDefinition(expr.operator);
+  if (isOperatorDef(def) && def.operator.holdClass === 'quote') return false;
+  if (isFunction(expr, 'Assign')) {
+    const target = expr.op1;
+    if (
+      sym(target) === name ||
+      (isFunction(target, 'Tuple') && tuplePatternNames(target).includes(name))
+    )
+      return true;
+  }
+  if (
+    isFunction(expr, 'Block') &&
+    expr.ops.some((statement) => {
+      const op = typedStatement(statement);
+      if (isFunction(op, 'DefineFunction')) return sym(op.op1) === name;
+      if (!isFunction(op, 'Declare')) return false;
+      return isFunction(op.op1, 'Tuple')
+        ? tuplePatternNames(op.op1).includes(name)
+        : sym(op.op1) === name;
+    })
+  )
+    return false;
+  if (declaredBinders(expr, 'pre')?.visibleFrom.has(name) === true)
+    return false;
+  return expr.ops.some((x) => assignsOuterName(x, name));
+}
+
 export function staticDeclarations(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -5377,28 +5535,52 @@ function canonicalSequence(
   // block (`markSingleFunctionLocal()`): one `Declare` with a function
   // literal and no type, and no `Assign` of the block, at any depth, whose
   // target names the local. The test of the target is by spelling, so an
-  // `Assign` of a local of the same name in a nested scope also counts.
+  // `Assign` of a local of the same name in a nested scope also counts. The
+  // names that an `Assign` of the block targets are read once, when needed.
+  let assignedNames: Set<string> | undefined;
+  const isAssignedName = (name: string): boolean => {
+    if (assignedNames === undefined) {
+      const assigned = new Set<string>();
+      const targetNames = (e: Expression): void => {
+        const name = sym(e);
+        if (name !== undefined) assigned.add(name);
+        else if (isFunction(e)) for (const x of e.ops) targetNames(x);
+      };
+      const collect = (e: Expression): void => {
+        if (!isFunction(e)) return;
+        if (e.operator === 'Assign') targetNames(e.op1);
+        for (const x of e.ops) collect(x);
+      };
+      for (const statement of ops) collect(statement);
+      assignedNames = assigned;
+    }
+    return assignedNames.has(name);
+  };
   const singleFunctionLocals = new Set<string>();
   if (!program && functionInitialized.size > 0) {
-    const assigned = new Set<string>();
-    const targetNames = (e: Expression): void => {
-      const name = sym(e);
-      if (name !== undefined) assigned.add(name);
-      else if (isFunction(e)) for (const x of e.ops) targetNames(x);
-    };
-    const collect = (e: Expression): void => {
-      if (!isFunction(e)) return;
-      if (e.operator === 'Assign') targetNames(e.op1);
-      for (const x of e.ops) collect(x);
-    };
-    for (const statement of ops) collect(statement);
     for (const name of functionInitialized)
       if (
-        !assigned.has(name) &&
+        !isAssignedName(name) &&
         declaredNames.filter((n) => n === name).length === 1
       )
         singleFunctionLocals.add(name);
   }
+  // A hold function of a block is an operator definition, not a variable
+  // (see the hoist of the function statements below): an assignment of the
+  // block to its name would write nothing. The statement is refused, as a
+  // second declaration of the name is.
+  if (!program)
+    for (const statement of ops) {
+      const typed = typedStatement(statement);
+      const name = localFunctionName(ce, typed);
+      if (
+        name !== undefined &&
+        !refused.has(statement) &&
+        isHoldDefinition(typed) &&
+        ops.some((op) => assignsOuterName(op, name))
+      )
+        refused.set(statement, ce.error(['variable-redeclaration', name]));
+    }
   constantDeclarations = declaredConstants;
   if (program)
     for (const statement of acceptedStatements) {
@@ -5500,7 +5682,15 @@ function canonicalSequence(
       if (explicitlyDeclared.has(name)) {
         hoisted.value._fixedInitializationType = true;
         hoisted.value.inferredType = false;
-      }
+      } else if (
+        knownType !== undefined &&
+        persistentType !== undefined &&
+        persistentType !== knownType
+      )
+        hoisted.value._widenedDictionaryContract = isWidenedDictionary(
+          knownType,
+          persistentType
+        );
     }
   };
   if (scope) {
@@ -5511,21 +5701,46 @@ function canonicalSequence(
     // that the statement writes (`writtenSignatureOf()`) and whose value, in
     // a run of the block, is the function value that the statement makes
     // when it runs.
+    //
+    // When the literal writes no type, the type is `function`, so that a
+    // positional call with fewer arguments stays a partial application.
+    // When it writes a type, such a call is a partial application too: it
+    // is checked against the parameters that it supplies
+    // (`markFunctionStatementLocal()`).
+    // When no `Assign` of the block writes the local, its value is that
+    // literal for the whole block, and a named call of it (`pw(a, n: 2)`) is
+    // matched against the parameter names of the literal
+    // (`markSingleFunctionLocal()`, `literalNamesSignature()`).
+    //
+    // A hold function statement makes no local: a function value has no
+    // hold form. Its `DefineFunction` installs a `lazy` operator definition
+    // in the block scope when it is canonicalized, as at the top level, so
+    // that a later call of the block reads its operands held, with the
+    // `bound` role at a `bind` parameter.
     for (const statement of program ? [] : ops) {
-      const name = localFunctionName(ce, typedStatement(statement));
+      const typed = typedStatement(statement);
+      const name = localFunctionName(ce, typed);
       if (name === undefined || scope.bindings.has(name)) continue;
       if (refused.has(statement)) continue;
+      if (isHoldDefinition(typed)) continue;
+      const type = writtenSignatureOf(ce, typed);
       const hoisted = ce._declareSymbolValue(
         name,
-        {
-          type: writtenSignatureOf(typedStatement(statement)),
-          inferred: false,
-        },
+        { type, inferred: false },
         scope
       );
       if (isValueDef(hoisted)) {
         hoisted.value._blockLocal = true;
         markCallableHome(hoisted, scope);
+        if (type !== 'function') markFunctionStatementLocal(hoisted.value);
+        const names =
+          type === 'function' && !isAssignedName(name)
+            ? literalNamesSignature(ce, typed)
+            : undefined;
+        if (names !== undefined) {
+          markSingleFunctionLocal(hoisted.value);
+          recordSingleFunctionSignature(hoisted.value, names);
+        }
       }
     }
   }
@@ -5597,8 +5812,28 @@ function canonicalSequence(
   try {
     // We canonicalize the statements in the local scope. A refused
     // re-declaration stands as its error value.
-    statements = ce._inScope(scope, () =>
-      ops.map((op) => {
+    //
+    // A hold function statement of a block is canonicalized first: it
+    // installs the `lazy` definition in the block scope (see the hoist of
+    // the function statements above), and a call in the body of a local
+    // function written before it must find that definition, as it finds a
+    // hoisted local. With more than one, each definition is declared first
+    // (`reserveHoldDefinition()`), so that a call of a later hold function in
+    // the body of an earlier one reads its operands with the roles of that
+    // definition (a `bind` operand `i` stays a symbol). The statement then
+    // replaces the reserved definition.
+    const holdDefinitions = new Map<Expression, Expression>();
+    statements = ce._inScope(scope, () => {
+      const holds = program
+        ? []
+        : ops.filter(
+            (op) => !refused.has(op) && isHoldDefinition(typedStatement(op))
+          );
+      if (holds.length > 1)
+        for (const op of holds) reserveHoldDefinition(ce, typedStatement(op));
+      for (const op of holds)
+        holdDefinitions.set(op, canonicalizeStatement(op));
+      return ops.map((op) => {
         const refusal = refused.get(op);
         if (refusal !== undefined && isFunction(refusal)) {
           const result = ce._fn(refusal.operator, refusal.ops, {
@@ -5642,6 +5877,7 @@ function canonicalSequence(
         const statement =
           moduleResults?.get(op) ??
           early?.get(op) ??
+          holdDefinitions.get(op) ??
           canonicalizeStatement(prepared);
         if (
           program &&
@@ -5676,8 +5912,8 @@ function canonicalSequence(
           : statement;
         completed?.set(op, result);
         return result;
-      })
-    );
+      });
+    });
   } finally {
     exitBody();
     ce._popShadowedParameters();
@@ -5762,7 +5998,7 @@ function localFunctionName(
  * from the body. A literal that writes no type, or that has a destructuring
  * parameter, which a signature does not state, gives `function`.
  */
-function writtenSignatureOf(op: Expression): Type {
+function writtenSignatureOf(ce: ComputeEngine, op: Expression): Type {
   const literal = isFunction(op) ? op.ops[1] : undefined;
   if (literal === undefined || !isFunction(literal, 'Function'))
     return 'function';
@@ -5781,12 +6017,80 @@ function writtenSignatureOf(op: Expression): Type {
     type: types[i] ?? ('unknown' as Type),
   }));
   const required = requiredParameterCount(fixed);
+  const optArgs: NamedElement[] = slots.slice(required);
+  // A parameter with a default has that default in its slot, so that a
+  // named call that skips it receives the default. The parameters are not
+  // canonical yet, so the default is read as written
+  // (`uncanonicalParameterDefault()`). Only the defaults before the first
+  // one that cannot be given here get a slot default, because a default
+  // cannot follow an optional slot without one:
+  // - a symbol default, which is checked against the constants of the
+  //   block, and these are not declared yet when the block declares its
+  //   functions;
+  // - a default that is not a value, or that does not fit the type of its
+  //   parameter: the canonical form of the literal reports it;
+  // - the default of a parameter whose type has a type variable.
+  // A signature with a rest parameter holds no default. A named call that
+  // skips a parameter without a slot default is `argument-optional-skipped`.
+  const withDefaults: NamedElement[] = [];
+  if (rest < 0) {
+    for (const [i, slot] of optArgs.entries()) {
+      const op = optionalParameterDefault(fixed[required + i]);
+      const d = op === undefined ? undefined : uncanonicalParameterDefault(op);
+      if (
+        d === undefined ||
+        d.kind === 'symbol' ||
+        hasFreeTypeVariables(slot.type) ||
+        !boxParameterDefault(ce, d).type.matches(slot.type)
+      )
+        break;
+      withDefaults.push({ ...slot, default: d });
+    }
+  }
   return {
     kind: 'signature',
     ...(required > 0 ? { args: slots.slice(0, required) } : {}),
-    ...(required < slots.length ? { optArgs: slots.slice(required) } : {}),
+    ...(optArgs.length > 0
+      ? {
+          optArgs: [...withDefaults, ...optArgs.slice(withDefaults.length)],
+        }
+      : {}),
     ...restParameterSignatureTail(params),
     result: result ?? 'unknown',
+  };
+}
+
+/**
+ * The signature that a named call of the local that the function statement
+ * `op` declares is matched against, when its literal writes no type: the
+ * parameter names of the literal, each `unknown`, and the default of each
+ * parameter whose default is a value (`selfCallSignatureOf()`). A wildcard
+ * parameter (`_`, `_1`) has no name, as in an inferred signature. `undefined`
+ * when the literal has a parameter that is not a name or a name with a
+ * default (a rest or a destructuring parameter), or has no named parameter.
+ */
+function literalNamesSignature(
+  ce: ComputeEngine,
+  op: Expression
+): Type | undefined {
+  const signature = selfCallSignatureOf(
+    ce,
+    isFunction(op) ? op.ops[1] : undefined
+  );
+  if (typeof signature !== 'object' || signature.kind !== 'signature')
+    return undefined;
+  const unnamed = (slot: NamedElement): NamedElement =>
+    slot.name !== undefined && /^_\d*$/.test(slot.name)
+      ? { ...slot, name: undefined }
+      : slot;
+  const args = signature.args?.map(unnamed);
+  const optArgs = signature.optArgs?.map(unnamed);
+  if (![...(args ?? []), ...(optArgs ?? [])].some((s) => s.name !== undefined))
+    return undefined;
+  return {
+    ...signature,
+    ...(args !== undefined ? { args } : {}),
+    ...(optArgs !== undefined ? { optArgs } : {}),
   };
 }
 
@@ -7401,6 +7705,9 @@ function isIndexedValue(value: Expression): boolean {
  *   chain, its collection operand is the value of the inner `ReplaceAt`.
  *   - A collection operand with no positions (a number, a symbol with no
  *     value) is the error `assignment-to-list-element`.
+ *   - A dictionary operand with one position (a key with no string value,
+ *     as in `d[k] := 1` with `k` unknown) is the error
+ *     `assignment-to-list-element`.
  *   - With positions that are all numbers, the positions are followed in the
  *     collection, while the count of each level is known: a position that is
  *     zero, not an integer, or past the end is the error `out-of-range` (the
@@ -7425,9 +7732,16 @@ export function elementRebindingFailure(
   const notIndexed = (what: string): Expression =>
     ce.error([
       'assignment-to-list-element',
-      `${what} "${name}" is not an indexed collection`,
+      `${what} \`${name}\` is not an indexed collection`,
     ]);
   let level: Expression | undefined = value.op1;
+  // A write of one entry of a dictionary that is still unevaluated has a key
+  // with no string value (`ReplaceAt` writes an entry of a string key).
+  if (value.nops === 3 && isDictionary(level))
+    return ce.error([
+      'assignment-to-list-element',
+      `a key of \`${name}\` with no string value`,
+    ]);
   if (!isIndexedValue(level)) return notIndexed('the value of');
   const positions = value.ops.slice(1, -1);
   if (!positions.every((p) => isNumber(p))) return undefined;
@@ -7761,7 +8075,12 @@ function scanIndependentClauses(expr: Expression):
     let pattern = false;
     for (const [i, clause] of clauses.entries()) {
       if (!isFunction(clause, 'Element')) return undefined;
-      const coll = clause.ops[1]?.evaluate();
+      // Evaluated as the walk evaluates it: the indexes of this clause and
+      // of the later ones are not visible (`evaluateClauseCollection()`).
+      const coll =
+        clause.ops[1] === undefined
+          ? undefined
+          : evaluateClauseCollection(ce, clause.ops[1], clauses, i);
       // A domain that is an error value: the error is the value of the
       // comprehension (see `comprehensionStream`).
       if (coll?.operator === 'Error') {
@@ -7884,23 +8203,6 @@ function comprehensionCount(expr: Expression): number | undefined {
   return guarded || s.patternBeforeLast
     ? comprehensionEnumeratedCount(expr)
     : s.product;
-}
-
-/**
- * Whether the domain or the guard of a clause is not transitively pure: it
- * can draw a random number (`Random()`) or run another side effect, so two
- * evaluations of it can give two different results.
- */
-function comprehensionClausesAreImpure(
-  clauses: ReadonlyArray<Expression>
-): boolean {
-  return clauses.some(
-    (clause) =>
-      isFunction(clause, 'Element') &&
-      clause.ops
-        .slice(1, 3)
-        .some((op) => sym(op) !== 'Nothing' && !isTransitivelyPure(op))
-  );
 }
 
 /**
@@ -8452,6 +8754,64 @@ function* awaitedBodyValue(
   return (yield awaitBody(body) as unknown as Expression) as Expression;
 }
 
+/** For each clause collection, whether it holds an `Assign`
+ * (`evaluateClauseCollection()`). */
+const collectionAssigns = new WeakMap<Expression, boolean>();
+
+/**
+ * The value of `collExpr`, the collection of clause `index` of `elements`.
+ *
+ * The collection is outside the scope of the index of its clause and of the
+ * indexes of the later clauses (`ownIndexClause()`, `binding-sites.ts`): it
+ * sees the indexes of the earlier clauses only. Its reads of such a name are
+ * bound to the enclosing symbol when the clause is canonicalized
+ * (`withOwnBoundsUnbound()`, `box.ts`), but an `Assign` writes a name,
+ * resolved where it is evaluated, and the loop's activation declares every
+ * index. So the collection is evaluated in that activation without the
+ * names that this clause and the later ones bind first: in
+ * `for c in (do { c = 3; [c] }) { … }`, `c = 3` writes the outer `c`, the
+ * `c` that `[c]` reads. A collection with no `Assign` writes no name, and is
+ * evaluated in the activation: a function that it calls resolves a name in
+ * the scope of its own definition.
+ */
+function evaluateClauseCollection(
+  ce: ComputeEngine,
+  collExpr: Expression,
+  elements: ReadonlyArray<Expression>,
+  index: number
+): Expression {
+  let assigns = collectionAssigns.get(collExpr);
+  if (assigns === undefined) {
+    assigns = containsAssignment(collExpr);
+    collectionAssigns.set(collExpr, assigns);
+  }
+  if (!assigns) return collExpr.evaluate();
+  const scope = ce.context.lexicalScope;
+  const earlier = new Set<string>();
+  for (const elem of elements.slice(0, index))
+    for (const name of clauseIndexNames(elem)) earlier.add(name);
+  const hidden: string[] = [];
+  for (const elem of elements.slice(index))
+    for (const name of clauseIndexNames(elem))
+      if (!earlier.has(name) && scope.bindings.has(name)) hidden.push(name);
+  if (hidden.length === 0) return collExpr.evaluate();
+  ce._pushEvalContext(scopeWithoutBindings(scope, hidden));
+  try {
+    return collExpr.evaluate();
+  } finally {
+    ce._popEvalContext();
+  }
+}
+
+/** The names that the `Element` clause `elem` binds: its index, or the
+ * leaves of its destructuring pattern. */
+function clauseIndexNames(elem: Expression): string[] {
+  if (!isFunction(elem, 'Element')) return [];
+  const idx = elem.ops[0];
+  if (isSymbol(idx)) return idx.symbol === 'Nothing' ? [] : [idx.symbol];
+  return isFunction(idx, 'Tuple') ? tuplePatternNames(idx) : [];
+}
+
 /**
  * Recursive nested iteration over Element clauses. At each leaf, the body is
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
@@ -8499,7 +8859,7 @@ function* runNested(
 
   // Re-evaluate the collection on each entry so that dependent bindings
   // (e.g. `Element(y, Range(1, x))`) see the current value of `x`.
-  const collection = collExpr.evaluate();
+  const collection = evaluateClauseCollection(ce, collExpr, elements, index);
   if (index === 0 && state.parallel === true) state.firstDomain = collection;
   // The Epsil interpreter's hook (see `evaluateStatements`,
   // `function-utils.ts`) also receives the value of a loop or comprehension

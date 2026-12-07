@@ -176,6 +176,9 @@ export type ColorLowering = {
   oklch(node: Expression, v: V): V;
   /** The colour `v` in OKLCh, marked `mixed`. */
   mixed(node: Expression, v: V): V;
+  /** The colour `v` in its space, marked `mixed` when the space is sRGB or
+   *  OKLCh (CE-2292). */
+  marked(node: Expression, v: V): V;
   /** The colour of a `color` cell of an array (`lower-arrays.ts`) of its
    *  four bytes R, G, B, A: an sRGB colour of the parts `byte /
    *  CHANNEL_MAX`, as the interpreter reads a cell. */
@@ -383,11 +386,11 @@ export function colorLowering(cx: Lowering): ColorLowering {
       decline(
         e,
         tuple === 1
-          ? `${e.operator} of a list of tuples (a colour from a tuple compiles from one tuple of three real numbers only)`
-          : `${e.operator} of a tuple that is not three real numbers (a colour from a tuple compiles from three sRGB channels only)`
+          ? `\`${e.operator}\` of a list of tuples (a colour from a tuple compiles from one tuple of three real numbers only)`
+          : `\`${e.operator}\` of a tuple that is not three real numbers (a colour from a tuple compiles from three sRGB channels only)`
       );
     if (t.lane !== 'color')
-      decline(e, `${e.operator} of an operand that is not a colour`);
+      decline(e, `\`${e.operator}\` of an operand that is not a colour`);
     return ofValue(e, v);
   };
 
@@ -484,7 +487,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       case 'oklch':
         return make(e, 'oklch', [...lch(e, c), alpha]);
       default:
-        if (c.mixed) decline(e, `${e.operator} of ${SEVERAL_SPACES}`);
+        if (c.mixed) decline(e, `\`${e.operator}\` of ${SEVERAL_SPACES}`);
         return withAlpha(
           e,
           space,
@@ -596,14 +599,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
   const channelOf = (e: Fn, x: Expression, alpha = false): V => {
     const v = cx.value(x)!;
     const lane = type(v).lane;
-    if (cx.tuples.has(v)) decline(e, `${e.operator} of a tuple channel`);
+    if (cx.tuples.has(v)) decline(e, `\`${e.operator}\` of a tuple channel`);
     // The interpreter's alpha of a complex operand is the operand itself
     // for the field `alpha`, its real part for an operator.
     if (lane === 'complex' && alpha)
-      decline(e, `${e.operator} of an alpha that is not a real number`);
+      decline(e, `\`${e.operator}\` of an alpha that is not a real number`);
     if (lane === 'complex') return cx.apply(e, KERNEL.real, [v]);
     if (lane !== 'real' && lane !== 'integer')
-      decline(e, `${e.operator} of a channel that is not a number`);
+      decline(e, `\`${e.operator}\` of a channel that is not a number`);
     return v;
   };
 
@@ -611,7 +614,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  as written, 1 when it is absent. */
   const constructorParts = (e: Fn): V[] => {
     if (e.nops !== 3 && e.nops !== 4)
-      decline(e, `${e.operator} of ${e.nops} operands`);
+      decline(e, `\`${e.operator}\` of ${e.nops} operands`);
     return [
       ...e.ops.slice(0, 3).map((x) => channelOf(e, x)),
       e.nops === 4 ? channelOf(e, e.ops[3], true) : one(),
@@ -634,7 +637,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
     const v = cx.value(x)!;
     const t = type(v);
     if (t.lane !== 'color' || t.shape.length > 0 || cx.tuples.has(v))
-      decline(e, `${e.operator} of an operand that is not a colour`);
+      decline(e, `\`${e.operator}\` of an operand that is not a colour`);
     return ofValue(e, v);
   };
 
@@ -646,13 +649,13 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  `lchField()`). The alpha is read as the head of the interpreter's
    *  value holds it (`opaque()`). */
   const update = (e: Fn): V => {
-    if (e.nops !== 2) decline(e, `ColorUpdate of ${e.nops} operands`);
+    if (e.nops !== 2) decline(e, `\`ColorUpdate\` of ${e.nops} operands`);
     const c = colorOperand(e, e.ops[0]);
     const d = e.ops[1];
     if (!isDictionary(d))
       decline(
         e,
-        'ColorUpdate of channels that are not a dictionary literal (the keys are read when the code is compiled)'
+        '`ColorUpdate` of channels that are not a dictionary literal (the keys are read when the code is compiled)'
       );
     const keys = d.keys;
     const unknown = keys.find(
@@ -660,11 +663,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
         k !== 'alpha' && !SRGB_FIELDS.includes(k) && !OKLCH_FIELDS.includes(k)
     );
     if (unknown !== undefined)
-      decline(e, `ColorUpdate of the key ${unknown}, which is not a channel`);
+      decline(
+        e,
+        `\`ColorUpdate\` of the key \`${unknown}\`, which is not a channel`
+      );
     const srgbKeys = keys.some((k) => SRGB_FIELDS.includes(k));
     const lchKeys = keys.some((k) => OKLCH_FIELDS.includes(k));
     if (srgbKeys && lchKeys)
-      decline(e, 'ColorUpdate of keys of two models (r, g, b and l, c, h)');
+      decline(e, '`ColorUpdate` of keys of two models (r, g, b and l, c, h)');
     const given = new Map(
       keys.map((k) => {
         const v = cx.value(d.get(k)!)!;
@@ -676,7 +682,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         )
           decline(
             e,
-            `ColorUpdate of a value of ${k} that is not a real number`
+            `\`ColorUpdate\` of a value of ${k} that is not a real number`
           );
         return [k, v];
       })
@@ -696,7 +702,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
     if (c.mixed && OKLCH_FIELDS.some((k) => !given.has(k)))
       decline(
         e,
-        `ColorUpdate of l, c or h, with a channel that is not replaced, of ${SEVERAL_SPACES}`
+        `\`ColorUpdate\` of l, c or h, with a channel that is not replaced, of ${SEVERAL_SPACES}`
       );
     return make(e, 'oklch', [
       ...OKLCH_FIELDS.map(
@@ -752,7 +758,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
     }
     if (i >= 0) return srgbField(e, c, i);
     if (j >= 0) return lchField(e, c, j);
-    decline(e, `the field ${name ?? '(not a string literal)'} of a colour`);
+    decline(
+      e,
+      `the field ${name === undefined ? '(not a string literal)' : `\`${name}\``} of a colour`
+    );
   };
 
   const operator = (e: Fn): V => {
@@ -775,11 +784,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
           e.nops === 1 && isString(e.ops[0]) ? e.ops[0].string : undefined;
         const x = s === undefined ? undefined : colorStringToExpr(e.engine, s);
         if (x === undefined || !isFunction(x))
-          decline(e, 'Color of an operand that is not a literal colour string');
+          decline(
+            e,
+            '`Color` of an operand that is not a literal colour string'
+          );
         return operator(x as Fn);
       }
       case 'ColorMatches': {
-        if (e.nops !== 3) decline(e, `ColorMatches of ${e.nops} operands`);
+        if (e.nops !== 3) decline(e, `\`ColorMatches\` of ${e.nops} operands`);
         const [a, d] = [colorOperand(e, e.ops[0]), colorOperand(e, e.ops[1])];
         const tolerance = cx.value(e.ops[2])!;
         if (
@@ -787,7 +799,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
           type(tolerance).shape.length > 0 ||
           cx.tuples.has(tolerance)
         )
-          decline(e, 'ColorMatches of a tolerance that is not a real number');
+          decline(e, '`ColorMatches` of a tolerance that is not a real number');
         return matches(e, a, d, tolerance);
       }
       case 'ColorUpdate':
@@ -797,7 +809,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       case 'AsHsv':
       case 'AsOklab':
       case 'AsOklch': {
-        if (e.nops !== 1) decline(e, `${e.operator} of ${e.nops} operands`);
+        if (e.nops !== 1) decline(e, `\`${e.operator}\` of ${e.nops} operands`);
         const to = e.operator.slice(2).toLowerCase() as ColorSpace;
         // A literal list of colours: each element by itself, in its space.
         const l = e.ops[0];
@@ -822,7 +834,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
           !['real', 'integer'].includes(type(t).lane) ||
           type(t).shape.length > 0
         )
-          decline(e, 'ColorMix of a ratio that is not a real number');
+          decline(e, '`ColorMix` of a ratio that is not a real number');
         const ratio = m.select(
           m.less(t, m.constant(0)),
           () => m.constant(0),
@@ -847,7 +859,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         return make(e, 'oklch', [L, C, H, same(p, q) ? p : opaque(e, A)]);
       }
       case 'ColorDelta': {
-        if (e.nops !== 2) decline(e, `ColorDelta of ${e.nops} operands`);
+        if (e.nops !== 2) decline(e, `\`ColorDelta\` of ${e.nops} operands`);
         const m = arithmetic(e);
         // The distance in OKLab of the two colours, each converted there
         // directly, as the interpreter does (`toOklab()` of
@@ -856,7 +868,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         return deltaOklab(m, x, y);
       }
       case 'ColorContrast': {
-        if (e.nops !== 2) decline(e, `ColorContrast of ${e.nops} operands`);
+        if (e.nops !== 2) decline(e, `\`ColorContrast\` of ${e.nops} operands`);
         const [bg, fg] = [operand(e, e.ops[0]), operand(e, e.ops[1])];
         return runtime(e, `color.contrast.${bg.space}.${fg.space}`, [
           ...channels(bg),
@@ -887,7 +899,8 @@ export function colorLowering(cx: Lowering): ColorLowering {
           );
           return make(e, 'rgb', [x, x, x, one()]);
         }
-        if (e.nops !== 3) decline(e, `ContrastingColor of ${e.nops} operands`);
+        if (e.nops !== 3)
+          decline(e, `\`ContrastingColor\` of ${e.nops} operands`);
         let [p, q] = [operand(e, e.ops[1]), operand(e, e.ops[2])];
         // The candidate of the larger absolute contrast against the
         // background, the first at a tie, as it is.
@@ -937,7 +950,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         if (gamut === undefined)
           decline(
             e,
-            'GamutMap of a gamut that is not the literal "srgb" or "display-p3"'
+            '`GamutMap` of a gamut that is not the literal `"srgb"` or `"display-p3"`'
           );
         const c = operand(e, e.ops[0]);
         if (c.mixed) decline(e, `GamutMap of ${SEVERAL_SPACES}`);
@@ -967,7 +980,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         if (k < 0)
           decline(
             e,
-            'Colormap of a name that is not a literal palette name, or with no position'
+            '`Colormap` of a name that is not a literal palette name, or with no position'
           );
         const t = e.ops[1];
         const range = t.type.type;
@@ -981,13 +994,16 @@ export function colorLowering(cx: Lowering): ColorLowering {
         )
           decline(
             e,
-            'Colormap of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as real<0..1>',
+            '`Colormap` of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as `real<0..1>`',
             UNSETTLED_SHAPE
           );
         return runtime(e, 'colormap', [b.constant(k, 'integer'), cx.value(t)!]);
       }
     }
-    decline(e, `the operator ${e.operator} is not supported by the compiler`);
+    decline(
+      e,
+      `the operator \`${e.operator}\` is not supported by the compiler`
+    );
   };
 
   /** The colour `v` in OKLCh. */
@@ -1044,7 +1060,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       )
         decline(
           e,
-          'ColorToColorspace of a space that is not a literal colour space name'
+          '`ColorToColorspace` of a space that is not a literal colour space name'
         );
       const c = operand(e, e.ops[0]);
       // The interpreter's tuple has a fourth element, the alpha, when the
@@ -1055,7 +1071,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       if (a === undefined)
         decline(
           e,
-          'ColorToColorspace of a colour whose alpha is not a constant, such as a colour parameter or a colour input, whose alpha is known at run time only (the tuple has a fourth element, the alpha, when the colour is not opaque)',
+          '`ColorToColorspace` of a colour whose alpha is not a constant, such as a colour parameter or a colour input, whose alpha is known at run time only (the tuple has a fourth element, the alpha, when the colour is not opaque)',
           UNSETTLED_SHAPE
         );
       const m = arithmetic(e);
@@ -1119,6 +1135,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
       const x = oklchOf(node, v);
       return type(x).mixed === true ? x : mixedColor(node, x);
     },
+    // Only a colour of sRGB or OKLCh is marked (`verify()`). A colour of
+    // another space is a value that a write replaces before the loop: the
+    // loop that carries it in that space widens the local to OKLCh.
+    marked: (node: Expression, v: V): V =>
+      type(v).mixed === true ||
+      (type(v).space !== 'rgb' && type(v).space !== 'oklch')
+        ? v
+        : mixedColor(node, v),
     cell: (e: Expression, bytes: readonly V[]): V => {
       const m = arithmetic(e);
       return make(
@@ -1136,7 +1160,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       if (c.mixed && c.space !== 'rgb')
         decline(
           e,
-          'a store in an array<color> of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with asRgb'
+          'a store in an `array<color>` of a colour that can be of several spaces at run time (an `If` or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with `asRgb`'
         );
       return [...[0, 1, 2].map((i) => srgbField(e, c, i)), c.parts[3]].map(
         (x) => cx.apply(e, opRow('cbyte'), [x])
@@ -1175,5 +1199,5 @@ function evaluated(op: string, xs: number[]): CompiledColor | number {
         ...(xs as [number, number, number, number, number, number])
       );
   }
-  throw new Error(`no kernel of the runtime ${op}`);
+  throw new Error(`no kernel of the runtime \`${op}\``);
 }

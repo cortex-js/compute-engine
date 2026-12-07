@@ -337,7 +337,7 @@ export function buildIntervalFallback(
   diagnostic?: CompileDiagnostic
 ): CompilationResult<'interval-js', IntervalValue> {
   console.warn(
-    `Compilation fallback for "${expr.operator}" (target: interval-js): ${error}`
+    `Compilation fallback for \`${expr.operator}\` (target: interval-js): ${error}`
   );
   // Whether the numbers of the value of the last run are exactly doubles,
   // read while the run's inputs are bound (a lazy collection reads them).

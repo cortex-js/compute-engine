@@ -77,7 +77,7 @@ import { decline, type Fn, type Lowering } from './lower-context.js';
 const ENCLOSURE: KindTypeNames = { has: (name) => name === 'enclosure' };
 
 /** The kind, as the messages of a decline name it. */
-const KIND = "the kind type 'enclosure'";
+const KIND = 'the kind type `enclosure`';
 
 /** The IR type of an input of the engine type `t` that may be an enclosure:
  *  a scalar `real` when `t` has an `enclosure` arm and its other arms are
@@ -170,9 +170,9 @@ function readsEnclosure(e: Expression): boolean {
  */
 export function enclosureRefusal(e: Fn, call: boolean): string | undefined {
   if (call && e.ops.some((x) => hasEnclosureArm(x.type.type)))
-    return `a call of ${e.operator} with an operand of ${KIND}: its body would be lowered by the rules of a real number`;
+    return `a call of \`${e.operator}\` with an operand of ${KIND}: its body would be lowered by the rules of a real number`;
   if (AGGREGATES.has(e.operator) && readsEnclosure(e))
-    return `${e.operator} of a value of ${KIND}: the library has no kernel for it`;
+    return `\`${e.operator}\` of a value of ${KIND}: the library has no kernel for it`;
   return undefined;
 }
 
@@ -308,7 +308,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
   ): never =>
     decline(
       node,
-      `${node.operator} with an operand or a result of ${KIND}: ${why}`
+      `\`${node.operator}\` with an operand or a result of ${KIND}: ${why}`
     );
 
   const op = (name: string, args: V[]): V =>

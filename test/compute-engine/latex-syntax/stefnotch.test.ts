@@ -195,7 +195,7 @@ describe('STEFNOTCH #13', () => {
     expect(parse('\\forall x\\in\\C^2:|x|<0')).toMatchInlineSnapshot(`
       [
         "ForAll",
-        ["Element", "x", ["Square", "ComplexNumbers"]],
+        ["Element", "x", ["VectorSpace", "ComplexNumbers", 2]],
         ["Less", ["Abs", "x"], 0]
       ]
     `);

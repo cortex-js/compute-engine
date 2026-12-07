@@ -298,6 +298,39 @@ leaf mapping. In phase 2 each either narrows its parameter type (for example
 `Remainder (broadcastable<real>, broadcastable<real>)`) or keeps its own
 handler, decided per definition.
 
+**As implemented, 2026-12-06 (user decision: the flag goes altogether).**
+This replaces the three paragraphs above and the sentence of "Phase 1" that
+keeps the `broadcastable` property of a boxed definition.
+
+- The key `broadcastable` of an operator definition throws, with `true` and
+  with `false`, and a boxed definition has no `broadcastable` property.
+- The twelve definitions declare every parameter `broadcastable<T>` with
+  the `T` they had: `Add (broadcastable<value>+)`, the relational operators
+  `(broadcastable<any>, broadcastable<any>*)`, `String (broadcastable<any>*)`,
+  `Remainder` and `Conjugate` with `broadcastable<T> where T: number`,
+  `Chop`, and `Symbol (broadcastable<any>*) -> unknown`. No value and no
+  call type changes (the full suite, 92,540 tests, with no test changed).
+  For a `T` that can hold a list, the operator-wide map of a library
+  definition goes to the leaves; that is the value of the one-rank rule of
+  section 2b applied again to each row, for an operator whose value on a
+  row is the map over the row. `Equal` and `NotEqual` keep the exemption
+  `whole-collection-compare`.
+- The engine keeps one derived boolean, `_mapsEveryOperand` (internal),
+  set in `_BoxedOperatorDefinition._update` from the signature: a library
+  definition whose every parameter is `broadcastable<T>`, or a handler
+  operator or a clause set whose every parameter is `broadcastable<T>`
+  with a `T` that holds neither a list nor a tuple. Hosts read it with the
+  exported function `mapsEveryOperand(def)` (Tycho's `cutListToLength`,
+  `issues/CE-2510.md`).
+- A copy (a spread of a boxed definition) or an extension maps as the
+  original while its parameter types are the same
+  (`_mapsEveryOperandFrom`, `keepsMappedParameters()`). `addSignature`
+  keeps the mapping when no parameter of an added arm takes a list or a
+  tuple whole (`signatureTakesNoCollectionWhole()`); an added arm such as
+  `(list<real>) -> real` ends it, for a library operator too, because the
+  operator-wide map would give that arm one element at a time. Other
+  parameter types are decided by their own `broadcastable<T>`.
+
 **Result types.** Today the result-type lift is generic for flagged
 operators. Recommended: the result type is computed from the plan, as for a
 user function (2026-08-08 rule 5), so signatures keep `-> number`. To be

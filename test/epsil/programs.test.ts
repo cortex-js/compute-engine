@@ -25,14 +25,21 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 //   operand (`n!`, but `x != y` stays NotEqual).
 //
 
+const programEngine = new ComputeEngine();
+
 function run(
   source: string
 ): ReturnType<typeof executeEpsil> & { text: string } {
-  const ce = new ComputeEngine();
+  const ce = programEngine;
   const parseLatex = (latex: string): MathJsonExpression =>
     ce.parse(latex).json;
-  const result = executeEpsil(ce, source, { parseLatex });
-  return { ...result, text: result.value.toString() };
+  ce.pushScope();
+  try {
+    const result = executeEpsil(ce, source, { parseLatex });
+    return { ...result, text: result.value.toString() };
+  } finally {
+    ce.popScope();
+  }
 }
 
 describe('EPSIL PROGRAMS — iteration and accumulation', () => {

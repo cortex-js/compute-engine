@@ -48,12 +48,219 @@ export function stochasticEqual(
   a: Expression,
   b: Expression
 ): boolean | undefined {
+  const tolerance = a.engine.tolerance;
+  const { evalA, evalB, doEvalA, doEvalB, subsEval } = sampleEvaluators(a, b);
+
+  let informativeCount = 0;
+  let preciseRechecks = 0;
+
+  // `'unconfirmed'`: the compiled values disagree at this point, and no
+  // check at engine precision is left (see below). The caller then returns
+  // `undefined` for the whole call.
+  const testPoint = (
+    vars: Record<string, number>
+  ): false | 'unconfirmed' | undefined => {
+    let va: ComplexValue;
+    let vb: ComplexValue;
+    try {
+      va = doEvalA(vars);
+      vb = doEvalB(vars);
+    } catch (e) {
+      // A deadline expiry must unwind, as for the compile step in
+      // `sampleEvaluators`. Any other error skips the point.
+      if (e instanceof CancellationError) throw e;
+      return undefined;
+    }
+
+    // Machine floats can disagree where the exact values agree. Example:
+    // `(x+y)^2` and `x^2+2xy+y^2` at x = 765.99, y = -767.09. The second form
+    // adds terms near 1e6 to get a result near 1, so its rounding error
+    // (about 1e-10) is larger than the tolerance, which is scaled by the
+    // result, not by the terms. When a compiled evaluator was used, evaluate
+    // that side again at this point at engine precision, and use that
+    // comparison instead. A real disagreement needs one such check, because
+    // the loop stops at the first confirmed disagreement. The number of
+    // checks is limited, because each one is much slower than a compiled
+    // evaluation. When no check is left, the disagreement is not confirmed,
+    // and the caller answers `undefined` instead of `false`, so that
+    // `compare.ts` can try its symbolic proof.
+    if (
+      (evalA || evalB) &&
+      !hasNaN(va) &&
+      !hasNaN(vb) &&
+      !componentsAgree(va, vb, tolerance)
+    ) {
+      if (preciseRechecks >= MAX_PRECISE_RECHECKS) return 'unconfirmed';
+      preciseRechecks += 1;
+      try {
+        if (evalA) va = subsEval(a, vars);
+        if (evalB) vb = subsEval(b, vars);
+      } catch (e) {
+        if (e instanceof CancellationError) throw e;
+        return undefined;
+      }
+    }
+
+    // If either value has a NaN component, skip — likely a singularity/pole
+    if (hasNaN(va) || hasNaN(vb)) return undefined;
+
+    // Check real parts
+    const reResult = compareComponent(va.re, vb.re, tolerance);
+    if (reResult === false) return false;
+
+    // Check imaginary parts
+    const imResult = compareComponent(va.im, vb.im, tolerance);
+    if (imResult === false) return false;
+
+    // Both components agreed — count as informative if at least one was finite
+    if (reResult === true || imResult === true) informativeCount++;
+
+    return undefined;
+  };
+
+  for (const vars of samplePoints(a, b)) {
+    const result = testPoint(vars);
+    if (result === false) return false;
+    if (result === 'unconfirmed') return undefined;
+  }
+
+  if (informativeCount === 0) return undefined;
+  return true;
+}
+
+/**
+ * A point of the free variables of `a` and `b` at which the two expressions
+ * have finite values that differ, or `undefined` when no sample point shows
+ * one. The values at the point are computed with the interpreter at engine
+ * precision, and differ by more than the square root of the engine
+ * tolerance.
+ *
+ * A point is used only when the value of each variable is in the type of
+ * that variable: a variable declared `integer` gets integer values, and a
+ * variable declared `real<0..>` gets no negative value. A point outside the
+ * types is skipped, since the two expressions can be equal on the domain
+ * and differ outside of it: with `n: integer`, `(-1)^(2n)` is `1`.
+ */
+export function sampledDifference(
+  a: Expression,
+  b: Expression
+): Record<string, number> | undefined {
   const ce = a.engine;
   const tolerance = ce.tolerance;
+  const { evalA, evalB, doEvalA, doEvalB, subsEval } = sampleEvaluators(a, b);
 
-  // Collect union of unknowns
+  // The types of the symbols of each name in the trees. A bound variable
+  // (the index of a `Sum`) can have the name of a free variable and another
+  // type, and the walk does not tell the two apart: the value of a variable
+  // must be in the type of each symbol of its name. This can skip a point
+  // that is in the domain, never accept one that is not.
+  const types = new Map<string, Expression['type'][]>();
+  const visit = (node: Expression) => {
+    if (isSymbol(node)) {
+      const list = types.get(node.symbol);
+      if (list === undefined) types.set(node.symbol, [node.type]);
+      else list.push(node.type);
+    } else if (isFunction(node)) node.ops.forEach(visit);
+  };
+  visit(a);
+  visit(b);
+
+  const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
+  // A variable that is not a symbol of the trees (a variable of a function
+  // literal or of a definition that the expression calls) has no type to
+  // check, and its domain is not known: no point is a witness.
+  if (unknowns.some((u) => !types.has(u))) return undefined;
+  const integers = new Set(
+    unknowns.filter((u) => types.get(u)!.some((t) => t.matches('integer')))
+  );
+  const inDomain = (vars: Record<string, number>) =>
+    unknowns.every((u) => {
+      const value = ce.number(vars[u]).type;
+      return types.get(u)!.every((t) => value.matches(t));
+    });
+
+  // Values that are finite in both components and differ in one of them by
+  // much more than the tolerance (its square root), so that a rounding error
+  // near the tolerance (the cancellation in `x^2+2xy+y^2` at `x ≈ -y`, also
+  // at machine precision) is not a difference.
+  const margin = Math.sqrt(tolerance);
+  const differ = (va: ComplexValue, vb: ComplexValue) =>
+    [va.re, va.im, vb.re, vb.im].every(Number.isFinite) &&
+    !componentsAgree(va, vb, margin);
+
+  let preciseRechecks = 0;
+  for (const vars of samplePoints(a, b, integers)) {
+    if (!inDomain(vars)) continue;
+    try {
+      let va = doEvalA(vars);
+      let vb = doEvalB(vars);
+      if (!differ(va, vb)) continue;
+      // Confirm the difference with the interpreter, as `stochasticEqual`
+      // does, since machine floats can disagree where the values agree.
+      if (evalA || evalB) {
+        if (preciseRechecks >= MAX_PRECISE_RECHECKS) return undefined;
+        preciseRechecks += 1;
+        if (evalA) va = subsEval(a, vars);
+        if (evalB) vb = subsEval(b, vars);
+        if (!differ(va, vb)) continue;
+      }
+      return vars;
+    } catch (e) {
+      // A deadline expiry must unwind. Any other error skips the point.
+      if (e instanceof CancellationError) throw e;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The sample points of the free variables of `a` and `b`: the well-known
+ * points (one value for all the variables), then random points (one value
+ * for each variable). A variable in `integers` gets the nearest integer of
+ * each random value.
+ */
+function* samplePoints(
+  a: Expression,
+  b: Expression,
+  integers?: ReadonlySet<string>
+): Generator<Record<string, number>> {
   const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
 
+  // Test well-known points (same value for all unknowns)
+  for (const v of WELL_KNOWN_POINTS) {
+    const vars: Record<string, number> = {};
+    for (const u of unknowns) vars[u] = v;
+    yield vars;
+  }
+
+  // Test random points (independent value per unknown).
+  //
+  // Sampled from a sub-stream derived from the ambient `WithRandomSeed` frame
+  // (live outside one), so a seeded `isEqual` VERDICT replays — this probe
+  // decides true/false/undefined, and which points it happened to draw is what
+  // determines whether a near-miss is caught. The tag is symmetric in `a` and
+  // `b` because `stochasticEqual(a, b)` and `stochasticEqual(b, a)` are the
+  // same question and must not sample differently. It consumes no frame
+  // indices, so an `isEqual` in a seeded block does not shift a sibling
+  // `Random()` draw. See `docs/RANDOMNESS-MODEL.md`.
+  const draw = a.engine._substream(mixTags(a.hash ^ b.hash));
+  for (let i = 0; i < NUM_RANDOM; i++) {
+    const vars: Record<string, number> = {};
+    for (const u of unknowns) {
+      const v = (draw() - 0.5) * 2 * RANDOM_RANGE;
+      vars[u] = integers?.has(u) ? Math.round(v) : v;
+    }
+    yield vars;
+  }
+}
+
+/**
+ * The evaluators of `a` and `b` at a sample point: the compiled code when
+ * the expression compiles (`evalA`, `evalB`, `null` otherwise), and the
+ * evaluator to use (`doEvalA`, `doEvalB`), which is the compiled code or the
+ * interpreter (`subsEval`).
+ */
+function sampleEvaluators(a: Expression, b: Expression) {
   // Try to compile both expressions for fast evaluation (with complex support)
   let evalA: ((vars: Record<string, number>) => ComplexValue) | null = null;
   let evalB: ((vars: Record<string, number>) => ComplexValue) | null = null;
@@ -114,103 +321,7 @@ export function stochasticEqual(
   const doEvalB =
     evalB ?? ((vars: Record<string, number>) => subsEval(b, vars));
 
-  let informativeCount = 0;
-  let preciseRechecks = 0;
-
-  // `'unconfirmed'`: the compiled values disagree at this point, and no
-  // check at engine precision is left (see below). The caller then returns
-  // `undefined` for the whole call.
-  const testPoint = (
-    vars: Record<string, number>
-  ): false | 'unconfirmed' | undefined => {
-    let va: ComplexValue;
-    let vb: ComplexValue;
-    try {
-      va = doEvalA(vars);
-      vb = doEvalB(vars);
-    } catch (e) {
-      // A deadline expiry must unwind, as for the compile step above. Any
-      // other error skips the point.
-      if (e instanceof CancellationError) throw e;
-      return undefined;
-    }
-
-    // Machine floats can disagree where the exact values agree. Example:
-    // `(x+y)^2` and `x^2+2xy+y^2` at x = 765.99, y = -767.09. The second form
-    // adds terms near 1e6 to get a result near 1, so its rounding error
-    // (about 1e-10) is larger than the tolerance, which is scaled by the
-    // result, not by the terms. When a compiled evaluator was used, evaluate
-    // that side again at this point at engine precision, and use that
-    // comparison instead. A real disagreement needs one such check, because
-    // the loop stops at the first confirmed disagreement. The number of
-    // checks is limited, because each one is much slower than a compiled
-    // evaluation. When no check is left, the disagreement is not confirmed,
-    // and the caller answers `undefined` instead of `false`, so that
-    // `compare.ts` can try its symbolic proof.
-    if (
-      (evalA || evalB) &&
-      !hasNaN(va) &&
-      !hasNaN(vb) &&
-      !componentsAgree(va, vb, tolerance)
-    ) {
-      if (preciseRechecks >= MAX_PRECISE_RECHECKS) return 'unconfirmed';
-      preciseRechecks += 1;
-      try {
-        if (evalA) va = subsEval(a, vars);
-        if (evalB) vb = subsEval(b, vars);
-      } catch (e) {
-        if (e instanceof CancellationError) throw e;
-        return undefined;
-      }
-    }
-
-    // If either value has a NaN component, skip — likely a singularity/pole
-    if (hasNaN(va) || hasNaN(vb)) return undefined;
-
-    // Check real parts
-    const reResult = compareComponent(va.re, vb.re, tolerance);
-    if (reResult === false) return false;
-
-    // Check imaginary parts
-    const imResult = compareComponent(va.im, vb.im, tolerance);
-    if (imResult === false) return false;
-
-    // Both components agreed — count as informative if at least one was finite
-    if (reResult === true || imResult === true) informativeCount++;
-
-    return undefined;
-  };
-
-  // Test well-known points (same value for all unknowns)
-  for (const v of WELL_KNOWN_POINTS) {
-    const vars: Record<string, number> = {};
-    for (const u of unknowns) vars[u] = v;
-    const result = testPoint(vars);
-    if (result === false) return false;
-    if (result === 'unconfirmed') return undefined;
-  }
-
-  // Test random points (independent value per unknown).
-  //
-  // Sampled from a sub-stream derived from the ambient `WithRandomSeed` frame
-  // (live outside one), so a seeded `isEqual` VERDICT replays — this probe
-  // decides true/false/undefined, and which points it happened to draw is what
-  // determines whether a near-miss is caught. The tag is symmetric in `a` and
-  // `b` because `stochasticEqual(a, b)` and `stochasticEqual(b, a)` are the
-  // same question and must not sample differently. It consumes no frame
-  // indices, so an `isEqual` in a seeded block does not shift a sibling
-  // `Random()` draw. See `docs/RANDOMNESS-MODEL.md`.
-  const draw = ce._substream(mixTags(a.hash ^ b.hash));
-  for (let i = 0; i < NUM_RANDOM; i++) {
-    const vars: Record<string, number> = {};
-    for (const u of unknowns) vars[u] = (draw() - 0.5) * 2 * RANDOM_RANGE;
-    const result = testPoint(vars);
-    if (result === false) return false;
-    if (result === 'unconfirmed') return undefined;
-  }
-
-  if (informativeCount === 0) return undefined;
-  return true;
+  return { evalA, evalB, doEvalA, doEvalB, subsEval };
 }
 
 // The heads whose strict JavaScript lowering gives `NaN` when an operand is

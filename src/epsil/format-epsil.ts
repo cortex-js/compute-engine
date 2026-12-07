@@ -50,6 +50,11 @@ export type FormatEpsilOptions = {
    * parsed to check the result. By default an island is kept as its text,
    * which is enough to compare the two parses. */
   parseLatex?: (latex: string) => MathJsonExpression;
+  /** The type names that the host declares, which an annotation may name
+   * (`let t: Timer = …`), as the option of the same name of `parseEpsil`.
+   * Without them, an annotation that names such a type is the error
+   * `type-annotation-error`, and the program is not formatted. */
+  typeNames?: readonly string[];
 };
 
 /** The result of {@link formatEpsil}. */
@@ -92,11 +97,12 @@ export function formatEpsil(
   const parseLatex =
     options?.parseLatex ??
     ((latex: string): MathJsonExpression => ({ str: latex }));
+  const parseOptions = { parseLatex, typeNames: options?.typeNames };
 
   let ast: MathJsonExpression;
   let diagnostics: ParsingDiagnostic[];
   try {
-    [ast, diagnostics] = parseEpsil(source, undefined, { parseLatex });
+    [ast, diagnostics] = parseEpsil(source, undefined, parseOptions);
   } catch (error) {
     // A `#error` directive throws.
     return {
@@ -124,7 +130,7 @@ export function formatEpsil(
   try {
     formatter = new Formatter(source, tokens, asymmetricOperators(diagnostics));
     text = formatter.format(margin);
-    [ast2, diagnostics2] = parseEpsil(text, undefined, { parseLatex });
+    [ast2, diagnostics2] = parseEpsil(text, undefined, parseOptions);
   } catch (error) {
     return formatFailed(
       `the formatter threw: ${error instanceof Error ? error.message : String(error)}`
@@ -479,7 +485,16 @@ function precededByWhitespace(e: Elem): boolean {
 type Doc =
   | string
   | Doc[]
-  | { k: 'group'; c: Doc; brk: boolean; id?: symbol }
+  /** `chain`, for the group of an operator chain: its first operand and
+   * the rest (`c` is `first`, then `rest` indented), so that the right side
+   * of `=` can lay out the chain without the indentation of `rest`. */
+  | {
+      k: 'group';
+      c: Doc;
+      brk: boolean;
+      id?: symbol;
+      chain?: { first: Doc; rest: Doc };
+    }
   | { k: 'indent'; n: number; c: Doc }
   | { k: 'line'; hard: boolean; soft: boolean }
   | { k: 'fill'; parts: Doc[]; reserve: number }
@@ -1201,12 +1216,8 @@ class Formatter {
       const p = at[0];
       const op = elems[p] as TokNode;
       const lhs = elems.slice(0, p);
-      const verbatimLhs = isAssignment(op);
       const head: Doc = [
-        this.expr(
-          lhs,
-          verbatimLhs ? { ...ctx, verbatim: true, noBreak: true } : child
-        ),
+        isAssignment(op) ? this.target(lhs, ctx) : this.expr(lhs, child),
         ' ',
         this.tok(op),
       ];
@@ -1279,7 +1290,35 @@ class Formatter {
       else rest.push(line, opDoc, ' ', doc);
     });
     if (split.kind !== 'breakable') return [...parts, ...rest];
-    return group([...parts, indent(rest, ctx.chainIndent)]);
+    return {
+      k: 'group',
+      c: [...parts, indent(rest, ctx.chainIndent)],
+      brk: false,
+      chain: { first: parts, rest },
+    };
+  }
+
+  /** The target of an assignment, with the space of the source, except in
+   * an index (`L[2*k] = …`), which is laid out as any expression:
+   * `L[2 * k] = …`, and a chain of operators too long for the line breaks
+   * as on the right side. A target with a type annotation
+   * (`let x: list<real> = …`) keeps the space of the source. */
+  private target(elems: Elem[], ctx: Context): Doc {
+    const verbatim: Context = { ...ctx, verbatim: true, noBreak: true };
+    if (elems.some((e) => isOperator(e, ':') || isBlock(e)))
+      return this.expr(elems, verbatim);
+    const index: Context = { ...ctx, verbatim: false, noBreak: true };
+    const docs: Doc[] = [];
+    elems.forEach((e, i) => {
+      if (i > 0) docs.push(this.space(elems[i - 1], e, verbatim));
+      const isIndex =
+        i > 0 &&
+        e.kind === 'group' &&
+        e.open.tok.type === 'OPEN_BRACKET' &&
+        !e.open.tok.precededByWhitespace;
+      docs.push(this.elem(e, isIndex ? index : verbatim));
+    });
+    return docs;
   }
 
   /** Elements written side by side: a name and its call, a keyword and its
@@ -2123,7 +2162,34 @@ function printDoc(doc: Doc, width: number): string {
           cmds.push([ind + 2, 'flat', d.rhs]);
           cmds.push([ind + 2, 'break', hardline]);
           cmds.push([ind, 'break', d.head]);
-        } else cmds.push([ind, 'break', all]);
+          break;
+        }
+        // A chain of operators whose first operand does not fit on the line
+        // of `=` but fits on the next line: a break after `=`, then one
+        // operand per line, each one level in.
+        const chain =
+          typeof d.rhs === 'object' &&
+          !Array.isArray(d.rhs) &&
+          d.rhs.k === 'group'
+            ? d.rhs.chain
+            : undefined;
+        if (
+          chain !== undefined &&
+          !hasHard(d.head) &&
+          !fits(
+            [ind, 'flat', [d.head, ' ', chain.first]],
+            [],
+            width - pos,
+            true
+          ) &&
+          fits([ind + 2, 'flat', chain.first], [], width - ind - 2, true)
+        ) {
+          cmds.push([ind + 2, 'break', [chain.first, chain.rest]]);
+          cmds.push([ind + 2, 'break', hardline]);
+          cmds.push([ind, 'break', d.head]);
+          break;
+        }
+        cmds.push([ind, 'break', all]);
         break;
       }
     }

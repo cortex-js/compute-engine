@@ -268,7 +268,7 @@ export function broadcastSharedNames(
     for (const name of named) {
       if (!hasOwn(inputs, name))
         throw new TypeError(
-          `broadcast: the shared input "${name}" is not a key of the inputs`
+          `broadcast: the shared input \`${name}\` is not a key of the inputs`
         );
       wanted.add(name);
     }
@@ -303,11 +303,11 @@ function broadcastIndexNames(
   for (const name of named) {
     if (!hasOwn(inputs, name))
       throw new TypeError(
-        `broadcast: the index axis "${name}" is not a key of the inputs`
+        `broadcast: the index axis \`${name}\` is not a key of the inputs`
       );
     if (sharedNames.has(name))
       throw new TypeError(
-        `broadcast: "${name}" cannot be both a shared input and an index axis`
+        `broadcast: \`${name}\` cannot be both a shared input and an index axis`
       );
   }
   return new Set(named);
@@ -343,7 +343,7 @@ export function plainSharedArray<T>(
  * variable (`readShape`, `rescanBooleanSlice`). */
 function plainArrayError(name: string): TypeError {
   return new TypeError(
-    `broadcast: the input for "${name}" must be a Float64Array or a number; a plain array is accepted only for a shared input (a variable the compiled code reads as a list, or one the \`shared\` option names), or as the column of a boolean variable (every element a boolean)`
+    `broadcast: the input for \`${name}\` must be a Float64Array or a number; a plain array is accepted only for a shared input (a variable the compiled code reads as a list, or one the \`shared\` option names), or as the column of a boolean variable (every element a boolean)`
   );
 }
 
@@ -370,7 +370,7 @@ function rescanBooleanSlice(
     const length = validated.get(a);
     if (length !== undefined && length !== a.length)
       throw new TypeError(
-        `broadcast: the column of "${name}" changed length during the batch (from ${length} to ${a.length})`
+        `broadcast: the column of \`${name}\` changed length during the batch (from ${length} to ${a.length})`
       );
     const [from, to] =
       shape.grid === null
@@ -445,7 +445,7 @@ function readShape(
     if (indexNames.has(name)) {
       if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0)
         throw new TypeError(
-          `broadcast: the index axis "${name}" must be given its length, a non-negative integer`
+          `broadcast: the index axis \`${name}\` must be given its length, a non-negative integer`
         );
       names.push(name);
       arrays.push(null);
@@ -457,12 +457,12 @@ function readShape(
       if (perCell === 2 && !Array.isArray(v))
         throw new TypeError(
           v instanceof Float64Array
-            ? `broadcast: the shared input "${name}" of an interval-js result must be a plain array of numbers or { lo, hi } objects, not a Float64Array: an interval-js Float64Array is read as lo, hi pairs`
-            : `broadcast: the shared input "${name}" of an interval-js result must be a plain array of numbers or { lo, hi } objects`
+            ? `broadcast: the shared input \`${name}\` of an interval-js result must be a plain array of numbers or { lo, hi } objects, not a Float64Array: an interval-js Float64Array is read as lo, hi pairs`
+            : `broadcast: the shared input \`${name}\` of an interval-js result must be a plain array of numbers or { lo, hi } objects`
         );
       if (!(v instanceof Float64Array) && !Array.isArray(v))
         throw new TypeError(
-          `broadcast: the shared input "${name}" must be an array of numbers or a Float64Array`
+          `broadcast: the shared input \`${name}\` must be an array of numbers or a Float64Array`
         );
       shared.push({ name, value: v });
       continue;
@@ -489,7 +489,7 @@ function readShape(
     } else if (v instanceof Float64Array) {
       if (v.length % perCell !== 0)
         throw new TypeError(
-          `broadcast: the array for "${name}" must hold ${perCell === 2 ? 'lo, hi pairs' : 'one value per cell'} (its length is ${v.length})`
+          `broadcast: the array for \`${name}\` must hold ${perCell === 2 ? 'lo, hi pairs' : 'one value per cell'} (its length is ${v.length})`
         );
       names.push(name);
       arrays.push(v);
@@ -498,7 +498,7 @@ function readShape(
     } else if (Array.isArray(v)) throw plainArrayError(name);
     else
       throw new TypeError(
-        `broadcast: the input for "${name}" must be a Float64Array, a number, a boolean or an array of booleans`
+        `broadcast: the input for \`${name}\` must be a Float64Array, a number, a boolean or an array of booleans`
       );
   }
   // The values per cell of an array: `perCell` for a `Float64Array`, one
@@ -528,7 +528,7 @@ function readShape(
     return { names, arrays, scalars, indexes, count: stride, grid, shared };
   }
   if (layout !== 'cells')
-    throw new TypeError(`broadcast: unknown layout "${String(layout)}"`);
+    throw new TypeError(`broadcast: unknown layout \`"${String(layout)}"\``);
   let count = -1;
   names.forEach((name, k) => {
     const a = arrays[k];
@@ -537,7 +537,7 @@ function readShape(
     if (count === -1) count = n;
     else if (n !== count)
       throw new TypeError(
-        `broadcast: the array for "${name}" holds ${n} cells, the first array ${count}`
+        `broadcast: the array for \`${name}\` holds ${n} cells, the first array ${count}`
       );
   });
   // Scalars only: one cell.
@@ -1471,7 +1471,7 @@ function broadcastIntervalsRange(
   for (const s of shape.shared) {
     if (convert === undefined)
       throw new TypeError(
-        `broadcast: the shared input "${s.name}" cannot be read: this interval-js batch was given no conversion of its elements`
+        `broadcast: the shared input \`${s.name}\` cannot be read: this interval-js batch was given no conversion of its elements`
       );
     vars[s.name] = convert(s.value);
   }

@@ -45,10 +45,10 @@
  *
  * For the same reason, a copy of the library definition is not a shadow
  * when it holds the library's own `evaluate`, `canonical`, `compile` and
- * `derivative` handlers, and the library's `lazy`, `broadcastable` and
- * `evaluateAsync` (`keepsLibraryOperator()`). A copy that replaces one of
+ * `derivative` handlers, the library's `lazy` and `evaluateAsync`, and maps
+ * every operand as the library definition does (`keepsLibraryOperator()`). A copy that replaces one of
  * the handlers is a shadow: the interpreter would compute something other
- * than the library rule. A copy that changes `lazy` or `broadcastable`
+ * than the library rule. A copy that changes `lazy` or what maps
  * changes how the arguments are evaluated or compiled, and a copy with
  * another `evaluateAsync` computes another value under
  * `evaluateAsync()`, so these are shadows too. The same flags are required
@@ -831,7 +831,7 @@ const LIBRARY_HANDLERS = [
  * True when the operator definition `operator` holds the same `evaluate`,
  * `canonical`, `compile` and `derivative` handlers as the library operator
  * definition `libraryOperator` (the same function objects, or both absent),
- * and the same `lazy`, `broadcastable` and `evaluateAsync`
+ * the same `lazy` and `evaluateAsync`, and the same `_mapsEveryOperand`
  * (`keepsLibraryFlags()`). This is the case of a copy of the library
  * definition, `ce.declare('Sqrt', { ...ce.lookupDefinition('Sqrt').operator
  * })`, and of a copy that changes only other fields, such as `description`
@@ -855,15 +855,16 @@ export function keepsLibraryOperator(
 }
 
 /**
- * True when `operator` has the same `lazy` and `broadcastable` flags as the
- * library operator definition `libraryOperator`, and the same
- * `evaluateAsync` handler (the same function object, or both absent).
- * `lazy` decides whether the arguments are evaluated before the handler
- * sees them, `broadcastable` whether the operator is applied element by
- * element to a collection argument (by the interpreter and by the compiled
- * code), and `evaluateAsync` computes the value under `evaluateAsync()`. A
- * definition that changes one of these does not compute what the library
- * operator computes. The flags are compared as booleans, the values the
+ * True when `operator` has the same `lazy` flag and the same
+ * `_mapsEveryOperand` as the library operator definition
+ * `libraryOperator`, and the same `evaluateAsync` handler (the same
+ * function object, or both absent). `lazy` decides whether the arguments
+ * are evaluated before the handler sees them, `_mapsEveryOperand` whether
+ * the operator is applied element by element to a collection argument (by
+ * the interpreter and by the compiled code), and `evaluateAsync` computes
+ * the value under `evaluateAsync()`. A definition that changes one of these
+ * does not compute what the library operator computes. The two booleans
+ * are compared as booleans, the values the
  * boxed definition reports (an absent flag is `false`).
  */
 function keepsLibraryFlags(operator: object, libraryOperator: object): boolean {
@@ -871,7 +872,7 @@ function keepsLibraryFlags(operator: object, libraryOperator: object): boolean {
   const library = libraryOperator as Record<string, unknown>;
   return (
     !!current.lazy === !!library.lazy &&
-    !!current.broadcastable === !!library.broadcastable &&
+    !!current._mapsEveryOperand === !!library._mapsEveryOperand &&
     current.evaluateAsync === library.evaluateAsync
   );
 }
@@ -934,8 +935,8 @@ export function loweringLibraryOperator(operator: object): object | undefined {
 /**
  * True when the definition `operator` inherits the compiled lowering of the
  * library operator definition `libraryOperator`
- * ({@link markLoweringExtension}) and keeps the library flags: a flag that
- * the lowering reads (`lazy`, `broadcastable`) must be the library's.
+ * ({@link markLoweringExtension}) and keeps what the lowering reads of the
+ * library definition: `lazy` and `_mapsEveryOperand`.
  */
 export function inheritsLibraryLowering(
   operator: object,

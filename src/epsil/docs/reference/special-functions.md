@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Special functions
 
-The 24 definitions of the special functions library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 25 definitions of the special functions library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -337,16 +337,27 @@ laguerreL(3, 1/2, 2)
 
 ### legendreP
 
-MathJSON `LegendreP` · `(degree: broadcastable<real>, x: broadcastable<complex>) -> number`
+MathJSON `LegendreP` · `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number`
 
 - `degree` — The degree n; a negative degree gives P₋ₙ = Pₙ₋₁. A non-integer degree stays unevaluated. Sample: `3`.
-- `x` — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
+- argument 2 — With two arguments, the point x; with three, the order m of the associated Legendre function Pₙᵐ, an integer. Sample: `1/2`.
+- argument 3 — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
 
-Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. P₋ₙ = Pₙ₋₁.
+Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. P₋ₙ = Pₙ₋₁. With three arguments, the associated Legendre function Pₙᵐ(x) = (−1)ᵐ (1 − x²)^(m/2) dᵐPₙ(x)/dxᵐ of an integer order m, with the Condon–Shortley phase (Mathematica's LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and Pₙᵐ = 0 for m &gt; n.
 
 ```epsil
 legendreP(2, x)
 // ➔ 3/2 * x^2 - 1/2
+```
+
+```epsil
+legendreP(2, 1, x)
+// ➔ -3x * sqrt(1 - x^2)
+```
+
+```epsil
+legendreP(2, 1, 0.5)
+// ➔ -1.29903810567665797015
 ```
 
 ### logBarnesG
@@ -420,6 +431,32 @@ polyLog(2, 1)
 ```epsil
 N(polyLog(2, 1/2))
 // ➔ 0.582240526465012505903
+```
+
+### sphericalHarmonicY
+
+MathJSON `SphericalHarmonicY` · `(l: broadcastable<real>, m: broadcastable<real>, theta: broadcastable<complex>, phi: broadcastable<complex>) -> number`
+
+- `l` — The degree l, an integer at least 0. Sample: `2`.
+- `m` — The order m, an integer; |m| &gt; l gives 0. Sample: `1`.
+- `theta` — The polar angle θ. Sample: `1/2`.
+- `phi` — The azimuth φ. Sample: `0`.
+
+Spherical harmonic Yₗᵐ(θ, φ) = √((2l+1)/(4π) · (l−m)!/(l+m)!) Pₗᵐ(cos θ) e^(imφ), with θ the polar angle, φ the azimuth and the Condon–Shortley phase of LegendreP(l, m, x). θ and φ are in radians in every angular unit. Yₗᵐ = 0 for |m| &gt; l. A negative or non-integer degree, or a non-integer order, stays unevaluated.
+
+```epsil
+sphericalHarmonicY(1, 0, theta, phi)
+// ➔ (sqrt(3) * cos(theta)) / (2sqrt(pi))
+```
+
+```epsil
+sphericalHarmonicY(2, 1, theta, phi)
+// ➔ (-sqrt(30) * sin(theta) * cos(theta) * e^(i * phi)) / (4sqrt(pi))
+```
+
+```epsil
+sphericalHarmonicY(1, 0, 0.5, 0)
+// ➔ 0.428789044141835793788
 ```
 
 ### stieltjesGamma

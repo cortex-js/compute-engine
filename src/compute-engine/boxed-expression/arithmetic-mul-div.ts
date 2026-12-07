@@ -66,6 +66,7 @@ import {
   isBroadcastableCollection,
   isUnknownLengthBroadcast,
   hasUnresolvedCollectionOperand,
+  walksImpureCollection,
   isUnresolvedCollectionOperand,
   isUnresolvedList,
   lazyBroadcastMap,
@@ -131,6 +132,10 @@ import { addArray } from './arithmetic-add.js';
 import { holdsKindValue } from './residue-class.js';
 import { kindArithmetic } from './kind-dispatch.js';
 import { isMergeable } from './effects-of.js';
+import {
+  exactNumericTuple,
+  isExactTupleCompanion,
+} from './numeric-tuple-source.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
 import {
   isConstantThatMayBeZero,
@@ -441,16 +446,24 @@ export class Product {
 
     if (isFunction(term, 'Multiply')) {
       const e = exp ? reducedRational(exp) : ([1, 1] as Rational);
+      // (u·v)^(p/q) with q even is tallied opaquely, like (−u)^(p/q) above,
+      // in two cases:
+      // - a factor is a number k < 0: k^(p/q) is a complex phase, and
+      //   √(k·u)/√u would collapse to the CONSTANT √k, but the true value
+      //   is region-dependent (±√k across u = 0).
+      // - two factors are not known ≥ 0: (u·v)^(p/q) is u^(p/q)·v^(p/q)
+      //   only when all the factors but one are ≥ 0. For x = y = -1, √(x·y)
+      //   is 1 but √x·√y is i·i = -1. The sign is read from the declared
+      //   types and the assumptions, not from the values held
+      //   (`staticallyTrue()`), so the form stays right after an
+      //   assignment.
       if (
         !isIntegerRational(e) &&
         Number(e[1]) % 2 === 0 &&
-        term.ops.some((o) => isNumber(o) && o.isNegative === true)
+        (term.ops.some((o) => isNumber(o) && o.isNegative === true) ||
+          term.ops.filter((o) => !staticallyTrue(o, (x) => x.isNonNegative))
+            .length > 1)
       ) {
-        // (k·u)^(p/q) with k < 0 and q even: k^(p/q) is a complex phase,
-        // and splitting it off is only sound when the cofactor is ≥ 0 —
-        // √(k·u)/√u would collapse to the CONSTANT √k, but the true value
-        // is region-dependent (±√k across u = 0). Tally opaquely, like
-        // (−u)^(p/q) above.
         this.tally(term, e);
         return;
       }
@@ -3224,6 +3237,9 @@ function expandMatrixProduct(
       terms = choices;
       continue;
     }
+    // A step above `MAX_PRODUCT_EXPANSION_TERMS` keeps the whole product.
+    if (terms.length * choices.length > MAX_PRODUCT_EXPANSION_TERMS)
+      return new Product(ce, ops, { matrixContext: true }).asExpression();
     const products = terms.flatMap((p) =>
       choices.map((t) =>
         new Product(ce, [p, t], { matrixContext: true }).asExpression()
@@ -3240,6 +3256,8 @@ function expandMatrixProduct(
   if (terms === undefined) return scalar ?? ce.One;
   const rest = terms.length === 1 ? terms[0] : addArray(terms);
   if (scalar === undefined) return rest;
+  if (exceedsExpansionBound(scalar, rest))
+    return new Product(ce, ops, { matrixContext: true }).asExpression();
   return expandProduct(scalar, rest, true);
 }
 
@@ -3288,6 +3306,43 @@ export function expandProductsChanges(ops: ReadonlyArray<Expression>): boolean {
   );
 }
 
+/**
+ * The most products of terms that one step of {@link expandProducts} makes
+ * before the like terms are combined: the term count of the product of the
+ * factors already expanded (after its like terms are combined) times the term
+ * count of the next factor. A product with a step above the bound is kept as
+ * a product. Each product of terms costs about 50 µs and the products are held
+ * until they are combined, so the product of two sums of 969 terms each (the
+ * two halves of `(x + y + z + w)^32`) ran for minutes and then the process ran
+ * out of memory (CE-2378). A product of two sums of 128 distinct terms each
+ * takes about 1 s. The bound is per step, not on the product of all the term
+ * counts: `(x + 1)(x + 2)…(x + 18)` has 2^18 products of one term of each sum,
+ * but at most 19 terms after each step.
+ */
+const MAX_PRODUCT_EXPANSION_TERMS = 16384;
+
+/**
+ * The number of terms of `x` that {@link expandProduct} distributes over: the
+ * terms of a sum, after a `Negate` and in the numerator of a `Divide` (see
+ * `hasDistributableSum()`), else 1.
+ */
+function distributedTermCount(x: Expression): number {
+  if (isFunction(x, 'Negate')) return distributedTermCount(x.op1);
+  if (isFunction(x, 'Divide')) return distributedTermCount(x.op1);
+  return isFunction(x, 'Add') ? x.nops : 1;
+}
+
+/**
+ * Would the distribution of the product of `a` and `b` make more than
+ * `MAX_PRODUCT_EXPANSION_TERMS` products of terms?
+ */
+function exceedsExpansionBound(a: Expression, b: Expression): boolean {
+  return (
+    distributedTermCount(a) * distributedTermCount(b) >
+    MAX_PRODUCT_EXPANSION_TERMS
+  );
+}
+
 export function expandProducts(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
@@ -3332,13 +3387,19 @@ export function expandProducts(
       ...ops.filter((x) => !isMergeable(x)),
       ...ops.filter((x) => isMergeable(x)),
     ];
+  // A step above `MAX_PRODUCT_EXPANSION_TERMS` keeps the whole product.
+  const keep = () => new Product(ce, ops, { matrixContext }).asExpression();
+  if (exceedsExpansionBound(ops[ops.length - 2], ops[ops.length - 1]))
+    return keep();
   let rhs = expandProduct(
     ops[ops.length - 2],
     ops[ops.length - 1],
     matrixContext
   );
-  for (let i = ops.length - 3; i >= 0; i--)
+  for (let i = ops.length - 3; i >= 0; i--) {
+    if (exceedsExpansionBound(ops[i], rhs)) return keep();
     rhs = expandProduct(ops[i], rhs, matrixContext);
+  }
   return rhs;
 }
 
@@ -3366,6 +3427,11 @@ export function expandProducts(
  * expansion several normalization paths depend on to reach a fixpoint.
  */
 export function mul(...xs: ReadonlyArray<Expression>): Expression {
+  // A product that walks a collection beside an impure factor stays as
+  // written (`walksImpureCollection()`). The `Multiply` evaluate handler
+  // calls `mulFactoredArray()`, which walks it at each evaluation.
+  if (xs.length > 1 && walksImpureCollection(xs))
+    return xs[0].engine.function('Multiply', xs);
   return mulImpl(xs, true);
 }
 
@@ -3672,6 +3738,97 @@ export function isExactRationalLiteral(x: Expression): boolean {
   );
 }
 
+/** Read a literal before evaluating its operand, which can change bindings. */
+export function storedArithmeticOperand(x: Expression): Expression | undefined {
+  return isSymbol(x) ? x._valueWithoutProvider : x;
+}
+
+/** Capture a literal or the factors of a canonical scalar product when an
+ * operand of a quotient is about to be evaluated. A stored literal can be
+ * captured without evaluating a provider or an application. */
+function exactQuotientOperand(
+  source: Expression | undefined
+): Expression | Expression[] | undefined {
+  if (source === undefined) return undefined;
+  if (isExactRationalLiteral(source)) return source;
+  if (!isFunction(source, 'Multiply') || !isLibraryOperator(source, 'Multiply'))
+    return undefined;
+  const factors: Expression[] = [];
+  for (const factor of source.ops) {
+    const value = storedArithmeticOperand(factor);
+    if (value === undefined || !isExactRationalLiteral(value)) return undefined;
+    factors.push(value);
+  }
+  return factors.length > 0 ? factors : undefined;
+}
+
+/** Feed exact rational operands to scalar division so only the result is
+ * rounded. A mixed or non-scalar quotient takes its numeric operands. */
+function exactScalarDivisionOperands(
+  values: ReadonlyArray<Expression>,
+  sources: ReadonlyArray<ReturnType<typeof exactQuotientOperand>>
+): ReadonlyArray<Expression> {
+  const [numerator, denominator] = sources;
+  if (
+    values.length !== 2 ||
+    numerator === undefined ||
+    denominator === undefined ||
+    !values.every((v) => isNumber(v) && !v.isComplex && v.isFinite === true)
+  )
+    return values;
+  return [
+    Array.isArray(numerator) ? mulFactoredArray(numerator, true) : numerator,
+    Array.isArray(denominator)
+      ? mulFactoredArray(denominator, true)
+      : denominator,
+  ];
+}
+
+/** Reuse the exact cells and divisor of a numeric point quotient. The
+ * other cells come from the evaluated point, so their effects run once. */
+function exactPointDivisionOperands(
+  values: ReadonlyArray<Expression>,
+  point: Expression,
+  divisor: Expression | undefined
+): ReadonlyArray<Expression> {
+  if (values.length !== 2 || !isNumber(values[1])) return values;
+  const [num, den] = values;
+  if (!isFunction(num, 'Tuple')) return values;
+  const exactPoint = nKeepingExactCells(point, num);
+  const exactDivisor =
+    divisor && isExactRationalLiteral(divisor) && den.isSame(divisor.N())
+      ? divisor
+      : den;
+  return exactPoint !== undefined || exactDivisor !== den
+    ? [exactPoint ?? num, exactDivisor]
+    : values;
+}
+
+/** Collect the exact sources of `Divide` operands in their evaluation order. */
+export function divisionOperandSources() {
+  let point: Expression | undefined;
+  let divisor: Expression | undefined;
+  const scalars: ReturnType<typeof exactQuotientOperand>[] = [];
+  return {
+    capture(x: Expression, index: number): void {
+      if (index === 0) {
+        const source = storedArithmeticOperand(x);
+        if (isFunction(source, 'Tuple')) point = source;
+        else scalars[0] = exactQuotientOperand(source);
+      } else if (index === 1) {
+        if (point !== undefined) divisor = storedArithmeticOperand(x);
+        else if (scalars[0] !== undefined)
+          scalars[1] = exactQuotientOperand(storedArithmeticOperand(x));
+      }
+    },
+    operands(values: ReadonlyArray<Expression>): ReadonlyArray<Expression> {
+      return point === undefined
+        ? exactScalarDivisionOperands(values, scalars)
+        : exactPointDivisionOperands(values, point, divisor);
+    },
+  };
+}
+
 /**
  * `value`, the value under `.N()` of `x`, a factor of a product, with the
  * exact cells of `x` put back when `x` is a `List` or `Tuple` literal: a
@@ -3747,6 +3904,12 @@ function keepExactCellsOf(
  */
 function isKeptExactCell(x: Expression): boolean {
   return isExactGaussianRationalLiteral(x) && x.isInteger !== true;
+}
+
+/** Capture a coordinate before a later coordinate can change its binding. */
+export function tupleCoordinateSource(x: Expression): Expression | undefined {
+  const source = storedArithmeticOperand(x);
+  return source !== undefined && isKeptExactCell(source) ? source : undefined;
 }
 
 function isListOrTuple(x: Expression): boolean {
@@ -3947,7 +4110,7 @@ function exactCoefficientOutOfRange(
  * `3 · 5 · (2 · 4 · … · 2n)` is `15 · (2 · 4 · … · 2n)`. `expand()` keeps
  * such a product whole for the same reason. `negate()` does not: it negates
  * the first sample, and `-(2 · 4 · … · 2n)` is `(-2) · 4 · … · 2n`
- * (`test/compute-engine/ce-163-negated-continuation.test.ts`). A coefficient
+ * (`test/compute-engine/evaluation/ce-163-negated-continuation.test.ts`). A coefficient
  * `0` or `NaN` gives the answer of `Product` for that
  * coefficient (`0` or `NaN`). (ROADMAP CE-462.)
  */
@@ -4440,7 +4603,10 @@ function mulTuples(
   // in `addTuples`: scaled into the components it gave `(NaN, NaN)`.
   if (scalars.some((x) => isAbsentScalarTerm(x))) return ce.Missing;
 
-  const tuple = tuples[0];
+  const exactTuple = numericApproximation
+    ? exactNumericTuple(tuples[0])
+    : undefined;
+  const tuple = exactTuple ?? tuples[0];
 
   // No accessible components (symbolic tuple, e.g. `2·z`): stay symbolic.
   // A unit scalar factor is dropped first, so the cell a list broadcast
@@ -4504,7 +4670,7 @@ function mulTuples(
     if (radical !== undefined && isExactGaussianRationalLiteral(c))
       return mulN(mul(radical.exact, c), ...radical.rest);
     const cv = numericApproximation
-      ? exactScalar && isExactRationalLiteral(c)
+      ? (exactScalar && isExactRationalLiteral(c)) || isExactTupleCompanion(c)
         ? c
         : c.N()
       : c.evaluate();

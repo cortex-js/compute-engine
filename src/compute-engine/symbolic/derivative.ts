@@ -34,6 +34,9 @@ import {
   isOperatorDef,
   liftIntegrand,
   rebindEscaping,
+  isClosedFormCandidate,
+  reduceClosedFormCall,
+  withValueShield,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -874,7 +877,7 @@ function isUserFunction(sym: Expression): boolean {
     if (isOperatorDef(systemDef) && systemDef.operator === opDef) return false;
     // A copy or an extension of the builtin definition that keeps its
     // `evaluate`, `canonical`, `compile` and `derivative` handlers, its
-    // `lazy` and `broadcastable` flags and its `evaluateAsync` handler is the
+    // `lazy` flag, what it maps and its `evaluateAsync` handler is the
     // builtin too (`isShadowOf()`, `library-shadowing.ts`). The test reads
     // the definition of `sym`, not the definition that the name has in the
     // current scope, which is another one for a symbol made in another scope.
@@ -4514,6 +4517,16 @@ function differentiateNode(
     );
   }
 
+  // The table rule of a scalar `Abs`, `Sign(g) · g′`, holds only for a real
+  // `g`. An argument with a part that is provably not real
+  // (`|sin(x) + i|`, `|z·x|` with `z` declared `complex`) declines: its
+  // derivative stays unevaluated. An argument that does not mention `v` is
+  // constant, so its derivative is `0` whatever its value (`D(|z|, x)`). An
+  // argument whose realness is unknown (`|sin(x)|`, where `D` binds `x` as
+  // `unknown`) takes the real rule.
+  if (expr.operator === 'Abs' && expr.nops === 1 && hasNonRealPart(expr.op1))
+    return dependsOnVariable(expr.op1, v) ? undefined : ce.Zero;
+
   // The special functions of `SPECIAL_FUNCTION_PARTIALS`: the chain rule over
   // the operands, each partial a closed form or, where none exists, the inert
   // `Apply(Derivative(f, eᵢ), …)` of that slot.
@@ -4600,6 +4613,41 @@ function isInfiniteIndexingSet(set: Expression): boolean {
   if (isFunction(set, 'Element'))
     return set.op2 === undefined || set.op2.isFiniteCollection !== true;
   return false;
+}
+
+/**
+ * Whether `expr` has a subexpression whose value is provably not real: a
+ * number literal with an imaginary part (`i`, `1 + 2i`), or an expression
+ * whose type is complex and excludes every real value (a symbol declared
+ * `complex` or `imaginary`, `√(-2)`). A subexpression that is provably real
+ * (`Re(z)`, `|z|`) is not searched. An unknown realness gives `false`. A
+ * value that is not a number (the list of `Sum([sin(x), cos(x)])`) is not
+ * real, but it is a non-real part only when its type is a collection of
+ * non-real numbers (`L` declared `list<complex>`); otherwise only its
+ * elements are searched.
+ */
+function hasNonRealPart(expr: Expression): boolean {
+  if (expr.isNumber === true) {
+    if (expr.isExtendedReal === true) return false;
+    if (expr.isExtendedReal === false) return true;
+  }
+  if (isNonRealType(expr.type.type)) return true;
+  return isFunction(expr) && expr.ops.some(hasNonRealPart);
+}
+
+/**
+ * Whether `t` is a complex type that is not a subtype of the reals
+ * (`complex`, `imaginary`), or a collection whose elements have such a type,
+ * at any depth (`list<complex>`, `list<list<imaginary>>`), or a union whose
+ * arms all are such types (`list<complex> | complex`). A union with another
+ * arm is not: the type `number` is the union `complex | infinity`.
+ */
+function isNonRealType(t: Type): boolean {
+  if (isSubtype(t, 'complex')) return !isSubtype(t, 'real | signed_infinity');
+  if (typeof t === 'object' && t.kind === 'union')
+    return t.types.every(isNonRealType);
+  const element = collectionElementType(t);
+  return element !== undefined && isNonRealType(element);
 }
 
 /** Whether `expr` has a subexpression with the operator `op`. */
@@ -4912,8 +4960,11 @@ function differentiateBigOp(
   const isSum = expr.operator === 'Sum';
   const [body, ...sets] = expr.ops;
   // A big operator without an indexing set is the reduction of a collection
-  // (`Sum([1, 2, 3])`): it is not a function of a term, so decline.
-  if (body === undefined || sets.length === 0) return undefined;
+  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is
+  // that of its closed form when it has one (`Sum([x², x])` is `x² + x`).
+  if (body === undefined) return undefined;
+  if (sets.length === 0)
+    return differentiateClosedForm(expr, v, depth, trace) ?? undefined;
 
   const indexes: string[] = [];
   for (const set of sets) {
@@ -5704,6 +5755,9 @@ function differentiateUnknownApplication(
     }
   }
 
+  const closedForm = differentiateClosedForm(expr, v, depth, trace);
+  if (closedForm !== null) return closedForm;
+
   // A LAZY operator (`Integrate`, `Loop`, …) holds its
   // operands unevaluated: its slots are binders, conditions or statements,
   // not scalar function arguments, so the slot-wise chain rule below is
@@ -5731,6 +5785,97 @@ function differentiateUnknownApplication(
 }
 
 /**
+ * The derivative of `expr`, a library call that computes a number from
+ * written-out elements (`Determinant`, `Trace`, `Sum` of a list, …), as the
+ * derivative of its closed form (`reduceClosedFormCall()`):
+ * `D(Determinant([[2 - x, 1], [1, 2 - x]]), x)` is the derivative of
+ * `x² - 4x + 3`. The call is evaluated with `v` shielded, so `v` stays
+ * symbolic.
+ *
+ * A closed form that holds an `Abs` is not differentiated: the derivative
+ * rule of `Abs` takes an argument of unknown realness as real, so the `Abs`
+ * that `Norm` puts on each element gives a wrong derivative for an element
+ * whose value is complex. Its derivative stays unevaluated.
+ *
+ * Returns `null` when the call has no closed form: the caller continues with
+ * its other rules.
+ */
+function differentiateClosedForm(
+  expr: Expression & FunctionInterface,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  if (!isClosedFormCandidate(expr)) return null;
+  const closedForm = withValueShield(expr.engine, [v], () =>
+    closedFormOverScalarVariable(expr, v)
+  );
+  if (closedForm === undefined) return null;
+  if (containsOperator(closedForm, 'Abs')) return null;
+  recordD(trace, expr, v, 'derivative.expand-definition', () =>
+    dPlaceholder(closedForm, v)
+  );
+  return differentiate(closedForm, v, depth + 1, trace);
+}
+
+/**
+ * The closed form of `expr` (`reduceClosedFormCall()`), where the
+ * differentiation variable `v` is a scalar.
+ *
+ * The variable of a derivative has the type `unknown`: the variable that `D`
+ * binds, and the hole `_` that `Derivative` applies a function to. A cell
+ * that is the bare variable, or arithmetic of it built without type
+ * inference (`2 - _` in the body of `f(x) := det(…)`), can then be a list,
+ * so the matrix has no shape and `Determinant`, `Trace` and `Dot` do not
+ * give a closed form. A derivative is taken with respect to a scalar: when
+ * the call gives no closed form as it is, the call is evaluated again with
+ * the variable replaced by a symbol of type `number`, and the result is
+ * written back in `v`.
+ */
+function closedFormOverScalarVariable(
+  expr: Expression,
+  v: string
+): Expression | undefined {
+  const direct = reduceClosedFormCall(expr);
+  if (direct !== undefined || !expr.has(v)) return direct;
+  const ce = expr.engine;
+  // A variable whose type is known and is not a number (declared
+  // `matrix<2x2>` or `list<number>`) is not read as a number.
+  const variableType = ce.symbol(v).type;
+  if (!variableType.isUnknown && !variableType.matches('number'))
+    return undefined;
+  // The name of the scalar symbol: a name that `expr` does not use. A name
+  // that starts with `_` is a wildcard, so the hole `_` is replaced by `x`,
+  // or `x_1`, ….
+  const used = new Set<string>([
+    v,
+    ...expr.symbols,
+    ...collectBinderNames(expr),
+  ]);
+  const base = v.startsWith('_') ? 'x' : v;
+  let name = base;
+  for (let i = 1; used.has(name); i += 1) name = `${base}_${i}`;
+  const scope: Scope = { parent: ce.context.lexicalScope, bindings: new Map() };
+  ce._inScope(scope, () => ce.declare(name, 'number'));
+  const scalar = ce._bindingSymbol(name, scope);
+  if (scalar === undefined) return undefined;
+  const value = reduceClosedFormCall(expr.subs({ [v]: scalar }));
+  // A binder named `v` in the value (the index of a sum in the body of a
+  // called function) would capture `v` when it is written back.
+  if (value === undefined || collectBinderNames(value).has(v)) return undefined;
+  // The scalar symbol is written back by its binding, not by its name: the
+  // evaluation can bring in another symbol with the same name (the value of
+  // a symbol, the body of a function), which keeps its own binding.
+  const scalarDef = scalar.valueDefinition;
+  const variable = ce.symbol(v);
+  return rewriteWithBinders(value, (s) =>
+    s.symbol === name && sameBindingDef(s.valueDefinition, scalarDef)
+      ? variable
+      : s
+  );
+}
+
+/**
  * The derivative of `expr`, a call that maps over a list written out as a
  * `List` literal, as the derivative of the list of the calls on its
  * elements: with `f` declared `(broadcastable<number>) -> number`,
@@ -5738,7 +5883,7 @@ function differentiateUnknownApplication(
  *
  * The slots that map (`mappedSlots()`) are those of the declared
  * `broadcastable<T>` plan of the function, or every scalar parameter of an
- * operator with the `broadcastable` flag. An argument at a slot that does not map
+ * operator that maps every operand. An argument at a slot that does not map
  * stays whole in each call. The rule applies only when the type of the call
  * is a list. An element of a mapped `List` argument that is itself a list is
  * mapped again by the derivative of the element call, as the evaluation
@@ -5813,7 +5958,7 @@ type SlotMap = 'cells' | 'one-rank';
  *   (`u: (broadcastable<number>) -> number`). A slot whose element type can
  *   hold a list (`broadcastable<unknown>`, `broadcastable<list<number>>`)
  *   maps one rank, as `slotMapsOneRank()` in the evaluation reads it.
- * - Otherwise, an operator definition with the `broadcastable` flag (`Sin`)
+ * - Otherwise, an operator definition that maps every operand (`Sin`)
  *   whose fixed parameters are all scalar maps to the cells at each of them.
  *
  * No other call maps (P1 and P2 of
@@ -5842,15 +5987,15 @@ function mappedSlots(
   if (def !== undefined) {
     const declared = broadcastableParamSlots(def);
     if (declared !== undefined) return fromPlan(declared);
-    if (def.broadcastable !== true || def.isUserFunctionDefinition)
+    if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
       return undefined;
     return scalarSlots(def.signature.type);
   }
   return fromPlan(broadcastableParamSlots(opSym.type.type));
 }
 
-/** Each fixed parameter of `sig`, the signature of an operator with the
- * `broadcastable` flag, maps to the cells when they are all scalar. A
+/** Each fixed parameter of `sig`, the signature of an operator that maps
+ * every operand, maps to the cells when they are all scalar. A
  * function-typed parameter (a callback) binds its argument whole, and a
  * signature with a variadic tail is not read. */
 function scalarSlots(

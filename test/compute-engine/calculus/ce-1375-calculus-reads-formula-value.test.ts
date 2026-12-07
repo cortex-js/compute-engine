@@ -1,0 +1,714 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import type { MathJsonExpression } from '../../../src/math-json/types';
+
+// `D`, `Integrate`, `Limit`, `Series`, `ND`, `NIntegrate` and `NLimit` read
+// the value of a free symbol that holds a formula in their variable; an
+// occurrence of the variable's name in that value denotes the variable. The
+// iteration binders keep the lexical reading (`docs/SCOPING-MODEL.md`, "The
+// variable of a formula").
+
+function engineWithG(): ComputeEngine {
+  const ce = new ComputeEngine();
+  ce.assign('G', ce.box(['Sin', 'x']));
+  return ce;
+}
+
+describe('A symbol that holds a formula in the variable', () => {
+  test('D reads the value', () => {
+    const ce = engineWithG();
+    expect(ce.box(['D', 'G', 'x']).evaluate().toString()).toBe('cos(x)');
+    expect(
+      ce
+        .box(['D', ['Multiply', 2, 'G'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('2cos(x)');
+    expect(
+      ce
+        .box(['D', ['Power', 'G', 2], 'x'])
+        .evaluate()
+        .isSame(ce.parse('2\\sin(x)\\cos(x)'))
+    ).toBe(true);
+  });
+
+  test('D with respect to another variable of the value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
+    expect(ce.box(['D', 'H', 'y']).evaluate().toString()).toBe('sin(x)');
+  });
+
+  test('Integrate reads the value', () => {
+    const ce = engineWithG();
+    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe(
+      '-cos(x)'
+    );
+    expect(
+      ce
+        .box(['Integrate', 'G', ['Limits', 'x', 0, 1]])
+        .evaluate()
+        .isSame(ce.parse('1-\\cos(1)'))
+    ).toBe(true);
+    expect(
+      ce.box(['Integrate', 'G', ['Limits', 'x', 0, 1]]).N().re
+    ).toBeCloseTo(1 - Math.cos(1), 12);
+  });
+
+  test('Limit reads the value', () => {
+    const ce = engineWithG();
+    expect(ce.parse('\\lim_{x\\to 0} G').evaluate().toString()).toBe('0');
+  });
+
+  // CE-1433: `Limit(f, x, a)` names its variable also when `f` does not
+  // contain `x` by syntax. Before, `x` was read as the point and `0` as the
+  // direction.
+  test('Limit with its variable and its point reads the value', () => {
+    const ce = engineWithG();
+    expect(ce.box(['Limit', 'G', 'x', 0]).evaluate().toString()).toBe('0');
+    expect(
+      ce
+        .box(['Limit', ['Add', 'G', 0], 'x', 0])
+        .evaluate()
+        .toString()
+    ).toBe('0');
+    expect(
+      ce
+        .box(['Limit', ['Divide', 'G', 'x'], 'x', 0])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let G = sin(x); limit(G + 0, x, 0)'
+      ).value.toString()
+    ).toBe('0');
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let G = sin(x); limit(G, x, 0)'
+      ).value.toString()
+    ).toBe('0');
+  });
+
+  test('Limit with a variable that the expression does not read', () => {
+    const ce = new ComputeEngine();
+    // The limit of a constant in `x` is that constant.
+    expect(ce.box(['Limit', 'u', 'x', 0]).evaluate().toString()).toBe('u');
+    // A symbol of type `any` can be a number: `x` is its variable.
+    ce.declare('h', 'any');
+    expect(ce.box(['Limit', 'h', 'x', 0]).json).toEqual([
+      'Limit',
+      ['Function', ['Block', 'h'], 'x'],
+      0,
+    ]);
+    // A constant is never the variable: `Pi` is the point.
+    expect(
+      ce
+        .box(['Limit', ['Divide', 1, 'x'], 'Pi', 1])
+        .evaluate()
+        .toString()
+    ).toBe('1 / pi');
+    expect(
+      ce
+        .box(['Limit', ['Divide', 'Pi', 'x'], 'Pi', 1])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    // A symbol that names a function keeps the implicit form: the second
+    // operand is the point.
+    expect(ce.box(['Limit', 'Sin', 'a', 1]).json).toEqual([
+      'Limit',
+      'Sin',
+      'a',
+      1,
+    ]);
+  });
+
+  test('Series reads the value', () => {
+    const ce = engineWithG();
+    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().toString()).toBe(
+      'x - 1/6 * x^3 + BigO(x^5)'
+    );
+  });
+
+  // CE-1434: the numerical operators read the value as the symbolic ones do.
+  test('ND, NIntegrate and NLimit read the value', () => {
+    const ce = engineWithG();
+    expect(ce.box(['ND', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
+      Math.cos(1),
+      8
+    );
+    expect(
+      ce.box(['ND', ['Function', ['Multiply', 2, 'G'], 'x'], 1]).N().re
+    ).toBeCloseTo(2 * Math.cos(1), 8);
+    expect(
+      ce.box(['NIntegrate', ['Function', 'G', 'x'], 0, 1]).N().re
+    ).toBeCloseTo(1 - Math.cos(1), 12);
+    expect(
+      ce.box(['NLimit', ['Function', ['Divide', 'G', 'x'], 'x'], 0]).N().re
+    ).toBeCloseTo(1, 8);
+    // A symbol in the value is read too.
+    ce.assign('K', ce.box(['Add', 'G', 1]));
+    expect(
+      ce.box(['NIntegrate', ['Function', 'K', 'x'], 0, 1]).N().re
+    ).toBeCloseTo(2 - Math.cos(1), 12);
+  });
+
+  test('ND and NIntegrate do not read an assigned value of the variable', () => {
+    const ce = engineWithG();
+    ce.assign('x', 5);
+    expect(ce.box(['ND', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
+      Math.cos(1),
+      8
+    );
+    expect(
+      ce.box(['NIntegrate', ['Function', 'G', 'x'], 0, 1]).N().re
+    ).toBeCloseTo(1 - Math.cos(1), 12);
+  });
+
+  test('ND reads no value that does not mention its variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('H', ce.box(['Sin', 'y']));
+    ce.assign('y', 2);
+    // `H` is a constant of `t`: its value `sin(2)` is the slope.
+    expect(
+      ce.box(['ND', ['Function', ['Multiply', 'H', 't'], 't'], 1]).N().re
+    ).toBeCloseTo(Math.sin(2), 8);
+  });
+
+  test('a symbol in the value is read too', () => {
+    const ce = engineWithG();
+    ce.assign('K', ce.box(['Add', 'G', 1]));
+    expect(ce.box(['D', 'K', 'x']).evaluate().toString()).toBe('cos(x)');
+  });
+
+  test('an assigned value of the variable is not read', () => {
+    const ce = engineWithG();
+    ce.assign('x', 5);
+    expect(ce.box(['D', 'G', 'x']).evaluate().toString()).toBe('cos(x)');
+    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe(
+      '-cos(x)'
+    );
+  });
+
+  test('a new value of the symbol gives a new derivative', () => {
+    const ce = engineWithG();
+    const d = ce.box(['D', 'G', 'x']);
+    expect(d.evaluate().toString()).toBe('cos(x)');
+    ce.assign('G', ce.box(['Power', 'x', 2]));
+    expect(d.evaluate().toString()).toBe('2x');
+  });
+
+  test('a value that reaches its own symbol again is not read', () => {
+    const ce = new ComputeEngine();
+    ce.assign('P', ce.box(['Add', 'Q', 'x']));
+    ce.assign('Q', ce.box('P'));
+    expect(ce.box(['Integrate', 'P', 'x']).evaluate().toString()).toBe('P * x');
+    expect(ce.box(['D', 'P', 'x']).evaluate().toString()).toBe('0');
+    // `K` is not in the cycle: its value is read, with `P` kept as a symbol.
+    ce.assign('K', ce.box(['Add', ['Sin', 'x'], 'P']));
+    expect(ce.box(['D', 'K', 'x']).evaluate().toString()).toBe('cos(x)');
+  });
+
+  test('Limit and Series read a parameter of the running call', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .box([
+          'Apply',
+          ['Function', ['Limit', ['Function', 'f', 'x'], 0], 'f'],
+          ['Add', ['Cos', 'x'], 1],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('2');
+    expect(
+      ce
+        .box([
+          'Apply',
+          ['Function', ['Series', 'f', 'x', 0, 3], 'f'],
+          ['Sin', 'x'],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('x - 1/6 * x^3 + BigO(x^5)');
+  });
+
+  test('Sum keeps the lexical reading of its index', () => {
+    const ce = engineWithG();
+    expect(ce.parse('\\sum_{x=1}^{3} G').evaluate().toString()).toBe('3sin(x)');
+    ce.assign('a', ce.parse('n+1'));
+    expect(ce.parse('\\sum_{n=1}^{3} a').evaluate().toString()).toBe('3n + 3');
+  });
+
+  test('Epsil: the derivative of a variable that holds a formula', () => {
+    const run = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value?.toString();
+    expect(run('let G = sin(x); D(G, x)')).toBe('cos(x)');
+    expect(run('let G = sin(x); D(2*G, x)')).toBe('2cos(x)');
+    expect(run('let G = sin(x); integrate(G, x)')).toBe('-cos(x)');
+    const value = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value?.re ?? NaN;
+    expect(value('let G = sin(x); ND(x => G, 1)')).toBeCloseTo(Math.cos(1), 8);
+    expect(value('let G = sin(x); NIntegrate(x => G, 0, 1)')).toBeCloseTo(
+      1 - Math.cos(1),
+      12
+    );
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let F = cdf(normalDistribution(0, 1), x); D(F, x)'
+      )
+        .value?.N()
+        .subs({ x: 0 })
+        .N().re
+    ).toBeCloseTo(1 / Math.sqrt(2 * Math.PI), 12);
+  });
+});
+
+// CE-2138: a binder of the operand that is not a calculus operator (the index
+// of a `Sum`, the parameter of a function literal of a call) does not capture
+// a name of the formula. Before, with `G := sin(x)`, the integral over `x` of
+// `Sum(G, Limits(x, 1, 3))` was `sin(1) + sin(2) + sin(3)`.
+
+const SUM: MathJsonExpression = ['Sum', 'G', ['Limits', 'x', 1, 3]];
+
+describe('CE-2138: a formula value below a binder of the operand', () => {
+  test('Integrate over the name of the index of a Sum', () => {
+    const ce = engineWithG();
+    const definite = ce
+      .box(['Integrate', SUM, ['Limits', 'x', 0, 1]])
+      .evaluate();
+    expect(definite.isSame(ce.parse('3-3\\cos(1)'))).toBe(true);
+    expect(definite.N().re).toBeCloseTo(3 * (1 - Math.cos(1)), 12);
+    expect(ce.box(['Integrate', SUM, 'x']).evaluate().json).toEqual([
+      'Multiply',
+      -3,
+      ['Cos', 'x'],
+    ]);
+  });
+
+  test('the same integral from LaTeX', () => {
+    const ce = engineWithG();
+    expect(
+      ce.parse('\\int_0^1 \\left(\\sum_{x=1}^{3} G\\right) dx').evaluate().N()
+        .re
+    ).toBeCloseTo(3 * (1 - Math.cos(1)), 12);
+  });
+
+  test('D, Series and Limit', () => {
+    const ce = engineWithG();
+    expect(ce.box(['D', SUM, 'x']).evaluate().json).toEqual([
+      'Multiply',
+      3,
+      ['Cos', 'x'],
+    ]);
+    expect(
+      ce
+        .box(['Series', SUM, 'x', 0, 3])
+        .evaluate()
+        .isSame(
+          ce
+            .box(['Series', ['Multiply', 3, ['Sin', 'x']], 'x', 0, 3])
+            .evaluate()
+        )
+    ).toBe(true);
+    expect(ce.box(['Limit', ['Function', SUM, 'x'], 0]).evaluate().json).toBe(
+      0
+    );
+  });
+
+  test('ND, NIntegrate and NLimit', () => {
+    const ce = engineWithG();
+    expect(ce.box(['ND', ['Function', SUM, 'x'], 1]).evaluate().re).toBeCloseTo(
+      3 * Math.cos(1),
+      8
+    );
+    expect(
+      ce.box(['NIntegrate', ['Function', SUM, 'x'], 0, 1]).evaluate().re
+    ).toBeCloseTo(3 * (1 - Math.cos(1)), 8);
+    expect(
+      ce.box(['NLimit', ['Function', SUM, 'x'], 0]).evaluate().re
+    ).toBeCloseTo(0, 8);
+  });
+
+  test('a Product, and a Sum in a Sum', () => {
+    const ce = engineWithG();
+    // ∫₀¹ sin(x)² dx
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Product', 'G', ['Limits', 'x', 1, 2]],
+          ['Limits', 'x', 0, 1],
+        ])
+        .N().re
+    ).toBeCloseTo(1 / 2 - Math.sin(2) / 4, 12);
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Sum', ['Sum', 'G', ['Limits', 'x', 1, 2]], ['Limits', 'x', 1, 3]],
+          ['Limits', 'x', 0, 1],
+        ])
+        .N().re
+    ).toBeCloseTo(6 * (1 - Math.cos(1)), 12);
+  });
+
+  test('the index of the Sum keeps its occurrences', () => {
+    const ce = engineWithG();
+    // Σ_{x=1}^{3} (G + x) is 3sin(x) + 6.
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Sum', ['Add', 'G', 'x'], ['Limits', 'x', 1, 3]],
+          ['Limits', 'x', 0, 1],
+        ])
+        .N().re
+    ).toBeCloseTo(6 + 3 * (1 - Math.cos(1)), 12);
+    // A sum that stays symbolic shows the fresh name of its index.
+    expect(
+      ce
+        .box([
+          'D',
+          ['Sum', ['Multiply', 'G', 'x'], ['Limits', 'x', 1, 'n']],
+          'x',
+        ])
+        .evaluate().json
+    ).toEqual([
+      'Sum',
+      ['Multiply', 'x_1', ['Cos', 'x']],
+      ['Limits', 'x_1', 1, 'n'],
+    ]);
+  });
+
+  test('a name of the formula that is not the variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
+    // Σ_{y=1}^{3} H is 3·y·sin(x): the index does not capture the `y` of `H`.
+    expect(
+      ce
+        .box(['D', ['Sum', 'H', ['Limits', 'y', 1, 3]], 'x'])
+        .evaluate()
+        .isSame(ce.box(['Multiply', 3, 'y', ['Cos', 'x']]))
+    ).toBe(true);
+    // `(y ↦ H)(2)` is `y·sin(x)`.
+    expect(
+      ce
+        .box(['D', ['Apply', ['Function', 'H', 'y'], 2], 'x'])
+        .evaluate()
+        .isSame(ce.box(['Multiply', 'y', ['Cos', 'x']]))
+    ).toBe(true);
+  });
+
+  test('the parameter of a function literal of a call', () => {
+    const ce = engineWithG();
+    // `(x ↦ G)(2)` is `sin(x)`.
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Apply', ['Function', 'G', 'x'], 2],
+          ['Limits', 'x', 0, 1],
+        ])
+        .evaluate()
+        .isSame(ce.parse('1-\\cos(1)'))
+    ).toBe(true);
+  });
+
+  test('a local of a Block', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', 5);
+    ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
+    // The `y` of `H` is the global `y`, not the local of the block: the
+    // integrand is 5·sin(x)·2. The integral stays unevaluated, and its
+    // block shows the fresh name of the local.
+    const integral = ce.box([
+      'Integrate',
+      [
+        'Block',
+        ['Declare', 'y', "'real'"],
+        ['Assign', 'y', 2],
+        ['Multiply', 'H', 'y'],
+      ],
+      ['Limits', 'x', 0, 1],
+    ]);
+    expect(integral.evaluate().json).toEqual([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Block',
+          ['Declare', 'y_1', "'real'"],
+          ['Assign', 'y_1', 2],
+          ['Multiply', 'y', 'y_1', ['Sin', 'x']],
+        ],
+        'x',
+      ],
+      ['Limits', 'x', 0, 1],
+    ]);
+    expect(integral.evaluate().N().re).toBeCloseTo(10 * (1 - Math.cos(1)), 12);
+  });
+
+  test('a Sum around a calculus operator that keeps its variable', () => {
+    const ce = engineWithG();
+    // Σ_{x=1}^{3} G · (∫₀¹ sin(x) dx): the index is renamed, the parameter
+    // of the literal of `NIntegrate` is not.
+    expect(
+      ce
+        .box([
+          'Integrate',
+          [
+            'Sum',
+            ['Multiply', 'G', ['NIntegrate', ['Function', 'G', 'x'], 0, 1]],
+            ['Limits', 'x', 1, 3],
+          ],
+          ['Limits', 'x', 0, 1],
+        ])
+        .N().re
+    ).toBeCloseTo(3 * (1 - Math.cos(1)) ** 2, 8);
+  });
+
+  test('a binder that captures no name keeps its index', () => {
+    const ce = engineWithG();
+    expect(
+      ce
+        .box([
+          'D',
+          ['Sum', ['Multiply', 'G', 'k'], ['Limits', 'k', 1, 'n']],
+          'x',
+        ])
+        .evaluate().json
+    ).toEqual([
+      'Sum',
+      ['Multiply', 'k', ['Cos', 'x']],
+      ['Limits', 'k', 1, 'n'],
+    ]);
+  });
+
+  test('a symbol whose value holds the sum', () => {
+    const ce = engineWithG();
+    ce.assign('K', ce.box(SUM));
+    expect(ce.box(['D', 'K', 'x']).evaluate().json).toEqual([
+      'Multiply',
+      3,
+      ['Cos', 'x'],
+    ]);
+    expect(
+      ce.box(['Integrate', 'K', ['Limits', 'x', 0, 1]]).N().re
+    ).toBeCloseTo(3 * (1 - Math.cos(1)), 12);
+  });
+
+  test('a parameter of the running call whose value varies with the variable', () => {
+    const ce = new ComputeEngine();
+    ce.box([
+      'Assign',
+      'g',
+      ['Function', ['D', ['Sum', 'f', ['Limits', 'x', 1, 3]], 'x'], 'f'],
+    ]).evaluate();
+    // Σ_{x=1}^{3} f with f = x² of the caller is 3x².
+    expect(ce.box(['g', ['Power', 'x', 2]]).evaluate().json).toEqual([
+      'Multiply',
+      6,
+      'x',
+    ]);
+  });
+
+  // CE-2207: the function value of a call of a parameter has a name of the
+  // index of the Sum. Before, `g(t ↦ t·y)` was 3: the `y` of the value was
+  // read as the index.
+  test('a call of a parameter whose function value has the name of the index', () => {
+    const ce = new ComputeEngine();
+    const define = (name: string, op: string, ...rest: MathJsonExpression[]) =>
+      ce
+        .box([
+          'Assign',
+          name,
+          [
+            'Function',
+            [op, ['Sum', ['w', 'x'], ['Limits', 'y', 1, 2]], ...rest],
+            'w',
+          ],
+        ])
+        .evaluate();
+    const value: MathJsonExpression = ['Function', ['Multiply', 't', 'y'], 't'];
+    define('g', 'D', 'x');
+    expect(ce.box(['g', value]).evaluate().json).toEqual(['Multiply', 2, 'y']);
+    define('k', 'Integrate', 'x');
+    expect(ce.box(['k', value]).evaluate().json).toEqual([
+      'Multiply',
+      'y',
+      ['Power', 'x', 2],
+    ]);
+    define('s', 'Series', 'x', 0, 2);
+    expect(ce.box(['s', value]).evaluate().json).toEqual([
+      'Add',
+      ['Multiply', 2, 'x', 'y'],
+      ['BigO', ['Power', 'x', 3]],
+    ]);
+  });
+
+  test('a second evaluation gives the same value', () => {
+    const ce = engineWithG();
+    const expr = ce.box(['D', SUM, 'x']);
+    expr.evaluate();
+    expect(expr.evaluate().json).toEqual(['Multiply', 3, ['Cos', 'x']]);
+  });
+});
+
+describe('CE-2138: a calculus operator in the operand keeps its variable', () => {
+  // The variable of the inner operator is the variable of the formula.
+  test('an inner Integrate, NIntegrate, ND and Limit', () => {
+    const ce = engineWithG();
+    const outer = (inner: MathJsonExpression) =>
+      ce.box(['Integrate', ['Multiply', 'x', inner], ['Limits', 'x', 0, 1]]);
+    // ∫₀¹ x · (∫₀¹ sin(x) dx) dx
+    expect(outer(['Integrate', 'G', ['Limits', 'x', 0, 1]]).N().re).toBeCloseTo(
+      (1 - Math.cos(1)) / 2,
+      12
+    );
+    expect(
+      outer(['NIntegrate', ['Function', 'G', 'x'], 0, 1]).N().re
+    ).toBeCloseTo((1 - Math.cos(1)) / 2, 8);
+    expect(outer(['ND', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
+      Math.cos(1) / 2,
+      8
+    );
+    expect(outer(['Limit', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
+      Math.sin(1) / 2,
+      12
+    );
+  });
+
+  test('a Sum in an inner Integrate', () => {
+    const ce = engineWithG();
+    // ∫₀¹ (x + ∫₀¹ Σ_{x=1}^{3} G dx) dx
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Add', 'x', ['Integrate', SUM, ['Limits', 'x', 0, 1]]],
+          ['Limits', 'x', 0, 1],
+        ])
+        .N().re
+    ).toBeCloseTo(1 / 2 + 3 * (1 - Math.cos(1)), 12);
+  });
+});
+
+describe('CE-2266: an inner binder of the operand does not capture a name of a value', () => {
+  test('a held Sum renames its index', () => {
+    const ce = engineWithG();
+    const held: MathJsonExpression = [
+      'Hold',
+      ['Sum', ['Multiply', 'x', 'G'], ['Limits', 'x', 1, 3]],
+    ];
+    const result = ce
+      .box(['Integrate', held, ['Limits', 'x', 0, 1]])
+      .evaluate().json;
+    expect(result).toEqual([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Block',
+          [
+            'Hold',
+            ['Sum', ['Multiply', 'x_1', ['Sin', 'x']], ['Limits', 'x_1', 1, 3]],
+          ],
+        ],
+        'x',
+      ],
+      ['Limits', 'x', 0, 1],
+    ]);
+    // Released, the sum is Σ_{x₁=1}^{3} x₁·sin(x) = 6sin(x).
+    const sum = (
+      (result as MathJsonExpression[])[1] as MathJsonExpression[]
+    )[1];
+    expect(
+      ce
+        .box(['ReleaseHold', (sum as MathJsonExpression[])[1]])
+        .evaluate()
+        .toString()
+    ).toBe('6sin(x)');
+  });
+
+  test('a held Sum keeps the outer name in the bounds of its own clause', () => {
+    const ce = engineWithG();
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Hold', ['Sum', 'G', ['Limits', 'x', 1, 'x']]],
+          ['Limits', 'x', 0, 1],
+        ])
+        .evaluate().json
+    ).toEqual([
+      'Integrate',
+      [
+        'Function',
+        ['Block', ['Hold', ['Sum', ['Sin', 'x'], ['Limits', 'x_1', 1, 'x']]]],
+        'x',
+      ],
+      ['Limits', 'x', 0, 1],
+    ]);
+  });
+
+  test('a literal that is called and is the literal of NIntegrate', () => {
+    const ce = engineWithG();
+    // The same node, not two copies.
+    const f = ce.box(['Function', 'G', 'x']);
+    const integrand = ce.function('Add', [
+      ce.function('Apply', [f, ce.number(2)]),
+      ce.function('NIntegrate', [f, ce.number(0), ce.number(1)]),
+    ]);
+    // ∫₀¹ (sin(x) + ∫₀¹ sin(x) dx) dx = 2(1 − cos(1))
+    expect(
+      ce
+        .function('Integrate', [
+          integrand,
+          ce.function('Limits', [ce.symbol('x'), ce.number(0), ce.number(1)]),
+        ])
+        .N().re
+    ).toBeCloseTo(2 * (1 - Math.cos(1)), 8);
+  });
+
+  test('a call of a parameter below a nested binder of the Sum', () => {
+    const ce = new ComputeEngine();
+    const value: MathJsonExpression = ['Function', ['Multiply', 't', 'y'], 't'];
+    const define = (name: string, body: MathJsonExpression) =>
+      ce.box(['Assign', name, ['Function', body, 'w']]).evaluate();
+    const call: MathJsonExpression = [
+      'Apply',
+      ['Function', ['w', 'u'], 'u'],
+      'x',
+    ];
+    define('g', ['D', ['Sum', call, ['Limits', 'y', 1, 2]], 'x']);
+    expect(ce.box(['g', value]).evaluate().json).toEqual(['Multiply', 2, 'y']);
+    define('h', [
+      'D',
+      ['Sum', ['Block', ['w', 'x']], ['Limits', 'y', 1, 2]],
+      'x',
+    ]);
+    expect(ce.box(['h', value]).evaluate().json).toEqual(['Multiply', 2, 'y']);
+    define('k', ['Integrate', ['Sum', call, ['Limits', 'y', 1, 2]], 'x']);
+    expect(ce.box(['k', value]).evaluate().json).toEqual([
+      'Multiply',
+      'y',
+      ['Power', 'x', 2],
+    ]);
+    define('s', [
+      'Series',
+      ['Sum', ['Block', ['w', 'x']], ['Limits', 'y', 1, 2]],
+      'x',
+      0,
+      2,
+    ]);
+    expect(ce.box(['s', value]).evaluate().json).toEqual([
+      'Add',
+      ['Multiply', 2, 'x', 'y'],
+      ['BigO', ['Power', 'x', 3]],
+    ]);
+  });
+});

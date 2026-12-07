@@ -665,7 +665,7 @@ describe('Signature Type Parser Tests', () => {
   it('should throw parsing a function signature with variadic arguments and no parens', () => {
     expect(() => parseType('string+ -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "string+ -> boolean": 
+      "Failed to parse type \`string+ -> boolean\`: 
       Invalid type
       |   string+ -> boolean
       |         ^
@@ -678,7 +678,7 @@ describe('Signature Type Parser Tests', () => {
   it('should throw function signature with single argument and no parens', () => {
     expect(() => parseType('string -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "string -> boolean": 
+      "Failed to parse type \`string -> boolean\`: 
       Invalid type
       |   string -> boolean
       |          ^
@@ -694,7 +694,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for tuple expression with some named elements, but not all named elements', () => {
     expect(() => parseType('tuple<integer, second: boolean>'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "tuple<integer, second: boolean>": 
+      "Failed to parse type \`tuple<integer, second: boolean>\`: 
       Invalid type
       |   tuple<integer, second: boolean>
       |                                 ^
@@ -705,7 +705,7 @@ describe('Negative Type Parser Tests', () => {
 
     expect(() => parseType('tuple<first: integer, boolean>'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "tuple<first: integer, boolean>": 
+      "Failed to parse type \`tuple<first: integer, boolean>\`: 
       Invalid type
       |   tuple<first: integer, boolean>
       |                                ^
@@ -718,7 +718,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for function signature with optional and variadic arguments', () => {
     expect(() => parseType('(x: integer, y: boolean?, z: string*) -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(x: integer, y: boolean?, z: string*) -> boolean": 
+      "Failed to parse type \`(x: integer, y: boolean?, z: string*) -> boolean\`: 
       Invalid type
       |   (x: integer, y: boolean?, z: string*) -> boolean
       |                                                   ^
@@ -730,12 +730,12 @@ describe('Negative Type Parser Tests', () => {
 
   it('should throw an error for unknown or misspelled primitive types', () => {
     expect(() => parseType('foo')).toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "foo": 
+      "Failed to parse type \`foo\`: 
       Invalid type
       |   foo
       |   ^
       |
-      |   Unknown type "foo"
+      |   Unknown type \`foo\`
       |   Syntax error. The type was not recognized.
       "
     `);
@@ -744,12 +744,12 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for unknown or misspelled primitive types in a function signature', () => {
     expect(() => parseType('(x: integer, foo) -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(x: integer, foo) -> boolean": 
+      "Failed to parse type \`(x: integer, foo) -> boolean\`: 
       Invalid type
       |   (x: integer, foo) -> boolean
       |                ^
       |
-      |   Unknown type "foo"
+      |   Unknown type \`foo\`
       |   Syntax error. The type was not recognized.
       "
     `);
@@ -757,7 +757,7 @@ describe('Negative Type Parser Tests', () => {
 
   it('should throw an error for invalid set syntax', () => {
     expect(() => parseType('set(integer)')).toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "set(integer)": 
+      "Failed to parse type \`set(integer)\`: 
       Invalid type
       |   set(integer)
       |      ^
@@ -770,7 +770,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for invalid collection syntax', () => {
     expect(() => parseType('collection(integer)'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "collection(integer)": 
+      "Failed to parse type \`collection(integer)\`: 
       Invalid type
       |   collection(integer)
       |             ^
@@ -783,7 +783,7 @@ describe('Negative Type Parser Tests', () => {
 
   it('should throw an error for invalid type syntax', () => {
     expect(() => parseType('integer | ')).toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "integer | ": 
+      "Failed to parse type \`integer | \`: 
       Invalid type
       |   integer | 
       |             ^
@@ -796,7 +796,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for mismatched parentheses', () => {
     expect(() => parseType('(integer | boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(integer | boolean": 
+      "Failed to parse type \`(integer | boolean\`: 
       Invalid type
       |   (integer | boolean
       |                     ^
@@ -809,7 +809,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for invalid union and intersection combination', () => {
     expect(() => parseType('integer & | boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "integer & | boolean": 
+      "Failed to parse type \`integer & | boolean\`: 
       Invalid type
       |   integer & | boolean
       |             ^
@@ -822,7 +822,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for invalid collection dimension syntax', () => {
     expect(() => parseType('list<integer^2x>'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "list<integer^2x>": 
+      "Failed to parse type \`list<integer^2x>\`: 
       Invalid type
       |   list<integer^2x>
       |                  ^
@@ -836,7 +836,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for function signature with named variadic arguments and no parens', () => {
     expect(() => parseType('z: string* -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "z: string* -> boolean": 
+      "Failed to parse type \`z: string* -> boolean\`: 
       Invalid type
       |   z: string* -> boolean
       |   ^
@@ -850,7 +850,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for function signature with named argument and no parens', () => {
     expect(() => parseType('z: string -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "z: string -> boolean": 
+      "Failed to parse type \`z: string -> boolean\`: 
       Invalid type
       |   z: string -> boolean
       |   ^
@@ -864,7 +864,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for missing function return type', () => {
     expect(() => parseType('(x: integer) -> '))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(x: integer) -> ": 
+      "Failed to parse type \`(x: integer) -> \`: 
       Invalid type
       |   (x: integer) -> 
       |                   ^
@@ -877,7 +877,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for invalid tuple syntax', () => {
     expect(() => parseType('tuple<integer, boolean, >'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "tuple<integer, boolean, >": 
+      "Failed to parse type \`tuple<integer, boolean, >\`: 
       Invalid type
       |   tuple<integer, boolean, >
       |                           ^
@@ -890,7 +890,7 @@ describe('Negative Type Parser Tests', () => {
   it('should throw an error for invalid function signature with multiple variadic arguments', () => {
     expect(() => parseType('(x: integer, y: string*, z: string*) -> boolean'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(x: integer, y: string*, z: string*) -> boolean": 
+      "Failed to parse type \`(x: integer, y: string*, z: string*) -> boolean\`: 
       Invalid type
       |   (x: integer, y: string*, z: string*) -> boolean
       |                                                  ^
@@ -910,7 +910,7 @@ describe('Argument order in a function signature', () => {
   it('rejects a required argument after a variadic one (the `Map` shape)', () => {
     expect(() => parseType('(collection+, mapping: function) -> any'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(collection+, mapping: function) -> any": 
+      "Failed to parse type \`(collection+, mapping: function) -> any\`: 
       Invalid type
       |   (collection+, mapping: function) -> any
       |                 ^
@@ -923,7 +923,7 @@ describe('Argument order in a function signature', () => {
   it('rejects a required argument after a variadic one (minimal spelling)', () => {
     expect(() => parseType('(integer+, string) -> any'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(integer+, string) -> any": 
+      "Failed to parse type \`(integer+, string) -> any\`: 
       Invalid type
       |   (integer+, string) -> any
       |              ^
@@ -939,7 +939,7 @@ describe('Argument order in a function signature', () => {
   it('rejects a required argument after an optional one', () => {
     expect(() => parseType('(string?, number) -> any'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type "(string?, number) -> any": 
+      "Failed to parse type \`(string?, number) -> any\`: 
       Invalid type
       |   (string?, number) -> any
       |             ^

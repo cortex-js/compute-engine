@@ -2229,20 +2229,33 @@ function that the call reaches under rule 1:
 - Any other piped value takes the parameter that the library function of
   that name gives it, when there is one: `[1, 2, 3] |> take(2)` is
   `take([1, 2, 3], 2)` and `xs |> map(f)` is `map(f, xs)`, as without the
-  protocol. This includes a piped value whose type is not decided (a
-  parameter with no declared type): `function f(b) { b |> map(g) }` is
-  `map(g, b)`, which does not reach a member `map` for a conforming `b`.
-  Declare the type of the parameter, or write `b.map(g)`.
-- With no library function of that name, a piped value whose type is not
-  decided is the receiver too: `function f(g) { g |> tint(2) }` is
-  `tint(g, 2)`.
+  protocol.
+- A piped name whose type is not decided (a parameter with no declared
+  type) and that has a value is placed as that value is, when the pipe is
+  evaluated: `function f(b) { b |> map(g) }` is `b.map(g)` when `f`
+  receives a conforming value, and `map(g, b)` when it receives a list.
+- Another piped expression whose type is not decided (`b[1]`, `same(b)`) is
+  evaluated once when the pipe is evaluated, and its value is placed: with a
+  conforming value, `b[1] |> map(g)` is `b[1].map(g)`. When the library
+  function holds its arguments (`Map`) and the expression is pure, the
+  value is placed only when it conforms: the library function receives the
+  expression as written, and evaluates it again. An expression with effects
+  is evaluated once in every case, and its value is placed.
+- With no library function of that name, any other piped value whose type
+  is not decided is the receiver too: with `function same(x) { x }`,
+  `same(g) |> tint(2)` is `tint(same(g), 2)`.
 - With no library function of that name, a piped value of a decided type
   that conforms to no protocol of the member is not the receiver: the
   signature of the installed function places it, in the last parameter
   (`2 |> tint(g)` is `tint(g, 2)`).
 
 The type is the one that the piped value has where the pipe places it: the
-declared type of a name, the type of a literal. A later stage of a chain
+declared type of a name, the type of a literal, the type of the value of a
+name or of another expression with no decided type. Reading the value of a
+name has no effect. The
+static type of the pipe cannot read that value, so it is `unknown` when
+the type of the name is not decided and the member has the name of a
+library function. A later stage of a chain
 (`a |> g |> tint(2)`) places the value of the stage before it, because a
 chain evaluates each stage in turn, so the type of that value is decided
 there also when `a` has no declared type. The static type of such a stage

@@ -15,6 +15,7 @@ import type {
   DictionaryInterface,
   EvaluateHandlerOptions,
   EvaluateOptions,
+  FunctionInterface,
   Scope,
 } from '../global-types.js';
 
@@ -45,11 +46,13 @@ import {
   isFunction,
   isString,
   isSymbol,
+  isAbsentSymbol,
+  isDictionary as isDictionaryNode,
   numericValue,
 } from './type-guards.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import { isShadowedSymbol } from '../library-shadowing.js';
+import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import {
@@ -368,6 +371,61 @@ const TRANSFORMER_HEADS = new Set([
 ]);
 
 /**
+ * Library operators that compute a scalar from the elements of their
+ * operands: with a matrix, a list or numbers written out, the evaluation
+ * gives a closed form in the symbols of the elements
+ * (`Determinant([[2 - x, 1], [1, 2 - x]])` is `x² - 4x + 3`).
+ *
+ * A structural algorithm that holds its operand (`D`, `Expand`, `Solve`,
+ * `Integrate`, `Limit`) has no rule for these operators, so it reduces such a
+ * call to its closed form first (`reduceClosedFormCall()`). `Sum` is a
+ * member only in the form over a collection (one operand); the form with
+ * `Limits` has rules of its own in these algorithms. `Product` is not a
+ * member: over a list of symbols it evaluates to a `Reduce` call, not to a
+ * closed form. `Max` and `Min` are not members: `PiecewiseExpand` rewrites
+ * them, and `D` has rules for them.
+ */
+const CLOSED_FORM_HEADS = new Set([
+  'Determinant',
+  'Trace',
+  'Dot',
+  'Norm',
+  'Mean',
+  'Sum',
+]);
+
+/**
+ * Whether `expr` is a call that `reduceClosedFormCall()` evaluates: a call of
+ * a library operator of `CLOSED_FORM_HEADS`, with one operand for `Sum`. The
+ * test does not evaluate anything.
+ */
+export function isClosedFormCandidate(expr: Expression): boolean {
+  if (!CLOSED_FORM_HEADS.has(expr.operator) || !isFunction(expr)) return false;
+  if (expr.operator === 'Sum' && expr.nops > 1) return false;
+  return isLibraryOperator(expr);
+}
+
+/**
+ * The closed form of `expr` when it is a call of a library operator of
+ * `CLOSED_FORM_HEADS` whose evaluation gives a number expression with another
+ * operator; `undefined` otherwise. An evaluation that keeps the operator
+ * (`Mean` of symbols, `Sum` of a symbol) gives `undefined`, so the call stays
+ * as it is. So does an evaluation whose type is not a number type:
+ * `Dot([x, 1], [x, 1])` with `x` of type `unknown` is
+ * `MatrixMultiply([x, 1], [x, 1])`, because `x` can be a vector.
+ *
+ * The evaluation substitutes the values of the symbols, as the evaluation of
+ * a `TRANSFORMER_HEADS` member does: a caller that must keep a variable
+ * symbolic shields it (`withValueShield()`).
+ */
+export function reduceClosedFormCall(expr: Expression): Expression | undefined {
+  if (!isClosedFormCandidate(expr)) return undefined;
+  const value = expr.evaluate();
+  if (value.operator === expr.operator) return undefined;
+  return value.type.matches('number') ? value : undefined;
+}
+
+/**
  * Reduce a held (already canonical) operand whose head is an
  * expression-transformer (see `TRANSFORMER_HEADS`) so that a structural
  * algorithm sees the transformed expression rather than the transformer
@@ -375,7 +433,7 @@ const TRANSFORMER_HEADS = new Set([
  */
 export function reduceTransformerHead(expr: Expression): Expression {
   return reduceTransformerHeads(
-    inlineLambdaApplications(reduceParseHeads(expr))
+    reduceStructuralIndex(inlineLambdaApplications(reduceParseHeads(expr)))
   );
 }
 
@@ -413,6 +471,8 @@ function rebuildCall(
  */
 function reduceTransformerHeads(expr: Expression): Expression {
   if (TRANSFORMER_HEADS.has(expr.operator)) return expr.evaluate();
+  const closedForm = reduceClosedFormCall(expr);
+  if (closedForm !== undefined) return closedForm;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
@@ -653,7 +713,8 @@ export function namesReadByCalledFunctions(expr: Expression): Set<string> {
  * the occurrences the enclosing scope can reach are reported. A name that is
  * bound in one branch and free in another is still reported, from the free
  * branch. The parameter operands of a `Function` literal are declarations,
- * not occurrences, and are not walked.
+ * not occurrences, and are not walked. The values of a dictionary are
+ * walked: a symbol of `{"k" -> n + 1}` is free in the dictionary.
  *
  * Only a `Function` literal shadows. Every other binder — a `Block` local, a
  * `Sum` index, a comprehension variable — keeps its bound name REPORTED, as
@@ -671,6 +732,10 @@ export function freeSymbolNames(
 ): Set<string> {
   if (isSymbol(expr)) {
     acc.add(expr.symbol);
+    return acc;
+  }
+  if (isDictionaryNode(expr)) {
+    for (const value of expr.values) freeSymbolNames(value, acc);
     return acc;
   }
   if (!isFunction(expr)) return acc;
@@ -847,6 +912,25 @@ export function resolveBoundSymbols(
   // (`boundVariableNamesInOperand`): an iterator clause's index does not
   // protect an earlier clause's collection or guard, where the name denotes
   // the enclosing binding.
+  const ops = expr.ops;
+  const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
+    resolveBoundSymbols(op, protect, seen, names)
+  );
+  if (resolved.every((op, i) => op === ops[i])) return expr;
+  return rebuildCall(expr, resolved);
+}
+
+/**
+ * Apply `f` to each operand of `expr`, with the names of the variables of
+ * the binders that enclose the operand: `binderNames` (those of the binders
+ * that enclose `expr`) and, when `expr` is a binder, its own variables in the
+ * operands where they are in scope.
+ */
+function mapOperandsUnderBinders(
+  expr: Expression & FunctionInterface,
+  binderNames: ReadonlySet<string>,
+  f: (op: Expression, binderNames: ReadonlySet<string>) => Expression
+): Expression[] {
   const bound = boundVariableNames(expr);
   // The clause ordering is read once per node, not once per operand.
   const binders = bound.length ? declaredBinders(expr, 'post') : undefined;
@@ -859,20 +943,17 @@ export function resolveBoundSymbols(
     return here.length ? new Set([...binderNames, ...here]) : binderNames;
   };
 
-  const ops = expr.ops;
-  const resolved = ops.map((op, i) => {
+  return expr.ops.map((op, i) => {
     // The bounds of a `Limits` clause and the collection of an `Element`
     // clause are outside the scope of the clause's own index
     // (`ownIndexClause()`, `binding-sites.ts`).
     const own = ownIndexClauseAt(expr, i, binders);
     if (own !== undefined)
       return mapOwnIndexClause(op, own, binderNames, bindersIn(i), (o, b) =>
-        resolveBoundSymbols(o, protect, seen, b ?? binderNames)
+        f(o, b ?? binderNames)
       );
-    return resolveBoundSymbols(op, protect, seen, bindersIn(i));
+    return f(op, bindersIn(i));
   });
-  if (resolved.every((op, i) => op === ops[i])) return expr;
-  return rebuildCall(expr, resolved);
 }
 
 /**
@@ -889,36 +970,173 @@ export function resolveBoundSymbols(
  * exactly as a value-bound symbol did — `Solve(At([Y, 2], 1) = 5, Y)` returned
  * `[]`, i.e. "proven no solutions".
  *
- * Only a literal `List` with a literal integer index in range is reduced;
- * indices are 1-based and a negative index counts from the end, matching `At`.
+ * Only a literal `List` or `Tuple` with a literal integer index in range is
+ * reduced; indices are 1-based and a negative index counts from the end,
+ * matching `At`. `First(c)` and `Last(c)` of a literal `List` or `Tuple`
+ * that is not empty are the indices 1 and -1.
+ *
+ * A read of a dictionary entry is projected the same way: `Field(d, "k")`
+ * (`d.k` in Epsil) and `At(d, "k")` (`d["k"]`), when `d` is a dictionary
+ * that has the key `k`, are the value of the entry. Without this, a lazy
+ * operator read the `Field` node as an opaque constant:
+ * `PolynomialGCD(d.value, q, x)` was `1`.
+ *
+ * The container is a literal, or a symbol whose value is one (`d.k` with
+ * `let d = {"k" -> x^2}`): the value of the symbol is read, not evaluated,
+ * as `resolveToList()` reads it. Under a binder of `expr` (a `Sum`, a
+ * `Function`, a `Block`), the symbol is not read when it is a variable of an
+ * enclosing binder, or when the selected element has a free symbol with the
+ * name of one: the element would become canonical again in the scope of that
+ * binder, and the symbol would become the variable, as
+ * `resolveBoundSymbols()` explains. With `a := [n + 1]`,
+ * `Expand(Sum(n·a[1], Limits(n, 1, 3)))` keeps `a[1]`.
+ *
+ * Every other read is left as it is: an index out of range, an absent key,
+ * and a `Field` of a value that is not a dictionary (a nominal type, a
+ * color, a list of records).
  */
 export function reduceStructuralIndex(expr: Expression): Expression {
+  return reduceStructuralReads(expr, false);
+}
+
+/**
+ * Replace each read of a dictionary entry by a literal key in `expr`
+ * (`Field(d, "k")`, `At(d, "k")`) by the value of the entry, as
+ * `reduceStructuralIndex()` does, and leave a read by position (`At(l, 1)`,
+ * `First(l)`, `Last(l)`) as it is. `D` uses it: the derivative has its own
+ * rules for a selection by position (an absent element stays absent). For
+ * the same reason, an entry whose value is absent (`Missing`, `NaN`) is not
+ * read.
+ */
+export function reduceKeyedRead(expr: Expression): Expression {
+  return reduceStructuralReads(expr, true);
+}
+
+function reduceStructuralReads(
+  expr: Expression,
+  keyedOnly: boolean,
+  /** The variables of the binders of the original `expr` that enclose
+   * `expr`, as in `resolveBoundSymbols()`. */
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression {
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
-  const reduced = ops.map(reduceStructuralIndex);
+  const reduced = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
+    reduceStructuralReads(op, keyedOnly, names)
+  );
   const self = reduced.every((op, i) => op === ops[i])
     ? expr
     : rebuildCall(expr, reduced);
 
-  if (!isFunction(self, 'At') || self.nops !== 2) return self;
+  return structuralRead(self, keyedOnly, binderNames) ?? self;
+}
 
-  const list = self.op1;
-  if (!isFunction(list, 'List')) return self;
+/**
+ * The element that the read `expr` selects (see `reduceStructuralIndex()`),
+ * not evaluated, or `undefined` when `expr` is not a read that can be
+ * projected.
+ */
+function structuralRead(
+  expr: Expression,
+  keyedOnly: boolean,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  if (!isFunction(expr)) return undefined;
+  const element = selectedElement(expr, keyedOnly, binderNames);
+  if (element === undefined) return undefined;
+  // An element read through a symbol was written in the scope of that
+  // symbol's value: do not move it under a binder that would capture one of
+  // its free symbols.
+  if (binderNames.size > 0 && isSymbol(expr.op1)) {
+    for (const free of freeSymbolNames(element))
+      if (binderNames.has(free)) return undefined;
+  }
+  return element;
+}
 
-  const index = self.op2;
-  if (!isNumber(index)) return self;
+function selectedElement(
+  expr: Expression & FunctionInterface,
+  keyedOnly: boolean,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  const operator = expr.operator;
+  if (
+    operator !== 'At' &&
+    operator !== 'Field' &&
+    operator !== 'First' &&
+    operator !== 'Last'
+  )
+    return undefined;
+  // A function of the user with one of these names is not the accessor.
+  if (!isLibraryOperator(expr)) return undefined;
+
+  if (operator === 'First' || operator === 'Last') {
+    if (keyedOnly || expr.nops !== 1) return undefined;
+    const items = positionalItems(containerLiteral(expr.op1, binderNames));
+    if (items === undefined || items.length === 0) return undefined;
+    return operator === 'First' ? items[0] : items[items.length - 1];
+  }
+
+  if (expr.nops !== 2) return undefined;
+  const base = containerLiteral(expr.op1, binderNames);
+  const index = expr.op2;
+
+  if (isString(index)) {
+    if (!isDictionaryNode(base)) return undefined;
+    const entry = base.get(index.string);
+    if (keyedOnly && entry !== undefined) {
+      if (isAbsentSymbol(entry) || (isNumber(entry) && entry.isNaN))
+        return undefined;
+    }
+    return entry;
+  }
+
+  if (keyedOnly || operator !== 'At' || !isNumber(index)) return undefined;
+  const items = positionalItems(base);
+  if (items === undefined) return undefined;
   // A complex index (`1 + 2i`) is not a valid list position: decline rather
   // than silently projecting on its real part.
-  if (index.isComplex) return self;
+  if (index.isComplex) return undefined;
   const k = index.re;
-  if (!Number.isInteger(k) || k === 0) return self;
+  if (!Number.isInteger(k) || k === 0) return undefined;
 
-  const n = list.nops;
+  const n = items.length;
   const i = k > 0 ? k : n + k + 1;
-  if (i < 1 || i > n) return self;
+  if (i < 1 || i > n) return undefined;
 
-  return list.ops[i - 1];
+  return items[i - 1];
+}
+
+/**
+ * The literal `List`, `Tuple` or dictionary that `expr` is, or that the
+ * symbol `expr` has as its value; `expr` itself otherwise. The value is read
+ * through the binding of the occurrence and is not evaluated. A variable of
+ * an enclosing binder (`binderNames`) is not read.
+ */
+function containerLiteral(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression {
+  if (!isSymbol(expr) || binderNames.has(expr.symbol)) return expr;
+  const value = valueDefinitionOfOccurrence(expr)?.value;
+  return value !== undefined &&
+    (isDictionaryNode(value) || positionalItems(value) !== undefined)
+    ? value
+    : expr;
+}
+
+/**
+ * The items of a literal `List` or `Tuple`; `undefined` for anything else,
+ * also for a function of the user with one of these names.
+ */
+function positionalItems(
+  expr: Expression
+): ReadonlyArray<Expression> | undefined {
+  return (isFunction(expr, 'List') || isFunction(expr, 'Tuple')) &&
+    isLibraryOperator(expr)
+    ? expr.ops
+    : undefined;
 }
 
 /**
@@ -1013,6 +1231,8 @@ export function resolveToList(expr: Expression): Expression {
 
 function reduceProducerHeads(expr: Expression): Expression {
   if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) return expr.evaluate();
+  const closedForm = reduceClosedFormCall(expr);
+  if (closedForm !== undefined) return closedForm;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;

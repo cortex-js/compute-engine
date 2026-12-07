@@ -165,6 +165,7 @@ describe('THE OTHER ARGUMENT CHECKS ARE UNCHANGED', () => {
         'expected `number`, got `string` at `x`',
         'op("x")',
         'incompatible-type',
+        'expected `number`, got `string`',
       ],
     ]);
   });

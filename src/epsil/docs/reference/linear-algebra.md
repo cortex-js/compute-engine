@@ -523,6 +523,25 @@ flatten([[1, 2], [3, 4]])
 // ➔ [1,2,3,4]
 ```
 
+### fourier
+
+MathJSON `Fourier` · `(data: matrix | vector, options: dictionary?) -> list`
+
+- `data` — The data: a list of real or complex numbers, or a matrix of them (a list of rows of one length). Sample: `[1.0, 2, 3, 4]`.
+- `options` — Optional: a dictionary `{parameters -> (a, b)}`, the convention of Mathematica's `FourierParameters`. The default `(0, 1)` scales by `1/√n` with the kernel `e^(+2πi…)`; `(1, -1)` is the signal-processing convention of NumPy (no scale on the forward transform, `e^(−2πi…)`); `(-1, 1)` is the data-analysis convention. `a` is a real number and `b` is 1 or -1. Sample: `{parameters -> (1, -1)}`.
+
+The discrete Fourier transform of a list of numbers, or the 2D transform (of the rows, then of the columns) of a matrix. With the default convention, `v_s = (1/√n) Σ_r u_r e^(2πi (r−1)(s−1)/n)`, as in Mathematica. Computed in machine precision by an FFT, in O(n log n) for every length; a list of exact numbers stays unevaluated unless approximated with `N`.
+
+```epsil
+fourier([1.0, 2, 3, 4])
+// ➔ [5,(-1 - i),-1,(-1 + i)]
+```
+
+```epsil
+fourier([1.0, 2, 3, 4], {parameters -> (1, -1)})
+// ➔ [10,(-2 + 2i),-2,(-2 - 2i)]
+```
+
 ### hadamardProduct
 
 MathJSON `HadamardProduct` · `(matrix | vector, matrix | vector) -> matrix | vector`
@@ -574,6 +593,20 @@ Multiplicative inverse of a square matrix.
 ```epsil
 inverse([[1, 2], [3, 4]])
 // ➔ [[-2,1],[3/2,-1/2]]
+```
+
+### inverseFourier
+
+MathJSON `InverseFourier` · `(data: matrix | vector, options: dictionary?) -> list`
+
+- `data` — The data: a list of real or complex numbers, or a matrix of them (a list of rows of one length). Sample: `[5.0, -1 - i, -1, -1 + i]`.
+- `options` — Optional: a dictionary `{parameters -> (a, b)}`, the convention of Mathematica's `FourierParameters`. The default `(0, 1)` scales by `1/√n` with the kernel `e^(+2πi…)`; `(1, -1)` is the signal-processing convention of NumPy (no scale on the forward transform, `e^(−2πi…)`); `(-1, 1)` is the data-analysis convention. `a` is a real number and `b` is 1 or -1. Sample: `{parameters -> (1, -1)}`.
+
+The inverse discrete Fourier transform of a list of numbers, or the 2D inverse transform of a matrix. With the default convention, `v_r = (1/√n) Σ_s u_s e^(−2πi (r−1)(s−1)/n)`, and `inverseFourier(fourier(v))` is `v`. Computed in machine precision by an FFT; a list of exact numbers stays unevaluated unless approximated with `N`.
+
+```epsil
+inverseFourier([5.0, -1 - i, -1, -1 + i])
+// ➔ [1,2,3,4]
 ```
 
 ### isDiagonal
@@ -670,6 +703,29 @@ The delimiters and the column format change only how the matrix is displayed in 
 ```epsil
 matrix([[1, 2], [3, 4]])
 // ➔ [[1,2],[3,4]]
+```
+
+### matrixExp
+
+MathJSON `MatrixExp` · `(matrix) -> matrix`
+
+- argument 1 — The square matrix; a matrix that is not square gives an error. Sample: `[[0, 1], [-1, 0]]`.
+
+Matrix exponential e^A of a square matrix: the sum of the series Σ A^k/k!. `exp` of a matrix is the exponential of each element, not this. The value is exact for a diagonal matrix and for a triangular matrix with equal diagonal entries; and, for a matrix of rational numbers (complex ones included, as 1 + i/2) or an expression times one (e^(tA)), for a 2×2 matrix, a triangular matrix with distinct diagonal entries, and a nilpotent matrix plus a multiple of the identity. Any other matrix of numbers has a value under `N`, computed in machine precision.
+
+```epsil
+matrixExp([[0, 1], [-1, 0]])
+// ➔ [[cos(1),sin(1)],[-sin(1),cos(1)]]
+```
+
+```epsil
+matrixExp(t * [[0, 1], [-1, 0]])
+// ➔ [[cos(t),sin(t)],[-sin(t),cos(t)]]
+```
+
+```epsil
+N(matrixExp([[1, 2, 0], [0, 1, 1], [1, 0, 1]]))
+// ➔ [[3.6395373547052547,5.8939373607358645,2.8094316549509672],[1.4047158274754838,3.6395373547052547,2.9469686803679322],[2.9469686803679327,2.8094316549509677,3.639537354705255]]
 ```
 
 ### matrixMultiply

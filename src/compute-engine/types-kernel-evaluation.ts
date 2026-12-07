@@ -109,6 +109,24 @@ export type FactRecord<Def = unknown> = Readonly<{
 export type AssumeResult =
   'internal-error' | 'not-a-predicate' | 'contradiction' | 'tautology' | 'ok';
 
+/**
+ * The result of `ce.verify()`.
+ *
+ * @category Assumptions
+ */
+export type VerifyResult<Expr = unknown> = {
+  /** `true`: the predicate holds for every value of its free variables that
+   * their types and the assumptions allow. `false`: its negation holds for
+   * every such value. `undefined`: neither is established. */
+  value: boolean | undefined;
+  /** Values of the free variables at which the predicate is `False`. Only
+   * with `value: undefined`: the predicate does not hold in general. */
+  counterexample?: Record<string, Expr>;
+  /** Values of the free variables at which the predicate is `True`. Only
+   * with `value: undefined`. */
+  example?: Record<string, Expr>;
+};
+
 /** Options for `Expression.evaluate()`
  *
  * @category Boxed Expression

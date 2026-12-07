@@ -8,6 +8,7 @@ import type {
 } from '../global-types.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import { dividesByForm } from '../boxed-expression/operand-facts.js';
 import type { Type } from '../../common/type/types.js';
 import { nonNegativeSign } from '../boxed-expression/sgn.js';
 import { broadcastOperandType, operandSgn } from './type-handlers.js';
@@ -705,7 +706,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     Divides: {
       description:
-        '`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers; a symbolic operand keeps the relation unevaluated.',
+        '`Divides(a, b)` returns `True` if `a` divides `b` (i.e. `b` is an integer multiple of `a`), corresponding to the notation `a ∣ b`. Both operands are integers. A symbolic operand keeps the relation unevaluated, unless the form of `b` shows a multiple of `a`: `Divides(a, a·b)` is `True` for integers `a` and `b`.',
       complexity: 1200,
       // Divisibility is a relation on the integers, so both slots take the
       // `integer` carrier, like the other number-theory heads (`Sigma0`,
@@ -748,7 +749,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (aOp.isInteger !== true || bOp.isInteger !== true) return undefined;
         const a = toBigint(aOp);
         const b = toBigint(bOp);
-        if (a === null || b === null) return undefined;
+        if (a === null || b === null)
+          return dividesByForm(aOp, bOp) ? ce.True : undefined;
         // 0 divides only 0; every non-zero integer divides 0.
         if (a === 0n) return b === 0n ? ce.True : ce.False;
         return b % a === 0n ? ce.True : ce.False;
@@ -1303,37 +1305,30 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     ExtendedGCD: {
       description:
-        'Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). With more operands, `ExtendedGCD(a₁, …, aₙ)` is the tuple `(g, x₁, …, xₙ)` with `g = gcd(a₁, …, aₙ)` and `Σ aᵢ·xᵢ = g`.',
-      signature:
-        '(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple',
+        'Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. For one integer the result is `(|a|, [sign a])`, and `(0, [0])` for zero.',
+      signature: '(broadcastable<integer>, broadcastable<integer>*) -> tuple',
       parameters: [
         {
           description:
-            'The first integer; its Bézout coefficient is the second entry of the result.',
+            'The first integer; its Bézout coefficient is the first entry of the coefficient list.',
           sample: '12',
         },
         {
           description:
-            'The second integer; its Bézout coefficient is the third entry of the result.',
+            'A further integer; its Bézout coefficient follows those of the integers before it in the coefficient list.',
           sample: '18',
         },
-        {
-          description:
-            'A further integer; its Bézout coefficient follows those of the integers before it.',
-          sample: '27',
-        },
       ],
-      // `(g, x₁, …, xₙ)`: one entry more than there are operands.
+      // `(g, [x₁, …, xₙ])`: one coefficient for each operand.
       type: (ops, context) =>
         BoxedType.forResult(
-          `tuple<${Array(ops.length + 1)
-            .fill('integer')
-            .join(', ')}>` as Type,
+          `tuple<integer, list<integer^${ops.length}>>` as Type,
           context.engine._typeResolver
         ),
       examples: [
-        'ExtendedGCD(12, 18)  // (6, -1, 1)',
-        'ExtendedGCD(12, 18, 27)  // (3, 4, -4, 1)',
+        'ExtendedGCD(12, 18)  // (6, [-1, 1])',
+        'ExtendedGCD(12, 18, 27)  // (3, [4, -4, 1])',
+        'ExtendedGCD(-12)  // (12, [-1])',
       ],
       // Complete precondition (the evaluate guard on every ground operand):
       // integers always yield the Bézout tuple.
@@ -1361,10 +1356,15 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           g = -g;
           coefficients = coefficients.map((c) => -c);
         }
-        return ce._fn(
-          'Tuple',
-          [g, ...coefficients].map((c) => ce.number(c))
-        );
+        // All zeros has no Bézout identity to carry: every coefficient is 0.
+        if (g === 0n) coefficients = coefficients.map(() => 0n);
+        return ce._fn('Tuple', [
+          ce.number(g),
+          ce._fn(
+            'List',
+            coefficients.map((c) => ce.number(c))
+          ),
+        ]);
       }),
     },
 

@@ -1,7 +1,10 @@
 import { BigDecimal } from '../../big-decimal/index.js';
-import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import { checkDeadlineEvery } from '../../common/interruptible.js';
-import { bigGamma, type HurwitzOperand } from './special-functions.js';
+import {
+  bigGamma,
+  type GammaContext,
+  type HurwitzOperand,
+} from './special-functions.js';
 import {
   bigWithCancellation,
   magnitude,
@@ -83,7 +86,7 @@ function factorial(n: number): BigDecimal {
 
 /** 1/Γ(ν + 1). */
 function reciprocalGammaPlusOne(
-  ce: ComputeEngine,
+  ce: GammaContext,
   nu: BigDecimal,
   prec: number
 ): BigDecimal {
@@ -108,7 +111,7 @@ function power(base: BigDecimal, nu: BigDecimal, prec: number): BigDecimal {
  * ½ and ν + k + 1 > 0 (the ratios then keep decreasing).
  */
 function powerSeries(
-  ce: ComputeEngine,
+  ce: GammaContext,
   nu: BigDecimal,
   q: BigDecimal,
   sign: 1 | -1,
@@ -142,7 +145,7 @@ function powerSeries(
 
 /** I_ν(x) or J_ν(x) for x > 0 from the power series. */
 function besselIJSeries(
-  ce: ComputeEngine,
+  ce: GammaContext,
   kind: 'I' | 'J',
   nu: BigDecimal,
   x: BigDecimal,
@@ -173,7 +176,7 @@ function besselIJSeries(
  * rule, as in `powerSeries`.
  */
 function besselIntegerOrderKY(
-  ce: ComputeEngine,
+  ce: GammaContext,
   kind: 'K' | 'Y',
   n: number,
   x: BigDecimal,
@@ -266,7 +269,7 @@ function sinPi(nu: BigDecimal, prec: number): BigDecimal {
 
 /** Y_ν or K_ν for a non-integer ν and x > 0 from the series of J_{±ν} or I_{±ν}. */
 function besselNonIntegerKY(
-  ce: ComputeEngine,
+  ce: GammaContext,
   kind: 'K' | 'Y',
   nu: BigDecimal,
   x: BigDecimal,
@@ -303,7 +306,7 @@ function besselNonIntegerKY(
  * the digits and the kernel declines.
  */
 function hankel(
-  ce: ComputeEngine,
+  ce: GammaContext,
   kind: 'J' | 'Y' | 'K',
   nu: BigDecimal,
   x: BigDecimal,
@@ -378,7 +381,7 @@ function hankel(
  * the digits not reached.
  */
 export function bigBessel(
-  ce: ComputeEngine,
+  ce: GammaContext,
   kind: BesselKind,
   order: HurwitzOperand,
   argument: HurwitzOperand,

@@ -1,0 +1,191 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import '../../utils'; // For snapshot serializers
+
+const ce = new ComputeEngine();
+ce.declare('x', 'number');
+ce.declare('a', 'number');
+ce.declare('b', 'number');
+ce.declare('f', 'function');
+
+function parse(latex: string) {
+  return ce.parse(latex).json;
+}
+
+describe('Parser: restriction braces', () => {
+  describe('basic restriction', () => {
+    test('`f(x)\\{0 < x < 2\\}` → If(0 < x < 2, f(x))', () => {
+      const ast = parse('f(x)\\left\\{0 < x < 2\\right\\}');
+      expect(ast).toEqual(['If', ['Less', 0, 'x', 2], ['f', 'x']]);
+    });
+
+    test('bare symbol: `x\\{cond\\}` → If(cond, x)', () => {
+      const ast = parse('x\\left\\{x > 0\\right\\}');
+      // x > 0 canonicalizes to Less(0, x)
+      expect(ast).toEqual(['If', ['Less', 0, 'x'], 'x']);
+    });
+  });
+
+  describe('stacked restrictions canonicalize to And', () => {
+    test('`e\\{c_1\\}\\{c_2\\}` → If(And(c_1, c_2), e)', () => {
+      const ast = parse('x\\left\\{x>0\\right\\}\\left\\{x<10\\right\\}');
+      // x > 0 canonicalizes to Less(0, x)
+      expect(ast).toEqual([
+        'If',
+        ['And', ['Less', 0, 'x'], ['Less', 'x', 10]],
+        'x',
+      ]);
+    });
+  });
+
+  describe('disambiguation from set literal', () => {
+    test('standalone `\\{1, 2, 3\\}` is still a set literal', () => {
+      const ast = parse('\\left\\{1, 2, 3\\right\\}');
+      expect(Array.isArray(ast) && (ast as any[])[0]).toBe('Set');
+    });
+  });
+
+  describe('evaluation', () => {
+    test('If(True, 5) evaluates to 5', () => {
+      const result = ce.expr(['If', 'True', 5]).evaluate();
+      expect(result.json).toBe(5);
+    });
+
+    test('If(False, 5) evaluates to NaN', () => {
+      // A masked number is `NaN` (user decision 2026-09-25); it was `Missing`.
+      const result = ce.expr(['If', 'False', 5]).evaluate();
+      expect(result.isNaN).toBe(true);
+    });
+
+    test('If(x > 0, 5) holds when x has no value', () => {
+      const ce2 = new ComputeEngine();
+      const result = ce2.expr(['If', ['Greater', 'x', 0], 5]).evaluate();
+      expect(result.operator).toBe('If');
+    });
+  });
+
+  describe('parser recovery on malformed input', () => {
+    test('missing close: `f(x)\\{cond` does not corrupt subsequent parses', () => {
+      // Missing \right\}. The restriction parse function should clean up
+      // its boundary on the close-mismatch path; if it leaks, the next parse
+      // would see a stray boundary on the parser stack.
+      ce.parse('f(x)\\left\\{x > 0').json; // intentionally malformed
+      // Subsequent parse must still produce a normal AST. Use a non-folding
+      // expression so the assertion exercises the parser's structure, not
+      // numeric constant folding.
+      const after = parse('a + b');
+      expect(after).toEqual(['Add', 'a', 'b']);
+    });
+  });
+
+  describe('round-trip serialization', () => {
+    test('If(And(c1, c2), e) serializes to a `where` clause', () => {
+      const expr = ce.expr([
+        'If',
+        ['And', ['Greater', 'x', 0], ['Less', 'x', 10]],
+        'x',
+      ]);
+      const latex = expr.toLatex();
+      // Greater(x,0) canonicalizes to Less(0,x) → serializes as 0\lt x
+      // Should emit one `where` clause with the two conditions
+      expect(latex).toMatch(/\\text\{ where \}.*,/);
+      // Both conditions appear somewhere in the output
+      expect(latex).toContain('0');
+      expect(latex).toContain('10');
+    });
+
+    test('source and canonical forms round-trip to same AST', () => {
+      const a = parse('x\\left\\{x>0\\right\\}\\left\\{x<10\\right\\}');
+      const b = parse('x\\left\\{x>0 \\wedge x<10\\right\\}');
+      expect(a).toEqual(b);
+    });
+  });
+
+  // Desmos comma form: each element of `\{c1, c2\}` is piecewise shorthand
+  // for `cond: 1` evaluated first-match — the expression is defined where ANY
+  // condition holds. Comma = union (Or); stacked braces still AND-combine.
+  // (Tycho 0.72.0 restriction-brace probe, issue 2. Corpus proof: under And,
+  // `\{x>4, x<0\}` would be unsatisfiable; the Desmos graph shows segments.)
+  describe('comma-separated conditions combine as Or', () => {
+    test('`x^2\\{x\\ge0, x\\le3\\}` → If(Or(...), x^2)', () => {
+      const ast = parse('x^2\\left\\{x\\ge0, x\\le3\\right\\}');
+      expect(ast).toEqual([
+        'If',
+        ['Or', ['LessEqual', 0, 'x'], ['LessEqual', 'x', 3]],
+        ['Power', 'x', 2],
+      ]);
+    });
+
+    test('bare (non-\\left) braces parse the same', () => {
+      expect(parse('x^2\\{x\\ge0, x\\le3\\}')).toEqual(
+        parse('x^2\\left\\{x\\ge0, x\\le3\\right\\}')
+      );
+    });
+
+    test('three disjoint segments stay satisfiable (corpus shape)', () => {
+      const ast = parse('x\\left\\{x>4, x<0, |x-2|<0.5\\right\\}');
+      expect(ast).toEqual([
+        'If',
+        [
+          'Or',
+          ['Less', 4, 'x'],
+          ['Less', 'x', 0],
+          ['Less', ['Abs', ['Add', 'x', -2]], 0.5],
+        ],
+        'x',
+      ]);
+    });
+
+  });
+
+  // Desmos colon groups: `\{cond: val, …\}` is a piecewise *value selector* —
+  // a brace group is a first-class value in Desmos ({cond} ≡ {cond: 1})
+  // attached by juxtaposition, i.e. multiplication. Parses to
+  // Multiply(lhs, Which(...)); a trailing bare value is the else branch.
+  // (Tycho 0.72.0 restriction-brace probe, issue 3 — the previous parse
+  // treated the cond:val pairs as a restriction *gate* for the body.)
+  describe('colon groups parse to a Which value selector', () => {
+    test('`x\\{x>0:1, x<0:-1\\}` → Multiply(x, Which(...))', () => {
+      const ast = parse('x\\left\\{x>0:1, x<0:-1\\right\\}');
+      expect(ast).toEqual([
+        'Multiply',
+        'x',
+        ['Which', ['Less', 0, 'x'], 1, ['Less', 'x', 0], -1],
+      ]);
+    });
+
+    test('trailing bare value is the else branch', () => {
+      const ast = parse('x\\left\\{x>0:1, -1\\right\\}');
+      expect(ast).toEqual([
+        'Multiply',
+        'x',
+        ['Which', ['Less', 0, 'x'], 1, 'True', -1],
+      ]);
+    });
+
+    test('a bare condition inside a colon group means cond: 1', () => {
+      const ast = parse('x\\left\\{x>0:5, x<-1\\right\\}');
+      expect(ast).toEqual([
+        'Multiply',
+        'x',
+        ['Which', ['Less', 0, 'x'], 5, ['Less', 'x', -1], 1],
+      ]);
+    });
+
+    test('single colon pair (no comma)', () => {
+      const ast = parse('f(x)\\left\\{x>0:2\\right\\}');
+      expect(ast).toEqual([
+        'Multiply',
+        ['f', 'x'],
+        ['Which', ['Less', 0, 'x'], 2],
+      ]);
+    });
+
+    test('colon group evaluates with Desmos multiplication semantics', () => {
+      // x·{x>0:1, x<0:-1} = |x|
+      const f = ce.parse('x\\left\\{x>0:1, x<0:-1\\right\\}');
+      expect(f.subs({ x: 2 }).evaluate().toString()).toBe('2');
+      expect(f.subs({ x: -3 }).evaluate().toString()).toBe('3');
+    });
+
+  });
+});

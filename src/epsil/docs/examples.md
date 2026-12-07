@@ -245,7 +245,7 @@ map(fib, 1..10)
 
 A single-clause spelling with a conditional is equivalent
 (`fact(n) = 1 if n <= 1 else n * fact(n - 1)`), as is the two-step form —
-declare with `let`, then assign a `=>` lambda. *Mutually* recursive functions
+declare with `let`, then assign a `=>` function literal. *Mutually* recursive functions
 need no declaration ceremony either: a call to a name that a later statement
 defines is resolved when that definition runs, in every form above.
 
@@ -259,9 +259,9 @@ odd(n) = false if n == 0 else even(n - 1)
 ## Higher-Order Functions
 
 Functions are values: they can be passed as arguments and returned from other
-functions. A `=>` lambda captures the variables in scope where it is created.
+functions. A `=>` function literal captures the variables in scope where it is created.
 
-**A numeric-derivative factory.** `deriv` returns a lambda that closes over
+**A numeric-derivative factory.** `deriv` returns a function that closes over
 both the function `f` and the step `h`. The central-difference estimate is
 computed *exactly* (as a rational):
 
@@ -285,7 +285,7 @@ dg(2) |> N
 ```
 
 **Function composition.** `compose` returns `f ∘ g`; the two orders give
-different results, confirming each lambda captures the right binding:
+different results, confirming each function captures the right binding:
 
 ```epsil
 compose(f, g) = x => f(g(x))
@@ -296,9 +296,9 @@ let h = compose(sq, inc)
 // ➔ (25, 17)
 ```
 
-**A counter factory.** `makeCounter` returns a zero-parameter lambda
+**A counter factory.** `makeCounter` returns a zero-parameter function
 (`() => …`) whose **block body** (`do { … }`) runs several statements and
-yields the last one. The lambda closes over `count` and mutates it on each
+yields the last one. The function closes over `count` and mutates it on each
 call:
 
 ```epsil
@@ -315,7 +315,7 @@ c()
 
 `do { … }` opens a statement block in expression position: it evaluates its
 statements in order and its value is the final one (a bare `{ … }` there is a
-set/dictionary literal instead). `() => …` is a lambda that takes no
+set/dictionary literal instead). `() => …` is a function literal that takes no
 parameters.
 
 Each `makeCounter()` call captures its own `count`, so counters are
@@ -688,7 +688,7 @@ let xs = [4, 8, 15, 16, 23, 42]
 // ➔ (18, 31/2, 42, 182)
 ```
 
-**Filter and reduce** with anonymous functions, chained into a pipeline —
+**Filter and reduce** with function literals, chained into a pipeline —
 `_` is the piped value:
 
 ```epsil
@@ -726,9 +726,9 @@ If the slot can be inferred based on the type of the previous argument, it can b
 // ➔ 25
 ```
 
-And a lambda stage is a call, `xs |> f` is `f(xs)`: the parameter takes the
+And a function literal stage is a call, `xs |> f` is `f(xs)`: the parameter takes the
 whole list, and the body maps over it where its operators broadcast (`x^2`
-squares each element). To apply a lambda to each element, declare its
+squares each element). To apply a function literal to each element, declare its
 parameter `broadcastable<number>` or use `map`:
 
 ```epsil
@@ -830,7 +830,8 @@ total
 
 **A frequency table.** `tally` returns `(values, counts)`; `zip` pairs them and
 `dictionaryFrom` builds the dictionary. This is the idiomatic build-then-read
-pattern (there is no in-place `d[k] = v` update):
+pattern; `d[k] = v` in a loop also works, but each write copies the
+dictionary:
 
 ```epsil
 let words = ["red","blue","red","green","blue","red","blue"]

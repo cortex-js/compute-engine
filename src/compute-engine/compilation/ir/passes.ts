@@ -176,7 +176,7 @@ export function runPasses(
     verify(p, rows);
     if (!sameTrace(before, effectTrace(p, rows, ids), resolve))
       throw new SliceInternalError(
-        `slice pass ${name} changed the effectful instructions`
+        `slice pass \`${name}\` changed the effectful instructions`
       );
     return changed;
   };

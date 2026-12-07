@@ -197,7 +197,7 @@ export function plain(p: Program): string | undefined {
       }
       if (i.k === 'op' && (i.op === 'rangecount' || i.op === 'rangestep')) {
         if (i.args.some((a) => p.types[a].lane !== I))
-          refusal ??= 'a Range of a real operand';
+          refusal ??= 'a `Range` of a real operand';
         // A count of constant operands is bounded by its value, so that a
         // product of counts (a Comprehension of several clauses) stays plain.
         const c = i.args.map((a) => constants.get(a));

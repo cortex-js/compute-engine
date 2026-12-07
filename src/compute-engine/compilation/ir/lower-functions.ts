@@ -5,9 +5,13 @@
  * inputs that its body reads (`capture()`) as its only names. The
  * parameter and result types come from the binding's signature; the
  * effects of the functions are their least fixed point
- * (`functionEffects()`), computed when a function is lowered: a call of a
- * function still being lowered is effectful until then, so an effect is
- * never below the final one.
+ * (`functionEffects()`), computed when a function is lowered. A call of a
+ * function still being lowered (a recursive call) has the effect that
+ * `assumption` gives: `may-fail` in the first lowering, `effectful` in the
+ * second. `checkAssumed()` declines a program whose final effect of such a
+ * function is `effectful`, and `lowerWide()` (`lower.ts`) then lowers it
+ * again with `effectful`, so a decision never rests on an effect below the
+ * final one (CE-2255).
  */
 
 import type {
@@ -23,6 +27,7 @@ import type {
   BoxedValueDefinition,
   Expression,
   IComputeEngine,
+  Scope,
 } from '../../global-types.js';
 import {
   freeBinding,
@@ -55,6 +60,8 @@ import {
   hasUnsettledShape,
   isUntyped,
   LANE_MISMATCH,
+  OUTSIDE_PROFILE,
+  typeMismatch,
   listedOf,
   provenInteger,
   tupleBody,
@@ -70,6 +77,7 @@ import {
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
 import { isPointParameterType } from '../../collection-utils.js';
+import { MAX_FOLD_EXPANDED_NODES } from '../compiler-tables.js';
 import { isUnknownParameterType } from '../../boxed-expression/function-literal.js';
 import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
 import {
@@ -349,11 +357,16 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
 
 /** `t` is a union that settles no IR type (`string | nothing`,
  *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
- *  `present()`): a parameter of that type holds the lane of its argument,
- *  as one of type `any` does, one function per lane (`held()`; CE-1949). */
-function isUnionParam(t: Type): boolean {
+ *  `present()`): a parameter of that type holds the type of its argument,
+ *  as one of type `any` does, one function per type (`held()`; CE-1949).
+ *  `stated`: the program states the type of the parameter (it is not a
+ *  type that the engine inferred from the body); then every such union is
+ *  one (`real | dictionary`, `real | tuple<real, real>`; CE-2544), and the
+ *  static type of each argument must prove it (`held()`). */
+function isUnionParam(t: Type, stated = false): boolean {
   const u = present(t);
   if (typeof u !== 'object' || u.kind !== 'union' || inputType(u)) return false;
+  if (stated) return true;
   // Each member a scalar or a flat list of numbers, and one of them `nothing`,
   // a string, a colour or a boolean: not a union of shapes of numbers (a
   // number or a list of points, as the engine infers for a parameter of no
@@ -466,7 +479,7 @@ export function scalarOf(node: Expression, t: Type, what: string): IRType {
   if (ir === undefined || ir.shape.length > 0)
     decline(
       node,
-      `${what} is not a scalar (${engineTypeToString(t)})`,
+      `${what} is not a scalar (\`${engineTypeToString(t)}\`)`,
       hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
     );
   return { lane: ir.lane, shape: [] };
@@ -602,7 +615,7 @@ function signatureTypes(
   if (spread >= 0 && rest === undefined)
     decline(
       literal,
-      `a rest parameter of ${e.operator} beside other parameters (only a function whose one parameter is the rest parameter compiles)`
+      `a rest parameter of \`${e.operator}\` beside other parameters (only a function whose one parameter is the rest parameter compiles)`
     );
   const names =
     rest !== undefined
@@ -610,7 +623,10 @@ function signatureTypes(
       : literal.ops.slice(1).map((p) => {
           const n = parameterName(p);
           if (n === undefined)
-            decline(literal, `a parameter of ${e.operator} that is not a name`);
+            decline(
+              literal,
+              `a parameter of \`${e.operator}\` that is not a name`
+            );
           return n;
         });
   // A list of reals or integers, of a stated or a run-time length (`'run-time'`,
@@ -642,12 +658,33 @@ function signatureTypes(
       ? 'unknown'
       : ((signature && slot(signature, i)) ?? annotated(i) ?? 'unknown')
   );
+  // The parameters of no stated type: no declared type (or `unknown`), and,
+  // in a signature that the engine inferred, no annotation in the literal.
+  // An inferred parameter type types the body only (P1).
+  const inferredParams = od?._isLambda
+    ? od.inferredSignature === true
+    : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
+  const untypedAt = names.map(
+    (_, i) =>
+      rest === undefined &&
+      annotated(i) === undefined &&
+      (inferredParams || isUnknownParameterType(present(declaredTypes[i])))
+  );
+  // The parameters whose type the program states: an annotation in the
+  // literal (the engine writes the types of a declared signature there).
+  // A type that the engine refined from the body (`L` of
+  // `(L, n: integer) |-> Mean(L) + n`) is not stated: it types the body
+  // only (P1).
+  const statedAt = names.map((_, i) => annotated(i) !== undefined);
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
     // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
     // (`listMapsAt()`).
     const t =
       typeof d === 'object' && d.kind === 'broadcastable' ? d.elements : d;
+    // A union that the program states (CE-2544); `broadcastable<A | B>` has
+    // its own rule (`define()`; CE-2239).
+    const union = isUnionParam(t, statedAt[i] && t === d);
     // A list of lists of two lengths not stated: the host's rows, whole; a
     // matrix type states that they have one length (`width`).
     const element = rowsElementLane(t, wide);
@@ -688,16 +725,23 @@ function signatureTypes(
           // dictionary type: the record of a dictionary literal only
           // (`dictionary`).
           record:
-            isUntyped(t) || isDictionaryType(t) || isUnionParam(t)
+            isUntyped(t) || isDictionaryType(t) || union
               ? (true as const)
               : tupleBody(t) !== undefined || isDeclaredRecordType(t)
                 ? (t as TypeReference)
                 : undefined,
           // Of type `any`: also the lane of a number (`held()`).
-          any: (isUntyped(t) && present(t) !== 'unknown') || isUnionParam(t),
-          // A union of scalar types (`string | nothing`, CE-1949): the lane
-          // of an argument whose static type proves the union (`held()`).
-          union: isUnionParam(t) ? t : undefined,
+          any: (isUntyped(t) && present(t) !== 'unknown') || union,
+          // A union (`string | nothing`, CE-1949; `real | dictionary`,
+          // CE-2544): the type of an argument whose static type proves the
+          // union (`held()`).
+          union: union ? t : undefined,
+          // A union that only a stated type makes one (CE-2544): the body
+          // is lowered with the parameter declared `any` (`asAny()`). A
+          // union of scalar types (CE-1949) keeps its static type in the
+          // body, which proves the type of a field that the body copies it
+          // to (the payload of a declared record type).
+          asAny: union && !isUnionParam(t),
           // A list type that settles no IR type (`list`,
           // `list<real | string>`): a record of no names or a list of
           // records whose lanes it admits (`held()`; CE-1921).
@@ -734,18 +778,6 @@ function signatureTypes(
           (typeof written === 'object' &&
             written.kind === 'signature' &&
             loose(present(written.result)))));
-  // The parameters of no stated type: no declared type (or `unknown`), and,
-  // in a signature that the engine inferred, no annotation in the literal.
-  // An inferred parameter type types the body only (P1).
-  const inferredParams = od?._isLambda
-    ? od.inferredSignature === true
-    : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
-  const untypedAt = names.map(
-    (_, i) =>
-      rest === undefined &&
-      annotated(i) === undefined &&
-      (inferredParams || isUnknownParameterType(present(declaredTypes[i])))
-  );
   // A list of reals, integers or booleans: the type of the body, whose
   // length can be a value of the body; or a tuple of them (a point), whose
   // body is a tuple; or a list of points (`tuple` is the axis of the mark).
@@ -827,7 +859,7 @@ function signatureTypes(
         ? { lane: 'color', shape: [] }
         : nothing
           ? { lane: 'real', shape: [] }
-          : scalarOf(literal, r!, `the result of ${e.operator}`);
+          : scalarOf(literal, r!, `the result of \`${e.operator}\``);
   return {
     names,
     rest: rest !== undefined,
@@ -847,6 +879,7 @@ function signatureTypes(
     pointsAt,
     inferredResult,
     untypedAt,
+    statedAt,
   };
 }
 
@@ -1011,6 +1044,17 @@ type UserFunction = {
   value?: V;
 };
 
+/** The effect of a call of a function being lowered, shared by the
+ *  lowerings of one `lowerWide()`: `may-fail` when `optimistic`, else
+ *  `effectful`. `assumed`: a lowering gave a call `may-fail` this way;
+ *  `refuted`: the final effect of such a function is `effectful`
+ *  (`checkAssumed()`). */
+export type EffectAssumption = {
+  optimistic: boolean;
+  assumed: boolean;
+  refuted: boolean;
+};
+
 export function functionLowering(
   cx: Lowering,
   lists: ReturnType<typeof listLowering>,
@@ -1023,7 +1067,13 @@ export function functionLowering(
   },
   /** The target holds records and text (JavaScript, not the interval or
    *  the `bigint` mode). */
-  javascript = false
+  javascript = false,
+  /** The effect of a call of a function being lowered (`effect()`). */
+  assumption: EffectAssumption = {
+    optimistic: false,
+    assumed: false,
+    refuted: false,
+  }
 ) {
   const { b, type } = cx;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
@@ -1190,15 +1240,21 @@ export function functionLowering(
     // type proves the lane (a field of a dictionary literal, `opts[k]`).
     // A flat list of numbers (`list<real> | nothing`): its proven static
     // type (`IRType.proven`) proves the union.
+    const proves =
+      op !== undefined &&
+      !isUntyped(op.type.type) &&
+      isSubtype(op.type.type, p.union);
+    // A record, a list of records or an array (`real | dictionary`,
+    // CE-2544): the static type of the argument proves the union.
+    if (h.lane === 'record' || h.lane === 'array') return proves ? h : undefined;
     if (h.shape.length === 1)
       return h.proven !== undefined && isSubtype(h.proven, p.union)
         ? h
         : undefined;
     return h.shape.length === 0 &&
-      h.lane !== 'record' &&
-      op !== undefined &&
-      ((!isUntyped(op.type.type) && isSubtype(op.type.type, p.union)) ||
-        (SCALAR_LANE_TYPES[h.lane] !== undefined &&
+      (proves ||
+        (op !== undefined &&
+          SCALAR_LANE_TYPES[h.lane] !== undefined &&
           isSubtype(SCALAR_LANE_TYPES[h.lane]!, p.union)))
       ? h
       : undefined;
@@ -1221,8 +1277,8 @@ export function functionLowering(
       if (!color)
         decline(
           op ?? cx.root,
-          `an argument of type ${typeToString(t)} for a parameter of type color`,
-          LANE_MISMATCH
+          `an argument of type \`${typeToString(t)}\` for a parameter of type \`color\``,
+          typeMismatch('color', typeToString(t, cx.tuples.get(v) ?? -1))
         );
       return colorType(t);
     }
@@ -1235,8 +1291,11 @@ export function functionLowering(
       if (t.lane !== 'array' || !sameArrayCells(t.array, cells))
         decline(
           op ?? cx.root,
-          `an argument of type ${typeToString(t)} for a parameter of type ${engineTypeToString(p.array)}`,
-          LANE_MISMATCH
+          `an argument of type \`${typeToString(t)}\` for a parameter of type \`${engineTypeToString(p.array)}\``,
+          typeMismatch(
+            engineTypeToString(p.array),
+            typeToString(t, cx.tuples.get(v) ?? -1)
+          )
         );
       return t;
     }
@@ -1247,7 +1306,7 @@ export function functionLowering(
       if (!isRecord(t) || t.head !== 'Dictionary')
         decline(
           op ?? cx.root,
-          `an argument of type ${typeToString(t)} for a parameter of a dictionary type (only a dictionary literal compiles there)`
+          `an argument of type \`${typeToString(t)}\` for a parameter of a dictionary type (only a dictionary literal compiles there)`
         );
       return t;
     }
@@ -1421,7 +1480,7 @@ export function functionLowering(
     )
       decline(
         e,
-        `a recursive call of ${e.operator}, on a cycle of calls with a record parameter or result (the type of a record on a cycle of calls is not computed)`
+        `a recursive call of \`${e.operator}\`, on a cycle of calls with a record parameter or result (the type of a record on a cycle of calls is not computed)`
       );
   };
   /** The functions being lowered, by the name of their head: a call of
@@ -1432,6 +1491,9 @@ export function functionLowering(
    *  lane of it hides in `pending` (`laneKey()`). */
   const lowering = new Set<UserFunction>();
   let settled = new Map<string, Effect>();
+  // The functions whose call took `may-fail` while they were lowered
+  // (`effect()`).
+  const assumed = new Set<string>();
   // The lowerings of a function begun (`cx.attempt()`).
   let begun = 0;
   // The depth of the calls of `mapOver()` (CE-1776).
@@ -1439,7 +1501,7 @@ export function functionLowering(
   const noResult = (call: Fn): never =>
     decline(
       call,
-      `a recursive call of ${call.operator}, which has no declared result type (declare it, as (real) -> real or (real) -> complex)`
+      `a recursive call of \`${call.operator}\`, which has no declared result type (declare it, as (real) -> real or (real) -> complex)`
     );
 
   /** A parameter `name` of the type `t` of the IR function `ir`. */
@@ -1451,13 +1513,185 @@ export function functionLowering(
     return v;
   };
 
+  /** `asAny()` of each function literal; `null` where it is `undefined`. */
+  const retyped = new Map<Fn, Fn | null>();
+  /** The function literal `literal` of the call `e`, boxed again with each
+   *  parameter of a stated union type declared `any` (CE-2544): its body has
+   *  the static types of the function whose parameter is of type `any`, and
+   *  the function is lowered as that one is, one function per type of
+   *  argument; `held()` checks that each argument proves the union. A node of
+   *  the body that reads such a parameter then has no static type of the
+   *  union, which would prove no type that a field or a parameter requires
+   *  (`k * s.x` with `k: real | tuple<real, real>`).
+   *
+   *  `undefined`, and the literal is lowered as it is, when the literal
+   *  boxed again is not the same program: its canonical form has another
+   *  structure, or a name that it does not bind has another definition (it
+   *  is boxed in the scope that holds the function, or in the scope of the
+   *  walk). */
+  const asAny = (
+    e: Fn,
+    key: object,
+    literal: Fn,
+    sig: ReturnType<typeof signatureTypes>
+  ): Fn | undefined => {
+    const at = sig.params.map((p) => 'asAny' in p && p.asAny === true);
+    if (!at.some((x) => x)) return undefined;
+    const known = retyped.get(literal);
+    if (known !== undefined) return known ?? undefined;
+    const ce = e.engine as unknown as IComputeEngine;
+    // The scope that holds the function, from the scope of the walk.
+    const from = cx.scopes.at(-1) ?? ce.context?.lexicalScope;
+    let scope = from;
+    for (let s: Scope | undefined = from; s; s = s.parent ?? undefined) {
+      const binding = s.bindings.get(e.operator);
+      if (binding === undefined) continue;
+      if (
+        ('value' in binding ? binding.value : binding.operator) ===
+        (key as unknown)
+      )
+        scope = s;
+      break;
+    }
+    const outer = (name: string): object | undefined => {
+      for (let s: Scope | undefined = scope; s; s = s.parent ?? undefined) {
+        const binding = s.bindings.get(name);
+        if (binding !== undefined)
+          return 'value' in binding
+            ? binding.value
+            : (binding as { operator?: object }).operator;
+      }
+      return undefined;
+    };
+    // The definitions of the names that the literal binds: one of the
+    // literal for one of its copy.
+    const local = new Map<object, object>();
+    const sameDefinition = (
+      name: string,
+      x: object | undefined,
+      y: object | undefined
+    ): boolean => {
+      if (x === y) return true;
+      if (x === undefined || y === undefined) return false;
+      const free = outer(name);
+      if (free === x || free === y) return false;
+      const paired = local.get(x);
+      if (paired === undefined) local.set(x, y);
+      return paired === undefined || paired === y;
+    };
+    // What a free name or a free call head resolves to from its home scope
+    // (`freeBinding()`): it has no definition of its own, and the copy is
+    // boxed in another scope than the literal.
+    const resolved = (x: Expression): object | undefined => {
+      const d = freeBinding(x) as
+        { value?: object; operator?: object } | undefined;
+      return d?.value ?? d?.operator;
+    };
+    const own = (x: Expression): object | undefined =>
+      x.valueDefinition ?? x.operatorDefinition;
+    // Whether the name `name` of the node `x` of the literal and of the
+    // node `y` of its copy read one definition. A name that was free when
+    // the literal was boxed and has a definition since then is free in the
+    // literal and bound in its copy: the two are compared by the definition
+    // that each one reads.
+    const sameName = (name: string, x: Expression, y: Expression): boolean =>
+      (own(x) === undefined) !== (own(y) === undefined)
+        ? (own(x) ?? resolved(x)) === (own(y) ?? resolved(y))
+        : sameDefinition(name, x.valueDefinition, y.valueDefinition) &&
+          sameDefinition(name, x.operatorDefinition, y.operatorDefinition) &&
+          resolved(x) === resolved(y);
+    const same = (x: Expression, y: Expression): boolean => {
+      if (isSymbol(x))
+        return (
+          isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y)
+        );
+      if (isFunction(x))
+        return (
+          isFunction(y) &&
+          x.operator === y.operator &&
+          x.nops === y.nops &&
+          sameName(x.operator, x, y) &&
+          x.ops.every((op, i) => same(op, y.ops[i]))
+        );
+      if (isDictionary(x))
+        return (
+          isDictionary(y) &&
+          x.keys.length === y.keys.length &&
+          x.keys.every((k, i) => k === y.keys[i]) &&
+          x.values.every((v, i) => same(v, y.values[i]))
+        );
+      return x.isSame(y);
+    };
+    // The size of the literal as a tree, up to the limit plus one: a value
+    // that shares its nodes has a text of exponential length (`size()` of
+    // `lower.ts`), and such a literal is lowered as it is.
+    const sizes = new Map<Expression, number>();
+    const size = (x: Expression): number => {
+      const parts = isFunction(x)
+        ? x.ops
+        : isDictionary(x)
+          ? x.values
+          : undefined;
+      if (parts === undefined) return 1;
+      let n = sizes.get(x);
+      if (n !== undefined) return n;
+      n = 1;
+      for (const op of parts)
+        n = Math.min(n + size(op), MAX_FOLD_EXPANDED_NODES + 1);
+      sizes.set(x, n);
+      return n;
+    };
+    let out: Fn | undefined;
+    try {
+      if (size(literal) > MAX_FOLD_EXPANDED_NODES) {
+        retyped.set(literal, null);
+        return undefined;
+      }
+      const json = literal.json as unknown;
+      if (!Array.isArray(json)) return undefined;
+      const parts: unknown[] = json;
+      const any = (p: unknown): unknown =>
+        Array.isArray(p) && p[0] === 'Optional'
+          ? ['Optional', any(p[1]), ...p.slice(2)]
+          : Array.isArray(p) && p[0] === 'Typed'
+            ? ['Typed', p[1], "'any'"]
+            : p;
+      const again = ce.expr(
+        [
+          parts[0],
+          parts[1],
+          ...parts.slice(2).map((p, i) => (at[i] ? any(p) : p)),
+        ] as Parameters<IComputeEngine['expr']>[0],
+        { scope }
+      );
+      if (
+        isFunction(again, 'Function') &&
+        again.nops === literal.nops &&
+        again.ops.slice(1).every((p, i) => {
+          const q = literal.ops[i + 1];
+          return at[i]
+            ? parameterName(p) === parameterName(q)
+            : same(q, p);
+        }) &&
+        same(literal.ops[0], again.ops[0])
+      )
+        out = again as Fn;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'CancellationError')
+        throw error;
+      out = undefined;
+    }
+    retyped.set(literal, out ?? null);
+    return out;
+  };
+
   /** The IR function of the user function of `key`, lowered once. `args`:
    *  the arguments of the first call, whose stated lengths a list parameter
    *  of a run-time length takes (a target without run-time lengths). */
   const define = (
     e: Fn,
     key: object,
-    literal: Fn,
+    written: Fn,
     sig: ReturnType<typeof signatureTypes>,
     args: V[] | undefined,
     nanForAbsent: () => boolean,
@@ -1465,6 +1699,9 @@ export function functionLowering(
     listedAt: (v: V) => Listed = (v) => listedOf(cx, v)
   ): UserFunction => {
     begun += 1;
+    // A parameter of a stated union type: the body of the function whose
+    // parameter is of type `any` (`asAny()`; CE-2544).
+    const literal = asAny(e, key, written, sig) ?? written;
     const { names } = sig;
     const params = sig.params.map((declared, i) => {
       // A record (or, at a parameter of no stated type or `any`, a string
@@ -1472,7 +1709,10 @@ export function functionLowering(
       // function is lowered once per such type (`laneKey()`).
       const h = held(declared, args?.[i], e.ops[i], `${e.operator}#${i}`);
       if (h === undefined && 'array' in declared && declared.array)
-        decline(e, `the parameter ${names[i]} of an array type, with no array`);
+        decline(
+          e,
+          `the parameter \`${names[i]}\` of an array type, with no array`
+        );
       // A flat list of numbers of a proven static type (CE-1923), bound
       // whole: a list parameter of its length, which holds that type. A
       // point of a proven static type (CE-1968): a point parameter.
@@ -1507,7 +1747,7 @@ export function functionLowering(
         )
           decline(
             e.ops[i] ?? e,
-            `an argument of ${e.operator} for the parameter ${names[i]} of type ${nominal.name} that is ${h.nominal === undefined ? 'a record of no named type' : `a record of the type ${h.nominal}`}`
+            `an argument of \`${e.operator}\` for the parameter \`${names[i]}\` of type \`${nominal.name}\` that is ${h.nominal === undefined ? 'a record of no named type' : `a record of the type \`${h.nominal}\``}`
           );
         // A list of records (README, "Records") at a parameter of no
         // stated type or of type `any`, which binds it whole: of its stated
@@ -1517,7 +1757,7 @@ export function functionLowering(
           if (typeof nominal === 'object')
             decline(
               e.ops[i] ?? e,
-              `a list of records given to the parameter ${names[i]} of ${e.operator}, of type ${nominal.name}`
+              `a list of records given to the parameter \`${names[i]}\` of \`${e.operator}\`, of type \`${nominal.name}\``
             );
           const n = h.shape[0];
           return {
@@ -1546,6 +1786,33 @@ export function functionLowering(
       // or a scalar for a parameter of no stated type.
       const v = args?.[i];
       const t = v === undefined ? undefined : type(v);
+      // A parameter of a union type whose argument proves no arm of it
+      // (`sqrt(t - 5)`, of type `complex`, at `real | string`; a list in a
+      // parameter of no stated type at `real | tuple<real, real>`, whose
+      // static type proves nothing and whose held type `held()` refused):
+      // the interpreter checks the value of the argument (CE-2544).
+      const d = sig.declaredTypes[i];
+      const broadcastable = typeof d === 'object' && d.kind === 'broadcastable';
+      const unproven = () => {
+        const u = 'union' in p ? p.union : undefined;
+        const s = e.ops[i]?.type.type;
+        // A union that the engine inferred types the body only (P1): the
+        // interpreter does not check the argument.
+        if (
+          javascript &&
+          u !== undefined &&
+          sig.statedAt[i] &&
+          v !== undefined &&
+          s !== undefined &&
+          (isUntyped(s) || !isSubtype(s, u))
+        )
+          decline(
+            e.ops[i],
+            `an argument of \`${e.operator}\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(u)}\`, which does not prove an arm of the union`
+          );
+      };
+      // `broadcastable<A | B>` has its own rule, below.
+      if (!broadcastable) unproven();
       // A list of lists of two lengths not stated, bound whole (`rowsAt()`):
       // the parameter is of the lane `rows`, of the lane of the elements of
       // the argument of the first call.
@@ -1608,10 +1875,8 @@ export function functionLowering(
       // over, is of an arm of the union when the union holds the lane of
       // its numbers; the function is lowered for a scalar there, one
       // function per shape of argument (`laneKey()`; CE-2239).
-      const d = sig.declaredTypes[i];
       if (
-        typeof d === 'object' &&
-        d.kind === 'broadcastable' &&
+        broadcastable &&
         typeof p.point === 'object' &&
         p.point.kind === 'union' &&
         t !== undefined &&
@@ -1623,11 +1888,12 @@ export function functionLowering(
         isSubtype(t.lane, p.point)
       )
         return p;
+      if (broadcastable) unproven();
       if (p.point !== 'unknown')
         scalarOf(
-          literal,
+          written,
           p.point,
-          `the parameter ${names[i]} of ${e.operator}`
+          `the parameter \`${names[i]}\` of \`${e.operator}\``
         );
       return p;
     });
@@ -1817,8 +2083,8 @@ export function functionLowering(
             decline(
               literal,
               state.host === undefined
-                ? `a recursive function ${e.operator} that assigns the variable ${fn.writes[0]} of the engine`
-                : `a recursive function ${e.operator}, or one on a cycle of calls, that calls the function ${state.host} of the host, in a function that assigns the variable ${fn.writes[0]} of the engine`
+                ? `a recursive function \`${e.operator}\` that assigns the variable \`${fn.writes[0]}\` of the engine`
+                : `a recursive function \`${e.operator}\`, or one on a cycle of calls, that calls the function \`${state.host}\` of the host, in a function that assigns the variable \`${fn.writes[0]}\` of the engine`
             );
           return [
             cx.pack(literal, [
@@ -1846,7 +2112,7 @@ export function functionLowering(
           )
             decline(
               literal,
-              `a body of ${e.operator} whose value is not Nothing, its declared result`
+              `a body of \`${e.operator}\` whose value is not Nothing, its declared result`
             );
           cx.value(x, false);
           return out(b.constant(NaN, 'real'));
@@ -1880,12 +2146,12 @@ export function functionLowering(
                 !records.listProves(t, cx.tuples.has(body), r!)
               : t.shape.length > 0 && !isSubtype(r!, 'list')
           )
-            scalarOf(literal, r!, `the result of ${e.operator}`);
+            scalarOf(literal, r!, `the result of \`${e.operator}\``);
           const nominal = tupleBody(r!) && (r as TypeReference).name;
           if (nominal !== undefined && t.nominal !== nominal)
             decline(
               literal,
-              `a body of ${e.operator} that is not ${engineTypeToString(r!)}`
+              `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``
             );
           // A structural result type with field names: a record of those
           // names, in that order.
@@ -1898,7 +2164,7 @@ export function functionLowering(
           )
             decline(
               literal,
-              `a body of ${e.operator} that is not a record of the field names of ${engineTypeToString(r!)}`
+              `a body of \`${e.operator}\` that is not a record of the field names of \`${engineTypeToString(r!)}\``
             );
         }
         // A list of lists of two lengths not stated: a list of rank 2 of
@@ -1917,7 +2183,7 @@ export function functionLowering(
         )
           decline(
             literal,
-            `a body of ${e.operator} that is not ${engineTypeToString(r!)} of lengths that the body settles`
+            `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\` of lengths that the body settles`
           );
         // A recursive call assumed a real scalar (`call()`): the body must
         // be one, an integer widened.
@@ -1946,7 +2212,7 @@ export function functionLowering(
         )
           decline(
             literal,
-            `a body of ${e.operator} that is not ${r ? engineTypeToString(r) : 'a scalar, a point, or a list of numbers, booleans or points (a result of no stated type)'}`
+            `a body of \`${e.operator}\` that is not ${r ? `\`${engineTypeToString(r)}\`` : 'a scalar, a point, or a list of numbers, booleans or points (a result of no stated type)'}`
           );
         if (
           (points !== undefined ||
@@ -1959,8 +2225,8 @@ export function functionLowering(
           decline(
             literal,
             points === undefined
-              ? `a body of ${e.operator} that is not a scalar or a point of numbers (a result of no stated type)`
-              : `a body of ${e.operator} that is not ${engineTypeToString(r!)}`
+              ? `a body of \`${e.operator}\` that is not a scalar or a point of numbers (a result of no stated type)`
+              : `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``
           );
         // The shape of the body, past a run-time length.
         const fixed = list?.shape[0] === 'run-time' ? 1 : 0;
@@ -1977,7 +2243,7 @@ export function functionLowering(
         )
           decline(
             literal,
-            `a body of ${e.operator} that is not ${engineTypeToString(r!)}`
+            `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``
           );
         // A recursive call took the declared result (`call()`): of a
         // run-time length, it has a length result, so the body's length is
@@ -1991,7 +2257,7 @@ export function functionLowering(
         )
           decline(
             literal,
-            `a body of ${e.operator} of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`
+            `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`
           );
         // A real body of a complex result is converted.
         const v = fn.guess
@@ -2002,7 +2268,7 @@ export function functionLowering(
         if (fn.result !== undefined && !isSubType(type(v), fn.result))
           decline(
             literal,
-            `a body of ${e.operator} that is not ${typeToString(fn.result)}`
+            `a body of \`${e.operator}\` that is not \`${typeToString(fn.result)}\``
           );
         // A colour result: of the space of the body (`IRType.space`).
         if (fn.result?.lane === 'color' && type(v).lane === 'color')
@@ -2014,7 +2280,7 @@ export function functionLowering(
         if (n !== undefined && typeof n !== 'number' && cx.rowLengths.has(n.v))
           decline(
             literal,
-            `a row at an index known at run time as the result of ${e.operator}`
+            `a row at an index known at run time as the result of \`${e.operator}\``
           );
         return out(v);
       });
@@ -2025,7 +2291,7 @@ export function functionLowering(
           if (!alike())
             decline(
               c,
-              `a recursive call of ${e.operator} whose value can be an absent list, read by other than At, First, Last, an arithmetic operator or a reduction`
+              `a recursive call of \`${e.operator}\` whose value can be an absent list, read by other than \`At\`, \`First\`, \`Last\`, an arithmetic operator or a reduction`
             );
     } finally {
       if (scope !== undefined) cx.scopes.pop();
@@ -2209,7 +2475,7 @@ export function functionLowering(
       if (t.lane === 'rows' || shape.some((n) => typeof n !== 'number'))
         decline(
           e,
-          `an argument of ${e.operator} for its rest parameter that is a list of a run-time length`
+          `an argument of \`${e.operator}\` for its rest parameter that is a list of a run-time length`
         );
       return { ...t, shape };
     });
@@ -2282,7 +2548,7 @@ export function functionLowering(
         if (!javascript || given !== undefined)
           decline(
             e,
-            `a call of ${e.operator}, a function with a rest parameter: records compile on javascript only`
+            `a call of \`${e.operator}\`, a function with a rest parameter: records compile on javascript only`
           );
         early = [
           restRecord(
@@ -2393,7 +2659,7 @@ export function functionLowering(
             return;
           decline(
             op,
-            `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} for the parameter ${sig.names[i]} of type ${engineTypeToString(d)}, whose static type does not prove ${axis === 0 ? 'a point' : 'points'} of an arm of the union`
+            `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` for the parameter \`${sig.names[i]}\` of type \`${engineTypeToString(d)}\`, whose static type does not prove ${axis === 0 ? 'a point' : 'points'} of an arm of the union`
           );
         });
       // A list of points at a parameter `broadcastable<T>` of a point type
@@ -2417,7 +2683,7 @@ export function functionLowering(
           )
             decline(
               op,
-              `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} beside a list of points (the interpreter zips it with the points when it is a list)`,
+              `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside a list of points (the interpreter zips it with the points when it is a list)`,
               UNSETTLED_SHAPE
             );
         });
@@ -2460,7 +2726,7 @@ export function functionLowering(
           if (listAt(i) && type(lowered[i]).shape.length === 0)
             decline(
               op,
-              `a list of elements of two types given to the parameter ${sig.names[i]} of ${e.operator}, which maps over a list (the interpreter maps the function over the list)`
+              `a list of elements of two types given to the parameter \`${sig.names[i]}\` of \`${e.operator}\`, which maps over a list (the interpreter maps the function over the list)`
             );
         });
         if (e.ops.some((_, i) => listAt(i)))
@@ -2525,14 +2791,14 @@ export function functionLowering(
       fn.recursive.push([e, nanForAbsent]);
     }
     if (ops.length !== fn.params.length)
-      decline(e, `${e.operator} with ${e.nops} arguments`);
+      decline(e, `\`${e.operator}\` with ${e.nops} arguments`);
     // A call back to a lane of the function that another lane of it hides
     // (a body of the complex lane that calls the real one, still being
     // lowered): its inputs are not settled yet.
     if (lowering.has(fn) && pending.get(e.operator) !== fn)
       decline(
         e,
-        `a recursive call of ${e.operator} between the lanes of its parameters`
+        `a recursive call of \`${e.operator}\` between the lanes of its parameters`
       );
     // Each argument is lowered once, in order; `mapped`, a list at a
     // parameter where the call maps (`listMapsAt()`, `mapOver()`).
@@ -2565,7 +2831,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `a list argument of ${e.operator} that the parameter ${i + 1}, a list or a point, would take whole (the interpreter maps the function over the list)`
+          `a list argument of \`${e.operator}\` that the parameter ${i + 1}, a list or a point, would take whole (the interpreter maps the function over the list)`
         );
       if (mapped) return [];
       // A parameter of a matrix type, or of the lane `rows`, takes a list
@@ -2581,7 +2847,7 @@ export function functionLowering(
       if (p.lane === 'rows' && type(values[i]).lane !== 'rows')
         decline(
           op,
-          `an argument of ${e.operator} for the parameter ${i + 1}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
+          `an argument of \`${e.operator}\` for the parameter ${i + 1}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
         );
       // A parameter of a matrix type takes a value whose rows have one
       // length only: the interpreter gives `incompatible-type` for rows of
@@ -2589,7 +2855,7 @@ export function functionLowering(
       if (p.width === true && !cx.rowWidths.has(values[i]))
         decline(
           op,
-          `an argument of ${e.operator} for the parameter ${i + 1}, a matrix, whose rows can have different lengths`
+          `an argument of \`${e.operator}\` for the parameter ${i + 1}, a matrix, whose rows can have different lengths`
         );
       // The lane does not hold the lane of the elements: a list of lists of
       // reals at a parameter of lists of integers would put a real on the
@@ -2601,7 +2867,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} for the parameter ${i + 1} of lists of integers`
+          `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` for the parameter ${i + 1} of lists of integers`
         );
       const v = cx.widen(values[i], p.lane);
       const t = type(v);
@@ -2612,7 +2878,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} of another shape than at its first call: the parameter ${p.taken} is a point of ${p.shape[0]} numbers (${typeToString(t, cx.tuples.get(v) ?? -1)} here)`
+          `an argument of \`${e.operator}\` of another shape than at its first call: the parameter \`${p.taken}\` is a point of ${p.shape[0]} numbers (\`${typeToString(t, cx.tuples.get(v) ?? -1)}\` here)`
         );
       if (
         p.tuple === 1 &&
@@ -2623,7 +2889,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} of another shape than at its first call: the parameter ${p.taken} is a list of points of ${p.shape[1]} numbers (${typeToString(t, cx.tuples.get(v) ?? -1)} here)`
+          `an argument of \`${e.operator}\` of another shape than at its first call: the parameter \`${p.taken}\` is a list of points of ${p.shape[1]} numbers (\`${typeToString(t, cx.tuples.get(v) ?? -1)}\` here)`
         );
       if (
         p.taken !== undefined &&
@@ -2633,12 +2899,12 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} of another length than at its first call: the list parameter ${p.taken} has the length ${p.shape[0]} of that call (${typeof t.shape[0] === 'number' ? typeToString(t, -1) : 'a list of no stated length'} here${cx.runtimeLengths ? '' : '; a target without run-time lengths'})`
+          `an argument of \`${e.operator}\` of another length than at its first call: the list parameter \`${p.taken}\` has the length ${p.shape[0]} of that call (${typeof t.shape[0] === 'number' ? `\`${typeToString(t, -1)}\`` : 'a list of no stated length'} here${cx.runtimeLengths ? '' : '; a target without run-time lengths'})`
         );
       if (p.shape.length > 0 && t.shape.length === 0)
         decline(
           op,
-          `a scalar argument of ${e.operator} for the parameter ${i + 1}, a list or a point`
+          `a scalar argument of \`${e.operator}\` for the parameter ${i + 1}, a list or a point`
         );
       // A list parameter of a run-time length reads the argument's length.
       const n = t.shape[0];
@@ -2662,13 +2928,13 @@ export function functionLowering(
         if (!fn.mapsAt(i, false, listArgs))
           decline(
             op,
-            `a list argument of ${e.operator} that the scalar parameter ${i + 1} would take (the interpreter binds the list whole)`
+            `a list argument of \`${e.operator}\` that the scalar parameter ${i + 1} would take (the interpreter binds the list whole)`
           );
         // A tuple binds whole.
         if (cx.tuples.has(v))
           decline(
             op,
-            `a list argument of ${e.operator} (the interpreter maps the function over the list)`
+            `a list argument of \`${e.operator}\` (the interpreter maps the function over the list)`
           );
         mapped = true;
         return [];
@@ -2677,16 +2943,20 @@ export function functionLowering(
       if (cx.tuples.get(v) !== p.tuple || !isSubType(t, declared, cx.constant))
         decline(
           op,
-          `an argument of ${e.operator} that is not ${typeToString(declared, p.tuple ?? -1)}`,
-          // A complex value at a real parameter of the same shape (not an
-          // input with no type, which the complex mode reads as complex).
-          t.lane === 'complex' &&
-            !isUntyped(op.type.type) &&
-            isSubLane(declared.lane, 'real') &&
-            cx.tuples.get(v) === p.tuple &&
-            sameShape(t.shape, declared.shape)
-            ? LANE_MISMATCH
-            : undefined
+          `an argument of \`${e.operator}\` that is not \`${typeToString(declared, p.tuple ?? -1)}\``,
+          typeMismatch(
+            typeToString(declared, p.tuple ?? -1),
+            typeToString(t, cx.tuples.get(v) ?? -1),
+            // A complex value at a real parameter of the same shape (not an
+            // input with no type, which the complex mode reads as complex).
+            t.lane === 'complex' &&
+              !isUntyped(op.type.type) &&
+              isSubLane(declared.lane, 'real') &&
+              cx.tuples.get(v) === p.tuple &&
+              sameShape(t.shape, declared.shape)
+              ? LANE_MISMATCH
+              : OUTSIDE_PROFILE
+          )
         );
       // A parameter that holds a proven real (`realAt()`): an argument that
       // proves less revokes the proof, or declines where a static type of
@@ -2700,7 +2970,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} of type ${engineTypeToString(cx.staticType(op))}, where the function lowered for its first call relies on a real at the parameter ${i + 1}`
+          `an argument of \`${e.operator}\` of type \`${engineTypeToString(cx.staticType(op))}\`, where the function lowered for its first call relies on a real at the parameter ${i + 1}`
         );
       // A function lowered for a listed argument (`Listed`) takes a
       // listed argument only, in a lowering that tracks it.
@@ -2710,7 +2980,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of ${e.operator} that the interpreter can hold as a lazy collection where the argument of its first call is a List or a Tuple literal`
+          `an argument of \`${e.operator}\` that the interpreter can hold as a lazy collection where the argument of its first call is a \`List\` or a \`Tuple\` literal`
         );
       // The function lowered for a known string (`held()`) takes that
       // string only: a recursive call, which takes the function being
@@ -2719,7 +2989,7 @@ export function functionLowering(
       if (declared.constant !== undefined && cx.known(v) !== declared.constant)
         decline(
           op,
-          `an argument of ${e.operator} that is not the string "${declared.constant}" of the function being lowered`
+          `an argument of \`${e.operator}\` that is not the string \`"${declared.constant}"\` of the function being lowered`
         );
       return [...length, v];
     });
@@ -2736,7 +3006,7 @@ export function functionLowering(
         )
           decline(
             op,
-            `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} beside a list that the call maps over (the interpreter zips it with the list when it is a list)`,
+            `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside a list that the call maps over (the interpreter zips it with the list when it is a list)`,
             UNSETTLED_SHAPE
           );
       });
@@ -2763,13 +3033,13 @@ export function functionLowering(
     if (result?.lane === 'color' && fn.result?.space === undefined)
       decline(
         e,
-        `a recursive call of ${e.operator}, a function with a colour result`
+        `a recursive call of \`${e.operator}\`, a function with a colour result`
       );
     if (result === undefined && fn.list) {
       if (fn.declared === undefined)
         decline(
           e,
-          `a recursive call of ${e.operator}, a function with a list or tuple result of no stated type`
+          `a recursive call of \`${e.operator}\`, a function with a list or tuple result of no stated type`
         );
       fn.assumed ??= e;
       result = fn.declared;
@@ -2788,7 +3058,7 @@ export function functionLowering(
       if (fn.inputs.length > 0)
         decline(
           e,
-          `a recursive call of ${e.operator}, which reads the input ${fn.ir.paramNames[fn.own]} (a function on a cycle of calls through another function reads no input)`
+          `a recursive call of \`${e.operator}\`, which reads the input \`${fn.ir.paramNames[fn.own]}\` (a function on a cycle of calls through another function reads no input)`
         );
       fn.called = true;
     }
@@ -2812,7 +3082,7 @@ export function functionLowering(
       )
         decline(
           e,
-          `the input ${fn.ir.paramNames[k]} that ${e.operator} reads is not ${typeToString(p, -1)} here`
+          `the input \`${fn.ir.paramNames[k]}\` that \`${e.operator}\` reads is not \`${typeToString(p, -1)}\` here`
         );
       if (!sized) return [v];
       return [typeof n === 'number' ? b.constant(n, 'integer') : n!.v, v];
@@ -2841,12 +3111,15 @@ export function functionLowering(
       const host = cx.stateOf(fn.key).host;
       const writes =
         host === undefined
-          ? `which assigns the variable ${fn.writes[0]} of the engine`
-          : `which calls the function ${host} of the host, in a function that assigns the variable ${fn.writes[0]} of the engine`;
+          ? `which assigns the variable \`${fn.writes[0]}\` of the engine`
+          : `which calls the function \`${host}\` of the host, in a function that assigns the variable \`${fn.writes[0]}\` of the engine`;
       if (lowering.has(fn))
-        decline(e, `a recursive call of ${e.operator}, ${writes}`);
+        decline(e, `a recursive call of \`${e.operator}\`, ${writes}`);
       if (mapping > 0)
-        decline(e, `a call of ${e.operator} that maps over a list, ${writes}`);
+        decline(
+          e,
+          `a call of \`${e.operator}\` that maps over a list, ${writes}`
+        );
       const r = b.newValue(type(fn.ir.body.yields[0]));
       b.emit({ k: 'call', outs: [r], fn: fn.ir.name, args: all });
       fn.writes.forEach(
@@ -2892,7 +3165,7 @@ export function functionLowering(
     maps: (i: number) => 'list' | 'points' | undefined
   ): V => {
     if (recursive)
-      decline(e, `a list argument of a recursive call of ${e.operator}`);
+      decline(e, `a list argument of a recursive call of \`${e.operator}\``);
     const sources = args.map((v, i) => {
       const t = type(v);
       const how = maps(i);
@@ -2900,7 +3173,7 @@ export function functionLowering(
       if (how === 'list' && (t.shape.length > 1 || cx.tuples.has(v)))
         decline(
           e,
-          `a list argument of ${e.operator} that is not a flat list (the compiled map takes a flat list only)`
+          `a list argument of \`${e.operator}\` that is not a flat list (the compiled map takes a flat list only)`
         );
       return lists.listSource(v);
     });
@@ -2925,7 +3198,7 @@ export function functionLowering(
       )
         decline(
           e,
-          `list arguments of ${e.operator} whose lengths are not settled equal, one of them read only in a branch of a conditional (the interpreter compares the lengths only where an element selects the branch)`
+          `list arguments of \`${e.operator}\` whose lengths are not settled equal, one of them read only in a branch of a conditional (the interpreter compares the lengths only where an element selects the branch)`
         );
     }
     // Lengths that are not one value are compared at run time
@@ -2942,7 +3215,7 @@ export function functionLowering(
             : lists.agreedLength(e, n, m)) ??
           decline(
             e,
-            `list arguments of ${e.operator} whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
+            `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
           )
       );
     const index = { length, at: (k: V) => k };
@@ -2965,7 +3238,7 @@ export function functionLowering(
         if (type(out).shape.length > 0 && cx.tuples.get(out) !== 0)
           decline(
             e,
-            `a list argument of ${e.operator}, whose result is not a scalar or a point (the interpreter gives a list of lists)`
+            `a list argument of \`${e.operator}\`, whose result is not a scalar or a point (the interpreter gives a list of lists)`
           );
         return out;
       },
@@ -2995,7 +3268,7 @@ export function functionLowering(
     if (fn.called)
       decline(
         e,
-        `a recursive call of ${fn.ir.source}, which reads the input ${name} (a function on a cycle of calls through another function reads no input)`
+        `a recursive call of \`${fn.ir.source}\`, which reads the input \`${name}\` (a function on a cycle of calls through another function reads no input)`
       );
     // A scalar, or a list or a tuple (a point) of reals or integers of a
     // stated length, or a list of lists of two lengths not stated (the lane
@@ -3033,7 +3306,7 @@ export function functionLowering(
     )
       decline(
         e,
-        `the function ${fn.ir.source} reads the input ${name} of type ${engineTypeToString(t)}, which is not a scalar or a list of numbers of a stated length`,
+        `the function \`${fn.ir.source}\` reads the input \`${name}\` of type \`${engineTypeToString(t)}\`, which is not a scalar or a list of numbers of a stated length`,
         hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
       );
     const v = runtime
@@ -3092,12 +3365,37 @@ export function functionLowering(
         return true;
       decline(
         e,
-        `a call of ${e.operator} whose binding is not the function ${e.operator} being compiled`
+        `a call of \`${e.operator}\` whose binding is not the function \`${e.operator}\` being compiled`
       );
     },
-    /** The effect of the IR function `name`: effectful while it is not
-     *  lowered (a function being lowered). */
-    effect: (name: string): Effect => settled.get(name) ?? 'effectful',
+    /** The effect of the IR function `name`. Of a function being lowered:
+     *  `may-fail` when the assumption is optimistic (the floor of a
+     *  function on a cycle of calls, `functionEffects()`), which
+     *  `checkAssumed()` checks, else `effectful`. */
+    effect: (name: string): Effect => {
+      let open = false;
+      for (const f of lowering) if (f.ir.name === name) open = true;
+      if (!open) return settled.get(name) ?? 'effectful';
+      if (!assumption.optimistic) return 'effectful';
+      assumption.assumed = true;
+      assumed.add(name);
+      return 'may-fail';
+    },
+    /** Decline when the final effect of a function that a call took as
+     *  `may-fail` while it was lowered (`effect()`) is `effectful`, or is
+     *  not known: the lowering relied on an effect below the final one. */
+    checkAssumed: (root: Expression, functions: readonly IRFunction[]) => {
+      if (assumed.size === 0) return;
+      const effects = functionEffects(cx.rows, functions);
+      for (const name of assumed)
+        if ((effects.get(name) ?? 'effectful') === 'effectful') {
+          assumption.refuted = true;
+          decline(
+            root,
+            `a call of the function \`${name}\` while it is lowered, taken as changing no state, where the function has an effect`
+          );
+        }
+    },
     /** The count of the lowerings of a function begun. */
     begun: () => begun,
     /** The user function of `binding`, called by `e`, declares the result

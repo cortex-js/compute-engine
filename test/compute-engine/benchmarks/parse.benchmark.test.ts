@@ -16,7 +16,7 @@
  *      position. With the indexing done at dictionary-build time, parsing
  *      a k-term expression scales roughly linearly in k.
  *
- * Machine-independent methodology (same as `performance.test.ts` and
+ * Machine-independent methodology (same as
  * `rule-dispatch.benchmark.test.ts`): we assert RATIOS between two
  * in-process measurements, never absolute milliseconds, and the budgets
  * are deliberately VERY generous so this suite never fails CI because of

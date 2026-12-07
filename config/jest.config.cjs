@@ -1,12 +1,12 @@
 module.exports = {
+  rootDir: require('node:path').resolve(__dirname, '..'),
   prettierPath: require.resolve('prettier-2'),
   verbose: false,
-  preset: 'ts-jest',
   // The `node` environment, with a global object that is not a contextified
   // proxy: engine code reads globals such as `Math` in its inner loops, and
   // those reads were 5 to 10 times slower in the stock environment. See the
   // comment in the file.
-  testEnvironment: '<rootDir>/jest-environment.cjs',
+  testEnvironment: '<rootDir>/config/jest-environment.cjs',
   // Twelve workers on the 18-core development machine (Apple M5 Max, 6 + 12
   // cores with no efficiency cores). Measured full-suite times, on a smaller
   // suite: 163 s with 6 workers, 88 s with 12, 84 s with 16, 89 s with 18;
@@ -55,20 +55,26 @@ module.exports = {
   // synchronous test never fails on this limit: Jest cannot interrupt it, and
   // counts it as passed when it returns.
   testTimeout: process.env.CI || process.env.CE_FULL_SUITE ? 60_000 : 5_000,
-  collectCoverageFrom: ['src/**/*.ts', '!<rootDir>/node_modules/'],
+  collectCoverageFrom: ['src/**/*.ts'],
   coverageReporters: ['lcov'],
-  coverageDirectory: '../coverage',
+  coverageDirectory: '<rootDir>/coverage',
   //   coverageThreshold: {
   //     global: {
   //       lines: 90,
   //       statements: 90,
   //     },
   //   },
-  roots: [
-    '<rootDir>/../test',
-    //, '<rootDir>/../src'
+  // Include untested source files in the coverage denominator.
+  roots: ['<rootDir>/test', '<rootDir>/src'],
+  // No `/` comes before a glob character (`?`, `+`, `(`, `{`): on Windows,
+  // Jest writes a pattern that holds `<rootDir>` with `\` separators, and a
+  // `\` before such a character stays as an escape, so the usual
+  // `**/?(*.)+(spec|test)` matches no file there.
+  testMatch: [
+    '<rootDir>/test/**/__tests__/**/*.?([mc])[jt]s?(x)',
+    '<rootDir>/test/**/*.+(spec|test).?([mc])[jt]s?(x)',
   ],
-  setupFilesAfterEnv: ['../test/jest-config.ts'],
+  setupFilesAfterEnv: ['<rootDir>/test/jest-config.ts'],
   // The silent reporter prints only failure details — no per-test lines, but
   // also no final counts, so a full-suite run that fails can end with nothing
   // after the last failure block (and `jest | tail`/`| grep` pipes lose the
@@ -80,19 +86,37 @@ module.exports = {
   // resolve to `.ts` files under bundler resolution. Strip the extension so
   // jest's resolver finds the TypeScript sources.
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
+  // Babel removes the types and converts each module to CommonJS. It does not
+  // check types (`npm run typecheck` does) and does not need the TypeScript
+  // compiler. The options are given here, and no Babel configuration file is
+  // read.
+  // - `allowDeclareFields`: a class field with no initializer (`x: number;`)
+  //   stays a field, as the TypeScript compiler emits it for the `es2022`
+  //   target of `tsconfig.json`. Without it Babel 7 removes the field.
+  // - The CommonJS conversion assigns each export to `exports`, so a test can
+  //   replace an export of a module with `jest.spyOn(module, 'name')`.
+  // - `import()` becomes a `require()` in a promise: Jest runs each file as
+  //   CommonJS, where a real `import()` needs `--experimental-vm-modules`.
+  // The preset and the plugins are resolved here: Babel would resolve a bare
+  // name from the directory where Jest was started. The key of the transform
+  // cache does not hold the version of a Babel package: after a change of
+  // one, clear the cache with `jest --clearCache`.
   transform: {
     '^.+\\.(ts|js)$': [
-      'ts-jest',
+      'babel-jest',
       {
-        useESM: true,
-        tsconfig: {
-          allowJs: true,
-          // TS 6: 'system' module is deprecated; tests run as ESM.
-          module: 'esnext',
-          // TS 6 dropped @types auto-discovery; the base tsconfig restricts
-          // `types` to ["node"], so re-add jest for the test program.
-          types: ['node', 'jest'],
-        },
+        babelrc: false,
+        configFile: false,
+        presets: [
+          [
+            require.resolve('@babel/preset-typescript'),
+            { allowDeclareFields: true },
+          ],
+        ],
+        plugins: [
+          require.resolve('@babel/plugin-transform-dynamic-import'),
+          require.resolve('@babel/plugin-transform-modules-commonjs'),
+        ],
       },
     ],
   },

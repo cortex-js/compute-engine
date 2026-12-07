@@ -203,7 +203,7 @@ describe('EPSIL `where` ANNOTATIONS (D13: full-literal positions)', () => {
     // Implicit quantification is REJECTED by design: `(T) -> T` without a
     // clause names a nominal type that does not exist.
     expect(parseDiagnostics('let f: (T) -> T')).toEqual([
-      ['type-annotation-error', 'Unknown type "T"'],
+      ['type-annotation-error', 'Unknown type `T`'],
     ]);
   });
 
@@ -479,6 +479,51 @@ describe('EPSIL `where` SERIALIZATION (D13: never decompose)', () => {
     );
     expect(withValue('(T) -> T where T')).toBe(
       'let f: (T) -> T where T = Function(x, x)'
+    );
+  });
+});
+
+describe('Tensor types in function annotations', () => {
+  const ce = new ComputeEngine();
+  beforeEach(() => ce.pushScope());
+  afterEach(() => ce.popScope());
+
+  test.each([
+    'function mm(a: matrix<T^(MxN)>, b: matrix<T^(NxP)>) -> matrix<T^(MxP)> where T, M, N, P { a }',
+    'function vv(a: vector<T>) -> T where T { a[1] }',
+    'function tt(a: tensor<T>) -> tensor<T> where T { a }',
+    'function dot(a: vector<real^N>, b: vector<real^N>) -> real where N { 0 }',
+  ])('the Epsil definition %s has no diagnostic', (source) => {
+    expect(executeEpsil(ce, source).diagnostics).toEqual([]);
+  });
+
+  test('a generic matrix function defined in Epsil applies to a matrix', () => {
+    const r = executeEpsil(
+      ce,
+      'function mm(a: matrix<T^(MxN)>, b: matrix<T^(NxP)>) -> matrix<T^(MxP)> where T, M, N, P { a }\nmm([[1, 2], [3, 4]], [[1], [2]])'
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('[[1,2],[3,4]]');
+  });
+
+  test('a non-numeric cell type is accepted on the Epsil route', () => {
+    expect(
+      executeEpsil(
+        ce,
+        'function ok(a: vector<string>, b: matrix<boolean>) -> string { "x" }'
+      ).diagnostics
+    ).toEqual([]);
+  });
+
+  test('a list with two axes is refused on the Epsil route, with the message', () => {
+    const messages = executeEpsil(
+      ce,
+      'function bad(a: list<boolean^(2x2)>) -> string { "x" }'
+    ).diagnostics.map((d) =>
+      Array.isArray(d.message) ? d.message.join(' ') : String(d.message)
+    );
+    expect(messages.join('\n')).toContain(
+      'but this type has 2 axes. Write `matrix<boolean^(2x2)>` instead'
     );
   });
 });

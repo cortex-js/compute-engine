@@ -19,8 +19,7 @@
  * escaping that `<`, `>`, `{` and `}` need everywhere else. Code left in
  * double quotes still reads on a terminal, but on the site it renders as
  * prose in straight quotes. Double quotes are kept for what they actually
- * quote: fragments of diagnostic text (`"expected T, got U"`) and the tier
- * labels (`"Type error"`).
+ * quote: fragments of diagnostic text (`"expected T, got U"`).
  */
 export const ERROR_EXPLANATIONS: Record<string, string> = {
   'spread-tuple': `A spread (\`...x\`) in a list literal or in \`set(…)\` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.
@@ -29,7 +28,7 @@ To use a tuple's elements as list elements, convert explicitly: \`ListFrom(t)\` 
 
   'incompatible-type': `A value's type does not match what its context requires — a typed declaration (\`let x: string = …\`) whose initializer has a different type, an argument outside a function's signature, or a value that fails a type ascription.
 
-The message reads "expected \`T\`, got \`U\`": T is what the context requires, U is what the value actually has. A site may follow — "at \`x\`" quotes the offending subexpression. A type like \`list<string^5>\` is a list of exactly 5 strings; \`integer\` is a whole number, finite like every bare numeric type name.
+The message reads "expected \`T\`, got \`U\`": T is what the context requires, U is what the value actually has. The diagnostic underlines the offending subexpression. When it underlines more than that (a whole statement), a site follows: "at \`x\`" quotes the subexpression. A type like \`list<string^5>\` is a list of exactly 5 strings; \`integer\` is a whole number, finite like every bare numeric type name.
 
 When two arguments of a call are in each other's place, a note says so ("arguments 1 and 2 look exchanged") and the fixit exchanges them: \`map([1, 2, 3], x => x^2)\` becomes \`map(x => x^2, [1, 2, 3])\`. \`map\` takes its function first, because it takes any number of collections after it; \`filter\`, \`reduce\` and most other operations take the collection first.
 
@@ -96,7 +95,7 @@ In \`f(1000, principal: 2000)\` the first positional argument already occupies \
 
   'argument-names-unavailable': `A call passed arguments by name, but the called function has no declaration the engine can read parameter names from — it is undefined, a local function not yet declared, or held in a variable whose declared type gives no parameter names (\`function\`, or a signature such as \`(number, number) -> number\`).
 
-Named arguments are checked against the declaration the call resolves through; with no declaration visible there is nothing to check the names against. For a variable, only its declared type counts, never the function it holds now: that function can change after the call is written. A local of a function body declared with \`let\` and a lambda, with no type (\`let h = (x, y) => x - y\`), takes the names of that lambda only when no assignment of the body writes the local. Call it positionally, move the definition before the call, or declare the variable with a signature that names its parameters (\`let g: (x: number, y: number) -> number = …\`).
+Named arguments are checked against the declaration the call resolves through; with no declaration visible there is nothing to check the names against. For a variable, only its declared type counts, never the function it holds now: that function can change after the call is written. A local of a function body declared with \`let\` and a function literal, with no type (\`let h = (x, y) => x - y\`), takes the names of that function literal only when no assignment of the body writes the local. Call it positionally, move the definition before the call, or declare the variable with a signature that names its parameters (\`let g: (x: number, y: number) -> number = …\`).
 
 A function that calls itself in its own body takes the names of its own parameters: \`function pw(x, n) { if n == 0 { 1 } else { x * pw(x, n: n - 1) } }\` is accepted. A self-call in a later clause of a function with several clauses (\`function f(0) { 1 }\`, then \`function f(n) { n * f(n: n - 1) }\`) has no single list of names to match, and is this error: call it positionally.
 
@@ -129,7 +128,7 @@ The last element is \`xs[-1]\` — negative indices count from the end, which is
 
   'mapsto-arrow-expected': `\`->\` and \`=>\` are different operators: \`->\` pairs a key with a value (the key must be a string, as in a dictionary entry) and also writes function TYPES in annotations (\`(number) -> number\`), while \`=>\` is the mapsto arrow that builds a function value.
 
-So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a lambda. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.
+So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a function literal. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.
 
 In a call, \`name -> value\` is a rule argument — a key-value pair whose key is the name, as in \`f(GridLines -> 1, Axes -> 2)\`. So \`map(x -> x^2, xs)\` passes a key-value pair where \`map\` expects a function, and the diagnostic names the argument. Write \`map(x => x^2, xs)\`; the fixit applies that rewrite too.`,
 
@@ -146,21 +145,29 @@ Write \`{x -> 1}\`; the fixit in the diagnostic replaces the \`:\` by \`->\`. Th
 
   'brace-set-literal': `Braces make a dictionary: \`{x -> 1, y -> 2}\`, the empty dictionary \`{}\`, a merge \`{...d1, ...d2}\` and a comprehension \`{k -> v for k in ks}\`. A set is written with its constructor, \`set(1, 2, 3)\`, so a brace literal never has to wait for its first element to tell a set from a dictionary.
 
-Write \`set(1, 2)\` for \`{1, 2}\`, \`set(...a, ...b)\` for the union of the elements of \`a\` and \`b\`, and \`setFrom([x^2 for x in xs])\` for a set comprehension. In a \`match\` pattern, a set is \`set(a, b)\` too. A brace that holds one \`name = value\`, as the block of another language does (\`x => { a = 2 }\`), is a block written without \`do\`: write \`do { a = 2 }\`. The fixit in the diagnostic makes that rewrite. The literal was read as the set it meant, so any other diagnostic reported here is a separate problem.`,
+Write \`set(1, 2)\` for \`{1, 2}\`, \`set(...a, ...b)\` for the union of the elements of \`a\` and \`b\`, and \`setFrom([x^2 for x in xs])\` for a set comprehension. In a \`match\` pattern, a set is \`set(a, b)\` too. A brace that holds one \`name = value\`, as the block of another language does (\`x => { a = 2 }\`), is a block written without \`do\`: write \`do { a = 2 }\`. So is a brace whose first word starts a statement (\`t => { let s = 0; … }\`, a brace that starts with \`let\`, \`const\`, \`function\`, \`if\`, \`while\`, \`for\`, \`match\`, \`break\` or \`continue\`): it is read as that block, so the statements in it are checked. The fixit in the diagnostic makes that rewrite. The literal was read as what it meant, so any other diagnostic reported here is a separate problem.`,
+
+  'other-language-syntax': `A construct of another language that Epsil spells another way. The diagnostic names the construct and gives the Epsil spelling.
+
+- \`return x\`: Epsil has no \`return\`. A function gives the value of its last expression, so \`function f(x) { x + 1 }\` returns \`x + 1\`. When the \`return\` ends the body of a function, the fixit removes it; an early \`return\` in a nested block has no local rewrite: restructure with \`if … else\`, whose branches are values.
+- \`i++\`, \`i--\`: write \`i += 1\`, \`i -= 1\` (the fixit).
+- \`elif\`: write \`else if\` (the fixit).
+- \`# note\`: a comment starts with \`//\` (the fixit). A \`#\` followed by a name is a pragma (\`#error\`).
+- \`def f(x):\`: write \`function f(x) { … }\`, or \`f(x) = …\` for a formula. The line and its indented body are skipped.
+- \`function(x) { … }\` as a value: write \`(x) => …\`, or \`(x) => do { … }\` for a body of statements (the fixit).
+- \`for (let i = 0; i < 3; i++)\`: write \`for i in 0..2 { … }\`. The body is checked.
+
+The rest of the program was parsed as if the Epsil spelling were there, so any other diagnostic reported here is a separate problem.`,
 
   'chained-assignment': `An assignment is a statement, not a value, so assignments do not chain. In \`a = b = 5\` the OUTER \`=\` assigns and the inner one compares: \`a\` would receive the boolean of \`b = 5\`. In \`a := b := 5\` the inner assignment is an operand, which is not allowed.
 
 Write two statements, \`b := 5; a := b\`, or \`a := (b == 5)\` if the comparison was the intent.`,
 
-  'assign-in-condition': `Inside a condition, \`:=\` assigns — and the assigned value, not a comparison, becomes the test: \`if flag := true { … }\` sets flag and then tests \`true\`.
-
-Use \`==\` to compare, or perform the assignment on its own line before the condition. (A bare \`=\` in a condition already compares, so only an explicit \`:=\` reaches this diagnostic.)`,
-
   'floor-division-comment': `\`//\` starts a line comment, not floor division — everything after it on the line is ignored, which silently truncates an expression like \`a // b\`.
 
 Use \`Floor(a / b)\` for the integer quotient.`,
 
-  'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function and lambda boundary, so a \`break\` inside a lambda DEFINED in a loop is still outside the loop.
+  'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function, so a \`break\` inside a function literal DEFINED in a loop is still outside the loop.
 
 A program with this error does not run. In MathJSON, a \`Break\` or \`Continue\` that reaches the end of a function body or a statement of a \`Block\` is the error \`control-outside-loop\`, and the next statements of the block run.
 
@@ -178,7 +185,7 @@ No warning does not make the \`match\` total. A \`boolean\` subject that stays s
 
 Write \`1 => do { a = 2 }\` to assign, or \`1 => a == 2\` if the comparison was meant. The same applies to \`{ a = 2 }\` as a body, which is a set that holds an equation. A named \`function\` statement that writes an outer variable must declare the \`scope\` effect. An explicit function-type annotation on a variable must admit that effect too: \`let f: (number) scope -> nothing = x => do { a = 2 }\`. An unannotated function-valued variable keeps type \`function\`; its value carries its effects.
 
-The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a lambda passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
+The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a function literal passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
 
   'unused-variable': `A \`let\` or \`const\` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in \`function f(n) { let unused = n * 2; n + 1 }\` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
 
@@ -186,8 +193,16 @@ Remove the declaration, or read the name where it was meant. When the value has 
   'overwritten-before-read': `A local variable is given a value, by its \`let\` or by an assignment statement, and the next statement of the same block that uses the name assigns it again, before anything reads the first value. So in \`let s = 0; s = n * n; s\` the value \`0\` is never read.
 
 Remove the first value (\`let s = n * n\`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a \`break\` or a \`continue\` is between the two statements, for a \`const\`, or for a binding at the top level of a program. It is a warning: the program still runs.`,
+  'undecided-predicate': `The test of a \`filter\`, a \`count\` or a \`countIf\` gave a value that is neither \`true\` nor \`false\` for an element. A comparison with a name that has no value stays a comparison: for the element \`z^2 + y\`, the test \`t => t != 0\` gives \`z^2 + y != 0\`. A \`filter\` keeps an element only when its test is \`true\`, so this element is not kept, and \`count\` and \`countIf\` stay unevaluated.
+
+Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`true\` when \`p\` is \`true\`, and \`false\` otherwise. So \`filter(pairs, t => !isTrue(t[2] == 0))\` keeps each pair whose second element is not known to be \`0\`, and \`filter(pairs, t => isTrue(t[2] != 0))\` keeps each pair whose second element is known not to be \`0\`.
+
+Do not test with \`isSame(t[2], 0)\`: \`isSame\` compares its operands as written, before they are evaluated, so \`isSame(1 + 1, 2)\` is \`false\`. It is a warning: the program still runs.`,
   'list-changed-in-place': `A list was changed in place with a method, as in JavaScript or Python: \`xs.push(e)\` or \`xs.append(e)\`. An Epsil list is a value and does not change in place, and a list has no \`push\` or \`append\` member. Write \`xs = append(xs, e)\`, which gives a new list and assigns it to \`xs\`. To build a list in a loop, a comprehension is often shorter: \`[e for x in xs]\`.`,
   'add-to-one-element-list': `\`xs += [e]\` adds \`e\` to each element of the list \`xs\`: \`+\` on two lists adds them element by element, as vectors (\`[1, 2] + [10, 20]\` is \`[11, 22]\`), and \`+=\` is \`xs = xs + [e]\`. It does not append, as it does in Python. To append, write \`xs = append(xs, e)\`; to join two lists, \`xs = [...xs, ...ys]\`. When \`xs\` is the empty list \`[]\`, the addition fails, and the diagnostic is an error.`,
+  'add-of-strings': `Two strings were added with \`+\`, as JavaScript and Python do to concatenate them: \`"a" + "b"\`. In Epsil, \`+\` adds numbers, and it adds two lists element by element; it does not concatenate. Write \`join("a", "b")\`, which gives \`"ab"\`. For \`s += "b"\`, write \`s = join(s, "b")\`.
+
+An interpolation also concatenates, and it takes a value that is not a string: with \`n\` equal to \`3\`, \`"n = \\(n)"\` is \`"n = 3"\`. To concatenate the strings of a list, write \`stringJoin(xs)\`, or \`stringJoin(xs, ", ")\` to put a separator between them.`,
   'nominal-tuple-comparison': `A tuple and a value of a nominal tuple type are unequal even when all their fields agree. After \`type point = tuple<x: number, y: number>\`, the comparison \`point(1, 2) == (1, 2)\` gives \`false\` and \`point(1, 2) != (1, 2)\` gives \`true\`.
 
 To compare points, use a point on both sides, as in \`point(1, 2) == point(1, 2)\`. The warning also applies to a point read from an array. The program still runs.`,
@@ -214,9 +229,9 @@ To count down, write the step: \`Range(5, 1, -1)\` is 5, 4, 3, 2, 1. The quick f
 
 A spread is an override boundary: \`{"a" -> 1, ...d, "a" -> 2}\` is legal, and the second \`"a"\` deliberately overrides whatever the spread brought in — last wins, no diagnostic. And only literal keys are checked: a key computed at runtime cannot collide until the dictionary is actually built.`,
 
-  'parameter-name-mismatch': `A lambda and its type annotation name the same parameter differently — \`const f: (a: number) -> number = (b) => b\`. A parameter name binds wherever it is written, so the annotation's \`a\` and the lambda's \`b\` would both claim the same slot, and the engine will not guess which one the body meant.
+  'parameter-name-mismatch': `A function literal and its type annotation name the same parameter differently — \`const f: (a: number) -> number = (b) => b\`. A parameter name binds wherever it is written, so the \`a\` of the annotation and the \`b\` of the function literal would both claim the same slot, and the engine will not guess which one the body meant.
 
-Rename one side so the two agree — the quick fix renames the annotation's parameters to match the lambda's — or leave the annotation's parameters unnamed (\`(number) -> number\`): an annotation's parameter names are optional documentation, while the lambda's are the real binding.`,
+Rename one side so the two agree — the quick fix renames the parameters of the annotation to match those of the function literal — or leave the annotation's parameters unnamed (\`(number) -> number\`): an annotation's parameter names are optional documentation, while those of the function literal are the real binding.`,
 
   'absence-marker-binding': `A binding names one of the absence markers \`Nothing\` or \`Missing\`: a \`let\`, a \`const\`, an assignment, a function, a parameter, a loop variable or a \`match\` pattern. The engine recognizes these markers by their name wherever they appear — an arithmetic operand named \`Nothing\` is refused as a non-number, and an arithmetic operand named \`Missing\` is read as absent — so a binding of one of them could never behave like the value it holds. With \`Module\` (see \`epsil doc module-binding\`), they are the only library names that cannot be rebound in any scope. Every other one, including \`Pi\` and \`Square\`, is shadowed by a user binding, with one exception: at the top level of a program, a \`let\` or \`const\` of a library constant that results carry by name (\`Pi\`, \`ExponentialE\`, \`GoldenRatio\`) is refused with a run-time error, because a result built with the library constant would read the user value when its MathJSON is boxed again.
 
@@ -261,7 +276,7 @@ To define a function of your own, give it another name: \`mySin(x) := 5\`. A nam
 
   'assignment-to-list-element': `An assignment to a list element, \`xs[i] = v\`, gives \`xs\` a new list with the element replaced, as \`xs = replaceAt(xs, i, v)\` does. This error is a write that cannot give a list, and the variable keeps its value.
 
-The target is a name with no value (\`ys[1] = 9\` with \`ys\` not declared). The position is a string (\`xs["a"] = 1\`): \`replaceAt\` takes only an integer position, and \`epsil check\` reports this before anything runs.
+The target is a name with no value (\`ys[1] = 9\` with \`ys\` not declared). A string key is in a target with more than one position (\`d["a"][1] = 1\`): \`replaceAt\` writes the entry of a key in one dictionary only, and \`epsil check\` reports this before anything runs. An entry of a dictionary, \`d["k"] = v\`, is not this error: it gives \`d\` a copy with the entry \`k -> v\`, as \`d = replaceAt(d, "k", v)\` does. A key with no value when the write runs (\`d[k] = v\` with \`k\` not declared) is this error.
 
 A string and a tuple are written as \`replaceAt\` writes them, and give a list: with \`s = "abc"\`, \`s[1] = "z"\` gives the list of characters \`["z", "b", "c"]\`. A position past the end, zero or not an integer is the error \`out-of-range\`; the length of a string is its number of characters. A target that is a number, or a position that selects a number (\`xs[1, 1] = 5\` when \`xs\` is a flat list), is the error \`incompatible-type\` of \`replaceAt\`.`,
 
@@ -307,13 +322,19 @@ An inner loop of the body can use \`break\` and \`continue\`: they leave or skip
 
 To add to a variable in each pass, use the statement form: \`parallel for x in xs { s += f(x) }\`. The body of the comprehension can declare and change its own locals in a \`do { … }\` block.`,
 
-  'assignment-in-operand': `An assignment is a statement, not a value. In \`f(a := 2)\` and in \`x = (a := 2) + 1\` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: \`a := 2; f(a)\`. The compound assignment \`+=\` is an assignment too: write \`s += 1; f(s)\`, not \`f(s += 1)\`.`,
+  'assignment-in-operand': `An assignment is a statement, not a value. In \`f(a := 2)\` and in \`x = (a := 2) + 1\` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: \`a := 2; f(a)\`. The compound assignment \`+=\` is an assignment too: write \`s += 1; f(s)\`, not \`f(s += 1)\`.
+
+The condition of an \`if\` or a \`while\` and a guard are operands too: \`if flag := true { … }\` does not assign. Write \`==\` to compare, \`if flag == true { … }\`, or assign in a statement before the condition.`,
 
   'held-argument-writes-caller-local': `The argument of a call of a hold function changes a variable of the calling function: \`id(do { q = q + 1; q })\` in a function with the local \`q\`. The body of a hold function evaluates its argument where it reads the parameter, outside the calling function, so the change cannot reach the variable. The call is this error, also when the body does not read the parameter.
 
 Write the change as a statement before the call, and give the variable: \`q = q + 1; id(q)\`. A variable that the hold function can see, of the top level or of the function where the hold function is defined, is not this error: the body of the hold function changes it. A store into a cell of an array or into a field of an object is not this error either: it changes the array or the object in place, which the calling function has too.`,
 
-  'assignment-type-mismatch': `An assignment gives a variable a value outside its binding type, at the top level as in a block. The type is its explicit annotation (\`let n: integer = 0\`), or else the type of its first value, widened: a number gives \`number\`, a string gives \`string\`, a boolean gives \`boolean\`, and the elements of a list, a set or a tuple widen the same way. So \`let s = 0\` then \`s = s + 0.5\` is valid, and \`let s = 0\` then \`s = "x"\` is this error. An unannotated function initializer gives the variable type \`function\`, rather than fixing the initializer’s full signature: another function value is allowed, but a nonfunction is not. Each function value keeps its own annotations and checks its arguments when called. Use another name for a value of another type, or redeclare the name in a later program to establish a new contract.`,
+  'held-argument-reads-caller-local': `The argument of a call of a hold function reads a variable of the calling function in an operand that the call cannot replace with the value of the variable: \`id(Expand(p * (x + 1)^2))\` in a function with the parameter \`p\`. The operand of \`Expand\`, \`Simplify\`, \`Together\`, \`N\` and other operators that hold their operands is not evaluated before the call. The body of a hold function evaluates its argument outside the calling function, where the variable does not exist, so the result would keep the name \`p\`. The call is this error, also when the body does not read the parameter.
+
+Evaluate the expression into a local first, and give the local: \`let e = Expand(p * (x + 1)^2); id(e)\`. Or give the variable as an argument of its own, and use it in the body of the hold function: with \`hold scaled(e, a) = Expand(a * e)\`, write \`scaled((x + 1)^2, p)\`. A variable that the hold function can see, of the top level or of the function where the hold function is defined, is not this error. A name that the argument binds itself (the parameter of a function literal, the index of a sum, a local of a \`do\` block) and a name in the operand of \`Hold\` are not this error either.`,
+
+  'assignment-type-mismatch': `An assignment gives a variable a value outside its binding type, at the top level as in a block. The type is its explicit annotation (\`let n: integer = 0\`), or else the type of its first value, widened: a number gives \`number\`, a string gives \`string\`, a boolean gives \`boolean\`, and the elements of a list, a set or a tuple widen the same way. A dictionary, and a record whose values widen to one type, give a dictionary of that type, with any keys. So \`let s = 0\` then \`s = s + 0.5\` is valid, and \`let s = 0\` then \`s = "x"\` is this error. An unannotated function initializer gives the variable type \`function\`, rather than fixing the initializer’s full signature: another function value is allowed, but a nonfunction is not. Each function value keeps its own annotations and checks its arguments when called. Use another name for a value of another type, or redeclare the name in a later program to establish a new contract.`,
 
   'constant-assignment': `A value was assigned to a constant: a name bound by \`const\`, or a constant of the library such as \`Pi\`. In \`const c = 1\` followed by \`c = 2\`, the assignment is refused and \`c\` keeps the value \`1\`. The same holds for an assignment of a function literal (\`const k = (n) => n + 1\` then \`k = (s) => s\`) and for each name of a destructuring assignment (\`(a, c) := (3, 4)\` writes neither \`a\` nor \`c\`).
 
@@ -328,6 +349,18 @@ A host that calls \`ce.assign()\` on a constant gets a thrown error with the sam
 \`epsil check\` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A \`let\`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
 
 To hold another value, declare another name. To change the value itself, change it in the program that exports it.`,
+
+  'write-outside-run': `A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (\`executeEpsil()\` with the option \`containWrites\`): the program reads the names of the scopes around it, and may not change them. So, with \`x\` and the list \`L\` declared outside the run, \`x = 3\`, \`x += 1\`, \`L[1] = 9\` and \`Evaluate(Parse("x := 3"))\` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A \`type\`, \`protocol\` or conformance statement is refused too, because it changes the types of the whole engine. A store into a cell of an array or a field of an object that existed before the run (\`a[1] = 9\`, \`p.age = 43\`) is refused, because a name outside the run can hold it; the payload is then \`array\` or \`object\`.
+
+A refused write changes nothing.
+
+To hold a new value, declare a name of the run: \`let x = 3\` makes a new binding that shadows the outer \`x\`, and an assignment to it is valid. An array or an object that the run makes can be changed.`,
+
+  'scope-not-declared': `A function changes a variable outside it or makes an assumption, and it does not declare the \`scope\` effect. A function that writes outside itself must say so: an assignment to a top-level \`let\`, to a parameter or to a local of an enclosing function, an \`assume\`, or a call of a function that does one of these, in its body. A new function is not defined, and each call of it is not evaluated; a function that had a definition keeps it.
+
+With \`let a = 1\`, \`function f(x) { a = 2; x }\` is this error. Declare the effect after the parameters: \`function f(x) scope { a = 2; x }\`. A function literal cannot declare effects, so a function assigned as \`g = (k) => do { a = k }\` is written as a \`function\` statement: \`function g(k) scope { a = k }\`.
+
+To keep the function pure, declare a local instead with \`let\`: \`function f(x) { let a = 2; x }\` writes a new local \`a\`, and the outer \`a\` keeps its value.`,
 
   'unresolved-import': `An \`import\` names a name that no host or source supplies. The program does not run: the imports of a program are resolved before any of its statements runs.
 
@@ -410,7 +443,7 @@ To make a function callable with the dot, declare it in a \`protocol\` and confo
 
   'runtime-error': `Runtime problems in Epsil are VALUES, not exceptions: a failing subexpression evaluates to an Error value, which propagates outward through the enclosing expressions. Nothing is thrown, and the rest of the program keeps running.
 
-The parenthesized chain in the message ("in Characters argument 1, in Map argument 2") is the propagation path, innermost first — where the error was born, then the calls it traveled through. The caret in the report points at the innermost location the source can show.
+The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path.
 
 Only the last statement's value is a program's result, so an error produced by an EARLIER statement would vanish silently; that is why it is reported as a diagnostic. The final statement's error simply is the program's value.
 
@@ -430,7 +463,9 @@ The last statement of a program is the exception: its error is the value of the 
 
   'static-type-error': `This problem was detected before anything ran, when the program was canonicalized — the same analysis \`epsil check\` performs.
 
-A static diagnostic never suppresses evaluation: the program still runs exactly as written (errors are values — see \`epsil doc runtime-error\`), so the same mistake may be reported a second time by the run itself. The label distinguishes the tiers: "Type error"/"Static error" for the pre-run analysis, "Runtime error" for the run.`,
+A static diagnostic never suppresses evaluation: the program still runs exactly as written (errors are values — see \`epsil doc runtime-error\`). When the run finds the same error at the same place, it does not report it a second time.
+
+The text of the diagnostic has no label: it says what is wrong, as in "Expected \`number\`, got \`string\`". The text of an error that only the run finds (\`epsil doc runtime-error\`) has none either: the code of the diagnostic tells the two apart.`,
 
   'unknown-module': `A qualified name \`m::x\` names a module that does not exist. The only module is \`std\`, the standard library: \`std::pi\` is the library constant \`Pi\`, and \`std::floor(2.5)\` calls the library function \`Floor\`, also where the program binds \`pi\` or \`floor\` to something else.
 

@@ -2,23 +2,24 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import type { SerializeLatexOptions } from '../../../src/compute-engine';
 import type { MathJsonExpression as Expression } from '../../../src/math-json/types';
 
+const ce = new ComputeEngine();
+const degreeEngine = new ComputeEngine();
+degreeEngine.angularUnit = 'deg';
+
 function check(latex: string, expected: Expression): void {
-  const ce = new ComputeEngine();
   const expr = ce.parse(latex, { form: 'raw' });
   expect(expr.json).toEqual(expected);
 }
 
 describe('DMS Serialization Configuration', () => {
   test('SerializeLatexOptions accepts dmsFormat', () => {
-    const ce = new ComputeEngine();
-    const options: SerializeLatexOptions = { dmsFormat: true };
+    const options: Partial<SerializeLatexOptions> = { dmsFormat: true };
     // Type check passes
     expect(options.dmsFormat).toBe(true);
   });
 
   test('SerializeLatexOptions accepts angleNormalization', () => {
-    const ce = new ComputeEngine();
-    const options: SerializeLatexOptions = {
+    const options: Partial<SerializeLatexOptions> = {
       angleNormalization: '-180...180',
     };
     expect(options.angleNormalization).toBe('-180...180');
@@ -51,7 +52,6 @@ describe('DMS Parsing', () => {
   });
 
   test('parse DMS via \\degree trigger', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse("9\\degree 30'", { form: 'raw' });
     expect(expr.json).toEqual(['Degrees', ['Rational', 19, 2]]);
   });
@@ -105,7 +105,6 @@ describe('DMS Parsing', () => {
   });
 
   test('`\\arcminute` and `\\arcsecond` are markers only after a degree marker', () => {
-    const ce = new ComputeEngine();
     for (const latex of ['30\\arcminute', '15\\arcsecond']) {
       const json = JSON.stringify(ce.parse(latex, { form: 'raw' }).json);
       expect(json).toContain('unexpected-command');
@@ -115,7 +114,6 @@ describe('DMS Parsing', () => {
   test('`\\minute` and `\\second` are not arc markers (siunitx time units)', () => {
     // The angle stops at the degrees: the number that follows is not read
     // as minutes or seconds, whatever becomes of the command itself.
-    const ce = new ComputeEngine();
     const minute = ce.parse('9\\degree 30\\minute', { form: 'raw' }).json;
     expect(minute).not.toEqual(['Degrees', ['Rational', 19, 2]]);
     expect(JSON.stringify(minute)).toContain('["Degrees",9]');
@@ -171,10 +169,13 @@ describe('Prime Disambiguation', () => {
 
   test('degree followed by separate function with prime', () => {
     // 9° followed by f'(x) - they should be separate
-    const ce = new ComputeEngine();
-    const expr = ce.parse("9° f'(x)");
-    // Should parse as multiplication or sequence, not as DMS
-    expect(JSON.stringify(expr.json)).not.toContain('arcmin');
+    ce.pushScope();
+    try {
+      const expr = ce.parse("9° f'(x)");
+      expect(JSON.stringify(expr.json)).not.toContain('arcmin');
+    } finally {
+      ce.popScope();
+    }
   });
 
   test('a derivative after a DMS angle is not read as arc-seconds', () => {
@@ -202,7 +203,6 @@ describe('Negative Angles', () => {
   });
 
   test('negative DMS evaluates correctly', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse("-9°30'");
     expect(expr.simplify().latex).toBe('-\\frac{19\\pi}{360}');
   });
@@ -212,7 +212,6 @@ describe('Negative Angles', () => {
   });
 
   test('Negate(Quantity) evaluates correctly', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['Negate', ['Quantity', 9.5, 'deg']]);
     const result = expr.evaluate();
     expect(result.latex).toBe('-9.5\\,\\mathrm{deg}');
@@ -221,19 +220,16 @@ describe('Negative Angles', () => {
 
 describe('DMS Arithmetic', () => {
   test('add two DMS angles', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('9°0\'0" + 1°0\'0"');
     expect(expr.simplify().latex).toBe('\\frac{\\pi}{18}');
   });
 
   test('add DMS to simple degree', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse("45°30' + 44°30'");
     expect(expr.simplify().latex).toBe('\\frac{\\pi}{2}');
   });
 
   test('parse subtraction in raw form', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse("10°30' - 1°15'", { form: 'raw' });
     expect(expr.json).toEqual([
       'Subtract',
@@ -249,7 +245,6 @@ describe('Edge Cases', () => {
   });
 
   test('out of range values are mathematically valid', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse("9°90'");
     expect(expr.simplify().latex).toBe('\\frac{7\\pi}{120}');
   });
@@ -286,7 +281,6 @@ describe('Decimal Components', () => {
   });
 
   test('decimal arc-seconds evaluate exactly', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('9°30\'15.5"');
     const expected = ce.expr(['Divide', ['Multiply', 68431, 'Pi'], 1296000]);
     expect(expr.simplify().isSame(expected.simplify())).toBe(true);
@@ -300,7 +294,6 @@ describe('Decimal Components', () => {
   });
 
   test('unrecoverable decimals fall back to float degrees, not NaN', () => {
-    const ce = new ComputeEngine();
     // 15.123456789" needs a 10^9 scale factor, beyond exact recovery
     const expr = ce.parse('9°30\'15.123456789"');
     expect(expr.N().re).toBeCloseTo(
@@ -310,14 +303,12 @@ describe('Decimal Components', () => {
   });
 
   test('DMS() with decimal seconds stays exact', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['DMS', 9, 30, 15.5]);
     const expected = ce.expr(['Divide', ['Multiply', 68431, 'Pi'], 1296000]);
     expect(expr.simplify().isSame(expected.simplify())).toBe(true);
   });
 
   test('DMS() with unrecoverable decimals is not NaN', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['DMS', 9, 30, 15.123456789]);
     expect(expr.N().re).toBeCloseTo(
       ((9 + 30 / 60 + 15.123456789 / 3600) * Math.PI) / 180,
@@ -326,7 +317,6 @@ describe('Decimal Components', () => {
   });
 
   test('exact result agrees with numeric evaluation', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('9°30\'15"');
     expect(expr.N().re).toBeCloseTo(
       ((9 + 30 / 60 + 15 / 3600) * Math.PI) / 180,
@@ -337,7 +327,6 @@ describe('Decimal Components', () => {
 
 describe('Bignum Degrees', () => {
   test('Degrees of an integer beyond 2^53 stays exact', () => {
-    const ce = new ComputeEngine();
     // 2^53 + 1 = 9007199254740993 is divisible by 3:
     // (2^53+1)/180 = 3002399751580331/60. Truncation through `.re` would
     // silently produce a *wrong* exact result (2251799813685248/45).
@@ -353,7 +342,6 @@ describe('Bignum Degrees', () => {
   });
 
   test('Degrees of a bignum rational stays exact', () => {
-    const ce = new ComputeEngine();
     const arg = ce.number([BigInt('123456789012345678901'), BigInt(7)]);
     const expr = ce.function('Degrees', [arg]);
     const expected = ce
@@ -365,51 +353,42 @@ describe('Bignum Degrees', () => {
 
 describe('DMS Function', () => {
   test('DMS(45) is equivalent to Degrees(45)', () => {
-    const ce = new ComputeEngine();
     const dms = ce.expr(['DMS', 45]).simplify();
     const deg = ce.expr(['Degrees', 45]).simplify();
     expect(dms.isSame(deg)).toBe(true);
   });
 
   test('DMS(9, 30) canonicalizes to radians', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['DMS', 9, 30]);
     expect(expr.simplify().latex).toBe('\\frac{19\\pi}{360}');
   });
 
   test('DMS(9, 30, 15) canonicalizes to radians', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['DMS', 9, 30, 15]);
     expect(expr.simplify().latex).toBe('\\frac{2\\,281\\pi}{43\\,200}');
   });
 
   test('DMS with angularUnit=deg', () => {
-    const ce = new ComputeEngine();
-    ce.angularUnit = 'deg';
-    const expr = ce.expr(['DMS', 9, 30, 15]);
+    const expr = degreeEngine.expr(['DMS', 9, 30, 15]);
     expect(expr.evaluate().latex).toBe('\\frac{2\\,281}{240}');
   });
 
   test('Negate(DMS(9, 30, 15)) works', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['Negate', ['DMS', 9, 30, 15]]);
     expect(expr.simplify().latex).toBe('-\\frac{2\\,281\\pi}{43\\,200}');
   });
 
   test('DMS serialization produces DMS notation', () => {
-    const ce = new ComputeEngine();
     const expr = ce._fn('DMS', [ce.number(9), ce.number(30), ce.number(15)]);
     expect(expr.toLatex()).toBe('9°30\'15"');
   });
 
   test('DMS serialization with degrees only', () => {
-    const ce = new ComputeEngine();
     const expr = ce._fn('DMS', [ce.number(45)]);
     expect(expr.toLatex()).toBe('45°');
   });
 
   test('DMS serialization with degrees and minutes', () => {
-    const ce = new ComputeEngine();
     const expr = ce._fn('DMS', [ce.number(9), ce.number(30)]);
     expect(expr.toLatex()).toBe("9°30'");
   });

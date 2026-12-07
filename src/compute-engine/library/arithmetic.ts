@@ -104,7 +104,10 @@ import {
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
 import { withSourceOffsetsOf } from '../boxed-expression/negate.js';
 import { numericCanonicalHandler } from '../boxed-expression/canonical-numeric.js';
-import { recordNumericCanonicalDefinitions } from '../boxed-expression/numeric-canonical-registry.js';
+import {
+  recordNumericCanonicalDefinitions,
+  registerSetRefusingEvaluate,
+} from '../boxed-expression/numeric-canonical-registry.js';
 import { rangeCount } from '../numerics/range-count.js';
 
 import {
@@ -230,6 +233,7 @@ import {
   holdsExactNonInteger,
   nKeepingExactCells,
 } from '../boxed-expression/arithmetic-mul-div.js';
+import { exactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import {
   INTEGER_CLAUSE_ROLE,
   RAW_ROLE,
@@ -290,7 +294,7 @@ import {
   isBareCutOnDescent,
   topTypeBesideAbsence,
   openDepthScalarArms,
-  blockLocalTypeMayHoldList,
+  localStructureMayHoldList,
   unfoldAliasOnDescent,
   widen,
   widenAll,
@@ -528,6 +532,7 @@ import {
   kindValueIsNaN,
   isExpression,
 } from '../boxed-expression/type-guards.js';
+import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
   isElementwiseWhich,
   isRestriction,
@@ -1438,17 +1443,18 @@ const MAX_CANCELLATION_EXTRA_DIGITS = 200;
  * cancellation. Otherwise `sum`.
  *
  * `ops` are the operands before their evaluation, `evaluated` their numeric
- * values. The sum is computed again only when the value of every operand is
- * known to any precision (`isKnownToAnyPrecision()`): an exact real number,
- * or a transitively pure expression whose numbers are exact and whose
- * symbols are constants or hold an exact real number. With
+ * values. Each operand must be a finite real literal or have a value known
+ * to any precision (`isKnownToAnyPrecision()`): a transitively pure
+ * expression whose numbers are exact and whose symbols are constants or
+ * hold an exact real number. If the sum contains inexact literals, only
+ * cancellation among the other terms can trigger a retry. The inexact
+ * literals are added to the corrected subtotal at working precision. With
  * `y := 10^30 + 1`, the float of `10^30` rounds the value of `y` to the
  * working precision when the two are added, so `y − 10^30` is `0` at the
- * working precision; computed again, it is `1`. A
- * float operand is known only to its precision, so a higher precision does
- * not give more correct digits. A `Sum` or an `Integrate` is not known to
- * any precision (its bound variable holds no value), so it is not evaluated
- * again.
+ * working precision; computed again, it is `1` (or `2.5` with an addend of
+ * `1.5`). A computed float is known only to its original precision. A
+ * `Sum` or an `Integrate` is not known to any precision (its bound variable
+ * holds no value), so it is not evaluated again.
  *
  * The digits lost are the difference of the decimal magnitudes of the
  * largest term and of the sum (all of them when the sum is 0). The sum is
@@ -1502,6 +1508,52 @@ function cancelledSumAtRaisedPrecision(
   // must not become a float.
   if (evaluated.every((x) => isExactRealLiteral(x) && x.isRational === true))
     return sum;
+  const isInexactLiteral = (x: Expression) =>
+    isNumber(x) && !x.isExact && !x.isComplex && x.isFinite === true;
+  if (ops.some(isInexactLiteral)) {
+    const literals: Expression[] = [];
+    const exactOps: Expression[] = [];
+    const exactTerms: Expression[] = [];
+    for (const [i, op] of ops.entries()) {
+      if (isInexactLiteral(op)) literals.push(op);
+      else {
+        exactOps.push(op);
+        exactTerms.push(evaluated[i]);
+      }
+    }
+    if (exactOps.length < 2) return sum;
+    const subtotal = addNEvaluated(
+      exactTerms,
+      exactTerms.map(() => true)
+    );
+    const refined = cancelledSumAtRaisedPrecision(
+      exactOps,
+      exactTerms,
+      subtotal,
+      numericApproximation
+    );
+    if (refined === undefined) return sum;
+    if (refined === subtotal) {
+      // Exact rational terms already have a corrected subtotal. Group
+      // them only if their cancellation would justify a retry.
+      if (
+        !isExactRealLiteral(subtotal) ||
+        !exactTerms.every(
+          (x) => isExactRealLiteral(x) && x.isRational === true
+        ) ||
+        !exactOps.every(isKnownToAnyPrecision)
+      )
+        return sum;
+      const exactLost = cancelledDigits(exactTerms, subtotal);
+      if (exactLost === undefined || exactLost < CANCELLATION_DIGITS)
+        return sum;
+    }
+    const terms = [...literals, refined];
+    return addNEvaluated(
+      terms,
+      terms.map(() => true)
+    );
+  }
   if (!ops.every(isKnownToAnyPrecision)) return sum;
   const working = ce.precision;
   const limit = working + MAX_CANCELLATION_EXTRA_DIGITS;
@@ -1640,7 +1692,7 @@ function originalOperand(
 }
 
 /** True when an operand of `expression`, whose evaluated operands are
- * `values`, is a parameter bound to the float of its argument
+ * `values`, reads a parameter bound to the float of its argument
  * (`readsApproximatedParameter()`). */
 function readsApproximatedParameters(
   expression: Expression | undefined,
@@ -3801,7 +3853,7 @@ function isProvenScalarNumberOperand(
   if (!isDeclaredScalarNumberOperand(d, engine)) return false;
   const s = d.structureOf?.();
   if (s === undefined || s.kind !== 'application') return true;
-  if (engine.lookupDefinition(s.head)?.operator?.broadcastable !== true)
+  if (engine.lookupDefinition(s.head)?.operator?._mapsEveryOperand !== true)
     return true;
   return (
     s.children !== undefined &&
@@ -3846,7 +3898,7 @@ function isDeclaredNumberTensorOperand(
   const s = d.structureOf?.();
   if (s?.kind === 'symbol') return s.inferred !== true;
   if (s?.kind !== 'application' || s.children === undefined) return false;
-  if (engine.lookupDefinition(s.head)?.operator?.broadcastable !== true)
+  if (engine.lookupDefinition(s.head)?.operator?._mapsEveryOperand !== true)
     return false;
   return s.children.every(
     (c) =>
@@ -4109,15 +4161,10 @@ function isPossiblyCollectionTypedOperand(d: OperandDescriptor): boolean {
       (resolved.kind !== 'union' && resolved.kind !== 'broadcastable'))
   )
     return false;
-  // A `Block` local typed by a top type may hold a list, as the expression
-  // predicate reads it (`isTopTypedBlockLocal`, `collection-utils.ts`).
-  const structure = d.structureOf?.();
-  if (
-    structure?.kind === 'symbol' &&
-    structure.local === true &&
-    blockLocalTypeMayHoldList(d.type)
-  )
-    return true;
+  // A `Block` local typed by a top type, and a parameter that the body of
+  // its literal assigns, may hold a list, as the expression predicate reads
+  // them (`isTopTypedBlockLocal`, `collection-utils.ts`).
+  if (localStructureMayHoldList(d.structureOf?.(), d.type)) return true;
   // An application typed by a top type beside absence markers only
   // (`missing | unknown`, an index into a `list<unknown>`) is read as that
   // top type (`topTypeBesideAbsence`), as the expression predicate reads it.
@@ -6934,13 +6981,13 @@ function evaluateHurwitzZeta(
   // `a.re` of 1e−2000 is 0, which would make it a pole. An exact operand is
   // tested exactly: its big-decimal projection is rounded to the working
   // precision, so (−10³⁰ + 1)/10³⁰ projects to −1 at 21 digits.
-  const aNonposInt =
+  const aInteger =
     isNumber(a) &&
     !a.isComplex &&
     (a.isExact
       ? a.isInteger === true
-      : (a.bignumRe?.isInteger() ?? Number.isInteger(a.re))) &&
-    a.re <= 0;
+      : (a.bignumRe?.isInteger() ?? Number.isInteger(a.re)));
+  const aNonposInt = aInteger && a.re <= 0;
 
   // a a non-positive integer: the (k+a) = 0 term diverges when Re(s) > 0,
   // and is indeterminate on Re(s) = 0 for a non-real s.
@@ -7004,13 +7051,7 @@ function evaluateHurwitzZeta(
   // ζ(100) and the sum round to 1), so only the exact route rewrites, and
   // only for m ≤ HURWITZ_PEEL_LIMIT; a numeric request uses the kernel.
   const complexS = finite(s) && s.isComplex;
-  if (
-    !complexS &&
-    isNumber(a) &&
-    !a.isComplex &&
-    Number.isInteger(a.re) &&
-    a.re >= 1
-  ) {
+  if (!complexS && aInteger && a.re >= 1) {
     const m = a.re;
     if (m === 1)
       return engine.function('Zeta', [s]).evaluate({ numericApproximation });
@@ -8909,7 +8950,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       associative: true,
       commutative: true,
       commutativeOrder: addOrder,
-      broadcastable: true,
       // The Add handlers own these shapes: tensors and matrices (the matrix
       // sum, `addTensors`), numeric tuples (component-wise), collection-shaped
       // result types (`matrix + scalar` types `matrix`, computed by
@@ -8931,7 +8971,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       canonical: numericCanonicalHandler('Add'),
 
       // Accept numbers, vectors, and matrices for element-wise addition
-      signature: '(value+) -> value',
+      signature: '(broadcastable<value>+) -> value',
       examples: ['1 + x + 2 + x'],
       // The `value`-typed signature would default to `pass-through`; declare
       // `propagate` so an absent operand yields `NaN` (every cell `Add`
@@ -9115,7 +9155,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,
@@ -9130,14 +9171,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
     Chop: {
       description: 'Replace tiny numeric values with zero.',
-      broadcastable: true,
       idempotent: true,
       complexity: 1200,
 
       // The optional second operand is the tolerance (Wolfram's `Chop[x, tol]`):
       // a part whose magnitude is at most `tol` becomes 0. Without it the
       // engine's `ce.tolerance` applies.
-      signature: '(x: T, tolerance: real<0..>?) -> T where T: number',
+      signature:
+        '(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number',
       parameters: {
         x: {
           description:
@@ -9729,7 +9770,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Natural exponential function: e^x. Applied to a matrix (or any ' +
         'collection), it broadcasts ELEMENTWISE — it is NOT the matrix ' +
-        'exponential e^M (which is not currently implemented).',
+        'exponential e^M, which is `MatrixExp`.',
       wikidata: 'Q168698',
       complexity: 3500,
 
@@ -9913,6 +9954,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // The argument is real...
         if (!x.isFinite) return undefined;
 
+        // x! = Γ(x+1), a rational multiple of √π at a half-integer x
+        // (`(1/2)! = √π/2`, `(-1/2)! = √π`), as `Gamma` folds it. Under
+        // `.N()` the numeric path below answers.
+        if (!numericApproximation && x.isExact && !x.isInteger) {
+          const half = gammaAtHalfInteger(ce, x.add(ce.One));
+          if (half !== undefined) return half;
+        }
+
         // n! = Γ(n+1). Γ has poles at the non-positive integers, so the
         // factorial of a negative integer is the (unsigned) complex infinity.
         if (x.isNegative) {
@@ -9923,9 +9972,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
         // A positive *non-integer* real is `Γ(x+1)`, not the rounded-integer
         // factorial — `Factorial(2.5)` is Γ(3.5) ≈ 3.323, not `2`. An EXACT
-        // non-integer (`5/2`, `√2`) stays symbolic under `evaluate()`, as
-        // `Gamma` does for the same argument (`Gamma(7/2)` has no closed
-        // form here); the float is the answer of `.N()` or of a float
+        // non-half-integer (`√2`, `1/3`) stays symbolic under `evaluate()`,
+        // as `Gamma` does; the float is the answer of `.N()` or of a float
         // operand only.
         if (!x.isInteger)
           return shouldNumericize(numericApproximation, x)
@@ -10237,7 +10285,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,
@@ -10310,6 +10359,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         return undefined;
       },
       evaluate: ([x], { numericApproximation, engine: ce, expression }) => {
+        if (isSymbolicInteger(x)) return ce.Zero;
         // Exact fractional part for an exact real argument: x - floor(x),
         // computed exactly (rational arithmetic) so `Fract(1/2) → 1/2`, not
         // `0.5`. Only an inexact (float) argument numericizes.
@@ -10580,7 +10630,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           gammaPoleTypeOnTypes(ops[0]),
           context.engine._typeResolver
         ),
-      evaluate: guardDigitsPoleN(([x], { numericApproximation, engine }) => {
+      evaluate: guardDigitsPoleN((ops, options) => {
+        const [x] = ops;
+        const { numericApproximation, engine } = options;
         const special = polygammaValueAtExceptionalPoint(0, x, engine);
         if (special !== undefined) return special;
         if (!numericApproximation) {
@@ -10588,15 +10640,27 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           if (exact !== undefined) return exact;
         }
         if (!shouldNumericize(numericApproximation, x)) return undefined;
+        const bigReal = bignumPreferred(engine) && isNumber(x) && !x.isComplex;
         const result = apply(
           x,
           digamma,
-          (x) => bigDigamma(engine, x, engine.precision),
-          (x) => polygammaComplex(0, x)
+          (x) =>
+            bigDigamma(
+              engine,
+              x,
+              engine.precision,
+              exactOperandReader(options, ops, 0)
+            ),
+          bigReal ? undefined : (x) => polygammaComplex(0, x)
         );
-        // As for `PolyGamma` below: a NaN from the complex kernel is a
-        // decline, and the application stays symbolic.
-        if (result?.isNaN === true && isNumber(x) && x.isComplex && !x.isNaN)
+        // An unresolved cancellation stays symbolic, as does a decline
+        // from the complex kernel.
+        if (
+          result?.isNaN === true &&
+          isNumber(x) &&
+          (bigReal || x.isComplex) &&
+          !x.isNaN
+        )
           return undefined;
         return result;
       }),
@@ -10728,7 +10792,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: guardDigitsPoleN(([n, x], { numericApproximation, engine }) => {
+      evaluate: guardDigitsPoleN((ops, options) => {
+        const [n, x] = ops;
+        const { numericApproximation, engine } = options;
         const order = asSmallInteger(n);
         const special = polygammaValueAtExceptionalPoint(order, x, engine);
         if (special !== undefined) return special;
@@ -10755,7 +10821,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           n,
           x,
           (n, x) => polygamma(n, x),
-          (n, x, prec) => bigPolygamma(engine, n, x, prec),
+          (n, x, prec) =>
+            n.isZero()
+              ? bigDigamma(engine, x, prec, exactOperandReader(options, ops, 1))
+              : bigPolygamma(engine, n, x, prec),
           (n, x) => polygammaComplex(n.re, x)
         );
         // The kernels answer NaN where they cannot give an accurate value:
@@ -12093,18 +12162,25 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // because the partiality gate runs before that re-test.
       definedWhen: ([dividend, divisor]) => {
         if (dividend === undefined || divisor === undefined) return undefined;
-        // The carrier test comes FIRST: `Mod(m, 0)` for an `m` that is not
-        // proven real is not decided here either, or a symbol holding `+∞`
-        // would take the marker instead of the carrier error.
-        if (
-          !factsOf(broadcastCellType(dividend.type.type)).real ||
-          !factsOf(broadcastCellType(divisor.type.type)).real
-        )
+        if (!factsOf(broadcastCellType(divisor.type.type)).real)
           return undefined;
-        if (isNumber(divisor)) return !divisor.isSame(0);
-        const s = divisor.sgn;
-        if (positiveSign(s) === true || negativeSign(s) === true) return true;
-        return s === 'not-zero' ? true : undefined;
+        // A modulus proven non-zero answers `true` whatever the dividend:
+        // the carrier still refuses an off-carrier dividend, and only the
+        // zero modulus makes the marker (CE-2412).
+        const s = isNumber(divisor) ? undefined : divisor.sgn;
+        if (
+          (isNumber(divisor) && !divisor.isSame(0)) ||
+          positiveSign(s) === true ||
+          negativeSign(s) === true ||
+          s === 'not-zero'
+        )
+          return true;
+        // A `false` needs the dividend proven real too: `Mod(m, 0)` for an
+        // `m` that is not proven real is not decided here, or a symbol
+        // holding `+∞` would take the marker instead of the carrier error.
+        if (!factsOf(broadcastCellType(dividend.type.type)).real)
+          return undefined;
+        return isNumber(divisor) ? false : undefined;
       },
       type: ([a, b, d], context) => {
         if (!a || !b) return undefined;
@@ -14211,7 +14287,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // base off the real axis, or onto the negative axis:
         // `2^(ln(-3))` is about `-1.22 + 1.76i`, and `2^(ln(-1)/ln 2)` is
         // `-1`. So no sign follows for such an exponent.
-        // (Witnesses: `test/compute-engine/power-sgn-complex-exponent.test.ts`.)
+        // (Witnesses: `test/compute-engine/evaluation/power-sgn-complex-exponent.test.ts`.)
         if (b.isExtendedReal !== true) return undefined;
 
         if (a.isNonNegative || (b.numerator.isOdd && b.denominator.isOdd))
@@ -14772,8 +14848,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'IEEE remainder: the signed remainder after dividing x by y, with the quotient rounded to the nearest integer (ties round toward +Infinity, matching JavaScript `Math.round`)',
       complexity: 2500,
-      broadcastable: true,
-      signature: '(T, T) -> T where T: number',
+      signature: '(broadcastable<T>, broadcastable<T>) -> T where T: number',
       examples: ['[Remainder(7, 3), Remainder(-7, 3)]'],
       parameters: [
         {
@@ -14987,7 +15062,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return roundValue(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : roundValue(x, original);
         return roundToStep(
           x,
           step,
@@ -15523,7 +15599,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             original
           );
-        if (step === undefined) return round(x, original);
+        if (step === undefined)
+          return isSymbolicInteger(x) ? x : round(x, original);
         return roundToStep(
           x,
           step,
@@ -15964,7 +16041,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     GCD: {
       description: 'Greatest Common Divisor',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(any*) -> number',
       parameters: [
@@ -16014,7 +16090,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     LCM: {
       description: 'Least Common Multiple',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       // Integer operands → a positive integer; non-integer real operands →
       // a (non-negative) real via the tolerant float LCM.
@@ -16267,7 +16342,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Max: {
       description: 'Maximum of two or more numbers.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(value*) -> number',
       examples: ['[Max(3, 7, 2), Max([3, 7, 2])]'],
@@ -16326,7 +16400,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Min: {
       description: 'Minimum of two or more numbers.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
       signature: '(value+) -> number',
       examples: ['[Min(3, 7, 2), Min([3, 7, 2])]'],
@@ -16602,7 +16675,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'The least upper bound of numbers, collections and intervals: like `Max`, but the open end of an interval is a bound too.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
 
       signature: '(value*) -> number',
@@ -16629,7 +16701,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'The greatest lower bound of numbers, collections and intervals: like `Min`, but the open end of an interval is a bound too.',
       complexity: 1200,
-      broadcastable: false, // The function take a variable number of arguments,
       // including collections
 
       signature: '(value*) -> number',
@@ -16825,7 +16896,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         '`Product(f, (k, a, b))` computes the product of `f` for `k` from `a` to `b`; `Product(L)` multiplies the elements of a collection `L`.',
       wikidata: 'Q901718',
       complexity: 1000,
-      broadcastable: false,
 
       // The body is kept as written for the `canonical` handler. The index
       // of each indexing-set operand (from operand 1) is this operator's
@@ -17248,7 +17318,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['summation', 'sigma'],
       wikidata: 'Q218005',
       complexity: 1000,
-      broadcastable: false,
 
       // The body is kept as written for the `canonical` handler. The index
       // of each indexing-set operand (from operand 1) is this operator's
@@ -17933,7 +18002,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Interpret a notational expression as its mathematical meaning. In v1: a continuation-bearing `Add`/`Multiply` (e.g. `1 + 2 + \\dots + n`) becomes a `Sum`/`Product`. Returns the argument unchanged when the (strict) inference gate does not pass',
       complexity: 9000,
-      broadcastable: false,
 
       // The argument is an inert notational object; keep it unevaluated so the
       // recognizer sees the original operand order and structure.
@@ -17962,6 +18030,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 // (`numeric-canonical-registry.ts`).
 for (const table of ARITHMETIC_LIBRARY)
   recordNumericCanonicalDefinitions(table);
+
+// The `evaluate` handlers of `Add` and `Multiply` give the
+// `incompatible-type` error for an operand that is a set, so a call that
+// keeps one of them is typed `error` for such an operand (`setOperandRefused`
+// in `validate.ts`).
+for (const table of ARITHMETIC_LIBRARY) {
+  for (const name of ['Add', 'Multiply']) {
+    const def = (table as Record<string, { evaluate?: unknown }>)[name];
+    if (typeof def?.evaluate === 'function')
+      registerSetRefusingEvaluate(def.evaluate);
+  }
+}
 
 /**
  * The numeric value of the infinite sum `Σ body` over `limits` from its
@@ -18814,7 +18894,10 @@ function evaluateAbs(
       const re = num.re;
       const im = num.im;
       const s = re * re + im * im;
+      // A float complex number (`-2.0+2.0i`, the value of `N(-2+2i)`) whose
+      // parts happen to be integers is inexact: its modulus is a float.
       if (
+        num.isExact &&
         Number.isInteger(re) &&
         Number.isInteger(im) &&
         Number.isSafeInteger(s)
@@ -20838,7 +20921,9 @@ function mulAroundFoldBarriers(
   options: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  > & { again?: ReadAgainForms }
+  > & {
+    again?: ReadAgainForms;
+  }
 ): Expression {
   const ce = options.engine!;
   const kept = evaluated.map((x) => containsContinuationOperand(x));
@@ -20885,7 +20970,9 @@ function mulEvaluatedOperands(
   }: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  > & { again?: ReadAgainForms }
+  > & {
+    again?: ReadAgainForms;
+  }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
   const rethreaded = threadOperandsThatBecameConditional(
@@ -20958,10 +21045,12 @@ function mulEvaluatedOperands(
       (op, i) =>
         op !== undefined &&
         op.isPure === true &&
+        exactNumericTuple(evaluated[i]) === undefined &&
         (isNumber(op) || (isSymbol(op) && isTransitivelyPure(op))) &&
         (isNumber(ops[i]) || isSymbol(ops[i]))
     );
-    // A list or tuple literal keeps its exact cells, and rounds the others:
+    // A list or tuple literal, including a tuple held by a symbol, keeps its
+    // exact cells and rounds the others:
     // the tensor kernel folds each exact cell with the scalar factors before
     // it rounds, as the scalar product does, so `3·[1/3, 2/3]` is `[1, 2]`
     // (CE-1653) and `3·[1/3, 0.5]` is `[1, 1.5]` (CE-1711), where rounding
@@ -20971,7 +21060,11 @@ function mulEvaluatedOperands(
     let keptExactCells = false;
     const factors = ops.map((op, i) => {
       if (raw[i]) return forms[i]!;
-      const kept = nKeepingExactCells(op, evaluated[i]);
+      const kept =
+        exactNumericTuple(evaluated[i]) ??
+        (isFunction(op, 'List')
+          ? nKeepingExactCells(op, evaluated[i])
+          : undefined);
       if (kept === undefined) return evaluated[i];
       keptExactCells = true;
       return kept;

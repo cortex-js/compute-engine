@@ -18,16 +18,14 @@ const end = parseInt(process.argv[4] ?? String(inputs.length));
 const outPath = process.argv[5] ?? 'parse-results.jsonl';
 
 const out = fs.openSync(outPath, start === 0 ? 'w' : 'a');
+const ce = new ComputeEngine();
 
 for (let i = start; i < end; i++) {
   const latex = inputs[i];
   const rec: Record<string, unknown> = { i, latex };
+  // Discard each fragment's inferred bindings before parsing the next.
+  ce.pushScope();
   try {
-    // Fresh engine per input (same rationale as check-corpus.ts): symbol
-    // type inference and the un-applied-operator devolution are
-    // scope-persistent, so a shared engine lets one fragment contaminate
-    // another's parse.
-    const ce = new ComputeEngine();
     const expr = ce.parse(latex);
     const json = JSON.stringify(expr.json);
     const hasError = json.includes('"Error"');
@@ -39,6 +37,8 @@ for (let i = start; i < end; i++) {
   } catch (err) {
     rec.status = 'throw';
     rec.err = String(err instanceof Error ? err.message : err).slice(0, 200);
+  } finally {
+    ce.popScope();
   }
   fs.writeSync(out, JSON.stringify(rec) + '\n');
 }

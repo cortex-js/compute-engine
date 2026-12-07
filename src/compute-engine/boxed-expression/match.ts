@@ -18,6 +18,7 @@ import { isOperatorDef } from './utils.js';
 import { orderedProductOperands } from './matrix-operand.js';
 import { sameNamesAndCallHeads, sameSyntactic } from './compare.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { readsActivationHalf } from './binders.js';
 import {
   isNumber,
   isFunction,
@@ -120,6 +121,19 @@ function captureWildcard(
         ? sameNamesAndCallHeads(expr, previous)
         : sameSyntactic(expr, previous);
     if (!consistent) return null;
+    // A pattern variable that occurs as the parameter of a function literal
+    // and outside it (`Apply(Function(…_z…, _z), _z)`) captures two
+    // variables of one name: keep the free one, which the guards and the
+    // replacement are about. The bound one has none of the assumptions
+    // about its name (`factsAreAbout()`), and a replacement that held it
+    // would carry it outside its binder.
+    if (
+      isBoundVariable(previous) &&
+      isSymbol(expr) &&
+      expr.isCanonical &&
+      !isBoundVariable(expr)
+    )
+      return { ...substitution, [wildcard]: expr };
     return substitution;
   }
 
@@ -130,6 +144,17 @@ function captureWildcard(
   if (hasUnboundWildcards(expr, substitution)) return null;
 
   return { ...substitution, [wildcard]: expr };
+}
+
+/**
+ * True when `expr` is an occurrence of a parameter of a function literal, of
+ * the variable of a binder or of a local of a block: a canonical symbol whose
+ * value is read in an activation (`readsActivationHalf()`).
+ */
+function isBoundVariable(expr: Expression): boolean {
+  if (!isSymbol(expr) || !expr.isCanonical) return false;
+  const def = expr.valueDefinition;
+  return def !== undefined && readsActivationHalf(def);
 }
 
 /**

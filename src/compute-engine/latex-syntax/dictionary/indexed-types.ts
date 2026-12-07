@@ -148,6 +148,14 @@ export type IndexedLatexDictionary = {
   // Computed at indexing time by `claimedSpellings()`.
   claimedSpellings: Map<string, string>;
 
+  // For each word `w` that this dictionary reads in `\operatorname{w}` (the
+  // trigger `\operatorname{w}` or the symbol trigger `w` of a function or an
+  // expression entry), the names it reads it as, `undefined` when a parse
+  // handler decides. A function name whose `\operatorname{…}` spelling would
+  // read as another name keeps `\mathrm{…}` (see `functionNameSpelling()`).
+  // Computed at indexing time by `operatorNameReadings()`.
+  operatorNameReadings: Map<string, (string | undefined)[]>;
+
   defs: IndexedLatexDictionaryEntry[];
 
   // Index of matchfix entries by their opening delimiter token

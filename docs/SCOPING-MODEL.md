@@ -850,6 +850,58 @@ directly.
 - Until the first view is bound (in any engine of the process), the checks
   of the writes return at once.
 
+### Contained runs
+
+A contained run (`executeEpsil()` with `containWrites: true`,
+`src/compute-engine/contained-writes.ts`) reads the scopes around its scope
+and does not write them. While it runs, the parent of the current scope and
+each scope above it are sealed, and so is each array and object whose
+construction serial is less than the next serial when the run started. The
+run owns its scope and the scopes under it, the activations made during the
+run (`beginActivationRun()`, `boxed-expression/ambient-chain.ts`), and the
+arrays and objects it constructs. A write to anything else throws a
+`ContainedWriteError` before it changes anything; a `Program` makes the error
+value `["Error", ["ErrorCode", "write-outside-run", name]]` from it.
+
+- The checks sit beside the checks of import views: `setSymbolValue()`,
+  `assignFn()`, `assertAssignable()`, the `value` setter of a boxed symbol
+  and the install of a function clause find the binding from the scope of
+  the write outward. A binding of a sealed scope is refused. A binding of a
+  scope that is neither sealed nor under the scope of the run (the scope of
+  a function made before the run) is allowed only for an activated
+  definition whose activation, found from the current scope, was made during
+  the run or is under its scope: a call of a function of an outer scope
+  writes its own locals, and a closure made before the run does not write
+  the locals it keeps. A constant is left to its own check
+  (`constant-assignment`). So the refusal does not depend on the source of
+  the write: an `Evaluate` of a built definition and a function of an outer
+  scope are refused too.
+- A declaration in a sealed scope (`declareSymbolValue()`,
+  `declareSymbolOperator()` with an explicit scope) is refused. A declaration
+  in the current scope is not: it shadows the outer name. A declaration in
+  another scope that existed before the run is not refused either: the
+  evaluation of the body of a function of an outer scope declares its locals
+  again in the scope of the body. A host function that the program calls and
+  that declares in a scope of its choice is host code, which the option does
+  not contain.
+- A declaration of a type, a sum type, a protocol, a conformance or a value
+  kind writes a registry of the engine and is refused, except in the static
+  pre-pass (`_staticTypeCheckDepth > 0`), which rolls its registry writes
+  back.
+- `BoxedArray._store()`, `BoxedArray._swapWith()` and `BoxedObject._store()`
+  refuse a value that existed before the run, because a binding of a sealed
+  scope can hold it. A value that the run constructs is writable.
+- A write is allowed only when each contained run in progress on the engine
+  allows it, so a run in a run writes neither what the outer run may not
+  write nor the names, the activations and the values that the outer run
+  owns outside the inner scope. An activation records every contained run in
+  progress when it is made (the runs of several engines can be in progress
+  across the waits of their asynchronous routes); a copy of its values for
+  the next iteration keeps that record. Each run ends its own entry, also
+  when it throws and when another run of the engine started after it.
+- Compiled code writes the cells of an array directly, so the option requires
+  the `interpret` mode.
+
 ### Activations
 
 Every evaluation of a function literal, of a binder and of a block makes an
@@ -872,6 +924,17 @@ A function value keeps the activation it was made in. With
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
+
+A held argument is made canonical in the scope of the caller, and each local
+of the caller in it that the callee cannot reach is replaced by its value
+(`heldArgumentValue()`, `inlineFrameLocals()`, `function-utils.ts`). The held
+operands of a call of another hold function in the argument (`id(id(p·x))`)
+are made canonical in the same scope first, at every depth, except a `bind`
+operand (`bindHeldOperands()`): their locals have their bindings and are
+replaced too, so the nested call gives the value of the same call alone. An
+operand that a lazy operator of the library keeps as written
+(`Expand(p·x)`) has no binding: a local of the caller in it is the error
+`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`).
 
 `Block` is sequential: later statements observe earlier declarations and
 assignments. A consumer translating a simultaneous assignment must snapshot
@@ -965,3 +1028,18 @@ enforce it.
   `ce.temporaryName()` when the caller does not pass it in `avoid`: after a
   pop of the scope that declared `s_tmp1`, the next call gives `s_tmp1`
   again, and an expression that holds both reads them as one name.
+- (crafted, CE-1114) In a scope where the user defines a function with the
+  name of a library function, a derivative or an integral of ANOTHER library
+  function can contain the user's function: the rules of `D` and `Integrate`
+  build their results by name in the current scope. With a user
+  `Sqrt := y ↦ y + 100`, `D(Arcsin(x), x)` is `1/(101 − x²)`. A rule applied to
+  a call whose own name is shadowed is blocked (`libraryRuleBlocked()`,
+  `library-shadowing.ts`); a rule result that names another shadowed function
+  is not.
+- (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
+  `evaluate` handler, is bound by name in the scope current when it is built,
+  not to the binding of the call ("Callable resolution" above holds for the
+  synchronous handlers of library operators only). A formula made before the
+  user assigns a function named `And` gives the user's `And` under
+  `evaluateAsync()`; a host function declared again in a nested scope whose
+  handler returns a call of its own name gets the inner definition.

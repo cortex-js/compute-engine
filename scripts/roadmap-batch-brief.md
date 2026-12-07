@@ -47,7 +47,10 @@ replaces every match or none without an error.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole
-suite without the box lock.
+suite without the box lock. Do not pass `--testMatch`, because Jest takes each
+argument after it as one more pattern, so `--testMatch '**/*.test.ts' <path>`
+runs every test file. When Jest finds no test for a path that exists, stop and
+report it.
 
 The main tree is `{{REPO}}`.{{MACHINE}}
 
@@ -56,6 +59,10 @@ uses `-w 4` and holds the box lock
 (`node ~/.claude/scripts/box-lock.mjs acquire {{NAME}} <minutes> "<what>" --wait`,
 then `release`), because the default workers (up to 12) of several sessions at once
 exhaust the memory of the box (`docs/COMPUTE-ENGINE-BOX-SPECIFICS.md` §2).
+Set `CE_FULL_SUITE=1` in the environment of a run of more than 50 test files,
+because only then does Jest replace a worker whose heap passes 1.5 GB
+(`workerIdleMemoryLimit` in `config/jest.config.cjs`); without it each of the
+four workers holds up to 4 GB.
 Run `acquire … --wait` as a command of its own, with no pipe after it, because
 a pipe such as `| head -1` ends the wait before the lock is held.
 Release the lock only after the harness's completion notice of the run or the
@@ -116,7 +123,9 @@ is still going without the lock competes with the next holder.
    new test file does not replace it, because the reviewers look for the
    cases that the tests do not hold. Use the `review-files` skill on the
    changed files in the worktree.
-   At most two review rounds. If the Codex reviewer fails on a usage limit,
+   At most three review rounds, as `~/.claude/review-common/PIPELINE.md`
+   step 8a says, because a fix of the second round's findings that no
+   reviewer reads can bring a new defect. If the Codex reviewer fails on a usage limit,
    finish the Claude review and say so in the report.
 8. Deliver: `git -C /tmp/wt-{{NAME}} diff HEAD > /tmp/{{NAME}}.patch` (copy
    new untracked files by hand), then `git apply --check` and `git apply` in

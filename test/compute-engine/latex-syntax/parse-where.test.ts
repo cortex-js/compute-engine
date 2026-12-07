@@ -157,7 +157,7 @@ describe('WHERE - DICTIONARY VALUE', () => {
     for (const canonical of [false, true]) {
       const expr = ce.parse(latex, { canonical });
       const text = expr.latex;
-      expect(text).toMatch(/\\text\{ where \}a\\coloneq\\operatorname\{Dictionary\}/);
+      expect(text).toMatch(/\\text\{ where \}a\\coloneqq\\operatorname\{Dictionary\}/);
       expect(ce.parse(text, { canonical }).json).toEqual(expr.json);
     }
   });

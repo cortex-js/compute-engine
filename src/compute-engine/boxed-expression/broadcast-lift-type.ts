@@ -55,7 +55,7 @@ import {
   isBareCutOnDescent,
   topTypeBesideAbsence,
   openDepthScalarArms,
-  blockLocalTypeMayHoldList,
+  localStructureMayHoldList,
   unfoldAliasOnDescent,
   type AliasDescent,
 } from '../../common/type/utils.js';
@@ -127,7 +127,8 @@ export interface BroadcastOperandView {
    * MAY be a collection, as a top-typed application may
    * (`isPossiblyCollectionTyped`, `collection-utils.ts`). */
   readonly declaredTopSymbol: boolean;
-  /** A `Block` local typed by a top type: it MAY be a collection
+  /** A `Block` local typed by a top type, or a parameter of type `unknown`
+   * that the body of its function literal assigns: it MAY be a collection
    * (`isTopTypedBlockLocal`, `collection-utils.ts`). */
   readonly topTypedBlockLocal: boolean;
   /** The value-level capability: the operand IS a collection. */
@@ -177,10 +178,7 @@ export function viewOfDescriptor(d: OperandDescriptor): BroadcastOperandView {
       structure?.kind === 'symbol' &&
       structure.inferred !== true &&
       (resolved === 'any' || resolved === 'value'),
-    topTypedBlockLocal:
-      structure?.kind === 'symbol' &&
-      structure.local === true &&
-      blockLocalTypeMayHoldList(t),
+    topTypedBlockLocal: localStructureMayHoldList(structure, t),
     isCollection: d.facts.collection === true,
     // A getter, as on the expression route: the `finiteCollection` fact of
     // a descriptor over an expression reads its count, which can evaluate
@@ -342,7 +340,8 @@ export function isLinearAlgebraCollectionTypeOf(t: Type): boolean {
 
 /** `isPossiblyCollectionTyped` on a view: a `broadcastable<T>`-typed operand
  * (or a union with such a branch), a top-typed APPLICATION, or a symbol
- * declared `any` or `value`, or a `Block` local typed by a top type. An
+ * declared `any` or `value`, or a `Block` local typed by a top type, or a
+ * parameter of type `unknown` that the body of its literal assigns. An
  * application typed by a top type beside absence markers only
  * (`missing | unknown`, an index into a `list<unknown>`) is read as that
  * top type (`topTypeBesideAbsence`). */
@@ -3355,18 +3354,60 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       types.every((t) => scalarOrListUnionCellType(t) !== undefined)
         ? input.unionCellResult()
         : undefined;
-    const loneUnionResult = loneUnionBroadcastResultType(
-      types,
+    // An operand typed `broadcastable<E>` is not a trigger (it may be a
+    // scalar), but it may also hold a tensor of any rank, and the broadcast
+    // then maps the other operands against it: with `U: vector<real^3>` and
+    // `B: broadcastable<number>` holding a 3 by 2 matrix, `U + B` is a 3 by
+    // 2 matrix, not a `vector<3>`. Such an operand takes part in the shape
+    // as its collection arm (`tensor<E>`), so the result is a tensor of
+    // unknown rank. A union of such a type with scalars
+    // (`broadcastable<real> | integer`) takes part in the same way.
+    const possibleTensors = views.flatMap((v, i) => {
+      if (!mappable(i) || broadcasting.includes(v)) return [];
+      const cell = possibleTensorCell(v.type);
+      return cell === undefined ? [] : [broadcastCollectionArm(cell) as Type];
+    });
+    const loneUnionCell =
       elementCollection ??
-        (unionCell === undefined
-          ? cellResult
-          : // A tuple result is the structured value of one cell, as for
-            // `cellResult` above: it is not unwrapped.
-            hasTupleBranch(unionCell)
-            ? resolveTypeAlias(unionCell)
-            : broadcastElementTypeOf(unionCell))
-    );
-    if (loneUnionResult !== undefined) return loneUnionResult;
+      (unionCell === undefined
+        ? cellResult
+        : // A tuple result is the structured value of one cell, as for
+          // `cellResult` above: it is not unwrapped.
+          hasTupleBranch(unionCell)
+          ? resolveTypeAlias(unionCell)
+          : broadcastElementTypeOf(unionCell));
+    const loneUnionResult = loneUnionBroadcastResultType(types, loneUnionCell);
+    // Beside a possible tensor, the value has the shape of that tensor
+    // whichever arm of the union holds: with `s: number | list<number>` and
+    // `b: broadcastable<number>` holding a 2 by 2 matrix, `s / b` is a 2 by
+    // 2 matrix for `s := [1, 2]` as for `s := 1`. The tensor arm joins the
+    // union. A union arm `indexed_collection<number>` can hold a point,
+    // which a product or a quotient scales by each cell of the tensor
+    // (`pointScaledByCollectionsTypes`): with `a: indexed_collection<number>
+    // | number`, `a := (1, 2)` and `b := [1, 2]`, `a · b` is
+    // `[(1, 2), (2, 4)]`.
+    if (loneUnionResult !== undefined) {
+      if (possibleTensors.length === 0) return loneUnionResult;
+      const arms = [
+        loneUnionResult,
+        shapedBroadcastResultType(possibleTensors, loneUnionCell),
+      ];
+      if (
+        input.armwiseTupleArms === true &&
+        (input.operator === 'Multiply' || input.operator === 'Divide')
+      ) {
+        const positions = broadcasting.map((v) => views.indexOf(v));
+        arms.push(
+          ...pointScaledByCollectionsTypes(
+            [...types, ...possibleTensors],
+            (k) =>
+              k < types.length &&
+              (input.operator === 'Multiply' || positions[k] === 0)
+          )
+        );
+      }
+      return reduceType({ kind: 'union', types: arms });
+    }
 
     // A handler that owns its collection typing and answered a SHAPED
     // collection (`Negate` of a matrix IS the operand's matrix) is not
@@ -3394,19 +3435,8 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // (`list<list<R> | R>`) instead of a cell of the marker.
     const propagates = def.resolvedMissingBehavior === 'propagate';
     const absentCells = types.some((t) => typeContainsMissing(t));
-    // An operand typed `broadcastable<E>` is not a trigger (it may be a
-    // scalar), but it may also hold a tensor of any rank, and the broadcast
-    // then maps the other operands against it: with `U: vector<real^3>` and
-    // `B: broadcastable<number>` holding a 3 by 2 matrix, `U + B` is a 3 by
-    // 2 matrix, not a `vector<3>`. Such an operand takes part in the shape
-    // as its collection arm (`tensor<E>`), so the result is a tensor of
-    // unknown rank. A union of such a type with scalars
-    // (`broadcastable<real> | integer`) takes part in the same way.
-    const possibleTensors = views.flatMap((v, i) => {
-      if (!mappable(i) || broadcasting.includes(v)) return [];
-      const cell = possibleTensorCell(v.type);
-      return cell === undefined ? [] : [broadcastCollectionArm(cell) as Type];
-    });
+    // The shape of the result also reads each possible tensor
+    // (`possibleTensors` above).
     const shapeTypes = [
       ...(propagates && absentCells
         ? types.map((t) =>
@@ -3668,16 +3698,35 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // operator maps such a list at its leaves, and `broadcastable<E>`
     // (`E | tensor<E>`) does not hold the value: with `L := [[[1], [2, 3]]]`,
     // `2·L[1]` is `[[2], [4, 6]]`. The answer is then `E | list<E |
-    // list<any>>`, which holds a list of any depth and shape.
+    // list<any>>`, which holds a list of any depth and shape. A trigger
+    // typed `broadcastable<T>` whose `T` can hold a list of an open length
+    // (`list<integer>`) can hold a ragged list too (`[[1, 2], [3]]`), and
+    // gets the same answer when the per-element result cannot hold such a
+    // list (`v < 2` is `[[True, False], [False]]`, which `broadcastable<
+    // boolean>` does not hold). A per-element result that can hold it
+    // (`list<integer>` for `-v`) keeps `broadcastable<E>`, which holds the
+    // value. Such a trigger holds a point only when `T` has a tuple arm, so
+    // only then does the answer get the `tuple` arm of a top-typed trigger
+    // (`sin(v)` is `number | list<number | list<any>>`).
+    const triggerViews = views.filter(
+      (v, i) => mappable(i) && isPossiblyCollectionTypedView(v)
+    );
+    const openTop = triggerViews.some((v) => hasOpenTopType(v));
+    const ragged = openTop
+      ? []
+      : triggerViews.filter((v) => mayHoldRaggedList(v.type));
     if (
-      views.some(
-        (v, i) =>
-          mappable(i) && isPossiblyCollectionTypedView(v) && hasOpenTopType(v)
-      )
+      openTop ||
+      (ragged.length > 0 && !mayHoldOpenLengthList(elements, undefined))
     )
       return openTriggerBroadcastType(
         elements,
-        input.armwiseTupleArms === true
+        input.armwiseTupleArms === true &&
+          (openTop ||
+            ragged.some((v) => {
+              const t = broadcastableElementsOf(v.type);
+              return t !== undefined && hasTupleArm(t);
+            }))
       );
     return broadcastableOf(elements);
   }
@@ -3970,7 +4019,8 @@ function hasDeclaredTopType(v: BroadcastOperandView): boolean {
  * Whether the operand of a broadcast has a type that says nothing about its
  * value: `unknown`, `any` or `value` (for an application, also such a type
  * beside absence markers, `topTypeBesideAbsence`), a `Block` local typed by
- * a top type, the open form (`openDepthScalarArms`), or a
+ * a top type, a parameter of type `unknown` that the body of its literal
+ * assigns, the open form (`openDepthScalarArms`), or a
  * `broadcastable<E>` whose cells `E` are a top type
  * (`broadcastable<unknown>`, which is `unknown | list<unknown>`). The value
  * of such an operand can be a ragged list.
@@ -4045,6 +4095,69 @@ export function openTriggerBroadcastType(
     kind: 'list',
     elements: widen(cell, { kind: 'list', elements: 'any' }),
   });
+}
+
+/** Whether a value of type `t` can be a list whose rows differ in length:
+ * `any`, `value`, or a `broadcastable<T>` whose `T` can hold a list of an
+ * open length (`list<integer>`, an alias `lcyc = lcyc | list<integer>`). A
+ * `broadcastable<list<integer^2>>` is regular: its rows have two cells. */
+export function mayHoldRaggedList(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'any' || r === 'value') return true;
+  return (
+    typeof r !== 'string' &&
+    r.kind === 'broadcastable' &&
+    mayHoldOpenLengthList(r.elements, undefined)
+  );
+}
+
+/** Whether a value of the element type `t` can be a list whose length the
+ * type does not fix. Read as `mayBeListElement()`, except that a list of
+ * fixed dimensions is read through its cells. */
+export function mayHoldOpenLengthList(t0: Type, seen0: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t0, seen0);
+  if (unfolded === undefined) return true;
+  const t = unfolded.type;
+  if (typeof t === 'object' && t.kind === 'list') {
+    const dims = t.dimensions;
+    if (dims !== undefined && dims !== null && dims.every((d) => d >= 0))
+      return mayHoldOpenLengthList(t.elements, unfolded.seen);
+    return true;
+  }
+  if (typeof t === 'object' && t.kind === 'union')
+    return t.types.some((m) => mayHoldOpenLengthList(m, unfolded.seen));
+  return mayBeListElement(t, unfolded.seen);
+}
+
+/** Whether a value of the element type `t` may be a list: a top type, a
+ * bare collection name, a list or an abstract indexed collection, or a
+ * union with such an arm. The alias is unfolded under the descent guard
+ * `seen`, and an alias that the guard cuts (it names itself as a union arm)
+ * answers `true`: nothing is known about its values. */
+export function mayBeListElement(t0: Type, seen0: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t0, seen0);
+  if (unfolded === undefined) return true;
+  const t = unfolded.type;
+  const seen = unfolded.seen;
+  if (typeof t === 'string')
+    return (
+      t === 'any' ||
+      t === 'unknown' ||
+      t === 'value' ||
+      t === 'expression' ||
+      t === 'list' ||
+      t === 'collection' ||
+      t === 'indexed_collection'
+    );
+  if (
+    t.kind === 'list' ||
+    t.kind === 'collection' ||
+    t.kind === 'indexed_collection' ||
+    t.kind === 'broadcastable'
+  )
+    return true;
+  if (t.kind === 'union') return t.types.some((m) => mayBeListElement(m, seen));
+  return false;
 }
 
 /**

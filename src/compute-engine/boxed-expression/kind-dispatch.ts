@@ -184,7 +184,7 @@ function validateFolds(
   n: number
 ): void {
   const seen = new Set<number>();
-  const prefix = `Value kind of "${name}": the \`${hook}\` hook returned a fold`;
+  const prefix = `Value kind of \`${name}\`: the \`${hook}\` hook returned a fold`;
   for (const fold of folds) {
     if (
       fold === null ||
@@ -327,7 +327,7 @@ export function kindOperation(
     if (result === undefined) continue;
     if (!isExpression(result))
       throw new Error(
-        `Value kind of "${kind.name}": the \`${hook}\` hook returned a value that is not an expression`
+        `Value kind of \`${kind.name}\`: the \`${hook}\` hook returned a value that is not an expression`
       );
     return result;
   }
@@ -508,7 +508,7 @@ export function kindApply(
     if (result === undefined) continue;
     if (!isExpression(result))
       throw new Error(
-        `Value kind of "${kind.name}": the \`apply\` hook returned a value that is not an expression`
+        `Value kind of \`${kind.name}\`: the \`apply\` hook returned a value that is not an expression`
       );
     return { value: result };
   }

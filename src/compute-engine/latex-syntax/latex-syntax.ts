@@ -82,6 +82,9 @@ export interface LatexSyntaxOptions {
   /** @default `"t"` */
   timeDerivativeVariable?: string;
 
+  /** For the parse and the serialization. @default `10` */
+  bareLogBase?: 10 | 'e';
+
   // --- Serialize-specific ---
 
   /**
@@ -141,6 +144,7 @@ function defaultParseOptions(opts: LatexSyntaxOptions): ParseLatexOptions {
     preserveLatex: opts.preserveLatex ?? false,
     quantifierScope: opts.quantifierScope ?? 'tight',
     timeDerivativeVariable: opts.timeDerivativeVariable ?? 't',
+    bareLogBase: opts.bareLogBase ?? 10,
 
     // Standalone mode has no engine; use the same default as ComputeEngine
     tolerance: 1e-7,
@@ -193,6 +197,8 @@ function defaultSerializeOptions(
     dotNotation: false,
     dmsFormat: false,
     angleNormalization: 'none' as const,
+    tupleStyle: 'auto' as const,
+    bareLogBase: opts.bareLogBase ?? 10,
 
     // Style callbacks -- use same defaults as the engine
     applyFunctionStyle: getApplyFunctionStyle,
@@ -203,6 +209,12 @@ function defaultSerializeOptions(
     powerStyle: getPowerStyle,
     numericSetStyle: getNumericSetStyle,
     indexStyle: getIndexStyle,
+    absoluteValueStyle: () => 'left-right' as const,
+    differentialSpaceStyle: () => 'thin-space' as const,
+    openIntervalStyle: () => 'parentheses' as const,
+    inequalityStyle: () => 'le' as const,
+    emptySetStyle: () => 'emptyset' as const,
+    impliesStyle: () => 'implies' as const,
   };
 }
 

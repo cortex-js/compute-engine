@@ -130,7 +130,7 @@ function typeMayHoldMatrixIn(
     depth < MATRIX_OPERAND_DESCENT &&
     isFunction(x) &&
     x.operator !== 'List' &&
-    x.operatorDefinition?.broadcastable === true
+    x.operatorDefinition?._mapsEveryOperand === true
   ) {
     const bit = 1 << depth;
     const depths = walked.get(x) ?? 0;

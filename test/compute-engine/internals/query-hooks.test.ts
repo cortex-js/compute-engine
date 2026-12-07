@@ -37,15 +37,15 @@ describe('§11.1 Element(n, Range(1, +oo))', () => {
       ce.assume(ce.expr(['Element', 'n', ['Range', 1, 'PositiveInfinity']]))
     ).toBe('ok');
     expect(ce.expr('n').isInteger).toBe(true);
-    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1]))).toBe(true);
-    expect(ce.verify(ce.expr(['Greater', 'n', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', 'n', 0])).value).toBe(true);
     expect(ce.expr('n').type.toString()).toBe('unknown');
   });
 
   it('stays undefined without the assumption', () => {
     const ce = freshEngine();
-    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1]))).toBeUndefined();
-    expect(ce.verify(ce.expr(['Greater', 'n', 0]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1])).value).toBeUndefined();
+    expect(ce.verify(ce.expr(['Greater', 'n', 0])).value).toBeUndefined();
   });
 });
 
@@ -60,9 +60,9 @@ describe('§11.2 Greater(Imaginary(tau), 0)', () => {
       ce.assume(ce.expr(['Greater', ['Imaginary', 'tau'], 0], { canonical: false }))
     ).toBe('ok');
 
-    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value).toBe(true);
     expect(ce.expr('tau').isExtendedReal).toBe(false);
-    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0])).value).toBe(true);
 
     // The sgn fallback flows through BoxedFunction.sgn into isPositive
     expect(ce.expr(['Imaginary', 'tau']).isPositive).toBe(true);
@@ -75,10 +75,10 @@ describe('§11.2 Greater(Imaginary(tau), 0)', () => {
   it('stays undefined without the assumption', () => {
     const ce = freshEngine();
     expect(
-      ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))
+      ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value
     ).toBeUndefined();
     expect(ce.expr(['Imaginary', 'tau']).isPositive).toBeUndefined();
-    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0])).value).toBeUndefined();
   });
 });
 
@@ -95,11 +95,11 @@ describe('§11.3 Greater(Real(s), 1)', () => {
   it('returns ok', () => expect(result).toBe('ok'));
 
   it('verifies Re(s) > 1 and the implied Re(s) > 0', () => {
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 1])).value).toBe(true);
     // Bound implication: lower bound 1 entails > 0
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 0])).value).toBe(true);
     // GreaterEqual is entailed too
-    expect(ce.verify(ce.expr(['GreaterEqual', ['Real', 's'], 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['GreaterEqual', ['Real', 's'], 1])).value).toBe(true);
   });
 
   it('does not declare s real (no destructive retype)', () => {
@@ -126,14 +126,14 @@ describe('§11.4 Less(Abs(q), 1)', () => {
     expect(
       ce.assume(ce.expr(['Less', ['Abs', 'q'], 1], { canonical: false }))
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1]))).toBe(true);
-    expect(ce.verify(ce.expr(['LessEqual', ['Abs', 'q'], 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1])).value).toBe(true);
+    expect(ce.verify(ce.expr(['LessEqual', ['Abs', 'q'], 1])).value).toBe(true);
     expect(ce.expr('q').isFinite).toBe(true);
   });
 
   it('stays undefined without the assumption', () => {
     const ce = freshEngine();
-    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1])).value).toBeUndefined();
     expect(ce.expr('q').isFinite).toBeUndefined();
   });
 
@@ -143,7 +143,7 @@ describe('§11.4 Less(Abs(q), 1)', () => {
       ce.assume(ce.expr(['Greater', ['Abs', 'r'], 2], { canonical: false }))
     ).toBe('ok');
     expect(ce.expr(['Abs', 'r']).isPositive).toBe(true);
-    expect(ce.verify(ce.expr(['Greater', ['Abs', 'r'], 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Abs', 'r'], 1])).value).toBe(true);
   });
 });
 
@@ -159,13 +159,13 @@ describe('§11.5 Element(z, SetMinus(ComplexNumbers, Set(i, -i)))', () => {
         canonical: false,
       }))
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'z', SETMINUS_BRANCH_POINTS]))).toBe(
+    expect(ce.verify(ce.expr(['Element', 'z', SETMINUS_BRANCH_POINTS])).value).toBe(
       true
     );
-    expect(ce.verify(ce.expr(['Equal', 'z', 'ImaginaryUnit']))).toBe(false);
-    expect(ce.verify(ce.expr(['NotEqual', 'z', 'ImaginaryUnit']))).toBe(true);
+    expect(ce.verify(ce.expr(['Equal', 'z', 'ImaginaryUnit'])).value).toBe(false);
+    expect(ce.verify(ce.expr(['NotEqual', 'z', 'ImaginaryUnit'])).value).toBe(true);
     expect(
-      ce.verify(ce.expr(['NotEqual', 'z', ['Negate', 'ImaginaryUnit']]))
+      ce.verify(ce.expr(['NotEqual', 'z', ['Negate', 'ImaginaryUnit']])).value
     ).toBe(true);
   });
 
@@ -176,7 +176,7 @@ describe('§11.5 Element(z, SetMinus(ComplexNumbers, Set(i, -i)))', () => {
     // membership to a definitive False (§5.2.2 bug class); the query-side
     // decomposition stays three-valued.
     expect(
-      ce.verify(ce.expr(['Element', 'z', SETMINUS_BRANCH_POINTS]))
+      ce.verify(ce.expr(['Element', 'z', SETMINUS_BRANCH_POINTS])).value
     ).toBeUndefined();
   });
 
@@ -208,7 +208,7 @@ describe('§11.6 Element(z, SetMinus(ComplexNumbers, NonPositiveIntegers))', () 
         )
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['NotElement', 'z', 'NonPositiveIntegers']))).toBe(
+    expect(ce.verify(ce.expr(['NotElement', 'z', 'NonPositiveIntegers'])).value).toBe(
       true
     );
   });
@@ -218,10 +218,10 @@ describe('§11.6 Element(z, SetMinus(ComplexNumbers, NonPositiveIntegers))', () 
     expect(
       ce.assume(ce.expr(['Element', 'x', 'MyInertSet'], { canonical: false }))
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'x', 'MyInertSet']))).toBe(true);
+    expect(ce.verify(ce.expr(['Element', 'x', 'MyInertSet'])).value).toBe(true);
     // A different inert set is not entailed
     expect(
-      ce.verify(ce.expr(['Element', 'x', 'MyOtherInertSet']))
+      ce.verify(ce.expr(['Element', 'x', 'MyOtherInertSet'])).value
     ).toBeUndefined();
   });
 
@@ -232,10 +232,10 @@ describe('§11.6 Element(z, SetMinus(ComplexNumbers, NonPositiveIntegers))', () 
         ce.expr(['NotElement', 'x', 'AlgebraicNumbers'], { canonical: false })
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['NotElement', 'x', 'AlgebraicNumbers']))).toBe(
+    expect(ce.verify(ce.expr(['NotElement', 'x', 'AlgebraicNumbers'])).value).toBe(
       true
     );
-    expect(ce.verify(ce.expr(['Element', 'x', 'AlgebraicNumbers']))).toBe(false);
+    expect(ce.verify(ce.expr(['Element', 'x', 'AlgebraicNumbers'])).value).toBe(false);
   });
 });
 
@@ -254,14 +254,12 @@ describe('§11.7 And(Element(z, ComplexNumbers), NotEqual(z, 0))', () => {
         )
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'z', 'ComplexNumbers']))).toBe(true);
-    expect(ce.verify(ce.expr(['NotEqual', 'z', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Element', 'z', 'ComplexNumbers'])).value).toBe(true);
+    expect(ce.verify(ce.expr(['NotEqual', 'z', 0])).value).toBe(true);
     expect(
-      ce.verify(
-        ce.expr(
-          ['And', ['Element', 'z', 'ComplexNumbers'], ['NotEqual', 'z', 0]]
-        )
-      )
+      ce.verify(ce.expr(
+        ['And', ['Element', 'z', 'ComplexNumbers'], ['NotEqual', 'z', 0]]
+      )).value
     ).toBe(true);
     // eq() consults the stored disequality (design §5.1d)
     expect(ce.expr(['Equal', 'z', 0]).evaluate().symbol).toBe('False');
@@ -284,23 +282,19 @@ describe('§11.8 And(Greater(Re(a), 0), Greater(Re(b), 0))', () => {
       )
     ).toBe('ok');
     expect(
-      ce.verify(
-        ce.expr([
-          'And',
-          ['Greater', ['Real', 'a'], 0],
-          ['Greater', ['Real', 'b'], 0],
-        ])
-      )
+      ce.verify(ce.expr([
+        'And',
+        ['Greater', ['Real', 'a'], 0],
+        ['Greater', ['Real', 'b'], 0],
+      ])).value
     ).toBe(true);
     // ...but a conjunct about an unconstrained symbol stays undefined
     expect(
-      ce.verify(
-        ce.expr([
-          'And',
-          ['Greater', ['Real', 'a'], 0],
-          ['Greater', ['Real', 'c'], 0],
-        ])
-      )
+      ce.verify(ce.expr([
+        'And',
+        ['Greater', ['Real', 'a'], 0],
+        ['Greater', ['Real', 'c'], 0],
+      ])).value
     ).toBeUndefined();
   });
 });
@@ -314,7 +308,7 @@ describe('§11.9 negative control', () => {
   ce.assume(ce.expr(['Greater', ['Real', 's'], 1], { canonical: false }));
 
   it('verify(Re(s) > 2) is undefined — never false', () => {
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 2]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 2])).value).toBeUndefined();
   });
 
   it('a rule guarded on Re(s) > 2 does NOT fire', () => {
@@ -390,8 +384,8 @@ describe('§11.10 regression: bare-symbol behavior unchanged', () => {
     expect(ce.assume(ce.parse('x > 0'))).toBe('ok');
     expect(ce.expr('x').isPositive).toBe(true);
     expect(ce.expr('x').isExtendedReal).toBe(true);
-    expect(ce.verify(ce.expr(['Greater', 'x', 0]))).toBe(true);
-    expect(ce.verify(ce.expr(['Less', 'x', 0]))).toBe(false);
+    expect(ce.verify(ce.expr(['Greater', 'x', 0])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Less', 'x', 0])).value).toBe(false);
   });
 });
 
@@ -408,11 +402,11 @@ describe('§11.11 scope and forget', () => {
         ce.expr(['Greater', ['Imaginary', 'tau'], 0], { canonical: false })
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value).toBe(true);
     expect(ce.expr(['Imaginary', 'tau']).isPositive).toBe(true);
     ce.popScope();
     expect(
-      ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))
+      ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value
     ).toBeUndefined();
     expect(ce.expr(['Imaginary', 'tau']).isPositive).toBeUndefined();
   });
@@ -424,12 +418,12 @@ describe('§11.11 scope and forget', () => {
         ce.expr(['Greater', ['Imaginary', 'tau'], 0], { canonical: false })
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0])).value).toBe(true);
 
     ce.forget('tau');
 
-    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))).toBeUndefined();
-    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value).toBeUndefined();
+    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0])).value).toBeUndefined();
     expect(getFactIndex(ce).bySubject.get('im:tau')).toBeUndefined();
     expect(getFactIndex(ce).membership.get('tau')).toBeUndefined();
     expect(
@@ -452,20 +446,20 @@ describe('§5.2 three-valued invariant', () => {
     expect(ce.expr(['Real', 'u']).isPositive).toBeUndefined();
     expect(ce.expr(['Imaginary', 'u']).isPositive).toBeUndefined();
     expect(ce.expr(['Argument', 'u']).isPositive).toBeUndefined();
-    expect(ce.verify(ce.expr(['Greater', ['Real', 'u'], 0]))).toBeUndefined();
-    expect(ce.verify(ce.expr(['Less', ['Abs', 'u'], 1]))).toBeUndefined();
-    expect(ce.verify(ce.expr(['NotEqual', 'u', 1]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Greater', ['Real', 'u'], 0])).value).toBeUndefined();
+    expect(ce.verify(ce.expr(['Less', ['Abs', 'u'], 1])).value).toBeUndefined();
+    expect(ce.verify(ce.expr(['NotEqual', 'u', 1])).value).toBeUndefined();
   });
 
   it('returns False only on refutation (bounds contradict the query)', () => {
     const ce = freshEngine();
     ce.assume(ce.expr(['Greater', ['Real', 's'], 1], { canonical: false }));
     // Re(s) < 1 is refuted by the strict lower bound
-    expect(ce.verify(ce.expr(['Less', ['Real', 's'], 1]))).toBe(false);
-    expect(ce.verify(ce.expr(['LessEqual', ['Real', 's'], 1]))).toBe(false);
-    expect(ce.verify(ce.expr(['Less', ['Real', 's'], 0]))).toBe(false);
+    expect(ce.verify(ce.expr(['Less', ['Real', 's'], 1])).value).toBe(false);
+    expect(ce.verify(ce.expr(['LessEqual', ['Real', 's'], 1])).value).toBe(false);
+    expect(ce.verify(ce.expr(['Less', ['Real', 's'], 0])).value).toBe(false);
     // Re(s) <= 2 is not refuted (and not entailed): undefined
-    expect(ce.verify(ce.expr(['LessEqual', ['Real', 's'], 2]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['LessEqual', ['Real', 's'], 2])).value).toBeUndefined();
   });
 
   it('Abs sign never collapses to a definitive answer wrongly', () => {

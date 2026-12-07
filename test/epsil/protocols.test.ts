@@ -138,12 +138,12 @@ describe('EPSIL PROTOCOL DECLARATIONS', () => {
       )
     ).toStrictEqual([
       ['protocol-declaration-not-top-level', 'Bogus'],
-      ['type-annotation-error', 'Unknown type "Bogus"'],
+      ['type-annotation-error', 'Unknown type `Bogus`'],
     ]);
     // …the same for the other failure return, a declaration with no body.
     expect(diagnosticsOf('protocol Bogus\nlet y: Bogus = 1')).toStrictEqual([
       ['opening-bracket-expected', '{'],
-      ['type-annotation-error', 'Unknown type "Bogus"'],
+      ['type-annotation-error', 'Unknown type `Bogus`'],
     ]);
     // A SUCCESSFUL declaration still draws the protocol diagnostic.
     expect(
@@ -397,7 +397,7 @@ describe('EPSIL CONFORMANCE DECLARATIONS', () => {
       diagnosticsOf('type Foo = tuple<integer> is 1\nlet x: Foo = 1')
     ).toStrictEqual([
       ['protocol-name-expected'],
-      ['type-annotation-error', 'Unknown type "Foo"'],
+      ['type-annotation-error', 'Unknown type `Foo`'],
     ]);
   });
 
@@ -1052,7 +1052,7 @@ describe('EPSIL PROTOCOL `Self` INFERENCE', () => {
     // grammar rejects — reported on the source as written.
     expect(
       diagnosticsOf('protocol P {\n  function f(self, other) -> string\n}')[0]
-    ).toStrictEqual(['type-annotation-error', 'Unknown type "self"']);
+    ).toStrictEqual(['type-annotation-error', 'Unknown type `self`']);
   });
 
   test('a member with NO parameters is left to `protocol-self-required`', () => {
@@ -1588,6 +1588,98 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
     expect(r.value.toString()).toBe('">"');
   });
 
+  describe('a local annotated with a clause variable or `Self` (CE-2391)', () => {
+    // The body reads each clause variable as its solved value at the
+    // receiver, and `Self` as the instantiated head.
+    const SIZED = [
+      'protocol Sized { function size(self: Self) -> string }',
+      'type real is Sized { function size(self: real) -> string { "r" } }',
+      'type string is Sized { function size(self: string) -> string { "s" } }',
+    ].join('\n');
+    const run = (body: string, call: string) => {
+      const ce = new ComputeEngine();
+      const r = executeEpsil(
+        ce,
+        `${SIZED}\ntype list<T> is Sized where T is Sized { function size(self) -> string { ${body} } }\n${call}`
+      );
+      expect(r.diagnostics).toEqual([]);
+      return r.value.toString();
+    };
+
+    test.each([
+      ['let a: T = self[1]; a.size()', '[1.5, 2.5].size()', '"r"'],
+      ['let s: Self = self; s[1].size()', '[1.5, 2.5].size()', '"r"'],
+      ['let a: list<T> = self; a[1].size()', '["x"].size()', '"s"'],
+      // `T` is `integer | string`: the value keeps its grouping.
+      ['let a: T | nothing = self[2]; a.size()', '[1, "b"].size()', '"s"'],
+      ['function g(x: T) -> T { x }; g(self[1]).size()', '[1.5].size()', '"r"'],
+      // A type test reads `T` the same way.
+      ['if (self[2] is T) { "yes" } else { "no" }', '[1, "b"].size()', '"yes"'],
+      // …also in the initializer of a local that has no annotation.
+      [
+        'let ok = self[1] is T; if (ok) { "yes" } else { "no" }',
+        '[1.5].size()',
+        '"yes"',
+      ],
+      [
+        'let b = if (true) { let a: T = self[1]; a } else { self[2] }; b.size()',
+        '[1.5].size()',
+        '"r"',
+      ],
+    ])('`%s` at `%s`', (body, call, expected) => {
+      expect(run(body, call)).toBe(expected);
+    });
+
+    test('the local holds the type of the receiver`s elements', () => {
+      expect(
+        run('let a: T = self[1]; let n = a.size(); a = "x"; n', '[1, 2].size()')
+      ).toMatchInlineSnapshot(
+        `Error(ErrorCode("assignment-type-mismatch", "a", "integer", "string"))`
+      );
+    });
+
+    test('a call that stays for a symbol with no value keeps its name', () => {
+      const ce = new ComputeEngine();
+      const r = executeEpsil(
+        ce,
+        [
+          'protocol Mov { function move(self: Self, v: tuple<real, real>) -> string }',
+          'type real is Mov { function move(self: real, v: tuple<real, real>) -> string { "r" } }',
+          'type list<T> is Mov where T is Mov { function move(self, v: tuple<real, real>) -> string { let a: T = self[1]; move(a, v) } }',
+          '[1.5].move(q)',
+        ].join('\n')
+      );
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.toString()).toBe('move([1.5], q)');
+    });
+
+    test('a later redefinition of a generic alias in the annotation is read', () => {
+      const ce = new ComputeEngine();
+      const first = executeEpsil(
+        ce,
+        [
+          'type alias Wrap<U> = U',
+          SIZED,
+          'type list<T> is Sized where T is Sized { function size(self) -> string { let a: Wrap<T> = self[1]; a.size() } }',
+          '[1.5].size()',
+        ].join('\n')
+      );
+      expect(first.value.toString()).toBe('"r"');
+      executeEpsil(ce, 'type alias Wrap<U> = list<U>');
+      expect(
+        executeEpsil(ce, '[1.5].size()').value.toString()
+      ).toMatchInlineSnapshot(
+        `Error(ErrorCode("incompatible-type", "list<real>", "1.5"), "a")`
+      );
+    });
+
+    test('a clause variable shadows a type of the same name', () => {
+      expect(
+        run('let a: T = self[1]; a.size()', 'type T = string\n[1.5].size()')
+      ).toBe('"r"');
+    });
+  });
+
   test('a PROTOCOL name in type position is reported as such', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, COMPARABLE);
@@ -1603,7 +1695,7 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
         ce,
         'function g(x: Bogus) -> boolean { true }'
       ).diagnostics.map((d) => d.message)
-    ).toEqual([['type-annotation-error', 'Unknown type "Bogus"']]);
+    ).toEqual([['type-annotation-error', 'Unknown type `Bogus`']]);
   });
 });
 

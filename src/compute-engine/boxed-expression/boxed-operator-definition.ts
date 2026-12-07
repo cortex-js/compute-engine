@@ -79,6 +79,7 @@ import {
   applicable,
   capturedValueMismatchNow,
   exactArgumentSources,
+  recordsWrittenArguments,
   isUndecidedLiteralApplication,
   declarationTypedFunctionLiteral,
   withCallerCapturedCheck,
@@ -106,6 +107,7 @@ import {
   type BroadcastableSlotMask,
   marksEverySlot,
   signatureMapsEveryPositionToCells,
+  signatureTakesNoCollectionWhole,
   unwrapBroadcastableParams,
   wrapBroadcastableParams,
 } from './callback-broadcast-admission.js';
@@ -159,7 +161,6 @@ const OPERATOR_DEF_KEYS = new Set([
   'lazy',
   'scoped',
   'bindingSites',
-  'broadcastable',
   'broadcastExemptions',
   'threadsConditionals',
   'inspectsErrors',
@@ -394,9 +395,32 @@ function broadcastCellOf(t: Type | undefined): Type | undefined {
     : t;
 }
 
+/**
+ * Whether the signature `sig` keeps the parameters `from`
+ * (`parameterKey()`) for which a definition maps every operand: it has the
+ * same parameter types, or it is an overload set whose first arms have them
+ * and whose other arms take no list and no tuple whole
+ * (`signatureTakesNoCollectionWhole()`). `addSignature` puts the arms of
+ * the extended definition first: the calls that mapped still map, and a
+ * call of an added arm gets its arguments as the arm declares them. An
+ * added arm that takes a collection whole (`(list<real>) -> real`) ends
+ * the operator-wide map: it would give that arm one element at a time.
+ */
+function keepsMappedParameters(from: string, sig: Type): boolean {
+  if (parameterKey(sig) === from) return true;
+  if (typeof sig === 'string' || sig.kind !== 'intersection') return false;
+  for (let n = sig.types.length - 1; n >= 1; n--) {
+    if (!signatureTakesNoCollectionWhole(sig.types[n])) return false;
+    const arms = sig.types.slice(0, n);
+    const head: Type = n === 1 ? arms[0] : { ...sig, types: arms };
+    if (parameterKey(head) === from) return true;
+  }
+  return false;
+}
+
 /** The parameter types of the signature `sig`, written as a string: two
  * signatures with the same key have parameters of the same meaning, whatever
- * their effects and result (`_broadcastFlagDerivedFrom`). */
+ * their effects and result (`_mapsEveryOperandFrom`). */
 function parameterKey(sig: Type): string {
   if (typeof sig === 'string' || sig.kind !== 'signature')
     return typeToString(sig);
@@ -481,7 +505,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   url?: string;
   wikidata?: string;
 
-  broadcastable = false;
+  /** An application of the operator maps over every collection operand, to
+   * its cells: the operator-wide map. Derived from the signature in
+   * `_update`; see `BoxedOperatorDefinition._mapsEveryOperand`.
+   * @internal */
+  _mapsEveryOperand = false;
   broadcastExemptions: ReadonlyArray<BroadcastExemption> = [];
   threadsConditionals: boolean | number[] = false;
 
@@ -602,22 +630,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * @internal */
   _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
 
-  /** The definition sets the deprecated `broadcastable: true` flag itself
-   * (not derived from its signature). A spread of a boxed definition
-   * carries it, so a copy of a definition whose flag was derived gives no
-   * deprecation warning (`hostSetsBroadcastFlag`).
-   * @internal */
-  _broadcastFlagSet = false;
-
-  /** The parameters (`parameterKey()`) of the signature that the
-   * `broadcastable` flag of an operator with a handler was derived from
-   * (below, in `_update`), when the definition did not give the flag. A
+  /** The parameters (`parameterKey()`) of the signature for which
+   * `_mapsEveryOperand` is `true`, and `undefined` when it is `false`. A
    * spread of a boxed definition carries it: a copy or an update whose
-   * parameters differ derives the flag again, so a signature that becomes
-   * mixed maps only its declared positions. A patch that leaves the
-   * parameters alone (`pure: true`) keeps the flag.
+   * parameters differ derives `_mapsEveryOperand` again, so a signature
+   * that becomes mixed maps only its declared positions. A patch that
+   * leaves the parameters alone (`pure: true`) keeps it.
    * @internal */
-  _broadcastFlagDerivedFrom: string | undefined = undefined;
+  _mapsEveryOperandFrom: string | undefined = undefined;
 
   private _declaredSignatureMemo:
     { working: BoxedType; declared: BoxedType } | undefined = undefined;
@@ -736,7 +756,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   private setScoped(scoped: boolean | undefined): void {
     if (typeof scoped === 'function')
       throw new Error(
-        `Operator Definition "${this.name}": the 'scoped' flag is a boolean. Declare the bound variables with the operand roles "bound" and "clause" of the 'operands' handler`
+        `Operator Definition \`${this.name}\`: the \`scoped\` flag is a boolean. Declare the bound variables with the operand roles \`bound\` and \`clause\` of the \`operands\` handler`
       );
     if (scoped !== undefined) this.scoped = scoped;
   }
@@ -758,7 +778,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * the constructor), not on the prototype: the documented
    * "spread a boxed definition and override a handler" idiom
    * (`{ ...ce.lookupDefinition('At').operator, evaluate }`, see
-   * `test/compute-engine/declare-spread-override.test.ts`) copies own
+   * `test/compute-engine/binding/declare-spread-override.test.ts`) copies own
    * enumerable properties only, and it relies on the signature — the carrier
    * of both the parameter types and the effect specifier — surviving the
    * spread. */
@@ -992,14 +1012,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // wrong entry point.
       if (typeof value === 'function')
         throw new Error(
-          `The signature of "${this.name}" was set to a function. Use "_setSignature()" to compute a signature inside the write's fact-blind bracket.`
+          `The signature of \`${this.name}\` was set to a function. Use \`_setSignature()\` to compute a signature inside the write's fact-blind bracket.`
         );
       // An explicit signature: check and box the default values of its
       // parameters before it is installed.
       installParameterDefaults(
         this.engine,
         this,
-        `Operator Definition "${this.name}"`,
+        `Operator Definition \`${this.name}\``,
         value.type
       );
       this._setSignature(() => value);
@@ -1458,7 +1478,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // The same channel as a signature that does not parse: it throws.
       if (declaredTypeNamesMissing(signature.type))
         throw new Error(
-          `Operator "${name}": the signature "${signature.toString()}" is invalid: ${DECLARED_MISSING_MESSAGE}`
+          `Operator \`${name}\`: the signature \`${signature.toString()}\` is invalid: ${DECLARED_MISSING_MESSAGE}`
         );
       this._setSignature(() => signature);
     } else {
@@ -1485,7 +1505,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.examples) result.examples = this.examples;
     if (this.parameters) result.parameters = this.parameters;
     if (this.url) result.url = this.url;
-    result.broadcastable = this.broadcastable;
     result.broadcastExemptions = this.broadcastExemptions;
     result.associative = this.associative;
     result.commutative = this.commutative;
@@ -1678,7 +1697,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     const roles = handler(ops);
     if (!Array.isArray(roles))
       throw new Error(
-        `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+        `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
       );
     const fallback = this.lazy ? 'raw' : 'value';
     return ops.map((_, i) => {
@@ -1861,7 +1880,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // list of NaN cells) — is a per-cell fact. Without a lift the gate
     // answers the bare `NaN` for the whole application.
     const lifted =
-      this.broadcastable &&
+      this._mapsEveryOperand &&
       ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE));
     // The NaN policy row runs BEFORE the domain rows (the derived behavior
     // table of `docs/ERROR-MODEL.md` §4, and the runtime gate order: the
@@ -1933,7 +1952,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // never `is-nan`: a NaN element makes ONE cell NaN, not the whole
       // application, and the widening is applied per cell
       // (`widenNumericCellsWithNan`).
-      if (this.broadcastable) {
+      if (this._mapsEveryOperand) {
         const elT = broadcastCellType(opT);
         if (
           elT !== opT &&
@@ -2213,6 +2232,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this._bindsLocal = isLocalBinding(def);
 
     assertNoRemovedCompileKey(this.name, def);
+    // The key `broadcastable` was removed: the signature says which
+    // parameters map.
+    if ((def as { broadcastable?: unknown }).broadcastable !== undefined)
+      throwRemovedBroadcastFlag(this.name);
 
     if (this.engine.strict) {
       for (const key in def) {
@@ -2227,19 +2250,19 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         if (key.startsWith('_')) continue;
         if (!OPERATOR_DEF_KEYS.has(key))
           throw new Error(
-            `Operator Definition "${this.name}": unexpected key "${key}"`
+            `Operator Definition \`${this.name}\`: unexpected key \`${key}\``
           );
       }
     }
 
     if ('name' in def && def.name !== this.name)
       throw new Error(
-        `Operator Definition "${this.name}": cannot change name to "${def.name}"`
+        `Operator Definition \`${this.name}\`: cannot change name to \`${def.name}\``
       );
 
     if ('engine' in def && def.engine !== this.engine)
       throw new Error(
-        `Operator Definition "${this.name}": cannot change engine`
+        `Operator Definition \`${this.name}\`: cannot change engine`
       );
 
     this.lazy = def.lazy ?? this.lazy;
@@ -2250,7 +2273,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     if (idempotent && involution)
       throw new Error(
-        `Operator Definition "${this.name}": the 'idempotent' and 'involution' flags are mutually exclusive`
+        `Operator Definition \`${this.name}\`: the \`idempotent\` and \`involution\` flags are mutually exclusive`
       );
     this.idempotent = idempotent;
     this.involution = involution;
@@ -2269,29 +2292,24 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.url = def.url ?? this.url;
     this.wikidata = def.wikidata ?? this.wikidata;
 
-    // A flag derived from the signature (`_broadcastFlagDerivedFrom`), the
-    // one a copy carries or the one this definition derived, is not the
-    // definition's own: it is derived again at the end of `_update`, from
-    // the parameters then known. An explicit `false` wins, and so does a
-    // flag that the fields of an extension give (`_broadcastFlagGiven`, set
-    // by `extendedOperatorDefinition()` and not stored).
-    const flagGiven =
-      (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven === true;
-    const derivedFlagFrom = flagGiven
-      ? undefined
-      : ((def as { _broadcastFlagDerivedFrom?: string })
-          ._broadcastFlagDerivedFrom ?? this._broadcastFlagDerivedFrom);
-    const rederives =
-      derivedFlagFrom !== undefined && def.broadcastable !== false;
-    if (rederives) this.broadcastable = false;
-    const ownFlag = rederives ? undefined : def.broadcastable;
-    this._broadcastFlagDerivedFrom = undefined;
-    this.broadcastable = ownFlag ?? this.broadcastable;
-    if (ownFlag !== undefined) {
-      this._broadcastFlagSet =
-        ownFlag === true && hostSetsBroadcastFlag(this, def);
-      if (this._broadcastFlagSet) warnDeprecatedBroadcastFlag(this);
-    }
+    // `_mapsEveryOperand` is derived at the end of `_update`, from the
+    // parameters then known. Two inputs can decide it instead:
+    // - a clause set or a function literal states it (`mapsStated`);
+    // - a definition that maps keeps doing so while its parameters keep
+    //   their types (`mapsFrom`, `keepsMappedParameters()`): an update in
+    //   place (`pure: true`), and a spread of a boxed definition, which
+    //   carries `_mapsEveryOperandFrom` of the original. A copy or an
+    //   extension that changes the parameters is decided by its own
+    //   `broadcastable<T>` parameters.
+    const isCopy = '_mapsEveryOperandFrom' in def;
+    const mapsStated = isCopy ? undefined : def._mapsEveryOperand;
+    const mapsFrom =
+      mapsStated !== undefined
+        ? undefined
+        : isCopy
+          ? (def as { _mapsEveryOperandFrom?: string })._mapsEveryOperandFrom
+          : this._mapsEveryOperandFrom;
+    this._mapsEveryOperand = mapsStated ?? false;
     this.broadcastExemptions =
       def.broadcastExemptions ?? this.broadcastExemptions;
     this.threadsConditionals =
@@ -2309,7 +2327,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.selectsOperands && !this.lazy)
       console.assert(
         false,
-        `Operator Definition "${this.name}": 'selectsOperands' requires 'lazy'`
+        `Operator Definition \`${this.name}\`: \`selectsOperands\` requires \`lazy\``
       );
     this.evaluatesOperands = def.evaluatesOperands ?? this.evaluatesOperands;
     // A strict operator's operands are already evaluated when its handler
@@ -2317,7 +2335,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.evaluatesOperands && !this.lazy)
       console.assert(
         false,
-        `Operator Definition "${this.name}": 'evaluatesOperands' requires 'lazy'`
+        `Operator Definition \`${this.name}\`: \`evaluatesOperands\` requires \`lazy\``
       );
     this.operands = def.operands ?? this.operands;
     this.namedArgumentsRequired =
@@ -2332,7 +2350,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // combining it with the claim "no such condition exists" is contradictory.
     if (this.partiality === 'total' && this.definedWhen)
       throw new Error(
-        `Operator Definition "${this.name}": 'partiality: "total"' and 'definedWhen' are mutually exclusive — the 'definedWhen' predicate IS the partiality condition`
+        `Operator Definition \`${this.name}\`: \`partiality: "total"\` and \`definedWhen\` are mutually exclusive — the \`definedWhen\` predicate IS the partiality condition`
       );
     this.associative = def.associative ?? this.associative;
     this.commutative = def.commutative ?? this.commutative;
@@ -2349,7 +2367,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     if (this.commutativeOrder && !this.commutative)
       throw new Error(
-        `Operator Definition "${this.name}": the 'commutativeOrder' handler requires the 'commutative' flag`
+        `Operator Definition \`${this.name}\`: the \`commutativeOrder\` handler requires the \`commutative\` flag`
       );
 
     // If the lazy flag is set, the arguments are not canonicalized, so they
@@ -2359,7 +2377,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     //   (def.associative || def.commutative || def.idempotent || def.involution)
     // )
     //   throw new Error(
-    //     `Operator Definition "${name}": the 'lazy' flag is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
+    //     `Operator Definition \`${name}\`: the 'lazy' flag is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
     //   );
 
     // The library `canonical` handler of an arithmetic operator
@@ -2406,7 +2424,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       (def.associative || def.commutative || def.idempotent || def.involution)
     )
       throw new Error(
-        `Operator Definition "${this.name}": the 'canonical' handler is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
+        `Operator Definition \`${this.name}\`: the \`canonical\` handler is incompatible with the \`associative\`, \`commutative\`, \`idempotent\`, and \`involution\` flags`
       );
 
     // --- Effects (`docs/EFFECTS-MODEL.md`, "One source of truth") ----------
@@ -2451,7 +2469,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // `broadcastable<T>` validates and types its applications with its
       // WORKING signature: each parameter read as `T`. The declared
       // signature is kept for printing (`declaredSignature`), and makes the
-      // definition `broadcastable` (below). A mixed signature is the working
+      // definition map every operand (below). A mixed signature is the working
       // one, read through the per-position plan (`handlerBroadcastPlan()`).
       let split = this._standardLibrary
         ? unwrapBroadcastableParams(declaredType)
@@ -2468,7 +2486,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       installParameterDefaults(
         this.engine,
         this,
-        `Operator Definition "${this.name}"`,
+        `Operator Definition \`${this.name}\``,
         newSig.type
       );
       this._setSignature(() => newSig);
@@ -2498,7 +2516,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       if (sigEffects !== undefined) {
         if (effects.stated && !sameEffectSet(effects.effects, sigEffects))
           throw new Error(
-            `Operator Definition "${this.name}": the 'effects' field and the effects on the signature "${this.signature}" disagree`
+            `Operator Definition \`${this.name}\`: the \`effects\` field and the effects on the signature \`${this.signature}\` disagree`
           );
         effects = { stated: true, effects: sigEffects };
         declaresEffectsNow = true;
@@ -2526,7 +2544,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       if (effects.stated) {
         if (!sameEffectSet(effects.effects, legacy.effects))
           throw new Error(
-            `Operator Definition "${this.name}": the declared effects and the 'pure'/'drawsRandom' flags disagree`
+            `Operator Definition \`${this.name}\`: the declared effects and the \`pure\`/\`drawsRandom\` flags disagree`
           );
       } else effects = legacy;
     }
@@ -2599,7 +2617,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         }
         if (!Array.isArray(roles))
           throw new Error(
-            `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+            `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
           );
         probes.push(roles as ReadonlyArray<OperandRole | undefined>);
         binder ||= roles.some(
@@ -2619,7 +2637,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         const roles = handler(ops);
         if (!Array.isArray(roles))
           throw new Error(
-            `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+            `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
           );
         return operandRoleSites(roles, ops);
       };
@@ -2659,18 +2677,18 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       const resultType = functionResult(declaredType);
       if (!resultType)
         throw new Error(
-          `Operator Definition "${this.name}": a collection handler is defined, but the signature "${this.signature}" does not have a result type`
+          `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` does not have a result type`
         );
       if (!isSubtype(resultType, COLLECTION_SHAPE_TYPE))
         throw new Error(
-          `Operator Definition "${this.name}": a collection handler is defined, but the signature "${this.signature}" is not a collection type`
+          `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` is not a collection type`
         );
       if (
         isSubtype(resultType, INDEXED_COLLECTION_SHAPE_TYPE) &&
         !this.collection.at
       ) {
         throw new Error(
-          `Operator Definition "${this.name}" returns an indexed collection, but the 'at' handler is missing`
+          `Operator Definition \`${this.name}\` returns an indexed collection, but the \`at\` handler is missing`
         );
       }
       // The ARM-AWARE `at`-handler rule (§6 of the type-variables design).
@@ -2682,7 +2700,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // with one conditional handler are legal and produce no warning.
       if (this.collection.at && !couldReturnIndexedCollection(declaredType))
         throw new Error(
-          `Operator Definition "${this.name}": an 'at' handler is defined, but no arm of the signature "${this.signature}" can return an indexed collection`
+          `Operator Definition \`${this.name}\`: an \`at\` handler is defined, but no arm of the signature \`${this.signature}\` can return an indexed collection`
         );
     }
 
@@ -2980,10 +2998,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         xs: ReadonlyArray<Expression>,
         options: { numericApproximation?: boolean; expression?: Expression }
       ) =>
-        options.numericApproximation === true &&
         options.expression !== undefined &&
         isFunction(options.expression) &&
-        options.expression.nops === xs.length
+        options.expression.nops === xs.length &&
+        recordsWrittenArguments(this.engine, options.numericApproximation)
           ? exactArgumentSources(this.engine, options.expression.ops)
           : undefined;
       // The signature that the engine derived from the literal when the
@@ -3089,33 +3107,35 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     this.evaluate = evaluate;
 
-    // A standard-library definition is `broadcastable` when its declared
+    // A standard-library definition maps every operand when its declared
     // signature marks every parameter `broadcastable<T>` (`_broadcastSlots`;
     // `docs/plans/2026-11-28-binding-model-phase1-implementation.md`), and
-    // so is an operator with a handler whose every parameter is
+    // so does an operator with a handler whose every parameter is
     // `broadcastable<T>` with cells that hold no list and no tuple. Any
-    // other definition keeps its own setting: a user function, where the
-    // flag would add leaf mapping to the one-rank mapping of
-    // `broadcastable<value>`, and a mixed definition, where the flag would
-    // also map a sibling slot that binds whole (`list<number>`); its
-    // per-position plan maps the declared positions.
-    // A flag derived before is kept while the parameters keep their meaning
-    // (an effects patch, `pure: true`).
-    if (!this.broadcastable && !this._isLambda) {
-      if (this._broadcastSlots !== undefined) this.broadcastable = true;
+    // other definition does not: a function literal, where the operator-wide
+    // map would add leaf mapping to the one-rank mapping of
+    // `broadcastable<value>`, and a mixed definition, where it would also
+    // map a sibling slot that binds whole (`list<number>`); the
+    // per-position plan maps the declared positions of both.
+    // A definition that mapped before keeps doing so while its parameters
+    // keep their meaning (`mapsFrom`).
+    if (!this._mapsEveryOperand && !this._isLambda) {
+      if (this._broadcastSlots !== undefined) this._mapsEveryOperand = true;
       else if (
-        (rederives && derivedFlagFrom === parameterKey(this.signature.type)) ||
+        (mapsFrom !== undefined &&
+          keepsMappedParameters(mapsFrom, this.signature.type)) ||
         (!this._isMultiClause &&
           this.lazy !== true &&
           !this.scoped &&
           (typeof def.evaluate === 'function' ||
             typeof def.evaluateAsync === 'function') &&
           signatureMapsEveryPositionToCells(this.signature.type))
-      ) {
-        this.broadcastable = true;
-        this._broadcastFlagDerivedFrom = parameterKey(this.signature.type);
-      }
+      )
+        this._mapsEveryOperand = true;
     }
+    this._mapsEveryOperandFrom = this._mapsEveryOperand
+      ? parameterKey(this.signature.type)
+      : undefined;
 
     // An asynchronous-only operator is what the asynchronous route's held-
     // operand walk looks for; the engine records that one exists so that an
@@ -3170,7 +3190,7 @@ function legacyFlagEffects(
   if (pure === undefined && drawsRandom === undefined) return UNSTATED_EFFECTS;
   if (pure === true && drawsRandom === true)
     throw new Error(
-      `Operator Definition "${name}": the 'pure' and 'drawsRandom' flags are contradictory — a draw from the random stream is not pure`
+      `Operator Definition \`${name}\`: the \`pure\` and \`drawsRandom\` flags are contradictory — a draw from the random stream is not pure`
     );
   if (drawsRandom === true) return { stated: true, effects: ['random'] };
   if (pure === false) return { stated: true, effects: 'any' };
@@ -3255,11 +3275,11 @@ function assertArmsDistinguishableWithoutEffects(
         !sameEffectSet(arms[i].effects, arms[j].effects)
       )
         throw new Error(
-          `Operator Definition "${name}": the overload arms "${typeToString(
+          `Operator Definition \`${name}\`: the overload arms \`${typeToString(
             arms[i]
-          )}" and "${typeToString(
+          )}\` and \`${typeToString(
             arms[j]
-          )}" differ only by their effects; overload arms must be distinguishable by their argument types`
+          )}\` differ only by their effects; overload arms must be distinguishable by their argument types`
         );
 }
 
@@ -3288,12 +3308,12 @@ function normalizeInvokes(
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0)
       throw new Error(
-        `Operator Definition "${name}": the '${field}' field is keyed by operand index; "${key}" is not one`
+        `Operator Definition \`${name}\`: the \`${field}\` field is keyed by operand index; \`${key}\` is not one`
       );
     const value = invokes[index];
     if (typeof value !== 'boolean')
       throw new Error(
-        `Operator Definition "${name}": the '${field}' entry at operand ${index} must be a boolean`
+        `Operator Definition \`${name}\`: the \`${field}\` entry at operand ${index} must be a boolean`
       );
     if (value) continue;
     result[index] = false;
@@ -3322,13 +3342,13 @@ function normalizeDischarges(
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0)
       throw new Error(
-        `Operator Definition "${name}": the 'discharges' field is keyed by operand index; "${key}" is not one`
+        `Operator Definition \`${name}\`: the \`discharges\` field is keyed by operand index; \`${key}\` is not one`
       );
     const labels = normalizeEffectSet(discharges[index]);
     if (labels === undefined) continue;
     if (labels === 'any')
       throw new Error(
-        `Operator Definition "${name}": 'any' cannot be discharged at operand ${index}; a discharge set is a finite set of labels`
+        `Operator Definition \`${name}\`: \`any\` cannot be discharged at operand ${index}; a discharge set is a finite set of labels`
       );
     result[index] = labels;
     count += 1;
@@ -3352,20 +3372,20 @@ function assertValidDerivativeKey(name: string, value: unknown): void {
     // A single function literal, not in an array: the most likely mistake.
     if (value[0] === 'Function')
       throw new Error(
-        `Operator Definition "${name}": the "derivative" key is a single function literal: wrap it in an array: one literal per argument`
+        `Operator Definition \`${name}\`: the \`derivative\` key is a single function literal: wrap it in an array: one literal per argument`
       );
     const i = value.findIndex((entry) => !isLiteral(entry));
     if (i < 0) return;
     throw new Error(
-      `Operator Definition "${name}": entry ${i} of the "derivative" key is not a function literal (a ["Function", body, ...parameters] expression)`
+      `Operator Definition \`${name}\`: entry ${i} of the \`derivative\` key is not a function literal (a ["Function", body, ...parameters] expression)`
     );
   }
   if (isExpression(value) && value.operator === 'Function')
     throw new Error(
-      `Operator Definition "${name}": the "derivative" key is a single function literal: wrap it in an array: one literal per argument`
+      `Operator Definition \`${name}\`: the \`derivative\` key is a single function literal: wrap it in an array: one literal per argument`
     );
   throw new Error(
-    `Operator Definition "${name}": the "derivative" key must be a function, or an array with one function literal per argument`
+    `Operator Definition \`${name}\`: the \`derivative\` key must be a function, or an array with one function literal per argument`
   );
 }
 
@@ -3398,22 +3418,22 @@ function checkOperandRole(
     case 'opaque':
       if (lazy) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "${role.kind}" requires 'lazy'`
+        `Operator Definition \`${name}\`: the operand role \`${role.kind}\` requires \`lazy\``
       );
     case 'held':
       if (!lazy) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "held" is not valid on a 'lazy' operator, which canonicalizes none of its operands: use the role "raw"`
+        `Operator Definition \`${name}\`: the operand role \`held\` is not valid on a \`lazy\` operator, which canonicalizes none of its operands: use the role \`raw\``
       );
     case 'bound':
     case 'clause':
       if (binder) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "${role.kind}" is given for an application, but not for the operands that the engine gives the 'operands' handler when the operator is declared (zero to three \`Nothing\` operands). Give the roles of the bound variables for these operands too, so that the operator is declared as a binder`
+        `Operator Definition \`${name}\`: the operand role \`${role.kind}\` is given for an application, but not for the operands that the engine gives the \`operands\` handler when the operator is declared (zero to three \`Nothing\` operands). Give the roles of the bound variables for these operands too, so that the operator is declared as a binder`
       );
     default:
       throw new Error(
-        `Operator Definition "${name}": unknown operand role "${(role as { kind: unknown }).kind}"`
+        `Operator Definition \`${name}\`: unknown operand role \`${(role as { kind: unknown }).kind}\``
       );
   }
 }
@@ -3436,53 +3456,20 @@ function assertNoRemovedCompileKey(name: string, def: object): void {
       : undefined);
   if (key !== undefined)
     throw new Error(
-      `Operator Definition "${name}": the key "${key}" was removed in 0.194.0. A \`compile\` handler returns an expression, which the compiler lowers. See the migration note of 0.194.0 in the changelog.`
+      `Operator Definition \`${name}\`: the key \`${key}\` was removed in 0.194.0. A \`compile\` handler returns an expression, which the compiler lowers. See the migration note of 0.194.0 in the changelog.`
     );
 }
 
-/** The names of the operators that were warned that `broadcastable: true`
- * is deprecated (`warnDeprecatedBroadcastFlag`): once per name, across
- * declarations and engines. */
-const WARNED_BROADCAST_FLAG = new Set<string>();
-
 /**
- * Whether the definition `def`, being installed on `target`, sets
- * `broadcastable: true` as a host's own flag: not a standard-library
- * definition, not a user function the engine derives the flag for
- * (`_derivedBroadcastable`: a function literal or a clause set), and not a
- * copy of a boxed definition whose flag was derived (a spread of a library
- * definition or of a function literal).
+ * Refuse the key `broadcastable` of an operator definition, with either
+ * value. A parameter declared `broadcastable<T>` maps the operator over a
+ * collection argument at its own position, and a parameter of another type
+ * takes its argument whole
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 3).
  */
-function hostSetsBroadcastFlag(
-  target: _BoxedOperatorDefinition,
-  def: OperatorDefinition
-): boolean {
-  if (target._standardLibrary || target._isMultiClause) return false;
-  const d = def as OperatorDefinition & {
-    _standardLibrary?: boolean;
-    _isLambda?: boolean;
-    _isMultiClause?: boolean;
-    _broadcastFlagSet?: boolean;
-  };
-  if (d._derivedBroadcastable === true) return false;
-  if (d._standardLibrary === true || d._isLambda === true) return false;
-  if (d._isMultiClause === true) return false;
-  if (d._broadcastFlagSet === false) return false;
-  return true;
-}
-
-/**
- * Warn once per operator name that `broadcastable: true` is deprecated: a
- * parameter declared `broadcastable<T>` maps the operator over a collection
- * argument at that position (stage A of
- * `docs/plans/2026-11-28-binding-model-phase2-implementation.md`). The flag
- * keeps working: it maps every position.
- */
-function warnDeprecatedBroadcastFlag(def: _BoxedOperatorDefinition): void {
-  if (WARNED_BROADCAST_FLAG.has(def.name)) return;
-  WARNED_BROADCAST_FLAG.add(def.name);
-  console.warn(
-    `Operator definition "${def.name}": \`broadcastable: true\` is deprecated. ` +
+function throwRemovedBroadcastFlag(name: string): never {
+  throw new Error(
+    `Operator definition \`${name}\`: the key \`broadcastable\` was removed. ` +
       `Declare each parameter that maps over a collection as \`broadcastable<T>\` ` +
       `in the signature, for example "(x: broadcastable<number>) -> number".`
   );

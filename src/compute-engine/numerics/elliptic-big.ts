@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../big-decimal/index.js';
+import { sinCos } from '../../big-decimal/transcendentals.js';
 import {
   checkDeadline,
   type DeadlineFrame,
@@ -357,8 +358,10 @@ function reduceAmplitude(phi: BigDecimal, loss: Loss, prec: number): Amplitude {
   }
   const negative = r.isNegative();
   const u = r.abs();
-  if (u.lte(half.div(2, prec)))
-    return { k, negative, s: u.sin(prec), c: u.cos(prec) };
+  if (u.lte(half.div(2, prec))) {
+    const [s, c] = sinCos(u, prec);
+    return { k, negative, s, c };
+  }
   const delta = half.sub(u, prec);
   loss.digits = Math.max(loss.digits, -log10Abs(delta, prec) + 1);
   return { k, negative, s: delta.cos(prec), c: delta.abs().sin(prec) };

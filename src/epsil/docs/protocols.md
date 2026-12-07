@@ -356,9 +356,14 @@ The same rule places a value piped into such a call. With a member
 `take(self: Self, n: integer)`, a value of a conforming type is the
 receiver of the member (`s |> take(2)` is `s.take(2)`), and a value of
 another type goes where the library function takes it:
-`[1, 2, 3] |> take(2)` is `[1, 2]`, as without the protocol. A piped value
-with no declared type (an untyped parameter) is placed as the library
-function places it.
+`[1, 2, 3] |> take(2)` is `[1, 2]`, as without the protocol. A piped
+parameter with no declared type is placed by the value it receives: in
+`function f(s) { s |> map(k => k) }`, the call `f(Stack(1, []))` calls the
+member `map` of `Stack`, and `f([1, 2])` calls the library function.
+Another piped expression whose type is not known, such as `s[1]` or
+`g(s)`, is placed by its value: in
+`function f(s) { s[1] |> map(k => k) }`, the call `f([Stack(1, [])])` calls
+the member, and `f([[1, 2]])` calls the library function.
 
 Two situations take the bare name away. A definition of your own of the
 same name (a `function`, a `let`, a parameter) that is lexically visible
@@ -572,6 +577,25 @@ type list<T> is Summable where T is Summable {
 unless `string` is made `Summable` too. The conformance is recursive for
 free — `list<list<integer>>` conforms because `list<integer>` does, as the
 second call shows.
+
+In the body of a member, the type of a local or of a type test (`x is T`)
+can name a clause variable or `Self`. Each call reads them at its receiver: for a `list<list<integer>>`,
+`T` is `list<integer>` and `Self` is `list<list<integer>>`.
+
+```epsil
+protocol Describe { function describe(self: Self) -> string }
+type integer is Describe { function describe(self) -> string { "integer" } }
+
+type list<T> is Describe where T is Describe {
+  function describe(self: list<T>) -> string {
+    let first: T = self[1]
+    describe(first)
+  }
+}
+
+describe([[1, 2], [3]])
+// ➔ "integer"
+```
 
 ### No effect specifiers on a conditional member
 

@@ -45,6 +45,7 @@ import {
 } from './function-literal.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { declaredBinderNamesOf } from './binding-sites.js';
+import { isAssignedParameter } from './declared-local.js';
 import {
   isCapturedValuelessSymbol,
   isFreeSymbol,
@@ -467,6 +468,7 @@ function structureOfExpression(
       // for a free name.
       if (hasInferredType(op)) node.inferred = true;
       if (def._blockLocal === true) node.local = true;
+      else if (isAssignedParameter(def)) node.assignedParameter = true;
       if (isFreeSymbol(op)) node.free = true;
       else if (isScalarBinderVariable(op)) node.scalarBinder = true;
       const systemBinding =
@@ -635,7 +637,7 @@ export function namesBoundAt(st: OperandStructure): readonly string[] {
 /**
  * The number of descriptors `describe()` has built since the module loaded —
  * a measurement counter for the load-immune cost pins in
- * `test/compute-engine/composite-type-synthesis.test.ts` (one descriptor per
+ * `test/compute-engine/types/composite-type-synthesis.test.ts` (one descriptor per
  * operand of a derivation; a list of N tuples must cost O(N) of them, not
  * O(N) per level). Read through the module export because an ES-module
  * export cannot be spied on. Incremented only under `COUNT_STATS` (the test
@@ -1165,7 +1167,7 @@ function reportAxisMovement(
       moved.push('scratch-scopes');
     if (moved.length > 0)
       throw new Error(
-        `The type handler of "${operator}" ${PURITY_VIOLATION_MARK} ` +
+        `The type handler of \`${operator}\` ${PURITY_VIOLATION_MARK} ` +
           `(moved: ${moved.join(', ')}). A type handler must not declare, ` +
           `canonicalize, or evaluate anything.`
       );

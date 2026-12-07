@@ -1119,6 +1119,15 @@ const SOLVE_RULE_PARTS = new WeakMap<
 >();
 
 /**
+ * Whether the host added root templates to `ce.solveRules`
+ * (`hostSolveRules()`).
+ */
+export function hasHostSolveRules(ce: ComputeEngine): boolean {
+  const rules = ce.getRuleSet('solve-univariate');
+  return rules !== undefined && hostSolveRules(rules).host.rules.length > 0;
+}
+
+/**
  * The rules of the boxed rule set `rules` (the boxed `ce.solveRules`), in
  * two parts: the built-in root templates (`BUILT_IN_SOLVE_RULES`), and the
  * rules that the host added.
@@ -3491,12 +3500,19 @@ function isFiniteNumericValue(root: Expression): boolean {
  * the integer roots only, and `Solve(2x = 1, x)` was `[]`, which states that
  * there is no solution. A type inferred from the uses of a symbol with no
  * value (`n` in `k(n)`) is kept.
+ *
+ * With `withFacts` false, the type does not hold the assumptions about `x`
+ * (`assume(x > 0)` does not give `real<0<..>`).
  */
-export function unknownType(ce: ComputeEngine, x: string): Expression['type'] {
+export function unknownType(
+  ce: ComputeEngine,
+  x: string,
+  withFacts = true
+): Expression['type'] {
   const symbol = ce.symbol(x);
   if (isSymbol(symbol) && hasInferredType(symbol) && symbol.value !== undefined)
     return ce.type('unknown');
-  return typeWithFacts(symbol);
+  return withFacts ? typeWithFacts(symbol) : symbol.type;
 }
 
 /**

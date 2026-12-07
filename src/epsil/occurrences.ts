@@ -42,8 +42,9 @@ export type BinderSite = { name: string; operands: 'all' | readonly number[] };
 
 /**
  * The declaration of a name that is visible at a call, when the program
- * fixes it: a `let` or `const` statement at the top level of the program
- * that declares the name alone (not a destructuring pattern), when no other
+ * fixes it: a `let` or `const` statement, at the top level of the program or
+ * in a block or a function body, that declares the name alone (not a
+ * destructuring pattern), when no other
  * statement of the program writes or declares the name. An assignment, an
  * `+=` or another declaration of the same name anywhere in the program, also
  * in another scope, counts as such a write. `documentBindings()` gives it to
@@ -57,7 +58,10 @@ export type ProgramDeclaration = {
   annotated: boolean;
   /** The initializer of the statement, when it has one. */
   value: MathJsonExpression | undefined;
-  /** The occurrence is canonicalized before Program declarations run. */
+  /** The occurrence can be canonicalized before the statement runs: the
+   * statement is in a block or a function body, which the engine
+   * canonicalizes as a whole, or at the top level of a `Program`, whose
+   * function bodies the engine canonicalizes first. */
   boxedEarly: boolean;
 };
 
@@ -316,15 +320,10 @@ export function documentBindings(
   // literal a `let` or an assignment binds).
   const parametersOf = new Map<MathJsonExpression, Map<string, BindingGroup>>();
   const literalsOf = new Map<BindingGroup, MathJsonExpression[]>();
-  // The bindings that a `let` or `const` statement at the top level of the
-  // program makes for one name, with the statement. `writeCounts` tells how
-  // many statements of the program write or declare each name, and
-  // top-level function bodies are canonicalized before executable statements.
-  // Write counts are computed on the first read.
-  const programDeclarations = new Map<
-    BindingGroup,
-    Omit<ProgramDeclaration, 'boxedEarly'>
-  >();
+  // The bindings that a `let` or `const` statement makes for one name, with
+  // the statement. `writeCounts` tells how many statements of the program
+  // write or declare each name. Write counts are computed on the first read.
+  const programDeclarations = new Map<BindingGroup, ProgramDeclaration>();
   let writeCounts: Map<string, number> | undefined;
   const labels: {
     callee: BindingGroup | undefined;
@@ -900,19 +899,7 @@ export function documentBindings(
           scope,
           statementSpan?.[1] ?? scope.span[0]
         );
-        const target = writtenSymbol(ops[0] ?? null);
-        const group =
-          scope === root && target !== undefined
-            ? scope.bindings.get(target.name)
-            : undefined;
-        if (group !== undefined)
-          programDeclarations.set(group, {
-            constant:
-              symbol(attributeOf(node, 'constant') ?? 'Nothing') === 'True',
-            // The annotation is a direct string operand (see above).
-            annotated: ops.slice(1).some((op) => stringValue(op) !== null),
-            value: initializerOf(node) ?? undefined,
-          });
+        recordDeclaration(node, scope);
         for (let i = 1; i < ops.length; i++)
           signatureParameterNames(ops[i], initializerOf(node));
         return;
@@ -1219,10 +1206,7 @@ export function documentBindings(
                   if (declared === undefined) return undefined;
                   writeCounts ??= countWrites(ast);
                   if (writeCounts.get(name) !== 1) return undefined;
-                  return {
-                    ...declared,
-                    boxedEarly: operator(ast) === 'Program',
-                  };
+                  return declared;
                 }
               )
             : undefined;
@@ -1410,7 +1394,32 @@ export function documentBindings(
         );
         if (rules === undefined) forwardDeclarations.add(group);
       }
+      // A function body written above the statement is walked before it,
+      // and reads the declaration in `binderSites`.
+      recordDeclaration(statement, scope);
     }
+  }
+
+  /** Record the declaration that the `let` or `const` statement `node` of
+   * `scope` makes, when it declares one name alone (`ProgramDeclaration`). */
+  function recordDeclaration(node: MathJsonExpression, scope: Scope): void {
+    const target = writtenSymbol(operand(node, 1));
+    const group =
+      target !== undefined ? scope.bindings.get(target.name) : undefined;
+    if (group === undefined) return;
+    programDeclarations.set(group, {
+      constant: symbol(attributeOf(node, 'constant') ?? 'Nothing') === 'True',
+      // A direct string operand is the type annotation: the parser puts the
+      // initializer inside the trailing attributes dictionary.
+      annotated: [...operands(node)]
+        .slice(1)
+        .some((op) => stringValue(op) !== null),
+      value: initializerOf(node) ?? undefined,
+      // The engine canonicalizes a block, and so a function body, as a
+      // whole before its statements run. At the top level of a `Program`, a
+      // function body is canonicalized before the executable statements.
+      boxedEarly: scope !== root || operator(ast) === 'Program',
+    });
   }
 
   /** Under `engineRules`, the target of a write that is not a name or a

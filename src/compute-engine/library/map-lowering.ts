@@ -2,6 +2,7 @@ import { withCallableBinding } from '../boxed-expression/binders.js';
 import type {
   Expression,
   IComputeEngine as ComputeEngine,
+  Scope,
 } from '../global-types.js';
 
 import type { LoweredLevel } from './map-broadcast-shape.js';
@@ -14,9 +15,17 @@ import { mapAutoCompileRunner } from './map-auto-compile.js';
 import {
   errorValue,
   isInvalidNonCollection,
+  withErrorFrames,
 } from '../boxed-expression/error-value.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
-import { activationOnLinks } from '../boxed-expression/ambient-chain.js';
+import {
+  activationOnLinks,
+  registerCallFrame,
+} from '../boxed-expression/ambient-chain.js';
+import {
+  lazyBroadcastOrigin,
+  lazyOperatorBroadcastFrame,
+} from '../collection-utils.js';
 
 // The broadcast-shape walk moved to `map-broadcast-shape.js` (a leaf shared
 // with `map-auto-compile.js`, which cannot import this module — it is imported
@@ -162,12 +171,24 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
 
   const levels: LoweredLevel[] = [level];
   let bases: Expression[];
+  // The lazy map of an element-wise application of a user function is not
+  // fused with another level. As a source, it is a base: its cells are read
+  // through its own handlers, which give a failed cell the error of the eager
+  // loop (`lazyBroadcastCell()` in `collections.ts`), and a level of the
+  // spine is applied without them. As the drained map, it is the one level
+  // of its spine, so the base row is the row of its own sources, which those
+  // handlers read.
+  const single = lazyBroadcastOrigin(expr) !== undefined;
   for (;;) {
-    if (level.arity !== 1) {
+    if (level.arity !== 1 || single) {
       bases = [...level.sources];
       break;
     }
     const source = level.sources[0];
+    if (lazyBroadcastOrigin(source) !== undefined) {
+      bases = [source];
+      break;
+    }
     if (hasAnnotatedParams(source)) typeExprs.push(source);
     const inner = lowerLevel(source);
     if (!inner) {
@@ -185,16 +206,25 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
 }
 
 /**
- * The first `Error` value carried by a row, or `undefined` — the lowered
- * path's copy of `invoke`'s `firstErrorArg` (`function-utils.ts`), down to
- * calling `errorValue` with no frame so the bubbled error is byte-identical to
- * the unfused route's. `errorValue` short-circuits on `isValid`, so a row of
- * ordinary values costs one property read per element.
+ * The first `Error` value carried by a row of `level`, or `undefined` — the
+ * lowered path's copy of `invoke`'s `firstErrorArg` (`function-utils.ts`),
+ * down to calling `errorValue` with no frame so the bubbled error is
+ * byte-identical to the unfused route's. `errorValue` short-circuits on
+ * `isValid`, so a row of ordinary values costs one property read per element.
+ *
+ * When the level is the lazy map of an operator, the error gets the frame of
+ * the operator and of the operand of the element, as the eager loop gives it
+ * (`lazyOperatorBroadcastFrame()` in `collection-utils.ts`).
  */
-function rowError(row: ReadonlyArray<Expression>): Expression | undefined {
-  for (const x of row) {
+function rowError(
+  level: LoweredLevel,
+  row: ReadonlyArray<Expression>
+): Expression | undefined {
+  for (const [k, x] of row.entries()) {
     const err = errorValue(x);
-    if (err !== undefined) return err;
+    if (err === undefined) continue;
+    const frame = lazyOperatorBroadcastFrame(level.expr, k);
+    return frame === undefined ? err : withErrorFrames(err, [frame]);
   }
   return undefined;
 }
@@ -266,7 +296,7 @@ export function makeSpineRunner(
       // result for this level and flows on through the remaining ones, where
       // this same check passes it along — exactly what the nested general
       // iterators do.
-      let err = rowError(row);
+      let err = rowError(level, row);
       let v: Expression | undefined;
       if (err === undefined) v = runners[i]?.(row);
       if (err === undefined && v === undefined) {
@@ -285,7 +315,7 @@ export function makeSpineRunner(
           rowEvaluated = true;
           // `invoke` step 4: an argument that only became an error when
           // EVALUATED bubbles like a literal one.
-          err = rowError(row);
+          err = rowError(level, row);
           // `makeLambda` step 2: in strict mode an invalid argument declines
           // the application.
           invalidInput =
@@ -344,12 +374,29 @@ export function makeSpineRunner(
             // activation holds the values of the current iteration: the
             // chain starts at that activation when the closure's parent is
             // such a scope (`activationOnLinks`).
+            //
+            // The frame is registered as a call frame of the body scope, with
+            // no binding and no value, as the general route registers the
+            // frame of its call (`holdBodyLocals()` in `function-utils.ts`).
+            // A function literal nested in an operand has the body scope as
+            // the parent of its own scope, and its drain finds this frame on
+            // the links: the chain from it reaches the values of the
+            // enclosing call. Without the registration, the nested drain
+            // starts at the body scope itself, whose parent is the valueless
+            // scope of the enclosing literal: in
+            // `q0 ↦ Sum(Map(q1 ↦ Sum(Map(q2 ↦ Distance(q0, q2), P)), P))`
+            // `q0` had no value at the innermost level (CE-1331).
             const templateParent = level.closureScope?.parent;
             const closureParent = templateParent
               ? activationOnLinks(ce.context.lexicalScope, templateParent)
               : templateParent;
             if (closureParent) {
-              ce.pushScope({ parent: closureParent, bindings: new Map() });
+              const frame: Scope = {
+                parent: closureParent,
+                bindings: new Map(),
+              };
+              registerCallFrame(frame, level.closureScope!, new Map());
+              ce.pushScope(frame);
               try {
                 v = (
                   level.application === undefined

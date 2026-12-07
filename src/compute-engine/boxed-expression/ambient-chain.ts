@@ -14,6 +14,39 @@ const activatedTemplates = new WeakSet<Scope>();
 // its value in this evaluation of the node.
 const activationValues = new WeakMap<Scope, Map<object, unknown>>();
 
+// The contained runs (`contained-writes.ts`) that were in progress when
+// each activation was made, by its values: the run that made it is one of
+// them (the runs of several engines can be in progress at once, across the
+// waits of their asynchronous routes). An activation made outside every
+// contained run has no entry. The values that a later activation shares
+// (`scopeWithoutBindings()`) keep their entry, and a copy of them
+// (`renewIterationActivation()`) gets the entry of the values it copies.
+const activationRuns = new WeakMap<Map<object, unknown>, readonly object[]>();
+
+// The contained runs in progress, of every engine, in the order they started.
+const runsInProgress: object[] = [];
+
+/** Record that the contained run `run` starts: the activations made until
+ * `endActivationRun(run)` are made in it. */
+export function beginActivationRun(run: object): void {
+  runsInProgress.push(run);
+}
+
+/** Record that the contained run `run` ends. */
+export function endActivationRun(run: object): void {
+  const i = runsInProgress.lastIndexOf(run);
+  if (i >= 0) runsInProgress.splice(i, 1);
+}
+
+/** True when the contained run `run` was in progress when the activation
+ * whose values are `values` was made. */
+export function activationMadeIn(
+  values: Map<object, unknown>,
+  run: object
+): boolean {
+  return activationRuns.get(values)?.includes(run) === true;
+}
+
 // A static definition of a scope that has had an activation: its value is
 // read and written in an activation (`activationRecordOf()`). A field of the
 // definition, not a side table: it is read at each read of a value.
@@ -38,9 +71,11 @@ function registerScopeActivation(
   }
   if (values === undefined) return;
   activationValues.set(scope, values);
-  if (!known)
-    for (const def of values.keys())
-      (def as ActivatedDefinition)._activated = true;
+  if (known) return;
+  if (runsInProgress.length > 0)
+    activationRuns.set(values, runsInProgress.slice());
+  for (const def of values.keys())
+    (def as ActivatedDefinition)._activated = true;
 }
 
 // The body scope of the function literal that each call frame applies
@@ -233,8 +268,31 @@ export function renewIterationActivation(
   const binding = template.bindings.get(name) as { value?: object } | undefined;
   if (binding?.value === undefined || !values.has(binding.value)) return;
   const fresh: Scope = { ...scope, bindings: new Map(scope.bindings) };
-  registerScopeActivation(fresh, template, new Map(values), true);
+  const copy = new Map(values);
+  registerScopeActivation(fresh, template, copy, true);
+  const runs = activationRuns.get(values);
+  if (runs !== undefined) activationRuns.set(copy, runs);
   return fresh;
+}
+
+/**
+ * The scope `scope` without its bindings of `names`, with the same parent.
+ * When `scope` is an activation, the result is an activation of the same
+ * template that shares its values: a write of another local of `scope` in
+ * the result is a write in `scope`. A name of `names` then resolves in the
+ * parents of `scope`, for a read and for a write by name (`Assign`).
+ */
+export function scopeWithoutBindings(
+  scope: Scope,
+  names: Iterable<string>
+): Scope {
+  const bindings = new Map(scope.bindings);
+  for (const name of names) bindings.delete(name);
+  const result: Scope = { ...scope, bindings };
+  const values = activationValues.get(scope);
+  if (values !== undefined)
+    registerScopeActivation(result, scopeTemplates.get(scope), values, true);
+  return result;
 }
 
 /**

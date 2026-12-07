@@ -26,6 +26,12 @@ const STYLE_OPTIONS: Record<string, readonly string[]> = {
   powerStyle: ['root', 'solidus', 'quotient'],
   numericSetStyle: ['compact', 'regular', 'interval', 'set-builder'],
   indexStyle: ['subscript', 'bracket'],
+  absoluteValueStyle: ['left-right', 'lvert', 'bar'],
+  differentialSpaceStyle: ['thin-space', 'none'],
+  openIntervalStyle: ['parentheses', 'reversed-brackets'],
+  inequalityStyle: ['le', 'leqslant'],
+  emptySetStyle: ['emptyset', 'varnothing'],
+  impliesStyle: ['implies', 'Rightarrow'],
 };
 
 /**
@@ -40,10 +46,10 @@ export function validateStyleOptions(options: object): void {
     if (typeof value !== 'string') continue;
     if (!STYLE_OPTIONS[key].includes(value))
       throw new Error(
-        `Invalid value "${value}" for the LaTeX serialization option "${key}". Expected a function, or one of: ${STYLE_OPTIONS[
+        `Invalid value \`"${value}"\` for the LaTeX serialization option \`${key}\`. Expected a function, or one of: ${STYLE_OPTIONS[
           key
         ]
-          .map((x) => `"${x}"`)
+          .map((x) => `\`"${x}"\``)
           .join(', ')}`
       );
   }

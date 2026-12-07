@@ -13,6 +13,7 @@ import {
   isSymbol,
   isFunction,
   isDictionary,
+  isNumber,
 } from '../boxed-expression/type-guards.js';
 import {
   isTimeoutCancellation,
@@ -51,9 +52,32 @@ import { userFunctionLiteral } from './user-function-literal.js';
  *
  * Sized against the steps of the symbolic resolutions in the
  * compile-integrate suite and the Rubi benchmark, with headroom, so no
- * integral that legitimately closes is pushed onto the numeric path.
+ * integral that legitimately closes is pushed onto the numeric path. An
+ * integrand that calls a user function or splits into cases has the smaller
+ * budget {@link GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS}, which does push some
+ * closed forms onto the numeric path.
  */
 const ANTIDERIVATIVE_ATTEMPT_STEPS = 300_000;
+
+/**
+ * The step budget of one attempt whose integrand calls a user function or
+ * splits into cases (`guardedIntegrand()`). Compiled code only: the
+ * interpreter's `Integrate` keeps its own budget.
+ *
+ * Measured on the integrals of the compilation tests and on common
+ * integrands written as a user function. With the full budget, a search
+ * that finds a closed form for such an integrand spends 2 to 37 steps
+ * (`x sin x`: 2, `x eˣ cos 2x`: 13, `arctan x`: 37), and a search that
+ * finds none spends 34 to 5,553 steps and up to one second (the Tycho rows
+ * of CE-1944). The cost of a step is not the same for all searches: a
+ * search with the bodies of user functions expanded spends 2 to 5 ms per
+ * step. With 20 steps, the first compilation of the CE-1944 rows costs 2 to
+ * 3 times that of the same integral written as `NIntegrate`; with 40 steps,
+ * 2.5 to 3.7 times. An integral whose closed form needs more steps compiles
+ * to quadrature, which gives the same value within the precision of the
+ * target.
+ */
+const GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS = 20;
 
 /** The wall-clock guard of all the attempts of one compilation. An attempt
  *  that spends its time in code that does not count steps (a polynomial
@@ -105,8 +129,9 @@ const antiderivativeBudgets = {
   /** Remaining wall-clock guard of the current compilation — see
    *  {@link ANTIDERIVATIVE_COMPILATION_HANG_MS}. */
   hangMsLeft: ANTIDERIVATIVE_COMPILATION_HANG_MS,
-  /** The per-attempt budget in force: the constant above, unless a test
-   *  shortened it with {@link setAntiderivativeAttemptBudgetForTesting}. */
+  /** The per-attempt budget of an integral that `guardedIntegrand()` does
+   *  not select. An integral that it selects gets the smaller of this
+   *  budget and {@link GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS}. */
   attemptSteps: ANTIDERIVATIVE_ATTEMPT_STEPS,
   /** Remaining shared antiderivative budget for the current compilation —
    *  see {@link ANTIDERIVATIVE_COMPILATION_STEPS}. */
@@ -354,6 +379,68 @@ function shadowedOperandSymbols(
   };
   args.forEach(visit);
   return result;
+}
+
+/**
+ * Whether the antiderivative attempt of an integral gets the smaller budget
+ * {@link GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS}: its integrand calls a user
+ * function or holds a head that splits it into cases (`If`, `Which`,
+ * `ElementMax`, `ElementMin`) or a `Sum` with a bound that is not a number.
+ *
+ * Such a search rarely finds a closed form, and each of its steps is slow:
+ * it expands the body of each user function, integrates by parts with a
+ * factor that has a case split, or simplifies the body of a `Sum` that it
+ * cannot expand. The search failed on each of these integrals of the Tycho
+ * corpus (CE-1944), after up to one second.
+ *
+ * A name is a user function when the engine keeps a function literal for
+ * it, as {@link userFunctionLiteral} reads it: a function defined by a
+ * lambda, or a symbol that holds a `Function` value. The name counts as the
+ * head of a call and as a symbol operand (`Integrate(f, …)`). The lookup
+ * repeats the one of `userFunctionLiteral()` and does not call it, because
+ * that function throws when a captured symbol changed type, and the choice
+ * of a budget must not end the compilation.
+ */
+function guardedIntegrand(
+  engine: ComputeEngine,
+  integrand: Expression
+): boolean {
+  const isUserFunction = (name: string): boolean => {
+    const def = engine.lookupDefinition(name);
+    if (def === undefined) return false;
+    if (isOperatorDef(def)) {
+      const literal = (def.operator as { _lambdaLiteral?: Expression })
+        ._lambdaLiteral;
+      if (literal !== undefined && isFunction(literal, 'Function')) return true;
+    }
+    return isFunction(engine._getSymbolValue(name), 'Function');
+  };
+  const visit = (e: Expression): boolean => {
+    if (isSymbol(e)) return isUserFunction(e.symbol);
+    if (!isFunction(e)) return false;
+    const op = e.operator;
+    if (
+      op === 'If' ||
+      op === 'Which' ||
+      op === 'ElementMax' ||
+      op === 'ElementMin' ||
+      isUserFunction(op)
+    )
+      return true;
+    if (
+      op === 'Sum' &&
+      e.ops
+        .slice(1)
+        .some(
+          (limits) =>
+            isFunction(limits, 'Limits') &&
+            limits.ops.slice(1).some((bound) => !isNumber(bound))
+        )
+    )
+      return true;
+    return e.ops.some(visit);
+  };
+  return visit(integrand);
 }
 
 /** The names that a fold must not read the value of
@@ -642,10 +729,15 @@ export function closedFormIntegral(
       return undefined;
   }
 
-  const grantedSteps = Math.min(
-    antiderivativeBudgets.attemptSteps,
-    antiderivativeBudgets.stepsLeft
-  );
+  // The full budget of this attempt: smaller for an integrand that calls a
+  // user function or splits into cases (`guardedIntegrand`).
+  const attemptSteps = guardedIntegrand(engine, args[0])
+    ? Math.min(
+        GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS,
+        antiderivativeBudgets.attemptSteps
+      )
+    : antiderivativeBudgets.attemptSteps;
+  const grantedSteps = Math.min(attemptSteps, antiderivativeBudgets.stepsLeft);
   antiderivativeBudgets.attemptCount += 1;
   // The budget object of this attempt's span, read inside the span: after
   // the attempt, `left` tells how many steps it spent and whether it ran
@@ -767,11 +859,7 @@ export function closedFormIntegral(
     ownsDeadline &&
     budgets.every((b) => b.left >= 0) &&
     elapsedMs < 0.5 * grantedMs;
-  if (
-    !usable &&
-    (completed ||
-      (ranOut && grantedSteps === antiderivativeBudgets.attemptSteps))
-  ) {
+  if (!usable && (completed || (ranOut && grantedSteps === attemptSteps))) {
     const stamp = antiderivativeStateStamp(engine);
     let record = failedAntiderivatives.get(engine);
     const provider = engine._integrationProvider;

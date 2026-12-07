@@ -102,7 +102,7 @@ describe('345 a Power base is bracketed by precedence, not a fixed head list', (
     expect(ce.parse('\\sin(x)^2').latex).toBe('\\sin(x)^2');
     expect(ce.parse('\\Gamma(x)^2').latex).toBe('\\Gamma(x)^2');
     expect(ce.parse('\\binom{n}{k}^2').latex).toBe('\\binom{n}{k}^2');
-    expect(ce.parse('\\vert x\\vert^2').latex).toBe('\\vert x\\vert^2');
+    expect(ce.parse('\\left|x\\right|^2').latex).toBe('\\left|x\\right|^2');
     expect(ce.parse('x_1^2').latex).toBe('x_1^2');
     expect(ce.parse('e^x').latex).toBe('\\exponentialE^{x}');
     expect(ce.parse('(x+1)^2').latex).toBe('(x+1)^2');
@@ -151,7 +151,7 @@ describe('345 the precedence rule in wrapShort also reaches its other callers', 
   // form `\frac{d}{dx}\frac{x}{y}+1` re-parsed as `D(x/y + 1)`.
   test('D of a fraction uses the folded-numerator form and round-trips', () => {
     const d = ce.box(['D', ['Divide', 'x', 'y'], 'x']);
-    expect(d.latex).toBe('\\frac{\\mathrm{d}(\\frac{x}{y})}{\\mathrm{d}x}');
+    expect(d.latex).toBe('\\frac{\\partial (\\frac{x}{y})}{\\partial x}');
     const sum = ce.box(['Add', ['D', ['Divide', 'x', 'y'], 'x'], 1]);
     expect(ce.parse(sum.latex).isSame(sum)).toBe(true);
   });

@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 752 functions and constants of the standard library, by category.
+The 763 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -24,8 +24,8 @@ To search the library by concept rather than by name, use
 
 - [Core](#core) — 120 definitions · [full reference](/epsil/reference/core/)
 - [Control structures](#control-structures) — 16 definitions · [full reference](/epsil/reference/control-structures/)
-- [Logic](#logic) — 27 definitions · [full reference](/epsil/reference/logic/)
-- [Collections](#collections) — 127 definitions · [full reference](/epsil/reference/collections/)
+- [Logic](#logic) — 28 definitions · [full reference](/epsil/reference/logic/)
+- [Collections](#collections) — 129 definitions · [full reference](/epsil/reference/collections/)
 - [Colors](#colors) — 23 definitions · [full reference](/epsil/reference/colors/)
 - [Regular expressions](#regular-expressions) — 4 definitions · [full reference](/epsil/reference/regexp/)
 - [Relations](#relations) — 30 definitions · [full reference](/epsil/reference/relop/)
@@ -33,11 +33,11 @@ To search the library by concept rather than by name, use
 - [Fractals](#fractals) — 2 definitions · [full reference](/epsil/reference/fractals/)
 - [Trigonometry](#trigonometry) — 42 definitions · [full reference](/epsil/reference/trigonometry/)
 - [Calculus](#calculus) — 24 definitions · [full reference](/epsil/reference/calculus/)
-- [Polynomials](#polynomials) — 20 definitions · [full reference](/epsil/reference/polynomials/)
+- [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
 - [Number theory](#number-theory) — 70 definitions · [full reference](/epsil/reference/number-theory/)
-- [Special functions](#special-functions) — 24 definitions · [full reference](/epsil/reference/special-functions/)
-- [Linear algebra](#linear-algebra) — 46 definitions · [full reference](/epsil/reference/linear-algebra/)
+- [Special functions](#special-functions) — 25 definitions · [full reference](/epsil/reference/special-functions/)
+- [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
 - [Units](#units) — 7 definitions · [full reference](/epsil/reference/units/)
 - [Physics](#physics) — 11 definitions · [full reference](/epsil/reference/physics/)
@@ -137,7 +137,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `simplify` | `Simplify` | `(any, assumptions: any?) -> expression` | Simplify(expr): simplify an expression. |
 | `solve` | `Solve` | `(any, any*) -> list` | Solve(equation, unknown): the list of solutions of an equation for the unknown. |
 | — | `Spread` | `(any) -> unknown` | Spread(t): splice the elements of the tuple `t` into the enclosing argument list (Epsil surface syntax: `f(...t)`). |
-| — | `String` | `(any*) -> string` | A string created by joining its arguments. |
+| — | `String` | `(broadcastable<any>*) -> string` | A string created by joining its arguments. |
 | `stringCompare` | `StringCompare` | `(character \| string, character \| string) -> integer` | StringCompare(a, b): -1 when `a` sorts before `b`, 0 when they are equal, 1 when `a` sorts after `b`. |
 | `stringFrom` | `StringFrom` | `(any, format: string?) -> string` | StringFrom(value, format?): create a string from `value`. |
 | `stringJoin` | `StringJoin` | `(collection<character \| string>, separator: (character \| string)?) -> string` | StringJoin(xs): join the elements of the finite collection `xs` (strings or characters) into a string. |
@@ -146,7 +146,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `stringSplit` | `StringSplit` | `((character \| string, (character \| string)?) -> list<string>) & ((character \| string, regexp) -> list<string>)` | StringSplit(s): split a string on runs of whitespace (the Unicode White_Space code points), dropping empty parts. |
 | — | `Subscript` | `(collection<any>, any) -> any` | Subscript notation for indexing or compound symbols. |
 | — | `Subtype` | `(subtype: string \| type, supertype: string \| type) -> boolean` | True iff the FIRST operand is a subtype of the second — `Subtype("integer", "number")` is `True`, `Subtype("number", "integer")` is `False`. |
-| `symbol` | `Symbol` | `function` | Construct a new symbol with a name formed by concatenating the arguments |
+| `symbol` | `Symbol` | `(broadcastable<any>*) -> unknown` | Construct a new symbol with a name formed by concatenating the arguments |
 | `tail` | `Tail` | `(any) -> collection` | Return the tail of an expression, the operands of the expression |
 | — | `Text` | `(any*) -> string` | A sequence of strings, annotated expressions and other Text expressions |
 | `timing` | `Timing` | `(value, repeat: integer?) -> tuple<number, value>` | `timing(expr)` evaluates `expr` and returns a pair: the time the evaluation took, in microseconds, then the value; read them as `timing(expr)[1]` and `timing(expr)[2]`. |
@@ -208,6 +208,7 @@ The [Logic reference](/epsil/reference/logic/) has the full description and the 
 | `implies` | `Implies` | `(antecedent: broadcastable<boolean>, consequent: broadcastable<boolean>) -> boolean` | Logical implication: false only when the antecedent is true and the consequent is false. |
 | `isSatisfiable` | `IsSatisfiable` | `(boolean) -> boolean` | Return `True` when some assignment of truth values to the variables of a boolean expression makes it true, `False` otherwise. |
 | `isTautology` | `IsTautology` | `(boolean) -> boolean` | Return `True` when a boolean expression is true for every assignment of truth values to its variables, `False` otherwise. |
+| `isTrue` | `IsTrue` | `(any) -> boolean` | Return True if the argument evaluates to True, and False otherwise. |
 | `kroneckerDelta` | `KroneckerDelta` | `(value+) -> integer` | Return 1 if the arguments are equal, 0 otherwise. |
 | `minimalCNF` | `MinimalCNF` | `(boolean) -> boolean` | Return a minimal conjunctive normal form (CNF) of a boolean expression: an AND of ORs of its prime implicates with the fewest clauses (for a large expression, the search for the fewest can stop at a budget and give a few more). |
 | `minimalDNF` | `MinimalDNF` | `(boolean) -> boolean` | Return a minimal disjunctive normal form (DNF) of a boolean expression: an OR of ANDs of its prime implicants with the fewest terms (for a large expression, the search for the fewest can stop at a budget and give a few more). |
@@ -290,6 +291,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `listFrom` | `ListFrom` | `(value*) -> list` | Create a list from the elements of a collection. |
 | — | `ListJoin` | `(collection<any>*) -> list` | Join the elements of some collections into a list. |
 | `map` | `Map` | `(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U` | Return the collection where each element has been transformed by the mapping function. |
+| `matrixSpace` | `MatrixSpace` | `(set<number>, integer<1..>, integer<1..>) -> set` | The set of the matrices with `m` rows and `n` columns whose entries are elements of a number set. |
 | `maxBy` | `MaxBy` | `(xs: collection<T>, key: (T) any -> unknown) -> value where T` | Return the element of the collection that maximizes the given key function. |
 | — | `MemberCall` | `(receiver: any, member: string, arguments: any*) -> unknown` | Call the member `name` of a value with the value as its first argument: `c.area(2)` in Epsil. |
 | `minBy` | `MinBy` | `(xs: collection<T>, key: (T) any -> unknown) -> value where T` | Return the element of the collection that minimizes the given key function. |
@@ -325,7 +327,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `realNumbers` | `RealNumbers` | constant `set<real>` | The set of all finite real numbers. |
 | `reduce` | `Reduce` | `(xs: collection<T>, reducer: (unknown, T) any -> unknown, initial: value?) -> value where T` | Reduce (fold) a collection to a single value by repeatedly applying a binary function, with an optional initial value. |
 | `repeat` | `Repeat` | `(value: any, count: integer?) -> list` | Produce a sequence by repeating a single value. |
-| `replaceAt` | `ReplaceAt` | `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)` | Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`. |
+| `replaceAt` | `ReplaceAt` | `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)` | Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`. |
 | `residueClass` | `ResidueClass` | `(k: any, n: any) -> residue` | An element of ℤ/nℤ: the class of the integer `k` modulo `n`. |
 | `rest` | `Rest` | `((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)` | Return the collection without the first element. |
 | `reverse` | `Reverse` | `((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)` | Reverse the order of the elements of an indexed collection. |
@@ -358,6 +360,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `union` | `Union` | `(any+) -> set` | Return the union of two or more collections as a set. |
 | `unique` | `Unique` | `((xs: T) -> T where T: string) & ((xs: T, test: (character, character) any -> boolean) -> T where T: string) & ((xs: collection<T>) -> list<T> where T: any) & ((xs: collection<T>, test: (T, T) any -> boolean) -> list<T> where T: any)` | Return a list of the unique elements of the collection. |
 | `values` | `Values` | `(dictionary<any>) -> list` | Return a list of the values of a dictionary. |
+| `vectorSpace` | `VectorSpace` | `(set<number>, integer<1..>) -> set` | The set of the vectors with `n` entries that are elements of a number set. |
 | `zip` | `Zip` | `(indexed_collection<any>+) -> list` | Combine multiple collections element-wise into a list of tuples. |
 
 ## Colors
@@ -411,17 +414,17 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `ApproxEqual` | `(any, any*) -> boolean` | Approximately-equal relation. |
 | — | `ApproxNotEqual` | `(any, any*) -> boolean` | Approximately-not-equal relation. |
 | `congruent` | `Congruent` | `(number, number, modulo: number) -> boolean` | Indicate that two expressions are congruent modulo a number |
-| — | `Equal` | `(any, any) -> boolean` | Equality comparison (equal to). |
-| — | `Greater` | `(any, any*) -> boolean` | Greater-than comparison (strictly greater than). |
-| — | `GreaterEqual` | `(any, any*) -> boolean` | Greater-than-or-equal comparison (greater than or equal to). |
+| — | `Equal` | `(broadcastable<any>, broadcastable<any>) -> boolean` | Equality comparison (equal to). |
+| — | `Greater` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than comparison (strictly greater than). |
+| — | `GreaterEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than-or-equal comparison (greater than or equal to). |
 | `identicallyEqual` | `IdenticallyEqual` | `(any, any) -> boolean` | Identity comparison (`\equiv`). |
-| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality |
-| — | `Less` | `(any, any*) -> boolean` | Less-than comparison (strictly less than). |
-| — | `LessEqual` | `(any, any*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
+| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality The operands are compared as written: they are not evaluated, so `isSame(1 + 1, 2)` is False. |
+| — | `Less` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than comparison (strictly less than). |
+| — | `LessEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
 | — | `NotApprox` | `(any, any*) -> boolean` | Negated approximate-equality relation (not approximately equal). |
 | — | `NotApproxEqual` | `(any*) -> unknown` | Negated approximately-equal relation. |
 | — | `NotApproxNotEqual` | `(any, any*) -> boolean` | Negated approximately-not-equal relation. |
-| — | `NotEqual` | `(any, any*) -> boolean` | Inequality comparison (not equal to). |
+| — | `NotEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Inequality comparison (not equal to). |
 | — | `NotGreater` | `(any, any*) -> boolean` | Negated greater-than relation (not greater than). |
 | — | `NotGreaterNotEqual` | `(any, any*) -> boolean` | Neither greater than nor equal to. |
 | — | `NotLess` | `(any, any*) -> boolean` | Negated less-than relation (not less than). |
@@ -446,7 +449,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 |:------|:---------|:----------|:--------|
 | `abs` | `Abs` | `(broadcastable<complex \| infinity \| quantity>) -> number` | Absolute value (magnitude) of a number. |
 | `absArg` | `AbsArg` | `(broadcastable<complex \| infinity>) -> tuple<+oo \| real, real>` | Tuple of magnitude and argument of a complex number. |
-| — | `Add` | `(value+) -> value` | Sum of two or more values. |
+| — | `Add` | `(broadcastable<value>+) -> value` | Sum of two or more values. |
 | `airyAi` | `AiryAi` | `(broadcastable<complex \| infinity>) -> number` | Airy function of the first kind |
 | `airyAiPrime` | `AiryAiPrime` | `(broadcastable<complex \| infinity>) -> number` | Derivative of the Airy function of the first kind |
 | `airyBi` | `AiryBi` | `(broadcastable<complex \| infinity>) -> number` | Airy function of the second kind |
@@ -460,12 +463,12 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `beta` | `Beta` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>, broadcastable<complex \| infinity>?, broadcastable<complex \| infinity>?) -> number` | Euler beta function |
 | `catalanConstant` | `CatalanConstant` | constant `real<0.915965594177219..0.9159655941772191>` = `0.915965594177219015055` | Catalan's constant G ≈ 0.9160. |
 | `ceil` | `Ceil` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number up to the next largest integer, or with a step to the least multiple of the step that is at least the number. |
-| `chop` | `Chop` | `(x: T, tolerance: real<0..>?) -> T where T: number` | Replace tiny numeric values with zero. |
+| `chop` | `Chop` | `(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number` | Replace tiny numeric values with zero. |
 | `clamp` | `Clamp` | `(x: broadcastable<real \| signed_infinity>, lower: broadcastable<real \| signed_infinity>, upper: broadcastable<real \| signed_infinity>) -> real \| signed_infinity` | Clamp a value to the range [lo, hi] = min(max(x, lo), hi). |
 | `complex` | `Complex` | `(real: number, imaginary: number) -> complex` | Construct a complex number from real and imaginary parts. |
 | `complexInfinity` | `ComplexInfinity` | constant `number` = `~oo` | Complex infinity, a single unsigned infinity in the complex plane. |
 | `complexRoots` | `ComplexRoots` | `(broadcastable<complex>, broadcastable<integer>) -> list<number>` | All n-th complex roots of a number. |
-| `conjugate` | `Conjugate` | `(T) -> T where T: number` | Complex conjugate of a number, or the pointwise conjugate of a function. |
+| `conjugate` | `Conjugate` | `(broadcastable<T>) -> T where T: number` | Complex conjugate of a number, or the pointwise conjugate of a function. |
 | — | `ContinuationPlaceholder` | constant `unknown` | This symbol indicates that some elements in a collection have been omitted, for example in a long list of numbers, or in an infinite set |
 | `denominator` | `Denominator` | `(broadcastable<number>) -> nothing \| number` | Denominator of an expression |
 | `digamma` | `Digamma` | `(broadcastable<complex \| infinity>) -> number` | Digamma function, the logarithmic derivative of the gamma function |
@@ -533,7 +536,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `rationalize` | `Rationalize` | `(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational` | Approximate a real number by a rational. |
 | `re` | `Re` | `(broadcastable<complex \| infinity>) -> number` | `re` is an alias for `real`, which is the preferred name. |
 | `real` | `Real` | `(broadcastable<complex \| infinity>) -> number` | Real part of a complex number. |
-| `remainder` | `Remainder` | `(T, T) -> T where T: number` | IEEE remainder: the signed remainder after dividing x by y, with the quotient rounded to the nearest integer (ties round toward +Infinity, matching JavaScript `Math.round`) |
+| `remainder` | `Remainder` | `(broadcastable<T>, broadcastable<T>) -> T where T: number` | IEEE remainder: the signed remainder after dividing x by y, with the quotient rounded to the nearest integer (ties round toward +Infinity, matching JavaScript `Math.round`) |
 | `root` | `Root` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>) -> number` | n-th root of a value. |
 | `round` | `Round` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number to the nearest integer, or with a step to the nearest multiple of the step. |
 | `sign` | `Sign` | `(broadcastable<complex \| signed_infinity \| ~oo>) -> complex` | Sign of a number: -1, 0, or 1 for a real; `z/\|z\|`, the point of the unit circle in its direction, for a complex `z`. |
@@ -654,6 +657,10 @@ The [Polynomials reference](/epsil/reference/polynomials/) has the full descript
 | `expandAll` | `ExpandAll` | `(value) -> value` | Recursively expand out products and positive integer powers, including those in the arguments of other functions. |
 | `factor` | `Factor` | `(expr: value, variable: symbol?, generator: value?) -> value` | Factor a polynomial expression into a product of irreducible factors. |
 | `groebnerBasis` | `GroebnerBasis` | `(polynomials: value, variables: value, options: value?) -> list` | Return the reduced Gröbner basis of the ideal generated by a list of polynomials, as a list of polynomials sorted by decreasing leading monomial. |
+| `isCollected` | `IsCollected` | `(any) -> boolean` | True if the expression, as written, has no like terms to collect: no two terms of a sum with the same monomial part (`2x + 3x`, `ab + ba`), no term that repeats a factor (`x·x`) or has two number factors (`2·3x`), and no term `0`, factor… |
+| `isExpanded` | `IsExpanded` | `(any) -> boolean` | True if the expression, as written, is a collected sum in which no product has a sum as a factor and no sum is raised to an integer power other than -1: `a^2 + 2ab + b^2`, not `(a + b)^2` or `2(x + 1)`. |
+| `isFactored` | `IsFactored` | `(any) -> boolean` | True if the expression, as written, is a product of factors irreducible over the rationals, with no integer content left in a factor and like factors written as one power: `(x - 1)(x + 1)` and `2(3x + 2)`, not `x^2 - 1`, `6x + 4` or… |
+| `isLowestTerms` | `IsLowestTerms` | `(any) -> boolean` | True if no fraction in the expression, as written, has a numerator and a denominator whose integer coefficients have a common factor: `2/4` and `2x/4` are not in lowest terms. |
 | `partialFraction` | `PartialFraction` | `(expr: value, variable: symbol?) -> value` | Decompose a rational expression into partial fractions. |
 | `piecewiseExpand` | `PiecewiseExpand` | `(value) -> value` | `piecewiseExpand(expr)` rewrites `abs`, `sign`, `min`, `max` and `heaviside`, wherever they occur in `expr`, into a conditional value `Which(c1, v1, …, True, vd)`. |
 | `polynomial` | `Polynomial` | `(coefficients: list<value>, variable: symbol) -> value` | Construct a polynomial from a list of coefficients (highest to lowest degree) and a variable. |
@@ -707,7 +714,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `eulerE` | `EulerE` | `(n: broadcastable<integer>, x: broadcastable<number>?) -> number` | Return the nth Euler number Eₙ (1, 0, -1, 0, 5, 0, -61, …) for `eulerE(n)`, or the Euler polynomial Eₙ(x) for `eulerE(n, x)`. |
 | `eulerPhi` | `EulerPhi` | `(broadcastable<integer>) -> integer` | `eulerPhi` is an alias for `totient`, which is the preferred name. |
 | `eulerian` | `Eulerian` | `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer` | Eulerian number A(n, m): number of permutations of &#123;1..n&#125; with exactly m ascents. |
-| `extendedGCD` | `ExtendedGCD` | `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple` | Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). |
+| `extendedGCD` | `ExtendedGCD` | `(broadcastable<integer>, broadcastable<integer>*) -> tuple` | Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. |
 | `factorInteger` | `FactorInteger` | `(broadcastable<rational>) -> list<tuple<integer, integer>>` | Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. |
 | `fromContinuedFraction` | `FromContinuedFraction` | `(collection<any>) -> number` | Reconstruct the value of a continued fraction given its list of integer terms `[a0, a1, …]`. |
 | `fromDigits` | `FromDigits` | `(digits: collection<any>, base: number?) -> number` | Reconstruct a number from its digits (most-significant first) in the given `base` (default 10). |
@@ -785,11 +792,12 @@ The [Special functions reference](/epsil/reference/special-functions/) has the f
 | `hypergeometric2F1` | `Hypergeometric2F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, c: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Gauss hypergeometric function ₂F₁(a, b; c; z). |
 | `jacobiTheta` | `JacobiTheta` | `(j: broadcastable<number>, z: broadcastable<complex \| infinity>, tau: broadcastable<complex \| infinity>, r: broadcastable<number>?) -> number` | Jacobi theta function θⱼ(z, τ), j ∈ &#123;1,2,3,4&#125;, nome q = e^&#123;iπτ&#125; (Fungrim convention). |
 | `laguerreL` | `LaguerreL` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Laguerre polynomial Lₙ(x) = Σₖ (−1)ᵏ C(n, k) xᵏ/k!; with three arguments, the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x) = Σₖ (−1)ᵏ C(n+a, n−k) xᵏ/k!, with LaguerreL(n, 0, x) = LaguerreL(n, x). |
-| `legendreP` | `LegendreP` | `(degree: broadcastable<real>, x: broadcastable<complex>) -> number` | Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. |
+| `legendreP` | `LegendreP` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. |
 | `logBarnesG` | `LogBarnesG` | `(broadcastable<complex \| infinity>) -> number` | The logarithm of the Barnes G-function, continued analytically with `logGamma`: its imaginary part is not principal on the negative axis. −∞ at the zeros of G, the non-positive integers. |
 | `logGamma` | `LogGamma` | `(broadcastable<complex \| infinity>) -> number` | The analytic continuation of ln Γ(z), with its branch cut on (−∞, 0]; not `gammaLn`, the principal logarithm of Γ(z), which jumps by 2πi across the zeros of Im Γ. |
 | `logIntegral` | `LogIntegral` | `(broadcastable<complex \| infinity>) -> number` | Logarithmic integral li(x) = PV ∫₀ˣ dt/ln t = Ei(ln x). |
 | `polyLog` | `PolyLog` | `(s: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Polylogarithm Liₛ(z) = Σ_&#123;k≥1&#125; zᵏ/kˢ, at any real or complex order s. |
+| `sphericalHarmonicY` | `SphericalHarmonicY` | `(l: broadcastable<real>, m: broadcastable<real>, theta: broadcastable<complex>, phi: broadcastable<complex>) -> number` | Spherical harmonic Yₗᵐ(θ, φ) = √((2l+1)/(4π) · (l−m)!/(l+m)!) Pₗᵐ(cos θ) e^(imφ), with θ the polar angle, φ the azimuth and the Condon–Shortley phase of LegendreP(l, m, x). θ and φ are in radians in every angular unit. |
 | `stieltjesGamma` | `StieltjesGamma` | `(n: broadcastable<integer>, a: broadcastable<number>?) -> number` | Generalized Stieltjes constants γₙ(a), the Laurent coefficients of ζ(s, a) at s = 1: ζ(s, a) = 1/(s−1) + Σₙ (−1)ⁿ γₙ(a)(s−1)ⁿ/n!. |
 
 ## Linear algebra
@@ -814,10 +822,12 @@ The [Linear algebra reference](/epsil/reference/linear-algebra/) has the full de
 | `eigenvectors` | `Eigenvectors` | `(matrix) -> list` | Eigenvectors of a square matrix. |
 | `fill` | `Fill` | `(value: any, integer+) -> list` | List or tensor with each element equal to a value. |
 | `flatten` | `Flatten` | `(value, depth: (+oo \| integer)?) -> list` | Flatten a tensor or collection into a list. |
+| `fourier` | `Fourier` | `(data: matrix \| vector, options: dictionary?) -> list` | The discrete Fourier transform of a list of numbers, or the 2D transform (of the rows, then of the columns) of a matrix. |
 | `hadamardProduct` | `HadamardProduct` | `(matrix \| vector, matrix \| vector) -> matrix \| vector` | Hadamard (element-wise) product of two vectors or matrices of the same shape. |
 | `hom` | `Hom` | `(value*) -> value` | Hom-set of morphisms between objects |
 | `identityMatrix` | `IdentityMatrix` | `(integer) -> matrix` | n-by-n identity matrix. |
 | `inverse` | `Inverse` | `(matrix) -> matrix` | Multiplicative inverse of a square matrix. |
+| `inverseFourier` | `InverseFourier` | `(data: matrix \| vector, options: dictionary?) -> list` | The inverse discrete Fourier transform of a list of numbers, or the 2D inverse transform of a matrix. |
 | `isDiagonal` | `IsDiagonal` | `(value) -> boolean` | Whether the matrix is diagonal (all off-diagonal entries are zero). |
 | `isSquareMatrix` | `IsSquareMatrix` | `(value) -> boolean` | Whether the value is a square matrix. |
 | `isSymmetric` | `IsSymmetric` | `(value) -> boolean` | Whether the matrix is symmetric (A equals its transpose). |
@@ -825,6 +835,7 @@ The [Linear algebra reference](/epsil/reference/linear-algebra/) has the full de
 | `luDecomposition` | `LUDecomposition` | `(matrix) -> tuple` | Return the LU decomposition of a square matrix A: the tuple (P, L, U) with P·A = L·U, where P is a permutation matrix, L is lower triangular with ones on its diagonal and U is upper triangular. |
 | `linearSolve` | `LinearSolve` | `(matrix, matrix \| vector) -> value` | Return the solution x of the linear system A·x = b, of the shape of b. |
 | `matrix` | `Matrix` | `(matrix, delimiters: string?, format: string?) -> matrix` | Return the matrix whose rows are the elements of a list of lists. |
+| `matrixExp` | `MatrixExp` | `(matrix) -> matrix` | Matrix exponential e^A of a square matrix: the sum of the series Σ A^k/k!. |
 | `matrixMultiply` | `MatrixMultiply` | `(matrix \| vector, matrix \| vector) -> matrix \| number \| vector` | Return the matrix product of two matrices, of a matrix and a vector, or of two vectors (their inner product). |
 | `matrixPower` | `MatrixPower` | `(matrix, real) -> matrix` | Square matrix raised to a power. |
 | `matrixRank` | `MatrixRank` | `(value) -> integer` | Rank of a matrix (number of linearly independent rows/columns). |
@@ -874,7 +885,7 @@ The [Statistics reference](/epsil/reference/statistics/) has the full descriptio
 | `interquartileRange` | `InterquartileRange` | `((collection<number> \| number)+) -> +oo \| nan \| real<0..>` | Interquartile range (Q3 - Q1) of a collection. |
 | `kurtosis` | `Kurtosis` | `((collection<number> \| number)+) -> nan \| real` | Kurtosis of a collection of numbers. |
 | `linearRegression` | `LinearRegression` | `(any+) -> tuple<number, number>` | Least-squares linear fit b0 + b1·x. |
-| `mean` | `Mean` | `((collection<number> \| distribution \| number)+) -> number` | Arithmetic mean (average) of a collection of numbers. |
+| `mean` | `Mean` | `((collection<number> \| collection<tuple> \| distribution \| number)+) -> number \| tuple` | Arithmetic mean (average) of a collection of numbers, or of a list of points. |
 | `median` | `Median` | `((collection<number> \| number)+) -> nan \| real \| signed_infinity` | Median of a collection of numbers. |
 | `mode` | `Mode` | `((collection<number> \| number)+) -> nan \| real \| signed_infinity` | Most frequently occurring value in a collection. |
 | `negativeBinomialDistribution` | `NegativeBinomialDistribution` | `(n: integer<1..>, p: real<0..1>) -> expression<NegativeBinomialDistribution>` | Negative binomial distribution: the number of failures before the n-th success (n a positive integer), each trial a success with probability p (0 &lt; p ≤ 1). |

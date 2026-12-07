@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../big-decimal/index.js';
+import { sinCos } from '../../big-decimal/transcendentals.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import { checkDeadlineEvery } from '../../common/interruptible.js';
 
@@ -58,6 +59,15 @@ const mul = (a: BigComplex, b: BigComplex, prec: number): BigComplex => ({
   im: a.re.mul(b.im).add(a.im.mul(b.re), prec),
 });
 
+/** Keep the significands bounded even when one summand is exactly zero. */
+function mulPower(a: BigComplex, b: BigComplex, prec: number): BigComplex {
+  const product = mul(a, b, prec);
+  return {
+    re: product.re.toPrecision(prec),
+    im: product.im.toPrecision(prec),
+  };
+}
+
 /** √(a + ib) for Re > 0 (the principal root, without cancellation). */
 function sqrtRightHalfPlane(
   a: BigDecimal,
@@ -75,8 +85,15 @@ function sqrtRightHalfPlane(
 
 /** e^{iπ m/12} for an integer 0 ≤ m < 24. */
 function root24(m: number, prec: number): BigComplex {
+  if (m % 6 === 0) {
+    const unit = m < 12 ? BigDecimal.ONE : BigDecimal.NEGATIVE_ONE;
+    return m % 12 === 0
+      ? { re: unit, im: BigDecimal.ZERO }
+      : { re: BigDecimal.ZERO, im: unit };
+  }
   const angle = BigDecimal.pi(prec).mul(m).div(12, prec);
-  return { re: angle.cos(prec), im: angle.sin(prec) };
+  const [sin, cos] = sinCos(angle, prec);
+  return { re: cos, im: sin };
 }
 
 /** η(τ) at `prec` digits, with the digits the reductions cost. */
@@ -119,32 +136,47 @@ function etaAt(
   const terms = Math.ceil(((prec + 2) * Math.LN10) / decay.toNumber());
   if (terms > ETA_BIG_MAX_EXPONENT) return undefined;
   const absQ = decay.neg().exp(prec);
-  const phase = tauRe.mul(twoPi);
+  // At either edge of the fundamental strip, exp(2πi Re τ) is exactly −1.
+  const [phaseSin, phaseCos] = tauRe.abs().eq(BigDecimal.HALF)
+    ? [BigDecimal.ZERO, BigDecimal.NEGATIVE_ONE]
+    : sinCos(tauRe.mul(twoPi), prec);
   const q: BigComplex = {
-    re: absQ.mul(phase.cos(prec)),
-    im: absQ.mul(phase.sin(prec)),
+    re: absQ.mul(phaseCos).toPrecision(prec),
+    im: absQ.mul(phaseSin).toPrecision(prec),
   };
-  const powers: BigComplex[] = [{ re: BigDecimal.ONE, im: BigDecimal.ZERO }];
-  for (let n = 1; n <= terms; n++) powers.push(mul(powers[n - 1], q, prec));
-  let sum: BigComplex = { re: BigDecimal.ZERO, im: BigDecimal.ZERO };
-  for (
-    let k = -Math.ceil(Math.sqrt(terms)) - 1;
-    k <= Math.ceil(Math.sqrt(terms)) + 1;
-    k++
-  ) {
-    const exponent = (k * (3 * k - 1)) / 2;
-    if (exponent > terms) continue;
-    const p = powers[exponent];
-    sum =
-      k % 2 === 0
-        ? { re: sum.re.add(p.re, prec), im: sum.im.add(p.im, prec) }
-        : { re: sum.re.sub(p.re, prec), im: sum.im.sub(p.im, prec) };
+  let sum: BigComplex = { re: BigDecimal.ONE, im: BigDecimal.ZERO };
+  // For k ≥ 1 the pentagonal exponents come in pairs with sign (−1)^k.
+  // Their gap is k, and the gap from the second to the next first is 2k + 1.
+  // Advance those two power multipliers by q and q², respectively.
+  let first = q;
+  let qToK = q;
+  let betweenPairs = q;
+  let qSquared: BigComplex | undefined;
+  for (let k = 1, exponent = 1; exponent <= terms; k++) {
+    const subtract = k % 2 === 1;
+    sum = subtract
+      ? { re: sum.re.sub(first.re, prec), im: sum.im.sub(first.im, prec) }
+      : { re: sum.re.add(first.re, prec), im: sum.im.add(first.im, prec) };
+    exponent += k;
+    if (exponent > terms) break;
+    const second = mulPower(first, qToK, prec);
+    sum = subtract
+      ? { re: sum.re.sub(second.re, prec), im: sum.im.sub(second.im, prec) }
+      : { re: sum.re.add(second.re, prec), im: sum.im.add(second.im, prec) };
+    exponent += 2 * k + 1;
+    if (exponent > terms) break;
+    qSquared ??= second; // The first pair ends at q².
+    betweenPairs = mulPower(betweenPairs, qSquared, prec);
+    first = mulPower(second, betweenPairs, prec);
+    if (exponent + k + 1 <= terms)
+      qToK = k === 1 ? qSquared : mulPower(qToK, q, prec);
   }
   const angle = tauRe.mul(pi).div(12, prec);
   const magnitude = tauIm.mul(pi).div(12, prec).neg().exp(prec);
+  const [angleSin, angleCos] = sinCos(angle, prec);
   const prefactor: BigComplex = {
-    re: magnitude.mul(angle.cos(prec)),
-    im: magnitude.mul(angle.sin(prec)),
+    re: magnitude.mul(angleCos),
+    im: magnitude.mul(angleSin),
   };
   let value = mul(mul(prefactor, sum, prec), factor, prec);
   value = mul(value, root24(Number(((shifts % 24n) + 24n) % 24n), prec), prec);

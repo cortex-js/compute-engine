@@ -22,7 +22,7 @@ describe('SERIALIZING SETS', () => {
     expect(
       latex(['Filter', 'Numbers', ['NotEqual', '_', 0]])
     ).toMatchInlineSnapshot(
-      `\\mathrm{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
+      `\\operatorname{Filter}(\\mathrm{Numbers}, \\operatorname{\\_1}\\mapsto\\operatorname{\\_1}\\ne0)`
     );
   });
 
@@ -461,9 +461,11 @@ describe('PARSING A BRACE CONDITION', () => {
   // condition is restricted: the restriction stays over the condition, as in
   // the branch `\{x>0\{c\}: 5, 1\}`.
   it('reads a restricted condition alone as If(condition, 1)', () => {
-    expect(
-      ce.parse('\\{x>0\\{c\\}\\}', { canonical: false }).json
-    ).toEqual(['If', ['If', 'c', ['Greater', 'x', 0]], 1]);
+    expect(ce.parse('\\{x>0\\{c\\}\\}', { canonical: false }).json).toEqual([
+      'If',
+      ['If', 'c', ['Greater', 'x', 0]],
+      1,
+    ]);
   });
 });
 
@@ -726,6 +728,45 @@ describe('RANGE AND INTERVAL SERIALIZATION', () => {
       expect(expr1.json[0]).toBe('Interval');
     }
   });
+
+  // CE-2534: a half-open interval that ends just before the closing delimiter
+  // of a tuple or a list. The interval entry with the other closing spelling
+  // (`\lbrack … )`) must not read `\rparen` as an error in its body and take
+  // the `)` of the tuple.
+  it('should round-trip a half-open interval at the end of a tuple or list', () => {
+    const closedOpen = ['Interval', 0, ['Open', 1]];
+    const openClosed = ['Interval', ['Open', 0], 1];
+    for (const expr of [
+      ['Tuple', closedOpen, closedOpen],
+      ['Tuple', 2, closedOpen],
+      ['Tuple', openClosed, openClosed],
+      ['List', closedOpen, closedOpen],
+      ['List', 2, openClosed],
+    ]) {
+      const boxed = ce.expr(expr as any);
+      expect(ce.parse(boxed.latex).isSame(boxed)).toBe(true);
+    }
+    expect(ce.expr(['Tuple', closedOpen, closedOpen]).latex).toBe(
+      '(\\lbrack0, 1\\rparen,\\lbrack0, 1\\rparen)'
+    );
+  });
+
+  it('should read a stray closing delimiter command as a stray `)`', () => {
+    expect(parse('x\\rparen').json).toMatchInlineSnapshot(`
+      [
+        Sequence,
+        x,
+        [
+          Error,
+          'unexpected-delimiter',
+          [
+            LatexString,
+            '\\rparen',
+          ],
+        ],
+      ]
+    `);
+  });
 });
 
 describe('SET BUILDER NOTATION', () => {
@@ -933,16 +974,18 @@ describe('CHAINED SET RELATIONS', () => {
   // The relation heads admit one operand (`Subset(D)`). An infix spelling
   // would drop the head, so the form is written in function notation.
   it('serializes a one-operand relation in function notation', () => {
-    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(`\\mathrm{Subset}(D)`);
+    expect(latex(['Subset', 'D'])).toMatchInlineSnapshot(
+      `\\operatorname{Subset}(D)`
+    );
     expect(parse('\\mathrm{Subset}(D)').json).toEqual(['Subset', 'D']);
     expect(latex(['Subset', ['Interval', 'a', 'b']])).toMatchInlineSnapshot(
-      `\\mathrm{Subset}(\\mathrm{Interval}(a, b))`
+      `\\operatorname{Subset}(\\mathrm{Interval}(a, b))`
     );
   });
 
   it('serializes a chain and evaluates it', () => {
     expect(latex(['Subset', 'A', 'B', 'C'])).toMatchInlineSnapshot(
-      `A\\subset B\\subset C`
+      `A\\subsetneq B\\subsetneq C`
     );
     expect(
       parse('\\mathbb{Z} \\subset \\mathbb{Q} \\subset \\mathbb{R}').evaluate()
@@ -950,46 +993,46 @@ describe('CHAINED SET RELATIONS', () => {
   });
 });
 
-// A bar `|` is not a set-builder separator, because it is also the
-// absolute-value delimiter. `\{x | x \ne 0\}` gives one error that names the
-// separator to write (`\mid`), in the strict and in the lenient grammar. A bar
-// that delimits an absolute value inside a set is not affected.
+// A bar `|` after the whole element of a set, followed by an expression that
+// reaches the closing brace, is the set-builder separator: `\{x | x \ne 0\}`
+// reads as `\{x \mid x \ne 0\}` (CE-2512), in the strict and in the lenient
+// grammar. A bar that delimits an absolute value inside a set is not affected.
 describe('A BAR AS THE SET-BUILDER SEPARATOR', () => {
-  const barError = (latex: string) => [
-    'Error',
-    ['ErrorCode', "'expected-set-builder-separator'", "'\\mid'"],
-    ['LatexString', `'${latex}'`],
-  ];
-
   for (const strict of [true, false]) {
     describe(strict ? 'strict grammar' : 'lenient grammar', () => {
-      test('\\{x | x \\ne 0\\} is one error that names \\mid', () => {
+      test('\\{x | x \\ne 0\\} reads as with \\mid', () => {
         const expr = ce.parse('\\{x | x \\ne 0\\}', { strict });
-        expect(expr.json).toEqual(barError('\\{x | x \\ne0\\}'));
-        expect(expr.isValid).toBe(false);
+        expect(expr.json).toEqual([
+          'Set',
+          'x',
+          ['Condition', ['NotEqual', 'x', 0]],
+        ]);
+        expect(expr.isValid).toBe(true);
       });
 
       test('other spellings of the braces and of the bar', () => {
-        for (const [input, span] of [
-          ['\\{x|x>0\\}', '\\{x|x>0\\}'],
-          ['\\{x \\vert x>0\\}', '\\{x \\vert x>0\\}'],
-          ['\\lbrace x | x>0 \\rbrace', '\\lbrace x | x>0 \\rbrace'],
-          ['\\left\\{x | x>0\\right\\}', '\\left\\{x | x>0\\right\\}'],
-          ['\\{|x| | x > 0\\}', '\\{|x| | x > 0\\}'],
-          ['\\{x | x > 0, x < 5\\}', '\\{x | x > 0, x < 5\\}'],
+        for (const [input, withMid] of [
+          ['\\{x|x>0\\}', '\\{x\\mid x>0\\}'],
+          ['\\{x \\vert x>0\\}', '\\{x \\mid x>0\\}'],
+          ['\\lbrace x | x>0 \\rbrace', '\\lbrace x \\mid x>0 \\rbrace'],
+          ['\\left\\{x | x>0\\right\\}', '\\left\\{x \\mid x>0\\right\\}'],
+          ['\\{|x| | x > 0\\}', '\\{|x| \\mid x > 0\\}'],
+          ['\\{x | x > 0, x < 5\\}', '\\{x \\mid x > 0, x < 5\\}'],
+          [
+            '\\{x \\in \\mathbb{R} | x > 0\\}',
+            '\\{x \\in \\mathbb{R} \\mid x > 0\\}',
+          ],
         ])
           expect([input, ce.parse(input, { strict }).json]).toEqual([
             input,
-            barError(span),
+            ce.parse(withMid, { strict }).json,
           ]);
       });
 
-      test('the error is a subexpression like any other', () => {
-        expect(ce.parse('1+\\{x|x>0\\}', { strict }).json).toEqual([
-          'Add',
-          1,
-          barError('\\{x|x>0\\}'),
-        ]);
+      test('the set is a subexpression like any other', () => {
+        expect(ce.parse('1+\\{x|x>0\\}', { strict }).json).toEqual(
+          ce.parse('1+\\{x\\mid x>0\\}', { strict }).json
+        );
       });
 
       test('\\mid and : are still separators', () => {
@@ -1051,7 +1094,8 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
 
   test('{1,2,3,4} \\setminus {2} \\setminus {4} evaluates to {1, 3}', () => {
     expect(
-      ce.parse('\\{1,2,3,4\\}\\setminus\\{2\\}\\setminus\\{4\\}').evaluate().json
+      ce.parse('\\{1,2,3,4\\}\\setminus\\{2\\}\\setminus\\{4\\}').evaluate()
+        .json
     ).toEqual(['Set', 1, 3]);
   });
 
@@ -1061,7 +1105,9 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
     ).toEqual(['SetMinus', 'A', 'B', ['SetMinus', 'C', 'D']]);
     expect(
       ce
-        .parse('\\{1,2,3,4\\}\\setminus\\operatorname{SetMinus}(\\{2,4\\},\\{4\\})')
+        .parse(
+          '\\{1,2,3,4\\}\\setminus\\operatorname{SetMinus}(\\{2,4\\},\\{4\\})'
+        )
         .evaluate().json
     ).toEqual(['Set', 1, 3, 4]);
   });
@@ -1071,4 +1117,32 @@ describe('A CHAIN OF \\setminus IS ONE SetMinus', () => {
     expect(expr.latex).toBe('A\\setminus B\\setminus C');
     expect(ce.parse(expr.latex).json).toEqual(['SetMinus', 'A', 'B', 'C']);
   });
+});
+
+describe('A SPACING COMMAND AFTER A SET OPERATOR IS NOT ITS OPERAND', () => {
+  // The space was read as the right operand of `\setminus`, and the
+  // expression became a tuple with an `incompatible-type` error.
+  const cases: [string, any][] = [
+    ['A \\setminus\\, B', ['SetMinus', 'A', 'B']],
+    ['A\\setminus \\; B', ['SetMinus', 'A', 'B']],
+    ['A \\backslash\\, B', ['SetMinus', 'A', 'B']],
+    ['A \\setminus\\, B \\setminus\\, C', ['SetMinus', 'A', 'B', 'C']],
+    ['A \\subset\\, B \\subset\\, C', ['Subset', 'A', 'B', 'C']],
+    // The bracket pair after the space is still read as an interval.
+    ['A \\setminus\\, [0, 1)', ['SetMinus', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['A \\cup\\, [0, 1)', ['Union', 'A', ['Interval', 0, ['Open', 1]]]],
+    ['x \\in\\, [0, 1)', ['Element', 'x', ['Interval', 0, ['Open', 1]]]],
+    [
+      '\\forall x \\in A \\setminus\\, B, P(x)',
+      [
+        'ForAll',
+        ['Element', 'x', ['SetMinus', 'A', 'B']],
+        ['Predicate', 'P', 'x'],
+      ],
+    ],
+  ];
+  for (const [src, json] of cases)
+    test(`${src} parses as ${JSON.stringify(json)}`, () => {
+      expect(ce.parse(src).json).toEqual(json);
+    });
 });

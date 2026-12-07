@@ -121,6 +121,10 @@
  *   --dry-run             Print the briefs and the launch order; start nothing.
  *   --suite-every <n>     Run the full suite after each n items that committed
  *                         and after the last item (default 5). 0: never.
+ *   --model <name>        The model of each session, item or suite (default
+ *                         `opus`), so that the sessions do not take the
+ *                         default model of the user's settings, which the
+ *                         coordinating session may set to another model.
  *   --stop                Ask each batch that runs to stop after the sessions
  *                         that run now (see above); start nothing.
  *
@@ -150,7 +154,7 @@ const sessionsDir = join(homedir(), '.claude', 'sessions');
 
 const usage =
   'Usage: npm run roadmap-batch -- <n | CE-1,CE-2> [--one-at-a-time] [--dry-run]\n' +
-  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--[no-]secondary] [--dry-run]\n' +
+  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--[no-]secondary] [--model opus] [--dry-run]\n' +
   '   or: roadmap-batch.mjs --stop';
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -166,6 +170,7 @@ const { values, positionals } = parseArgs({
     'one-at-a-time': { type: 'boolean', default: false },
     'stop': { type: 'boolean', default: false },
     'suite-every': { type: 'string', default: '5' },
+    'model': { type: 'string', default: 'opus' },
     // On Windows the tree is univac's copy, the only Windows machine with one.
     'secondary': { type: 'boolean', default: process.platform === 'win32' },
   },
@@ -403,6 +408,7 @@ const machineNotes = [
   ...(windows
     ? [
         'This machine runs Windows; your shell is Git Bash. Remove a worktree only with the command that the steps give, never with a bare `git worktree remove --force`, because Git for Windows follows the `node_modules` junction and deletes the files of the main tree.',
+        'On this machine `npx` cuts a command line at about 8,000 characters, with no error, and Jest reads the cut path (for example `test/compute-engine/`) as a pattern that matches most of the suite. When the paths of a Jest run make a longer command line (about 100 test files), start Jest with `node node_modules/jest/bin/jest.js` in place of `npx jest`, and compare the number of suites that ran with the number of paths you gave.',
       ]
     : []),
   ...(existsSync(join(homedir(), 'dev', 'cortexjs.io'))
@@ -656,6 +662,8 @@ function launch(entry) {
       // session four `node` processes. Plugins, skills and the LSP tool
       // still load.
       '--strict-mcp-config',
+      '--model',
+      values.model,
       entry.brief,
     ],
     {

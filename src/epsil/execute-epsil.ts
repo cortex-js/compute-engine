@@ -13,6 +13,7 @@ import { isLiteralParamName } from '../math-json/symbols.js';
 import {
   budgetCauseOf,
   CancellationError,
+  checkAllocation,
   frameOnClock,
   isTimeoutCancellation,
   makePauseClock,
@@ -47,6 +48,8 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
+import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
+import { enterContainedRun } from '../compute-engine/contained-writes.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
 import { protocolExtendsConflicts } from '../compute-engine/engine-protocols.js';
@@ -56,6 +59,7 @@ import {
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
 import { parseEpsil } from './parse-epsil.js';
+import { serializeEpsil } from './serialize-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
@@ -71,8 +75,10 @@ import { signatureNotes } from './signature-notes.js';
 import {
   calleeSlotNamesResolver,
   describeError,
+  describeErrorWithoutSite,
   errorCode,
   frameOrderOf,
+  rangeIsErrorSite,
   staticDiagnostics,
 } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
@@ -162,6 +168,65 @@ export interface ExecuteEpsilOptions {
    * `ce.withTimeLimit()` span that is earlier still applies. `NaN` or a
    * negative value throws an `Error`. */
   timeLimitMs?: number;
+  /** Keep the writes of the run in the scope of the run (default `false`).
+   * The run is in the current scope of the engine (`ce.context`), which the
+   * host usually pushes for it (`ce.pushScope()`). The run reads the names
+   * of the scopes around it as usual, and these writes are refused:
+   *
+   * - an assignment (`x = 1`, `x += 1`, `L[1] = 9`, `d["a"] = 7`), a
+   *   declaration or a function clause of a name whose binding is in a
+   *   scope around the scope of the run, also when the write comes from
+   *   code that the program builds and evaluates
+   *   (`Evaluate(Parse("x := 3"))`) or from a function of an outer scope
+   *   that the program calls;
+   * - a write of a local that a closure made before the run keeps (a
+   *   counter made outside the run and called in it);
+   * - a `type`, `protocol` or conformance statement, which writes the
+   *   registries of the engine;
+   * - a store into a cell of an array or a field of an object that existed
+   *   when the run started (`a[1] = 9`, `p.age = 43`), because a binding of
+   *   an outer scope can hold it.
+   *
+   * A refused write changes nothing, and its statement has the error value
+   * `["Error", ["ErrorCode", "write-outside-run", name]]`, as for each
+   * runtime error. A name that the run declares (`let x = 1`) is a binding
+   * of the scope of the run: it shadows a name of an outer scope, and the
+   * run writes it. An array or an object that the run makes is writable.
+   * As for every run of `executeEpsilAsync()`, run no other evaluation on
+   * the engine until the run ends: a write of the host while the run waits
+   * is refused too.
+   *
+   * Only the `interpret` mode keeps the writes: the option with the
+   * `compile` or `compile-only` mode throws an `Error`, because compiled
+   * code writes the cells of an array directly. */
+  containWrites?: boolean;
+  /** The number of elements that the collections made during the run may
+   * have in total, to stop a program that allocates without bound before it
+   * exhausts the memory of the host. An element is an operand of a list, a
+   * tuple or another expression, a code unit of a string, a cell of an
+   * array, an entry of a dictionary, or a field of an object (an object
+   * with no field is one element).
+   *
+   * The count is the total of what the run makes, not the size of what is
+   * still in memory: a list that is made and then dropped counts too, so
+   * `xs = append(xs, i)` repeated `n` times counts about `n²/2` elements.
+   * The engine makes collections of its own as it evaluates (a sum, a
+   * product), and they count too.
+   *
+   * Over the limit, the run ends at the next check, as for `timeLimitMs`:
+   * the statement that runs then has the error value `["Error", message,
+   * "allocation-limit"]`, which is the value of the program, and the
+   * statements after it do not run. A collection is counted when it is
+   * made, so one operation can make one collection past the limit before
+   * the run ends; `arrayFrom` and `stringRepeat` check the limit before
+   * they allocate. On `executeEpsilAsync()`, the collections that another
+   * evaluation on the engine makes while the run waits count too, and such
+   * an evaluation can be refused with the same error. The
+   * collections that the code of a
+   * compiled statement makes (the `compile` and `compile-only` modes) are
+   * not counted. A limit of an enclosing run still applies. `NaN`, a
+   * negative value or a value that is not an integer throws an `Error`. */
+  allocationLimit?: number;
 }
 
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
@@ -205,7 +270,8 @@ export interface ExecuteEpsilResult {
    * for each type error the engine detects when the program is canonicalized
    * (reported *before* evaluation), and a `runtime-error` diagnostic for
    * each *non-final* statement that evaluated to an error value (its value is
-   * discarded, so the problem would otherwise be invisible). */
+   * discarded, so the problem would otherwise be invisible), unless the
+   * static check reported that error. */
   diagnostics: ParsingDiagnostic[];
   /** The source range of the statement that produced `value` (the last
    * executed statement) — narrowed, when the value is an error, to the
@@ -386,6 +452,38 @@ function checkRunOptions(
     throw new Error(
       `executeEpsil: \`timeLimitMs\` must be a number of at least 0, got ${String(limit)}`
     );
+  if (
+    options.containWrites === true &&
+    mode !== undefined &&
+    mode !== 'interpret'
+  )
+    throw new Error(
+      `executeEpsil: \`containWrites\` requires the "interpret" mode, got ${JSON.stringify(mode)}`
+    );
+  const allocation = options.allocationLimit;
+  if (
+    allocation !== undefined &&
+    allocation !== Infinity &&
+    !(Number.isInteger(allocation) && allocation >= 0)
+  )
+    throw new Error(
+      `executeEpsil: \`allocationLimit\` must be an integer of at least 0, got ${String(allocation)}`
+    );
+}
+
+/** The `_withBudget()` limit of the span of a run: its time limit and its
+ * allocation limit, or `undefined` when the options set neither. An
+ * `allocationLimit` of `Infinity` arms no budget. */
+function runBudget(
+  options: ExecuteEpsilOptions | undefined
+): { ms?: number; allocation?: number; label: string } | undefined {
+  const ms = options?.timeLimitMs;
+  const allocation =
+    options?.allocationLimit === Infinity
+      ? undefined
+      : options?.allocationLimit;
+  if (ms === undefined && allocation === undefined) return undefined;
+  return { ms, allocation, label: 'epsil:program' };
 }
 
 /** The result of the steps of a run, before `executeEpsilRun()` gives the
@@ -402,10 +500,14 @@ export function executeEpsil(
   options?: ExecuteEpsilOptions
 ): ExecuteEpsilResult {
   checkRunOptions(options);
-  const timeLimitMs = options?.timeLimitMs;
-  if (timeLimitMs !== undefined)
-    return ce.withTimeLimit({ ms: timeLimitMs, label: 'epsil:program' }, () =>
-      executeEpsil(ce, source, { ...options, timeLimitMs: undefined })
+  const budget = runBudget(options);
+  if (budget !== undefined)
+    return ce._withBudget(budget, () =>
+      executeEpsil(ce, source, {
+        ...options,
+        timeLimitMs: undefined,
+        allocationLimit: undefined,
+      })
     );
   // The run has one program
   // environment (rule 10 of
@@ -475,18 +577,15 @@ export async function executeEpsilAsync(
   if (signal?.aborted) throw aborted();
   checkRunOptions(options);
   // The deadline frame of the run (the frame of the span around the call,
-  // if any, narrowed by `timeLimitMs`), and the frame the engine has
-  // outside the run: when the call starts, then when the run resumes after
-  // each wait (the host may have closed the span since).
+  // if any, narrowed by `timeLimitMs` and `allocationLimit`), and the frame
+  // the engine has outside the run: when the call starts, then when the run
+  // resumes after each wait (the host may have closed the span since).
   const callFrame = ce._deadlineFrame;
-  const timeLimitMs = options?.timeLimitMs;
+  const budget = runBudget(options);
   const hostFrame =
-    timeLimitMs === undefined
+    budget === undefined
       ? callFrame
-      : ce.withTimeLimit(
-          { ms: timeLimitMs, label: 'epsil:program' },
-          () => ce._deadlineFrame
-        );
+      : ce._withBudget(budget, () => ce._deadlineFrame);
   // A debug run has a pause clock of its own (`PauseClock`): the frame of the
   // run is the host's frame on that clock (a frame with no deadline when
   // there is no span), so that a time limit of the run, and of each span
@@ -527,6 +626,14 @@ export async function executeEpsilAsync(
     ce._epsilDebugHooks = options.debug;
     ce._epsilDebugRun = debugRun;
   }
+  // The collections that the run makes after an `await` count against its
+  // allocation budget (`_allocationFrame`), also when the frame on the engine
+  // is then the frame outside the run. The frame is removed when the run
+  // ends, in whatever order the runs in progress end.
+  const allocationFrame =
+    runFrame?.allocation === undefined ? undefined : runFrame;
+  if (allocationFrame !== undefined)
+    ce._asyncAllocationFrames.push(allocationFrame);
   // The frame outside the run is put back on every exit, an exception
   // included: the span around the call has closed, and its frame must not
   // stay on the engine.
@@ -576,6 +683,11 @@ export async function executeEpsilAsync(
     }
     return step.value;
   } finally {
+    if (allocationFrame !== undefined) {
+      const frames = ce._asyncAllocationFrames;
+      const at = frames.lastIndexOf(allocationFrame);
+      if (at >= 0) frames.splice(at, 1);
+    }
     ce._deadlineFrame = outsideFrame;
     ce._epsilDebugHooks = enclosingDebugHooks;
     ce._epsilDebugRun = enclosingDebugRun;
@@ -779,6 +891,7 @@ function* executeEpsilRun(
   // restores it too when the run ends with an exception. Restored rather
   // than cleared, so a nested run leaves the outer run's hook in place.
   const enclosingStatementHook = ce._epsilStatementResultHook;
+  const enclosingUndecidedHook = ce._epsilUndecidedPredicateHook;
   // The deadline frame of the run. The statement loop removes it from the
   // engine when a statement ends with an expired time or step budget (see
   // the `catch` of the statement loop); it is put back when the run ends.
@@ -789,6 +902,12 @@ function* executeEpsilRun(
   const enclosingResolver = ce.importResolver;
   if (options?.resolveImport !== undefined)
     ce.importResolver = options.resolveImport;
+  // The seals of a contained run (`containWrites`), in place until the run
+  // ends, also while the asynchronous driver waits for a statement.
+  const endContainment =
+    options?.containWrites === true
+      ? enterContainedRun(ce, ce.context.lexicalScope, peekNextSerial(ce))
+      : undefined;
   try {
     // A program runs with no iteration limit: a loop written by its author
     // runs until it ends, and the host's time budget is the bound. A limit
@@ -799,6 +918,7 @@ function* executeEpsilRun(
     const result = yield* executeEpsilSteps(ce, source, options, runFrame);
     return {
       ...result,
+      diagnostics: withoutRepeatedStaticErrors(result.diagnostics),
       values: result.values ?? [],
       functions: result.functions ?? [],
       statements: result.statements ?? [],
@@ -808,7 +928,9 @@ function* executeEpsilRun(
     ce._epsilBatchId = enclosingBatch;
     ce._epsilLibraryName = enclosingLibraryName;
     ce._epsilStatementResultHook = enclosingStatementHook;
+    ce._epsilUndecidedPredicateHook = enclosingUndecidedHook;
     ce.importResolver = enclosingResolver;
+    endContainment?.();
   }
 }
 
@@ -1544,6 +1666,11 @@ function* executeEpsilSteps(
         clauses[index] = { name: boxedStmt.op1.symbol, clause: json };
     }
   };
+  // The undecided predicates of the current top-level statement, reported
+  // as warnings at its end (`undecidedPredicateReporter`).
+  const undecided = undecidedPredicateReporter();
+  const enclosingUndecidedHook = ce._epsilUndecidedPredicateHook;
+  ce._epsilUndecidedPredicateHook = undecided.note;
   ce._epsilStatementResultHook = (boxedStmt, result, i, error) => {
     if (i === undefined) {
       reportNested(boxedStmt, result);
@@ -1557,6 +1684,9 @@ function* executeEpsilSteps(
       reportStatement(boxedStmt, result, i, error);
     } finally {
       ce._deadlineFrame = frame;
+      // After the report: the listing of the final value
+      // (`listedFinalValue()`) is where a `Filter` leaves an element out.
+      undecided.flush(diagnostics, statementRange(statements[i], source));
       // The time of the statement runs from the end of the report of the
       // statement before it.
       const now = globalThis.performance.now();
@@ -1607,6 +1737,7 @@ function* executeEpsilSteps(
       }
     } finally {
       ce._epsilStatementResultHook = enclosingStatementHook;
+      ce._epsilUndecidedPredicateHook = enclosingUndecidedHook;
     }
   }
 
@@ -1819,6 +1950,9 @@ function listedFinalValue(
       ms === undefined
         ? list()
         : ce.withTimeLimit({ ms, label: 'epsil:statement' }, list);
+    // The list counts against the allocation limit of the run, and no check
+    // may follow it (`AllocationBudget`).
+    checkAllocation(ce._allocationFrame);
     ce._deadlineFrame = outsideFrame;
     return listed;
   } catch (e) {
@@ -1829,6 +1963,77 @@ function listedFinalValue(
     ce._deadlineFrame = isTimeoutCancellation(e) ? undefined : outsideFrame;
     return failureErrorValue(ce, e);
   }
+}
+
+/**
+ * `diagnostics` without the `runtime-error` diagnostics that repeat an error
+ * of the static check. The engine puts a static error in place in the
+ * statement (`Error(…)` for the operand `s` of `s * 2`), so the run of a
+ * statement whose value is discarded finds the same error a second time.
+ *
+ * On the same range, the descriptions are not compared: the run names the
+ * value of the operand and the check names the operand as written. On
+ * another range, the `runtime-error` repeats the static error when its error
+ * value names the operand at the range of the check and the two descriptions
+ * are equal.
+ */
+function withoutRepeatedStaticErrors(
+  diagnostics: ParsingDiagnostic[]
+): ParsingDiagnostic[] {
+  const staticErrors = diagnostics.filter(
+    (d) =>
+      d.severity === 'error' &&
+      d.message[0] !== 'runtime-error' &&
+      (d.code !== undefined || d.message[0] === 'list-changed-in-place')
+  );
+  if (staticErrors.length === 0) return diagnostics;
+  return diagnostics.filter(
+    (d) =>
+      d.message[0] !== 'runtime-error' ||
+      !staticErrors.some((s) => repeatsStaticError(d, s))
+  );
+}
+
+/** True when the `runtime-error` diagnostic `runtime` is the error that the
+ * diagnostic `checked` of the static check reported. */
+function repeatsStaticError(
+  runtime: ParsingDiagnostic,
+  checked: ParsingDiagnostic
+): boolean {
+  const sameRange =
+    checked.range[0] === runtime.range[0] &&
+    checked.range[1] === runtime.range[1];
+  // `xs.push(3)`: the check recognizes the call as written and has no engine
+  // code; the run refuses the same call.
+  if (checked.message[0] === 'list-changed-in-place' && sameRange) return true;
+  // The same engine code on the same range.
+  if (checked.code !== runtime.message[3]) return false;
+  if (sameRange) return true;
+  // `while n { … }`: the check reports the condition `n`, and the run reports
+  // the error with the range of the whole loop. The error is the same when
+  // the operand that the error value names is the operand at the range of
+  // the check, the one that the check put in place. The same description is
+  // not enough: a call `g("a")` whose body refuses `"a"` fails with the same
+  // description as `take([1, 2, 3], "a")`, at another site. A source range
+  // is advisory (`withSourceOffsets()`): a stale range can at most hide a
+  // `runtime-error` with the same code and description as the static error.
+  const site = errorSites.get(runtime);
+  if (
+    checked.message[0] === 'static-type-error' &&
+    site !== undefined &&
+    site[0] === checked.range[0] &&
+    site[1] === checked.range[1] &&
+    checked.message[1] === runtime.message[1]
+  )
+    return true;
+  // `s + "b"`: the check reports the sum, and the run reports an operand that
+  // the sum refuses. An error inside an operand has another innermost frame.
+  return (
+    checked.message[0] === 'add-of-strings' &&
+    checked.range[0] <= runtime.range[0] &&
+    runtime.range[1] <= checked.range[1] &&
+    String(runtime.message[2]).startsWith('in Add argument ')
+  );
 }
 
 /** A preparation timeout has no statement value to report through the evaluator. */
@@ -2734,12 +2939,22 @@ function errorValueDiagnostic(
   const description = describeError(error.json);
   const diagnostic = makeDiagnostic(
     cancellation !== undefined
-      ? ['evaluation-canceled', cancellation, error.toString()]
+      ? ['evaluation-canceled', cancellation, description]
       : // `%2` (the frame chain) is `''` when the error was raised in
         // place, so `%3` — the machine-readable engine error code,
         // which keys extended docs (`epsil doc <code>`) — has a
         // stable position.
-        ['runtime-error', description, frames, errorCode(error.json)],
+        [
+          'runtime-error',
+          description,
+          frames,
+          errorCode(error.json),
+          // The range is the site of the error: the text of the diagnostic
+          // does not name it a second time.
+          ...(rangeIsErrorSite(error, range[0], range[1])
+            ? [describeErrorWithoutSite(error.json)]
+            : []),
+        ],
     range
   );
   // A call that did not match its callee's signature gets the signature
@@ -2751,7 +2966,22 @@ function errorValueDiagnostic(
     boxedError: error,
   });
   if (notes.length > 0) diagnostic.notes = notes;
+  const site = errorSite(error);
+  if (site !== undefined) errorSites.set(diagnostic, site);
   return diagnostic;
+}
+
+/** The source range of the operand that an error value names, for each
+ * `runtime-error` diagnostic whose error value has one (see
+ * {@link repeatsStaticError}). */
+const errorSites = new WeakMap<ParsingDiagnostic, [number, number]>();
+
+/** The source range of the operand of the error value `error` (`"a"` in
+ * `Error(code, "a")`): an operand that the static check put in place keeps
+ * the range of the source text. */
+function errorSite(error: Expression): [number, number] | undefined {
+  if (error.operator !== 'Error' || !isFunction(error)) return undefined;
+  return error.ops[1]?.sourceOffsets;
 }
 
 /**
@@ -2951,13 +3181,18 @@ function lazyViewCellError(
         return cellValue.errors[0];
     }
   } catch (e) {
-    // The time budget and the step budget belong to the whole program: when
-    // the check spends them, the program must stop, as it does when a
-    // statement spends them. A limit of one construct (the iteration or the
-    // recursion limit) is a failure of the cell, which the program gets
-    // only if it reads the view, so the check ignores it.
+    // The time budget, the step budget and the allocation budget belong to
+    // the whole program: when the check spends them, the program must stop,
+    // as it does when a statement spends them. A limit of one construct (the
+    // iteration or the recursion limit) is a failure of the cell, which the
+    // program gets only if it reads the view, so the check ignores it.
     const cause = cancellationCause(e);
-    if (cause === 'timeout' || cause === 'step-budget') throw e;
+    if (
+      cause === 'timeout' ||
+      cause === 'step-budget' ||
+      cause === 'allocation-limit'
+    )
+      throw e;
     return undefined;
   } finally {
     ce._epsilStatementResultHook = hook;
@@ -2993,6 +3228,85 @@ function isSameStatement(boxed: Expression, raw: MathJsonExpression): boolean {
   let written = isFunction(boxed) ? boxed.op1 : undefined;
   if (head === 'Assign' && isFunction(written, 'At')) written = written.op1;
   return isSymbol(written) && written.symbol === target;
+}
+
+/** The longest text of an element or a test in an `undecided-predicate`
+ * warning; a longer text is cut and ends with `…`. */
+const UNDECIDED_SNIPPET_LENGTH = 80;
+
+/**
+ * The reporter of the undecided predicates of a run: the hook `note` that
+ * `executeEpsil` installs on the engine (`_epsilUndecidedPredicateHook`),
+ * and `flush`, which the run calls at the end of each top-level statement.
+ *
+ * The predicate of `filter`, `count` or `countIf` that gives a boolean that
+ * is neither `True` nor `False` for an element (`t => t != 0` for the
+ * element `y` with no value) does not decide whether the element is
+ * selected. A `filter` that the run lists leaves the element out, and a
+ * count stays unevaluated; neither says why. So `flush` adds one
+ * `undecided-predicate` warning for each operator that met such an element
+ * in the statement. It names the first element and its test, and the
+ * number of the other elements: a walk of a collection can run more than
+ * once (its count, then its elements), so one element is counted once.
+ * Elements are told apart by their full MathJSON, not by the text of the
+ * warning, which is shortened. The warning goes to the range of the
+ * top-level statement. A later statement that reads the same unevaluated
+ * count again (a name that holds it) gives the warning again: the count
+ * stays unevaluated there too.
+ */
+function undecidedPredicateReporter(): {
+  note: (operator: string, element: Expression, verdict: Expression) => void;
+  flush: (diagnostics: ParsingDiagnostic[], range: [number, number]) => void;
+} {
+  const seen = new Map<
+    string,
+    { key: string; element: string; verdict: string; others: Set<string> }
+  >();
+  const snippet = (x: Expression): string => {
+    let text: string;
+    try {
+      text = serializeEpsil(x.json).replaceAll(/\s+/g, ' ').trim();
+    } catch {
+      text = x.toString();
+    }
+    return text.length > UNDECIDED_SNIPPET_LENGTH
+      ? `${text.slice(0, UNDECIDED_SNIPPET_LENGTH - 1)}…`
+      : text;
+  };
+  return {
+    note: (operator, element, verdict) => {
+      let key: string;
+      try {
+        key = JSON.stringify(element.json);
+      } catch {
+        key = element.toString();
+      }
+      const first = seen.get(operator);
+      if (first === undefined)
+        seen.set(operator, {
+          key,
+          element: snippet(element),
+          verdict: snippet(verdict),
+          others: new Set(),
+        });
+      else if (first.key !== key) first.others.add(key);
+    },
+    flush: (diagnostics, range) => {
+      for (const [operator, { element, verdict, others }] of seen)
+        diagnostics.push({
+          severity: 'warning',
+          message: [
+            'undecided-predicate',
+            epsilNameOf(operator) ?? operator,
+            element,
+            verdict,
+            String(others.size),
+          ],
+          range,
+        });
+      seen.clear();
+    },
+  };
 }
 
 /**
@@ -3706,6 +4020,7 @@ function cancellationCause(e: unknown): CancellationCause | undefined {
   if (
     cause === 'timeout' ||
     cause === 'step-budget' ||
+    cause === 'allocation-limit' ||
     cause === 'iteration-limit-exceeded' ||
     cause === 'recursion-depth-exceeded'
   )

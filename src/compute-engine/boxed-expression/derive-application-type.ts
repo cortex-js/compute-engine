@@ -82,6 +82,7 @@ import {
   absentPredicateAnswer,
   collectionCellsProvablyNonNumeric,
   numericOperandTypeRefused,
+  setOperandRefused,
 } from './validate.js';
 import {
   functionLiteralParameterName,
@@ -293,7 +294,7 @@ function signatureRefusesOperandType(
         engine,
         t,
         param,
-        def.broadcastable === true && typeCouldBeUnkeyedCollection(t)
+        def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(t)
       )
     )
       return false;
@@ -327,7 +328,7 @@ function signatureRefusesOperandType(
     // The parameter is read without the kind types it names beside its
     // numbers (`complex | quantity` is numeric), and those kinds are cells
     // like numbers, as the boxed route reads them.
-    if (def.broadcastable && typeCouldBeUnkeyedCollection(t)) {
+    if (def._mapsEveryOperand && typeCouldBeUnkeyedCollection(t)) {
       const kinds = kindTypeNames(engine);
       return (
         isSubtype(withoutKindArms(param, kinds), 'number') &&
@@ -962,6 +963,18 @@ export function deriveApplicationType(
     )
   )
     return 'error';
+  // An operand that is a set, at a numeric parameter of a library operator
+  // that maps over its operands, is typed `error`, as at the call site
+  // (`type()` in `boxed-function.ts`, `setOperandRefused`).
+  if (
+    setOperandRefused(
+      engine,
+      operator,
+      def,
+      operands.map((d) => d.type)
+    )
+  )
+    return 'error';
   // A sum of a point (or a list of points) and a scalar number, and a
   // quotient by a point, are rejected at canonicalization (`canonicalAdd`,
   // `canonicalDivide`), so the expression route types them `error`. This
@@ -1105,7 +1118,7 @@ export function deriveApplicationType(
         return d.type;
       }),
       ABSENT_CELLS_STAY_MISSING.has(operator),
-      def.broadcastable
+      def._mapsEveryOperand
     );
     return hasCellsPresent ? withPresentCellAbsence(t, r) : r;
   };
@@ -1239,13 +1252,13 @@ export function deriveApplicationType(
   return absorb(
     lift(
       instantiatedResultTypeOverActuals(sig, actuals, {
-        threadable: def.broadcastable,
+        threadable: def._mapsEveryOperand,
         stripMissing: stripsAt,
         lazy: def.lazy,
         resolver: engine._typeResolver,
       }) ??
         overloadResultType(engine, sig, solvedOperands, actuals, {
-          threadable: def.broadcastable,
+          threadable: def._mapsEveryOperand,
           stripMissing: stripsAt,
           lazy: def.lazy,
         }) ??
@@ -1268,7 +1281,7 @@ export function deriveApplicationType(
     const hooks = broadcastLiftHooks;
     if (hooks === undefined) return perElement;
     const mappable = hooks.mappableSlot(def);
-    if (!(def.broadcastable || mappable !== 'no-plan')) return perElement;
+    if (!(def._mapsEveryOperand || mappable !== 'no-plan')) return perElement;
     if (hooks.isLambda(def)) return perElement;
     // A call with a surplus operand evaluates to one error, so its value is
     // not a collection: it keeps the per-element type, as on the expression
@@ -1678,7 +1691,7 @@ function applySiteArmOverTypes(
     return isApplySite(engine, def, sig, types) ? sig : undefined;
   const n = types.length;
   const threadable = (i: number) =>
-    def.broadcastable === true && typeCouldBeUnkeyedCollection(types[i]);
+    def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(types[i]);
   const taken = arms.filter((arm) => {
     const { min, max } = arityBounds(arm);
     if (n < min || n > max) return false;
@@ -1711,8 +1724,9 @@ function applySiteArmOverTypes(
  * `apply-site.ts`) and the route from types (`deriveApplicationType()`)
  * both call this function, so that the two give the same type. In order:
  *
- * - an operator whose declared result type is not a number type keeps it:
- *   `IsInteger(U)` is `boolean`;
+ * - an operator whose declared result type is not a number type, or a
+ *   number type joined with `tuple` (`number | tuple` at `Mean`), keeps it:
+ *   `IsInteger(U)` is `boolean`, `Trace(U)` is `number | tensor`;
  * - when no kind type among the operands declares `apply` (the reading per
  *   type: any registered head of the type), the operator's own handler
  *   runs, and the call is typed by the operator's ordinary result over the
@@ -1740,7 +1754,7 @@ export function kindApplySiteResultType(
     declared !== undefined &&
     declared !== 'unknown' &&
     declared !== 'any' &&
-    !isSubtype(declared, 'number')
+    !hasNumberArm(declared)
   )
     return declared;
 
@@ -1771,6 +1785,22 @@ export function kindApplySiteResultType(
     isUninhabitedWithoutKinds(stripMissingFromType(operands[i].type), kinds)
   );
   return withCells(ordinary, cell, !certain);
+}
+
+/**
+ * `t` is a number type, or a union of a number type and `tuple` types (the
+ * mean of numbers or of points at `Mean`). Another union with a number arm
+ * (`number | tensor` at `Trace`) keeps its declared result.
+ */
+function hasNumberArm(t: Type): boolean {
+  if (isSubtype(t, 'number')) return true;
+  const r = resolveTypeAlias(t);
+  return (
+    typeof r === 'object' &&
+    r.kind === 'union' &&
+    r.types.some((arm) => isSubtype(arm, 'number')) &&
+    r.types.every((arm) => isSubtype(arm, 'number') || isSubtype(arm, 'tuple'))
+  );
 }
 
 /** `shape` with every cell replaced by `cell`, or joined with `cell` when
@@ -1858,7 +1888,7 @@ export function namedKindResultTypeOverTypes(
   // `Abs(list<quantity^2>)` is `list<quantity^2>`. A cell that may also
   // hold a value with no kind (`list<quantity | integer>`) keeps the
   // declared result of the operator beside the answer.
-  if (def.broadcastable === true) {
+  if (def._mapsEveryOperand === true) {
     const shaped = operandTypes.findIndex((t, i) => {
       const param = paramAt(sig, i);
       return (

@@ -216,6 +216,10 @@ export {
   sym,
 } from './compute-engine/boxed-expression/type-guards.js';
 
+// ── Queries on a definition ─────────────────────────────────────────
+import { mapsEveryOperand } from './compute-engine/boxed-expression/definition-guards.js';
+export { mapsEveryOperand };
+
 // ── Boxed expression types ──────────────────────────────────────────
 export type { BoxedNumber } from './compute-engine/boxed-expression/boxed-number.js';
 export type { BoxedSymbol } from './compute-engine/boxed-expression/boxed-symbol.js';
@@ -270,6 +274,9 @@ const COMPUTE_ENGINE_GLOBAL: ComputeEngineGlobal = {
   // The Document API: a host that discovers CE at runtime prepares its
   // documents with it.
   createDocumentEnvironment,
+  // A query on an operator definition. It reads a field of the definition,
+  // so it is safe on a definition from another copy of the bundle.
+  mapsEveryOperand,
 };
 
 /**
@@ -321,6 +328,7 @@ export interface ComputeEngineGlobal {
   canCompile: typeof canCompile;
   functionLiteralKey: typeof functionLiteralKey;
   createDocumentEnvironment: typeof createDocumentEnvironment;
+  mapsEveryOperand: typeof mapsEveryOperand;
 }
 
 (globalThis as Record<symbol, unknown>)[

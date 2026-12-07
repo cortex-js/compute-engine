@@ -283,6 +283,70 @@ function bigintDigitsLarge(n: bigint, hex: string): number {
  * Newton iterations, pow paths, gamma via exp) inherits it.
  */
 const EXP_REDUCE_COEF = 0.7;
+// On Node 26, splitting is consistently faster for exp at 50 decimal digits
+// and above. The kernel precision includes the caller's guard bits.
+const EXP_TAYLOR_SPLIT_MIN_BITS = 224;
+
+/** Sum the reduced Taylor series term by term at low precision. */
+function fpexpTaylor(r: bigint, scale: bigint, shift: bigint): bigint {
+  let sum = scale + r;
+  let term = r;
+  for (let n = 2; ; n++) {
+    term = ((term * r) >> shift) / BigInt(n);
+    if (term === 0n) return sum;
+    sum += term;
+  }
+}
+
+function fpexpTaylorSplit(
+  r: bigint,
+  bits: number,
+  rBits: number,
+  scale: bigint
+): bigint {
+  const B = BigInt(bits);
+  const argumentShift = bits - rBits;
+
+  // |r/scale| < 2^-argumentShift. Bound each term by also taking at least
+  // floor(log2(n)) bits from division by n. Once a term is below half an
+  // internal ULP, the remaining tail is below one ULP.
+  let degree = 0;
+  let termBits = bits;
+  for (let n = 1; ; n++) {
+    termBits -= argumentShift + (31 - Math.clz32(n));
+    if (termBits <= -1) break;
+    degree = n;
+  }
+  if (degree < 2) return scale + r;
+
+  const blockSize = Math.ceil(Math.sqrt(degree));
+  const powers = [scale, r];
+  for (let i = 2; i <= blockSize; i++) {
+    powers.push((powers[i - 1] * r) >> B);
+  }
+
+  // For a block starting at k with length m, factor out r^k/k! (with r
+  // expressed as a real here). The block's common denominator is
+  // (k+1)…(k+m). Its coefficient for each power j is the shorter product
+  // (k+j+1)…(k+m). Compute these products backwards so inside each block
+  // the coefficients stay small and only the continuation needs a
+  // full-width multiply.
+  let sum = scale;
+  const lastBlock = Math.floor((degree - 1) / blockSize) * blockSize;
+  for (let k = lastBlock; k >= 0; k -= blockSize) {
+    const length = Math.min(blockSize, degree - k);
+    let numerator =
+      k === lastBlock ? powers[length] : (sum * powers[length]) >> B;
+    let denominator = 1n;
+    for (let j = length - 1; j >= 1; j--) {
+      denominator *= BigInt(k + j + 1);
+      numerator += denominator * powers[j];
+    }
+    denominator *= BigInt(k + 1);
+    sum = scale + numerator / denominator;
+  }
+  return sum;
+}
 
 /**
  * Fixed-point exponential: compute exp(x/2^bits) * 2^bits.
@@ -329,23 +393,15 @@ export function fpexp(x: bigint, bits: number): bigint {
   // separately (a right-shift of a negative bigint would round toward −∞).
   const neg = r < 0n;
   let ra = neg ? -r : r;
-  const kExtra = Math.max(0, bitLength(ra) - bits2 + targetHalvings);
+  const inputBits = bitLength(ra);
+  const kExtra = Math.max(0, inputBits - bits2 + targetHalvings);
   ra >>= BigInt(kExtra);
   r = neg ? -ra : ra;
 
-  // Taylor series: exp(r/scale) = 1 + r/scale + r²/(2!·scale²) + ...
-  // In fixed-point: sum = scale + r + r²/(2·scale) + r³/(6·scale²) + ...
-  // Incremental: term_n = term_{n-1} * r / (n * scale)
-  //   base-2: ((term * r) >> bits2) / n   — shift + small-divisor division
-  let sum = scale; // 1.0
-  let term = r; // r/scale in fixed-point
-  sum += term;
-
-  for (let n = 2; ; n++) {
-    term = ((term * r) >> B) / BigInt(n);
-    if (term === 0n) break;
-    sum += term;
-  }
+  let sum =
+    bits >= EXP_TAYLOR_SPLIT_MIN_BITS
+      ? fpexpTaylorSplit(r, bits2, inputBits - kExtra, scale)
+      : fpexpTaylor(r, scale, B);
 
   // Squaring phase: exp(x/scale) = exp((x/scale)/2^kExtra)^(2^kExtra).
   for (let i = 0; i < kExtra; i++) {
@@ -700,6 +756,96 @@ function computeFppi(bits: number): bigint {
 // Fixed-point sincos (simultaneous sin and cos)
 // ================================================================
 
+// Whole-call timings favor shared powers from about 35–50 decimal digits.
+const SINCOS_RECTANGULAR_BITS = 192;
+
+function sincosTaylor(r: bigint, B: bigint, scale: bigint): [bigint, bigint] {
+  let sin = r;
+  let cos = scale;
+  let sinTerm = r;
+  let cosTerm = scale;
+  const square = r * r;
+  const shift = 2n * B;
+  for (let n = 2; ; n += 2) {
+    const degree = BigInt(n);
+    cosTerm = ((cosTerm * square) >> shift) / (degree * (degree - 1n));
+    // The sine term is at most the cosine term: r/scale is below one,
+    // and its factorial denominator has one additional factor.
+    if (cosTerm === 0n) break;
+    sinTerm = ((sinTerm * square) >> shift) / (degree * (degree + 1n));
+    if (n % 4 === 2) {
+      cos -= cosTerm;
+      sin -= sinTerm;
+    } else {
+      cos += cosTerm;
+      sin += sinTerm;
+    }
+    if (sinTerm === 0n) break;
+  }
+  return [sin, cos];
+}
+
+/**
+ * Evaluate cos(t) and sin(t)/t as polynomials in z = -t². Rectangular
+ * splitting shares the powers within each block and uses Horner's rule
+ * between blocks, leaving only O(√terms) full-width multiplications.
+ */
+function sincosRectangular(
+  r: bigint,
+  bits: number,
+  B: bigint,
+  scale: bigint
+): [bigint, bigint] {
+  const argumentBits = bits - bitLength(r);
+  let terms = 1;
+  let factorialBits = 1; // log2(2!)
+  // Bound the first omitted cosine term using |t| < 2^-argumentBits.
+  // The sine polynomial has larger denominators and shares the same bound.
+  while (2 * terms * argumentBits + factorialBits < bits + 2) {
+    factorialBits += Math.floor(Math.log2(2 * terms + 1));
+    factorialBits += Math.floor(Math.log2(2 * terms + 2));
+    terms++;
+  }
+  if (terms === 1) return [r, scale];
+
+  const blockSize = Math.ceil(Math.sqrt(terms));
+  const z = -((r * r) >> B);
+  const powers = [scale, z];
+  for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
+  const blockPower = powers[blockSize];
+
+  let cos = 0n;
+  let sinc = 0n;
+  for (
+    let start = Math.floor((terms - 1) / blockSize) * blockSize;
+    start >= 0;
+    start -= blockSize
+  ) {
+    let cosNumerator = (cos * blockPower) >> B;
+    let sincNumerator = (sinc * blockPower) >> B;
+    let cosDenominator = 1n;
+    let sincDenominator = 1n;
+    // Use the factorial at the next block boundary as the common
+    // denominator. Walking backward builds each integer coefficient from
+    // the previous one. The final block needs only its last term's factorial.
+    const end = Math.min(start + blockSize, terms - 1);
+    if (end < start + blockSize) {
+      cosNumerator = powers[end - start];
+      sincNumerator = cosNumerator;
+    }
+    for (let j = end; j > start; j--) {
+      const degree = 2n * BigInt(j);
+      cosDenominator *= degree * (degree - 1n);
+      sincDenominator *= (degree + 1n) * degree;
+      cosNumerator += powers[j - start - 1] * cosDenominator;
+      sincNumerator += powers[j - start - 1] * sincDenominator;
+    }
+    cos = cosNumerator / cosDenominator;
+    sinc = sincNumerator / sincDenominator;
+  }
+  return [(r * sinc) >> B, cos];
+}
+
 /**
  * Compute sin(x/2^bits) and cos(x/2^bits) simultaneously, returning
  * [sin * 2^bits, cos * 2^bits] as base-2 fixed-point bigints.
@@ -777,6 +923,7 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
   // to stay within the 15 guard digits (4^18 ≈ 7·10^10 ULP, ~11 digits).
   //
   // With k halvings, r/scale ≈ 0.5/2^(k-1), and Taylor needs ~p/(k·1.33) terms.
+  // Both evaluators use the halving count tuned for the term-by-term series.
   // Choose k to minimize k + p/(k·1.33): optimal k ≈ √(p/1.33) ≈ 0.87·√p,
   // capped at 18 for error safety.
   const p = Math.round(bits * LOG10_2); // ≈ decimal precision
@@ -789,57 +936,11 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
     k++;
   }
 
-  // Step 4: Taylor series for sin(r/scale) and cos(r/scale)
-  // sin(t) = t - t³/3! + t⁵/5! - ...
-  // cos(t) = 1 - t²/2! + t⁴/4! - ...
-  // In fixed-point: sin_fp = r - r³/(3!·scale²) + ...
-  //                 cos_fp = scale - r²/(2!·scale) + ...
-
-  let sinVal = r; // first term: r
-  let cosVal = scale; // first term: scale (1.0)
-
-  // For sin: term_n = term_{n-2} * (-r²) / (n*(n-1)*scale²)
-  // Start with term = r (n=1), next is n=3: term * (-r²) / (2*3*scale²)
-  let sinTerm = r;
-  let cosTerm = scale;
-
-  const r2 = r * r; // r²
-  const B2 = 2n * B; // dividing by scale² is a >> (2·bits) shift
-
-  for (let n = 2; ; n += 2) {
-    // cos term: cosTerm = cosTerm * (-r²) / (n*(n-1)*scale²)
-    // base-2: ((cosTerm * r²) >> 2·bits) / (n*(n-1)); sign applied explicitly
-    cosTerm = ((cosTerm * r2) >> B2) / (BigInt(n) * BigInt(n - 1));
-    if (cosTerm === 0n) {
-      // Also check sin at next step
-      sinTerm = ((sinTerm * r2) >> B2) / (BigInt(n + 1) * BigInt(n));
-      if (sinTerm !== 0n) {
-        if (n % 4 === 2) {
-          cosVal -= cosTerm;
-          sinVal -= sinTerm;
-        } else {
-          cosVal += cosTerm;
-          sinVal += sinTerm;
-        }
-      }
-      break;
-    }
-
-    // sin term at n+1: sinTerm = sinTerm * r² / ((n+1)*n*scale²)
-    sinTerm = ((sinTerm * r2) >> B2) / (BigInt(n + 1) * BigInt(n));
-
-    if (n % 4 === 2) {
-      // n=2: subtract for cos (term 2: -r²/2!), subtract for sin (term 3: -r³/3!)
-      cosVal -= cosTerm;
-      sinVal -= sinTerm;
-    } else {
-      // n=4: add for cos (term 4: +r⁴/4!), add for sin (term 5: +r⁵/5!)
-      cosVal += cosTerm;
-      sinVal += sinTerm;
-    }
-
-    if (sinTerm === 0n) break;
-  }
+  // Step 4: Evaluate the two Taylor series on the reduced argument.
+  let [sinVal, cosVal] =
+    bits >= SINCOS_RECTANGULAR_BITS
+      ? sincosRectangular(r, bits, B, scale)
+      : sincosTaylor(r, B, scale);
 
   // Step 5: Reconstruct via double-angle formulas
   // sin(2θ) = 2·sin(θ)·cos(θ)
@@ -859,12 +960,47 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
 // ================================================================
 
 /**
+ * Evaluate atan(t)/t in blocks of powers of t², using Horner's rule
+ * between blocks. The power table and Horner steps reduce the number
+ * of full-width multiplications to O(√terms).
+ */
+function atanRectangular(
+  r: bigint,
+  B: bigint,
+  scale: bigint,
+  terms: number
+): bigint {
+  const blockSize = Math.ceil(Math.sqrt(terms));
+  const z = (r * r) >> B;
+  const powers = [scale, z];
+  for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
+  const blockPower = powers[blockSize];
+
+  let sum = 0n;
+  for (
+    let start = Math.floor((terms - 1) / blockSize) * blockSize;
+    start >= 0;
+    start -= blockSize
+  ) {
+    sum = (sum * blockPower) >> B;
+    const count = Math.min(blockSize, terms - start);
+    for (let j = 0; j < count; j++) {
+      const k = start + j;
+      const term = powers[j] / BigInt(2 * k + 1);
+      if (k % 2 === 0) sum += term;
+      else sum -= term;
+    }
+  }
+  return (r * sum) >> B;
+}
+
+/**
  * Compute atan(x/2^bits) * 2^bits as a base-2 fixed-point bigint.
  *
  * Algorithm:
  * 1. Handle sign: atan(-x) = -atan(x)
  * 2. If |x| > scale (i.e., |x/scale| > 1): atan(x) = π/2 - atan(scale²/x)
- * 3. Halving: if |x| > 0.4*scale, use atan(x) = 2·atan(x / (1 + sqrt(scale² + x²)))
+ * 3. Halve until the reduced magnitude meets the precision-dependent cutoff.
  * 4. Taylor series: atan(r) = r - r³/3 + r⁵/5 - ...
  *
  * @param x  Fixed-point input (represents x/2^bits)
@@ -879,19 +1015,17 @@ export function fpatan(x: bigint, bits: number): bigint {
 
   const B = BigInt(bits);
   const scale = 1n << B;
-  const pi = fppi(bits);
-  const halfPi = pi / 2n;
 
   // If x/scale > 1, use atan(x/scale) = π/2 - atan(scale/x)
   // In fixed-point: atan(x) = halfPi - atan(scale² / x); scale² = scale << bits.
   if (x > scale) {
     const reciprocal = (scale << B) / x; // scale²/x represents scale/x in fp
-    return halfPi - fpatan(reciprocal, bits);
+    return (fppi(bits) >> 1n) - fpatan(reciprocal, bits);
   }
 
-  // Halving: if x > 0.4 * scale, use atan(x) = 2*atan(x / (1 + sqrt(1 + x²)))
-  // In fixed-point: threshold = 4*scale/10
-  const threshold = (4n * scale) / 10n;
+  // More halvings pay for their square roots and divisions at high precision
+  // by shortening the Taylor series.
+  const threshold = bits >= 1700 ? (3n * scale) / 40n : (4n * scale) / 10n;
   let halvings = 0;
   let r = x;
 
@@ -903,6 +1037,16 @@ export function fpatan(x: bigint, bits: number): bigint {
     const sqrtVal = fpsqrt(val, bits); // sqrt(1 + t²) * scale
     r = (r << B) / (scale + sqrtVal);
     halvings++;
+  }
+
+  // Direct accumulation has less overhead at low precision or for short series.
+  if (bits >= 512 && r !== 0n) {
+    // If t < 2^-argumentBits, the first omitted term in atan(t)/t
+    // has magnitude below one unit on the working grid.
+    const argumentBits = bits - bitLength(r);
+    const terms = Math.ceil(bits / (2 * argumentBits));
+    if (terms >= 24)
+      return atanRectangular(r, B, scale, terms) << BigInt(halvings);
   }
 
   // Taylor series: atan(t) = t - t³/3 + t⁵/5 - t⁷/7 + ...

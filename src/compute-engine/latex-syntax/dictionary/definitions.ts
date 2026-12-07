@@ -11,6 +11,7 @@ import {
 import { ErrorSignal, WarningSignal } from '../../../common/signals.js';
 
 import { SYMBOLS } from './definitions-symbols.js';
+import { functionNameSpelling } from '../utils.js';
 
 import {
   NEGATED_COMPARISONS,
@@ -458,6 +459,46 @@ function claimedSpellings(
   return result;
 }
 
+/**
+ * For each word `w` that `dic` reads in `\operatorname{w}`, the names it
+ * reads it as: the `parse` of the entry when it is a name, else the entry's
+ * own name, else `undefined` (a parse handler decides). An entry is counted
+ * when its trigger is `\operatorname{w}`, or its symbol trigger is `w` and it
+ * is a function or an expression.
+ */
+function operatorNameReadings(
+  dic: Readonly<Partial<LatexDictionaryEntry>[]>
+): Map<string, (string | undefined)[]> {
+  const result = new Map<string, (string | undefined)[]>();
+  for (const entry of dic) {
+    const fields = entry as LatexDictionaryEntryFields & {
+      readonly name?: string;
+      readonly parse?: unknown;
+      readonly symbolTrigger?: string;
+    };
+    const kind = fields.kind ?? 'expression';
+    let word: string | undefined;
+    const trigger = fields.latexTrigger;
+    if (trigger !== undefined) {
+      const spelling =
+        typeof trigger === 'string' ? trigger : tokensToString(trigger);
+      word = /^\\operatorname\{([a-zA-Z][a-zA-Z0-9]*)\}$/.exec(spelling)?.[1];
+    } else if (kind === 'function' || kind === 'expression')
+      word = fields.symbolTrigger;
+    if (word === undefined) continue;
+    const reading =
+      typeof fields.parse === 'string'
+        ? fields.parse
+        : fields.parse === undefined
+          ? fields.name
+          : undefined;
+    const readings = result.get(word);
+    if (readings) readings.push(reading);
+    else result.set(word, [reading]);
+  }
+  return result;
+}
+
 export function indexLatexDictionary(
   dic: Readonly<Partial<LatexDictionaryEntry>[]>,
   onError: (sig: ErrorSignal | WarningSignal) => void
@@ -465,6 +506,7 @@ export function indexLatexDictionary(
   const result: IndexedLatexDictionary = {
     lookahead: 1,
     claimedSpellings: claimedSpellings(dic),
+    operatorNameReadings: operatorNameReadings(dic),
     ids: new Map(),
     defs: [],
     matchfixByOpen: new Map(),
@@ -771,6 +813,33 @@ function serializeComparisonChain(
   return joinLatex(parts);
 }
 
+/**
+ * The spelling of an operator or a symbol that a style option chooses:
+ * `inequalityStyle` (`\le` or `\leqslant`, `\ge` or `\geqslant`),
+ * `impliesStyle` (`\implies` or `\Rightarrow`) and `emptySetStyle`
+ * (`\emptyset` or `\varnothing`). Every other `latex` is returned unchanged.
+ */
+function styledSpelling(
+  serializer: Serializer,
+  expr: MathJsonExpression,
+  latex: LatexString
+): LatexString {
+  const level = serializer.level;
+  if (latex === '\\le' || latex === '\\ge')
+    return serializer.options.inequalityStyle(expr, level) === 'leqslant'
+      ? `${latex}qslant`
+      : latex;
+  if (latex === '\\implies')
+    return serializer.options.impliesStyle(expr, level) === 'Rightarrow'
+      ? '\\Rightarrow'
+      : latex;
+  if (latex === '\\emptyset')
+    return serializer.options.emptySetStyle(expr, level) === 'varnothing'
+      ? '\\varnothing'
+      : latex;
+  return latex;
+}
+
 function makeSerializeHandler(
   entry: LatexDictionaryEntry,
   latexTrigger: LatexToken[] | null,
@@ -849,6 +918,7 @@ function makeSerializeHandler(
           const chain = serializeComparisonChain(serializer, expr);
           if (chain !== null) return chain;
         }
+        const op = styledSpelling(serializer, expr, latex!);
         // Insert the operator (latex) between each argument
         return joinLatex(
           operands(expr).flatMap((val, i) => {
@@ -863,12 +933,7 @@ function makeSerializeHandler(
             // `5!=5` reads as `5\ne5`: a space after a postfix `!` keeps the
             // `=` apart (`5! =5` is `Equal(Factorial(5), 5)`).
             return i < n - 1
-              ? [
-                  arg,
-                  arg.endsWith('!') && latex!.startsWith('=')
-                    ? ' ' + latex!
-                    : latex!,
-                ]
+              ? [arg, arg.endsWith('!') && op.startsWith('=') ? ' ' + op : op]
               : [arg];
           })
         );
@@ -882,7 +947,7 @@ function makeSerializeHandler(
     return (serializer, expr) =>
       operator(expr)
         ? joinLatex([latex!, serializer.wrapArguments(expr)])
-        : latex!;
+        : styledSpelling(serializer, expr, latex!);
   }
 
   //
@@ -920,7 +985,11 @@ function makeSerializeHandler(
   return (serializer, expr) =>
     operator(expr)
       ? joinLatex([
-          serializer.serializeSymbol(id),
+          functionNameSpelling(
+            serializer.serializeSymbol(id),
+            operator(expr),
+            serializer.dictionary
+          ),
           serializer.wrapArguments(expr),
         ])
       : serializer.serializeSymbol(id);
@@ -1205,7 +1274,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `The 'kind' property must be one of 'expression', 'symbol', 'function', 'infix', 'postfix', 'prefix', 'matchfix', 'environment'`,
+        `The \`kind\` property must be one of \`"expression"\`, \`"symbol"\`, \`"function"\`, \`"infix"\`, \`"postfix"\`, \`"prefix"\`, \`"matchfix"\`, \`"environment"\``,
       ],
     });
   }
@@ -1216,7 +1285,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `A 'name' property must be provided if a 'serialize' handler is provided`,
+        `A \`name\` property must be provided if a \`serialize\` handler is provided`,
       ],
     });
     return false;
@@ -1236,7 +1305,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `The 'symbolTrigger' property must be a valid symbol`,
+          `The \`symbolTrigger\` property must be a valid symbol`,
         ],
       });
     }
@@ -1253,7 +1322,7 @@ function isValidEntry(
           message: [
             'invalid-dictionary-entry',
             subject,
-            `The 'name' property must be a string`,
+            `The \`name\` property must be a string`,
           ],
         });
     } else if (!isValidSymbol(entry.name)) {
@@ -1262,7 +1331,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           entry.name,
-          `The 'name' property must be a valid symbol`,
+          `The \`name\` property must be a valid symbol`,
         ],
       });
     }
@@ -1278,7 +1347,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `'matchfix' operators use a 'openTrigger' and 'closeTrigger' instead of a 'latexTrigger' or 'symbolTrigger'. `,
+          `\`matchfix\` operators use a \`openTrigger\` and \`closeTrigger\` instead of a \`latexTrigger\` or \`symbolTrigger\`. `,
         ],
       });
       return false;
@@ -1373,7 +1442,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `Expected a 'name', a 'latexTrigger' or a 'symbolTrigger'`,
+          `Expected a \`name\`, a \`latexTrigger\` or a \`symbolTrigger\``,
         ],
       });
       return false;
@@ -1386,7 +1455,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `Expected a 'parse' or 'name'`,
+        `Expected a \`parse\` or \`name\``,
       ],
     });
     return false;

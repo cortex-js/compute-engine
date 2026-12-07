@@ -1547,7 +1547,7 @@ max(...(4, 9, 2))
 
 ### String
 
-`(any*) -> string`
+`(broadcastable<any>*) -> string`
 
 A string created by joining its arguments. The arguments are converted to their default string representation.
 
@@ -1693,7 +1693,7 @@ Subtype("integer", "number")
 
 ### symbol
 
-MathJSON `Symbol` · `function`
+MathJSON `Symbol` · `(broadcastable<any>*) -> unknown`
 
 Construct a new symbol with a name formed by concatenating the arguments
 

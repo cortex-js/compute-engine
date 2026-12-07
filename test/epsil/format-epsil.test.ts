@@ -32,6 +32,20 @@ describe('formatEpsil: the style', () => {
     expect(format('let y = x ^ 2 + 1 .. 3')).toBe('let y = x^2 + 1..3\n');
   });
 
+  test('the index of an assignment target is spaced as any expression', () => {
+    expect(format('let L = [0, 0]\nL[2*1] = L[2*1] + 2*1')).toBe(
+      'let L = [0, 0]\nL[2 * 1] = L[2 * 1] + 2 * 1\n'
+    );
+    expect(
+      format(
+        'C[b*(n + 1) + bin + 1] = C[b*(n + 1) + bin + 1] + 1\na.b[i+1] = 2\nM[i+1][j*2] += 1\nM[i+1, j*2] := 1'
+      )
+    ).toBe(
+      'C[b * (n + 1) + bin + 1] = C[b * (n + 1) + bin + 1] + 1\na.b[i + 1] = 2\nM[i + 1][j * 2] += 1\nM[i + 1, j * 2] := 1\n'
+    );
+    expect(format('let x: list<real> = [1]')).toBe('let x: list<real> = [1]\n');
+  });
+
   test('`^` against an operator keeps its spaces: `^-` would be one token', () => {
     expect(format('[[1, 2], [3, 4]] ^ -1')).toBe('[[1, 2], [3, 4]] ^ -1\n');
   });
@@ -190,6 +204,100 @@ describe('formatEpsil: the style', () => {
         '  |> map(r => (r - mean)^2, _)',
         '  |> sum',
         '  |> sqrt',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a chain whose first operand does not fit after `=` breaks after `=`', () => {
+    const sum =
+      'neighborTemperature(H, c - 1, r, center, boundary, obstacle) + neighborTemperature(H, c + 1, r, center, boundary, obstacle) + neighborTemperature(H, c, r - 1, center, boundary, obstacle) + neighborTemperature(H, c, r + 1, center, boundary, obstacle)';
+    expect(
+      format(
+        `for c in 1..3 {\n  for r in 1..3 {\n    for k in 1..3 {\n      let neighborSum = ${sum}\n      total = total + neighborSum\n    }\n  }\n}`
+      )
+    ).toBe(
+      [
+        'for c in 1..3 {',
+        '  for r in 1..3 {',
+        '    for k in 1..3 {',
+        '      let neighborSum =',
+        '        neighborTemperature(H, c - 1, r, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c + 1, r, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c, r - 1, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c, r + 1, center, boundary, obstacle)',
+        '      total = total + neighborSum',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+    // The first operand fits after `=`: it stays there.
+    expect(format(`let neighborSum = ${sum}`)).toBe(
+      [
+        'let neighborSum = neighborTemperature(H, c - 1, r, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c + 1, r, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c, r - 1, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c, r + 1, center, boundary, obstacle)',
+        '',
+      ].join('\n')
+    );
+    // The first operand does not fit on the next line either: its arguments
+    // break after `=`.
+    expect(format(`let neighborSum = ${sum}`, 50)).toBe(
+      [
+        'let neighborSum = neighborTemperature(',
+        '  H,',
+        '  c - 1,',
+        '  r,',
+        '  center,',
+        '  boundary,',
+        '  obstacle,',
+        ')',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c + 1,',
+        '    r,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c,',
+        '    r - 1,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c,',
+        '    r + 1,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '',
+      ].join('\n')
+    );
+    // The same for a compound assignment and for `=>`.
+    const short =
+      'neighborTemperature(H, c - 1, r) + neighborTemperature(H, c + 1, r)';
+    expect(format(`total += ${short}`, 40)).toBe(
+      [
+        'total +=',
+        '  neighborTemperature(H, c - 1, r)',
+        '  + neighborTemperature(H, c + 1, r)',
+        '',
+      ].join('\n')
+    );
+    expect(format(`let g = (c) => ${short}`, 40)).toBe(
+      [
+        'let g = (c) =>',
+        '  neighborTemperature(H, c - 1, r)',
+        '  + neighborTemperature(H, c + 1, r)',
         '',
       ].join('\n')
     );
@@ -818,6 +926,24 @@ describe('epsil format', () => {
     const { io, stdout, stderr } = makeIo('let = 3\n');
     expect(await main(['format', '--no-color'], io)).toBe(1);
     expect(stdout()).toBe('');
-    expect(stderr()).toContain('symbol expected');
+    expect(stderr()).toContain('Expected a name');
+  });
+});
+
+describe('formatEpsil: the type names of the host', () => {
+  const source = 'let t: Timer | nothing = nothing\nt';
+
+  test('an annotation that names a type of the host formats with typeNames', () => {
+    const result = formatEpsil(source, { typeNames: ['Timer'] });
+    expect(result.ok && result.text).toBe(
+      'let t: Timer | nothing = nothing\nt\n'
+    );
+  });
+
+  test('without typeNames, the type is unknown and the program is not formatted', () => {
+    const result = formatEpsil(source);
+    expect(!result.ok && result.diagnostics[0].message[0]).toBe(
+      'type-annotation-error'
+    );
   });
 });

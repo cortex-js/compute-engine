@@ -68,15 +68,24 @@ locks, review, and the core tests required before staging. Do not run aggregate
 CI before every staging action.
 
 Jest discovers `jest.config.cjs` automatically. For example, run
-`npx jest -w 2 -- test/compute-engine/arithmetic.test.ts`; no `--config` flag is
+`npx jest -w 2 -- test/compute-engine/evaluation/arithmetic.test.ts`; no `--config` flag is
 needed.
 
-A file-name pattern does not select every compiler test. The pattern
-`test/compute-engine/compile-` misses `compile.test.ts` and
-`list-valued-summand-compile.test.ts`, and about 35 other test files compile to
-GLSL or WGSL, some through a helper such as `glslCode(…)` that a search for
-`to: 'glsl'` does not find. After a change to emitted code, search `test/` for
-the emitted text that changed, or run the full suite.
+For Bessel functions, run the direct kernel suite at
+`test/compute-engine/numerics/bessel.test.ts` or the boxed operator suite at
+`test/compute-engine/evaluation/bessel.test.ts`. Set `CE_NIGHTLY=1` on the
+kernel run to check every reference row at all three precisions. The full
+nightly pipeline also runs this grid. The standalone `npm run test:nightly`
+command selects only the files under `test/compute-engine/nightly/`.
+
+The OEIS tests (`test/compute-engine/evaluation/oeis.test.ts`) query oeis.org,
+so they run only when `CE_NETWORK=1` is set.
+
+See the [test layout](test/compute-engine/README.md) for suite ownership.
+The `test/compute-engine/compilation/` directory is the starting point for
+compiler tests. Some other suites exercise the compiler as part of a larger
+contract. After a change to emitted code, search `test/` for the emitted text
+that changed, or run the full suite.
 
 ## Completing delegated tasks
 
@@ -194,6 +203,16 @@ release requirements. Worker limits and box-lock rules still apply.
 `bash scripts/ci-nightly.sh run` checks committed HEAD in an isolated worktree
 and records a green mark for the shared-machine release guard. It handles the
 box lock and test configuration itself; it does not replace lint or corpus CI.
+
+`npm run check:integration` integrates the inputs of casbench's integration
+benches on the current source and checks each answer by numeric
+differentiation at real points (`scripts/check-integration.ts`; bench H by
+default, `--bench H,F` for both). It needs a local clone of
+https://github.com/casbench/casbench.github.io at `~/dev/casbench.github.io`
+(or `--casbench <dir>`, `CASBENCH_DIR`), and reads the requests of the
+`results/*/<bench>_computeengine.tsv` files there. It is not part of the test
+suite or of CI; run it under the box lock, like a corpus check. The exit code
+is 1 when an answer is wrong.
 
 Declaration generation and source validation share `tsconfig.types.json`.
 `typecheck` checks the public-entry graph, CLI, and compile-time API assertions;

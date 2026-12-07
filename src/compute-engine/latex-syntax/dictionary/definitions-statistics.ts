@@ -1,5 +1,6 @@
 import type { MathJsonExpression } from '../../../math-json/types.js';
-import { symbol } from '../../../math-json/utils.js';
+import { operator, symbol } from '../../../math-json/utils.js';
+import { conjugateOrComplement } from './definitions-complex.js';
 import type {
   LatexDictionary,
   Parser,
@@ -65,19 +66,32 @@ export const DEFINITIONS_STATISTICS: LatexDictionary = [
     kind: 'function',
     symbolTrigger: 'stddev',
   },
-  // `\bar` over a symbol is the mean of that symbol: `\bar{x}` and `\bar x`
-  // parse as `Mean(x)`. A mean of a number or of a compound expression has
-  // no use, so `\bar` over anything else is the complex conjugate, as
-  // `\overline` is: `\bar{7}` parses as `Conjugate(7)`, and so do `\bar{-1}`
-  // and `\bar{x+1}`. `Conjugate` serializes as `\overline{…}` (definitions-complex.ts).
+  // `\bar` over a list is its mean: `\bar{x}` and `\bar x` parse as
+  // `Mean(x)` when `x` is declared with an indexed collection type other than
+  // a string (a list, a vector, a tuple), and `\bar{[1, 2, 3]}` is the mean of
+  // the list. Over anything else `\bar` reads as `\overline` does
+  // (`conjugateOrComplement()`): the complement over a set, else the complex
+  // conjugate, so `\bar{z}` for an undeclared `z`, `\bar{7}` and `\bar{x+1}`
+  // parse as `Conjugate(…)`. `Conjugate` serializes as `\overline{…}`, and
+  // `Mean` as `\mathrm{mean}(…)`. The type is the one known at parse time: a
+  // list bound earlier in the same parse (`x \coloneq [1, 2, 3]; \bar{x}`)
+  // has none yet and reads as `Conjugate`; declare it, or write
+  // `\operatorname{mean}(x)`.
   {
     latexTrigger: ['\\bar'],
     kind: 'expression',
     parse: (parser: Parser, _until?: Readonly<Terminator>) => {
       const expr = parser.parseGroup() ?? parser.parseToken();
       if (!expr) return null;
-      if (!symbol(expr)) return ['Conjugate', expr] as MathJsonExpression;
-      return ['Mean', expr] as MathJsonExpression;
+      const sym = symbol(expr);
+      const type = sym === null ? undefined : parser.resolveSymbol(sym)?.type;
+      const isList =
+        operator(expr) === 'List' ||
+        (type !== undefined &&
+          type.matches('indexed_collection') &&
+          !type.matches('string'));
+      if (isList) return ['Mean', expr] as MathJsonExpression;
+      return conjugateOrComplement(parser, expr);
     },
   },
   // Function-style aliases: `\operatorname{var}(...)`, `\operatorname{cov}(...)`,
@@ -92,6 +106,44 @@ export const DEFINITIONS_STATISTICS: LatexDictionary = [
     latexTrigger: '\\operatorname{corr}',
     kind: 'function',
     parse: 'Correlation',
+  },
+  // `\Pr` (the probability operator of amsmath) is the function `Pr`, as
+  // `\operatorname{Pr}` is. The library does not define `Pr`.
+  {
+    name: 'Pr',
+    latexTrigger: '\\Pr',
+    kind: 'function',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
+      '\\Pr' + serializer.wrapArguments(expr),
+  },
+  // `\mathbb{E}[X]`, the expectation, is an application of the function
+  // symbol `E_doublestruck`, as `\mathbb{E}(X)` is; the library does not
+  // define it. The entry declines when `E_doublestruck` is declared with a
+  // known type that is not a function, so a declared list keeps the index
+  // reading `At(E_doublestruck, X)`.
+  {
+    latexTrigger: '\\mathbb{E}',
+    kind: 'function',
+    parse: (parser: Parser): MathJsonExpression | null => {
+      const type = parser.resolveSymbol('E_doublestruck')?.type;
+      if (type !== undefined && !type.isUnknown && !type.matches('function'))
+        return null;
+      const start = parser.index;
+      parser.skipSpace();
+      const left = parser.match('\\left');
+      if (!parser.match('[')) {
+        parser.index = start;
+        return null;
+      }
+      parser.addBoundary(left ? ['\\right', ']'] : [']']);
+      const body = parser.parseExpression();
+      if (body === null || !parser.matchBoundary()) {
+        parser.removeBoundary();
+        parser.index = start;
+        return null;
+      }
+      return ['E_doublestruck', body] as MathJsonExpression;
+    },
   },
   // Function-style aliases for the error functions, the lowercase spellings
   // Desmos writes. Parse-only: `Erf` and `Erfc` keep serializing as

@@ -218,6 +218,8 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
    * mirror of the member documented in `types-definitions.ts`.
    * @internal */
   readonly storedValue: Expression | undefined;
+  /** Whether reading this constant can call its host value provider. @internal */
+  readonly _hasValueProvider: boolean;
   readonly isSelfReferential: boolean;
   eq?: (a: Expression) => boolean | undefined;
   neq?: (a: Expression) => boolean | undefined;
@@ -230,6 +232,9 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
 
   /** A sequence initializer or annotation fixed this binding's static contract. */
   _fixedInitializationType?: boolean;
+
+  /** See `types-definitions.ts`. @internal */
+  _widenedDictionaryContract?: boolean;
 
   /** The source declaration reserves a slot without an initial value.
    * @internal */
@@ -277,7 +282,6 @@ type OperatorDefinitionFlags = {
     | { kind: 'bound' | 'clause'; type?: string }
   >;
   scoped: boolean;
-  broadcastable: boolean;
   /** Operand/result shapes whose broadcast handling the operator's own
    * handlers provide, exempting them from the generic broadcast machinery.
    * See `types-definitions.ts` for the meaning of each label. */
@@ -390,7 +394,9 @@ type OperandFactsMirror = {
 type OperandStructureMirror =
   /** `local`: the symbol is a block-local binding a `Block` hoisted for a
    * `let` or a block-introducing assignment, still waiting for the statement
-   * that gives it a value. Present only when true. `free`: the symbol is free (no
+   * that gives it a value. Present only when true. `assignedParameter`: the
+   * symbol is a parameter of a function literal, with no type annotation,
+   * that the body of the literal assigns. Present only when true. `free`: the symbol is free (no
    * value, not a constant, not a wildcard, not a function-literal
    * parameter, a block local or a binder variable). Present only when true.
    * The list-literal type handler reads an unknown symbol as a number cell
@@ -403,6 +409,7 @@ type OperandStructureMirror =
       system?: boolean;
       inferred?: boolean;
       local?: boolean;
+      assignedParameter?: true;
       free?: true;
       captured?: true;
       scalarBinder?: true;
@@ -543,6 +550,10 @@ interface BoxedOperatorDefinition
    * member documented in `types-definitions.ts`.
    * @internal */
   readonly _standardLibrary: boolean;
+  /** Whether an application maps over every collection operand — mirror of
+   * the member documented in `types-definitions.ts`.
+   * @internal */
+  _mapsEveryOperand: boolean;
   /** The binding sites that the `bound` and `clause` operand roles of a
    * binder declare — `undefined` for an operator that is not a binder.
    * Narrowed to the operand PATH here: `BindingSiteSelector` lives in
@@ -1174,6 +1185,22 @@ export type StaticShape = {
   /** The element type, or `undefined` when the shape does not name one. */
   readonly elementType: Type | undefined;
 };
+
+/**
+ * The result of `Expression.checkIdentity()`. `at` gives a number to each
+ * free variable, at which the two expressions have finite values that
+ * differ. It is not given when the two expressions are different for every
+ * value of their free variables (`2` and `3`).
+ *
+ * @category Relational Operator
+ */
+export type IdentityCheck =
+  | { readonly result: 'identical' }
+  | {
+      readonly result: 'different';
+      readonly at?: Readonly<Record<string, Expression>>;
+    }
+  | { readonly result: 'undecided' };
 
 export interface Expression {
   /** @internal */
@@ -3096,6 +3123,40 @@ export interface Expression {
   isIdenticallyEqual(other: number | Expression): boolean | undefined;
 
   /**
+   * Identity of this expression and `other`, as `isIdenticallyEqual()`
+   * decides it, with a third outcome for two expressions that differ at a
+   * point. Use it to check an answer, when a wrong answer must be told from
+   * one that the engine could not decide.
+   *
+   * - `{ result: 'identical' }` when `isIdenticallyEqual()` is `true`.
+   * - `{ result: 'different' }` when `isIdenticallyEqual()` is `false`.
+   * - `{ result: 'different', at }` when the two expressions have finite
+   *   values that differ at the point `at`, which gives a number to each
+   *   free variable. `isIdenticallyEqual()` is `undefined` for such a pair,
+   *   since an assumption could make the two equal.
+   * - `{ result: 'undecided' }` otherwise.
+   *
+   * The point is found by evaluating both expressions at sample points. A
+   * point is used only when the value of each variable is in the type of
+   * that variable (with `n: integer`, `n` gets integer values). When an
+   * assumption names a free variable (`ce.assume(ce.parse('x > 0'))`), no
+   * point is used and the result is `'undecided'`, as for an expression
+   * with a function that draws random values.
+   *
+   * **Examples**
+   *
+   * ```js
+   * ce.parse('(a+b)^2').checkIdentity(ce.parse('a^2+2ab+b^2'));
+   * // ➔ { result: 'identical' }
+   * ce.parse('x+1').checkIdentity(ce.parse('x+2'));
+   * // ➔ { result: 'different', at: { x: 0 } }
+   * ```
+   *
+   * @category Relational Operator
+   */
+  checkIdentity(other: number | Expression): IdentityCheck;
+
+  /**
    * Is `true` if the expression is a collection.
    *
    * When `isCollection` is `true`, the expression:
@@ -3149,7 +3210,7 @@ export interface Expression {
    * into a single element, `SetMinus` INVERTING a membership answer,
    * `Mean(L)` committing `NaN`, `Which` throwing on a `list<boolean>`
    * condition. Pinned in
-   * `test/compute-engine/valueless-collection-typed-operand.test.ts`, which is
+   * `test/compute-engine/collections/valueless-collection-typed-operand.test.ts`, which is
    * the place to add a case if you touch this.
    *
    * A third predicate covers a distinct case: `isPossiblyCollectionTyped()`
@@ -3481,6 +3542,9 @@ export interface NumberLiteralInterface {
  */
 export interface SymbolInterface {
   readonly symbol: string;
+  /** The value in the current context, when reading it requires no host provider.
+   * @internal */
+  readonly _valueWithoutProvider: Expression | undefined;
 }
 
 /**

@@ -320,7 +320,7 @@ const BIG_DEADLINE_STRIDE = 0xff;
  *   operation on the same decimals ({@link bigCellValueOf} gives the decimal
  *   of an operand), and a product with a factor `±1` keeps the digits of the
  *   other factor, as in the interpreter ({@link bigProduct}). The test file
- *   `test/compute-engine/big-float-broadcast.test.ts` compares the cells with
+ *   `test/compute-engine/collections/big-float-broadcast.test.ts` compares the cells with
  *   the element-by-element values.
  * - Every cell must have a float operand. A cell of exact integers is exact
  *   in the interpreter, and a broadcast of integers keeps the lazy `Map`
@@ -1069,7 +1069,7 @@ const COMPLEX_KERNELS: Record<
  *   the numeric value of an operand), when its result is a finite float, or,
  *   for a cell of exact operands, an exact Gaussian integer whose parts are
  *   safe integers. A float result equal to zero is not kept: its sign can
- *   differ. The test file `test/compute-engine/complex-broadcast.test.ts`
+ *   differ. The test file `test/compute-engine/collections/complex-broadcast.test.ts`
  *   compares the cells with the values of the route of the caller.
  * - Any other cell (`Conjugate(2 - i)`, `0.5 / (2 - i)`, a quotient by `0`)
  *   is computed as `ce._fn(operator, args).evaluate()`, when `applications`

@@ -115,6 +115,30 @@ export function numericCanonicalProfile(
   return profile as NumericCanonicalProfile;
 }
 
+const REFUSES_SET_OPERAND = Symbol.for('cortex-js.refusesSetOperand');
+
+/**
+ * Record `handler` as a library `evaluate` handler that gives the
+ * `incompatible-type` error for an operand that is a set (the handlers of
+ * `Add` and `Multiply`). A copy of the library definition that keeps the
+ * handler keeps the refusal, and one that replaces it does not, so the type
+ * of a call reads the handler, not the name (`setOperandRefused`,
+ * `validate.ts`).
+ */
+export function registerSetRefusingEvaluate<T extends object>(handler: T): T {
+  Object.defineProperty(handler, REFUSES_SET_OPERAND, { value: true });
+  return handler;
+}
+
+/** True when `handler` was recorded by `registerSetRefusingEvaluate`. */
+export function isSetRefusingEvaluate(handler: unknown): boolean {
+  return (
+    typeof handler === 'function' &&
+    (handler as unknown as Record<symbol, unknown>)[REFUSES_SET_OPERAND] ===
+      true
+  );
+}
+
 /** The operator name `handler` was registered for, or `undefined` when
  * `handler` is not one of the library numeric `canonical` handlers. */
 export function numericCanonicalHandlerName(

@@ -69,31 +69,6 @@ import { roundMeasurementForDisplay } from '../../numerics/strings.js';
 const INDEX_BRACKET = /^(\\left\s*)?(\[|\\lbrack(?![a-zA-Z]))/;
 
 /**
- * True when the expression is EXACTLY the number literal 2, the order the norm
- * notation writes without a subscript.
- *
- * The test reads the literal rather than its machine value, because
- * `machineValue()` rounds: it answers 2 for the exact
- * `2.00000000000000000000000001`, and eliding the subscript there would
- * silently turn one norm into another. A literal this does not recognize —
- * `2e0`, say — keeps a `_2` subscript, which is redundant but reads back as
- * the same order, so an unrecognized spelling costs nothing.
- */
-function isExactlyTwo(expr: MathJsonExpression): boolean {
-  if (typeof expr === 'number') return expr === 2;
-  const literal =
-    typeof expr === 'object' && !Array.isArray(expr) && 'num' in expr
-      ? expr.num
-      : typeof expr === 'string'
-        ? expr
-        : undefined;
-  if (typeof literal !== 'string') return false;
-  // `2`, `+2`, `002`, `2.0` — a plain decimal with no exponent and no
-  // non-zero digit after the point.
-  return /^\+?0*2(\.0*)?$/.test(literal.trim());
-}
-
-/**
  * True when the serialized body of an absolute value carries a plain vertical
  * bar of its own — a nested absolute value, written `\vert` or `|`.
  *
@@ -107,19 +82,31 @@ function bodyContainsBar(latex: string): boolean {
   return latex.includes('\\vert') || latex.includes('|');
 }
 
+/** True when `latex` has a bare bar `|`: one that is not `\|` and does not
+ * follow `\left`, `\right` or `\middle`. */
+function bodyContainsBareBar(latex: string): boolean {
+  // Remove the bars that are not bare, then look for one that is left.
+  return latex.replace(/\\(?:left|right|middle)?\|/g, '').includes('|');
+}
+
 /**
  * Serialize `Abs`.
  *
- * A body with no bar of its own keeps the plain `\vert x\vert` spelling, so
- * the common case is unchanged. A body that does carry one is fenced with
- * `\left\vert … \right\vert` instead: without `\left`/`\right` nothing says
- * which bar of a run opens and which closes, so `\vert\vert x\vert-1\vert`
- * has to be guessed at — both when the expression is read back and when a
- * reader looks at it. The explicit fences also give the outer pair the right
- * rendered height.
+ * The bars are those of the `absoluteValueStyle` option: `\left|x\right|`
+ * (the default, CE-2512 C4), `\lvert x\rvert`, or bare bars `|x|`. A plain
+ * `\vert` is an ordinary symbol in TeX: `\vert-x\vert` is spaced as a
+ * subtraction, and the bars do not scale.
  *
- * The `groupStyle` option keeps its meaning: it can ask for scaled or big
- * delimiters on any absolute value, nested or not.
+ * With bare bars, a body that carries a bar of its own is fenced with
+ * `\left|…\right|` instead: without `\left`/`\right` nothing says which
+ * bar of a run opens and which closes, so `||x|-1|` has to be guessed at,
+ * both when the expression is read back and when a reader looks at it. A
+ * body with a bare bar (written by an inner absolute value with bare bars)
+ * is put in braces, `\left|{|x||y|}\right|`, with any of the styles: the
+ * braces keep that bar next to `\left|` or to another bar from reading as a
+ * norm, as `\left||x||y|\right|` reads `||`.
+ *
+ * The `groupStyle` option `'big'` writes `\Bigl\vert x\Bigr\vert`.
  */
 function serializeAbs(
   serializer: Serializer,
@@ -129,9 +116,12 @@ function serializeAbs(
   const inner = serializer.serialize(operand(expr, 1));
   if (style === 'big')
     return joinLatex(['\\Bigl\\vert', inner, '\\Bigr\\vert']);
-  if (style === 'scaled' || bodyContainsBar(inner))
-    return joinLatex(['\\left\\vert', inner, '\\right\\vert']);
-  return joinLatex(['\\vert', inner, '\\vert']);
+  const bars = serializer.options.absoluteValueStyle(expr, serializer.level);
+  if (bars === 'lvert') return joinLatex(['\\lvert', inner, '\\rvert']);
+  if (bars === 'bar' && style !== 'scaled' && !bodyContainsBar(inner))
+    return joinLatex(['|', inner, '|']);
+  const body = bodyContainsBareBar(inner) ? `{${inner}}` : inner;
+  return joinLatex(['\\left|', body, '\\right|']);
 }
 
 /**
@@ -216,8 +206,8 @@ function serializeCount(
  * The subscript that carries the order of a norm: `‖v‖_1`, `‖v‖_\infty`,
  * `‖v‖_F`, `‖v‖_{3/2}`.
  *
- * The 2-norm is the notation without a subscript, so `Norm(v)` and
- * `Norm(v, 2)` both serialize bare. The `Norm` operator spells the maximum
+ * `Norm(v)` is written without a subscript and `Norm(v, 2)` as `‖v‖_2`, so
+ * that each reads back as itself. The `Norm` operator spells the maximum
  * norm as the symbol `PositiveInfinity` or the string `"Infinity"`, and the
  * Frobenius norm as the string `"Frobenius"`. Every other order — a p-norm's
  * `p`, or an expression the operator has no value for — is written as a
@@ -232,7 +222,6 @@ function serializeNormOrder(
   order: MathJsonExpression | null
 ): string {
   if (order === null) return '';
-  if (isExactlyTwo(order)) return '';
   if (symbol(order) === 'PositiveInfinity' || stringValue(order) === 'Infinity')
     return '_\\infty';
   if (stringValue(order) === 'Frobenius') return '_F';
@@ -1596,6 +1585,21 @@ function serializeMultiply(
   serializer.level += 1;
 
   return isNegative ? '-' + result : result;
+}
+
+/** Whether `expr` is a bold symbol (`\mathbf{u}`) declared with a vector
+ * type. */
+function isBoldVector(parser: Parser, expr: MathJsonExpression): boolean {
+  const sym = symbol(expr);
+  return (
+    isBoldSymbol(expr) &&
+    parser.resolveSymbol(sym!)?.type.matches('vector') === true
+  );
+}
+
+/** Whether `expr` is a bold symbol (`\mathbf{u}`, the symbol `u_bold`). */
+function isBoldSymbol(expr: MathJsonExpression | null | undefined): boolean {
+  return symbol(expr ?? null)?.endsWith('_bold') === true;
 }
 
 /** A parenthesized group, plain or sized, that starts with a digit. */
@@ -3286,6 +3290,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     kind: 'function',
     parse: 'Abs',
   },
+  // `\norm{x}` (the `\DeclarePairedDelimiter` macro of the physics and
+  // mathtools habits) is `Norm(x)`, as `\|x\|` is.
+  {
+    latexTrigger: ['\\norm'],
+    kind: 'function',
+    parse: 'Norm',
+  },
   // The number of elements of a set. `|S|` parses as `Abs(S)`, which the
   // compute engine writes as `Count(S)` for a set or a string, and `Count` of
   // a set or a string is spelled `|S|`.
@@ -3420,10 +3431,10 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         ? null
         : (['Ceil', body] as MathJsonExpression),
     // The step form `Ceil(x, step)` has no bracket notation: it is written
-    // as a function, `\mathrm{ceil}(x, step)`, which parses back to it.
+    // as a function, `\operatorname{ceil}(x, step)`, which parses back to it.
     serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
       nops(expr) === 2
-        ? `\\mathrm{ceil}${serializer.wrapArguments(expr)}`
+        ? `\\operatorname{ceil}${serializer.wrapArguments(expr)}`
         : joinLatex([
             '\\lceil',
             serializer.serialize(operand(expr, 1)),
@@ -3627,18 +3638,15 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   },
   {
     name: 'Exp',
-    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
-      const op1 = operand(expr, 1);
-      if (symbol(op1) || machineValue(op1) !== null)
-        return joinLatex([
-          serializer.options.exponentialE,
-          '^{',
-          serializer.serialize(op1),
-          '}',
-        ]);
-
-      return joinLatex(['\\exp', serializer.wrap(missingIfEmpty(op1))]);
-    },
+    // `e^{…}` for every exponent: `\exp(…)` is read too, but few writers use
+    // it (CE-2512 C1).
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
+      joinLatex([
+        serializer.options.exponentialE,
+        '^{',
+        serializer.serialize(missingIfEmpty(operand(expr, 1))),
+        '}',
+      ]),
   },
   {
     name: 'Factorial',
@@ -3674,10 +3682,10 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         ? null
         : (['Floor', body] as MathJsonExpression),
     // The step form `Floor(x, step)` has no bracket notation: it is written
-    // as a function, `\mathrm{floor}(x, step)`, which parses back to it.
+    // as a function, `\operatorname{floor}(x, step)`, which parses back to it.
     serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
       nops(expr) === 2
-        ? `\\mathrm{floor}${serializer.wrapArguments(expr)}`
+        ? `\\operatorname{floor}${serializer.wrapArguments(expr)}`
         : joinLatex([
             '\\lfloor',
             serializer.serialize(operand(expr, 1)),
@@ -4073,12 +4081,21 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     parse: (parser: Parser, until?: Readonly<Terminator>) =>
       parseLog('Log', parser, until),
     serialize: (serializer, expr) => {
-      if (symbol(expr) !== null) return '\\log';
+      // With `bareLogBase: 'e'`, a bare `\log` reads as `Ln`: the common
+      // logarithm is written with its base, and the function itself by its
+      // name (CE-2532).
+      const bareIsLn = serializer.options.bareLogBase === 'e';
+      if (symbol(expr) !== null)
+        return bareIsLn ? '\\operatorname{Log}' : '\\log';
       const [body, base] = operands(expr)!;
       // `undefined` is a one-operand `Log`, which has no base to subscript.
       // The literal `0` is a base like any other as far as notation goes, and
       // a truthiness test here sent `Log(x, 0)` down the argument-list path.
-      if (base === undefined) return '\\log' + serializer.wrapArguments(expr);
+      if (base === undefined) {
+        if (bareIsLn)
+          return joinLatex(['\\log_{10}', serializer.wrapArguments(expr)]);
+        return '\\log' + serializer.wrapArguments(expr);
+      }
 
       return joinLatex([
         '\\log_{',
@@ -4333,6 +4350,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // Because \cdot can be used in other contexts, we do a soft failure
       // (for example, it's used as a separator in \int)
       if (rhs === null) return null;
+
+      // The product of two bold symbols declared as vectors is their inner
+      // product: `\mathbf{u}\cdot\mathbf{v}` is `Dot(u_bold, v_bold)` after
+      // `ce.declare('u_bold', 'vector')` and the same for `v_bold`. Otherwise
+      // `\cdot` is a product, which maps over the elements of two lists
+      // (`V\cdot W` for two declared lists `V` and `W`).
+      if (isBoldVector(parser, lhs) && isBoldVector(parser, rhs))
+        return ['Dot', lhs, rhs] as MathJsonExpression;
 
       return foldMultiplyChain(parser, lhs, rhs);
     },
@@ -6117,6 +6142,11 @@ function parseLog(
     )
       sub = null;
   }
+
+  // With the parse option `bareLogBase: 'e'`, a `\log` with no base is the
+  // natural logarithm, read as `\ln` is.
+  if (command === 'Log' && sub === null && parser.options.bareLogBase === 'e')
+    command = 'Ln';
 
   // Optional power/inverse superscript, e.g. `\log_2^2 x` → `(\log_2 x)^2`,
   // `\ln^2 x` → `(\ln x)^2`, `\ln^{-1} x` → the inverse (`exp`).

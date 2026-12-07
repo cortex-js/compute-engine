@@ -50,8 +50,8 @@ describe('Element(n, Range(1, +oo))', () => {
 
   // enabled in P3 (relational-operator subject-bounds query hook)
   it('verifies n >= 1 and n > 0', () => {
-    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1]))).toBe(true);
-    expect(ce.verify(ce.expr(['Greater', 'n', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['GreaterEqual', 'n', 1])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', 'n', 0])).value).toBe(true);
   });
 
   it('stores both bounds for a finite Range', () => {
@@ -117,8 +117,8 @@ describe('Greater(Imaginary(tau), 0)', () => {
 
   // enabled in P3 (Imaginary sgn fallback + relational query hooks)
   it('verifies Im(tau) > 0 and tau != 0', () => {
-    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0]))).toBe(true);
-    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Imaginary', 'tau'], 0])).value).toBe(true);
+    expect(ce.verify(ce.expr(['NotEqual', 'tau', 0])).value).toBe(true);
   });
 
   it('does not store derived facts when the bound does not exclude 0', () => {
@@ -181,10 +181,10 @@ describe('Greater(Real(s), 1)', () => {
 
   // enabled in P3 (relational-operator subject-bounds query hook)
   it('verifies Re(s) > 1 and the implied Re(s) > 0', () => {
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 1]))).toBe(true);
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 0]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 1])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 0])).value).toBe(true);
     // Negative control (§11.9): not decidable, must stay undefined
-    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 2]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Greater', ['Real', 's'], 2])).value).toBeUndefined();
   });
 });
 
@@ -218,7 +218,7 @@ describe('Less(Abs(q), 1)', () => {
 
   // enabled in P3 (isFinite type fallback + relational query hooks)
   it('verifies |q| < 1 and q.isFinite', () => {
-    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['Less', ['Abs', 'q'], 1])).value).toBe(true);
     expect(ce.expr('q').isFinite).toBe(true);
   });
 
@@ -276,8 +276,8 @@ describe('Element(z, SetMinus(ComplexNumbers, Set(i, -i)))', () => {
   // decomposition; eq() consults the stored NotEqual fact via the ask()
   // assumption-matching loop, which is not suppressed inside verify())
   it('verifies z != i (and z = i is false)', () => {
-    expect(ce.verify(ce.expr(['NotEqual', 'z', 'ImaginaryUnit']))).toBe(true);
-    expect(ce.verify(ce.expr(['Equal', 'z', 'ImaginaryUnit']))).toBe(false);
+    expect(ce.verify(ce.expr(['NotEqual', 'z', 'ImaginaryUnit'])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Equal', 'z', 'ImaginaryUnit'])).value).toBe(false);
   });
 });
 
@@ -300,7 +300,7 @@ describe('Element(z, SetMinus(ComplexNumbers, NonPositiveIntegers))', () => {
 
   // enabled in P3 (NotElement fact lookup)
   it('verifies NotElement(z, NonPositiveIntegers)', () => {
-    expect(ce.verify(ce.expr(['NotElement', 'z', 'NonPositiveIntegers']))).toBe(
+    expect(ce.verify(ce.expr(['NotElement', 'z', 'NonPositiveIntegers'])).value).toBe(
       true
     );
   });

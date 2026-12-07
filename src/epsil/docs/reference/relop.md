@@ -61,19 +61,19 @@ congruent(-1, 6, 7)
 
 ### Equal
 
-`(any, any) -> boolean`
+`(broadcastable<any>, broadcastable<any>) -> boolean`
 
 Equality comparison (equal to).
 
 ### Greater
 
-`(any, any*) -> boolean`
+`(broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Greater-than comparison (strictly greater than).
 
 ### GreaterEqual
 
-`(any, any*) -> boolean`
+`(broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Greater-than-or-equal comparison (greater than or equal to).
 
@@ -100,7 +100,7 @@ MathJSON `IsSame` · `(any, any) -> boolean`
 - argument 1 — One expression, compared as written, before it is put in canonical form. Sample: `x + 1`.
 - argument 2 — The other expression. Sample: `1 + x`.
 
-Compare two expressions for structural equality
+Compare two expressions for structural equality The operands are compared as written: they are not evaluated, so `isSame(1 + 1, 2)` is False. To test the value, write `isTrue(a == b)`.
 
 ```epsil
 isSame(x + 1, x + 1)
@@ -112,15 +112,20 @@ isSame(x + 1, 1 + x)
 // ➔ false
 ```
 
+```epsil
+isSame(1 + 1, 2)
+// ➔ false
+```
+
 ### Less
 
-`(any, any*) -> boolean`
+`(broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Less-than comparison (strictly less than).
 
 ### LessEqual
 
-`(any, any*) -> boolean`
+`(broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Less-than-or-equal comparison (less than or equal to).
 
@@ -144,7 +149,7 @@ Negated approximately-not-equal relation.
 
 ### NotEqual
 
-`(any, any*) -> boolean`
+`(broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Inequality comparison (not equal to).
 

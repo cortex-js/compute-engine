@@ -311,7 +311,8 @@ export function mayHoldFailedElement(xs: Expression): boolean {
 
 /**
  * Collection heads whose contents are DATA, not the structure of a failing
- * computation. `firstEmbeddedError()` does not descend into them.
+ * computation. `firstEmbeddedError()` does not descend into them, except in the walk
+ * `'all'` of a function literal (`literalErrorValue()`).
  *
  * This is deliberately the rung-2 list, NOT `isCollectionHead()`: it governs
  * descent into an APPLICATION's arguments (`f([1, err])`), a landed contract,
@@ -407,12 +408,40 @@ export function errorValue(
 ): Expression | undefined {
   if (!expr || expr.isValid) return undefined;
   const path: ErrorFrame[] = [];
-  const err = firstEmbeddedError(expr, path, true);
+  const err = firstEmbeddedError(expr, path, 'demanded');
   if (err === undefined) return undefined;
   // `path` is collected outermost-first on the way down; the breadcrumb reads
   // innermost (failure site) first.
   path.reverse();
   if (frame !== undefined) path.push(frame);
+  return withErrorFrames(err, path);
+}
+
+/**
+ * The first error of the function literal `literal`, with the breadcrumb that
+ * `errorValue()` builds, also when the error is under a selecting operator,
+ * or `undefined`.
+ *
+ * A definition reads it. The definition does not evaluate the body, so an
+ * error under an `If` does not wait for a selection: the engine refuses to
+ * install a body that holds an error (`Invalid function`). For example, the
+ * condition `n` of `function h() { while n { break } }`, with `n` a number,
+ * holds the `incompatible-type` error that the static check put in place,
+ * under the `If` of the loop.
+ *
+ * For the same reason, the walk descends into a collection literal
+ * (`[1, if n { 1 } else { 2 }]`), which `errorValue()` does not.
+ */
+export function literalErrorValue(
+  literal: Expression,
+  frame: ErrorFrame
+): Expression | undefined {
+  if (literal.isValid) return undefined;
+  const path: ErrorFrame[] = [];
+  const err = firstEmbeddedError(literal, path, 'all');
+  if (err === undefined) return undefined;
+  path.reverse();
+  path.push(frame);
   return withErrorFrames(err, path);
 }
 
@@ -427,7 +456,7 @@ export function embeddedErrorNode(
   expr: Expression | undefined | null
 ): Expression | undefined {
   if (!expr || expr.isValid) return undefined;
-  return firstEmbeddedError(expr, [], true);
+  return firstEmbeddedError(expr, [], 'demanded');
 }
 
 /**
@@ -451,31 +480,34 @@ export function embeddedErrorNode(
  */
 export function potentialErrorValue(expr: Expression): Expression | undefined {
   if (expr.isValid) return undefined;
-  return firstEmbeddedError(expr, [], false);
+  return firstEmbeddedError(expr, [], 'potential');
 }
 
-/** The first `Error` node in `expr`, not descending into collection values —
- * nor, when `skipSelectors`, into a subtree whose evaluation decides for
- * itself whether that error is demanded (`defersErrorAbsorption`). `path`
- * accumulates the frames traversed to reach it, outermost first. */
+/** The first `Error` node in `expr`. With `walk` `'demanded'`, the walk does
+ * not descend into a collection value, nor into a subtree whose evaluation
+ * decides for itself whether that error is demanded
+ * (`defersErrorAbsorption`); with `'potential'`, it descends into such a
+ * subtree; with `'all'`, it descends into every operand. `path` accumulates
+ * the frames traversed to reach it, outermost first. */
 function firstEmbeddedError(
   expr: Expression,
   path: ErrorFrame[],
-  skipSelectors: boolean
+  walk: 'demanded' | 'potential' | 'all'
 ): Expression | undefined {
   // The `Error` test comes first: a selecting operator that RETURNS the error
   // of an operand it demanded is answering with an error value, not hiding
   // one, and that value must be seen even though its own head defers.
   if (isFunction(expr, 'Error')) return expr;
-  if (!isFunction(expr) || COLLECTION_OPERATORS.has(expr.operator))
+  if (!isFunction(expr)) return undefined;
+  if (walk !== 'all' && COLLECTION_OPERATORS.has(expr.operator))
     return undefined;
-  if (skipSelectors && defersErrorAbsorption(expr)) return undefined;
+  if (walk === 'demanded' && defersErrorAbsorption(expr)) return undefined;
   const ops = expr.ops;
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
     if (op === undefined || op.isValid) continue;
     path.push({ operator: expr.operator, index: i + 1 });
-    const err = firstEmbeddedError(op, path, skipSelectors);
+    const err = firstEmbeddedError(op, path, walk);
     if (err !== undefined) return err;
     path.pop();
   }
@@ -806,7 +838,7 @@ export function broadcastContextMessage(
   // (`Apply(x ↦ √x, list)`, or the pipe `list |> x => sqrt(x)`): the user
   // never wrote `Apply`, so the literal is named by what it is.
   const applied =
-    operator === 'Apply' ? 'the function literal' : `'${operator}'`;
+    operator === 'Apply' ? 'the function literal' : `\`${operator}\``;
   return `while applying ${applied} element-wise${over}${at}`;
 }
 

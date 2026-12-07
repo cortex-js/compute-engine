@@ -122,8 +122,8 @@ part of the Phase 1 contract.
    - `Characters(String(cs))` may have FEWER elements than `cs` — adjacent
      characters can merge on joining. This is inherent, not a bug.
 
-   **Dispatch rule (required for the laws to hold):** `String` is declared
-   `broadcastable: true`, and a `list<character>` is an ordinary
+   **Dispatch rule (required for the laws to hold):** `String` declares
+   every parameter `broadcastable<any>`, and a `list<character>` is an ordinary
    broadcast-eligible list — so without a carve-out, `String(Characters(s))`
    would broadcast element-wise and return `list<string>`, not the joined
    string. Therefore `String` called with EXACTLY ONE argument that is a

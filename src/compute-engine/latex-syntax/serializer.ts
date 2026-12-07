@@ -1,4 +1,8 @@
-import { TEXT_SPECIAL_CHARACTERS, escapeText } from './utils.js';
+import {
+  TEXT_SPECIAL_CHARACTERS,
+  escapeText,
+  functionNameSpelling,
+} from './utils.js';
 import type {
   DictionaryValue,
   MathJsonDictionaryObject,
@@ -133,7 +137,9 @@ const ACCENT_MODIFIERS: Record<string, (s: string) => string> = {
 const STYLE_MODIFIERS: Record<string, (s: string) => string> = {
   upright: (s: string) => `\\mathrm{${s}}`,
   italic: (s: string) => `\\mathit{${s}}`,
-  bold: (s: string) => `\\mathbf{${s}}`,
+  // Bold italic, as a vector is usually printed (CE-2512 C7). The parser
+  // reads `\boldsymbol`, `\bm` and `\mathbf` as the same style.
+  bold: (s: string) => `\\boldsymbol{${s}}`,
   script: (s: string) => `\\mathscr{${s}}`,
   fraktur: (s: string) => `\\mathfrak{${s}}`, // Note Unicode uses 'fraktur' for 'gothic'
   doublestruck: (s: string) => `\\mathbb{${s}}`, // Unicode uses 'double-struck' for 'blackboard'
@@ -207,6 +213,7 @@ export class Serializer {
     this.options = {
       dmsFormat: false,
       angleNormalization: 'none',
+      tupleStyle: 'auto',
       readsAsPointList: undefined,
       readsBackAsPointList: undefined,
       readsAsCardinality: undefined,
@@ -573,7 +580,10 @@ export class Serializer {
     // It's a function without a serializer.
     // It may have come from the `resolveSymbol()` handler
     // Serialize the arguments as function arguments
-    return this.spellSymbol(h) + this.wrapArguments(expr);
+    return (
+      functionNameSpelling(this.spellSymbol(h), h, this.dictionary) +
+      this.wrapArguments(expr)
+    );
   }
 
   /**
@@ -1167,7 +1177,16 @@ function parseSymbolBody(
         if (STYLE_MODIFIERS[style]) body = STYLE_MODIFIERS[style](body);
       }
       explicitStyle = styles.length > 0;
-      if (subs.length > 0) body = nameSubscript(body, subs[0]);
+      // A word subscript is upright, `v_{\mathrm{out}}`, unless the whole
+      // name is wrapped in `\mathrm{}` below (a base of more than one
+      // token). See `uprightWord()`.
+      if (subs.length > 0)
+        body = nameSubscript(
+          body,
+          style === 'auto' && (explicitStyle || countTokens(baseBody) <= 1)
+            ? uprightWord(subs[0])
+            : subs[0]
+        );
       outerSubs = subs.slice(1);
     }
   } else {
@@ -1319,6 +1338,19 @@ function nameSubscript(body: string, sub: string): string {
 function withOuterSubscripts(body: string, outerSubs: string[]): string {
   for (const sub of outerSubs) body = supsub('_', body, sub);
   return body;
+}
+
+/**
+ * The first subscript of a name, when it is a word of three or more letters
+ * (`out` in `v_out`), is written upright, `\mathrm{out}`: in italic it reads
+ * as a product of letters (CE-2512 C3). Two letters stay italic: `x_{ij}` is
+ * more often two indices than a word. The parser reads `v_{\mathrm{out}}`,
+ * `v_{\text{out}}` and `v_{out}` as the same symbol `v_out`. A second
+ * subscript (`{x_1}_{max}`) stays as it is: `{x_1}_{\mathrm{min}}` reads
+ * back as a subscript of `x_1`, not as the symbol `x_1_min`.
+ */
+function uprightWord(sub: string): string {
+  return /^[a-zA-Z]{3,}$/.test(sub) ? `\\mathrm{${sub}}` : sub;
 }
 
 // If the name contains an underscore, e.g.'mu_0', make sure

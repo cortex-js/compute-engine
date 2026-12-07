@@ -285,7 +285,7 @@ own loop; the lambda given to `filter` only reads it. Nothing outside a
 call of `f` can observe the writes, so `f` infers pure and a bare
 definition is accepted. Before the amendment the lambda's reference to
 `acc` made the loop's write escaping, and the definition was refused
-with "writes outside a function require a declared `scope` effect".
+as a body that writes outside a function with no `scope` effect.
 
 `Assume` is **never** confined. Destructuring and compound
 targets are judged per target symbol; a `Field` target
@@ -459,8 +459,10 @@ zero in the real-program corpus. Mechanics:
   single point where `inferFunctionLiteralEffects` stamps a definition).
   The violation is an `EffectContractError` with a dedicated rendering
   that names the fix; the `Assign`/`Declare` operator routes convert it to
-  the `incompatible-type` error value, like every other contract
-  violation.
+  the error value `["ErrorCode", "'scope-not-declared'", "'f'"]` (the
+  payload is the name of the function), whose Epsil
+  message names the declaration to write
+  (`function f(…) scope { … }`).
 - **Anonymous literals are not gated.** They have no annotation surface
   (the lambda specifier slot is deferred), and they are never installed
   through the seam; their arrows carry the inferred `scope` honestly, so
@@ -2414,7 +2416,7 @@ Each stage is useful without the next; per-stage pinning tests named.
   (inference-only, per "Scope writes"); the dependency-order split
   (unresolved head → `{any}`; trusted-annotation escape) and the
   `effectsDeclared` provenance bit.
-  Tests: `test/compute-engine/effects-contracts.test.ts` (inline /
+  Tests: `test/compute-engine/types/calls/effects-contracts.test.ts` (inline /
   assigned / opaque `{random}` callbacks, direct and through another HOF;
   named-callback pending-draw case; incomplete-estimator frame retention
   (worked example 6); `Hold` inertness + `Release` resurfacing;
@@ -2443,7 +2445,7 @@ Each stage is useful without the next; per-stage pinning tests named.
   specifier slot only. Tests: `test/epsil/effects.test.ts` (round-trip
   of all three surface positions, execution-route contract checks) and
   the "STAGE 3 — full-signature `Typed` markers" block of
-  `test/compute-engine/effects-contracts.test.ts` (engine encoding:
+  `test/compute-engine/types/calls/effects-contracts.test.ts` (engine encoding:
   box/`ce.function`/`Assign`/`ce.assign` routes, stated-pure
   round-trip, wide-result, violation channel, sugar-string
   preservation, pure-signature-not-decomposed control).

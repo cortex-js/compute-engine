@@ -26,6 +26,7 @@ import type {
   ExpressionInput,
   Sign,
   Expression,
+  IdentityCheck,
   JsonSerializationOptions,
   PatternMatchOptions,
   SimplifyOptions,
@@ -47,7 +48,7 @@ import type { SmallInteger } from '../numerics/types.js';
 
 import { toAsciiMath, type AsciiMathOptions } from './ascii-math.js';
 // Dynamic import for serializeJson to avoid circular dependency
-import { cmp, eq, eqIdentical, same } from './compare.js';
+import { checkIdentity, cmp, eq, eqIdentical, same } from './compare.js';
 import { CancellationError } from '../../common/interruptible.js';
 import {
   isSymbol,
@@ -1195,6 +1196,10 @@ export abstract class _BoxedExpression implements Expression {
     return eqIdentical(this, other);
   }
 
+  checkIdentity(other: number | Expression): IdentityCheck {
+    return checkIdentity(this, other);
+  }
+
   // `cmp()` may return a weak/indeterminate relation (`'<='` or `'>='`, e.g.
   // from an assumption like `x >= 3`). A strict or opposite predicate that the
   // weak relation does not resolve must return `undefined`, not a definitive
@@ -1573,7 +1578,7 @@ export abstract class _BoxedExpression implements Expression {
     operation ??= 'simplify';
     if (operation !== 'simplify') {
       throw new Error(
-        `explain("${operation}") is not supported here: use "simplify", "solve", "D" or "Integrate" on a function expression`
+        `\`explain("${operation}")\` is not supported here: use \`"simplify"\`, \`"solve"\`, \`"D"\` or \`"Integrate"\` on a function expression`
       );
     }
     const initial = this.canonical;

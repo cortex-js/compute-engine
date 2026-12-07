@@ -30,7 +30,7 @@ export const MAX_RANDOM_ELEMENT_COUNT = 1_000_000;
 //
 // The seed→stream mapping is a CROSS-VERSION CONTRACT: changing any constant
 // or operation order below re-randomizes every stored document. It is pinned
-// by `test/compute-engine/random-vectors.test.ts`.
+// by `test/compute-engine/collections/random-vectors.test.ts`.
 //
 
 /**

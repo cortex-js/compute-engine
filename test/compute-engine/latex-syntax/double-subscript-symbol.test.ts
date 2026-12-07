@@ -110,27 +110,31 @@ describe('DOUBLE SUBSCRIPT SYMBOL', () => {
 // that reads back as itself.
 describe('STYLED SYMBOL WITH A SUBSCRIPT', () => {
   test.each([
-    ['\\mathbf{x}_1', 'x_bold_1', '\\mathbf{x}_1'],
-    ['{\\mathbf{x}_1}_2', 'x_bold_1_2', '{\\mathbf{x}_1}_2'],
-    ['\\mathbf{x}_1_2', 'x_bold_1_2', '{\\mathbf{x}_1}_2'],
-    ['\\mathbf{x_1}', 'x_1_bold', '\\mathbf{x_1}'],
-    ['\\mathbf{x_{12}}', 'x_12_bold', '\\mathbf{x_{12}}'],
+    ['\\mathbf{x}_1', 'x_bold_1', '\\boldsymbol{x}_1'],
+    ['{\\mathbf{x}_1}_2', 'x_bold_1_2', '{\\boldsymbol{x}_1}_2'],
+    ['\\mathbf{x}_1_2', 'x_bold_1_2', '{\\boldsymbol{x}_1}_2'],
+    ['\\mathbf{x_1}', 'x_1_bold', '\\boldsymbol{x_1}'],
+    ['\\mathbf{x_{12}}', 'x_12_bold', '\\boldsymbol{x_{12}}'],
     // Two subscripts in a row are not valid LaTeX: the output nests them.
-    ['\\mathbf{x_1_2}', 'x_1_2_bold', '\\mathbf{{x_1}_2}'],
-    ['\\mathbf{{x_1}_2}', 'x_1_2_bold', '\\mathbf{{x_1}_2}'],
-    ['\\mathbf{{{x_1}_2}_3}', 'x_1_2_3_bold', '\\mathbf{{{x_1}_2}_3}'],
-    ['\\mathbf{{speed_1}_2}', 'speed_1_2_bold', '\\mathbf{{speed_1}_2}'],
-    ['{\\mathbf{x_1}}_2', 'x_1_bold_2', '{\\mathbf{x_1}}_2'],
-    ['\\mathbf{x}_{a}', 'x_bold_a', '\\mathbf{x}_{a}'],
-    ['x_{\\mathbf{a}}', 'x_a_bold', 'x_{\\mathbf{a}}'],
-    ['\\mathbf{speed}_1', 'speed_bold_1', '\\mathbf{speed}_1'],
-    ['\\mathbf{speed_1}', 'speed_1_bold', '\\mathbf{speed_1}'],
-    ['\\mathbf{\\alpha}_1', 'alpha_bold_1', '\\mathbf{\\alpha}_1'],
-    ['\\mathbf{\\hat{x}}_1', 'x_hat_bold_1', '\\mathbf{\\hat{x}}_1'],
-    ['\\mathit{\\mathbf{x}}_1', 'x_bold_italic_1', '\\mathit{\\mathbf{x}}_1'],
+    ['\\mathbf{x_1_2}', 'x_1_2_bold', '\\boldsymbol{{x_1}_2}'],
+    ['\\mathbf{{x_1}_2}', 'x_1_2_bold', '\\boldsymbol{{x_1}_2}'],
+    ['\\mathbf{{{x_1}_2}_3}', 'x_1_2_3_bold', '\\boldsymbol{{{x_1}_2}_3}'],
+    ['\\mathbf{{speed_1}_2}', 'speed_1_2_bold', '\\boldsymbol{{speed_1}_2}'],
+    ['{\\mathbf{x_1}}_2', 'x_1_bold_2', '{\\boldsymbol{x_1}}_2'],
+    ['\\mathbf{x}_{a}', 'x_bold_a', '\\boldsymbol{x}_{a}'],
+    ['x_{\\mathbf{a}}', 'x_a_bold', 'x_{\\boldsymbol{a}}'],
+    ['\\mathbf{speed}_1', 'speed_bold_1', '\\boldsymbol{speed}_1'],
+    ['\\mathbf{speed_1}', 'speed_1_bold', '\\boldsymbol{speed_1}'],
+    ['\\mathbf{\\alpha}_1', 'alpha_bold_1', '\\boldsymbol{\\alpha}_1'],
+    ['\\mathbf{\\hat{x}}_1', 'x_hat_bold_1', '\\boldsymbol{\\hat{x}}_1'],
+    [
+      '\\mathit{\\mathbf{x}}_1',
+      'x_bold_italic_1',
+      '\\mathit{\\boldsymbol{x}}_1',
+    ],
     ['\\mathbb{x}_1_2', 'x_doublestruck_1_2', '{\\mathbb{x}_1}_2'],
     ['\\mathrm{x}_1', 'x_upright_1', '\\mathrm{x}_1'],
-    ['\\mathbf{x1}', 'x1_bold', '\\mathbf{x1}'],
+    ['\\mathbf{x1}', 'x1_bold', '\\boldsymbol{x1}'],
   ])('%s parses as %s, written %s', (input, name, output) => {
     const expr = ce.parse(input);
     expect(expr.json).toEqual(name);
@@ -161,7 +165,7 @@ describe('STYLED SYMBOL WITH A SUBSCRIPT', () => {
     // The `\_` of the wildcard name is inside the style:
     // `\operatorname{\_\mathbf{x_1}}` does not parse, and the older spelling,
     // `\operatorname{\_x_{\mathbf{1}}}`, read back as `_x_one_bold`.
-    expect(latexOf('_x_1_bold')).toBe('\\operatorname{\\mathbf{\\_x_1}}');
+    expect(latexOf('_x_1_bold')).toBe('\\operatorname{\\boldsymbol{\\_x_1}}');
     expect(roundTrip('_x_1_bold')).toEqual('_x_1_bold');
   });
 });

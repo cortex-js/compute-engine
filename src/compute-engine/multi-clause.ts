@@ -2,6 +2,7 @@ import type {
   DeclarationOrigin,
   EffectSet,
   FunctionSignature,
+  NamedElement,
   Type,
 } from '../common/type/types.js';
 import {
@@ -44,7 +45,12 @@ import type {
 import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
 import { _BoxedOperatorDefinition } from './boxed-expression/boxed-operator-definition.js';
 import { signatureMapsEveryPositionToCells } from './boxed-expression/callback-broadcast-admission.js';
-import { BOUND_ROLE, RAW_ROLE } from './library/operand-roles.js';
+import {
+  BOUND_ROLE,
+  HELD_ROLE,
+  RAW_ROLE,
+  VALUE_ROLE,
+} from './library/operand-roles.js';
 import {
   armAdmission,
   isMoreSpecific,
@@ -67,12 +73,19 @@ import {
   EffectContractError,
   inferFunctionLiteralEffects,
 } from './boxed-expression/effects-inference.js';
-import { apply, lookup, type ApplyOptions } from './function-utils.js';
+import {
+  apply,
+  exactArgumentSources,
+  lookup,
+  recordsWrittenArguments,
+  type ApplyOptions,
+} from './function-utils.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
 import { copyContextStack } from './boxed-expression/evaluation-epoch.js';
 import { isMintedConstructor } from './type-constructors.js';
 import { isProtocolDispatcher } from './engine-protocols.js';
 import { assertNotImportView } from './import-views.js';
+import { assertWriteContained } from './contained-writes.js';
 import {
   ascribeDeclaredParameterTypes,
   assignFn,
@@ -113,14 +126,17 @@ export interface FunctionClause {
    * routes freely replaceable. Consulted only when a later clause would
    * REPLACE this one — see `checkSameUnitClauseRedefinition`. */
   origin?: DeclarationOrigin;
-  /** `true` for the clause of a **hold** function (Epsil `hold f(e) = …`):
-   * the arguments are bound to the parameters as WRITTEN — canonical, bound
-   * in the caller's scope, unevaluated — and evaluate where the body reads
-   * them (call-by-name). This is the user-function spelling of an operator
-   * definition's `lazy` flag: the installed definition is `lazy`, and the
-   * selector applies the literal with `holdArguments`. A hold function is
-   * SINGLE-CLAUSE — a literal-parameter clause admits on evaluated values,
-   * which a hold definition never has — so it always lives in clause storage
+  /** `true` for the clause of a **hold** function (Epsil `hold f(e) = …`,
+   * or `f(hold e, n) = …` that holds only some parameters): the arguments
+   * of the held parameters are bound to the parameters as WRITTEN —
+   * canonical, bound in the caller's scope, unevaluated — and evaluate where
+   * the body reads them (call-by-name). When every parameter is held, this
+   * is the user-function spelling of an operator definition's `lazy` flag:
+   * the installed definition is `lazy`. Otherwise the definition is not
+   * lazy and gives the `held` role to the held operands (`heldPositions()`).
+   * The selector applies the literal with `holdArguments`. A hold function
+   * is SINGLE-CLAUSE — a literal-parameter clause admits on evaluated values,
+   * which a held argument never has — so it always lives in clause storage
    * (never the plain `_lambdaLiteral` representation) and refuses a second
    * clause, hold or not. */
   hold?: boolean;
@@ -138,15 +154,22 @@ export interface FunctionClause {
  * ‹literal›, {hold: True, bind: ["i"], commutative: True, description: "…"}]`),
  * decoded. Every field is optional; an absent bag is an ordinary definition.
  *
- * - `hold` — the arguments are bound to the parameters unevaluated
- *   (`FunctionClause.hold`).
+ * - `hold` — `true`: the arguments are bound to the parameters unevaluated
+ *   (`FunctionClause.hold`). A list of parameter NAMES (Epsil
+ *   `f(hold e, n) = …`): only the arguments of these parameters are; each
+ *   other argument is evaluated in the caller before the body runs, and is
+ *   checked against the type of its parameter when the call is
+ *   canonicalized and when it is evaluated, as in a function without
+ *   `hold`. A list that names every parameter is `true`.
  * - `bind` — the NAMES of the parameters that are BOUND VARIABLES: `hold
  *   mySum(body, bind i, n) = Sum(body, i, 1, n)`. Each such parameter must
  *   receive a symbol; at the call the parameter is SUBSTITUTED by that symbol
  *   in the body (so `Sum` re-canonicalizes with the caller's symbol as its
  *   index), and the installed definition is a BINDER (the `bound` role at
  *   each such position), so the call node declares the symbol in its own
- *   scope exactly as `Sum` does. Requires `hold`.
+ *   scope exactly as `Sum` does. Requires `hold`: `true`, or a list of at
+ *   least one name. A `bind` parameter is not evaluated, whether or not the
+ *   list names it.
  * - `commutative` / `associative` / `idempotent` / `involution` — the
  *   algebraic flags of an operator definition, applied by the engine when a
  *   CALL is canonicalized (operand sorting, flattening, `f(f(x))` folds). An
@@ -158,7 +181,7 @@ export interface FunctionClause {
  *   `description` (`About`, editor hovers).
  */
 export type ClauseAttributes = {
-  hold?: boolean;
+  hold?: boolean | readonly string[];
   bind?: readonly string[];
   commutative?: boolean;
   associative?: boolean;
@@ -174,12 +197,66 @@ const ALGEBRAIC_FLAGS = [
   'involution',
 ] as const;
 
+/** Whether the attributes hold some arguments: `hold: true`, or a list of
+ * held parameters that is not empty. */
+function holdsSomeArgument(attrs: ClauseAttributes): boolean {
+  return (
+    attrs.hold === true || (Array.isArray(attrs.hold) && attrs.hold.length > 0)
+  );
+}
+
+/** Which arguments a definition holds: `true` for every one, `false` for
+ * none, or one flag per parameter (`ApplyOptions.holdArguments`). */
+type HeldArguments = boolean | readonly boolean[];
+
+/**
+ * Whether each parameter of `literal` is held under `attrs`, in parameter
+ * order, or `true` when every parameter is: `hold: true`, or a list of held
+ * parameters (`ClauseAttributes.hold`) that names each parameter that is not
+ * a `bind` parameter. A `bind` parameter is held. `false` when no parameter
+ * is held.
+ */
+function heldPositions(
+  literal: Expression,
+  attrs: ClauseAttributes
+): HeldArguments {
+  if (attrs.hold === true) return true;
+  if (!Array.isArray(attrs.hold) || attrs.hold.length === 0) return false;
+  const named = new Set<string>([...attrs.hold, ...(attrs.bind ?? [])]);
+  const flags = functionLiteralParameters(literal).map((p) =>
+    named.has(p.name)
+  );
+  return flags.every((x) => x) ? true : flags;
+}
+
+/** `sig` with the slot of each held parameter typed `any`. `held` has one
+ * flag per parameter; the flag after the fixed parameters is the one of a
+ * rest parameter, the variadic slot. */
+function relaxHeldSlots(sig: Type, held: readonly boolean[]): Type {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return sig;
+  const args = sig.args ?? [];
+  const optArgs = sig.optArgs ?? [];
+  const relax = (a: NamedElement, i: number): NamedElement =>
+    held[i] === true ? { ...a, type: 'any' } : a;
+  return {
+    ...sig,
+    ...(sig.args !== undefined ? { args: args.map(relax) } : {}),
+    ...(sig.optArgs !== undefined
+      ? { optArgs: optArgs.map((a, i) => relax(a, args.length + i)) }
+      : {}),
+    ...(sig.variadicArg !== undefined &&
+    held[args.length + optArgs.length] === true
+      ? { variadicArg: { ...sig.variadicArg, type: 'any' } }
+      : {}),
+  };
+}
+
 /** True when the bag carries anything that only CLAUSE STORAGE can install:
  * `hold`, `bind`, or an algebraic flag. A bare `description` does not — the
  * plain single-clause representation takes it as a field. */
 function needsClauseStorage(attrs: ClauseAttributes): boolean {
   return (
-    attrs.hold === true ||
+    holdsSomeArgument(attrs) ||
     (attrs.bind !== undefined && attrs.bind.length > 0) ||
     ALGEBRAIC_FLAGS.some((f) => attrs[f] === true)
   );
@@ -517,7 +594,7 @@ function assertClauseFitsDeclared(
   const reject = (why: string): never => {
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `The clause "${typeToString(clause)}" is not an arm of the declared type "${typeToString(declared)}" of "${id}": ${why}`
+      `The clause \`${typeToString(clause)}\` is not an arm of the declared type \`${typeToString(declared)}\` of \`${id}\`: ${why}`
     );
   };
 
@@ -555,13 +632,13 @@ function assertClauseFitsDeclared(
     else if (bareParams[i] === true) continue;
     else if (!isSubtype(params[i].type, d))
       reject(
-        `parameter ${i + 1} of type "${typeToString(params[i].type)}" is outside the declared "${typeToString(d)}"`
+        `parameter ${i + 1} of type \`${typeToString(params[i].type)}\` is outside the declared \`${typeToString(d)}\``
       );
   }
 
   if (!isSubtype(clause.result, declared.result))
     reject(
-      `the result type "${typeToString(clause.result)}" is not a subtype of the declared "${typeToString(declared.result)}"`
+      `the result type \`${typeToString(clause.result)}\` is not a subtype of the declared \`${typeToString(declared.result)}\``
     );
 }
 
@@ -586,18 +663,21 @@ export function defineFunctionClause(
   origin?: DeclarationOrigin,
   attributes: ClauseAttributes = {}
 ): void {
-  const hold = attributes.hold === true;
+  // Whether some argument is held: every one (`hold: true`) or the
+  // arguments of the parameters a list names.
+  const hold = holdsSomeArgument(attributes);
   const bind = attributes.bind ?? [];
   const algebraic = ALGEBRAIC_FLAGS.filter((f) => attributes[f] === true);
   if (!isFunction(literal, 'Function') || !literal.isCanonical)
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `The definition of "${id}" is not a function literal`
+      `The definition of \`${id}\` is not a function literal`
     );
 
   const scope = ce.context.lexicalScope;
   // A clause for an imported name is a write through the view.
   assertNotImportView(id, scope);
+  assertWriteContained(ce, id, scope);
 
   // Constructor precedence (spec §4.7): a NOMINAL type declaration owns the
   // name engine-wide (types are registry-level, not scoped) — the
@@ -614,12 +694,12 @@ export function defineFunctionClause(
     if (hold)
       throw new ClauseDefinitionError(
         'hold-unsupported',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot be a hold function`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot be a hold function`
       );
     if (algebraic.length > 0)
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot carry an algebraic attribute`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot carry an algebraic attribute`
       );
     ce.assign(id, literal);
     return;
@@ -667,7 +747,7 @@ export function defineFunctionClause(
     else
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot be defined by clauses`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot be defined by clauses`
       );
   }
 
@@ -694,12 +774,12 @@ export function defineFunctionClause(
   if (hold && (hasLiteralPatternParam(literal) || hasValueParam(literal)))
     throw new ClauseDefinitionError(
       'hold-literal-parameter',
-      `"${id}" is a hold function; a hold function cannot have a literal parameter (it never evaluates its arguments)`
+      `\`${id}\` is a hold function; a hold function cannot have a literal parameter (it never evaluates its arguments)`
     );
   if (hold && isGenericClauseLiteral(literal))
     throw new ClauseDefinitionError(
       'hold-unsupported',
-      `"${id}" is a generic function; a generic function cannot be a hold function`
+      `\`${id}\` is a generic function; a generic function cannot be a hold function`
     );
 
   // Attribute consistency (see `ClauseAttributes`).
@@ -707,23 +787,47 @@ export function defineFunctionClause(
   if (bind.length > 0 && !hold)
     throw new ClauseDefinitionError(
       'bind-requires-hold',
-      `"${id}" has a bound-variable (bind) parameter, so it must be a hold function`
+      `\`${id}\` has a bound-variable (bind) parameter, so it must be a hold function`
     );
   for (const b of bind)
     if (!paramNames.includes(b))
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `"${id}" has no parameter named "${b}" to bind`
+        `\`${id}\` has no parameter named \`${b}\` to bind`
       );
+  if (Array.isArray(attributes.hold))
+    for (const h of attributes.hold)
+      if (!paramNames.includes(h))
+        throw new ClauseDefinitionError(
+          'invalid-definition-attribute',
+          `\`${id}\` has no parameter named \`${h}\` to hold`
+        );
+  // A definition that holds only some parameters does not map over a list
+  // argument: its calls take every argument whole. So an ordinary parameter
+  // of it cannot be declared `broadcastable<T>`, which promises the map.
+  if (Array.isArray(attributes.hold) && attributes.hold.length > 0)
+    for (const p of functionLiteralParameters(literal)) {
+      const t = p.type;
+      if (
+        typeof t === 'object' &&
+        t.kind === 'broadcastable' &&
+        !attributes.hold.includes(p.name) &&
+        !bind.includes(p.name)
+      )
+        throw new ClauseDefinitionError(
+          'hold-unsupported',
+          `\`${id}\` has a held parameter, so its parameter \`${p.name}\` cannot be broadcastable: the arguments of a function with a held parameter are not mapped`
+        );
+    }
   if (algebraic.length > 0 && hold)
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" cannot be both a hold function and ${algebraic.join('/')}: a hold function's arguments are not evaluated, so its calls are not reordered or flattened`
+      `\`${id}\` cannot be both a hold function and ${algebraic.join('/')}: a hold function's arguments are not evaluated, so its calls are not reordered or flattened`
     );
   if (algebraic.length > 0 && isGenericClauseLiteral(literal))
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is a generic function; a generic function cannot carry an algebraic attribute`
+      `\`${id}\` is a generic function; a generic function cannot carry an algebraic attribute`
     );
   if (
     (attributes.associative === true || attributes.commutative === true) &&
@@ -731,12 +835,12 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is ${attributes.associative ? 'associative' : 'commutative'} but takes fewer than two parameters`
+      `\`${id}\` is ${attributes.associative ? 'associative' : 'commutative'} but takes fewer than two parameters`
     );
   if (attributes.associative === true && paramNames.length !== 2)
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is associative, so it must be binary (a call with more arguments is folded pairwise)`
+      `\`${id}\` is associative, so it must be binary (a call with more arguments is folded pairwise)`
     );
   if (
     (attributes.idempotent === true || attributes.involution === true) &&
@@ -744,23 +848,23 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is ${attributes.idempotent ? 'idempotent' : 'an involution'}, so it must take exactly one parameter`
+      `\`${id}\` is ${attributes.idempotent ? 'idempotent' : 'an involution'}, so it must take exactly one parameter`
     );
 
   if (isGenericClauseLiteral(literal) && hasLiteralPatternParam(literal))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `"${id}" cannot combine a generic clause with a literal parameter; generic functions are single-clause`
+      `\`${id}\` cannot combine a generic clause with a literal parameter; generic functions are single-clause`
     );
   if (holdsGenericDefinition(existing))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `"${id}" is defined by a generic function; it cannot be extended with clauses`
+      `\`${id}\` is defined by a generic function; it cannot be extended with clauses`
     );
   if (isGenericClauseLiteral(literal) && holdsDefinition(existing))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `A generic clause cannot be added to "${id}", which is already defined; generic functions are single-clause`
+      `A generic clause cannot be added to \`${id}\`, which is already defined; generic functions are single-clause`
     );
 
   // §4.3a — declare-then-define (the prescribed shape for a recursive
@@ -824,7 +928,7 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `"${id}" is a constant; it cannot be redefined`
+      `\`${id}\` is a constant; it cannot be redefined`
     );
 
   // Existing clause state, or the conversion of a pre-existing single
@@ -842,12 +946,12 @@ export function defineFunctionClause(
     )
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" is an opaque function (native handler); it cannot be extended with clauses`
+        `\`${id}\` is an opaque function (native handler); it cannot be extended with clauses`
       );
     if (isValueDef(existing) && existing.value.value !== undefined)
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" already holds a non-function value; assign to replace it`
+        `\`${id}\` already holds a non-function value; assign to replace it`
       );
   }
 
@@ -891,7 +995,7 @@ export function defineFunctionClause(
   if (clauses.length > 1 && clauses.some((c) => c.hold === true))
     throw new ClauseDefinitionError(
       'hold-single-clause',
-      `A hold function is single-clause: "${id}" cannot combine a hold definition with another clause`
+      `A hold function is single-clause: \`${id}\` cannot combine a hold definition with another clause`
     );
   // The algebraic flags describe the OPERATOR, so every clause of a
   // definition must state the same ones (the flags are read at call
@@ -903,7 +1007,7 @@ export function defineFunctionClause(
     if (clauses.some((c) => flagsOf(c) !== first))
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `The clauses of "${id}" disagree on its algebraic attributes (commutative/associative/idempotent/involution); every clause must state the same ones`
+        `The clauses of \`${id}\` disagree on its algebraic attributes (commutative/associative/idempotent/involution); every clause must state the same ones`
       );
   }
 
@@ -999,7 +1103,7 @@ export function defineFunctionClause(
     } else if (!sameEffectSet(effectRow.explicit, incomingExplicit)) {
       throw new ClauseDefinitionError(
         'incompatible-clause-effects',
-        `The clause's effect specifier conflicts with the established effects of "${id}"`
+        `The clause's effect specifier conflicts with the established effects of \`${id}\``
       );
     }
   }
@@ -1013,8 +1117,8 @@ export function defineFunctionClause(
         throw new ClauseDefinitionError(
           'incompatible-clause-effects',
           c === incoming
-            ? `The clause's body has effects exceeding the established effects of "${id}"`
-            : `The stated effects are narrower than the effects of an existing clause of "${id}"`
+            ? `The clause's body has effects exceeding the established effects of \`${id}\``
+            : `The stated effects are narrower than the effects of an existing clause of \`${id}\``
         );
 
   // ── The default-`!scope` ceiling, for the CLAUSE route ──
@@ -1379,8 +1483,15 @@ function installClauseList(
   // whole set is hold or none of it is; its attributes are the lone
   // clause's. The algebraic flags are uniform across clauses (checked
   // above), so the first clause's are the definition's.
+  //
+  // A definition that holds only some parameters (`f(hold e, n) = …`) is not
+  // `lazy`: a held operand has the role `held` (canonical, not evaluated),
+  // and every other operand is an ordinary `value` operand, checked against
+  // the signature when the call is canonicalized and evaluated before
+  // `evaluate` runs.
   const hold = clauses.some((c) => c.hold === true);
   const attrs = attrs0;
+  const held = hold ? heldPositions(clauses[0].literal, attrs) : false;
   const bindPositions = (attrs.bind ?? []).map((name) =>
     functionLiteralParameters(clauses[0].literal).findIndex(
       (p) => p.name === name
@@ -1419,6 +1530,19 @@ function installClauseList(
         variadicArg: { type: 'any' },
       };
   }
+  // A definition that holds only some parameters validates its calls as a
+  // function without `hold` does (a bare parameter is `any`), with each held
+  // slot typed `any` too: a held operand is an expression, and its type when
+  // the call is canonicalized is not the type of its value. The run-time check
+  // of the clause signature (`armAdmission()` in `selectClause()`) reads it
+  // as for a definition that holds every parameter.
+  if (Array.isArray(held))
+    validationSignature = relaxHeldSlots(
+      (declared === undefined
+        ? validationSignatureOf(clauses[0].literal, arms[0])
+        : undefined) ?? signature,
+      held
+    );
   // The description is the MOST RECENT documented clause's — a doc comment on
   // a later overload updates it — independently of the flags, which are the
   // first clause's (uniform across the set).
@@ -1429,16 +1553,32 @@ function installClauseList(
     { length: Math.max(-1, ...bindPositions) + 1 },
     (_, i) => (bindPositions.includes(i) ? BOUND_ROLE : RAW_ROLE)
   );
+  // The roles of a definition that holds only some parameters: `bound` for a
+  // `bind` parameter, `held` for a held one, `value` for the others. An
+  // operand after the last parameter is collected by a rest parameter, and
+  // has its role.
+  const partialRoles = Array.isArray(held)
+    ? held.map((h, i) =>
+        bindPositions.includes(i) ? BOUND_ROLE : h ? HELD_ROLE : VALUE_ROLE
+      )
+    : undefined;
+  const literal0 = clauses[0].literal;
+  const restRole =
+    isFunction(literal0) && isFunction(literal0.ops.at(-1), 'Spread')
+      ? partialRoles?.at(-1)
+      : undefined;
   const def: OperatorDefinition = {
     description:
       documented?.attributes?.description ??
       (hold
-        ? 'Hold function (arguments are bound unevaluated)'
+        ? held === true
+          ? 'Hold function (arguments are bound unevaluated)'
+          : 'Hold function (held arguments are bound unevaluated)'
         : `Multi-clause function (${clauses.length} clause${clauses.length === 1 ? '' : 's'})`),
     ...(row !== undefined && !isPureEffectSet(row)
       ? { effects: row }
       : { pure: true }),
-    lazy: hold,
+    lazy: held === true,
     // A `bind` parameter makes the definition a BINDER: its operand has
     // the role `bound`, and the call node declares the symbol passed at
     // that position in its own scope (the same mechanism `Sum`/`D` use), so
@@ -1447,11 +1587,21 @@ function installClauseList(
     // default role of a lazy operator. The handler gives the same array for
     // any operands, so that the declaration finds the `bound` roles when it
     // calls it with zero operands, also at a position after the third.
-    ...(bindPositions.length > 0
+    ...(partialRoles !== undefined
       ? {
-          operands: () => bindRoles,
+          operands: (ops: ReadonlyArray<Expression>) =>
+            restRole === undefined || ops.length <= partialRoles.length
+              ? partialRoles
+              : [
+                  ...partialRoles,
+                  ...ops.slice(partialRoles.length).map(() => restRole),
+                ],
         }
-      : {}),
+      : bindPositions.length > 0
+        ? {
+            operands: () => bindRoles,
+          }
+        : {}),
     ...flags,
     signature,
     ...(validationSignature !== undefined
@@ -1472,12 +1622,11 @@ function installClauseList(
     // of a lone clause, whose every parameter is `broadcastable<T>` with a
     // `T` that holds no list and no tuple. Each element then selects its
     // clause. A hold or binder definition never maps.
-    broadcastable:
+    _mapsEveryOperand:
       !hold &&
       bindPositions.length === 0 &&
       signatureMapsEveryPositionToCells(signature),
-    _derivedBroadcastable: true,
-    evaluate: selectingEvaluate(ce, id, frozen, hold, attrs),
+    evaluate: selectingEvaluate(ce, id, frozen, held, attrs),
   };
 
   if (existing !== undefined) updateDef(ce, id, existing, def);
@@ -1521,8 +1670,8 @@ function selectAndApply(
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
-  options: { numericApproximation?: boolean },
-  hold = false,
+  options: { numericApproximation?: boolean; expression?: Expression },
+  hold: HeldArguments = false,
   attrs: ClauseAttributes = {}
 ): Expression | undefined {
   // An ASSOCIATIVE user function is binary, but call canonicalization
@@ -1566,7 +1715,7 @@ async function selectAndApplyAwaiting(
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
   options: ApplyOptions,
-  hold: boolean,
+  hold: HeldArguments,
   attrs: ClauseAttributes
 ): Promise<Expression | undefined> {
   const evaluation: ApplyOptions = {
@@ -1618,12 +1767,12 @@ function selectingEvaluate(
   ce: IComputeEngine,
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
-  hold: boolean,
+  hold: HeldArguments,
   attrs: ClauseAttributes
 ): NonNullable<OperatorDefinition['evaluate']> {
   const evaluate = (
     ops: ReadonlyArray<Expression>,
-    options: { numericApproximation?: boolean }
+    options: { numericApproximation?: boolean; expression?: Expression }
   ) => selectAndApply(ce, id, clauses, ops, options, hold, attrs);
   Object.defineProperty(evaluate, 'applyAwaiting', {
     value: (xs: ReadonlyArray<Expression>, options: ApplyOptions) => {
@@ -1672,8 +1821,8 @@ function selectClause(
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
-  options: { numericApproximation?: boolean },
-  hold: boolean,
+  options: { numericApproximation?: boolean; expression?: Expression },
+  hold: HeldArguments,
   attrs: ClauseAttributes
 ): ClauseChoice {
   // A definition that is in clause storage ONLY because of its attributes —
@@ -1724,8 +1873,46 @@ function selectClause(
     // parameter admits that operand on the reading of argument validation,
     // as a plain function literal is: with `f(a: number) = a + 1`, `f(e)`
     // is `e + 1`.
+    // An argument of a parameter that is not held, in a definition that
+    // holds only some parameters, is not read here: the application checks
+    // its value, and a value of the wrong type is the `incompatible-type`
+    // error, as in a function without `hold`.
+    const admissionSignature = Array.isArray(hold)
+      ? (relaxHeldSlots(
+          clauses[0].signature,
+          hold.map((h) => !h)
+        ) as FunctionSignature)
+      : clauses[0].signature;
+    // Under `.N()`, the written operands of the parameters that are not held
+    // are recorded behind their activations, as for a function with no held
+    // parameter (`exactSources` in boxed-operator-definition.ts), so that a
+    // jump in the body reads the exact value of its operand: with
+    // `f(hold e, x: real) = Floor(x)`, `f(0, (25! − 1)/24!).N()` is 24, not
+    // the 25 of the float. A held operand is not recorded: it is bound as
+    // written, and the caller does not evaluate it, so it is not one of the
+    // arguments whose effects `exactArgumentSources()` weighs. A rest
+    // parameter's flag is the last one.
+    const written = options.expression;
+    let exactSources: (Expression | undefined)[] | undefined;
     if (
-      armAdmission(ops, clauses[0].signature, /* relaxUnheldError */ true) !==
+      Array.isArray(hold) &&
+      written !== undefined &&
+      isFunction(written) &&
+      written.nops === ops.length &&
+      recordsWrittenArguments(ce, options.numericApproximation)
+    ) {
+      const isHeld = (i: number) => hold[Math.min(i, hold.length - 1)];
+      const recorded = exactArgumentSources(
+        ce,
+        written.ops.filter((_, i) => !isHeld(i))
+      );
+      let k = 0;
+      exactSources = written.ops.map((_, i) =>
+        isHeld(i) ? undefined : recorded[k++]
+      );
+    }
+    if (
+      armAdmission(ops, admissionSignature, /* relaxUnheldError */ true) !==
       'refute'
     )
       return {
@@ -1734,7 +1921,8 @@ function selectClause(
         ops,
         options: {
           numericApproximation: options.numericApproximation,
-          ...(hold ? { holdArguments: true } : {}),
+          ...(exactSources !== undefined ? { exactSources } : {}),
+          ...(hold ? { holdArguments: hold } : {}),
           ...(hold && attrs.bind !== undefined && attrs.bind.length > 0
             ? { bindParameters: attrs.bind }
             : {}),

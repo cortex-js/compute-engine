@@ -90,11 +90,34 @@ number of characters. A target with no value is the error
 `incompatible-type` that `replaceAt` gives. A string and
 a tuple are written as `replaceAt` writes them, and give a list: with
 `s = "abc"`, `s[1] = "z"` gives the list of characters `["z", "b", "c"]`. A
-string position (`xs["a"] = 9`) is the error `assignment-to-list-element`,
-reported before the program runs, because `replaceAt` takes only an integer
-position. A
+string position on a list (`xs["a"] = 9`) is the error `incompatible-type`,
+because `replaceAt` takes only an integer position in a list. A
 position that is a name with no value (`xs[k] = 9` with `k` unknown) leaves
 the write unevaluated, and `xs` holds it.
+
+An entry of a dictionary has the same form, with a string key: `d["k"] = v`
+rebinds `d` to a copy with the entry `k -> v`, as `d = replaceAt(d, "k", v)`
+does. The entry is added when `d` has no key `k`, and its value is replaced
+otherwise. Another name that holds the old dictionary keeps it:
+
+```epsil
+let d = {"a" -> 1}
+let e = d
+d["b"] = 2
+d["a"] = 5
+(d, e)
+// ➔ ({"a" -> 5, "b" -> 2}, {"a" -> 1})
+```
+
+A local whose first value is a dictionary holds a dictionary of any keys
+later, with values of the widened type of its first values: after
+`let d = {"a" -> 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
+Declare the type (`let d: dictionary<number | string> = …`) to hold values of
+more types. A local whose first value is a record with values of several
+types (`{ok -> true, x -> 1}`) keeps its fields, and a write of another key
+is an error too. A key in a nested target (`d["a"][1] = 9`), and a key with
+no value when the write runs, are the error `assignment-to-list-element`. Each write copies the dictionary, so a write
+costs time in proportion to the number of entries.
 
 Operators never modify what you hand them — `append`, `sort`, `join`,
 `map`, `filter` all return a **new** collection:
@@ -222,9 +245,10 @@ f(a + 1)
 // ➔ Add
 ```
 
-Every parameter of a `hold` function is held (there is no per-parameter
-form), and a parameter read twice is evaluated twice — read it once into a
-`let` when that matters. See
+The `hold` prefix holds every parameter; a `hold` marker on one parameter
+(`f(hold e, n) = …`) holds only that one, and the other arguments are
+evaluated as usual. A held parameter read twice is evaluated twice — read
+it once into a `let` when that matters. See
 [Hold functions](/epsil/control-flow/#hold-functions).
 
 ## Collections: literals are values, pipelines are generators
@@ -630,8 +654,10 @@ value produced by an earlier statement would otherwise vanish silently. Each
 a `runtime-error` diagnostic — for example an assignment to an element past
 the end of a list (`xs[5] = 9` when `xs` has three elements), or reassigning
 a library constant such as
-`Pi`. A same-program `const` write rejected during preparation is already
-reported by the static check and is not reported a second time at runtime.
+`Pi`. An error that the static check already reported is not reported a
+second time at runtime: a diagnostic of the check with the same error code and
+the same range stands for both. So `let s = "x"; print(s * 2)` gives one
+diagnostic, on `s`.
 
 The same applies inside a block: a statement of a loop body, a function body
 or an `if` branch whose value is discarded and holds an error is reported, once
@@ -741,7 +767,10 @@ The two kinds of limit end differently:
   after it are not evaluated. Statements that completed before the expiry keep
   their effects. The deadline is checked before every statement (and before
   every statement of the static pass), so a program of many cheap statements
-  is bounded too, not only one whose single statement runs long.
+  is bounded too, not only one whose single statement runs long. A spent
+  **allocation limit** (the `allocationLimit` option: the number of elements
+  that the collections made during the run may have in total) ends the
+  program the same way, with the cause `"allocation-limit"`.
 - A breached **count-based cap** (`iterationLimit`, `recursionLimit`) is
   per-construct: the next statement gets a fresh allowance, so the program
   continues past it. The statement that breached evaluates to the error value,

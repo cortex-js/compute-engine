@@ -12,17 +12,12 @@
  *     assert t2.isSame(t)           // STRUCTURAL tier — deliberate
  *
  * `isSame` (the structural tier, `Same`) is the assertion named in the design
- * doc. The harness runs fresh engines with no assignments, so the property is
- * invariant under the value-following flip of the equality-tiers split.
+ * doc. The harness runs without assignments, so the property is invariant
+ * under the value-following flip of the equality-tiers split.
  *
- * Engine discipline (mirrors check-corpus.ts): ONE FRESH ENGINE PER CORPUS
- * ROW, so one row's free-symbol inference cannot contaminate the next. Both
- * the parse and the reparse run on that SAME engine — `isSame` compares symbol
- * binding definitions by identity, so a cross-engine comparison is false for
- * every symbol and the property would be vacuous. The consequence is a real
- * failure class ("inference-drift"): the first parse leaves inferred types in
- * the engine, and those types can change how the reparse canonicalizes. Those
- * are recorded as exceptions, not designed away.
+ * Each row gets a fresh lexical scope. Both parses share that scope so that
+ * isSame() can compare binding identities and the reparse sees any inferred
+ * types from the original. The scope is discarded after each row.
  *
  * Inputs that do NOT parse cleanly (throw, invalid, or an `Error`
  * subexpression) are skipped — this harness measures the serializer, not the
@@ -63,6 +58,8 @@ for (const t of seed.trees)
     throw new Error(`${seedPath}: an entry has no \`id\` or no \`json\``);
 const exceptionsFile = JSON.parse(fs.readFileSync(exceptionsPath, 'utf8'));
 
+const ce = new ComputeEngine();
+
 const showFailures = process.argv.includes('--failures');
 const update = process.argv.includes('--update');
 
@@ -98,7 +95,6 @@ function roundTrip(
   input: string,
   tree?: unknown
 ): { skipped: boolean; failure: Failure | null } {
-  const ce = new ComputeEngine();
   let t: ReturnType<ComputeEngine['parse']>;
   // A seed tree that does not box cleanly is a failure, not a skip: the
   // seed is a regression input, and a skip would stop checking it.
@@ -176,10 +172,15 @@ let skipped = 0;
 let passed = 0;
 const failures: Failure[] = [];
 for (const { name, tree } of inputs) {
-  const r = roundTrip(name, tree);
-  if (r.skipped) skipped++;
-  else if (r.failure === null) passed++;
-  else failures.push(r.failure);
+  ce.pushScope();
+  try {
+    const r = roundTrip(name, tree);
+    if (r.skipped) skipped++;
+    else if (r.failure === null) passed++;
+    else failures.push(r.failure);
+  } finally {
+    ce.popScope();
+  }
 }
 const elapsed = Date.now() - t0;
 

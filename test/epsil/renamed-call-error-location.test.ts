@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { declareHidden } from '../utils';
 
 //
 // Canonicalization changes the operator of some written calls: `Exp(w)` is
@@ -15,7 +16,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 /** The source range, as `[start, end]` offsets, of each runtime error of the
  * program `src` that is at or after `marker`. */
 function errorRanges(src: string, marker: string): [number, number][] {
-  const result = executeEpsil(new ComputeEngine(), src);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), src);
   const at = src.indexOf(marker);
   return result.diagnostics
     .filter(
@@ -34,7 +35,7 @@ function rangeOf(src: string, text: string, occurrence = 0): [number, number] {
   return [start, start + text.length];
 }
 
-const prefix = 'let w: any = "s"\nlet u = 4\n';
+const prefix = 'let w: any = hidden("s")\nlet u = 4\n';
 
 describe('an error in the argument of a renamed call', () => {
   test.each([
@@ -111,7 +112,7 @@ describe('an error in the argument of a renamed call', () => {
     // The last element, between `, ` and the closing bracket.
     const start = src.lastIndexOf(stmt) + stmt.lastIndexOf(', ') + 2;
     const end = src.lastIndexOf(stmt) + stmt.length - 1;
-    const d = executeEpsil(new ComputeEngine(), src).diagnostics.filter(
+    const d = executeEpsil(declareHidden(new ComputeEngine()), src).diagnostics.filter(
       (x) =>
         Array.isArray(x.message) &&
         x.message[0] === 'depends-on-failed' &&
@@ -143,7 +144,7 @@ describe('the message names the written call', () => {
   function frames(program: string): string {
     const src = `${prefix}${program}\n0`;
     const at = src.indexOf('let v');
-    const d = executeEpsil(new ComputeEngine(), src).diagnostics.find(
+    const d = executeEpsil(declareHidden(new ComputeEngine()), src).diagnostics.find(
       (x) =>
         Array.isArray(x.message) &&
         x.message[0] === 'runtime-error' &&
@@ -192,7 +193,7 @@ describe('the message names the written call', () => {
     // canonical form is `Multiply(1/2, u)`. The statement reads the failed
     // `x`: its `depends-on-failed` carries the chain as its fourth element.
     const src = `${prefix}let x = Ln(w) * 2\nlet v = [u/2, x]\n0`;
-    const d = executeEpsil(new ComputeEngine(), src).diagnostics.find(
+    const d = executeEpsil(declareHidden(new ComputeEngine()), src).diagnostics.find(
       (x) => Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
     );
     expect(d!.message).toEqual([

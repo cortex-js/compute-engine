@@ -4665,6 +4665,17 @@ export function carlsonRFComplex(x: Complex, y: Complex, z: Complex): Complex {
 }
 
 /**
+ * The integrand of `tanhSinhComplex()`, at the node `s = base + offset`.
+ * `base` is the endpoint of the interval nearest to the node (the left
+ * endpoint for the center node) and `offset` is the exact signed distance
+ * from it. A node next to an endpoint is closer to it than the spacing of
+ * the doubles near the endpoint, so `base + offset` rounds; an integrand
+ * with a singularity next to the endpoint computes its distance to the
+ * singularity from `offset`, which has its full precision.
+ */
+type OffsetIntegrand = (base: number, offset: number) => Complex;
+
+/**
  * `∫ₐᵇ f(s) ds` for a complex-valued `f` of a real variable, by the
  * double-exponential (tanh-sinh) rule, with bisection of a sub-interval on
  * which the rule does not converge.
@@ -4676,7 +4687,8 @@ export function carlsonRFComplex(x: Complex, y: Complex, z: Complex): Complex {
  * endpoint (`1/√s` at 0). The step is halved at each level, and the rule
  * stops when the last two levels agree to `rtol` relative to the estimate,
  * or to `atol`. A node where the integrand is not finite is left out, as at
- * an endpoint singularity.
+ * an endpoint singularity. The integrand receives each node as an endpoint
+ * and an offset (`OffsetIntegrand`).
  *
  * When the rule has not converged after `TANH_SINH_LEVELS` levels — the
  * integrand has a pole or a branch point close to the interior of the
@@ -4696,7 +4708,7 @@ const TANH_SINH_LEVELS = 6;
 const TANH_SINH_DEPTH = 48;
 const TANH_SINH_PANELS = 4096;
 function tanhSinhComplex(
-  f: (s: number) => Complex,
+  f: OffsetIntegrand,
   a: number,
   b: number,
   rtol: number,
@@ -4714,12 +4726,11 @@ function tanhSinhComplex(
     const e = Math.exp(-2 * Math.abs(sh));
     const distance = (2 * h * e) / (1 + e);
     if (!(distance > 0)) return C_ZERO;
-    const s = t > 0 ? b - distance : t < 0 ? a + distance : c;
-    // The node rounds to the endpoint: no closer node exists.
-    if (!(s > a && s < b)) return C_ZERO;
     const weight =
       (h * (Math.PI / 2) * Math.cosh(t) * 4 * e) / ((1 + e) * (1 + e));
-    const v = f(s);
+    // The center node is `a + h`: `c` rounds to an endpoint when `a` and
+    // `b` are adjacent doubles (two breaks next to each other).
+    const v = t > 0 ? f(b, -distance) : f(a, t < 0 ? distance : h);
     if (!Number.isFinite(v.re) || !Number.isFinite(v.im)) return C_ZERO;
     return v.mul(weight);
   };
@@ -4739,7 +4750,9 @@ function tanhSinhComplex(
     if (level >= 3 && error <= Math.max(atol, rtol * estimate.abs()))
       return estimate;
   }
-  if (depth >= TANH_SINH_DEPTH || budget.panels <= 0) return previous;
+  // A midpoint that rounds to an endpoint cannot split the interval.
+  if (depth >= TANH_SINH_DEPTH || budget.panels <= 0 || !(c > a && c < b))
+    return previous;
   return tanhSinhComplex(f, a, c, rtol, atol, budget, depth + 1).add(
     tanhSinhComplex(f, c, b, rtol, atol, budget, depth + 1)
   );
@@ -4747,17 +4760,51 @@ function tanhSinhComplex(
 
 /**
  * `∫₀¹ f(s) ds` for a complex-valued `f`, to about 14 significant digits
- * (`tanhSinhComplex`). A first pass over the whole interval sets the
- * absolute tolerance of the sub-intervals from the magnitude of the
- * integral.
+ * (`tanhSinhComplex`). A first pass, with no bisection, over each
+ * sub-interval sets the absolute tolerance of the sub-intervals from the sum
+ * of the magnitudes of their estimates: the accuracy that a sum of
+ * sub-intervals can reach, which does not shrink when they cancel. Each
+ * sub-interval is therefore integrated twice. The first pass is not made
+ * over the whole interval: a singularity in its interior can make that
+ * estimate wrong by many orders of magnitude. In
+ * `R_J(−1, (−1 + 2⁻⁵³) − 10⁻¹⁸i, 1, 2)` two branch points next to the middle
+ * of the segment made it 10¹⁶, and with that tolerance each sub-interval
+ * accepted an error of 0.1.
+ *
+ * `breaks` are points of (0, 1) next to which `f` has a singularity (the
+ * others are ignored). The interval is split there, so that each such
+ * singularity is next to an endpoint of a sub-interval, where the rule
+ * resolves it when `f` computes the distance to the singularity from the
+ * offset of the node (`OffsetIntegrand`). In the interior, a branch point at
+ * a distance of 10⁻¹⁶ from the interval is not resolved by the bisection,
+ * whose depth is bounded: in `Π(2 − 10⁻¹⁵i; π/2 + i | 0.3)` that gave an
+ * error of 7·10⁻⁵.
  */
-function integrateComplexUnitInterval(f: (s: number) => Complex): Complex {
+function integrateComplexUnitInterval(
+  f: OffsetIntegrand,
+  breaks: number[]
+): Complex {
   const rtol = 1e-14;
   const budget = { panels: TANH_SINH_PANELS };
-  const first = tanhSinhComplex(f, 0, 1, rtol, 0, { panels: 1 });
-  const atol = rtol * first.abs();
+  const points = [0, ...breaks.filter((s) => s > 0 && s < 1), 1].sort(
+    (a, b) => a - b
+  );
+  const panels: [number, number][] = [];
+  for (let i = 0; i + 1 < points.length; i++)
+    if (points[i] < points[i + 1]) panels.push([points[i], points[i + 1]]);
+  let first = C_ZERO;
+  let scale = 0;
+  for (const [a, b] of panels) {
+    const estimate = tanhSinhComplex(f, a, b, rtol, 0, { panels: 1 });
+    first = first.add(estimate);
+    scale += estimate.abs();
+  }
+  const atol = rtol * scale;
   if (!Number.isFinite(atol) || atol === 0) return first;
-  return tanhSinhComplex(f, 0, 1, rtol, atol, budget);
+  let sum = C_ZERO;
+  for (const [a, b] of panels)
+    sum = sum.add(tanhSinhComplex(f, a, b, rtol, atol, budget));
+  return sum;
 }
 
 /**
@@ -4791,7 +4838,7 @@ function integrateComplexUnitInterval(f: (s: number) => Complex): Complex {
  * principal value there, which is the real part of this value.
  *
  * The complete and incomplete Π built on this kernel agree with mpmath to
- * about 14 digits (`test/compute-engine/special-functions.test.ts`,
+ * about 14 digits (`test/compute-engine/evaluation/elliptic-integrals.test.ts`,
  * "COMPLEX-PARAMETER EllipticPi").
  */
 export function carlsonRJComplex(
@@ -4850,10 +4897,26 @@ export function carlsonRJComplex(
       Math.ceil(-Math.min(x.re, y.re, z.re, p.re)) + 1,
       margin
     );
+    // Along the segment t = N·s, s ∈ [0, 1], dt = N·ds. The node s is
+    // `base + offset` (`OffsetIntegrand`), and t + w is computed as
+    // (N·base + w) + N·offset: next to a singularity −w at the endpoint
+    // `base`, N·s + w would cancel to the rounding error of s, which is
+    // larger than the distance of −w to the segment (2·10⁻¹⁶ for −x in
+    // Π(2 − 10⁻¹⁵i; π/2 + i | 0.3)).
+    const plus = (w: Complex, base: number, offset: number): Complex =>
+      N.mul(base).add(w).add(N.mul(offset));
     // G(t) = 1/(√(t + x)·√(t + y)·√(t + z)): the integrand without the pole.
-    const G = (t: Complex): Complex =>
-      t.add(x).sqrt().mul(t.add(y).sqrt()).mul(t.add(z).sqrt()).inverse();
-    // Along the segment t = N·s, s ∈ [0, 1], dt = N·ds.
+    const G = (base: number, offset: number): Complex =>
+      plus(x, base, offset)
+        .sqrt()
+        .mul(plus(y, base, offset).sqrt())
+        .mul(plus(z, base, offset).sqrt())
+        .inverse();
+    const n2 = N.re * N.re + N.im * N.im;
+    // The parameter s of the point of the segment's line closest to w.
+    const project = (w: Complex): number => (w.re * N.re + w.im * N.im) / n2;
+    // The singularities −x, −y, −z, −p are endpoints of the sub-intervals.
+    const breaks = args.map((w) => project(w.neg()));
     let initial: Complex;
     if (p.re < 0) {
       // A p with a negative real part puts the pole t₀ = −p next to the
@@ -4878,27 +4941,27 @@ export function carlsonRJComplex(
       // between the pole and the segment, where the principal value at t₀
       // is on the other sheet).
       const t0 = p.neg();
-      const n2 = N.re * N.re + N.im * N.im;
-      const closest = N.mul(
-        Math.min(1, Math.max(0, (t0.re * N.re + t0.im * N.im) / n2))
-      );
+      const closest = N.mul(Math.min(1, Math.max(0, project(t0))));
       const root = (w: Complex): Complex => {
         const r = t0.add(w).sqrt();
         const rs = closest.add(w).sqrt();
         return r.sub(rs).abs() > r.add(rs).abs() ? r.neg() : r;
       };
       const c = root(x).mul(root(y)).mul(root(z)).inverse();
-      initial = integrateComplexUnitInterval((s) => {
-        const t = N.mul(s);
-        return G(t).sub(c).div(t.sub(t0));
-      })
+      initial = integrateComplexUnitInterval(
+        (base, offset) =>
+          G(base, offset)
+            .sub(c)
+            .div(plus(p, base, offset)),
+        breaks
+      )
         .mul(N)
         .add(c.mul(N.sub(t0).div(t0.neg()).log()));
     } else {
-      initial = integrateComplexUnitInterval((s) => {
-        const t = N.mul(s);
-        return G(t).div(t.add(p));
-      }).mul(N);
+      initial = integrateComplexUnitInterval(
+        (base, offset) => G(base, offset).div(plus(p, base, offset)),
+        breaks
+      ).mul(N);
     }
     return initial
       .mul(1.5)

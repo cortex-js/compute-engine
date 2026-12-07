@@ -3,7 +3,7 @@ import { BigDecimal } from '../../big-decimal/index.js';
 import type { Expression } from '../global-types.js';
 import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
-import { expand } from './expand.js';
+import { expand, expandAll } from './expand.js';
 import { multivariateGCD } from './multivariate-gcd.js';
 import { totalDegree } from './polynomial-degree.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
@@ -465,6 +465,27 @@ function shortExactCoefficient(coef: Expression): Expression | undefined {
 }
 
 /**
+ * `expr` and its coefficients in `variable`. When `expr` is a polynomial whose
+ * coefficients `getPolynomialCoefficients()` cannot read, `expr` is first
+ * expanded at every level. The coefficients are `null` when `expr` is not a
+ * polynomial in `variable`, or when they still cannot be read.
+ *
+ * `getPolynomialCoefficients()` expands one level only (`expand()`), so it
+ * gives `null` for a polynomial with a product of sums inside a sum, such as
+ * `(a + b)·((a + b)·a + b) + a`.
+ */
+function withCoefficients(
+  expr: Expression,
+  variable: string
+): [Expression, Expression[] | null] {
+  if (polynomialDegree(expr, variable) < 0) return [expr, null];
+  const coeffs = getPolynomialCoefficients(expr, variable);
+  if (coeffs !== null) return [expr, coeffs];
+  const expanded = expandAll(expr);
+  return [expanded, getPolynomialCoefficients(expanded, variable)];
+}
+
+/**
  * Compute the GCD of two polynomials using the Euclidean algorithm.
  * Returns a monic polynomial (leading coefficient = 1).
  *
@@ -496,20 +517,20 @@ export function polynomialGCD(
 
   if (degA < 0 || degB < 0) return ce.One; // Not polynomials, return 1
 
-  // If one is zero, return the other (normalized)
-  const aCoeffs = getPolynomialCoefficients(a, variable);
-  const bCoeffs = getPolynomialCoefficients(b, variable);
+  // An operand with a product of sums inside a sum has coefficients only
+  // after `expandAll()`. When an operand still has none, it is not known to
+  // be zero, so there is no provable common factor.
+  const [aPoly, aCoeffs] = withCoefficients(a, variable);
+  const [bPoly, bCoeffs] = withCoefficients(b, variable);
+  if (!aCoeffs || !bCoeffs) return ce.One;
 
-  if (!aCoeffs || aCoeffs.every((c) => c.isSame(0))) {
-    return makeMonic(b, variable);
-  }
-  if (!bCoeffs || bCoeffs.every((c) => c.isSame(0))) {
-    return makeMonic(a, variable);
-  }
+  // If one is zero, return the other (normalized)
+  if (aCoeffs.every((c) => c.isSame(0))) return makeMonic(bPoly, variable);
+  if (bCoeffs.every((c) => c.isSame(0))) return makeMonic(aPoly, variable);
 
   // Euclidean algorithm
-  let p = a;
-  let q = b;
+  let p = aPoly;
+  let q = bPoly;
 
   // Inexact coefficients: use their exact values when they are short decimals,
   // otherwise no GCD (see the function comment).
@@ -842,8 +863,11 @@ export function cancelCommonFactors(
 ): Expression {
   if (!isFunction(expr, 'Divide')) return expr;
 
-  const numerator = expr.op1;
-  const denominator = expr.op2;
+  // An operand that holds a product of sums inside a sum, as `together()`
+  // builds it (`(a − b)·((a + b)·(…) + …) + …`), is expanded at every level.
+  // When nothing cancels, `expr` is returned as it is.
+  const [numerator] = withCoefficients(expr.op1, variable);
+  const [denominator] = withCoefficients(expr.op2, variable);
 
   // A quotient by the number 0 has no common factor to cancel. It is kept by
   // `canonicalDivide` when the numerator may be zero (`x/0` is `0/0` at

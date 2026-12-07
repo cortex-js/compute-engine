@@ -15,6 +15,7 @@
 import type { Expression, IComputeEngine, Scope } from '../global-types.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
+import { withSetBuilderNames } from './binding-sites.js';
 
 /** One frame of the engine's evaluation-context stack. */
 type EvalContext = IComputeEngine['_evalContextStack'][number];
@@ -168,20 +169,32 @@ export function recordLazyViewContext(
  * arguments of a call are, or `e` when it has none. An operand that is
  * itself a lazy collection gets the same replacement. A name that the
  * scope of `e` binds (the index of a comprehension) is not an operand
- * value. The collection is boxed again, so the checks of its operands run
- * on their values: `Map((t: real) ↦ 2t, L)` with `L = [[1, 2]]` is an
- * `incompatible-type` error.
+ * value, and neither is a variable of a set-builder
+ * (`withSetBuilderNames()`), in `e` or in the collections below it: in
+ * `k ↦ Set(k, Condition(k > 0))` the variable `k` has the binding of the
+ * parameter `k`. The collection is boxed again, so the
+ * checks of its operands run on their values: `Map((t: real) ↦ 2t, L)` with
+ * `L = [[1, 2]]` is an `incompatible-type` error.
  */
-function withActivatedOperandValues(e: Expression): Expression {
+function withActivatedOperandValues(
+  e: Expression,
+  bound?: ReadonlySet<string>
+): Expression {
   if (!isFunction(e) || !e.isLazyCollection) return e;
+  bound = withSetBuilderNames(e, bound);
   let changed = false;
   const ops = e.ops.map((op) => {
     if (isFunction(op)) {
-      const value = withActivatedOperandValues(op);
+      const value = withActivatedOperandValues(op, bound);
       if (value !== op) changed = true;
       return value;
     }
-    if (!isSymbol(op) || e.localScope?.bindings.has(op.symbol)) return op;
+    if (
+      !isSymbol(op) ||
+      bound?.has(op.symbol) === true ||
+      e.localScope?.bindings.has(op.symbol)
+    )
+      return op;
     const def = op.valueDefinition;
     if (def === undefined || def.isConstant || !isActivatedDefinition(def))
       return op;

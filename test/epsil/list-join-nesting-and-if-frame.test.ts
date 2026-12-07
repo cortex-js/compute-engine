@@ -177,9 +177,15 @@ describe('THE FRAME OF AN ERROR FROM A BRANCH OF AN IF', () => {
     expect(r.at).toEqual(['g("a")']);
   });
 
-  test('an error held by the branch when it is boxed is unchanged', () => {
-    const r = run('let n = 2\nlet v = if n == 2 { ln("a") } else { n }\nv');
-    const runtime = r.diagnostics.find((d) => d.message[0] === 'runtime-error');
-    expect(runtime?.message[2]).toBe('in Ln argument 1, in If argument 2');
+  test('an error held by the branch when it is boxed is reported once', () => {
+    // The static check reports the argument of `ln`, and the run does not
+    // report it a second time.
+    const source = 'let n = 2\nlet v = if n == 2 { ln("a") } else { n }\nv';
+    const r = run(source);
+    expect(r.diagnostics.map((d) => d.message[0])).toEqual([
+      'static-type-error',
+    ]);
+    const [d] = r.diagnostics;
+    expect(source.slice(d.range[0], d.range[1])).toBe('"a"');
   });
 });

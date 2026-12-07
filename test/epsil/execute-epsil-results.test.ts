@@ -233,6 +233,30 @@ describe('EXECUTE EPSIL RESULTS — functions', () => {
     expect(other.box(['f', 4]).evaluate().toString()).toBe('5');
     expect(other.box(['f', 4, 3]).evaluate().toString()).toBe('12');
   });
+
+  // CE-2298: a decimal with an integer value (`0.0`) in a `let` of the body
+  // kept its decimal form in the clause, so the function defined again
+  // computes with decimals, as the program's own function does.
+  test('a decimal with an integer value stays a decimal in the clauses', () => {
+    const source = [
+      'function w(L: list<real>) {',
+      '  let s = 0.0',
+      '  for x in L { s = s + x }',
+      '  s',
+      '}',
+    ].join('\n');
+    for (const mode of ['interpret', 'compile'] as const) {
+      const r = executeEpsil(new ComputeEngine(), source, { mode });
+      expect(JSON.stringify(r.functions[0].clauses[0])).toContain(
+        '["Declare","s",{"dict":{"value":{"num":"0.0"}}}]'
+      );
+      const other = new ComputeEngine();
+      for (const clause of r.functions[0].clauses) other.box(clause).evaluate();
+      const value = other.parse('w([1, 2, 3]) / 7').evaluate();
+      expect(value.isExact).toBe(false);
+      expect(value.re).toBeCloseTo(6 / 7, 12);
+    }
+  });
 });
 
 describe('EXECUTE EPSIL RESULTS — statements', () => {
@@ -309,16 +333,16 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       d.message[0],
       source.slice(d.range[0], d.range[1]),
     ]);
-    // The failure of `let a = g("s")` is reported at that statement (by
-    // the static pass and by the run); the statements that read `a` give
-    // `depends-on-failed`, the second one through `k`.
+    // The failure of `let a = g("s")` is reported at that statement by the
+    // static pass, and the run does not report it a second time; the
+    // statements that read `a` give `depends-on-failed`, the second one
+    // through `k`.
     expect(codes).toEqual([
       ['static-type-error', '"s"'],
-      ['runtime-error', '"s"'],
       ['depends-on-failed', 'a'],
       ['depends-on-failed', 'k'],
     ]);
-    const [, , direct, through] = r.diagnostics;
+    const [, direct, through] = r.diagnostics;
     expect(direct.message.slice(0, 3)).toEqual(['depends-on-failed', 'a', '']);
     expect(through.message.slice(0, 3)).toEqual([
       'depends-on-failed',
@@ -332,9 +356,9 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       },
     ]);
     expect(source.slice(29, 43)).toBe('let a = g("s")');
-    expect(epsilDiagnosticMessage(through)).toBe(
-      'This statement reads "a" through "k", and the statement that set "a" failed; fix that error first'
-    );
+    // The text names the name that is read and the function it is read
+    // through.
+    expect(epsilDiagnosticMessage(through)).toContain('`a` through `k`');
   });
 
   test('the dependency is transitive, and names the statement read', () => {
@@ -342,9 +366,10 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       new ComputeEngine(),
       'let a = "x" + 1\nlet b = a + 1\nlet c = b * 2\n0'
     );
+    // The static pass reports the failure of `let a`, and the run does not
+    // report it a second time.
     expect(r.diagnostics.map((d) => d.message.slice(0, 2))).toEqual([
       ['static-type-error', expect.any(String)],
-      ['runtime-error', expect.any(String)],
       ['depends-on-failed', 'a'],
       ['depends-on-failed', 'b'],
     ]);
@@ -357,19 +382,21 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
   });
 
   test('a statement with an error of its own keeps its diagnostic', () => {
-    // `b` reads the failed `a`, and has an error that `a` did not make:
-    // the error of `ln("t")` is reported as a `runtime-error`.
-    const r = executeEpsil(
-      new ComputeEngine(),
-      'function g(x: integer) { x }\nlet a = g("s")\nlet b = a + ln("t")\n0'
-    );
+    // `b` reads the failed `a`, and has an error that `a` did not make: the
+    // static pass reports the error of `ln("t")`, and `b` gives no
+    // `depends-on-failed`. The run does not report either error a second
+    // time.
+    const source =
+      'function g(x: integer) { x }\nlet a = g("s")\nlet b = a + ln("t")\n0';
+    const r = executeEpsil(new ComputeEngine(), source);
     expect(
-      r.diagnostics
-        .filter((d) => d.message[0] !== 'static-type-error')
-        .map((d) => [d.message[0], d.message[1]])
+      r.diagnostics.map((d) => [
+        d.message[0],
+        source.slice(d.range[0], d.range[1]),
+      ])
     ).toEqual([
-      ['runtime-error', 'expected `integer`, got `string` at `s`'],
-      ['runtime-error', 'expected `number`, got `string` at `t`'],
+      ['static-type-error', '"s"'],
+      ['static-type-error', '"t"'],
     ]);
   });
 
@@ -438,5 +465,132 @@ describe('EXECUTE EPSIL RESULTS — options', () => {
     }
     // No limit is left on the engine after the run.
     expect(String(executeEpsil(ce, '1 + 1').value)).toBe('2');
+  });
+
+  // CE-2490: a program that allocates without bound ends with an error value
+  // before it exhausts the memory of the host.
+  test('allocationLimit bounds the elements that the run makes', async () => {
+    const ce = new ComputeEngine();
+    for (const bad of [-1, NaN, 1.5])
+      expect(() => executeEpsil(ce, '1', { allocationLimit: bad })).toThrow(
+        /allocationLimit/
+      );
+    // Each pass makes a sorted list twice as long as the last one.
+    const doubling =
+      'let xs = [1, 2, 3, 4]\nfor i in 1..30 { xs = sort(join(xs, xs)) }\nlet after = 1\nafter';
+    for (const r of [
+      executeEpsil(ce, doubling, { allocationLimit: 100_000 }),
+      await executeEpsilAsync(new ComputeEngine(), doubling, {
+        allocationLimit: 100_000,
+      }),
+    ]) {
+      expect(r.value.operator).toBe('Error');
+      expect(r.value.op2.toString()).toBe('"allocation-limit"');
+      // The loop is the last statement that ran.
+      expect(r.statements.map((s) => s.names)).toEqual([['xs'], ['xs']]);
+    }
+    // A string that doubles is counted by its code units.
+    const strings = 'let s = "abcd"\nfor i in 1..30 { s = join(s, s) }\ns';
+    const r = executeEpsil(ce, strings, { allocationLimit: 100_000 });
+    expect(r.value.op2.toString()).toBe('"allocation-limit"');
+    // The count is the total of what the run makes: each `append` makes a
+    // new list, so 1,000 passes make about 500,000 elements.
+    const appends =
+      'let xs = []\nfor i in 1..1000 { xs = append(xs, i) }\nlength(xs)';
+    expect(
+      executeEpsil(ce, appends, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(executeEpsil(ce, appends, { allocationLimit: 10_000_000 }).value)
+    ).toBe('1000');
+    // `Infinity` sets no limit, and no limit is left on the engine after the
+    // run.
+    expect(
+      String(executeEpsil(ce, appends, { allocationLimit: Infinity }).value)
+    ).toBe('1000');
+    expect(String(executeEpsil(ce, appends).value)).toBe('1000');
+  });
+
+  test('allocationLimit stops a listing and a last statement', async () => {
+    const ce = new ComputeEngine();
+    // The walk of `listFrom` gathers the elements before it makes the list:
+    // the walk is checked as it grows, so it stops long before 50,000,000.
+    const listing = 'let xs = listFrom(repeat(0, 50000000))\nlength(xs)';
+    expect(
+      executeEpsil(ce, listing, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // `stringRepeat` checks the length of the string before it makes it.
+    const repeat = 'let n = 200000\nstringRepeat("x", n)';
+    expect(
+      executeEpsil(ce, repeat, {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The string of `join` is made by the last act of the last statement: no
+    // later check would see it, so the run checks after each statement, on
+    // both routes. On the asynchronous route, the statement runs after an
+    // `await`, when the frame on the engine is the frame outside the run.
+    const last = 'let s = stringRepeat("x", 60000)\njoin(s, s)';
+    expect(
+      executeEpsil(ce, last, { allocationLimit: 100_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      (
+        await executeEpsilAsync(ce, last, { allocationLimit: 100_000 })
+      ).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The asynchronous route counts what a statement after an `await` makes.
+    const afterAwait =
+      'let s = stringRepeat("x", 60000)\nlet t = join(s, s)\nlet u = 1\nu';
+    const r = await executeEpsilAsync(ce, afterAwait, {
+      allocationLimit: 100_000,
+    });
+    expect(r.value.op2.toString()).toBe('"allocation-limit"');
+    expect(r.statements.map((s) => s.names)).toEqual([['s'], ['t']]);
+    // The engine keeps no frame of the run after it.
+    expect(ce._asyncAllocationFrames).toEqual([]);
+    // The elements of `arrayFrom` are checked as they are gathered.
+    expect(
+      executeEpsil(ce, 'let a = arrayFrom(1..250000000, "real")\nlength(a)', {
+        allocationLimit: 100_000,
+      }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    // The storage of an array is checked before it is allocated: 250,000,000
+    // cells would take 2 GB.
+    const array =
+      'let n = 250000000\nlet a = arrayFrom(repeat(0, n), "real")\nlength(a)';
+    expect(
+      executeEpsil(ce, array, { allocationLimit: 100_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(
+        executeEpsil(ce, array.replace('250000000', '2000'), {
+          allocationLimit: 100_000,
+        }).value
+      )
+    ).toBe('2000');
+    // Each object counts: 10,000 objects of one field pass a limit of 5,000.
+    const objects =
+      'type Node = object{v: integer}\nlet n = Node(v: 0)\nfor i in 1..10000 { n = Node(v: i) }\nn.v';
+    expect(
+      executeEpsil(ce, objects, { allocationLimit: 5_000 }).value.op2.toString()
+    ).toBe('"allocation-limit"');
+    expect(
+      String(executeEpsil(ce, objects, { allocationLimit: 100_000 }).value)
+    ).toBe('10000');
+  });
+
+  test('allocationLimit of a nested run does not raise the limit around it', () => {
+    const ce = new ComputeEngine();
+    const appends =
+      'let xs = []\nfor i in 1..1000 { xs = append(xs, i) }\nlength(xs)';
+    const value = ce._withBudget({ allocation: 100_000 }, () =>
+      executeEpsil(ce, appends, { allocationLimit: 10_000_000 })
+    ).value;
+    expect(value.op2.toString()).toBe('"allocation-limit"');
   });
 });

@@ -94,6 +94,7 @@ import type {
   EvaluateOptions,
   ParameterRecord,
   EpsilStatementRunner,
+  VerifyResult,
 } from './global-types.js';
 
 import type {
@@ -268,10 +269,10 @@ import {
 
 import {
   ask as askImpl,
-  verify as verifyImpl,
   assumeFn as assumeFnImpl,
   forget as forgetImpl,
 } from './engine-assumptions.js';
+import { verifyWithEvidence } from './engine-verify-search.js';
 import { inferFn } from './engine-infer.js';
 
 import {
@@ -763,6 +764,11 @@ export class ComputeEngine implements IComputeEngine {
         programIndex?: number,
         error?: unknown
       ) => void)
+    | undefined = undefined;
+
+  /** See `IComputeEngine._epsilUndecidedPredicateHook`. @internal */
+  _epsilUndecidedPredicateHook:
+    | ((operator: string, element: Expression, verdict: Expression) => void)
     | undefined = undefined;
 
   /** See `IComputeEngine._epsilStatementRunner`. @internal */
@@ -2212,12 +2218,17 @@ export class ComputeEngine implements IComputeEngine {
    * `replace()` tries is also a step of this budget, and only of the
    * budgets that set it (see `StepBudget`).
    *
+   * With `allocation`, the span may make collections with at most that many
+   * elements in total (see `AllocationBudget`). The budget is charged with
+   * the budget of the enclosing frame, if any.
+   *
    * @internal
    */
   _withBudget<T>(
     limit: {
       ms?: number;
       steps?: number;
+      allocation?: number;
       label?: string;
       ruleSteps?: boolean;
       host?: true;
@@ -2225,7 +2236,7 @@ export class ComputeEngine implements IComputeEngine {
     },
     fn: () => T
   ): T {
-    const { ms, steps, label, ruleSteps, host } = limit;
+    const { ms, steps, allocation, label, ruleSteps, host } = limit;
     const prevFrame = this._runtimeState.deadlineFrame;
     // A span inside a debug run is on the pause clock of the run
     // (`PauseClock`), which it inherits from the enclosing frame: the time a
@@ -2264,6 +2275,20 @@ export class ComputeEngine implements IComputeEngine {
     const framePaused = keepPrev ? prevFrame.paused : paused;
     if (framePaused !== undefined) frame.paused = framePaused;
     if (budgets !== undefined) frame.budgets = budgets;
+    // After an `await` of an asynchronous run, the run's budget is not in
+    // `prevFrame` but in `_allocationFrame`.
+    const enclosingAllocation = this._allocationFrame?.allocation;
+    if (allocation !== undefined)
+      frame.allocation =
+        enclosingAllocation === undefined
+          ? { left: allocation, limit: allocation }
+          : {
+              left: allocation,
+              limit: allocation,
+              parent: enclosingAllocation,
+            };
+    else if (enclosingAllocation !== undefined)
+      frame.allocation = enclosingAllocation;
 
     this._runtimeState.deadlineFrame = frame;
     try {
@@ -2383,6 +2408,27 @@ export class ComputeEngine implements IComputeEngine {
   /** @internal */
   set _deadlineFrame(value: DeadlineFrame | undefined) {
     this._runtimeState.deadlineFrame = value;
+  }
+
+  /** The frames with an allocation budget of the runs of
+   * `executeEpsilAsync()` that are in progress, in the order they started.
+   * See `_allocationFrame`.
+   * @internal
+   */
+  readonly _asyncAllocationFrames: DeadlineFrame[] = [];
+
+  /** The frame whose allocation budget a new collection is charged to and
+   * checked against (`AllocationBudget`): the deadline frame when it has an
+   * allocation budget, or else the frame of the last asynchronous run in
+   * progress that has one. After an `await` of an asynchronous run, the
+   * deadline frame on the engine is the frame outside the run, but the
+   * collections that the run makes still count.
+   * @internal
+   */
+  get _allocationFrame(): DeadlineFrame | undefined {
+    const frame = this._runtimeState.deadlineFrame;
+    if (frame?.allocation !== undefined) return frame;
+    return this._asyncAllocationFrames.at(-1);
   }
 
   /** @internal */
@@ -4799,7 +4845,7 @@ export class ComputeEngine implements IComputeEngine {
               if (symbols.has(name) && !free.has(name))
                 console.assert(
                   false,
-                  `parse-diagnostics: bound-only "${name}" in canonical result — either missing _pruneUndeclared wiring in a binder parselet, or a canonicalization-synthesized binder reusing a free source name (diagnostic retained either way)`
+                  `parse-diagnostics: bound-only \`${name}\` in canonical result — either missing _pruneUndeclared wiring in a binder parselet, or a canonicalization-synthesized binder reusing a free source name (diagnostic retained either way)`
                 );
             }
           } catch {
@@ -5073,7 +5119,7 @@ export class ComputeEngine implements IComputeEngine {
     // development.
     if (!isSingleGraphemeCluster(s))
       throw new Error(
-        `ce.character(): "${s}" is not exactly one grapheme cluster. ` +
+        `ce.character(): \`${s}\` is not exactly one grapheme cluster. ` +
           `A character is exactly one user-perceived character (one UAX #29 ` +
           `extended grapheme cluster); use ce.string() for arbitrary text, ` +
           `or CharacterFrom() to get a diagnostic instead of a throw.`
@@ -5335,9 +5381,19 @@ export class ComputeEngine implements IComputeEngine {
   /**
    * Check whether a predicate is entailed by the current assumptions.
    *
-   * Three-valued (Kleene): returns `true` when the predicate is provable,
-   * `false` when its negation is provable, and `undefined` when neither can be
-   * decided. `And`/`Or`/`Not` are combined three-valued.
+   * Returns a `VerifyResult`. Its `value` is three-valued (Kleene): `true`
+   * when the predicate is provable, `false` when its negation is provable,
+   * and `undefined` when neither can be decided. `And`/`Or`/`Not` are
+   * combined three-valued.
+   *
+   * When `value` is `undefined` and the predicate has free variables, the
+   * engine tries a fixed list of exact values of these variables (members of
+   * their types, and satisfying the assumptions about them). The first point
+   * where the predicate is exactly `False` is the `counterexample`, and the
+   * first point where it is exactly `True` is the `example`. A point where
+   * the predicate can only be decided with floating-point numbers is neither.
+   * A counterexample does not change `value`. The evidence is best effort:
+   * when no counterexample is reported, that proves nothing.
    *
    * The `query` may be an `Expression`, a MathJSON expression, or a
    * **string** parsed as LaTeX (`'x > 0'`, `'$x > 0$'`, or `'\\pi > 0'`); an
@@ -5345,15 +5401,16 @@ export class ComputeEngine implements IComputeEngine {
    *
    * ```js
    *  ce.assume(['Greater', 'x', 0]);
-   *  ce.verify('x > 0');   // -> true
-   *  ce.verify('x < 0');   // -> false
-   *  ce.verify('x > 5');   // -> undefined
+   *  ce.verify('x > 0');   // -> { value: true }
+   *  ce.verify('x < 0');   // -> { value: false }
+   *  ce.verify('x > 5');
+   *  // -> { value: undefined, counterexample: { x: 1 }, example: { x: 10 } }
    * ```
    *
    * @see ask
    */
-  verify(query: Expression | string): boolean | undefined {
-    return verifyImpl(this, query);
+  verify(query: Expression | string): VerifyResult {
+    return verifyWithEvidence(this, query);
   }
 
   /**

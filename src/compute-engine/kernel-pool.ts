@@ -1214,7 +1214,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
         continue;
       }
       if (!(v instanceof Float64Array)) {
-        invalid = `broadcast: the input for "${name}" must be a Float64Array, a number, a boolean or an array of booleans`;
+        invalid = `broadcast: the input for \`${name}\` must be a Float64Array, a number, a boolean or an array of booleans`;
         break;
       }
       const copy =
@@ -1254,7 +1254,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
         } else if (Array.isArray(v))
           shared.values.push(Array.from(v, wireSharedElement));
         else {
-          invalid = `broadcast: the shared input "${name}" must be an array of numbers or a Float64Array`;
+          invalid = `broadcast: the shared input \`${name}\` must be an array of numbers or a Float64Array`;
           break;
         }
       }

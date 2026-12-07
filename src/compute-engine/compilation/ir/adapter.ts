@@ -15,6 +15,12 @@
 
 import type { Expression } from '../../global-types.js';
 import type { Type } from '../../../common/type/types.js';
+import type { MathJsonExpression } from '../../../math-json/types.js';
+import {
+  isDictionary,
+  isFunction,
+  isObjectOrArray,
+} from '../../boxed-expression/type-guards.js';
 import type {
   CompilationResult,
   CompileDiagnostic,
@@ -168,7 +174,7 @@ function refusal(name: IrOptionName, value: unknown): string | undefined {
   switch (name) {
     case 'mode':
       return value !== undefined && value !== 'strict'
-        ? `the option \`mode\` with the value '${String(value)}'`
+        ? `the option \`mode\` with the value \`"${String(value)}"\``
         : undefined;
     default:
       return given(value) ? `the option \`${name}\`` : undefined;
@@ -364,12 +370,27 @@ export function entryInputs(
     const free = inputs.find((name) => !given.includes(name));
     if (free !== undefined)
       throw decline(
-        `a Function literal that reads the free name \`${free}\`: its code is called with its arguments only${hostInputs ? '. Give the name in the option `inputs` to pass its value in an object after the arguments' : ''}`,
+        `a \`Function\` literal that reads the free name \`${free}\`: its code is called with its arguments only${hostInputs ? '. Give the name in the option `inputs` to pass its value in an object after the arguments' : ''}`,
         { binding: free }
       );
   }
   addSymbolDeps(p, options?.symbolDeps);
   return inputs;
+}
+
+/** The MathJSON of the node `e` of a decline, or `undefined` when its tree
+ *  has more than 1000 nodes (a tree that shares its sub-expressions can
+ *  have a MathJSON of exponential size) or holds a mutable array or an
+ *  object, whose MathJSON writes each of its cells. */
+function jsonOf(e: Expression): MathJsonExpression | undefined {
+  let budget = 1000;
+  const small = (x: Expression): boolean => {
+    if (--budget < 0 || isObjectOrArray(x)) return false;
+    if (isFunction(x)) return x.ops.every(small);
+    if (isDictionary(x)) return x.values.every(small);
+    return true;
+  };
+  return small(e) ? e.json : undefined;
 }
 
 /** The error of `compile()` for the error `e` of the slice or the adapter:
@@ -381,14 +402,20 @@ export function sliceError(e: unknown): unknown {
   if ((e as Error | undefined)?.name === 'CancellationError') return e;
   if (e instanceof CompileDeclineError) return e;
   if (e instanceof UntypedInputs) throwUntypedInputs(e.names);
-  if (e instanceof Decline)
+  if (e instanceof Decline) {
+    const r = e.reason;
+    const expression = e.expr === undefined ? undefined : jsonOf(e.expr);
     return decline(e.message, {
-      ...(e.reason === undefined
+      ...(r === undefined
         ? {}
-        : { code: e.reason.code, kind: e.reason.kind ?? 'capability' }),
+        : { code: r.code, kind: r.kind ?? 'capability' }),
       ...(e.head === undefined ? {} : { operator: e.head }),
       value: e.node,
+      ...(r?.expected === undefined ? {} : { expected: r.expected }),
+      ...(r?.actual === undefined ? {} : { actual: r.actual }),
+      ...(expression === undefined ? {} : { expression }),
     });
+  }
   // A stack overflow of a walk of the pipeline: a program too deep for it.
   if (e instanceof RangeError && /call stack/.test(e.message))
     return decline('an expression too deep to compile');
@@ -476,7 +503,7 @@ function compileIr(
   const vars: Record<string, string> = Object.create(null);
   for (const [name, text] of Object.entries(options?.vars ?? {})) {
     if (typeof text !== 'string' || text.trim() === '' || /\$#?\d/.test(text))
-      throw decline(`the vars entry of ${name} is not a source text`);
+      throw decline(`the vars entry of \`${name}\` is not a source text`);
     vars[name] = text;
   }
   // The code reads the exponent of a negative base to the digits of the
@@ -588,7 +615,7 @@ function compileIr(
     const argument = literal && k < (entry.positional ?? 0);
     const to = argument ? plan : byName;
     const key = argument ? i : name;
-    const label = argument ? `argument ${i + 1}` : `"${name}"`;
+    const label = argument ? `argument ${i + 1}` : `\`${name}\``;
     if (entry.lengthOf[k]) return;
     // A colour input is checked by its read (`color.in`), and is not a
     // number of a batch either.
@@ -618,7 +645,7 @@ function compileIr(
       shared.push(key);
       if (!checks) return;
       to.lists.push(key);
-      to.strings.set(key, `"${name}"`);
+      to.strings.set(key, `\`${name}\``);
       return;
     }
     // A list of rows whose lengths can differ is a list input too.
@@ -667,7 +694,7 @@ function compileIr(
   const note = arrays?.stores === true ? arrayNote(expr.engine) : undefined;
   const named = (arrays?.names ?? []).map((x) => ({
     ...x,
-    check: arrayEntryCheck(expr.engine, x.cells, `The variable "${x.name}"`),
+    check: arrayEntryCheck(expr.engine, x.cells, `The variable \`${x.name}\``),
   }));
   const f: (...args: unknown[]) => unknown =
     arrays === undefined

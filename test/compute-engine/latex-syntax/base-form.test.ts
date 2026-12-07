@@ -64,30 +64,24 @@ describe('BASE FORM', () => {
   test('base 37', () => {
     expect(json('\\text{a1b23}_{37}')).toMatchInlineSnapshot(`
       [
-        Baseform,
-        'a1b23',
+        Error,
         [
-          Error,
-          [
-            ErrorCode,
-            'invalid-base',
-            '37',
-          ],
+          ErrorCode,
+          'invalid-base',
+          '37',
         ],
+        '"a1b23"',
       ]
     `);
     expect(json('\\text{1x2gc3}_{37}')).toMatchInlineSnapshot(`
       [
-        Baseform,
-        '1x2gc3',
+        Error,
         [
-          Error,
-          [
-            ErrorCode,
-            'invalid-base',
-            '37',
-          ],
+          ErrorCode,
+          'invalid-base',
+          '37',
         ],
+        '"1x2gc3"',
       ]
     `);
   });

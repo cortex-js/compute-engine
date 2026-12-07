@@ -5,7 +5,7 @@
  */
 
 import type { Interval, IntervalResult } from './types.js';
-import { ok, unwrapOrPropagate, liftJump } from './util.js';
+import { ok, unwrap, propagated, liftJump } from './util.js';
 import {
   outwardUnlessExact,
   exactAdd,
@@ -27,9 +27,9 @@ function addRaw(
   a: Interval | IntervalResult,
   b: Interval | IntervalResult
 ): IntervalResult {
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return propagated(a, b);
   return ok({ lo: aVal.lo + bVal.lo, hi: aVal.hi + bVal.hi });
 }
 
@@ -45,9 +45,9 @@ function subRaw(
   a: Interval | IntervalResult,
   b: Interval | IntervalResult
 ): IntervalResult {
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return propagated(a, b);
   return ok({ lo: aVal.lo - bVal.hi, hi: aVal.hi - bVal.lo });
 }
 
@@ -57,9 +57,8 @@ function subRaw(
  * -[a, b] = [-b, -a]
  */
 function negateRaw(x: Interval | IntervalResult): IntervalResult {
-  const unwrapped = unwrapOrPropagate(x);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [xVal] = unwrapped;
+  const xVal = unwrap(x);
+  if (xVal === undefined) return propagated(x);
   return ok({ lo: -xVal.hi, hi: -xVal.lo });
 }
 
@@ -71,13 +70,13 @@ function negateRaw(x: Interval | IntervalResult): IntervalResult {
 export function _mul(a: Interval, b: Interval): Interval {
   if (a.lo === a.hi) return scaleEndpoints(a.lo, b);
   if (b.lo === b.hi) return scaleEndpoints(b.lo, a);
-  const products = [
-    _prod(a.lo, b.lo),
-    _prod(a.lo, b.hi),
-    _prod(a.hi, b.lo),
-    _prod(a.hi, b.hi),
-  ];
-  return { lo: Math.min(...products), hi: Math.max(...products) };
+  // Four locals, not an array spread into `Math.min`: this runs on every
+  // multiplication of compiled interval code.
+  const p1 = _prod(a.lo, b.lo);
+  const p2 = _prod(a.lo, b.hi);
+  const p3 = _prod(a.hi, b.lo);
+  const p4 = _prod(a.hi, b.hi);
+  return { lo: Math.min(p1, p2, p3, p4), hi: Math.max(p1, p2, p3, p4) };
 }
 
 /** Two corner products suffice when one interval is a point. */
@@ -129,9 +128,9 @@ function mulRaw(
   a: Interval | IntervalResult,
   b: Interval | IntervalResult
 ): IntervalResult {
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return propagated(a, b);
   return ok(_mul(aVal, bVal));
 }
 
@@ -150,9 +149,9 @@ function divRaw(
   a: Interval | IntervalResult,
   b: Interval | IntervalResult
 ): IntervalResult {
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return propagated(a, b);
   return _div(aVal, bVal);
 }
 
@@ -176,9 +175,9 @@ function negDivRaw(
   a: Interval | IntervalResult,
   b: Interval | IntervalResult
 ): IntervalResult {
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return propagated(a, b);
   return _div({ lo: -aVal.hi, hi: -aVal.lo }, bVal);
 }
 
@@ -195,13 +194,11 @@ function _div(a: Interval, b: Interval): IntervalResult {
     // rounded, so an exact quotient comes out exact. Division is monotone
     // in each argument over a sign-constant divisor, so the range is still
     // the hull of the four corner quotients.
-    const quotients = [
-      _quot(a.lo, b.lo),
-      _quot(a.lo, b.hi),
-      _quot(a.hi, b.lo),
-      _quot(a.hi, b.hi),
-    ];
-    return ok({ lo: Math.min(...quotients), hi: Math.max(...quotients) });
+    const q1 = _quot(a.lo, b.lo);
+    const q2 = _quot(a.lo, b.hi);
+    const q3 = _quot(a.hi, b.lo);
+    const q4 = _quot(a.hi, b.hi);
+    return ok({ lo: Math.min(q1, q2, q3, q4), hi: Math.max(q1, q2, q3, q4) });
   }
 
   // Case 2: Divisor strictly contains zero - singularity

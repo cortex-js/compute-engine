@@ -9,7 +9,12 @@ import {
   isValidType,
   NUMERIC_TYPES_SET,
 } from './primitive.js';
-import { isComplexInfinityValue, requiredFieldKeys } from './types.js';
+import {
+  hasRecordField,
+  isComplexInfinityValue,
+  makeRecordType,
+  requiredFieldKeys,
+} from './types.js';
 import { declarationOf } from './reference.js';
 import { typeToDedupKey, typeToString } from './serialize.js';
 import {
@@ -22,6 +27,7 @@ import {
   provablyDisjoint,
   valueKindDeclaration,
   widen,
+  widenAll,
 } from './subtype.js';
 
 // Re-export isValidType from primitive for backward compatibility
@@ -44,6 +50,7 @@ import type {
   ListType,
   FunctionSignature,
   NumericPrimitiveType,
+  RecordType,
   TypeReference,
   TypeString,
 } from './types.js';
@@ -781,7 +788,7 @@ export function collectionElementType(type: Readonly<Type>): Type | undefined {
 
   // The tuple type is built directly: parsing `tuple<string, …>` from the
   // string form of the value type fails for a type variable
-  // (`dictionary<T>` gave `Unknown type "T"`).
+  // (`dictionary<T>` gave ``Unknown type `T` ``).
   if (type.kind === 'dictionary')
     return {
       kind: 'tuple',
@@ -803,7 +810,7 @@ export function collectionElementType(type: Readonly<Type>): Type | undefined {
             (t) => freeTypeVariables(t).size > 0
           )
             ? joinWithOpenMembers(Object.values(type.elements))
-            : widen(...Object.values(type.elements)),
+            : widenAll(Object.values(type.elements)),
         },
       ],
     };
@@ -821,7 +828,9 @@ export function dictionaryValueValuesType(t: Readonly<Type>): Type | undefined {
   if (t.kind === 'dictionary') return t.values;
   if (t.kind === 'record') {
     const fields = Object.values(t.elements);
-    return fields.length === 0 ? 'never' : widen(...fields);
+    // `widenAll`, not a spread: a record of many fields would pass more
+    // arguments than the call stack holds.
+    return fields.length === 0 ? 'never' : widenAll(fields);
   }
   return undefined;
 }
@@ -1489,6 +1498,23 @@ export function topTypeBesideAbsence(
 export function blockLocalTypeMayHoldList(t: Readonly<Type>): boolean {
   const r = resolveTypeAlias(t);
   return r === 'any' || r === 'value' || topTypeBesideAbsence(r) !== undefined;
+}
+
+/**
+ * The descriptor twin of `isTopTypedBlockLocal` (`collection-utils.ts`):
+ * whether the structure node of an operand of type `t` is a local that can
+ * hold a list that its type does not show. This is a `Block` local
+ * (`local`) whose type `blockLocalTypeMayHoldList()` accepts, or a parameter
+ * that the body of its function literal assigns (`assignedParameter`), of
+ * type `unknown`.
+ */
+export function localStructureMayHoldList(
+  node: { kind: string; local?: boolean; assignedParameter?: true } | undefined,
+  t: Readonly<Type>
+): boolean {
+  if (node?.kind !== 'symbol') return false;
+  if (node.local === true) return blockLocalTypeMayHoldList(t);
+  return node.assignedParameter === true && resolveTypeAlias(t) === 'unknown';
 }
 
 /**
@@ -3585,6 +3611,47 @@ function unknownSlotsFitCollection(
   return isSubtype(filled, param as Type);
 }
 
+/**
+ * Whether a record operand of type `t`, with at least one field typed
+ * `unknown`, defers at the record parameter `param`: the record with each
+ * `unknown` field read as the field of `param` with the same key is a
+ * subtype of `param`. An `unknown` field is a placeholder, as an `unknown`
+ * tuple slot is, so it refutes nothing; the keys, the optional keys and
+ * every other field must fit exactly.
+ *
+ * A symbol declared `record{x: unknown}` with no value defers at
+ * `record{x: integer}`: its later value decides. `record{x: unknown, y:
+ * unknown}` (a key that the parameter does not have) and `record{x:
+ * string}` are still refused. An `unknown` component deeper in a field
+ * (`record{x: tuple<unknown>}`) is not read this way.
+ *
+ * A field of a wider type (`record{x: real}` at `record{x: integer}`) does
+ * not defer, unlike a tuple slot of a wider type. The type of a dictionary
+ * value gives the type of each field value, not the value: `{x: 1.5}` is a
+ * `record{x: real}`. A tuple value is checked component by component
+ * (`pointComponentRefuted`, `validate.ts`), but a dictionary value is not,
+ * so such a deferral would admit `{x: 1.5}` and apply the body to it.
+ */
+function unknownFieldsFitRecord(
+  t: Readonly<RecordType>,
+  param: Readonly<RecordType>
+): boolean {
+  const keys = Object.keys(t.elements);
+  // A transparent alias of `unknown` is `unknown`.
+  const isUnknown = (k: string) =>
+    resolveTypeAlias(t.elements[k]) === 'unknown';
+  if (!keys.some(isUnknown)) return false;
+  // A prototype-free map: a field can be named `__proto__` or `toString`.
+  const elements: Record<string, Type> = Object.create(null);
+  for (const key of keys) {
+    elements[key] =
+      isUnknown(key) && hasRecordField(param, key)
+        ? param.elements[key]
+        : t.elements[key];
+  }
+  return isSubtype(makeRecordType(elements, t.optional), param as Type);
+}
+
 export function overlapsForDeferredValidation(
   t: Readonly<Type>,
   param: Readonly<Type>
@@ -3664,6 +3731,18 @@ function overlapsDeferred(
     return requiredFieldKeys(t).every(
       (key) => !provablyDisjoint(t.elements[key], param.values)
     );
+
+  // A RECORD operand at a record parameter. A record parameter is exempt
+  // from the general overlap admission, as a dictionary parameter is, so an
+  // operand that the subtype relation refuses is admitted only here
+  // (`unknownFieldsFitRecord`).
+  if (
+    typeof t !== 'string' &&
+    typeof param !== 'string' &&
+    t.kind === 'record' &&
+    param.kind === 'record'
+  )
+    return unknownFieldsFitRecord(t, param);
 
   // TUPLE parameters participate too, and only against a tuple operand.
   //
@@ -3845,13 +3924,8 @@ function overlapsDeferred(
     }
   }
 
-  // Leaf refutation — only when both leaves are statically known.
-  // LIMITATION (known approximation): either-direction `isSubtype` treats
-  // incomparable-but-overlapping leaves as disjoint (e.g. two unions
-  // sharing a member, `string|number` vs `number|boolean`). Sound in the
-  // conservative direction for the current signature inventory (all
-  // collection params have `number`-family leaves); replace with a real
-  // type meet if a union-leaf collection parameter is ever added.
+  // Leaf refutation — only when both leaves are statically known. A union
+  // leaf of the parameter is compared arm by arm (`leavesOverlap`).
   const opLeafAt = collectionLeafType(t);
   const paramLeafAt = collectionLeafType(param);
   if (opLeafAt !== null && paramLeafAt !== null) {
@@ -3864,22 +3938,58 @@ function overlapsDeferred(
       return !bareLeafRefutes(t, opLeaf, opLeafAt.depth, param);
     if (isBareCollectionKind(paramLeaf))
       return !bareLeafRefutes(param, paramLeaf, paramLeafAt.depth, t);
-    if (
-      !isSubtype(opLeaf, paramLeaf) &&
-      !isSubtype(paramLeaf, opLeaf) &&
-      // Two TUPLE leaves are compared slot by slot (the tuple arm above),
-      // so that a tuple element with `unknown` components defers as the
-      // same tuple does when it is the whole operand.
-      !(
-        tupleSlots(opLeaf) !== 'not-a-tuple' &&
-        tupleSlots(paramLeaf) !== 'not-a-tuple' &&
-        overlapsNested(opLeaf, paramLeaf, visiting)
-      )
-    )
-      return false;
+    if (!leavesOverlap(opLeaf, paramLeaf, visiting)) return false;
   }
 
   return true;
+}
+
+/**
+ * Whether the leaf `opLeaf` of a collection operand and the leaf
+ * `paramLeaf` of a collection parameter can hold a common value, for the
+ * leaf refutation of {@link overlapsDeferred}.
+ *
+ * The leaves overlap when one is a subtype of the other (an operand leaf
+ * wider than the parameter leaf can hold narrower values at run time), or
+ * when both are tuples that the tuple arm of `overlapsDeferred` does not
+ * refute (a tuple element with `unknown` components defers as the same
+ * tuple does when it is the whole operand). Two leaves that are not
+ * comparable are taken to be disjoint.
+ *
+ * A union leaf of the PARAMETER is split into its arms, and the leaves
+ * overlap when the operand leaf overlaps one arm: `collection<number |
+ * tuple>` then admits what `collection<number> | collection<tuple>`
+ * admits. Without the split, the column `map(r => r[2], rows)` of rows that
+ * hold a string, typed `list<number | string>`, was refused at the
+ * parameter `collection<number | tuple>` of `Covariance` and `Correlation`,
+ * while `Mean`, whose parameter is `collection<number> | collection<tuple>`,
+ * admitted it. A union leaf of the operand is not split: a list literal
+ * `[1, "a", 3]`, typed `list<integer | string>`, holds a value that is not
+ * a number, and stays refused when the expression is boxed. The split
+ * unfolds a transparent alias under a descent guard, so an alias that
+ * reaches itself through a union arm (`type alias cyc = cyc | 0`) ends the
+ * walk; that occurrence then overlaps nothing.
+ */
+function leavesOverlap(
+  opLeaf: Readonly<Type>,
+  paramLeaf: Readonly<Type>,
+  visiting: Set<string> | undefined,
+  paramSeen: AliasDescent = undefined
+): boolean {
+  if (isSubtype(opLeaf, paramLeaf) || isSubtype(paramLeaf, opLeaf)) return true;
+  const param = unfoldAliasOnDescent(paramLeaf, paramSeen);
+  if (param === undefined) return false;
+  if (typeof param.type !== 'string' && param.type.kind === 'union') {
+    const next = param.seen;
+    return param.type.types.some((arm) =>
+      leavesOverlap(opLeaf, arm, visiting, next)
+    );
+  }
+  return (
+    tupleSlots(opLeaf) !== 'not-a-tuple' &&
+    tupleSlots(paramLeaf) !== 'not-a-tuple' &&
+    overlapsNested(opLeaf, paramLeaf, visiting)
+  );
 }
 
 /**

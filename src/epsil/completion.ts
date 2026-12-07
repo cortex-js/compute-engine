@@ -4053,7 +4053,7 @@ function admittedTypeAt(
 /** Whether a library operator maps over a list argument. */
 function isBroadcastable(ce: ComputeEngine, name: string): boolean {
   const def = ce.lookupDefinition(name);
-  return isOperatorDef(def) && def.operator.broadcastable;
+  return isOperatorDef(def) && def.operator._mapsEveryOperand;
 }
 
 /** Whether a type is `function` or a signature (an overload set, a union of

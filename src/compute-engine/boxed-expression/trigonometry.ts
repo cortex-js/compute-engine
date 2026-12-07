@@ -760,7 +760,8 @@ function bigZeroAndPoleDust(
  * `x` (in radians) is within its rounding error of a pole, that is when
  * `|value|·min(|x|, 2⁴⁰)·100·2⁻⁵³ ≥ 1` (`isMachineTrigPole`). Compiled
  * JavaScript uses the same rule, and the routes must agree at
- * every argument (`test/compute-engine/compile-trig-poles.test.ts`).
+ * every argument
+ * (`test/compute-engine/compilation/numerics/compile-trig-poles.test.ts`).
  */
 function poleDust(
   ce: ComputeEngine,
@@ -1740,9 +1741,21 @@ function inverseSpecialHalfTurns(
  * agreement excludes it and `x = m`. When `m` is 0, both are 0. So equal
  * squares prove `x = m`. The test never gives a false match: it is true
  * only when the exact arithmetic gives the exact number 0.
+ *
+ * A radical in a denominator needs one more step: `csc(3π/8)` written as
+ * `2/√(2 + √2)` is the same number as the table's `√(4 − 2√2)`, but the
+ * quotient `4/(2 + √2)` is not rewritten, so `x² − m²` stays a sum. With
+ * `x² = p/q`, the test is then `p − m²·q = 0`: the product `m²·q` is
+ * expanded, and `4 − (4 − 2√2)(2 + √2)` is the exact number 0. `q` is not 0,
+ * because `x` has a finite machine value, so this proves `x² = m²`.
  */
 function isSameSquare(x: Expression, m: Expression): boolean {
-  return isExactZero(x.mul(x).sub(m.mul(m)));
+  const x2 = x.mul(x);
+  const m2 = m.mul(m);
+  if (isExactZero(x2.sub(m2))) return true;
+  const q = x2.denominator;
+  if (q.isSame(1)) return false;
+  return isExactZero(x2.numerator.sub(m2.mul(q)));
 }
 
 /** True when `x` is the exact number literal 0. */

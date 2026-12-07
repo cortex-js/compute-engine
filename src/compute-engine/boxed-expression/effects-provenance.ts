@@ -4,7 +4,7 @@
  *
  * A separate module from `effects-inference.ts` deliberately: that module is
  * the `Function`-literal construction SEAM, guarded by an importer allowlist
- * (`test/compute-engine/effects-seam.test.ts`) so no construction site can
+ * (`test/compute-engine/evaluation/effects-seam.test.ts`) so no construction site can
  * bypass the effect walk. The provenance recorders here are consumed by the
  * definition-mutation sites (`updateDef`, the re-derivation cascade, the
  * typed-`let` upgrade), which have no business on that allowlist — importing

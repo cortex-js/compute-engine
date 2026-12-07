@@ -48,10 +48,14 @@ export type Fn = Expression & FunctionInterface;
 /** The diagnostic code of a decline whose reason has a code of its own
  *  (`CompileDiagnostic`, `../diagnostics.ts`), and its kind when it is not
  *  `'capability'`. A decline with none is `'outside-profile'`
- *  (`sliceError()`, `adapter.ts`). */
+ *  (`sliceError()`, `adapter.ts`). For a value whose type is not the type
+ *  that its place requires, `expected` and `actual` are the two types as
+ *  `typeToString()` writes them (`CompileDiagnostic`). */
 export type DeclineReason = {
   readonly code: string;
   readonly kind?: CompileDiagnosticKind;
+  readonly expected?: string;
+  readonly actual?: string;
 };
 
 /** A sub-expression whose static type is `error`. */
@@ -73,6 +77,20 @@ export const LANE_MISMATCH: DeclineReason = {
   kind: 'correctness',
 };
 
+/** The reason `base` (`LANE_MISMATCH` by default) with the type `expected`
+ *  of the place and the type `actual` of the value. */
+export function typeMismatch(
+  expected: string,
+  actual: string,
+  base: DeclineReason = LANE_MISMATCH
+): DeclineReason {
+  return { ...base, expected, actual };
+}
+
+/** The reason of a decline with no code of its own (`'outside-profile'`),
+ *  for `typeMismatch()`. */
+export const OUTSIDE_PROFILE: DeclineReason = { code: 'outside-profile' };
+
 /** In the bigint mode, a node that is not on the integer lane. */
 export const BIGINT_LANE: DeclineReason = { code: 'bigint-lane' };
 
@@ -80,14 +98,15 @@ export const BIGINT_LANE: DeclineReason = { code: 'bigint-lane' };
 export const POSSIBLE_NOTHING: DeclineReason = { code: 'possible-nothing' };
 
 /** A program that the slice does not compile: the text of the node, its
- *  head (when it is a function), the cause, and the code of the cause when
- *  it has one. */
+ *  head (when it is a function), the cause, the code of the cause when
+ *  it has one, and the node (`decline()`). */
 export class Decline extends Error {
   constructor(
     readonly node: string,
     readonly cause: string,
     readonly head?: string,
-    readonly reason?: DeclineReason
+    readonly reason?: DeclineReason,
+    readonly expr?: Expression
   ) {
     super(`${node}: ${cause}`);
     this.name = 'Decline';
@@ -99,13 +118,17 @@ export class Decline extends Error {
  *  reals written to a local that holds a list of lists of run-time length
  *  of integers (`assign()`): `lower()` lowers the program again with the
  *  local of the declaration `declaration` on the real lane, as the
- *  interpreter widens the list. */
+ *  interpreter widens the list. For a colour local, `marked` is the
+ *  widening that keeps the local in its space, marked `mixed` (a loop
+ *  writes it with a `mixed` colour of the same space, CE-2292); without
+ *  it, the local is held in OKLCh. */
 export class WidenList extends Decline {
   constructor(
     d: Decline,
-    readonly declaration: Expression
+    readonly declaration: Expression,
+    readonly marked = false
   ) {
-    super(d.node, d.cause, d.head, d.reason);
+    super(d.node, d.cause, d.head, d.reason, d.expr);
   }
 }
 
@@ -117,8 +140,8 @@ export class UntypedInputs extends Decline {
     super(
       'program',
       names.length === 1
-        ? `the input ${names[0]} has no type`
-        : `the inputs ${names.join(', ')} have no type`
+        ? `the input \`${names[0]}\` has no type`
+        : `the inputs \`${names.join('`, `')}\` have no type`
     );
   }
 }
@@ -225,7 +248,7 @@ export function handlerAnswer(
   e: Fn,
   language: string
 ): Expression | string | undefined {
-  const own = `the definition of ${e.operator} has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
+  const own = `the definition of \`${e.operator}\` has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
   const handler = e.operatorDefinition?.compile;
   if (handler === undefined) return own;
   let asked = false;
@@ -239,7 +262,7 @@ export function handlerAnswer(
   } catch (error) {
     if (error instanceof Error && error.name === 'CancellationError')
       throw error;
-    return `the compile handler of ${e.operator} throws: ${error instanceof Error ? error.message : String(error)}`;
+    return `the compile handler of \`${e.operator}\` throws: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -264,7 +287,8 @@ export function decline(
     text(e),
     cause,
     isFunction(e) ? e.operator : undefined,
-    reason
+    reason,
+    e
   );
 }
 
@@ -310,10 +334,12 @@ export type Binding = {
    *  write gives another one. */
   record?: FieldType;
   recordDeclaration?: Expression;
-  /** A colour local: its declaration, and `wide` when the local holds its
+  /** A colour local: its declaration, `wide` when the local holds its
    *  colours in OKLCh, as a colour that can be of several spaces
-   *  (`IRType.mixed`; a loop writes it with a colour of another space). */
-  color?: { declaration: Expression; wide: boolean };
+   *  (`IRType.mixed`; a loop writes it with a colour of another space),
+   *  and `marked` when it holds them in their space, marked `mixed` (a
+   *  loop writes it with a `mixed` colour of the same space, CE-2292). */
+  color?: { declaration: Expression; wide: boolean; marked: boolean };
   /** A list local whose elements are known when the code is emitted
    *  (CE-1925): each write rebinds it to such a list, of any length and
    *  elements (`knownElements` of `lower.ts`). A loop that carries it
@@ -834,7 +860,7 @@ export function userBinding(
   )
     decline(
       e,
-      `a call of ${e.operator}, a function value held by a local of a function value (the option references)`
+      `a call of \`${e.operator}\`, a function value held by a local of a function value (the option references)`
     );
   return { key, literal: value as Fn };
 }

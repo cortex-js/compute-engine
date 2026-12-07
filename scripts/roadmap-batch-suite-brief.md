@@ -76,7 +76,11 @@ The main tree is `{{REPO}}`.{{MACHINE}}
      failed from the load of the full run (a timing test): it is not a failure
      of the batch. Name it in the report.
    - Search `issues/` for the name of the file. A failure that an open issue
-     records is not a failure of the batch. Name the issue in the report.
+     records is not a failure of the batch when the issue file exists at
+     `{{BASE}}` (`git show {{BASE}}:issues/<file> > /dev/null` exits with 0).
+     Name the issue in the report. An issue file that is not at `{{BASE}}`
+     was added by a session of the batch, which saw the failure of a commit
+     of the list: it does not exempt the failure, so go to the next step.
    - Otherwise find the commit of the list above that causes it: read the
      failing test and the diffs of the commits. When that does not decide, run
      the file at `{{BASE}}` (`git -C /tmp/wt-{{NAME}} checkout --detach {{BASE}}`,
@@ -91,7 +95,8 @@ The main tree is `{{REPO}}`.{{MACHINE}}
    - Otherwise the commit has a defect: fix the source, and add a test for the
      case. A change to the logic of `src/` of more than about five lines gets
      a dual review with the `review-files` skill on the changed files in the
-     worktree, at most two rounds. If the Codex reviewer fails on a usage
+     worktree, at most three rounds (`~/.claude/review-common/PIPELINE.md`
+     step 8a). If the Codex reviewer fails on a usage
      limit, finish the Claude review and say so in the report.
    - When you cannot make a sound fix (no option is clearly sound, a
      documented contract changes, or the cause is not found), change nothing
@@ -119,7 +124,7 @@ The main tree is `{{REPO}}`.{{MACHINE}}
 
 Your last message is the report, in this form and in ASD-STE100 Simplified
 Technical English. `green`: the suite passed, or every failure was a timing
-failure or a failure that an open issue records. `fixed`: you committed a fix
+failure or a failure that an open issue at `{{BASE}}` records. `fixed`: you committed a fix
 for every failure of the batch. `red`: a failure of the batch is not fixed;
 the batch then starts no other item.
 

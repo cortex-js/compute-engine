@@ -79,20 +79,20 @@ function assertCapturedTypesCurrent(
   let reason: string;
   if (widened !== undefined)
     reason =
-      `the symbol '${widened.name}' that its body reads has the type ` +
-      `\`${widened.now.toString()}\`, but the body of '${id}' was ` +
-      `typed when '${widened.name}' had the type ` +
+      `the symbol \`${widened.name}\` that its body reads has the type ` +
+      `\`${widened.now.toString()}\`, but the body of \`${id}\` was ` +
+      `typed when \`${widened.name}\` had the type ` +
       `\`${widened.before.toString()}\``;
   else {
     const mismatch = capturedValueMismatchNowEntry(literal);
     if (mismatch === undefined) return;
     reason =
-      `the symbol '${mismatch.name}' that its body reads holds a value of ` +
+      `the symbol \`${mismatch.name}\` that its body reads holds a value of ` +
       `type \`${mismatch.value.type.toString()}\`, but the body was typed ` +
-      `with '${mismatch.name}' of type \`${mismatch.expected.toString()}\``;
+      `with \`${mismatch.name}\` of type \`${mismatch.expected.toString()}\``;
   }
   throw new Error(
-    `Could not compile the function '${id}': ${reason}. ` +
+    `Could not compile the function \`${id}\`: ${reason}. ` +
       `The interpreter evaluates it instead.`
   );
 }

@@ -36,12 +36,22 @@ import {
   binderBoundAt,
   declaredBinders,
   mapOwnIndexClause,
+  matchCaseCaptureNames,
   ownIndexClauseAt,
+  setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
 import { isInvalidNonCollection } from './error-value.js';
+import {
+  readHeldArgument,
+  readHeldArgumentAsync,
+} from './held-argument-reads.js';
 import { copyContextStack } from './evaluation-epoch.js';
-import { isQualifiedName, shadowedLibraryNames } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  isQualifiedName,
+  shadowedLibraryNames,
+} from '../library-shadowing.js';
 import { staticBindingIn, staticParentOf } from '../static-typing-view.js';
 import {
   beforeDefinitionWrite,
@@ -51,9 +61,11 @@ import {
 /**
  * The names bound BY THIS NODE (not by its descendants).
  *
- * Two sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns a
- * `localScope` whose bindings are its bound variables, and a `Function`
- * literal binds its parameter list.
+ * Three sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns
+ * a `localScope` whose bindings are its bound variables, a `Function` literal
+ * binds its parameter list, and a `MatchCase` binds the captures of its
+ * pattern (`matchCaseCaptureNames()`, `binding-sites.ts`) in its guard and
+ * its body.
  *
  * Lives in its own module because both the traversal in `utils.ts`
  * (`collectBinderNames`, for capture-avoiding substitution) and the equality
@@ -67,7 +79,8 @@ export function boundVariableNames(expr: Expression): readonly string[] {
   // fresh one keeps the equality walk allocation-free on the hot path.
   const bindings = expr.localScope?.bindings;
   const isLambda = isFunction(expr, 'Function');
-  if (!isLambda && !bindings?.size) return NO_BINDERS;
+  // A `MatchCase` has no scope: it binds the captures of its pattern.
+  if (!isLambda && !bindings?.size) return matchCaseCaptureNames(expr);
 
   const names: string[] = [];
   if (bindings) names.push(...bindings.keys());
@@ -990,7 +1003,19 @@ export function rewriteWithBinders(
   // the walk into every operand: a local of a `Block` that a statement
   // makes, which the scope of the block does not always hold
   // (`bindingKeyedSubs`).
-  bindsNames?: (node: Expression, names: readonly string[]) => readonly string[]
+  bindsNames?: (
+    node: Expression,
+    names: readonly string[]
+  ) => readonly string[],
+  // When true, the variables of a set-builder (`setBuilderVariables()`,
+  // `binding-sites.ts`) shadow the walk into both operands of the `Set`,
+  // except the domains of its memberships, which read the enclosing scope:
+  // in `Set(2k, Element(k, Range(1, k)))`, the `k` of the body is the
+  // variable, and the `k` of the upper bound is the enclosing `k`. A `Set`
+  // has no scope, so its canonical variable has the binding of the
+  // enclosing `k`, and the walks that re-point the occurrences of a binding
+  // (`rebindParameters`) must still reach it: those walks leave this false.
+  setBuilders = false
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
@@ -1034,7 +1059,8 @@ export function rewriteWithBinders(
       memo,
       visitApplication,
       visitBinder,
-      bindsNames
+      bindsNames,
+      setBuilders
     );
   } else if (isDictionary(expr)) {
     // A dictionary is not a function node (`nops` 0): descend into its values
@@ -1054,7 +1080,8 @@ export function rewriteWithBinders(
         memo,
         visitApplication,
         visitBinder,
-        bindsNames
+        bindsNames,
+        setBuilders
       );
       if (next !== value) changed = true;
       return next;
@@ -1114,35 +1141,45 @@ export function rewriteWithBinders(
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
 
+    const rewrite = (
+      o: Expression,
+      s: ReadonlySet<string> | undefined
+    ): Expression =>
+      rewriteWithBinders(
+        o,
+        visit,
+        s,
+        false,
+        memo,
+        visitApplication,
+        visitBinder,
+        bindsNames,
+        setBuilders
+      );
+    // A call of a user function named `Set` binds nothing.
+    const builder =
+      setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
+        ? setBuilderVariables(expr)
+        : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
+      if (builder !== undefined) {
+        const outer = shadowedIn(i);
+        return rewriteOutsidePaths(
+          op,
+          builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
+          new Set([...(outer ?? []), ...builder.names]),
+          outer,
+          rewrite
+        );
+      }
       // The bounds of a `Limits` clause and the collection of an `Element`
       // clause are outside the scope of the clause's own index
       // (`ownIndexClause()`, `binding-sites.ts`).
       const own = ownIndexClauseAt(expr, i, binders);
       if (own !== undefined)
-        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), (o, s) =>
-          rewriteWithBinders(
-            o,
-            visit,
-            s,
-            false,
-            memo,
-            visitApplication,
-            visitBinder,
-            bindsNames
-          )
-        );
-      return rewriteWithBinders(
-        op,
-        visit,
-        shadowedIn(i),
-        false,
-        memo,
-        visitApplication,
-        visitBinder,
-        bindsNames
-      );
+        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
+      return rewrite(op, shadowedIn(i));
     });
     const replaced = visitApplication?.(expr, next, shadowed);
     if (replaced !== undefined) result = replaced;
@@ -1222,6 +1259,42 @@ export function rewriteWithBinders(
     byShadowing.set(memoKey, result);
   }
   return result;
+}
+
+/**
+ * `rewrite` applied to `x` with the shadowed names `inner`, except at the
+ * nodes that `paths` names (relative to `x`), which take `outer`: the
+ * domains of the memberships of a set-builder, which read the enclosing
+ * scope. A node on a path is rebuilt in its own form, as
+ * `mapOwnIndexClause()` rebuilds a clause: a canonical node is not
+ * canonicalized again outside the scope of the `Set`.
+ */
+function rewriteOutsidePaths(
+  x: Expression,
+  paths: readonly (readonly number[])[],
+  inner: ReadonlySet<string>,
+  outer: ReadonlySet<string> | undefined,
+  rewrite: (o: Expression, s: ReadonlySet<string> | undefined) => Expression
+): Expression {
+  if (paths.some((p) => p.length === 0)) return rewrite(x, outer);
+  if (paths.length === 0 || !isFunction(x)) return rewrite(x, inner);
+  const ops = x.ops;
+  const next = ops.map((o, j) =>
+    rewriteOutsidePaths(
+      o,
+      paths.filter((p) => p[0] === j).map((p) => p.slice(1)),
+      inner,
+      outer,
+      rewrite
+    )
+  );
+  if (next.every((o, j) => o === ops[j])) return x;
+  const ce = x.engine;
+  return x.isCanonical
+    ? ce._fn(x.operator, next)
+    : ce.function(x.operator, next, {
+        form: x.isStructural ? 'structural' : 'raw',
+      });
 }
 
 /**
@@ -1410,10 +1483,19 @@ export function ownBindingRewriteCount(): number {
 export function evaluateInOwnBindings(
   ce: ComputeEngine,
   value: Expression,
-  options?: { numericApproximation?: boolean }
+  options?: Partial<EvaluateOptions>
 ): Expression {
+  // A held argument of a running `hold` application is evaluated as an
+  // expression of the caller (`readHeldArgument()`). The mark goes on the
+  // stack that the applications of the evaluation test: the stack of the
+  // options when they carry one.
   const evaluated = (): Expression =>
-    options?.numericApproximation ? value.N() : value.evaluate(options);
+    readHeldArgument(
+      value,
+      options?._contextStack ?? ce._evalContextStack,
+      () =>
+        options?.numericApproximation ? value.N() : value.evaluate(options)
+    );
 
   // Fast path: a number literal cannot contain a symbol, so there is nothing to
   // protect. Keeps the hot path (loop counters, numeric arguments, `x = 2`) off
@@ -1611,14 +1693,20 @@ export async function evaluateInOwnBindingsAsync(
       ? undefined
       : ownBindingEnvironment(ce, value)
   );
-  if (env === undefined) return value.evaluateAsync(carried);
+  // A held argument of a running `hold` application is evaluated as an
+  // expression of the caller (`readHeldArgumentAsync()`).
+  const evaluated = () =>
+    readHeldArgumentAsync(value, contextStack, () =>
+      value.evaluateAsync(carried)
+    );
+  if (env === undefined) return evaluated();
   const borrowed = [...env];
   inContext(() => {
     _ownBindingRewrites += 1;
     ce.pushScope({ parent: ce.context.lexicalScope, bindings: env });
   });
   try {
-    return await value.evaluateAsync(carried);
+    return await evaluated();
   } finally {
     inContext(() => {
       for (const [name, def] of borrowed)

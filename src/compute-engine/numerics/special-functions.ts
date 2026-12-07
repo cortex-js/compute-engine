@@ -2,7 +2,8 @@ import { Complex } from 'complex.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import type { BigNum } from './types.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import { fromFixedPoint } from '../../big-decimal/transcendentals.js';
+import { fromRaw } from '../../big-decimal/big-decimal.js';
+import { fromFixedPoint, sinCos } from '../../big-decimal/transcendentals.js';
 import { bitLength, fpln, lnTwoFixed, pow10 } from '../../big-decimal/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { bigStieltjesGamma, STIELTJES_MAX_ORDER } from './stieltjes.js';
@@ -1199,7 +1200,10 @@ export function bigGammaln(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   );
 }
 
-function gammalnCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+/** Cache identity and cancellation state for the arbitrary-precision Gamma kernel. */
+export type GammaContext = Pick<ComputeEngine, '_deadline' | '_deadlineFrame'>;
+
+function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   if (!z.isFinite()) return BigDecimal.NAN;
 
   // Reflection: ln(Gamma(z)) = ln(pi) - ln(|sin(pi*z)|) - ln(Gamma(1-z))
@@ -1313,23 +1317,67 @@ function gammalnCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   const one = 1n << B;
   let wFp = toGridBits(z, B);
 
-  // The product is `mant · 2^exp`. `mant` keeps at least `bits + 32`
-  // significant bits; it is shifted down when it has 512 bits more.
+  // Group four factors from a long shift. For x = z+i, the factor
+  // x(x+1)(x+2)(x+3) is quartic, so forward differences at stride four
+  // form a recurrence of additions. Write the quartic as y(y+2) with
+  // y = x(x+3). Its stride-four increment is 8x+28, exact on the grid,
+  // so rounding the initial y down changes every later y by the same
+  // fraction of a grid unit. Using this y to initialize the group and
+  // its first two differences gives a quadratic error in the group index,
+  // while the group itself grows quartically. The last two differences
+  // are exact.
+  const grouped = m >= 16;
+  const groupedEnd = grouped ? m - (m % 4) : 0;
+  let group = 0n;
+  let difference = 0n;
+  let secondDifference = 0n;
+  let thirdDifference = 0n;
+  const fourthDifference = 6144n * one;
+  if (grouped) {
+    const x = wFp;
+    const y = (x * (x + 3n * one)) >> B;
+    const step = 8n * x + 28n * one;
+    group = (y * (y + 2n * one)) >> B;
+    difference = (step * (2n * y + step + 2n * one)) >> B;
+    secondDifference = 192n * y + 1536n * x + 6240n * one;
+    thirdDifference = 1536n * x + 11520n * one;
+  }
+
+  // The product is `mant · 2^exp`. Trim in shorter blocks on the grouped
+  // path so the larger factors multiply a narrower mantissa. Keep the
+  // cancellation check every 256 original factors, including a final
+  // ungrouped factor at a block boundary.
   let mant = one << 32n;
   let exp = -(bits + 32);
   const keep = bits + 32;
-  for (let i = 0; i < m; i++) {
-    if ((i & 0xff) === 0) {
-      checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(mant) - keep;
-      if (excess > 512) {
-        mant >>= BigInt(excess);
-        exp += excess;
+  const blockSize = grouped ? 32 : 256;
+  for (let start = 0; start < m; start += blockSize) {
+    if ((start & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    const excess = bitLength(mant) - keep;
+    if (excess > 512) {
+      mant >>= BigInt(excess);
+      exp += excess;
+    }
+
+    const end = Math.min(start + blockSize, m);
+    const groupsStop = Math.min(end, groupedEnd);
+    let i = start;
+    for (; i < groupsStop; i += 4) {
+      mant = (mant * group) >> B;
+      group += difference;
+      difference += secondDifference;
+      secondDifference += thirdDifference;
+      thirdDifference += fourthDifference;
+    }
+    if (i < end) {
+      let factor = wFp + (BigInt(i) << B);
+      for (; i < end; i++) {
+        mant = (mant * factor) >> B;
+        factor += one;
       }
     }
-    mant = (mant * wFp) >> B;
-    wFp += one;
   }
+  wFp += BigInt(m) << B;
   // ln(mant · 2^exp) = ln(mant / 2^(len−1)) + (exp + len − 1)·ln 2, with
   // mant / 2^(len−1) in [1, 2).
   let logProductFp = 0n;
@@ -1341,24 +1389,48 @@ function gammalnCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
       fpln(normalized, bits) + BigInt(exp + len - 1) * lnTwoFixed(bits);
   }
 
-  // The series converges (tol break) in ≈0.4·p terms at this shift; bound the
-  // Bernoulli table generously above that rather than at the old π·w (which,
-  // with the larger shift, would needlessly compute ~8× more Bernoulli numbers).
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  // The coefficients are on a grid of `coeffBits ≥ bits`: a term is shifted
-  // down by the difference as well.
-  const { coeffs, bits: coeffBits } = stirlingCoefficientsFixed(
-    ce,
-    maxTerms,
-    bits
-  );
-  const coeffShift = coeffBits - bits;
+  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'gammaln');
+  return leading.add(fromFixedPoint(seriesFp - logProductFp, bits, prec), prec);
+}
 
-  // Σ B_{2k}/(2k(2k−1)) · w^{−(2k−1)}, forward, multiplying by u = 1/w² at
-  // each step. The power w^{−(2k−1)} falls below the grid long before the
-  // series ends while the coefficient grows past 10^p, so the power is a
-  // binary float `pwM · 2^(−pwE)` of `K` significant bits, not a value on
-  // the grid. The coefficients and the sum are on the grid.
+/** Stirling correction for positive w ≥ p, with w and the result scaled by 2^bits.
+ * Digamma subtracts the returned sum. Trigamma adds it after scaling by 1/w.
+ * A numeric series selects the polygamma derivative order, with the leading
+ * signed (n−1)!/wⁿ already factored out and w ≥ p + order. */
+function stirlingSeriesFixed(
+  ce: GammaContext,
+  wFp: bigint,
+  bits: number,
+  p: number,
+  guard: number,
+  series: 'gammaln' | 'digamma' | 'trigamma' | number
+): bigint {
+  // At w ≈ p the series needs about 0.4·p terms. Keep a larger safety cap
+  // and stop when the next term falls below the tolerance.
+  // The higher derivatives can need more terms than digamma/trigamma.
+  const maxTerms = Math.max(
+    20,
+    Math.ceil((typeof series === 'number' ? 0.8 : 0.6) * p) + 20
+  );
+  // A wider cached coefficient grid needs a corresponding shift in each term.
+  const table = stirlingCoefficientsFixed(ce, bits);
+  const coeffShift = table.bits - bits;
+
+  // Each series advances by multiplying its powers by u = 1/w². A power
+  // falls below the grid while its coefficient grows past 10^p, so keep
+  // each power as a binary float `pwM · 2^(−pwE)` with at least K significant
+  // bits. The coefficients and the sum stay on the grid.
+  const B = BigInt(bits);
+  // At high precision, shifting to [p, p+1) requires a long series.
+  // Larger arguments can stop earlier. Keep Ramanujan for those and for
+  // long cached prefixes, which it can extend without rebuilding a column.
+  const tangentRationals =
+    series === 'gammaln' &&
+    p >= 4000 &&
+    wFp < BigInt(p + 1) << B &&
+    (bernoulliCache.get(ce)?.length ?? 0) <= p / 5
+      ? tangentBernoulliProvider(ce)
+      : undefined;
   const K = bits + 32;
   const K1 = BigInt(K - 1);
   const wBits = bitLength(wFp) - bits; // ⌈log2 w⌉ or one less
@@ -1371,26 +1443,105 @@ function gammalnCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   const uShift = bitLength(square) - K;
   const uM = square >> BigInt(uShift);
   const uE = 2 * pwE - uShift;
-  const tol = one / pow10(p + guard);
+  // Digamma and the factored trigamma correction both start at w⁻².
+  if (series !== 'gammaln') {
+    pwM = uM;
+    pwE = uE;
+  }
+
+  const tol = (1n << B) / pow10(p + guard);
+  const narrow = typeof series !== 'number' && p >= 170;
+  // For the derivatives the multiplier grows to at most (2N−1) or
+  // (2N−1)(2N), where N is maxTerms. Reserve its bits in the coefficient
+  // truncation even when using a wider cached grid.
+  const multiplierBits =
+    narrow && series !== 'gammaln'
+      ? bitLength(
+          BigInt(2 * maxTerms - 1) *
+            BigInt(series === 'trigamma' ? 2 * maxTerms : 1)
+        )
+      : 0;
+  const toleranceBits = narrow ? bitLength(tol) : 0;
+  const widthGuard = narrow ? 2 * Math.ceil(Math.log2(maxTerms)) + 16 : 0;
+  // Leave room for the narrowing error when testing the first omitted term.
+  const stop = narrow ? tol - (tol >> 8n) : tol;
+  let width = K;
+  let ratio = uM;
+  let ratioShift = K1;
   let seriesFp = 0n;
-  const nTerms = Math.min(maxTerms, coeffs.length);
-  for (let k = 0; k < nTerms; k++) {
+  const order = typeof series === 'number' ? BigInt(series) : 0n;
+  let binomial = 1n;
+  for (let k = 0; k < maxTerms; k++) {
     if ((k & 0x3f) === 0) {
       checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(pwM) - (K + 1);
-      if (excess > 0) {
-        pwM >>= BigInt(excess);
-        pwE -= excess;
+      if (!narrow) {
+        const excess = bitLength(pwM) - (K + 1);
+        if (excess > 0) {
+          pwM >>= BigInt(excess);
+          pwE -= excess;
+        }
       }
     }
-    const term = (coeffs[k] * pwM) >> BigInt(pwE + coeffShift);
-    if (k > 0 && (term < 0n ? -term : term) < tol) break;
+    if (k === table.coeffs.length) {
+      // Extend in short batches to amortize setting up the Bernoulli
+      // recurrence. At large w the tolerance can stop the series in the
+      // first batch, long before the precision-based cap. Higher orders
+      // convert the cached Bernoulli rationals to this grid on demand.
+      const batch = order === 0n ? 16 : 1;
+      const end = Math.min(maxTerms, k + batch);
+      extendStirlingCoefficients(ce, table, end, tangentRationals);
+    }
+    // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
+    let power = pwM;
+    if (series !== 'gammaln') power *= BigInt(2 * k + 1);
+    if (series === 'trigamma' || order !== 0n) power *= BigInt(2 * k + 2);
+    if (order !== 0n) {
+      const m = BigInt(2 * (k + 1));
+      binomial =
+        (binomial * (order + m - 2n) * (order + m - 1n)) / ((m - 1n) * m);
+      power *= binomial;
+    }
+    const c = table.coeffs[k];
+    const termShift = pwE + coeffShift;
+    // The power gains at most one bit per update between normalizations.
+    // Leave room for the entire block and the derivative multiplier, so
+    // truncating either coefficient sign costs less than one grid unit
+    // before rounding. Use termShift so this also holds on a wider cache.
+    const drop = narrow
+      ? Math.max(0, termShift - width - 17 - multiplierBits)
+      : 0;
+    const coefficient = drop === 0 ? c : c >> BigInt(drop);
+    const term = (coefficient * power) >> BigInt(termShift - drop);
+    if (k > 0 && (term < 0n ? -term : term) < stop) break;
     seriesFp += term;
-    pwM = (pwM * uM) >> K1;
+
+    if (narrow && (k & 0xf) === 0) {
+      // At w ≥ p the true term magnitudes decrease throughout maxTerms.
+      // Their consecutive ratios are below (2j)(2j−1)/(2πw)² for log Gamma,
+      // (2j+1)(2j)/(2πw)² for digamma, and (2j+2)(2j+1)/(2πw)² for trigamma.
+      // The largest numerator is at most (2N)² for N = maxTerms.
+      // Three spare bits cover the rounding to the result grid and the
+      // power's relative error (less than 1/2 even at minimum width).
+      const termBits = bitLength(term) + 3;
+      width = Math.min(
+        width,
+        widthGuard + Math.max(0, termBits - toleranceBits)
+      );
+      // Fewer than 4·maxTerms power roundings, each with relative error
+      // < 2^(1−width), can each affect at most maxTerms terms. All affected
+      // term magnitudes are below 2^termBits, so widthGuard bounds the
+      // cumulative absolute error well below the stopping margin.
+      const powerDrop = bitLength(pwM) - width;
+      pwM >>= BigInt(powerDrop);
+      pwE -= powerDrop;
+      ratio = uM >> BigInt(K - width);
+      ratioShift = BigInt(width - 1);
+    }
+    pwM = (pwM * ratio) >> ratioShift;
     pwE += uE - (K - 1);
   }
 
-  return leading.add(fromFixedPoint(seriesFp - logProductFp, bits, prec), prec);
+  return seriesFp;
 }
 
 /** `x · 2^bits` truncated to an integer (`x` finite). */
@@ -1401,34 +1552,34 @@ function toGridBits(x: BigNum, B: bigint): bigint {
 
 /**
  * The coefficients `B_{2k} / (2k(2k−1)) · 2^b` of the Stirling series of
- * ln Γ, for k = 1, 2, …, `minTerms` of them or more, on a grid of `b` bits
- * with `b ≥ bits` (returned as `bits`). The table of the widest grid asked
- * for is kept per engine: a narrower request shifts its products down, so
- * calls at alternating precisions do not rebuild it.
+ * ln Γ. Digamma and trigamma reuse these by cancelling factors of the
+ * denominator. Each engine keeps the widest grid it has used.
  */
-const stirlingCoefficientCache = new WeakMap<
-  ComputeEngine,
-  { bits: number; coeffs: bigint[] }
->();
+type StirlingTable = { bits: number; coeffs: bigint[] };
+const stirlingCoefficientCache = new WeakMap<GammaContext, StirlingTable>();
 
 function stirlingCoefficientsFixed(
-  ce: ComputeEngine,
-  minTerms: number,
+  ce: GammaContext,
   bits: number
-): { bits: number; coeffs: bigint[] } {
+): StirlingTable {
   let entry = stirlingCoefficientCache.get(ce);
   if (entry === undefined || entry.bits < bits) {
     // A multiple of 256 bits: a small rise of the precision keeps the table.
     entry = { bits: Math.ceil(bits / 256) * 256, coeffs: [] };
     stirlingCoefficientCache.set(ce, entry);
   }
-  const coeffs = entry.coeffs;
-  if (coeffs.length >= minTerms) return entry;
-  const rationals = getBernoulliRationals(ce, minTerms);
-  const B = BigInt(entry.bits);
-  // The shared Bernoulli table can be much longer than this call needs.
-  const end = Math.min(rationals.length, minTerms);
-  for (let k = coeffs.length; k < end; k++) {
+  return entry;
+}
+
+function extendStirlingCoefficients(
+  ce: GammaContext,
+  table: StirlingTable,
+  end: number,
+  tangentRationals?: BernoulliProvider
+): void {
+  const rationals = tangentRationals?.(end) ?? getBernoulliRationals(ce, end);
+  const B = BigInt(table.bits);
+  for (let k = table.coeffs.length; k < end; k++) {
     // Each step divides numbers of up to tens of thousands of bits at a high
     // precision. A throw leaves a valid prefix of the table.
     if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
@@ -1437,9 +1588,8 @@ function stirlingCoefficientsFixed(
     // `den` is positive (`computeBernoulliEven`); round to nearest.
     const d = den * twoK * (twoK - 1n);
     const n = num << B;
-    coeffs.push((n + (n < 0n ? -d : d) / 2n) / d);
+    table.coeffs.push((n + (n < 0n ? -d : d) / 2n) / d);
   }
-  return entry;
 }
 
 /**
@@ -1654,7 +1804,7 @@ function bigSinPi(x: BigNum, prec: number): BigNum {
  * Note: integer fast paths are in bigGammaln (returning exact ln(n!)).
  * bigGamma goes through exp(ln(...)) so the result is a full-precision float.
  */
-export function bigGamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+export function bigGamma(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // Exact: positive integer → (z-1)! (precision-independent, skip the
   // guard). Beyond MAX_EXACT_FACTORIAL_N, fall through to the general path.
   if (z.isInteger() && z.isPositive()) {
@@ -1679,7 +1829,7 @@ export function bigGamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   return result;
 }
 
-function gammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+function gammaCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // Reflection for z < 0.5: Gamma(z) = pi / (sin(pi*z) * Gamma(1-z))
   if (z.lt(BigDecimal.HALF)) {
     // `sin(π·z)` from the distance of z to the nearest integer
@@ -1716,78 +1866,88 @@ function absBigint(x: bigint): bigint {
 }
 
 /**
- * Compute even Bernoulli numbers B_2, B_4, ..., B_{2n} as exact rationals.
- * Returns [numerator, denominator] bigint pairs reduced to lowest terms.
+ * Compute B_2, B_4, ..., B_{2n} as reduced exact rationals.
  *
- * Uses the identity: sum_{k=0}^{m-1} C(m,k) * B_k = 0  (for m >= 2)
- * i.e. B_m = -1/(m+1) * sum_{k=0}^{m-1} C(m+1,k) * B_k
- *
- * Since all odd Bernoulli numbers except B_1 = -1/2 are zero, we compute
- * all B_k (k=0,1,2,...,2n) but only return the even ones.
+ * Ramanujan's recurrence uses only earlier indices congruent to m mod 6:
+ * C(m+3, 3) B_m = A_m - sum_{k=m-6,m-12,...} C(m+3, k) B_k,
+ * where A_m is (m+3)/3 for residues 0 and 2, and -(m+3)/6 for residue 4.
+ * See https://flintlib.org/doc/algorithms/number-theory/bernoulli.html.
  */
 export function computeBernoulliEven(
   n: number,
   deadline?: number
 ): [bigint, bigint][] {
-  // Store all Bernoulli numbers B_0..B_{2n} as [num, den] rationals
-  const all: [bigint, bigint][] = [
-    [1n, 1n], // B_0 = 1
-    [-1n, 2n], // B_1 = -1/2
-  ];
+  return extendBernoulliEven([], n, deadline);
+}
 
-  for (let m = 2; m <= 2 * n; m++) {
-    // Each step sums m products of rationals that grow with m (about 15 ms
-    // a step near m = 3700, for `ce.precision = 3000`), so the time limit is
-    // checked at every step: once every 256 steps let it run seconds late.
+function extendBernoulliEven(
+  prefix: [bigint, bigint][],
+  n: number,
+  deadline?: number
+): [bigint, bigint][] {
+  const result = prefix.slice();
+  // One common denominator per residue class, including the denominator of A_m.
+  const denominators = [6n, 6n, 6n];
+  // Store each numerator on its residue class’s common denominator so the
+  // inner binomial sum needs only one multiplication per earlier term.
+  const scaled: bigint[] = [];
+
+  for (let j = 0; j < prefix.length; j++) {
+    if ((j & 255) === 0) checkDeadline(deadline);
+    const residue = (j + 1) % 3;
+    const common = denominators[residue];
+    const den = prefix[j][1];
+    denominators[residue] = (common / gcdBigint(common, den)) * den;
+  }
+
+  for (let j = 0; j < prefix.length; j++) {
+    if ((j & 255) === 0) checkDeadline(deadline);
+    const [num, den] = prefix[j];
+    scaled.push(num * (denominators[(j + 1) % 3] / den));
+  }
+
+  // Products of six consecutive integers for the binomial updates.
+  const falling = [0n, 0n, 0n, 0n, 0n, 0n];
+
+  for (let i = prefix.length + 1; i <= n; i++) {
     checkDeadline(deadline);
-    // Odd m > 1: B_m = 0
-    if (m % 2 === 1) {
-      all.push([0n, 1n]);
-      continue;
+    const m = 2 * i;
+    const upper = m + 3;
+    const upperBig = BigInt(upper);
+    for (let j = falling.length; j <= upper; j++) {
+      const x = BigInt(j);
+      falling.push(x * (x - 1n) * (x - 2n) * (x - 3n) * (x - 4n) * (x - 5n));
     }
+    const residue = i % 3;
+    const commonDen = denominators[residue];
+    const constant = residue === 2 ? -1n : 2n;
+    let sum = constant * upperBig * (commonDen / 6n);
+    const firstBinom = (upperBig * (upperBig - 1n) * (upperBig - 2n)) / 6n;
+    let binom = firstBinom;
 
-    // B_m = -1/(m+1) * sum_{k=0}^{m-1} C(m+1,k) * B_k
-    const mp1 = BigInt(m + 1);
-    let sumNum = 0n;
-    let sumDen = 1n;
-    let binom = 1n; // C(m+1, 0) = 1
-
-    for (let k = 0; k < m; k++) {
-      if (k > 0) {
-        // C(m+1, k) = C(m+1, k-1) * (m+1 - k + 1) / k = C(m+1, k-1) * (m+2-k) / k
-        binom = (binom * (mp1 - BigInt(k) + 1n)) / BigInt(k);
-      }
-      const [bkNum, bkDen] = all[k];
-      if (bkNum === 0n) continue; // skip zero Bernoulli numbers
-      // sum += binom * B_k
-      sumNum = sumNum * bkDen + binom * bkNum * sumDen;
-      sumDen = sumDen * bkDen;
-      // Periodically reduce to keep numbers manageable
-      if (k % 8 === 7) {
-        const g = gcdBigint(absBigint(sumNum), sumDen);
-        sumNum /= g;
-        sumDen /= g;
-      }
+    // Move from C(m+3, k+6) to C(m+3, k) in one exact division.
+    for (let k = m - 6; k > 0; k -= 6) {
+      binom = (binom * falling[k + 6]) / falling[upper - k];
+      sum -= binom * scaled[k / 2 - 1];
     }
+    // The final term in residue class 0 is C(m+3, 0) B_0 = 1.
+    if (residue === 0) sum -= commonDen;
 
-    // B_m = -sum / (m+1)
-    let num = -sumNum;
-    let den = mp1 * sumDen;
-    const g = gcdBigint(absBigint(num), absBigint(den));
-    num /= g;
-    den /= g;
-    if (den < 0n) {
-      num = -num;
-      den = -den;
+    const den = firstBinom * commonDen;
+    const divisor = gcdBigint(absBigint(sum), den);
+    const reducedDen = den / divisor;
+    const numerator = sum / divisor;
+    result.push([numerator, reducedDen]);
+    const growth = reducedDen / gcdBigint(commonDen, reducedDen);
+    const nextDen = commonDen * growth;
+    if (growth !== 1n) {
+      // The current index is i - 1; its preceding class member is i - 4.
+      for (let j = i - 4; j >= 0; j -= 3) scaled[j] *= growth;
+      denominators[residue] = nextDen;
     }
-    all.push([num, den]);
+    scaled.push(numerator * (nextDen / reducedDen));
   }
 
-  // Return only even-indexed: B_2, B_4, ..., B_{2n}
-  const result: [bigint, bigint][] = [];
-  for (let i = 1; i <= n; i++) {
-    result.push(all[2 * i]);
-  }
   return result;
 }
 
@@ -1806,85 +1966,215 @@ export function computeBernoulliEven(
  * 20 → 300 followed by `Gamma(1.23456789)` produced digits that diverged from
  * a fresh precision-300 engine starting at digit ~170 of a 300-digit result —
  * a genuine correctness bug, not just a performance one. A `WeakMap` keyed on
- * the engine instance is read/checked/rebuilt inline on every call, so it
+ * the engine instance is extended when a caller needs more terms, so it
  * can never go stale; the entry is reclaimed automatically when the engine is
  * garbage-collected (mirrors `factIndexCache` in
  * `boxed-expression/constraint-subject.ts`).
  */
-const bernoulliCache = new WeakMap<ComputeEngine, [bigint, bigint][]>();
+const bernoulliCache = new WeakMap<GammaContext, [bigint, bigint][]>();
 
 export function getBernoulliRationals(
-  ce: ComputeEngine,
+  ce: GammaContext,
   minTerms: number
 ): [bigint, bigint][] {
   const existing = bernoulliCache.get(ce);
   if (existing && existing.length >= minTerms) return existing;
 
-  // Round the build size up (not just to the immediate `minTerms`) so that
-  // precision oscillation — e.g. alternating `ce.precision` between 50 and
-  // 200 — doesn't force a fresh `computeBernoulliEven` rebuild on every
-  // single call that needs marginally more terms than the last.
-  //
-  // The bonus is capped at a small ABSOLUTE amount (not a flat ×1.5, despite
-  // that being the initial idea): `computeBernoulliEven`'s cost is steeply
-  // superlinear in its term count (measured: 620 terms ≈ 0.56s, 900 ≈ 2.3s,
-  // 953 ≈ 2.9s — worse than quadratic, likely from BigInt operand growth), so
-  // a *proportional* 1.5× bonus is safe at the small term counts typical of
-  // everyday precision (tens to low hundreds) but turns dangerous at the
-  // term counts real high-precision requests already need on their own — a
-  // 1.5× bonus on the ~635 terms that `ce.precision = 1000` requires for
-  // Digamma/Gamma pushes the build to ~950 terms and ~2.9s, blowing the
-  // default 2s per-operation deadline (verified: this exact scenario timed
-  // out `Digamma`/`Trigamma`/`PolyGamma` tests at precision 1000). A capped
-  // absolute bonus keeps the *relative* overhead high where it's cheap
-  // (small term counts) and negligible where it's expensive (large term
-  // counts), so it can never turn an already-affordable request into one
-  // that blows the deadline.
-  const buildTerms = minTerms + Math.min(64, Math.ceil(minTerms / 2));
-  const table = computeBernoulliEven(buildTerms, ce._deadline);
+  const buildTerms = bernoulliBuildTerms(minTerms);
+  const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 
-  // Return the full cached table (length ≥ minTerms), NOT a `minTerms` slice.
-  // Every caller already clamps its own consumption — the four asymptotic
-  // series (gammaln/digamma/trigamma/polygamma) iterate to
-  // `Math.min(maxTerms, table.length)` and break at the tolerance well before
-  // that, and `zetaCore` indexes a single fixed element `table[k-1]` — so no
-  // caller ever over-sums past its requested `minTerms`. The asymptotic-series
-  // divergence trap (extra terms make the sum worse) is therefore handled at
-  // the caller's clamp, and the per-call `slice` copy is pure overhead. (The
-  // clamp, not the table length, is what enforces the asymptotic cutoff.)
+  // Each caller bounds its own series, so the full table can be shared.
   return table;
 }
+
+function bernoulliBuildTerms(minTerms: number): number {
+  // Leave room for a small precision increase. Building a larger table costs
+  // more per term as the exact numerators grow, so cap the extra work.
+  return minTerms + Math.min(32, Math.ceil(minTerms / 2));
+}
+
+type BernoulliProvider = (minTerms: number) => [bigint, bigint][];
+
+function tangentBernoulliProvider(ce: GammaContext): BernoulliProvider {
+  // The coefficient requests of one Stirling series share this recurrence
+  // state. Only completed rational tables survive the evaluation.
+  const column: bigint[] = [];
+  const factors = [0n];
+  return (minTerms) => {
+    const prefix = bernoulliCache.get(ce) ?? [];
+    if (prefix.length >= minTerms) return prefix;
+    const end = bernoulliBuildTerms(minTerms);
+    const rationals = prefix.slice();
+
+    // Brent and Harvey's recurrence by columns. Column k starts at (k-1)!
+    // and ends at the (2k-1)th derivative T_k of tan(x) at zero.
+    // See https://arxiv.org/abs/1108.0286, equations (14) and (24).
+    for (let k = column.length + 1; k <= end; k++) {
+      checkDeadline(ce._deadlineFrame ?? ce._deadline);
+      const index = BigInt(k);
+      factors.push(index);
+      let tangent = k === 1 ? 1n : column[0] * factors[k - 1];
+      column[0] = tangent;
+      for (let row = 2; row < k; row++) {
+        const difference = k - row;
+        tangent =
+          factors[difference] * column[row - 1] +
+          factors[difference + 2] * tangent;
+        column[row - 1] = tangent;
+      }
+      if (k > 1) tangent *= 2n;
+      column[k - 1] = tangent;
+
+      // Reconstruct any earlier columns without converting cached rationals.
+      if (k <= prefix.length) continue;
+      // |B_(2k)| = k T_k / (2^(2k-1) (2^(2k) - 1)).
+      const power = 1n << (2n * index);
+      const numerator = index * tangent;
+      const denominator = (power >> 1n) * (power - 1n);
+      const divisor = gcdBigint(numerator, denominator);
+      const absNumerator = numerator / divisor;
+      rationals.push([
+        k % 2 === 1 ? absNumerator : -absNumerator,
+        denominator / divisor,
+      ]);
+    }
+
+    bernoulliCache.set(ce, rationals);
+    return rationals;
+  };
+}
+
+/** Maximum extra digits for cancellation near a real zero of digamma. */
+const DIGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
 
 /**
  * Bignum Digamma function ψ(z) = d/dz ln(Γ(z))
  * Same algorithm as machine `digamma`: reflection for negative z,
  * recurrence to shift z > 7, then asymptotic expansion with Bernoulli numbers.
+ *
+ * Near a zero, cancellation can require extra working digits. An exact expression
+ * can supply a fresh approximation through `readAgain`; a decimal input
+ * retains its original digits. An unresolved cancellation returns NaN.
  */
-export function bigDigamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+export function bigDigamma(
+  ce: ComputeEngine,
+  z: BigNum,
+  prec: number,
+  readAgain?: (digits: number) => BigNum | undefined
+): BigNum {
   if (!z.isFinite()) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD, (prec) =>
-    digammaCore(ce, z, prec)
-  );
+  if (z.isNegative()) return digammaNegative(ce, z, prec, readAgain);
+  let guard = SPECIAL_FN_GUARD;
+  let result = digammaCore(ce, z, prec + guard);
+  if (
+    !result.isFinite() ||
+    !result.lt(1e-6) ||
+    !result.gt(-1e-6) ||
+    !z.gt(1) ||
+    !z.lt(2)
+  )
+    return result.toPrecision(prec);
+
+  // In (1, 2) the recurrence cancels a term of order log(prec).
+  // Estimate the lost digits from the magnitude of the remainder. The
+  // estimate can itself be affected by rounding, so reevaluate it after
+  // each increase in precision.
+  let first = true;
+  for (;;) {
+    const lost = result.isZero()
+      ? prec + guard
+      : 2 - (result.exponent + result._digitCount() - 1);
+    const needsMoreDigits = lost > guard - 8;
+    if (needsMoreDigits) {
+      if (guard === DIGAMMA_MAX_GUARD) return BigDecimal.NAN;
+      guard = Math.min(
+        DIGAMMA_MAX_GUARD,
+        Math.max(guard * 2, lost + SPECIAL_FN_GUARD)
+      );
+    } else if (!first || readAgain === undefined) {
+      return result.toPrecision(prec);
+    }
+    const working = prec + guard;
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+    const operand = readAgain?.(working);
+    if (!needsMoreDigits && operand === undefined)
+      return result.toPrecision(prec);
+    result = digammaCore(ce, operand ?? z, working);
+    first = false;
+  }
+}
+
+function digammaNegative(
+  ce: ComputeEngine,
+  z: BigNum,
+  prec: number,
+  readAgain: ((digits: number) => BigNum | undefined) | undefined
+): BigNum {
+  if (z.isInteger()) return BigDecimal.NAN; // pole
+  let guard = SPECIAL_FN_GUARD;
+  let operand = z;
+  for (;;) {
+    const working = prec + guard;
+    // ψ(z) = ψ(1−z) − π·cot(πf), with f = z − round(z). Reducing
+    // modulo 1 before multiplying by π preserves f near a pole.
+    const f = operand.sub(operand.round(), working);
+    const pi = BigDecimal.pi(working);
+    const [sinPiF, cosPiF] = sinCos(pi.mul(f), working);
+    const reflected = pi.mul(cosPiF.div(sinPiF, working));
+    const positive = digammaCore(
+      ce,
+      BigDecimal.ONE.sub(operand, working),
+      working
+    );
+    const result = positive.sub(reflected, working);
+    if (!result.isFinite()) return result;
+
+    // The decimal orders bound the digits lost in the subtraction.
+    const lost = result.isZero()
+      ? working
+      : Math.max(decimalOrder(positive), decimalOrder(reflected)) -
+        decimalOrder(result) +
+        1;
+    // A relative error in z grows by order |z/f| in the cotangent term.
+    // The initial approximation already has extra digits for a nearby pole,
+    // but only ten guard digits for the integer part and cancellation.
+    const operandGuard =
+      readAgain === undefined
+        ? 0
+        : Math.max(0, decimalOrder(operand) - decimalOrder(f) + 2);
+    const operandFits =
+      readAgain === undefined ||
+      (guard === SPECIAL_FN_GUARD
+        ? lost + Math.max(0, decimalOrder(z)) <= 6
+        : lost + operandGuard <= guard - 8);
+    if (lost <= guard - 8 && operandFits) return result.toPrecision(prec);
+    if (guard === DIGAMMA_MAX_GUARD) return BigDecimal.NAN;
+    guard = Math.min(
+      DIGAMMA_MAX_GUARD,
+      Math.max(guard * 2, lost + operandGuard + SPECIAL_FN_GUARD)
+    );
+
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+    if (readAgain !== undefined) {
+      const reread = readAgain(prec + guard);
+      if (
+        reread === undefined ||
+        !reread.isFinite() ||
+        reread.isInteger() ||
+        !reread.ceil().eq(z.ceil())
+      )
+        return BigDecimal.NAN;
+      operand = reread;
+    }
+  }
+}
+
+function decimalOrder(x: BigNum): number {
+  return x.isZero() ? -Infinity : x.exponent + x._digitCount() - 1;
 }
 
 function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
-  // Reflection formula for negative values: ψ(1-z) = ψ(z) + π·cot(πz)
-  if (z.isNegative()) {
-    if (z.isInteger()) return BigDecimal.NAN; // poles at non-positive integers
-    // cot(π·z) = cot(π·f), with f = z − round(z): the period of cot is π.
-    // The sine of the product π·z lost about −log10|f| digits near a
-    // negative integer (ψ(−1.(45 nines)) at 50 digits had 33 correct
-    // digits).
-    const pi = BigDecimal.pi(prec);
-    const piF = pi.mul(z.sub(z.round(), prec));
-    const cotPiZ = piF.cos(prec).div(piF.sin(prec), prec);
-    return digammaCore(ce, BigDecimal.ONE.sub(z, prec), prec).sub(
-      pi.mul(cotPiZ),
-      prec
-    );
-  }
-
   if (z.isZero()) return BigDecimal.NAN; // pole
 
   const p = prec;
@@ -1894,41 +2184,47 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   // shift converges the series in ≈0.4·p terms; see the note in `gammalnCore`.
   const shift = Math.max(7, Math.ceil(p));
 
-  // Recurrence: ψ(z+1) = ψ(z) + 1/z — shift z up until z > shift
-  let result = new BigDecimal(0);
+  // Recurrence: ψ(z + 1) = ψ(z) + 1/z. Shift z up until w ≥ shift.
+  let result = BigDecimal.ZERO;
   let w = z;
-  while (w.lt(shift)) {
-    result = result.sub(BigDecimal.ONE.div(w, prec), prec);
-    w = w.add(BigDecimal.ONE, prec);
+  if (w.lt(shift)) {
+    // Preserve the magnitude of the first reciprocal for a tiny argument.
+    if (w.lt(1)) {
+      result = BigDecimal.ONE.div(w, prec).neg();
+      w = w.add(BigDecimal.ONE, prec);
+    }
+
+    const steps = shift - w.floor().toNumber();
+    // Once w ≥ 1, each reciprocal is at most one. The point rounding
+    // changes each reciprocal by at most 10^(1 - digits); the integer
+    // division discards less than 10^(-digits) per term. Their sum is
+    // therefore accurate to within 2 × 10^(-prec - 4) in absolute error.
+    const digits = prec + Math.ceil(Math.log10(steps)) + 5;
+    let sum = 0n;
+    const point = w.toPrecision(digits);
+    const fractionalDigits = Math.max(0, -point.exponent);
+    const increment = pow10(fractionalDigits);
+    let denominator = point.significand * pow10(Math.max(0, point.exponent));
+    const numerator = pow10(digits + fractionalDigits);
+    for (let k = 0; k < steps; k++) {
+      if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+      sum += numerator / denominator;
+      denominator += increment;
+    }
+    result = result.sub(fromRaw(sum, -digits), prec);
+    w = w.add(steps, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
+  result = result.add(w.ln(prec), prec).sub(BigDecimal.HALF.div(w, prec), prec);
 
-  // Asymptotic expansion: ψ(w) ~ ln(w) - 1/(2w) - Σ B_{2k}/(2k·w^{2k}).
-  // Round the running power w^{2k} each step: `mul` keeps the full product, so an
-  // un-rounded accumulator grows ~p digits per step and the loop becomes
-  // quadratic (see `gammalnCore`).
-  result = result
-    .add(w.ln(prec), prec)
-    .sub(BigDecimal.ONE.div(w.mul(2), prec), prec);
-  let w2k = w._mulToPrecision(w, p); // w^2
-  const w2 = w2k;
-  const tol = new BigDecimal(10).pow(-(p + guard), prec);
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const [bNum, bDen] = bernoulli[k];
-    const twoK = BigInt(2 * (k + 1));
-    const term = new BigDecimal(bNum.toString()).div(
-      new BigDecimal((bDen * twoK).toString()).mul(w2k),
-      prec
-    );
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.sub(term, prec);
-    w2k = w2k._mulToPrecision(w2, p);
-  }
+  // The omitted correction has magnitude at most 1/(12w²).
+  if (w.exponent + w._digitCount() - 1 >= Math.ceil((p + guard) / 2))
+    return result;
 
-  return result;
+  const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+  const wFp = toGridBits(w, BigInt(bits));
+  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'digamma');
+  return result.sub(fromFixedPoint(seriesFp, bits, prec), prec);
 }
 
 /**
@@ -1970,36 +2266,61 @@ function trigammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   const shift = Math.max(7, Math.ceil(p));
 
   // Recurrence: ψ₁(z+1) = ψ₁(z) - 1/z²
-  let result = new BigDecimal(0);
+  let result = BigDecimal.ZERO;
   let w = z;
-  while (w.lt(shift)) {
-    result = result.add(BigDecimal.ONE.div(w.mul(w), prec), prec);
-    w = w.add(BigDecimal.ONE, prec);
+  if (w.lt(shift)) {
+    // For w < 1 the reciprocal square can be arbitrarily large.
+    if (w.lt(1)) {
+      result = BigDecimal.ONE.div(w.mul(w), prec);
+      w = w.add(BigDecimal.ONE, prec);
+    }
+
+    // For w ≥ 1, rounding w to d significant digits changes each reciprocal
+    // square by at most 10^(1-d). Truncating a reciprocal to d decimal places
+    // changes its square by less than 2 × 10^(-d). There are at most shift
+    // terms, and ψ₁(z) ≥ 1/z > 1/shift here.
+    const digits = prec + 2 * Math.ceil(Math.log10(shift)) + 5;
+    const point = w.toPrecision(digits);
+    const steps = shift - point.floor().toNumber();
+    const fractionalDigits = Math.max(0, -point.exponent);
+    const increment = pow10(fractionalDigits);
+    let denominator = point.significand * pow10(Math.max(0, point.exponent));
+    let sum = 0n;
+    if (2 * fractionalDigits >= digits) {
+      // Divide before squaring to keep the divisions on smaller integers.
+      // Each reciprocal has scale 10^(-digits), so the sum of their squares
+      // can be converted once at scale 10^(-2 * digits).
+      const numerator = pow10(digits + fractionalDigits);
+      for (let k = 0; k < steps; k++) {
+        if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+        const reciprocal = numerator / denominator;
+        sum += reciprocal * reciprocal;
+        denominator += increment;
+      }
+      result = result.add(fromRaw(sum, -2 * digits), prec);
+    } else {
+      const numerator = pow10(digits + 2 * fractionalDigits);
+      for (let k = 0; k < steps; k++) {
+        if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+        sum += numerator / (denominator * denominator);
+        denominator += increment;
+      }
+      result = result.add(fromRaw(sum, -digits), prec);
+    }
+    w = point.add(steps, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
-
-  // Asymptotic: ψ₁(w) ~ 1/w + 1/(2w²) + Σ B_{2k}/w^{2k+1}. Round the running
-  // power each step (un-rounded `mul` grows the significand; see `gammalnCore`).
-  result = result.add(BigDecimal.ONE.div(w, prec), prec);
-  result = result.add(BigDecimal.ONE.div(w.mul(w).mul(2), prec), prec);
-  let w2kp1 = w.mul(w)._mulToPrecision(w, p); // w^3
-  const w2 = w._mulToPrecision(w, p);
-  const tol = new BigDecimal(10).pow(-(p + guard), prec);
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const [bNum, bDen] = bernoulli[k];
-    const term = new BigDecimal(bNum.toString()).div(
-      new BigDecimal(bDen.toString()).mul(w2kp1),
-      prec
-    );
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.add(term, prec);
-    w2kp1 = w2kp1._mulToPrecision(w2, p);
+  // Factoring out 1/w makes the remainder bound relative to ψ₁(w).
+  // After the first two terms, the remainder is at most 1/(6w³).
+  const inverse = BigDecimal.ONE.div(w, prec);
+  let factor = BigDecimal.ONE.add(inverse.mul(BigDecimal.HALF), prec);
+  if (w.exponent + w._digitCount() - 1 < Math.ceil((p + guard) / 2)) {
+    const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+    const wFp = toGridBits(w, BigInt(bits));
+    const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'trigamma');
+    factor = factor.add(fromFixedPoint(seriesFp, bits, prec), prec);
   }
-
-  return result;
+  return result.add(inverse._mulToPrecision(factor, prec), prec);
 }
 
 /**
@@ -2011,6 +2332,16 @@ function trigammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
  * expression symbolic): the cost grows with the order, and without a limit
  * an order of 10⁵ runs for minutes. The complex kernel `polygammaComplex`
  * uses the same limit.
+ *
+ * For an even order and a negative argument, terms of opposite sign cancel
+ * (near a negative half-integer, the terms at ±(k + ½) nearly cancel in
+ * pairs). The number of digits lost is the decimal order of the largest
+ * term minus that of the result, at most. When it uses more than the guard
+ * digits, the evaluation runs again with more guard digits, and the value is
+ * accepted when the loss fits the new guard digits or, at an exact
+ * half-integer, when the two values agree past the requested precision.
+ * When neither holds at
+ * `POLYGAMMA_MAX_GUARD` guard digits, the answer is NaN.
  */
 export function bigPolygamma(
   ce: ComputeEngine,
@@ -2024,102 +2355,189 @@ export function bigPolygamma(
   if (nNum === 0) return bigDigamma(ce, z, prec); // already guarded
   if (nNum === 1) return bigTrigamma(ce, z, prec); // already guarded
   if (!z.isFinite() || z.isZero()) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD, (prec) =>
-    polygammaCore(ce, nNum, z, prec)
-  );
+  // `mul()` is exact. Only at an exact half-integer do the terms at ±(k + ½)
+  // cancel exactly. Near one, two evaluations can agree because each rounds
+  // away the distance to the half-integer (−1.5 − 10⁻²⁰⁰ at a precision of
+  // 100), so agreement is not accepted there.
+  const halfInteger = z.mul(2).isInteger();
+  let guard = SPECIAL_FN_GUARD;
+  let previous: BigNum | undefined;
+  for (;;) {
+    const working = prec + guard;
+    const [result, largest] = polygammaCore(ce, nNum, z, working);
+    if (!result.isFinite()) return result;
+    const lost = result.isZero() ? working : largest - decimalOrder(result) + 1;
+    if (lost <= guard - 8) return result.toPrecision(prec);
+    // At an exact half-integer, the estimate is too high: two evaluations
+    // with different guard digits that agree past the requested precision
+    // are accepted.
+    if (
+      halfInteger &&
+      previous !== undefined &&
+      !result.isZero() &&
+      decimalOrder(previous.sub(result, working)) <
+        decimalOrder(result) - prec - 1
+    )
+      return result.toPrecision(prec);
+    if (guard === POLYGAMMA_MAX_GUARD) return BigDecimal.NAN;
+    // At an exact half-integer, the first increase is small: it is enough to
+    // confirm the exact cancellation. Every other increase covers the
+    // estimated loss.
+    guard = Math.min(
+      POLYGAMMA_MAX_GUARD,
+      halfInteger && previous === undefined
+        ? guard * 2
+        : Math.max(guard * 2, lost + SPECIAL_FN_GUARD)
+    );
+    previous = result;
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+  }
 }
 
+/** Maximum guard digits for cancellation in `bigPolygamma`. */
+const POLYGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
+
+/**
+ * The value of ψₙ(z) at `prec` digits, and the decimal order of the largest
+ * term added to it, which bounds the digits lost to cancellation.
+ */
 function polygammaCore(
   ce: ComputeEngine,
   nNum: number,
   z: BigNum,
   prec: number
-): BigNum {
+): [value: BigNum, largest: number] {
   const p = prec;
   const guard = 10;
 
-  // Bignum factorial helper. Rounded at each step: the exact m! has about
-  // 35 000 digits for m = 10⁴, and arithmetic on it dominated the cost of a
-  // high order.
-  const bigFactorial = (m: number): BigNum => {
-    let r: BigNum = BigDecimal.ONE;
-    for (let i = 2; i <= m; i++) r = r.mul(i).toPrecision(p + guard);
-    return r;
-  };
+  // The ratio of consecutive asymptotic terms is about
+  // ((n + 2k)/(2πw))². Both the working precision and order contribute
+  // to the shift so the high-order series reaches the tolerance.
+  const shift = Math.ceil(p) + nNum;
 
-  // Shift to w ≈ p so the asymptotic series converges in ≈0.4·p terms rather
-  // than running its full ≈π·w (see `gammalnCore`). The ratio of two
-  // consecutive terms of the series is about ((n + 2k)/(2πw))², so w must
-  // also be at least n: for n = 1000 at w = 150 the terms grow from the
-  // start, and the result was wrong by a factor 10⁶.
-  const shift = Math.max(7, Math.ceil(p), nNum);
-
-  // Poles at z = 0, −1, −2, …
   let w = z;
-  let result = new BigDecimal(0);
-  if (w.isNegative() && w.isInteger()) return BigDecimal.NAN;
+  let result = BigDecimal.ZERO;
+  let largest = -Infinity;
+  if (w.isNegative() && w.isInteger()) return [BigDecimal.NAN, largest];
 
-  // Recurrence (from ψ(z+1) = ψ(z) + 1/z differentiated n times, DLMF 5.15.5):
-  //   ψ⁽ⁿ⁾(z) = ψ⁽ⁿ⁾(z+1) + (−1)^{n+1} n!/z^{n+1}
-  // The single shift loop also lifts negative non-integer z past the poles.
-  const sign = nNum % 2 === 0 ? -1 : 1; // (−1)^{n+1}
-  const bigFactN = bigFactorial(nNum);
-  while (w.lt(shift)) {
-    result = result.add(
-      new BigDecimal(sign).mul(bigFactN).div(w.pow(nNum + 1, prec), prec),
-      prec
-    );
+  // Form (n−1)! once; round it before using it in powers and divisions.
+  let factorial = 1n;
+  for (let i = 2; i < nNum; i++) {
+    if ((i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    factorial *= BigInt(i);
+  }
+  const signedFactNm1 = new BigDecimal(
+    nNum % 2 === 0 ? -factorial : factorial
+  ).toPrecision(prec);
+  const signedFactN = signedFactNm1._mulToPrecision(nNum, prec);
+  const order = nNum + 1;
+
+  // ψ⁽ⁿ⁾(z) = ψ⁽ⁿ⁾(z+1) + (−1)^{n+1} n!/z^{n+1}.
+  // Sum negative-argument shifts in order so equal and opposite terms
+  // can cancel before adding the much smaller terms farther from a pole.
+  // For positive arguments, only an initial denominator below one needs
+  // to keep its own scale.
+  const decimalShift = w.isNegative() ? shift : 1;
+  let decimalSteps = 0;
+  while (w.lt(decimalShift)) {
+    if ((decimalSteps++ & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    const term = signedFactN.div(w.pow(order, prec), prec);
+    largest = Math.max(largest, decimalOrder(term));
+    result = result.add(term, prec);
+    // Adding one exactly also preserves the distance from the next pole.
     w = w.add(BigDecimal.ONE, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
-
-  // Asymptotic expansion (DLMF 5.15.9, extended to general n — obtained by
-  // differentiating DLMF 5.11.2 n times):
-  //   ψ⁽ⁿ⁾(w) ~ (−1)^{n−1} [ (n−1)!/wⁿ + n!/(2w^{n+1})
-  //             + Σ_{k≥1} B₂ₖ·(2k+n−1)!/((2k)!·w^{2k+n}) ]
-  const signA = nNum % 2 === 0 ? -1 : 1; // (−1)^{n−1}
-  // (n−1)!, also used by the Bernoulli-term coefficients below
-  const factNm1 = bigFactorial(nNum - 1);
-  result = result.add(
-    new BigDecimal(signA).mul(factNm1).div(w.pow(nNum, prec), prec),
-    prec
-  );
-  result = result.add(
-    new BigDecimal(signA).mul(bigFactN).div(w.pow(nNum + 1, prec).mul(2), prec),
-    prec
-  );
-
-  // Higher-order terms using Bernoulli numbers. Round the running power each
-  // step (un-rounded `mul` grows the significand; see `gammalnCore`).
-  let wPow = w.pow(nNum + 2, prec).toPrecision(p);
-  const w2 = w._mulToPrecision(w, p);
-  // The tolerance is relative to the result: an absolute one stopped the
-  // series after one term when |ψ⁽ⁿ⁾| is small (ψ⁽²⁰⁰⁾(300) ≈ −2·10⁻¹²³ was
-  // right to 4 digits only).
-  const tol = result.abs().mul(new BigDecimal(10).pow(-(p + guard), prec));
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const m = 2 * (k + 1);
-    const [bNum, bDen] = bernoulli[k];
-    // Coefficient (2k+n−1)!/(2k)! built as (n−1)!·n(n+1)⋯(n+2k−1)/(2k)!.
-    // (A previous version dropped the (n−1)! factor — wrong for n ≥ 3.)
-    let coeff = factNm1;
-    for (let j = 0; j < m; j++) coeff = coeff.mul(nNum + j);
-    // (2k)! as bigint
-    let factM = 1n;
-    for (let j = 2; j <= m; j++) factM *= BigInt(j);
-    // term = signA * B_{2k} * (2k+n−1)! / ((2k)! * w^{n+2k})
-    const term = new BigDecimal((BigInt(signA) * bNum).toString())
-      .mul(coeff)
-      .div(new BigDecimal((bDen * factM).toString()).mul(wPow), prec);
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.add(term, prec);
-    wPow = wPow._mulToPrecision(w2, p);
+  const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+  const B = BigInt(bits);
+  if (w.lt(shift)) {
+    const steps = shift - w.floor().toNumber();
+    const [sum, complete] = polygammaShift(ce, w, steps, order, bits);
+    const shifted = signedFactN
+      .div(w.pow(order, prec), prec)
+      ._mulToPrecision(fromFixedPoint(sum, bits, prec), prec);
+    largest = Math.max(largest, decimalOrder(shifted));
+    result = result.addBounded(shifted, prec);
+    if (!complete) return [result, largest];
+    w = w.add(steps, prec);
   }
 
-  return result;
+  // Factor out the leading (signed) (n−1)!/wⁿ. The series on the binary
+  // grid then adds B₂ₖ·C(n+2k−1, 2k)/w²ᵏ without loss of relative scale.
+  const leading = signedFactNm1.div(w.pow(nNum, prec), prec);
+  let correction = new BigDecimal(nNum).div(w.mul(2), prec);
+  // The first omitted term has magnitude n(n+1)/(12w²). For large w,
+  // avoid forming a fixed-point integer whose width depends on |w|.
+  if (w.exponent + w._digitCount() - 1 < Math.ceil((p + guard) / 2) + 4) {
+    const series = stirlingSeriesFixed(
+      ce,
+      toGridBits(w, B),
+      bits,
+      p,
+      guard,
+      nNum
+    );
+    correction = correction.add(fromFixedPoint(series, bits, prec), prec);
+  }
+  const tail = leading._mulToPrecision(
+    BigDecimal.ONE.add(correction, prec),
+    prec
+  );
+  largest = Math.max(largest, decimalOrder(tail));
+  return [result.addBounded(tail, prec), largest];
+}
+
+/** Sum ((w/(w+i))^order) for 0 ≤ i < steps on the 2^bits grid. */
+function polygammaShift(
+  ce: GammaContext,
+  w: BigNum,
+  steps: number,
+  order: number,
+  bits: number
+): [sum: bigint, complete: boolean] {
+  const B = BigInt(bits);
+  const one = 1n << B;
+  // For a short decimal point and a small order, form the denominator
+  // powers exactly. The divisions are cheaper than computing the powers
+  // of the ratios on the full-width grid.
+  if (
+    (w._digitCount() + Math.ceil(Math.log10(steps + 1))) * order <=
+    bits / 4
+  ) {
+    const increment = pow10(Math.max(0, -w.exponent));
+    let denominator = w.significand * pow10(Math.max(0, w.exponent));
+    const power = BigInt(order);
+    const numerator = (denominator ** power) << B;
+    let sum = one;
+    for (let i = 1; i < steps; i++) {
+      if ((i & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+      denominator += increment;
+      sum += numerator / denominator ** power;
+    }
+    return [sum, true];
+  }
+
+  let denominator = toGridBits(w, B);
+  const numerator = denominator << B;
+  let sum = one;
+  for (let i = 1; i < steps; i++) {
+    if ((i & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    denominator += one;
+    let base = numerator / denominator;
+    let term = one;
+    let exponent = order;
+    while (exponent > 0) {
+      if (exponent & 1) term = (term * base) >> B;
+      exponent >>= 1;
+      if (exponent > 0) base = (base * base) >> B;
+    }
+    // The integral bound on the remaining sum is the first omitted power
+    // times 1 + (w+i)/(order−1). Its size and the order-amplified grid
+    // truncation are covered by the 64 spare bits.
+    if (term === 0n) return [sum, false];
+    sum += term;
+  }
+  return [sum, true];
 }
 
 /**
@@ -3220,10 +3638,9 @@ export function bigBetaRegularized(
 /**
  * Bignum Riemann zeta function ζ(s).
  *
- * The general case uses the Cohen–Villegas–Zagier acceleration of the
- * alternating Dirichlet eta series (error ~(3+√8)^{−n}, so ~1.3 digits of
- * accuracy per term); the kernel runs with working-precision guard digits so
- * the result is accurate to the full requested precision.
+ * Positive nonintegers use Euler–Maclaurin at a = 1 when its error bound
+ * fits the working-precision limit. The fallback accelerates the alternating
+ * Dirichlet eta series with the Cohen–Villegas–Zagier algorithm.
  */
 export function bigZeta(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   if (!s.isFinite()) return BigDecimal.NAN;
@@ -3234,8 +3651,8 @@ export function bigZeta(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
     return BigDecimal.HALF.neg();
   const extra = zetaNearIntegerGuard(s);
   if (extra === undefined) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD + extra, (prec) =>
-    zetaCore(ce, s, prec)
+  return withGuardDigits(prec, SPECIAL_FN_GUARD + extra, (working) =>
+    zetaCore(ce, s, working, prec)
   );
 }
 
@@ -3270,19 +3687,42 @@ export function zetaNearIntegerGuard(s: BigNum): number | undefined {
   return j > ZETA_NEAR_INTEGER_MAX_GUARD ? undefined : j;
 }
 
-function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
-  const pi = BigDecimal.pi(prec);
-
+function zetaCore(
+  ce: ComputeEngine,
+  s: BigNum,
+  prec: number,
+  requested = prec
+): BigNum {
   // Special value: ζ(0) = -1/2
   if (s.isZero()) return BigDecimal.HALF.neg();
 
-  // Special values for positive even integers: ζ(2k) = (-1)^{k+1} B_{2k} (2π)^{2k} / (2(2k)!)
-  // Capped at MAX_EXACT_ZETA_EVEN_N: the Bernoulli-number computation is
-  // O(k²)-ish in the Bernoulli index k = s/2, so this closed form is only
-  // worth it for modest s — beyond the cap the general series below (which
-  // is precision-scaled and magnitude-independent) computes the same value.
+  // From the integral bound on the tail after k = 2, ζ(s) − 1 is
+  // at most 2^(−s)·(1 + 2/(s−1)). At this order ζ(s) rounds
+  // to one at the working precision, including for noninteger s.
+  if (s.gt((prec + 10) * 3.33)) return BigDecimal.ONE;
+
   if (s.isInteger() && s.isPositive()) {
     const sn = s.toNumber();
+    if (sn === 3) return zetaThree(ce, prec);
+    if (sn >= prec) {
+      // At s ≥ prec (which includes 24 guard digits), 16^s exceeds
+      // 10^(prec+4). Fewer than 16 terms each lose less than one scale unit.
+      // After the first zero term k, the tail is at most k^(1−s)/(s−1),
+      // less than one more unit since k ≤ 16 < s−1.
+      const digits = prec + 4;
+      const scale = pow10(digits);
+      const order = s.toBigInt();
+      let sum = scale;
+      for (let k = 2n; ; k++) {
+        checkDeadline(ce._deadlineFrame);
+        const term = scale / k ** order;
+        if (term === 0n) break;
+        sum += term;
+      }
+      return fromRaw(sum, -digits).toPrecision(prec);
+    }
+    // ζ(2k) = |B₂ₖ| (2π)^(2k) / (2 (2k)!). For larger indices the
+    // Bernoulli table costs more than the precision-scaled series below.
     if (sn % 2 === 0 && sn >= 2 && sn <= MAX_EXACT_ZETA_EVEN_N) {
       const k = sn / 2;
       const bernoulli = getBernoulliRationals(ce, k);
@@ -3291,7 +3731,7 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
         new BigDecimal(bDen.toString()),
         prec
       );
-      const twoPi = pi.mul(2);
+      const twoPi = BigDecimal.pi(prec).mul(2);
       let factVal: BigNum = BigDecimal.ONE;
       let steps = 0;
       for (let i = 2; i <= sn; i++) {
@@ -3316,6 +3756,7 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   // Functional equation for s < 0:
   // ζ(s) = 2^s π^{s-1} sin(πs/2) Γ(1-s) ζ(1-s)
   if (s.isNegative()) {
+    const pi = BigDecimal.pi(prec);
     return new BigDecimal(2)
       .pow(s, prec)
       .mul(pi.pow(s.sub(1, prec), prec))
@@ -3326,11 +3767,13 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
 
   const wp = prec;
 
-  // Huge s: ζ(s) − 1 = 2^{−s} + 3^{−s} + … < 10^{−(wp+10)}, so ζ(s) rounds
-  // to exactly 1 at this precision. Guard BEFORE the acceleration loop: its
-  // (k+1)^s powers are exact ~s-digit bigints, which for huge s (e.g. 1e9)
-  // exhaust the BigInt size limit (RangeError) long before any deadline.
-  if (s.gt((wp + 10) * 3.33)) return BigDecimal.ONE;
+  // Euler–Maclaurin supplies its own guard digits. Giving a Bernoulli
+  // correction the cost of one direct term balances the first call (when
+  // the coefficients must be built) against calls that reuse the table.
+  if (!s.isInteger()) {
+    const em = bigHurwitzZetaEM(ce, s, BigDecimal.ONE, requested, 'riemann');
+    if (em !== undefined) return em;
+  }
 
   // General case (Re(s) > 0, s ≠ 1): Cohen–Villegas–Zagier Algorithm 1.
   // Accelerates the Dirichlet eta series η(s) = Σ_{k≥0} (−1)^k/(k+1)^s with
@@ -3341,6 +3784,17 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   // (The earlier binomial-partial-sum form converged only as 2^{−n}, so the
   // 1.3·p term budget delivered only ~0.4·p correct digits.)
   const n = Math.max(22, Math.ceil(1.32 * wp) + 3);
+  if (s.isInteger()) {
+    const order = s.toNumber();
+    // Limit log2(k^order) to 4·wp so the exact divisors stay comparable
+    // in size to the weights. Larger orders use precision-limited powers.
+    if (
+      order >= 3 &&
+      order % 2 === 1 &&
+      order * Math.ceil(Math.log2(n)) <= 4 * wp
+    )
+      return zetaPositiveOddInteger(ce, order, n, wp);
+  }
   const alpha = new BigDecimal(3).add(new BigDecimal(8).sqrt(prec), prec); // 3 + √8
   const alphaN = alpha.pow(n, prec);
   const d = alphaN.add(BigDecimal.ONE.div(alphaN, prec), prec).div(2, prec); // ½((3+√8)ⁿ+(3−√8)ⁿ)
@@ -3362,6 +3816,67 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
       new BigDecimal(2).pow(BigDecimal.ONE.sub(s, prec), prec),
       prec
     ),
+    prec
+  );
+}
+
+/**
+ * ζ(3) by the Amdeberhan–Zeilberger series
+ * (https://doi.org/10.37236/1318, formula (**)).
+ */
+function zetaThree(ce: ComputeEngine, prec: number): BigNum {
+  // Each factorial factor (k!)¹⁰/(64·((2k+1)!)⁵) is less than 1/1024 of its
+  // predecessor. Its accumulated truncation is < 2 grid units, and zero
+  // is reached before `digits` steps. The polynomial multiplier satisfies
+  // P(k+1) < 7P(k), so the omitted tail at zero is below 3P(k) grid units.
+  // Together the errors are bounded by
+  // (2·digits + 3)P(digits) < 10⁴(prec + 10)³ grid units.
+  const digits = prec + 3 * Math.ceil(Math.log10(prec + 10)) + 5;
+  let factor = pow10(digits) >> 6n;
+  let sum = 0n;
+  for (let k = 0; factor !== 0n; k++) {
+    if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    const i = BigInt(k);
+    const term = factor * (i * (205n * i + 250n) + 77n);
+    sum += k % 2 === 0 ? term : -term;
+    factor = (factor * (i + 1n) ** 5n) / (4n * i + 6n) ** 5n;
+  }
+  return fromRaw(sum, -digits).toPrecision(prec);
+}
+
+/** CVZ Algorithm 1 for a positive odd integer with bounded exact powers. */
+function zetaPositiveOddInteger(
+  ce: ComputeEngine,
+  order: number,
+  n: number,
+  prec: number
+): BigNum {
+  const degree = BigInt(n);
+  const power = BigInt(order);
+  // The positive integer Chebyshev summands t_k equal
+  // n·(n+k−1)!·4^k/((n−k)!·(2k)!). Start at t_n = 2^(2n−1)
+  // and walk backward so each weight is the running tail t_k + … + t_n.
+  let coefficient = 1n << (2n * degree - 1n);
+  let weight = 0n;
+  let sum = 0n;
+  // d = 1 + t_1 + … + t_n ≥ (3+√8)^n / 2 > 10^prec since n ≥ 1.32·prec+3.
+  // Each term division loses less than one integer unit. Scaling by 100·n
+  // bounds the resulting error in eta by 1/(100·d).
+  const scale = degree * 100n;
+  for (let k = n; k >= 1; k--) {
+    if (k === n || (k & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    const i = BigInt(k);
+    weight += coefficient;
+    const term = (scale * weight) / i ** power;
+    sum += k % 2 === 1 ? term : -term;
+    coefficient =
+      (coefficient * (2n * i - 1n) * (2n * i)) /
+      (4n * (degree + i - 1n) * (degree - i + 1n));
+  }
+  // Divide by the eta normalization and by 1 − 2^(1−order) together.
+  const twoPower = 1n << (power - 1n);
+  return new BigDecimal(sum * twoPower).div(
+    new BigDecimal(scale * (weight + 1n) * (twoPower - 1n)),
     prec
   );
 }
@@ -3397,10 +3912,12 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
  * more than it is worth; the kernel declines. */
 const HURWITZ_BIG_MAX_WORKING_DIGITS = 1200;
 
-/** At most this many Bernoulli pairs: the exact Bernoulli numbers cost
- * more than quadratically in their count (about 0.6 s for the first 620,
- * 2.3 s for 900; see `getBernoulliRationals`), so past this count the
- * planner uses more direct terms instead, and a value that cannot do
+/** At ζ(1.2), 2048 working digits need 3028 direct terms and 630 Bernoulli
+ * pairs. At 2236 digits the plan exceeds the 4096-term power cache. */
+const RIEMANN_ZETA_MAX_WORKING_DIGITS = 2048;
+
+/** Cap the cost of building exact Bernoulli pairs. Past this count the
+ * planner uses more direct terms, and a value that cannot do
  * without more pairs (s < −1279, where the remainder bound needs
  * s + 2M − 1 > 0) is declined. */
 const HURWITZ_BIG_MAX_PAIRS = 640;
@@ -3507,23 +4024,25 @@ function lnAbsHurwitzTerm(w: number, s: number): number {
  *
  * `digits` is an absolute target and is negative when the result is very
  * large. `relDigits` (the significant digits the caller wants) bounds how
- * many pairs the search may try in that case.
+ * many pairs the search may try in that case. `pairWeight` is the estimated
+ * cost of a Bernoulli correction in units of one direct series term.
  *
  * `log10DistToOne` is log₁₀|s − 1|, from the exact operand (the double of
- * s is 1 within 1.1e-16 of the pole). `sDist` is |s − round(s)|, taken from
+ * s is 1 within 1.1e-16 of the pole). `lnDist` is ln|s − round(s)|, taken from
  * the exact operand. The Pochhammer
  * factor (s + m) closest to zero is read from it, not from `sRe + m`: for
  * s = −2 + 10⁻³⁰, `sRe` rounds to −2 and `sRe + 2 = 0` would end the
  * correction series as if s were the integer −2, whose Pochhammer symbol
- * is zero from that factor on. Only an exact integer s has `sDist = 0`.
+ * is zero from that factor on.
  */
 function hurwitzZetaBigPlan(
   sRe: number,
-  sDist: number,
+  lnDist: number,
   aRe: number,
   digits: number,
   relDigits: number,
-  log10DistToOne: number
+  log10DistToOne: number,
+  pairWeight: number
 ): HurwitzEMPlan | undefined {
   const LN_2PI = Math.log(2 * Math.PI);
   const target = -digits * Math.LN10 - Math.LN10;
@@ -3537,8 +4056,8 @@ function hurwitzZetaBigPlan(
     4 * Math.max(digits, relDigits) + 50 + minPairs
   );
   const sNearest = Math.round(sRe);
-  const absFactor = (m: number): number =>
-    sNearest + m === 0 ? sDist : Math.abs(sRe + m); // |s + m|
+  const lnFactor = (m: number): number =>
+    sNearest + m === 0 ? lnDist : Math.log(Math.abs(sRe + m));
   let best: HurwitzEMPlan | undefined;
   let bestCost = Infinity;
   let firstN = -1;
@@ -3551,7 +4070,7 @@ function hurwitzZetaBigPlan(
     const z = aRe + n;
     const lnZ = Math.log(Math.abs(z));
     const lnZs = lnAbsHurwitzTerm(z, sRe); // ln |z^{-s}|
-    let lnPoch = Math.log(absFactor(0)); // ln |(s)_1|
+    let lnPoch = lnFactor(0); // ln |(s)_1|
     let largest = lnZs + lnZ - log10DistToOne * Math.LN10; // z^{1-s}/(s-1)
     let prev = Infinity;
     let pairs = -1;
@@ -3570,7 +4089,7 @@ function hurwitzZetaBigPlan(
       if (t > prev) break; // past the smallest term: this N can't get there
       largest = Math.max(largest, t);
       prev = t;
-      lnPoch += Math.log(absFactor(2 * j - 1)) + Math.log(absFactor(2 * j));
+      lnPoch += lnFactor(2 * j - 1) + lnFactor(2 * j);
     }
     if (pairs < 0) continue;
     if (firstN < 0) firstN = n;
@@ -3579,7 +4098,7 @@ function hurwitzZetaBigPlan(
       if (w === 0) continue;
       largest = Math.max(largest, lnAbsHurwitzTerm(w, sRe));
     }
-    const cost = n + pairs / 8;
+    const cost = n + pairs * pairWeight;
     if (cost < bestCost) {
       bestCost = cost;
       best = { terms: n, pairs, largest: largest / Math.LN10 };
@@ -3658,6 +4177,17 @@ function hurwitzEmCoeff(
     : hurwitzEmCoeffCache[j].toPrecision(digits);
 }
 
+/** Smallest prime factor of each composite up to `terms`; zero otherwise. */
+function zetaCompositeFactors(terms: number): Uint16Array {
+  const factors = new Uint16Array(terms + 1);
+  for (let p = 2; p * p <= terms; p++) {
+    if (factors[p] !== 0) continue;
+    for (let k = p * p; k <= terms; k += p)
+      if (factors[k] === 0) factors[k] = p;
+  }
+  return factors;
+}
+
 /**
  * Euler-Maclaurin sum for a `plan`, at the precision `workDigits`. Every
  * intermediate is rounded to `workDigits`: `add` and `mul` are exact and
@@ -3674,6 +4204,16 @@ function hurwitzZetaBigEM(
 ): BigNum {
   const rnd = (x: BigNum): BigNum => x.toPrecision(workDigits);
   const negS = s.neg();
+  // For ζ(s,1), (pq)^(−s) = p^(−s)q^(−s). Cache only the powers
+  // that can be proper factors. The limit bounds the cache to 2048 powers
+  // and each product to at most 12 prime factors, including repetitions.
+  const powerCache =
+    plan.terms >= 8 && plan.terms <= 4096 && a.eq(1) && !s.isInteger()
+      ? {
+          powers: new Array<BigNum>(Math.floor(plan.terms / 2) + 1),
+          factors: zetaCompositeFactors(plan.terms),
+        }
+      : undefined;
   let sum = BigDecimal.ZERO;
   // Every sum is rounded to the working digits with `addRounded`, which
   // drops a term below the last working digit without the exact addition:
@@ -3682,6 +4222,18 @@ function hurwitzZetaBigEM(
   // has the sum of the first term (1e−200000)^(−2.5) = 1e500000 and 1.
   for (let k = 0; k < plan.terms; k++) {
     if ((k & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    if (powerCache) {
+      const { powers, factors } = powerCache;
+      const n = k + 1;
+      const factor = factors[n];
+      const term =
+        factor === 0
+          ? rnd(new BigDecimal(n).pow(negS, workDigits))
+          : rnd(powers[factor].mul(powers[n / factor]));
+      if (n < powers.length) powers[n] = term;
+      sum = addRounded(sum, term, workDigits);
+      continue;
+    }
     const w = addRounded(a, new BigDecimal(k), workDigits);
     if (w.isZero()) continue; // Wolfram's HurwitzZeta drops the (k+a) = 0 term
     sum = addRounded(sum, rnd(w.pow(negS, workDigits)), workDigits);
@@ -3719,14 +4271,15 @@ function hurwitzZetaBigEM(
  * with the requested number of significant digits (see the section comment
  * for how the passes are sized). Drops a (k+a) = 0 term. Returns
  * `undefined` when reaching the precision would need more than
- * `HURWITZ_BIG_MAX_WORKING_DIGITS` working digits or more than
+ * the working-digit limit for the selected sum or more than
  * `HURWITZ_BIG_MAX_PASSES` passes.
  */
 function bigHurwitzZetaEM(
   ce: ComputeEngine,
   s: HurwitzOperand,
   a: HurwitzOperand,
-  requested: number
+  requested: number,
+  mode: 'hurwitz' | 'riemann' = 'hurwitz'
 ): BigNum | undefined {
   const sInteger = hurwitzOperandIsInteger(s);
   const sRe = hurwitzOperandNumber(s, requested);
@@ -3741,15 +4294,24 @@ function bigHurwitzZetaEM(
   if (sInteger && sRe <= 0 && sRe >= -100)
     return bigHurwitzZetaNegativeInteger(ce, -sRe, a, requested);
 
-  let sDist = 0;
+  const relative = requested + SPECIAL_FN_GUARD;
+  const maxWorkingDigits =
+    mode === 'riemann'
+      ? RIEMANN_ZETA_MAX_WORKING_DIGITS
+      : HURWITZ_BIG_MAX_WORKING_DIGITS;
+  if (relative > maxWorkingDigits) return undefined;
+
+  let lnDist = -Infinity;
   // log₁₀|s − 1|, from the operand and not its double: within 1.1e-16 of 1
   // the double is exactly 1 and the estimate would be infinite.
   let log10DistToOne = Math.log10(Math.abs(sRe - 1));
   if (!sInteger) {
-    const wp = requested + SPECIAL_FN_GUARD;
-    const sBig = hurwitzOperandBig(s, wp);
-    sDist = sBig.sub(sBig.round(), wp).abs().toNumber();
-    const toOne = sBig.sub(BigDecimal.ONE, wp).abs();
+    const sBig = hurwitzOperandBig(s, relative);
+    // Read the logarithm before converting to double: a nonzero distance
+    // such as 1e-330 still contributes to a 350-digit result.
+    const distance = sBig.sub(sBig.round(), relative);
+    if (!distance.isZero()) lnDist = bigLog10Abs(distance) * Math.LN10;
+    const toOne = sBig.sub(BigDecimal.ONE, relative).abs();
     if (toOne.isZero()) return undefined;
     log10DistToOne = toOne._digitCount() + toOne.exponent - 1;
     // As `bigZeta` does: past 10^-500 of the pole, decline. Such an operand
@@ -3757,25 +4319,25 @@ function bigHurwitzZetaEM(
     if (log10DistToOne < -ZETA_NEAR_INTEGER_MAX_GUARD) return undefined;
   }
 
-  const relative = requested + SPECIAL_FN_GUARD;
   const estimate = hurwitzLog10Estimate(sRe, aRe, log10DistToOne);
   if (!Number.isFinite(estimate)) return undefined;
   let absolute = relative - Math.floor(estimate);
   for (let pass = 0; pass < HURWITZ_BIG_MAX_PASSES; pass++) {
     const plan = hurwitzZetaBigPlan(
       sRe,
-      sDist,
+      lnDist,
       aRe,
       absolute,
       relative,
-      log10DistToOne
+      log10DistToOne,
+      mode === 'riemann' ? 1 : 1 / 8
     );
     if (plan === undefined) return undefined;
     // Rounding each intermediate (at most 10^plan.largest) to `working`
     // digits leaves an error near 10^(plan.largest − working): keep it 12
     // digits below the absolute target.
     const working = Math.max(relative, absolute + Math.ceil(plan.largest) + 12);
-    if (working > HURWITZ_BIG_MAX_WORKING_DIGITS) return undefined;
+    if (working > maxWorkingDigits) return undefined;
 
     const r = hurwitzZetaBigEM(
       ce,
@@ -7386,6 +7948,8 @@ export function carlsonRD(x: number, y: number, z: number): number {
 /** Incomplete elliptic integral of the first kind F(φ|m). */
 export function ellipticF(phi: number, m: number): number {
   if (Number.isNaN(phi) || Number.isNaN(m)) return NaN;
+  // F(φ|0) = φ for every φ, ±∞ included (DLMF 19.6.1)
+  if (m === 0) return phi;
   if (Math.abs(phi) > Math.PI / 2) {
     // F(φ + kπ|m) = F(φ|m) + 2k·K(m)
     const k = Math.round(phi / Math.PI);
@@ -7407,6 +7971,8 @@ export function ellipticF(phi: number, m: number): number {
 /** Incomplete elliptic integral of the second kind E(φ|m). */
 export function ellipticEIncomplete(phi: number, m: number): number {
   if (Number.isNaN(phi) || Number.isNaN(m)) return NaN;
+  // E(φ|0) = φ for every φ, ±∞ included (DLMF 19.6.1)
+  if (m === 0) return phi;
   if (Math.abs(phi) > Math.PI / 2) {
     // E(φ + kπ|m) = E(φ|m) + 2k·E(m)
     const k = Math.round(phi / Math.PI);

@@ -358,6 +358,11 @@ Narrow experiments on the arbitrary-precision `src/big-decimal/` core itself
 (not the whole CE pipeline) — they measure a component, not a user-facing
 capability:
 
+- `node --import tsx benchmarks/big-decimal/special-function-layers.ts` times
+  `Zeta(1.2)`, `Zeta(3)`, and `Gamma(1/3)` at 50, 200, and 1,000 digits. It
+  reports median milliseconds for the direct kernel, repeated `.N()` on
+  one expression, `.N()` on a fresh preboxed expression, and boxing plus
+  `.N()`. Each route uses a warm engine and checks the numerical result.
 - `kernel-base2-experiment.ts` — base-2 vs base-10 fixed-point transcendental
   kernel A/B (ROADMAP item 17.1); self-verifies bit-identical output against a
   high-precision `BigDecimal` reference, then prints kernel-only and end-to-end

@@ -27,7 +27,7 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — provable mismatches', () => {
     const errors = staticErrors('let s: string = 42');
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(
-      'The value "42" of type "42" is not compatible with the declared type "string"'
+      'The value `42` of type `42` is not compatible with the declared type `string`'
     );
   });
 
@@ -41,7 +41,7 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — provable mismatches', () => {
   test('an overlapping-but-wrong closed literal is caught (`let n: integer = 1.5`)', () => {
     const errors = staticErrors('let n: integer = 1.5');
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain('not compatible with the declared type "integer"');
+    expect(errors[0]).toContain('not compatible with the declared type `integer`');
   });
 
   test('a boolean annotation against a number literal is caught', () => {
@@ -92,6 +92,26 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — unproven stays silent', () => {
     );
     expect(diagnostics).toEqual([]);
     expect(value.re).toBe(4);
+  });
+
+  test('a value that holds an error gets the diagnostic of the error alone (CE-2468)', () => {
+    // The value has no type to compare with the declaration until its own
+    // error is corrected, so the declared-type check is left out.
+    const diagnosticsOf = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics;
+    expect(staticErrors('let n: string = "a" * 2')).toEqual([
+      'expected `number`, got `string` at `a`',
+    ]);
+    expect(
+      diagnosticsOf('let n: string = "a" + "b"').map((d) => d.message[0])
+    ).toEqual(['add-of-strings']);
+    // An error in an element: the list type is not the declaration's
+    // business either.
+    expect(staticErrors('let n: string = [1, "a" * 2]')).toEqual([
+      'expected `number`, got `string` at `a`',
+    ]);
+    // The same list without the error is still reported.
+    expect(staticErrors('let n: string = [1, 2]')).toHaveLength(1);
   });
 
   test('a declaration without an annotation is skipped', () => {

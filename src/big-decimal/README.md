@@ -40,25 +40,45 @@ Special values use sentinel exponents:
 
 ## Precision Model
 
-`BigDecimal.precision` (default 50) controls the number of significant digits
-for **inexact** operations: `div`, `mod`, `pow` (integer exponent, which
-truncates intermediates to prevent exponential significand growth), and all
-transcendental functions.
+An operation that takes an optional final `prec` argument uses it for that call.
+Omit it to use `BigDecimal.precision`, which defaults to 50 significant decimal
+digits. Precision belongs to the operation. The same value can be used in
+calculations at different precisions, and rounding an intermediate discards
+digits that a later call at higher precision cannot recover.
 
-**Exact** operations (`add`, `sub`, `mul`, `neg`, `abs`) preserve all digits.
-One limit applies to `add` and `sub`: the exact sum of two values whose digits
-are more than a million digits apart (`maxAlignedGap()`) needs a significand of
-the size of the gap. That costs more than 30 ms, and past about 3·10⁸ digits a
-bigint cannot hold it (`1 + 10^(−10¹⁵)` threw "Maximum BigInt size exceeded").
-Past that gap, the sum is the bounded sum of `addBounded`: it rounds as the
-exact sum does at every precision up to at least 10,000 digits and 4 times the
-working precision, but its digits below that are not the exact digits. So
-`(1 + 10^(−1000002)) − 1` at 50 digits is `1e-10000`, not `1e-1000002`. The
-engine computes such a sum with exact rationals, not with `add`, so its value is
-correct.
+```ts
+const one = new BigDecimal(1);
+one.div(7, 6).toString();  // "0.142857"
+one.div(7, 12).toString(); // "0.142857142857"
+```
 
-Transcendental functions internally add 10-20 guard digits to the working
-precision and round the final result to the target precision.
+| Operation                              | How precision affects the result                                                                                                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mul`, `neg`, `abs`, `mod`             | Preserve the exact finite result where defined. The remainder uses integer arithmetic.                                                                      |
+| `add`, `sub`                           | Preserve all digits up to the exponent-gap limit described below.                                                                                           |
+| `mulBounded`                           | Retains up to `2 * prec + 20` significant digits to limit growth over repeated products.                                                                    |
+| `div`, `pow`, transcendental functions | Use the requested significant-digit precision. Intermediate calculations can carry additional guard digits, for example when evaluating a cosine near zero. |
+| `divToward`, `sqrtToward`              | Return the floor or ceiling at the requested significant-digit precision, according to the direction argument.                                              |
+| `toPrecision(n)`                       | Rounds a value to at most `n` significant digits, with ties rounded to even.                                                                                |
+
+**Constants.** `BigDecimal.eulerGamma(prec)` returns γ at the requested
+precision. `BigDecimal.pi(prec)` returns π with four extra significant digits
+for intermediate calculations. Use `toPrecision(prec)` for a final result.
+
+```ts
+BigDecimal.pi(6).toString();                // "3.141592654"
+BigDecimal.pi(6).toPrecision(6).toString(); // "3.14159"
+```
+
+**Widely separated operands.** If the smaller operand lies more than
+`maxAlignedGap(prec)` digits below the last digit of the larger one, exact
+addition would allocate a significand as wide as the gap. Beyond that limit (at
+least one million digits), `add` and `sub` use the bounded sum. They keep the
+sign of the smaller operand and place a single digit `1` at
+`max(10_000, 4 * prec + 100)` places below the larger operand’s last digit.
+Later cancellation can expose the approximation. At 50 digits,
+`(1 + 10^(−1000002)) − 1` gives `1e-10000` with BigDecimal operations. The
+engine uses exact rationals for this exact-arithmetic case.
 
 ## Algorithms
 
@@ -86,8 +106,12 @@ Newton iteration on `f(y) = y^3 - fp*scale^2`. Same seeding strategy as sqrt.
 
 ### Exponential
 
-Taylor series with argument reduction (halving until `|r/scale| < 0.5`) followed
-by repeated squaring to reconstruct.
+The fixed-point kernel halves the argument to shorten the Taylor series, then
+recovers the exponential by repeated squaring. Below 224 bits it evaluates the
+terms in order. At higher precision it groups the terms into blocks, reuses
+powers of the reduced argument across blocks, and combines each block using a
+common factorial denominator. This rectangular splitting reduces the number of
+full-width bigint multiplications.
 
 ### Natural logarithm
 
@@ -104,25 +128,36 @@ Computed simultaneously via `fpsincos`:
 2. **Quadrant reduction**: fold to `[0, pi/2]` with sign tracking
 3. **Argument halving**: `k ~ 0.87 * sqrt(p)` halvings (capped at 18) to balance
    Taylor terms vs reconstruction cost
-4. **Taylor series**: interleaved sin/cos terms
+4. **Taylor series**: below 192 working bits, accumulate the sine and cosine
+   terms together. From 192 bits onward, evaluate cosine and sin(t)/t in blocks
+   that share powers of −t², then multiply the latter by t.
 5. **Double-angle reconstruction**: `sin(2t) = 2*sin(t)*cos(t)`,
    `cos(2t) = 2*cos^2(t) - 1`
 
-The adaptive halving gives O(sqrt(p)) total multiplications instead of O(p).
+The block method reduces the number of full-width multiplications for a series
+of N terms to O(√N).
 
 ### Arctangent
 
 1. Sign reduction and reciprocal identity (`atan(x) = pi/2 - atan(1/x)` for
-   `|x| > 1`)
+   `|x| > 1`). The fixed-point kernel fetches pi only for this identity.
 2. Repeated halving via `atan(x) = 2*atan(x / (1 + sqrt(1 + x^2)))` until
-   `|x| < 0.4`
-3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`
+   `|x| <= 0.4` below 1700 working bits, or `|x| <= 0.075` at higher precision.
+   The lower cutoff shortens the Taylor series.
+3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`. At 512 working bits and
+   an estimated series length of at least 24 terms, evaluate `atan(t)/t` as a
+   polynomial in `t²`. Rectangular splitting shares powers within blocks and
+   applies Horner's rule between blocks. This uses O(√N) full-width
+   multiplications for N terms. Smaller series or lower working precisions
+   accumulate terms directly.
 
 ### Arcsine / Arccosine
 
-Reduced to `atan` via `asin(x) = atan(x / sqrt(1 - x^2))` and
-`acos(x) = pi/2 - asin(x)`, computed entirely in fixed-point to avoid
-intermediate precision loss.
+Away from the endpoints, `asin(x) = atan(x / sqrt(1 - x^2))` is computed in
+fixed point. Near either endpoint, the magnitude is `pi/2 - acos(|x|)`. For
+`x >= 0`, arccosine uses `acos(x) = 2 * asin(sqrt((1 - x)/2))`, taking the
+square root of the decimal gap before converting to fixed point. For negative
+arguments it uses `acos(x) = pi - acos(|x|)`.
 
 ### Hyperbolic functions
 
@@ -132,35 +167,7 @@ Built on `exp`:
 - `cosh(x) = (exp(x) + 1/exp(x)) / 2`
 - `tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)`
 
-## Performance vs Decimal.js
-
-Benchmarked at precisions 50, 100, and 500. Representative speedups.
-
-> Note: these numbers predate the base-2 kernel (ROADMAP 17.1, June 2026). The
-> transcendental rows (`sqrt`, `cbrt`, `exp`, `ln`, `sin`, `cos`, `atan`,
-> `asin`) are now an additional ~2–4× faster than shown; the arithmetic rows
-> (`add`/`sub`/`mul`/`div`/`eq`) are unchanged.
-
-| Operation | p=50 | p=100 | p=500 |
-| --------- | ---- | ----- | ----- |
-| add       | 1.9x | ~1x   | ~1x   |
-| sub       | 2.8x | 4.0x  | 1.6x  |
-| mul       | 8.3x | 4.2x  | 6.6x  |
-| div       | 2.4x | 1.4x  | 3.4x  |
-| eq        | 5.3x | 8.5x  | 8.8x  |
-| sqrt      | 7.0x | 7.8x  | 40x   |
-| cbrt      | 13x  | 20x   | 153x  |
-| exp       | 9.0x | 13x   | 44x   |
-| ln        | 2.7x | 7.3x  | 11x   |
-| sin       | 3.5x | 3.7x  | 3.8x  |
-| cos       | 3.5x | 3.5x  | 4.4x  |
-| atan      | 72x  | 120x  | 599x  |
-| asin      | 35x  | 87x   | 208x  |
-
-Accuracy is identical: both libraries produce the same significant digits at
-every tested precision (verified via cross-validation tests).
-
-### Why it's faster
+## Performance design
 
 - **Native `bigint`** for the significand vs Decimal.js's base-10^7 digit arrays
   with manual carry propagation. V8's bigint implementation uses optimized
@@ -188,12 +195,6 @@ every tested precision (verified via cross-validation tests).
 >   `atanh`, `nthRoot`; **directed rounding** `divToward`/`sqrtToward`.
 
 Still open:
-
-- **Rectangular splitting (Smith's method) for `exp`/trig**: binary splitting
-  does _not_ help these for irrational arguments (the BS products grow to
-  `N·bits` bits). Rectangular splitting evaluates the Taylor series with `O(√N)`
-  full-size multiplications instead of `O(N)`, the right high-precision
-  technique for an irrational argument.
 
 - **Interval-arithmetic (`iv`) mode**: the directed-rounding primitives
   (`divToward`/`sqrtToward`) are in place; a full `[lo, hi]` interval type on

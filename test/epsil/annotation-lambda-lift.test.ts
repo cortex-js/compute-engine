@@ -137,7 +137,7 @@ describe('EPSIL ANNOTATION LAMBDA LIFT — deliberately inert', () => {
     const message = value.toString();
     expect(message).toContain('incompatible-type');
     expect(message).toContain('parameters bind only when they are named');
-    expect(message).toContain('an expression in the unknown \\"x\\"');
+    expect(message).toContain('an expression in the unknown `x`');
     expect(message).toContain('(x: number) -> number');
     expect(message).toContain('(x) => x^2 + 1');
   });

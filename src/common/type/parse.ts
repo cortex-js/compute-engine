@@ -412,7 +412,7 @@ function parseTypeUncached(
     };
   } catch (error) {
     const wrapped = new Error(
-      `Failed to parse type "${s}": ${
+      `Failed to parse type \`${s}\`: ${
         error instanceof Error ? error.message : String(error)
       }`
     ) as Error & { code?: string; rawMessage?: string };
@@ -684,7 +684,7 @@ export function parseTypeParameterClause(
     if (isReservedTypeName(name))
       return err(
         'reserved-name',
-        `The type name "${name}" is reserved`,
+        `The type name \`${name}\` is reserved`,
         namePos
       );
     // `Set` is prototype-free-safe: a parameter legally named `__proto__` or

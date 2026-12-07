@@ -1463,6 +1463,13 @@ function nthRoot(u: Expression, n: number): Expression {
   return u.pow(ce.expr(['Rational', 1, n]) as Expression).evaluate();
 }
 
+/** True when `e` holds the imaginary unit or a number that is not real. */
+function hasNonRealNumber(e: Expression): boolean {
+  if (e.symbol === 'ImaginaryUnit') return true;
+  if (isNumber(e)) return e.isComplex;
+  return (e.ops ?? []).some(hasNonRealNumber);
+}
+
 /** flatten Multiply/Divide/Negate into a factor list (denominator factors
  * become synthetic Power(f, −1) so the RtAux power/odd-exponent logic
  * sees them) */
@@ -1606,6 +1613,15 @@ function rtAuxBody(u: Expression, n: number): Expression {
           n
         )
       );
+    // An even root is split no further over a factor that holds a non-real
+    // number: the principal root of the product is taken whole.
+    // `√(z·w) = √z·√w` can fail by a sign for complex `z` and `w`, and two
+    // roots of one value that reach `Rt` in two forms (`−(b·e − a·f)/d` and
+    // `−(b·c − a·d)/d` of 1.1.1.3 #42, equal after #43 normalizes its
+    // integrand) were split differently: for `√(a + b·x)/√(1 + x²)` the
+    // antiderivative was the negative of the correct one when `a > b`
+    // (CE-2390). An odd root keeps the sign steps below.
+    if (n % 2 === 0 && fs.some(hasNonRealNumber)) return nthRoot(u, n);
     // 2. a numeric-negative factor
     const iNeg = fs.findIndex((f) => {
       const r = numVal(f);
@@ -6950,25 +6966,43 @@ function substituteHyperbolic(
  *  caller routes each `g` through the driver and fail-closes on a non-closing
  *  piece or a failing branch-safe (mixed-sign) numeric D-check, so a
  *  branch-wrong `u=Cosh` result and a double-radical (elliptic) shape are both
- *  rejected. */
+ *  rejected.
+ *
+ *  `signArg` is `v` on the `u = Cosh[v]` candidate when every hyperbolic head
+ *  of the integrand is `Cosh` or `Sech`. That integrand is even in `v`, and
+ *  `g` divides it by `√(u²−1) = |Sinh[v]|`, so the antiderivative `G` in `u`
+ *  gives `G(Cosh[v])`, which is even in `v` and the negative of an
+ *  antiderivative where `v < 0`. The caller returns
+ *  `Sign[v]·(G(Cosh[v]) − G(1))` instead, which is continuous at `v = 0`. */
 export function algebraicHyperbolicSubstitutions(
   ce: ComputeEngine,
   integrand: Expression,
   x: string
-): { g: Expression; back: Expression }[] {
+): { g: Expression; back: Expression; signArg?: Expression }[] {
   const v = commonHyperbolicArg(integrand, x);
   if (v === null || polyDegreeX(v, x) !== 1) return [];
   if (!onlyXInHyperbolic(integrand, x)) return [];
   const coeffs = polyCoeffsX(v, x);
   if (coeffs === null || coeffs.length < 2 || zeroQ(coeffs[1])) return [];
   const d = coeffs[1];
-  const out: { g: Expression; back: Expression }[] = [];
+  const out: { g: Expression; back: Expression; signArg?: Expression }[] = [];
   for (const kind of ['Sinh', 'Cosh', 'Tanh'] as const) {
     const g = substituteHyperbolic(ce, integrand, x, v, kind, d);
     if (g === null) continue;
-    out.push({ g, back: ce.function(kind, [v]) });
+    const back = ce.function(kind, [v]);
+    if (kind === 'Cosh' && onlyEvenHyperbolicHeads(integrand))
+      out.push({ g, back, signArg: v });
+    else out.push({ g, back });
   }
   return out;
+}
+
+/** Every hyperbolic head in `e` is `Cosh` or `Sech`, the heads that are even
+ *  in their argument. */
+function onlyEvenHyperbolicHeads(e: Expression): boolean {
+  if (HYPERBOLIC_HEADS.has(e.operator))
+    return e.operator === 'Cosh' || e.operator === 'Sech';
+  return (e.ops ?? []).every(onlyEvenHyperbolicHeads);
 }
 
 // ---------------------------------------------------------------------------

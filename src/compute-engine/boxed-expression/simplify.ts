@@ -124,6 +124,27 @@ const ODD_EVEN_FUNCTIONS = new Set([
   'FresnelC',
 ]);
 
+/** True when `expr` is a square root or an n-th root (`Sqrt`, `Root`). */
+function isRadical(expr: Expression | undefined): boolean {
+  return expr?.operator === 'Sqrt' || expr?.operator === 'Root';
+}
+
+/**
+ * True when `expr` is a sum with unknowns and with a term that the operand
+ * pass of a sum simplifies on its own: `|u|`, `√u` or `ⁿ√u`, or the negation
+ * of one of them. A sum with a `ContinuationPlaceholder` term is false: it
+ * is a notation that `simplify()` leaves as written (the ellipsis barrier of
+ * `simplifyExpression()`).
+ */
+function hasAbsOrRadicalTerm(expr: Expression): boolean {
+  if (!isFunction(expr, 'Add') || expr.unknowns.length === 0) return false;
+  if (expr.ops.some((t) => isContinuationOperand(t))) return false;
+  return expr.ops.some((t) => {
+    const u = isFunction(t, 'Negate') ? t.op1 : t;
+    return u.operator === 'Abs' || isRadical(u);
+  });
+}
+
 /**
  * True when `expr` is, or contains, a quotient whose denominator is a constant
  * that is not a number literal (`1/(2−√2)`).
@@ -1291,6 +1312,34 @@ function simplifyOperands(
       else if (x.operator === 'Abs') simplifiedOps.push(full(x, i));
       else if (isFunction(x, 'Negate') && x.op1?.operator === 'Abs')
         simplifiedOps.push(full(x, i));
+      // A square root or an n-th root that is a term of a sum is simplified:
+      // with `x > 0`, `√(x²) + 1` is `x + 1`, and `x − √(x²)` is 0. A root
+      // factor of a product is not: the rules of the product combine it with
+      // the other factors (`x·√(x⁵)` is `x^(7/2)`), and a simplified root
+      // (`√(x³)` is `|x|·√x`) would keep them apart. The simplified term is
+      // kept only when it costs no more than the term as written: `√(x⁵)`
+      // alone gives `√x·|x|²`, and a sum keeps `√(x⁵)`.
+      else if (
+        expr.operator === 'Add' &&
+        (isRadical(x) || (isFunction(x, 'Negate') && isRadical(x.op1)))
+      ) {
+        const chain = simplify(x, options);
+        const term = chain.at(-1)!.value;
+        const cost =
+          options?.costFunction ??
+          ((e: Expression) => e.engine.costFunction(e));
+        if (cost(term) <= cost(x)) {
+          if (substepsOut && chain.length > 1)
+            collectOperandSubsteps(
+              chain,
+              substepsOut,
+              simplifiedOps,
+              ops.slice(i + 1),
+              build
+            );
+          simplifiedOps.push(term);
+        } else simplifiedOps.push(foldConstants(x));
+      }
       // Power expressions with fractional exponents may need sign factoring
       // e.g., (-2x)^{3/5} should become -(2x)^{3/5} for correct real evaluation
       else if (
@@ -1360,7 +1409,26 @@ function simplifyOperands(
             build
           )
         );
-      else simplifiedOps.push(foldConstants(x));
+      // A sum with an `Abs` or root term gets the operand pass of the sum,
+      // without the rules of the sum: with `x > 0`, the numerator of
+      // `(|x| + 1)/y` becomes `x + 1`, as `|x| + 1` alone does, and the
+      // sum is not factored or expanded, so `cancelCommonFactors` still
+      // sees it as written (CE-2489).
+      else if (hasAbsOrRadicalTerm(x)) {
+        // The sub-steps of the pass are values of the sum: lift them into
+        // the quotient for `explain()`.
+        const steps: RuleSteps | undefined = substepsOut ? [] : undefined;
+        const term = foldConstants(simplifyOperands(x, options, steps));
+        if (substepsOut && steps!.length > 0)
+          collectOperandSubsteps(
+            [{ value: x, because: 'initial' }, ...steps!],
+            substepsOut,
+            simplifiedOps,
+            ops.slice(i + 1),
+            build
+          );
+        simplifiedOps.push(term);
+      } else simplifiedOps.push(foldConstants(x));
     }
     const changed = simplifiedOps.some((op, i) => !sameSyntactic(op, ops[i]));
     if (!changed) return expr;
@@ -1675,7 +1743,7 @@ function propagatedNanOperand(expr: Expression): Expression | undefined {
   if (!def || def.lazy === true || def.isUserFunctionDefinition)
     return undefined;
   if (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
   )
     return undefined;
@@ -1739,7 +1807,7 @@ function handledNanOperand(expr: Expression): Expression | undefined {
   // reach it here.
   if (ops.some((x) => operandMayActOrFail(x))) return undefined;
   if (
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
   )
     return undefined;

@@ -1,7 +1,13 @@
 import { LatexDictionary, Parser, Serializer } from '../types.js';
 import { MathJsonExpression } from '../../../math-json/types.js';
-import { isNumberObject, nops, operand } from '../../../math-json/utils.js';
+import {
+  isNumberObject,
+  nops,
+  operand,
+  symbol,
+} from '../../../math-json/utils.js';
 import { singleArgSerializer } from './definitions-other.js';
+import { isKnownSet } from './definitions-sets.js';
 
 /**
  * The digits of a non-negative integer literal (`7`, `{num: '123456…'}`), or
@@ -18,6 +24,29 @@ function integerLiteralDigits(expr: MathJsonExpression | null): string | null {
 }
 
 const isPositive = (digits: string): boolean => /[1-9]/.test(digits);
+
+/** The sets whose `\overline` is a closure in `DEFINITIONS_SETS`
+ * (`\overline\R` is `ExtendedRealNumbers`). */
+const OVERLINE_CLOSURES = new Set([
+  'RealNumbers',
+  'RationalNumbers',
+  'Integers',
+]);
+
+/**
+ * The reading of `\overline{arg}`, and of `\bar{arg}` over an operand that is
+ * not a collection: the complement over a set (`isKnownSet()`), else the
+ * complex conjugate. The sets whose unbraced `\overline\R` spelling reads as
+ * a closure (`ExtendedRealNumbers`) keep the conjugate reading when braced.
+ */
+export function conjugateOrComplement(
+  parser: Parser,
+  arg: MathJsonExpression
+): MathJsonExpression {
+  if (isKnownSet(parser, arg) && !OVERLINE_CLOSURES.has(symbol(arg) ?? ''))
+    return ['Complement', arg];
+  return ['Conjugate', arg];
+}
 
 export const DEFINITIONS_COMPLEX: LatexDictionary = [
   {
@@ -93,7 +122,7 @@ export const DEFINITIONS_COMPLEX: LatexDictionary = [
         }
         parser.index = start;
       }
-      return ['Conjugate', arg];
+      return conjugateOrComplement(parser, arg);
     },
     serialize: singleArgSerializer('\\overline'),
   },

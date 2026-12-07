@@ -688,7 +688,7 @@ let p = Pen("black", 3, 0)`
     expect(r.diagnostics).toEqual([]);
     const call = ce.box(['stroke', 'p', { str: 'red' }]);
     expect(call.json).toEqual(['stroke', 'p', "'red'"]);
-    expect(call.latex).toBe('\\mathrm{stroke}(p, \\text{red})');
+    expect(call.latex).toBe('\\operatorname{stroke}(p, \\text{red})');
     expect(serializeEpsil(call.json)).toBe('stroke(p, "red")');
     expect(call.isSame(ce.box(['stroke', 'p', { str: 'red' }]))).toBe(true);
     // A position that a named argument skips holds the placeholder, which
@@ -811,7 +811,7 @@ type Q is P {
       [
         'ErrorCode',
         "'invalid-protocol-declaration'",
-        `'The signature of \`Figure.rotate\` declares a default value on the parameter "about" of type \`Self\`; a default value of a protocol member cannot be on a parameter whose type mentions \`Self\`'`,
+        `'The signature of \`Figure.rotate\` declares a default value on the parameter \`about\` of type \`Self\`; a default value of a protocol member cannot be on a parameter whose type mentions \`Self\`'`,
       ],
       "'Figure'",
     ]);
@@ -834,7 +834,7 @@ type Q is P {
         run(`protocol P { function f(self, k: real = "a") -> real }`).value
       )
     ).toContain(
-      'the default value \\"a\\" of the parameter \\"k\\" does not match its type \\"real\\"'
+      'the default value \\"a\\" of the parameter `k` does not match its type `real`'
     );
     expect(
       JSON.stringify(

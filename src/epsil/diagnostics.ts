@@ -27,9 +27,9 @@ export type DiagnosticCode =
   | 'duplicate-type-parameter' // %0 = variable name — the same name twice in one `function f<T, T>(…)` clause
   | 'duplicate-type-parameter-clause' // %0 = function name — BOTH binder spellings on one definition (`function f<T>(x: T) -> T where T`); `<T>` and `where T` are the same binding site
   | 'generic-clause-unsupported' // %0 = function name — a generic (`function f<T>(…)`) definition cannot take part in a multi-clause set
-  | 'hold-literal-parameter' // %0 = function name — a `hold` definition with a literal parameter (`hold f(0) = …`); a literal parameter selects a clause by the argument's VALUE, and a hold function never evaluates its arguments
-  | 'bind-requires-hold' // %0 = function name — a `bind`-marked (bound-variable) parameter on a definition without the `hold` prefix; a bound variable can only be received unevaluated
-  | 'unexpected-definition-attribute' // %0 = the word — an algebraic word (`commutative`, `associative`, `idempotent`, `involution`) where it has no meaning: on a `hold` definition (its calls are neither reordered nor flattened) or on a protocol member (a requirement, not an operator)
+  | 'hold-literal-parameter' // %0 = function name — a `hold` definition, or a definition with a `hold` parameter, with a literal parameter (`hold f(0) = …`, `f(hold e, 0) = …`); a literal parameter selects a clause by the argument's VALUE, and a hold function is single-clause
+  | 'bind-requires-hold' // %0 = function name — a `bind`-marked (bound-variable) parameter on a definition without the `hold` prefix and without a `hold` parameter; a bound variable can only be received unevaluated
+  | 'unexpected-definition-attribute' // %0 = the word — an algebraic word (`commutative`, `associative`, `idempotent`, `involution`) where it has no meaning: on a `hold` definition or a definition with a `hold` parameter (its calls are neither reordered nor flattened) or on a protocol member (a requirement, not an operator); `bind` or `hold` on a parameter of a protocol member
   | 'duplicate-definition-attribute' // %0 = the word — the same algebraic word twice in one specifier slot
   | 'type-declaration-not-top-level' // %0 = type name — a `type` statement inside a block or function body; types are engine-global, so declarations are legal only at the top level of a program
   | 'type-redefinition' // %0 = type name — a second `type` statement declaring the same name in ONE program (a sum's variant names count as its statement's own). Within one compilation unit a redeclaration is a mistake; across units (a re-run cell) it is the notebook redefinition gesture and stays legal. See `docs/TYPE-SYSTEM.md`
@@ -58,20 +58,19 @@ export type DiagnosticCode =
   | 'error-directive' // %0 = message from a `#error` pragma
   | 'format-directive-ignored' // %0 = the comment — a `// epsil-format:` comment that `formatEpsil` did not apply: its value is not `off` or `on`, or it is not on a line of its own between statements
   | 'format-failed' // %0 = what differs — `formatEpsil` produced a text that does not parse to the same program or does not keep the same comments (a defect of the formatter); the source is left as it is
-  | 'runtime-error' // %0 = error description (non-final statement evaluated to an error value), %1 = breadcrumb frame chain ('' when the error was raised in place, e.g. "in Ln argument 1, in Add argument 2"), %2 = engine error code (keys `epsil doc <code>` extended docs)
+  | 'runtime-error' // %0 = error description (non-final statement evaluated to an error value), %1 = breadcrumb frame chain ('' when the error was raised in place, e.g. "in Ln argument 1, in Add argument 2"), %2 = engine error code (keys `epsil doc <code>` extended docs), %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise
   | 'depends-on-failed' // %0 = the name, %1 = the function of the program through which the statement reads it ('' when it reads the name itself), %2 = the breadcrumb frame chain of the error in the statement, as in `runtime-error` (not rendered) — a top-level statement whose value holds an error reads a name that an earlier top-level statement that failed wrote last; reported once, in place of the `runtime-error` that the failure causes in the statement (not for the last statement, whose error is the value of the program)
-  | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form (a type error the engine detects at canonicalization time, before anything runs)
-  | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = error description (non-final statement hit a cap breach: timeout/iteration/recursion)
+  | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form, which the text of the diagnostic does not show, %2 = engine error code, %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise (a type error the engine detects at canonicalization time, before anything runs)
+  | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = description of the error value, as for `runtime-error` (non-final statement hit a cap breach: timeout/iteration/recursion)
   | 'unknown-function' // %0 = called name, %1 = suggested known operator ("did you mean")
   | 'unknown-module' // %0 = the name before `::` — a qualified name `m::x` whose module is not `std`, the only module name (`std::pi` names the library constant `Pi`). Reported by the parser
   | 'not-a-library-name' // %0 = the name after `std::` — a qualified name `std::x` where `x` is not a name of the library, in either spelling (`std::pi` and `std::Pi` are valid). Reported by the static pass, which reads the library of the engine
   | 'print-not-available' // %0 = called name — an unresolved print-like alias (`puts`, `echo`, ...); the function that exists is `print`
   | 'type-not-callable' // %0 = type name — a type name used as a function; types have no constructor yet; annotate instead: `const p: %0 = …`
   | 'protocol-property-not-callable' // %0 = member name, %1 = protocol name — a protocol PROPERTY (`readonly`/`readwrite`) member called as a function (`area(c)`). The two member kinds have different spellings: a `function` member is called (`span(b)`), a property is read with a dot (`b.area`). Only properties reach this — a function member in call position is exactly right
-  | 'assign-in-condition' // `if flag := true { … }` — the assignment's VALUE becomes the test. A bare `=` in a condition compares (positional `=`), so only the explicit `:=` reaches this
   | 'chained-assignment' // `a = b = 5` or `a := b := 5` — an assignment is a statement, not a value, so assignments do not chain. In `a = b = 5` the inner `=` compares. Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was meant
   | 'assignment-to-library-function' // %0 = function name — `Sin(x) := 5` or `Sin(x) = 5`: a definition in math style whose name is a function of a library; at the top level it would replace that function for every later computation on the engine, and it is refused in a block too. The statement `function Sin(x) { … }` defines a function of that name on purpose, and a math-style definition after it is accepted: in its block it adds to that function, and in a block inside it it defines a local function
-  | 'assignment-to-list-element' // `xs["a"] = 1` — an assignment to a list element at a string position. The assignment `xs[i] = v` is `xs = replaceAt(xs, i, v)`, and `replaceAt` takes only an integer position
+  | 'assignment-to-list-element' // `d["a"][1] = 1` — an assignment to an element with a string key among several positions. The assignment `xs[i] = v` is `xs = replaceAt(xs, i, v)`, and `d["k"] = v` is `d = replaceAt(d, "k", v)`, which writes the entry of a key in one dictionary only
   | 'add-to-target' // `p.x += 1`, `f(x) += 1`, `xs["a"] += 1` — the target of `+=` is not a variable or an element at integer positions (`s += e`, `L[i] += e`, `p.pixels[i] += e`)
   | 'parallel-clause-not-first' // `[e for x in xs, parallel for y in ys]` — only the FIRST clause of a comprehension can be `parallel`; the other clauses run in order inside each pass
   | 'parallel-outer-write' // %0 = variable name — the body of a `parallel for` loop changes a variable declared outside the loop other than with `+=` (`L[c] = v`, `s = s + 1`, `L = replaceAt(…)`)
@@ -81,6 +80,7 @@ export type DiagnosticCode =
   | 'parallel-comprehension-write' // %0 = variable name — the body of a parallel comprehension changes a variable declared outside it (also with `+=`)
   | 'destructuring-bare-equal' // `(a, b) = (b, a)` — a parenthesized left side is not a binding target, so this COMPARES two tuples and discards the result. Write `(a, b) := (b, a)` to destructure, or `==` if the comparison was meant
   | 'control-outside-loop' // %0 = `break`, `continue`, `Break()` or `Continue()` — used outside a `while`/`for` body. The context resets at every function/lambda boundary, so a `break` inside a lambda defined in a loop is also outside
+  | 'undecided-predicate' // (warning) %0 = `filter`, `count` or `countIf`, %1 = the first element whose test is undecided, %2 = the value of the test for it (`z^2 + y != 0`), %3 = the number of the other such elements in the statement — the predicate gave a boolean that is neither true nor false (a relation with a name that has no value). `filter` does not keep such an element when its result is listed, and the count stays unevaluated. Write `isTrue(…)` around the test to decide it. Reported at the top-level statement, once for each operator, when the statement runs
   | 'parameter-shadows-constant' // %0 = name — a function parameter named after a multi-character engine constant (`f(Pi) = …`): the body's `Pi` is the argument, not π
   | 'zero-index' // literal index 0 — indexing is 1-based
   | 'floor-division-comment' // `//` after code on the same line looks like floor division; it starts a comment
@@ -96,6 +96,7 @@ export type DiagnosticCode =
   | 'equation-not-assignment' // (warning) %0 = the equation as written — the whole body of a `match` case, a conditional branch or a function is `name = value`, where `name` is a declared variable that is not a constant, or an element or a field of such a variable (`a[1] = value`, `p.x = value`), and nothing reads the value of the body. In expression position `=` compares, so the variable keeps its value. Static tier only. Write `do { name = value }` to assign (a function that writes a variable outside itself also declares the `scope` effect), or `==` if the comparison was meant
   | 'unused-variable' // (warning) %0 = name — a `let` or `const` of a block or of a function body whose name nothing reads. Not for a binding at the top level of a program, nor for a name that starts with `_`. Static tier only
   | 'overwritten-before-read' // (warning) %0 = name — a value given to a local variable (by its `let` or by an assignment statement) that the next statement of the same block that uses the name replaces with an assignment, before anything reads it. Static tier only
+  | 'add-of-strings' // `"a" + "b"`, or `s += "b"` on a string — a sum whose operands are all strings: `+` adds numbers and does not concatenate; write `join("a", "b")`. Replaces the `incompatible-type` message of the sum, and keeps its `code`. Static tier only
   | 'nominal-tuple-comparison' // (warning) %0 = nominal type name, %1 = comparison result for values
   | 'list-changed-in-place' // %0 = the receiver as written, %1 = `push` or `append`, %2 = the element as written — `xs.push(e)` or `xs.append(e)` on a list: a list does not change in place; write `xs = append(xs, e)`. Static tier only
   | 'add-to-one-element-list' // (warning; an error when the list has no element type) %0 = the target as written, %1 = the element as written — `xs += [e]` on a list adds `e` to each element of `xs`, as `+` does on lists; to append, write `xs = append(xs, e)`. Static tier only
@@ -122,10 +123,12 @@ export type DiagnosticCode =
   | 'mapsto-arrow-legacy' // the retired `|->` spelling of the mapsto arrow — `x |-> x + 1`; carries a fixit replacing it by `=>` and is recovered AS the arrow, so the rest of the program parses normally
   | 'parameter-name-mismatch' // %0 = lambda parameter name, %1 = name in the type annotation — a typed declaration's annotation and its lambda initializer name the same positional parameter differently
   | 'pattern-binding-expected' // a leaf of a destructuring pattern (`((p, q)) => …`, `for (p, q) in xs`, `let (p, q) = v`) that is neither a name, `_`, nor a nested pattern — a pattern in BINDING position matches by shape alone, so it has no place for a literal to match against
+  | 'pattern-too-short' // a destructuring pattern of a declaration or a `for` loop with fewer than two elements — `let (a) = v`, `for () in xs`; parentheses around one name do not make a pattern
   | 'pattern-element-annotation' // a per-element type annotation inside a destructuring pattern — `((p: integer, q)) => …`; a pattern position binds a name and states no type
   | 'default-value-invalid' // %0 = the reason — a parameter default (`k = …`) that is not a number, a string, a boolean, a symbol, `[]` or `{}`; or that names a parameter of the same list, or is `Nothing` or `Missing`; or a default on a `bind` parameter, in a clause of a multi-clause function, or in a parameter list with a rest parameter
   | 'symbol-expected'
   | 'unbalanced-verbatim-symbol' // %0 = symbol name
+  | 'other-language-syntax' // %0 = the construct of another language: `return`, `++`, `--`, `elif`, `#`, `def`, `function` (a function literal `function(x) { … }`) or `c-for` (`for (init; test; step)`). Each has a sentence that gives the Epsil spelling; a fixit when the rewrite is local and safe
   | 'unexpected-symbol'; // %0 symbol, %1 = trace
 
 export type DiagnosticMessage = DiagnosticCode | [DiagnosticCode, ...any];
@@ -193,11 +196,26 @@ export type ParsingDiagnostic = {
    * The engine error code of a `static-type-error` diagnostic, for example
    * `assignment-to-undeclared-variable` or `read-before-declaration`: a host
    * reads it to tell one static error from another without reading the
-   * message. It is the same as the last element of `message`. The other
+   * message. It is the same as the element `message[3]`. A diagnostic that
+   * replaces the message of a static type error keeps it: `add-of-strings`,
+   * and `list-changed-in-place` for a call of `append`. The other
    * diagnostics do not have it: their code is the first element of
    * `message`.
    */
   code?: string;
+  /**
+   * The operands of the engine error that follow its code, as text, for a
+   * diagnostic that has a `code`: the name of the variable for
+   * `variable-redeclaration` (`['a1']` for `let a1 = 1; let (a1, c1) = (3,
+   * 4)`), `read-before-declaration`, `assignment-to-undeclared-variable`,
+   * `constant-assignment` and `read-only-import`, the expected and the actual
+   * type for `incompatible-type`. A host reads them to write its own message
+   * without reading the source at `range` or the description in the message. A
+   * diagnostic whose engine error has no operand after its code does not have
+   * the field, nor do `invalid-clause-definition` and `add-of-strings` (a sum
+   * of strings stands for several engine errors).
+   */
+  args?: string[];
   range: [start: number, end: number, position?: number];
   // "Fixits" is a suggestion in the form of a series of operations
   // to modify the source in a way that could address the warning or error.

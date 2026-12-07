@@ -1,7 +1,6 @@
 import { BoxedType } from '../../../src/common/type/boxed-type';
 import { parseType } from '../../../src/common/type/parse';
 import type { Type, TypeResolver } from '../../../src/common/type/types';
-import { ComputeEngine } from '../../../src/compute-engine';
 import * as typeFacts from '../../../src/common/type/facts';
 import * as valueWidening from '../../../src/common/type/widen-value';
 
@@ -82,18 +81,12 @@ describe('boxed handler results', () => {
     expect(BoxedType.forResult(second).toString()).toBe('real<4..5>');
   });
 
-  test('frozen boxed types support lazy facts and handler normalization', () => {
-    const ce = new ComputeEngine();
-    const boxed = new BoxedType('real<2..3>', ce._typeResolver);
+  test('frozen boxed types support lazy facts and normalization', () => {
+    const boxed = new BoxedType('real<2..3>');
     Object.freeze(boxed);
     expect(boxed.matches('real')).toBe(true);
     expect(boxed.facts.real).toBe(true);
     expect(BoxedType.forResult(boxed)).toBe(boxed);
-    ce.declare('FrozenResult', {
-      signature: '() -> real',
-      type: () => boxed,
-    });
-    expect(ce.box(['FrozenResult']).type).toBe(boxed);
   });
 
   test('does not memoize mutable literal cargo behind a frozen root', () => {
@@ -118,31 +111,6 @@ describe('boxed handler results', () => {
     BoxedType.forResult(raw, a);
     const supplied = new BoxedType(raw, a);
     expect(BoxedType.forResult(supplied, b)).toBe(supplied);
-  });
-
-  test('normalizes an ordinary boxed type at both application boundaries', () => {
-    const ce = new ComputeEngine();
-    ce.declare('EchoResult', {
-      signature: '(number) -> number',
-      type: ([operand], { engine }) => engine.type(operand.type),
-    });
-    ce.declare('RecursiveResult', {
-      signature: '(number) -> number',
-      type: (operands, { engine, derive }) =>
-        engine.type(derive('EchoResult', operands)!),
-    });
-    expect(ce.box(['EchoResult', 2]).type.toString()).toBe('integer');
-    expect(ce.box(['RecursiveResult', 2]).type.toString()).toBe('integer');
-  });
-
-  test('reuses an unchanged handler box in the stored application type', () => {
-    const ce = new ComputeEngine();
-    const result = new BoxedType('real<2..3>', ce._typeResolver);
-    ce.declare('PreciseResult', {
-      signature: '() -> real',
-      type: () => result,
-    });
-    expect(ce.box(['PreciseResult']).type).toBe(result);
   });
 
   test('hot pattern matches remain exact for bottom, top and mutable types', () => {

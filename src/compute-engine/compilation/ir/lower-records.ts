@@ -303,7 +303,7 @@ export function recordLowering(
         e,
         nominal.nominal === undefined
           ? 'a dictionary with the key __proto__'
-          : `a value of the type ${nominal.nominal}, a record with the field __proto__`
+          : `a value of the type \`${nominal.nominal}\`, a record with the field __proto__`
       );
     const types = values.map((v, k): FieldType => {
       const place = `${nominal?.nominal ?? 'record'}.${k}`;
@@ -420,7 +420,7 @@ export function recordLowering(
     });
     return k < 0
       ? undefined
-      : `whose field ${c.names?.[k] ?? k + 1} is of type ${engineTypeToString(c.types[k])}, not a real or an integer number`;
+      : `whose field \`${c.names?.[k] ?? k + 1}\` is of type \`${engineTypeToString(c.types[k])}\`, not a real or an integer number`;
   };
 
   /** `P(a, b, …)`, the constructor of the named tuple type `P`: each
@@ -434,20 +434,20 @@ export function recordLowering(
     if (!javascript && !vectors)
       decline(
         e,
-        `a value of the type ${c.nominal}, a record: records compile on javascript only`
+        `a value of the type \`${c.nominal}\`, a record: records compile on javascript only`
       );
     if (!javascript) {
       const why = notVector(c);
       if (why !== undefined)
         decline(
           e,
-          `a value of the type ${c.nominal}, a record ${why}: on glsl a record is a value of a nominal tuple type of two to four real or integer numbers (a vec2 to a vec4)`
+          `a value of the type \`${c.nominal}\`, a record ${why}: on glsl a record is a value of a nominal tuple type of two to four real or integer numbers (a vec2 to a vec4)`
         );
     }
     const fields: (IRType | undefined)[] = [];
     const values = e.ops.map((op, k) => {
       const d = c.types[k];
-      const what = `the field ${c.names?.[k] ?? k + 1} of ${e.operator}`;
+      const what = `the field \`${c.names?.[k] ?? k + 1}\` of \`${e.operator}\``;
       // A field declared with a union type (`string | color | nothing`) is
       // opaque on JavaScript (`FieldType`): it holds the value of a few
       // lanes (`opaqueLane()`), whichever it is, and two records whose
@@ -455,7 +455,7 @@ export function recordLowering(
       const opaque = javascript && typeof d === 'object' && d.kind === 'union';
       if (isSymbol(op, 'Nothing')) {
         if (!isSubtype('nothing', d))
-          decline(op, `${what}: Nothing, not ${engineTypeToString(d)}`);
+          decline(op, `${what}: Nothing, not \`${engineTypeToString(d)}\``);
         const t: IRType = opaque
           ? { lane: 'nothing', shape: [], opaque: 'exact' }
           : { lane: 'nothing', shape: [] };
@@ -469,7 +469,7 @@ export function recordLowering(
       if (!open && !isSubtype(op.type.type, d))
         decline(
           op,
-          `${what}: a value of type ${engineTypeToString(op.type.type)}, which does not prove ${engineTypeToString(d)}`
+          `${what}: a value of type \`${engineTypeToString(op.type.type)}\`, which does not prove \`${engineTypeToString(d)}\``
         );
       // A list of a settled lane and no stated length (`list<real>`): the
       // field has the lane, and the length of the operand (`make()`); an
@@ -493,7 +493,7 @@ export function recordLowering(
         )
           decline(
             op,
-            `${what}: a value of ${typeToString(t)}, not ${engineTypeToString(d)}`
+            `${what}: a value of \`${typeToString(t)}\`, not \`${engineTypeToString(d)}\``
           );
         fields.push({ lane: list.lane, shape: t.shape });
         return w;
@@ -523,7 +523,7 @@ export function recordLowering(
       )
         decline(
           op,
-          `${what}: a value of type ${engineTypeToString(op.type.type)}, here ${typeToString(type(v))}, which does not prove ${engineTypeToString(d)}`
+          `${what}: a value of type \`${engineTypeToString(op.type.type)}\`, here \`${typeToString(type(v))}\`, which does not prove \`${engineTypeToString(d)}\``
         );
       if (opaque && opaqueLane(type(v), tuples.has(v))) {
         fields.push({ ...type(v), opaque: 'exact' });
@@ -539,7 +539,7 @@ export function recordLowering(
       )
         decline(
           op,
-          `${what}: a value of ${typeToString(type(w))}, not ${engineTypeToString(d)}`
+          `${what}: a value of \`${typeToString(type(w))}\`, not \`${engineTypeToString(d)}\``
         );
       return w;
     });
@@ -653,7 +653,7 @@ export function recordLowering(
     const def = d.def;
     if (def.kind === 'tuple') return declaredTuple(e, payload, v, d, def);
     const t = type(v);
-    const what = `a value of the type ${d.nominal}`;
+    const what = `a value of the type \`${d.nominal}\``;
     if (!isRecord(t) || t.head !== 'Dictionary' || t.nominal !== undefined)
       decline(e, `${what} whose payload is not a dictionary`);
     const keys = Object.keys(def.elements);
@@ -683,7 +683,7 @@ export function recordLowering(
     )
       decline(
         e,
-        `${what} whose payload, of type ${engineTypeToString(payload.type.type)}, does not prove ${engineTypeToString(def)}`
+        `${what} whose payload, of type \`${engineTypeToString(payload.type.type)}\`, does not prove \`${engineTypeToString(def)}\``
       );
     // A field declared with a union type is opaque, as in `construct()`:
     // two values whose fields there hold other lanes are one type.
@@ -721,7 +721,7 @@ export function recordLowering(
     d: DeclaredRecord,
     def: TupleType
   ): V => {
-    const what = `a value of the type ${d.nominal}`;
+    const what = `a value of the type \`${d.nominal}\``;
     if (!javascript)
       decline(e, `${what}, a record: records compile on javascript only`);
     if (sumVariantInfo(e.engine, d.nominal) !== undefined)
@@ -757,7 +757,7 @@ export function recordLowering(
     if (values === undefined || !values.every(proves))
       decline(
         e,
-        `${what} whose payload, of type ${engineTypeToString(pt)}, does not prove ${engineTypeToString(def)}`
+        `${what} whose payload, of type \`${engineTypeToString(pt)}\`, does not prove \`${engineTypeToString(def)}\``
       );
     // Where the declared type settles an IR type the field has it, as in
     // `construct()`.
@@ -769,7 +769,7 @@ export function recordLowering(
       if (!isSubType(type(w), settled, cx.constant))
         decline(
           e,
-          `${what} whose element ${k + 1} is ${typeToString(type(w))}, not ${engineTypeToString(def.elements[k].type)}`
+          `${what} whose element ${k + 1} is \`${typeToString(type(w))}\`, not \`${engineTypeToString(def.elements[k].type)}\``
         );
       return w;
     });
@@ -797,7 +797,7 @@ export function recordLowering(
     if (!isDictionary(x))
       decline(
         e,
-        `a value of the type ${d.nominal} whose payload is not a dictionary literal`
+        `a value of the type \`${d.nominal}\` whose payload is not a dictionary literal`
       );
     const def = d.def;
     const copies = (key: string): boolean => {
@@ -826,7 +826,7 @@ export function recordLowering(
     if (opaque === 'mixed' && e !== copied)
       decline(
         e,
-        `a read of the field ${t.names?.[k] ?? k + 1} of ${t.nominal ?? 'a record'}, of a union type, other than to copy it into a record (its value can be of several types)`
+        `a read of the field \`${t.names?.[k] ?? k + 1}\` of ${t.nominal === undefined ? 'a record' : `\`${t.nominal}\``}, of a union type, other than to copy it into a record (its value can be of several types)`
       );
     const known = parts.get(r)?.[k];
     if (known !== undefined) return known;
@@ -879,14 +879,17 @@ export function recordLowering(
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
       if (typeof key !== 'string')
-        decline(e, 'At of a dictionary at an index that is not a constant key');
+        decline(
+          e,
+          '`At` of a dictionary at an index that is not a constant key'
+        );
       return named(e, r, key);
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));
     if (k === undefined)
       decline(
         e,
-        'At of a record at an index that is not a constant in range (a record is read at a constant position)'
+        '`At` of a record at an index that is not a constant in range (a record is read at a constant position)'
       );
     return field(e, r, k);
   };
@@ -899,14 +902,14 @@ export function recordLowering(
       decline(
         e,
         t.lane === 'record'
-          ? 'Field of a list of records'
-          : 'Field of a value that is not a record'
+          ? '`Field` of a list of records'
+          : '`Field` of a value that is not a record'
       );
     const k = name === undefined ? -1 : (t.names?.indexOf(name) ?? -1);
     if (k < 0)
       decline(
         e,
-        `Field of a record with no field ${name ?? ''} (${typeToString(t)})`
+        `\`Field\` of a record with no field ${name === undefined ? '' : `\`${name}\``} (\`${typeToString(t)}\`)`
       );
     return field(e, r, k);
   };

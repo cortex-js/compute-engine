@@ -5,7 +5,7 @@ import type {
   BoxedValueDefinition,
   IComputeEngine,
   Scope,
-} from '../global-types';
+} from '../global-types.js';
 
 import {
   isDictionary,
@@ -15,15 +15,15 @@ import {
   isFreeName,
   isFreeCallHead,
   freeBinding,
-} from './type-guards';
+} from './type-guards.js';
 import {
   constructorFunctionLiteral,
   isValueDef,
   isOperatorDef,
-} from './definition-guards';
-import { bindingInContext } from './binders';
-import { activationRecordOf, isActivatedDefinition } from './ambient-chain';
-import { CACHE_STATS, recordCache } from '../../common/cache-stats';
+} from './definition-guards.js';
+import { bindingInContext } from './binders.js';
+import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
 import {
   accumulateObjectDeps,
   beginObjectDeps,
@@ -31,16 +31,16 @@ import {
   mergeObjectDeps,
   objectDepsValid,
   type ObjectDeps,
-} from './object-deps';
-import { containsObject } from './object-walk';
+} from './object-deps.js';
+import { containsObject } from './object-walk.js';
 import {
   isTransitivelyPure,
   subscriptEvaluateReads,
-} from './transitive-purity';
-import { beginStoreGuard, type StoreGuard } from './store-guard';
-import { cacheOff } from '../../common/cache-switches';
-import { CancellationError } from '../../common/interruptible';
-import { staticViewDiverges } from '../static-typing-view';
+} from './transitive-purity.js';
+import { beginStoreGuard, type StoreGuard } from './store-guard.js';
+import { cacheOff } from '../../common/cache-switches.js';
+import { CancellationError } from '../../common/interruptible.js';
+import { staticViewDiverges } from '../static-typing-view.js';
 
 /**
  * Element memoization for lazy collection operators (Tycho item 126).
@@ -325,7 +325,7 @@ export const ELEMENT_MEMO_CAP = 100_000;
  * denotes the enclosing call's activation — a dependency that changes with
  * every element of the `Map`. Excluding it for the whole tree let the
  * application memo serve one element's result for all of them (issue #438,
- * `test/compute-engine/review-collection-regressions.test.ts`).
+ * `test/compute-engine/collections/review-collection-regressions.test.ts`).
  */
 function boundDefsOf(expr: Expression): BoxedValueDefinition[] {
   const out: BoxedValueDefinition[] = [];

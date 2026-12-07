@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { declareHidden } from '../utils';
 
 //
 // Canonicalization sorts the operands of a commutative call and flattens the
@@ -25,7 +26,7 @@ function underlines(
   marker = 'let v',
   kind = 'runtime-error'
 ): string[] {
-  const result = executeEpsil(new ComputeEngine(), src);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), src);
   const at = src.indexOf(marker);
   return result.diagnostics
     .filter(
@@ -41,7 +42,7 @@ function underlines(
  * failed statement gives this diagnostic in place of a `runtime-error`, at
  * the place that the `runtime-error` underlined. */
 function dependencies(src: string, marker = 'let v'): [string, string][] {
-  const result = executeEpsil(new ComputeEngine(), src);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), src);
   const at = src.indexOf(marker);
   return result.diagnostics
     .filter(
@@ -57,7 +58,7 @@ function dependencies(src: string, marker = 'let v'): [string, string][] {
 }
 
 describe('an error in an operand of a sum or product', () => {
-  const prefix = 'let w: any = "s"\n';
+  const prefix = 'let w: any = hidden("s")\n';
 
   test.each([
     ['let v = Ln(w) * 2', 'w'],
@@ -78,8 +79,12 @@ describe('an error in an operand of a sum or product', () => {
   });
 
   test('an operand refused at canonicalization keeps its underline', () => {
-    expect(underlines('let v = 1 + "a"\n0')).toEqual(['"a"']);
-    expect(underlines('let v = "a" + 1\n0')).toEqual(['"a"']);
+    // The static check reports the error, and the run does not report it a
+    // second time.
+    for (const src of ['let v = 1 + "a"\n0', 'let v = "a" + 1\n0']) {
+      expect(underlines(src, 'let v', 'static-type-error')).toEqual(['"a"']);
+      expect(underlines(src)).toEqual([]);
+    }
   });
 
   test('of two equal operands, the first is underlined', () => {
@@ -87,7 +92,7 @@ describe('an error in an operand of a sum or product', () => {
     // first one, whose evaluation returned the error. The underline is the
     // argument `w` of that operand.
     const src = `${prefix}let v = Ln(w) + Ln(w)\n0`;
-    const result = executeEpsil(new ComputeEngine(), src);
+    const result = executeEpsil(declareHidden(new ComputeEngine()), src);
     const ranges = result.diagnostics
       .filter(
         (d) => Array.isArray(d.message) && d.message[0] === 'runtime-error'
@@ -113,7 +118,7 @@ describe('an error in an operand of a sum or product', () => {
 
   test('two operands that can fail underline the first that fails', () => {
     expect(
-      underlines(`${prefix}let u: any = "t"\nlet v = Sin(u) * Ln(w)\n0`)
+      underlines(`${prefix}let u: any = hidden("t")\nlet v = Sin(u) * Ln(w)\n0`)
     ).toEqual(['u']);
   });
 
@@ -295,9 +300,9 @@ describe('an error value made in an earlier statement', () => {
   });
 
   test('the call that made the error is still underlined', () => {
-    expect(underlines('let x = Ln(2)\nlet v = x + Ln("a")\n0')).toEqual([
-      '"a"',
-    ]);
+    expect(
+      underlines('let x = Ln(2)\nlet v = x + Ln(hidden("a"))\n0')
+    ).toEqual(['hidden("a")']);
   });
 
   test('no call of the statement made the error', () => {
@@ -319,17 +324,27 @@ describe('an error in one of two calls of the same function', () => {
     ['let v = Max(Ln(2), Ln(3), Ln("a"))', '"a"'],
   ])('%s underlines %s', (stmt, expected) => {
     const src = `${stmt}\n0`;
-    expect(underlines(src)).toEqual([expected]);
     expect(underlines(src, 'let v', 'static-type-error')).toEqual([expected]);
+    // The run does not report the error of the static check a second time.
+    // With the value hidden from the static check, the run finds the error.
+    expect(underlines(src.replace(expected, `hidden(${expected})`))).toEqual([
+      `hidden(${expected})`,
+    ]);
   });
 
   test('two arguments that can be the value: the frame of the sum selects the call', () => {
     // `x` can be the value `"a"`, so the value does not select a call. The
     // frame `Add argument 1` names the canonical operand, which keeps the
-    // source range of `Ln("a")`.
-    expect(underlines('let v = Ln("a") + Ln(x)\n0')).toEqual(['"a"']);
-    expect(underlines('let v = Ln(x) + Ln("a")\n0')).toEqual(['"a"']);
-    expect(underlines('let v = Ln(x) - Ln("a")\n0')).toEqual(['"a"']);
+    // source range of `Ln(hidden("a"))`.
+    expect(underlines('let v = Ln(hidden("a")) + Ln(x)\n0')).toEqual([
+      'hidden("a")',
+    ]);
+    expect(underlines('let v = Ln(x) + Ln(hidden("a"))\n0')).toEqual([
+      'hidden("a")',
+    ]);
+    expect(underlines('let v = Ln(x) - Ln(hidden("a"))\n0')).toEqual([
+      'hidden("a")',
+    ]);
   });
 
   test('an argument that is not a literal does not select its call', () => {
@@ -356,8 +371,10 @@ describe('an error in one of two calls of the same function', () => {
 
   test('three calls of the same function', () => {
     const src = 'let v = Ln(2) + Ln(3) + Ln("a")\n0';
-    expect(underlines(src)).toEqual(['"a"']);
     expect(underlines(src, 'let v', 'static-type-error')).toEqual(['"a"']);
+    expect(underlines('let v = Ln(2) + Ln(3) + Ln(hidden("a"))\n0')).toEqual([
+      'hidden("a")',
+    ]);
   });
 
   test('a third call with the value', () => {
@@ -380,8 +397,10 @@ describe('an error in one of two calls of the same function', () => {
     ['let v = Sqrt(2, 3)', '3'],
     ['let v = Sqrt(2, "a")', '"a"'],
   ])('an error that names the argument by its text: %s', (stmt, expected) => {
+    // The static check reports the error, and the run does not report it a
+    // second time.
     const src = `${stmt}\n0`;
-    expect(underlines(src)).toEqual([expected]);
+    expect(underlines(src)).toEqual([]);
     expect(underlines(src, 'let v', 'static-type-error')).toEqual([expected]);
   });
 
@@ -395,7 +414,7 @@ describe('an error in one of two calls of the same function', () => {
 describe('an error in an operand of a subtraction', () => {
   // `3 - Ln(w)` is a sum in canonical form, so its error has an `Add` frame.
   // The written `Subtract` is the call of that frame.
-  const prefix = 'let w: any = "s"\n';
+  const prefix = 'let w: any = hidden("s")\n';
 
   test.each([
     ['let v = 3 - Ln(w)', 'w'],
@@ -420,7 +439,7 @@ describe('an error in an operand of a subtraction', () => {
     ['let v = y + 2 - s', 's'],
     ['let v = s - y + 2', 's'],
   ])('%s underlines %s', (stmt, expected) => {
-    const src = `let s: any = "a"\nlet y = 5\n${stmt}\n0`;
+    const src = `let s: any = hidden("a")\nlet y = 5\n${stmt}\n0`;
     expect(underlines(src)).toEqual([expected]);
   });
 });
@@ -433,6 +452,9 @@ describe('an error in the second operand of a subtraction with a unary minus', (
   // the two calls apart, the underline is the subtraction or the site that
   // the engine recorded, never the operand of the unary minus.
   const prefix = 'let s: any = "a"\nlet y = 5\n';
+  // The value of `s` is hidden from the static check, so that the run
+  // finds the error.
+  const runtimePrefix = 'let s: any = hidden("a")\nlet y = 5\n';
 
   test.each([
     ['let v = -(y + 2) - s', '-(y + 2) - s'],
@@ -440,8 +462,8 @@ describe('an error in the second operand of a subtraction with a unary minus', (
     ['let v = -s - y', 's'],
     ['let v = [-y - s, 1]', 's'],
     ['let v = Sin(-y - s)', 's'],
-    ['let v = -(2) - "a"', '"a"'],
-    ['let v = -("a") - 2', '"a"'],
+    ['let v = -(2) - hidden("a")', 'hidden("a")'],
+    ['let v = -(hidden("a")) - 2', 'hidden("a")'],
     // `y - 2` is `Add(y, -2)` in canonical form, with no `Negate`.
     ['let v = [y - 2, -s]', 's'],
     ['let v = [-s, y - 2]', 's'],
@@ -449,7 +471,7 @@ describe('an error in the second operand of a subtraction with a unary minus', (
     // after its `Negate` frame, so the frame alone names the `-s`.
     ['let v = [y - z, -s]', 's'],
   ])('runtime: %s underlines %s', (stmt, expected) => {
-    expect(underlines(`${prefix}let z = 1\n${stmt}\n0`)).toEqual([expected]);
+    expect(underlines(`${runtimePrefix}let z = 1\n${stmt}\n0`)).toEqual([expected]);
   });
 
   test('a Negate frame of an earlier statement does not select a subtrahend', () => {
@@ -478,11 +500,11 @@ describe('an argument whose value the logarithm refuses', () => {
   // boxed, and the evaluation refuses the value. The error has the frame
   // `Ln argument 1`, as the error of `Ln("s")` has, and the underline is the
   // argument `w`.
-  const prefix = 'let w: any = "s"\n';
+  const prefix = 'let w: any = hidden("s")\n';
 
   function runtime(stmt: string): { frames: string; at: string } {
     const src = `${prefix}${stmt}\n0`;
-    const result = executeEpsil(new ComputeEngine(), src);
+    const result = executeEpsil(declareHidden(new ComputeEngine()), src);
     const d = result.diagnostics.find(
       (x) => Array.isArray(x.message) && x.message[0] === 'runtime-error'
     );
@@ -516,11 +538,11 @@ describe('the frames of an error in the second operand of a subtraction', () => 
   // `a - b` is `Add(a, Negate(b))` in canonical form. The two frames
   // `Negate argument 1, Add argument k` that the canonical sum records for
   // `b` are the one frame `Subtract argument 2` of the written subtraction.
-  const prefix = 'let w: any = "s"\n';
+  const prefix = 'let w: any = hidden("s")\n';
 
   function runtimeFrames(program: string): string[] {
     const src = `${prefix}${program}\n0`;
-    return executeEpsil(new ComputeEngine(), src)
+    return executeEpsil(declareHidden(new ComputeEngine()), src)
       .diagnostics.filter(
         (x) => Array.isArray(x.message) && x.message[0] === 'runtime-error'
       )
@@ -532,7 +554,7 @@ describe('the frames of an error in the second operand of a subtraction', () => 
    * `runtime-error` that it replaces. */
   function dependentFrames(program: string): string[] {
     const src = `${prefix}${program}\n0`;
-    return executeEpsil(new ComputeEngine(), src)
+    return executeEpsil(declareHidden(new ComputeEngine()), src)
       .diagnostics.filter(
         (x) => Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
       )
@@ -731,5 +753,71 @@ describe('a commutative function passes an error through', () => {
     expect(JSON.stringify(result.value.json)).toContain(
       `["ErrorCode","'incompatible-type'","'number'","'string'"]`
     );
+  });
+});
+
+//
+// CE-2393: a static type error in one of two calls of a function whose other
+// call has an argument that is not a literal. The locator cannot tell the two
+// calls apart. The engine records the source range of the argument at fault
+// on the error, and the written call that has an argument at that range is
+// the call of the error: the diagnostic underlines that argument and quotes
+// that call, not the whole statement.
+//
+
+/** The `static-type-error` diagnostics of `source`: the message, the call
+ * that the message quotes and the source text of the range. */
+function typeErrors(
+  source: string
+): { message: string; call: string; at: string }[] {
+  const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+  return diagnostics
+    .filter((d) => d.message[0] === 'static-type-error')
+    .map((d) => ({
+      message: String(d.message[1]),
+      call: String(d.message[2]),
+      at: source.slice(d.range[0], d.range[1]),
+    }));
+}
+
+describe('CE-2393: a static type error in one of two calls of a function', () => {
+  const G = 'function g(x: string) -> string { x }';
+  const error = 'expected `string`, got `3` at `3`';
+
+  test('the second call has the argument of the wrong type', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(a); g(3) }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
+  });
+
+  test('the first call has the argument of the wrong type', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(3); g(a) }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
+  });
+
+  test('the second argument of a call of two arguments', () => {
+    expect(
+      typeErrors(`function h(x: string, y: string) -> string { x }
+function f(a: string) -> string { h(a, a); h(a, 3) }`)
+    ).toEqual([{ message: error, call: 'h(a, 3)', at: '3' }]);
+  });
+
+  test('a named argument is underlined with its name', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(x: a); g(x: 3) }`)
+    ).toEqual([{ message: error, call: 'g(x: 3)', at: 'x: 3' }]);
+  });
+
+  test('a member of a conformance block', () => {
+    expect(
+      typeErrors(`${G}
+protocol P { function size(self: Self) -> string }
+type S = tuple<real>
+type S is P { function size(self: S) -> string { let s = "a"; g(s); g(3) } }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
   });
 });

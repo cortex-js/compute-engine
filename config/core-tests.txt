@@ -7,21 +7,29 @@
 # Run them: npm run test:core
 # Policy: docs/COMPUTE-ENGINE-BOX-SPECIFICS.md, checks before staging.
 
-test/compute-engine/arithmetic.test.ts
-test/compute-engine/exactness-regressions.test.ts
-test/compute-engine/simplify.test.ts
-test/compute-engine/collections.test.ts
-test/compute-engine/linear-algebra.test.ts
-test/compute-engine/calculus.test.ts
-test/compute-engine/solve.test.ts
-test/compute-engine/functions.test.ts
-test/compute-engine/relational-operators.test.ts
-test/compute-engine/error-model.test.ts
-test/compute-engine/type-variables.test.ts
+test/compute-engine/evaluation/arithmetic.test.ts
+test/compute-engine/boxing/exactness-regressions.test.ts
+test/compute-engine/symbolic/simplify/simplify.test.ts
+test/compute-engine/collections/collections.test.ts
+test/compute-engine/collections/linear-algebra.test.ts
+test/compute-engine/calculus/calculus.test.ts
+test/compute-engine/calculus/limits/limits.test.ts
+test/compute-engine/calculus/differentiation/basic-derivatives.test.ts
+test/compute-engine/calculus/integration/definite-integrals.test.ts
+test/compute-engine/calculus/integration/improper-integrals.test.ts
+test/compute-engine/calculus/integration/indefinite-integrals.test.ts
+test/compute-engine/calculus/integration/multiple-integrals.test.ts
+test/compute-engine/calculus/integration/numerical-results.test.ts
+test/compute-engine/symbolic/solve/solve.test.ts
+test/compute-engine/binding/functions.test.ts
+test/compute-engine/evaluation/relational-operators.test.ts
+test/compute-engine/evaluation/error-model.test.ts
+test/compute-engine/types/calls/type-variables.test.ts
+test/common/type/type-variables.test.ts
 test/common/types.test.ts
 test/compute-engine/latex-syntax/parsing.test.ts
 test/compute-engine/latex-syntax/operators.test.ts
-test/compute-engine/ir-profile.test.ts
-test/compute-engine/interval-arithmetic.test.ts
+test/compute-engine/compilation/ir-profile.test.ts
+test/compute-engine/numerics/interval-arithmetic.test.ts
 test/epsil/execute.test.ts
 test/epsil/declare-type.test.ts

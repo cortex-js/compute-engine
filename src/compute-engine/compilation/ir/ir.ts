@@ -53,7 +53,7 @@ export type ColorSpace = 'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch';
  *  (`IRType.mixed`), with the remedy: an explicit conversion has a known
  *  head. */
 export const SEVERAL_SPACES =
-  'a colour that can be of several spaces at run time (an If or a loop of colours of two spaces, or a colour input, whose space the host chooses): convert it first, as in AsRgb(tint)';
+  'a colour that can be of several spaces at run time (an `If` or a loop of colours of two spaces, or a colour input, whose space the host chooses): convert it first, as in `AsRgb(tint)`';
 
 export function colorSpaceOfOp(op: string): ColorSpace | undefined {
   const m = /^color\.(?:to\.|via\.)?(rgb|hsl|hsv|oklab|oklch)\b/.exec(op);

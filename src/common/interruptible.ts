@@ -10,6 +10,9 @@
  *    exceeded.
  *  - `'step-budget'`: an enclosing `ce.withStepBudget(...)` span (or an
  *    internal step budget) was spent — a deterministic budget, not the clock.
+ *  - `'allocation-limit'`: a run with an allocation limit (the
+ *    `allocationLimit` option of `executeEpsil()`) made collections with more
+ *    elements in total than the limit (see `AllocationBudget`).
  *  - `'iteration-limit-exceeded'`: a loop/iterator exceeded
  *    `engine.iterationLimit`.
  *  - `'recursion-depth-exceeded'`: user-function recursion exceeded
@@ -18,6 +21,7 @@
 export type CancellationCause =
   | 'timeout'
   | 'step-budget'
+  | 'allocation-limit'
   | 'iteration-limit-exceeded'
   | 'recursion-depth-exceeded';
 
@@ -37,12 +41,16 @@ export type CancellationCause =
  *    contribute nothing.
  *  - `budgets`: the step budgets of the active spans that have one,
  *    outermost first (see `StepBudget`).
+ *  - `allocation`: the allocation budget of the innermost span that has one
+ *    (see `AllocationBudget`). A span with no budget of its own keeps the
+ *    budget of the enclosing frame.
  */
 export interface DeadlineFrame {
   at: number;
   owner?: string;
   spans: string[];
   budgets?: StepBudget[];
+  allocation?: AllocationBudget;
   /**
    * The pause clock of the debug run that the frame belongs to (see
    * `PauseClock`). The frame's clock is `Date.now()` minus the paused time
@@ -109,6 +117,102 @@ export interface StepBudget {
    * still reads the host's budget.
    */
   readonly host?: true;
+}
+
+/**
+ * A budget of collection elements, armed by a span with an allocation limit
+ * (`engine._withBudget({ allocation })`, the `allocationLimit` option of
+ * `executeEpsil()`).
+ *
+ * Each boxed collection that is made while the budget is in the deadline
+ * frame of the engine, or in the frame of a run of `executeEpsilAsync()` in
+ * progress (`engine._allocationFrame`), is charged its number of elements
+ * (`chargeAllocation()`): the operands of a function expression (a list, a
+ * tuple, a sum), the code units of a string, the cells of an array, the
+ * entries of a dictionary and the fields of an object (at least one). The
+ * charge is the total of what the span made,
+ * not the size of what is still alive: a collection that is made and dropped
+ * is charged too. A collection that the code of a compiled statement makes is
+ * not a boxed expression and is not charged.
+ *
+ * A charge never throws, because a constructor that throws can leave a cache
+ * of the engine half updated. When `left` goes below zero, the next
+ * `checkDeadline` with the frame throws a `CancellationError` with
+ * `cause: 'allocation-limit'`, and every later one throws again. The loops of
+ * the evaluator check the deadline, so the overrun is the elements made since
+ * the last check, which can be one whole collection that one operation made.
+ * An operation that knows the size of a large storage before it allocates
+ * it (`ArrayFrom`, `StringRepeat`) calls `checkAllocation()` with that size
+ * first. `isTimeoutCancellation` answers `true` for the error, as for
+ * any other spent budget.
+ *
+ * `parent` is the budget of the enclosing frame when there is one: a charge
+ * counts against it too, so a nested limit cannot raise the limit of an
+ * enclosing span.
+ */
+export interface AllocationBudget {
+  left: number;
+  /** The number of elements that the span may make. */
+  readonly limit: number;
+  readonly parent?: AllocationBudget;
+}
+
+/** Charge `count` elements against the allocation budget of `frame` and of
+ * each enclosing budget. A frame with no allocation budget charges nothing.
+ * See `AllocationBudget`. */
+export function chargeAllocation(
+  frame: DeadlineFrame | undefined,
+  count: number
+): void {
+  let budget = frame?.allocation;
+  while (budget !== undefined) {
+    budget.left -= count;
+    budget = budget.parent;
+  }
+}
+
+/**
+ * Throw the `allocation-limit` cancellation when the allocation budget of
+ * `frame` is spent, or when `pending` more elements would spend it. Counts no
+ * step. Charges nothing, except on a refusal of `pending`: then it charges
+ * `pending`, so that the budget stays spent.
+ *
+ * A walk that gathers the elements of a collection in an array before it
+ * makes the collection calls this as the array grows, with the length of the
+ * array: the constructor charges the elements only at the end, so without
+ * this check the array could exhaust the memory first.
+ */
+export function checkAllocation(
+  frame: DeadlineFrame | undefined,
+  pending = 0
+): void {
+  for (let b = frame?.allocation; b !== undefined; b = b.parent)
+    if (b.left - pending < 0) {
+      // The refusal spends the budget, so that every later check, and
+      // `frameExpired()` for a caller that reads it, sees it spent.
+      chargeAllocation(frame, pending);
+      throw new CancellationError({
+        cause: 'allocation-limit',
+        message: allocationLimitMessage(b),
+        spans: frame!.spans,
+      });
+    }
+}
+
+function allocationLimitMessage(budget: AllocationBudget): string {
+  return `The run made collections with more than ${budget.limit} elements in total, the allocation limit`;
+}
+
+/** The innermost spent allocation budget of `budget` and its parents, or
+ * `undefined` when none is spent. */
+function spentAllocation(
+  budget: AllocationBudget | undefined
+): AllocationBudget | undefined {
+  while (budget !== undefined) {
+    if (budget.left < 0) return budget;
+    budget = budget.parent;
+  }
+  return undefined;
 }
 
 /**
@@ -207,11 +311,13 @@ export function frameOnClock(
   };
 }
 
-/** Has the time of `frame` passed, or has one of its step budgets been
- * spent? Reads the budgets without counting a step. */
+/** Has the time of `frame` passed, or has one of its step budgets or its
+ * allocation budget been spent? Reads the budgets without counting a
+ * step. */
 export function frameExpired(frame: DeadlineFrame | undefined): boolean {
   if (frame === undefined) return false;
   if (frameNow(frame) >= frame.at) return true;
+  if (spentAllocation(frame.allocation) !== undefined) return true;
   return frame.budgets?.some((b) => b.left < 0) ?? false;
 }
 
@@ -361,7 +467,9 @@ export function checkDeadline(
       spans: deadline.spans,
     });
   }
-  if (typeof deadline === 'number' || deadline.budgets === undefined) return;
+  if (typeof deadline === 'number') return;
+  if (deadline.allocation !== undefined) checkAllocation(deadline);
+  if (deadline.budgets === undefined) return;
   // One step against every active budget. When more than one is spent, the
   // outermost one owns the error, as the earliest deadline does for time.
   let spent: StepBudget | undefined;
@@ -402,37 +510,45 @@ export function checkDeadlineEvery(
 
 /**
  * True when `e` is a `CancellationError` raised by an expired budget — the
- * wall clock of a span (`cause: 'timeout'`) or a spent step budget
- * (`cause: 'step-budget'`) — as opposed to an abort signal, an
+ * wall clock of a span (`cause: 'timeout'`), a spent step budget
+ * (`cause: 'step-budget'`) or a spent allocation budget
+ * (`cause: 'allocation-limit'`) — as opposed to an abort signal, an
  * iteration-limit or recursion-depth breach, or any other error.
  *
  * Only an expired budget licenses a caller to convert a throw into a
- * partial, in-band result; every other cancellation must propagate.
+ * partial, in-band result; every other cancellation must propagate. An
+ * allocation budget is shared by every span inside the span that armed it,
+ * so `throwIfCallerCancellation` always finds it spent in the frame of the
+ * caller and throws it again.
  *
  * Identified by NAME (and `cause`), never `instanceof`: plugin bundles
  * re-bundle engine code, so a `CancellationError` crossing a bundle boundary
  * is not an instance of the host's class.
  */
 export function isTimeoutCancellation(e: unknown): boolean {
+  if (!(e instanceof Error && e.name === 'CancellationError')) return false;
+  const cause = (e as { cause?: unknown }).cause;
   return (
-    e instanceof Error &&
-    e.name === 'CancellationError' &&
-    ((e as { cause?: unknown }).cause === 'timeout' ||
-      (e as { cause?: unknown }).cause === 'step-budget')
+    cause === 'timeout' ||
+    cause === 'step-budget' ||
+    cause === 'allocation-limit'
   );
 }
 
 /**
  * Which budget an expired-budget cancellation names: `'step-budget'` for a
- * spent step budget, `'timeout'` for everything else `isTimeoutCancellation`
- * admits. The spelling every route writes into an error value or a
- * diagnostic (`["Error", message, "step-budget"]`), so the Epsil, CLI and
- * MCP routes agree on it.
+ * spent step budget, `'allocation-limit'` for a spent allocation budget,
+ * `'timeout'` for everything else `isTimeoutCancellation` admits. The
+ * spelling every route writes into an error value or a diagnostic
+ * (`["Error", message, "step-budget"]`), so the Epsil, CLI and MCP routes
+ * agree on it.
  */
-export function budgetCauseOf(e: unknown): 'timeout' | 'step-budget' {
-  return (e as { cause?: unknown }).cause === 'step-budget'
-    ? 'step-budget'
-    : 'timeout';
+export function budgetCauseOf(
+  e: unknown
+): 'timeout' | 'step-budget' | 'allocation-limit' {
+  const cause = (e as { cause?: unknown }).cause;
+  if (cause === 'step-budget' || cause === 'allocation-limit') return cause;
+  return 'timeout';
 }
 
 /**

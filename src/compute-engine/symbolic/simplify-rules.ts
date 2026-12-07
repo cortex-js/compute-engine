@@ -21,6 +21,7 @@ import {
   factor,
   partialFraction,
   together,
+  togetherReduced,
 } from '../boxed-expression/factor.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { SMALL_INTEGER, gcd } from '../numerics/numeric.js';
@@ -46,6 +47,7 @@ import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
+import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyHypergeometricSum } from './simplify-hypergeometric.js';
 import { simplifyDivide } from './simplify-divide.js';
 import {
@@ -60,6 +62,69 @@ import {
   mayBeTensorProductOperand,
 } from '../boxed-expression/order.js';
 import { typeMayHoldMatrix } from '../boxed-expression/matrix-operand.js';
+
+// The most terms of a sum that the rule "put quotients over one denominator"
+// combines: the denominator of the result is the product of the denominators
+// of the terms, and its cancellation is a polynomial GCD of that size.
+const MAX_TERMS_OVER_ONE_DENOMINATOR = 4;
+
+// The most nodes of the polynomials of such a sum: its common denominator is
+// expanded for a multivariate GCD, whose cost grows fast with the size.
+const MAX_SIZE_OVER_ONE_DENOMINATOR = 40;
+
+/**
+ * The number of nodes of `expr` when it is a polynomial: a number, a symbol,
+ * or a sum, a product or a negation of polynomials, or a polynomial raised to
+ * a positive integer. `Infinity` for any other expression (a root, a call).
+ */
+function polynomialSize(expr: Expression): number {
+  if (isNumber(expr) || isSymbol(expr)) return 1;
+  if (!isFunction(expr)) return Infinity;
+  const op = expr.operator;
+  if (op === 'Power') {
+    // A power counts as its expansion, `n` copies of its base, so that a
+    // high degree (`x^500000 + 1`) is not a small polynomial.
+    const n = expr.op2.re;
+    if (!expr.op2.isInteger || !(n > 0)) return Infinity;
+    return 1 + n * polynomialSize(expr.op1);
+  }
+  if (op !== 'Add' && op !== 'Subtract' && op !== 'Multiply' && op !== 'Negate')
+    return Infinity;
+  let size = 1;
+  for (const x of expr.ops) size += polynomialSize(x);
+  return size;
+}
+
+/**
+ * The total degree of the polynomial `expr`, in the form `polynomialSize()`
+ * accepts, without expanding it: the degree of a product is the sum of the
+ * degrees of its factors. `Infinity` for any other expression.
+ */
+function polynomialTotalDegree(expr: Expression): number {
+  if (isNumber(expr)) return 0;
+  if (isSymbol(expr)) return expr.isConstant ? 0 : 1;
+  if (!isFunction(expr)) return Infinity;
+  const op = expr.operator;
+  if (op === 'Power') {
+    const n = expr.op2.re;
+    if (!expr.op2.isInteger || !(n > 0)) return Infinity;
+    return n * polynomialTotalDegree(expr.op1);
+  }
+  if (op === 'Negate') return polynomialTotalDegree(expr.op1);
+  if (op === 'Multiply')
+    return expr.ops.reduce((d, x) => d + polynomialTotalDegree(x), 0);
+  if (op === 'Add' || op === 'Subtract')
+    return Math.max(...expr.ops.map(polynomialTotalDegree));
+  return Infinity;
+}
+
+/** The total degree of the denominator of `expr`, `Infinity` when it has
+ * none that is a polynomial. */
+function denominatorDegree(expr: Expression): number {
+  const [, d] = expr.numeratorDenominator;
+  if (isSymbol(d, 'Nothing')) return Infinity;
+  return polynomialTotalDegree(d);
+}
 
 // Odd special functions of one argument: f(-x) = -f(x)
 const ODD_SPECIAL_FUNCTIONS = new Set([
@@ -307,10 +372,10 @@ export const SIMPLIFY_RULES: Rule[] = [
     // is a list of zeros of the length of `L`, not the scalar `0`.
     if (x.ops.some(isCollectionShaped)) return undefined;
 
-    // Get unknowns from the expression - only handle univariate case
+    // `cancelCommonFactors` finds a common factor in several unknowns too
+    // (`(x² − y²)/(x + y)` is `x − y`).
     const unknowns = x.unknowns;
-    if (unknowns.length !== 1) return undefined;
-
+    if (unknowns.length === 0) return undefined;
     const variable = unknowns[0];
     const result = cancelCommonFactors(x, variable);
 
@@ -408,6 +473,62 @@ export const SIMPLIFY_RULES: Rule[] = [
     if (ce.costFunction(result) >= ce.costFunction(x)) return undefined;
 
     return { value: result, because: 'combine same-denominator fractions' };
+  },
+
+  // Put a sum of quotients over one denominator and cancel the common
+  // factors, when a common factor cancels and the result costs less:
+  // `(a² − b²)/(a + b) − (a² − b²)/(a − b)` is `−2b`. The rule above takes
+  // only one denominator; this one takes several, and keeps the sum when the
+  // quotient is not smaller, so it does not undo the partial-fraction rule,
+  // which also requires a smaller cost. A sum in which nothing cancels stays
+  // a sum, whatever the cost: `1/x + 1/y` is not `(x + y)/(xy)`, as
+  // `2/x + 3/y` is not `(3x + 2y)/(xy)`.
+  // The operands of an `Add` are not simplified before this rule
+  // (`simplifyOperands()`), so a term such as `(a² − b²)/(a + b)` is not yet
+  // reduced here.
+  (x): RuleStep | undefined => {
+    if (!isFunction(x, 'Add')) return undefined;
+    const ops = x.ops;
+    if (ops.length < 2 || ops.length > MAX_TERMS_OVER_ONE_DENOMINATOR)
+      return undefined;
+    if (ops.some(isCollectionShaped)) return undefined;
+    let quotients = 0;
+    let size = 0;
+    for (const op of ops) {
+      const term = isFunction(op, 'Negate') ? op.op1 : op;
+      if (isFunction(term, 'Divide')) {
+        if (term.op2.unknowns.length > 0) quotients += 1;
+        size += polynomialSize(term.op1) + polynomialSize(term.op2);
+      } else size += polynomialSize(term);
+      if (!Number.isFinite(size) || size > MAX_SIZE_OVER_ONE_DENOMINATOR)
+        return undefined;
+    }
+    if (quotients < 2) return undefined;
+
+    const result = togetherReduced(x);
+    if (result.isSame(x)) return undefined;
+
+    // A common factor cancels when the denominator of the result, which
+    // divides the least common multiple of the denominators of the terms, has
+    // a lower degree than that multiple. The rule compares it with the
+    // highest degree of a denominator, which is at most the degree of the
+    // multiple: it never combines a sum in which no factor cancels, and it
+    // keeps a sum in which a factor cancels but the result is not of a lower
+    // degree than each denominator (`1/(x(x + 1)) + 1/(x(x − 1))` is
+    // `2/(x² − 1)`). The denominator of the sum of the reciprocals is not a
+    // bound: `togetherReduced()` does not always reduce it to lowest terms.
+    const ce = x.engine;
+    let lcmDegree = 0;
+    for (const op of ops) {
+      const [, d] = op.numeratorDenominator;
+      if (isSymbol(d, 'Nothing')) return undefined;
+      lcmDegree = Math.max(lcmDegree, polynomialTotalDegree(d));
+    }
+    if (!(denominatorDegree(result) < lcmDegree)) return undefined;
+
+    if (ce.costFunction(result) >= ce.costFunction(x)) return undefined;
+
+    return { value: result, because: 'put quotients over one denominator' };
   },
 
   // Try to expand the expression:
@@ -1096,6 +1217,10 @@ export const SIMPLIFY_RULES: Rule[] = [
 
   // Hyperbolic trig simplifications
   simplifyHyperbolic,
+
+  // An integer in a rounding function, a real in `Real`, `Imaginary` and
+  // `Conjugate`, and a factor in `Divides`
+  simplifyOperandFacts,
 
   // The inversion identity of ₂F₁(1, a; a + 1; w) between the terms of a sum
   simplifyHypergeometricSum,

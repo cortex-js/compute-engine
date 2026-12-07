@@ -9,7 +9,7 @@ import {
   symbol,
 } from '../../../math-json/utils.js';
 import { LatexDictionary, Parser, Serializer } from '../types.js';
-import { endsTabularCell } from '../tokenizer.js';
+import { endsTabularCell, joinLatex } from '../tokenizer.js';
 import { DEFINITIONS_INEQUALITIES } from './definitions-relational-operators.js';
 import { DEFINITIONS_LOGIC } from './definitions-logic.js';
 
@@ -1523,7 +1523,7 @@ function endsWithDifferential(
  * variable is a product (`dy` in `\int_0^1 \frac{ax+by}{cx+dy}\,dx`).
  * Return `expr` itself when there is no such differential.
  *
- * Two places are marked:
+ * Three places are marked:
  * - the denominator of a `Divide` that ends with a differential
  *   (`\frac{3x}{5dx}`) is replaced by the error. `parseSubintegrand` detects
  *   such a denominator only when the fraction is the whole body; a fraction
@@ -1539,19 +1539,47 @@ function endsWithDifferential(
  *   marked: the symbol can be a function and the parentheses its call.
  *   `parseSubintegrand` does not take such parentheses out of the last factor
  *   either. Parentheses that hold more (`x(x\,dx)\cdot 2`) are marked.
+ * - the differentials at the end of the body of a `Sum` or a `Product`
+ *   (`dx` in `\int_1^2 \sum_{k=1}^{3} {k\,dx}`) are replaced by one error.
+ *   The body of a big operator stops before a differential that follows it
+ *   (see `parseBigOperatorBody()`), but not inside braces or parentheses,
+ *   or when the body is only the differential (`\sum_{k=1}^{3} dx`); and
+ *   `parseSubintegrand` does not take a differential at the end of the
+ *   body (see there). Without the error, the integral takes the `d` as its
+ *   variable, and that example evaluates to `9x`, not 6. The body of an
+ *   integral or a contour integral inside `expr`
+ *   (`\int_0^1\int_0^1 \sum_{k=1}^{3} d k \, dx`) is not marked in this
+ *   way: that integral has its differential, and `d k` is a product.
  */
 function markMisplacedDifferentials(
   expr: MathJsonExpression,
-  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null,
+  inNestedIntegral = false
 ): MathJsonExpression {
   const h = operator(expr);
   if (!h) return expr;
   const args = operands(expr);
+  if (
+    (h === 'Sum' || h === 'Product') &&
+    !inNestedIntegral &&
+    args.length > 0 &&
+    endsWithDifferential(args[0], binderName)
+  )
+    return [
+      h,
+      markMisplacedDifferentials(
+        withEndDifferentialMarked(args[0], binderName),
+        binderName
+      ),
+      ...args
+        .slice(1)
+        .map((arg) => markMisplacedDifferentials(arg, binderName)),
+    ];
   if (h === 'Divide' && args.length === 2) {
     if (parseSubintegrand(args[1], binderName)[1].length > 0)
       return [
         'Divide',
-        markMisplacedDifferentials(args[0], binderName),
+        markMisplacedDifferentials(args[0], binderName, inNestedIntegral),
         ['Error', "'unexpected-differential'"],
       ];
   }
@@ -1573,11 +1601,38 @@ function markMisplacedDifferentials(
         return ['Error', "'unexpected-differential'"] as MathJsonExpression;
       }
     }
-    const result = markMisplacedDifferentials(arg, binderName);
+    const result = markMisplacedDifferentials(
+      arg,
+      binderName,
+      inNestedIntegral || h === 'Integrate' || h === 'CircularIntegrate'
+    );
     if (result !== arg) changed = true;
     return result;
   });
   return changed ? ([h, ...newArgs] as MathJsonExpression) : expr;
+}
+
+/**
+ * `expr`, a product that ends with differentials, or the negation of such a
+ * product (see `endsWithDifferential()`), with those differentials replaced
+ * by one `unexpected-differential` error.
+ */
+function withEndDifferentialMarked(
+  expr: MathJsonExpression,
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+): MathJsonExpression {
+  const error: MathJsonExpression = ['Error', "'unexpected-differential'"];
+  const h = operator(expr);
+  if (h === 'Negate')
+    return ['Negate', withEndDifferentialMarked(operand(expr, 1)!, binderName)];
+  if (h === 'Sequence')
+    return withEndDifferentialMarked(operand(expr, 1)!, binderName);
+  const [rest] = parseFinalDiffOperators(
+    withoutFinalSpacing(operands(expr)),
+    binderName
+  );
+  if (rest.length === 0) return error;
+  return [h!, ...rest, error] as MathJsonExpression;
 }
 
 /**
@@ -1874,11 +1929,22 @@ function serializeIntegral(command: string) {
 
     // The first limit is the outermost integral, and the differentials are
     // written innermost first: `Integrate(f, y, x)` is `\iint f\,dx\,dy`.
+    // The differential is `\differentialD`, which a renderer can draw
+    // upright or italic (CE-2512 C8). The `differentialSpaceStyle` option
+    // decides the thin space before the first one.
     let suffix = indexes
       .reverse()
       .filter((x) => symbol(x) !== 'Nothing')
-      .map((arg) => `\\mathrm{d}${serializer.serialize(symbol(arg) ?? 'x')}`);
-    if (suffix.length > 0) suffix = ['\\,', ...suffix];
+      .map((arg) =>
+        joinLatex(['\\differentialD', serializer.serialize(symbol(arg) ?? 'x')])
+      );
+    if (
+      suffix.length > 0 &&
+      serializer.options.differentialSpaceStyle(expr, serializer.level) ===
+        'thin-space'
+    )
+      suffix = ['\\,', ...suffix];
+    else if (suffix.length > 0) suffix = ['', ...suffix];
 
     // A flat, single-level multiple integral (`["Integrate", f, limitsX,
     // limitsY]`, as produced by `\iint` / `\iiint`) serializes back to the
@@ -2045,7 +2111,11 @@ export const DEFINITIONS_CALCULUS: LatexDictionary = [
     latexTrigger: ['\\mathcal', '<{>', 'O', '<}>'],
     parse: parseBigO,
     serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
-      'O\\left(' + serializer.serialize(operand(expr, 1)) + '\\right)',
+      // `\mathcal{O}`, not `O`: a bare `O(n)` reads back as a call of a
+      // function `O`.
+      '\\mathcal{O}\\left(' +
+      serializer.serialize(operand(expr, 1)) +
+      '\\right)',
   },
   {
     kind: 'expression',

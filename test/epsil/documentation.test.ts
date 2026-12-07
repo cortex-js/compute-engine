@@ -75,17 +75,23 @@ function headingSlug(heading: string): string {
     .replace(/\s+/g, '-');
 }
 
-/** Does running `block` in a fresh engine report an error diagnostic? */
-function hasRunDiagnostic(block: EpsilBlock): boolean {
+function createExecutionEngine(): ComputeEngine {
   const ce = new ComputeEngine();
+  // Keep documented print/input examples independent of the host terminal.
   ce.effects = {
     console: { log: () => undefined, readLine: () => undefined },
   };
-  const result = executeEpsil(ce, block.source, {
+  return ce;
+}
+
+function executeBlock(
+  ce: ComputeEngine,
+  block: EpsilBlock
+): ReturnType<typeof executeEpsil> {
+  return executeEpsil(ce, block.source, {
     url: displayBlock(block),
     parseLatex: (latex) => ce.parse(latex).json,
   });
-  return result.diagnostics.some((d) => d.severity === 'error');
 }
 
 function normalizeOutput(output: string): string {
@@ -166,7 +172,12 @@ describe('EPSIL DOCUMENTATION', () => {
         // A block that parses can show a diagnostic of the static check
         // (`[[1, 2], [3, 4]] + [[1, 2, 3], [4, 5, 6]]`), reported when it
         // runs.
-        if (errors.length === 0 && !hasRunDiagnostic(block))
+        if (
+          errors.length === 0 &&
+          !executeBlock(createExecutionEngine(), block).diagnostics.some(
+            (d) => d.severity === 'error'
+          )
+        )
           failures.push(`${displayBlock(block)}: expected a diagnostic`);
       } else if (errors.length > 0) {
         failures.push(
@@ -193,51 +204,54 @@ describe('EPSIL DOCUMENTATION', () => {
         basename(block.file) === 'from-mathematica.md'
     );
     const failures: string[] = [];
+    const sharedEngine = createExecutionEngine();
 
     for (const block of executable) {
       if (block.expectsDiagnostics) continue;
-      const ce = new ComputeEngine();
-      // A documented `print(...)` example writes to the host console by
-      // default, which lands in the test output. Route the console effect to
-      // a sink instead; `input(...)` reads an empty line rather than the
-      // terminal.
-      ce.effects = {
-        console: { log: () => undefined, readLine: () => undefined },
-      };
-      const result = executeEpsil(ce, block.source, {
-        url: displayBlock(block),
-        parseLatex: (latex) => ce.parse(latex).json,
-      });
+      // Type and protocol declarations and module operations can change
+      // engine registries that survive popScope().
+      const ce =
+        /\b(?:type|protocol|import|export|declare(?:Type|SumType|Protocol|Conformance)?)\b/i.test(
+          block.source
+        )
+          ? createExecutionEngine()
+          : sharedEngine;
+      if (ce === sharedEngine) ce.pushScope();
+      try {
+        const result = executeBlock(ce, block);
 
-      if (result.diagnostics.length > 0) {
-        failures.push(
-          `${displayBlock(block)}: ${result.diagnostics
-            .map((diagnostic) => JSON.stringify(diagnostic.message))
-            .join(', ')}`
-        );
-      }
+        if (result.diagnostics.length > 0) {
+          failures.push(
+            `${displayBlock(block)}: ${result.diagnostics
+              .map((diagnostic) => JSON.stringify(diagnostic.message))
+              .join(', ')}`
+          );
+        }
 
-      const expected = block.expectedOutput;
-      if (
-        expected === undefined ||
-        expected.includes('≈') ||
-        expected.includes('…')
-      )
-        continue;
+        const expected = block.expectedOutput;
+        if (
+          expected === undefined ||
+          expected.includes('≈') ||
+          expected.includes('…')
+        )
+          continue;
 
-      let actual = epsilValueText(result.value);
-      if (actual.includes('...') && expected.trim().startsWith('[')) {
-        actual = `[${[...result.value.each()]
-          .map((item) => epsilValueText(item))
-          .join(',')}]`;
-      }
+        let actual = epsilValueText(result.value);
+        if (actual.includes('...') && expected.trim().startsWith('[')) {
+          actual = `[${[...result.value.each()]
+            .map((item) => epsilValueText(item))
+            .join(',')}]`;
+        }
 
-      if (normalizeOutput(actual) !== normalizeOutput(expected)) {
-        failures.push(
-          `${displayBlock(block)}: expected ${JSON.stringify(
-            expected
-          )}, received ${JSON.stringify(actual)}`
-        );
+        if (normalizeOutput(actual) !== normalizeOutput(expected)) {
+          failures.push(
+            `${displayBlock(block)}: expected ${JSON.stringify(
+              expected
+            )}, received ${JSON.stringify(actual)}`
+          );
+        }
+      } finally {
+        if (ce === sharedEngine) ce.popScope();
       }
     }
 

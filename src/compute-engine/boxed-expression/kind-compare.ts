@@ -126,7 +126,7 @@ export function kindOperands(
   const checkIndex = (i: number): void => {
     if (!Number.isInteger(i) || i < 0 || i >= n)
       throw new RangeError(
-        `Value kind of "${name}": operand index ${i} is out of range (the hook received ${n} operands)`
+        `Value kind of \`${name}\`: operand index ${i} is out of range (the hook received ${n} operands)`
       );
   };
   return {
@@ -250,7 +250,7 @@ export function kindCompare(
       order !== 'unordered'
     )
       throw new Error(
-        `Value kind of "${kind.name}": the \`compare\` hook returned ${String(order)}, which is not -1, 0, 1, '<=', '>=', 'unordered' or undefined`
+        `Value kind of \`${kind.name}\`: the \`compare\` hook returned ${String(order)}, which is not -1, 0, 1, \`"<="\`, \`">="\`, \`"unordered"\` or undefined`
       );
     return order;
   }
@@ -378,7 +378,7 @@ export function kindExtremum(
     if (result === undefined) continue;
     if (!isExpression(result))
       throw new Error(
-        `Value kind of "${kind.name}": the \`extremum\` hook returned a value that is not an expression`
+        `Value kind of \`${kind.name}\`: the \`extremum\` hook returned a value that is not an expression`
       );
     return result;
   }

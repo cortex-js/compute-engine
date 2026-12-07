@@ -54,7 +54,7 @@ export function runDoc(args: readonly string[], io: CliIo): number {
         `${JSON.stringify({ query: options.query, matches: [] })}\n`
       );
     } else {
-      io.stderr.write(`epsil: no documentation matches "${options.query}"\n`);
+      io.stderr.write(`epsil: no documentation matches \`${options.query}\`\n`);
     }
     return 1;
   }

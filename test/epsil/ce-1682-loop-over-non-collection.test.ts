@@ -35,7 +35,7 @@ function run(source: string): { value: string; diagnostics: string[] } {
 describe('CE-1682: the static check of the domain of a loop', () => {
   test('a loop over a number is incompatible-type', () => {
     expect(check('let n = 5\nlet t = 0\nfor i in n { t = t + i }\nt')).toEqual([
-      'static-type-error | expected `collection`, got `number` at `n` | i in n | incompatible-type',
+      'static-type-error | expected `collection`, got `number` at `n` | i in n | incompatible-type | expected `collection`, got `number`',
     ]);
   });
 
@@ -47,7 +47,7 @@ describe('CE-1682: the static check of the domain of a loop', () => {
 
   test('a comprehension over a number is incompatible-type', () => {
     expect(check('let n = 5\n[i for i in n]')).toEqual([
-      'static-type-error | expected `collection`, got `number` at `n` | i in n | incompatible-type',
+      'static-type-error | expected `collection`, got `number` at `n` | i in n | incompatible-type | expected `collection`, got `number`',
     ]);
   });
 

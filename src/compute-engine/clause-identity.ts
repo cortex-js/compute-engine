@@ -95,29 +95,51 @@ export function canonInstallSkippedName(scope: object, name: string): boolean {
 }
 
 /**
- * The canonical `function` statements whose body was read while a call of the
- * function in its own body had no result type.
+ * Each canonical `function` statement whose clause was installed, with how
+ * to read its body a second time.
  *
  * `DefineFunction` reads the body of a function that has no declared
  * signature before it installs the clause, so a call of the function in that
  * body is typed `unknown`: `let y = f(t - 1)` then `y + 1` under `-> nothing`
- * holds no error in the canonical statement. The Epsil static checker reads
- * the body of such a statement a second time, after every statement of the
- * program is installed, when the call has the type that the installed clauses
- * give it.
+ * holds no error in the canonical statement. A call of a function that a
+ * later statement defines has no result type either, also in the body of a
+ * function with a declared signature. The Epsil static checker reads the
+ * body of a recorded statement a second time, after every statement of the
+ * program is installed, when each call has the type that the installed
+ * clauses give it, and only when the body calls the function itself
+ * (`selfCallUntyped`) or a function that a later statement defines.
  *
  * A statement is recorded only when its clause was installed: a clause that
  * the canonical route skipped or refused leaves the name without a signature
  * to type the call against. Weakly keyed on the canonical statement.
  */
-const BODY_READ_BEFORE_INSTALL = new WeakSet<object>();
-
-export function noteBodyReadBeforeInstall(statement: object): void {
-  BODY_READ_BEFORE_INSTALL.add(statement);
+export interface BodyReadBeforeInstall {
+  /** `true` when a call of the function itself was typed `unknown`: the
+   * function has no declared signature. */
+  readonly selfCallUntyped: boolean;
+  /** Boxes the literal of the statement again, with the parameter types of
+   * the declared signature ascribed, as the first read did, in the scope
+   * where the literal was defined. It gives `undefined` when the declared
+   * signature ascribes no parameter type. Absent when the function has no
+   * declared signature. In both cases the literal is boxed as written. */
+  readonly readAgain?: () => object | undefined;
 }
 
-export function bodyReadBeforeInstall(statement: object | undefined): boolean {
-  return statement !== undefined && BODY_READ_BEFORE_INSTALL.has(statement);
+const BODY_READ_BEFORE_INSTALL = new WeakMap<object, BodyReadBeforeInstall>();
+
+export function noteBodyReadBeforeInstall(
+  statement: object,
+  read: BodyReadBeforeInstall
+): void {
+  BODY_READ_BEFORE_INSTALL.set(statement, read);
+}
+
+export function bodyReadBeforeInstall(
+  statement: object | undefined
+): BodyReadBeforeInstall | undefined {
+  return statement === undefined
+    ? undefined
+    : BODY_READ_BEFORE_INSTALL.get(statement);
 }
 
 /**

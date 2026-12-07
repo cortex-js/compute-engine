@@ -177,15 +177,15 @@ piped value goes. A value piped into a call of a
 [protocol function](/epsil/protocols/#dot-call) of its type is the
 receiver: `c |> scale(2)` is `c.scale(2)`.
 
-A stage may also be a **lambda**, written inline without parentheses — after
-`|>` the arrow binds tighter than the pipe, and the lambda's body ends at the
+A stage may also be a **function literal**, written inline without parentheses — after
+`|>` the arrow binds tighter than the pipe, and the body of the function literal ends at the
 next `|>`. A pipe is a call written the other way round: `xs |> f` is
-`f(xs)`, for a lambda as for a named function. The parameter of the lambda
+`f(xs)`, for a function literal as for a named function. The parameter of the function literal
 receives the piped value **whole**, and the operators of the body decide
 what happens to it: when the piped value is a list (or a range), a body that
 uses its parameter as a **scalar** (`x^2`, `x + 1`) computes each element,
 at every depth of a nested list, because the arithmetic operators do; `_^2`
-is shorthand for such a lambda. A lambda that must run once per element
+is shorthand for such a function literal. A function literal that must run once per element
 uses `map`, or declares its parameter `broadcastable<T>`. The following
 three pipelines are equivalent:
 
@@ -201,7 +201,7 @@ three pipelines are equivalent:
 
 Note the two readings of `_`: in a **call** stage it is the piped value
 (`take(_, 10)`); in an **operator-written** stage (`_^2`, `_ + 1`) it is the
-parameter of the lambda. A lambda that uses its parameter as a
+parameter of the function literal. A function literal that uses its parameter as a
 **collection** receives the whole value, as the same call would:
 `xs |> l => length(l)` and `xs |> (l: list<number>) => length(l)` are the
 length of `xs`. A named function stage is called the same way: `xs |> sum`
@@ -222,7 +222,7 @@ The fix is the **call** form above, with `_` marking the piped value's slot
 two-parameter `add` is this error, not a partially applied `add`.
 
 When the piped value is a collection whose elements are tuples and you want to
-name their components, `map` a lambda with a **tuple pattern** parameter — the
+name their components, `map` a function literal with a **tuple pattern** parameter — the
 extra parentheses are what make it one parameter taking a pair:
 
 ```epsil-live
@@ -359,9 +359,9 @@ between an operand and a type name, so `let is = 5` and `f(is)` remain legal.
 Since `is` and `in` express the same membership test, a program written back
 out from its parsed form uses `in` for both.
 
-## Anonymous functions: `=>` {#anonymous-functions}
+## Function literals: `=>` {#anonymous-functions}
 
-The mapsto operator constructs an anonymous function:
+The mapsto operator constructs a function literal:
 
 ```epsil
 x => x^2
@@ -403,7 +403,7 @@ literal or a per-element type annotation is a diagnostic):
 The argument must be a tuple of the pattern's shape; anything else yields an
 error value (`incompatible-type`, or `unevaluated-tuple` for a value that has
 a tuple type but did not evaluate to a tuple), the same one the destructuring
-`let` produces. A destructuring lambda is interpreted, never compiled: no
+`let` produces. A destructuring function literal is interpreted, never compiled: no
 compile target lowers the tuple match, so a compiled context falls back
 rather than emit code that binds the wrong names.
 
@@ -413,7 +413,7 @@ the second argument. Inside a collection operator that never happens: the
 operator decides how many arguments the callback receives (`map` supplies
 one element per source collection, `filter`/`any`/`all`/`count`/`takeWhile`
 supply one, `reduce`/`fold` supply the accumulator and the element), and a
-lambda whose parameter count cannot match is a `callback-arity` error at
+function literal whose parameter count cannot match is a `callback-arity` error at
 parse/canonicalization time rather than a list of leftover closures. The
 message names both sides and, for the pair case, the fix:
 
@@ -437,20 +437,20 @@ The same arrow separates a `match` case's pattern from its body
 (`pattern [if guard] => body`) — one glyph meaning "yields", in both places.
 Nothing is ambiguous: a case reserves the first `=>` at its own level for
 itself, so a pattern and a guard always end there, while a case BODY is an
-ordinary expression in which `=>` builds a lambda:
+ordinary expression in which `=>` builds a function literal:
 
 ```epsil
 match n {
-  0 => x => x + 1   // body is the lambda `x => x + 1`
+  0 => x => x + 1   // body is the function literal `x => x + 1`
   n if n > 0 => n   // guard is `n > 0`, body is `n`
 }
 ```
 
-A lambda genuinely wanted inside a pattern or a guard is parenthesized:
+A function literal genuinely wanted inside a pattern or a guard is parenthesized:
 `n if (f => f)(n) => n`.
 
 The Unicode arrows `⇒` (U+21D2) and `↦` (U+21A6) are both accepted as input
-aliases for `=>`. `⇒` is the one the serializer emits — for a lambda and for a
+aliases for `=>`. `⇒` is the one the serializer emits — for a function literal and for a
 `match` case alike — in its fancy-symbol mode; `↦`, the traditional
 mathematical mapsto glyph, is accepted but never produced.
 
@@ -595,6 +595,18 @@ let defaults = {"verbose" -> false, "depth" -> 3}
 (Duplicate **literal** keys are different: they are almost certainly typos,
 so they keep the literal rule — first wins, with a
 `duplicate-dictionary-key` diagnostic.)
+
+The type of a merge is `dictionary<V>`, with `V` the join of the value types
+of its parts (the copy of a value of a declared record type keeps the fields
+of the record), so a dictionary variable can take a merge of itself with a
+new entry:
+
+```epsil-live
+let counts: dictionary<integer> = {"a" -> 1}
+counts = {...counts, "b" -> 2}
+counts
+// ➔ {"a" -> 1, "b" -> 2}
+```
 
 A brace of only spreads is a dictionary merge. The union of two sets is a
 spread in `set(…)`:
@@ -845,7 +857,7 @@ evaluated when `a < b` is false.
 The word forms `and`, `or`, and `not`, and the equivalence infix operator
 `<=>`, are reserved but not implemented. The token `=>` is not available as
 logical implication: it is the mapsto arrow (see
-[Anonymous functions](#anonymous-functions)), which is also what separates a
+[Function literals](#anonymous-functions)), which is also what separates a
 `match` pattern from its result.
 
 ## The order of the operands of an arithmetic operator
@@ -958,7 +970,7 @@ nested tuples), so a genuine tuple equation with computed components —
 `(x + 1, y) = t` — stays silent.
 
 **A body that is only `name = value` is a warning when nothing reads its value.**
-The body of a `match` case, of a conditional branch or of a lambda is not a
+The body of a `match` case, of a conditional branch or of a function literal is not a
 statement, so its `=` compares, and the variable keeps its value:
 
 ```epsil
@@ -970,22 +982,22 @@ a
 Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was
 meant. An element or a field of a variable gets the same warning: write
 `1 => do { a[1] = 2 }` to store an element. A body whose value is read
-(`let r = match k { 1 => a = 2 }`, a lambda passed to `map`), and an equation
+(`let r = match k { 1 => a = 2 }`, a function literal passed to `map`), and an equation
 of a free name, of a constant, of a parameter or of a pattern variable, or of
 an element or a field of one, stay silent. See
 [`equation-not-assignment`](/epsil/errors/#equation-not-assignment).
 
-**An assignment in a condition is a warning.** `:=` is unconditional, so it
-reaches a condition where a bare `=` no longer can — and Epsil has no
-`if init; cond` form, so the assigned value *is* the test:
+**An assignment in a condition is an error.** `:=` always assigns, so it
+can be written in a condition where a bare `=` compares. An assignment is a
+statement, not a value, and the condition of an `if` or a `while` and a guard
+are operands like any other:
 
 ```epsil
-if flag := true { 1 }   // warning: assign-in-condition
+if flag := true { 1 }   // error: assignment-in-operand
 ```
 
-It is a warning rather than an error, since `:=` is the deliberate spelling.
-It fires only where a value is consumed as a boolean — an `if`/`while`
-condition — not for `f(a := 1)` or `[a := 1]`, which are unambiguous.
+Write `==` to compare, or assign in a statement before the condition. See
+[`assignment-in-operand`](/epsil/errors/#assignment-in-operand).
 
 **Serialization uses the explicit spellings.** An expression written back out
 by the formatter or serializer always uses `:=` for assignment and `==` for

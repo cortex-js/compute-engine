@@ -97,7 +97,7 @@ function prettify(id: string): string {
 //
 // Seed registry: curated descriptions for the most-fired rule ids, measured
 // over the simplify test corpus. (The label-coverage harness in
-// `test/compute-engine/explain.test.ts` keeps this list honest — run it
+// `test/compute-engine/symbolic/explain.test.ts` keeps this list honest — run it
 // when adding rules to see uncovered ids.)
 //
 registerStepLabels({

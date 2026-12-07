@@ -338,7 +338,7 @@ Tuple of magnitude and argument of a complex number.
 
 ### Add
 
-`(value+) -> value`
+`(broadcastable<value>+) -> value`
 
 Sum of two or more values.
 
@@ -534,7 +534,7 @@ Rounds a number up to the next largest integer, or with a step to the least mult
 
 ### chop
 
-MathJSON `Chop` · `(x: T, tolerance: real<0..>?) -> T where T: number`
+MathJSON `Chop` · `(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number`
 
 - `x` — The number, or a collection of numbers, whose tiny parts are set to zero; the real and imaginary parts of a complex number are chopped separately. Sample: `3 + 1e-15i`.
 - `tolerance` — The largest magnitude that is set to zero; by default the tolerance of the engine, 1e-10. Sample: `0.01`.
@@ -612,7 +612,7 @@ complexRoots(8, 3)
 
 ### conjugate
 
-MathJSON `Conjugate` · `(T) -> T where T: number`
+MathJSON `Conjugate` · `(broadcastable<T>) -> T where T: number`
 
 - argument 1 — The number, or a collection of numbers. Sample: `3 + 4i`.
 
@@ -780,7 +780,7 @@ MathJSON `Exp` · `(broadcastable<number>) -> number`
 
 - argument 1 — The exponent; a collection is mapped element by element. Sample: `1`.
 
-Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M (which is not currently implemented).
+Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M, which is `matrixExp`.
 
 ```epsil
 [exp(1), exp(ln(x)), N(exp(2))]
@@ -1536,7 +1536,7 @@ real(3 + 4i)
 
 ### remainder
 
-MathJSON `Remainder` · `(T, T) -> T where T: number`
+MathJSON `Remainder` · `(broadcastable<T>, broadcastable<T>) -> T where T: number`
 
 - argument 1 — The dividend. Sample: `7`.
 - argument 2 — The divisor; a divisor of 0 gives NaN. Sample: `3`.

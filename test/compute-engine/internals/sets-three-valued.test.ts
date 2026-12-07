@@ -116,15 +116,15 @@ describe('SetMinus(CC, Interval(Open(-oo), 0)) round trip (gamma/37a95a shape)',
     const ce = freshEngine();
     ce.pushScope();
     expect(ce.assume(ce.expr(['Element', 'z', CC_MINUS_RAY]))).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'z', CC_MINUS_RAY]))).toBe(true);
+    expect(ce.verify(ce.expr(['Element', 'z', CC_MINUS_RAY])).value).toBe(true);
     // The decomposed exclusion verifies too
-    expect(ce.verify(ce.expr(['NotElement', 'z', NEGATIVE_RAY]))).toBe(true);
+    expect(ce.verify(ce.expr(['NotElement', 'z', NEGATIVE_RAY])).value).toBe(true);
     ce.popScope();
   });
 
   it('is undefined without the assumption (not false)', () => {
     const ce = freshEngine();
-    expect(ce.verify(ce.expr(['Element', 'z', CC_MINUS_RAY]))).toBeUndefined();
+    expect(ce.verify(ce.expr(['Element', 'z', CC_MINUS_RAY])).value).toBeUndefined();
   });
 
   it('decides concrete members of the SetMinus', () => {
@@ -145,7 +145,7 @@ describe('SetMinus(CC, Interval(Open(-oo), 0)) round trip (gamma/37a95a shape)',
         ce.expr(['NotElement', 'z', NEGATIVE_RAY], { canonical: false })
       )
     ).toBe('ok');
-    expect(ce.verify(ce.expr(['NotElement', 'z', NEGATIVE_RAY]))).toBe(true);
+    expect(ce.verify(ce.expr(['NotElement', 'z', NEGATIVE_RAY])).value).toBe(true);
     ce.popScope();
   });
 });
@@ -169,11 +169,11 @@ describe('finite Set contains', () => {
     const ce = freshEngine();
     ce.pushScope();
     expect(ce.assume(ce.expr(['Element', 'omega', ['Set', -1, 1]]))).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'omega', ['Set', -1, 1]]))).toBe(true);
+    expect(ce.verify(ce.expr(['Element', 'omega', ['Set', -1, 1]])).value).toBe(true);
     ce.popScope();
     // ...and is undefined again outside the scope
     expect(
-      ce.verify(ce.expr(['Element', 'omega', ['Set', -1, 1]]))
+      ce.verify(ce.expr(['Element', 'omega', ['Set', -1, 1]])).value
     ).toBeUndefined();
   });
 
@@ -248,7 +248,7 @@ describe('Union contains (Kleene OR)', () => {
     const ce = freshEngine();
     ce.pushScope();
     expect(ce.assume(ce.expr(['Element', 'z', EXTENDED_CC]))).toBe('ok');
-    expect(ce.verify(ce.expr(['Element', 'z', EXTENDED_CC]))).toBe(true);
+    expect(ce.verify(ce.expr(['Element', 'z', EXTENDED_CC])).value).toBe(true);
     ce.popScope();
   });
 });
@@ -282,11 +282,11 @@ describe('compound-subject membership facts', () => {
       ce.assume(ce.expr(['NotElement', subject, 'NonPositiveIntegers']))
     ).toBe('ok');
     expect(
-      ce.verify(ce.expr(['NotElement', subject, 'NonPositiveIntegers']))
+      ce.verify(ce.expr(['NotElement', subject, 'NonPositiveIntegers'])).value
     ).toBe(true);
     ce.popScope();
     expect(
-      ce.verify(ce.expr(['NotElement', subject, 'NonPositiveIntegers']))
+      ce.verify(ce.expr(['NotElement', subject, 'NonPositiveIntegers'])).value
     ).toBeUndefined();
   });
 });

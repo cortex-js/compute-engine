@@ -58,7 +58,7 @@ let x = 5                 // mutable declaration
 const tau = 6.28          // immutable; reassigning yields an Error value
 x = x + 3                 // assignment: a bare `=` assigns only as a STATEMENT
 f(x) = x^2                // function definition, math style
-let square = x => x^2    // anonymous function ("=>" is the lambda arrow)
+let square = x => x^2    // function literal ("=>" is its arrow)
 cube : (x: number) -> number = x^3   // a named function-type annotation binds x
 function g(n) {           // function definition, block style
   let t = n + 1           // blocks are lexically scoped
@@ -66,6 +66,7 @@ function g(n) {           // function definition, block style
 }
 hold h(e) = head(e)       // hold: arguments arrive UNEVALUATED (h(x + 1) ➔ Add)
 hold mySum(body, bind i, n) = sum(body, (i, 1, n))  // bind: a bound-variable slot; mySum(k^2, k, 3) ➔ 14
+p(hold e, n) = [head(e), n]  // hold marker: only e is held, n is evaluated and type-checked; p(x + 1, 1 + 1) ➔ [Add, 2]
 function op(a, b) commutative associative -> number { a + b }  // algebraic words in the specifier slot
 /// A doc comment right before a definition is its description (About, hover)
 let parity = "even" if x % 2 == 0 else "odd"  // conditional expression; if is also an expression: if c { a } else { b }
@@ -90,6 +91,12 @@ g(x) + f(2)
   have the shorthand `d.key`. Tuples index like lists (`p[1]` is the first
   component); a matrix (list of lists)
   indexes as `m[2, 1]` or `m[2][1]`.
+- **Objects**: every value above is immutable. A type declared
+  `object{…}` (`type Account = object{owner: string, balance: real}`, then
+  `let a = Account(owner: "Ada", balance: 10)`) has fields that are
+  assigned in place (`a.balance = a.balance + 5`, not `+=`); every name that
+  holds the object sees the change, and `==` is identity. A field of a
+  record cannot be assigned (`immutable-value-assignment`).
 - **Spread**: in a call argument list, `...t` splices a **tuple**'s elements
   in as positional arguments (`f(...p)`, `max(...t)`, `g(1, ...p, ...q)`).
   Tuples only — spreading a list is an `incompatible-type` error — and `...`
@@ -131,12 +138,13 @@ actually happens → write instead:**
 | `cond ? a : b` | Parse diagnostic | `a if cond else b`, or `if cond { a } else { b }` — both are expressions |
 | `elif` | Parse diagnostic | `else if` |
 | `return` | Reserved word, **not implemented** | A block's value is its last expression |
-| `break` / `continue` | Work as expected inside a `while`/`for` body; the loop context resets at every function and lambda boundary | *(nothing to change)* |
+| `break` / `continue` | Work as expected inside a `while`/`for` body; the loop context resets at every function and function literal boundary | *(nothing to change)* |
 | `print(x)` | Inert unknown call; nothing prints | The program's value is its **last statement** |
 | `len(xs)` | Inert + did-you-mean | `length(xs)` |
 | `s[0]` / `len(s)` on a string | Works — a string is a collection of its characters (grapheme clusters), 1-based | `s[1]`, `length(s)` |
 | `"a" + "b"` | Error values inside an `Add` | `"\(a) and \(b)"` interpolation, or `join(a, b)` |
 | `xs[2] = 9` | Works, as a rebinding: `xs = replaceAt(xs, 2, 9)`. Collections are immutable values, so another name that holds the old list keeps it | *(nothing to change)* |
+| `d["k"] = 9` | Works, as a rebinding: `d = replaceAt(d, "k", 9)` adds the entry or replaces its value. Each write copies the dictionary | *(nothing to change)* |
 | A buffer written in place (`bytearray`, a NumPy array) | A list is rebuilt at each element write | An array: `let a = arrayFrom(repeat(0, n), "integer<0..255>")`, then `a[i] = v` stores in place, and every name that holds `a` sees it. Not a collection: `sum(listFrom(a))` ([Arrays](/epsil/evaluation/#arrays)) |
 | `and` / `or` / `not` | Parse diagnostics (reserved words) | `&&`, `\|\|`, `!` |
 | `x**0.5` habits: `x^1/2` | Parses as `(x^1)/2` — precedence, not a root | `sqrt(x)` or `x^(1/2)` |
@@ -170,12 +178,12 @@ functions, and a hand-written loop for one of them is longer and slower.
    broadcasts, evaluate it on a short list.
 3. **A pipeline**: `map(f, xs)` and `filter(xs, pred)` (note the argument
    order of each), `count`, `fold`, `reduce`, chained with `|>`. A pipe stage
-   that is a one-parameter lambda takes the whole list or range, and its body
+   that is a one-parameter function literal takes the whole list or range, and its body
    maps where its operators broadcast, so it needs no `map`:
-   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A lambda whose parameter is
+   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A function literal whose parameter is
    declared `broadcastable<number>` is applied to each element. In an
    operator-written stage (`_^2`, `_ + 1`) `_` is the parameter of that
-   lambda; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
+   function literal; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
    value.
 4. **A loop**, for an effect (a `print`, a write to an array) or for a state
    whose next value depends on the previous one and whose number of turns is
@@ -414,8 +422,9 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   — except for a `hold` function (`hold f(e) = …`), which receives the
   expression as written and evaluates it wherever the body reads it
   (call-by-name: `hold twice(e) = e + e` evaluates `e` twice; `let v = e`
-  once). Every parameter of a hold function is held; there is no
-  per-parameter form.
+  once). The prefix holds every parameter; a `hold` marker on a parameter
+  (`f(hold e, n) = …`) holds only that one, and the other arguments are
+  evaluated and type-checked as in an ordinary function.
 - **Binder variables stay symbolic**: `D(expr, x)` and `integrate(expr, x)`
   treat `x` symbolically even if `x` has an assigned value; the *result*
   then evaluates with the value. So `let x = 2` followed by

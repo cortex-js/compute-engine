@@ -178,7 +178,8 @@ function canonicalShortCircuit(
         args,
         opDef.signature.type,
         false,
-        // `broadcastable: true` — every position threads element-wise.
+        // Every parameter is `broadcastable<T>`: every position threads
+        // element-wise.
         true,
         (i) => opDef.stripsMissingAt(i)
       );
@@ -950,6 +951,27 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       if (s === 'False') return ce.Zero;
       return undefined;
     },
+  },
+
+  // Mathematica: `TrueQ`
+  IsTrue: {
+    examples: ['IsTrue(1 + 1 == 2)', 'IsTrue(x == 0)'],
+    description: [
+      'Return True if the argument evaluates to True, and False otherwise.',
+      'A test that is neither True nor False, such as `x == 0` for an `x` with no value, gives False, so `Filter(xs, t => Not(IsTrue(t == 0)))` keeps every element that is not known to be 0.',
+      'For "not known to be false", write `Not(IsTrue(Not(p)))`.',
+    ],
+    signature: '(any) -> boolean',
+    parameters: [
+      {
+        description: 'The test, evaluated first.',
+        sample: 'x == 0',
+      },
+    ],
+    // An absent argument is not `True`: `IsTrue(Missing)` is `False`.
+    missingBehavior: 'handle',
+    evaluate: ([p], { engine: ce }) =>
+      p !== undefined && sym(p) === 'True' ? ce.True : ce.False,
   },
 };
 

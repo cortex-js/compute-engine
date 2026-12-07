@@ -91,7 +91,7 @@ describe('Program uses one sequence on every execution route', () => {
     const result = executeEpsil(ce, 'function k(xs){h(xs)}; function h(xs){mean(xs)}; k([1,2,3])');
     expect(result.value.json).toBe(2);
     expect(result.diagnostics).toEqual([]);
-    expect(ce.symbol('k').type.toString()).toBe('(xs: collection<number> | value) -> number');
+    expect(ce.symbol('k').type.toString()).toBe('(xs: collection<number> | collection<tuple> | value) -> number');
   });
 
   test('a function body retains a named call through a valueless Program alias', () => {

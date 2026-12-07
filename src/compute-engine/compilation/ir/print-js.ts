@@ -470,6 +470,14 @@ export const JS: Syntax = deepFreeze({
     'rows.join': '[...$0, ...$1]',
     'mdet': '_SYS.matrixDeterminant($0, $1)',
     'minverse': '_SYS.matrixInverse($0)',
+    'transform.nonempty': { text: '_nonempty($0)', helpers: ['_nonempty'] },
+    'transform.order': { text: '_order($0, $1)', helpers: ['_order'] },
+    'mexp': '_SYS.matrixExp($0)',
+    'mexp.complex': '_SYS.complexMatrixExp($0)',
+    'fft': '_SYS.fourier($0, $1, $2)',
+    'fft.complex': '_SYS.complexFourier($0, $1, $2)',
+    'fft2': '_SYS.fourier2($0, $1, $2)',
+    'fft2.complex': '_SYS.complexFourier2($0, $1, $2)',
     'mpower': '_SYS.matrixPower($0, $1)',
     // Of a matrix of the lane `rows`, of the order `rows.order`.
     'rows.inverse': '_SYS.matrixInverse($0, $1)',
@@ -642,6 +650,8 @@ export const JS: Syntax = deepFreeze({
     // The order of the matrix of `Determinant`, `Inverse` and
     // `MatrixPower`: the interpreter's value of another is the error
     // `expected-square-matrix`.
+    _nonempty:
+      'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
     _order:
       'const _order = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: a matrix of ${a} rows and ${b} columns`); return a; };',
     // `At(At(g, i), j)` of a list of rows whose lengths can differ: NaN
@@ -1259,7 +1269,7 @@ function arrayMaker(
     const r = call._withSameBinding([source, ...type]).evaluate();
     if (!isMutableArray(r))
       throw new Error(
-        `ArrayFrom of compiled code gives ${r.toString()}, not an array`
+        `\`ArrayFrom\` of compiled code gives ${r.toString()}, not an array`
       );
     return r;
   };
@@ -1424,7 +1434,7 @@ function hostCaller(
       if (isSymbol(value, 'True')) return true;
       if (isSymbol(value, 'False')) return false;
       throw new TypeError(
-        `The function "${h.name}" of the host gives ${value.toString()}, ` +
+        `The function \`${h.name}\` of the host gives ${value.toString()}, ` +
           `not a boolean.`
       );
     }
@@ -1468,7 +1478,7 @@ export function readAssigned(
   | (number | boolean)[][] {
   const v = x.definition.value;
   if (x.array !== undefined) {
-    arrayEntryCheck(ce, x.array, `The variable "${x.name}"`)(v);
+    arrayEntryCheck(ce, x.array, `The variable \`${x.name}\``)(v);
     if (fetch) syncArray(v);
     return v!;
   }
@@ -1513,7 +1523,7 @@ export function readAssigned(
       ? 'list of values'
       : 'value';
   throw new TypeError(
-    `The variable "${x.name}" that the compiled function assigns holds ` +
+    `The variable \`${x.name}\` that the compiled function assigns holds ` +
       `${v === undefined ? 'no value' : v.toString()}, not a ` +
       `${what} of the lane ${x.lane}.`
   );

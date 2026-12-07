@@ -147,6 +147,11 @@ import {
   orthogonalPolynomialComplex,
   type OrthogonalPolynomial,
 } from '../numerics/orthogonal-polynomials.js';
+import {
+  SPHERICAL_HARMONIC_Y,
+  associatedLegendreType,
+  evaluateAssociatedLegendre,
+} from './spherical-harmonics.js';
 
 /**
  * Tier-2 numeric kernels for special functions (ROADMAP item 4).
@@ -221,6 +226,22 @@ const ELLIPTIC_E_DOMAIN: RealDomain = {
   poles: [],
   poleType: 'number',
 };
+
+/**
+ * `F(φ|0) = E(φ|0) = φ` (DLMF 19.6.1: the integrands are 1), for every φ
+ * including the infinities and a symbol. A float `0.0` parameter answers only
+ * an infinite amplitude, which the numeric kernels do not reach; a finite
+ * float amplitude takes the kernels.
+ */
+function incompleteAtZeroParameter(
+  phi: Expression,
+  m: Expression,
+  numericApproximation: boolean
+): Expression | undefined {
+  if (!isNumber(m) || m.isComplex || !m.isSame(0)) return undefined;
+  if (!m.isExact && phi.isFinite !== false) return undefined;
+  return numericApproximation ? phi.N() : phi;
+}
 
 /**
  * What a head whose limits at infinity depend on its other parameters does
@@ -664,6 +685,12 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           const [phi, m] = ops;
           if (isNumber(phi) && !phi.isComplex && phi.isSame(0))
             return engine.Zero;
+          const atZero = incompleteAtZeroParameter(
+            phi,
+            m,
+            !!numericApproximation
+          );
+          if (atZero !== undefined) return atZero;
           const held = symbolicAtInfinity(ops);
           if (held !== undefined) return held ?? undefined;
           return shouldNumericize(numericApproximation, phi, m)
@@ -741,6 +768,12 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         // F(0|m) = 0 exactly
         if (isNumber(phi) && !phi.isComplex && phi.isSame(0))
           return engine.Zero;
+        const atZero = incompleteAtZeroParameter(
+          phi,
+          m,
+          !!numericApproximation
+        );
+        if (atZero !== undefined) return atZero;
         const held = symbolicAtInfinity([phi, m]);
         if (held !== undefined) return held ?? undefined;
         return shouldNumericize(numericApproximation, phi, m)
@@ -1818,11 +1851,15 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
     LegendreP: orthogonalPolynomialDefinition(
       'LegendreP',
       'Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. ' +
-        'P₋ₙ = Pₙ₋₁.',
+        'P₋ₙ = Pₙ₋₁. With three arguments, the associated Legendre function ' +
+        'Pₙᵐ(x) = (−1)ᵐ (1 − x²)^(m/2) dᵐPₙ(x)/dxᵐ of an integer order m, with the Condon–Shortley phase ' +
+        "(Mathematica's LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), " +
+        'Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and Pₙᵐ = 0 for m > n.',
       'Q215405',
       'The degree n; a negative degree gives P₋ₙ = Pₙ₋₁. A non-integer degree stays unevaluated.',
-      ['LegendreP(2, x)']
+      ['LegendreP(2, x)', 'LegendreP(2, 1, x)', 'LegendreP(2, 1, 0.5)']
     ),
+    SphericalHarmonicY: SPHERICAL_HARMONIC_Y,
     HermiteH: orthogonalPolynomialDefinition(
       'HermiteH',
       "Hermite polynomial Hₙ(x) of the physicists' convention, with H₀ = 1, H₁ = 2x and Hₙ₊₁ = 2x Hₙ − 2n Hₙ₋₁. " +
@@ -1869,7 +1906,7 @@ function orthogonalPolynomialDefinition(
   degreeDescription: string,
   examples: string[]
 ): OperatorDefinition {
-  const generalized = kind === 'LaguerreL';
+  const generalized = kind === 'LaguerreL' || kind === 'LegendreP';
   const xDescription =
     'The point; a number gives the value, a symbol or an expression the expanded polynomial in it.';
   return {
@@ -1886,7 +1923,9 @@ function orthogonalPolynomialDefinition(
           { description: degreeDescription, sample: '3' },
           {
             description:
-              'With two arguments, the point x; with three, the parameter a of the generalized polynomial Lₙ⁽ᵃ⁾.',
+              kind === 'LegendreP'
+                ? 'With two arguments, the point x; with three, the order m of the associated Legendre function Pₙᵐ, an integer.'
+                : 'With two arguments, the point x; with three, the parameter a of the generalized polynomial Lₙ⁽ᵃ⁾.',
             sample: '1/2',
           },
           { description: xDescription, sample: '1/2' },
@@ -1900,11 +1939,16 @@ function orthogonalPolynomialDefinition(
       ? ['reject', 'propagate', 'propagate']
       : ['reject', 'propagate'],
     type: (ops, context) =>
-      BoxedType.forResult(
-        numericTypeHandlerOnTypes(ops),
-        context.engine._typeResolver
-      ),
-    evaluate: guardDigitsN((ops, { numericApproximation, engine: ce }) => {
+      kind === 'LegendreP' && ops.length === 3
+        ? associatedLegendreType(ops, context)
+        : BoxedType.forResult(
+            numericTypeHandlerOnTypes(ops),
+            context.engine._typeResolver
+          ),
+    evaluate: guardDigitsN((ops, options) => {
+      if (kind === 'LegendreP' && ops.length === 3)
+        return evaluateAssociatedLegendre(ops, options);
+      const { numericApproximation, engine: ce } = options;
       const n = ops[0];
       const x = ops[ops.length - 1];
       const a = ops.length === 3 ? ops[1] : undefined;
@@ -2058,7 +2102,8 @@ function orthogonalPolynomialDefinition(
  *   Li₁(z)  = −ln(1 − z)
  *   Li₀(z)  = z/(1 − z)
  *   Li₋₁(z) = z/(1 − z)²
- *   Liₛ(1)  = ζ(s)             (any s ≠ 1, cortex-js/compute-engine#340)
+ *   Liₛ(1)  = ζ(s)             (Re s > 1; ~∞ for Re s < 1; unevaluated on
+ *                                  Re s = 1, s ≠ 1, where it has no value)
  *   Liₛ(−1) = (2^{1−s} − 1) ζ(s)   (any s with |s − 1| ≥ 1e−6, the
  *                                  Dirichlet eta identity)
  *   Li₋ₙ(z) = z·Σₖ A(n,k) zᵏ / (1 − z)ⁿ⁺¹   (2 ≤ n ≤ 12, a number z ≠ 1;
@@ -2095,15 +2140,25 @@ function polylogReduce(
       engine.function('Power', [oneMinusZ(), engine.number(2)]),
     ]);
 
-  // z = 1, any remaining order: Liₛ(1) = ζ(s) (cortex-js/compute-engine#340)
-  // — the Hurwitz-zeta continuation's OWN point value at z = 1 (mpmath and
-  // Wolfram's `PolyLog[s,1] = Zeta[s]`), distinct from — and, for a
-  // non-positive integer s, discontinuous with — the z → 1 boundary limit
-  // of a FIXED order's rational closed form; the sInt ∈ {−1, 0, 1} forms
-  // above already answer that limit (a pole) unconditionally on z, ahead
-  // of this branch.
-  if (isNumber(z) && !z.isComplex && z.isSame(1))
-    return engine.function('Zeta', [s]);
+  // z = 1: Liₛ(1) = ζ(s) for Re s > 1. Below it Liₛ(z) ~ Γ(1 − s)(−ln z)ˢ⁻¹
+  // as z → 1 diverges for Re s < 1, so a number order with Re s < 1 is a
+  // complex infinity, as the orders 1, 0 and −1 are above. On Re s = 1,
+  // s ≠ 1, that term has the modulus |Γ(1 − s)| and no limit: the value is
+  // bounded and does not exist, so the call stays unevaluated. So does an
+  // order whose real part is not known to exceed 1.
+  if (isNumber(z) && !z.isComplex && z.isSame(1)) {
+    if (isNumber(s)) {
+      // A real order is compared exactly: `s.re` is a double, which is 1 for
+      // an exact order within one rounding step of 1.
+      const [above, below] =
+        s.im === 0
+          ? [s.isGreater(1) === true, s.isLess(1) === true]
+          : [s.re > 1, s.re < 1];
+      if (above) return engine.function('Zeta', [s]);
+      return below ? engine.ComplexInfinity : undefined;
+    }
+    return s.isGreater(1) === true ? engine.function('Zeta', [s]) : undefined;
+  }
 
   // z = −1, any remaining order: the Dirichlet eta identity
   // Liₛ(−1) = (2^{1−s} − 1) ζ(s) = −η(s), valid for every s (not only an
@@ -2154,7 +2209,7 @@ function polylogReduce(
   }
 
   // A negative integer order −n, 2 ≤ n ≤ EULERIAN_MAX_ORDER, and a number
-  // z (z = 1 took the ζ point value above): the rational closed form
+  // z (z = 1 took its own value above): the rational closed form
   //   Li₋ₙ(z) = z·Σₖ A(n,k) zᵏ / (1 − z)ⁿ⁺¹,
   // with the Eulerian numbers A(n,k) (`eulerianRow`). An exact z gives an
   // exact value (`PolyLog(-2, 1/2)` is 6). A symbolic z stays symbolic

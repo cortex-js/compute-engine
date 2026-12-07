@@ -13,6 +13,10 @@ export const STATEMENT_ROLE: OperandRole = Object.freeze({
   kind: 'statement',
 });
 
+/** An operand that is canonicalized and not evaluated: the `evaluate` handler
+ * of an operator that is not lazy receives it as an expression. */
+export const HELD_ROLE: OperandRole = Object.freeze({ kind: 'held' });
+
 /** An operand of a lazy operator that is kept as written. */
 export const RAW_ROLE: OperandRole = Object.freeze({ kind: 'raw' });
 

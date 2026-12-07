@@ -59,7 +59,7 @@ describe('issue #420: prime on a compound operand', () => {
 
   test('a single-group base stays bare', () => {
     expect(latex(['Prime', ['Sqrt', 'x']])).toBe('\\sqrt{x}^{\\prime}');
-    expect(latex(['Prime', ['Abs', 'x']])).toBe('\\vert x\\vert^{\\prime}');
+    expect(latex(['Prime', ['Abs', 'x']])).toBe('\\left|x\\right|^{\\prime}');
     expect(latex(['Prime', ['Delimiter', ['Add', 'x', 1]]])).toBe(
       '(x+1)^{\\prime}'
     );
@@ -130,7 +130,8 @@ describe('issue #420: signed-set superscripts on the \\mathbb spelling', () => {
 
   test('a non-set base is untouched', () => {
     expect(ce.parse('x^-').json).toEqual(['Superminus', 'x']);
-    expect(ce.parse('A^*').json).toEqual(['Superstar', 'A']);
+    // `A^*` is the conjugate transpose, as `A^\\ast` is (CE-2512).
+    expect(ce.parse('A^*').json).toEqual(['ConjugateTranspose', 'A']);
     // A symbol named like an inherited object property is not a set.
     expect(ce.parse('\\operatorname{constructor}^-').json).toEqual([
       'Superminus',

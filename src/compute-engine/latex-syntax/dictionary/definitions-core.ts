@@ -5,6 +5,7 @@ import {
 import {
   isNumberExpression,
   machineValue,
+  matchesNumber,
   mapArgs,
   operand,
   nops,
@@ -62,6 +63,67 @@ const NEGATIVE_SET_MODIFIER: Record<string, string> = {
   Integers: 'NegativeIntegers',
   RealNumbers: 'NegativeNumbers',
 };
+
+/** Base number-set symbols. A `+`/`-`/`*` superscript on one of these is a
+ * signed-set modifier, not a matrix operation (see the `PseudoInverse`
+ * postfix and the `^*` postfix). Includes the parsed names for `\Z`, `\N`,
+ * `\Q`, `\R`, `\C` and their extended/derived variants. */
+export const KNOWN_SET_SYMBOLS = new Set<string>([
+  'Integers',
+  'RationalNumbers',
+  'RealNumbers',
+  'ComplexNumbers',
+  'NonNegativeIntegers', // \N
+  'AlgebraicNumbers',
+  'TranscendentalNumbers',
+  'ImaginaryNumbers',
+  'ExtendedRealNumbers',
+  'ExtendedIntegers',
+  'ExtendedRationalNumbers',
+  'ExtendedComplexNumbers',
+]);
+
+/** Operators whose value is a set: a `*` superscript on one is a modifier
+ * of the set, not a conjugate transpose. */
+const SET_OPERATORS = new Set<string>([
+  'QuotientRing',
+  'Union',
+  'Intersection',
+  'SetMinus',
+  'Complement',
+  'CartesianProduct',
+  'Set',
+]);
+
+/** Number sets with a sign (`\mathbb{R}_{\geq0}`), also sets for the `^*`
+ * postfix. */
+const SIGNED_SET_SYMBOLS = new Set<string>([
+  'PositiveIntegers',
+  'NegativeIntegers',
+  'NonPositiveIntegers',
+  'PositiveNumbers',
+  'NegativeNumbers',
+  'NonNegativeNumbers',
+  'NonPositiveNumbers',
+]);
+
+/** Is the operand of a `*` superscript a set: a number-set symbol, a
+ * blackboard-bold letter, a number set with a subscript, or an operation on
+ * sets, possibly in parentheses? */
+export function isSetOperand(x: MathJsonExpression): boolean {
+  while (operator(x) === 'Delimiter' && nops(x) === 1) x = operand(x, 1)!;
+  const name = symbol(x);
+  // A blackboard-bold letter is a set (`\mathbb{K}^*`, `\mathbb{F}_q^*`)
+  if (name !== null)
+    return (
+      KNOWN_SET_SYMBOLS.has(name) ||
+      SIGNED_SET_SYMBOLS.has(name) ||
+      name.includes('_doublestruck')
+    );
+  // `\mathbb{Z}_n`, the spelling of `QuotientRing(Integers, n)`
+  if (operator(x) === 'Subscript') return isSetOperand(operand(x, 1)!);
+  return SET_OPERATORS.has(operator(x));
+}
 
 // ---------------------------------------------------------------------------
 // Component-access member-name table (C2)
@@ -1856,6 +1918,9 @@ const LIST_LITERAL_OPERATORS = new Set(['List', 'Range', 'Linspace']);
  * `latexSerializeOptions()`). Without it (the
  * `LatexSyntax` class used alone, with no types), a tuple with a list literal
  * operand gets the `\operatorname{Tuple}` spelling.
+ *
+ * The option `tupleStyle: 'parentheses'` always uses the parenthesized list,
+ * for a display that is not parsed back.
  */
 function serializeTuple(
   serializer: Serializer,
@@ -1863,9 +1928,12 @@ function serializeTuple(
 ): string {
   const body = serializeOps(',')(serializer, expr);
   const ops = operands(expr);
+  // With `tupleStyle: 'parentheses'`, the caller accepts that the LaTeX can
+  // parse back as a `PointList`.
   const readsAsPointList =
-    serializer.options.readsAsPointList?.(ops) ??
-    ops.some((x) => LIST_LITERAL_OPERATORS.has(operator(x)));
+    serializer.options.tupleStyle !== 'parentheses' &&
+    (serializer.options.readsAsPointList?.(ops) ??
+      ops.some((x) => LIST_LITERAL_OPERATORS.has(operator(x))));
   if (readsAsPointList) return joinLatex(['\\operatorname{Tuple}(', body, ')']);
   // Do not pass an empty segment to `joinLatex`: it reads the empty string as
   // text that starts with a letter, and puts a space after a body that ends in
@@ -2611,6 +2679,8 @@ export const DEFINITIONS_CORE: LatexDictionary = [
 
   // The mathtools package includes several synonmyms for \colonequals. The
   // preferred one as of summer 2022 is `\coloneq` (see § 3.7.3 https://ctan.math.illinois.edu/macros/latex/contrib/mathtools/mathtools.pdf)
+  // An assignment is written `\coloneqq`, the form most writers use
+  // (CE-2512 C6). `\coloneq` is still read.
   {
     name: 'Assign',
     latexTrigger: '\\coloneq',
@@ -2631,13 +2701,13 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             args.map((x) => serializer.serialize(x)).join(', '),
             serializer.options.applyFunctionStyle(expr, serializer.level)
           ),
-          '\\coloneq',
+          '\\coloneqq',
           serializer.serialize(body),
         ]);
       }
       return joinLatex([
         serializer.serialize(id),
-        '\\coloneq',
+        '\\coloneqq',
         serializer.serialize(operand(expr, 2)),
       ]);
     },
@@ -3678,7 +3748,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             serializer.serialize(name),
             '\\colon',
             typeText,
-            '\\coloneq',
+            '\\coloneqq',
             serializer.serialize(value),
           ]);
         } else if (typeText) {
@@ -3688,7 +3758,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
             '\\colon',
             typeText,
             ...(assigns
-              ? ['\\coloneq', serializer.serialize(operand(next, 2))]
+              ? ['\\coloneqq', serializer.serialize(operand(next, 2))]
               : []),
           ]);
         } else if (assigns) latex = serializer.serialize(next);
@@ -4048,9 +4118,19 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       if (isKeywordText(textContent)) textContent = '{}' + textContent;
       parts.push('\\text{' + textContent + '}');
 
-      // Math args after the text run
-      for (let i = lastStr + 1; i < args.length; i++)
-        parts.push(serializer.serialize(args[i]));
+      // Math args after the text run. A capitalized word followed by `(`
+      // would read back as a call (`\text{Set}(1,2)` is `Set(1, 2)`): a thin
+      // space keeps the text reading.
+      for (let i = lastStr + 1; i < args.length; i++) {
+        const latex = serializer.serialize(args[i]);
+        if (
+          i === lastStr + 1 &&
+          /^[A-Z][a-zA-Z0-9]*$/.test(textContent) &&
+          /^(\(|\\left\()/.test(latex)
+        )
+          parts.push('\\,');
+        parts.push(latex);
+      }
 
       return joinLatex(parts);
     },
@@ -4063,7 +4143,61 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     // by the generated prefix/infix keyword entries (see `keywordEntries()`),
     // which are tried before this `expression`-kind entry. Non-keyword
     // `\text{…}` content falls through to here and parses as a text run.
-    parse: (parser: Parser) => parseTextRun(parser),
+    //
+    // A word that starts with an uppercase letter and is followed by `(` is
+    // the name of a function, as with `\operatorname`: `\text{Var}(X)` reads
+    // as `\operatorname{Var}(X)` does, because this entry declines and the
+    // function path of the parser reads it. A lowercase word is prose
+    // (`\text{when}(x>0)`) and stays text.
+    // A keyword (`\text{if}(x)`) and a word declared as a value that is not a
+    // function stay text. So does a word that a dictionary entry reads in its
+    // own way (`\operatorname{sin}(x)` is `Sin(x)`, `\operatorname{var}(X)` is
+    // `Variance(X)`): this entry cannot hand the word to that entry, and the
+    // bare name would be another function. A word that names a library
+    // operator (`\text{If}(x>0)`, `\text{Hold}(x)`) stays text, and so does a
+    // word separated from `(` by a written space (`\text{Speed}\ (\mathrm{m/s})`,
+    // `\text{Area}~(…)`). A limitation: the non-canonical
+    // `InvisibleOperator("'Foo'", Delimiter(x))` is written `\text{Foo}(x)`,
+    // which reads back as a call of `Foo`.
+    parse: (parser: Parser) => {
+      // The trigger is the one token `\text`.
+      const textStart = parser.index - 1;
+      const run = parseTextRun(parser);
+      const word = stringValue(run);
+      // A parser with no engine has no library to tell `\text{If}` from a
+      // function of the user's: the call reading needs a ComputeEngine.
+      if (
+        word === null ||
+        parser.options.isLibraryFunction === undefined ||
+        !/^[A-Z][a-zA-Z0-9]*$/.test(word) ||
+        isKeywordText(word) ||
+        parser._hasDictionaryName?.(word) !== false ||
+        parser.isLibraryFunction(word)
+      )
+        return run;
+      // The tokenizer reads a plain space, `\ ` and `~` as the same
+      // `<space>` token, so any space before `(` keeps the text reading
+      // (`\text{Speed}\ (\mathrm{m/s})`, and also `\text{Var} (X)`).
+      const start = parser.index;
+      const applied =
+        parser.match('(') || (parser.match('\\left') && parser.match('('));
+      parser.index = start;
+      if (!applied) return run;
+      const type = parser.resolveSymbol(word)?.type;
+      if (type !== undefined && !type.isUnknown && !type.matches('function'))
+        return run;
+      // The symbol scanner must read the same name (`\text{F{oo}}` is not a
+      // valid symbol), and the name must not be a MathJSON number
+      // (`Infinity`, `NaN`).
+      parser.index = textStart;
+      const scanned = parser.parseSymbol();
+      parser.index = start;
+      if (scanned !== word || matchesNumber(word)) return run;
+      // Decline: `parseFunction()` reads `\text{Word}` as the symbol `Word`
+      // (`\text` is a symbol prefix in `parse-symbol.ts`), as it reads
+      // `\operatorname{Word}`.
+      return null;
+    },
     serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
       const args = operands(expr);
       if (args.length === 0) return '\\text{}';
@@ -4226,10 +4360,30 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // own in `definitions-sets.ts`; this covers the spellings that do not,
       // such as the Unicode `ℕ^*`.
       if (lhs === 'NonNegativeIntegers') return 'PositiveIntegers';
-      return ['Superstar', lhs] as MathJsonExpression;
+      // On another set, `*` is a modifier of the set (`\mathbb{Z}^*`, the
+      // units, `(\mathbb{Z}/n\mathbb{Z})^*`). On any other operand, `A^*` is
+      // the conjugate transpose, as `A^\ast` and `A^\star` are; on a scalar
+      // it is the conjugate.
+      if (isSetOperand(lhs)) return ['Superstar', lhs] as MathJsonExpression;
+      return ['ConjugateTranspose', lhs] as MathJsonExpression;
     },
   },
-  // { name: 'Superstar', latexTrigger: ['^', '\\star'], kind: 'postfix' },
+  {
+    name: 'Superstar',
+    // `^*` reads back as `Superstar` only on a set (see the `^*` postfix
+    // above); on any other operand, the function call reads back as itself.
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const arg = operand(expr, 1);
+      if (
+        nops(expr) === 1 &&
+        arg !== null &&
+        isSetOperand(arg) &&
+        symbol(arg) !== 'NonNegativeIntegers'
+      )
+        return joinLatex([serializer.wrap(arg, 10000), '^*']);
+      return '\\operatorname{Superstar}' + serializer.wrapArguments(expr);
+    },
+  },
   {
     latexTrigger: ['_', '*'],
     kind: 'postfix',
@@ -4594,6 +4748,20 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // is self-delimiting, and the parser accepts it at every order
       // (`\frac{\mathrm{d}^n f}{\mathrm{d}x^n}`). The parser still accepts
       // the trailing spelling as input.
+      // A first derivative of an expression of several variables (`f(x, y)`,
+      // `x^2 y`) is a partial derivative, and is written with `\partial`.
+      // The parser reads `\frac{\partial f}{\partial x}` back to the same
+      // `D` as `\frac{\mathrm{d}f}{\mathrm{d}x}`. A higher order keeps
+      // `\mathrm{d}`: the parser reads `\partial^2` to a flat `D`, not to
+      // the nested form.
+      // A bare symbol (`\frac{\mathrm{d}y}{\mathrm{d}x}`) is a dependent
+      // variable, not an expression of several variables.
+      if (
+        order === 1 &&
+        symbol(bodyToSerialize) === null &&
+        hasOtherVariable(bodyToSerialize, dVariable)
+      )
+        return `\\frac{\\partial ${fnLatex}}{\\partial ${varLatex}}`;
       if (order === 1)
         return `\\frac{\\mathrm{d}${fnLatex}}{\\mathrm{d}${varLatex}}`;
       return `\\frac{\\mathrm{d}^{${order}}${fnLatex}}{\\mathrm{d}${varLatex}^{${order}}}`;
@@ -6741,8 +6909,8 @@ function elementAssignError(
  * The list and the positions of an element target: `L` and `[k]` for
  * `At(L, k)`, `M` and `[j, i]` for `At(M, j, i)` and for the nested
  * `At(At(M, j), i)`. Gives `null` when the target is not an `At`, when the
- * list is not a symbol, or when a position is a string: `ReplaceAt` refuses
- * a string position.
+ * list is not a symbol, or when a position is a string: the LaTeX syntax
+ * writes no entry of a dictionary (the Epsil `d["k"] = v` does).
  *
  * A subscript on a list (`n_{1}`, which reads as `At(n, 1)` when `n` is a
  * list) is the name `n_1` of a local in a block (Tycho row 410,
@@ -8121,7 +8289,7 @@ function serializeWhereBlock(
     items.push(
       joinLatex([
         serializer.serialize(name),
-        '\\coloneq',
+        '\\coloneqq',
         serializer.serialize(whereBindingValue(statement)),
       ])
     );
@@ -8795,6 +8963,14 @@ function parseAt(
     )
       return null;
 
+    // In the body of a reversed interval, a bracket followed by an infix
+    // operator is not an index: in `\rbrack a, b\lbrack\cup\rbrack a, b\lbrack`,
+    // `b\lbrack\cup\rbrack` is the end of one interval and the start of the
+    // next. Decline, so that the parser tries that reading. Anywhere else, a
+    // malformed index is read as an index with an error in it (`v[\cdot]`).
+    if (close.length > 0 && parser._atInfixInReversedInterval?.() === true)
+      return null;
+
     let rhs: MathJsonExpression | null = null;
     if (close.length === 0) {
       rhs = parser.parseGroup() ?? parser.parseExpression({ minPrec: 0 });
@@ -8912,6 +9088,77 @@ function derivativeVariables(
     return null;
   }
   return result;
+}
+
+/** Symbols that are constants, not variables, in a differentiand. */
+const DIFFERENTIAND_CONSTANTS = new Set<string>([
+  'Pi',
+  'ExponentialE',
+  'ImaginaryUnit',
+  'GoldenRatio',
+  'EulerGamma',
+  'CatalanConstant',
+  'True',
+  'False',
+  'Nothing',
+  'Missing',
+  'Undefined',
+  'PositiveInfinity',
+  'NegativeInfinity',
+  'ComplexInfinity',
+  'NaN',
+]);
+
+/**
+ * Does `expr` have a symbol, other than the variable `v` and the constants,
+ * in an operand position? An operator name (`f` in `f(x, y)`) and the
+ * function of an inner derivative (`f` in `D(f, x)`) are not variables.
+ */
+function hasOtherVariable(
+  expr: MathJsonExpression,
+  v: MathJsonExpression
+): boolean {
+  const name = symbol(v);
+  if (name === null) return false;
+  const bound = new Set<string>();
+  const visit = (x: MathJsonExpression): boolean => {
+    const s = symbol(x);
+    if (s !== null)
+      return s !== name && !bound.has(s) && !DIFFERENTIAND_CONSTANTS.has(s);
+    const ops = operands(x) ?? [];
+    // The bound variables of a function literal, an integral, a sum or a
+    // product are not variables of the differentiand.
+    const h = operator(x);
+    if (
+      h === 'Function' ||
+      h === 'Integrate' ||
+      h === 'Sum' ||
+      h === 'Product'
+    ) {
+      const names = ops
+        .slice(1)
+        .map((op) => symbol(op) ?? symbol(operand(op, 1)))
+        .filter((n): n is string => n !== null && !bound.has(n));
+      for (const n of names) bound.add(n);
+      const result = ops[0] !== undefined && visit(ops[0]);
+      for (const n of names) bound.delete(n);
+      // The bounds of a `Limits` (`n` in `k = 1..n`) are outside the scope
+      if (result) return true;
+      return ops
+        .slice(1)
+        .some((op) => (operands(op) ?? []).slice(1).some(visit));
+    }
+    // In an inner derivative `D(f, x, y)`, a symbol `f` is the function, not
+    // a variable: read its variables, and its differentiand when it is not a
+    // symbol.
+    if (operator(x) === 'D')
+      return (
+        (symbol(ops[0]) === null && ops[0] !== undefined && visit(ops[0])) ||
+        ops.slice(1).some(visit)
+      );
+    return ops.some(visit);
+  };
+  return visit(expr);
 }
 
 /**

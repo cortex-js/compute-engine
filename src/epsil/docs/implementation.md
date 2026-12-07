@@ -308,7 +308,35 @@ When the budget expires the program stops: `result.value` is the
 See [Evaluation](/epsil/evaluation/#interruptibility) for the rest of the
 cancellation model. The option `timeLimitMs` does the same without the span:
 `executeEpsil(ce, source, { timeLimitMs: 500 })`. It bounds the whole run,
-beside `statementTimeLimitMs`, which bounds each statement.
+beside `statementTimeLimitMs`, which bounds each statement. The option
+`allocationLimit` bounds the number of elements that the collections made
+during the run may have in total; over it, the run ends the same way, with
+`Error(message, "allocation-limit")`.
+
+A host that runs a program it did not write (an answer check, a tool of an
+assistant) can keep the writes of the run in a scope of its own with the
+option `containWrites`. The program reads the names of the scopes around it,
+and a write to them is refused:
+
+```ts
+ce.pushScope();
+const result = executeEpsil(ce, source, { containWrites: true });
+ce.popScope();
+```
+
+With `let x = 1` in the global scope, `x = 3`, `x += 1` and
+`Evaluate(Parse("x := 3"))` each give the error value
+`["Error", ["ErrorCode", "write-outside-run", "x"]]` and change nothing, also
+when the write is in a function of an outer scope that the program calls. With
+`let L = [1, 2, 3]`, `L[1] = 9` is refused the same way. A closure made before
+the run that changes a local it keeps (a counter) is refused when the run calls
+it. A
+`type`, `protocol` or conformance statement is refused too, because it changes
+the types of the whole engine, and so is a store into a cell of an array or a
+field of an object that existed before the run (the payload is `array` or
+`object`). The program can declare its own names (`let x = 3` shadows the outer
+`x`) and change the arrays and objects that it makes. The option requires the
+`interpret` mode: with `compile` or `compile-only` it throws an `Error`.
 
 ### What a run reports
 
@@ -1184,6 +1212,10 @@ The options:
 - `parseLatex`: the LaTeX parser used for the `$…$` islands when the program
   is parsed to check the result. By default an island is kept as its text,
   which is enough to compare the two parses.
+- `typeNames`: the type names that the host declares, which an annotation may
+  name, as the option of the same name of `parseEpsil()`. Without them, an
+  annotation that names such a type (`let t: Timer = …`) is the error
+  `type-annotation-error`, and the program is not formatted.
 
 ```js
 formatEpsil("let   total=1+2", { cursor: 11 });
@@ -1211,7 +1243,8 @@ rewritten. The result otherwise has the shape of the result of `formatEpsil()`,
 `{ ok: false, diagnostics }`. The statements between `// epsil-format: off`
 and `// epsil-format: on` are left as written.
 
-The options are `margin` and `parseLatex`, as for `formatEpsil()`, and `ce`:
+The options are `margin`, `parseLatex` and `typeNames`, as for
+`formatEpsil()`, and `ce`:
 the engine whose library resolves the names of the program, as when it runs.
 Without `ce`, a call is not rewritten to a lowercase library name:
 `Length(xs)` stays, and `length(xs)` needs the engine to tell that it is the
@@ -1224,7 +1257,9 @@ default) also writes a loop that builds a list or counts as a comprehension or
 the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
 MathJSON, so the rule checks conditions instead (the body and the collection
 call only library functions without effect, the variable is written nowhere else) and the
-program must have no new static error. `epsilIdioms()` lists these rewrites
+program must have no new static error. That check knows the types of `ce`, not
+those of `typeNames`: a program whose annotations name a type of `typeNames`
+keeps its loops as written. `epsilIdioms()` lists these rewrites
 when `ce` is given.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
@@ -1414,7 +1449,7 @@ const c = 6.28
 A **named literal function-type annotation binds the initializer's
 parameters** (the "lambda lift" — see
 [Declarations](/epsil/declarations/#function-type-annotations-bind-their-parameter-names)):
-before lowering, the parser wraps a non-lambda initializer in a `Function`
+before lowering, the parser wraps an initializer that is not a function literal in a `Function`
 whose parameters come from the annotation, so the declared value is exactly
 what the explicit `=>` spelling produces:
 
@@ -1652,7 +1687,7 @@ gives `{"str": "oo"}`, and `f(-oo) = …` gives `{"str": "-oo"}`. The `Infinity`
 spelling is normalized to `oo` on the way in — `f(Infinity) = …` also lowers to
 `{"str": "oo"}` — so the two spellings produce the same clause.
 
-### Anonymous functions
+### Function literals
 
 ```epsil
 x => x + 1
@@ -1682,7 +1717,7 @@ f = x => x + 1
 ["Assign", "f", ["Function", ["Add", "x", 1], "x"]]
 ```
 
-A zero-parameter lambda is a `Function` with only a body:
+A zero-parameter function literal is a `Function` with only a body:
 
 ```epsil
 () => 42
@@ -1995,9 +2030,9 @@ for x in a in b { x }
 
 `break` and `continue` lower to the engine's `Break()` / `Continue()`
 primitives, and serialize back in that call form. The rule that a `break` may
-not cross a function or lambda boundary is not a style choice: the engine's
+not cross a function or function literal boundary is not a style choice: the engine's
 `Block` short-circuits on `Break`/`Continue` structurally, so a `Break`
-returned out of a lambda body would otherwise transfer control to whatever loop
+returned out of a function literal body would otherwise transfer control to whatever loop
 happened to be running. The engine's `Break(v)` — which makes the loop evaluate
 to `v` — has no Epsil spelling yet.
 

@@ -17,6 +17,10 @@ import {
 } from '../../common/type/subtype.js';
 import { factsOf } from '../../common/type/facts.js';
 import {
+  freeTypeVariables,
+  readTypeVariablesAsBounds,
+} from '../../common/type/instantiate.js';
+import {
   type AliasDescent,
   collectionElementType,
   isWildcardFunctionType,
@@ -242,8 +246,19 @@ function wideParameterArgument(type: Type): 'top' | 'collection' | undefined {
  * The deciding signature
  * is the declared one when there is one, the literal's own type otherwise
  * (a bare `function` declaration, whose literal infers `l: collection` from
- * a use such as `Length(l)`). A generic signature is not read here: its
- * instantiation types the call.
+ * a use such as `Length(l)`).
+ *
+ * A parameter of a generic signature is read at the bound of its type
+ * variable, and an unbounded variable as `unknown`, a wide type. A generic
+ * signature with a `broadcastable<T>` parameter does not bind whole: that
+ * parameter maps over a list, and the broadcast typing of the caller types
+ * the call. Any other generic signature binds whole, so the body describes
+ * the call: with `f` declared `(x: T) -> tuple<T, T> where T` and defined
+ * `x ↦ (x, x)`, `f(L)` with `L: list<list<real>>` is typed
+ * `tuple<list<list<real>>, list<list<real>>>`. The declared result,
+ * instantiated over the argument types, is not read: the body need not
+ * follow it, and with `(x: T, n: U) -> T where T, U` defined `x + n`, a list
+ * and a matrix give a matrix, not a value of `T`.
  */
 function bindsArgumentsWhole(
   binding: BoxedDefinition | undefined,
@@ -259,12 +274,19 @@ function bindsArgumentsWhole(
         ? declared
         : literal.type.type;
   }
-  return (
-    typeof sig === 'object' &&
-    sig.kind === 'signature' &&
-    sig.typeParams === undefined &&
-    !signatureParamsAreScalar(sig)
-  );
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  if (sig.typeParams === undefined) return !signatureParamsAreScalar(sig);
+  if (
+    [
+      ...(sig.args ?? []),
+      ...(sig.optArgs ?? []),
+      ...(sig.variadicArg ? [sig.variadicArg] : []),
+    ].some(
+      (arg) => typeof arg.type === 'object' && arg.type.kind === 'broadcastable'
+    )
+  )
+    return false;
+  return !signatureParamsAreScalar(readTypeVariablesAsBounds(sig));
 }
 
 /**
@@ -293,10 +315,11 @@ function collectionAtBroadcastableClause(
   if (!binding || !('operator' in binding)) return false;
   const def = binding.operator as {
     _isMultiClause?: boolean;
-    broadcastable?: boolean;
+    _mapsEveryOperand?: boolean;
     signature?: { type: Type };
   };
-  if (def._isMultiClause !== true || def.broadcastable === true) return false;
+  if (def._isMultiClause !== true || def._mapsEveryOperand === true)
+    return false;
   const sig = def.signature?.type;
   if (sig === undefined || typeof sig !== 'object') return false;
   const arms =
@@ -374,10 +397,18 @@ function isPreparedInferredRow(binding: BoxedDefinition | undefined): boolean {
  * wide type (`argumentAtWideParameter`) must not read it as one. With
  * `ce.declare('k', { signature: '(unknown) -> unknown', evaluate })`, the
  * parameter of `k` is `unknown`, not `any`.
+ *
+ * With `generic`, a generic signature gives its parameter types too: a
+ * ground type as written (`number` in `(x: T, n: number) -> T where T`), and
+ * `unknown`, a parameter with no declaration, for a type that names a type
+ * variable. An absent argument at a parameter of a numeric type makes the
+ * call `Missing` (`absentAtNumericParameter` in `boxed-function.ts`), and a
+ * type variable is not a numeric type there.
  */
 function declaredParameterTypes(
   binding: BoxedDefinition | undefined,
-  declaredOnly = false
+  declaredOnly = false,
+  generic = false
 ): ReadonlyArray<Type> | undefined {
   if (!binding) return undefined;
   let sig: Type | undefined;
@@ -399,10 +430,14 @@ function declaredParameterTypes(
   if (
     typeof sig !== 'object' ||
     sig.kind !== 'signature' ||
-    sig.typeParams !== undefined
+    (sig.typeParams !== undefined && !generic)
   )
     return undefined;
-  return [...(sig.args ?? []), ...(sig.optArgs ?? [])].map((a) => a.type);
+  const types = [...(sig.args ?? []), ...(sig.optArgs ?? [])].map(
+    (a) => a.type
+  );
+  if (sig.typeParams === undefined) return types;
+  return types.map((t) => (freeTypeVariables(t).size > 0 ? 'unknown' : t));
 }
 
 /** Whether an argument in `args` is typed `missing` at a parameter of
@@ -411,7 +446,9 @@ function declaredParameterTypes(
  * literal, else its type in the declared signature of the function. A
  * parameter with a default value counts as any other: a default fills only
  * an argument that the call leaves out, so with `f := (x: integer = 2) ↦ x`,
- * `f(First([]))` is `Missing`. */
+ * `f(First([]))` is `Missing`. A parameter of a generic signature counts
+ * too: with `f: (x: T, n: number) -> T where T`, `f([1, 2], First([]))` is
+ * `Missing`. */
 function alwaysAbsentAtNumericParameter(
   literal: Expression & FunctionInterface,
   binding: BoxedDefinition | undefined,
@@ -423,7 +460,7 @@ function alwaysAbsentAtNumericParameter(
     if (resolveTypeAlias(a.type) !== 'missing' || i >= params.length)
       return false;
     if (declaredParams === null)
-      declaredParams = declaredParameterTypes(binding);
+      declaredParams = declaredParameterTypes(binding, false, true);
     let p = functionLiteralParameterType(params[i]) ?? declaredParams?.[i];
     // A `broadcastable<T>` parameter binds the absent value as a `T`.
     if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
@@ -821,7 +858,10 @@ function callResultTypeOfBinding(
     args,
     declared,
     derive,
-    declaredParameterTypes(binding),
+    // A ground parameter of a generic signature decides how an absent
+    // argument is bound: with `f: (x: T, n: number) -> T where T`, the call
+    // is `Missing` when `n` is absent.
+    declaredParameterTypes(binding, false, true),
     undefined,
     memoize
   );
@@ -2732,14 +2772,14 @@ function literalBodyResultTypeInContext(
         const def = expr.operatorDefinition as
           | {
               resolvedMissingBehavior: string;
-              broadcastable: boolean;
+              _mapsEveryOperand: boolean;
               signature: { type: Type };
               stripsMissingAt?: (i: number) => boolean;
             }
           | undefined;
         if (
           def?.resolvedMissingBehavior === 'propagate' &&
-          (def.broadcastable ||
+          (def._mapsEveryOperand ||
             operands.some(
               (_, i) => absentAt(i) && def.stripsMissingAt?.(i) === true
             ))

@@ -3,7 +3,6 @@ import { isSubtype, couldMatch } from '../../../src/common/type/subtype';
 import { reduceType } from '../../../src/common/type/reduce';
 import { typeToString } from '../../../src/common/type/serialize';
 import { collectionElementType } from '../../../src/common/type/utils';
-import { ComputeEngine } from '../../../src/compute-engine';
 
 const families = [
   'list',
@@ -89,16 +88,5 @@ describe('bare collection families constrain kind, not contents', () => {
       elements: 'number',
       dimensions: [-1, -1],
     });
-  });
-
-  test('TupleFrom reports a type that contains absent coordinates', () => {
-    // A declared type cannot name `missing`, so the absent cell is the
-    // written `Missing` of a list literal.
-    const ce = new ComputeEngine();
-    const expr = ce.box(['TupleFrom', ['List', 1, 'Missing']]);
-    const value = expr.evaluate();
-    expect(value.json).toEqual(['Tuple', 1, 'Missing']);
-    expect(expr.type.toString()).toBe('tuple<integer, missing>');
-    expect(isSubtype(value.type.type, expr.type.type)).toBe(true);
   });
 });

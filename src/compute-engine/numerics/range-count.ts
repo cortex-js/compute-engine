@@ -87,7 +87,7 @@ export function rangeCount(lower: number, upper: number, step: number): number {
  * JavaScript source of a function expression that computes the same value as
  * `rangeCount()`. The JavaScript target calls `_SYS.rangeCount`, which is
  * `rangeCount()` itself. A test in
- * `test/compute-engine/range-count-tolerance.test.ts` checks that this source
+ * `test/compute-engine/numerics/range-count-tolerance.test.ts` checks that this source
  * and `rangeCount()` agree.
  */
 export const RANGE_COUNT_JS_SOURCE =

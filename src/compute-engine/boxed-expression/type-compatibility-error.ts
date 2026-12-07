@@ -168,9 +168,9 @@ export function unboundSignatureHint(
     unknowns.length === 0
       ? ''
       : unknowns.length === 1
-        ? ` — an expression in the unknown "${unknowns[0]}", not a function of "${unknowns[0]}"`
-        : ` — an expression in the unknowns ${unknowns.map((u) => `"${u}"`).join(', ')}, not a function of them`;
-  const lead = `The declared type is a function signature, but the initializer is not a function: a signature's parameters bind only when they are named, so nothing in "${declaredType}" binds and "${short}" is an ordinary value${inUnknowns}`;
+        ? ` — an expression in the unknown \`${unknowns[0]}\`, not a function of \`${unknowns[0]}\``
+        : ` — an expression in the unknowns ${unknowns.map((u) => `\`${u}\``).join(', ')}, not a function of them`;
+  const lead = `The declared type is a function signature, but the initializer is not a function: a signature's parameters bind only when they are named, so nothing in \`${declaredType}\` binds and \`${short}\` is an ordinary value${inUnknowns}`;
 
   // The exact rewrite, when the unknowns pair off with the unnamed
   // parameters (positionally — a guess beyond one parameter, but the
@@ -183,11 +183,11 @@ export function unboundSignatureHint(
     unknowns.length === args.length
   ) {
     const named = `(${args.map((a, i) => `${unknowns[i]}: ${typeToString(a.type)}`).join(', ')}) -> ${typeToString(declared.result)}`;
-    return `${lead}. Name the parameters — "${named}" — to bind them and make the initializer the function's body, or provide a function literal: "(${unknowns.join(', ')}) => ${short}"`;
+    return `${lead}. Name the parameters — \`${named}\` — to bind them and make the initializer the function's body, or provide a function literal: \`(${unknowns.join(', ')}) => ${short}\``;
   }
   if (allUnnamed)
-    return `${lead}. Name the signature's parameters to bind them and make the initializer the function's body, or provide a function literal ("(x) => …")`;
-  return `${lead}. Provide a function literal ("(x) => …") or a function-valued expression`;
+    return `${lead}. Name the signature's parameters to bind them and make the initializer the function's body, or provide a function literal (\`(x) => …\`)`;
+  return `${lead}. Provide a function literal (\`(x) => …\`) or a function-valued expression`;
 }
 
 /**
@@ -543,7 +543,7 @@ export function declaredTypeError(
   const hint =
     unboundSignatureHint(value, declaredType) ??
     (failed !== undefined
-      ? `The value holds the failed element "${failed.toString()}". The type "${declaredType}" does not admit an error at the position of this element`
+      ? `The value holds the failed element \`${failed.toString()}\`. The type \`${declaredType}\` does not admit an error at the position of this element`
       : undefined);
   return new TypeCompatibilityError(
     symbol,
@@ -551,10 +551,10 @@ export function declaredTypeError(
     onlyFailed ? undefined : value.type,
     'value',
     [
-      `Symbol "${symbol}"`,
+      `Symbol \`${symbol}\``,
       onlyFailed
-        ? `The value "${value.toString()}" is not compatible with the type "${declaredType}"`
-        : `The value "${value.toString()}" of type "${value.type}" is not compatible with the type "${declaredType}"`,
+        ? `The value \`${value.toString()}\` is not compatible with the type \`${declaredType}\``
+        : `The value \`${value.toString()}\` of type \`${value.type}\` is not compatible with the type \`${declaredType}\``,
       ...(hint !== undefined ? [hint] : []),
     ].join('\n|   '),
     hint,
@@ -644,8 +644,8 @@ export function genericOverloadLiteralError(
     valueType,
     'generic-overload-literal',
     [
-      `Symbol "${symbol}"`,
-      `The declared type "${declaredType}" is a generic overload set. ${GENERIC_OVERLOAD_LITERAL_MESSAGE}`,
+      `Symbol \`${symbol}\``,
+      `The declared type \`${declaredType}\` is a generic overload set. ${GENERIC_OVERLOAD_LITERAL_MESSAGE}`,
     ].join('\n|   ')
   );
 }
@@ -660,7 +660,7 @@ export function constructorAssignmentError(
     declaredType,
     undefined,
     'constructor',
-    `Cannot assign a value to the constructor of type "${symbol}"`
+    `Cannot assign a value to the constructor of type \`${symbol}\``
   );
 }
 

@@ -11,6 +11,53 @@ afterAll(() => {
   BigDecimal.precision = DEFAULT_PRECISION;
 });
 
+type DecimalParts = Pick<BigDecimal, 'significand' | 'exponent'>;
+
+function integerAtScale(value: DecimalParts, exponent: number): bigint {
+  return value.significand * 10n ** BigInt(value.exponent - exponent);
+}
+
+function compareDecimals(left: DecimalParts, right: DecimalParts): bigint {
+  const exponent = Math.min(left.exponent, right.exponent);
+  return integerAtScale(left, exponent) - integerAtScale(right, exponent);
+}
+
+function significantDigits({ significand }: DecimalParts): number {
+  return significand.toString().replace(/^-|0+$/g, '').length;
+}
+
+function expectTightBracket(
+  lo: BigDecimal,
+  hi: BigDecimal,
+  precision: number,
+  compareToExact: (bound: BigDecimal) => bigint
+): void {
+  expect(Number.isFinite(lo.exponent)).toBe(true);
+  expect(Number.isFinite(hi.exponent)).toBe(true);
+  expect(significantDigits(lo)).toBeLessThanOrEqual(precision);
+  expect(significantDigits(hi)).toBeLessThanOrEqual(precision);
+
+  const loComparison = compareToExact(lo);
+  const hiComparison = compareToExact(hi);
+  expect(loComparison).toBeLessThanOrEqual(0n);
+  expect(hiComparison).toBeGreaterThanOrEqual(0n);
+  if (loComparison === 0n || hiComparison === 0n) {
+    expect(loComparison).toBe(0n);
+    expect(hiComparison).toBe(0n);
+    return;
+  }
+
+  // Adjacent nonzero endpoints share a sign. At a power-of-ten boundary
+  // the gap uses the smaller magnitude's decade (e.g. 9.99 to 10).
+  expect(lo.significand * hi.significand).toBeGreaterThan(0n);
+  const nearZero = lo.significand > 0n ? lo : hi;
+  const digits = nearZero.significand.toString().replace(/^-/, '').length;
+  const unitExponent = nearZero.exponent + digits - precision;
+  const commonExponent = Math.min(lo.exponent, hi.exponent, unitExponent);
+  expect(integerAtScale(hi, commonExponent) - integerAtScale(lo, commonExponent))
+    .toBe(10n ** BigInt(unitExponent - commonExponent));
+}
+
 describe('divToward', () => {
   test('brackets the true quotient (1 ULP apart when inexact)', () => {
     BigDecimal.precision = 10;
@@ -37,23 +84,41 @@ describe('divToward', () => {
     expect(hi.eq(3)).toBe(true);
   });
 
-  test('bracket contains the high-precision true value', () => {
-    const cases: [string, string][] = [
-      ['22', '7'],
-      ['1', '7'],
-      ['355', '113'],
-      ['-2', '3'],
-    ];
-    for (const [a, b] of cases) {
-      BigDecimal.precision = 60;
-      const ref = new BigDecimal(a).div(b); // 60-digit reference
-      BigDecimal.precision = 30;
-      const lo = new BigDecimal(a).divToward(b, 'floor');
-      const hi = new BigDecimal(a).divToward(b, 'ceiling');
-      expect(lo.lte(ref)).toBe(true);
-      expect(hi.gte(ref)).toBe(true);
-      expect(lo.lte(hi)).toBe(true);
-    }
+  test.each([
+    ['22', '7', 30],
+    ['1', '7', 1],
+    ['355', '113', 30],
+    ['1', '3', 10],
+    ['-1', '3', 10],
+    ['1', '-3', 10],
+    ['-1', '-3', 10],
+    ['15', '12', 3],
+    ['14.9999999999999999999999999999', '12', 3],
+    ['15.0000000000000000000000000001', '12', 3],
+    ['-14.9999999999999999999999999999', '12', 3],
+    ['-15.0000000000000000000000000001', '12', 3],
+    ['29.9999999999999999999999999999', '3', 3],
+    ['-29.9999999999999999999999999999', '3', 3],
+    ['30', '3', 3],
+    ['30.0000000000000000000000000001', '3', 3],
+    ['1e500', '7e-500', 25],
+    ['-1e-500', '7e500', 25],
+    ['1', '123456789012345678901234567890123456789', 5],
+  ])('%s / %s has tight bounds at precision %i', (a, b, precision) => {
+    const dividend = new BigDecimal(a);
+    const divisor = new BigDecimal(b);
+    const lo = dividend.divToward(divisor, 'floor', precision);
+    const hi = dividend.divToward(divisor, 'ceiling', precision);
+    expectTightBracket(lo, hi, precision, (bound) => {
+      const difference = compareDecimals(
+        {
+          significand: bound.significand * divisor.significand,
+          exponent: bound.exponent + divisor.exponent,
+        },
+        dividend
+      );
+      return divisor.significand < 0n ? -difference : difference;
+    });
   });
 
   test('special cases defer to div', () => {
@@ -81,47 +146,39 @@ describe('sqrtToward', () => {
     );
   });
 
-  test('bracket squares back around the radicand', () => {
-    for (const v of ['2', '10', '0.5', '123.456', '1e-20', '7e30']) {
-      BigDecimal.precision = 40;
-      const x = new BigDecimal(v);
-      const lo = x.sqrtToward('floor');
-      const hi = x.sqrtToward('ceiling');
-      expect(lo.mul(lo).lte(x)).toBe(true); // floor² ≤ v
-      expect(hi.mul(hi).gte(x)).toBe(true); // ceiling² ≥ v
-      expect(lo.lte(hi)).toBe(true);
-    }
-  });
-
-  test('floor/ceiling bracket the nearest-rounded sqrt', () => {
-    BigDecimal.precision = 40;
-    const x = new BigDecimal('3');
-    const lo = x.sqrtToward('floor');
-    const hi = x.sqrtToward('ceiling');
-    const mid = x.sqrt();
-    expect(lo.lte(mid)).toBe(true);
-    expect(mid.lte(hi)).toBe(true);
+  test.each([
+    ['2', 40],
+    ['3', 1],
+    ['10', 40],
+    ['0.5', 40],
+    ['123.456', 40],
+    ['1e-20', 40],
+    ['7e30', 40],
+    ['1.5625', 3],
+    ['1.5624999999999999999999999999', 3],
+    ['1.5625000000000000000000000001', 3],
+    ['99.9999999999999999999999999999', 3],
+    ['100', 3],
+    ['100.0000000000000000000000000001', 3],
+    ['2e1000', 25],
+    ['2e-1001', 25],
+  ])('sqrt(%s) has tight bounds at precision %i', (value, precision) => {
+    const radicand = new BigDecimal(value);
+    const lo = radicand.sqrtToward('floor', precision);
+    const hi = radicand.sqrtToward('ceiling', precision);
+    expect(lo.significand).toBeGreaterThanOrEqual(0n);
+    expect(hi.significand).toBeGreaterThanOrEqual(0n);
+    expectTightBracket(lo, hi, precision, (bound) =>
+      compareDecimals(
+        { significand: bound.significand ** 2n, exponent: 2 * bound.exponent },
+        radicand
+      )
+    );
   });
 
   test('negative → NaN, zero → 0', () => {
     expect(new BigDecimal('-1').sqrtToward('floor').isNaN()).toBe(true);
     expect(new BigDecimal('0').sqrtToward('ceiling').isZero()).toBe(true);
-  });
-});
-
-describe('interval arithmetic foundation', () => {
-  test('an outward-rounded quotient interval is rigorous', () => {
-    // [lo, hi] must contain a/b at every precision; +,−,× are exact so need no
-    // directed variant — only div/sqrt do.
-    BigDecimal.precision = 25;
-    const a = new BigDecimal('17');
-    const b = new BigDecimal('13');
-    const lo = a.divToward(b, 'floor');
-    const hi = a.divToward(b, 'ceiling');
-    // Verify against a much higher precision value.
-    BigDecimal.precision = 80;
-    const exact = new BigDecimal('17').div(13);
-    expect(lo.lte(exact) && exact.lte(hi)).toBe(true);
   });
 });
 

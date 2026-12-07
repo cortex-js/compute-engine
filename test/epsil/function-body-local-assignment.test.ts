@@ -21,7 +21,7 @@ import { withoutUnreadLocals } from '../utils';
 //
 
 const SCOPE_ERROR =
-  'writes outside a function require a declared `scope` effect';
+  'changes a variable outside it or makes an assumption: declare the `scope` effect';
 
 function run(source: string): {
   ce: ComputeEngine;

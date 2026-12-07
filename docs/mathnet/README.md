@@ -44,9 +44,8 @@ and is an enforced contract: the checker lists improvements (recorded failing,
 now clean), error-code changes, and **regressions** (recorded clean, now
 failing) — regressions or any throw make it exit non-zero. Run `--update`
 after reviewing the changes to refresh `observed` and `lastChecked`.
-The checker parses each input in a **fresh engine**: a shared engine lets
-free-symbol type inference from one fragment contaminate another's parse,
-under-counting fixes.
+The checker reuses one engine and parses each input in a fresh lexical scope.
+It discards the fragment's inferred bindings before parsing the next input.
 
 State after the 2026-07-04 hardening (Tiers 1–4): **265/345**, throws 0.
 Current local state after later follow-ups and the appended fresh-sample tails:
@@ -89,14 +88,11 @@ const t = ce.parse(input);        // CANONICAL
 ce.parse(t.latex).isSame(t);      // STRUCTURAL tier (`Same`), deliberate
 ```
 
-Engine discipline mirrors `check-corpus.ts`: **one fresh engine per corpus
-row**, with both the parse and the reparse on that same engine — `isSame`
-compares symbol binding definitions by identity, so a cross-engine comparison
-is false for every symbol and the property would be vacuous. The consequence
-is a real failure class (`inference-drift-canonical-order`): the first parse
-leaves inferred types in the engine and those can change how the reparse
-canonicalizes. Inputs that do not parse cleanly are skipped — this harness
-measures the serializer; `check-corpus.ts` owns parser coverage.
+The round-trip checker uses one fresh lexical scope per row. The original parse
+and the reparse share that scope because `isSame` compares symbol binding
+definitions by identity. Types inferred by the first parse can affect the
+reparse within that row (`inference-drift-canonical-order`). Inputs that do not
+parse cleanly are skipped. `check-corpus.ts` reports those parser outcomes.
 
 Failures are reconciled against
 [roundtrip-exceptions.json](./roundtrip-exceptions.json). **CI fails on a

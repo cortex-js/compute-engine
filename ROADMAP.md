@@ -425,6 +425,88 @@ many heads that seem missing exist under CE names (`NthPrime`, `NPartition`,
 - **CE-168.6** Hypothesis testing (`MeanTest` and others), not declared. Do it
   only if the statistics work needs it.
 
+### CE-2558. `simplify()` combines a sum of fractions over a common denominator
+
+**Status:** waits for user (approval); capability, M.
+
+`simplify()` leaves `1/(x+1) - 1/x` as it is; the expected form is
+`-1/(x^2+x)`, and `1/x - 1/(x+1)` should give `1/(x^2+x)`. A rule that brings
+the terms of a sum of rational expressions to one denominator, and keeps the
+result only when the cost function prefers it, would give both. The two cases
+are skipped tests in `test/compute-engine/symbolic/simplify/simplify.test.ts`,
+"Rules: Common Denominator"; unskip them when the rule lands.
+
+### CE-2560. `simplify()` rewrites logarithms and arctangents as inverse hyperbolic and inverse trigonometric functions
+
+**Status:** waits for user (approval); capability, M.
+
+`simplify()` keeps these forms unchanged; each has a skipped test in
+`test/compute-engine/symbolic/simplify/simplify.test.ts` ("Rules: Inverse
+Hyperbolic Trig identities", "Rules: Inverse Trig identities") with the
+expected result:
+
+- `ln(x + sqrt(x^2+1))` → `arsinh(x)`
+- `ln(x + sqrt(x^2-1))` → `arcosh(x)`
+- `1/2 ln((1+x)/(1-x))` → `artanh(x)`
+- `1/2 ln((x+1)/(x-1))` → `arcoth(x)`
+- `ln((1+sqrt(1-x^2))/x)` → `arsech(x)`
+- `ln(1/x + sqrt(1/x^2+1))` → `arcsch(x)`
+- `arctan(x/sqrt(1-x^2))` → `arcsin(x)`
+
+Several of these identities hold only on part of the real line (`arcosh` for
+`x ≥ 1`, `arcoth` for `|x| > 1`, `arsech` for `0 < x ≤ 1`), so each rule needs
+the condition on `x` from the assumptions or the declared type, and declines
+without it. Canonical forms change some inputs before a rule sees them (the
+`arsech` input is now `ln(1/x (sqrt(1-x^2)+1))`), so the rules match the
+canonical spelling.
+
+### CE-2562. `simplify()` removes a common factor of a sum in a relation
+
+**Status:** waits for user (approval); capability, S.
+
+`(2π + 2πe) < 4π` simplifies to `eπ - π < 0`; the expected form is `1 + e < 2`,
+which needs the factor `2π` taken out of the sum before the common factor of
+both sides is removed (`2π < 4π` already gives `True`). The case is a skipped
+test in `test/compute-engine/symbolic/simplify/simplify.test.ts`,
+"Canonicalization: Others".
+
+### CE-2564. Fu's multi-step trigonometric identity `1 - sin²(2x)/4 - sin²(y) - cos⁴(x) = sin(x+y) sin(x-y)`
+
+**Status:** waits for user (approval); capability, M.
+**Witness:** corpus; the test problems of Fu, Zhong and Zeng, "Automated and
+readable simplification of trigonometric expressions" (2006).
+
+The Fu simplifier does not reach `sin(x+y) sin(x-y)` from
+`1 - (1/4) sin²(2x) - sin²(y) - cos⁴(x)`; the identity needs several rule
+passes in sequence (Phase 14 of `requirements/done/FU.md`). The case is the skipped test "Fu
+paper: 1-(1/4)sin^2(2x)-sin^2(y)-cos^4(x)" in
+`test/compute-engine/symbolic/simplify/simplify.test.ts`.
+
+### CE-2566. Denesting radicals nested more than one level deep
+
+**Status:** waits for user (approval); capability, M.
+**Witness:** corpus; Wester problem 9 (a Putnam problem).
+
+`simplify()` denests `sqrt(a + b sqrt(c))` one level only, so
+`sqrt(14 + 3 sqrt(3 + 2 sqrt(5 - 12 sqrt(3 - 2 sqrt(2)))))` stays as it is;
+the expected result is `3 + sqrt(2)`. A first approach to try: apply the
+one-level denesting to the innermost radical, then outward. The case is the skipped test "Wester
+9" in `test/compute-engine/evaluation/wester.test.ts`.
+
+### CE-2568. Keyhole contours for integrands with a branch cut
+
+**Status:** waits for user (approval); capability, L.
+**Witness:** corpus; the contour-integration textbook corpus, target
+`O-10.4-E1` (`∫₀^∞ x^(1/3)/(1+x²) dx = π/√3`).
+
+The contour integrator has no branch-aware paths, so this target is a skipped
+test of `test/compute-engine/calculus/integration/contour-textbook.test.ts`
+(it runs with `CE_CONTOUR_TEXTBOOK_STRICT=1`). What it needs (a declared branch,
+values on both banks of the cut, the limits on the small and the large circle,
+and the jump relation) is described in `docs/CONTOUR-INTEGRATION.md`, "Shared CE
+capabilities needed next", item 1. When it lands, remove the `gap` field of the
+target in `test/compute-engine/fixtures/contour-textbook.ts`.
+
 ### CE-170. Rubi: integration coverage by chapter
 
 **Status:** ready; capability. Rung history: `docs/rubi/RUBI.md` §5. Approved
@@ -609,23 +691,120 @@ MIT), which works on its own expression type. The design note decides the API
 how a move is checked (differentiation and an exact or interval comparison at
 rational points), and how a hint is read from the trace.
 
-### CE-2026. An on-demand check of the integrator on the casbench H cases
+### CE-2442. Symbolic indexed tensors: Einstein summation, a metric in D dimensions, contraction
 
-**Status:** ready; task, S. Approved 2026-11-29.
-**Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
-OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
-(CE-1984, CE-2014).
+**Status:** waits for user (design); capability, L. Recorded by the user
+2026-12-04 from Tycho's request CE-2070 (closed, see `issues/CLOSED.md`).
+**Witness:** corpus; Tycho's port of a Symbolica notebook that computes the
+numerators of four-loop gluon propagator diagrams (CE-2070).
 
-A script, `npm run check:integration`, outside the Jest suite: it reads the H
-inputs from a local clone of https://github.com/casbench/casbench.github.io,
-integrates each case on the current source, checks the result by numeric
-differentiation at real points (the parameter values of casbench's
-`FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
-cases, with the wrong ones listed. casbench's own check is a Julia script
-(`lib/integration_check.jl`); this script is a regression signal between its
-runs, not a copy of it. The F set is left out: it is a sample of the Rubi test
-suites, which `scripts/rubi/` already scores. Each wrong answer becomes an
-issue file.
+A layer of indexed symbols: a tensor with upper and lower slots, a sum over an
+index that is repeated in a product (Einstein convention), a metric `g` with a
+symbolic dimension `D` (`g(mu, mu)` is `D`), the renaming of dummy indices so
+that two products compare equal, and the contraction of a product to dot
+products (`g(mu, nu) p(nu) q(mu)` is `p·q`). It serves relativity, linear
+algebra in index notation, and physics notebooks. Today a program writes the
+contractions as rules (`fixedPoint` over `replaceAll`), which covers only
+simple cases.
+
+The design note decides the representation of an index and of its position
+(upper, lower), how a slot is typed, how canonical forms order indices and
+rename dummies, how `simplify` contracts, and how the layer meets `Dot`,
+matrices and the existing `Gamma`/`trace` names. Out of scope here: Dirac
+gamma algebra and SU(N) color algebra (possibly a library on top of this
+layer, a separate entry if the user asks), and the generation of Feynman
+diagrams.
+
+### CE-2394. An antiderivative reports the conditions of the rules that gave it
+
+**Status:** waits for user (design); capability, M.
+**Witness:** corpus; casbench bench H, cases 7, 8 and 166, and bench F, case
+615, as checked by https://github.com/MathInterchange/certicas:
+`Integrate(x^m, x)` gives `x^(m+1)/(m+1)` and `Integrate((a + b x)^m, x)`
+gives `(a + b x)^(m+1)/(b (m+1))`, with no mention of `m = -1` or `b = 0`.
+
+The value of `Integrate` stays the generic answer. `expr.explain('Integrate')`
+(`src/compute-engine/rubi/explain-trace.ts`) adds, to each step that applied a
+rule with a condition on a parameter, the condition as an expression
+(`m ≠ -1`, `b ≠ 0`), and the explanation carries their conjunction. A host
+shows "valid for m ≠ -1" next to the answer. The same record gives the region
+of convergence when a transform is added.
+
+The design note decides: where a condition is recorded (a field of
+`ExplainStep`, or one list on `Explanation`); which conditions are kept (a
+condition the assumptions already entail is left out; a condition of a rule on
+the form of the integrand, not on a value, is left out); whether the built-in
+antiderivative, which has no rule conditions, reports the divisions it makes;
+and whether `Integrate` gets an option that returns a `ConditionalExpression`
+or a `Which` with the exceptional case. The count "undefined at an
+exceptional parameter" of `npm run check:integration` measures how many
+answers the record changes.
+
+### CE-2416. Laplace and Z transforms of rational functions
+
+**Status:** waits for user (approval); capability, L.
+**Witness:** corpus; the transform cases of casbench benches D and E (3 and 9
+cases in the scoreboard of https://github.com/MathInterchange/certicas). The
+Compute Engine has no `LaplaceTransform`, `InverseLaplaceTransform`,
+`ZTransform` or `InverseZTransform` operator.
+
+The unilateral transforms, in both directions, for the class that a table and
+partial fractions cover:
+
+- `LaplaceTransform(f, t, s)` for sums of `t^j e^(a t)`, `t^j e^(a t) cos(w t)`
+  and `t^j e^(a t) sin(w t)`: a rational function of `s`.
+- `InverseLaplaceTransform(F, s, t)` for a rational `F` whose denominator
+  splits over the rationals into linear and quadratic factors, by
+  `PartialFraction`. A polynomial part gives derivatives of the Dirac delta at
+  0, which needs a `DiracDelta` operator (the library has `Heaviside` and
+  `KroneckerDelta`, and no delta distribution).
+- `ZTransform(x, n, z)` and `InverseZTransform(X, z, n)` for sums of
+  Kronecker deltas, `n^j a^n` and `n^j r^n cos(n w)`, `n^j r^n sin(n w)`.
+
+A result is checked by transforming it back and comparing the two rational
+functions exactly. The design note decides the conventions (unilateral, lower
+limit 0 from the left for the Laplace transform), whether the result carries
+its region of convergence (`Re(s) > a`, `|z| > R`; CE-2394 defines how a
+result states a condition), and the name and the rules of the delta
+distribution. A model is `cas/rational-laplace.ts` and
+`cas/rational-ztransform.ts` of https://github.com/MathInterchange/certicas
+(MIT).
+
+### CE-2418. An option of `ce.verify()` that turns the search off
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; a host that calls `ce.verify()` in a loop and reads
+only `value`. An undecided predicate with free variables runs the search of
+`src/compute-engine/engine-verify-search.ts`: up to 64 points, 10 to 70 ms
+measured on trigonometric predicates, where the answer alone takes about
+1 ms.
+
+`ce.verify(query, { evidence: false })` returns `{ value }` and runs no
+search. The default stays the search. The internal function `verify(ce, …)`
+of `engine-assumptions.ts` already gives the answer alone; the option exposes
+it on the public method.
+
+### CE-2420. The search of `ce.verify()` decides membership in a set expression
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; with `x` declared `real`,
+`ce.assume(Element(x, Interval(0, 1)))` then `ce.verify('x^2 = x')` gives
+`{ value: undefined }` with no counterexample and no example. Every point of
+the search is dropped, because the membership of a point in the interval is
+not decided. The same holds for an assumption of membership in `Set(1, 2, 3)`,
+in `Range(1, 5)` and in `Union(NegativeIntegers, PositiveIntegers)`, and for
+`Element(x, Interval(0, 1))` as the predicate.
+
+`decideExactly()` (`src/compute-engine/engine-verify-search.ts`) decides
+`Element` and `NotElement` of an exact rational only for the 15
+standard-library number sets of `NAMED_SETS`. Add the set expressions whose
+membership of an exact rational is an exact comparison: `Interval` with exact
+rational bounds (open and closed ends), `Range` with integer bounds and step,
+`Set` of exact rational elements, and `Union`, `Intersection` and
+`Complement` of sets that are decided. Every other set stays undecided. The
+engine's own `Element` at the point must give the same answer; a test compares
+the two on each form. `ImaginaryNumbers` stays out: the engine says 0 is not
+a member, which is a convention to settle first.
 
 ## Numeric evaluation and special functions
 
@@ -1136,7 +1315,7 @@ changes and the cost (spec, section 8).
 order; CE-1664.11 last. Builds on CE-1661 (the `fit` field, the types of
 unannotated names, functions judged by signature) and CE-1663 (members after
 `.`). File: `src/epsil/completion.ts`; tests in
-`test/compute-engine/epsil-completion.test.ts`. **Witness:** plausible;
+`test/epsil/editor/completion.test.ts`. **Witness:** plausible;
 `epsilCompletions` lists all of about 600 names at each position below, where
 the context allows a few.
 
@@ -1204,8 +1383,10 @@ less per line than the rest of `src/` (2026-10-29 to 11-29).
   `ComputeEngine`, against stored reference values (from mpmath, or the
   interpreter once). A separate Jest project, run when a file it imports
   changed and in the nightly tier. Start with the Zeta family:
-  `ce-1600-glsl-complex-zeta.test.ts` spends 74 of its 120 s computing
-  `PolyLog` reference values with the interpreter.
+  `test/compute-engine/compilation/numerics/complex-special-functions.test.ts`
+  shares a shader for both components. A 2026-12-03 profile of its two
+  complex-order `PolyLog` cases measured 40 ms for live references and 35 s for
+  WebGL.
 - **CE-2042.2** An inventory of the test files: for each, its topic, the
   operators and kernels it reaches, its time in the last full run, and the
   assertions it shares with other files. It lists the candidate merges and
@@ -1292,7 +1473,7 @@ fit or a 2000-column plot takes under 10 ms and cannot gain. Tycho caps fits at
   frame (`deadlineFrameOf()`, `evaluation-epoch.ts`). Part 2 of row 441 (a pool
   for an engine inside a dedicated worker) needed no change: tested in Node and
   in three browsers on 2026-10-24
-  (`test/compute-engine/ce-314-3-nested-pool.test.ts`,
+  (`test/compute-engine/concurrency/ce-314-3-nested-pool.test.ts`,
   `benchmarks/workers/nested-pool-browser-probe.mjs`) and documented in
   `cortexjs.io/docs/compute-engine/13-guide-compile.md`.
 - The name stays `broadcast`/`broadcastAsync` (Tycho's feedback 2026-10-24: "one
@@ -1311,16 +1492,13 @@ at 200 and 5 times at 50, where the engine's own cost of a call dominates.
 - **CE-350.1** r-step / rectangular splitting in `fpexp`. The kernel gets about
   3× faster, but it is less than 10 % of `exp(.N())` time, so users see little
   change. Lowest priority.
-- **CE-350.2** Base-2 kernels for the other special functions. `zeta` is 1.4 to
-  6 times slower than mpmath (6 times at 50 digits, 1.4 times at 1000), and
-  `digamma` 2 to 5 times at 50 and 200 digits (it is faster than mpmath at
-  1000). `digamma`/`trigamma`/`polygamma` and `zeta` still run on base-10
-  `BigDecimal` and pay for the rounding of each step. The method of
-  `gammalnCore` applies: the shift product as a binary mantissa and exponent,
-  the series powers as binary floats (they fall below an absolute grid while the
-  Bernoulli coefficients grow past 10^p), the coefficients converted once per
-  grid width. The remaining factor of about 1.5 is V8 `BigInt` against GMP and
-  needs a different bigint backend (for example WASM GMP).
+- **CE-350.2** Base-2 kernels for the other special functions. Real log-gamma,
+  digamma, trigamma and higher-order polygamma now share a binary Stirling
+  series. Zeta at small positive odd
+  integers sums integer weights. Real noninteger zeta uses the Hurwitz
+  Euler–Maclaurin kernel within its precision limit. In the original
+  comparison, zeta took 6 times as long as mpmath at 50 digits and 1.4 times
+  as long at 1,000 digits.
 
 ### CE-1916. Lower the cost of the soundness layers of the interval runtime
 
@@ -1370,5 +1548,5 @@ one). A gain needs a change of design, for example one of:
 
 Every change keeps the enclosure of each result equal, endpoint for endpoint, to
 that of the current runtime; the interval contract tests
-(`test/compute-engine/ir-interval-contract.test.ts`) and a comparison over
-random operands check it.
+(`test/compute-engine/compilation/interval-js/ir-interval-contract.test.ts`)
+and a comparison over random operands check it.

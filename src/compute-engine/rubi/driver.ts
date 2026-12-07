@@ -1934,7 +1934,13 @@ export class RubiDriver {
       // rejected (fail-closed — the row stays cleanly unsolved).
       const xs = [0.37, -0.53, 0.83, -1.11, 1.29, -0.71];
       for (const seed of [0.41, 1.31, 0.73]) {
-        if (!antiderivativeVerifies(ce, F, integrand, variable, xs, seed))
+        // The other assignments of the parameters are checked once, with
+        // the first seed: they cost two more evaluations of `F` per point.
+        if (
+          !antiderivativeVerifies(ce, F, integrand, variable, xs, seed, {
+            otherAssignments: seed === 0.41,
+          })
+        )
           return null;
       }
       return F;
@@ -2037,10 +2043,32 @@ export class RubiDriver {
     const ce = this.ce;
     try {
       const cands = algebraicHyperbolicSubstitutions(ce, integrand, variable);
-      for (const { g, back } of cands) {
-        const G = this.intRec(recanonicalize(ce, g), variable, depth + 1);
-        if (G === null || G.has('Integrate')) continue;
-        const F = this.cleanExpansionResult(G.subs({ [variable]: back }));
+      for (const { g, back, signArg } of cands) {
+        const G0 = this.intRec(recanonicalize(ce, g), variable, depth + 1);
+        if (G0 === null || G0.has('Integrate')) continue;
+        // On the `u = Cosh[v] ≥ 1` candidate, when `G0` has no value at
+        // `u = 1`, split `√(u²−1)` so that a quotient such as
+        // `√(u−1)/√(u²−1)` cancels and `G` has a value there. A `G0` with a
+        // value at `u = 1` keeps its form.
+        const G =
+          signArg === undefined || exactValueAtOne(G0, variable) !== null
+            ? G0
+            : splitSqrtOfSquareMinusOne(ce, G0, variable);
+        // An integrand even in `v` under `u = Cosh[v]`: `G(Cosh[v])` is even
+        // too, so take `Sign[v]·(G(Cosh[v]) − G(1))`, an antiderivative on
+        // both sides of `v = 0` (see `algebraicHyperbolicSubstitutions`).
+        let back1 = G.subs({ [variable]: back });
+        if (signArg !== undefined) {
+          const G1 = valueAtOne(ce, G, variable);
+          if (G1 === null) continue;
+          // `Multiply` and `Add`, not `.mul()`, which would distribute the
+          // sign over the terms of `G`.
+          back1 = ce.function('Multiply', [
+            ce.function('Sign', [signArg]),
+            G1.is(0) ? back1 : ce.function('Add', [back1, G1.neg()]),
+          ]);
+        }
+        const F = this.cleanExpansionResult(back1);
         if (F.has('Integrate')) continue;
         // Mixed-sign sample points: a `u=Cosh` substitution loses the sign of
         // Sinh = √(u²−1) for v<0, so the D-check MUST probe v<0 (negative x with
@@ -2099,7 +2127,13 @@ export class RubiDriver {
       // rejected (fail-closed — the row stays cleanly unsolved).
       const xs = [0.37, -0.53, 0.83, -1.11, 1.29, -0.71];
       for (const seed of [0.41, 1.31, 0.73]) {
-        if (!antiderivativeVerifies(ce, F, integrand, variable, xs, seed))
+        // The other assignments of the parameters are checked once, with
+        // the first seed: they cost two more evaluations of `F` per point.
+        if (
+          !antiderivativeVerifies(ce, F, integrand, variable, xs, seed, {
+            otherAssignments: seed === 0.41,
+          })
+        )
           return null;
       }
       return F;
@@ -2309,74 +2343,240 @@ function hasTrigProductCandidate(e: Expression): boolean {
   return (e.ops ?? []).some(hasTrigProductCandidate);
 }
 
-/** Numeric self-check for the R15 fallback: verify D(F) ≈ integrand by CENTRAL
+/** The symbols that the numeric checks do not treat as free parameters. */
+const KNOWN_SYMBOLS = new Set([
+  'Pi',
+  'ExponentialE',
+  'ImaginaryUnit',
+  'GoldenRatio',
+  'EulerGamma',
+  'CatalanConstant',
+  'True',
+  'False',
+  'Nothing',
+]);
+
+/** The symbols of `exprs` other than `variable` and `KNOWN_SYMBOLS`, in the
+ * order they first occur. */
+function freeParameters(exprs: Expression[], variable: string): string[] {
+  const names: string[] = [];
+  const collect = (e: Expression): void => {
+    if (
+      e.symbol &&
+      e.symbol !== variable &&
+      !KNOWN_SYMBOLS.has(e.symbol) &&
+      !names.includes(e.symbol)
+    )
+      names.push(e.symbol);
+    (e.ops ?? []).forEach(collect);
+  };
+  exprs.forEach(collect);
+  return names;
+}
+
+/** `G` with each `√(u²−1)` replaced by `√(u−1)·√(u+1)`, where `u` is
+ * `variable`, and each quotient rebuilt with `.div()`, which cancels a factor
+ * common to its numerator and denominator. The two forms are equal for
+ * `u ≥ 1`, which holds on the R29 `u = Cosh[v]` substitution. The answer of
+ * the bundled rules for `∫√(a + a/u)/√(u²−1) du` has the factor
+ * `√(u−1)/√(u²−1)`, which is `0/0` at `u = 1`; the rewrite reduces it to
+ * `1/√(u+1)`. */
+function splitSqrtOfSquareMinusOne(
+  ce: ComputeEngine,
+  G: Expression,
+  variable: string
+): Expression {
+  const isSquareMinusOne = (e: Expression): boolean => {
+    const c = polyCoeffsX(e, variable);
+    return (
+      c !== null &&
+      c.length === 3 &&
+      c[0].isSame(-1) &&
+      c[1].isSame(0) &&
+      c[2].isSame(1)
+    );
+  };
+  const u = ce.symbol(variable);
+  const walk = (e: Expression): Expression => {
+    if (!e.ops || !e.has(variable)) return e;
+    if (e.operator === 'Sqrt' && isSquareMinusOne(e.ops[0]))
+      return ce.function('Multiply', [
+        ce.function('Sqrt', [u.sub(ce.One)]),
+        ce.function('Sqrt', [u.add(ce.One)]),
+      ]);
+    const ops = e.ops.map(walk);
+    if (e.operator === 'Divide' && ops.length === 2) return ops[0].div(ops[1]);
+    return ce.function(e.operator, ops);
+  };
+  return walk(G);
+}
+
+/** The value at `variable = 1` of the antiderivative `G` of the R29 `u =
+ * Cosh[v]` substitution, which `algebraicHyperbolicSub` subtracts to make
+ * `Sign[v]·(G(Cosh[v]) − G(1))` continuous at `v = 0`. It is `G` with 1 for
+ * `variable` when that has a finite value for each sample assignment of the
+ * parameters. A form such as `√(u−1)·√(u+1)/√(u²−1)` gives `0/0` at `u = 1`;
+ * the value is then 0 when `G(1 + 10⁻¹²)` is near 0 for each assignment,
+ * as for `arsinh(√(u−1))`. Otherwise null: the caller declines. */
+function valueAtOne(
+  ce: ComputeEngine,
+  G: Expression,
+  variable: string
+): Expression | null {
+  const exact = exactValueAtOne(G, variable);
+  if (exact !== null) return exact;
+  const near = G.subs({ [variable]: 1 + 1e-12 });
+  if (
+    sampleAssignments(G, variable).every((sub) => {
+      const m = finiteMagnitude(near, sub);
+      return m !== null && m < 1e-4;
+    })
+  )
+    return ce.Zero;
+  return null;
+}
+
+/** `G` with 1 for `variable` when that has a finite value for each sample
+ * assignment of the parameters, otherwise null. */
+function exactValueAtOne(G: Expression, variable: string): Expression | null {
+  const exact = G.subs({ [variable]: 1 });
+  return sampleAssignments(G, variable).every(
+    (sub) => finiteMagnitude(exact, sub) !== null
+  )
+    ? exact
+    : null;
+}
+
+/** Three sample assignments of the free parameters of `G` (every symbol
+ * other than `variable`), each parameter a distinct value. */
+function sampleAssignments(
+  G: Expression,
+  variable: string
+): Record<string, number>[] {
+  const names = freeParameters([G], variable);
+  return [0.41, 1.31, 0.73].map((seed) => {
+    const sub: Record<string, number> = {};
+    names.forEach((name, i) => (sub[name] = seed + 0.53 * i));
+    return sub;
+  });
+}
+
+/** The magnitude of the numeric value of `e` under `sub`, or null when that
+ * value is not a finite number. */
+function finiteMagnitude(
+  e: Expression,
+  sub: Record<string, number>
+): number | null {
+  const v = e.subs(sub).N();
+  if (!isNumber(v)) return null;
+  const re = v.re;
+  const im = v.im ?? 0;
+  if (typeof re !== 'number' || !Number.isFinite(re) || !Number.isFinite(im))
+    return null;
+  return Math.hypot(re, im);
+}
+
+/** Numeric self-check of the fallbacks: verify D(F) ≈ integrand by CENTRAL
  * DIFFERENCES at several sample points, with every free parameter fixed to a
  * distinct sample value. Central differences avoid needing a symbolic
  * derivative of SinIntegral/CosIntegral, and cancel the integration constant.
- * Returns false on any non-finite evaluation (a complex-Si antiderivative
- * evaluates non-finite over the real samples → declined) or any mismatch, and
- * requires at least MIN_OK clean agreements. `F` is passed activated by the
- * caller; the integrand is activated here so its trig heads evaluate. */
-function antiderivativeVerifies(
+ * `F` is passed activated by the caller; the integrand is activated here so
+ * its trig heads evaluate.
+ *
+ * The first assignment gives the parameters, in the order they occur,
+ * `paramSeed`, `paramSeed + 0.53`, and so on. On it the check returns false
+ * on any non-finite evaluation (a complex-Si antiderivative evaluates
+ * non-finite over the real samples → declined) or any mismatch, and requires
+ * at least `MIN_OK` agreements.
+ *
+ * An answer whose branch depends on the order or the sign of two parameters
+ * can be right on that assignment alone: an antiderivative of
+ * `√(a + b·sinh x)` was right for `a < b` and the negative of the correct one
+ * for `a > b` (CE-2390). So the check also runs on the same values in the
+ * reverse order, and on the values with the sign of every second parameter
+ * changed, starting with the first. On these two assignments only the points
+ * where the integrand is a finite real number and `F` has a finite value are
+ * compared, and an assignment with fewer than `MIN_OK` such points decides
+ * nothing: the parameters may be outside the real domain of the integrand
+ * there. A mismatch at a compared point rejects the answer. A caller that
+ * checks several seeds turns these two assignments off for all but one
+ * (`otherAssignments: false`). */
+export function antiderivativeVerifies(
   ce: ComputeEngine,
   F: Expression,
   integrand: Expression,
   variable: string,
   xs: number[] = [0.37, 0.83, 1.29, 1.71, 2.13],
-  paramSeed = 0.41
+  paramSeed = 0.41,
+  options: { otherAssignments?: boolean } = {}
 ): boolean {
   const target = activateTrig(ce, integrand);
-  const known = new Set([
-    'Pi',
-    'ExponentialE',
-    'ImaginaryUnit',
-    'GoldenRatio',
-    'EulerGamma',
-    'CatalanConstant',
-    'True',
-    'False',
-    'Nothing',
-  ]);
-  const sub: Record<string, number> = {};
-  let seed = paramSeed;
-  const collect = (e: Expression): void => {
-    if (
-      e.symbol &&
-      e.symbol !== variable &&
-      !known.has(e.symbol) &&
-      !(e.symbol in sub)
-    ) {
-      sub[e.symbol] = seed;
-      seed += 0.53;
-    }
-    (e.ops ?? []).forEach(collect);
-  };
-  collect(F);
-  collect(target);
+  const names = freeParameters([F, target], variable);
+  const values = names.map((_, i) => paramSeed + 0.53 * i);
   const h = 1e-4;
   const MIN_OK = 3;
   const finite = (v: unknown): v is number =>
     typeof v === 'number' && Number.isFinite(v);
-  let ok = 0;
-  for (const xv of xs) {
-    try {
-      const fp = F.subs({ ...sub, [variable]: xv + h }).N();
-      const fm = F.subs({ ...sub, [variable]: xv - h }).N();
-      const tv = target.subs({ ...sub, [variable]: xv }).N();
-      if (!(isNumber(fp) && isNumber(fm) && isNumber(tv))) return false;
-      const dr = ((fp.re as number) - (fm.re as number)) / (2 * h);
-      const di = ((fp.im ?? 0) - (fm.im ?? 0)) / (2 * h);
-      const tr = tv.re;
-      const ti = tv.im ?? 0;
-      if (![dr, di, tr, ti].every(finite)) return false;
-      if (Math.abs(dr - tr) > 1e-4 * (1 + Math.abs(tr))) return false;
-      if (Math.abs(di - ti) > 1e-4 * (1 + Math.abs(ti))) return false;
-      ok++;
-    } catch {
-      return false;
+
+  // The number of points of an assignment where the derivative of `F` was
+  // compared with the integrand, and whether one of them disagreed. A point
+  // has no comparison when a value is not finite, and, unless `everyPoint`,
+  // when the integrand is not real; with `everyPoint` such a point is a
+  // failure (`null`).
+  const compare = (
+    assignment: number[],
+    everyPoint: boolean
+  ): { compared: number; mismatch: boolean } | null => {
+    const sub: Record<string, number> = {};
+    names.forEach((name, i) => (sub[name] = assignment[i]));
+    let compared = 0;
+    let mismatch = false;
+    for (const xv of xs) {
+      let values: [number, number, number, number] | null = null;
+      try {
+        const tv = target.subs({ ...sub, [variable]: xv }).N();
+        if (isNumber(tv) && (everyPoint || (tv.im ?? 0) === 0)) {
+          const fp = F.subs({ ...sub, [variable]: xv + h }).N();
+          const fm = F.subs({ ...sub, [variable]: xv - h }).N();
+          if (isNumber(fp) && isNumber(fm))
+            values = [
+              ((fp.re as number) - (fm.re as number)) / (2 * h),
+              ((fp.im ?? 0) - (fm.im ?? 0)) / (2 * h),
+              tv.re,
+              tv.im ?? 0,
+            ];
+        }
+      } catch {
+        values = null;
+      }
+      if (values === null || !values.every(finite)) {
+        if (everyPoint) return null;
+        continue;
+      }
+      const [dr, di, tr, ti] = values;
+      compared++;
+      if (
+        Math.abs(dr - tr) > 1e-4 * (1 + Math.abs(tr)) ||
+        Math.abs(di - ti) > 1e-4 * (1 + Math.abs(ti))
+      ) {
+        mismatch = true;
+        if (everyPoint) break;
+      }
     }
+    return { compared, mismatch };
+  };
+
+  const first = compare(values, true);
+  if (first === null || first.mismatch || first.compared < MIN_OK) return false;
+  if (names.length === 0 || options.otherAssignments === false) return true;
+  const others: number[][] = [];
+  if (names.length > 1) others.push([...values].reverse());
+  others.push(values.map((v, i) => (i % 2 === 0 ? -v : v)));
+  for (const assignment of others) {
+    const r = compare(assignment, false);
+    if (r !== null && r.mismatch && r.compared >= MIN_OK) return false;
   }
-  return ok >= MIN_OK;
+  return true;
 }
 
 /** Domain-aware D-check for the R31 nested-radical fallback. The family's

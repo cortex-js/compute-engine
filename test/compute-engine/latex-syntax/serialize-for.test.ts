@@ -107,7 +107,7 @@ describe('COMPREHENSION with a Block body (Tycho item 172)', () => {
   test('box route: the block body is fenced', () => {
     const ce = new ComputeEngine();
     expect(ce.box(blockComprehension).latex).toMatchInlineSnapshot(
-      `\\left[\\left(\\sum d\\text{ where }d\\coloneq\\bigl\\lbrack n, 2\\bigr\\rbrack\\right) \\operatorname{for} n = 1..3\\right]`
+      `\\left[\\left(\\sum d\\text{ where }d\\coloneqq\\bigl\\lbrack n, 2\\bigr\\rbrack\\right) \\operatorname{for} n = 1..3\\right]`
     );
   });
 
@@ -185,7 +185,7 @@ describe('LOOP with a Block body (item 172 sibling)', () => {
   test('box route: the block body is fenced', () => {
     const ce = new ComputeEngine();
     expect(ce.box(blockLoop).latex).toMatchInlineSnapshot(
-      `\\text{for }i\\text{ from }1\\text{ to }3\\text{ do }\\left(s+1\\text{ where }s\\coloneq2i\\right)`
+      `\\text{for }i\\text{ from }1\\text{ to }3\\text{ do }\\left(s+1\\text{ where }s\\coloneqq2i\\right)`
     );
   });
 
@@ -226,7 +226,7 @@ describe('LOOP with a Block body (item 172 sibling)', () => {
       ['Element', 'k', ['List', 1, 2, 3]],
     ] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\operatorname{Loop}(\\left(s+1\\text{ where }s\\coloneq2k\\right), k\\in\\bigl\\lbrack1, 2, 3\\bigr\\rbrack)`
+      `\\operatorname{Loop}(\\left(s+1\\text{ where }s\\coloneqq2k\\right), k\\in\\bigl\\lbrack1, 2, 3\\bigr\\rbrack)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -262,7 +262,7 @@ describe('DEFAULT function serializer with a Block operand (item 172)', () => {
     const ce = new ComputeEngine();
     const e = ce.box(['Repeat', block, 3] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\mathrm{Repeat}(\\left(s+1\\text{ where }s\\coloneq2\\right), 3)`
+      `\\operatorname{Repeat}(\\left(s+1\\text{ where }s\\coloneqq2\\right), 3)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -272,7 +272,7 @@ describe('DEFAULT function serializer with a Block operand (item 172)', () => {
     ce.declare('g3', '(any, any, any) -> number');
     const e = ce.box(['g3', block, 1, 2] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\mathrm{g3}(\\left(s+1\\text{ where }s\\coloneq2\\right), 1, 2)`
+      `\\operatorname{g3}(\\left(s+1\\text{ where }s\\coloneqq2\\right), 1, 2)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -282,7 +282,7 @@ describe('DEFAULT function serializer with a Block operand (item 172)', () => {
     ce.declare('g3', '(any, any, any) -> number');
     const e = ce.box(['g3', 1, block, 2] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\mathrm{g3}(1, \\left(s+1\\text{ where }s\\coloneq2\\right), 2)`
+      `\\operatorname{g3}(1, \\left(s+1\\text{ where }s\\coloneqq2\\right), 2)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -292,7 +292,7 @@ describe('DEFAULT function serializer with a Block operand (item 172)', () => {
     ce.declare('g3', '(any, any, any) -> number');
     const e = ce.box(['g3', 1, 2, block] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\mathrm{g3}(1, 2, \\left(s+1\\text{ where }s\\coloneq2\\right))`
+      `\\operatorname{g3}(1, 2, \\left(s+1\\text{ where }s\\coloneqq2\\right))`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -300,7 +300,7 @@ describe('DEFAULT function serializer with a Block operand (item 172)', () => {
   test('non-block operands stay unfenced', () => {
     const ce = new ComputeEngine();
     const e = ce.box(['Repeat', ['Add', 's', 1], 3] as any);
-    expect(e.latex).toMatchInlineSnapshot(`\\mathrm{Repeat}(s+1, 3)`);
+    expect(e.latex).toMatchInlineSnapshot(`\\operatorname{Repeat}(s+1, 3)`);
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
 });
@@ -327,7 +327,7 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
 
   test('serializes with the trailing `;` marker', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(single).latex).toMatchInlineSnapshot(`s\\coloneq2;`);
+    expect(ce.box(single).latex).toMatchInlineSnapshot(`s\\coloneqq2;`);
   });
 
   test('parses back to the same block, whose value is `Nothing`', () => {
@@ -355,13 +355,13 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
     // The `Assign` writes the `s` declared outside the block.
     ce.declare('s', 'unknown');
     const e = ce.box(['Block', ['Assign', 's', 2]] as any);
-    expect(e.latex).toMatchInlineSnapshot(`\\mathrm{Assign}(s, 2);`);
+    expect(e.latex).toMatchInlineSnapshot(`\\operatorname{Assign}(s, 2);`);
     expect(ce.parse(e.latex).json).toEqual(['Block', ['Assign', 's', 2]]);
     const local = ce.box([
       'Block',
       ['Declare', 's', "'unknown'", 2],
     ] as any);
-    expect(local.latex).toMatchInlineSnapshot(`s\\coloneq2;`);
+    expect(local.latex).toMatchInlineSnapshot(`s\\coloneqq2;`);
     expect(ce.parse(local.latex).json).toEqual(asParsed(local.json));
   });
 
@@ -378,7 +378,7 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
     const ce = new ComputeEngine();
     const e = ce.box(['Repeat', single, 3] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\mathrm{Repeat}(\\left(s\\coloneq2;\\right), 3)`
+      `\\operatorname{Repeat}(\\left(s\\coloneqq2;\\right), 3)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
     expect(ce.parse(e.latex).evaluate().json).toEqual(['List', 'Nothing', 'Nothing', 'Nothing']);
@@ -392,7 +392,7 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
       ['Element', 'i', ['Range', 1, 3]],
     ] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\text{for }i\\text{ from }1\\text{ to }3\\text{ do }\\left(s\\coloneq2;\\right)`
+      `\\text{for }i\\text{ from }1\\text{ to }3\\text{ do }\\left(s\\coloneqq2;\\right)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -405,7 +405,7 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
       ['Element', 'k', ['List', 1, 2, 3]],
     ] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\operatorname{Loop}(\\left(s\\coloneq2;\\right), k\\in\\bigl\\lbrack1, 2, 3\\bigr\\rbrack)`
+      `\\operatorname{Loop}(\\left(s\\coloneqq2;\\right), k\\in\\bigl\\lbrack1, 2, 3\\bigr\\rbrack)`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
   });
@@ -418,7 +418,7 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
       ['Element', 'n', ['Range', 1, 3]],
     ] as any);
     expect(e.latex).toMatchInlineSnapshot(
-      `\\left[\\left(s\\coloneq2;\\right) \\operatorname{for} n = 1..3\\right]`
+      `\\left[\\left(s\\coloneqq2;\\right) \\operatorname{for} n = 1..3\\right]`
     );
     expect(ce.parse(e.latex).json).toEqual(asParsed(e.json));
     // A `Comprehension` is a LAZY collection — it stays itself under
@@ -454,13 +454,13 @@ describe('SINGLE-STATEMENT Block round trip (item 172)', () => {
   test('multi-statement blocks are unchanged (no trailing `;`)', () => {
     const ce = new ComputeEngine();
     expect(ce.box(multi).latex).toMatchInlineSnapshot(
-      `s+1\\text{ where }s\\coloneq2`
+      `s+1\\text{ where }s\\coloneqq2`
     );
     expect(ce.parse(ce.box(multi).latex).json).toEqual(asParsed(ce.box(multi).json));
     expect(
       ce.box(['Repeat', multi, 3] as any).latex
     ).toMatchInlineSnapshot(
-      `\\mathrm{Repeat}(\\left(s+1\\text{ where }s\\coloneq2\\right), 3)`
+      `\\operatorname{Repeat}(\\left(s+1\\text{ where }s\\coloneqq2\\right), 3)`
     );
   });
 
@@ -542,7 +542,7 @@ describe('MAP / FILTER - SERIALIZATION (Tycho item 26)', () => {
 
     // Faithful operator form, not a materialized preview of raw lambda bodies.
     expect(lx).toMatchInlineSnapshot(
-      `\\mathrm{Map}(k\\mapsto\\begin{cases}1\\,000\\,000\\,000&k=m\\\\k&\\top\\end{cases}, d)`
+      `\\operatorname{Map}(k\\mapsto\\begin{cases}1\\,000\\,000\\,000&k=m\\\\k&\\top\\end{cases}, d)`
     );
 
     // Round-trips to the same expression.
@@ -567,7 +567,7 @@ describe('MAP / FILTER - SERIALIZATION (Tycho item 26)', () => {
     const lx = e.latex;
 
     // Still the operator form (no evaluated-result list baked in).
-    expect(lx).toContain('\\mathrm{Map}(k\\mapsto');
+    expect(lx).toContain('\\operatorname{Map}(k\\mapsto');
     expect(lx).toContain(', d)');
     expect(ce.parse(lx).json).toEqual(asParsed(e.json));
   });
@@ -586,7 +586,9 @@ describe('MAP / FILTER - SERIALIZATION (Tycho item 26)', () => {
     // at canonicalization, but that inferred annotation is not part of the
     // printed form (only a written one is), so the LaTeX is the same as on
     // an engine where `d` is unbound, and the round trip below re-infers it.
-    expect(lx).toMatchInlineSnapshot(`\\mathrm{Filter}(d, k\\mapsto1\\lt k)`);
+    expect(lx).toMatchInlineSnapshot(
+      `\\operatorname{Filter}(d, k\\mapsto1\\lt k)`
+    );
     expect(ce.parse(lx).json).toEqual(asParsed(e.json));
     expect(lx.startsWith('\\bigl\\lbrack')).toBe(false);
   });

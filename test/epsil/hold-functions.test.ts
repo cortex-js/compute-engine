@@ -1,6 +1,6 @@
 import { operand } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { definitionSites } from '../../src/epsil/definition-sites';
@@ -349,6 +349,128 @@ describe('bind: bound-variable parameters of a hold function', () => {
     ).toBe(14);
   });
 
+  // CE-2517: a hold function that a function body or a block declares is a
+  // hold function, as at the top level: its arguments are held, and a `bind`
+  // parameter binds the name that the call passes.
+  test('a hold function that a function body or a block declares', () => {
+    const { value, messages } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H}; g(q^2, q, 3) }; f(2)`)).toBe(14);
+    expect(value(`do { ${H}; g(k^2, k, 3) }`)).toBe(14);
+    expect(
+      value(
+        `hold id(e) = e; function f(p) { id(id(do { ${H}; g(i^2, i, 3) })) }; f(2)`
+      )
+    ).toBe(14);
+    // A local of the function that the argument reads is the caller's.
+    expect(value(`function f(k) { ${H}; g(k * j, j, 3) }; f(5)`)).toBe(30);
+    expect(value(`do { ${H}; g(k^2, 2, 3) }`)).toEqual([
+      'Error',
+      "'bind-symbol-expected'",
+      ['g', ['Power', 'k', 2], 2, 3],
+    ]);
+    // The arguments are held.
+    expect(
+      value('let a = 3; function f() { hold h(e) = Head(e); h(a + 1) }; f()')
+    ).toBe('Add');
+    expect(value('do { hold h(e) = Head(e); h(a + 1) }')).toBe('Add');
+    // The body reads the locals of the run that defines the function.
+    expect(
+      value('function f(q) { hold h(e) = e * q; h(q + 1) }; [f(2), f(3)]')
+    ).toEqual(['List', 6, 12]);
+    // The definition is local to the block.
+    expect(value('do { hold h2(e) = Head(e); 1 }; h2(x + 1)')).toEqual([
+      'h2',
+      ['Add', 'x', 1],
+    ]);
+    // A local function written before the statement calls it.
+    expect(
+      value(
+        'let b = 3; function f() { function helper() { h3(b + 1) }; hold h3(e) = Head(e); helper() }; f()'
+      )
+    ).toBe('Add');
+    // The name is not a variable: an assignment to it refuses the statement.
+    expect(messages('function f() { hold h4(e) = e; h4 = 3; h4 }')).toContain(
+      'static-type-error'
+    );
+    expect(value('do { hold h5(e) = e; h5 = 3; h5 }')).toEqual(
+      expect.arrayContaining([
+        'Error',
+        ['ErrorCode', "'variable-redeclaration'", "'h5'"],
+      ])
+    );
+    // A hold function calls a later one of the same block.
+    expect(
+      value(
+        'do { hold total(body) = mySum7(body, i, 3); hold mySum7(body, bind k, n) = Sum(body, (k, 1, n)); total(1) }'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'function f(q) { hold a8(e) = b8(e) * q; hold b8(e) = Head(e); a8(x + 1) }; f(2)'
+      )
+    ).toEqual(['Multiply', 2, 'Add']);
+    // An assignment to a nested local of the same name is not one.
+    expect(
+      value('do { hold h6(e) = e; do { let h6 = 0; h6 = 1 }; h6(2) }')
+    ).toBe(2);
+    // Nor is a quoted one.
+    const { ce } = fresh();
+    expect(
+      ce
+        .box([
+          'Block',
+          [
+            'DefineFunction',
+            'h9',
+            ['Function', 'e', 'e'],
+            { dict: { hold: 'True' } },
+          ],
+          ['Hold', ['Assign', 'h9', 3]],
+          ['h9', 2],
+        ])
+        .evaluate().json
+    ).toBe(2);
+  });
+
+  // CE-2519: the body of a hold function defined in a function reads a
+  // parameter of the function that the call also binds. The binding of that
+  // parameter in the scope of the body is not a binder of the body, and the
+  // substitution does not rename it.
+  test('the body reads a parameter of the function that the call binds', () => {
+    const { value } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H} + q; g(q^2, q, 3) }; f(2)`)).toBe(16);
+    expect(value(`function f(q) { ${H} + q; g(q^2 + q, q, 3) }; f(2)`)).toBe(
+      22
+    );
+    expect(value(`function f(q) { ${H} * q; g(q, q, 4) }; f(10)`)).toBe(100);
+    expect(
+      value(
+        'function f(q) { hold function g(body, bind i, n) { let s = q; Sum(body, (i, 1, n)) + s }; g(q^2, q, 3) }; f(2)'
+      )
+    ).toBe(16);
+    // The body reads two parameters of the function; the call binds one.
+    expect(
+      value(`function f(q, k) { ${H} + q + k; g(q * k, q, 2) }; f(2, 7)`)
+    ).toBe(30);
+    // A read of the parameter in a block below the index that the call
+    // binds reads the index, as at the top level (where `let q = 5` and the
+    // same `g` give 20 too).
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(do { body + q }, (i, 1, n)); g(q^2, q, 3) }; f(5)'
+      )
+    ).toBe(20);
+    // An index of the body with the name of a parameter of the function is
+    // a binder of the body, and is still renamed.
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(Sum(body, (q, 1, i)), (i, 1, n)); g(q * k, k, 2) }; f(2)'
+      )
+    ).toBe(10);
+  });
+
   test('`bind` on a protocol member is diagnosed', () => {
     const { messages } = fresh();
     // A requirement's parameter list is a type-level signature, where `bind`
@@ -393,6 +515,288 @@ describe('bind: bound-variable parameters of a hold function', () => {
         { dict: { hold: 'True', bind: ['i'] } },
       ])
     ).toBe(src);
+  });
+});
+
+// A `hold` marker on a parameter holds only that parameter (CE-2530). The
+// other parameters are ordinary: evaluated once in the caller and checked
+// against their types, statically and at run time.
+describe('hold: a held parameter', () => {
+  const PLOT =
+    'function plot(hold series, options: record{title: string?} = {}) { [Head(series), options] }';
+
+  function staticCodes(run: ReturnType<typeof fresh>['run'], source: string) {
+    return run(source)
+      .diagnostics.filter((d) => d.severity === 'error')
+      .map((d) => d.message[0]);
+  }
+
+  test('only the marked argument is held; the other one is evaluated', () => {
+    const { value } = fresh();
+    expect(value(`let a = 3; ${PLOT}; plot(a + 1, {title -> "A"})`)).toEqual([
+      'List',
+      'Add',
+      { dict: { title: 'A' } },
+    ]);
+    expect(value('f(hold e, n) = [Head(e), Head(n)]; f(a + 1, a + 1)')).toEqual(
+      ['List', 'Add', 'Integer']
+    );
+    // The default of an ordinary parameter fills an absent argument.
+    expect(value('plot(a + 1)')).toEqual(['List', 'Add', { dict: {} }]);
+  });
+
+  test('an argument of the wrong type is a static error, as without `hold`', () => {
+    const { run } = fresh();
+    for (const source of [
+      `${PLOT}; plot(x => x^2, {title -> 5})`,
+      `${PLOT}; const o = {title -> 5}; plot(x => x^2, o)`,
+      `${PLOT}; let t: integer = 3; plot(x => x^2, {title -> t})`,
+      `${PLOT}; plot(x => x^2, {titel -> "A"})`,
+    ])
+      expect(staticCodes(run, source)).toEqual(['static-type-error']);
+  });
+
+  test('a variable of the wrong type is the error when the call runs', () => {
+    const { value } = fresh();
+    const result = value(`${PLOT}; let o = {title -> 5}; plot(x => x^2, o)`);
+    expect(Array.isArray(result) && result[0]).toBe('Error');
+    expect(JSON.stringify(result)).toContain('incompatible-type');
+  });
+
+  test('the ordinary argument is evaluated once, the held one when read', () => {
+    const { value } = fresh();
+    const twice = value('f(hold e, n) = [n, n]; f(1, Random())');
+    expect(Array.isArray(twice) && twice[1]).toBe(twice[2]);
+    // The held `Random()` is never read, so it is never drawn.
+    expect(value('g(hold e, n) = n; g(Random(), 2)')).toBe(2);
+  });
+
+  test('a held parameter with `bind`, forwarding, and a caller local', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function mySum(hold body, bind i, n) { Sum(body, i, 1, n) }; let m = 2; mySum(k^2, k, m + 1)'
+      )
+    ).toBe(14);
+    expect(
+      value('hold p1(e) = Head(e); function p3(hold x, n) { p1(x) }; p3(a + 1, 2)')
+    ).toBe('Add');
+    expect(
+      value('h(hold e, n) = e * n; function g(p) { h(p + 1, p) }; g(2)')
+    ).toBe(6);
+  });
+
+  test('a marker on every parameter is the prefix; a rest parameter', () => {
+    const { ce, value } = fresh();
+    expect(
+      value('both(hold e, hold n) = [Head(e), Head(n)]; both(a + 1, a + 1)')
+    ).toEqual(['List', 'Add', 'Add']);
+    expect(ce.lookupDefinition('both')?.operator?.lazy).toBe(true);
+    expect(
+      value('function r(hold e, ...xs) { [Head(e), xs] }; r(a + 1, 2 + 3, 4)')
+    ).toEqual(['List', 'Add', ['Tuple', 5, 4]]);
+    expect(ce.lookupDefinition('r')?.operator?.lazy).toBe(false);
+  });
+
+  test('refusals: a literal parameter, `bind` with no hold, a protocol member', () => {
+    const { messages } = fresh();
+    expect(messages('f(hold e, 0) = e')).toContain('hold-literal-parameter');
+    expect(messages('f(e, bind i) = e')).toContain('bind-requires-hold');
+    expect(
+      messages('f(hold e, n) commutative -> unknown = n')
+    ).toContain('unexpected-definition-attribute');
+    expect(
+      messages(
+        'protocol Q { function g(self: Self, n: integer) -> number }; type string is Q { function g(self: string, hold n) -> number { 1 } }'
+      )
+    ).toContain('unexpected-definition-attribute');
+    // `hold` alone is an ordinary parameter name.
+    const { value } = fresh();
+    expect(value('function k(hold, n) { hold + n }; k(1, 2)')).toBe(3);
+  });
+
+  test('About names a function with a held parameter a hold function', () => {
+    const { value } = fresh();
+    const about = value('f(hold e, n) = n; About(f)') as {
+      dict: Record<string, unknown>;
+    };
+    expect(about.dict.kind).toBe(
+      'hold function (held arguments are bound unevaluated)'
+    );
+  });
+
+  test('the default description of a function with a held parameter', () => {
+    const { ce, run } = fresh();
+    run('f(hold e, n) = n; hold g(e) = e');
+    expect(ce.lookupDefinition('f')?.operator?.description).toBe(
+      'Hold function (held arguments are bound unevaluated)'
+    );
+    expect(ce.lookupDefinition('g')?.operator?.description).toBe(
+      'Hold function (arguments are bound unevaluated)'
+    );
+  });
+
+  test('under N, an ordinary argument is read exactly near a jump', () => {
+    const { value } = fresh();
+    // The float of `(25! - 1)/24!` is 25; the exact value is just under 25.
+    expect(
+      value('f(hold e, x: real) = Floor(x); N(f(0, (25! - 1)/24!))')
+    ).toEqual({ num: '24.0' });
+    expect(
+      value(
+        'function h(hold e, bind i, x: real) { Floor(x) }; N(h(k, k, (25! - 1)/24!))'
+      )
+    ).toEqual({ num: '24.0' });
+  });
+
+  test('an ordinary parameter cannot be broadcastable', () => {
+    const { run } = fresh();
+    const diags = run(
+      'f(hold e, n: broadcastable<integer>) = Head(n); f(x + 1, [1, 2])'
+    ).diagnostics;
+    expect(diags.map((d) => d.message.at(-1))).toEqual(['hold-unsupported']);
+    // A function with no held parameter maps.
+    const { value } = fresh();
+    expect(
+      value('g(e, n: broadcastable<integer>) = Head(n); g(x + 1, [1, 2])')
+    ).toEqual(['List', 'Integer', 'Integer']);
+  });
+
+  test('a function with a held parameter in a block', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function total(n) { mySum(hold body, bind i, m) = Sum(body, i, 1, m); mySum(k^2, k, n) }; total(3)'
+      )
+    ).toBe(14);
+    expect(
+      value(
+        'function outer() { function p(hold s, n) { [Head(s), n] }; p(a + 1, 1 + 1) }; outer()'
+      )
+    ).toEqual(['List', 'Add', 2]);
+  });
+
+  test('a call waits on an ordinary argument with no value, and keeps the held one', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.box([
+      'DefineFunction',
+      'f',
+      [
+        'Function',
+        ['List', ['Head', 'e'], ['Multiply', 2, 'n']],
+        'e',
+        ['Typed', 'n', "'integer'"],
+      ],
+      { dict: { hold: ['e'] } },
+    ]).evaluate();
+    const call = ce.box(['f', ['Add', 'a', 1], 'u']).evaluate();
+    expect(call.json).toEqual(['f', ['Add', 'a', 1], 'u']);
+    ce.assign('u', 2);
+    expect(call.evaluate().json).toEqual(['List', 'Add', 4]);
+  });
+
+  test('with `bind`, a call that waits on an ordinary argument is the named call', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    executeEpsil(
+      ce,
+      'function mySum(hold body, bind i, n: integer) { Sum(body, i, 1, n) }'
+    );
+    const call = ce.box(['mySum', ['Power', 'k', 2], 'k', 'u']).evaluate();
+    expect(call.json).toEqual(['mySum', ['Power', 'k', 2], 'k', 'u']);
+    ce.assign('u', 3);
+    expect(call.evaluate().json).toBe(14);
+  });
+
+  test('`{hold: False}` holds nothing', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    ce.box([
+      'DefineFunction',
+      'g',
+      ['Function', ['Head', 'e'], 'e'],
+      { dict: { hold: 'False' } },
+    ]).evaluate();
+    expect(ce.box(['g', ['Add', 'a', 1]]).evaluate().json).toBe('Integer');
+  });
+
+  test('lowers to a list of held names and round-trips', () => {
+    for (const src of [
+      'function plot(hold series, options: record{title: string?} = {}) {options}',
+      'f(hold e, bind i, n) = sum(e, (i, 1, n))',
+    ]) {
+      const [expr, diags] = parseEpsil(src);
+      expect(diags).toHaveLength(0);
+      expect(serializeEpsil(expr)).toBe(src);
+    }
+    const [expr] = parseEpsil('f(hold e, n) = e');
+    const json = JSON.parse(
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
+    );
+    expect(json.fn[3].fn).toEqual([
+      'Dictionary',
+      { fn: ['KeyValuePair', { sym: 'hold' }, { fn: ['List', { str: 'e' }] }] },
+    ]);
+    expect(
+      serializeEpsil([
+        'DefineFunction',
+        'f',
+        ['Function', 'e', 'e', 'n'],
+        { dict: { hold: ['e'] } },
+      ])
+    ).toBe('f(hold e, n) = e');
+  });
+
+  test('a held rest parameter has no marker: the call form round-trips', () => {
+    const def = [
+      'DefineFunction',
+      'f',
+      ['Function', 'n', 'n', ['Spread', 'xs']],
+      { dict: { hold: ['xs'] } },
+    ] as const;
+    const text = serializeEpsil(def as never);
+    expect(text).toBe('DefineFunction(f, (n, ...xs) => n, {"hold" -> ["xs"]})');
+    const [expr, diags] = parseEpsil(text);
+    expect(diags).toHaveLength(0);
+    const json = JSON.parse(
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
+    );
+    expect(json.fn[3].fn).toEqual([
+      'Dictionary',
+      {
+        fn: ['KeyValuePair', { str: 'hold' }, { fn: ['List', { str: 'xs' }] }],
+      },
+    ]);
+    expect(serializeEpsil(expr)).toBe(text);
+  });
+
+  test('box route: a list of held names, and a name that is not a parameter', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    ce.box([
+      'DefineFunction',
+      'g',
+      ['Function', ['List', ['Head', 'e'], 'n'], 'e', 'n'],
+      { dict: { hold: ['e'] } },
+    ]).evaluate();
+    expect(ce.box(['g', ['Add', 'a', 1], ['Add', 'a', 1]]).evaluate().json).toEqual(
+      ['List', 'Add', 4]
+    );
+    expect(ce.lookupDefinition('g')?.operator?.lazy).toBe(false);
+    const refused = ce
+      .box([
+        'DefineFunction',
+        'h',
+        ['Function', 'n', 'e', 'n'],
+        { dict: { hold: ['zz'] } },
+      ])
+      .evaluate();
+    expect(JSON.stringify(refused.json)).toContain('to hold');
   });
 });
 
@@ -600,6 +1004,28 @@ describe('hold: a caller local in a nested held call', () => {
     expect(ce.box(['h', t]).evaluate().json).toBe('Tuple');
   });
 
+  test('a held operand in a clause does not read the index of a later clause', () => {
+    const { value } = fresh();
+    const plain = value(
+      'hold id(e) = e; function f(ys) { [x for x in id(ys), ys in [1]] }; f([4, 5])'
+    );
+    expect(JSON.stringify(plain)).not.toContain('"ys"]');
+    expect(
+      value(
+        'hold id(e) = e; function f(ys) { id([x for x in id(ys), ys in [1]]) }; f([4, 5])'
+      )
+    ).toEqual(plain);
+  });
+
+  test('nested hold calls that share their raw operands are bound once per node', () => {
+    const { ce, value } = fresh();
+    value('hold h(e) = head(e); hold pair(a, b) = Tuple(a, b)');
+    let t = ce.box(['Add', 'x', 1], { form: 'raw' });
+    for (let i = 0; i < 40; i++)
+      t = ce.function('pair', [t, t], { form: 'raw' });
+    expect(ce.box(['h', t]).evaluate().json).toBe('pair');
+  });
+
   test('a local function in call position', () => {
     const { value } = fresh();
     expect(
@@ -787,9 +1213,535 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    // The parameters of an integral with no limit are those of its canonical
+    // form in the caller, where the caller local `x` has a value and is not
+    // a parameter, as in `id(Integrate(x^2))` (CE-2479, CE-2497).
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
+    ).toEqual(
+      value('hold id(e) = e; function f(x) { id(Integrate(x^2)) }; f(5)')
+    );
+  });
+
+  // CE-2294: below a block, an `If`, a relation, a logical operator, and a
+  // `D`, a `Series` or an indefinite integral whose variable is written, a
+  // caller local is read too.
+  test('a caller local below a block, an `If` or a `D`', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'function f(p) { mySum(mySum(do { p * j }, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(If(p > 1, p * j, 0), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(do { p * 3 })) }; f(2)')
+    ).toBe(6);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(p > 1 && p < 3)) }; f(2)')
+    ).toBe('True');
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)')
+    ).toEqual(['Multiply', 10, 'x']);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Integrate(p * x, x))) }; f(2)'
+      )
+    ).toEqual(['Power', 'x', 2]);
+    // The variable of a higher-order `D`, with a caller local of the same
+    // name, stays a name. In a spelling of the order other than `Set(x, n)`
+    // the `D` is not read, as before.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, Set(x, 2)))) }; f(5)')
+    ).toEqual(['Multiply', 6, 'x']);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, [x, 2]))) }; f(5)')
+    ).toEqual(['Multiply', 6, 'x']);
+  });
+
+  test('a name that a block declares is not replaced', () => {
+    const { value } = fresh();
+    // A local of the block, with a caller local of the same name, read in
+    // the block and in a nested block.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { let q = 2; q * do { q } })) }; f(10)'
+      )
+    ).toBe(4);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(p * do { let p = 7; p })) }; f(2)'
+      )
+    ).toBe(14);
+    // A local of a nested block does not shadow a read of the enclosing
+    // block.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { p * do { let p = 7; p } })) }; f(2)'
+      )
+    ).toBe(14);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(If(p > 1, do { let p = 7; p }, 0))) }; f(2)'
+      )
+    ).toBe(7);
+    // A local function of the block.
+    expect(
+      value(
+        'hold id(e) = e; function f(g) { id(id(do { function g(x) { x + 1 }; g(2) })) }; f(100)'
+      )
+    ).toBe(3);
+  });
+
+  // CE-2399: in the value of a `let`, the value of an assignment, an entry
+  // of a dictionary, a `Limit`, and a calculus node that writes no
+  // variable, a caller local is read too.
+  test('a caller local in a `let`, an assignment or a dictionary', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = p; q * 3 })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = 1; q = q + p; q })) }; f(2)'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q: integer = p; q += p; q })) }; f(3)'
+      )
+    ).toBe(6);
+    // The key of the attributes of a `let` is not a read.
+    expect(
+      value(
+        'hold id(e) = e; function f(value) { id(id(do { let q = value; q })) }; f(10)'
+      )
+    ).toBe(10);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id({"a" -> p})) }; f(10)')
+    ).toEqual({ dict: { a: 10 } });
+    // The key of an entry written as a tuple is not a read either.
+    expect(
+      value(
+        'hold id(e) = e; function f(k) { id(id(Dictionary(Tuple(k, 1)))) }; f(10)'
+      )
+    ).toEqual({ dict: { k: 1 } });
+  });
+
+  // CE-2511: a call of a function that is not declared reads its operands,
+  // as its canonical form in a call that is not nested does.
+  test('a caller local in a call of a function that is not declared', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(g(q, x))) }; f(2)')
+    ).toEqual(['g', 2, 'x']);
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(1 + g(q))) }; f(2)')
+    ).toEqual(['Add', 1, ['g', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Integrate(g(q, x)))) }; f(2)'
+      )
+    ).toEqual(['Integrate', ['g', 2, 'x']]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Sum(g(q, k), k, 1, 2))) }; f(2)'
+      )
+    ).toEqual(['Add', ['g', 2, 1], ['g', 2, 2]]);
+    // A function that a block in the argument declares.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { function g(x) { x * 10 }; g(q) })) }; f(2)'
+      )
+    ).toBe(20);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { hold function g(e) { Head(e) }; g(q) })) }; f(2)'
+      )
+    ).toBe('Integer');
+    // A local of the block with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { let q = 5; g(q) })) }; f(2)'
+      )
+    ).toEqual(['g', 5]);
+  });
+
+  // CE-2509: the body of a function that a held block declares reads a
+  // caller local, as the value of `let g = (x) => …` does.
+  test('a caller local in a function that a block declares', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { p * x^2 }; g(3) })) }; f(2)'
+      )
+    ).toBe(18);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2) }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { g(x) = p * x; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { hold function g(e) { e * p }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    // The function calls itself: its name stays a name.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { if (x <= 0) { p } else { x * g(x - 1) } }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    // A parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(p) { p * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+    // A return type, an effect or a type parameter ascribes the body with a
+    // `Typed`, whose type is not a read.
+    for (const head of ['g(x) -> real', 'g(x) pure', 'g<T>(x: T)'])
+      expect(
+        value(
+          `hold id(e) = e; function f(p) { id(id(do { function ${head} { p * x }; g(3) })) }; f(2)`
+        )
+      ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(real) { id(id(do { function g(x) -> real { real * x }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Typed(p + 1, "integer"))) }; f(2)'
+      )
+    ).toBe(3);
+    // A typed parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(do { function g(x: real) { x * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+  });
+
+  test('a caller local in a `Limit`', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Limit(p * x, x, 1))) }; f(2)'
+      )
+    ).toBe(2);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Limit((x) => p * x, 1))) }; f(2)'
+      )
+    ).toBe(2);
+    // The variable, with a caller local of the same name, stays a name; the
+    // point reads the caller local.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(Limit(x, x, x + 1))) }; f(2)'
+      )
+    ).toBe(3);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Limit(x, x, x))) }; f(2)')
+    ).toBe(2);
+    // The implicit variable is the first candidate in sorted order, `a`,
+    // as in the argument of a call that is not nested.
+    expect(
+      value('hold id(e) = e; function f(z) { id(id(Limit(a * z, 2))) }; f(3)')
+    ).toBe(6);
+  });
+
+  test('a caller local in a calculus node that writes no variable', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(p * x^3))) }; f(2)')
+    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Series(p * Exp(x)))) }; f(2)'
+      )
+    ).toEqual(
+      value('hold id(e) = e; function f(p) { id(Series(p * Exp(x))) }; f(2)')
+    );
+    // The variable of the integral is the caller local `p`, the only
+    // candidate: the integral of 3p over [0, 2] is 6, not that of 6.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(z) { id(id(Integrate(a * z, Limits(Nothing, 0, 2)))) }; f(3)'
+      )
+    ).toBe(6);
+    // The variable is chosen from the canonical formula, as outside a nested
+    // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
+    // 0, the derivative in `x`.
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(x/x * p * y^2))) }; f(2)')
+    ).toEqual(['Multiply', 4, 'y']);
+    // In a held block, a node that does not mention a local of the block is
+    // read. One that mentions it is not: the local `x` is the variable,
+    // where the constant `x` of the caller is not a candidate, and the node
+    // does not give 2, the derivative in `y`.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = p; D(q * x^3) })) }; f(2)'
+      )
+    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
+      )
+    ).not.toBe(2);
+  });
+
+  // CE-2493: a calculus node that writes no variable and mentions a name
+  // that a node around it in the held operand binds or declares chooses its
+  // variable in its place in the operand, where that name is declared.
+  test('a calculus node that names a local of a held block', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'do { let x = 3; D(p * x^2) }', '2'],
+      ['p', 'do { let x = 3; 1 + D(p * x^2) }', '2'],
+      ['p', 'do { let x = 3; Integrate(p * x) }', '2'],
+      ['p', 'do { let x = 3; Integrate(Integrate(p * x * y)) }', '2'],
+      ['p', 'do { let x = 3; Limit(p * x * y, 1) }', '2'],
+      ['p', 'Sum(D(p * k * x^2), k, 1, 2)', '2'],
+      ['p', 'do { let x = 3; id(D(p * x^2)) }', '2'],
+      ['', 'do { let x = 2; D(x * y) }', ''],
+      // A function literal in a local of the block.
+      ['p', 'do { let g = (x) => D(p * x^2); g(3) }', '2'],
+      ['p', 'do { let x = 3; let g = (y) => D(p * x^2 * y); g(1) }', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(do { let x = 3; D(p * x^2) })) }; f(2)')
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { id(id(do { let g = (x) => D(p * x^2); g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H + 'function f(p) { id(id(do { let x = 3; Integrate(p * x) })) }; f(2)'
+      )
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, 'x']], 'x'],
+    ]);
+    expect(
+      value(H + 'function f(p) { id(id(Sum(D(p * k * x^2), k, 1, 2))) }; f(2)')
+    ).toEqual(['Multiply', 12, 'x']);
+    // A caller constant `x` is not the variable: the local `x` of the block
+    // is.
+    expect(
+      value(
+        H +
+          'function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
+      )
+    ).toEqual(
+      value(
+        H + 'function f() { const x = 5; id(do { let x = 2; D(x * y) }) }; f()'
+      )
+    );
+  });
+
+  // CE-2507: a `D` or a `Series` whose canonical form keeps two candidates,
+  // a caller local and an unknown, chooses its variable with the caller
+  // locals replaced by their values, as outside a nested call.
+  test('a calculus node whose candidates include a caller local', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'D(p * y)', '2'],
+      ['p', 'D(p * t^2 + Length("ab"))', '2'],
+      ['p', 'do { let G = Sin(t); D(p * G) }', '2'],
+      ['p', 'D(x/x * p * y^2)', '2'],
+      ['p, q', 'D(p * q * y)', '2, 3'],
+      ['p', 'D(p(y))', '(t) => t^2'],
+      ['p', 'D(p * y, y) + D(p * z)', '2'],
+      ['p', 'Series(p * Exp(y))', '2'],
+      // No variable is chosen: the locals are read, and the derivative
+      // stays as outside a nested call.
+      ['p', 'D(p * y * z)', '2'],
+      ['p', 'Series(p * y * z)', '2'],
+      ['p', 'do { let y = 3; D(p * y * t) }', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(value(H + 'function f(p) { id(id(D(p * y))) }; f(2)')).toBe(2);
+    expect(
+      value(H + 'function f(p) { id(id(D(p * t^2 + Length("ab")))) }; f(2)')
+    ).toEqual(['Multiply', 4, 't']);
+    expect(value(H + 'function f(p) { id(id(D(p * y * z))) }; f(2)')).toEqual([
+      'D',
+      ['Multiply', 2, 'y', 'z'],
+    ]);
+  });
+
+  // CE-2479: the parameters of the integrand of an `Integrate` with no limit
+  // are the unknowns in the scope of the caller, where a caller local has a
+  // value, as outside a nested call.
+  test('a caller local in an integral with no limit', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'Integrate(p * x^2)', '2'],
+      ['p', 'Integrate(p * 3)', '2'],
+      ['z', 'Integrate(a * z)', '3'],
+      ['p', 'Integrate(p * x * y)', '2'],
+      ['x', 'Integrate(x * y)', '2'],
+      ['p', 'Integrate((p * x))', '2'],
+      ['p', 'Integrate(Sin(p * x))', '2'],
+      ['p', 'Integrate(p * x) + Integrate(p * y)', '2'],
+      ['p', 'Integrate(Integrate(p * x * y))', '2'],
+      // A `Function` integrand binds its own parameters.
+      ['p', 'Integrate((x) => p * x)', '2'],
+      ['x', 'Integrate(Function(p * x, x))', '2'],
+      // A shorthand integrand: its parameter `_1` binds the `_` (CE-2495).
+      ['p', 'Integrate(_ * p)', '2'],
+      ['p', 'Integrate(_ * p * x)', '2'],
+      ['p', 'Integrate(_ * p + _2)', '2'],
+      ['p', 'Integrate(_1 * p + _2)', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * x^2))) }; f(2)')
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
+    ]);
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * 3))) }; f(2)')
+    ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(_ * p))) }; f(2)')
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, '_1']], '_1'],
+    ]);
+  });
+
+  // CE-2499: an integral with no limit of a call of a caller local that
+  // holds a function chooses its variables from the value of its integrand,
+  // so its integrand is read, as outside a nested call.
+  test('an integral with no limit of a call of a caller local', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'Integrate(p(x))', '(t) => t^2'],
+      ['p', 'Integrate(p(x))', '(t) => t^2 + y'],
+      ['p', 'Integrate(p(x))', '(t) => a * t^2'],
+      ['p', 'Integrate(p(y))', '(t) => t * x'],
+      ['p', 'Integrate(p(x)) + 1', '(t) => t^2'],
+      ['p, q', 'Integrate(p(q, x))', '(s, t) => s * t^2, 2'],
+      ['p', 'Integrate(Integrate(p(x)))', '(t) => t^2'],
+      ['p', 'do { let x = 3; Integrate(p(x)) }', '(t) => t^2'],
+      ['p', 'do { let g = p; Integrate(g(x)) }', '(t) => t^2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p(x)))) }; f((t) => t^2)')
     ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    expect(
+      value(
+        H +
+          'function f(p) { id(id(do { let x = 3; Integrate(p(x)) })) }; f((t) => t^2)'
+      )
+    ).toEqual(['Integrate', ['Function', ['Block', 9]]]);
+  });
+
+  // CE-2401: the variable of a set-builder, with a caller local of the same
+  // name, is the variable; the domain of its membership reads the caller
+  // local.
+  test('the variable of a set-builder is not replaced', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(k, Condition(Element(k, [1, 2])))) }; f(100)'
+      )
+    ).toEqual(['Set', 1, 2]);
+    expect(
+      value(H + 'function f(k) { id(Set(2 * k, Element(k, [1, 2]))) }; f(100)')
+    ).toEqual(['Set', 2, 4]);
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(Element(k, [1, 2, 3]), Condition(k > 1))) }; f(100)'
+      )
+    ).toEqual(['Set', 2, 3]);
+    expect(
+      value(H + 'function f(k) { id(Set(k, Condition(k > 0))) }; f(5)')
+    ).toEqual(['Set', 'k', ['Condition', ['Greater', 'k', 0]]]);
+    expect(
+      value(
+        H + 'function f(k) { id(Set(2 * k, Element(k, Range(1, k)))) }; f(3)'
+      )
+    ).toEqual(['Set', 2, 4, 6]);
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(Element(k, Range(1, k)), Condition(k > 1))) }; f(3)'
+      )
+    ).toEqual(['Set', 2, 3]);
+    // In a literal set, `k` is a read.
+    expect(value(H + 'function f(k) { id(Set(k, 1)) }; f(5)')).toEqual([
+      'Set',
+      1,
+      5,
+    ]);
+  });
+
+  test('a user function named `Set` binds nothing', () => {
+    expect(
+      fresh().value(
+        'hold id(e) = e; function Set(a, b) { [a, b] }; function f(k) { id(Set(k, Element(k, [1, 2]))) }; f(100)'
+      )
+    ).toEqual(['List', 100, 'False']);
   });
 });
 
@@ -1001,5 +1953,314 @@ describe('hold: an argument that changes a local of the caller', () => {
     expect(
       value('hold id(e) = e; function f() { let q = 3; q = q + 1; id(q) }; f()')
     ).toBe(4);
+  });
+});
+
+//
+// A call of a hold function in the held argument of another call of a hold
+// function with the same literal is an application of the caller, not a
+// recursion of the body: the test of a recursion with a free symbol
+// (`SymbolicRecursion`) does not see the outer application while its held
+// argument is evaluated (`held-argument-reads.ts`).
+//
+describe('hold: a held argument that calls a hold function', () => {
+  const cases: [string, unknown][] = [
+    ['hold id(e) = e; id(id(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(x))', 'x'],
+    ['hold id(e) = e; id(id(id(x + 1)))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(2 + 1))', 3],
+    // Two functions with the same literal `e ↦ e`.
+    ['hold id(e) = e; hold g(e) = e; id(g(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; function k(e) { e }; id(k(x + 1))', ['Add', 'x', 1]],
+    // A held argument forwarded to another hold function.
+    ['hold p1(e) = e; hold p3(x) = p1(x); p3(p3(y + 1))', ['Add', 'y', 1]],
+    ['hold twice(e) = e + e; twice(twice(x))', ['Multiply', 4, 'x']],
+    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 'x'],
+    [
+      'hold id(e) = e; function f(p) { id(id(Integrate(p * x^2, Limits(Nothing, 0, 1)))) }; f(3)',
+      ['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]],
+    ],
+  ];
+
+  test.each(cases)('%s', (source, expected) => {
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+      expected
+    );
+  });
+
+  test.each(cases)('%s (asynchronous)', async (source, expected) => {
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(result.value?.json).toEqual(expected);
+  });
+
+  test('a recursion of the body with a free symbol still declines', async () => {
+    const sources = [
+      'hold r(e) = r(e + 1); r(x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+      // The held argument of the recursive call applies the function again:
+      // that application is code of the body, not of the caller.
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, 5)',
+      // A read of the held argument next to the recursive call, in the
+      // operands of a broadcast, which the asynchronous route evaluates
+      // together: the read does not hide this application from the call.
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(1, x)',
+    ];
+    const expected = [
+      ['r', 'x'],
+      ['r', 2, 'x'],
+      ['r', 2, 'x'],
+      5,
+      ['r', 1, 'x'],
+    ];
+    sources.forEach((source, i) =>
+      expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+        expected[i]
+      )
+    );
+    for (const [i, source] of sources.entries())
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected[i]);
+  });
+});
+
+// CE-2521: a caller local below a node that is not canonical (the operand of
+// `Expand`, of another lazy operator of the library) would stay a name in the
+// callee. The call is an error that names the local, in a single call and in
+// a nested one.
+describe('hold: a caller local below a node that is not a read', () => {
+  const ERR = (name: string) => [
+    'Error',
+    ['ErrorCode', "'held-argument-reads-caller-local'", `'${name}'`],
+  ];
+  const H = 'hold id(e) = e; ';
+
+  test('a parameter or a local below a lazy operator is an error', () => {
+    const { value } = fresh();
+    for (const body of [
+      'Expand(p*(x+1)^2)',
+      'Simplify(p*x + p*x)',
+      'Together(p/x + 1/x)',
+      '[p, x] |> Reverse',
+      'Expand(p)',
+      'ReplaceAll(p*x, x -> 3)',
+    ]) {
+      expect(value(`${H}function f(p) { id(${body}) }; f(2)`)).toEqual(
+        ERR('p')
+      );
+      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
+        ERR('p')
+      );
+    }
+    // CE-2545: a lazy operator whose canonical form makes its operand
+    // canonical gives in a nested call the value of the single call.
+    for (const [body, expected] of [
+      ['Head(p + x)', 'Add'],
+      ['Numerator(p/x)', 2],
+      ['N(p*Pi)', { num: '6.283185307179586476925286' }],
+      ['Evaluate(p*x)', ['Multiply', 2, 'x']],
+      ['Residue(p/x, x, 0)', 2],
+      [
+        'TrigReduce(p*Sin(x)^2)',
+        ['Add', ['Negate', ['Cos', ['Multiply', 2, 'x']]], 1],
+      ],
+    ] as const) {
+      expect(value(`${H}function f(p) { id(${body}) }; f(2)`)).toEqual(
+        expected
+      );
+      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
+        expected
+      );
+    }
+    // In a value of a dictionary.
+    expect(
+      value(`${H}function f(p) { id(id({"a" -> id(Numerator(p/x))})) }; f(2)`)
+    ).toEqual({ dict: { a: 2 } });
+    for (const arg of ['{"a" -> Expand(p*x)}', 'id({"a" -> Expand(p*x)})'])
+      expect(value(`${H}function f(p) { id(${arg}) }; f(2)`)).toEqual(ERR('p'));
+    // At every depth, and for a `let` local of a block of the caller.
+    expect(
+      value(`${H}function f(p) { id(id(id(Numerator(p/x)))) }; f(2)`)
+    ).toBe(2);
+    expect(
+      value(`${H}function f() { let q = 3; id(id(Head(q + x))) }; f()`)
+    ).toBe('Add');
+    expect(
+      value(`${H}function f() { let q = 2; id(Expand(q*(x+1))) }; f()`)
+    ).toEqual(ERR('q'));
+    // A local that holds a function, called below the lazy operator.
+    expect(
+      value(`${H}function f(g) { id(Expand(g(x))) }; f((t) => t^2)`)
+    ).toEqual(ERR('g'));
+    // In the held operand of a call with a `bind` parameter.
+    expect(
+      value(
+        'hold function mySum(e, bind k, n) { Sum(e, k, 1, n) }; function f(p) { mySum(Expand(p*k), k, 2) }; f(2)'
+      )
+    ).toEqual(ERR('p'));
+  });
+
+  test('a name that a node binds hides only the reads in its scope', () => {
+    const { value } = fresh();
+    // The parameter of a function literal beside a read of the local.
+    expect(
+      value(
+        `${H}function f(p) { id(Expand(Map((p) => p*x, [1, 2]) + p*x)) }; f(2)`
+      )
+    ).toEqual(ERR('p'));
+    // The key of an entry beside a read of the local in its value.
+    expect(
+      value(
+        `${H}function f(k) { id(id(Expand(Dictionary(Tuple(k, k))))) }; f(10)`
+      )
+    ).toEqual(ERR('k'));
+    // A bound of a sum, in the flat and in the clause spelling.
+    expect(
+      value(`${H}function f(n) { id(Expand(Sum(k, k, 1, n))) }; f(3)`)
+    ).toEqual(ERR('n'));
+    expect(
+      value(`${H}function f(n) { id(Expand(Sum(k, (k, 1, n)))) }; f(3)`)
+    ).toEqual(ERR('n'));
+    // CE-2523: a bound of the clause of an index reads the enclosing name,
+    // also when it is the name of the index, in each spelling of the clause.
+    for (const sum of [
+      'Sum(k, (k, 1, k))',
+      'Sum(k, k, 1, k)',
+      'Product(k, (k, 1, k))',
+      'Sum(k, Element(k, [1, k]))',
+      'Integrate(k, k, 0, k)',
+    ])
+      expect(value(`${H}function f(k) { id(Expand(${sum})) }; f(3)`)).toEqual(
+        ERR('k')
+      );
+    // The order of an order pair of `D` reads the enclosing scope.
+    expect(
+      value(`${H}function f(p) { id(Expand(D(p*x^3, [x, p]))) }; f(2)`)
+    ).toEqual(ERR('p'));
+  });
+
+  test('an index hides the name where it is in scope (CE-2523)', () => {
+    const { value } = fresh();
+    expect(
+      value(`${H}function f(k) { id(Expand(Sum(k, (k, 1, 3)))) }; f(10)`)
+    ).toEqual(['Sum', 'k', ['Limits', 'k', 1, 3]]);
+    expect(
+      value(`${H}function f(k) { id(Expand(Sum(k, k, 1, 3))) }; f(10)`)
+    ).toEqual(['Sum', 'k', ['Limits', 'k', 1, 3]]);
+    // An index is in scope in the bounds of the other clauses.
+    expect(
+      value(
+        `${H}function f(k) { id(Expand(Sum(j, (j, 1, k), (k, 1, 3)))) }; f(10)`
+      )
+    ).toEqual(['Sum', 'j', ['Limits', 'j', 1, 'k'], ['Limits', 'k', 1, 3]]);
+    // The variable of an order pair of `D`.
+    expect(
+      value(`${H}function f(x) { id(Expand(D(x^3, [x, 2]))) }; f(5)`)
+    ).toEqual(['D', ['Power', 'x', 3], 'x', 'x']);
+  });
+
+  test('a capture of a match case hides the name in its guard and body (CE-2547)', () => {
+    const { value } = fresh();
+    const CASES = 'k if k > 1 => k * x; _ => 0';
+    expect(
+      value(`${H}function f(k) { id(match 3 { ${CASES} }) }; f(5)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A pin in the pattern and a guard of another capture read the local.
+    expect(
+      value(`${H}function f(k) { id(match 3 { == k => 1; _ => 0 }) }; f(3)`)
+    ).toEqual(ERR('k'));
+    expect(
+      value(
+        `${H}function f(k) { id(match 3 { j if j > k => 1; _ => 0 }) }; f(2)`
+      )
+    ).toEqual(ERR('k'));
+    // A held `match` in a function keeps the capture: released, it gives the
+    // value of the same `match` with no `Hold`.
+    const held = value(`function g(k) { Hold(match 3 { ${CASES} }) }; g(5)`);
+    expect(held).toEqual([
+      'Hold',
+      [
+        'Match',
+        3,
+        ['MatchCase', '_k', ['Greater', 'k', 1], ['Multiply', 'k', 'x']],
+        ['MatchCase', '_', 0],
+      ],
+    ]);
+    expect(
+      value(`function h(k) { ReleaseHold(Hold(match 3 { ${CASES} })) }; h(5)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A closure that the call returns.
+    expect(value(`function c(k) { x => match 3 { ${CASES} } }; c(5)(2)`)).toBe(
+      6
+    );
+    // An assignment to the capture is not a write of the parameter.
+    expect(
+      value(
+        'function d(k) { x => match 3 { k => do { k := k + x; k } } }; d(5)(2)'
+      )
+    ).toBe(5);
+  });
+
+  test('a call of a user function named MatchCase binds nothing (CE-2547)', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function MatchCase(p, b) { b }; function f(k) { Hold(MatchCase(_k, k)) }; f(5)'
+      )
+    ).toEqual(['Hold', ['MatchCase', '_k', 5]]);
+  });
+
+  test('the same call on the asynchronous route', async () => {
+    const { ce } = fresh();
+    const result = await executeEpsilAsync(
+      ce,
+      `${H}function f(p) { id(Expand(p*(x+1)^2)) }; f(2)`
+    );
+    expect(result.value?.json).toEqual(ERR('p'));
+  });
+
+  test('a name that is not a read of the local is not an error', () => {
+    const { value } = fresh();
+    // A name that a node of the argument binds or declares.
+    expect(
+      value(`${H}function f(p) { id(Expand(Map((p) => p*x, [1, 2]))) }; f(2)`)
+    ).toEqual(['List', 'x', ['Multiply', 2, 'x']]);
+    expect(
+      value(`${H}function f(p) { id(do { let r = p; Expand(r*x) }) }; f(2)`)
+    ).toEqual(['Multiply', 2, 'x']);
+    // A `bind` argument.
+    expect(
+      value(
+        'hold function mySum(e, bind k, n) { Sum(e, k, 1, n) }; function f(k) { mySum(Expand(k*x), k, 2) }; f(5)'
+      )
+    ).toEqual(['Multiply', 3, 'x']);
+    // The operand of `Hold`, a qualified name, the key of an entry, the
+    // variable of a set-builder and of a `D`.
+    expect(value(`${H}function f(p) { id(id(Hold(p + x))) }; f(2)`)).toEqual([
+      'Hold',
+      ['Add', 2, 'x'],
+    ]);
+    expect(
+      value(`${H}function f() { let Pi = 3; id(Expand(std::pi)) }; f()`)
+    ).toBe('Pi');
+    expect(
+      value(`${H}function f(k) { id(id(Dictionary(Tuple(k, 1)))) }; f(10)`)
+    ).toEqual({ dict: { k: 1 } });
+    expect(
+      value(`${H}function f(k) { id(id(Set(k, Condition(k > 0)))) }; f(5)`)
+    ).toEqual(['Set', 'k', ['Condition', ['Greater', 'k', 0]]]);
+    expect(value(`${H}function f(x) { id(id(D(x^3, [x, 2]))) }; f(5)`)).toEqual(
+      ['Multiply', 6, 'x']
+    );
+    // A name that the callee reaches: a top-level `let`.
+    expect(
+      value(`let a = 3; ${H}function f(p) { id(Expand(a*x)) }; f(2)`)
+    ).toEqual(['Multiply', 3, 'x']);
+    // A read of the local outside the lazy operator is replaced.
+    expect(value(`${H}function f(p) { id(id(Sin(p*x))) }; f(2)`)).toEqual([
+      'Sin',
+      ['Multiply', 2, 'x'],
+    ]);
   });
 });

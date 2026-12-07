@@ -126,7 +126,7 @@ function siteOfOperands(
       recorded ??
       resolveOverload(ce, ops, arms, {
         lazy: def.lazy,
-        threadable: def.broadcastable,
+        threadable: def._mapsEveryOperand,
         couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
       })
     ).selected;

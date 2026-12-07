@@ -106,7 +106,7 @@ export class CompiledRecord extends Map<object, unknown> {
     const x = this.slots[k];
     if (x instanceof Foreign)
       throw new TypeError(
-        `The local "${this.names[k]}" that a function value of the compiled ` +
+        `The local \`${this.names[k]}\` that a function value of the compiled ` +
           `code writes holds ${x.value.toString()}, not a value of the lane ` +
           `${this.lanes[k] ?? 'of the local'}.`
       );

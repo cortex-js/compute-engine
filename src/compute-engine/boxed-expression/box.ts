@@ -97,6 +97,7 @@ import {
   inferGenericBoundArgs,
   inferNumericArgs,
   pointComponentRefuted,
+  listElementRefuted,
   refusesAbsentArgument,
   runtimeCheckExemptParam,
 } from './validate.js';
@@ -164,6 +165,7 @@ import {
   isFunction,
   isString,
   isSymbol,
+  isDictionary,
   isAbsentSymbol,
   adoptsForeignEngineObject,
   hasInferredType,
@@ -210,6 +212,8 @@ import {
   isProvisionalCaptureOpen,
   noteProvisionalCall,
 } from './provisional-application.js';
+import { curriedSignature } from './call-result-type.js';
+import { isFunctionStatementLocal } from './declared-local.js';
 import {
   freeNameHomeScope,
   unitEnvironmentOfOperands,
@@ -859,7 +863,7 @@ function boxFunctionInternal(
 
   if (!isValidSymbol(name)) {
     throw new Error(
-      `Unexpected operator: "${name}" is not a valid symbol: ${validateSymbol(
+      `Unexpected operator: \`${name}\` is not a valid symbol: ${validateSymbol(
         name
       )}`
     );
@@ -2617,8 +2621,8 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
 /**
  * The `threadable` gate `validateArguments` must see for `sig`.
  *
- * `whenUndeclared` is the pre-existing signature-wide answer (the
- * `opDef.broadcastable` flag, or `false` on the value-definition route);
+ * `whenUndeclared` is the signature-wide answer
+ * (`opDef._mapsEveryOperand`, or `false` on the value-definition route);
  * it is returned unchanged for every signature that declares no
  * `broadcastable<T>` parameter, which is every built-in and every signature
  * with no such annotation.
@@ -2639,9 +2643,8 @@ export function threadableGate(
 ): Threadable {
   const plan = broadcastableParamSlots(sig);
   if (plan === undefined) return whenUndeclared;
-  // A `broadcastable` operator maps every position: a definition that sets
-  // the deprecated flag, and one whose every parameter is declared
-  // `broadcastable<T>` (the flag is then derived from the plan).
+  // An operator that maps every operand (`_mapsEveryOperand`) maps every
+  // position: every parameter is declared `broadcastable<T>`.
   if (whenUndeclared) return true;
   // An operator with an `evaluate` handler (`declaredOnly`) maps only the
   // positions declared `broadcastable<T>` (`handlerBroadcastPlan`), and
@@ -3268,6 +3271,32 @@ function annotatedLiteral(x: Expression | undefined): Expression | undefined {
 }
 
 /**
+ * The canonical `Apply(literal, …ops)`, with the operands checked against
+ * the parameters that the literal annotates
+ * (`validatedLiteralApplicationOperands()`). A refusal that read the value of
+ * a symbol is checked again when the call is evaluated
+ * (`refusesAssignedValue()`): with `n := 1.5`,
+ * `Apply((x: integer) ↦ 2x, n)` is refused, and after `n := 2` it is `4`.
+ */
+export function literalApplication(
+  ce: ComputeEngine,
+  literal: Expression,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const checked = validatedLiteralApplicationOperands(ce, literal, ops);
+  const call = ce._fn('Apply', [literal, ...(checked ?? ops)]);
+  if (
+    checked !== undefined &&
+    call instanceof BoxedFunction &&
+    refusesAssignedValue(ops, checked)
+  ) {
+    call._refusedOps = [literal, ...ops];
+    call._refusedOnValue = true;
+  }
+  return call;
+}
+
+/**
  * The operands of `Apply(literal, …ops)`, checked against the parameters
  * that the function literal annotates, in a strict engine, as the call of a
  * named function assigned the same literal is checked when it is boxed. An
@@ -3372,6 +3401,51 @@ function mappedOperandCannotFit(t: Type, elements: Type): boolean {
 }
 
 /**
+ * True when an operand of `refused` that the check refused, and that is
+ * `ops[i]` before the check, holds a symbol whose value an assignment can
+ * change: a symbol that holds a value and is not a constant.
+ *
+ * The check of an argument reads the value of such a symbol
+ * (`concreteValueOf()`, `pointComponentRefuted()`, `validate.ts`): with
+ * `d: (integer) -> integer` and `n := 1.5`, `d(n)` is refused. The refusal
+ * holds only until `n` is assigned again, so the call keeps its operands
+ * (`_refusedOps`) and is checked again when it is evaluated: after `n := 2`,
+ * `d(n)` is `4`.
+ */
+function refusesAssignedValue(
+  ops: ReadonlyArray<Expression>,
+  refused: ReadonlyArray<Expression>
+): boolean {
+  return refused.some((r, i) => {
+    const op = ops[i];
+    return (
+      op !== undefined && !r.isValid && op.isValid && readsAssignedValue(op)
+    );
+  });
+}
+
+/** True when `op` is, or holds at any depth, a symbol that holds a value
+ * and is not a constant (`refusesAssignedValue()`). */
+function readsAssignedValue(op: Expression): boolean {
+  const stack: Expression[] = [op];
+  while (stack.length > 0) {
+    const x = stack.pop()!;
+    if (isSymbol(x)) {
+      const def = x.valueDefinition;
+      if (def !== undefined && !def.isConstant && def.value !== undefined)
+        return true;
+    } else if (isFunction(x)) {
+      // One push per operand: a spread of a long list can exceed the limit
+      // on the number of arguments of a call.
+      for (const y of x.ops) stack.push(y);
+    } else if (isDictionary(x)) {
+      for (const y of x.values) stack.push(y);
+    }
+  }
+  return false;
+}
+
+/**
  * The operands of a call after `validateArguments` gave `invalid` for the
  * operands `ops`. Only a CLOSED operand (a literal or a constant expression,
  * whose type is definite: `0.5`, `"a"`) stays rejected. An operand with free
@@ -3414,6 +3488,9 @@ function keepProvisionalOperands(
       // A point with a component that its position refutes cannot fit
       // either, whatever value the free variables of the other components
       // take: `(1.5, x)` at `tuple<integer, integer>` (`pointComponentRefuted`).
+      // Nor can a list with an element that the element type of its
+      // parameter refuses: `[1.5, x]` at `list<integer>`
+      // (`listElementRefuted`).
       if (
         params.length > 0 &&
         params.every((p) =>
@@ -3421,7 +3498,8 @@ function keepProvisionalOperands(
             ? mappedOperandCannotFit(orig.type.type, p.elements)
             : orig.type.isDisjointFrom(p) ||
               !typesOverlap(orig.type.type, p) ||
-              pointComponentRefuted(orig, p)
+              pointComponentRefuted(orig, p) ||
+              listElementRefuted(orig, p)
         )
       )
         return r;
@@ -3689,7 +3767,7 @@ function declinedCallOperands(
       false,
       threadableGate(
         opDef.signature.type,
-        opDef.broadcastable === true,
+        opDef._mapsEveryOperand === true,
         handlerBroadcastPlan(opDef) !== undefined
       ),
       undefined,
@@ -4605,9 +4683,20 @@ function makeCanonicalFunctionCore(
         ? undefined
         : (wildcardLiteral ??
           (isFunction(heldLiteral, 'Function') ? heldLiteral : undefined));
-      const checkedType = pinned
-        ? pinnedValidationSignature(valueType, boxedOps.length, pinnedLiteral)
-        : placeholderSlotsAs(valueType, def.value._signatureSkeleton, 'any');
+      // A positional call with fewer arguments of a local that a function
+      // statement declares with the signature of its literal is a partial
+      // application, as the call of a local function that writes no type:
+      // only the arguments that it supplies are checked
+      // (`isFunctionStatementLocal()`).
+      const partial =
+        !pinned &&
+        boxedOps.length > 0 &&
+        isFunctionStatementLocal(def.value) &&
+        curriedSignature(valueType, boxedOps) !== undefined;
+      const checkedType =
+        pinned || partial
+          ? pinnedValidationSignature(valueType, boxedOps.length, pinnedLiteral)
+          : placeholderSlotsAs(valueType, def.value._signatureSkeleton, 'any');
       const enforcesAnnotations =
         pinnedLiteral !== undefined &&
         isFunction(pinnedLiteral, 'Function') &&
@@ -4685,9 +4774,15 @@ function makeCanonicalFunctionCore(
         // The operands were checked against the literal that the name holds
         // now, and a later assignment can replace it. Keep the operands, so
         // that the call is checked again against the new literal
-        // (`BoxedFunction._recheckedCall()`).
+        // (`BoxedFunction._recheckedCall()`). The same holds for a refusal
+        // that read the value of a symbol, which a later assignment can
+        // change (`refusesAssignedValue()`).
         if (pinned && cleaned.some((x) => !x.isValid))
           fn._refusedOps = writtenOps;
+        else if (refusesAssignedValue(boxedOps, cleaned)) {
+          fn._refusedOps = writtenOps;
+          fn._refusedOnValue = true;
+        }
         // The call is boxed again from the operands as written, not from the
         // operands that this check replaced.
         if (pinned)
@@ -5435,7 +5530,7 @@ function applyOperatorDefinition(
             // per position — see the value-definition site above.
             threadableGate(
               opDef.signature.type,
-              opDef.broadcastable === true,
+              opDef._mapsEveryOperand === true,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             undefined,
@@ -5625,7 +5720,7 @@ function applyOperatorDefinition(
             opDef.lazy,
             threadableGate(
               opDef.signature.type,
-              opDef.broadcastable === true,
+              opDef._mapsEveryOperand === true,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             (i) => opDef.stripsMissingAt(i),
@@ -5636,11 +5731,12 @@ function applyOperatorDefinition(
               nanPolicyAt: (i) => opDef.resolvedNanBehaviorAt(i),
               refusesAbsentAt: (i) => opDef.refusesAbsentOperandAt(i),
               noInference: true,
-              // A `broadcastable: true` library operator refuses a provably
+              // A library operator that maps every operand refuses a provably
               // non-numeric collection at boxing (see the plain route below
               // for the user-function exception).
               checkNumericCollections:
-                opDef.broadcastable === true && !opDef.isUserFunctionDefinition,
+                opDef._mapsEveryOperand === true &&
+                !opDef.isUserFunctionDefinition,
             }
           );
           if (checked && checked.some((x) => !x.isValid)) {
@@ -5650,6 +5746,12 @@ function applyOperatorDefinition(
               scope,
             });
             fn._resolvedOverload = seamResolution.resolution;
+            // A refusal that read the value of a symbol is checked again
+            // when the call is evaluated (`refusesAssignedValue()`).
+            if (refusesAssignedValue(result.ops, checked)) {
+              fn._refusedOps = result.ops;
+              fn._refusedOnValue = true;
+            }
             return fn;
           }
           // A substituted operand (a devolved symbol, a narrowed literal)
@@ -5771,7 +5873,7 @@ function applyOperatorDefinition(
         // position — see the value-definition site above.
         threadableGate(
           opDef.signature.type,
-          opDef.broadcastable === true,
+          opDef._mapsEveryOperand === true,
           handlerBroadcastPlan(opDef) !== undefined
         ),
         // Strip-before-validate (§3.B): a `propagate`/`handle` operator admits
@@ -5793,7 +5895,7 @@ function applyOperatorDefinition(
           // `nanPolicyAdmitsParam` in `validate.ts`.
           nanPolicyAt: (i) => opDef.resolvedNanBehaviorAt(i),
           refusesAbsentAt: (i) => opDef.refusesAbsentOperandAt(i),
-          // A `broadcastable: true` LIBRARY operator — an elementwise head
+          // A LIBRARY operator that maps every operand — an elementwise head
           // such as `Abs`, `Sin`, `Ln` — refuses a provably non-numeric
           // collection at a threadable numeric slot at boxing
           // (`Abs(["a", "b"])`), as the numeric fast path and the
@@ -5806,7 +5908,7 @@ function applyOperatorDefinition(
           // broadcast frame, so it stays fail-open here
           // (`isUserFunctionDefinition`).
           checkNumericCollections:
-            opDef.broadcastable === true && !opDef.isUserFunctionDefinition,
+            opDef._mapsEveryOperand === true && !opDef.isUserFunctionDefinition,
           // A user function accepts `NaN` at its numeric parameters
           // (`acceptsNaNArgument`, `validate.ts`).
           userFunction: opDef.isUserFunctionDefinition,
@@ -5825,8 +5927,14 @@ function applyOperatorDefinition(
       fn._resolvedOverload = resolutionOut.resolution;
       // A later assignment can replace a user function. Keep the operands,
       // so that the call is checked again against the new definition
-      // (`BoxedFunction._recheckedCall()`).
+      // (`BoxedFunction._recheckedCall()`). A refusal that read the value of
+      // a symbol is checked again too, because a later assignment can change
+      // that value (`refusesAssignedValue()`).
       if (opDef.isUserFunctionDefinition) fn._refusedOps = writtenArgs;
+      else if (refusesAssignedValue(args, adjustedArgs)) {
+        fn._refusedOps = writtenArgs;
+        fn._refusedOnValue = true;
+      }
       return fn;
     }
     // All valid: an operand was substituted (devolved to an unknown symbol,

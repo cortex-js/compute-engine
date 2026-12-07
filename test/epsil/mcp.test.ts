@@ -362,7 +362,7 @@ describe('MCP server tools', () => {
       code: 'static-type-error',
       line: 2,
     });
-    expect(result.diagnostics[0].message).toContain('expected `number`');
+    expect(result.diagnostics[0].message).toContain('Expected `number`');
   });
 
   test('doc looks up a symbol by name', async () => {
@@ -665,13 +665,13 @@ describe('MCP server compile tool', () => {
     ]);
     expect(payload(plain).warnings).toBeUndefined();
     expect(payload(replaced).warnings).toEqual([
-      '"e" is defined by the library; the declaration replaces that definition.',
+      '`e` is defined by the library; the declaration replaces that definition.',
     ]);
     // A library constant whose name results carry in MathJSON (`Pi`) cannot
     // be declared in the global scope, as on the host route.
     expect(constant.result.isError).toBe(true);
     expect(constant.result.content[0].text).toBe(
-      'Cannot declare "Pi" as "real": Cannot declare "Pi" in the global scope: it is a library constant (declare it in a nested scope)' +
+      'Cannot declare `Pi` as `real`: Cannot declare `Pi` in the global scope: it is a library constant (declare it in a nested scope)' +
         `\n\nEngine version: ${version}`
     );
   });
@@ -720,11 +720,11 @@ describe('MCP server compile tool', () => {
       expect(response.result.isError).toBe(true);
       return response.result.content[0].text;
     });
-    expect(messages[0]).toMatch(/"to"/);
-    expect(messages[1]).toMatch(/"mode"/);
-    expect(messages[2]).toMatch(/"declarations"/);
-    expect(messages[3]).toMatch(/type of "x"/);
-    expect(messages[4]).toMatch(/Cannot declare "x"/);
+    expect(messages[0]).toMatch(/`to`/);
+    expect(messages[1]).toMatch(/`mode`/);
+    expect(messages[2]).toMatch(/`declarations`/);
+    expect(messages[3]).toMatch(/type of `x`/);
+    expect(messages[4]).toMatch(/Cannot declare `x`/);
     expect(messages[5]).toMatch(/timeLimit|time limit/i);
   });
 });

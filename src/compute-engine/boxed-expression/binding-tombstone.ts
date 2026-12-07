@@ -123,7 +123,7 @@ export function assertLiveBinding(def: object, name: string): void {
   const t = def as Tombstoned;
   if (t._deadStack === undefined) return;
   throw new Error(
-    `The binding of "${name}" belongs to the discarded scope "${t._deadScope}".\n` +
+    `The binding of \`${name}\` belongs to the discarded scope \`${t._deadScope}\`.\n` +
       `A result that leaves a scope must be re-bound to the enclosing scope ` +
       `(\`rebindEscaping\`), or it references a dead binding.\n` +
       `Note: a scope object can outlive its frame — pushing it again revokes ` +

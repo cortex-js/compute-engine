@@ -51,7 +51,7 @@ describe('ENGINE: THE REFUSAL CARRIES A STABLE CODE', () => {
     }
     expect(thrown).toBeInstanceOf(Error);
     const e = thrown as Error & { code?: string; constantName?: string };
-    expect(e.message).toBe('Cannot assign a value to the constant "c"');
+    expect(e.message).toBe('Cannot assign a value to the constant `c`');
     expect(e.name).toBe('ConstantAssignmentError');
     expect(e.code).toBe('constant-assignment');
     expect(e.constantName).toBe('c');
@@ -67,14 +67,14 @@ describe('ENGINE: THE REFUSAL CARRIES A STABLE CODE', () => {
       thrown = e;
     }
     const e = thrown as Error & { code?: string };
-    expect(e.message).toBe('Cannot assign a value to the constant "Pi"');
+    expect(e.message).toBe('Cannot assign a value to the constant `Pi`');
     expect(e.code).toBe('constant-assignment');
   });
 
   test('the Assign operator still throws to the host', () => {
     const ce = new ComputeEngine();
     expect(() => ce.box(['Assign', 'Pi', 3]).evaluate()).toThrow(
-      'Cannot assign a value to the constant "Pi"'
+      'Cannot assign a value to the constant `Pi`'
     );
   });
 
@@ -88,7 +88,7 @@ describe('ENGINE: THE REFUSAL CARRIES A STABLE CODE', () => {
       thrown = e;
     }
     const e = thrown as Error & { code?: string };
-    expect(e.message).toBe('Cannot assign a value to the constant "F"');
+    expect(e.message).toBe('Cannot assign a value to the constant `F`');
     expect(e.code).toBe('constant-assignment');
   });
 

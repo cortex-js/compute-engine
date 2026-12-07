@@ -85,7 +85,7 @@ describeNightly('NIGHTLY assume→verify identity — assume(P)∈{ok,tautology}
       // The proposition must be accepted (not a contradiction/invalid).
       expect(['ok', 'tautology']).toContain(status);
       // …and then verifiable.
-      expect(ce.verify(c.prop(ce))).toBe(true);
+      expect(ce.verify(c.prop(ce)).value).toBe(true);
     });
   }
 });

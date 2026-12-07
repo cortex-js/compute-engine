@@ -8,11 +8,12 @@ import {
   stringValue,
   symbol,
 } from '../../../math-json/utils.js';
-import { joinLatex } from '../tokenizer.js';
+import { endsWithSuperscript, joinLatex } from '../tokenizer.js';
 import { RING_CONSTANTS } from '../utils.js';
 import { MathJsonExpression } from '../../../math-json/types.js';
 import {
   LatexDictionary,
+  LatexDictionaryEntry,
   Serializer,
   LatexString,
   Parser,
@@ -284,12 +285,21 @@ function serializeIntervalBrackets(
   expr: MathJsonExpression
 ): LatexString {
   const { lower, upper, openLower, openUpper } = intervalBounds(expr);
+  // With the `openIntervalStyle` option `'reversed-brackets'`, an open
+  // interval is written with reversed brackets, `\rbrack a, b\lbrack`. A
+  // half-open interval keeps a parenthesis: `\lbrack a, b\lbrack` would be
+  // read as the start of a list (`\lbrack0, 1\lbrack\cup\rbrack2, 3\rbrack`).
+  const reversed =
+    openLower &&
+    openUpper &&
+    serializer.options.openIntervalStyle(expr, serializer.level) ===
+      'reversed-brackets';
   return joinLatex([
-    openLower ? '\\lparen' : '\\lbrack',
+    openLower ? (reversed ? '\\rbrack' : '\\lparen') : '\\lbrack',
     serializer.serialize(lower),
     ', ',
     serializer.serialize(upper),
-    openUpper ? '\\rparen' : '\\rbrack',
+    openUpper ? (reversed ? '\\lbrack' : '\\rparen') : '\\rbrack',
   ]);
 }
 
@@ -455,6 +465,12 @@ function parseSetOperator(
       sides === 'rhs' || operator(lhs) === name
         ? lhs
         : parsedIntervalLhs(parser, lhs);
+    // A spacing command after the operator (`A \setminus\, B`) is not the
+    // right operand. Skip it before the probe, so that a bracket pair after
+    // it is still read as an interval, and before the parse: in a chain the
+    // right operand is read above the precedence of juxtaposition, so the
+    // space alone would be the operand.
+    parser.skipVisualSpace();
     const openIndex = ambiguousOpenDelimiterIndex(parser);
     const ambiguousRhs = openIndex >= 0;
     const rawRhs = missingIfEmpty(
@@ -697,6 +713,37 @@ function isRingConstant(expr: MathJsonExpression | null | undefined): boolean {
   return name !== null && RING_CONSTANTS.has(name);
 }
 
+/** The heads of the set expressions that `isKnownSet()` accepts. */
+const SET_EXPRESSION_HEADS = new Set([
+  'Set',
+  'Union',
+  'Intersection',
+  'SetMinus',
+  'Complement',
+  'SymmetricDifference',
+  'Interval',
+]);
+
+/**
+ * Whether `expr` is known at parse time to be a set: a symbol whose type is a
+ * set (a declared set, or a number set such as `\mathbb{Q}`), or a set
+ * expression (`\{1, 2\}`, `A \cup B`). `A^{c}` and `\overline{A}` read as the
+ * complement only for such an `A`, and keep their other reading otherwise.
+ */
+export function isKnownSet(
+  parser: Parser,
+  expr: MathJsonExpression | null
+): boolean {
+  if (expr === null) return false;
+  // `(A \cup B)^{c}`: the parenthesized base is a `Delimiter`.
+  if (operator(expr) === 'Delimiter' && nops(expr) === 1)
+    return isKnownSet(parser, operand(expr, 1));
+  const sym = symbol(expr);
+  if (sym !== null)
+    return parser.resolveSymbol(sym)?.type.matches('set') === true;
+  return SET_EXPRESSION_HEADS.has(operator(expr));
+}
+
 /**
  * `\frac{\Z}{n\Z}` — a quotient ring written as a fraction.
  *
@@ -741,6 +788,66 @@ export function parseQuotientRingFraction(
   return null;
 }
 
+/**
+ * The parse-only entries of a number set restricted by a relation and a
+ * bound, in the subscript or the superscript, after either spelling of the
+ * base: `\mathbb{R}_{>0}`, `\mathbb{R}^{>0}`, `\R_{>0}` and `\R^{>0}` are
+ * each `PositiveNumbers`, and `\geq`, `\ge` and `\geqslant` are one
+ * relation. A spelling of the table that is missing reads as a power of the
+ * set whose exponent is an error.
+ *
+ * A trigger can also be the trigger of the entry that names the set (its
+ * serialization): the dictionary allows a shared trigger.
+ */
+function signedNumberSetTriggers(): LatexDictionary {
+  const RELATIONS: Record<string, string[]> = {
+    '>': ['>', '\\gt'],
+    '>=': ['\\geq', '\\ge', '\\geqslant'],
+    '<': ['<', '\\lt'],
+    '<=': ['\\leq', '\\le', '\\leqslant'],
+  };
+  // Each base: its spellings, and the set of each relation with its bound
+  const SETS: [string[], [string, string, string][]][] = [
+    [
+      ['\\mathbb{R}', '\\R'],
+      [
+        ['>', '0', 'PositiveNumbers'],
+        ['>=', '0', 'NonNegativeNumbers'],
+        ['<', '0', 'NegativeNumbers'],
+        ['<=', '0', 'NonPositiveNumbers'],
+      ],
+    ],
+    [
+      ['\\mathbb{Z}', '\\Z'],
+      [
+        ['>', '0', 'PositiveIntegers'],
+        ['>=', '0', 'NonNegativeIntegers'],
+        ['<', '0', 'NegativeIntegers'],
+        ['<=', '0', 'NonPositiveIntegers'],
+      ],
+    ],
+    [
+      ['\\mathbb{N}', '\\N'],
+      [
+        ['>', '0', 'PositiveIntegers'],
+        ['>=', '0', 'NonNegativeIntegers'],
+        ['>=', '1', 'PositiveIntegers'],
+      ],
+    ],
+  ];
+  const result: Partial<LatexDictionaryEntry>[] = [];
+  for (const [bases, restrictions] of SETS)
+    for (const base of bases)
+      for (const script of ['_', '^'])
+        for (const [relation, bound, set] of restrictions)
+          for (const rel of RELATIONS[relation])
+            result.push({
+              latexTrigger: `${base}${script}{${rel}${bound}}`,
+              parse: set,
+            });
+  return result;
+}
+
 export const DEFINITIONS_SETS: LatexDictionary = [
   //
   // Constants
@@ -776,7 +883,22 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   { name: 'Integers', standaloneSymbol: true, latexTrigger: '\\mathbb{Z}' },
   { latexTrigger: '\\Z', parse: 'Integers' },
   { latexTrigger: 'ℤ', parse: 'Integers' }, // U+2124 DOUBLE-STRUCK CAPITAL Z
-  { name: 'Primes', standaloneSymbol: true, latexTrigger: ['\\mathbb{P}'] },
+  // A bare `\mathbb{P}` is the set of primes. Applied, `\mathbb{P}(A)` is a
+  // probability: the entry declines, and `\mathbb{P}` reads as the function
+  // symbol `P_doublestruck`, as `\mathbb{E}(X)` reads as `E_doublestruck`.
+  {
+    name: 'Primes',
+    standaloneSymbol: true,
+    latexTrigger: ['\\mathbb{P}'],
+    parse: (parser: Parser): MathJsonExpression | null => {
+      const start = parser.index;
+      parser.skipSpace();
+      const applied =
+        parser.match('(') || (parser.match('\\left') && parser.match('('));
+      parser.index = start;
+      return applied ? null : 'Primes';
+    },
+  },
   {
     name: 'RationalNumbers',
     standaloneSymbol: true,
@@ -802,14 +924,10 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   },
   { latexTrigger: '\\R^-', parse: 'NegativeNumbers' },
   { latexTrigger: '\\R^{-}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\R^-', parse: 'NegativeNumbers' },
   { latexTrigger: '\\R_-', parse: 'NegativeNumbers' },
   { latexTrigger: '\\R_{-}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\R_{\\lt0}', parse: 'NegativeNumbers' },
   { latexTrigger: '\\R^{\\lt}', parse: 'NegativeNumbers' },
   { latexTrigger: '\\R^{<}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\R^{\\lt0}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\R^{<0}', parse: 'NegativeNumbers' },
 
   // Real numbers <= 0
   {
@@ -817,11 +935,6 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\mathbb{R}_{\\le0}',
   },
-  { latexTrigger: '\\R_{\\leq0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\R_{\\leqslant0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\R^{\\leq0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\R^{\\le0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\R^{\\leqslant0}', parse: 'NonPositiveNumbers' },
   { latexTrigger: '\\R^{-0}', parse: 'NonPositiveNumbers' },
   { latexTrigger: '\\R^{\\leq}', parse: 'NonPositiveNumbers' },
   { latexTrigger: '\\R^{\\le}', parse: 'NonPositiveNumbers' },
@@ -838,11 +951,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   { latexTrigger: '\\R^{+}', parse: 'PositiveNumbers' },
   { latexTrigger: '\\R_+', parse: 'PositiveNumbers' },
   { latexTrigger: '\\R_{+}', parse: 'PositiveNumbers' },
-  { latexTrigger: '\\R_{\\gt0}', parse: 'PositiveNumbers' },
   { latexTrigger: '\\R^{\\gt}', parse: 'PositiveNumbers' },
-  { latexTrigger: '\\R^{\\gt 0}', parse: 'PositiveNumbers' },
   { latexTrigger: '\\R^{>}', parse: 'PositiveNumbers' },
-  { latexTrigger: '\\R^{>0}', parse: 'PositiveNumbers' },
 
   // Real numbers >= 0
   {
@@ -850,8 +960,6 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\mathbb{R}_{\\geq0}',
   },
-  { latexTrigger: '\\R_{\\ge0}', parse: 'NonNegativeNumbers' },
-  { latexTrigger: '\\R_{\\geqslant0}', parse: 'NonNegativeNumbers' },
   { latexTrigger: '\\R^{0+}', parse: 'NonNegativeNumbers' },
   { latexTrigger: '\\R^{\\geq}', parse: 'NonNegativeNumbers' },
   { latexTrigger: '\\R^{\\ge}', parse: 'NonNegativeNumbers' },
@@ -871,15 +979,12 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\mathbb{Z}_{<0}',
   },
-  { latexTrigger: '\\Z_{\\lt0}', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z^-', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z^{-}', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z_-', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z_{-}', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z^{\\lt}', parse: 'NegativeIntegers' },
   { latexTrigger: '\\Z^{<}', parse: 'NegativeIntegers' },
-  { latexTrigger: '\\Z^{\\lt0}', parse: 'NegativeIntegers' },
-  { latexTrigger: '\\Z^{<0}', parse: 'NegativeIntegers' },
 
   // Integers <= 0
   {
@@ -887,15 +992,10 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\mathbb{Z}_{\\le0}',
   },
-  { latexTrigger: '\\Z_{\\leq0}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\Z_{\\leqslant0}', parse: 'NonPositiveIntegers' },
   { latexTrigger: '\\Z^{-0}', parse: 'NonPositiveIntegers' },
   { latexTrigger: '\\Z^{\\leq}', parse: 'NonPositiveIntegers' },
   { latexTrigger: '\\Z^{\\le}', parse: 'NonPositiveIntegers' },
   { latexTrigger: '\\Z^{\\leqslant}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\Z^{\\leq0}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\Z^{\\le0}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\Z^{\\leqslant0}', parse: 'NonPositiveIntegers' },
   { latexTrigger: '\\Z^{0-}', parse: 'NonPositiveIntegers' },
 
   // Integers >  0
@@ -904,13 +1004,10 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\mathbb{N}^*',
   },
-  { latexTrigger: '\\Z_{>0}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\Z_{\\gt0}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\Z^{+}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\Z_+', parse: 'PositiveIntegers' },
   { latexTrigger: '\\Z_{+}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\Z^{\\gt}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\Z^{\\gt0}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\N^+', parse: 'PositiveIntegers' },
   { latexTrigger: '\\N^{+}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\N^*', parse: 'PositiveIntegers' },
@@ -919,11 +1016,6 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   { latexTrigger: '\\N^{\\star}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\N_1', parse: 'PositiveIntegers' },
   { latexTrigger: '\\N_{1}', parse: 'PositiveIntegers' }, // https://mathvault.ca/hub/higher-math/math-symbols/algebra-symbols/
-  { latexTrigger: '\\N_{>0}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\N_{\\gt0}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\N_{\\geq1}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\N_{\\ge1}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\N_{\\geqslant1}', parse: 'PositiveIntegers' },
 
   // Integers >=  0
   // Note that 0 is included in $\N$, following the convention from
@@ -938,19 +1030,10 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   { latexTrigger: '\\Z^{\\geq}', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\Z^{\\ge}', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\Z^{\\geqslant}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z^{\\geq0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z^{\\ge0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z^{\\geqslant0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z_{\\geq0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z_{\\ge0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z_{\\geqslant0}', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\Z^{0+}', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\N', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\N_0', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\N_{0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\N_{\\geq0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\N_{\\ge0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\N_{\\geqslant0}', parse: 'NonNegativeIntegers' },
 
   // Extended Integers = \Z \cup \{-\infty, +\infty\}
   {
@@ -979,65 +1062,39 @@ export const DEFINITIONS_SETS: LatexDictionary = [
   //
   // Subscript-/superscript-qualified blackboard-bold sets.
   //
-  // The terse aliases (`\R_{>0}`, `\Z^+`, ...) above already map every common
-  // sign restriction to a named set. The `\mathbb{...}` spellings need their
-  // own multi-token triggers (each is longer than the bare `\mathbb{R}` etc.,
-  // so it wins the longest-match). Where a restriction names an existing set we
-  // map to it (round-trips to the canonical LaTeX); the one form with no named
-  // set — `\mathbb{N}_{>1}` — falls back to a faithful inert set-builder.
+  // A sign restriction written as a relation and a bound (`_{>0}`,
+  // `^{\geq0}`) after `\mathbb{R}`, `\R`, `\mathbb{Z}`, `\Z`, `\mathbb{N}` or
+  // `\N` has the entries of `signedNumberSetTriggers()`. The `\mathbb{...}`
+  // spellings below need their own multi-token triggers (each is longer than
+  // the bare `\mathbb{R}` etc., so it wins the longest-match). Where a
+  // restriction names an existing set we map to it (round-trips to the
+  // canonical LaTeX); the one form with no named set — `\mathbb{N}_{>1}` —
+  // falls back to a faithful inert set-builder.
   //
+  ...signedNumberSetTriggers(),
 
-  // Reals > 0 / >= 0 / < 0 / <= 0
-  { latexTrigger: '\\R_{>0}', parse: 'PositiveNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\gt0}', parse: 'PositiveNumbers' },
+  // Reals > 0 / < 0
   { latexTrigger: '\\mathbb{R}_+', parse: 'PositiveNumbers' },
   { latexTrigger: '\\mathbb{R}_{+}', parse: 'PositiveNumbers' },
-  { latexTrigger: '\\R_{\\geq0}', parse: 'NonNegativeNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\ge0}', parse: 'NonNegativeNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\geqslant0}', parse: 'NonNegativeNumbers' },
-  { latexTrigger: '\\R_{<0}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\lt0}', parse: 'NegativeNumbers' },
   { latexTrigger: '\\mathbb{R}_-', parse: 'NegativeNumbers' },
   { latexTrigger: '\\mathbb{R}_{-}', parse: 'NegativeNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\leq0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\R_{\\le0}', parse: 'NonPositiveNumbers' },
-  { latexTrigger: '\\mathbb{R}_{\\leqslant0}', parse: 'NonPositiveNumbers' },
 
-  // Integers > 0 / >= 0 / < 0 / <= 0
-  { latexTrigger: '\\mathbb{Z}_{>0}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\gt0}', parse: 'PositiveIntegers' },
+  // Integers > 0 / < 0
   { latexTrigger: '\\mathbb{Z}_+', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{Z}_{+}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{Z}^+', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{Z}^{+}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\geq0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\ge0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\geqslant0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\Z_{<0}', parse: 'NegativeIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\lt0}', parse: 'NegativeIntegers' },
   { latexTrigger: '\\mathbb{Z}_-', parse: 'NegativeIntegers' },
   { latexTrigger: '\\mathbb{Z}_{-}', parse: 'NegativeIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\leq0}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\Z_{\\le0}', parse: 'NonPositiveIntegers' },
-  { latexTrigger: '\\mathbb{Z}_{\\leqslant0}', parse: 'NonPositiveIntegers' },
 
   // Naturals: > 0 is the positive integers; N_0 already includes 0.
-  { latexTrigger: '\\mathbb{N}_{>0}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\gt0}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{N}^+', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{N}^{+}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\N^*', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{N}^{*}', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{N}_0', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\mathbb{N}_{0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\geq0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\ge0}', parse: 'NonNegativeIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\geqslant0}', parse: 'NonNegativeIntegers' },
   { latexTrigger: '\\mathbb{N}_1', parse: 'PositiveIntegers' },
   { latexTrigger: '\\mathbb{N}_{1}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\geq1}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\ge1}', parse: 'PositiveIntegers' },
-  { latexTrigger: '\\mathbb{N}_{\\geqslant1}', parse: 'PositiveIntegers' },
 
   // `\mathbb{N}_{>1}` (integers strictly greater than 1) has no named set:
   // transcribe it faithfully as an inert set-builder `{ n ∈ ℕ | n > 1 }`.
@@ -1197,16 +1254,37 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     },
     // precedence: 240,
   },
+  // `A^{c}` and `A^c` are the complement of `A` when `A` is known to be a set
+  // (`isKnownSet()`); otherwise they are the power `A^c`, as before.
+  ...[
+    ['^', '<{>', 'c', '<}>'],
+    ['^', 'c'],
+  ].map((latexTrigger) => ({
+    latexTrigger,
+    kind: 'postfix' as const,
+    parse: (parser: Parser, lhs: MathJsonExpression) =>
+      isKnownSet(parser, lhs)
+        ? (['Complement', lhs] as MathJsonExpression)
+        : null,
+  })),
   {
     name: 'Complement',
     latexTrigger: ['^', '<{>', '\\complement', '<}>'],
     kind: 'postfix',
     // precedence: 240,
     serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
-      return joinLatex([
-        serializer.serialize(operand(expr, 1)),
-        '^\\complement',
-      ]);
+      // The base is fenced as the base of a power is: `(A\cup B)^\complement`,
+      // not `A\cup B^\complement`, which reads as `A \cup B^\complement`.
+      // A base that ends with a superscript (`A^\complement`, `A^2`) is
+      // fenced too: a second superscript is a TeX error.
+      const base = operand(expr, 1);
+      let latex = serializer.wrapPowerBase(base);
+      if (base !== null && endsWithSuperscript(latex))
+        latex = serializer.wrapString(
+          latex,
+          serializer.options.groupStyle(base, serializer.level + 1)
+        );
+      return joinLatex([latex, '^\\complement']);
     },
   },
   {
@@ -1731,7 +1809,9 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Subset', 240, 'chain'),
-    serialize: serializeSetOperator('\\subset', 240, 'both'),
+    // `Subset` is a proper subset. It is written `\subsetneq`, since some
+    // readers take `\subset` for "subset or equal" (CE-2512 C5).
+    serialize: serializeSetOperator('\\subsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\subsetneq'],
@@ -1740,13 +1820,16 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     precedence: 240,
     parse: parseSetOperator('Subset', 240, 'chain'),
   },
-  {
-    latexTrigger: ['\\varsubsetneqq'],
-    kind: 'infix',
-    associativity: 'none',
-    precedence: 240,
-    parse: parseSetOperator('Subset', 240, 'chain'),
-  },
+  // The other spellings of a proper subset (amssymb).
+  ...['\\varsubsetneqq', '\\subsetneqq', '\\varsubsetneq'].map(
+    (trigger): LatexDictionary[number] => ({
+      latexTrigger: [trigger],
+      kind: 'infix',
+      associativity: 'none',
+      precedence: 240,
+      parse: parseSetOperator('Subset', 240, 'chain'),
+    })
+  ),
   {
     name: 'SubsetEqual',
     latexTrigger: ['\\subseteq'],
@@ -1763,7 +1846,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     associativity: 'none',
     precedence: 240,
     parse: parseSetOperator('Superset', 240, 'chain'),
-    serialize: serializeSetOperator('\\supset', 240, 'both'),
+    // A proper superset, written `\supsetneq` as `Subset` is `\subsetneq`.
+    serialize: serializeSetOperator('\\supsetneq', 240, 'both'),
   },
   {
     latexTrigger: ['\\supsetneq'],
@@ -1772,13 +1856,16 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     precedence: 240,
     parse: parseSetOperator('Superset', 240, 'chain'),
   },
-  {
-    latexTrigger: ['\\varsupsetneq'],
-    kind: 'infix',
-    associativity: 'none',
-    precedence: 240,
-    parse: parseSetOperator('Superset', 240, 'chain'),
-  },
+  // The other spellings of a proper superset (amssymb).
+  ...['\\varsupsetneq', '\\supsetneqq', '\\varsupsetneqq'].map(
+    (trigger): LatexDictionary[number] => ({
+      latexTrigger: [trigger],
+      kind: 'infix',
+      associativity: 'none',
+      precedence: 240,
+      parse: parseSetOperator('Superset', 240, 'chain'),
+    })
+  ),
   {
     name: 'SupersetEqual',
     latexTrigger: ['\\supseteq'],

@@ -472,7 +472,7 @@ describe('MATCH EXHAUSTIVENESS — presentation', () => {
     const { diagnostics: diags } = checkSource(source);
     const text = formatDiagnostics(diags, source, undefined, false);
     expect(text).toContain(
-      'The "match" on a "light" value has no case for green(), yellow(); add a case for each, or a final "_" case'
+      'The `match` on a `light` value has no case for green(), yellow(). Add a case for each, or a final `_` case'
     );
     expect(text).toContain('match-not-exhaustive');
   });

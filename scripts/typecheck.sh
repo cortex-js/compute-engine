@@ -29,7 +29,7 @@ node ./scripts/types.mjs
 #
 # These files assert things about the public TYPES — that a narrowing generic
 # is accepted, that a removed option is rejected, that a `@ts-expect-error`
-# line still errors. ts-jest does NOT type-check in this repo (a test file
+# line still errors. Jest does NOT type-check in this repo (a test file
 # containing `const n: number = 'a'` passes), so running the suite proves
 # nothing about them; measured 2026-08-21, when a shipped migration example
 # that did not compile passed its own test. They are checked here instead, so
@@ -42,13 +42,13 @@ echo "Checking CLI and type-level assertions..."
 "$TSC" --target es2022 --module es2022 --moduleResolution bundler --types node,jest \
   --skipLibCheck --allowImportingTsExtensions true --noEmit --ignoreConfig \
   ./src/cli/epsil.ts \
-  ./test/compute-engine/compile-free-function-typing.test.ts \
-  ./test/compute-engine/user-collection-handlers.test.ts \
-  ./test/compute-engine/declare-definition-input.test.ts \
-  ./test/compute-engine/bigint-count.test.ts \
-  ./test/compute-engine/ce-581-runner-list-argument-type.test.ts \
-  ./test/compute-engine/ce-631-633-boolean-results-and-inputs.test.ts \
-  ./test/compute-engine/ce-1276-stored-profile-type.test.ts \
-  ./test/compute-engine/array-host.test.ts
+  ./test/compute-engine/compilation/calls/compile-free-function-typing.test.ts \
+  ./test/compute-engine/collections/user-collection-handlers.test.ts \
+  ./test/compute-engine/binding/declare-definition-input.test.ts \
+  ./test/compute-engine/evaluation/bigint-count.test.ts \
+  ./test/compute-engine/compilation/javascript/ce-581-runner-list-argument-type.test.ts \
+  ./test/compute-engine/compilation/values/ce-631-633-boolean-results-and-inputs.test.ts \
+  ./test/compute-engine/compilation/javascript/ce-1276-stored-profile-type.test.ts \
+  ./test/compute-engine/collections/array-host.test.ts
 
 echo 'PASS typecheck'

@@ -275,6 +275,24 @@ export function unwrapOrPropagate(
 }
 
 /**
+ * The result an operation answers when an operand has no enclosure (`empty`,
+ * `entire` or a pole): the first such operand's result, as
+ * `unwrapOrPropagate` gives it.
+ *
+ * The hot kernels read each operand with `unwrap`, which allocates nothing,
+ * and call this only when an operand has no enclosure, because
+ * `unwrapOrPropagate` allocates an array on every call.
+ */
+export function propagated(
+  ...inputs: Array<Interval | IntervalResult>
+): IntervalResult {
+  const r = unwrapOrPropagate(...inputs);
+  // Every caller found an operand with no enclosure, so `r` is not the
+  // array of enclosures.
+  return Array.isArray(r) ? { kind: 'entire' } : r;
+}
+
+/**
  * A `singular` result for a jump discontinuity located at `at`.
  *
  * The result carries `value` as its enclosure only when that enclosure is

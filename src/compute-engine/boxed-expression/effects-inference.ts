@@ -136,7 +136,7 @@ import { matchPatternReferences } from './pattern-utils.js';
  * - {@link inferFunctionLiteralEffects} — the walk itself, used by
  *   `boxed-operator-definition.ts` to stamp a user function's definition.
  *
- * The guard test is `test/compute-engine/effects-seam.test.ts`.
+ * The guard test is `test/compute-engine/evaluation/effects-seam.test.ts`.
  */
 
 /** The outcome of the static effect walk over a `Function` literal's body. */
@@ -176,9 +176,8 @@ export interface InferredLiteralEffects {
 /**
  * Raised when a definition's EXPLICIT effect annotation is violated by the
  * inference over its body (`inferred ⊄ declared`). The definition is not
- * installed; the `Assign` / `Declare` operator routes turn this into an
- * `incompatible-type` error value, the same channel as the call-boundary
- * check.
+ * installed; the `Assign` / `Declare` operator routes turn this into an error
+ * value ({@link effectContractErrorValue}).
  */
 export class EffectContractError extends Error {
   /** Identifies the class by STRING, not `instanceof`: a plugin bundle
@@ -202,13 +201,15 @@ export class EffectContractError extends Error {
      * author-stated contract: a bare-slot definition whose body proved a
      * world mutation. Escaping writes are opt-in — the `scope` effect must
      * be declared (`docs/EFFECTS-MODEL.md`, "Scope is opt-in"; ruled
-     * 2026-08-15). Changes only the rendering, not the channel. */
+     * 2026-08-15). Changes the rendering of the throw, and the error code
+     * of the value on the operator routes (`scope-not-declared`, see
+     * {@link effectContractErrorValue}). */
     readonly scopeDefault?: boolean
   ) {
     super(
       scopeDefault
-        ? `Operator Definition "${symbol}": the body writes outside the function (an assignment to an outer variable, or an assumption), which requires declaring the \`scope\` effect — e.g. \`function ${symbol}(…) scope { … }\` or a \`(…) scope -> …\` signature. Inferred effects: \`${describeEffects(inferred)}\``
-        : `Operator Definition "${symbol}": the body infers the effects \`${describeEffects(inferred)}\`, which the declared effects \`${describeEffects(declared)}\`` +
+        ? `Operator Definition \`${symbol}\`: the body writes outside the function (an assignment to an outer variable, or an assumption), which requires declaring the \`scope\` effect — e.g. \`function ${symbol}(…) scope { … }\` or a \`(…) scope -> …\` signature. Inferred effects: \`${describeEffects(inferred)}\``
+        : `Operator Definition \`${symbol}\`: the body infers the effects \`${describeEffects(inferred)}\`, which the declared effects \`${describeEffects(declared)}\`` +
             (declaredAt === undefined
               ? ''
               : ` (declared at \`${declaredAt.toString()}\`)`) +
@@ -228,11 +229,15 @@ export function isEffectContractError(e: unknown): e is EffectContractError {
 }
 
 /**
- * The `incompatible-type` error VALUE a violated definition-annotation
- * contract yields on the `Assign` / `Declare` operator routes — the same shape
+ * The error VALUE a violated definition-annotation contract yields on the
+ * `Assign` / `Declare` operator routes: `incompatible-type`, the same shape
  * and channel as the call-boundary type check
- * (`createTypeErrorExpression`). The JS `ce.assign` / `ce.declare` API keeps
- * the throw, matching every other registration-time conflict.
+ * (`createTypeErrorExpression`). A definition with no effect annotation whose
+ * body writes outside it (`scopeDefault`) yields
+ * `["ErrorCode", "'scope-not-declared'", "'f'"]` instead, with the name of
+ * the function as the payload. The JS `ce.assign` /
+ * `ce.declare` API keeps the throw, matching every other registration-time
+ * conflict.
  */
 export function effectContractErrorValue(
   ce: ComputeEngine,
@@ -245,12 +250,16 @@ export function effectContractErrorValue(
   // (never resolves bindings through it), and the public `ce.error` `where`
   // parameter is string-typed. The diagnostic dedup key is site-less by the
   // phase-1 design, so deduplication is unchanged.
+  //
+  // A definition with no effect annotation that writes outside itself has a
+  // code of its own, `scope-not-declared`, with the name of the function as
+  // its payload: the Epsil message names the declaration to write. The
+  // "expected / got" sentence of `incompatible-type` has no slot for it.
+  if (e.scopeDefault) return ce.error(['scope-not-declared', e.symbol]);
   return ce.error(
     [
       'incompatible-type',
-      e.scopeDefault
-        ? 'non-scope effects (writes outside a function require a declared `scope` effect)'
-        : `${describeEffects(e.declared)} effects`,
+      `${describeEffects(e.declared)} effects`,
       `${describeEffects(e.inferred)} effects`,
     ],
     e.declaredAt?.toString()
@@ -428,7 +437,7 @@ export function hasSignaturePlaceholder(t: Type): boolean {
  * admits the absence marker (`string | missing`). A bare parameter of a
  * function literal accepts an absent argument (the body runs with
  * `Missing`, user decision of 2026-09-30, pinned by
- * `test/compute-engine/absent-argument-annotated-parameter.test.ts`), but its
+ * `test/compute-engine/binding/absent-argument-annotated-parameter.test.ts`), but its
  * placeholder type `unknown` excludes `missing`, so the contravariant check
  * `string | missing <: unknown` refused `s ↦ IsMissing(s)` under the
  * declaration `(string | missing) -> unknown`, which is the declaration a
@@ -1278,7 +1287,7 @@ function excludesEveryScalar(t: Type): boolean {
  *   with an annotated parameter, whose signature is derived from the type
  *   of its literal when it is assigned, and an `Assign` of `h` that is not
  *   a statement of the same list (inside an `If` or a nested `Block`). The
- *   tests in `test/compute-engine/whole-collection-parameter.test.ts` pin
+ *   tests in `test/compute-engine/binding/whole-collection-parameter.test.ts` pin
  *   both orders.
  * - A local of the body assigned a function literal before the call
  *   (`let h = (t) => count(t)` or `h = (t) => count(t)`, then `h(xs)`) is
@@ -1340,7 +1349,7 @@ export function wholeCollectionParameterType(
         : e.valueDefinition === binding;
     if (!isFunction(e)) return false;
     const def = e.operatorDefinition;
-    if (def === undefined || !def.broadcastable) return false;
+    if (def === undefined || !def._mapsEveryOperand) return false;
     const known = reached.get(e);
     if (known !== undefined) return known;
     const result = e.ops.some(reaches);
@@ -1705,7 +1714,7 @@ function wholeCollectionSlotArm(
   operator: string,
   def: BoxedOperatorDefinition
 ): Type | undefined {
-  if (def.broadcastable || operator === 'Norm') return undefined;
+  if (def._mapsEveryOperand || operator === 'Norm') return undefined;
   const sig = def.signature?.type;
   // The signature of a function defined by several clauses is the
   // intersection of the clause signatures. A call of the function binds a

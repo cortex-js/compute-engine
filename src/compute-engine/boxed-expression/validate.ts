@@ -3,6 +3,7 @@ import {
   broadcastCellTypeOf,
   couldBeUnkeyedCollectionOperand,
   isFiniteIndexedCollection,
+  MAX_SIZE_EAGER_COLLECTION,
   isTupleShapedType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
@@ -14,10 +15,12 @@ import {
 } from '../collection-utils.js';
 
 import {
+  BARE_SET_STRUCTURAL_TYPE,
   COLLECTION_SHAPE_TYPE,
   INDEXED_COLLECTION_SHAPE_TYPE,
 } from '../../common/type/primitive.js';
 import { flatten, flattenHoldingBarriers } from './flatten.js';
+import { unlessWalkMissedElements } from './incomplete-walks.js';
 import {
   functionLiteralBody,
   functionLiteralDeclaredSignature,
@@ -122,6 +125,7 @@ import {
   Type,
   hasRecordField,
   makeRecordType,
+  requiredFieldKeys,
 } from '../../common/type/types.js';
 import {
   adoptTopPlaceholderSlots,
@@ -140,6 +144,7 @@ import { constructorFunctionType } from './definition-guards.js';
 import { isWildcard } from './pattern-utils.js';
 import { isTensorValue } from './tensor-view.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
+import { isSetRefusingEvaluate } from './numeric-canonical-registry.js';
 import {
   isSymbol,
   isFunction,
@@ -344,6 +349,71 @@ export function numericOperandTypeRefused(
 }
 
 /**
+ * True when an application of the operator `def` to operands of the types
+ * `operandTypes` always evaluates to an `incompatible-type` error because an
+ * operand is a set. The type of such an application is `error`, as its
+ * value is: `2·{1, 2}` was typed `number`, and `2 + {1, 2}` was typed
+ * `integer | set<integer>`.
+ *
+ * Canonicalization admits a set at a numeric parameter, because a set is a
+ * collection (`typeCouldBeNumericCollection`), but the evaluation does not
+ * map an operator over a set: a set has no positions to pair with the cells
+ * of a list. So the evaluation refuses it:
+ *
+ * - a broadcastable operator that is not lazy and is not a user function
+ *   refuses an operand that is a set at a parameter whose declared type is a
+ *   number type (`unindexedCollectionOperandError`, `boxed-function.ts`, with
+ *   the same parameter test). `Abs` of a set is its number of elements, and
+ *   is not refused;
+ * - the `evaluate` handlers of the library `Add` and `Multiply`, which are
+ *   lazy, refuse a set operand themselves (`nonNumericOperandError`),
+ *   although the parameter of `Add` is `value`. A definition that keeps one
+ *   of these handlers is refused, and one that replaces it is not
+ *   (`isSetRefusingEvaluate`).
+ *
+ * An operand is a set when its type is a subtype of `set` and is not
+ * `never`. A type that may be a set or something else (`set<integer> |
+ * integer`) is not refused. An operand typed `never` makes the application
+ * `never`, so this answer is then `false`.
+ *
+ * The test reads the type of the operand, not its value. A symbol declared
+ * `set<integer>` that has no value is a set here: `Floor(S)` is typed
+ * `error`, because every value that `S` can get makes it an error, although
+ * its evaluation stays `floor(S)` until `S` has a value.
+ */
+export function setOperandRefused(
+  engine: ComputeEngine,
+  operator: string,
+  def: BoxedOperatorDefinition,
+  operandTypes: ReadonlyArray<Type>
+): boolean {
+  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
+    return false;
+  if (operandTypes.some((t) => t === 'never')) return false;
+  const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
+  if (!operandTypes.some(isSet)) return false;
+  if (def.lazy === true) return isSetRefusingEvaluate(def.evaluate);
+  if (operator === 'Abs' && operandTypes.length === 1) return false;
+  const sig = def.signature.type;
+  if (typeof sig === 'string' || sig.kind !== 'signature') return false;
+  const args = sig.args ?? [];
+  const optArgs = sig.optArgs ?? [];
+  const kinds = kindTypeNames(engine);
+  return operandTypes.some((t, i) => {
+    if (!isSet(t)) return false;
+    const param =
+      i < args.length
+        ? args[i].type
+        : i < args.length + optArgs.length
+          ? optArgs[i - args.length].type
+          : sig.variadicArg?.type;
+    return (
+      param !== undefined && isSubtype(withoutKindArms(param, kinds), 'number')
+    );
+  });
+}
+
+/**
  * `t` with the kind arms of `kinds` removed from the cells of a collection
  * type (`list<integer | residue>` is `list<integer>`, `list<residue>` is
  * `list<never>`), at the first level of cells; any other type is itself.
@@ -371,7 +441,7 @@ function withoutKindCells(t: Type, kinds: KindTypeNames): Type {
  * element type is provably non-numeric (`list<string>` at a `complex` slot):
  * `Ln(["a", "b"])` is an invalid call at boxing, the same as `Ln("a")`, not a
  * valid call that fails in every cell at evaluation. The check runs for a
- * `broadcastable: true` LIBRARY OPERATOR, on the plain boxing path and on the
+ * LIBRARY OPERATOR that maps every operand, on the plain boxing path and on the
  * boxing seam of a `canonical`-handler head alike, so every operator route
  * agrees with the numeric fast path (`checkNumericArgs`). A USER FUNCTION
  * does not opt in (`checkNumericCollections`), whether it is a value
@@ -481,8 +551,12 @@ function checkThreadableOperand(
  * The test of a finite collection comes last, after the tests of the types,
  * which decide most calls. For a lazy view it can evaluate a source: the
  * count of `Range(1, Length(P))` evaluates `P`, with each of its elements.
+ *
+ * A declared `broadcastable<T>` map decides an element with no value that
+ * can be a tuple by this test too (`mayBeTupleOf()` in
+ * `boxed-function.ts`), so the cell agrees with the direct call.
  */
-function liftedOperandCannotFit(
+export function liftedOperandCannotFit(
   op: Expression,
   param: Type,
   calleeHasNoBody: boolean
@@ -762,6 +836,24 @@ export function collectionSourceSlot(
 }
 
 /**
+ * Whether operand `i` of a lazy view with the signature `signature` is a
+ * source of the view: the slot is a collection slot
+ * (`collectionSourceSlot()`) in the signature, or in each arm of an
+ * overloaded signature. The positional views `Rest`, `Take` and `Reverse`
+ * have one arm for a string and one for an indexed collection, and a string
+ * is a collection of characters in the type lattice. An arm that does not
+ * read the operand as a collection makes the slot not a source.
+ */
+export function viewSourceSlot(signature: Type, i: number): boolean {
+  if (typeof signature !== 'string' && signature.kind === 'intersection')
+    return (
+      signature.types.length > 0 &&
+      signature.types.every((arm) => collectionSourceSlot(arm, i) !== undefined)
+    );
+  return collectionSourceSlot(signature, i) !== undefined;
+}
+
+/**
  * True when `expr` is a parameter of a function literal being boxed whose
  * type so far is a number type that only uses of operators that map over a
  * collection gave it (`x + x`). A use that requires a collection
@@ -826,7 +918,7 @@ function carriesMappedNumber(expr: Expression, seen: Set<Expression>): boolean {
     case 'Filter':
       return maps(expr.op1);
   }
-  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   return expr.ops.some(maps);
 }
 
@@ -875,7 +967,7 @@ export function mapsOverUntypedOperand(
   if (!isSubtype(LIST_OF_INTEGERS, slot) || hasMatrixArm(slot)) return false;
   if (isMappedNumberFreeName(expr)) return true;
   if (!isFunction(expr) || !expr.isValid) return false;
-  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   const t = expr.type.type;
   if (t === 'never' || !isSubtype(t, 'number')) return false;
   return expr.ops.some(
@@ -2578,8 +2670,13 @@ function isCollectionKindArm(a: Type): boolean {
  * holding `{a: 1, b: "x"}`, `f(r)` for `f: (dictionary<integer>) -> integer`
  * is refused, and with `r` holding `{a: 1}` it is admitted. A symbol with no
  * value is admitted on the overlap of its type.
+ *
+ * A local with no declared type whose first value is a dictionary or a
+ * record has a dictionary type (`widenedDictionaryLocalAdmission()`).
  */
 function admittedByDeferredOverlap(op: Expression, param: Type): boolean {
+  const widened = widenedDictionaryLocalAdmission(op, param);
+  if (widened !== undefined) return widened;
   if (!overlapsForDeferredValidation(op.type.type, param)) return false;
   if (pointComponentRefuted(op, param)) return false;
   if (!isSymbol(op)) return true;
@@ -2595,6 +2692,64 @@ function admittedByDeferredOverlap(op: Expression, param: Type): boolean {
   if (!paramArms(heldType).some(isRecordArm)) return true;
   return (
     isSubtype(heldType, param) || overlapsForDeferredValidation(heldType, param)
+  );
+}
+
+/**
+ * Whether the symbol `op` is admitted at a dictionary or a record parameter
+ * `param` when it names a local with no declared type whose first value is a
+ * dictionary or a record, or `undefined` for any other operand or parameter.
+ *
+ * The type of such a local is a dictionary of its widened values
+ * (`widenLocalType()`): `let e = {a -> 1}` is a `dictionary<number>`, whose
+ * keys are not part of its type. It is admitted when the value it holds
+ * fits `param` (`isSubtype()`), and otherwise when its value type and the
+ * type of each required field of a record parameter (the value type of a
+ * dictionary parameter) are comparable, or when its value type is the
+ * placeholder `unknown` (`let e = {}`). The held value does not refuse the
+ * call: it can be the value of an earlier program, before a write adds a
+ * key (`p["h"] = 3; area(p)`). The call of a user function checks the value
+ * when it runs.
+ *
+ * A local with a declared type, a constant and any other operand keep the
+ * general admission: `let d: dictionary<real>` is refused at a
+ * `dictionary<integer>` parameter.
+ */
+function widenedDictionaryLocalAdmission(
+  op: Expression,
+  param: Type
+): boolean | undefined {
+  if (!isSymbol(op)) return undefined;
+  const t = op.type.type;
+  if (typeof t !== 'object' || t.kind !== 'dictionary') return undefined;
+  const arms = paramArms(param).filter(
+    (a) =>
+      typeof a !== 'string' && (a.kind === 'dictionary' || a.kind === 'record')
+  );
+  if (arms.length === 0) return undefined;
+  const def = op.valueDefinition;
+  if (
+    def === undefined ||
+    def.isConstant ||
+    def._widenedDictionaryContract !== true
+  )
+    return undefined;
+  const held = def.value;
+  if (held !== undefined && held !== op && isSubtype(held.type.type, param))
+    return true;
+  const values = resolveTypeAlias(t.values);
+  const fits = (field: Type) =>
+    values === 'unknown' ||
+    isSubtype(values, field) ||
+    isSubtype(field, values);
+  return arms.some((a) =>
+    typeof a === 'string'
+      ? false
+      : a.kind === 'dictionary'
+        ? fits(a.values)
+        : a.kind === 'record'
+          ? requiredFieldKeys(a).every((k) => fits(a.elements[k]))
+          : false
   );
 }
 
@@ -2742,6 +2897,244 @@ export function pointComponentRefuted(op: Expression, param: Type): boolean {
     } else if (typesOverlap(point.type.type, slot)) return false;
   }
   return refutedByTupleArm;
+}
+
+/**
+ * Whether `op` is a `List` that every arm of the parameter type `param`
+ * refuses, and at least one arm refuses it by an element: an arm that
+ * states an element type (`list<integer>`, `matrix<real>`,
+ * `indexed_collection<string>`, `collection<integer>`) refuses the list
+ * when its element type refuses an element (`listElementRefused()`), and
+ * every other arm (`string`, a tuple, a set) refuses it when its type does
+ * not overlap the type of the list.
+ *
+ * The type of the list `[1.5]` is `vector<real^1>`, which overlaps
+ * `list<integer>`, and the type of `[1, "a"]` is `list<integer | string>`,
+ * so the overlap deferral alone admits them. A library operator checks the
+ * elements in its handler. A user function has no handler, so without this
+ * test nothing refused the list: with `H: (list<integer>) -> integer` and
+ * the body `x ↦ x[1]`, `H([1.5])` was valid, typed `integer`, and gave
+ * `1.5`. With this test, the call is an `incompatible-type` error when it
+ * is boxed, for the literal, and when it is evaluated, for an argument that
+ * evaluates to such a list (`docs/ERROR-MODEL.md`, "Admission for the
+ * uncertain").
+ *
+ * The answer is `false` for an operand that is not a `List` (a `Range`, a
+ * lazy collection, a symbol): its elements are not read. A symbol is not
+ * judged by the list it holds when the call is boxed: the boxed call keeps
+ * its refusal, and the symbol can hold another list when the call is
+ * evaluated. The evaluation reads the list then. The answer is `false` for
+ * a list whose refused shape no element shows (three elements at
+ * `vector<integer^2>`): the types decide that case.
+ *
+ * `shapeType` is the type whose shape an arm must overlap, when `op` holds
+ * only some elements of the argument (`argumentListElementVerdict()`): three
+ * elements of a view of 200 elements are judged at
+ * `vector<real^200> | list<integer>` with the type of the view.
+ */
+export function listElementRefuted(
+  op: Expression,
+  param: Type,
+  shapeType?: Type
+): boolean {
+  if (!isFunction(op, 'List')) return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  return listRefusal(op, param, shapeType) === 'element';
+}
+
+/**
+ * Whether `op` is a `List` that an arm of the parameter type `param` with an
+ * element type holds by its elements: each element is valid, the element
+ * type refuses none (`listElementRefused()`), one element has a type that
+ * fits the element type (so that the type of the call is not `error`:
+ * `[NaN]` and `[(Missing, 3)]` stay refused), one element is a `NaN` or an
+ * absent value that the element type accepts (`acceptsAbsentOrNaNValueAt()`),
+ * and the shape of the list overlaps that of the arm. Such a list is
+ * admitted provisionally at a parameter of a user function, whose
+ * evaluation checks the evaluated list again.
+ *
+ * A list with no such element is left to the types: a list of `Range` rows
+ * (`list<range>`) is refused at a `matrix` parameter of a user function
+ * (`admitsRangeRowsAsMatrix()`), although each range is a
+ * `list<number^?>`.
+ *
+ * The overlap test of the types compares the element types of the list and
+ * of the parameter in either direction only, so a union element type that
+ * neither holds the other refutes the pair: `[1, NaN]`, typed
+ * `list<integer | nan>`, was refused at `list<real>`, although each element
+ * is accepted there (a `NaN` element as a scalar `NaN` is at `real`,
+ * `acceptsNaNArgument()`), while `[1.5, NaN]`, typed `list<nan | real>`,
+ * was admitted.
+ */
+export function listElementsAdmitted(op: Expression, param: Type): boolean {
+  if (!isFunction(op, 'List') || !op.ops.every((el) => el.isValid))
+    return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  const listType = op.type.type;
+  return paramArms(param).some((arm) => {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    )
+      return false;
+    const element = collectionElementType(arm);
+    // One element whose type fits the element type: the type of the call
+    // then overlaps the parameter, so the call is not typed `error`. A list
+    // of `NaN` or absent elements only (`[NaN]`, `[(Missing, 3)]`) stays
+    // refused, as its type does.
+    return (
+      element !== undefined &&
+      op.ops.some((el) => isSubtype(el.type.type, element)) &&
+      op.ops.some((el) => acceptsAbsentOrNaNValueAt(el, element)) &&
+      !op.ops.some((el) => listElementRefused(el, element)) &&
+      typesOverlap(shapeOf(listType), shapeOf(arm))
+    );
+  });
+}
+
+/**
+ * How the type `t` refuses the `List` value `list`: `'element'` when no arm
+ * of `t` can hold the list and an arm with an element type refuses one of
+ * its elements, `'type'` when no arm states an element type and no arm
+ * overlaps the type of the list (`[2]` at `integer`), and `undefined` when
+ * an arm can hold the list. The shape of each arm is compared with that of
+ * `shapeType`, the type of the list unless the caller gives another
+ * (`listElementRefuted()`).
+ */
+function listRefusal(
+  list: Expression & { ops: ReadonlyArray<Expression> },
+  t: Type,
+  shapeType?: Type
+): 'element' | 'type' | undefined {
+  const listType = shapeType ?? list.type.type;
+  // The element type of the list holds the type of each element.
+  const elementArms = paramArms(
+    collectionElementType(list.type.type) ?? 'unknown'
+  );
+  let refusal: 'element' | 'type' = 'type';
+  for (const arm of paramArms(t)) {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    ) {
+      if (typesOverlap(listType, arm)) return undefined;
+      continue;
+    }
+    const element = collectionElementType(arm);
+    if (element === undefined) return undefined;
+    // When each arm of the element type of the list fits `element` or is
+    // `missing`, no element is refused, and the elements are not read: the
+    // cost of a list of 100,000 numbers with one `Missing` at `list<real>`
+    // is the cost of this test.
+    if (
+      !elementArms.every((a) => a === 'missing' || isSubtype(a, element)) &&
+      list.ops.some((el) => listElementRefused(el, element))
+    ) {
+      refusal = 'element';
+      continue;
+    }
+    // No element is refused. The arm still refuses the list when its shape
+    // (a length, the dimensions of a matrix) excludes the list: `[1, 2, 3.5]`
+    // is not a `vector<real^2>`, so `vector<real^2> | list<integer>` refuses
+    // it. The shapes are compared without the cells: the cells of a list
+    // with an absent element (`list<missing>`, `list<tuple<missing, integer>>`)
+    // overlap those of no arm, and the test above has judged each element.
+    if (typesOverlap(shapeOf(listType), shapeOf(arm))) return undefined;
+  }
+  return refusal;
+}
+
+/** The list type `t` with cells of any type: its length or its dimensions. */
+function shapeOf(t: Type): Type {
+  return typeof t !== 'string' && t.kind === 'list'
+    ? { ...t, elements: 'any' }
+    : t;
+}
+
+/**
+ * Whether each arm of the type `element` refuses the tuple `point`, which
+ * has an absent coordinate: a tuple arm of the same length refuses it by a
+ * coordinate that is present (`admissionOf()`), and every other arm (a tuple
+ * of another length, `string`) refuses it when its type does not overlap the
+ * type of the tuple. `(Missing, 3)` is not refused at
+ * `tuple<integer, integer>`; `(Missing, 1.5)` and `(Missing, 3, 4)` are.
+ */
+function pointWithAbsentRefused(
+  point: Expression & { ops: ReadonlyArray<Expression> },
+  element: Type
+): boolean {
+  for (const arm of paramArms(resolveTypeReference(element) ?? element)) {
+    const slot = resolveTypeReference(arm) ?? arm;
+    if (
+      typeof slot !== 'string' &&
+      slot.kind === 'tuple' &&
+      slot.elements.length === point.ops.length
+    ) {
+      if (
+        !point.ops.some(
+          (c, k) =>
+            !isAbsentSymbol(c) &&
+            admissionOf(c, slot.elements[k].type) === 'refute'
+        )
+      )
+        return false;
+    } else if (typesOverlap(point.type.type, slot)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the element type `element` of a parameter of a user function
+ * refuses the element `el` of a `List` argument:
+ *
+ * - a concrete value is decided by its value, and a symbolic element is
+ *   refused only when its type is provably disjoint from `element`
+ *   (`admissionOf()`): `1.5` and `"a"` are refused at `integer`, `y` with
+ *   no type is not;
+ * - a `List` element is refused when no arm of `element` can hold it
+ *   (`listRefusal()`), and a `Tuple` element when a component is refused
+ *   (`pointComponentRefuted()`).
+ *
+ * A `NaN` element is not refused at an element type at which a user
+ * function accepts a scalar `NaN` (`acceptsAbsentOrNaNValueAt()`, user
+ * decision 2026-09-30): `[1, NaN]` fits `list<integer>`, as `NaN` is what a
+ * read past the end of a list of numbers or `0/0` gives. A `NaN` point fits
+ * an element type with a point arm of its arity.
+ *
+ * `Missing` is not refused: a collection whose elements may be absent is
+ * admitted when it fits without them, and the operator that reads the
+ * absent element answers when it runs (`absentElementsMatchParam()`). A
+ * `Tuple` element with an absent coordinate (a row of a `Zip` of lists with
+ * absent elements) is judged by its other coordinates
+ * (`pointWithAbsentRefused()`). An element that is an error is not refused:
+ * it is its own diagnosis.
+ *
+ * A character is refused at an element type `string`, as at a parameter of
+ * type `string`: `character` and `string` are disjoint. A local whose first
+ * value is a list of characters has the type `list<character | string>`
+ * (`widenLocalType()`), so a callback typed from that local accepts a chunk
+ * that holds characters and strings
+ * (`test/epsil/corpus/exercism/atbash-cipher.epsil`).
+ */
+function listElementRefused(el: Expression, element: Type): boolean {
+  if (
+    !el.isValid ||
+    isAbsentSymbol(el) ||
+    acceptsAbsentOrNaNValueAt(el, element)
+  )
+    return false;
+  if (isFunction(el, 'List')) return listRefusal(el, element) !== undefined;
+  if (isFunction(el, 'Tuple') && el.ops.some(isAbsentSymbol))
+    return pointWithAbsentRefused(el, element);
+  return (
+    admissionOf(el, element) === 'refute' || pointComponentRefuted(el, element)
+  );
 }
 
 const MATRIX_OF_INTEGERS = parseType('matrix<integer>');
@@ -3165,6 +3558,27 @@ function elementIsBareOrGround(param: Type | undefined): boolean {
 }
 
 /**
+ * `t` is a collection type whose elements are tuples: `collection<tuple>`,
+ * `list<tuple>`.
+ */
+function isPointListType(t: Type): boolean {
+  const list = resolveTypeAlias(t);
+  if (
+    typeof list !== 'object' ||
+    (list.kind !== 'collection' &&
+      list.kind !== 'indexed_collection' &&
+      list.kind !== 'list' &&
+      list.kind !== 'set')
+  )
+    return false;
+  const element = resolveTypeAlias(list.elements);
+  return (
+    element === 'tuple' ||
+    (typeof element === 'object' && element.kind === 'tuple')
+  );
+}
+
+/**
  * PHASE 2 of `docs/INFERENCE_ROADMAP.md` (2026-08-18): distribute a
  * collection parameter's ELEMENT type onto the symbol elements of a
  * List/Tuple LITERAL operand, so `f([a, b])` against `(list<number>) -> …`
@@ -3207,8 +3621,21 @@ function distributeLiteralElementInference(op: Expression, param: Type): void {
     // but a tuple of symbols without a type is not admitted by its type, so
     // this pass does not run on it (see the tuple branch below), and
     // `Mean((w1, w2))` leaves `w1` unknown.
+    //
+    // An arm of points (`collection<tuple>` at `Mean`) is skipped when no
+    // element of the literal is a point (a `Tuple` literal or an element
+    // typed as a tuple): a free symbol is read as a number, as `Add` reads
+    // it, so `Mean([p, q])` infers `p` and `q` as numbers. In
+    // `Mean([(a, b), (c, d)])` two arms admit the literal, and nothing is
+    // distributed.
     const literal = op.operator === 'Tuple' ? 'tuple' : 'list';
-    const arms = resolved.types.filter((arm) => typesOverlap(literal, arm));
+    const showsPoint = op.ops.some(
+      (el) => isFunction(el, 'Tuple') || el.type.matches('tuple')
+    );
+    const arms = resolved.types.filter(
+      (arm) =>
+        typesOverlap(literal, arm) && (showsPoint || !isPointListType(arm))
+    );
     if (arms.length === 1) distributeLiteralElementInference(op, arms[0]);
     return;
   }
@@ -4290,7 +4717,7 @@ export interface ValidateArgumentsInternals {
   diagnostic?: boolean;
   /** Ask threadable numeric slots to reject a collection whose static element
    * carrier is provably non-numeric (`validateThreadableOperand`). Set for a
-   * `broadcastable: true` library operator on both operator routes — the
+   * library operator that maps every operand on both operator routes — the
    * plain boxing path and the canonical-handler seam — so its declaration
    * refuses `Ln(["a", "b"])` at boxing as the numeric fast path does. A user
    * function (`isUserFunctionDefinition`) leaves it unset: its per-element
@@ -4324,6 +4751,198 @@ export interface ValidateArgumentsInternals {
    * (`userFunction`). A trial of an overload arm receives the answer of the
    * call it is a trial for. */
   provisionalCollectionOperands?: boolean;
+  /** Whether a `List` argument with an element that the element type of
+   * its parameter refuses is refused (`listElementRefuted`). Unset, the
+   * answer is false for a library operator, whose handler checks the
+   * elements, and true for a user function (`userFunction`), whose body
+   * receives the list as it is. The application of a function literal to
+   * its evaluated arguments sets it (`makeLambda()`, `function-utils.ts`),
+   * and a trial of an overload arm receives the answer of the call it is a
+   * trial for. */
+  listElementCheck?: boolean;
+  /** Whether the check of `listElementCheck` also reads the elements of an
+   * argument that is a `Range`, or a `Reverse`, `Take` or `Drop` view of a
+   * `List` or of such a view, of at most `MAX_SIZE_EAGER_COLLECTION`
+   * elements (`readsElementsWithoutComputing`). Only the application of a
+   * function literal to its evaluated arguments sets it (`makeLambda()`,
+   * `function-utils.ts`), where the source of the view is then a value; not
+   * for a function that holds its arguments, whose argument is not
+   * evaluated, so that a read would evaluate it. When a call is boxed, the
+   * source of a view is not evaluated yet, so the view is not read. A trial
+   * of an overload arm receives the answer of the call it is a trial for.
+   * Longer views are read in part (`argumentListElementVerdict`). */
+  lazyListElementCheck?: boolean;
+  /** Whether the check of `lazyListElementCheck` also reads a view that
+   * computes its elements (`Map`, `Filter`, `readsByComputing`) of at most
+   * `MAX_SIZE_EAGER_COLLECTION` source elements, and passes the `List` of
+   * its elements in place of the view (`argumentListElementVerdict`). The
+   * application of a function literal sets it (`makeLambda()`,
+   * `function-utils.ts`): `true` when it holds no argument, and a function
+   * of the position of the argument when it holds some: the read of a held
+   * argument would compute it, and the `List` would replace the expression
+   * that the body holds. */
+  readsComputedViews?: boolean | ((index: number) => boolean);
+  /** The arguments are those of the application of a function literal to
+   * all its arguments (`makeLambda()`, `function-utils.ts`), after the
+   * application mapped any list argument (`applyLiteralMaps`). A free name
+   * at a parameter declared `broadcastable<T>` is then given the type `T`,
+   * as at a position where a call maps (`inferenceTypeFor`), and not the
+   * type `broadcastable<T>`, which may hold a list. */
+  literalApplication?: boolean;
+  /** The arguments are those of the application of a function literal to
+   * one element of the map of a `broadcastable<T>` parameter (`ApplyWhole`,
+   * `ApplyOptions.mapElement` in `function-utils.ts`). A symbol at a
+   * parameter declared `broadcastable<T>` that is not a free name is then
+   * given no type (`inferenceTypeFor`): the type `broadcastable<T>` is one
+   * that the element check of the next cell (`declaredBroadcastElement`)
+   * refuses. */
+  mapElement?: boolean;
+}
+
+/** See `ValidateArgumentsInternals.listElementCheck`. */
+function checksListElements(
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  return internals?.listElementCheck ?? internals?.userFunction === true;
+}
+
+/**
+ * The verdict of the check of the elements of the argument `op` at the
+ * parameter type `param` of a user function, when the call checks the
+ * elements of a list (`checksListElements`): `'refuted'` when the parameter
+ * refuses an element (`listElementRefuted`), a `List` to pass in place of
+ * `op` (see below), or `undefined` when the check decides nothing.
+ *
+ * With `lazyListElementCheck`, the elements of a view are read, because its
+ * type alone does not refuse it: with `h: (list<integer>) -> integer` and
+ * the body `x ↦ x[1]`, `h(Reverse([2, 1.5]))` has an argument typed
+ * `vector<real^2>`, which overlaps `list<integer>`, and the call gave `1.5`
+ * with no error, while `h([1.5, 2])` is an `incompatible-type` error.
+ *
+ * - A view whose elements are read with no computation
+ *   (`readsElementsWithoutComputing`) is read whole when it has at most
+ *   `MAX_SIZE_EAGER_COLLECTION` elements. A longer one is read at its first,
+ *   second and last elements: those decide the elements of a `Range` and of
+ *   a `Reverse`, `Take` or `Drop` of a `Range`, which are an arithmetic
+ *   progression, at a numeric element type (`h(Reverse(Range(0.5, 200)))`
+ *   is refused). A longer view of a `List` is checked at these three
+ *   elements only. The three elements are judged with the shape of the
+ *   view: `vector<real^200> | list<integer>` holds `Range(0.5, 199.5)`.
+ * - With `readsComputedViews` at the position `index`, a view that computes
+ *   its elements (a `Map` or a `Filter`, `readsByComputing`) whose sources
+ *   have at most `MAX_SIZE_EAGER_COLLECTION` elements is read once, and the
+ *   `List` of its elements is passed in place of the view, unless the
+ *   parameter refuses an element: each element is then computed once, at the
+ *   call, also an element that the body does not read, and the body reads
+ *   the `List`. So `h(Map(y ↦ y/2, [1, 2]))` is refused. When the type of
+ *   the `List` does not match the parameter (an element of unknown type),
+ *   the later checks of `validateArguments` judge the `List` in place of the
+ *   view, as they judge a `List` argument. The trial of an
+ *   overload arm receives no `readsComputedViews` (`mkArmTrial`), so the
+ *   elements are not computed once for each arm: the final validation reads
+ *   the view.
+ *
+ * A read that meets an element that cannot be computed now
+ * (`unlessWalkMissedElements()`: a `Filter` whose predicate is undecided
+ * skips the element) decides nothing: the view is passed as before.
+ *
+ * A longer computing view, a comprehension and a view of another source
+ * are not read, and are admitted as before.
+ */
+function argumentListElementVerdict(
+  op: Expression,
+  param: Type,
+  internals: ValidateArgumentsInternals | undefined,
+  index: number
+): 'refuted' | Expression | undefined {
+  if (!checksListElements(internals)) return undefined;
+  if (listElementRefuted(op, param)) return 'refuted';
+  if (internals?.lazyListElementCheck !== true) return undefined;
+  const withoutComputing = readsElementsWithoutComputing(op);
+  // A computing view is judged by its position and the size of its sources
+  // before any query of the view: the finiteness of a `Map` evaluates its
+  // sources, which a held argument must not do.
+  if (!withoutComputing) {
+    const reads = internals.readsComputedViews;
+    if (typeof reads === 'function' ? !reads(index) : reads !== true)
+      return undefined;
+    const size = readsByComputing(op);
+    if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
+      return undefined;
+  }
+  if (!op.isLazyCollection || !isFiniteIndexedCollection(op)) return undefined;
+  const ce = op.engine;
+  if (withoutComputing) {
+    const count = op.count === undefined ? undefined : Number(op.count);
+    if (count === undefined || !Number.isFinite(count)) return undefined;
+    const whole = count <= MAX_SIZE_EAGER_COLLECTION;
+    const elements = unlessWalkMissedElements(() =>
+      whole ? Array.from(op.each()) : [op.at(1), op.at(2), op.at(count)]
+    );
+    if (elements === undefined || (whole && elements.length !== count))
+      return undefined;
+    if (elements.some((x) => x === undefined)) return undefined;
+    return listElementRefuted(
+      ce._fn('List', elements as Expression[]),
+      param,
+      whole ? undefined : op.type.type
+    )
+      ? 'refuted'
+      : undefined;
+  }
+  const elements = unlessWalkMissedElements(() => Array.from(op.each()));
+  if (elements === undefined) return undefined;
+  const list = ce._fn('List', elements);
+  return listElementRefuted(list, param) ? 'refuted' : list;
+}
+
+/** When `op` is a view that computes its elements, a `Map` or a `Filter`,
+ * possibly under a `Reverse`, `Take` or `Drop`, whose sources are `List`,
+ * `Range` or such views, the largest number of elements of a source, which
+ * bounds the number of computations of a read of all its elements; else
+ * `undefined`. The bound is read with no computation: a `Filter` gives its
+ * count only after it tests each element of its source. */
+function readsByComputing(op: Expression): number | undefined {
+  const size = (x: Expression): number | undefined => {
+    if (isFunction(x, 'List')) return x.nops;
+    if (isFunction(x, 'Range')) {
+      const n = x.count === undefined ? undefined : Number(x.count);
+      return n !== undefined && Number.isFinite(n) ? n : undefined;
+    }
+    return readsByComputing(x);
+  };
+  if (isFunction(op, 'Map')) {
+    if (op.nops < 2) return undefined;
+    let max = 0;
+    for (const source of op.ops.slice(1)) {
+      const n = size(source);
+      if (n === undefined) return undefined;
+      max = Math.max(max, n);
+    }
+    return max;
+  }
+  if (isFunction(op, 'Filter')) return size(op.op1);
+  if (
+    isFunction(op, 'Reverse') ||
+    isFunction(op, 'Take') ||
+    isFunction(op, 'Drop')
+  )
+    return readsByComputing(op.op1);
+  return undefined;
+}
+
+/** Whether `op` is a view whose elements are read with no computation: a
+ * `Range`, or a `Reverse`, `Take` or `Drop` of a `List` or of such a view. */
+function readsElementsWithoutComputing(op: Expression): boolean {
+  if (isFunction(op, 'Range')) return true;
+  if (
+    !isFunction(op, 'Reverse') &&
+    !isFunction(op, 'Take') &&
+    !isFunction(op, 'Drop')
+  )
+    return false;
+  const source = op.op1;
+  return isFunction(source, 'List') || readsElementsWithoutComputing(source);
 }
 
 /** See `ValidateArgumentsInternals.provisionalCollectionOperands`. */
@@ -4512,7 +5131,7 @@ export function validateArguments(
   ops: ReadonlyArray<Expression>,
   signature: Type,
   lazy?: boolean,
-  /** Global (`opDef.broadcastable`) or PER-POSITION: a
+  /** Global (`opDef._mapsEveryOperand`) or PER-POSITION: a
    * declared `broadcastable<T>` signature threads only the slots it marks
    * elementwise, so a sibling slot that binds its argument whole is validated
    * as usual (`docs/plans/2026-11-28-parameter-binding-model.md`,
@@ -4653,6 +5272,12 @@ export function validateArguments(
             // (`isProvisionalCollectionOperand`).
             provisionalCollectionOperands:
               admitsProvisionalCollectionOperands(internals),
+            // The check of the elements of a list is the call's too: a
+            // trial that admitted `[1.5]` at an arm `(list<integer>)`
+            // would select that arm, and final validation would then
+            // refuse the call instead of selecting an arm `(list<real>)`.
+            listElementCheck: checksListElements(internals),
+            lazyListElementCheck: internals?.lazyListElementCheck,
           }
         );
         // `null` = valid, operands unchanged. In trial mode no repair
@@ -4989,14 +5614,34 @@ export function validateArguments(
   // parameter with no declared type takes a list whole and passes it to the
   // call, which maps it (`x \mapsto g(x)` is
   // `(x: unknown) -> broadcastable<unknown>`).
+  //
+  // The application of a function literal to its evaluated arguments
+  // (`literalApplication`) gives `T` to a free name at every position: the
+  // application maps a list argument before it binds one
+  // (`applyLiteralMaps`, `library/core.ts`), so the name is bound whole, as
+  // in the call of a named function. With
+  // `T := (a: broadcastable<number>) ↦ 2a` and `m` with no declared type,
+  // the cells of `T([m, m])` and of `Apply(T, [m, m])` are `[2m, 2m]`.
+  //
+  // The application to one element of the map of a `broadcastable<T>`
+  // parameter (`mapElement`) writes nothing on a symbol at that parameter
+  // that is not a free name (`y` declared `unknown`), as the call `T(y)`
+  // writes nothing on it: the type `broadcastable<T>` would make the element
+  // check of the next cell (`declaredBroadcastElement`, `boxed-function.ts`)
+  // refuse `y`, and the type `T` would make a later `Length(y)` an error.
   const inferenceTypeFor = (
     op: Expression,
     t: Type,
     idx: number
   ): Type | undefined => {
-    if (!isFreeName(op) || !isThreadableAt(threadable, idx)) return t;
     const r = resolveTypeAlias(t);
     if (typeof r !== 'object' || r.kind !== 'broadcastable') return t;
+    if (
+      !isFreeName(op) ||
+      (internals?.literalApplication !== true &&
+        !isThreadableAt(threadable, idx))
+    )
+      return internals?.mapElement === true && isSymbol(op) ? undefined : t;
     return resolveTypeAlias(r.elements) === 'unknown' ? undefined : r.elements;
   };
   // Write the type `t` on the operand `op`. `t0` is the type of
@@ -5069,7 +5714,7 @@ export function validateArguments(
   // Iterate over any required parameters
   for (const param of params) {
     const idx = i;
-    const op = ops[i++];
+    let op = ops[i++];
     if (!op) {
       result.push(ce.error('missing'));
       isValid = false;
@@ -5296,6 +5941,35 @@ export function validateArguments(
         isValid = false;
         continue;
       }
+      // A list with an element that the parameter of a user function
+      // refuses is refused before any provisional admission — see
+      // `listElementRefuted`. A view whose elements were computed to check
+      // them is passed as the `List` of its elements — see
+      // `argumentListElementVerdict`.
+      const listVerdict = argumentListElementVerdict(op, param, internals, idx);
+      if (listVerdict === 'refuted') {
+        result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+        isValid = false;
+        continue;
+      }
+      if (listVerdict !== undefined) {
+        // The later checks judge the `List`, so that the body does not
+        // compute the elements again.
+        op = listVerdict;
+        substituted = true;
+        if (op.type.matches(param)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
+          continue;
+        }
+      }
+      // A list that the parameter holds by its elements — see
+      // `listElementsAdmitted`.
+      if (checksListElements(internals) && listElementsAdmitted(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
       // Design E §3: an arrow-typed slot admits by COMPATIBILITY, not
       // subtyping. Admitted operands carry no evidence of the slot's arrow
       // (it is a per-call supply, not the operand's own contract), so they
@@ -5449,7 +6123,7 @@ export function validateArguments(
 
   // Iterate over any optional parameters
   for (const param of optParams) {
-    const op = ops[i];
+    let op = ops[i];
     if (!op) {
       // No more ops, we're done
       break;
@@ -5580,8 +6254,23 @@ export function validateArguments(
         continue;
       }
       // An absent argument at an annotated parameter of a function literal —
-      // see the required-param gate.
-      if (refusesAbsentArgument(ce, op, param, internals, i)) {
+      // see the required-param gate. A list with a refused element, or a
+      // view passed as the `List` of its elements — see the required-param
+      // gate.
+      const listVerdict = refusesAbsentArgument(ce, op, param, internals, i)
+        ? 'refuted'
+        : argumentListElementVerdict(op, param, internals, i);
+      if (listVerdict !== undefined && listVerdict !== 'refuted') {
+        op = listVerdict;
+        substituted = true;
+        if (op.type.matches(param)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
+          i += 1;
+          continue;
+        }
+      }
+      if (listVerdict === 'refuted') {
         result.push(
           ce.typeError(
             displayOptParams[i - params.length] ?? param,
@@ -5590,6 +6279,14 @@ export function validateArguments(
           )
         );
         isValid = false;
+        i += 1;
+        continue;
+      }
+      // A list that the parameter holds by its elements — see the
+      // required-param gate.
+      if (checksListElements(internals) && listElementsAdmitted(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
         i += 1;
         continue;
       }
@@ -5722,7 +6419,7 @@ export function validateArguments(
   // Iterate over any remaining ops
   if (varParam) {
     let additionalParam = 0;
-    for (const op of ops.slice(i)) {
+    for (let op of ops.slice(i)) {
       i += 1;
       additionalParam += 1;
       if (lazy) {
@@ -5842,6 +6539,38 @@ export function validateArguments(
         // A `NaN` argument at a numeric parameter of a user function — see
         // the required-param gate.
         if (acceptsNaNArgument(op, varParam, internals)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
+          continue;
+        }
+        // A list with a refused element, or a view passed as the `List` of
+        // its elements — see the required-param gate.
+        const listVerdict = argumentListElementVerdict(
+          op,
+          varParam,
+          internals,
+          i - 1
+        );
+        if (listVerdict === 'refuted') {
+          result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
+          isValid = false;
+          continue;
+        }
+        if (listVerdict !== undefined) {
+          op = listVerdict;
+          substituted = true;
+          if (op.type.matches(varParam)) {
+            result.push(op);
+            deferredIdx.add(result.length - 1);
+            continue;
+          }
+        }
+        // A list that the parameter holds by its elements — see the
+        // required-param gate.
+        if (
+          checksListElements(internals) &&
+          listElementsAdmitted(op, varParam)
+        ) {
           result.push(op);
           deferredIdx.add(result.length - 1);
           continue;
@@ -6036,7 +6765,7 @@ export function validateArguments(
       // runtime gate owns it. No library head spells such a bound yet
       // (`Conjugate` keeps `T: number`, which admits `nan` and never fails
       // here); the seam is pinned on a declared operator in
-      // `test/compute-engine/error-model.test.ts`.
+      // `test/compute-engine/evaluation/error-model.test.ts`.
       // A bound violation is the only failure a NaN literal can raise here
       // (it demands no contravariant instantiation). Deferred like the
       // sibling admissions, so the final inference pass does not narrow a
@@ -6194,7 +6923,7 @@ function spellcheckSymbols(expr: Expression): Record<string, string> {
   // `bound` holds the parameters of the enclosing function literals. A
   // parameter is a known name in the body of its literal, although it is not
   // in the scope of the engine: `Filter(xs, y ↦ y > 0)` reported
-  // `Unknown symbol "y". Did you mean "x"?`.
+  // ``Unknown symbol `y`. Did you mean `x`?``.
   const visit = (expr: Expression, bound: ReadonlySet<string>): void => {
     if (isSymbol(expr) && !expr.symbol.startsWith('_')) {
       if (bound.has(expr.symbol)) return;
@@ -6255,12 +6984,12 @@ export function spellCheckMessage(expr: Expression): string {
 
   if (Object.keys(suggestions).length === 1) {
     const [symbol, suggestion] = Object.entries(suggestions)[0];
-    return `Unknown symbol "${symbol}". Did you mean "${suggestion}"?`;
+    return `Unknown symbol \`${symbol}\`. Did you mean \`${suggestion}\`?`;
   }
 
   const lines: string[] = [];
   for (const [symbol, suggestion] of Object.entries(suggestions)) {
-    lines.push(`- "${symbol}" -> "${suggestion}"?`);
+    lines.push(`- \`${symbol}\` -> \`${suggestion}\`?`);
   }
   return `Unknown symbols found:\n${lines.join('\n')}`;
 }

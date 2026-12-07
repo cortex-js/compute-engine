@@ -41,7 +41,7 @@
  * sides of the boxed-expression/library layering. The engine is therefore
  * typed as a bare `object` key.
  *
- * The behavior is pinned by `test/compute-engine/broadcast-cell-widening.test.ts`.
+ * The behavior is pinned by `test/compute-engine/collections/broadcast-cell-widening.test.ts`.
  */
 
 const depths = new WeakMap<object, number>();

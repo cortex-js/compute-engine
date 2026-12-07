@@ -451,7 +451,7 @@ interpreted instead; the same holds for non-finite VALUE-literal clauses (`oo`,
 
 The shared handler implementations (and per-operator dispatch) live in
 `src/compute-engine/library/type-handlers.ts`; the convention is pinned by
-`test/compute-engine/non-finite-typing.test.ts`.
+`test/compute-engine/types/numerics/non-finite-typing.test.ts`.
 
 ### Definitions: the semantics of symbols and operators
 
@@ -462,7 +462,7 @@ during binding against the current scope:
   constancy, and `holdUntil` evaluation semantics.
 - `boxed-operator-definition.ts` — `_BoxedOperatorDefinition`: a function's type
   signature, algebraic flags (`associative`, `commutative`, `idempotent`,
-  `pure`, `lazy`, `broadcastable`, …), and its handlers (`canonical`,
+  `pure`, `lazy`, …), and its handlers (`canonical`,
   `evaluate`, `evaluateAsync`, `evaluateMod`, `compile`, comparison,
   collection). `evaluateMod` gives the residue of an application modulo an
   integer without forming its value; `Mod` and `PowerMod` call it
@@ -897,9 +897,8 @@ fall back to floating or arbitrary precision when needed.
   - `BigNumericValue` — arbitrary precision via `BigDecimal`.
 - **`big-decimal/`** is a custom arbitrary-precision decimal type backed by
   native `bigint` (significand × 10^exponent), with its own transcendental
-  functions. It replaces the former `decimal.js` dependency in `src/`;
-  `decimal.js` now appears only in `test/big-decimal/` cross-validation and
-  benchmarks.
+  functions. The precision tests use saved reference values generated with
+  the former `decimal.js` dependency.
 - **`numerics/`** holds the algorithms: rationals, primes/factorization, special
   functions (gamma, zeta, Bessel, …), statistics, interval helpers, and numeric
   integration/extrapolation. Complex numbers use the `complex.js` package.
@@ -1263,7 +1262,8 @@ requirements. The architectural pieces are:
 - **Build**: `scripts/build.sh` orchestrates declaration generation and the
   esbuild bundler in `scripts/build.mjs`, writing bundles under `dist/`.
 - **Tests**: Jest discovers the root `jest.config.cjs`, which delegates to
-  `config/jest.config.cjs` while preserving that configuration's relative paths.
+  `config/jest.config.cjs`. Jest discovers tests under `test/` and reports
+  coverage for `src/`, including source files that no test imports.
 - **Static checks**: Oxlint checks code, Prettier checks formatting, TypeScript
   checks types, and Madge enforces zero circular dependencies. Oxlint also
   enforces the layering rules and `import/no-cycle`.
@@ -1426,7 +1426,7 @@ collection contracts. In particular:
   when every operand is constant and the node is pure: a redefinition of the
   operator in place changes the answer (`f(2)` after `f(x) = x + 1` is
   redefined) while the operands stay constant. A memo with no version key is
-  invalidated by no change (`test/compute-engine/constant-node-cache-key.test.ts`).
+  invalidated by no change (`test/compute-engine/internals/constant-node-cache-key.test.ts`).
 - A lazy handler must canonicalize the held operands it consumes. Binding with
   `op.canonical` does not substitute assigned symbol values. Box and parse input
   can contain unresolved syntax that direct function construction has resolved.
@@ -1453,10 +1453,18 @@ collection contracts. In particular:
   `isFinite === false` as "infinite": `1/(3·|(1, 2)|)` once folded to `0`
   because of this.
 - A recursive user function that is called again, inside its own evaluation,
-  with an argument that contains a free symbol is not unrolled: `R(3, y)` stays
-  `R(3, y)`. The evaluated arguments are kept (`R(3, Sin(0), y)` becomes
-  `R(3, 0, y)`). Numeric arguments are not affected and use the application
-  memo. (`guardSymbolicRecursion` in `function-utils.ts`.)
+  with an argument that contains a free symbol, and whose value there contains
+  a free symbol too, is not unrolled: `R(3, y)` stays `R(3, y)`. The evaluated
+  arguments are kept (`R(3, Sin(0), y)` becomes `R(3, 0, y)`). A recursion
+  that passes a free symbol on but whose values hold none gives its value
+  (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`); a
+  recursive call with a free symbol that reaches the recursion limit declines
+  too, also when the limit is reached by other work in its body. In a mutual
+  recursion, the outermost application of the cycle declines. A recursion that
+  declines has run its bodies down to the level that declines, with their
+  effects (`print`, an assignment to an outer variable). Numeric arguments are
+  not affected and use the application memo. (`SymbolicRecursion` and
+  `guardSymbolicRecursion` in `function-utils.ts`.)
 - A host `evaluate` or `evaluateAsync` handler must not evaluate an expression
   that contains the call it evaluates. The engine does not detect this, and the
   result is not specified. Under `evaluateAsync()` the outer promise never

@@ -1442,12 +1442,20 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   },
 
   IsSame: {
-    description: 'Compare two expressions for structural equality',
-    examples: ['IsSame(x + 1, x + 1)', 'IsSame(x + 1, 1 + x)'],
+    description: [
+      'Compare two expressions for structural equality',
+      'The operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To compare the value of an operand, wrap it in `Evaluate` (or `ReleaseHold`): `IsSame(Evaluate(1 + 1), 2)` is True. To test mathematical equality, write `IsTrue(a == b)`.',
+    ],
+    examples: [
+      'IsSame(x + 1, x + 1)',
+      'IsSame(x + 1, 1 + x)',
+      'IsSame(1 + 1, 2)',
+      'IsSame(Evaluate(1 + 1), 2)',
+    ],
     parameters: [
       {
         description:
-          'One expression, compared as written, before it is put in canonical form.',
+          'One expression, compared as written, before it is put in canonical form. An operand wrapped in `Evaluate` or `ReleaseHold` is compared by its value.',
         sample: 'x + 1',
       },
       { description: 'The other expression.', sample: '1 + x' },
@@ -1473,7 +1481,13 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   Equal: {
     description: 'Equality comparison (equal to).',
     complexity: 11000,
-    signature: '(any, any) -> boolean',
+    // `broadcastable<any>`: the comparison maps over a list operand (Desmos
+    // `L[d=4]` filtering). The exemption below restricts the map to the
+    // list-vs-scalar case: with two or more collection operands the
+    // evaluate handler applies whole-list (structural/mathematical)
+    // equality, a scalar boolean. See docs/COLLECTIONS-MODEL.md.
+    signature: '(broadcastable<any>, broadcastable<any>) -> boolean',
+    broadcastExemptions: ['whole-collection-compare'],
 
     lazy: true,
     // Every operand is a value, in a chain of any length (`Equal(2, 2, N)`)
@@ -1493,14 +1507,6 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
         comparisonType('Equal', comparisonResultType, ops),
         engine._typeResolver
       ),
-
-    // Broadcast element-wise over a list operand (Desmos `L[d=4]` filtering).
-    // Restricted to the list-vs-scalar case by the exemption below: with two
-    // or more collection operands the evaluate handler applies whole-list
-    // (structural/mathematical) equality, a scalar boolean. See
-    // docs/COLLECTIONS-MODEL.md.
-    broadcastable: true,
-    broadcastExemptions: ['whole-collection-compare'],
 
     canonical: (args, { engine: ce }) => canonicalRelational(ce, 'Equal', args),
 
@@ -1744,8 +1750,11 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     complexity: 11000,
 
     // Three or more operands when a middle operand is impure (see the
-    // `canonical` handler).
-    signature: '(any, any*) -> boolean',
+    // `canonical` handler). `broadcastable<any>`: the comparison maps over a
+    // list operand (list-vs-scalar only; two or more collection operands
+    // compare whole, as at `Equal` above).
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
+    broadcastExemptions: ['whole-collection-compare'],
 
     // `Not(Equal)`: a `NaN` or an absent operand makes it `True` (IEEE:
     // `NaN != x` is `true`, incl. `NaN != NaN`). Declared `handle` so a
@@ -1757,11 +1766,6 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
         comparisonType('NotEqual', comparisonResultType, ops),
         engine._typeResolver
       ),
-
-    // Broadcast element-wise over a list operand (list-vs-scalar only; two or
-    // more collection operands compare whole, as at `Equal` above).
-    broadcastable: true,
-    broadcastExemptions: ['whole-collection-compare'],
 
     // `lazy` like `Equal`. The `canonical` handler makes the n-ary
     // `a ≠ b ≠ c` the conjunction `And(a ≠ b, b ≠ c)` when `b` is pure, and
@@ -1813,7 +1817,10 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   Less: {
     description: 'Less-than comparison (strictly less than).',
     complexity: 11000,
-    signature: '(any, any*) -> boolean',
+    // `broadcastable<any>`: the comparison maps over a list operand, so
+    // `L > 0` (canonicalizes to `Less(0, L)`) yields a `list<boolean>` mask
+    // for Desmos `L[L>0]` filtering.
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
 
     // A `NaN` or an absent operand makes the ordering `False` (IEEE: `NaN` is
     // unordered; an absent value is read as `NaN`). `Greater`/
@@ -1840,9 +1847,6 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
 
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    // Broadcast element-wise over a list operand so `L > 0` (canonicalizes to
-    // `Less(0, L)`) yields a `list<boolean>` mask for Desmos `L[L>0]` filtering.
-    broadcastable: true,
     canonical: (ops, { engine: ce }) => canonicalRelational(ce, 'Less', ops),
 
     eq: (a, b, prover) => inequalityEq(a, b, 'Greater', prover),
@@ -1868,15 +1872,14 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       ),
     description: 'Greater-than comparison (strictly greater than).',
     complexity: 11000,
-    signature: '(any, any*) -> boolean',
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
     // Same declared contract as `Less` (which this operator canonicalizes
     // into): the handler owns `NaN` — IEEE unordered → `False`.
     nanBehavior: 'handle',
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    // Broadcast element-wise over a list operand (canonicalizes to `Less`; the
-    // flag is kept here for a non-canonicalized `Greater`).
-    broadcastable: true,
+    // The parameters are `broadcastable<any>` as at `Less`, for a `Greater`
+    // that is not canonical.
     // Pass the operator through unchanged (rather than reversing to `Less`
     // here). `canonicalRelational` needs the original direction to correctly
     // decompose mixed-direction chains (e.g. `a ≤ b > c`); the Greater→Less
@@ -1895,7 +1898,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   LessEqual: {
     description: 'Less-than-or-equal comparison (less than or equal to).',
     complexity: 11000,
-    signature: '(any, any*) -> boolean',
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
 
     // A `NaN` or an absent operand makes it `False`; see `Less`. Covers
     // `GreaterEqual` too (canonicalizes here).
@@ -1912,8 +1915,6 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
 
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    // Broadcast element-wise over a list operand (see `Less`).
-    broadcastable: true,
     canonical: (ops, { engine: ce }) =>
       canonicalRelational(ce, 'LessEqual', ops),
 
@@ -1940,7 +1941,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       ),
     description: 'Greater-than-or-equal comparison (greater than or equal to).',
     complexity: 11000,
-    signature: '(any, any*) -> boolean',
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
     // Same declared contract as `LessEqual` (which this operator
     // canonicalizes into): the handler owns `NaN` — IEEE unordered →
     // `False`.
@@ -1948,8 +1949,6 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
 
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    // Broadcast element-wise over a list operand (canonicalizes to `LessEqual`).
-    broadcastable: true,
     // Pass the operator through unchanged (see `Greater` above): the
     // GreaterEqual→LessEqual normalization is done per chain segment inside
     // `canonicalRelational`.
@@ -2511,7 +2510,7 @@ function absentCollectionComparison(ops: ReadonlyArray<Expression>): boolean {
  * this handler broadcast and rebuilt the identical node, and evaluating it
  * re-entered the pre-evaluation guard — `M = [1,2]` with `M` declared
  * `vector<2>` overflowed the stack out of `evaluate()` on a bare engine.
- * Pinned by `test/compute-engine/relational-broadcast-recursion.test.ts`.
+ * Pinned by `test/compute-engine/collections/relational-broadcast-recursion.test.ts`.
  */
 function undecidedCollectionComparison(
   ops: ReadonlyArray<Expression>

@@ -93,6 +93,7 @@ import type {
   NarrowingSink as KernelNarrowingSink,
   EvalContext as KernelEvalContext,
   EvaluateOptions as KernelEvaluateOptions,
+  VerifyResult as KernelVerifyResult,
 } from './types-kernel-evaluation.js';
 import type { CompilationResult } from './compilation/types.js';
 
@@ -1190,6 +1191,19 @@ export interface IComputeEngine {
       ) => void)
     | undefined;
 
+  /** Called when the predicate of `Filter`, `Count(xs, p)` or `CountIf`
+   * gives a boolean that is neither `True` nor `False` for an element (an
+   * undecided verdict, `x ↦ x ≠ 0` for the element `y` with no value),
+   * with the name of the operator, the element and the predicate result.
+   * Set by `executeEpsil` for the duration of a run, which reports each such
+   * call as a warning: the element is not kept by a `Filter` that is listed,
+   * and the count stays unevaluated. A field of the engine, for the reason
+   * given at `_epsilStatementResultHook`. `undefined` outside such a run.
+   * @internal */
+  _epsilUndecidedPredicateHook:
+    | ((operator: string, element: Expression, verdict: Expression) => void)
+    | undefined;
+
   /** The runner of the top-level statements of a run of `executeEpsil()`
    * or `executeEpsilAsync()` in the `compile` mode, set for the duration of
    * the evaluation of its `Program`. `evaluateStatements` and
@@ -1214,6 +1228,20 @@ export interface IComputeEngine {
    * @internal
    */
   _deadlineFrame?: DeadlineFrame | undefined;
+
+  /** The frames with an allocation budget of the runs of
+   * `executeEpsilAsync()` that are in progress (see `_allocationFrame`).
+   * @internal
+   */
+  readonly _asyncAllocationFrames: DeadlineFrame[];
+
+  /** The frame whose allocation budget a new collection is charged to and
+   * checked against (`AllocationBudget`): the deadline frame when it has an
+   * allocation budget, or else the frame of the last asynchronous run in
+   * progress that has one.
+   * @internal
+   */
+  readonly _allocationFrame: DeadlineFrame | undefined;
 
   /** Resolve a symbol for the LaTeX parser in the current lexical scope.
    * @internal */
@@ -1876,13 +1904,16 @@ export interface IComputeEngine {
    * the load of the machine. A spent budget throws a timeout
    * `CancellationError` with the span's `label` as its attribution. With
    * `ruleSteps`, each rule that `replace()` tries is a step of this budget
-   * too (see `StepBudget` in `common/interruptible.ts`).
+   * too (see `StepBudget` in `common/interruptible.ts`). With `allocation`,
+   * the span may make collections with at most that many elements in total
+   * (see `AllocationBudget` in `common/interruptible.ts`).
    * @internal
    */
   _withBudget<T>(
     limit: {
       ms?: number;
       steps?: number;
+      allocation?: number;
       label?: string;
       ruleSteps?: boolean;
       /** Set by `withStepBudget` only: see `StepBudget.host`. */
@@ -3270,7 +3301,7 @@ export interface IComputeEngine {
 
   ask(pattern: Expression): BoxedSubstitution[];
 
-  verify(query: Expression | string): boolean | undefined;
+  verify(query: Expression | string): KernelVerifyResult<Expression>;
 
   /** @internal */
   _shouldContinueExecution(): boolean;

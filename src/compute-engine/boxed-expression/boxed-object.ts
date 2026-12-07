@@ -23,6 +23,8 @@ import {
   hasSymbolOrOperator,
 } from './abstract-boxed-expression.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { chargeAllocation } from '../../common/interruptible.js';
+import { assertStoreContained } from '../contained-writes.js';
 import { objectJson } from './object-walk.js';
 import {
   isExpression,
@@ -67,6 +69,12 @@ export function nextSerial(ce: ComputeEngine): number {
   }
   _serialCounters.set(ce, serial + 1);
   return serial;
+}
+
+/** The serial that the next array or object of `ce` gets, with no
+ * construction: an array or an object with a smaller serial exists now. */
+export function peekNextSerial(ce: ComputeEngine): number {
+  return _serialCounters.get(ce) ?? 0;
 }
 
 /**
@@ -202,6 +210,9 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
     // commit point short-circuits to a single boolean check
     // (`object-deps.ts`, `anyObjectExists`).
     noteObjectConstructed(ce);
+    // The allocation limit of a run (`AllocationBudget`): each field is one
+    // element, and an object with no field is one element too.
+    chargeAllocation(ce._allocationFrame, Math.max(1, slots.size));
   }
 
   /** The inert head-word, for display only: objects are values, not
@@ -457,14 +468,17 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
   _store(name: string, value: Expression): void {
     if (isForeignEngineObject(value, this.engine)) {
       throw new Error(
-        `object-foreign-engine: cannot store an object that belongs to a different engine into "${this.typeName}.${name}"`
+        `object-foreign-engine: cannot store an object that belongs to a different engine into \`${this.typeName}.${name}\``
       );
     }
     if (isRedundantStore(this._slots.get(name), value)) return;
+    // An object that existed before a contained run is read only in the run
+    // (`contained-writes.ts`).
+    assertStoreContained(this.engine, this._serial, 'object');
     if (this._version >= COUNTER_LIMIT) {
       console.assert(false, 'Object version counter exhausted');
       throw new Error(
-        `Object version counter exhausted: too many stores to this "${this.typeName}" object`
+        `Object version counter exhausted: too many stores to this \`${this.typeName}\` object`
       );
     }
     this._slots.set(name, value);
@@ -562,7 +576,7 @@ export function makeObject(
   for (const [key, value] of entries) {
     if (isForeignEngineObject(value, ce)) {
       throw new Error(
-        `object-foreign-engine: cannot construct "${typeName}" with a field value that belongs to a different engine`
+        `object-foreign-engine: cannot construct \`${typeName}\` with a field value that belongs to a different engine`
       );
     }
     map.set(key, value);

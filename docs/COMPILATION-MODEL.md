@@ -198,6 +198,17 @@ interpreter's value. A line is removed when the case declines or is fixed.
   which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
   `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
   the lower-tail kernel. CE-1590.
+- `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
+  `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
+  compiled form takes a complex operand, also for an operand of type `real`,
+  and `interval-js` has no complex lane. `javascript` and `glsl` compile them
+  and give the interpreter's values `r`, `0` and `r`.
+- `plausible?` — `javascript` and `glsl`, `p` with `ce.assume(p > 0)` and no
+  declared type: `Real(p)` and `Abs(p)` decline
+  (`the input p of type complex | infinity`). The type of an input comes from
+  its declaration or from the parameter that reads it, not from an
+  assumption; the interpreter reads the assumption and gives `p`. `Floor(p)`,
+  `Sqrt(p)` and `p + 1` compile. The host declares `p` as `real`.
 
 - `javascript` (crafted: a host that runs the fallback of a body taken out
   of its function), the interpreter fallback: the body of a
@@ -1484,11 +1495,12 @@ P3; `compilation/ir/README.md`, "User functions"):
   `incompatible-dimensions`; `interval-js` and GLSL decline two lists of
   run-time lengths.
 
-No test of a shape runs in these calls. A parameter or an input that the
-host declares with a union of shapes declines (R4): an input declared
+No test of a shape runs in these calls. An input that the host declares
+with a union of shapes declines (R4): an input declared
 `real | tuple<real, real>` or `real | list<real>` declines with
-`outside-profile`. A parameter declared `broadcastable<A | B>` is the
-exception: it takes the shape of the argument of each call. A union of tuples of one length is read as one tuple
+`outside-profile`. A parameter of a user function declared with a union
+(`real | dictionary`), or `broadcastable<A | B>`, takes the type of the
+argument of each call, one function per type (R4). A union of tuples of one length is read as one tuple
 (`compilation/ir/README.md`, "Tuples").
 
 **R3. A value with no settled shape declines.** When the program makes a
@@ -1547,7 +1559,8 @@ read:
 `Min(P·(1 − v) + Q·v)` with `P, Q: list<real>` gives `1` at `P = [1, 2]`,
 `Q = [3, 0]`, `v = 0.5`.
 
-**R4. A declared union of shapes at an input or a parameter declines.**
+**R4. A declared union of shapes declines at an input; at a parameter of a
+user function, the argument of each call settles it.**
 Compiled code has no test of a shape: with
 `y: real | tuple<real, real>` and `f := t ↦ 2t`, `f(y)` declines with
 `outside-profile` ("the input y of type real | tuple<real, real>"), and so
@@ -1563,11 +1576,68 @@ a shape settled in the same program, gives the shape of the parameter
 (CE-1909). Another union declines: one with a scalar member (`real | list`),
 and one with a collection of a settled element type, as the document
 preparation can write for a parameter that `Mean` reads:
-`Apply((v: collection<number> | value) ↦ Mean(v), p)` declines with `p`
+`Apply((v: collection<number> | collection<tuple> | value) ↦ Mean(v), p)`
+declines with `p`
 declared `list<real>`. The engine infers that type for an untyped `v` too,
 and the untyped literal compiles: only a declaration is read as a union.
 
-A parameter declared `broadcastable<A | B>` is the exception: the host that
+A parameter of a user function whose stated type is a union
+(`radius: real | dictionary`, `k: real | tuple<real, real>`,
+`about: tuple<real, real> | string`) is compiled on JavaScript as a
+parameter of type `any` is (CE-2544; "Parameters" and "Tests decided from
+types", under "Records"): the function is compiled once for the type of the
+argument of each call, a test of the type of the parameter
+(`radius is dictionary`) is decided in each copy, and no test of a type is
+emitted. With
+
+```
+function r(w: real, radius: real | dictionary = 0) {
+  if radius is dictionary { w } else if radius is real { w + radius } else { 0 }
+}
+```
+
+and `t: real`, `r(t, 2) + r(t, {a -> 1})` compiles to two functions
+(`u0_r`, `u1_r`), the code of the same program with `radius: any`, and
+gives `4` at `t = 1`. These rules apply:
+
+- The union is a type that the program states, which the function literal
+  holds as an annotation of the parameter. A union that the engine infers
+  for a parameter of no stated type (`L` in `(L, n: integer) ↦ Mean(L) + n`)
+  types the body only (P1), and the parameter is one of no stated type.
+- The static type of the argument must prove the union, as the interpreter
+  checks the argument at the call. `sqrt(t - 5)`, of type `complex`, at
+  `v: real | string` declines ("an argument of `inner` of type `complex` for
+  the parameter `v` of type `real | string`, which does not prove an arm of
+  the union"). An argument of another type (`r(t, "round")`) is a static
+  error.
+- The parameter holds what a parameter of type `any` holds, and its body
+  compiles as the body of that function does: an operator applied to the
+  parameter with no test compiles for the type of the argument of that copy
+  (`v + 1` of `v: real | string` given a real), and declines where the
+  interpreter gives an error (given a string).
+- The body is lowered from the function literal boxed again with the
+  parameter declared `any` (`asAny()` of `lower-functions.ts`), so that a
+  node that reads the parameter has no static type of the union. When that
+  literal is not the same program (its canonical form has another
+  structure, or a name that it does not bind has another definition), or
+  when the literal is too large to write out (more than 20 000 nodes as a
+  tree), the literal is lowered as written, and a node that reads the parameter can
+  decline where its static type proves no type that a field or a parameter
+  requires.
+- A union of scalar types with `nothing`, a string, a colour or a boolean
+  (`fill: string | nothing`; CE-1949, "Declared record types") keeps its
+  static type in its body: that type proves the type of a field that the
+  body copies the parameter to.
+- A value whose type is known only when the code runs
+  (`if x > 0 { 1 } else { true }`) declines where it is made (R3), also as
+  the argument of such a parameter.
+- `interval-js`, GLSL and the `bigint` mode decline such a parameter ("the
+  parameter `v` of `tot` is not a scalar").
+
+An input declared with a union still declines: no call settles it.
+
+A parameter declared `broadcastable<A | B>` is settled in the same way, on
+every target: the host that
 declares the union pays for it with one function per shape, and no test of
 a shape is emitted. At each call the argument gives the shape of the
 parameter when its shape is settled and is an arm of the union: a real or
@@ -2095,7 +2165,7 @@ taken does not decline the program
 (`Which(1.2 <= 1, Which(x < -Sqrt(1 - 1.2^2), 1, True, 0), True, 1)` is `1`).
 A second exception is a condition made only of tests that the IR types of a
 function compiled for its argument types decide (`x is T` of a parameter of
-type `any` or of no stated type, `==` of a string and a value that is never a
+type `any`, of a union type or of no stated type, `==` of a string and a value that is never a
 string, `==` of two strings whose values are known, a comparison of a
 `length` that the IR type states with a number literal, `k in keys(d)` of a
 string of a known value and a dictionary literal; `And`, `Or`, `Not` of
@@ -2640,9 +2710,9 @@ reads a host value for a symbol of a kind type through a check that is a
 function of the host that compiled it, and stored code cannot carry a
 function.
 
-`compilation/javascript-runtime.ts` holds the helpers and imports no engine code
-(`test/compute-engine/js-runtime.test.ts` bundles the entry point and checks
-it). `run.SYS` is built from the same factory.
+`compilation/javascript-runtime.ts` holds the helpers and imports no engine
+code (`test/compute-engine/compilation/javascript/js-runtime.test.ts` bundles
+the entry point and checks it). `run.SYS` is built from the same factory.
 
 ## Target boundaries
 
@@ -3208,7 +3278,7 @@ lists the operations).
 **Which nodes compile.** Every value is an integer or a boolean. The
 arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
 `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
-nonnegative, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
+nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
@@ -3217,9 +3287,12 @@ compile. A loop counts with a `bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
 is exact at any `n`. `Floor`, `Ceil`, `Round` and `Truncate` of a product
 of integers and rational constants compile to an exact division of integers:
 `Floor(n/2)`, `Ceil((n + 1)/3)`, `Round(3n/4)` (with the default
-`roundingTies`). The quotient `(a − Mod(a, c))/c` of integers `a` and `c`
-with no effect is the floor division `⌊a/c⌋`, also of a constant `c`
-(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`); another quotient declines.
+`roundingTies`). `Floor(n/m)` of two integers is the floor division
+`⌊n/m⌋`, and each of the four of an integer is that integer. The quotient
+`(a − Mod(a, c))/c` of integers `a` and `c` with no effect is the floor
+division `⌊a/c⌋`, also of a constant `c` and of a sum `a`
+(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`);
+another quotient declines.
 
 **What declines.** A node off the integer lane declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
@@ -3230,9 +3303,9 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | --------------------------------------------- | ------------------------------------------------------------- |
 | `n + x`, `n + 10π`                            | a real value                                                  |
 | `n/3`, `n < 7/2`, `Sum(i, i = 1..n/2)`        | a rational constant has no `bigint` value                     |
-| `Floor(n/m)`                                  | a quotient of two integers is not an integer                  |
+| `Ceil(n/m)`, `Round(n/m)`, `Truncate(n/m)`    | a quotient of two integers is not an integer (`Floor(n/m)` compiles) |
 | `Floor(Sqrt(n))`                              | `Sqrt` of an integer is not an integer                        |
-| `n^m`                                         | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`) |
+| `n^m`, `2^m`                                  | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`; `(-1)^m` compiles) |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
 | `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
 | `IsPrime(n)`, `DigitSum(n)`, `String(n)`      | an operator that the mode does not spell                      |
@@ -4079,7 +4152,8 @@ one of each compile. These rules make that work:
   argument, one function per lane, where the static type of the argument
   proves the union. `sqrt(t - 5)` at `w: real | nothing` declines, because
   the interpreter refuses it there. A test of the type of such a parameter
-  (`if c is string`) declines: its static type decides the test.
+  (`if c is string`) is decided in each function by the type that the
+  parameter holds there, where its static type does not decide it (CE-2544).
 - `[]` given to a parameter of a flat list type (`list<string>`,
   `list<real>`) is the empty list of that lane, and a list of strings can be
   an argument of a user function.
@@ -4158,7 +4232,9 @@ r.code;
 also a string or a colour), and the function is compiled once for each type
 of record it is given: with `shift(p: P, d: real) = P(p.x + d, p.y)`,
 `shift(P(cos(t), sin(t)), 1)` compiles. A parameter of a named tuple type
-takes a record of that type only (R5). A parameter or a result declared
+takes a record of that type only (R5). A parameter of a stated union type
+(`radius: real | dictionary`) holds what a parameter of type `any` holds,
+where the static type of the argument proves the union (R4). A parameter or a result declared
 `list` (or a list type whose elements admit the elements, `list<real | string>`)
 takes a list of elements of several lanes and a list of records (CE-1921):
 with `figureOf(kind: string, geom: list) = Figure(kind, geom)`,
@@ -4199,8 +4275,9 @@ the member for `T`, a conditional conformance, an implementation of the host,
 a first operand that is not a record, and a record of no named type decline.
 
 **Tests decided from types.** A function is compiled once for each type of
-its arguments, so inside one copy a parameter of no stated type or of type
-`any` that holds a record, a string or a colour (and, of type `any`, a real
+its arguments, so inside one copy a parameter of no stated type, of type
+`any` or of a stated union type (R4) that holds a record, a string or a
+colour (and, of type `any` or of a union type, a real
 or an integer whose static type proves it, a boolean, or `Nothing`; of no
 stated type, a proven integer, on JavaScript (CE-2050); and a point, a list
 of points or a flat list at a parameter that takes the shape of its argument)
@@ -4769,7 +4846,9 @@ lattice.
 ## Sums and objects
 
 Compiled code has no tagged representation of a sum: an input whose type is
-a union of shapes declines (`real | string`: `outside-profile`; R4). Mutable
+a union of shapes declines (`real | string`: `outside-profile`; R4). A
+parameter of a user function of a union type is not a sum: the argument of
+each call settles its type (R4). Mutable
 boxed objects do not cross into compiled code: a field read and a field
 store of an object decline. A mutable array does on JavaScript, and an
 array input is read on GLSL ("Arrays" below).

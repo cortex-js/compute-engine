@@ -79,7 +79,7 @@ export function callbackMapsOperatorWide(fn: Expression): boolean {
   const def = fn.operatorDefinition;
   return (
     def !== undefined &&
-    def.broadcastable === true &&
+    def._mapsEveryOperand === true &&
     def.isUserFunctionDefinition !== true
   );
 }
@@ -123,6 +123,29 @@ export function signatureMapsEveryPositionToCells(sigType: Type): boolean {
   });
 }
 
+/**
+ * Whether no parameter of the signature `sigType` (argument, optional and
+ * variadic) can take a list or a tuple whole: each one is declared `T` or
+ * `broadcastable<T>` with a `T` that can hold neither. A call of such a
+ * signature gets the same arguments with and without the operator-wide map
+ * of its definition. `true` for a signature with no parameter, `false` for
+ * a type that is not a signature.
+ */
+export function signatureTakesNoCollectionWhole(sigType: Type): boolean {
+  if (typeof sigType === 'string' || sigType.kind !== 'signature') return false;
+  const slots = [
+    ...(sigType.args ?? []),
+    ...(sigType.optArgs ?? []),
+    ...(sigType.variadicArg ? [sigType.variadicArg] : []),
+  ];
+  return slots.every((a) => {
+    const t = substituteDeclaredBounds(sigType.typeParams, a.type);
+    const cell =
+      typeof t !== 'string' && t.kind === 'broadcastable' ? t.elements : t;
+    return cannotHoldAList(cell) && cannotHoldATuple(cell);
+  });
+}
+
 /** Which parameters of a signature are declared `broadcastable<T>`: the
  * argument, optional and variadic slots, in order. */
 export type BroadcastableSlotMask = {
@@ -154,11 +177,11 @@ const isBroadcastableSlot = (t: Type): boolean =>
  * declared so. `undefined` when no parameter is `broadcastable<T>`.
  *
  * A standard-library definition whose every parameter is
- * `broadcastable<T>` derives its `broadcastable` flag from them. The
- * engine validates and
- * types its applications with the working signature, so values, types and
- * error texts are those of the flag with the parameter types `T`; the
- * declared signature is only printed (`declaredSignature`). Both
+ * `broadcastable<T>` maps every operand (`_mapsEveryOperand`). The engine
+ * validates and types its applications with the working signature, so
+ * values, types and error texts are those of the operator-wide map with
+ * the parameter types `T`; the declared signature is only printed
+ * (`declaredSignature`). Both
  * signatures map the same positions there. A definition with a mixed
  * signature reads the declared one through its per-position plan
  * (`handlerBroadcastPlan`).

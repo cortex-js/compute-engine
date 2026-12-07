@@ -376,9 +376,9 @@ value and reports its error; a failed RHS does not overwrite a numeric slot.
 - A use of a local in a function literal is not checked: it runs when the
   function is called.
 - The type of a local is its declared type, or else the type of its first
-  value, widened for the test: a number to `number`, a string or a character
-  to `string`, a boolean to `boolean`, and the elements of a list, a set or a
-  tuple the same way. A value whose type is `unknown` or `any`, or is absent,
+  value, widened for the test: a number to `number`, a string to `string`, a
+  character to `character | string`, a boolean to `boolean`, and the
+  elements of a list, a set or a tuple the same way. A value whose type is `unknown` or `any`, or is absent,
   is accepted. The static type of the local is the join of the types of its
   values, which is a subtype of the widened type. A local whose first value
   has the type `unknown` (an untyped parameter) has the type `unknown`, and
@@ -2055,15 +2055,24 @@ argument with no concrete value does:
   This reads the type and not how it was derived, so `h(Floor(q))` stays, although
   its value always fits.
 
-The rule applies at a list or a tuple parameter too. With `F = (x: list<real>) ↦ x`, `F(s)` stays for `s` with no declared
+The rule applies at a list, a tuple or a record parameter too. With `F = (x: list<real>) ↦ x`, `F(s)` stays for `s` with no declared
 type and for `s` declared `real | list<real>` (CE-2119). A transparent alias is
 read as the type it names: `s` declared `U`, with `U = real | list<real>`, is
 admitted at `list<real>` before it has a value, and `F(s)` stays. A component of
-a tuple or an element of a list declared `unknown` stands for a real number, as a
-symbol with no declared type does: `q: tuple<unknown, unknown>` fits
-`tuple<real, real>` and `L: list<unknown>` fits `list<real>`, and the body is
+a tuple, an element of a list or a field of a record declared `unknown` stands
+for a real number, as a symbol with no declared type does:
+`q: tuple<unknown, unknown>` fits `tuple<real, real>`, `L: list<unknown>` fits
+`list<real>` and `r: record{x: unknown}` fits `record{x: real}`, and the body is
 applied. A later value outside the parameter type (`q := ("a", "b")`) is not
-checked in that result.
+checked in that result. At `record{x: integer}`, the call with `r` stays, and
+after `r := {x: 2}` it gives the value of the body (CE-2270). A record with a key
+that the parameter does not have is still refused. Unlike a tuple component, a
+record field of a wider declared type does not defer: `r: record{x: real}` at
+`record{x: integer}` is an `incompatible-type` error, where
+`q: tuple<real, real>` at `tuple<integer, integer>` stays. A dictionary value is
+not checked field by field, as a tuple value is checked component by component,
+so such a deferral would also admit the value `{x: 1.5}` and apply the body to
+it.
 
 A symbol is a value of the type `symbol`, so at a parameter that admits `symbol`
 the body is applied to it: with `f` declared `(symbol) -> symbol` and assigned
@@ -2650,11 +2659,23 @@ answer and the fix landed. An entry with no FIXED date is still open.
   the literal's own application (`makeLambda` in `function-utils.ts`) still
   returns it, and each route that calls a literal replaces it with the
   error (`_refusedArgumentError` for a named call,
-  `refusedLiteralArgumentError` for `Apply` and for the cells of a mapped
-  list). An argument whose type certainly does not match (a string or a
-  boolean at a `real` parameter) is refused when the call is boxed, on all
-  three routes, so the call is invalid and typed `error` before it is
-  evaluated. Pinned by `test/compute-engine/typed-function-literals.test.ts`.
+  `refusedLiteralArgumentError` for `Apply`, for the cells of a mapped
+  list, for the cells of a `Map` and for the callbacks of `FlatMap`, `Scan`,
+  `ChunkBy`, `GroupBy` and `Iterate`). The frame of a `Map` cell is `Map` and
+  the position of the source of the refused element: the second cell of
+  `Map((n: integer) ↦ n + 1, [1, 2.5, 3])` is the error with the frame
+  `{Map, 2}`. The other collection operators also name the operand that
+  supplied the argument: the source for an element (`{FlatMap, 1}`), the
+  initial value of `Iterate` (`{Iterate, 2}`) and of `Scan` (`{Scan, 3}`),
+  and the function for a later accumulator of `Iterate` (`{Iterate, 1}`).
+  The error takes the place of the inner result of `FlatMap` and of the
+  element of `Scan` and `Iterate`; in `ChunkBy` it is an element between two
+  runs (`[[1], Error(…), [3]]`), and it is the value of `GroupBy`, whose
+  dictionary has no position for it. An argument whose type certainly does
+  not match (a string or a boolean at a `real` parameter) is refused when
+  the call is boxed, on all three routes, so the call is invalid and typed
+  `error` before it is evaluated. Pinned by
+  `test/compute-engine/typed-function-literals.test.ts`.
   On the two named routes, an assignment can later replace the function
   (`h := (u: real) ↦ 7`, or `f` declared `function` and then assigned), so
   that refusal states only what the name held when the call was boxed. The

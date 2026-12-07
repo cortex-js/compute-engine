@@ -7,6 +7,7 @@ import { isScratchBinding } from '../scratch-scopes.js';
 import { noteKindTypeDeclaration } from './residue-class.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { assertNotImportView } from '../import-views.js';
+import { assertWriteContained } from '../contained-writes.js';
 import type {
   MathJsonExpression,
   MathJsonSymbol,
@@ -84,6 +85,10 @@ import {
 } from '../collection-utils.js';
 
 import { mul, div } from './arithmetic-mul-div.js';
+import {
+  cacheNumericTuple,
+  readCachedNumericTuple,
+} from './numeric-tuple-source.js';
 
 import { replace } from './rules.js';
 import { simplifyValueBlind } from './simplify.js';
@@ -275,9 +280,12 @@ const STORED_VALUE_MEMOS = new WeakMap<
  *  there is no binding, the binding is an operator definition, or the value
  *  half holds no value. */
 function valueOfBinding(
-  binding: BoxedDefinition | undefined
+  binding: BoxedDefinition | undefined,
+  skipProvider = false
 ): Expression | undefined {
-  return binding !== undefined && 'value' in binding
+  return binding !== undefined &&
+    'value' in binding &&
+    (!skipProvider || !binding.value._hasValueProvider)
     ? binding.value.value
     : undefined;
 }
@@ -351,7 +359,9 @@ function inferenceCauseMaps(ce: ComputeEngine): boolean {
   if (name === undefined) return false;
   if (name === 'InvisibleOperator') return true;
   const def = ce.lookupDefinition(name);
-  return def !== undefined && isOperatorDef(def) && def.operator.broadcastable;
+  return (
+    def !== undefined && isOperatorDef(def) && def.operator._mapsEveryOperand
+  );
 }
 
 export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
@@ -502,7 +512,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (!isValidSymbol(name))
       console.assert(
         false,
-        `Invalid symbol "${name}": ${validateSymbol(name)}`
+        `Invalid symbol \`${name}\`: ${validateSymbol(name)}`
       );
     this._id = name;
     this.#def = options?.def;
@@ -1128,7 +1138,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // function was evaluated again at each read. The write of a boxing that
     // is not in an operation stays: `ce.infer()` reports its entries (rule
     // 11).
-    // (`test/compute-engine/binding-units-caches.test.ts`, "a stored value
+    // (`test/compute-engine/binding/binding-units-caches.test.ts`, "a stored value
     // whose call rebuilds the index of a comprehension")
     const def = this._def;
     if (
@@ -1482,7 +1492,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         !isBeingDefined(this.engine, this._id)
       )
         throw new Error(
-          `CE_TYPE_PARANOID: outdated resolution served for free name "${this._id}"`
+          `CE_TYPE_PARANOID: outdated resolution served for free name \`${this._id}\``
         );
     }
     if (
@@ -1514,7 +1524,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         !isBeingDefined(this.engine, this._id)
       )
         throw new Error(
-          `CE_TYPE_PARANOID: outdated resolution served for name "${this._id}"`
+          `CE_TYPE_PARANOID: outdated resolution served for name \`${this._id}\``
         );
       return cached.def;
     }
@@ -1606,12 +1616,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * variable, a block local), the values of the activation that the read
    * finds, so that a read of the same definition in another activation (a
    * recursive call reading the argument that its caller made) is not a
-   * cycle; `def` otherwise.
+   * cycle; `def` otherwise. The activation is found from `scope`, the
+   * current lexical scope by default; an asynchronous read gives the scope
+   * of its own context stack.
    */
-  private _activationKey(def: object): object {
+  private _activationKey(
+    def: object,
+    scope: Scope | null | undefined = this.engine.context?.lexicalScope
+  ): object {
     const half = (def as { value?: object }).value;
     if (half === undefined || !isActivatedDefinition(half)) return def;
-    return activationRecordOf(half, this.engine.context?.lexicalScope) ?? def;
+    return activationRecordOf(half, scope) ?? def;
   }
 
   /**
@@ -1645,7 +1660,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         onChain = true;
         break;
       }
-    if (!onChain) throw new Error(`Unknown symbol "${this._id}"`);
+    if (!onChain) throw new Error(`Unknown symbol \`${this._id}\``);
     let found = freeNameBindingAndScope(
       ce,
       this._id,
@@ -2015,10 +2030,21 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
   /** Return the value of the symbol, undefined if an operator or not bound */
   get _value(): Expression | undefined {
+    return this._readValue();
+  }
+
+  get _valueWithoutProvider(): Expression | undefined {
+    if (this._isFreeName)
+      return this._resolvedFreeSymbol()?._valueWithoutProvider;
+    return this._readValue(true);
+  }
+
+  private _readValue(skipProvider = false): Expression | undefined {
     if (!this._def || isOperatorDef(this._def)) return undefined;
 
     // If the symbol is a constant, the definition has the value
-    if (this._def.value.isConstant) return this._def.value.value;
+    if (this._def.value.isConstant)
+      return valueOfBinding(this._def, skipProvider);
 
     // Guard (static): a value that mentions this symbol by name (`a := a + 1`)
     // forms a cycle — following it would re-resolve this symbol forever.
@@ -2027,7 +2053,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (this._def.value.isSelfReferential) return undefined;
 
     // Lookup the value by walking the scope chain
-    return this._guardedValueOf(this._contextBinding());
+    return this._guardedValueOf(this._contextBinding(), skipProvider);
   }
 
   /**
@@ -2041,9 +2067,10 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * flag `isSelfReferential` does not see them; this O(1) check catches them.
    */
   private _guardedValueOf(
-    binding: BoxedDefinition | undefined
+    binding: BoxedDefinition | undefined,
+    skipProvider = false
   ): Expression | undefined {
-    const result = valueOfBinding(binding);
+    const result = valueOfBinding(binding, skipProvider);
     if (
       result !== undefined &&
       'symbol' in result &&
@@ -2147,6 +2174,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       this._id,
       this._defHome ?? this.engine.context.lexicalScope
     );
+    assertWriteContained(
+      this.engine,
+      this._id,
+      this._defHome ?? this.engine.context.lexicalScope
+    );
 
     //
     // Clear assumptions about this symbol
@@ -2241,7 +2273,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // writing a constant throws — for a lambda value as much as for `0`.
     if (isValueDef(symbolDef) && symbolDef.value.isConstant)
       throw new Error(
-        `The value of the constant "${this._id}" cannot be changed`
+        `The value of the constant \`${this._id}\` cannot be changed`
       );
 
     if (v?.type.matches('function')) {
@@ -2328,7 +2360,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (this._isFreeName) {
       if (this._id[0] === '_')
         throw new Error(
-          `The type of the wildcard "${this._id}" cannot be changed`
+          `The type of the wildcard \`${this._id}\` cannot be changed`
         );
       this._hostWrite((target) => {
         target.type = t;
@@ -2336,13 +2368,15 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       return;
     }
     if (!this._def)
-      throw new Error(`Cannot set type of non-canonical symbol "${this._id}"`);
+      throw new Error(
+        `Cannot set type of non-canonical symbol \`${this._id}\``
+      );
     // Refuse a retype of a sealed binding before any state changes below.
     assertWritableImport(this._id, this._def, 'definition');
 
     if (this._id[0] === '_')
       throw new Error(
-        `The type of the wildcard "${this._id}" cannot be changed`
+        `The type of the wildcard \`${this._id}\` cannot be changed`
       );
 
     const newType = this.engine.type(t).type;
@@ -2355,8 +2389,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     checkParameterDefaultsUnboxed(
       this.engine,
       newType === 'function' || isSignatureType(newType)
-        ? `Operator Definition "${this._id}"`
-        : `Symbol "${this._id}"`,
+        ? `Operator Definition \`${this._id}\``
+        : `Symbol \`${this._id}\``,
       newType
     );
 
@@ -2409,7 +2443,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         installParameterDefaults(
           this.engine,
           symbolDef.operator,
-          `Operator Definition "${this._id}"`,
+          `Operator Definition \`${this._id}\``,
           signature.type
         );
         symbolDef.operator._setSignature(() => signature);
@@ -2426,7 +2460,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         // `Assign` to `k` was accepted.
         if (symbolDef.value.isConstant)
           throw new Error(
-            `The type of the constant "${this._id}" cannot be changed`
+            `The type of the constant \`${this._id}\` cannot be changed`
           );
         // only legacy advance is `updateDef`'s internal G, emitted there as
         // `binding-repair`), so the event must carry a zero parity mask —
@@ -2458,7 +2492,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
         installParameterDefaults(
           this.engine,
           symbolDef.value,
-          `Symbol "${this._id}"`,
+          `Symbol \`${this._id}\``,
           t as Type
         );
         const before = containsSignatureArm(symbolDef.value.type?.type);
@@ -3079,8 +3113,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       parent = asyncDereferences.get(stack[i]);
       if (parent !== undefined) break;
     }
+    const definition = this._def;
+    const activation =
+      definition === undefined
+        ? this
+        : this._activationKey(
+            definition,
+            stack[stack.length - 1]?.lexicalScope
+          );
     for (let node = parent; node !== undefined; node = node.parent) {
-      if (node.definition !== this._def) continue;
+      if (node.definition !== definition || node.activation !== activation)
+        continue;
       // Only the frames inside this cycle abandon their results. A sibling
       // evaluation on another context stack cannot poison this chain.
       for (let inner = parent; inner !== node; inner = inner!.parent)
@@ -3088,7 +3131,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       node.cyclic = true;
       return this;
     }
-    const node: AsyncDereference = { definition: this._def, parent };
+    const node: AsyncDereference = { definition, activation, parent };
     const frame = { ...stack[stack.length - 1] };
     asyncDereferences.set(frame, node);
     const carried = {
@@ -3227,7 +3270,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       // element memo does on a hit.
       mergeObjectDeps(entry.objectDeps);
       if (CACHE_STATS) recordCache('storedValue', 'hit');
-      return entry.result;
+      return readCachedNumericTuple(entry.result);
     }
     if (CACHE_STATS)
       recordCache(
@@ -3292,7 +3335,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       factsHidden: ce._factsHidden(),
       deps,
       objectDeps,
-      result,
+      result: route === 0 ? result : cacheNumericTuple(result),
     };
     const slot = memos ?? [undefined, undefined, undefined];
     slot[route] = fresh;
@@ -3897,9 +3940,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 }
 
 // A dereference chain travels with context frames, so asynchronous siblings
-// and unrelated evaluations do not share the synchronous cycle flags.
+// and unrelated evaluations do not share the synchronous cycle flags. A read
+// is a cycle of an enclosing read of the same `definition` in the same
+// activation (`activation`, the activation key of `_activationKey()`): two
+// applications of one literal share the definition of a parameter, and a
+// read of the parameter in one of them is not a cycle of a read in the
+// other (`id(id(x + 1))` with `hold id(e) = e`). The activation key alone is
+// not enough: it is the record of a whole call, which all the parameters
+// and locals of the call share.
 type AsyncDereference = {
   definition: BoxedDefinition | undefined;
+  activation: object;
   parent: AsyncDereference | undefined;
   cyclic?: boolean;
   abandoned?: boolean;

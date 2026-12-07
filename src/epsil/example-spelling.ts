@@ -117,8 +117,11 @@ export function epsilExamples(
 }
 
 /** An inline code span of Markdown: a run of backticks, the code, and a run
- * of the same length that no other backtick follows. */
-const CODE_SPAN = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
+ * of the same length that no other backtick follows. The character before the
+ * opening run (`before`, empty at the start of the text) is matched and put
+ * back, rather than checked by a lookbehind: Safari supports them only from
+ * 16.4 (see no-lookbehind.test.ts). */
+const CODE_SPAN = /(^|[^`])(`+)(?!`)([\s\S]*?[^`])\2(?!`)/g;
 
 /**
  * The lines of a description with each inline code span in the Epsil
@@ -138,17 +141,17 @@ export function epsilDescription(
   if (!text.includes('`')) return [...lines];
   const converted = text.replace(
     CODE_SPAN,
-    (span, fence: string, code: string) => {
+    (match, before: string, fence: string, code: string) => {
       // A double-backtick span (``` `` `Sin` `` ```) pads its code with one
       // space on each side: the padding is not part of the code.
       const padded =
         code.length > 2 && code.startsWith(' ') && code.endsWith(' ');
       const inner = padded ? code.slice(1, -1) : code;
       const spelled = epsilExamples(engine, [inner])[0];
-      if (spelled === inner) return span;
+      if (spelled === inner) return match;
       return padded
-        ? `${fence} ${spelled} ${fence}`
-        : `${fence}${spelled}${fence}`;
+        ? `${before}${fence} ${spelled} ${fence}`
+        : `${before}${fence}${spelled}${fence}`;
     }
   );
   // The spelling rewrites names only, so the text keeps every line break:

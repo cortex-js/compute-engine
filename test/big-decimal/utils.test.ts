@@ -3,6 +3,7 @@ import {
   fpdiv,
   fpsqrt,
   fpln,
+  fpexp,
   bigintAbs,
   bigintSign,
   bigintDigits,
@@ -292,8 +293,19 @@ describe('fpsqrt', () => {
 });
 
 // ================================================================
-// fpln (base-2 grid)
+// fpexp and fpln (base-2 grid)
 // ================================================================
+
+describe('fpexp', () => {
+  // floor(exp(−3/8) · 2^256), computed with mpmath at 400 bits.
+  const reference =
+    0xaff230af4c747553d8db804c224277431fe89589fa8c310eef3f2e68df9c17c1n;
+  test.each([223, 224, 225])('negative argument at %i bits', (bits) => {
+    const input = -3n << BigInt(bits - 3);
+    const expected = reference >> BigInt(256 - bits);
+    expect(bigintAbs(fpexp(input, bits) - expected)).toBeLessThanOrEqual(1n);
+  });
+});
 
 describe('fpln', () => {
   // Defense in depth: a zero input used to hang forever in the sqrt-reduction
@@ -324,9 +336,7 @@ describe('fpln', () => {
     const bits = 350;
     const scale = 1n << BigInt(bits);
     const ln2 = fpln(2n * scale, bits);
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { fpexp } = require('../../src/big-decimal/utils');
-    const back = fpexp(ln2, bits) as bigint;
+    const back = fpexp(ln2, bits);
     expect(bigintAbs(back - 2n * scale) <= 8n).toBe(true);
   });
 });

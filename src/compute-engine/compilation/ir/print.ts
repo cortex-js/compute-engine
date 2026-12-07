@@ -456,7 +456,7 @@ export function printProgram(
         op
     );
     if (spelling === undefined)
-      throw new Error(`slice printer: no spelling for the operation ${op}`);
+      throw new Error(`slice printer: no spelling for the operation \`${op}\``);
     if (i !== undefined && spelling.text === ARITHMETIC.add) {
       // `a + (-c)` and `(-c) + a` are `a - c`, the same IEEE value.
       for (const [k, other] of [
@@ -594,7 +594,7 @@ export function printProgram(
           return spell(op, (k) => use(i.args[k]), i);
         if (syntax.map === undefined)
           throw new Error(
-            `slice printer: an element-wise ${i.op} on a target without them`
+            `slice printer: an element-wise \`${i.op}\` on a target without them`
           );
         // A plain `elem`: a list in storage is on GLSL only, which has no
         // `map` (no target reaches this with one).

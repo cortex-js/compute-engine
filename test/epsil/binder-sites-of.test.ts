@@ -75,9 +75,12 @@ describe('binderSitesOf from the Epsil entry', () => {
     ['limit(`pi`*x, 0)', 'pi'],
     // The pipe binds the `_`, so the operand has no free slot.
     ['limit(h + (1 |> _^2), 0)', 'h'],
-  ])('%s binds its implicit variable %s in its first operand', (source, name) => {
-    expect(sitesOf(source)).toEqual([{ name, operands: [0] }]);
-  });
+  ])(
+    '%s binds its implicit variable %s in its first operand',
+    (source, name) => {
+      expect(sitesOf(source)).toEqual([{ name, operands: [0] }]);
+    }
+  );
 
   test.each([
     // A bare symbol names a function.
@@ -122,18 +125,21 @@ describe('binderSitesOf from the Epsil entry', () => {
     ['let L = [1, 2]\nlimit(total(L)*t, 0)', 'L'],
     // The engine binds `a`: its value is a number.
     ['let a = 5\nlimit(a*h, 0)', 'a'],
-  ])('without the declarations, in %j the limit binds no name', (source, name) => {
-    const [ast] = parseEpsil(source);
-    const groups = documentBindings(ast, source, {
-      binderSites: (node, isBound) =>
-        binderSitesOf(ce, node, source, undefined, isBound),
-    });
-    const declared = groups.find(
-      (group) => group.name === name && group.kind === 'variable'
-    );
-    expect(declared?.occurrences.length).toBe(2);
-    expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
-  });
+  ])(
+    'without the declarations, in %j the limit binds no name',
+    (source, name) => {
+      const [ast] = parseEpsil(source);
+      const groups = documentBindings(ast, source, {
+        binderSites: (node, isBound) =>
+          binderSitesOf(ce, node, source, undefined, isBound),
+      });
+      const declared = groups.find(
+        (group) => group.name === name && group.kind === 'variable'
+      );
+      expect(declared?.occurrences.length).toBe(2);
+      expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
+    }
+  );
 
   /** The sites of the last `limit` call of `source`, with the bindings and
    * the declarations of the program, as the language server reads them. */
@@ -196,6 +202,34 @@ describe('binderSitesOf from the Epsil entry', () => {
       't',
       'total([1,2])',
     ],
+    // A `let` or a `const` of a function body or of a block (CE-2290).
+    ['function f() {\n let a = 5\n limit(a + h, 1) }\nf()', 'a', 'h + 1'],
+    ['function f() {\n const a = 5\n limit(a + h, 1) }\nf()', 'h', '6'],
+    ['function f() {\n let s = "ab"\n limit(length(s)*t, 1) }\nf()', 't', '2'],
+    [
+      'function f() {\n let L = [1, 2]\n limit(total(L)*t, 1) }\nf()',
+      't',
+      'total([1,2])',
+    ],
+    // The block is canonicalized before the `let` runs.
+    [
+      'function f() {\n let r = limit(a + h, 1)\n let a = 5\n r }\nf()',
+      'a',
+      'h + 1',
+    ],
+    [
+      'let s = 0\nfor i in 1..2 {\n let a = 5\n s = limit(a + h, 1) }\ns',
+      'a',
+      'h + 1',
+    ],
+    // A function body written above the `let` sees its declaration
+    // (CE-2375).
+    ['function g() { limit(a + h, 1) }\nlet a = 5\ng()', 'a', 'h + 1'],
+    [
+      'function g() { limit(total(L)*t, 1) }\nlet L = [1, 2]\ng()',
+      't',
+      'total([1,2])',
+    ],
   ])('in %j the limit binds %s', (source, name, value) => {
     expect(limitSitesOf(source)).toEqual([{ name, operands: [0] }]);
     expect(valueOf(source)).toBe(value);
@@ -205,12 +239,70 @@ describe('binderSitesOf from the Epsil entry', () => {
     // A list is not a candidate: the engine binds no name, and the `L` of
     // the limit reads the outer `L`.
     ['let L = [1, 2]\nlimit(total(L), 0)', 'total([1,2])'],
+    // A `let` or a `const` of a function body or of a block is read as at
+    // the top level (CE-2290).
+    [
+      'function f() {\n let L = [1, 2]\n limit(total(L), 1) }\nf()',
+      'total([1,2])',
+    ],
+    ['function f() { let L = [1, 2]; limit(sum(L), 1) }\nf()', '3'],
+    [
+      'function f() {\n const L = [1, 2]\n limit(total(L), 1) }\nf()',
+      'total([1,2])',
+    ],
+    [
+      'function f() {\n if true {\n let L = [1, 2]\n limit(total(L), 1) } else { 0 } }\nf()',
+      'total([1,2])',
+    ],
+    // A function body written above the `let` sees its declaration
+    // (CE-2375).
+    ['function g() { limit(sum(L), 1) }\nlet L = [1, 2]\ng()', '3'],
+    [
+      'function f() {\n function g() { limit(sum(L), 1) }\n let L = [1, 2]\n g() }\nf()',
+      '3',
+    ],
     // A `const` is not a candidate.
     ['const h = 5\nlimit(sin(h)/h, 0)', '1/5 * sin(5)'],
     ['const h = 5\nfunction g() { limit(sin(h)/h, 0) }\ng()', '1/5 * sin(5)'],
   ])('in %j the limit binds no name', (source, value) => {
     expect(limitSitesOf(source)).toEqual([]);
     expect(valueOf(source)).toBe(value);
+  });
+
+  test('a rename of a local list renames its read in a limit', () => {
+    // CE-2290: the engine reads the local `L`, so the `L` of the formula is
+    // in the group of the `let L`.
+    const source = 'function f() { let L = [1, 2]; limit(sum(L), 1) }\nf()';
+    const [ast] = parseEpsil(source);
+    const groups = documentBindings(ast, source, {
+      binderSites: (node, isBound, declarationOf) =>
+        binderSitesOf(ce, node, source, undefined, isBound, declarationOf),
+    });
+    const starts = groups
+      .filter((group) => group.name === 'L')
+      .map((group) => group.occurrences.map((occurrence) => occurrence.start));
+    expect(starts).toEqual([[19, 41]]);
+    expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
+  });
+
+  test.each([
+    // CE-2375: the body of `g` is walked before the `let`.
+    ['function g() { limit(sum(L), 1) }\nlet L = [1, 2]\ng()', [25, 38]],
+    // A rename resolves a read above the `let`.
+    ['let r = limit(sum(L), 1)\nlet L = [1, 2]\nr', [18, 29]],
+  ])('a rename of a list declared below %j renames its read', (source, at) => {
+    const [ast] = parseEpsil(source);
+    const groups = documentBindings(ast, source, {
+      binderSites: (node, isBound, declarationOf) =>
+        binderSitesOf(ce, node, source, undefined, isBound, declarationOf),
+      lexicalTargets: true,
+    });
+    const starts = groups
+      .filter((group) => group.name === 'L')
+      .map((group) => group.occurrences.map((occurrence) => occurrence.start));
+    expect(starts).toEqual([at]);
+    expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
+    expect(valueOf(source)).toBe('3');
   });
 
   test('a rename of a `let` does not change the variable of a limit', () => {
@@ -242,8 +334,9 @@ describe('binderSitesOf from the Epsil entry', () => {
     ['let b = 5\nlet a = b\nlimit(a + h, 1)', []],
     // A parameter has no declaration that the program fixes.
     ['function f(a) { limit(a + h, 1) }', []],
-    // A `let` in a function body is not at the top level of the program.
-    ['function f() {\n let L = [1, 2]\n limit(total(L), 1) }', ['L']],
+    // A block is canonicalized before its `let` runs: the engine reads the
+    // type `any` and chooses `L`.
+    ['function f() {\n let L: any = [1, 2]\n limit(total(L) + h, 1) }', []],
     // `g` is called above its `function` statement: the runner boxes its
     // body before the `let` runs, and `L` is then a variable of the declared
     // type `any`.

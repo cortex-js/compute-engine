@@ -120,6 +120,30 @@ describe('POLYNOMIAL GCD', () => {
     expect(
       evaluate('\\operatorname{PolynomialGCD}(x y, y^2, x)')
     ).toMatchInlineSnapshot(`1`));
+
+  // CE-2445: an operand with a product of sums inside a sum is expanded at
+  // every level before its coefficients are read; it is not the zero
+  // polynomial. At a = -b the first operand is -b, so a + b does not divide it.
+  test('a product of sums inside a sum, coprime', () => {
+    expect(
+      evaluate('\\operatorname{PolynomialGCD}((a+b)((a+b)a+b)+a, (a+b)^3, a)')
+    ).toMatchInlineSnapshot(`1`);
+    expect(
+      evaluate('\\operatorname{PolynomialGCD}((a+b)^3, (a+b)((a+b)a+b)+a, a)')
+    ).toMatchInlineSnapshot(`1`);
+  });
+
+  test('a product of sums inside a sum, with a common factor', () =>
+    expect(
+      evaluate(
+        '\\operatorname{PolynomialGCD}((x+1)((x+1)x+x+1)+x+1, (x+1)^3, x)'
+      )
+    ).toMatchInlineSnapshot(`x + 1`));
+
+  test('the zero polynomial and a product of sums inside a sum', () =>
+    expect(
+      evaluate('\\operatorname{PolynomialGCD}(0, (x+1)((x+1)x+x+1)+x+1, x)')
+    ).toMatchInlineSnapshot(`x^3 + 3x^2 + 4x + 2`));
 });
 
 describe('RESULTANT', () => {

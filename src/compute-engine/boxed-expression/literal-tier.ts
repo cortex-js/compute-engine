@@ -15,7 +15,7 @@ import type { NumericValue } from '../numeric-value/types.js';
  * `(√2, 1)` types `tuple<real, integer>`, never `tuple<real<1.4..1.5>,
  * integer>`. (Ruling of 2026-08-27; the contract is stated in
  * `docs/TYPE-SYSTEM.md` §"Number literal types" and pinned in
- * `test/compute-engine/composite-type-synthesis.test.ts`.)
+ * `test/compute-engine/types/composite-type-synthesis.test.ts`.)
  *
  * This function is that tier. It reads the value's kind and never builds
  * the literal type, so a composite of many literals is typed without

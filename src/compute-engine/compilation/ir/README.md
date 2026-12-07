@@ -505,14 +505,16 @@ of every value is settled at compile time and no code tests a value. The rows
 `Imaginary`, `Conjugate`, `Argument` (real), `Equal`, `NotEqual`, `Gamma` (the
 interpreter's complex kernel off the real axis) and `Sign` (`z/|z|`, 0 at 0)
 have a complex signature, and `Norm` of a complex scalar is its `Abs`; another
-row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand. The
-JavaScript code calls `COMPLEX_FUNCTIONS` (`_SYS.ir`), which the fold calls too:
-the engine's machine complex functions (`SYS_HELPERS` of the runtime), and the
-ring operations part by part. The result of `compile()` follows the result
-convention of every stored kernel (`normalizeRunResult()`), in both modes: a
-complex value of imaginary part exactly 0 is returned as the number, at the root
-and in the cells of a list; another complex value is a `{re, im}` object. A
-program whose root is real returns a number.
+row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand.
+`SphericalHarmonicY` reads real operands and gives a complex value (`sphharmy`,
+a `vec2` on GLSL), and declines a complex operand. The JavaScript code calls
+`COMPLEX_FUNCTIONS` (`_SYS.ir`), which the fold calls too: the engine's machine
+complex functions (`SYS_HELPERS` of the runtime), and the ring operations part
+by part. The result of `compile()` follows the result convention of every stored
+kernel (`normalizeRunResult()`), in both modes: a complex value of imaginary
+part exactly 0 is returned as the number, at the root and in the cells of a
+list; another complex value is a `{re, im}` object. A program whose root is real
+returns a number.
 
 The complex quotient (`cdiv`) is the interpreter's `complexQuotient()`: the
 textbook formula `(a·conj(b)) / |b|²` where its intermediate values are ordinary
@@ -1247,24 +1249,29 @@ real `pow` and the exact identities `x * 1` and `x / 1`.
 
 Declined, each with its cause: a real or complex value anywhere (an input that
 is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
-signature such as `Divide`, `Sqrt` or `Hypot`), so also `Floor(n/m)`,
+signature such as `Divide`, `Sqrt` or `Hypot`), so also `Ceil(n/m)`,
 `Floor(Sqrt(n))`, a division under an integer promise
 (`Declare(t, integer, n/m)`) and a comparison with a rational constant
 (`n < 7/2`); a `Power` whose exponent is not proved nonnegative (a constant
 `>= 0`, an `Abs`, an even power, a sum or a product of such values: `n^m` is a
-rational at `m < 0`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
-than a product of rational constants and integers (the syntax does not spell
-them; `Floor(n/3)` is `Floor(1/3·n)`, the floor division `floordiv.int` of `n`
-by 3, and `Round(n/2)` with a `roundingTies` other than the default declines); a
-quotient other than `(a − Mod(a, c))/c` of pure integers, which is
-`floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`, which is
-`p·floordiv.int(a, c)`); `If` with no else of a number and `Which` with no
-`True` clause (their value is `NaN`); `Max` and `Min` of a list (their identity
-is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an
-`iterationBudget` (its value over the budget is `NaN`); a random frame, a draw
-and an integral; and the option `vars`. A decline of a node off the integer lane
-has the code `'bigint-lane'`; another decline (`vars`, an operator outside the
-slice) is `'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
+rational at `m < 0`; the base `-1` is the exception, `(-1)^j` of an integer `j`
+is `1 − 2·Mod(j, 2)`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
+than an integer (the value is the operand) or a product of rational constants
+and integers (the syntax does not spell them; `Floor(n/3)` is `Floor(1/3·n)`,
+the floor division `floordiv.int` of `n` by 3, and `Round(n/2)` with a
+`roundingTies` other than the default declines), except `Floor(a/b)` of two
+integers, which is `floordiv.int(a, b)` (`Ceil`, `Round` and `Truncate` of such
+a quotient decline); a quotient other than `(a − Mod(a, c))/c` of pure integers,
+which is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`,
+which is `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical
+form puts on both sides of the `Mod` term); `If` with no else of a number and
+`Which` with no `True` clause (their value is `NaN`); `Max` and `Min` of a list
+(their identity is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a
+`Product` with an `iterationBudget` (its value over the budget is `NaN`); a
+random frame, a draw and an integral; and the option `vars`. A decline of a node
+off the integer lane has the code `'bigint-lane'`; another decline (`vars`, an
+operator outside the slice) is `'outside-profile'`. GLSL has no such mode
+(`'unsupported-mode'`).
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with
@@ -2199,8 +2206,15 @@ are computed eagerly, as those of any `may-fail` body: an element that the
 interpreter does not read is computed too
 (`At(Comprehension(r(i), Element(i, Range(0, 300))), 2)` computes `r(300)`, past
 the interpreter's recursion limit), and one past the JavaScript stack throws a
-`RangeError`. A call of a function in a `Comprehension` of its own body
-declines: the effect of that call is not known there. Two clauses or more,
+`RangeError`. A call of a function in a `Comprehension` of its own body is taken
+as `may-fail`, the least effect of a function on a cycle of calls (CE-2255):
+`M(n) := If(n = 1, [1], [2·M(n − 1)[1] + i for i = 1..n])` compiles. When the
+program is lowered, a function whose call was taken so and whose final effect is
+`effectful` (its body draws) declines the program, and `lowerWide()` lowers it
+again with each such call `effectful`, where the `Comprehension` declines; a
+decline of the first lowering for another cause also gives the second lowering,
+so no program that compiled with `effectful` declines. The cost: a program that
+emits a recursive call and declines is lowered twice. Two clauses or more,
 `Element(i, L)` each, are the interpreter's flat list over the Cartesian
 product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is
@@ -2847,6 +2861,15 @@ mode decline it. A list of tuples of other elements, or of tuples of two
 lengths, declines.
 
 ## Matrices
+
+On JavaScript, `Fourier` and `InverseFourier` preserve vector or matrix
+dimensions and return complex cells. The lowering selects the 1D or 2D FFT and
+the real or complex input representation from the operand's IR type. Literal
+Fourier options use the interpreter's convention parser. `MatrixExp` uses the
+interpreter's Padé kernel and preserves the real or complex cell representation.
+Dynamic dimension checks survive a read of just the result shape. Complex arrays
+constructed in the program can feed any of these kernels. The usual restriction
+on complex array inputs applies.
 
 A matrix is a list of rank 2 of real or integer numbers whose rows have a stated
 length (`matrix<real^2x3>`, `list<list<real^3>>`, a literal, a build): a list of
@@ -3704,9 +3727,11 @@ must have that type (a list of the declared lane, the same tuple mark, a stated
 length where the type states one), so
 `Apply(((H: list<real>), (n: integer)) ↦ H[1] + n, L, 5)` is `7` at
 `L = [2, 3, 4]`. A list of reals at a list parameter of integers (not of tuples)
-is bound whole on its own lane, since the interpreter checks no element
-(CE-1483): `Apply((H: list<integer>) ↦ H[1], L)` is `2.5` at `L = [2.5, 3, 4]`,
-also when the type of `L` admits NaN or an infinity; so is a list of reals at
+is bound whole on its own lane (CE-1483). The interpreter refuses such a list by
+its elements (CE-2272), but the static type `list<real>` does not show the
+error, so the compiled value is unspecified:
+`Apply((H: list<integer>) ↦ H[1], L)` is `2.5` at `L = [2.5, 3, 4]`, also when
+the type of `L` admits NaN or an infinity; so is a list of reals at
 `list<real<0..1>>`. A parameter declared a scalar takes a scalar of its lane,
 or, when the signature is scalar, each element of a flat list that the literal
 maps over (`Apply((k: real) ↦ 2k, L)` is `[4, 6, 8]`). The engine type of a
@@ -3923,18 +3948,19 @@ recursive call of another lane calls the function of that lane, which, for a
 function with no declared result (a real result, above), declines with its
 complex body. A parameter declared a list of integers (not of tuples) takes a
 list of reals on the real lane (CE-1483), as an `Apply` of a literal does above:
-the interpreter binds the list whole and checks no element, and a parameter of
-an IR function has the lane of its argument, so the function of a list of reals,
-its parameter on the real lane, is another version of the binding (`laneKey()`;
-the `bigint` mode declines a list of reals), and the arguments of each call of a
-function with such a parameter are lowered before the function is chosen. With
-`function g(H: list<integer>) -> real { H[1] }`, `g(L)` of `L: list<real>` and
-`f(n) = g([n, 1])` at n = 2.5 are `2.5`; `g(L) + g(M)` with `M: list<integer>`
-calls two functions. A result `integer`, declared or inferred by the engine
-(`function g(H: list<integer>) { H[1] }` is typed `(list<integer>) -> integer`),
-declines a real body ("a body of g that is not integer"), where the interpreter
-gives `2.5`; a recursive call that returns to the lane that called it declines
-as above.
+the interpreter refuses the list by its elements (CE-2272), and the compiled
+value is unspecified because the static type does not show the error; a
+parameter of an IR function has the lane of its argument, so the function of a
+list of reals, its parameter on the real lane, is another version of the binding
+(`laneKey()`; the `bigint` mode declines a list of reals), and the arguments of
+each call of a function with such a parameter are lowered before the function is
+chosen. With `function g(H: list<integer>) -> real { H[1] }`, `g(L)` of
+`L: list<real>` and `f(n) = g([n, 1])` at n = 2.5 are `2.5`; `g(L) + g(M)` with
+`M: list<integer>` calls two functions. A result `integer`, declared or inferred
+by the engine (`function g(H: list<integer>) { H[1] }` is typed
+`(list<integer>) -> integer`), declines a real body ("a body of g that is not
+integer"); a recursive call that returns to the lane that called it declines as
+above.
 
 The pass `inline` (`passes.ts`, before `cse` and `invariants`) replaces a call
 in the body of a `loop`, a `build` or a `filter` with a copy of the callee's
@@ -4471,9 +4497,23 @@ tuple, the discharges of `absent()`.
   a parameter (`figureScaling(k)` in `scale(self, k: any)`), and, on JavaScript,
   `Nothing` (written as the argument, or a value of the lane `nothing`). A
   parameter that takes the shape of its argument (a point, a list of points, a
-  flat list; below) is in `heldParams` too: every call gives that shape.
+  flat list; below) is in `heldParams` too: every call gives that shape. A
+  parameter of a stated union type (`radius: real | dictionary`; CE-2544; a
+  type annotated in the literal, `statedAt` of `signatureTypes()`, not one that
+  the engine inferred from the body) holds what one of type `any` holds, where the static type of the argument proves
+  the union (`isUnionParam()`, `held()`), and its function is lowered from the
+  literal boxed again with the parameter declared `any` (`asAny()`), so that
+  the body has the static types of the function of the `any` parameter:
+  `k * s.x` of `k: real | tuple<real, real>` has the static type of the union,
+  which proves no `real` field. `asAny()` keeps the literal as written when the
+  copy is not the same program: another canonical structure, or a name that the
+  literal does not bind with another definition (the copy is boxed in the scope
+  that holds the function, found from the scope of the walk), or a literal of
+  more than `MAX_FOLD_EXPANDED_NODES` nodes as a tree, which is not written out. A union of scalar
+  types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
+  proves the payload of a declared record type that its body copies it to.
   `MatchesType` of such a parameter whose static type does not decide (`any`,
-  `unknown`) is decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a
+  `unknown`, a union) is decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a
   scalar of the lane `string`, `color`, `boolean`, `integer`, `real` or
   `nothing` by that type; a record, a point or a list by an engine type that
   holds every value of the IR type (`valueTypeOf()`): a record by its nominal

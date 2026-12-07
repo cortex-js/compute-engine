@@ -19,6 +19,9 @@ import {
   isFunctionLiteralParameter,
 } from './function-literal.js';
 import { isScalarBinderDefinition } from './binding-sites.js';
+import type { Type } from '../../common/type/types.js';
+import { isSubtype } from '../../common/type/subtype.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
  * Ensure all expressions in the array are in canonical form
@@ -251,33 +254,71 @@ function isFreeSymbolCell(op: Expression): boolean {
 }
 
 /**
- * True when `op` is an application of type `unknown` of one of the
+ * True when `t` is the type of a call of a library arithmetic operator that
+ * can broadcast over an operand of type `unknown`: a type other than `any`
+ * that admits `number` and is not a subtype of it. `.add()` gives `Add(-t, 2)`
+ * the type `list<…> | number | tuple`.
+ */
+function isBroadcastArithmeticType(t: Type): boolean {
+  if (t === 'any') return false;
+  return isSubtype('number', t) && !isSubtype(t, 'number');
+}
+
+/**
+ * True when `op` is an application of one of the
  * `FREE_SYMBOL_ARITHMETIC_OPERATORS`, and each of its operands is a number
  * literal, a free symbol (`isFreeSymbolCell()`), an expression of a numeric
  * type, or such an application. The free symbols are added to `symbols`.
  *
- * An application of this kind is typed `unknown` only because a free
- * symbol in it is `unknown`: `.neg()` and `.add()` build `Negate(t)` and
- * `Add(g, h)` without the inference that `ce.box()` makes on the operands.
+ * The application has the type `unknown`, or it is a call of the library
+ * operator whose type can broadcast (`isBroadcastArithmeticType()`). Then
+ * `found.broadcast` is set. Such an application does not have a numeric
+ * type only because a free symbol in it is `unknown`: `.neg()` gives
+ * `Negate(t)` the type `unknown`, and `.add()` gives `Add(-t, 2)` the type
+ * `list<…> | number | tuple`, without the inference that `ce.box()` makes on
+ * the operands. A user operator that shadows the name (`Sqrt` declared to
+ * return a list, or `unknown`) is not one of these applications.
  */
 function isArithmeticOverFreeSymbols(
   op: Expression,
-  symbols: Expression[]
+  symbols: Expression[],
+  found: { broadcast: boolean }
 ): boolean {
   if (!isFunction(op) || !FREE_SYMBOL_ARITHMETIC_OPERATORS.has(op.operator))
     return false;
-  if (op.type.type !== 'unknown') return false;
+  const t = op.type.type;
+  if (t !== 'unknown' && !isBroadcastArithmeticType(t)) return false;
+  if (!isLibraryOperator(op)) return false;
+  if (t !== 'unknown') found.broadcast = true;
   for (const x of op.ops) {
     if (isNumber(x)) continue;
     if (isFreeSymbolCell(x)) {
       symbols.push(x);
       continue;
     }
-    if (isArithmeticOverFreeSymbols(x, symbols)) continue;
+    if (isArithmeticOverFreeSymbols(x, symbols, found)) continue;
     if (x.type.matches('number')) continue;
     return false;
   }
   return true;
+}
+
+/**
+ * True when each element of `list` is a number literal, an expression of a
+ * numeric type, a free symbol (`isFreeSymbolCell()`) or an arithmetic cell
+ * over free symbols (`isArithmeticOverFreeSymbols()`): `list` is a vector
+ * of numbers when its free symbols are numbers.
+ */
+function isScalarCellList(
+  list: Expression & { ops: ReadonlyArray<Expression> }
+): boolean {
+  return list.ops.every(
+    (x) =>
+      isNumber(x) ||
+      isFreeSymbolCell(x) ||
+      isArithmeticOverFreeSymbols(x, [], { broadcast: false }) ||
+      x.type.matches('number')
+  );
 }
 
 /**
@@ -310,6 +351,17 @@ function isArithmeticOverFreeSymbols(
  * unknown result type), the element type of the list is `unknown` and the
  * symbols stay as they are.
  *
+ * A cell whose type can broadcast (`Add(-t, 2)`, typed
+ * `list<…> | number | tuple`) is not read as a number by the type of the
+ * list. Its free symbols are inferred only when every element of the list is
+ * a scalar cell (`isScalarCellList()`): the list is then a vector of numbers,
+ * and the cell `2 - y` that the evaluation of a function body rebuilds is a
+ * number, as the cell `-y` is. The symbols of the other arithmetic cells of
+ * the list are inferred too, also when the list holds a bare free symbol
+ * (`[2 - y, y]`), whose type `unknown` makes the type of the list
+ * `list<unknown>` before the inference. In a list with a list element
+ * (`[2 - w, [1, 1]]`), the symbols stay as they are.
+ *
  * User decisions: option (a) of CE-39.6 (2026-10-25), and CE-663
  * (2026-10-30, GitHub issue #485), which reversed option (a) of CE-39.4, in
  * `ROADMAP.md`.
@@ -317,15 +369,31 @@ function isArithmeticOverFreeSymbols(
 export function narrowFreeSymbolCells(list: Expression): Expression {
   if (!isFunction(list)) return list;
   let candidates: Expression[] | undefined;
+  let broadcast: Expression[] | undefined;
   for (const op of list.ops) {
     if (isFunction(op) && FREE_SYMBOL_ARITHMETIC_OPERATORS.has(op.operator)) {
       // The operator is tested first: reading the type of every element of
       // a large list here would compute the element types during the
       // canonical form, before any reader asks for them.
       const symbols: Expression[] = [];
-      if (isArithmeticOverFreeSymbols(op, symbols) && symbols.length > 0)
-        (candidates ??= []).push(...symbols);
+      const found = { broadcast: false };
+      if (
+        isArithmeticOverFreeSymbols(op, symbols, found) &&
+        symbols.length > 0
+      ) {
+        if (found.broadcast) (broadcast ??= []).push(...symbols);
+        else (candidates ??= []).push(...symbols);
+      }
     }
+  }
+  if (broadcast !== undefined && isScalarCellList(list)) {
+    // Each element is a scalar cell, so the list is a vector of numbers once
+    // the symbols of its arithmetic cells are numbers. Its type, read before
+    // the inference, can still be `list<unknown>` (`[2 - y, y]`), and the
+    // test of the element type below does not apply.
+    for (const op of [...(candidates ?? []), ...broadcast])
+      op._infer(() => 'number', 'narrow');
+    return list;
   }
   if (candidates === undefined) return list;
   const t = list.type.type;

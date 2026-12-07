@@ -115,6 +115,23 @@ r                  // Error(ErrorCode("incompatible-type", "integer", "1.5"), �
 At a parameter typed `real` or `number`, the body is applied to a name with no
 type and no value: with `function f(x: real) { x^2 }`, `f(x)` gives `x^2`.
 
+A list parameter checks the elements that the list holds:
+
+```epsil
+function first(xs: list<integer>) -> integer { xs[1] }
+first([7, 2])   // 7
+first([1.5])    // Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])
+```
+
+A `NaN` element is accepted at `list<real>` and `list<integer>`, as a `NaN`
+argument is at `real` and `integer`: `NaN` is what `0/0` or a read past the
+end of a list of numbers gives.
+
+```epsil
+function first(xs: list<integer>) -> integer { xs[1] }
+first([1, NaN])   // 1
+```
+
 A **return** annotation (`-> integer`) is recorded in the function's
 signature and shown by `about`. The value that a call returns is checked
 against it, and a value of another type is an `incompatible-type` error:
@@ -940,13 +957,19 @@ type(f(true))
 ```
 
 A record is a value: it does not change. A new field, or a new value for a
-field, is a copy made with the spread (`{...p, z -> 3}`), and
-`deleteAt(p, key)` is a copy without the key. The type of the copy follows:
+field, is a copy made with the spread (`{...p, z -> 3}`) or with
+`replaceAt(p, "z", 3)`, and `deleteAt(p, key)` is a copy without the key.
+The assignment `p["z"] = 3` rebinds `p` to the copy that `replaceAt` makes.
+The type of a local whose first value is a record with values that widen to
+one type does not keep the keys: it is the dictionary of that type
+(`let p = {x -> 1}` gives `p` the type `dictionary<number>`), so the local
+can hold a copy with other keys. A record with values of several types keeps
+its fields. The type of the copy of a record follows:
 
 ```epsil-live
-let p = {x -> 1, y -> 2}
+const p = {x -> 1, y -> 2}
 let q = deleteAt(p, "y")
-(q, p, type(q))
+(q, p, type(deleteAt(p, "y")))
 // ➔ ({"x" -> 1}, {"x" -> 1, "y" -> 2}, TypeFrom("record{x: integer}"))
 ```
 
@@ -963,6 +986,45 @@ let counts: dictionary<integer> = {a -> 1}
 A record type is a `dictionary<V>` when every field type, optional fields
 too, is a `V`: a function that takes a `dictionary<integer>` takes
 `{a -> 1, b -> 2}`.
+
+## Objects
+
+An **object** is a value whose fields can be changed in place. Declare an
+object type with `object{…}`, which lists the fields as a record type does,
+and make a value with the constructor that the declaration defines. An
+assignment to a field stores into the object: every name that holds the
+object sees the change, also a function that received it as an argument.
+Two objects are equal only when they are the same object, not when their
+fields are equal.
+
+```epsil-live
+type Account = object{owner: string, balance: real}
+function deposit(acc: Account, amount: real) { acc.balance = acc.balance + amount }
+let a = Account(owner: "Ada", balance: 10)
+let b = a
+deposit(a, 5)
+(a.balance, b.balance, a == b, a == Account(owner: "Ada", balance: 15))
+// ➔ (15, 15, true, false)
+```
+
+Use a record when the value does not change, and an object when a program
+changes it in place. An assignment to a field of a record is the error
+`immutable-value-assignment`: with `p = {x -> 1}`, `p.x = 2` is refused.
+
+The rules of an object type:
+
+- An object type is nominal: two object types with the same fields are
+  different types, and a record is not an object.
+- A field of an object cannot be optional.
+- A field is not a target of `+=` (`add-to-target`): write
+  `a.balance = a.balance + 1`. A cell of an [array](/epsil/evaluation/#arrays)
+  that a field holds is one: `s.pixels[i] += 1`.
+- A field that holds a list holds an immutable list: `s.px[2] = 9` is
+  `immutable-value-assignment`. Store a new list in the field, or make the
+  field an `array<T>`.
+- A protocol with a `readwrite` property, or with a function member whose
+  effects include `state`, can be conformed to only by an object type (see
+  [Protocols](/epsil/protocols/#the-mutability-gate)).
 
 ## Absence values
 

@@ -93,7 +93,7 @@ odd(n) = false if n == 0 else even(n - 1)
 // ➔ [true, true]
 ```
 
-**A lambda is for an argument.** Write `x => x^2` where a function is passed
+**A function literal is for an argument.** Write `x => x^2` where a function is passed
 along and a name would add nothing; name a function you call more than once.
 
 See [Functions](/epsil/control-flow/#functions).

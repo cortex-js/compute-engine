@@ -14,16 +14,23 @@ import { multiClauseState } from '../../src/compute-engine/multi-clause';
 // as diagnostics.
 //
 
-/** Run an Epsil program against a fresh engine, injecting the engine's own
+const programEngine = new ComputeEngine();
+
+/** Run an Epsil program in a fresh scope, injecting the engine's own
  * LaTeX parser for `$…$` islands. */
 function run(
   source: string,
   options?: { allowHostPragmas?: boolean }
 ): ReturnType<typeof executeEpsil> {
-  const ce = new ComputeEngine();
+  const ce = programEngine;
   const parseLatex = (latex: string): MathJsonExpression =>
     ce.parse(latex).json;
-  return executeEpsil(ce, source, { parseLatex, ...options });
+  ce.pushScope();
+  try {
+    return executeEpsil(ce, source, { parseLatex, ...options });
+  } finally {
+    ce.popScope();
+  }
 }
 
 describe('EPSIL EXECUTE — programs', () => {
@@ -375,19 +382,15 @@ describe('EPSIL EXECUTE — runtime problems in non-final statements', () => {
 
   test('a mid-program type error surfaces as a diagnostic', () => {
     const { value, diagnostics } = run('let xs = [1, 2, 3]\n"a" + 1\nxs');
-    // The engine rejects the statement at canonicalization time, so the
-    // statement is reported twice: once by the static pass (before anything
-    // runs) and once by the run of the statement itself. The duplication is
-    // accepted — a static diagnostic never suppresses evaluation.
+    // The engine rejects the statement at canonicalization time. The static
+    // pass reports it before anything runs; the run of the statement finds
+    // the same error at the same place and does not report it a second time.
     expect(diagnostics.map((x) => x.message[0])).toEqual([
       'static-type-error',
-      'runtime-error',
     ]);
-    // Both narrow to `"a"` rather than underlining the whole statement —
-    // the static pass from the error's position in the canonical tree, the
-    // run from the error's breadcrumb, through the same matcher.
+    // It narrows to `"a"` rather than underlining the whole statement, from
+    // the error's position in the canonical tree.
     expect(diagnostics[0].range.slice(0, 2)).toEqual([19, 22]);
-    expect(diagnostics[1].range).toEqual([19, 22]);
     expect(value.toString()).toBe('[1,2,3]');
   });
 
@@ -1556,10 +1559,10 @@ describe('EPSIL EXECUTE — diagnostic anchoring inside a NAMED call', () => {
   test('reordered call, faulted argument written LAST', () => {
     const src = `${DEF}\nf(y: "ok", x: "bad")\n1`;
     const { diagnostics } = run(src);
-    // Static pass and run both report (same statement, same anchor).
+    // The static pass reports it; the run finds the same error at the same
+    // anchor and does not report it a second time.
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'static-type-error',
-      'runtime-error',
     ]);
     const from = src.indexOf('x: "bad"');
     for (const d of diagnostics)

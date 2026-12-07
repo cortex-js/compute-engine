@@ -91,6 +91,10 @@ import { lambertWComplex } from '../numerics/lambert-w-complex.js';
 import { stieltjesGammaReal } from '../numerics/stieltjes.js';
 import { clausen } from '../numerics/clausen.js';
 import { orthogonalPolynomial } from '../numerics/orthogonal-polynomials.js';
+import {
+  associatedLegendre,
+  sphericalHarmonic,
+} from '../numerics/associated-legendre.js';
 import { polylogOrderComplex, polylogOrderReal } from '../numerics/polylog.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import {
@@ -510,7 +514,7 @@ export const colorHelpers = {
     const s = channelsColorString(space, c0, c1, c2, format, alpha);
     if (s === undefined)
       throw new RangeError(
-        `ColorToString: the channels (${c0}, ${c1}, ${c2}) do not make a colour`
+        `\`ColorToString\`: the channels (${c0}, ${c1}, ${c2}) do not make a colour`
       );
     return s;
   },
@@ -578,7 +582,7 @@ function isMask(i: unknown[]): boolean {
 function integerOperand(operator: string, x: number): number {
   if (isBeyondSafeInteger(x))
     throw new RangeError(
-      `${operator}: ${String(x)} is beyond the safe integer range of ` +
+      `\`${operator}\`: ${String(x)} is beyond the safe integer range of ` +
         `compiled code (±${Number.MAX_SAFE_INTEGER}); evaluate with the ` +
         `interpreter for the exact result`
     );
@@ -711,7 +715,7 @@ function enterIntegral(): boolean {
 function chunkCount(k: number): number {
   if (!(k >= 1 && k <= MAX_CHUNK_COUNT))
     throw new RangeError(
-      `Chunk: expected a count in 1..${MAX_CHUNK_COUNT}, got ${String(k)}`
+      `\`Chunk\`: expected a count in 1..${MAX_CHUNK_COUNT}, got ${String(k)}`
     );
   return k;
 }
@@ -721,7 +725,7 @@ function chunkCount(k: number): number {
 function partitionSize(n: number): number {
   if (!(n >= 1))
     throw new RangeError(
-      `Partition: expected a size of 1 or more, got ${String(n)}`
+      `\`Partition\`: expected a size of 1 or more, got ${String(n)}`
     );
   return n;
 }
@@ -1462,11 +1466,11 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
     domainInterval: (op, lo, hi) => {
       if (!Number.isFinite(lo) || !Number.isFinite(hi))
         throw new Error(
-          `Could not compile \`${op}\`: expected a bounded Interval, got (${lo}, ${hi})`
+          `Could not compile \`${op}\`: expected a bounded \`Interval\`, got (${lo}, ${hi})`
         );
       if (!(hi > lo))
         throw new Error(
-          `Could not compile \`${op}\`: expected a non-empty Interval, got (${lo}, ${hi})`
+          `Could not compile \`${op}\`: expected a non-empty \`Interval\`, got (${lo}, ${hi})`
         );
       return { continuous: true, lo, hi };
     },
@@ -1479,7 +1483,7 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
       const n = rangeCount(a, b, step);
       if (!Number.isFinite(n) || n <= 0)
         throw new Error(
-          `Could not compile \`${op}\`: expected a finite, non-empty Range, got Range(${a}, ${b}, ${step})`
+          `Could not compile \`${op}\`: expected a finite, non-empty \`Range\`, got Range(${a}, ${b}, ${step})`
         );
       return { continuous: false, n, at: (i) => a + step * i };
     },
@@ -1723,6 +1727,10 @@ export const REAL_FUNCTIONS = Object.freeze({
   // recurrence.
   laguerrela: (n: number, a: number, x: number): number =>
     orthogonalPolynomial('LaguerreL', n, x, a),
+  // `LegendreP(n, m, x)`, the associated Legendre function: NaN where the
+  // value is not real or the interpreter leaves the call unevaluated.
+  alegendrep: (n: number, m: number, x: number): number =>
+    associatedLegendre(n, m, x),
   // The principal branch, and the branch `k` (an integer).
   lambertw: (x: number): number => lambertW(x),
   lambertwk: (x: number, k: number): number => lambertW(x, k),
@@ -1857,7 +1865,7 @@ function primePi(x: number): number {
   if (n < 2) return 0;
   if (n > SIEVE_LIMIT)
     throw new RangeError(
-      `PrimePi: ${n} is beyond the bound of compiled code (${SIEVE_LIMIT}); ` +
+      `\`PrimePi\`: ${n} is beyond the bound of compiled code (${SIEVE_LIMIT}); ` +
         `the interpreter gives an error there too`
     );
   const s = sieveTo(n);
@@ -1874,7 +1882,7 @@ function nthPrime(n: number): number {
   if (!Number.isInteger(n) || n < 1) return NaN;
   if (n > PRIMES_TO_LIMIT)
     throw new RangeError(
-      `NthPrime: the prime ${n} is beyond the bound of compiled code ` +
+      `\`NthPrime\`: the prime ${n} is beyond the bound of compiled code ` +
         `(${SIEVE_LIMIT}); the interpreter gives an error there too`
     );
   // The `n`th prime is less than n·(ln n + ln ln n) for n ≥ 6.
@@ -1884,7 +1892,7 @@ function nthPrime(n: number): number {
   const blocks = s.before.length - 1;
   if (s.before[blocks] < n)
     throw new RangeError(
-      `NthPrime: the prime ${n} is beyond the bound of compiled code ` +
+      `\`NthPrime\`: the prime ${n} is beyond the bound of compiled code ` +
         `(${SIEVE_LIMIT}); the interpreter gives an error there too`
     );
   // The last block whose count of the primes before it is less than `n`.
@@ -2212,6 +2220,12 @@ export const COMPLEX_FUNCTIONS = Object.freeze({
   chyp2f1: (a: Cx, b: Cx, c: Cx, z: Cx): Cx =>
     SYS_HELPERS.chypergeometric2F1(a, b, c, z),
   clambertw: (z: Cx): Cx => SYS_HELPERS.clambertW(z),
+  // `SphericalHarmonicY(l, m, θ, φ)` of a real θ and φ: the interpreter's
+  // kernel; NaN parts where the interpreter leaves the call unevaluated.
+  sphharmy: (l: number, m: number, theta: number, phi: number): Cx => {
+    const [re, im] = sphericalHarmonic(l, m, theta, phi);
+    return { re, im };
+  },
   // The smooth escape time of `z -> z^2 + c` (`Mandelbrot(c, n)`,
   // `Julia(z, c, n)`), the interpreter's function. NaN where the
   // interpreter gives the call unevaluated: a point that is not finite, or a
@@ -2490,7 +2504,7 @@ function checkBigintEntry(binding: string, x: unknown): void {
   if (typeof x === 'bigint') return;
   if (typeof x === 'number' && Number.isSafeInteger(x)) return;
   throw new TypeError(
-    `${binding} was compiled in mode 'bigint' as an integer, and received ${bigintEntryValueText(x)}. Pass a bigint, or a number that is a safe integer.`
+    `${binding} was compiled in mode \`"bigint"\` as an integer, and received ${bigintEntryValueText(x)}. Pass a bigint, or a number that is a safe integer.`
   );
 }
 
@@ -2518,7 +2532,7 @@ function liftBigintList(binding: string, x: unknown, path = ''): unknown {
       y = liftBigintList(binding, cell, `${path}${i + 1}, `);
     else if (typeof cell !== 'bigint')
       throw new TypeError(
-        `${binding} was compiled in mode 'bigint' as a list of integers, and its element ${path}${i + 1} is ${bigintEntryValueText(cell)}. Pass bigints, or numbers that are safe integers.`
+        `${binding} was compiled in mode \`"bigint"\` as a list of integers, and its element ${path}${i + 1} is ${bigintEntryValueText(cell)}. Pass bigints, or numbers that are safe integers.`
       );
     if (y !== cell) {
       out ??= x.slice();
@@ -2566,7 +2580,7 @@ function refuseTypedArrayEntry(label: string): never {
  */
 function entryCheckError(binding: string): TypeError {
   return new TypeError(
-    `${binding} was compiled as a real number but received a complex {re, im} value. Declare it complex, or compile with \`mode: 'complex'\`.`
+    `${binding} was compiled as a real number but received a complex {re, im} value. \`Declare\` it complex, or compile with \`mode: 'complex'\`.`
   );
 }
 
@@ -2607,7 +2621,7 @@ export function checkEntry(
       if (typeof x === 'number') continue;
       if (typeof x === 'string') refuseStringEntry(plan.strings, id);
       if (!isComplexObject(x)) continue;
-      if (!isUnsignedPole(x)) throw entryCheckError(`"${id}"`);
+      if (!isUnsignedPole(x)) throw entryCheckError(`\`${id}\``);
       lifted ??= { ...v };
       lifted[id] = Infinity;
     }
@@ -2621,11 +2635,11 @@ export function checkEntry(
     // `mode: 'bigint'`: the integer inputs, and the cells of the
     // `list<integer>` inputs, which are converted in a copy.
     if (plan.bigints !== undefined)
-      for (const id of plan.bigints) checkBigintEntry(`"${id}"`, v[id]);
+      for (const id of plan.bigints) checkBigintEntry(`\`${id}\``, v[id]);
     if (plan.bigintLists !== undefined)
       for (const id of plan.bigintLists) {
         const x = v[id];
-        const y = liftBigintList(`"${id}"`, x);
+        const y = liftBigintList(`\`${id}\``, x);
         if (y === x) continue;
         lifted ??= { ...v };
         lifted[id] = y;
@@ -2636,7 +2650,7 @@ export function checkEntry(
       const x = v[id];
       if (typeof x === 'string') refuseStringEntry(plan.strings, id);
       else if (isNumericTypedArray(x))
-        refuseTypedArrayEntry(plan.strings.get(id) ?? `"${id}"`);
+        refuseTypedArrayEntry(plan.strings.get(id) ?? `\`${id}\``);
     }
     return lifted === undefined ? argumentsList : [lifted];
   }
@@ -2749,14 +2763,14 @@ function restoreEntryPlan(stored: StoredEntryPlan): EntryPlan {
   // its stores.
   if (stored.arrays === true)
     throw new Error(
-      'The stored code reads or writes a mutable array of the engine (array<T>): it cannot be loaded. Run it with the `run()` of the compilation result.'
+      'The stored code reads or writes a mutable array of the engine (`array<T>`): it cannot be loaded. Run it with the `run()` of the compilation result.'
     );
   // A binding of a kind type is checked by a function of the host that
   // compiled the code (`KindEntry`), which stored code does not carry: code
   // that needs that check is not run without it.
   if (stored.kinds !== undefined && stored.kinds.length > 0)
     throw new Error(
-      `The stored code reads a value of a value kind (${stored.kinds.map((k) => `"${k}"`).join(', ')}), whose entry check is a function of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+      `The stored code reads a value of a value kind (${stored.kinds.map((k) => `\`${k}\``).join(', ')}), whose entry check is a function of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
     );
   return {
     kind: stored.kind,
@@ -3275,7 +3289,7 @@ export function createSysRuntime(
         const workers = loadOptions.workers;
         if (workers !== undefined && !isKernelPool(workers))
           throw new TypeError(
-            'loadBroadcastAsync: `workers` must be a pool from createKernelPool()'
+            'loadBroadcastAsync: `workers` must be a pool from `createKernelPool()`'
           );
         // A copy of the stored fields, taken now. A stored result is plain
         // data that the host can change; the pool keys its kernel id and its
@@ -3368,7 +3382,7 @@ export function createSysRuntime(
  * no error, so it is refused.
  */
 function kindBroadcastError(kinds: Iterable<string>): Error {
-  const names = [...kinds].map((k) => `'${k}'`).join(', ');
+  const names = [...kinds].map((k) => `\`${k}\``).join(', ');
   return new Error(
     `A value-kind result cannot be broadcast: the code reads or makes a ` +
       `value of the kind type ${names}, and the batch runner reads and ` +
@@ -3388,7 +3402,7 @@ function kindBroadcastError(kinds: Iterable<string>): Error {
  */
 export function bigintBroadcastError(): Error {
   return new Error(
-    `Code compiled in mode 'bigint' cannot be broadcast: it takes and ` +
+    `Code compiled in mode \`"bigint"\` cannot be broadcast: it takes and ` +
       `returns bigint values, and the batch runner reads and writes ` +
       `numbers only. Call \`run()\` for each value.`
   );
@@ -3429,13 +3443,13 @@ function refuseStoredValueKinds(
   const hosts = stored.hostCalls;
   if (hosts !== undefined && hosts.length > 0)
     throw new Error(
-      `The stored code calls the function${hosts.length > 1 ? 's' : ''} ${hosts.map((h) => `"${h}"`).join(', ')} of the host in the engine that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+      `The stored code calls the function${hosts.length > 1 ? 's' : ''} ${hosts.map((h) => `\`${h}\``).join(', ')} of the host in the engine that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
     );
   const kinds = stored.valueKinds;
   if (kinds === undefined || kinds.length === 0) return;
   if (batch) throw kindBroadcastError(kinds);
   throw new Error(
-    `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `'${k}'`).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+    `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `\`${k}\``).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
   );
 }
 

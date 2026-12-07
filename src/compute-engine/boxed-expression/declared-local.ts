@@ -29,6 +29,12 @@ export function isDeclaredLocal(def: object): boolean {
  * literal (`valueCalleeSignature()`). The value of the map is `undefined`
  * until the `Declare` is canonical. A restore point puts an entry back with
  * its definition.
+ *
+ * A function statement of a block whose literal writes no type, and that no
+ * `Assign` of the block writes, is such a local too: its type is `function`,
+ * and the signature is recorded when the block declares it, from the
+ * parameter names of the literal, so that a named call in the body of the
+ * literal also finds them.
  */
 const SINGLE_FUNCTION_LOCALS = new WeakMap<object, Type | undefined>();
 registerDefinitionSideTable(SINGLE_FUNCTION_LOCALS);
@@ -55,6 +61,31 @@ export function recordSingleFunctionSignature(
  * or `undefined`. */
 export function singleFunctionSignature(def: object): Type | undefined {
   return SINGLE_FUNCTION_LOCALS.get(def);
+}
+
+/**
+ * The block locals that a function statement declares with the signature
+ * that its literal writes (`writtenSignatureOf()`, `control-structures.ts`).
+ * The value of such a local is a function value, which a positional call
+ * with fewer arguments than its parameters curries. So the call is checked
+ * against the parameters that it supplies, as the call of a local function
+ * that writes no type, not against the whole signature, as the call of a
+ * local whose signature a `let` declares. A restore point puts an entry back
+ * with its definition.
+ */
+const FUNCTION_STATEMENT_LOCALS = new WeakSet<object>();
+registerDefinitionSideTable(FUNCTION_STATEMENT_LOCALS);
+
+/** Record that a function statement declares the block local `def` with the
+ * signature that its literal writes (see `FUNCTION_STATEMENT_LOCALS`). */
+export function markFunctionStatementLocal(def: object): void {
+  beforeDefinitionWrite(def);
+  FUNCTION_STATEMENT_LOCALS.add(def);
+}
+
+/** Whether `markFunctionStatementLocal()` recorded `def`. */
+export function isFunctionStatementLocal(def: object): boolean {
+  return FUNCTION_STATEMENT_LOCALS.has(def);
 }
 
 /**
@@ -100,4 +131,21 @@ export function markAssignedLocal(target: object): void {
 /** Whether `markAssignedLocal()` recorded `target`. */
 export function isAssignedLocal(target: object): boolean {
   return ASSIGNED_LOCALS.has(target);
+}
+
+/** The parameters that `markAssignedParameter()` recorded. */
+const ASSIGNED_PARAMETERS = new WeakSet<object>();
+registerDefinitionSideTable(ASSIGNED_PARAMETERS);
+
+/** Record that `def` is a parameter of a function literal that the body of
+ * the literal assigns, and that has no type annotation. Its type is
+ * `unknown` for good, and its value after the assignment can be a list. */
+export function markAssignedParameter(def: object): void {
+  beforeDefinitionWrite(def);
+  ASSIGNED_PARAMETERS.add(def);
+}
+
+/** Whether `markAssignedParameter()` recorded `def`. */
+export function isAssignedParameter(def: object): boolean {
+  return ASSIGNED_PARAMETERS.has(def);
 }

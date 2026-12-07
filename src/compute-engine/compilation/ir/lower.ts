@@ -155,6 +155,8 @@ import {
   isDeclaredRecordType,
   isUntyped,
   LANE_MISMATCH,
+  OUTSIDE_PROFILE,
+  typeMismatch,
   listedOf,
   POSSIBLE_NOTHING,
   type DeclineReason,
@@ -221,6 +223,7 @@ import {
   COLOR_INPUT,
   functionLowering,
   inputType,
+  type EffectAssumption,
   isFreeMatrix,
   rowsElementLane,
   tupleAxis,
@@ -635,8 +638,12 @@ export function lower(
 }
 
 /** `lowerOnce()`, again with one more list local on the real lane at each
- *  `WidenList`, and with the `Listed` of the values tracked after a
- *  `NeedsListed`. */
+ *  `WidenList`, with the `Listed` of the values tracked after a
+ *  `NeedsListed`, and with a call of a function being lowered taken as
+ *  `effectful` after another decline of a lowering that took such a call
+ *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
+ *  recursive call be an element of a list (`Comprehension`), and the
+ *  second is that of a function whose final effect is `effectful`. */
 function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -647,19 +654,67 @@ function lowerWide(
   // the retries, each a whole lowering) the program declines.
   const MAX_WIDENED = 16;
   const wide = new Set<Expression>();
+  // The colour locals held in their space, marked `mixed` (CE-2292); a
+  // declaration in `wide` too is held in OKLCh.
+  const marked = new Set<Expression>();
   let track = false;
+  const assumption: EffectAssumption = {
+    optimistic: true,
+    assumed: false,
+    refuted: false,
+  };
+  // The decline of the first assumption, unless the final effect refuted
+  // it: the cause that the program reports when the second declines too.
+  let first: Decline | undefined;
   for (;;) {
     try {
-      return lowerOnce(root, rows, options, wide, strings, track);
+      assumption.assumed = false;
+      return lowerOnce(
+        root,
+        rows,
+        options,
+        wide,
+        marked,
+        strings,
+        track,
+        assumption
+      );
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
         continue;
       }
+      if (
+        error instanceof Decline &&
+        !(error instanceof WidenList) &&
+        assumption.assumed
+      ) {
+        if (!assumption.refuted) first = error;
+        assumption.optimistic = false;
+        // The second lowering widens only the declarations that it needs.
+        wide.clear();
+        marked.clear();
+        continue;
+      }
+      if (error instanceof Decline && !(error instanceof WidenList) && first)
+        throw first;
       if (!(error instanceof WidenList)) throw error;
-      if (wide.has(error.declaration) || wide.size >= MAX_WIDENED)
-        throw new Decline(error.node, error.cause, error.head, error.reason);
-      wide.add(error.declaration);
+      if (
+        wide.has(error.declaration) ||
+        (error.marked && marked.has(error.declaration)) ||
+        wide.size + marked.size >= MAX_WIDENED
+      )
+        throw (
+          first ??
+          new Decline(
+            error.node,
+            error.cause,
+            error.head,
+            error.reason,
+            error.expr
+          )
+        );
+      (error.marked ? marked : wide).add(error.declaration);
     }
   }
 }
@@ -702,14 +757,17 @@ function literalNumber(
 }
 
 /** `lower()` with the list locals of the declarations `wide` on the real
- *  lane, and the string constants of `strings`. */
+ *  lane, the colour locals of `marked` marked `mixed` in their space, and
+ *  the string constants of `strings`. */
 function lowerOnce(
   root: Expression,
   rows: readonly OperatorRow[],
   options: LowerOptions,
   wide: ReadonlySet<Expression>,
+  marked: ReadonlySet<Expression>,
   strings: StringConstants,
-  trackListed = false
+  trackListed = false,
+  assumption?: EffectAssumption
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -931,7 +989,7 @@ function lowerOnce(
     if (answers.has(e)) return answers.get(e);
     e.ops.forEach(author);
     let r = oversized(e)
-      ? `the compile handler of ${e.operator} is not asked about a node of a value of more than ${MAX_FOLD_EXPANDED_NODES} nodes as a tree`
+      ? `the compile handler of \`${e.operator}\` is not asked about a node of a value of more than ${MAX_FOLD_EXPANDED_NODES} nodes as a tree`
       : handlerAnswer(
           e,
           interval
@@ -942,7 +1000,7 @@ function lowerOnce(
         );
     const mark = (x: Expression) => {
       if (x === e)
-        r = `the compile handler of ${e.operator} returns an expression that holds its own node`;
+        r = `the compile handler of \`${e.operator}\` returns an expression that holds its own node`;
       if (!isFunction(x) || x === e || authored.has(x) || created.has(x))
         return;
       created.add(x);
@@ -1045,7 +1103,7 @@ function lowerOnce(
   const declineNanList = (node: Expression): never =>
     decline(
       node,
-      'an If with no else of a list arm whose value is read by other than At, First, Last, an arithmetic operator or a reduction'
+      'an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction'
     );
   const reached = new Set<Expression>();
   // A body adds places to the nodes that it shares with the program.
@@ -1238,7 +1296,7 @@ function lowerOnce(
   const partsDecline = (e: Expression, name: string): never =>
     decline(
       e,
-      `${name}, a tuple whose parts have different lanes, other than in a read of a part at a constant index`
+      `\`${name}\`, a tuple whose parts have different lanes, other than in a read of a part at a constant index`
     );
   /** `to`, marked a tuple where `from` is one, with the axis `from` has
    *  plus `shift`. */
@@ -1671,10 +1729,10 @@ function lowerOnce(
     }
     for (const s of r.settings ?? [])
       if (!SETTINGS[s](ce))
-        decline(node, `${r.head} with a ${s} other than the default`);
+        decline(node, `\`${r.head}\` with a ${s} other than the default`);
     const n = args.length;
     if (typeof r.arity === 'number' ? n !== r.arity : n < 2)
-      decline(node, `${r.head} with ${n} operands`);
+      decline(node, `\`${r.head}\` with ${n} operands`);
     // `Abs` of a real proved `>= 0` (`nonnegative()`, also by the declared
     // range of an input) is its operand. Not in the interval mode, where a
     // value `>= 0` can have an enclosure that reaches below 0.
@@ -1701,7 +1759,7 @@ function lowerOnce(
     )
       decline(
         node,
-        `${r.head} of a matrix (a list of rank 2 or more) with a list or as a base: the interpreter's value is the matrix product or power, or element by element for some operands`
+        `\`${r.head}\` of a matrix (a list of rank 2 or more) with a list or as a base: the interpreter's value is the matrix product or power, or element by element for some operands`
       );
     // The interval mode: only for the library constant of the value
     // (`ExponentialE`), not for a literal whose double is the value
@@ -1823,7 +1881,7 @@ function lowerOnce(
         )
           decline(
             node,
-            `${r.head} of a tuple: its value on a tuple is not its value on a list`
+            `\`${r.head}\` of a tuple: its value on a tuple is not its value on a list`
           );
       }
       const types = given.map(type);
@@ -1834,14 +1892,14 @@ function lowerOnce(
         (r.head === 'Equal' || r.head === 'NotEqual') &&
         types.filter((t) => t.shape.length > 0).length > 1
       )
-        decline(node, `${r.head} of a list`);
+        decline(node, `\`${r.head}\` of a list`);
       const signature = signatureOf(r, types, complex, bigint);
       if (signature === undefined)
         decline(
           node,
           !r.threads && types.some((t) => t.shape.length > 0)
-            ? `${r.head} of a list`
-            : `${r.head} of ${types.map((t) => typeToString(t, -1)).join(', ')}${bigint ? ', whose value is not an integer (the bigint mode)' : ''}`,
+            ? `\`${r.head}\` of a list`
+            : `\`${r.head}\` of ${types.map((t) => `\`${typeToString(t, -1)}\``).join(', ')}${bigint ? ', whose value is not an integer (the bigint mode)' : ''}`,
           // A row off the integer lane: the bigint mode refuses it.
           bigint && signatureOf(r, types, complex, false) !== undefined
             ? BIGINT_LANE
@@ -1853,7 +1911,7 @@ function lowerOnce(
       if (bigint && j !== undefined && !nonnegative(given[j]))
         decline(
           node,
-          `${r.head} of an exponent that is not proved nonnegative, whose value can be a rational (the bigint mode)`,
+          `\`${r.head}\` of an exponent that is not proved nonnegative, whose value can be a rational (the bigint mode)`,
           BIGINT_LANE
         );
       const [lanes] = signature;
@@ -2160,7 +2218,7 @@ function lowerOnce(
       )
         decline(
           node,
-          `${head} of a list of points and a value of another shape`
+          `\`${head}\` of a list of points and a value of another shape`
         );
     }
     const point = (k: V) =>
@@ -2270,7 +2328,7 @@ function lowerOnce(
     if (recordAt !== undefined && recordDischarge !== undefined)
       decline(
         recordDischarge,
-        `${recordDischarge.operator} of a record, in a program with ${recordAt.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
+        `\`${recordDischarge.operator}\` of a record, in a program with ${recordAt.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
       );
   };
 
@@ -2553,9 +2611,10 @@ function lowerOnce(
       if (v !== undefined) return v;
     }
     if (k === undefined || !Number.isInteger(k))
-      decline(e, `At of ${what} at an index that is not a constant`);
+      decline(e, `\`At\` of ${what} at an index that is not a constant`);
     const j = elementIndex(parts.length, k);
-    if (j === undefined) decline(e, `At of ${what} at an index out of range`);
+    if (j === undefined)
+      decline(e, `\`At\` of ${what} at an index out of range`);
     return parts[j];
   };
 
@@ -2609,7 +2668,7 @@ function lowerOnce(
     if (j === undefined)
       decline(
         e,
-        'DeleteAt of the arguments of a rest parameter at an index that is not a constant in range'
+        '`DeleteAt` of the arguments of a rest parameter at an index that is not a constant in range'
       );
     const kept = t.fields!.map((_, k) => k).filter((k) => k !== j);
     const fields = kept.map((k) => t.fields![k]);
@@ -2784,7 +2843,7 @@ function lowerOnce(
         asMatrix(e, v) ??
         decline(
           e,
-          'a list of lists of run-time length read whole other than by a reader of its rows (Map, Filter, Length, Count, At, Flatten, FlatMap, Reduce, Fold), as the result, as the value of a local, or as an argument of a parameter of that type'
+          'a list of lists of run-time length read whole other than by a reader of its rows (`Map`, `Filter`, `Length`, `Count`, `At`, `Flatten`, `FlatMap`, `Reduce`, `Fold`), as the result, as the value of a local, or as an argument of a parameter of that type'
         )
       );
     return v;
@@ -2850,7 +2909,7 @@ function lowerOnce(
         STATIC_TYPE_ERROR
       );
     if (options.vars?.includes(e.operator) === true)
-      decline(e, `a call of the vars name ${e.operator}`);
+      decline(e, `a call of the vars name \`${e.operator}\``);
     // The interval mode: a pure node whose type is the value `true` or
     // `false` (`Equal(x, x)`, `(x + 1)^2 < 0` of a real `x`) is that
     // verdict, the rule of the earlier interval target.
@@ -2882,7 +2941,7 @@ function lowerOnce(
       if (nothing && want && !nothingPlace(e))
         decline(
           e,
-          `a call of ${e.operator}, whose value Nothing is read`,
+          `a call of \`${e.operator}\`, whose value Nothing is read`,
           POSSIBLE_NOTHING
         );
       const v = fns.call(
@@ -2907,7 +2966,7 @@ function lowerOnce(
       if (nothing && want && !nothingPlace(e))
         decline(
           e,
-          `a call of ${e.operator}, whose value Nothing is read`,
+          `a call of \`${e.operator}\`, whose value Nothing is read`,
           POSSIBLE_NOTHING
         );
       const v = fns.call(e, user, undefined, () => nanForAbsent(e));
@@ -2921,7 +2980,10 @@ function lowerOnce(
       return entryResult ? wholeRows(answer, true) : value(answer, want);
     // A closed form is computed with the library's operators.
     if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
-      decline(e, `${e.operator} of an operator that a compile handler lowers`);
+      decline(
+        e,
+        `\`${e.operator}\` of an operator that a compile handler lowers`
+      );
     if (!isLibraryLowering(e as never, e.operator)) {
       // The raw arm of the constructor of a declared record type
       // (`Fig({…})`): the payload, of that type. Its other calls are calls
@@ -2933,7 +2995,7 @@ function lowerOnce(
         if (!javascript)
           decline(
             e,
-            `a value of the type ${d.nominal}, a record: records compile on javascript only`
+            `a value of the type \`${d.nominal}\`, a record: records compile on javascript only`
           );
         return records.payload(e, d);
       }
@@ -2949,8 +3011,8 @@ function lowerOnce(
       decline(
         e,
         e.operatorDefinition === undefined && e.valueDefinition === undefined
-          ? `${e.operator} is an unknown operator (no definition)`
-          : `${e.operator} is not the library operator here (a user definition)`
+          ? `\`${e.operator}\` is an unknown operator (no definition)`
+          : `\`${e.operator}\` is not the library operator here (a user definition)`
       );
     }
     // The value kind `enclosure` (`lower-enclosure.ts`): a collection of
@@ -3114,7 +3176,7 @@ function lowerOnce(
         if (b.changes() > before)
           decline(
             e,
-            'Zip of a list with an effect (the interpreter reads the lists up to the shortest)'
+            '`Zip` of a list with an effect (the interpreter reads the lists up to the shortest)'
           );
         return v;
       }
@@ -3138,7 +3200,7 @@ function lowerOnce(
           !isNumber(end(d.ops[1])) ||
           !end(d.ops[1]).isSame(1)
         )
-          decline(e, 'RandomChoice of another domain than Interval(0, 1)');
+          decline(e, '`RandomChoice` of another domain than `Interval(0, 1)`');
         const count = scalar(n);
         if (!isSubLane(type(count).lane, 'real'))
           decline(n, 'a count that is not a real number');
@@ -3153,13 +3215,16 @@ function lowerOnce(
           t.shape.length !== 1 ||
           !isSubLane(t.lane, 'real')
         )
-          decline(e, 'RandomShuffle of a value that is not a list of numbers');
+          decline(
+            e,
+            '`RandomShuffle` of a value that is not a list of numbers'
+          );
         return apply(e, 'RandomShuffle', [l]);
       }
       case 'ReplaceAt':
         return replaceAt(e);
       case 'At': {
-        if (e.nops !== 2) decline(e, 'At with an index for each level');
+        if (e.nops !== 2) decline(e, '`At` with an index for each level');
         // A mutable array: a cell, or the cells at a range or a list of
         // indexes; an element of a tuple cell (`lower-arrays.ts`).
         const element = tupleElement(
@@ -3239,7 +3304,7 @@ function lowerOnce(
           if (rows.row === undefined)
             decline(
               e,
-              'At of a Chunk or a Partition whose rows can have different lengths, at an index other than a constant in range of a constant count'
+              '`At` of a `Chunk` or a `Partition` whose rows can have different lengths, at an index other than a constant in range of a constant count'
             );
           if (!isSubLane(type(i).lane, 'real'))
             decline(e.ops[1], 'an index that is not a number');
@@ -3333,7 +3398,7 @@ function lowerOnce(
         if (e.nops === 1 && tuples.get(p) === 1 && type(p).shape.length === 2)
           return eachPoint(e, e.operator, [p], coordinate);
         if (e.nops !== 1 || tuples.get(p) !== 0 || type(p).shape.length !== 1)
-          decline(e, `${e.operator} of a value that is not a point`);
+          decline(e, `\`${e.operator}\` of a value that is not a point`);
         return coordinate([p]);
       }
       case 'Distance': {
@@ -3342,7 +3407,7 @@ function lowerOnce(
         if (e.nops !== 2) break;
         const [p, q] = e.ops.map((op) => value(op)!);
         if (!tuples.has(p) || !tuples.has(q))
-          decline(e, 'Distance of a value that is not a point');
+          decline(e, '`Distance` of a value that is not a point');
         const d = apply(e, 'Add', [p, apply(e, 'Negate', [q])]);
         return apply(e, 'Abs', [d]);
       }
@@ -3377,6 +3442,8 @@ function lowerOnce(
         // local `c` of `let c = n^2` is `number` there); the bigint mode
         // has `pow.int`.
         const m = interval || bigint ? undefined : literalExponent(e);
+        const sign = bigint ? signPower(e) : undefined;
+        if (sign !== undefined) return sign;
         if (m !== undefined) {
           const x = value(e.ops[0])!;
           if (type(x).lane !== 'integer' || type(x).shape.length > 0)
@@ -3540,7 +3607,7 @@ function lowerOnce(
         const stated = e.nops === 2 ? value(e.ops[1])! : undefined;
         const tol = stated === undefined ? ce.tolerance : constant(stated);
         if (tol === undefined && interval)
-          decline(e, 'Chop with a tolerance that is not a constant');
+          decline(e, '`Chop` with a tolerance that is not a constant');
         return apply(e, 'Chop', [
           x,
           tol === undefined ? stated! : b.constant(tol, 'real'),
@@ -3584,7 +3651,7 @@ function lowerOnce(
         // Of a string (its static type): the number of its characters.
         if (e.nops === 1 && isSubtype(e.ops[0].type.type, 'string')) {
           const s = scalar(e.ops[0]);
-          if (type(s).lane !== 'string') decline(e, 'Length of a non-string');
+          if (type(s).lane !== 'string') decline(e, '`Length` of a non-string');
           return apply(e, ofOp('text.length'), [s]);
         }
         // Of a row at an index known at run time: NaN where it is absent.
@@ -3704,6 +3771,9 @@ function lowerOnce(
       case 'Diagonal':
       case 'Determinant':
       case 'Inverse':
+      case 'MatrixExp':
+      case 'Fourier':
+      case 'InverseFourier':
       case 'MatrixPower':
       case 'MatrixMultiply':
       case 'RowReduce':
@@ -3752,12 +3822,12 @@ function lowerOnce(
       // `Range(1, n)`: 0 for `n < 1`.
       case 'Repeat': {
         if (e.nops !== 2)
-          decline(e, 'Repeat with no count (an unbounded list)');
+          decline(e, '`Repeat` with no count (an unbounded list)');
         const pure = e.ops[0].isPure && facts(e.ops[0]).writes.size === 0;
         const v = pure ? value(e.ops[0])! : undefined;
         const n = scalar(e.ops[1]);
         if (type(n).lane !== 'integer' && type(n).lane !== 'real')
-          decline(e.ops[1], 'a count of Repeat that is not a real number');
+          decline(e.ops[1], 'a count of `Repeat` that is not a real number');
         const [one, c] = [b.constant(1, 'integer'), constant(n)];
         const length =
           c !== undefined && Number.isFinite(c)
@@ -3774,7 +3844,7 @@ function lowerOnce(
       }
       case 'Map':
         if (e.nops > 2) return lists.mapLists(e);
-        if (e.nops !== 2) decline(e, 'Map with no list');
+        if (e.nops !== 2) decline(e, '`Map` with no list');
         return lists.build(e, e.ops[1], e.ops[0], false);
       // `ListFrom(L)` has the elements of `L`; for a function of the host
       // it is a `List` where `L` can be a lazy collection
@@ -3792,11 +3862,14 @@ function lowerOnce(
           // No value has a stated length of 0 (`field()` of
           // `lower-records.ts`).
           if (t.fields!.some((f) => f.shape.includes(0)))
-            decline(e, 'ListFrom of arguments with an empty list');
+            decline(e, '`ListFrom` of arguments with an empty list');
           // A field of a carried length (`FieldLength`): no rest record
           // holds one (`restRecord()` declines a run-time length).
           if (t.fields!.some((f) => f.shape[0] === 'carried'))
-            decline(e, 'ListFrom of arguments with a list of a carried length');
+            decline(
+              e,
+              '`ListFrom` of arguments with a list of a carried length'
+            );
           const l = b.list(
             t.fields!.map((f, k) =>
               b.op('field', [v!, b.constant(k, 'integer')], {
@@ -3814,18 +3887,18 @@ function lowerOnce(
           tuples.get(v) === 0 ||
           type(v).shape.length === 0
         )
-          decline(e, 'ListFrom of other than one list');
+          decline(e, '`ListFrom` of other than one list');
         return listFromListed(e, v);
       }
       // `min(max(x, lo), hi)`, the interpreter's: `hi` when `lo > hi`.
       case 'Clamp': {
-        if (e.nops !== 3) decline(e, 'Clamp with other than three operands');
+        if (e.nops !== 3) decline(e, '`Clamp` with other than three operands');
         const [x, lo, hi] = e.ops.map((o) => value(o)!);
         return apply(e, 'ElementMin', [apply(e, 'ElementMax', [x, lo]), hi]);
       }
       case 'Filter':
         if (e.nops !== 2)
-          decline(e, 'Filter with more than a list and a predicate');
+          decline(e, '`Filter` with more than a list and a predicate');
         return lists.build(e, e.ops[0], e.ops[1], true);
       case 'Reduce': {
         const [l, head, init] = e.ops;
@@ -3842,7 +3915,7 @@ function lowerOnce(
         if (e.nops !== 3 || (r?.arity !== 'variadic' && r?.arity !== 2))
           decline(
             e,
-            'a Reduce with no initial value, or not by a variadic or binary library operator that the compiler supports'
+            'a `Reduce` with no initial value, or not by a variadic or binary library operator that the compiler supports'
           );
         return lists.reduce(e, r, [lists.source(l)], scalar(init));
       }
@@ -3917,7 +3990,10 @@ function lowerOnce(
         const skip = lookup(SKIP);
         const done = e.operator === 'Break' ? lookup(DONE) : skip;
         if (want || e.nops > 0 || !skip || skip.outer || !done)
-          decline(e, `a ${e.operator} that is not a statement of a Loop body`);
+          decline(
+            e,
+            `a \`${e.operator}\` that is not a statement of a \`Loop\` body`
+          );
         skip.binding.v = done.binding.v = b.constant(true, 'boolean');
         return undefined;
       }
@@ -3943,7 +4019,10 @@ function lowerOnce(
         if (!options.javascript || !name || body.isPure !== true)
           decline(e, NO_CLOSED_FORM);
         if (!lookup(name) && !ce.lookupDefinition(name))
-          decline(x, `the variable ${name} of a derivative is not declared`);
+          decline(
+            x,
+            `the variable \`${name}\` of a derivative is not declared`
+          );
         const point = scalar(lookup(name) ? x : ce.box(name));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
@@ -4038,7 +4117,7 @@ function lowerOnce(
         )
           decline(
             e,
-            'EvaluateAt of a value that is not a function literal of one parameter, of no point or more than two, or of an effect at two bounds'
+            '`EvaluateAt` of a value that is not a function literal of one parameter, of no point or more than two, or of an effect at two bounds'
           );
         const at = (p: Expression) => ce._fn('Apply', [f, p]);
         return value(
@@ -4148,7 +4227,7 @@ function lowerOnce(
         )
           decline(
             e,
-            'Apply of a value that is not a function literal of one parameter per argument'
+            '`Apply` of a value that is not a function literal of one parameter per argument'
           );
         // The IR type of each typed parameter, from the literal's signature:
         // a scalar, or a list or a tuple of numbers, or on JavaScript a list
@@ -4175,7 +4254,7 @@ function lowerOnce(
           if (t === undefined || ir === undefined)
             decline(
               p,
-              `a parameter of Apply whose type is not a scalar, a list or a tuple of numbers${t === undefined ? '' : ` (${engineTypeToString(t)})`}`,
+              `a parameter of \`Apply\` whose type is not a scalar, a list or a tuple of numbers${t === undefined ? '' : ` (\`${engineTypeToString(t)}\`)`}`,
               t !== undefined && hasUnsettledShape(t)
                 ? UNSETTLED_SHAPE
                 : undefined
@@ -4215,7 +4294,7 @@ function lowerOnce(
             if (type(raw).lane !== 'rows')
               decline(
                 a,
-                `an argument of Apply for the parameter ${names[i]}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
+                `an argument of \`Apply\` for the parameter \`${names[i]}\`, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
               );
             if (
               rowsElementLane(d.t) === 'integer' &&
@@ -4223,7 +4302,7 @@ function lowerOnce(
             )
               decline(
                 a,
-                `an argument of Apply of type ${engineTypeToString(a.type.type)} for the parameter ${names[i]} of lists of integers`
+                `an argument of \`Apply\` of type \`${engineTypeToString(a.type.type)}\` for the parameter \`${names[i]}\` of lists of integers`
               );
             // A parameter of a matrix type binds a value whose rows have
             // one length (`rowWidths`), which the body reads: the
@@ -4231,7 +4310,7 @@ function lowerOnce(
             if (isFreeMatrix(d.t) && !rowWidths.has(raw))
               decline(
                 a,
-                `an argument of Apply for the parameter ${names[i]}, a matrix, whose rows can have different lengths`
+                `an argument of \`Apply\` for the parameter \`${names[i]}\`, a matrix, whose rows can have different lengths`
               );
             return raw;
           }
@@ -4250,7 +4329,7 @@ function lowerOnce(
           const notDeclared = (at: string) =>
             decline(
               a,
-              `an argument of Apply that is not ${engineTypeToString(d!.t)}${at}, the type of its parameter ${names[i]}`
+              `an argument of \`Apply\` that is not \`${engineTypeToString(d!.t)}\`${at}, the type of its parameter \`${names[i]}\``
             );
           if (d !== undefined && whole[i]) {
             const n = t.shape[0];
@@ -4298,7 +4377,7 @@ function lowerOnce(
           if (t.shape.length > 0 && !(maps && flat))
             decline(
               a,
-              'a list or a tuple argument of Apply (the interpreter may map the function over it)'
+              'a list or a tuple argument of `Apply` (the interpreter may map the function over it)'
             );
           // A typed scalar parameter takes a scalar, or each element of a
           // list mapped over it, of its lane. The engine type of the
@@ -4326,7 +4405,7 @@ function lowerOnce(
         );
         const mapped = sources.filter((s) => s !== undefined);
         if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
-          decline(e, 'Apply of lists of different lengths');
+          decline(e, '`Apply` of lists of different lengths');
         if (mapped.length > 0) {
           const length = lists.shortest(e, mapped);
           const cell = (k: V) =>
@@ -4362,11 +4441,11 @@ function lowerOnce(
         if (order === undefined || e.nops !== 2)
           decline(
             e,
-            `${e.operator} of other than two strings or two characters`
+            `\`${e.operator}\` of other than two strings or two characters`
           );
         const [x, y] = [scalar(e.ops[0]), scalar(e.ops[1])];
         if (type(x).lane !== 'string' || type(y).lane !== 'string')
-          decline(e, `${e.operator} of text that is not a string value`);
+          decline(e, `\`${e.operator}\` of text that is not a string value`);
         const c = apply(
           e,
           ofOp(order === 'points' ? 'text.compare' : 'text.cmpu'),
@@ -4408,7 +4487,7 @@ function lowerOnce(
         if (call === undefined)
           decline(
             e,
-            'Pipe of a stage that is not a function literal, a name or a call missing one argument'
+            '`Pipe` of a stage that is not a function literal, a name or a call missing one argument'
           );
         return value(call, want);
       }
@@ -4473,20 +4552,20 @@ function lowerOnce(
       }
       case 'Swap': {
         if (want && !swapPlace(e))
-          decline(e, 'the value of Swap (Nothing) read', POSSIBLE_NOTHING);
+          decline(e, 'the value of `Swap` (Nothing) read', POSSIBLE_NOTHING);
         const v = arrays.swap(e);
         return want ? v : undefined;
       }
       case 'ArrayFrom':
-        return arrays.from(e, refreshState(e, 'an allocation of ArrayFrom'));
+        return arrays.from(e, refreshState(e, 'an allocation of `ArrayFrom`'));
       case 'Match':
         return matches.match(e, want);
       case 'Declare':
-        decline(e, 'Declare outside a block');
+        decline(e, '`Declare` outside a block');
       case 'Function':
         decline(
           e,
-          'a function value that is not the program or the literal of a Map, a Filter or an Apply'
+          'a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`'
         );
       case 'Error':
         decline(e, 'an error of the canonical form');
@@ -4494,7 +4573,10 @@ function lowerOnce(
     const reduction = REDUCTIONS.get(e.operator);
     const r = rowOfHead(rows, reduction?.row ?? e.operator, e.nops);
     if (r === undefined)
-      decline(e, `the operator ${e.operator} is not supported by the compiler`);
+      decline(
+        e,
+        `the operator \`${e.operator}\` is not supported by the compiler`
+      );
     // The interpreter does not evaluate a `Sum` or a `Product` over a bound
     // with an effect, and does not change `p` for `Limits(i, 1, (p := 4;
     // 2))` (rule R3 of docs/COMPILATION-MODEL.md).
@@ -4504,7 +4586,7 @@ function lowerOnce(
         .slice(1)
         .some((l) => isFunction(l, 'Limits') && facts(l).writes.size > 0)
     )
-      decline(e, `a bound of ${e.operator} that assigns a name outside it`);
+      decline(e, `a bound of \`${e.operator}\` that assigns a name outside it`);
     if (reduction !== undefined) return lists.reduction(e, r);
     // Of a list of booleans, every operand is lowered and the operation
     // threads (`apply()`), as the interpreter's; an effect declines.
@@ -4515,7 +4597,7 @@ function lowerOnce(
       const before = b.effects;
       const vs = e.ops.map((o) => value(o)!);
       if (b.effects > before)
-        decline(e, `${e.operator} of a list with an effect`);
+        decline(e, `\`${e.operator}\` of a list with an effect`);
       return apply(e, r, vs);
     }
     if (e.operator === 'And' || e.operator === 'Or') {
@@ -4528,7 +4610,7 @@ function lowerOnce(
     }
     // The pairs of a chain, joined by `And`.
     if (r.arity === 'chain') {
-      if (e.nops < 2) decline(e, `${e.operator} with ${e.nops} operands`);
+      if (e.nops < 2) decline(e, `\`${e.operator}\` with ${e.nops} operands`);
       let prev = value(e.ops[0])!;
       const pair = (i: number) => {
         const v = value(e.ops[i + 1])!;
@@ -4670,16 +4752,21 @@ function lowerOnce(
     }
     const library = (y: Expression, name: string, n: number) =>
       isFunction(y, name) && y.nops === n && isLibrary(y as Fn);
-    if (!library(x, 'Add', 2)) return undefined;
-    const [s, t] = (x as Fn).ops;
-    const k = library(s, 'Negate', 1) ? 0 : library(t, 'Negate', 1) ? 1 : -1;
-    if (k < 0) return undefined;
-    const mod = (k === 0 ? s : t) as Fn;
-    const a = k === 0 ? t : s;
-    const m = mod.ops[0];
-    if (!library(m, 'Mod', 2)) return undefined;
-    const [ma, mc] = (m as Fn).ops;
-    if (!ma.isSame(a)) return undefined;
+    // `a` is the sum of the other terms: the canonical form flattens
+    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`.
+    if (!isFunction(x, 'Add') || !isLibrary(x) || x.nops < 2) return undefined;
+    const terms = x.ops;
+    const negated = (y: Expression) =>
+      library(y, 'Negate', 1) && library((y as Fn).ops[0], 'Mod', 2);
+    const k = terms.findIndex(negated);
+    if (k < 0 || terms.some((y, i) => i > k && negated(y))) return undefined;
+    const m = (terms[k] as Fn).ops[0];
+    const others = terms.filter((_, i) => i !== k);
+    const sum = others.length === 1 ? others[0] : ce.function('Add', others);
+    // `a` is the dividend of the `Mod`, a node of the program: `sum` is built
+    // here, outside its scopes.
+    const [a, mc] = (m as Fn).ops;
+    if (!a.isSame(sum)) return undefined;
     if (q !== undefined) {
       const r = rational(mc);
       if (r === undefined || r[1] !== 1n || r[0] !== q) return undefined;
@@ -4701,6 +4788,26 @@ function lowerOnce(
     ]);
   };
 
+  /** The bigint mode: `(-1)^j` of an integer `j` is `1 - 2·Mod(j, 2)`, for
+   *  a negative `j` as well (the value is `±1`, never a rational). A base
+   *  that is not the literal `-1` is `undefined`. */
+  const signPower = (e: Fn): V | undefined => {
+    if (e.nops !== 2 || !isLibrary(e) || e.ops[1].isInteger !== true)
+      return undefined;
+    const base = rational(e.ops[0]);
+    if (base === undefined || base[0] !== -1n || base[1] !== 1n)
+      return undefined;
+    const j = value(e.ops[1])!;
+    if (type(j).lane !== 'integer' || type(j).shape.length !== 0)
+      return undefined;
+    const int = (k: number) => b.constant(k, 'integer');
+    const parity = apply(e, 'Mod', [j, int(2)]);
+    return apply(e, 'Subtract', [
+      int(1),
+      apply(e, 'Multiply', [int(2), parity]),
+    ]);
+  };
+
   /** The bigint mode: `Floor`, `Ceil`, `Round` or `Truncate` of a product
    *  of exact rational literals and integers (the canonical form of `n/2`
    *  is `Multiply(1/2, n)`) is the quotient of `a = p · integers` by `q`,
@@ -4712,8 +4819,32 @@ function lowerOnce(
    *  integer. */
   const roundedQuotient = (e: Fn): V | undefined => {
     const [x] = e.ops;
-    if (e.nops !== 1 || !isFunction(x, 'Multiply') || !isLibrary(x))
-      return undefined;
+    if (e.nops !== 1) return undefined;
+    // An integer is its own rounding (the canonical `Floor(2n/2)` is
+    // `Floor(n)`).
+    if (x.isInteger === true) {
+      const v = value(x)!;
+      return type(v).lane === 'integer' && type(v).shape.length === 0
+        ? v
+        : undefined;
+    }
+    // `Floor(a/b)` of two integers, `b` not a literal (a literal `b` is
+    // the product by `1/b`): the floor division, `b = 0` a pole as in `Mod`.
+    if (
+      e.operator === 'Floor' &&
+      isFunction(x, 'Divide') &&
+      isLibrary(x) &&
+      x.nops === 2 &&
+      x.ops.every((op) => op.isInteger === true)
+    ) {
+      const [va, vb] = x.ops.map((op) => value(op)!);
+      return [va, vb].every(
+        (v) => type(v).lane === 'integer' && type(v).shape.length === 0
+      )
+        ? apply(e, ofOp('floordiv.int'), [va, vb])
+        : undefined;
+    }
+    if (!isFunction(x, 'Multiply') || !isLibrary(x)) return undefined;
     let [p, q] = [1n, 1n];
     const others: Expression[] = [];
     for (const op of x.ops) {
@@ -4724,12 +4855,12 @@ function lowerOnce(
     if (q === 1n || others.length === 0) return undefined;
     if (q < 0n) [p, q] = [-p, -q];
     if (e.operator === 'Round' && !SETTINGS.roundingTies(ce))
-      decline(e, 'Round with a roundingTies other than the default');
+      decline(e, '`Round` with a roundingTies other than the default');
     const values = others.map((op) => value(op)!);
     if (values.some((v) => type(v).lane !== 'integer' || type(v).shape.length))
       decline(
         e,
-        `${e.operator} of a product of a rational and a value that is not an integer (the bigint mode)`,
+        `\`${e.operator}\` of a product of a rational and a value that is not an integer (the bigint mode)`,
         BIGINT_LANE
       );
     const int = (k: bigint) =>
@@ -5111,7 +5242,7 @@ function lowerOnce(
       // (`recordLiteral()`), which the option reads.
       decline(
         e,
-        `${e.symbol}, a local of compiled code that a function value given to the host reads: its value is not put in the code (compile with the option references, which reads it at each run)`
+        `\`${e.symbol}\`, a local of compiled code that a function value given to the host reads: its value is not put in the code (compile with the option references, which reads it at each run)`
       );
     }
   };
@@ -5230,7 +5361,7 @@ function lowerOnce(
         : '';
     };
     const why = facts(v).writes.size > 0 ? 'a write' : reason(v, []);
-    if (why) decline(e, `the value of ${name}, which reads ${why}`);
+    if (why) decline(e, `the value of \`${name}\`, which reads ${why}`);
     // The places of `v` and of its nodes (`nanForAbsent()`): a new name
     // that holds `v`, or a read that is not a node of the program, adds
     // places to a node whose list of NaN can already be lowered.
@@ -5256,7 +5387,7 @@ function lowerOnce(
       expanding.delete(name);
     }
     if (b.effects !== effects && drawSites(b.current().body.slice(start)) > 0)
-      decline(e, `the value of ${name}, which has an effect`);
+      decline(e, `the value of \`${name}\`, which has an effect`);
     // A real value where the name is typed integer is read as it is when
     // the engine types the value `v` itself as integer: the engine can type
     // a value more narrowly than the lowering builds it (the call `f(2)` of
@@ -5281,7 +5412,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `the value of ${name}, of another type than ${engineTypeToString(e.type.type)}`
+        `the value of \`${name}\`, of another type than \`${engineTypeToString(e.type.type)}\``
       );
     return x;
   };
@@ -5320,7 +5451,7 @@ function lowerOnce(
       decline(
         e,
         color
-          ? `a symbol whose colour value is not ${(v as Fn).operator} of three real numbers and an optional alpha`
+          ? `a symbol whose colour value is not \`${(v as Fn).operator}\` of three real numbers and an optional alpha`
           : 'a symbol with a value that is not a number or a list of numbers (or a tuple of numbers), or a colour of three numbers'
       );
     // After `expression()`: a decline in it leaves no capture behind. A
@@ -5378,7 +5509,7 @@ function lowerOnce(
         asMatrix(e, v) ??
         decline(
           e,
-          `${e.symbol} of type ${engineTypeToString(e.type.type)} other than in an element read ${e.symbol}[i][j] or as an argument of a parameter of that type`
+          `\`${e.symbol}\` of type \`${engineTypeToString(e.type.type)}\` other than in an element read \`${e.symbol}\`[i][j] or as an argument of a parameter of that type`
         )
       );
     return v;
@@ -5409,7 +5540,7 @@ function lowerOnce(
       if (t === undefined)
         decline(
           e,
-          `${name}, the name of a local of a function value that is a reference, read as another variable`
+          `\`${name}\`, the name of a local of a function value that is a reference, read as another variable`
         );
       if (known !== undefined) return known.binding.v;
       if (cx.inFunction === undefined) {
@@ -5425,7 +5556,7 @@ function lowerOnce(
     if (known !== undefined && type(known.binding.v).engine !== undefined)
       decline(
         e,
-        `the function value ${name} read other than as the argument of a call of a function of the host or of a user function`
+        `the function value \`${name}\` read other than as the argument of a call of a function of the host or of a user function`
       );
     // The occurrence in an assigned expression can predate the temporary
     // declaration of `inputs`. Rebind free reads only, using that scope.
@@ -5459,7 +5590,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `${name} read with two types, ${typeToString(type(known.binding.v))} and ${engineTypeToString(e.type.type)}`
+        `\`${name}\` read with two types, \`${typeToString(type(known.binding.v))}\` and \`${engineTypeToString(e.type.type)}\``
       );
     if (known?.binding.role === 'input')
       note(name, e.type.type, resolvedValueDefinition(e));
@@ -5487,14 +5618,14 @@ function lowerOnce(
         !b.literal &&
         options.objectVars?.includes(name) === true;
       if ((cx.inFunction !== undefined || b.literal) && !read)
-        decline(e, `the vars name ${name} in a function`);
+        decline(e, `the vars name \`${name}\` in a function`);
       // A name of type `any` is read as a real until the end refuses it
       // (`program()`); a capture records the occurrence's own type.
       const t = inputType(e.type.type === 'any' ? 'real' : e.type.type);
       if (t === undefined || t.lane === 'complex' || t.shape.length > 0)
         decline(
           e,
-          `the vars name ${name} of type ${engineTypeToString(e.type.type)}`
+          `the vars name \`${name}\` of type \`${engineTypeToString(e.type.type)}\``
         );
       if (read) return fns.capture(e, name, e.type.type);
       return b.op(hostVarOp(k, t.lane), [], scalarType(t.lane));
@@ -5512,7 +5643,7 @@ function lowerOnce(
     if (c !== undefined) {
       // The symbol's binding, and the innermost binding of its name.
       if (isShadowedSymbol(e as never) || held(name)?.library !== true)
-        decline(e, `${name} is not the library constant here`);
+        decline(e, `\`${name}\` is not the library constant here`);
       return interval ? inexactReal(c, 1) : b.constant(c, 'real');
     }
     // In a function body the interpreter reads the binding of the body,
@@ -5535,7 +5666,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a tuple or a list of numbers or of points, in the text of one function value)`
+        `the local \`${name}\` of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a tuple or a list of numbers or of points, in the text of one function value)`
       );
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
@@ -5554,7 +5685,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `the function ${cx.inFunction} reads ${name}, which is not a parameter (a capture)`
+        `the function \`${cx.inFunction}\` reads \`${name}\`, which is not a parameter (a capture)`
       );
     note(name, e.type.type);
     return fns.capture(
@@ -5654,7 +5785,7 @@ function lowerOnce(
     if (state !== undefined && (callee === undefined || !scanned.has(callee)))
       decline(
         e,
-        `a call of ${e.operator}, which reads the variable ${name} of the engine, where the function is not called or named in the source (a function value)`
+        `a call of \`${e.operator}\`, which reads the variable \`${name}\` of the engine, where the function is not called or named in the source (a function value)`
       );
     if (
       cx.inFunction === undefined &&
@@ -5679,13 +5810,13 @@ function lowerOnce(
       )
         decline(
           e,
-          `a call of ${e.operator}, which reads the input ${name}, where ${name} is a local or a parameter`
+          `a call of \`${e.operator}\`, which reads the input \`${name}\`, where \`${name}\` is a local or a parameter`
         );
       if (param) {
         if (held(name)?.value !== undefined)
           decline(
             e,
-            `a call of ${e.operator}, which reads the input ${name}, where ${name} has a value`
+            `a call of \`${e.operator}\`, which reads the input \`${name}\`, where \`${name}\` has a value`
           );
         note(name, t);
         return fns.capture(
@@ -5715,7 +5846,7 @@ function lowerOnce(
     if (held(name)?.value !== undefined)
       decline(
         e,
-        `a call of ${e.operator}, which reads the input ${name}, where ${name} has a value`
+        `a call of \`${e.operator}\`, which reads the input \`${name}\`, where \`${name}\` has a value`
       );
     // At the entry the input has the type that the scope of the
     // compilation gives the name, which a call checks against the
@@ -5915,7 +6046,7 @@ function lowerOnce(
     if (ir === undefined)
       throw new Decline(
         name,
-        `the input ${name} of type ${engineTypeToString(t)}`,
+        `the input \`${name}\` of type \`${engineTypeToString(t)}\``,
         undefined,
         hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
       );
@@ -6807,7 +6938,7 @@ function lowerOnce(
         if (typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v))
           decline(
             node,
-            'an If with no else whose list arm has a length made in the arm'
+            'an `If` with no else whose list arm has a length made in the arm'
           );
         const nan = () => {
           if (m === undefined) return b.constant(NaN, 'real');
@@ -6931,7 +7062,7 @@ function lowerOnce(
    *  input must be real). */
   const absent = (node: Expression, operand: Expression, v: V): V => {
     const t = type(v);
-    if (t.lane === 'nothing') decline(node, `${node.operator} of Nothing`);
+    if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
     if (isRecord(t)) {
       recordDischarge ??= node;
       absentRecord();
@@ -6950,7 +7081,7 @@ function lowerOnce(
     )
       decline(
         node,
-        `${node.operator} of a value of a nominal type that is a tuple cell (array<${t.nominal ?? operand.type.toString()}>): the read of such a cell out of range is a tuple of NaN, which compiled code does not test`
+        `\`${node.operator}\` of a value of a nominal type that is a tuple cell (\`array<${t.nominal ?? operand.type.toString()}>\`): the read of such a cell out of range is a tuple of NaN, which compiled code does not test`
       );
     const nan = (x: V) => apply(node, ofOp('isnan'), [x]);
     // The NaN of `MaxBy` and `MinBy` stands for a form that the interpreter
@@ -6961,7 +7092,7 @@ function lowerOnce(
     )
       decline(
         node,
-        `${node.operator} of ${operand.operator} (the interpreter leaves it unevaluated where it has no value)`
+        `\`${node.operator}\` of \`${operand.operator}\` (the interpreter leaves it unevaluated where it has no value)`
       );
     if (
       isSubLane(t.lane, 'real') &&
@@ -6978,7 +7109,7 @@ function lowerOnce(
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
           node,
-          `${node.operator} of a value of type ${operand.type.toString()} on the real lane`
+          `\`${node.operator}\` of a value of type \`${operand.type.toString()}\` on the real lane`
         );
     }
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
@@ -6990,7 +7121,7 @@ function lowerOnce(
     if (tuples.get(v) === 0 && t.shape.length === 1) {
       const n = t.shape[0];
       if (t.lane === 'complex' || typeof n !== 'number')
-        decline(node, `${node.operator} of a point of complex numbers`);
+        decline(node, `\`${node.operator}\` of a point of complex numbers`);
       if (isSubLane(t.lane, 'real'))
         return Array.from({ length: n }, (_, k) =>
           nan(apply(node, 'At', [v, b.constant(k + 1, 'integer')]))
@@ -7009,7 +7140,7 @@ function lowerOnce(
       t.lane === 'color' &&
       node.operator === 'IsMissing'
     )
-      decline(node, `${node.operator} of a colour`);
+      decline(node, `\`${node.operator}\` of a colour`);
     return b.constant(false, 'boolean');
   };
 
@@ -7049,11 +7180,11 @@ function lowerOnce(
    *  `expected-present`); a value that can be absent declines on GLSL. */
   const present = (e: Fn, v: V): V => {
     if (rowLength(v) !== undefined)
-      decline(e, 'AssertPresent of a row at an index known at run time');
+      decline(e, '`AssertPresent` of a row at an index known at run time');
     const m = absent(e, e.ops[0], v);
     if (b.constants.get(m) === false) return v;
     if (!options.javascript && !interval)
-      decline(e, 'AssertPresent of a value that can be absent');
+      decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
@@ -7229,9 +7360,13 @@ function lowerOnce(
       decline(
         s,
         `a value that is not ${lane}`,
-        type(v).lane === 'complex' && isSubLane(lane, 'real')
-          ? LANE_MISMATCH
-          : undefined
+        typeMismatch(
+          lane,
+          typeToString(type(v), tuples.get(v) ?? -1),
+          type(v).lane === 'complex' && isSubLane(lane, 'real')
+            ? LANE_MISMATCH
+            : OUTSIDE_PROFILE
+        )
       );
     return widen(v, lane);
   };
@@ -7263,7 +7398,7 @@ function lowerOnce(
         return;
       }
       if (!isFunction(q, 'Tuple'))
-        decline(s, 'a pattern that is not a name or a Tuple');
+        decline(s, 'a pattern that is not a name or a `Tuple`');
       if (typeof y !== 'number' && isFunction(y, 'Tuple')) {
         if (y.nops !== q.nops)
           decline(
@@ -7315,16 +7450,23 @@ function lowerOnce(
   const asRecordType = (s: Expression, v: V, t: FieldType): V => {
     if (isSubType(type(v), t, constant)) return v;
     const u = type(v);
+    const mismatch = (): never => {
+      const [expected, actual] = [
+        typeToString(t as IRType, -1),
+        typeToString(u, -1),
+      ];
+      return decline(
+        s,
+        `a value of type \`${actual}\` where a record of type \`${expected}\` is read`,
+        typeMismatch(expected, actual)
+      );
+    };
     if (
       !isRecord(u) ||
       t.lane !== 'record' ||
       u.fields!.length !== t.fields?.length
     )
-      decline(
-        s,
-        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
-        LANE_MISMATCH
-      );
+      mismatch();
     // An opaque field is copied as it is: its type is not its value's.
     const values = u.fields!.map((f, k) => {
       const x = records.copying(s, () => records.field(s, v, k));
@@ -7349,12 +7491,7 @@ function lowerOnce(
       fields,
       u.head
     );
-    if (!isSubType(type(out), t, constant))
-      decline(
-        s,
-        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
-        LANE_MISMATCH
-      );
+    if (!isSubType(type(out), t, constant)) mismatch();
     return out;
   };
 
@@ -7393,7 +7530,7 @@ function lowerOnce(
           if (typeName !== 'unknown')
             decline(
               s,
-              `a list value for a local declared ${typeName}`,
+              `a list value for a local declared \`${typeName}\``,
               UNSETTLED_SHAPE
             );
           frame.names.set(n, { v, role: 'constant' });
@@ -7452,13 +7589,21 @@ function lowerOnce(
               : 'real';
         // A colour: a loop that writes the local with a colour of another
         // space lowers the program again with the local in OKLCh, a colour
-        // that can be of either space (`IRType.mixed`, `wide`).
+        // that can be of either space (`IRType.mixed`, `wide`). A loop that
+        // writes it with a `mixed` colour of its space (a colour input or a
+        // reference, held in sRGB) lowers it again with the local marked
+        // `mixed` in its space (`marked`, CE-2292).
         const colorLocal =
           lane === 'color' &&
           type(v).lane === 'color' &&
           type(v).shape.length === 0;
-        result =
-          colorLocal && wide.has(s) ? colors.mixed(s, v) : local(s, v, lane);
+        result = !colorLocal
+          ? local(s, v, lane)
+          : wide.has(s)
+            ? colors.mixed(s, v)
+            : marked.has(s)
+              ? colors.marked(s, v)
+              : local(s, v, lane);
         const unwritten = !e.ops.some((y) => facts(y).writes.has(n));
         // A list of lists of run-time length that the program makes or an
         // input (not one of `Chunk` or `Partition`): its elements are of the
@@ -7470,7 +7615,13 @@ function lowerOnce(
           role: isSymbol(constant, 'True') ? 'constant' : 'local',
           exact: unwritten && x !== undefined ? literalNumber(x) : undefined,
           ...(colorLocal
-            ? { color: { declaration: s, wide: wide.has(s) } }
+            ? {
+                color: {
+                  declaration: s,
+                  wide: wide.has(s),
+                  marked: marked.has(s),
+                },
+              }
             : {}),
           ...(elements !== undefined
             ? {
@@ -7567,8 +7718,11 @@ function lowerOnce(
             if (!sameArrayCells(type(v).array, cells))
               decline(
                 s,
-                `a value of type ${typeToString(type(v))} for a local declared ${typeName}`,
-                LANE_MISMATCH
+                `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
+                typeMismatch(
+                  typeName,
+                  typeToString(type(v), tuples.get(v) ?? -1)
+                )
               );
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
@@ -7587,13 +7741,14 @@ function lowerOnce(
             if (!isSubtype(value.type.type, stated))
               decline(
                 s,
-                `a value of type ${value.type.toString()} for a local declared ${typeName}`
+                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
             const v = cx.value(value)!;
             if (type(v).lane !== 'record')
               decline(
                 s,
-                `a value of ${typeToString(type(v))} for a local declared ${typeName}, not a record`
+                `a value of \`${typeToString(type(v))}\` for a local declared \`${typeName}\`, not a record`
               );
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
@@ -7606,7 +7761,8 @@ function lowerOnce(
             if (!isSubtype(value.type.type, stated))
               decline(
                 s,
-                `a value of type ${value.type.toString()} for a local declared ${typeName}`
+                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
             const v = withPlacedEmptyLists(value, stated, () =>
               wholeRows(value)
@@ -7634,7 +7790,7 @@ function lowerOnce(
             return void (result = v);
           }
           if (!scalarLocal && listType === undefined && wholeType === undefined)
-            decline(s, `a local of type ${typeName}`);
+            decline(s, `a local of type \`${typeName}\``);
           // A constant list that a later statement writes declines (the
           // interpreter refuses the write: `constant-assignment`).
           if (rebuilt && !scalarLocal && isSymbol(constant, 'True'))
@@ -7664,7 +7820,7 @@ function lowerOnce(
             )
               decline(
                 s,
-                `a list local written whole whose value is of type ${value.type.toString()}`
+                `a list local written whole whose value is of type \`${value.type.toString()}\``
               );
             const owned = wholeLocal(s, v, wholeType, typeName);
             frame.names.set(name.symbol, owned);
@@ -7682,7 +7838,7 @@ function lowerOnce(
             )
               decline(
                 s,
-                `a list local written in place whose value is of type ${value.type.toString()}`
+                `a list local written in place whose value is of type \`${value.type.toString()}\``
               );
             const owned = listLocal(s, e.ops.slice(i + 1), name.symbol, v, [
               typeName,
@@ -7694,7 +7850,7 @@ function lowerOnce(
           if (listType !== undefined)
             decline(
               s,
-              `a value that is not a list for a local of type ${typeName}`
+              `a value that is not a list for a local of type \`${typeName}\``
             );
           bindLocal(s, i, name.symbol, v, value, typeName, constant);
         } else if (isFunction(s, 'DefineFunction')) {
@@ -7753,7 +7909,7 @@ function lowerOnce(
           if (skip === undefined || skip.v === before || i === e.nops - 1)
             continue;
           if (b.constants.get(skip.v) !== true) {
-            if (want) decline(e, 'a value after a Break or a Continue');
+            if (want) decline(e, 'a value after a `Break` or a `Continue`');
             const rest = () => (statements(i + 1), undefined);
             branch(e, skip.v, () => undefined, rest, false);
           }
@@ -7819,13 +7975,13 @@ function lowerOnce(
    *  no clause, is one counted loop of 2^53 passes whose `exit` is `DONE`
    *  (JavaScript only): a `Break` or the `iterationBudget` ends it. */
   const loop = (e: Fn, want: boolean, parallel = false): undefined => {
-    if (want) decline(e, 'the value of a Loop (Nothing)');
+    if (want) decline(e, 'the value of a `Loop` (Nothing)');
     const bare = e.nops === 1;
     if (bare && (interval || !options.javascript))
-      decline(e, 'a Loop with no Element clause (JavaScript only)');
+      decline(e, 'a `Loop` with no `Element` clause (JavaScript only)');
     const heads = jumps(e.ops[0]);
     if (heads & 4)
-      decline(e, 'a Break or a Continue in a function literal in a Loop');
+      decline(e, 'a `Break` or a `Continue` in a function literal in a `Loop`');
     const flag = (): Binding => ({
       v: b.constant(false, 'boolean'),
       lane: 'boolean',
@@ -7909,20 +8065,29 @@ function lowerOnce(
         return carried.flatMap(carry);
       });
       // A colour local that a pass writes with a colour of another space:
-      // the local in OKLCh (`wide`).
+      // the local in OKLCh (`wide`). One that a pass writes with a `mixed`
+      // colour of its space: the local marked `mixed` in its space
+      // (`marked`, CE-2292), so that a store in an `array<color>` reads
+      // its sRGB parts.
       carried.forEach((x, i) => {
         if (x.lane !== 'color' || x.whole !== undefined) return;
         const [p, y] = [type(params[slot[i]]), type(body.yields[slot[i]])];
-        if (p.space === y.space && (p.mixed === true || y.mixed !== true))
-          return;
+        const sameSpace = p.space === y.space;
+        if (sameSpace && (p.mixed === true || y.mixed !== true)) return;
         try {
           decline(
             e,
-            'a colour local that a loop writes with a colour of another space'
+            sameSpace
+              ? 'a colour local that a loop writes with a colour that can be of several spaces'
+              : 'a colour local that a loop writes with a colour of another space'
           );
         } catch (d) {
           if (x.color === undefined || x.color.wide) throw d;
-          throw new WidenList(d as Decline, x.color.declaration);
+          throw new WidenList(
+            d as Decline,
+            x.color.declaration,
+            sameSpace && !x.color.marked
+          );
         }
       });
       // The type of a carried list names the length carried before it.
@@ -7962,10 +8127,10 @@ function lowerOnce(
         });
       const c = e.ops[j];
       if (!isFunction(c, 'Element') || c.nops !== 2)
-        decline(c, 'a Loop clause that is not Element(i, L)');
+        decline(c, 'a `Loop` clause that is not `Element(i, L)`');
       const index = c.ops[0];
       if (!isSymbol(index) && !isFunction(index, 'Tuple'))
-        decline(c, 'a Loop index that is not a name or a Tuple of names');
+        decline(c, 'a `Loop` index that is not a name or a `Tuple` of names');
       const columns = tupleColumns(c.ops[1]);
       if (columns !== undefined) {
         // A literal list of tuples of tuples: the loop runs over an index
@@ -8671,7 +8836,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `a write of the variable ${name} of the engine where a local or a parameter hides it`
+        `a write of the variable \`${name}\` of the engine where a local or a parameter hides it`
       );
     // A `Loop` carries the variable (`loop()`); a frame of a loop (the
     // body of a `Sum`, of a callback of `Map`) does not.
@@ -8681,8 +8846,8 @@ function lowerOnce(
       decline(
         e,
         host === undefined
-          ? `a write of the variable ${name} of the engine by a user function, in a loop`
-          : `a call of ${e.operator}, which calls the function ${host} of the host, in a body that is evaluated several times (a Sum, a callback of Map or Filter, a function given to an operator), in a function that assigns the variable ${name} of the engine: the body carries no variable`
+          ? `a write of the variable \`${name}\` of the engine by a user function, in a loop`
+          : `a call of \`${e.operator}\`, which calls the function \`${host}\` of the host, in a body that is evaluated several times (a \`Sum\`, a callback of \`Map\` or \`Filter\`, a function given to an operator), in a function that assigns the variable \`${name}\` of the engine: the body carries no variable`
       );
     // A `Loop` of this body that does not carry the binding: its facts
     // miss the write (a `Declare` of the name later in the loop body).
@@ -8693,7 +8858,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `a write of the variable ${name} of the engine by a user function, in a loop that does not carry it (a local of that name is declared in the loop)`
+        `a write of the variable \`${name}\` of the engine by a user function, in a loop that does not carry it (a local of that name is declared in the loop)`
       );
     return home;
   };
@@ -8706,7 +8871,7 @@ function lowerOnce(
     if (s.lane === 'color' && type(v).mixed === true)
       decline(
         e,
-        `an assignment of ${s.name}, of type color, of a colour that can be its value at the start of the call or a colour input (the code reads them in sRGB, and the interpreter keeps their space): assign it a colour of the body on every path`
+        `an assignment of \`${s.name}\`, of type \`color\`, of a colour that can be its value at the start of the call or a colour input (the code reads them in sRGB, and the interpreter keeps their space): assign it a colour of the body on every path`
       );
   };
 
@@ -8737,7 +8902,7 @@ function lowerOnce(
       // `inPlace()` admits besides `AddTo`.
       const r = e.ops[1];
       if (!isFunction(r, 'ReplaceAt') || r.nops !== 3 || !isSymbol(r.ops[0]))
-        decline(e, 'a write to a list local other than ReplaceAt');
+        decline(e, 'a write to a list local other than `ReplaceAt`');
       return listWrite(e, owned, r.ops[1], () => scalar(r.ops[2]), false, want);
     }
     const binding = writable(e, name);
@@ -8752,11 +8917,15 @@ function lowerOnce(
         t.shape.length !== 2 ||
         tuples.has(x!) ||
         !isSubLane(t.lane, binding.grid)
-      )
+      ) {
+        const actual =
+          t === undefined ? 'nothing' : typeToString(t, tuples.get(x!) ?? -1);
         decline(
           e,
-          `a value of type ${t === undefined ? 'nothing' : typeToString(t, tuples.get(x!) ?? -1)} written to a list of lists of ${binding.grid} elements`
+          `a value of type \`${actual}\` written to a list of lists of ${binding.grid} elements`,
+          typeMismatch(`list<list<${binding.grid}>>`, actual, OUTSIDE_PROFILE)
         );
+      }
       binding.v = x!;
       return binding.v;
     }
@@ -8792,7 +8961,7 @@ function lowerOnce(
       if (type(x).lane !== 'rows' || elements === undefined)
         decline(
           e,
-          `a value of type ${typeToString(type(x), tuples.get(x) ?? -1)} written to a local that holds a list of lists of run-time length`
+          `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
         );
       if (binding.rows.lane === 'integer' && elements === 'real')
         try {
@@ -8839,12 +9008,15 @@ function lowerOnce(
         x === undefined ||
         (!isSubType(type(x), binding.record, constant) &&
           !isSubType(integerAsReal(type(x)), binding.record, constant))
-      )
+      ) {
+        const expected = typeToString(binding.record as IRType, -1);
+        const actual = x === undefined ? 'nothing' : typeToString(type(x), -1);
         decline(
           e,
-          `a value of type ${x === undefined ? 'nothing' : typeToString(type(x))} written to a local that holds a record of type ${typeToString(binding.record as IRType)}`,
-          LANE_MISMATCH
+          `a value of type \`${actual}\` written to a local that holds a record of type \`${expected}\``,
+          typeMismatch(expected, actual)
         );
+      }
       // An integer field where the widened local holds a real (CE-1953).
       const y = asRecordType(e, x, binding.record);
       binding.v = y;
@@ -8856,8 +9028,11 @@ function lowerOnce(
       if (!sameFields(type(x), type(binding.v)))
         decline(
           e,
-          `a value of type ${typeToString(type(x))} written to a local that holds an ${typeToString(type(binding.v))}`,
-          LANE_MISMATCH
+          `a value of type \`${typeToString(type(x))}\` written to a local that holds an \`${typeToString(type(binding.v))}\``,
+          typeMismatch(
+            typeToString(type(binding.v), tuples.get(binding.v) ?? -1),
+            typeToString(type(x), tuples.get(x) ?? -1)
+          )
         );
       binding.v = x;
       stageWrite(name, binding);
@@ -8867,19 +9042,23 @@ function lowerOnce(
     if (binding.lane === 'rows')
       decline(
         e,
-        `a write of ${isSymbol(name) ? name.symbol : 'a local'}, a local that holds the rows of a Chunk or a Partition`
+        `a write of ${isSymbol(name) ? `\`${name.symbol}\`` : 'a local'}, a local that holds the rows of a \`Chunk\` or a \`Partition\``
       );
     // A colour local: a colour of any space, in OKLCh when the local is
-    // (`wide`).
+    // (`wide`), marked `mixed` when the local is (`marked`).
     if (binding.color !== undefined) {
       const x = scalar(e.ops[1]);
       if (type(x).lane !== 'color' || type(x).shape.length > 0)
         decline(
           e,
-          `a value of type ${typeToString(type(x))} written to a local that holds a colour`,
-          LANE_MISMATCH
+          `a value of type \`${typeToString(type(x))}\` written to a local that holds a colour`,
+          typeMismatch('color', typeToString(type(x), tuples.get(x) ?? -1))
         );
-      binding.v = binding.color.wide ? colors.mixed(e, x) : x;
+      binding.v = binding.color.wide
+        ? colors.mixed(e, x)
+        : binding.color.marked
+          ? colors.marked(e, x)
+          : x;
       stageWrite(name, binding);
       return binding.v;
     }
@@ -8896,7 +9075,7 @@ function lowerOnce(
     if (!isFunction(values, 'Tuple') || values.nops !== names.nops)
       decline(
         e,
-        'a parallel assignment whose value is not a Tuple of the same length'
+        'a parallel assignment whose value is not a `Tuple` of the same length'
       );
     const seen = names.ops.map((x) => (isSymbol(x) ? x.symbol : ''));
     if (new Set(seen).size !== seen.length)
@@ -8908,12 +9087,12 @@ function lowerOnce(
       if (x.record !== undefined)
         decline(
           e,
-          `a parallel write of ${seen[k] || 'a local'}, a local that holds a record`
+          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a record`
         );
       if (x.lane === 'rows')
         decline(
           e,
-          `a parallel write of ${seen[k] || 'a local'}, a local that holds a list of lists of run-time length`
+          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a list of lists of run-time length`
         );
     });
     const vs = values.ops.map((x, k) => local(e, scalar(x), bindings[k].lane!));
@@ -8950,7 +9129,10 @@ function lowerOnce(
       if (owned?.binding.whole !== undefined && target.nops === 2) {
         const name = (target.ops[0] as Expression & { symbol: string }).symbol;
         if (facts(increment).writes.has(name))
-          decline(e, `AddTo of an element of ${name} whose value writes it`);
+          decline(
+            e,
+            `\`AddTo\` of an element of \`${name}\` whose value writes it`
+          );
         const binding = writable(e, target.ops[0]);
         const v = replaced(e, binding.v, target.ops[1], (old) =>
           apply(e, 'Add', [old(), scalar(increment)])
@@ -8961,7 +9143,7 @@ function lowerOnce(
       if (owned?.binding.role !== 'list' || target.nops !== 2)
         decline(
           e,
-          'AddTo of an element of a list that is not a list local written in place'
+          '`AddTo` of an element of a list that is not a list local written in place'
         );
       return listWrite(
         e,
@@ -8997,7 +9179,7 @@ function lowerOnce(
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
   const replaceAt = (e: Fn): V => {
-    if (e.nops !== 3) decline(e, 'ReplaceAt with an index for each level');
+    if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
     return replaced(e, value(e.ops[0])!, e.ops[1], () => scalar(e.ops[2]));
   };
 
@@ -9019,7 +9201,7 @@ function lowerOnce(
     )
       decline(
         e,
-        'ReplaceAt of a value that is not a list of reals, integers or booleans'
+        '`ReplaceAt` of a value that is not a list of reals, integers or booleans'
       );
     const i = scalar(index);
     if (!isSubLane(type(i).lane, 'real'))
@@ -9034,7 +9216,7 @@ function lowerOnce(
       if ((type(x).lane === 'boolean') !== (t.lane === 'boolean'))
         decline(
           e,
-          `ReplaceAt of a ${type(x).lane} value in a list of ${t.lane} elements`
+          `\`ReplaceAt\` of a ${type(x).lane} value in a list of ${t.lane} elements`
         );
       if (!isSubLane(type(x).lane, 'real') && type(x).lane !== 'boolean')
         decline(e, `ReplaceAt of a ${type(x).lane} value`);
@@ -9044,13 +9226,16 @@ function lowerOnce(
     // A constant index 0 or not an integer: the interpreter leaves the form
     // unevaluated or gives an error, whatever the length.
     if (c !== undefined && (c === 0 || !Number.isInteger(c)))
-      decline(e, `the index ${c} of ReplaceAt (the interpreter gives no list)`);
+      decline(
+        e,
+        `the index ${c} of \`ReplaceAt\` (the interpreter gives no list)`
+      );
     if (c !== undefined && typeof n === 'number') {
       const at = elementIndex(n, c);
       if (at === undefined)
         decline(
           e,
-          `the index ${c} of ReplaceAt of a list of ${n} elements (the interpreter leaves it unevaluated)`
+          `the index ${c} of \`ReplaceAt\` of a list of ${n} elements (the interpreter leaves it unevaluated)`
         );
       k = b.constant(at, 'integer');
       // A target with no run-time lengths (GLSL) builds no list: the list
@@ -9069,8 +9254,8 @@ function lowerOnce(
         decline(
           e,
           c !== undefined
-            ? 'ReplaceAt at a constant index of a list of a length known at run time (JavaScript only)'
-            : 'ReplaceAt at an index known at run time (JavaScript only)'
+            ? '`ReplaceAt` at a constant index of a list of a length known at run time (JavaScript only)'
+            : '`ReplaceAt` at an index known at run time (JavaScript only)'
         );
       k = b.op(
         'wix',
@@ -9152,7 +9337,11 @@ function lowerOnce(
         decline(
           e,
           `a ${type(x).lane} value written to a list of ${t.lane} elements (the interpreter changes the type of the list)`,
-          type(x).shape.length === 0 ? LANE_MISMATCH : undefined
+          typeMismatch(
+            typeToString(element, -1),
+            typeToString(type(x), tuples.get(x) ?? -1),
+            type(x).shape.length === 0 ? LANE_MISMATCH : OUTSIDE_PROFILE
+          )
         );
       // A real written to a list of integers of no declared type: the
       // interpreter widens the list to reals, and the lowering again puts
@@ -9193,7 +9382,7 @@ function lowerOnce(
     if (misuse === 'write')
       decline(
         s,
-        'a write to a constant (the interpreter refuses it) or to a list local other than ReplaceAt or AddTo of an element'
+        'a write to a constant (the interpreter refuses it) or to a list local other than `ReplaceAt` or `AddTo` of an element'
       );
     if (!options.javascript || bigint)
       decline(s, 'a list local that its block writes (JavaScript only)');
@@ -9218,7 +9407,7 @@ function lowerOnce(
       )
         decline(
           s,
-          `a value of type ${typeToString(t, -1)} for a list local of type ${typeName}`
+          `a value of type \`${typeToString(t, -1)}\` for a list local of type \`${typeName}\``
         );
       lane = listType.lane;
     } else if (lane === 'integer' && typeName === 'unknown' && wide.has(s))
@@ -9226,7 +9415,7 @@ function lowerOnce(
     if (misuse === 'read')
       decline(
         s,
-        `the list local ${name}, written in place, read in a function literal (a capture)`
+        `the list local \`${name}\`, written in place, read in a function literal (a capture)`
       );
     const copy = listCopy(v, lane);
     if (listType === undefined && typeName === 'unknown' && lane === 'integer')
@@ -9408,7 +9597,7 @@ function lowerOnce(
     )
       decline(
         s,
-        `a list local written whole of type ${typeName === 'unknown' ? typeToString(type(v!), tuples.get(v!) ?? -1) : typeName}: only a list of reals, integers or booleans, or of points of reals, of a run-time length`
+        `a list local written whole of type \`${typeName === 'unknown' ? typeToString(type(v!), tuples.get(v!) ?? -1) : typeName}\`: only a list of reals, integers or booleans, or of points of reals, of a run-time length`
       );
     // A real written to a list of integers of no stated type: the
     // interpreter widens the list, and the lowering again puts the local on
@@ -9605,7 +9794,7 @@ function lowerOnce(
     if (!isLibrary(e) || e.nops !== 1 || !options.javascript || bigint)
       decline(
         e,
-        'DictionaryFrom other than of a list of pairs (JavaScript only)'
+        '`DictionaryFrom` other than of a list of pairs (JavaScript only)'
       );
     const l = e.ops[0];
     // A `List` literal, or a local that holds such a list: another operand
@@ -9621,20 +9810,20 @@ function lowerOnce(
     if (pairs === undefined)
       decline(
         e,
-        'DictionaryFrom of a list whose elements are not known when the code is emitted'
+        '`DictionaryFrom` of a list whose elements are not known when the code is emitted'
       );
     const names: string[] = [];
     const values: V[] = [];
     for (const p of pairs) {
       const kv = knownElements.get(p);
       if (kv === undefined || kv.length !== 2)
-        decline(e, 'DictionaryFrom of an element that is not a pair');
+        decline(e, '`DictionaryFrom` of an element that is not a pair');
       const c = b.constants.get(kv[0]);
       const key = typeof c === 'string' ? c : cx.known(kv[0]);
       if (key === undefined)
         decline(
           e,
-          'DictionaryFrom of a pair whose key is not a string known when the code is emitted'
+          '`DictionaryFrom` of a pair whose key is not a string known when the code is emitted'
         );
       if (typeof c !== 'string') cx.readKnown(kv[0]);
       const at = names.indexOf(key);
@@ -9668,11 +9857,18 @@ function lowerOnce(
       (tuples.get(x) === 1) === whole.points &&
       tuples.get(x) !== 0;
     if (shaped && isSubLane(t.lane, lane)) return x;
-    const mismatch = () =>
-      decline(
-        e,
-        `a value of type ${typeToString(t, tuples.get(x) ?? -1)} written to a list local of type ${typeToString({ lane, shape: [{ v: 0 }, ...whole.inner] }, whole.points ? 1 : -1)}`
+    const mismatch = () => {
+      const actual = typeToString(t, tuples.get(x) ?? -1);
+      const expected = typeToString(
+        { lane, shape: [{ v: 0 }, ...whole.inner] },
+        whole.points ? 1 : -1
       );
+      return decline(
+        e,
+        `a value of type \`${actual}\` written to a list local of type \`${expected}\``,
+        typeMismatch(expected, actual, OUTSIDE_PROFILE)
+      );
+    };
     if (shaped && whole.widen !== undefined && t.lane === 'real')
       try {
         mismatch();
@@ -9694,10 +9890,10 @@ function lowerOnce(
     if (outer !== undefined)
       decline(
         e,
-        `a parallel for whose body assigns ${outer}, declared outside it (parallel-outer-write): only AddTo adds to such a variable`
+        `a parallel for whose body assigns \`${outer}\`, declared outside it (parallel-outer-write): only \`AddTo\` adds to such a variable`
       );
     if (jumps(e.ops[0]) !== 0)
-      decline(e, 'a Break or a Continue of a parallel for (parallel-exit)');
+      decline(e, 'a `Break` or a `Continue` of a parallel for (parallel-exit)');
     parallel ??= e;
     return loop(e, want, options.javascript);
   };
@@ -9875,7 +10071,7 @@ function lowerOnce(
     javascript,
     options.glsl === true && cx.wide !== 'complex'
   );
-  const fns = functionLowering(cx, lists, records, javascript);
+  const fns = functionLowering(cx, lists, records, javascript, assumption);
   const matches = matchLowering(cx, records);
   const protocols = protocolLowering(cx);
   // The program reads or makes an enclosure (`Program.valueKinds`).
@@ -9911,6 +10107,7 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    fns.checkAssumed(root, p.functions);
     const parallelKind =
       parallel?.operator === 'ParallelLoop'
         ? 'parallel for'
@@ -9974,14 +10171,14 @@ function lowerOnce(
         if (x !== undefined)
           decline(
             x,
-            `a function literal that reads a name of the compiled code, given in the function ${g.source ?? g.name}, which is on a cycle of calls: the function can be entered again before the host applies the literal (the record of compiled code holds one value of each local)`
+            `a function literal that reads a name of the compiled code, given in the function \`${g.source ?? g.name}\`, which is on a cycle of calls: the function can be entered again before the host applies the literal (the record of compiled code holds one value of each local)`
           );
       }
     }
     if (parallel !== undefined && recordSlots.length > 0)
       decline(
         parallel,
-        `a ${parallelKind} in a program that gives the host a function literal that reads ${recordSlots[0].name}, a local of the compiled code (the record of compiled code)`
+        `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
     const used = arrays.use();
     if (used !== undefined) {
@@ -10097,11 +10294,11 @@ function lowerOnce(
     host: Fn | undefined
   ): void => {
     const names = [...captures.values()].map((c) => c.name);
-    const what = `a function value given to a function that reads ${names.join(', ')}, a name of the compiled code`;
+    const what = `a function value given to a function that reads \`${names.join('`, `')}\`, a name of the compiled code`;
     if (frames.some((f) => f.loop))
       decline(
         op,
-        `${what}, in a body that is evaluated several times (a callback of Map or Filter, the body of a Sum): the record of compiled code holds one value of each local`
+        `${what}, in a body that is evaluated several times (a callback of \`Map\` or \`Filter\`, the body of a \`Sum\`): the record of compiled code holds one value of each local`
       );
     const call = host ?? readers.get(op)?.[0]?.[0];
     if (isFunction(call))
@@ -10152,7 +10349,7 @@ function lowerOnce(
       if (!reference)
         decline(
           op,
-          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space, a point of reals, or a list of reals or of points of reals`
+          `${what}: \`${name}\` is of type \`${typeToString(t, mark ?? -1)}\`; the record of compiled code holds only a real, an integer, a boolean or a colour of one space, a point of reals, or a list of reals or of points of reals`
         );
       let lane: RecordSlot['written'];
       if (writes.has(name)) {
@@ -10162,7 +10359,7 @@ function lowerOnce(
         )
           decline(
             op,
-            `${what}: the function writes ${name}, a parameter of the compiled function, which the code does not rebind`
+            `${what}: the function writes \`${name}\`, a parameter of the compiled function, which the code does not rebind`
           );
         if (
           (binding.lane !== 'real' &&
@@ -10178,12 +10375,12 @@ function lowerOnce(
         )
           decline(
             op,
-            `${what}: the function writes ${name}, a local of type ${typeToString(t, mark ?? -1)}; the code reads back only a local of the lane real, integer or boolean`
+            `${what}: the function writes \`${name}\`, a local of type \`${typeToString(t, mark ?? -1)}\`; the code reads back only a local of the lane real, integer or boolean`
           );
         if (host === undefined)
           decline(
             op,
-            `${what}: the function writes ${name}, and is given to a user function or a protocol method (the code reads a local back only after the call of the host that receives the literal)`
+            `${what}: the function writes \`${name}\`, and is given to a user function or a protocol method (the code reads a local back only after the call of the host that receives the literal)`
           );
         lane = binding.lane;
       }
@@ -10214,7 +10411,7 @@ function lowerOnce(
         )
           decline(
             op,
-            `${what}: ${name} is read with two types, ${typeToString(before.type, before.mark ?? -1)} and ${typeToString(slot.type, slot.mark ?? -1)}`
+            `${what}: \`${name}\` is read with two types, \`${typeToString(before.type, before.mark ?? -1)}\` and \`${typeToString(slot.type, slot.mark ?? -1)}\``
           );
         if (lane !== undefined && before.written === undefined)
           recordSlots[j] = { ...before, written: lane };
@@ -10346,7 +10543,7 @@ function lowerOnce(
         if (via.length > 0 && !bound.has(n))
           decline(
             op,
-            `a function value given to a function that calls ${via[0]}, which reads or writes ${n}, a name of the compiled code: a name of the compiled code is captured only in the text of the function literal`
+            `a function value given to a function that calls \`${via[0]}\`, which reads or writes \`${n}\`, a name of the compiled code: a name of the compiled code is captured only in the text of the function literal`
           );
         return via.length === 0 && capture(n, vd, bound) ? undefined : n;
       }
@@ -10496,7 +10693,7 @@ function lowerOnce(
     if (t.lane === 'array') return undefined;
     if (t.lane === 'record') {
       if (t.nominal === undefined && t.head === undefined)
-        return 'a record of no names (a Tuple or a List of several types, which the code does not tell apart)';
+        return 'a record of no names (a `Tuple` or a `List` of several types, which the code does not tell apart)';
       return (t.fields ?? [])
         .map((f, k) =>
           f.lane === 'nothing' ? undefined : unboxable(f, t.marks?.[k])
@@ -10601,13 +10798,13 @@ function lowerOnce(
     if (list !== undefined)
       decline(
         e,
-        `${what}, in a function that assigns the list variable ${list.name} of the engine (a list is not carried to the host)`
+        `${what}, in a function that assigns the list variable \`${list.name}\` of the engine (a list is not carried to the host)`
       );
     for (const s of assigns)
       if (lookup(s.name)?.outer)
         decline(
           e,
-          `${what}, in a body that is evaluated several times (a Sum, a callback of Map or Filter), in a function that assigns the variable ${s.name} of the engine: the body carries no variable`
+          `${what}, in a body that is evaluated several times (a \`Sum\`, a callback of \`Map\` or \`Filter\`), in a function that assigns the variable \`${s.name}\` of the engine: the body carries no variable`
         );
     const state = assigns.map((s) => stateWrite(e, s.name));
     return () => {
@@ -10653,11 +10850,15 @@ function lowerOnce(
   const hostCall = (e: Fn, want: boolean): V | undefined => {
     const name = e.operator;
     const why = (reason: string, code?: DeclineReason): never =>
-      decline(e, `a call of the function ${name} of the host, ${reason}`, code);
+      decline(
+        e,
+        `a call of the function \`${name}\` of the host, ${reason}`,
+        code
+      );
     if (!options.javascript || interval || bigint) why('on this target');
     const refresh = refreshState(
       e,
-      `a call of the function ${name} of the host`
+      `a call of the function \`${name}\` of the host`
     );
     if (e.nops > MAX_HOST_ARGUMENTS)
       why(`with more than ${MAX_HOST_ARGUMENTS} arguments`);
@@ -10673,7 +10874,7 @@ function lowerOnce(
             : undefined;
     if (result === undefined)
       why(
-        `of type ${engineTypeToString(t)}, not real, integer, boolean or nothing`
+        `of type \`${engineTypeToString(t)}\`, not real, integer, boolean or nothing`
       );
     if (result === 'nothing' && want && !nothingPlace(e))
       why('whose value Nothing is read', POSSIBLE_NOTHING);
@@ -10697,12 +10898,12 @@ function lowerOnce(
       const refused = unboxable(a, tuples.get(v));
       if (refused !== undefined)
         why(
-          `with an argument of type ${typeToString(a, tuples.get(v) ?? -1)}, ${refused}`
+          `with an argument of type \`${typeToString(a, tuples.get(v) ?? -1)}\`, ${refused}`
         );
       if (whole && !fullyListed(listedOf(cx, v))) {
         if (!listedByHost(op, v))
           why(
-            `with an argument that holds a list or a tuple that the interpreter can hold as a lazy collection (Range, Reverse, Linspace) or that the code does not know as a List or a Tuple literal`
+            `with an argument that holds a list or a tuple that the interpreter can hold as a lazy collection (\`Range\`, \`Reverse\`, \`Linspace\`) or that the code does not know as a \`List\` or a \`Tuple\` literal`
           );
         // The interpreter lists a view after it evaluated every argument,
         // and keeps a view with an effect whose count it cannot bound
@@ -10934,7 +11135,7 @@ function lowerOnce(
           continue;
         if (helper !== undefined && !engineName(t, scope)) continue;
         const why = (reason: string) =>
-          decline(x, `an assignment of ${t.symbol}, ${reason}`);
+          decline(x, `an assignment of \`${t.symbol}\`, ${reason}`);
         // A list written by a user function: its length can change at
         // each call, which a result of the function does not hold.
         const scalar = (s: Assigned) => {
@@ -10956,7 +11157,7 @@ function lowerOnce(
             )
           )
             why(
-              'a list of lists, other than by an Assign that is a statement of the body'
+              'a list of lists, other than by an `Assign` that is a statement of the body'
             );
         };
         const seen = out.find((s) => s.name === t.symbol);
@@ -11022,7 +11223,7 @@ function lowerOnce(
         const list = ir?.shape.length === 1 && ir.shape[0] === 'run-time';
         const lane = ir?.shape.length === 0 || list ? ir!.lane : undefined;
         if (lane !== 'real' && lane !== 'integer' && lane !== 'boolean')
-          return why(`of type ${engineTypeToString(def.type.type)}`);
+          return why(`of type \`${engineTypeToString(def.type.type)}\``);
         const s: Assigned = {
           name: t.symbol,
           definition: def,
@@ -11143,7 +11344,7 @@ function lowerOnce(
         if (name === undefined) decline(root, 'a parameter that is not a name');
         // `run()` takes every positional argument: no default fills one.
         if (isFunction(p, 'Optional'))
-          decline(root, `the parameter ${name} with a default value`);
+          decline(root, `the parameter \`${name}\` with a default value`);
         const declared =
           isFunction(p, 'Typed') && isString(p.ops[1])
             ? ce.type(p.ops[1].string).type
@@ -11176,7 +11377,7 @@ function lowerOnce(
         )
           decline(
             root,
-            `the parameter ${name} of no declared type, read as ${engineTypeToString(read)}`
+            `the parameter \`${name}\` of no declared type, read as \`${engineTypeToString(read)}\``
           );
         // A parameter of no declared type whose uses give it a type that
         // admits a list (`A ↦ Transpose(A)`: `value`; `v ↦ Norm(v)`: a
@@ -11200,7 +11401,7 @@ function lowerOnce(
         if (inferred !== undefined)
           throw new Decline(
             name!,
-            `the parameter ${name} of no declared type (its uses give it the type ${engineTypeToString(inferred)}): declare its type, as \`(${name}: matrix<real>) ↦ …\` or \`(${name}: list<real>) ↦ …\``,
+            `the parameter \`${name}\` of no declared type (its uses give it the type \`${engineTypeToString(inferred)}\`): declare its type, as \`(${name}: matrix<real>) ↦ …\` or \`(${name}: list<real>) ↦ …\``,
             undefined,
             UNTYPED_PARAMETER
           );
@@ -11225,7 +11426,7 @@ function lowerOnce(
       if (hiddenState !== undefined)
         decline(
           root,
-          `a parameter that hides the engine variable ${hiddenState.name}`
+          `a parameter that hides the engine variable \`${hiddenState.name}\``
         );
       // A body that is a Loop, or a block that ends in a Loop, an assignment
       // or a declaration, is `Nothing`, which the code gives as NaN
