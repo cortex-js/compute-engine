@@ -37,6 +37,17 @@ export type CommonEntry = {
    */
   latexTrigger?: LatexString;
   symbolTrigger?: string;
+
+  /**
+   * True for a function or expression entry that reads its `symbolTrigger`
+   * as another name (`gcd` is `GCD`, `sin` is `Sin`). The name that an entry
+   * reads is its `parse` when that is a name, else its `name`; an entry with
+   * a parse handler and no `name` reads another name. Such an entry yields
+   * to a declaration of the word (see `Parser.triggerWordYields()`). An entry
+   * that reads the word as itself (`GCD`, `Heaviside`, the entry of a host
+   * for a function that it declares) does not.
+   */
+  yieldsToDeclaration?: boolean;
 };
 
 export type IndexedSymbolEntry = CommonEntry & {

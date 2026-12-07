@@ -103,6 +103,30 @@
 
 ### Behavior Changes
 
+- **A declared name that is a word of the LaTeX dictionary is read as that
+  name** (CE-2536). The dictionary reads some upright words as a library
+  function: `\mathrm{gcd}(x, y)` and `\operatorname{gcd}(x, y)` are `GCD`,
+  `\mathrm{max}` is `Max`, `\operatorname{mean}` is `Mean`. A declaration now
+  shadows that reading. After `ce.declare('gcd', 'function')`, both forms are
+  `["gcd", "x", "y"]`, and `ce.box(['gcd', 'x', 'y']).latex` reads back as the
+  same expression. After `ce.declare('max', 'real')`, `\mathrm{max}+1` is
+  `["Add", "max", 1]`; it was `["Max", 1]`. The command is not shadowed:
+  `\gcd(x, y)` and `\max(a, b)` are the library functions in every scope.
+  Only an explicit declaration counts (`ce.declare()`, `ce.assign()`, a fact
+  of the `resolveSymbol` handler), not a name that an earlier expression only
+  used. A name declared with a type that is not a function does not take the
+  call form: with `max` declared as a number, `\mathrm{max}(a, b)` is still
+  `["Max", "a", "b"]`. A subscript belongs to the declared name: with `log`
+  declared, `\operatorname{log}_2(8)` is `["log_2", 8]`, and `\log_2(8)` is
+  still `["Log", 8, 2]`. A custom dictionary entry is kept when its `name`, or
+  its `parse` when that is a name, is the word itself. A limitation: a library
+  function that has no command is written with its word (`Mean` is
+  `\operatorname{mean}(x)`), so in a scope that declares `mean` as a function
+  that LaTeX is read as a call of the declared function.
+
+- **`StandardDeviation` is written `\operatorname{stddev}(…)`** (CE-2577). It
+  was written `\operatorname{StandardDeviation}(…)`, which is still read.
+
 - **A closing delimiter command that no enclosure opened gives the same error
   as a bare `)`** (CE-2534). This applies to `\rparen`, `\rbrack`, `\rbrace`,
   `\rangle`, `\rceil` and the other closing commands. `x\rparen` was
@@ -149,6 +173,12 @@
   of all its values (`let opts: dictionary<number | string> = …`).
 
 ### Resolved Issues
+
+- **`\operatorname{stddev}(…)` is the standard deviation** (CE-2577).
+  `ce.parse('\\operatorname{stddev}([1, 2, 3, 4])')` gave the unknown function
+  `StandarDeviation`, which no evaluation reduced. It is now
+  `["StandardDeviation", ["List", 1, 2, 3, 4]]`, which evaluates to
+  `["Divide", ["Sqrt", 15], 3]`.
 
 - **An expression of known sign is ordered against zero in each order**
   (CE-2559). With `a > 0` assumed, `["Less", ["Sqrt", "a"], 0]` stayed

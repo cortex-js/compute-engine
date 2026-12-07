@@ -62,7 +62,7 @@ export const DEFINITIONS_STATISTICS: LatexDictionary = [
     symbolTrigger: 'median',
   },
   {
-    name: 'StandarDeviation',
+    name: 'StandardDeviation',
     kind: 'function',
     symbolTrigger: 'stddev',
   },

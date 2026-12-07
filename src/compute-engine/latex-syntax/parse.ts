@@ -1777,9 +1777,63 @@ export class _Parser implements Parser {
    * `log_2` candidate would miss the `log` claim).
    */
   isFunctionTriggerName(name: string): boolean {
+    const defs = this._dictionary.symbolTriggerDefs.get('function')?.get(name);
+    if (defs === undefined) return false;
+    // A declared name takes its subscript as any other name does: the
+    // entries that yield to the declaration do not claim it.
     return (
-      this._dictionary.symbolTriggerDefs.get('function')?.has(name) ?? false
+      this.triggerWordDeclaration(name) === undefined ||
+      defs.some((def) => def.yieldsToDeclaration !== true)
     );
+  }
+
+  /**
+   * How `word` is declared, for the entries that yield to a declaration
+   * (`CommonEntry.yieldsToDeclaration`): as a `'function'`, or as a `'value'`
+   * of another type. `undefined` when no declaration takes the word.
+   *
+   * Only an explicit declaration takes a word: `ce.declare()`, `ce.assign()`,
+   * a name bound by the expression being parsed, or a fact of the
+   * `resolveSymbol` handler. A name whose type the engine inferred from an
+   * earlier use does not count, so reading an expression does not change how
+   * a later one is read. A macro is a value: the parser does not read a
+   * macro as a function.
+   */
+  private triggerWordDeclaration(
+    word: string
+  ): 'function' | 'value' | undefined {
+    const info = this.resolveSymbol(word);
+    if (info === undefined || info.inferred === true) return undefined;
+    return info.type.matches('function') ? 'function' : 'value';
+  }
+
+  /**
+   * Whether the entries that yield to a declaration
+   * (`CommonEntry.yieldsToDeclaration`) yield the trigger word `word`, which
+   * ends before the token at `next`.
+   *
+   * A declared function takes the word in every position:
+   * `\operatorname{gcd}(x, y)` is a call of the declared `gcd`. A declared
+   * value takes the word except directly before an opening parenthesis, in
+   * any spelling (`(`, `\lparen`, `\left(`, `\bigl(`): with `mean` declared
+   * as a number, `\mathrm{mean}+1` is `mean + 1`, and `\operatorname{mean}(x)`
+   * is still `Mean(x)`, which is the LaTeX the serializer writes for `Mean`.
+   * A subscript or a superscript between the word and the parenthesis gives
+   * the word to the value: with `log` declared as a number,
+   * `\operatorname{log}_2(x)` is not a logarithm. The command (`\gcd`,
+   * `\max`, `\log_2`) is not a trigger word and is not affected.
+   */
+  private triggerWordYields(word: string, next: number): boolean {
+    const declared = this.triggerWordDeclaration(word);
+    if (declared !== 'value') return declared === 'function';
+    let i = next;
+    while (this._tokens[i] === '<space>') i += 1;
+    if (OPEN_DELIMITER_PREFIX[this._tokens[i]]) {
+      i += 1;
+      // The braced form of a delimiter after a prefix: `\mathopen{(}`.
+      if (this._tokens[i] === '<{>') i += 1;
+    }
+    return !DELIMITER_SHORTHAND['('].includes(this._tokens[i]);
   }
 
   /** @internal See {@link Parser._hasDictionaryName}. */
@@ -2329,7 +2383,16 @@ export class _Parser implements Parser {
       }
       if (candidate && n > 0) {
         const defs = symbolTriggerDefs.get(candidate);
-        if (defs) for (const def of defs) result.push([def, n]);
+        if (defs) {
+          // A declared name is read as that name, not as the operator of an
+          // entry that yields to a declaration (see `triggerWordYields()`).
+          const yields =
+            defs.some((def) => def.yieldsToDeclaration === true) &&
+            this.triggerWordYields(candidate, this.index + n);
+          for (const def of defs)
+            if (!(yields && def.yieldsToDeclaration === true))
+              result.push([def, n]);
+        }
       }
     }
 

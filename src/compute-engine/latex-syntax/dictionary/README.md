@@ -15,10 +15,9 @@ touch one stage, read this first.
 
 A declaration can take a name back from the dictionary only when the special
 meaning of the name resolves through `parseSymbol` and the scope. A bare-token
-`latexTrigger` or `symbolTrigger` claims its tokens before `parseSymbol` runs,
-and no declaration and no `resolveSymbol` handler can reclaim them. Before you
-add a trigger on a bare letter or a bare Greek command, choose one of two
-designs:
+`latexTrigger` claims its tokens before `parseSymbol` runs, and no declaration
+and no `resolveSymbol` handler can reclaim them. Before you add a trigger on a
+bare letter or a bare Greek command, choose one of two designs:
 
 - **Free the letter.** Use this when the bare spelling is usually a variable.
   The trigger is upright markup only. Example: `CatalanConstant` is
@@ -36,6 +35,46 @@ A parselet that declines returns `null`. It must not return the symbol name:
 these parselets run before `parseFunction()`, so a returned name strands a
 declared function call such as `\gamma(2, 1)` as an `InvisibleOperator` on the
 raw route. Test both `ce.parse(s)` and `ce.parse(s, { form: 'raw' })`.
+
+A `symbolTrigger` word yields to a declaration without a parselet
+(`Parser.triggerWordYields()` in `parse.ts`). The entry
+`{ symbolTrigger: 'gcd', parse: 'GCD' }` reads `\mathrm{gcd}(x, y)` and
+`\operatorname{gcd}(x, y)` as `GCD`. After `ce.declare('gcd', 'function')`
+both are a call of `gcd`; the command `\gcd` is still `GCD`. The rule has four
+limits:
+
+- The declaration is explicit: `ce.declare()`, `ce.assign()`, a name that the
+  expression being parsed binds, or a fact of the `resolveSymbol` handler. A
+  name whose type the engine inferred from an earlier use does not count.
+- The entry reads the word as another name: its `parse` when that is a name,
+  else its `name` (the flag `yieldsToDeclaration` of the indexed entry, set
+  in `makeIndexedEntry()`). An entry that reads the word as itself (`GCD`,
+  `Heaviside`, or the entry of a host for a function that it declares) is
+  kept, also when another entry of the same word yields. An entry with a parse
+  handler and no `name` yields: give such an entry the `name` of the word to
+  keep it.
+- The entry is a function or an expression. The keyword words (`if`, `for`,
+  `where`) are prefix and infix entries and keep their reading.
+- A declaration whose type is not a function does not take the word directly
+  before an opening parenthesis, in any spelling (`(`, `\lparen`, `\left(`,
+  `\bigl(`). With `mean` declared as a number, `\mathrm{mean}+1` is
+  `mean + 1`, and `\operatorname{mean}(x)` is still `Mean(x)`, which is what
+  the serializer writes for `Mean`. So a product of such a variable and a
+  parenthesized factor, `\mathrm{mean}(x+1)`, is read as a call; write
+  `\mathrm{mean}\cdot(x+1)` or `\mathrm{mean}\,(x+1)`. A subscript or a
+  superscript after the word gives the word to the variable: with `log`
+  declared as a number, `\operatorname{log}_2(x)` is the symbol `log_2`
+  applied to `x`, not a logarithm (`\log_2(x)` is).
+
+Two known limits:
+
+- The serializer has no access to the scope, so it writes a library operator
+  that has no command with its word: `Mean` is `\operatorname{mean}(x)`. In a
+  scope that declares `mean` as a function, that LaTeX reads as a call of the
+  declared `mean`.
+- A name that only the LaTeX introduces is read before anything declares it:
+  with no declaration of `max`, the parameter of
+  `f(\mathrm{max}) := \mathrm{max} + 1` is `Max`.
 
 Some spellings are fixed on purpose:
 
