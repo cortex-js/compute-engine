@@ -2319,10 +2319,12 @@ export function serializeEpsil(
     return serializeExpression(value);
   };
 
+  /** `marked` maps the name of a marked parameter to its marker word:
+   * `bind` or `hold`. */
   const serializeParam = (
     p: MathJsonExpression,
     markerType?: Type,
-    bind?: ReadonlySet<string>
+    marked?: ReadonlyMap<string, string>
   ): FormattingBlock => {
     // A DESTRUCTURING parameter — `((p, q)) => …`, one parameter that binds a
     // pattern of names. `serializeParamList` supplies the surrounding
@@ -2338,7 +2340,7 @@ export function serializeEpsil(
     if (operator(p) === 'Optional') {
       const value = serializeDefaultValue(operand(p, 2)!);
       return fmt.line(
-        serializeParam(operand(p, 1)!, markerType, bind),
+        serializeParam(operand(p, 1)!, markerType, marked),
         ' = ',
         value ?? fmt.text('')
       );
@@ -2371,11 +2373,10 @@ export function serializeEpsil(
       return fmt.text(EPSIL_VALUE_SPELLING[t] ?? t);
     }
     const nameStr = nameSym !== null ? escapeSymbol(nameSym) : '';
-    // A BOUND-VARIABLE parameter of a `hold` definition (`bind i`).
-    const marker =
-      nameSym !== null && bind !== undefined && bind.has(nameSym)
-        ? 'bind '
-        : '';
+    // A BOUND-VARIABLE parameter of a `hold` definition (`bind i`), or a
+    // held parameter (`hold e`).
+    const word = nameSym !== null ? marked?.get(nameSym) : undefined;
+    const marker = word !== undefined ? `${word} ` : '';
     return fmt.text(
       t !== null ? `${marker}${nameStr}: ${t}` : `${marker}${nameStr}`
     );
@@ -2384,13 +2385,13 @@ export function serializeEpsil(
   const serializeParamList = (
     params: MathJsonExpression[],
     markerTypes: readonly Type[] = [],
-    bind?: ReadonlySet<string>
+    marked?: ReadonlyMap<string, string>
   ): FormattingBlock =>
     fmt.fencedList(
       '(',
       fmt.separator(','),
       ')',
-      params.map((p, i) => serializeParam(p, markerTypes[i], bind))
+      params.map((p, i) => serializeParam(p, markerTypes[i], marked))
     );
 
   /** The body of the `Function` entry in `FUNCTIONS` — an ANONYMOUS function
@@ -2536,14 +2537,19 @@ export function serializeEpsil(
     const specifierText = specWords.length > 0 ? specWords.join(' ') : null;
     const specPart = specifierText !== null ? ` ${specifierText}` : '';
     const retPart = retType !== null ? ` -> ${retType}` : '';
-    const bind = attrs.bind !== undefined ? new Set(attrs.bind) : undefined;
-    const holdPrefix = attrs.hold ? 'hold ' : '';
+    // The `hold` prefix holds every parameter; a list of held parameters is
+    // spelled with a `hold` marker on each.
+    const marked = new Map<string, string>();
+    if (Array.isArray(attrs.hold))
+      for (const name of attrs.hold) marked.set(name, 'hold');
+    for (const name of attrs.bind ?? []) marked.set(name, 'bind');
+    const holdPrefix = attrs.hold === true ? 'hold ' : '';
     // The M2 type-parameter clause sits between the name and the `(`.
     const clausePart = typeParams !== null ? `<${typeParams}>` : '';
     if (operator(bodyExpr) === 'Block') {
       return fmt.line(
         `${holdPrefix}function ${nameStr}${clausePart}`,
-        serializeParamList(params, argTypes, bind),
+        serializeParamList(params, argTypes, marked),
         `${specPart}${retPart} `,
         fmt.fencedList(
           '{',
@@ -2563,7 +2569,7 @@ export function serializeEpsil(
     if (typeParams !== null) {
       return fmt.line(
         `${holdPrefix}function ${nameStr}${clausePart}`,
-        serializeParamList(params, argTypes, bind),
+        serializeParamList(params, argTypes, marked),
         `${specPart}${retPart} `,
         fmt.fencedList('{', fmt.separator(';'), '}', [
           serializeExpression(bodyExpr),
@@ -2576,7 +2582,7 @@ export function serializeEpsil(
       retType !== null ? retPart : specifierText !== null ? ' -> unknown' : '';
     return fmt.line(
       `${holdPrefix}${nameStr}`,
-      serializeParamList(params, undefined, bind),
+      serializeParamList(params, undefined, marked),
       `${specPart}${mathRetPart} = `,
       serializeExpression(bodyExpr)
     );
@@ -2584,7 +2590,9 @@ export function serializeEpsil(
 
   /** The decoded attributes of a definition — see {@link definitionAttributes}. */
   type DefinitionAttributes = {
-    hold?: boolean;
+    /** `true` for the `hold` prefix, the names of the held parameters for
+     * `hold` markers. */
+    hold?: boolean | string[];
     bind?: string[];
     algebraic?: string[];
     description?: string;
@@ -2609,14 +2617,43 @@ export function serializeEpsil(
     const out: DefinitionAttributes = {};
     const isTrue = (v: MathJsonExpression) =>
       (symbol(v) ?? stringValue(v)) === 'True';
+    // A list of parameter names. The operator form carries `["List", …]`;
+    // the `{dict: …}` shorthand carries a plain array of names — which, read
+    // as MathJSON, would be the CALL `["i"]`; the value can only be a list,
+    // so an array here is its element list. `null` for an item that is not a
+    // name.
+    const nameList = (v: MathJsonExpression): string[] | null => {
+      const items =
+        operator(v) === 'List'
+          ? operands(v)
+          : Array.isArray(v)
+            ? (v as MathJsonExpression[])
+            : [v];
+      const names: string[] = [];
+      for (const item of items) {
+        const n = stringValue(item) ?? symbol(item);
+        if (n === null) return null;
+        names.push(n);
+      }
+      return names;
+    };
     for (const key of Object.keys(entries)) {
       const v = entries[key];
       if (v === undefined || v === null) continue;
       switch (key) {
-        case 'hold':
-          if (!isTrue(v)) return null;
-          out.hold = true;
+        case 'hold': {
+          if (isTrue(v)) {
+            out.hold = true;
+            break;
+          }
+          // `{hold: False}` has no spelling: the call form keeps it.
+          if ((symbol(v) ?? stringValue(v)) === 'False') return null;
+          // The names of the held parameters (`f(hold e, n)`).
+          const names = nameList(v);
+          if (names === null || names.length === 0) return null;
+          out.hold = names;
           break;
+        }
         case 'commutative':
         case 'associative':
         case 'idempotent':
@@ -2625,22 +2662,8 @@ export function serializeEpsil(
           (out.algebraic ??= []).push(key);
           break;
         case 'bind': {
-          // The operator form carries `["List", …]`; the `{dict: …}` shorthand
-          // carries a plain array of names — which, read as MathJSON, would be
-          // the CALL `["i"]`; a bind value can only be a list, so an array here
-          // is its element list.
-          const items =
-            operator(v) === 'List'
-              ? operands(v)
-              : Array.isArray(v)
-                ? (v as MathJsonExpression[])
-                : [v];
-          const names: string[] = [];
-          for (const item of items) {
-            const n = stringValue(item) ?? symbol(item);
-            if (n === null) return null;
-            names.push(n);
-          }
+          const names = nameList(v);
+          if (names === null) return null;
           out.bind = names;
           break;
         }

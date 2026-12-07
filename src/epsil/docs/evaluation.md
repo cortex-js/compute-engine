@@ -245,9 +245,10 @@ f(a + 1)
 // ➔ Add
 ```
 
-Every parameter of a `hold` function is held (there is no per-parameter
-form), and a parameter read twice is evaluated twice — read it once into a
-`let` when that matters. See
+The `hold` prefix holds every parameter; a `hold` marker on one parameter
+(`f(hold e, n) = …`) holds only that one, and the other arguments are
+evaluated as usual. A held parameter read twice is evaluated twice — read
+it once into a `let` when that matters. See
 [Hold functions](/epsil/control-flow/#hold-functions).
 
 ## Collections: literals are values, pipelines are generators

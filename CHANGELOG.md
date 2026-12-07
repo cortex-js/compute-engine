@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil: a `hold` marker on a parameter holds only that parameter**
+  (CE-2530). In `function plot(hold series, options: record{title: string?} = {}) { … }`,
+  `series` receives the expression as written, and `options` is an ordinary
+  parameter: its argument is evaluated before the body runs and is checked
+  against its type. `plot(x => x^2, {title -> 5})` with the `hold` prefix gave
+  no diagnostic, and the error only when the call ran; with the marker it is
+  the static error `incompatible-type` ("expected `record{title: string?}`,
+  got `record{title: integer}`"), as for a function without `hold`. A variable
+  of the wrong type, `let o = {title -> 5}; plot(x => x^2, o)`, gave the
+  record unchanged and is the `incompatible-type` error when the call runs.
+  In MathJSON, `DefineFunction` carries the names of the held parameters:
+  `{hold: ["series"]}`. The `hold` prefix still holds every parameter.
+
 ### Resolved Issues
 
 - **The messages about mutable arrays and colours write their types between

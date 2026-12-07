@@ -333,7 +333,12 @@ const LITERAL_ARGUMENT_CHECKS = {
  * options `options`. A function that holds its arguments
  * (`ApplyOptions.holdArguments`) receives an argument that is not
  * evaluated: a view there is not read, because the read would evaluate its
- * source. */
+ * source. An application that holds only some arguments keeps the check,
+ * so that an evaluated argument is checked as in a function without `hold`.
+ * The check then also reads a held argument at a parameter typed as a list,
+ * but only a view that runs no computation (`readsElementsWithoutComputing()`,
+ * `validate.ts`: a `Range`, or a `Reverse`, `Take` or `Drop` of a list): the
+ * read gives the values of its elements and has no effect. */
 function argumentChecks<T extends object>(
   checks: T,
   options: ApplyOptions | undefined
@@ -341,6 +346,23 @@ function argumentChecks<T extends object>(
   return options?.holdArguments === true
     ? { ...checks, lazyListElementCheck: false }
     : checks;
+}
+
+/** Whether the application with `options` holds its argument at position
+ * `argIndex`: every argument for `holdArguments: true`, and the argument of a
+ * held parameter for a list of flags (`ApplyOptions.holdArguments`).
+ * `restIndex` is the position of the rest parameter, or `-1`: each argument
+ * after it has the flag of the rest parameter. */
+function holdsArgumentAt(
+  options: ApplyOptions | undefined,
+  argIndex: number,
+  restIndex: number
+): boolean {
+  const held = options?.holdArguments;
+  if (held === undefined || held === false) return false;
+  if (held === true) return true;
+  const param = restIndex >= 0 && argIndex > restIndex ? restIndex : argIndex;
+  return held[param] === true;
 }
 
 /** The options of `validateArguments` for the evaluated arguments of the
@@ -3474,11 +3496,19 @@ function isRawFunctionValuedApplication(e: Expression): boolean {
  * first. Reading such a parameter in the body then evaluates the argument
  * expression there (call-by-name); a structural operator such as `Head` sees
  * the expression itself. The flag is set by the multi-clause selector for a
- * `hold` definition (`selectAndApply`, multi-clause.ts) and by nothing else:
- * an ordinary application always evaluates its arguments first.
+ * `hold` definition (`selectAndApply`, multi-clause.ts) and for a `lazy`
+ * operator whose `evaluate` is a function literal: an ordinary application
+ * always evaluates its arguments first.
+ *
+ * An array holds only some arguments: one flag per PARAMETER position, `true`
+ * for a held parameter (an Epsil `function f(hold e, n)`). A rest parameter's
+ * flag applies to every argument it collects. The other arguments are
+ * evaluated, as in an ordinary application (`holdsArgumentAt()`). Any check
+ * that applies to the whole application, such as the decision to skip the
+ * application memo, reads an array as "some arguments are held".
  */
 export type ApplyOptions = Partial<EvaluateOptions> & {
-  holdArguments?: boolean;
+  holdArguments?: boolean | ReadonlyArray<boolean>;
   /**
    * The application is one element of the map of a `broadcastable<T>`
    * parameter (`ApplyWhole`). An argument with no value whose type does not
@@ -10266,14 +10296,20 @@ function makeLambda(
     const substitutions: Record<string, Expression> = {};
     const keptParams: Expression[] = [];
     const keptArgs: Expression[] = [];
+    // Whether each kept parameter is held, for an application that holds
+    // only some arguments: the positions of the kept parameters are not
+    // those of the literal.
+    const keptHeld: boolean[] = [];
     for (let i = 0; i < params.length; i++) {
       const name = functionLiteralParameterName(params[i]);
       const arg = args[i];
+      const held = holdsArgumentAt(options, i, restIndex);
       if (name !== undefined && bound.has(name)) {
         // No argument at a bound position (partial application) leaves the
         // parameter in place — nothing to substitute yet.
         if (arg === undefined) {
           keptParams.push(params[i]);
+          keptHeld.push(held);
           continue;
         }
         substitutions[name] = arg;
@@ -10285,20 +10321,22 @@ function makeLambda(
       // `k^2`, and `i` the caller's `k`). A name bound in the caller's
       // frames, which the callee does not reach, is replaced by its value
       // (`heldArgumentValue()`), as for an application with no bound
-      // variable.
-      if (options.holdArguments && name !== undefined && arg !== undefined) {
-        const held = heldArgumentValue(
+      // variable. The argument of a parameter that is not held is kept, and
+      // the application of the rest of the literal evaluates it.
+      if (held && name !== undefined && arg !== undefined) {
+        const value = heldArgumentValue(
           ce,
           arg,
           definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope
         );
         // An argument that stores into a local of the caller is the value
         // of the call, as on the route with no bound variable.
-        if (HELD_STORE_ERRORS.has(held)) return held;
-        substitutions[name] = held;
+        if (HELD_STORE_ERRORS.has(value)) return value;
+        substitutions[name] = value;
         continue;
       }
       keptParams.push(params[i]);
+      keptHeld.push(held);
       if (arg !== undefined) keptArgs.push(arg);
     }
     if (Object.keys(substitutions).length === 0)
@@ -10423,6 +10461,9 @@ function makeLambda(
     return apply(reduced, keptArgs, {
       ...options,
       bindParameters: undefined,
+      ...(Array.isArray(options.holdArguments)
+        ? { holdArguments: keptHeld.includes(true) ? keptHeld : false }
+        : {}),
     });
   };
 
@@ -10826,8 +10867,10 @@ function makeLambda(
     //
     // An evaluated argument that is a lazy collection keeps the activation it
     // was made in (`lazy-view-context.ts`): the callee reads it there.
-    const argValue = (a: Expression): Expression => {
-      if (options?.holdArguments)
+    // `i` is the position of the argument: an application can hold only the
+    // arguments of some parameters (`holdsArgumentAt()`).
+    const argValue = (a: Expression, i: number): Expression => {
+      if (holdsArgumentAt(options, i, restIndex))
         return heldArgumentValue(ce, a, capturedScope);
       return a.evaluate();
     };
@@ -11242,8 +11285,15 @@ function makeLambda(
     // `h([m, 1])` is `[2m, 2]`.
     const undecidedSignature = (): Type => {
       const sig = parameterSignature();
+      // A held argument is an expression, not a value: its slot decides
+      // nothing.
       if (options?.mapElement !== true)
-        return relaxParamSlots(sig, unannotatedParamIndexes);
+        return relaxParamSlots(sig, [
+          ...unannotatedParamIndexes,
+          ...params.flatMap((_, i) =>
+            holdsArgumentAt(options, i, restIndex) ? [i] : []
+          ),
+        ]);
       const oneRank = oneRankParamIndexes(sig);
       return relaxParamSlots(
         sig,
@@ -11255,6 +11305,11 @@ function makeLambda(
     if (
       ce.strict &&
       hasAuthorAnnotation &&
+      // An application that holds every argument never waits. One that
+      // holds only some waits on an ordinary argument: the multi-clause
+      // selector, its only source, gives `apply()` the named call as its
+      // `declined` answer, which takes the place of the `Apply` below and
+      // keeps the held arguments held.
       options?.holdArguments !== true &&
       _declaredArgumentUndecided?.(undecidedSignature(), evaluatedArgs)
     ) {
@@ -11519,12 +11574,19 @@ function makeLambda(
     // with `hold id(e) = e`) is not a recursion (`held-argument-reads.ts`).
     // `cleanup` removes the records.
     const releaseHeldArguments = options?.holdArguments
-      ? leaves.map((leaf) =>
-          registerHeldArgument(leaf.value, {
-            suspendCount: () => suspendApplicationCount(fnExpr.hash),
-            frame: freshScope,
-          })
-        )
+      ? leaves
+          .filter(
+            (leaf) =>
+              leaf.index === undefined
+                ? options.holdArguments === true
+                : holdsArgumentAt(options, leaf.index, restIndex)
+          )
+          .map((leaf) =>
+            registerHeldArgument(leaf.value, {
+              suspendCount: () => suspendApplicationCount(fnExpr.hash),
+              frame: freshScope,
+            })
+          )
       : undefined;
     let result: Expression;
     // The numeric request, when the last statement of the body takes it

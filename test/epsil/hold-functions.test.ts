@@ -518,6 +518,213 @@ describe('bind: bound-variable parameters of a hold function', () => {
   });
 });
 
+// A `hold` marker on a parameter holds only that parameter (CE-2530). The
+// other parameters are ordinary: evaluated once in the caller and checked
+// against their types, statically and at run time.
+describe('hold: a held parameter', () => {
+  const PLOT =
+    'function plot(hold series, options: record{title: string?} = {}) { [Head(series), options] }';
+
+  function staticCodes(run: ReturnType<typeof fresh>['run'], source: string) {
+    return run(source)
+      .diagnostics.filter((d) => d.severity === 'error')
+      .map((d) => d.message[0]);
+  }
+
+  test('only the marked argument is held; the other one is evaluated', () => {
+    const { value } = fresh();
+    expect(value(`let a = 3; ${PLOT}; plot(a + 1, {title -> "A"})`)).toEqual([
+      'List',
+      'Add',
+      { dict: { title: 'A' } },
+    ]);
+    expect(value('f(hold e, n) = [Head(e), Head(n)]; f(a + 1, a + 1)')).toEqual(
+      ['List', 'Add', 'Integer']
+    );
+    // The default of an ordinary parameter fills an absent argument.
+    expect(value('plot(a + 1)')).toEqual(['List', 'Add', { dict: {} }]);
+  });
+
+  test('an argument of the wrong type is a static error, as without `hold`', () => {
+    const { run } = fresh();
+    for (const source of [
+      `${PLOT}; plot(x => x^2, {title -> 5})`,
+      `${PLOT}; const o = {title -> 5}; plot(x => x^2, o)`,
+      `${PLOT}; let t: integer = 3; plot(x => x^2, {title -> t})`,
+      `${PLOT}; plot(x => x^2, {titel -> "A"})`,
+    ])
+      expect(staticCodes(run, source)).toEqual(['static-type-error']);
+  });
+
+  test('a variable of the wrong type is the error when the call runs', () => {
+    const { value } = fresh();
+    const result = value(`${PLOT}; let o = {title -> 5}; plot(x => x^2, o)`);
+    expect(Array.isArray(result) && result[0]).toBe('Error');
+    expect(JSON.stringify(result)).toContain('incompatible-type');
+  });
+
+  test('the ordinary argument is evaluated once, the held one when read', () => {
+    const { value } = fresh();
+    const twice = value('f(hold e, n) = [n, n]; f(1, Random())');
+    expect(Array.isArray(twice) && twice[1]).toBe(twice[2]);
+    // The held `Random()` is never read, so it is never drawn.
+    expect(value('g(hold e, n) = n; g(Random(), 2)')).toBe(2);
+  });
+
+  test('a held parameter with `bind`, forwarding, and a caller local', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function mySum(hold body, bind i, n) { Sum(body, i, 1, n) }; let m = 2; mySum(k^2, k, m + 1)'
+      )
+    ).toBe(14);
+    expect(
+      value('hold p1(e) = Head(e); function p3(hold x, n) { p1(x) }; p3(a + 1, 2)')
+    ).toBe('Add');
+    expect(
+      value('h(hold e, n) = e * n; function g(p) { h(p + 1, p) }; g(2)')
+    ).toBe(6);
+  });
+
+  test('a marker on every parameter is the prefix; a rest parameter', () => {
+    const { ce, value } = fresh();
+    expect(
+      value('both(hold e, hold n) = [Head(e), Head(n)]; both(a + 1, a + 1)')
+    ).toEqual(['List', 'Add', 'Add']);
+    expect(ce.lookupDefinition('both')?.operator?.lazy).toBe(true);
+    expect(
+      value('function r(hold e, ...xs) { [Head(e), xs] }; r(a + 1, 2 + 3, 4)')
+    ).toEqual(['List', 'Add', ['Tuple', 5, 4]]);
+    expect(ce.lookupDefinition('r')?.operator?.lazy).toBe(false);
+  });
+
+  test('refusals: a literal parameter, `bind` with no hold, a protocol member', () => {
+    const { messages } = fresh();
+    expect(messages('f(hold e, 0) = e')).toContain('hold-literal-parameter');
+    expect(messages('f(e, bind i) = e')).toContain('bind-requires-hold');
+    expect(
+      messages('f(hold e, n) commutative -> unknown = n')
+    ).toContain('unexpected-definition-attribute');
+    expect(
+      messages(
+        'protocol Q { function g(self: Self, n: integer) -> number }; type string is Q { function g(self: string, hold n) -> number { 1 } }'
+      )
+    ).toContain('unexpected-definition-attribute');
+    // `hold` alone is an ordinary parameter name.
+    const { value } = fresh();
+    expect(value('function k(hold, n) { hold + n }; k(1, 2)')).toBe(3);
+  });
+
+  test('About names a function with a held parameter a hold function', () => {
+    const { value } = fresh();
+    const about = value('f(hold e, n) = n; About(f)') as {
+      dict: Record<string, unknown>;
+    };
+    expect(about.dict.kind).toBe(
+      'hold function (held arguments are bound unevaluated)'
+    );
+  });
+
+  test('a function with a held parameter in a block', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'function total(n) { mySum(hold body, bind i, m) = Sum(body, i, 1, m); mySum(k^2, k, n) }; total(3)'
+      )
+    ).toBe(14);
+    expect(
+      value(
+        'function outer() { function p(hold s, n) { [Head(s), n] }; p(a + 1, 1 + 1) }; outer()'
+      )
+    ).toEqual(['List', 'Add', 2]);
+  });
+
+  test('a call waits on an ordinary argument with no value, and keeps the held one', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.box([
+      'DefineFunction',
+      'f',
+      [
+        'Function',
+        ['List', ['Head', 'e'], ['Multiply', 2, 'n']],
+        'e',
+        ['Typed', 'n', "'integer'"],
+      ],
+      { dict: { hold: ['e'] } },
+    ]).evaluate();
+    const call = ce.box(['f', ['Add', 'a', 1], 'u']).evaluate();
+    expect(call.json).toEqual(['f', ['Add', 'a', 1], 'u']);
+    ce.assign('u', 2);
+    expect(call.evaluate().json).toEqual(['List', 'Add', 4]);
+  });
+
+  test('`{hold: False}` holds nothing', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    ce.box([
+      'DefineFunction',
+      'g',
+      ['Function', ['Head', 'e'], 'e'],
+      { dict: { hold: 'False' } },
+    ]).evaluate();
+    expect(ce.box(['g', ['Add', 'a', 1]]).evaluate().json).toBe('Integer');
+  });
+
+  test('lowers to a list of held names and round-trips', () => {
+    for (const src of [
+      'function plot(hold series, options: record{title: string?} = {}) {options}',
+      'f(hold e, bind i, n) = sum(e, (i, 1, n))',
+    ]) {
+      const [expr, diags] = parseEpsil(src);
+      expect(diags).toHaveLength(0);
+      expect(serializeEpsil(expr)).toBe(src);
+    }
+    const [expr] = parseEpsil('f(hold e, n) = e');
+    const json = JSON.parse(
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
+    );
+    expect(json.fn[3].fn).toEqual([
+      'Dictionary',
+      { fn: ['KeyValuePair', { sym: 'hold' }, { fn: ['List', { str: 'e' }] }] },
+    ]);
+    expect(
+      serializeEpsil([
+        'DefineFunction',
+        'f',
+        ['Function', 'e', 'e', 'n'],
+        { dict: { hold: ['e'] } },
+      ])
+    ).toBe('f(hold e, n) = e');
+  });
+
+  test('box route: a list of held names, and a name that is not a parameter', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    ce.box([
+      'DefineFunction',
+      'g',
+      ['Function', ['List', ['Head', 'e'], 'n'], 'e', 'n'],
+      { dict: { hold: ['e'] } },
+    ]).evaluate();
+    expect(ce.box(['g', ['Add', 'a', 1], ['Add', 'a', 1]]).evaluate().json).toEqual(
+      ['List', 'Add', 4]
+    );
+    expect(ce.lookupDefinition('g')?.operator?.lazy).toBe(false);
+    const refused = ce
+      .box([
+        'DefineFunction',
+        'h',
+        ['Function', 'n', 'e', 'n'],
+        { dict: { hold: ['zz'] } },
+      ])
+      .evaluate();
+    expect(JSON.stringify(refused.json)).toContain('to hold');
+  });
+});
+
 describe('algebraic attributes: commutative / associative / idempotent / involution', () => {
   test('commutative + associative: calls are sorted, flattened, and folded pairwise', () => {
     const { value } = fresh();

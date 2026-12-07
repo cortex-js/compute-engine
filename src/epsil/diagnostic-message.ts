@@ -290,7 +290,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'exponent-expected':
       return 'Expected an exponent';
     case 'bind-requires-hold':
-      return `\`${args[0]}\` has a \`bind\` parameter, so its definition must start with \`hold\``;
+      return `\`${args[0]}\` has a \`bind\` parameter, so its definition must start with \`hold\` or have a \`hold\` parameter`;
     case 'conditional-else-expected':
       return `A conditional expression needs an \`else\` branch: \`a if c else b\``;
     case 'destructuring-bare-equal':
@@ -316,7 +316,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'expression-nesting-limit':
       return `This expression is nested more than ${args[0]} levels deep. Give a name to a part of it`;
     case 'hold-literal-parameter':
-      return `\`${args[0]}\` is a \`hold\` function, which does not evaluate its arguments, so it cannot have a literal parameter`;
+      return `\`${args[0]}\` is a \`hold\` function, which does not evaluate its held arguments, so it cannot have a literal parameter`;
     case 'invalid-escape-sequence':
       return `\`${args[0]}\` is not an escape sequence`;
     case 'invalid-symbol-name':
@@ -361,10 +361,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'unbalanced-verbatim-symbol':
       return `A name that starts with a backtick must end with one`;
     case 'unexpected-definition-attribute':
-      // `bind` is reported on a protocol member only; an algebraic word,
-      // also on a `hold` definition.
-      return args[0] === 'bind'
-        ? `\`bind\` is not valid here: a member of a protocol has no \`bind\` parameter`
+      // `bind` and `hold` are reported on a protocol member only; an
+      // algebraic word, also on a `hold` definition.
+      return args[0] === 'bind' || args[0] === 'hold'
+        ? `\`${args[0]}\` is not valid here: a member of a protocol has no \`${args[0]}\` parameter`
         : `\`${args[0]}\` is not valid here: it has no meaning on a \`hold\` definition or on a protocol member`;
     case 'unknown-module':
       return `There is no module \`${args[0]}\`. The only module is \`std\``;

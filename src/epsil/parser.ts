@@ -231,6 +231,14 @@ type WhereClause = {
   end: number;
 };
 
+/** The marked parameters of a parameter list: `bind i` (a bound variable of
+ * a hold definition) and `hold e` (a held parameter), each with the token of
+ * its marker. */
+type ParamMarkers = {
+  bind: { name: string; tok: Token }[];
+  hold: { name: string; tok: Token }[];
+};
+
 /** The trailing `where` clause of a CONDITIONAL conformance
  * (`type list<T> is Comparable where T is Comparable { … }`): its verbatim
  * source text, its span, and the names it binds — which are in scope for the
@@ -760,17 +768,18 @@ export class Parser {
    * only). `null` everywhere else. */
   private typeParamNames: ReadonlySet<string> | null = null;
 
-  /** The `bind`-marked parameters of the parameter list most recently
-   * parsed (`parseParameterList`). Reset at every parameter list, so the
-   * consumer must take them (`takeBindParams`) IMMEDIATELY after its own
-   * parameter list — before parsing a body, whose nested definitions parse
-   * parameter lists of their own. */
-  private pendingBindParams: { name: string; tok: Token }[] = [];
+  /** The `bind`-marked and the `hold`-marked parameters of the parameter
+   * list most recently parsed (`parseParameterList`). Reset at every
+   * parameter list, so the consumer must take them (`takeParamMarkers`)
+   * IMMEDIATELY after its own parameter list — before parsing a body, whose
+   * nested definitions parse parameter lists of their own. */
+  private pendingParamMarkers: ParamMarkers = { bind: [], hold: [] };
 
-  /** Take (and clear) the `bind` markers of the parameter list just parsed. */
-  private takeBindParams(): { name: string; tok: Token }[] {
-    const taken = this.pendingBindParams;
-    this.pendingBindParams = [];
+  /** Take (and clear) the `bind` and `hold` markers of the parameter list
+   * just parsed. */
+  private takeParamMarkers(): ParamMarkers {
+    const taken = this.pendingParamMarkers;
+    this.pendingParamMarkers = { bind: [], hold: [] };
     return taken;
   }
 
@@ -3523,16 +3532,19 @@ export class Parser {
       clause !== undefined ? quantified : undefined
     );
     // A protocol member is a REQUIREMENT, not an operator: neither a `bind`
-    // marker nor an algebraic attribute has any meaning on it. Both are
-    // diagnosed and dropped (the marker is consumed here so it cannot leak
-    // into an enclosing definition's attributes).
-    const memberBind = this.takeBindParams();
-    if (memberBind.length > 0)
-      this.error(
-        ['unexpected-definition-attribute', 'bind'],
-        memberBind[0].tok.start,
-        memberBind[0].tok.end
-      );
+    // or `hold` marker nor an algebraic attribute has any meaning on it. They
+    // are diagnosed and dropped (the markers are consumed here so they cannot
+    // leak into an enclosing definition's attributes).
+    const memberMarkers = this.takeParamMarkers();
+    for (const kind of ['bind', 'hold'] as const) {
+      const marked = memberMarkers[kind];
+      if (marked.length > 0)
+        this.error(
+          ['unexpected-definition-attribute', kind],
+          marked[0].tok.start,
+          marked[0].tok.end
+        );
+    }
     const rawSpec = this.parseEffectSpecifier();
     if (rawSpec !== null && rawSpec.algebraic.length > 0)
       this.error(
@@ -5612,7 +5624,7 @@ export class Parser {
     );
     // Taken NOW, before the body is parsed: a nested definition inside the
     // body parses its own parameter list, which resets the shared field.
-    const bindParams = this.takeBindParams();
+    const markers = this.takeParamMarkers();
 
     // Optional effect specifier `random`, `scope`, `pure`, … (bare words
     // between the parameter list and `->`).
@@ -5778,7 +5790,7 @@ export class Parser {
           algebraic,
           specSpan: rawSpec !== null ? [rawSpec.start, rawSpec.end] : undefined,
           docTok: holdTok ?? kw,
-          bind: bindParams,
+          markers,
         }),
       ] as MathJsonExpression[],
       holdTok?.start ?? kw.start,
@@ -5791,6 +5803,8 @@ export class Parser {
    * `Dictionary` (the same carrier `DeclareType` uses for `alias`):
    *
    * - `hold: True` — the `hold` prefix;
+   * - `hold: ["e", …]` — without the prefix, the `hold`-marked parameters
+   *   (a list of strings); with the prefix, a marker is redundant;
    * - `bind: ["i", …]` — the `bind`-marked parameters (a list of strings);
    * - `commutative`/`associative`/`idempotent`/`involution: True` — the
    *   algebraic words of the specifier slot;
@@ -5801,9 +5815,10 @@ export class Parser {
    * two-operand shape.
    *
    * Consistency is diagnosed here and the offending piece dropped, so the
-   * definition parses on: a hold definition with a literal parameter
-   * (`hold-literal-parameter` — the literal would select the clause by an
-   * argument's VALUE, which a hold function never has); `bind` without `hold`
+   * definition parses on: a hold definition, or a definition with a `hold`
+   * parameter, with a literal parameter (`hold-literal-parameter` — the
+   * literal would select the clause by an argument's VALUE, and a hold
+   * function is single-clause); `bind` without `hold`
    * (`bind-requires-hold`); an algebraic word on a `hold` definition
    * (`unexpected-definition-attribute` — a hold function's calls are neither
    * reordered nor flattened). The engine re-checks all of these on the
@@ -5819,52 +5834,61 @@ export class Parser {
       algebraic?: readonly string[];
       specSpan?: [number, number];
       docTok?: Token;
-      /** The `bind`-marked parameters, taken by the caller right after ITS
-       * parameter list was parsed (`takeBindParams`). */
-      bind?: readonly { name: string; tok: Token }[];
+      /** The `bind`- and `hold`-marked parameters, taken by the caller right
+       * after ITS parameter list was parsed (`takeParamMarkers`). */
+      markers?: ParamMarkers;
     } = {}
   ): MathJsonExpression[] {
     const entries: MathJsonExpression[] = [];
     const flag = (key: string, s: number, e: number) =>
       entries.push(this.kvPair(key, this.wrap({ sym: 'True' }, s, e), s, e));
+    // `key: ["a", …]`, the names of the marked parameters `marked`.
+    const nameList = (
+      key: string,
+      marked: readonly { name: string; tok: Token }[]
+    ) => {
+      const first = marked[0].tok;
+      const last = marked[marked.length - 1].tok;
+      entries.push(
+        this.kvPair(
+          key,
+          this.wrap(
+            [
+              'List',
+              ...marked.map((b) =>
+                this.wrap({ str: b.name }, b.tok.start, b.tok.end)
+              ),
+            ] as MathJsonExpression[],
+            first.start,
+            last.end
+          ),
+          first.start,
+          last.end
+        )
+      );
+    };
 
-    let hold = holdTok !== undefined;
+    const heldParams = holdTok === undefined ? (extra.markers?.hold ?? []) : [];
+    const holdMark = holdTok ?? heldParams[0]?.tok;
+    let hold = holdMark !== undefined;
     if (hold && params.some(isLiteralParamNode)) {
       this.error(
         ['hold-literal-parameter', name],
-        holdTok!.start,
-        holdTok!.end
+        holdMark!.start,
+        holdMark!.end
       );
       hold = false;
     }
-    if (hold) flag('hold', holdTok!.start, holdTok!.end);
+    if (hold && holdTok !== undefined)
+      flag('hold', holdTok.start, holdTok.end);
+    else if (hold) nameList('hold', heldParams);
 
-    const bind = extra.bind ?? [];
+    const bind = extra.markers?.bind ?? [];
     if (bind.length > 0) {
       if (!hold) {
         const t = bind[0].tok;
         this.error(['bind-requires-hold', name], t.start, t.end);
-      } else {
-        const first = bind[0].tok;
-        const last = bind[bind.length - 1].tok;
-        entries.push(
-          this.kvPair(
-            'bind',
-            this.wrap(
-              [
-                'List',
-                ...bind.map((b) =>
-                  this.wrap({ str: b.name }, b.tok.start, b.tok.end)
-                ),
-              ] as MathJsonExpression[],
-              first.start,
-              last.end
-            ),
-            first.start,
-            last.end
-          )
-        );
-      }
+      } else nameList('bind', bind);
     }
 
     const algebraic = extra.algebraic ?? [];
@@ -6553,7 +6577,7 @@ export class Parser {
     );
     // Taken NOW, before the right-hand side is parsed (it may hold a nested
     // definition, which resets the shared field).
-    const bindParams = this.takeBindParams();
+    const markers = this.takeParamMarkers();
 
     // Optional effect specifier — supported here only WITH the arrow (the
     // lookahead does not claim `f(x) random = 5`).
@@ -6687,7 +6711,7 @@ export class Parser {
             specSpan:
               rawSpec !== null ? [rawSpec.start, rawSpec.end] : undefined,
             docTok: holdTok ?? nameTok,
-            bind: bindParams,
+            markers,
           }
         ),
       ] as MathJsonExpression[],
@@ -6942,7 +6966,7 @@ export class Parser {
   private parseParameterList(quantified?: boolean[]): MathJsonExpression[] {
     const open = this.advance(); // '('
     this.brackets.push(open);
-    this.pendingBindParams = [];
+    this.pendingParamMarkers = { bind: [], hold: [] };
 
     const params: MathJsonExpression[] = [];
     const defaults: PendingParameterDefault[] = [];
@@ -7015,19 +7039,24 @@ export class Parser {
         // (`hold mySum(body, bind i, n) = …`). `bind` is contextual: it is the
         // marker only when a plain symbol follows it inside a parameter list;
         // `f(bind)` and `f(bind: integer)` are ordinary parameters named
-        // `bind`. The marked names are handed to the enclosing definition
-        // through `pendingBindParams` (`takeBindParams`); a protocol member
+        // `bind`. `hold NAME` — a HELD parameter (`f(hold e, n) = …`): its
+        // argument is bound unevaluated, and the other arguments are
+        // evaluated. `hold` is contextual in the same way. The marked names
+        // are handed to the enclosing definition through
+        // `pendingParamMarkers` (`takeParamMarkers`); a protocol member
         // takes them too, to diagnose them — it has no attributes.
         let bound = false;
+        let held = false;
         if (
           tok.type === 'SYMBOL' &&
-          tok.text === 'bind' &&
+          (tok.text === 'bind' || tok.text === 'hold') &&
           (this.peek(1).type === 'SYMBOL' ||
             this.peek(1).type === 'VERBATIM_SYMBOL') &&
           !this.peek(1).precededByLinebreak
         ) {
-          this.advance(); // 'bind'
-          bound = true;
+          this.advance(); // 'bind' or 'hold'
+          if (tok.text === 'bind') bound = true;
+          else held = true;
         }
         const nameTok = this.current;
         if (nameTok.type !== 'SYMBOL' && nameTok.type !== 'VERBATIM_SYMBOL') {
@@ -7041,7 +7070,8 @@ export class Parser {
           nameTok.type === 'VERBATIM_SYMBOL'
             ? (nameTok.value ?? '')
             : nameTok.text;
-        if (bound) this.pendingBindParams.push({ name: pname, tok });
+        if (bound) this.pendingParamMarkers.bind.push({ name: pname, tok });
+        if (held) this.pendingParamMarkers.hold.push({ name: pname, tok });
         // The generated literal-parameter namespace is RESERVED: a
         // user-written parameter of that shape would be indistinguishable
         // from a generated one, and serialization/diagnostics would drop

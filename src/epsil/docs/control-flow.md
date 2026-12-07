@@ -359,13 +359,14 @@ hold unless(cond, body) = if !cond { body } else { nothing }
 unless(a > 5, random())
 ```
 
-`hold` applies to the **whole definition** — every parameter is held — and
-it maps to the engine's `lazy` operator flag: the definition is installed as
-a `lazy` operator, and `DefineFunction` carries it as the attribute
-`{hold: True}`. Three consequences:
+The `hold` prefix applies to the **whole definition** — every parameter is
+held — and it maps to the engine's `lazy` operator flag: the definition is
+installed as a `lazy` operator, and `DefineFunction` carries it as the
+attribute `{hold: True}`. To hold only some parameters, mark each of them
+instead ([Held parameters](#held-parameters)). For every hold function:
 
 - A hold function is **single-clause**: a literal parameter selects a clause
-  by an argument's *value*, which a hold function never has, so
+  by an argument's *value*, which a held argument does not have, so
   `hold f(0) = …` is refused (`hold-literal-parameter`), and a second clause
   of a hold function — hold or not — at a different parameter list is refused
   (`hold-single-clause`). Redefining the lone clause replaces it as usual.
@@ -437,9 +438,49 @@ total(3)
 // ➔ 14
 ```
 
+#### Held parameters {#held-parameters}
+
+To hold only some arguments, write `hold` before each parameter to hold,
+and no prefix:
+
+```epsil
+function plot(hold series, options: record{title: string?} = {}) {
+  [head(series), options.title]
+}
+let a = 3
+plot(a + 1, {title -> "Squares"})
+// ➔ [Add, "Squares"]
+```
+
+A parameter without the marker is an ordinary parameter. The call evaluates
+its argument once, before the body runs, in the order of the arguments, and
+checks it against the type of the parameter, as for a function without
+`hold`. An argument whose type is known before the run (a literal, a
+`const`, a `let` with a type) is checked before the program runs, and a
+variable whose value has the wrong type gives the same error when the call
+runs:
+
+```epsil
+plot(a + 1, {title -> 5})
+// ➔ the error incompatible-type, before the run:
+//   expected `record{title: string?}`, got `record{title: integer}`
+let o = {title -> 5}
+plot(a + 1, o)
+// ➔ the error incompatible-type, when the call runs
+```
+
+The held parameters follow the rules of this section, and the function is a
+hold function: it is single-clause and has no literal parameter. A `bind`
+parameter needs the prefix or at least one `hold` parameter. A `hold` marker
+on every parameter is the same as the prefix; with the prefix, a marker
+changes nothing. `DefineFunction` carries the names of the held parameters
+as the attribute `{hold: ["series"]}`.
+
 `hold` is a contextual keyword, like `type`: it claims a statement only as
-the prefix of a function definition, and stays a legal identifier everywhere
-else (`let hold = 5`, `hold(2)`). Function literals have no hold form.
+the prefix of a function definition, and a parameter only when a name follows
+it (`f(hold e)`; `f(hold)` has a parameter named `hold`). It stays a legal
+identifier everywhere else (`let hold = 5`, `hold(2)`). Function literals
+have no hold form.
 
 ### Bound-variable parameters: `bind`
 
@@ -461,9 +502,12 @@ sum runs over the caller's `k`. The call declares that symbol in its own
 scope, exactly as `sum` does with its index: a `let k = 5` outside the call
 does not leak in, and `mySum(k * j, j, 3)` with `k = 5` is `30`. `bind` is
 contextual (`f(bind) = …` declares an ordinary parameter named `bind`) and
-requires `hold` (`bind-requires-hold`): a bound variable can only be received
-unevaluated. Every parameter of the function is held; `bind` says which of
-them names a variable.
+requires the `hold` prefix or a `hold` parameter (`bind-requires-hold`): a
+bound variable can only be received unevaluated. A `bind` parameter is held;
+`bind` says that it names a variable. In a function with `hold` parameters,
+the other parameters are evaluated
+(`function mySum(hold body, bind i, n) { … }` evaluates `n` before the body
+runs).
 
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it

@@ -66,6 +66,7 @@ function g(n) {           // function definition, block style
 }
 hold h(e) = head(e)       // hold: arguments arrive UNEVALUATED (h(x + 1) ➔ Add)
 hold mySum(body, bind i, n) = sum(body, (i, 1, n))  // bind: a bound-variable slot; mySum(k^2, k, 3) ➔ 14
+p(hold e, n) = [head(e), n]  // hold marker: only e is held, n is evaluated and type-checked; p(x + 1, 1 + 1) ➔ [Add, 2]
 function op(a, b) commutative associative -> number { a + b }  // algebraic words in the specifier slot
 /// A doc comment right before a definition is its description (About, hover)
 let parity = "even" if x % 2 == 0 else "odd"  // conditional expression; if is also an expression: if c { a } else { b }
@@ -421,8 +422,9 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   — except for a `hold` function (`hold f(e) = …`), which receives the
   expression as written and evaluates it wherever the body reads it
   (call-by-name: `hold twice(e) = e + e` evaluates `e` twice; `let v = e`
-  once). Every parameter of a hold function is held; there is no
-  per-parameter form.
+  once). The prefix holds every parameter; a `hold` marker on a parameter
+  (`f(hold e, n) = …`) holds only that one, and the other arguments are
+  evaluated and type-checked as in an ordinary function.
 - **Binder variables stay symbolic**: `D(expr, x)` and `integrate(expr, x)`
   treat `x` symbolically even if `x` has an assigned value; the *result*
   then evaluates with the value. So `let x = 2` followed by

@@ -57,6 +57,7 @@ import {
   BOUND_ROLE,
   CLAUSE_ROLE,
   everyOperand,
+  HELD_ROLE,
   operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
@@ -4584,51 +4585,85 @@ function isConstantDeclare(op: Expression): boolean {
         );
 }
 
-/** True when the `DefineFunction` statement `op` defines a hold function:
- * its attributes dictionary has `hold: True`. Read structurally, without
- * canonicalizing the dictionary. */
-function isHoldDefinition(op: Expression): boolean {
-  if (!isFunction(op, 'DefineFunction')) return false;
+/** The entry `key` of the attributes dictionary of the `DefineFunction`
+ * statement `op`, read structurally, without canonicalizing the dictionary. */
+function definitionAttribute(
+  op: Expression,
+  key: string
+): Expression | undefined {
+  if (!isFunction(op, 'DefineFunction')) return undefined;
   const attributes = op.ops[2];
-  const isTrue = (x: Expression | undefined): boolean =>
-    x !== undefined && (isString(x) ? x.string : sym(x)) === 'True';
-  return isDictionary(attributes)
-    ? isTrue(attributes.get('hold'))
-    : isFunction(attributes, 'Dictionary') &&
-        attributes.ops.some(
-          (pair) =>
-            isFunction(pair, 'KeyValuePair') &&
-            (isString(pair.op1) ? pair.op1.string : sym(pair.op1)) === 'hold' &&
-            isTrue(pair.op2)
-        );
+  if (isDictionary(attributes)) return attributes.get(key);
+  if (!isFunction(attributes, 'Dictionary')) return undefined;
+  const pair = attributes.ops.find(
+    (p) =>
+      isFunction(p, 'KeyValuePair') &&
+      (isString(p.op1) ? p.op1.string : sym(p.op1)) === key
+  );
+  return isFunction(pair) ? pair.op2 : undefined;
+}
+
+/** The names in the attribute `entry`: a list of names, or one name. A
+ * `True` or `False` flag is not a name. */
+function attributeNames(entry: Expression | undefined): string[] {
+  return (isFunction(entry, 'List') ? entry.ops : entry ? [entry] : [])
+    .map((x) => (isString(x) ? x.string : sym(x)))
+    .filter(
+      (x): x is string => x !== undefined && x !== 'True' && x !== 'False'
+    );
+}
+
+/** Whether the attribute `entry` is the flag `True`. */
+function isTrueAttribute(entry: Expression | undefined): boolean {
+  return (
+    entry !== undefined &&
+    (isString(entry) ? entry.string : sym(entry)) === 'True'
+  );
+}
+
+/** True when the `DefineFunction` statement `op` defines a hold function:
+ * its attributes dictionary has `hold: True`, or a list of held parameters
+ * (`f(hold e, n)`). */
+function isHoldDefinition(op: Expression): boolean {
+  const hold = definitionAttribute(op, 'hold');
+  return isTrueAttribute(hold) || attributeNames(hold).length > 0;
 }
 
 /** Declare in the current scope the operator definition that the hold
- * function statement `op` installs, before any statement is canonicalized:
- * a `lazy` definition, with the role `bound` at each `bind` parameter. */
+ * function statement `op` installs, before any statement is canonicalized,
+ * as `installClauseList()` (`multi-clause.ts`) installs it: with `hold: True`
+ * or every parameter held, a `lazy` definition with the role `bound` at each
+ * `bind` parameter; with only some parameters held, a definition that is not
+ * lazy, with the role `bound` at a `bind` parameter, `held` at a held one and
+ * `value` at the others. */
 function reserveHoldDefinition(ce: ComputeEngine, op: Expression): void {
   if (!isFunction(op, 'DefineFunction')) return;
   const name = sym(op.op1);
   const literal = op.ops[1];
   if (name === undefined || !isFunction(literal, 'Function')) return;
-  const attributes = op.ops[2];
-  const pair = isFunction(attributes, 'Dictionary')
-    ? attributes.ops.find(
-        (p) =>
-          isFunction(p, 'KeyValuePair') &&
-          (isString(p.op1) ? p.op1.string : sym(p.op1)) === 'bind'
-      )
-    : undefined;
-  const entry = isDictionary(attributes)
-    ? attributes.get('bind')
-    : isFunction(pair)
-      ? pair.op2
-      : undefined;
-  const bind = (isFunction(entry, 'List') ? entry.ops : entry ? [entry] : [])
-    .map((x) => (isString(x) ? x.string : sym(x)))
-    .filter((x): x is string => x !== undefined);
+  const bind = attributeNames(definitionAttribute(op, 'bind'));
+  const holdEntry = definitionAttribute(op, 'hold');
   const params = literal.ops.slice(1).map(functionLiteralParameterName);
   const positions = bind.map((b) => params.indexOf(b)).filter((i) => i >= 0);
+  const heldNames = new Set([...attributeNames(holdEntry), ...bind]);
+  const partial =
+    !isTrueAttribute(holdEntry) &&
+    params.some((p) => p === undefined || !heldNames.has(p));
+  if (partial) {
+    const roles = params.map((p, i) =>
+      positions.includes(i)
+        ? BOUND_ROLE
+        : p !== undefined && heldNames.has(p)
+          ? HELD_ROLE
+          : VALUE_ROLE
+    );
+    ce.declare(name, {
+      lazy: false,
+      signature: 'function',
+      operands: () => roles,
+    });
+    return;
+  }
   const roles = Array.from(
     { length: Math.max(-1, ...positions) + 1 },
     (_, i) => (positions.includes(i) ? BOUND_ROLE : RAW_ROLE)

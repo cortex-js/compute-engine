@@ -323,6 +323,7 @@ import {
   isGenericTarget,
   noteCanonInstallSkipped,
   loosenForClauseDefinition,
+  multiClauseState,
   type ClauseAttributes,
 } from '../multi-clause.js';
 import {
@@ -5809,8 +5810,9 @@ function declareConformanceStatement(
  * `multi-clause.ts` for what each one means). Booleans are read in both
  * dictionary encodings, exactly as `DeclareType` reads its `alias` attribute:
  * the `{dict: …}` shorthand boxes an unquoted `True` as a STRING, the
- * operator `Dictionary` encoding as the SYMBOL. `bind` is a list of parameter
- * names (strings or symbols); `description` is a string.
+ * operator `Dictionary` encoding as the SYMBOL. `hold` is `True` or a list of
+ * parameter names, `bind` a list of parameter names (strings or symbols);
+ * `description` is a string.
  */
 function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
   if (attrs === undefined) return {};
@@ -5820,8 +5822,24 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
     const v = dict.get(key);
     return v !== undefined && (isString(v) ? v.string : sym(v)) === 'True';
   };
+  const names = (key: string): string[] | undefined => {
+    const v = dict.get(key);
+    if (v === undefined) return undefined;
+    const items = isFunction(v, 'List') ? v.ops : [v];
+    // A `True` or `False` flag is not a name: `{hold: False}` holds nothing.
+    const result = items
+      .map((x) => (isString(x) ? x.string : sym(x)))
+      .filter(
+        (x): x is string => x !== undefined && x !== 'True' && x !== 'False'
+      );
+    return result.length > 0 ? result : undefined;
+  };
   const out: ClauseAttributes = {};
   if (flag('hold')) out.hold = true;
+  else {
+    const held = names('hold');
+    if (held !== undefined) out.hold = held;
+  }
   for (const f of [
     'commutative',
     'associative',
@@ -5829,14 +5847,8 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
     'involution',
   ] as const)
     if (flag(f)) out[f] = true;
-  const bind = dict.get('bind');
-  if (bind !== undefined) {
-    const items = isFunction(bind, 'List') ? bind.ops : [bind];
-    const names = items
-      .map((x) => (isString(x) ? x.string : sym(x)))
-      .filter((x): x is string => x !== undefined);
-    if (names.length > 0) out.bind = names;
-  }
+  const bind = names('bind');
+  if (bind !== undefined) out.bind = bind;
   const description = dict.get('description');
   if (description !== undefined && isString(description))
     out.description = description.string;
@@ -7287,15 +7299,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             // ≥2 clauses by construction (§4.2): a single clause installs
             // as an ordinary function and has no clause listing — EXCEPT a
             // `hold` function, which always lives in clause storage as its
-            // lone clause (see `FunctionClause.hold`, multi-clause.ts).
+            // lone clause (see `FunctionClause.hold`, multi-clause.ts), also
+            // when it holds only some parameters.
             const fnDef = ce.lookupDefinition(x.symbol);
             if (
               clauses.length === 1 &&
-              fnDef !== undefined &&
-              isOperatorDef(fnDef) &&
-              fnDef.operator.lazy === true
+              multiClauseState(fnDef)?.clauses[0]?.hold === true
             )
-              add('kind', 'hold function (arguments are bound unevaluated)');
+              add(
+                'kind',
+                isOperatorDef(fnDef) && fnDef.operator.lazy === true
+                  ? 'hold function (arguments are bound unevaluated)'
+                  : 'hold function (held arguments are bound unevaluated)'
+              );
             else
               add('kind', `multi-clause function (${clauses.length} clauses)`);
             add(
