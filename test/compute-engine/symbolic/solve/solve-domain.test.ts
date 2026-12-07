@@ -1531,16 +1531,21 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     ).toEqual([-4, 4]);
   });
 
-  test('a bound that is not decided at a root gives no answer', () => {
-    // x^2 = a → {±√a}. With `x > 0` the filter tests `√a < 0` and
-    // `-√a < 0` (the stored form of `x > 0` is `-x < 0`). Neither is decided
-    // even with `a > 0` (CE-2559). A root that is not decided is neither
-    // kept (`-√a` is never positive) nor removed (`√a` can be a solution):
-    // there is no answer.
+  test('CE-2559: with a > 0, the bound x > 0 is decided at each root', () => {
+    // x^2 = a → {±√a}. With `x > 0` the filter tests `-√a < 0` and
+    // `√a < 0` (the stored form of `x > 0` is `-x < 0`). With `a > 0`, the
+    // sign of `√a` decides both: `√a` is kept and `-√a` is removed.
     const e = new ComputeEngine();
     e.assume(e.parse('a > 0'));
     e.assume(e.parse('x > 0'));
-    expect(e.parse('x^2 = a').solve('x')).toBeNull();
+    expect(e.parse('x^2 = a').solve('x')!.map(String)).toEqual(['sqrt(a)']);
+  });
+
+  test('CE-2559: with a > 0, the bound x < 0 keeps -√a', () => {
+    const e = new ComputeEngine();
+    e.assume(e.parse('a > 0'));
+    e.assume(e.parse('x < 0'));
+    expect(e.parse('x^2 = a').solve('x')!.map(String)).toEqual(['-sqrt(a)']);
   });
 
   test('CE-2551: with x > 0, -√a is not a solution of x^2 = a', () => {

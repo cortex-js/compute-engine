@@ -110,6 +110,14 @@
 
 ### Resolved Issues
 
+- **An expression of known sign is ordered against zero in each order**
+  (CE-2559). With `a > 0` assumed, `["Less", ["Sqrt", "a"], 0]` stayed
+  unevaluated, although `["Less", 0, ["Sqrt", "a"]]` gave `True`. It now gives
+  `False`, and `["Less", ["Negate", ["Sqrt", "a"]], 0]` gives `True`.
+  `["Less", ["Abs", "y"], 0]` now gives `False` too. With
+  `a > 0` and `x > 0` assumed, `ce.parse('x^2 = a').solve('x')` now gives
+  `[sqrt(a)]`, not `null`.
+
 - **An assumption on the unknown no longer keeps a root that can violate it**
   (CE-2551). With `x > 0` assumed, `ce.parse('x^2 = a').solve('x')` gave
   `[sqrt(a), -sqrt(a)]`, and `-sqrt(a)` is never positive. A root is kept only
