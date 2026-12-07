@@ -389,8 +389,8 @@ g()   // ➔ 4
 ```
 
 - An argument cannot read a variable of the calling function in the operand
-  of `Expand`, `Simplify`, `Together`, `N` or another operator that holds
-  its operands: the call cannot replace the variable with its value there,
+  of `Expand`, `Simplify`, `Together`, `ReplaceAll` or another operator that
+  holds its operands: the call cannot replace the variable with its value there,
   and the body would get the name of the variable. Such a call is the error
   `held-argument-reads-caller-local`, also when the body does not read the
   parameter. Evaluate the expression into a local first, as `g` does below,
@@ -406,6 +406,17 @@ g(2)   // ➔ 2x^2 + 4x + 2
 hold scaled(e, a) = Expand(a * e)
 function h(p) { scaled((x + 1)^2, p) }
 h(2)   // ➔ 2x^2 + 4x + 2
+```
+
+- A call of a hold function in the argument of another one gives the value
+  of the same call alone: its arguments are bound in the calling function
+  too, except a `bind` argument, which the hold function binds. The rule
+  above applies at each level.
+
+```epsil
+hold id(e) = e
+function f(p) { id(id(Numerator(p / x))) }
+f(2)   // ➔ 2, as id(Numerator(p / x))
 ```
 
 A hold function statement in a function body or a block defines a hold

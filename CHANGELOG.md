@@ -12,6 +12,15 @@
   The hole now ends before the last `"` of the line, and the fixit inserts the
   `)` when the brackets inside the hole are balanced.
 
+- **Epsil: a call of a hold function in the argument of another hold function
+  gives the value of the same call alone** (CE-2545). With `hold id(e) = e`,
+  `function f(p) { id(id(Numerator(p/x))) }; f(2)` gave the error
+  `held-argument-reads-caller-local` and is `2`, as `id(Numerator(p/x))`. The
+  same holds for `Head`, `N`, `Evaluate`, `Residue` and `TrigReduce` in the
+  argument. A variable of the calling function in the operand of `Expand`,
+  `Simplify` or another operator that holds its operands is still that error,
+  in a nested call as in a single one.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes

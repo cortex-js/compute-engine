@@ -722,6 +722,28 @@ describe('hold: a caller local in a nested held call', () => {
     expect(ce.box(['h', t]).evaluate().json).toBe('Tuple');
   });
 
+  test('a held operand in a clause does not read the index of a later clause', () => {
+    const { value } = fresh();
+    const plain = value(
+      'hold id(e) = e; function f(ys) { [x for x in id(ys), ys in [1]] }; f([4, 5])'
+    );
+    expect(JSON.stringify(plain)).not.toContain('"ys"]');
+    expect(
+      value(
+        'hold id(e) = e; function f(ys) { id([x for x in id(ys), ys in [1]]) }; f([4, 5])'
+      )
+    ).toEqual(plain);
+  });
+
+  test('nested hold calls that share their raw operands are bound once per node', () => {
+    const { ce, value } = fresh();
+    value('hold h(e) = head(e); hold pair(a, b) = Tuple(a, b)');
+    let t = ce.box(['Add', 'x', 1], { form: 'raw' });
+    for (let i = 0; i < 40; i++)
+      t = ce.function('pair', [t, t], { form: 'raw' });
+    expect(ce.box(['h', t]).evaluate().json).toBe('pair');
+  });
+
   test('a local function in call position', () => {
     const { value } = fresh();
     expect(
@@ -1721,9 +1743,10 @@ describe('hold: a held argument that calls a hold function', () => {
   });
 });
 
-// CE-2521: a caller local below a node that is not a read node (the operand
-// of `Expand`, a lazy operator that the read lists do not hold) would stay a
-// name in the callee. The call is an error that names the local.
+// CE-2521: a caller local below a node that is not canonical (the operand of
+// `Expand`, of another lazy operator of the library) would stay a name in the
+// callee. The call is an error that names the local, in a single call and in
+// a nested one.
 describe('hold: a caller local below a node that is not a read', () => {
   const ERR = (name: string) => [
     'Error',
@@ -1748,16 +1771,39 @@ describe('hold: a caller local below a node that is not a read', () => {
         ERR('p')
       );
     }
-    for (const body of [
-      'Numerator(p/x)',
-      'N(p*Pi)',
-      'Evaluate(p*x)',
-      'Residue(p/x, x, 0)',
-      'TrigReduce(p*Sin(x)^2)',
-    ])
-      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
-        ERR('p')
+    // CE-2545: a lazy operator whose canonical form makes its operand
+    // canonical gives in a nested call the value of the single call.
+    for (const [body, expected] of [
+      ['Head(p + x)', 'Add'],
+      ['Numerator(p/x)', 2],
+      ['N(p*Pi)', { num: '6.283185307179586476925286' }],
+      ['Evaluate(p*x)', ['Multiply', 2, 'x']],
+      ['Residue(p/x, x, 0)', 2],
+      [
+        'TrigReduce(p*Sin(x)^2)',
+        ['Add', ['Negate', ['Cos', ['Multiply', 2, 'x']]], 1],
+      ],
+    ] as const) {
+      expect(value(`${H}function f(p) { id(${body}) }; f(2)`)).toEqual(
+        expected
       );
+      expect(value(`${H}function f(p) { id(id(${body})) }; f(2)`)).toEqual(
+        expected
+      );
+    }
+    // In a value of a dictionary.
+    expect(
+      value(`${H}function f(p) { id(id({"a" -> id(Numerator(p/x))})) }; f(2)`)
+    ).toEqual({ dict: { a: 2 } });
+    for (const arg of ['{"a" -> Expand(p*x)}', 'id({"a" -> Expand(p*x)})'])
+      expect(value(`${H}function f(p) { id(${arg}) }; f(2)`)).toEqual(ERR('p'));
+    // At every depth, and for a `let` local of a block of the caller.
+    expect(
+      value(`${H}function f(p) { id(id(id(Numerator(p/x)))) }; f(2)`)
+    ).toBe(2);
+    expect(
+      value(`${H}function f() { let q = 3; id(id(Head(q + x))) }; f()`)
+    ).toBe('Add');
     expect(
       value(`${H}function f() { let q = 2; id(Expand(q*(x+1))) }; f()`)
     ).toEqual(ERR('q'));
