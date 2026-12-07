@@ -2919,7 +2919,7 @@ function errorValueDiagnostic(
   const description = describeError(error.json);
   const diagnostic = makeDiagnostic(
     cancellation !== undefined
-      ? ['evaluation-canceled', cancellation, error.toString()]
+      ? ['evaluation-canceled', cancellation, description]
       : // `%2` (the frame chain) is `''` when the error was raised in
         // place, so `%3` — the machine-readable engine error code,
         // which keys extended docs (`epsil doc <code>`) — has a

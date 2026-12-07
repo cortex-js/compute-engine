@@ -6,6 +6,17 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The messages of a `CancellationError` that name only the limit
+ * (`common/interruptible.ts`, `engine-runtime-state.ts`): an
+ * `evaluation-canceled` diagnostic with one of them gets the sentence of its
+ * cause. */
+const CANCELLATION_LABELS = new Set([
+  'Operation canceled',
+  'Recursion limit exceeded',
+  'Timeout exceeded',
+  'Step budget exhausted',
+]);
+
 /** The text of a `static-type-error` or a `runtime-error` from the arguments
  * of its message: the description without the site when the message has one
  * (`args[3]`), with a capital. A message that the program wrote
@@ -192,8 +203,29 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       // in the source. `args[3]` is the description without the site, when
       // the range is the site.
       return described(args);
-    case 'evaluation-canceled':
-      return `Evaluation canceled (${args[0]}): ${args[1]}`;
+    case 'evaluation-canceled': {
+      // `args[1]` is the description of the error value. A description that
+      // says more than the name of the limit (the value of the limit, the
+      // operator, the option that sets it) is the text. Otherwise the text
+      // is the sentence of the cause (`args[0]`).
+      const detail = String(args[1] ?? '');
+      if (detail !== '' && !CANCELLATION_LABELS.has(detail))
+        return capitalized(detail);
+      switch (args[0]) {
+        case 'recursion-depth-exceeded':
+          return 'Recursion limit exceeded: a function calls itself without end, or deeper than the recursion limit allows';
+        case 'iteration-limit-exceeded':
+          return 'Iteration limit exceeded: a loop ran more times than the iteration limit allows, possibly without end';
+        case 'timeout':
+          return 'Time limit exceeded: the program stopped';
+        case 'step-budget':
+          return 'Step budget exceeded: the program stopped';
+        case 'allocation-limit':
+          return 'Allocation limit exceeded: the program made more elements than the limit allows, and stopped';
+        default:
+          return 'Evaluation canceled';
+      }
+    }
     case 'host-pragma-disabled':
       return `\`${args[0]}\` is turned off here: it reads information about this computer`;
     case 'closing-bracket-expected':

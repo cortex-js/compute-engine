@@ -43,6 +43,12 @@
 
 ### Behavior Changes
 
+- **Epsil: `message[2]` of an `evaluation-canceled` diagnostic is the
+  description of the error value** (CE-2522), as `message[1]` of a
+  `runtime-error` is: `'Recursion limit exceeded'`, not the error in Epsil
+  syntax, `Error("Recursion limit exceeded", "recursion-depth-exceeded")`. The
+  cause stays in `message[1]`.
+
 - **Epsil: three parse errors name what is missing** (CE-2466). They gave
   `symbol-expected` ("Expected a name") where a name was not what was missing:
   - a destructuring pattern with fewer than two elements, `let (a) = (1, 2)` or
@@ -65,6 +71,18 @@
   of all its values (`let opts: dictionary<number | string> = …`).
 
 ### Resolved Issues
+
+- **Epsil: a statement that a limit stops gives a sentence, not the internal
+  form of the error** (CE-2522). For `function f(n) { f(n + 1) + 1 }` then
+  `let r = f(1)`, the `evaluation-canceled` diagnostic read
+  `Evaluation canceled (recursion-depth-exceeded): Error("Recursion limit exceeded", "recursion-depth-exceeded")`.
+  It now reads "Recursion limit exceeded: a function calls itself without end,
+  or deeper than the recursion limit allows". The iteration limit, the time
+  limit and the step budget have a sentence of their own too. When the engine
+  gives more detail (the value of the limit, the operator, the option that
+  sets it), the text is that detail:
+  "Compiled code ran more than 10 `Loop` passes in one call, the limit that
+  the `iterationBudget` option sets".
 
 - **An index whose body starts with `\ldots` reads as an index again inside an
   open interval written with reversed brackets** (CE-2540).

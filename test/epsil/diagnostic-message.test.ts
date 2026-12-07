@@ -122,6 +122,59 @@ describe('epsilDiagnosticMessage', () => {
     ]);
   });
 
+  test('a limit that stops a statement is a sentence, not the error value (CE-2522)', () => {
+    const recursion = executeEpsil(
+      new ComputeEngine(),
+      'function f(n) { f(n + 1) + 1 }\nlet r = f(1)\n1'
+    ).diagnostics;
+    // The cause stays in `message[1]` for a host; `message[2]` is the
+    // description of the error value, as for a `runtime-error`.
+    expect(recursion.map((d) => d.message)).toEqual([
+      [
+        'evaluation-canceled',
+        'recursion-depth-exceeded',
+        'Recursion limit exceeded',
+      ],
+    ]);
+    expect(recursion.map(epsilDiagnosticMessage)).toEqual([
+      'Recursion limit exceeded: a function calls itself without end, or deeper than the recursion limit allows',
+    ]);
+
+    const ce = new ComputeEngine();
+    ce.iterationLimit = 100;
+    expect(
+      executeEpsil(
+        ce,
+        'let c = 0\nwhile c >= 0 { c = c + 1 }\n1'
+      ).diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual([
+      'Iteration limit exceeded: a loop ran more times than the iteration limit allows, possibly without end',
+    ]);
+
+    // A time limit ends the program. A span of 0 ms has expired when it
+    // starts, so the result does not depend on the speed of the machine.
+    const timed = new ComputeEngine();
+    expect(
+      timed
+        .withTimeLimit({ ms: 0, label: 'test:ce-2522' }, () =>
+          executeEpsil(timed, 'x = 1\ny = 2\nz = 3')
+        )
+        .diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual(['Time limit exceeded: the program stopped']);
+
+    // A description that says more than the name of the limit is the text:
+    // here it names the option that sets the limit.
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let k = 0\nfor i in 1..1000 { k += i }\nlet after = 1\nafter',
+        { mode: 'compile', iterationBudget: 10 }
+      ).diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual([
+      'Compiled code ran more than 10 `Loop` passes in one call, the limit that the `iterationBudget` option sets',
+    ]);
+  });
+
   test('`xs.push(e)`: the run does not report the call a second time', () => {
     const { diagnostics } = executeEpsil(
       new ComputeEngine(),
