@@ -73,6 +73,13 @@
   `Simplify` or another operator that holds its operands is still that error,
   in a nested call as in a single one.
 
+- **With the integration rules loaded, the antiderivative of
+  `√(a + a sech(c + d x))` has a value where `c + d x = 0`** (CE-2455). For
+  `∫√(1 + sech(x)) dx` it had the factor
+  `√(cosh(x) − 1)/√(cosh(x)² − 1)`, which is `0/0` at `x = 0`, so its value
+  there was `NaN`; it is now `0`, with the factor reduced to
+  `1/√(cosh(x) + 1)`.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes

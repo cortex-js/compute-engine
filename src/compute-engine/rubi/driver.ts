@@ -2044,8 +2044,16 @@ export class RubiDriver {
     try {
       const cands = algebraicHyperbolicSubstitutions(ce, integrand, variable);
       for (const { g, back, signArg } of cands) {
-        const G = this.intRec(recanonicalize(ce, g), variable, depth + 1);
-        if (G === null || G.has('Integrate')) continue;
+        const G0 = this.intRec(recanonicalize(ce, g), variable, depth + 1);
+        if (G0 === null || G0.has('Integrate')) continue;
+        // On the `u = Cosh[v] ≥ 1` candidate, when `G0` has no value at
+        // `u = 1`, split `√(u²−1)` so that a quotient such as
+        // `√(u−1)/√(u²−1)` cancels and `G` has a value there. A `G0` with a
+        // value at `u = 1` keeps its form.
+        const G =
+          signArg === undefined || exactValueAtOne(G0, variable) !== null
+            ? G0
+            : splitSqrtOfSquareMinusOne(ce, G0, variable);
         // An integrand even in `v` under `u = Cosh[v]`: `G(Cosh[v])` is even
         // too, so take `Sign[v]·(G(Cosh[v]) − G(1))`, an antiderivative on
         // both sides of `v = 0` (see `algebraicHyperbolicSubstitutions`).
@@ -2366,6 +2374,43 @@ function freeParameters(exprs: Expression[], variable: string): string[] {
   return names;
 }
 
+/** `G` with each `√(u²−1)` replaced by `√(u−1)·√(u+1)`, where `u` is
+ * `variable`, and each quotient rebuilt with `.div()`, which cancels a factor
+ * common to its numerator and denominator. The two forms are equal for
+ * `u ≥ 1`, which holds on the R29 `u = Cosh[v]` substitution. The answer of
+ * the bundled rules for `∫√(a + a/u)/√(u²−1) du` has the factor
+ * `√(u−1)/√(u²−1)`, which is `0/0` at `u = 1`; the rewrite reduces it to
+ * `1/√(u+1)`. */
+function splitSqrtOfSquareMinusOne(
+  ce: ComputeEngine,
+  G: Expression,
+  variable: string
+): Expression {
+  const isSquareMinusOne = (e: Expression): boolean => {
+    const c = polyCoeffsX(e, variable);
+    return (
+      c !== null &&
+      c.length === 3 &&
+      c[0].isSame(-1) &&
+      c[1].isSame(0) &&
+      c[2].isSame(1)
+    );
+  };
+  const u = ce.symbol(variable);
+  const walk = (e: Expression): Expression => {
+    if (!e.ops || !e.has(variable)) return e;
+    if (e.operator === 'Sqrt' && isSquareMinusOne(e.ops[0]))
+      return ce.function('Multiply', [
+        ce.function('Sqrt', [u.sub(ce.One)]),
+        ce.function('Sqrt', [u.add(ce.One)]),
+      ]);
+    const ops = e.ops.map(walk);
+    if (e.operator === 'Divide' && ops.length === 2) return ops[0].div(ops[1]);
+    return ce.function(e.operator, ops);
+  };
+  return walk(G);
+}
+
 /** The value at `variable = 1` of the antiderivative `G` of the R29 `u =
  * Cosh[v]` substitution, which `algebraicHyperbolicSub` subtracts to make
  * `Sign[v]·(G(Cosh[v]) − G(1))` continuous at `v = 0`. It is `G` with 1 for
@@ -2378,35 +2423,57 @@ function valueAtOne(
   G: Expression,
   variable: string
 ): Expression | null {
-  const names = freeParameters([G], variable);
-  const assignments = [0.41, 1.31, 0.73].map((seed) => {
-    const sub: Record<string, number> = {};
-    names.forEach((name, i) => (sub[name] = seed + 0.53 * i));
-    return sub;
-  });
-  const finiteAt = (
-    e: Expression,
-    sub: Record<string, number>
-  ): number | null => {
-    const v = e.subs(sub).N();
-    if (!isNumber(v)) return null;
-    const re = v.re;
-    const im = v.im ?? 0;
-    if (typeof re !== 'number' || !Number.isFinite(re) || !Number.isFinite(im))
-      return null;
-    return Math.hypot(re, im);
-  };
-  const exact = G.subs({ [variable]: 1 });
-  if (assignments.every((sub) => finiteAt(exact, sub) !== null)) return exact;
+  const exact = exactValueAtOne(G, variable);
+  if (exact !== null) return exact;
   const near = G.subs({ [variable]: 1 + 1e-12 });
   if (
-    assignments.every((sub) => {
-      const m = finiteAt(near, sub);
+    sampleAssignments(G, variable).every((sub) => {
+      const m = finiteMagnitude(near, sub);
       return m !== null && m < 1e-4;
     })
   )
     return ce.Zero;
   return null;
+}
+
+/** `G` with 1 for `variable` when that has a finite value for each sample
+ * assignment of the parameters, otherwise null. */
+function exactValueAtOne(G: Expression, variable: string): Expression | null {
+  const exact = G.subs({ [variable]: 1 });
+  return sampleAssignments(G, variable).every(
+    (sub) => finiteMagnitude(exact, sub) !== null
+  )
+    ? exact
+    : null;
+}
+
+/** Three sample assignments of the free parameters of `G` (every symbol
+ * other than `variable`), each parameter a distinct value. */
+function sampleAssignments(
+  G: Expression,
+  variable: string
+): Record<string, number>[] {
+  const names = freeParameters([G], variable);
+  return [0.41, 1.31, 0.73].map((seed) => {
+    const sub: Record<string, number> = {};
+    names.forEach((name, i) => (sub[name] = seed + 0.53 * i));
+    return sub;
+  });
+}
+
+/** The magnitude of the numeric value of `e` under `sub`, or null when that
+ * value is not a finite number. */
+function finiteMagnitude(
+  e: Expression,
+  sub: Record<string, number>
+): number | null {
+  const v = e.subs(sub).N();
+  if (!isNumber(v)) return null;
+  const re = v.re;
+  const im = v.im ?? 0;
+  if (typeof re !== 'number' || !Number.isFinite(re) || !Number.isFinite(im))
+    return null;
+  return Math.hypot(re, im);
 }
 
 /** Numeric self-check of the fallbacks: verify D(F) ≈ integrand by CENTRAL
