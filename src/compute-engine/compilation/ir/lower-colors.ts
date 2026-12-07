@@ -663,7 +663,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
         k !== 'alpha' && !SRGB_FIELDS.includes(k) && !OKLCH_FIELDS.includes(k)
     );
     if (unknown !== undefined)
-      decline(e, `\`ColorUpdate\` of the key \`${unknown}\`, which is not a channel`);
+      decline(
+        e,
+        `\`ColorUpdate\` of the key \`${unknown}\`, which is not a channel`
+      );
     const srgbKeys = keys.some((k) => SRGB_FIELDS.includes(k));
     const lchKeys = keys.some((k) => OKLCH_FIELDS.includes(k));
     if (srgbKeys && lchKeys)
@@ -755,7 +758,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
     }
     if (i >= 0) return srgbField(e, c, i);
     if (j >= 0) return lchField(e, c, j);
-    decline(e, `the field ${name === undefined ? '(not a string literal)' : `\`${name}\``} of a colour`);
+    decline(
+      e,
+      `the field ${name === undefined ? '(not a string literal)' : `\`${name}\``} of a colour`
+    );
   };
 
   const operator = (e: Fn): V => {
@@ -778,7 +784,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
           e.nops === 1 && isString(e.ops[0]) ? e.ops[0].string : undefined;
         const x = s === undefined ? undefined : colorStringToExpr(e.engine, s);
         if (x === undefined || !isFunction(x))
-          decline(e, '`Color` of an operand that is not a literal colour string');
+          decline(
+            e,
+            '`Color` of an operand that is not a literal colour string'
+          );
         return operator(x as Fn);
       }
       case 'ColorMatches': {
@@ -890,7 +899,8 @@ export function colorLowering(cx: Lowering): ColorLowering {
           );
           return make(e, 'rgb', [x, x, x, one()]);
         }
-        if (e.nops !== 3) decline(e, `\`ContrastingColor\` of ${e.nops} operands`);
+        if (e.nops !== 3)
+          decline(e, `\`ContrastingColor\` of ${e.nops} operands`);
         let [p, q] = [operand(e, e.ops[1]), operand(e, e.ops[2])];
         // The candidate of the larger absolute contrast against the
         // background, the first at a tie, as it is.
@@ -990,7 +1000,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
         return runtime(e, 'colormap', [b.constant(k, 'integer'), cx.value(t)!]);
       }
     }
-    decline(e, `the operator \`${e.operator}\` is not supported by the compiler`);
+    decline(
+      e,
+      `the operator \`${e.operator}\` is not supported by the compiler`
+    );
   };
 
   /** The colour `v` in OKLCh. */

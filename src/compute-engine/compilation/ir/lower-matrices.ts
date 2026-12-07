@@ -269,7 +269,10 @@ export function matrixLowering(
   const exponent = (e: Fn): V => {
     const x = e.ops[1];
     if (isNumber(x) && Math.abs(x.re) > MAX_MATRIX_POWER_EXPONENT)
-      decline(e, '`MatrixPower` by an exponent past the cap of the interpreter');
+      decline(
+        e,
+        '`MatrixPower` by an exponent past the cap of the interpreter'
+      );
     const p = cx.scalar(e.ops[1]);
     if (type(p).lane !== 'integer')
       decline(e, '`MatrixPower` by an exponent that is not an integer');

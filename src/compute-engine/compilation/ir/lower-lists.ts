@@ -455,7 +455,8 @@ export function listLowering(cx: Lowering) {
       if (scalars) return l;
       decline(e, 'a scalar where a list is required');
     }
-    if (e.nops < 2 || e.nops > 3) decline(e, `a \`Range\` of ${e.nops} operands`);
+    if (e.nops < 2 || e.nops > 3)
+      decline(e, `a \`Range\` of ${e.nops} operands`);
     // Real operands: the elements are the reals `lo + k·step`, as the
     // interpreter's (`Range(0.5, 3.7)` is `[0.5, 1.5, 2.5, 3.5]`).
     const [lo, hi, given] = e.ops.map((x) => {
@@ -464,7 +465,10 @@ export function listLowering(cx: Lowering) {
         decline(x, 'a `Range` of an operand that is not a real number');
       const c = cx.constant(v);
       if (c !== undefined && !Number.isFinite(c))
-        decline(x, 'a `Range` of an operand that is a constant infinity or NaN');
+        decline(
+          x,
+          'a `Range` of an operand that is a constant infinity or NaN'
+        );
       return v;
     });
     // Integer constant operands give a constant count, so that a build over
@@ -1594,7 +1598,10 @@ export function listLowering(cx: Lowering) {
       c.nops !== 2 ||
       !isSymbol(c.ops[0])
     )
-      decline(e, 'a parallel comprehension needs one unguarded `Element` clause');
+      decline(
+        e,
+        'a parallel comprehension needs one unguarded `Element` clause'
+      );
     const name = c.ops[0].symbol;
     const before = b.effects;
     const s = source(c.ops[1]);
@@ -1926,7 +1933,8 @@ export function listLowering(cx: Lowering) {
       decline(e, '`Norm` of a value that is not real');
     // An order that is not a positive number (a symbol, 0, -1) has no
     // value in the interpreter, or one this code does not compute.
-    if (!(p > 0)) decline(e, '`Norm` of an order that is not a positive number');
+    if (!(p > 0))
+      decline(e, '`Norm` of an order that is not a positive number');
     if (t.shape.length === 0 || (cx.tuples.has(x) && p === 2))
       return cx.apply(e, 'Abs', [x]);
     if (
@@ -2308,7 +2316,8 @@ export function listLowering(cx: Lowering) {
       '',
       (_x, k) => {
         const x = s.at(k);
-        if (!real(x)) decline(e, `\`${e.operator}\` of other than real numbers`);
+        if (!real(x))
+          decline(e, `\`${e.operator}\` of other than real numbers`);
         return same(e, x, v);
       },
       true,
@@ -2493,7 +2502,10 @@ export function listLowering(cx: Lowering) {
     const names = (x: Expression): boolean =>
       isSymbol(x) ? x.symbol === params[1] : isFunction(x) && x.ops.some(names);
     if (it.nops !== 2 && (arity === 1 || names((f as Fn).ops[0])))
-      decline(it, '`Iterate` with no initial value of a function that reads it');
+      decline(
+        it,
+        '`Iterate` with no initial value of a function that reads it'
+      );
     const effects = b.changes();
     const real = (v: V) =>
       type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');

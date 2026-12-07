@@ -372,7 +372,10 @@ export function arrayLowering(
   const cellsOfValue = (e: Expression, a: V): ArrayCells => {
     const t = type(a);
     if (t.lane !== 'array' || t.array === undefined)
-      decline(e, `a value of type \`${typeToString(t)}\` where an array is read`);
+      decline(
+        e,
+        `a value of type \`${typeToString(t)}\` where an array is read`
+      );
     return t.array;
   };
 

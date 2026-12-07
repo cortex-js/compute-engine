@@ -215,7 +215,8 @@ function transformKernels<T>(
       data.map((row) => row.map(real)),
       data.map((row) => row.map(imaginary))
     );
-    if (!result) throw new RangeError('`MatrixExp` has no finite machine result');
+    if (!result)
+      throw new RangeError('`MatrixExp` has no finite machine result');
     return result;
   }
   return { fourier, fourier2, exp };

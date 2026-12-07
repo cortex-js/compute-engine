@@ -492,7 +492,9 @@ export function kindCarrierOperands(
     if (!hasKindArm(t, kinds)) continue;
     const param = carrierParamAt(arm as FunctionSignature, i);
     if (param === undefined) continue;
-    if (admittedOnlyThroughCarrier(ce, t, param, def._mapsEveryOperand === true))
+    if (
+      admittedOnlyThroughCarrier(ce, t, param, def._mapsEveryOperand === true)
+    )
       out.push(i);
   }
   return out;

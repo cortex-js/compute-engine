@@ -1352,7 +1352,8 @@ export class Parser {
           if (!this.startsElement(this.peek(1))) break;
           const kw = this.advance();
           const value = this.parseExpression(0);
-          const valueStart = value === null ? undefined : this.localStart(value);
+          const valueStart =
+            value === null ? undefined : this.localStart(value);
           const fixits: Fixit[] =
             valueStart !== undefined &&
             this.blockDepth === this.functionBodyDepth &&
@@ -10971,7 +10972,11 @@ export class Parser {
                   this.baseOffset + semi.end,
                 ],
                 fixits: [
-                  [this.baseOffset + semi.start, this.baseOffset + semi.end, ','],
+                  [
+                    this.baseOffset + semi.start,
+                    this.baseOffset + semi.end,
+                    ',',
+                  ],
                 ],
               });
               continue;
@@ -11061,11 +11066,7 @@ export class Parser {
    * language. A `#!` is a misplaced shebang, and keeps its diagnostic. */
   private atHashComment(): boolean {
     const t = this.current;
-    return (
-      t.type === 'ERROR' &&
-      t.text === '#' &&
-      this.source[t.end] !== '!'
-    );
+    return t.type === 'ERROR' && t.text === '#' && this.source[t.end] !== '!';
   }
 
   /** A `#` comment, the comment of Python and of the shell: reported with a
@@ -11115,7 +11116,8 @@ export class Parser {
         depth -= 1;
         if (depth === 0) return false;
       } else if (t.type === 'SEMICOLON' && depth === 1) return true;
-      else if (t.type === 'OPEN_BRACE' || t.type === 'CLOSE_BRACE') return false;
+      else if (t.type === 'OPEN_BRACE' || t.type === 'CLOSE_BRACE')
+        return false;
     }
   }
 

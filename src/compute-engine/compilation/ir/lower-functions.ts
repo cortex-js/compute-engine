@@ -614,7 +614,10 @@ function signatureTypes(
       : literal.ops.slice(1).map((p) => {
           const n = parameterName(p);
           if (n === undefined)
-            decline(literal, `a parameter of \`${e.operator}\` that is not a name`);
+            decline(
+              literal,
+              `a parameter of \`${e.operator}\` that is not a name`
+            );
           return n;
         });
   // A list of reals or integers, of a stated or a run-time length (`'run-time'`,
@@ -1496,7 +1499,10 @@ export function functionLowering(
       // function is lowered once per such type (`laneKey()`).
       const h = held(declared, args?.[i], e.ops[i], `${e.operator}#${i}`);
       if (h === undefined && 'array' in declared && declared.array)
-        decline(e, `the parameter \`${names[i]}\` of an array type, with no array`);
+        decline(
+          e,
+          `the parameter \`${names[i]}\` of an array type, with no array`
+        );
       // A flat list of numbers of a proven static type (CE-1923), bound
       // whole: a list parameter of its length, which holds that type. A
       // point of a proven static type (CE-1968): a point parameter.
@@ -2870,7 +2876,10 @@ export function functionLowering(
       if (lowering.has(fn))
         decline(e, `a recursive call of \`${e.operator}\`, ${writes}`);
       if (mapping > 0)
-        decline(e, `a call of \`${e.operator}\` that maps over a list, ${writes}`);
+        decline(
+          e,
+          `a call of \`${e.operator}\` that maps over a list, ${writes}`
+        );
       const r = b.newValue(type(fn.ir.body.yields[0]));
       b.emit({ k: 'call', outs: [r], fn: fn.ir.name, args: all });
       fn.writes.forEach(

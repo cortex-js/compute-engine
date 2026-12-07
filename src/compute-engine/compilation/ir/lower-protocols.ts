@@ -173,7 +173,10 @@ export function protocolLowering(cx: Lowering) {
       decline(receiver, `${what} on a record of no named type`);
     const T = ce._typeResolver.resolve(t.nominal) as TypeReference | undefined;
     if (T === undefined)
-      decline(receiver, `${what} on a record of the unknown type \`${t.nominal}\``);
+      decline(
+        receiver,
+        `${what} on a record of the unknown type \`${t.nominal}\``
+      );
     // A value of a parameterized type has a type of its arguments at run
     // time (`Box(1)` is a `Box<integer>`), which the record does not hold.
     if ((T.typeParams?.length ?? 0) > 0)

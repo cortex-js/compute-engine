@@ -359,7 +359,9 @@ function inferenceCauseMaps(ce: ComputeEngine): boolean {
   if (name === undefined) return false;
   if (name === 'InvisibleOperator') return true;
   const def = ce.lookupDefinition(name);
-  return def !== undefined && isOperatorDef(def) && def.operator._mapsEveryOperand;
+  return (
+    def !== undefined && isOperatorDef(def) && def.operator._mapsEveryOperand
+  );
 }
 
 export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {

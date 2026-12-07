@@ -879,7 +879,10 @@ export function recordLowering(
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
       if (typeof key !== 'string')
-        decline(e, '`At` of a dictionary at an index that is not a constant key');
+        decline(
+          e,
+          '`At` of a dictionary at an index that is not a constant key'
+        );
       return named(e, r, key);
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));

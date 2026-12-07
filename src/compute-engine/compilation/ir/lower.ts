@@ -2605,7 +2605,8 @@ function lowerOnce(
     if (k === undefined || !Number.isInteger(k))
       decline(e, `\`At\` of ${what} at an index that is not a constant`);
     const j = elementIndex(parts.length, k);
-    if (j === undefined) decline(e, `\`At\` of ${what} at an index out of range`);
+    if (j === undefined)
+      decline(e, `\`At\` of ${what} at an index out of range`);
     return parts[j];
   };
 
@@ -2971,7 +2972,10 @@ function lowerOnce(
       return entryResult ? wholeRows(answer, true) : value(answer, want);
     // A closed form is computed with the library's operators.
     if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
-      decline(e, `\`${e.operator}\` of an operator that a compile handler lowers`);
+      decline(
+        e,
+        `\`${e.operator}\` of an operator that a compile handler lowers`
+      );
     if (!isLibraryLowering(e as never, e.operator)) {
       // The raw arm of the constructor of a declared record type
       // (`Fig({…})`): the payload, of that type. Its other calls are calls
@@ -3203,7 +3207,10 @@ function lowerOnce(
           t.shape.length !== 1 ||
           !isSubLane(t.lane, 'real')
         )
-          decline(e, '`RandomShuffle` of a value that is not a list of numbers');
+          decline(
+            e,
+            '`RandomShuffle` of a value that is not a list of numbers'
+          );
         return apply(e, 'RandomShuffle', [l]);
       }
       case 'ReplaceAt':
@@ -3851,7 +3858,10 @@ function lowerOnce(
           // A field of a carried length (`FieldLength`): no rest record
           // holds one (`restRecord()` declines a run-time length).
           if (t.fields!.some((f) => f.shape[0] === 'carried'))
-            decline(e, '`ListFrom` of arguments with a list of a carried length');
+            decline(
+              e,
+              '`ListFrom` of arguments with a list of a carried length'
+            );
           const l = b.list(
             t.fields!.map((f, k) =>
               b.op('field', [v!, b.constant(k, 'integer')], {
@@ -3972,7 +3982,10 @@ function lowerOnce(
         const skip = lookup(SKIP);
         const done = e.operator === 'Break' ? lookup(DONE) : skip;
         if (want || e.nops > 0 || !skip || skip.outer || !done)
-          decline(e, `a \`${e.operator}\` that is not a statement of a \`Loop\` body`);
+          decline(
+            e,
+            `a \`${e.operator}\` that is not a statement of a \`Loop\` body`
+          );
         skip.binding.v = done.binding.v = b.constant(true, 'boolean');
         return undefined;
       }
@@ -3998,7 +4011,10 @@ function lowerOnce(
         if (!options.javascript || !name || body.isPure !== true)
           decline(e, NO_CLOSED_FORM);
         if (!lookup(name) && !ce.lookupDefinition(name))
-          decline(x, `the variable \`${name}\` of a derivative is not declared`);
+          decline(
+            x,
+            `the variable \`${name}\` of a derivative is not declared`
+          );
         const point = scalar(lookup(name) ? x : ce.box(name));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
@@ -4549,7 +4565,10 @@ function lowerOnce(
     const reduction = REDUCTIONS.get(e.operator);
     const r = rowOfHead(rows, reduction?.row ?? e.operator, e.nops);
     if (r === undefined)
-      decline(e, `the operator \`${e.operator}\` is not supported by the compiler`);
+      decline(
+        e,
+        `the operator \`${e.operator}\` is not supported by the compiler`
+      );
     // The interpreter does not evaluate a `Sum` or a `Product` over a bound
     // with an effect, and does not change `p` for `Limits(i, 1, (p := 4;
     // 2))` (rule R3 of docs/COMPILATION-MODEL.md).
@@ -9081,7 +9100,10 @@ function lowerOnce(
       if (owned?.binding.whole !== undefined && target.nops === 2) {
         const name = (target.ops[0] as Expression & { symbol: string }).symbol;
         if (facts(increment).writes.has(name))
-          decline(e, `\`AddTo\` of an element of \`${name}\` whose value writes it`);
+          decline(
+            e,
+            `\`AddTo\` of an element of \`${name}\` whose value writes it`
+          );
         const binding = writable(e, target.ops[0]);
         const v = replaced(e, binding.v, target.ops[1], (old) =>
           apply(e, 'Add', [old(), scalar(increment)])
@@ -9175,7 +9197,10 @@ function lowerOnce(
     // A constant index 0 or not an integer: the interpreter leaves the form
     // unevaluated or gives an error, whatever the length.
     if (c !== undefined && (c === 0 || !Number.isInteger(c)))
-      decline(e, `the index ${c} of \`ReplaceAt\` (the interpreter gives no list)`);
+      decline(
+        e,
+        `the index ${c} of \`ReplaceAt\` (the interpreter gives no list)`
+      );
     if (c !== undefined && typeof n === 'number') {
       const at = elementIndex(n, c);
       if (at === undefined)
@@ -10785,7 +10810,11 @@ function lowerOnce(
   const hostCall = (e: Fn, want: boolean): V | undefined => {
     const name = e.operator;
     const why = (reason: string, code?: DeclineReason): never =>
-      decline(e, `a call of the function \`${name}\` of the host, ${reason}`, code);
+      decline(
+        e,
+        `a call of the function \`${name}\` of the host, ${reason}`,
+        code
+      );
     if (!options.javascript || interval || bigint) why('on this target');
     const refresh = refreshState(
       e,

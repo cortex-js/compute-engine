@@ -252,7 +252,10 @@ export function admits(
           cause: `an element-wise \`${head ?? i.op}\` over a list of more than ${SCALARIZE_LIMIT} elements`,
         };
       if (spellingOf(profile.syntax, i.op) === undefined)
-        return { head, cause: `\`${head ?? i.op}\` (the operation \`${i.op}\`)` };
+        return {
+          head,
+          cause: `\`${head ?? i.op}\` (the operation \`${i.op}\`)`,
+        };
       // An `at` that the passes left: its index can be out of range, where
       // the interpreter gives `Missing` and `_at` the number NaN.
       if (i.op === 'at' && p.types[i.args[0]].lane === 'color')

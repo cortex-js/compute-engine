@@ -1306,8 +1306,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     ExtendedGCD: {
       description:
         'Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. For one integer the result is `(|a|, [sign a])`, and `(0, [0])` for zero.',
-      signature:
-        '(broadcastable<integer>, broadcastable<integer>*) -> tuple',
+      signature: '(broadcastable<integer>, broadcastable<integer>*) -> tuple',
       parameters: [
         {
           description:

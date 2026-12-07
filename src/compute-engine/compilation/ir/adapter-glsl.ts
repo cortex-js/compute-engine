@@ -258,7 +258,9 @@ export function compileWithIrProfileGlsl(
           'value' in binding &&
           binding.value.value !== undefined)
       )
-        throw decline(`the vars entry of \`${name}\` on glsl`, { binding: name });
+        throw decline(`the vars entry of \`${name}\` on glsl`, {
+          binding: name,
+        });
       vars[name] = text;
     }
     // `storage`: a list input in a `sampler2D` (the one kind, which
@@ -355,7 +357,9 @@ export function compileWithIrProfileGlsl(
       }
     /** An input in a message: a field parameter is its field. */
     const what = (name: string) =>
-      path.has(name) ? `the field \`${path.get(name)}\`` : `the input \`${name}\``;
+      path.has(name)
+        ? `the field \`${path.get(name)}\``
+        : `the input \`${name}\``;
     const lowered: Record<string, string> = {};
     // The uniform of the count of each array input (`A_count`).
     const counts: Record<string, string> = {};

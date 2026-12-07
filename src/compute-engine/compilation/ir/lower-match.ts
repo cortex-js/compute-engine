@@ -221,7 +221,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
       );
     if (cx.interval)
-      decline(e, '`N` of a list or of a value of type `any` in the interval mode');
+      decline(
+        e,
+        '`N` of a list or of a value of type `any` in the interval mode'
+      );
     if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
@@ -555,7 +558,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         // (the interpreter's); a record of a `Tuple` or a `List` literal of
         // several lanes is not told apart here.
         if (t.lane === 'record' && t.names === undefined)
-          decline(e, 'a `Tuple` pattern of a `Match` on a record with no names');
+          decline(
+            e,
+            'a `Tuple` pattern of a `Match` on a record with no names'
+          );
         if (t.lane === 'record' && t.shape.length > 0)
           decline(e, 'a `Tuple` pattern of a `Match` on a list of records');
         if (!point || t.shape[0] !== a.names.length) continue;
