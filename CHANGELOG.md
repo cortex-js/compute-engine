@@ -150,6 +150,22 @@
 
 ### Resolved Issues
 
+- **`MinimalPolynomial` of a sum, product, quotient or rational power of
+  radicals of different bases is its polynomial, not left unevaluated** (#697,
+  contributed by [enumeratio](https://github.com/enumeratio)). An argument that
+  no one generator holds stayed `MinimalPolynomial(…)`.
+  `MinimalPolynomial(√2 + √3, x)` is `x⁴ − 10x² + 1`,
+  `MinimalPolynomial(√2 · ∛3, x)` is `x⁶ − 72`, and
+  `MinimalPolynomial(⁶√2 + ∛3, x)` is
+  `x¹⁸ − 18x¹⁵ + 129x¹² − 1440x⁹ − 6387x⁶ − 10278x³ + 343`. A sum or product
+  takes the resultant of the operands' minimal polynomials, a power the
+  resultant of `x − yᵏ` or the substitution `xⁿ`; the irreducible factor that
+  vanishes at the number is the answer, and the call stays unevaluated when two
+  factors can't be told apart there, when the engine's value of the argument
+  isn't the number built (a branch of a root), or past a degree of 24. The sum
+  of two roots of one quartic with group S₄ (`PolynomialRoot(x⁴ + x + 1, x, 1)
+  + PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
+
 - **An expression of known sign is ordered against zero in each order**
   (CE-2559). With `a > 0` assumed, `["Less", ["Sqrt", "a"], 0]` stayed
   unevaluated, although `["Less", 0, ["Sqrt", "a"]]` gave `True`. It now gives

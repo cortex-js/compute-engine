@@ -638,7 +638,7 @@ lucasL(10)
 
 MathJSON `MinimalPolynomial` · `(a: number, variable: any) -> expression`
 
-- `a` — The algebraic number, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `sqrt(2)`.
+- `a` — The algebraic number: a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`), or a sum, product, quotient or rational power of such numbers; another value stays unevaluated. Sample: `sqrt(2)`.
 - `variable` — The variable of the polynomial. Sample: `x`.
 
 The minimal polynomial of the algebraic number a in x: primitive over ℤ, positive leading coefficient.
@@ -651,6 +651,11 @@ minimalPolynomial(sqrt(2), x)
 ```epsil
 minimalPolynomial(1 + root(2, 3), x)
 // ➔ x^3 - 3x^2 + 3x - 3
+```
+
+```epsil
+minimalPolynomial(sqrt(2) + sqrt(3), x)
+// ➔ x^4 - 10x^2 + 1
 ```
 
 ### modularInverse

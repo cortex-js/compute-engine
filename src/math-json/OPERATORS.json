@@ -6219,7 +6219,8 @@
       "description": "The minimal polynomial of the algebraic number a in x: primitive over ℤ, positive leading coefficient.",
       "examples": [
         "MinimalPolynomial(Sqrt(2), x)  // x^2 - 2",
-        "MinimalPolynomial(1 + Root(2, 3), x)  // x^3 - 3x^2 + 3x - 3"
+        "MinimalPolynomial(1 + Root(2, 3), x)  // x^3 - 3x^2 + 3x - 3",
+        "MinimalPolynomial(Sqrt(2) + Sqrt(3), x)  // x^4 - 10x^2 + 1"
       ]
     },
     {
