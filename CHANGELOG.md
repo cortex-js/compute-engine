@@ -66,6 +66,14 @@
 
 ### Resolved Issues
 
+- **A string numeral in a base that is not an integer from 2 to 36 is an
+  `invalid-base` error** (CE-2524). `"12"_{99}` in LaTeX gave
+  `["Baseform", "'12'", ["Error", ["ErrorCode", "'invalid-base'", "'99'"]]]`,
+  with the unknown function `Baseform` and a warning "Unknown function
+  `Baseform`". Now it is
+  `["Error", ["ErrorCode", "'invalid-base'", "'99'"], "'\"12\"'"]`, as for a
+  digit that is not valid in the base (`unexpected-digit`).
+
 - **`Solve` gives the roots of a polynomial with parameters for an unknown
   declared `real`** (CE-2458). After `ce.declare("x", "real")`,
   `Solve(x^2 + a x + b = 0, x)` stayed unevaluated, and `expr.solve("x")` was

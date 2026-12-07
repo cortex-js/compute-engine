@@ -11730,9 +11730,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // collection-element reading further down. Mirroring the same test
         // here matters now that a string is an indexed collection of
         // characters: a subscript that is not a usable base (`"abc"_x`) fell
-        // through and reported `character`, while `canonical` produced the
-        // `Baseform(…, Error("invalid-base"))` node — an error, not a
-        // character.
+        // through and reported `character`, while `canonical` produced
+        // `Error("invalid-base")` — an error, not a character.
         if (base1?.kind === 'string') {
           // The base's value comes from the literal's handler-visible type,
           // the only value channel a descriptor carries.
@@ -11842,10 +11841,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             }
             return ce.number(exactInteger(value, exact));
           }
-          return ce._fn('Baseform', [
-            op1,
-            ce.error(['invalid-base', op2.toString()]),
-          ]);
+          return ce.error(['invalid-base', op2.toString()], op1.toString());
         }
 
         // A subscript on a blackboard-bold RING constant is the quotient ring
