@@ -30,6 +30,17 @@
   (`serializeEpsil(diagnostic.expression)` gives
   `b[i] := if y < x {"red"} else {"blue"}`).
 
+- **Epsil: a static diagnostic gives the operands of its engine error in
+  `args`** (CE-2462). Next to `code`, the diagnostic of `checkEpsil()` and
+  `executeEpsil()` has `args`, the operands of the engine error after its code,
+  as strings: for `let a1 = 1; let (a1, c1) = (3, 4)`, `code` is
+  `'variable-redeclaration'` and `args` is `['a1']`. A host gets the name of the
+  variable of `variable-redeclaration`, `read-before-declaration`,
+  `assignment-to-undeclared-variable`, `constant-assignment` and
+  `read-only-import`, and the expected and the actual type of
+  `incompatible-type`, without reading the source at `range` or the description
+  in the message.
+
 ### Behavior Changes
 
 - **Epsil: three parse errors name what is missing** (CE-2466). They gave

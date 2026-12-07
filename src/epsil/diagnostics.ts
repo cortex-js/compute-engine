@@ -203,6 +203,19 @@ export type ParsingDiagnostic = {
    * `message`.
    */
   code?: string;
+  /**
+   * The operands of the engine error that follow its code, as text, for a
+   * diagnostic that has a `code`: the name of the variable for
+   * `variable-redeclaration` (`['a1']` for `let a1 = 1; let (a1, c1) = (3,
+   * 4)`), `read-before-declaration`, `assignment-to-undeclared-variable`,
+   * `constant-assignment` and `read-only-import`, the expected and the actual
+   * type for `incompatible-type`. A host reads them to write its own message
+   * without reading the source at `range` or the description in the message. A
+   * diagnostic whose engine error has no operand after its code does not have
+   * the field, nor do `invalid-clause-definition` and `add-of-strings` (a sum
+   * of strings stands for several engine errors).
+   */
+  args?: string[];
   range: [start: number, end: number, position?: number];
   // "Fixits" is a suggestion in the form of a series of operations
   // to modify the source in a way that could address the warning or error.

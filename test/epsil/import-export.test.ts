@@ -526,6 +526,7 @@ describe('the static diagnostic read-only-import', () => {
       }).diagnostics
     ).map((d) => ({
       code: d.code,
+      args: d.args,
       at: source.slice(d.range[0], d.range[1]),
       notes: (d.notes ?? []).map(
         (n) => `${n.message} @ ${source.slice(n.range![0], n.range![1])}`
@@ -550,6 +551,7 @@ describe('the static diagnostic read-only-import', () => {
     expect(writes(source)).toEqual([
       {
         code: 'read-only-import',
+        args: [source.split('\n')[0].slice(7)],
         at,
         notes: [
           `\`${source.split('\n')[0].slice(7)}\` is imported here @ ${source.split('\n')[0].slice(7)}`,
@@ -562,6 +564,7 @@ describe('the static diagnostic read-only-import', () => {
     expect(writes('import threshold as t\nt = 1')).toEqual([
       {
         code: 'read-only-import',
+        args: ['t'],
         at: 't = 1',
         notes: ['`t` is imported here @ threshold as t'],
       },

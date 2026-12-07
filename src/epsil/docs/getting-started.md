@@ -127,7 +127,20 @@ console.log(diagnostics[0].code); // incompatible-type
 ```
 
 A static type error has the engine error code in its `code` field, so a host
-can tell one static error from another without reading the message. The
+can tell one static error from another without reading the message. Its
+`args` field holds the operands of the engine error after the code, as
+strings: the name of the variable for `variable-redeclaration`,
+`read-before-declaration`, `assignment-to-undeclared-variable` and
+`constant-assignment`, the expected and the actual type for
+`incompatible-type`:
+
+```js
+const { diagnostics } = checkEpsil(ce, "let a = 1; let (a, c) = (3, 4)");
+console.log(diagnostics[0].code); // variable-redeclaration
+console.log(diagnostics[0].args); // [ 'a' ]
+```
+
+The
 `range` of a diagnostic is the `[start, end)` offsets of the source it is
 about: for a name that a statement reads before its `let`, the range of that
 name.
