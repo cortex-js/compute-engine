@@ -11,7 +11,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 // `scope` declaration changes.
 //
 
-const REFUSED = 'writes outside a function require a declared `scope` effect';
+const REFUSED = 'changes a variable outside it or makes an assumption: declare the `scope` effect';
 
 /** A fresh engine with host functions declared as a host declares them
  * today: `keep`, `figureOn` state their effects and say nothing of

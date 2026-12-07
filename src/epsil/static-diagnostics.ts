@@ -4956,6 +4956,16 @@ export function describeError(error: MathJsonExpression): string {
             ? 'this run may not change the names outside it'
             : `this run may not change \`${payload[0]}\`, which is outside it: declare a new name with \`let\``;
       break;
+    case 'scope-not-declared':
+      // Payload: [name]. A function with no effect specifier whose body
+      // changes a variable outside it, makes an assumption, or calls a
+      // function that does (`effectContractErrorValue`,
+      // `compute-engine/boxed-expression/effects-inference.ts`).
+      detail =
+        payload.length === 0
+          ? 'a function that changes a variable outside it or makes an assumption must declare the `scope` effect'
+          : `\`${payload[0]}\` changes a variable outside it or makes an assumption: declare the \`scope\` effect, \`function ${payload[0]}(…) scope { … }\``;
+      break;
     case 'unresolved-import':
       // Payload: [name, specifier?, 'whole'?]. The resolver of the host gave
       // nothing for the name, or there is no resolver. `whole` marks

@@ -356,6 +356,12 @@ A refused write changes nothing.
 
 To hold a new value, declare a name of the run: \`let x = 3\` makes a new binding that shadows the outer \`x\`, and an assignment to it is valid. An array or an object that the run makes can be changed.`,
 
+  'scope-not-declared': `A function changes a variable outside it or makes an assumption, and it does not declare the \`scope\` effect. A function that writes outside itself must say so: an assignment to a top-level \`let\`, to a parameter or to a local of an enclosing function, an \`assume\`, or a call of a function that does one of these, in its body. A new function is not defined, and each call of it is not evaluated; a function that had a definition keeps it.
+
+With \`let a = 1\`, \`function f(x) { a = 2; x }\` is this error. Declare the effect after the parameters: \`function f(x) scope { a = 2; x }\`. A function literal cannot declare effects, so a function assigned as \`g = (k) => do { a = k }\` is written as a \`function\` statement: \`function g(k) scope { a = k }\`.
+
+To keep the function pure, declare a local instead with \`let\`: \`function f(x) { let a = 2; x }\` writes a new local \`a\`, and the outer \`a\` keeps its value.`,
+
   'unresolved-import': `An \`import\` names a name that no host or source supplies. The program does not run: the imports of a program are resolved before any of its statements runs.
 
 An \`import\` with no \`from\` (\`import gain\`) asks the host that runs the program, such as a notebook, for the name. A host with no names to give, such as the \`epsil\` command line, gives this error for every such import. With \`from "…"\`, the host or the loader finds the name in that source.

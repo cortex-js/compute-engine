@@ -55,6 +55,17 @@
 
 ### Behavior Changes
 
+- **A function with no effect specifier that changes a variable outside it or
+  makes an assumption is the error `scope-not-declared`** (CE-2520), not
+  `incompatible-type`. The payload is the name of the function. In Epsil,
+  `let a = 1`, `function f(x) { a = 2; x }`, `map(f, [1, 2])` gives the
+  message "`f` changes a variable outside it or makes an assumption: declare
+  the `scope` effect, `function f(…) scope { … }`". It was an
+  `incompatible-type` message, "expected … got `scope effects`", that did not
+  say what to write and whose nested backticks broke its code spans. In
+  MathJSON, the `Assign` of such a function gives
+  `["Error", ["ErrorCode", "'scope-not-declared'", "'f'"]]`.
+
 - **Epsil: `message[2]` of an `evaluation-canceled` diagnostic is the
   description of the error value** (CE-2522), as `message[1]` of a
   `runtime-error` is: `'Recursion limit exceeded'`, not the error in Epsil

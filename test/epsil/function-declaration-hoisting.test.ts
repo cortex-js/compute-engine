@@ -64,7 +64,7 @@ function blockErrors(source: string): string[] {
 }
 
 const SCOPE_ERROR =
-  'writes outside a function require a declared `scope` effect';
+  'changes a variable outside it or makes an assumption: declare the `scope` effect';
 
 describe('A CALL BEFORE A FUNCTION STATEMENT RESOLVES WHEN ITS STATEMENT RUNS', () => {
   test('a single clause', () => {

@@ -634,8 +634,8 @@ describe('definition order does not change semantics', () => {
           'n'
         ),
       ]);
-      expect(JSON.stringify(assign)).toContain(
-        'writes outside a function require a declared `scope` effect'
+      expect(JSON.stringify(assign)).toBe(
+        `["Error",["ErrorCode","'scope-not-declared'","'h'"]]`
       );
     });
   });

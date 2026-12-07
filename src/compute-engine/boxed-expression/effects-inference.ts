@@ -176,9 +176,8 @@ export interface InferredLiteralEffects {
 /**
  * Raised when a definition's EXPLICIT effect annotation is violated by the
  * inference over its body (`inferred ⊄ declared`). The definition is not
- * installed; the `Assign` / `Declare` operator routes turn this into an
- * `incompatible-type` error value, the same channel as the call-boundary
- * check.
+ * installed; the `Assign` / `Declare` operator routes turn this into an error
+ * value ({@link effectContractErrorValue}).
  */
 export class EffectContractError extends Error {
   /** Identifies the class by STRING, not `instanceof`: a plugin bundle
@@ -202,7 +201,9 @@ export class EffectContractError extends Error {
      * author-stated contract: a bare-slot definition whose body proved a
      * world mutation. Escaping writes are opt-in — the `scope` effect must
      * be declared (`docs/EFFECTS-MODEL.md`, "Scope is opt-in"; ruled
-     * 2026-08-15). Changes only the rendering, not the channel. */
+     * 2026-08-15). Changes the rendering of the throw, and the error code
+     * of the value on the operator routes (`scope-not-declared`, see
+     * {@link effectContractErrorValue}). */
     readonly scopeDefault?: boolean
   ) {
     super(
@@ -228,11 +229,15 @@ export function isEffectContractError(e: unknown): e is EffectContractError {
 }
 
 /**
- * The `incompatible-type` error VALUE a violated definition-annotation
- * contract yields on the `Assign` / `Declare` operator routes — the same shape
+ * The error VALUE a violated definition-annotation contract yields on the
+ * `Assign` / `Declare` operator routes: `incompatible-type`, the same shape
  * and channel as the call-boundary type check
- * (`createTypeErrorExpression`). The JS `ce.assign` / `ce.declare` API keeps
- * the throw, matching every other registration-time conflict.
+ * (`createTypeErrorExpression`). A definition with no effect annotation whose
+ * body writes outside it (`scopeDefault`) yields
+ * `["ErrorCode", "'scope-not-declared'", "'f'"]` instead, with the name of
+ * the function as the payload. The JS `ce.assign` /
+ * `ce.declare` API keeps the throw, matching every other registration-time
+ * conflict.
  */
 export function effectContractErrorValue(
   ce: ComputeEngine,
@@ -245,12 +250,16 @@ export function effectContractErrorValue(
   // (never resolves bindings through it), and the public `ce.error` `where`
   // parameter is string-typed. The diagnostic dedup key is site-less by the
   // phase-1 design, so deduplication is unchanged.
+  //
+  // A definition with no effect annotation that writes outside itself has a
+  // code of its own, `scope-not-declared`, with the name of the function as
+  // its payload: the Epsil message names the declaration to write. The
+  // "expected / got" sentence of `incompatible-type` has no slot for it.
+  if (e.scopeDefault) return ce.error(['scope-not-declared', e.symbol]);
   return ce.error(
     [
       'incompatible-type',
-      e.scopeDefault
-        ? 'non-scope effects (writes outside a function require a declared `scope` effect)'
-        : `${describeEffects(e.declared)} effects`,
+      `${describeEffects(e.declared)} effects`,
       `${describeEffects(e.inferred)} effects`,
     ],
     e.declaredAt?.toString()

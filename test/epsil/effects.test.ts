@@ -464,8 +464,8 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
       ].join('\n')
     );
     expect(diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
-    expect(String(diagnostics[0].message[1])).toContain(
-      'writes outside a function require a declared `scope` effect'
+    expect(String(diagnostics[0].message[1])).toBe(
+      '`g` changes a variable outside it or makes an assumption: declare the `scope` effect, `function g(…) scope { … }`'
     );
   });
 
@@ -497,9 +497,43 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
       ].join('\n')
     );
     expect(diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
-    expect(String(diagnostics[0].message[1])).toContain(
-      'writes outside a function require a declared `scope` effect'
+    expect(String(diagnostics[0].message[1])).toBe(
+      '`g` changes a variable outside it or makes an assumption: declare the `scope` effect, `function g(…) scope { … }`'
     );
+  });
+
+  test('CE-2520: a function that writes outside it, given to `map`, names the declaration to write', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      [
+        'let a = 1',
+        'function f(x) { a = 2; x }',
+        'let r = map(f, [1, 2])',
+        'r',
+      ].join('\n')
+    );
+    expect(value.toString()).toBe('[f(1),f(2)]');
+    expect(diagnostics.map((d) => d.message.map(String))).toEqual([
+      [
+        'runtime-error',
+        '`f` changes a variable outside it or makes an assumption: declare the `scope` effect, `function f(…) scope { … }`',
+        '',
+        'scope-not-declared',
+      ],
+    ]);
+    // The declaration that the message names gives the value. `map` gives a
+    // lazy view, so `listFrom` runs `f` before `a` is read.
+    const declared = executeEpsil(
+      new ComputeEngine(),
+      [
+        'let a = 1',
+        'function f(x) scope { a = 2; x }',
+        'let r = listFrom(map(f, [1, 2]))',
+        '[r, a]',
+      ].join('\n')
+    );
+    expect(declared.diagnostics).toEqual([]);
+    expect(declared.value.toString()).toBe('[[1,2],2]');
   });
 
   test('a `let` initializer that draws makes the function `random`', () => {
