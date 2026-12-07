@@ -51,6 +51,7 @@ import {
   type OwnIndexClause,
   implicitFormulaParameters,
   pointVariableNames,
+  setBuilderVariables,
   someOwnIndexClause,
   writeImplicitVariables,
 } from './boxed-expression/binding-sites.js';
@@ -8823,6 +8824,13 @@ function callerLocalStore(
  * of a hold parameter of the caller was written in another frame, where the
  * name can denote another binding.
  *
+ * Below a node that is not a read node (`Expand(p·x)`, whose operand is
+ * not canonical, or a lazy operator that `heldReadNodes()` does not know),
+ * such a symbol is not replaced: when one of them names a caller local
+ * with a value, the result is the error `held-argument-reads-caller-local`
+ * (`heldUnreadCallerLocal()`), not the argument with the name of the local
+ * in it.
+ *
  * The inlined value of a definition does not depend on where it occurs, so
  * it is computed once per top-level call (`memo`), and a chain of locals
  * that each call the previous one twice is inlined in linear time. A value
@@ -8907,6 +8915,7 @@ function inlineFrameLocals(
   const clauses: HeldClauses = new Map();
   const skipped = new Map<Expression, ReadonlySet<number>>();
   const written = new Map<Expression, Expression>();
+  const unread: HeldUnreadNode[] = [];
   const reads = byName
     ? heldReadNodes(
         ce,
@@ -8915,9 +8924,19 @@ function inlineFrameLocals(
         clauses,
         skipped,
         written,
-        readByName
+        readByName,
+        unread
       )
     : undefined;
+  // A caller local below a node that is not a read node would stay in the
+  // callee as a name that no scope of the callee binds: the call is an
+  // error instead (`heldUnreadCallerLocal()`).
+  const unreadLocal = heldUnreadCallerLocal(ce, unread, readByName);
+  if (unreadLocal !== undefined) {
+    const error = ce.error(['held-argument-reads-caller-local', unreadLocal]);
+    HELD_STORE_ERRORS.add(error);
+    return error;
+  }
   const replaced = new WeakMap<Expression, readonly string[]>();
   const readShadow = (node: Expression): readonly string[] | undefined =>
     reads?.get(node) ?? replaced.get(node);
@@ -9077,6 +9096,138 @@ type HeldSymbolOperands = Map<
  * operand sees it.
  */
 type HeldClauses = Map<Expression, OwnIndexClause | undefined>;
+
+/**
+ * A node of a held argument that is not a read node (`heldReadNodes()`):
+ * the operand of a canonical node that is not canonical (`p·x` in
+ * `Expand(p·x)`), or a node of a held operand whose operator the lists of
+ * `heldReadNodes()` do not hold. `enclosing` holds the names that the nodes
+ * around it bind or declare.
+ */
+type HeldUnreadNode = { node: Expression; enclosing: ReadonlySet<string> };
+
+/** The operators whose operands are not reads of a caller local: a read in
+ * the operand of `Hold` is not evaluated in the callee, and a parameter of
+ * the caller in it gets its value when the caller returns
+ * (`inlineCallParameters()`), as in a call that is not held; the operand of
+ * `Module` names a definition of the library. Only the operators of the
+ * library: a function of the program with one of these names reads its
+ * operands. */
+const HELD_NAME_OPERATORS = new Set(['Hold', 'Module']);
+
+/** Whether `e` is a call of an operator of `HELD_NAME_OPERATORS`. */
+function isHeldNameNode(e: Expression): boolean {
+  return (
+    isFunction(e) && HELD_NAME_OPERATORS.has(e.operator) && isLibraryOperator(e)
+  );
+}
+
+/**
+ * The name of a caller local that a node of `unread` reads, when `frameRead`
+ * replaces that name; else `undefined`. `inlineFrameLocals()` replaces
+ * nothing below such a node, so the callee would get the name of the local,
+ * which no scope of the callee binds: `Expand(p·(x + 1)^2)` in a function
+ * with the parameter `p` would expand the symbol `p`.
+ *
+ * A name is not such a read where a node around it binds or declares it:
+ * `enclosing` at the node of `unread`, and below it the names that a node
+ * binds in its operands (`heldBoundNames()`, which reads the indexes of the
+ * clauses of a binder in each spelling, `pointVariableNames()`, each name in
+ * a `bound` operand of a binder and the `bind` arguments of a call of a hold
+ * function), the variables of a set-builder (`setBuilderVariables()`) and the
+ * targets of the statements of a scope (`heldStatementTargets()`). Nor is a
+ * name in an operand that `heldNotReadOperands()` skips (a target, a key, a
+ * type), in a `bound` operand, in the key of an entry of a `Dictionary`, or
+ * in the operand of `Hold` or `Module` (`isHeldNameNode()`). A name that a
+ * node binds is hidden in each of its operands, also where it is not in
+ * scope (the bounds of the clause of the index, an order in a `bound`
+ * operand of `D`): the check can miss such a read, and the call then keeps
+ * the value it had.
+ */
+function heldUnreadCallerLocal(
+  ce: ComputeEngine,
+  unread: ReadonlyArray<HeldUnreadNode>,
+  frameRead: HeldFrameRead
+): string | undefined {
+  // The operator definition of `e`.
+  const operatorOf = (e: Expression): BoxedOperatorDefinition | undefined => {
+    const def = ce.lookupDefinition(e.operator);
+    return def !== undefined && 'operator' in def ? def.operator : undefined;
+  };
+  // Whether `op` is the definition of a hold function.
+  const isHoldFunction = (op: BoxedOperatorDefinition | undefined) =>
+    op?.lazy === true &&
+    (op as { _isMultiClause?: boolean })._isMultiClause === true;
+  const isScope = (x: Expression): boolean =>
+    isFunction(x) &&
+    (x.operator === 'Block' ||
+      x.operator === 'Function' ||
+      declaredBinders(x, 'pre') !== undefined);
+  // The nodes already searched, each with the keys of the names hidden then.
+  const visited = new Map<Expression, Set<string>>();
+  // The first name read in `x` that `frameRead` replaces, with the names
+  // `hidden` bound around `x`.
+  const find = (
+    x: Expression,
+    hidden: ReadonlySet<string>,
+    root: boolean
+  ): string | undefined => {
+    if (isSymbol(x)) {
+      if (x.isCanonical || hidden.has(x.symbol)) return undefined;
+      return frameRead(x.symbol, hidden) === undefined ? undefined : x.symbol;
+    }
+    if (!isFunction(x) || x.isCanonical || isHeldNameNode(x)) return undefined;
+    const key = shadowedKey(hidden);
+    const keys = visited.get(x) ?? new Set<string>();
+    if (keys.has(key)) return undefined;
+    keys.add(key);
+    visited.set(x, keys);
+    if (!hidden.has(x.operator) && frameRead(x.operator, hidden) !== undefined)
+      return x.operator;
+    // The names that `x` binds or declares in its operands.
+    const op = operatorOf(x);
+    const roles =
+      op?.bindingSites !== undefined || isHoldFunction(op)
+        ? op?.operandRoles(x.ops)
+        : undefined;
+    const names = [
+      ...heldBoundNames(x),
+      ...(pointVariableNames(x) ?? []),
+      ...(setBuilderVariables(x)?.names ?? []),
+      ...(root || isScope(x) ? heldStatementTargets(x) : []),
+    ];
+    // Each name in a `bound` operand (`[x, 2]` in `D(x^3, [x, 2])`), and the
+    // index of a `clause` operand.
+    const boundNames = (y: Expression): void => {
+      if (isSymbol(y)) names.push(y.symbol);
+      else if (isFunction(y)) for (const z of y.ops) boundNames(z);
+    };
+    x.ops.forEach((y, i) => {
+      if (roles?.[i] === 'bound') boundNames(y);
+    });
+    const inner = names.length === 0 ? hidden : new Set([...hidden, ...names]);
+    const skip = heldNotReadOperands(x);
+    for (let i = 0; i < x.nops; i++) {
+      if (skip?.has(i) === true || roles?.[i] === 'bound') continue;
+      const y = x.ops[i];
+      // The key of an entry of a dictionary is not a read.
+      const name =
+        x.operator === 'Dictionary' &&
+        isFunction(y) &&
+        (y.operator === 'Tuple' || y.operator === 'Pair') &&
+        y.nops === 2
+          ? find(y.op2, inner, false)
+          : find(y, inner, false);
+      if (name !== undefined) return name;
+    }
+    return undefined;
+  };
+  for (const { node, enclosing } of unread) {
+    const name = find(node, enclosing, true);
+    if (name !== undefined) return name;
+  }
+  return undefined;
+}
 
 /** The operators that are lazy and whose operands are reads, and that have
  * no `operands` handler that tells it (`heldLazyReadRoles()`). */
@@ -9782,6 +9933,12 @@ function heldVariablesAfterFrameReads(
  * A canonical call of a hold function is not a read node: its held operands
  * that are bare symbols go in `symbolOperands`, with the names that its
  * `bind` arguments bind.
+ *
+ * `unread` gets each node that is not a read node and that can read a
+ * name: an operand of a canonical node that is not canonical (the operand
+ * of `Expand`), and a node of a held operand that is not a read node for
+ * its operator. A `Hold` node, whose operand is not a read, and an operand
+ * that `heldNotReadOperands()` skips, are not in it.
  */
 function heldReadNodes(
   ce: ComputeEngine,
@@ -9790,7 +9947,8 @@ function heldReadNodes(
   clauses: HeldClauses,
   skipped: Map<Expression, ReadonlySet<number>>,
   written: Map<Expression, Expression>,
-  frameRead: HeldFrameRead
+  frameRead: HeldFrameRead,
+  unread: HeldUnreadNode[]
 ): Map<Expression, readonly string[]> {
   const reads = new Map<Expression, readonly string[]>();
   const others = new Set<Expression>();
@@ -9902,8 +10060,10 @@ function heldReadNodes(
       def !== undefined &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
       !('value' in def)
-    )
+    ) {
+      if (!isHeldNameNode(e)) unread.push({ node: e, enclosing });
       return notRead(e);
+    }
     const shadow = new Set(heldBoundNames(e));
     if (roles !== undefined)
       for (const name of pointVariableNames(e) ?? []) shadow.add(name);
@@ -9945,15 +10105,25 @@ function heldReadNodes(
     });
   };
   const canonical = (e: Expression, enclosing: ReadonlySet<string>): void => {
+    // An operand of a canonical node that is not canonical (the operand of
+    // `Expand`, of `ReplaceAll`) has no binding, and no read in it is
+    // replaced.
+    if (!e.isCanonical && (isSymbol(e) || isFunction(e))) {
+      unread.push({ node: e, enclosing });
+      return;
+    }
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
     if (seenCanonical.has(e)) return;
     seenCanonical.add(e);
-    const declared = e.localScope?.bindings;
+    if (isHeldNameNode(e)) return;
+    // A set-builder has no scope: its variables are names of its syntax.
+    const declared = [
+      ...(e.localScope?.bindings.keys() ?? []),
+      ...(setBuilderVariables(e)?.names ?? []),
+    ];
     const inner =
-      declared === undefined || declared.size === 0
-        ? enclosing
-        : new Set([...enclosing, ...declared.keys()]);
+      declared.length === 0 ? enclosing : new Set([...enclosing, ...declared]);
     const hold = holdCall(e.operatorDefinition);
     if (hold === undefined) {
       for (const x of e.ops) canonical(x, inner);
@@ -10019,8 +10189,9 @@ function heldArgumentValue(
   return inlineFrameLocals(ce, canonical, captured);
 }
 
-/** The errors `held-argument-writes-caller-local` that `heldArgumentValue()`
- * gave. */
+/** The errors that `heldArgumentValue()` gives for a held argument, each the
+ * value of the call: `held-argument-writes-caller-local`, and
+ * `held-argument-reads-caller-local` from `inlineFrameLocals()`. */
 const HELD_STORE_ERRORS = new WeakSet<Expression>();
 
 /**

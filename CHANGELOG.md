@@ -344,6 +344,18 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In Epsil, a call of a hold function whose argument reads a variable of the
+  calling function in the operand of `Expand`, `Simplify`, `N` or another
+  operator that holds its operands is the new error
+  `held-argument-reads-caller-local`** (CE-2521). The result kept the name of
+  the variable. With `hold id(e) = e`,
+  `function f(p) { id(Expand(p*(x+1)^2)) }; f(2)` gave `p·x^2 + 2·p·x + p`; it
+  now gives this error, which names `p`. `function f(p) { id(Head(p + x)) }`
+  gives `Add` as before, but `id(id(Head(p + x)))` is the error too. Evaluate
+  the expression into a local first (`let e = Expand(p*(x+1)^2); id(e)`), or
+  give the variable as an argument of the hold function. A variable in the
+  operand of `Hold` is not this error.
+
 - **Epsil: a missing closing bracket inside a block is one error, not two.** In
   `function f(x) { let y = (1 + x }` the unclosed `(` took the `}` of the block,
   and the `{` of the function was reported as unclosed too. The `}` now closes
