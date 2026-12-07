@@ -5030,6 +5030,7 @@ type OperandStructure =
   system: boolean;
   inferred: boolean;
   local: boolean;
+  assignedParameter: true;
   free: true;
   captured: true;
   scalarBinder: true;
@@ -5088,6 +5089,7 @@ holding an expression.
   `system`: `boolean`;
   `inferred`: `boolean`;
   `local`: `boolean`;
+  `assignedParameter`: `true`;
   `free`: `true`;
   `captured`: `true`;
   `scalarBinder`: `true`;
@@ -5139,6 +5141,18 @@ hoisted for a `let` or a block-introducing assignment, still waiting
 for the statement that gives it a value. Such a local is not a
 generic value, its type is simply not known yet: the handlers that
 ask whether an operand may hold a list read it.
+
+#### OperandStructure.assignedParameter?
+
+```ts
+assignedParameter?: true;
+```
+
+Present (`true`) when the symbol is a parameter of a function
+literal, with no type annotation, that the body of the literal
+assigns. Its type is `unknown`, and the assignment can give it a
+list: the handlers that ask whether an operand may hold a list read
+it as they read `local`.
 
 #### OperandStructure.free?
 
@@ -5605,8 +5619,8 @@ When an argument that depends on `v` can be a collection (its type is a
 collection, or a union with a collection member), the product multiplies
 each element. It is correct only when the application is the list of the
 applications of `F` on the elements: its type is a collection, and the
-definition maps the argument to each element (the `broadcastable` flag
-with scalar parameters, or a `broadcastable<T>` parameter of scalar `T`).
+definition maps the argument to each element (a `broadcastable<T>`
+parameter of scalar `T`).
 Otherwise (an application that is a number, such as a function declared
 `(list<number>) -> number`, a tuple, or a list that does not map), the
 derivative of the application stays unevaluated, whatever the key gives.
@@ -7233,7 +7247,6 @@ type OperatorDefinitionFlags = {
   lazy: boolean;
   operands: (ops) => ReadonlyArray<OperandRole>;
   scoped: boolean;
-  broadcastable: boolean;
   broadcastExemptions: ReadonlyArray<BroadcastExemption>;
   threadsConditionals: boolean | number[];
   inspectsErrors: boolean;
@@ -8920,6 +8933,7 @@ type ParseLatexOptions = NumberFormat & {
   onAmbiguity: "report" | "error";
   quantifierScope: "tight" | "loose";
   timeDerivativeVariable: string;
+  bareLogBase: 10 | "e";
   tolerance: number;
 };
 ```
@@ -9154,6 +9168,24 @@ The variable used for time derivatives in Newton notation
 When parsing `\dot{x}`, it will be interpreted as `["D", "x", timeDerivativeVariable]`.
 
 **Default:** `"t"`
+
+#### ParseLatexOptions.bareLogBase?
+
+```ts
+bareLogBase?: 10 | "e";
+```
+
+The base of a `\log` with no base subscript.
+
+- `10`: `\log x` is `["Log", "x"]`, the common logarithm.
+- `"e"`: `\log x` is `["Ln", "x"]`, the natural logarithm, as `\ln x` is.
+
+A subscript gives the base in both cases (`\log_2 x`). A host that
+stores the written LaTeX and parses it again passes the same value to the
+serialize option `bareLogBase`: with `"e"`, `["Log", "x"]` is then
+written `\log_{10}(x)`, which reads back as `["Log", "x"]`.
+
+**Default:** `10`
 
 #### ParseLatexOptions.tolerance
 
@@ -10092,6 +10124,82 @@ How to serialize collection indexing (the `At` operator).
 
 <MemberCard>
 
+### AbsoluteValueStyle {#absolutevaluestyle}
+
+```ts
+type AbsoluteValueStyle = "left-right" | "lvert" | "bar";
+```
+
+The bars of an absolute value: `\left|x\right|`, `\lvert x\rvert` or
+`|x|`.
+
+</MemberCard>
+
+<MemberCard>
+
+### DifferentialSpaceStyle {#differentialspacestyle}
+
+```ts
+type DifferentialSpaceStyle = "thin-space" | "none";
+```
+
+Whether a thin space `\,` is written before the differential of an
+integral: `\int f(x)\, \differentialD x` or `\int f(x) \differentialD x`.
+
+</MemberCard>
+
+<MemberCard>
+
+### OpenIntervalStyle {#openintervalstyle}
+
+```ts
+type OpenIntervalStyle = "parentheses" | "reversed-brackets";
+```
+
+The brackets of an open interval: parentheses, `(a, b)`, or reversed
+brackets, `]a, b[`. A half-open interval keeps its parenthesis, `(a, b]`.
+
+</MemberCard>
+
+<MemberCard>
+
+### InequalityStyle {#inequalitystyle}
+
+```ts
+type InequalityStyle = "le" | "leqslant";
+```
+
+The command of `LessEqual` and `GreaterEqual`: `\le`/`\ge` or
+`\leqslant`/`\geqslant`.
+
+</MemberCard>
+
+<MemberCard>
+
+### EmptySetStyle {#emptysetstyle}
+
+```ts
+type EmptySetStyle = "emptyset" | "varnothing";
+```
+
+The command of `EmptySet`: `\emptyset` or `\varnothing`.
+
+</MemberCard>
+
+<MemberCard>
+
+### ImpliesStyle {#impliesstyle}
+
+```ts
+type ImpliesStyle = "implies" | "Rightarrow";
+```
+
+The command of `Implies`: `\implies` or `\Rightarrow`.
+
+</MemberCard>
+
+<MemberCard>
+
 ### StyleOption {#styleoption}
 
 ```ts
@@ -10116,6 +10224,7 @@ type SerializeLatexOptions = NumberSerializationFormat & {
   prettify: boolean;
   materialization: boolean | number | [number, number];
   exponentialE: LatexString;
+  bareLogBase: 10 | "e";
   invisibleMultiply: LatexString;
   invisiblePlus: LatexString;
   multiply: LatexString;
@@ -10128,6 +10237,12 @@ type SerializeLatexOptions = NumberSerializationFormat & {
   logicStyle: StyleOption<LogicStyle>;
   powerStyle: StyleOption<PowerStyle>;
   numericSetStyle: StyleOption<NumericSetStyle>;
+  absoluteValueStyle: StyleOption<AbsoluteValueStyle>;
+  differentialSpaceStyle: StyleOption<DifferentialSpaceStyle>;
+  openIntervalStyle: StyleOption<OpenIntervalStyle>;
+  inequalityStyle: StyleOption<InequalityStyle>;
+  emptySetStyle: StyleOption<EmptySetStyle>;
+  impliesStyle: StyleOption<ImpliesStyle>;
   indexStyle: StyleOption<IndexStyle>;
   dotNotation: boolean;
   dmsFormat: boolean;
@@ -10185,6 +10300,25 @@ are always read as the constant.
 ##### Default
 
 `\exponentialE`
+
+#### SerializeLatexOptions.bareLogBase?
+
+```ts
+bareLogBase?: 10 | "e";
+```
+
+The base of a `\log` with no base subscript in the LaTeX that is
+written, the counterpart of the parse option `bareLogBase`. Pass the same
+value to both when the written LaTeX is parsed again.
+
+- `10`: `["Log", "x"]` is written `\log(x)`.
+- `"e"`: `["Log", "x"]` is written `\log_{10}(x)`, so that it is not
+  read as the natural logarithm. `["Ln", "x"]` is written `\ln(x)` with
+  either value.
+
+##### Default
+
+`10`
 
 #### SerializeLatexOptions.invisibleMultiply
 
@@ -10259,6 +10393,86 @@ All three spellings parse back to the same expression.
 ```ts
 'text'
 ```
+
+#### SerializeLatexOptions.absoluteValueStyle
+
+```ts
+absoluteValueStyle: StyleOption<AbsoluteValueStyle>;
+```
+
+The bars of an absolute value (`Abs`, and `Count` of a set written
+`|S|`).
+
+- `'left-right'` (default): `\left|x\right|`
+- `'lvert'`: `\lvert x\rvert`
+- `'bar'`: `|x|`. A body with a bar of its own (a nested absolute
+  value) is written `\left|{…}\right|`, `\left|{|x|-1}\right|`, so that it
+  reads back as written.
+
+The `groupStyle` option `'big'` writes `\Bigl\vert x\Bigr\vert`.
+
+#### SerializeLatexOptions.differentialSpaceStyle
+
+```ts
+differentialSpaceStyle: StyleOption<DifferentialSpaceStyle>;
+```
+
+Whether a thin space is written before the differential of an
+integral.
+
+- `'thin-space'` (default): `\int\!\sin(x)\, \differentialD x`
+- `'none'`: `\int\!\sin(x) \differentialD x`
+
+#### SerializeLatexOptions.openIntervalStyle
+
+```ts
+openIntervalStyle: StyleOption<OpenIntervalStyle>;
+```
+
+The brackets of an open interval.
+
+- `'parentheses'` (default): `x\in\lparen a, b\rparen`. An open interval
+  in a position where nothing else marks it as a set is written
+  `\rbrack a, b\lbrack`, since `(a, b)` reads back as a pair.
+- `'reversed-brackets'`: `x\in\rbrack a, b\lbrack` (the ISO 80000-2
+  notation).
+
+Only a fully open interval gets reversed brackets. A half-open interval
+keeps its parenthesis with either value, `\lparen a, b\rbrack`:
+`\lbrack a, b\lbrack` would read as the start of a list.
+
+#### SerializeLatexOptions.inequalityStyle
+
+```ts
+inequalityStyle: StyleOption<InequalityStyle>;
+```
+
+The command of `LessEqual` and `GreaterEqual`.
+
+- `'le'` (default): `x\le y`, `x\ge y`
+- `'leqslant'`: `x\leqslant y`, `x\geqslant y`
+
+#### SerializeLatexOptions.emptySetStyle
+
+```ts
+emptySetStyle: StyleOption<EmptySetStyle>;
+```
+
+The command of `EmptySet`.
+
+- `'emptyset'` (default): `\emptyset`
+- `'varnothing'`: `\varnothing`
+
+#### SerializeLatexOptions.impliesStyle
+
+```ts
+impliesStyle: StyleOption<ImpliesStyle>;
+```
+
+The command of `Implies`.
+
+- `'implies'` (default): `p\implies q`
+- `'Rightarrow'`: `p\Rightarrow q`
 
 #### SerializeLatexOptions.indexStyle
 
@@ -10443,6 +10657,12 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   | "powerStyle"
   | "numericSetStyle"
   | "indexStyle"
+  | "absoluteValueStyle"
+  | "differentialSpaceStyle"
+  | "openIntervalStyle"
+  | "inequalityStyle"
+  | "emptySetStyle"
+  | "impliesStyle"
   | "readsAsPointList"
   | "readsBackAsPointList"
   | "readsAsCardinality"
@@ -10461,6 +10681,12 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   powerStyle: (expr, level) => PowerStyle;
   numericSetStyle: (expr, level) => NumericSetStyle;
   indexStyle: (expr, level) => IndexStyle;
+  absoluteValueStyle: (expr, level) => AbsoluteValueStyle;
+  differentialSpaceStyle: (expr, level) => DifferentialSpaceStyle;
+  openIntervalStyle: (expr, level) => OpenIntervalStyle;
+  inequalityStyle: (expr, level) => InequalityStyle;
+  emptySetStyle: (expr, level) => EmptySetStyle;
+  impliesStyle: (expr, level) => ImpliesStyle;
 };
 ```
 
@@ -19719,6 +19945,49 @@ in LaTeX).
 
 </MemberCard>
 
+<MemberCard>
+
+##### Expression.checkIdentity() {#checkidentity}
+
+```ts
+checkIdentity(other): IdentityCheck
+```
+
+Identity of this expression and `other`, as `isIdenticallyEqual()`
+decides it, with a third outcome for two expressions that differ at a
+point. Use it to check an answer, when a wrong answer must be told from
+one that the engine could not decide.
+
+- `{ result: 'identical' }` when `isIdenticallyEqual()` is `true`.
+- `{ result: 'different' }` when `isIdenticallyEqual()` is `false`.
+- `{ result: 'different', at }` when the two expressions have finite
+  values that differ at the point `at`, which gives a number to each
+  free variable. `isIdenticallyEqual()` is `undefined` for such a pair,
+  since an assumption could make the two equal.
+- `{ result: 'undecided' }` otherwise.
+
+The point is found by evaluating both expressions at sample points. A
+point is used only when the value of each variable is in the type of
+that variable (with `n: integer`, `n` gets integer values). When an
+assumption names a free variable (`ce.assume(ce.parse('x > 0'))`), no
+point is used and the result is `'undecided'`, as for an expression
+with a function that draws random values.
+
+**Examples**
+
+```js
+ce.parse('(a+b)^2').checkIdentity(ce.parse('a^2+2ab+b^2'));
+// ➔ { result: 'identical' }
+ce.parse('x+1').checkIdentity(ce.parse('x+2'));
+// ➔ { result: 'different', at: { x: 0 } }
+```
+
+####### other
+
+`number` \| [`Expression`](#expression-5)
+
+</MemberCard>
+
 #### Tensor Expression
 
 <MemberCard>
@@ -20007,6 +20276,33 @@ type EvaluateModHandler = (ops, modulus, context) => bigint | undefined;
 ```
 
 The signature of an `evaluateMod` handler.
+
+</MemberCard>
+
+## Relational Operator
+
+<MemberCard>
+
+### IdentityCheck {#identitycheck}
+
+```ts
+type IdentityCheck = 
+  | {
+  result: "identical";
+ }
+  | {
+  result: "different";
+  at: Readonly<Record<string, Expression>>;
+ }
+  | {
+  result: "undecided";
+};
+```
+
+The result of `Expression.checkIdentity()`. `at` gives a number to each
+free variable, at which the two expressions have finite values that
+differ. It is not given when the two expressions are different for every
+value of their free variables (`2` and `3`).
 
 </MemberCard>
 
