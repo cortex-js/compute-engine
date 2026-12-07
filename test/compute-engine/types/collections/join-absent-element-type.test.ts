@@ -438,7 +438,7 @@ describe('WITH NO ABSENT ELEMENT, THE RESULT HAS THE ELEMENT TYPE OF THE OPERAND
     [['SetMinus', ['Set', 1, 2], 1], 'set<integer>'],
     [['Join', ['Set', 1], ['Set', 2]], 'set<integer>'],
     [['Flatten', ['List', ['List', 1], ['List', 2]]], 'list<integer>'],
-    [['DictionaryFrom', ['List', ['Tuple', "'a'", 1]]], 'dictionary'],
+    [['DictionaryFrom', ['List', ['Tuple', "'a'", 1]]], 'dictionary<integer>'],
     [['Chunk', ['List', 1, 2, 3], 2], 'list<list<integer>>'],
     [['Cycle', ['List', 1, 2]], 'list<integer>'],
     [

@@ -596,6 +596,18 @@ let defaults = {"verbose" -> false, "depth" -> 3}
 so they keep the literal rule — first wins, with a
 `duplicate-dictionary-key` diagnostic.)
 
+The type of a merge is `dictionary<V>`, with `V` the join of the value types
+of its parts (the copy of a value of a declared record type keeps the fields
+of the record), so a dictionary variable can take a merge of itself with a
+new entry:
+
+```epsil-live
+let counts: dictionary<integer> = {"a" -> 1}
+counts = {...counts, "b" -> 2}
+counts
+// ➔ {"a" -> 1, "b" -> 2}
+```
+
 A brace of only spreads is a dictionary merge. The union of two sets is a
 spread in `set(…)`:
 

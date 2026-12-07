@@ -44,7 +44,24 @@
   In the argument of a call, `f(v.(P q))`, the error is also the only one: the
   `,` that the argument list expected is no longer reported.
 
+- **Epsil: a variable made with a dictionary merge or with `dictionaryFrom` of a
+  list of pairs has the type of its values** (CE-2440), as a variable made with
+  a dictionary literal has. After `let opts = {...defaults, "b" -> 2}` with
+  number values in `defaults`, `opts = {...opts, "color" -> "red"}` and
+  `opts["color"] = "red"` were accepted, and are now the error
+  `assignment-type-mismatch`: `opts` is a `dictionary<number>`. The same is true
+  after `let d = dictionaryFrom([("a", 1)])`. Declare the variable with the type
+  of all its values (`let opts: dictionary<number | string> = …`).
+
 ### Resolved Issues
+
+- **Epsil: a dictionary variable can take a merge of itself with a new entry**
+  (CE-2440). After `let d: dictionary<integer> = {"a" -> 1}`, the assignment
+  `d = {...d, "b" -> 2}` gave the error `assignment-type-mismatch` ("the value
+  has the type `dictionary`"), and `d` kept `{"a" -> 1}`. Now `d` is
+  `{"a" -> 1, "b" -> 2}`, also when `d` has no declared type and in a loop. A
+  merge has the type `dictionary<V>`, with `V` the join of the value types of
+  its parts, in place of `dictionary`.
 
 - **A space after a set operator is not its right operand** (CE-2514).
   `A \setminus\, B` and `A \backslash\, B` gave a tuple with an
