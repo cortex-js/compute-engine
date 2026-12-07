@@ -182,8 +182,9 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
     ).toThrow(/does not prove/);
   });
 
-  // Without `broadcastable`, a declared union of shapes declines (R4).
-  test('a parameter declared number | tuple declines', () => {
+  // Without `broadcastable`, the argument of each call settles a declared
+  // union of shapes (R4; CE-2544): one function per type of argument.
+  test('a parameter declared number | tuple', () => {
     const ce = engine();
     ce.assign(
       'h',
@@ -194,11 +195,19 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
       ] as never)
     );
     expect(interpreted(ce, ['h', 't'])).toBe('8');
-    expect(() =>
-      compile(ce.box(['h', 't'] as never), {
-        to: 'javascript',
-        fallback: false,
-      })
-    ).toThrow(/not a scalar \(`number \| tuple`\)/);
+    expect(interpreted(ce, ['h', 'Q'])).toBe('(10, 12)');
+    const run = (expr: Json, to = 'javascript') =>
+      compile(ce.box(expr as never), { to, fallback: false }).run!(
+        INPUTS as never
+      );
+    expect(run(['h', 't'])).toBe(8);
+    expect(run(['h', 'Q'])).toEqual([10, 12]);
+    expect(run(['Tuple', ['h', 't'], ['h', 'Q']])).toEqual([8, [10, 12]]);
+    // An argument that proves no arm of the union, and the other targets.
+    ce.declare('z', 'complex');
+    expect(() => run(['h', 'z'])).toThrow(/not a scalar \(`number \| tuple`\)/);
+    expect(() => run(['h', 't'], 'glsl')).toThrow(
+      /not a scalar \(`number \| tuple`\)/
+    );
   });
 });

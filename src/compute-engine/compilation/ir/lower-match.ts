@@ -312,11 +312,15 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       if (subject.isPure !== true) cx.value(subject, false);
       return b.constant(verdict, 'boolean');
     }
-    // A parameter of no stated type or of type `any` that holds the IR
-    // type of its argument (`held()` of `lower-functions.ts`): in the
-    // function lowered for that type, the type of its value is the engine
-    // type of that IR type (CE-1652, step 4b).
-    if (isSymbol(subject) && isUntyped(s)) {
+    // A parameter of no stated type, of type `any` or of a union type
+    // (CE-2544) that holds the IR type of its argument (`held()` of
+    // `lower-functions.ts`): in the function lowered for that type, the
+    // type of its value is the engine type of that IR type (CE-1652,
+    // step 4b).
+    if (
+      isSymbol(subject) &&
+      (isUntyped(s) || (typeof s === 'object' && s.kind === 'union'))
+    ) {
       const p = cx.value(subject)!;
       const held = cx.heldParams.has(p)
         ? engineTypeOf(e, cx.type(p), cx.tuples.get(p))

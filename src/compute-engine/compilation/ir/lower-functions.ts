@@ -27,6 +27,7 @@ import type {
   BoxedValueDefinition,
   Expression,
   IComputeEngine,
+  Scope,
 } from '../../global-types.js';
 import {
   freeBinding,
@@ -76,6 +77,7 @@ import {
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
 import { isPointParameterType } from '../../collection-utils.js';
+import { MAX_FOLD_EXPANDED_NODES } from '../compiler-tables.js';
 import { isUnknownParameterType } from '../../boxed-expression/function-literal.js';
 import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
 import {
@@ -355,11 +357,16 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
 
 /** `t` is a union that settles no IR type (`string | nothing`,
  *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
- *  `present()`): a parameter of that type holds the lane of its argument,
- *  as one of type `any` does, one function per lane (`held()`; CE-1949). */
-function isUnionParam(t: Type): boolean {
+ *  `present()`): a parameter of that type holds the type of its argument,
+ *  as one of type `any` does, one function per type (`held()`; CE-1949).
+ *  `stated`: the program states the type of the parameter (it is not a
+ *  type that the engine inferred from the body); then every such union is
+ *  one (`real | dictionary`, `real | tuple<real, real>`; CE-2544), and the
+ *  static type of each argument must prove it (`held()`). */
+function isUnionParam(t: Type, stated = false): boolean {
   const u = present(t);
   if (typeof u !== 'object' || u.kind !== 'union' || inputType(u)) return false;
+  if (stated) return true;
   // Each member a scalar or a flat list of numbers, and one of them `nothing`,
   // a string, a colour or a boolean: not a union of shapes of numbers (a
   // number or a list of points, as the engine infers for a parameter of no
@@ -651,12 +658,33 @@ function signatureTypes(
       ? 'unknown'
       : ((signature && slot(signature, i)) ?? annotated(i) ?? 'unknown')
   );
+  // The parameters of no stated type: no declared type (or `unknown`), and,
+  // in a signature that the engine inferred, no annotation in the literal.
+  // An inferred parameter type types the body only (P1).
+  const inferredParams = od?._isLambda
+    ? od.inferredSignature === true
+    : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
+  const untypedAt = names.map(
+    (_, i) =>
+      rest === undefined &&
+      annotated(i) === undefined &&
+      (inferredParams || isUnknownParameterType(present(declaredTypes[i])))
+  );
+  // The parameters whose type the program states: an annotation in the
+  // literal (the engine writes the types of a declared signature there).
+  // A type that the engine refined from the body (`L` of
+  // `(L, n: integer) |-> Mean(L) + n`) is not stated: it types the body
+  // only (P1).
+  const statedAt = names.map((_, i) => annotated(i) !== undefined);
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
     // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
     // (`listMapsAt()`).
     const t =
       typeof d === 'object' && d.kind === 'broadcastable' ? d.elements : d;
+    // A union that the program states (CE-2544); `broadcastable<A | B>` has
+    // its own rule (`define()`; CE-2239).
+    const union = isUnionParam(t, statedAt[i] && t === d);
     // A list of lists of two lengths not stated: the host's rows, whole; a
     // matrix type states that they have one length (`width`).
     const element = rowsElementLane(t, wide);
@@ -697,16 +725,23 @@ function signatureTypes(
           // dictionary type: the record of a dictionary literal only
           // (`dictionary`).
           record:
-            isUntyped(t) || isDictionaryType(t) || isUnionParam(t)
+            isUntyped(t) || isDictionaryType(t) || union
               ? (true as const)
               : tupleBody(t) !== undefined || isDeclaredRecordType(t)
                 ? (t as TypeReference)
                 : undefined,
           // Of type `any`: also the lane of a number (`held()`).
-          any: (isUntyped(t) && present(t) !== 'unknown') || isUnionParam(t),
-          // A union of scalar types (`string | nothing`, CE-1949): the lane
-          // of an argument whose static type proves the union (`held()`).
-          union: isUnionParam(t) ? t : undefined,
+          any: (isUntyped(t) && present(t) !== 'unknown') || union,
+          // A union (`string | nothing`, CE-1949; `real | dictionary`,
+          // CE-2544): the type of an argument whose static type proves the
+          // union (`held()`).
+          union: union ? t : undefined,
+          // A union that only a stated type makes one (CE-2544): the body
+          // is lowered with the parameter declared `any` (`asAny()`). A
+          // union of scalar types (CE-1949) keeps its static type in the
+          // body, which proves the type of a field that the body copies it
+          // to (the payload of a declared record type).
+          asAny: union && !isUnionParam(t),
           // A list type that settles no IR type (`list`,
           // `list<real | string>`): a record of no names or a list of
           // records whose lanes it admits (`held()`; CE-1921).
@@ -743,18 +778,6 @@ function signatureTypes(
           (typeof written === 'object' &&
             written.kind === 'signature' &&
             loose(present(written.result)))));
-  // The parameters of no stated type: no declared type (or `unknown`), and,
-  // in a signature that the engine inferred, no annotation in the literal.
-  // An inferred parameter type types the body only (P1).
-  const inferredParams = od?._isLambda
-    ? od.inferredSignature === true
-    : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
-  const untypedAt = names.map(
-    (_, i) =>
-      rest === undefined &&
-      annotated(i) === undefined &&
-      (inferredParams || isUnknownParameterType(present(declaredTypes[i])))
-  );
   // A list of reals, integers or booleans: the type of the body, whose
   // length can be a value of the body; or a tuple of them (a point), whose
   // body is a tuple; or a list of points (`tuple` is the axis of the mark).
@@ -856,6 +879,7 @@ function signatureTypes(
     pointsAt,
     inferredResult,
     untypedAt,
+    statedAt,
   };
 }
 
@@ -1216,15 +1240,21 @@ export function functionLowering(
     // type proves the lane (a field of a dictionary literal, `opts[k]`).
     // A flat list of numbers (`list<real> | nothing`): its proven static
     // type (`IRType.proven`) proves the union.
+    const proves =
+      op !== undefined &&
+      !isUntyped(op.type.type) &&
+      isSubtype(op.type.type, p.union);
+    // A record, a list of records or an array (`real | dictionary`,
+    // CE-2544): the static type of the argument proves the union.
+    if (h.lane === 'record' || h.lane === 'array') return proves ? h : undefined;
     if (h.shape.length === 1)
       return h.proven !== undefined && isSubtype(h.proven, p.union)
         ? h
         : undefined;
     return h.shape.length === 0 &&
-      h.lane !== 'record' &&
-      op !== undefined &&
-      ((!isUntyped(op.type.type) && isSubtype(op.type.type, p.union)) ||
-        (SCALAR_LANE_TYPES[h.lane] !== undefined &&
+      (proves ||
+        (op !== undefined &&
+          SCALAR_LANE_TYPES[h.lane] !== undefined &&
           isSubtype(SCALAR_LANE_TYPES[h.lane]!, p.union)))
       ? h
       : undefined;
@@ -1483,13 +1513,185 @@ export function functionLowering(
     return v;
   };
 
+  /** `asAny()` of each function literal; `null` where it is `undefined`. */
+  const retyped = new Map<Fn, Fn | null>();
+  /** The function literal `literal` of the call `e`, boxed again with each
+   *  parameter of a stated union type declared `any` (CE-2544): its body has
+   *  the static types of the function whose parameter is of type `any`, and
+   *  the function is lowered as that one is, one function per type of
+   *  argument; `held()` checks that each argument proves the union. A node of
+   *  the body that reads such a parameter then has no static type of the
+   *  union, which would prove no type that a field or a parameter requires
+   *  (`k * s.x` with `k: real | tuple<real, real>`).
+   *
+   *  `undefined`, and the literal is lowered as it is, when the literal
+   *  boxed again is not the same program: its canonical form has another
+   *  structure, or a name that it does not bind has another definition (it
+   *  is boxed in the scope that holds the function, or in the scope of the
+   *  walk). */
+  const asAny = (
+    e: Fn,
+    key: object,
+    literal: Fn,
+    sig: ReturnType<typeof signatureTypes>
+  ): Fn | undefined => {
+    const at = sig.params.map((p) => 'asAny' in p && p.asAny === true);
+    if (!at.some((x) => x)) return undefined;
+    const known = retyped.get(literal);
+    if (known !== undefined) return known ?? undefined;
+    const ce = e.engine as unknown as IComputeEngine;
+    // The scope that holds the function, from the scope of the walk.
+    const from = cx.scopes.at(-1) ?? ce.context?.lexicalScope;
+    let scope = from;
+    for (let s: Scope | undefined = from; s; s = s.parent ?? undefined) {
+      const binding = s.bindings.get(e.operator);
+      if (binding === undefined) continue;
+      if (
+        ('value' in binding ? binding.value : binding.operator) ===
+        (key as unknown)
+      )
+        scope = s;
+      break;
+    }
+    const outer = (name: string): object | undefined => {
+      for (let s: Scope | undefined = scope; s; s = s.parent ?? undefined) {
+        const binding = s.bindings.get(name);
+        if (binding !== undefined)
+          return 'value' in binding
+            ? binding.value
+            : (binding as { operator?: object }).operator;
+      }
+      return undefined;
+    };
+    // The definitions of the names that the literal binds: one of the
+    // literal for one of its copy.
+    const local = new Map<object, object>();
+    const sameDefinition = (
+      name: string,
+      x: object | undefined,
+      y: object | undefined
+    ): boolean => {
+      if (x === y) return true;
+      if (x === undefined || y === undefined) return false;
+      const free = outer(name);
+      if (free === x || free === y) return false;
+      const paired = local.get(x);
+      if (paired === undefined) local.set(x, y);
+      return paired === undefined || paired === y;
+    };
+    // What a free name or a free call head resolves to from its home scope
+    // (`freeBinding()`): it has no definition of its own, and the copy is
+    // boxed in another scope than the literal.
+    const resolved = (x: Expression): object | undefined => {
+      const d = freeBinding(x) as
+        { value?: object; operator?: object } | undefined;
+      return d?.value ?? d?.operator;
+    };
+    const own = (x: Expression): object | undefined =>
+      x.valueDefinition ?? x.operatorDefinition;
+    // Whether the name `name` of the node `x` of the literal and of the
+    // node `y` of its copy read one definition. A name that was free when
+    // the literal was boxed and has a definition since then is free in the
+    // literal and bound in its copy: the two are compared by the definition
+    // that each one reads.
+    const sameName = (name: string, x: Expression, y: Expression): boolean =>
+      (own(x) === undefined) !== (own(y) === undefined)
+        ? (own(x) ?? resolved(x)) === (own(y) ?? resolved(y))
+        : sameDefinition(name, x.valueDefinition, y.valueDefinition) &&
+          sameDefinition(name, x.operatorDefinition, y.operatorDefinition) &&
+          resolved(x) === resolved(y);
+    const same = (x: Expression, y: Expression): boolean => {
+      if (isSymbol(x))
+        return (
+          isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y)
+        );
+      if (isFunction(x))
+        return (
+          isFunction(y) &&
+          x.operator === y.operator &&
+          x.nops === y.nops &&
+          sameName(x.operator, x, y) &&
+          x.ops.every((op, i) => same(op, y.ops[i]))
+        );
+      if (isDictionary(x))
+        return (
+          isDictionary(y) &&
+          x.keys.length === y.keys.length &&
+          x.keys.every((k, i) => k === y.keys[i]) &&
+          x.values.every((v, i) => same(v, y.values[i]))
+        );
+      return x.isSame(y);
+    };
+    // The size of the literal as a tree, up to the limit plus one: a value
+    // that shares its nodes has a text of exponential length (`size()` of
+    // `lower.ts`), and such a literal is lowered as it is.
+    const sizes = new Map<Expression, number>();
+    const size = (x: Expression): number => {
+      const parts = isFunction(x)
+        ? x.ops
+        : isDictionary(x)
+          ? x.values
+          : undefined;
+      if (parts === undefined) return 1;
+      let n = sizes.get(x);
+      if (n !== undefined) return n;
+      n = 1;
+      for (const op of parts)
+        n = Math.min(n + size(op), MAX_FOLD_EXPANDED_NODES + 1);
+      sizes.set(x, n);
+      return n;
+    };
+    let out: Fn | undefined;
+    try {
+      if (size(literal) > MAX_FOLD_EXPANDED_NODES) {
+        retyped.set(literal, null);
+        return undefined;
+      }
+      const json = literal.json as unknown;
+      if (!Array.isArray(json)) return undefined;
+      const parts: unknown[] = json;
+      const any = (p: unknown): unknown =>
+        Array.isArray(p) && p[0] === 'Optional'
+          ? ['Optional', any(p[1]), ...p.slice(2)]
+          : Array.isArray(p) && p[0] === 'Typed'
+            ? ['Typed', p[1], "'any'"]
+            : p;
+      const again = ce.expr(
+        [
+          parts[0],
+          parts[1],
+          ...parts.slice(2).map((p, i) => (at[i] ? any(p) : p)),
+        ] as Parameters<IComputeEngine['expr']>[0],
+        { scope }
+      );
+      if (
+        isFunction(again, 'Function') &&
+        again.nops === literal.nops &&
+        again.ops.slice(1).every((p, i) => {
+          const q = literal.ops[i + 1];
+          return at[i]
+            ? parameterName(p) === parameterName(q)
+            : same(q, p);
+        }) &&
+        same(literal.ops[0], again.ops[0])
+      )
+        out = again as Fn;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'CancellationError')
+        throw error;
+      out = undefined;
+    }
+    retyped.set(literal, out ?? null);
+    return out;
+  };
+
   /** The IR function of the user function of `key`, lowered once. `args`:
    *  the arguments of the first call, whose stated lengths a list parameter
    *  of a run-time length takes (a target without run-time lengths). */
   const define = (
     e: Fn,
     key: object,
-    literal: Fn,
+    written: Fn,
     sig: ReturnType<typeof signatureTypes>,
     args: V[] | undefined,
     nanForAbsent: () => boolean,
@@ -1497,6 +1699,9 @@ export function functionLowering(
     listedAt: (v: V) => Listed = (v) => listedOf(cx, v)
   ): UserFunction => {
     begun += 1;
+    // A parameter of a stated union type: the body of the function whose
+    // parameter is of type `any` (`asAny()`; CE-2544).
+    const literal = asAny(e, key, written, sig) ?? written;
     const { names } = sig;
     const params = sig.params.map((declared, i) => {
       // A record (or, at a parameter of no stated type or `any`, a string
@@ -1581,6 +1786,33 @@ export function functionLowering(
       // or a scalar for a parameter of no stated type.
       const v = args?.[i];
       const t = v === undefined ? undefined : type(v);
+      // A parameter of a union type whose argument proves no arm of it
+      // (`sqrt(t - 5)`, of type `complex`, at `real | string`; a list in a
+      // parameter of no stated type at `real | tuple<real, real>`, whose
+      // static type proves nothing and whose held type `held()` refused):
+      // the interpreter checks the value of the argument (CE-2544).
+      const d = sig.declaredTypes[i];
+      const broadcastable = typeof d === 'object' && d.kind === 'broadcastable';
+      const unproven = () => {
+        const u = 'union' in p ? p.union : undefined;
+        const s = e.ops[i]?.type.type;
+        // A union that the engine inferred types the body only (P1): the
+        // interpreter does not check the argument.
+        if (
+          javascript &&
+          u !== undefined &&
+          sig.statedAt[i] &&
+          v !== undefined &&
+          s !== undefined &&
+          (isUntyped(s) || !isSubtype(s, u))
+        )
+          decline(
+            e.ops[i],
+            `an argument of \`${e.operator}\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(u)}\`, which does not prove an arm of the union`
+          );
+      };
+      // `broadcastable<A | B>` has its own rule, below.
+      if (!broadcastable) unproven();
       // A list of lists of two lengths not stated, bound whole (`rowsAt()`):
       // the parameter is of the lane `rows`, of the lane of the elements of
       // the argument of the first call.
@@ -1643,10 +1875,8 @@ export function functionLowering(
       // over, is of an arm of the union when the union holds the lane of
       // its numbers; the function is lowered for a scalar there, one
       // function per shape of argument (`laneKey()`; CE-2239).
-      const d = sig.declaredTypes[i];
       if (
-        typeof d === 'object' &&
-        d.kind === 'broadcastable' &&
+        broadcastable &&
         typeof p.point === 'object' &&
         p.point.kind === 'union' &&
         t !== undefined &&
@@ -1658,9 +1888,10 @@ export function functionLowering(
         isSubtype(t.lane, p.point)
       )
         return p;
+      if (broadcastable) unproven();
       if (p.point !== 'unknown')
         scalarOf(
-          literal,
+          written,
           p.point,
           `the parameter \`${names[i]}\` of \`${e.operator}\``
         );

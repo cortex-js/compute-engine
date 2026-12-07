@@ -61,6 +61,26 @@
   The function reads a field of the definition, so it works on a definition
   made by another copy of the bundle. `ComputeEngineGlobal` has the new member.
 
+- **A function whose parameter is declared with a union type compiles to
+  JavaScript** (CE-2544). A parameter such as `radius: real | dictionary` or
+  `k: real | tuple<real, real>` made the compilation decline ("the parameter
+  `radius` of `r` is not a scalar"), where the same function with the
+  parameter declared `any` compiled. It now compiles as the `any` function
+  does: one copy of the function for the type of the argument of each call,
+  with each test of the type of the parameter (`radius is dictionary`) decided
+  in that copy, and no test of a type in the code. With
+  `function r(w: real, radius: real | dictionary = 0) { if radius is dictionary { w } else { w + radius } }`
+  and `t` declared `real`, `r(t, 2) + r(t, {a -> 1})` compiles and gives `4`
+  for `t = 1`. So a function can declare the types that it accepts, and a call
+  with another type (`r(t, "round")`) is a static error, without losing the
+  compilation. The static type of each argument must prove the union: an
+  argument that can be outside it (`sqrt(t - 5)` at `real | string`) declines.
+  A test of the type of a parameter declared with a union of scalar types
+  (`v: integer | boolean`, `if v is boolean { … }`) compiles too; it declined.
+  The `interval-js` and GLSL targets and the `bigint` mode still decline such
+  a parameter, and an input of the compiled expression declared with a union
+  still declines.
+
 ### Behavior Changes
 
 - **A closing delimiter command that no enclosure opened gives the same error
