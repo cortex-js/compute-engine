@@ -1338,7 +1338,11 @@ function solveWithRenamedUnknowns(
       i += 1;
     const id = `${name}_${i}`;
     used.add(id);
-    const type = unknownType(ce, name);
+    // The type without the assumptions about `name`: they are assumed again
+    // for `id` below. A type that holds them makes each of them true, and
+    // `assume()` does not record a fact that is already true, so the root
+    // filter, which reads the recorded facts, did not see `k > 0`.
+    const type = unknownType(ce, name, false);
     const def = ce.symbol(name).valueDefinition;
     ce._inScope(scope, () =>
       ce.declare(id, {
