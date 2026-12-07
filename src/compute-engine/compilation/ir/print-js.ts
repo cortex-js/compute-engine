@@ -85,7 +85,7 @@ import {
   type RegionSpelling,
   type Syntax,
 } from './print.js';
-import { TEXT, TEXT_REGIONS } from './print-js-text.js';
+import { SUMS, TEXT, TEXT_REGIONS } from './print-js-text.js';
 import { arrayEntryCheck } from './lower-arrays.js';
 import { staleArrays } from '../../boxed-expression/boxed-array.js';
 
@@ -546,6 +546,7 @@ export const JS: Syntax = deepFreeze({
     ),
     ...OTHER_LANES,
     ...TEXT,
+    ...SUMS,
   },
   regions: {
     ...builds(NUMBERS, (out) => `${out}.length`),

@@ -96,6 +96,9 @@ describe('IR slice: GLSL text', () => {
       'nothing',
       // The read of a colour input (CE-1952): GLSL binds a `vec4` of sRGB.
       'color.in',
+      // A value of a type known only when the code runs (CE-2563): its
+      // test and the value of an arm.
+      ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('sum.')),
       // The level of a channel of a colour stored in an array<color>, which
       // only JavaScript stores (CE-1952).
       'cbyte',

@@ -1,0 +1,364 @@
+/**
+ * CE-2563: a value whose type is known only when the code runs (a number, a
+ * boolean or a string, by the arm of a conditional that made it) compiles to
+ * JavaScript. The value of such a sum is the value of its arm. The program
+ * moves it (the result of a block or of a function, a local, an argument of
+ * a parameter that holds the type of its argument) or tests it (`v is T`);
+ * every other read declines. The code tests a type only where the program
+ * writes the test.
+ *
+ * Each program is compiled and run, and its value is compared with the
+ * interpreter's.
+ */
+
+import { compile } from '../../../../src/compile';
+import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil';
+import type { Expression } from '../../../../src/compute-engine/global-types';
+import { isString } from '../../../../src/compute-engine/boxed-expression/type-guards';
+
+const PRELUDE = `
+function g(x: real) { if x > 0 { 1 } else { true } }
+function gs(x: real) { if x > 0 { x } else { "neg" } }
+function g3(x: real) { if x > 1 { x } else if x > 0 { "mid" } else { false } }
+function gd(x: real) -> integer | boolean { if x > 0 { 1 } else { true } }
+function id(a) { a }
+function idAny(a: any) { a }
+function idUnion(a: integer | boolean) { a }
+function tested(a: integer | boolean) { if a is boolean { 0 } else { a + 1 } }
+function testedAny(a: any) { if a is number { a + 1 } else { 0 } }
+`;
+
+/** The points of each program: both sides of 0, and each arm of `g3`. */
+const POINTS = [2, 0.5, -2];
+
+/** The value of the interpreter as the compiled code gives it. */
+function plain(x: Expression): unknown {
+  const json = x.json;
+  if (json === 'True') return true;
+  if (json === 'False') return false;
+  if (isString(x)) return x.string;
+  return x.re;
+}
+
+type Run = {
+  compiled?: unknown[];
+  expected: unknown[];
+  error?: string;
+  code?: string;
+};
+
+/** The function `h(x: real) { body }`, compiled and run at `POINTS`. */
+function run(body: string, options: object = {}): Run {
+  const ce = new ComputeEngine();
+  ce.declare('x', 'real');
+  const diags = executeEpsil(
+    ce,
+    `${PRELUDE}\nfunction h(x: real) { ${body} }`
+  ).diagnostics.filter((d) => d.severity === 'error');
+  if (diags.length > 0) throw new Error(diags.map((d) => d.message).join('; '));
+  const call = ce.expr(['h', 'x']);
+  let r: any;
+  let error: string | undefined;
+  try {
+    r = compile(call, { to: 'javascript', fallback: false, ...options } as any);
+  } catch (e) {
+    error = (e as Error).message.split('\n')[0];
+  }
+  const expected = POINTS.map((x) => {
+    ce.assign('x', x);
+    return plain(call.evaluate());
+  });
+  if (error !== undefined) return { error, expected };
+  return {
+    compiled: POINTS.map((x) => r.run({ x })),
+    expected,
+    code: `${r.preamble ?? ''}\n${r.code}`,
+  };
+}
+
+/** The program compiles and gives the interpreter's values, here `values`.
+ *  Its code tests a type only when `tests`. */
+function same(body: string, values: unknown[], tests = false) {
+  const r = run(body);
+  expect(r.error).toBeUndefined();
+  expect(r.expected).toEqual(values);
+  expect(r.compiled).toEqual(r.expected);
+  if (tests) expect(r.code).toMatch(/typeof/);
+  else expect(r.code).not.toMatch(/typeof|isArray|instanceof/);
+}
+
+const READ = 'known only when the code runs, read by an operator';
+
+function declines(body: string, reason: string, options: object = {}) {
+  expect(run(body, options).error).toContain(reason);
+}
+
+describe('CE-2563: a value of a type known only when the code runs', () => {
+  describe('made and returned', () => {
+    test('the arms of an `if`', () => {
+      same('if x > 0 { 1 } else { true }', [1, 1, true]);
+      same('if x > 0 { x } else { "neg" }', [2, 0.5, 'neg']);
+    });
+    test('three arms', () => {
+      same('if x > 1 { x } else if x > 0 { "mid" } else { false }', [
+        2,
+        'mid',
+        false,
+      ]);
+    });
+    test('an `If` in an arm of an `If` (GitHub #638)', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const e = ce.expr([
+        'If',
+        ['Less', 'n', 0],
+        'False',
+        ['If', ['Less', 'n', 3], 0, 'True'],
+      ]);
+      const r = compile(e, { to: 'javascript' }) as any;
+      expect(r.success).toBe(true);
+      const at = (n: number) => {
+        ce.assign('n', n);
+        return [r.run({ n }), plain(e.evaluate())];
+      };
+      expect(at(-1)).toEqual([false, false]);
+      expect(at(1)).toEqual([0, 0]);
+      expect(at(5)).toEqual([true, true]);
+    });
+    test('a string and a number, of inputs', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      ce.declare('s', 'string');
+      const e = ce.expr(['If', ['Less', 'n', 0], 's', 1]);
+      const r = compile(e, { to: 'javascript' }) as any;
+      expect(r.success).toBe(true);
+      ce.assign('s', { str: 'a' });
+      for (const n of [1, -1]) {
+        ce.assign('n', n);
+        expect(r.run({ n, s: 'a' })).toEqual(plain(e.evaluate()));
+      }
+      expect(r.run({ n: -1, s: 'a' })).toBe('a');
+    });
+    test('the result of a function', () => {
+      same('g(x)', [1, 1, true]);
+      same('gs(x)', [2, 0.5, 'neg']);
+      same('g3(x)', [2, 'mid', false]);
+    });
+    test('the result of a function declared with a union', () => {
+      same('gd(x)', [1, 1, true]);
+    });
+  });
+
+  describe('moved', () => {
+    test('a local', () => {
+      same('let v = g(x); v', [1, 1, true]);
+    });
+    test('an arm of a conditional', () => {
+      same('let v = g(x); if x > 1 { v } else { "s" }', [1, 's', 's']);
+    });
+    test('an argument of a parameter that holds the type of its argument', () => {
+      same('id(g(x))', [1, 1, true]);
+      same('idAny(g(x))', [1, 1, true]);
+      same('idUnion(g(x))', [1, 1, true]);
+    });
+    test('a local declared with a union', () => {
+      same('let v: real | string = if x > 0 { x } else { "neg" }; v', [
+        2,
+        0.5,
+        'neg',
+      ]);
+      same('let v: real | string = x; v', [2, 0.5, -2]);
+    });
+    test('a local declared with a union that an arm writes', () => {
+      same('let v: real | string = 0; if x > 0 { v = "pos" }; v', [
+        'pos',
+        'pos',
+        0,
+      ]);
+      same('let v: integer | boolean = 0; v = g(x); v', [1, 1, true]);
+    });
+  });
+
+  describe('tested', () => {
+    test('`v is T` and the other arm', () => {
+      same('let v = g(x); if v is boolean { 0 } else { v + 1 }', [2, 2, 0], true);
+      same('let v = g(x); if v is integer { v * 2 } else { -1 }', [2, 2, -1], true);
+      same('let v = g(x); if v is number { v * 2 } else { -1 }', [2, 2, -1], true);
+    });
+    test('the code tests the type once, where the program does', () => {
+      const r = run('let v = g(x); if v is boolean { 0 } else { v + 1 }');
+      expect(r.code?.match(/typeof/g)?.length).toBe(1);
+      expect(r.code).toContain("=== 'boolean'");
+    });
+    test('`Not` and `And` of a test', () => {
+      same(
+        'let v = g(x); if !(v is boolean) { v * 2 } else { if v { 10 } else { 20 } }',
+        [2, 2, 10],
+        true
+      );
+      same(
+        'let v = g(x); if v is integer && x > 1 { v + 100 } else { 0 }',
+        [101, 0, 0],
+        true
+      );
+    });
+    test('three arms, one test after the other', () => {
+      same(
+        'let v = g3(x); if v is string { 1 } else if v is boolean { 2 } else { v + 10 }',
+        [12, 1, 2],
+        true
+      );
+    });
+    test('a test that leaves two arms', () => {
+      same('let v = g3(x); if v is real { v + 10 } else { v }', [12, 'mid', false], true);
+    });
+    test('the value of an arm read by operators', () => {
+      same(
+        'let v = g(x); if v is boolean { 0 } else { sqrt(v) + v^2 }',
+        [2, 2, 0],
+        true
+      );
+      same(
+        'let v = g(x); if v is boolean { 0 } else if v > 0 { 7 } else { 8 }',
+        [7, 7, 0],
+        true
+      );
+      same(
+        'let v = gs(x); if v is string { if v == "neg" { 1 } else { 2 } } else { v }',
+        [2, 0.5, 1],
+        true
+      );
+    });
+    test('the same test twice', () => {
+      same(
+        'let v = g(x); let a = if v is boolean { 0 } else { v + 1 }; let b = if v is boolean { 1 } else { v * 2 }; a + b',
+        [4, 4, 1],
+        true
+      );
+    });
+    test('a parameter that holds the value', () => {
+      same('tested(g(x))', [2, 2, 0], true);
+      same('testedAny(g(x))', [2, 2, 0], true);
+    });
+    test('a local declared with a union that an arm writes', () => {
+      same(
+        'let v: real | string = 0; if x > 0 { v = "pos" }; if v is string { 1 } else { v - 1 }',
+        [1, 1, -1],
+        true
+      );
+    });
+  });
+
+  describe('every other read declines', () => {
+    test('arithmetic', () => {
+      declines('g(x) + 1', READ);
+      declines('let v = g(x); v + 1', READ);
+      declines('sin(g(x))', READ);
+    });
+    test('a comparison and a condition', () => {
+      declines('g(x) == 1', READ);
+      declines('let v = g(x); v < 1', READ);
+      declines('if g(x) { 1 } else { 2 }', READ);
+      declines('!g(x)', READ);
+    });
+    test('an element of a list, of a tuple or of a dictionary', () => {
+      declines('[g(x), 2]', READ);
+      declines('(g(x), 2)', READ);
+      declines('{a -> g(x)}', READ);
+    });
+    test('an index and a string operation', () => {
+      declines('[1, 2, 3][g(x)]', READ);
+      declines('length(gs(x))', READ);
+    });
+    test('the message names the type and the remedy', () => {
+      declines(
+        'let v = g(x); v + 1',
+        'v: a value of type `integer | boolean`, known only when the code runs, read by an operator: test its type first (`if v is boolean { … }`)'
+      );
+    });
+    test('a test stored in a local', () => {
+      declines('let v = g(x); let b = v is boolean; if b { 0 } else { v + 1 }', READ);
+    });
+    test('a write of the name in the arm that its test selects', () => {
+      declines(
+        'let v: integer | boolean = 0; if x > 0 { v = true }; if v is boolean { v = 1; 0 } else { 1 }',
+        'a write to a name in the arm of a conditional that tests its type'
+      );
+    });
+    test('a test that an arm neither proves nor excludes', () => {
+      declines(
+        'let v = gs(x); if v is integer { 1 } else { 2 }',
+        'of which an arm neither proves nor excludes `integer`'
+      );
+    });
+    test('a recursive function whose declared result is a union', () => {
+      const ce = new ComputeEngine();
+      ce.declare('k', 'integer');
+      executeEpsil(
+        ce,
+        'function rec(n: integer) -> integer | boolean { if n <= 0 { true } else if n == 1 { 7 } else { rec(n - 2) } }'
+      );
+      expect(() =>
+        compile(ce.expr(['rec', 'k']), {
+          to: 'javascript',
+          fallback: false,
+        } as any)
+      ).toThrow(
+        'a recursive call of `rec`, whose declared result type `boolean | integer` does not settle the type of its value'
+      );
+    });
+    test('a body outside the declared union of its result', () => {
+      // The interpreter gives an `incompatible-type` error for `"bad"`, and
+      // for `0.5` where the union holds integers only.
+      for (const body of [
+        'if x > 0 { 1 } else { "bad" }',
+        'if x > 0 { x } else { true }',
+      ]) {
+        const ce = new ComputeEngine();
+        ce.declare('x', 'real');
+        executeEpsil(
+          ce,
+          `function bad(x: real) -> integer | boolean { ${body} }`
+        );
+        expect(() =>
+          compile(ce.expr(['bad', 'x']), {
+            to: 'javascript',
+            fallback: false,
+          } as any)
+        ).toThrow('a body of `bad` that is not `boolean | integer`');
+      }
+    });
+    test('a write other than `=` to a local declared with a union', () => {
+      declines(
+        'let v: real | string = 0; v += 1; v',
+        'a write other than `=` of one name to a local declared with a union type'
+      );
+    });
+    test('a loop that writes a local declared with a union', () => {
+      declines(
+        'let v: real | string = 0; for i in 1..3 { v = "a" }; v',
+        'a loop that writes a local declared with a union type'
+      );
+    });
+  });
+
+  describe('the other targets and modes', () => {
+    test('GLSL and the interval target decline', () => {
+      declines('g(x)', 'arms of two types', { to: 'glsl' });
+      declines('g(x)', 'arms of two types', { to: 'interval-js' });
+      declines(
+        'let v = g(x); if v is boolean { 0 } else { v + 1 }',
+        'arms of two types',
+        { to: 'glsl' }
+      );
+    });
+    test('the bigint mode declines', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const e = ce.expr(['If', ['Less', 'n', 0], 0, 'True']);
+      const r = compile(e, { to: 'javascript', mode: 'bigint' } as any) as any;
+      expect(r.success).toBe(false);
+    });
+  });
+});

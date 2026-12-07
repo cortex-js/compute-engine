@@ -113,6 +113,9 @@ import {
   regionsOf,
   sameShape,
   scalarType,
+  sumArm,
+  sumOf,
+  type SumKind,
   typeToString,
   type Assigned,
   type HostCall,
@@ -152,6 +155,7 @@ import {
   hasOwnLowering,
   hasUnsettledShape,
   settlesNoShape,
+  scalarSumOf,
   isDeclaredRecordType,
   isUntyped,
   LANE_MISMATCH,
@@ -813,6 +817,7 @@ function lowerOnce(
       region: Region;
       reads: [string, V | undefined][];
       tests?: (boolean | undefined)[];
+      sums?: (ReturnType<Lowering['sumTests']['get']> | undefined)[];
       seededAt?: number;
     }
   >();
@@ -1228,6 +1233,10 @@ function lowerOnce(
   /** The tests decided by the IR types of their operands
    *  (`Lowering.typeTests`). */
   const typeTests = new Map<Expression, boolean>();
+  /** `Lowering.sumTests`. */
+  const sumTests: Lowering['sumTests'] = new Map();
+  /** `Lowering.sumProven`. */
+  const sumProven = new Map<V, Type>();
   /** The values that are a known string other than a constant (a
    *  parameter, the read of a field), and the place of each
    *  (`Lowering.holdKnown()`). */
@@ -2442,12 +2451,98 @@ function lowerOnce(
     return v;
   };
 
+  // Sum values (`IRType.arms`; CE-2563; README, "Sum values"). A value
+  // whose type is known only when the code runs is read only where the
+  // program moves it (an arm, the value of a block, a local, an argument,
+  // the value of a function), returns it or tests its type. Two checks
+  // refuse every other read:
+  // - `value()` declines a node whose value is a sum, unless the reader
+  //   admitted that node just before (`moved()`, `passed()`);
+  // - `sumGuard()` declines an instruction that reads a sum, other than a
+  //   move and the operations `sum.*`.
+  // `sumRead`: the node admitted for the next `value()`. `sumAdmitted`:
+  // whether each node being lowered was admitted, innermost last.
+  const sums = options.javascript === true && !bigint && !interval;
+  let sumRead: Expression | undefined;
+  const sumAdmitted: boolean[] = [];
+  const sumNodes: Expression[] = [];
+  /** `x`, whose value the caller reads even when it is a sum. */
+  const moved = (x: Expression): Expression => {
+    sumRead = x;
+    return x;
+  };
+  /** `x`, whose value is the value of the node being lowered: admitted
+   *  when that node is. */
+  const passed = (x: Expression): Expression => {
+    if (sumAdmitted[sumAdmitted.length - 1] === true) sumRead = x;
+    return x;
+  };
+  const sumDecline = (e: Expression, t: IRType, how: string): never =>
+    decline(
+      e,
+      `a value of type \`${typeToString(t, -1)}\`, known only when the code runs, ${how}: test its type first (\`if v is ${typeToString(t.arms![t.arms!.length - 1], -1)} { … }\`)`
+    );
+  b.check = (i: Instr): void => {
+    const sum = (v: V) => type(v).lane === 'sum';
+    const at = sumNodes[sumNodes.length - 1] ?? root;
+    const refuse = (v: V | undefined, how: string) => {
+      if (v !== undefined) sumDecline(at, type(v), how);
+    };
+    if (i.k === 'op') {
+      if (!i.op.startsWith('sum.'))
+        refuse(i.args.find(sum), `read by the operation \`${i.op}\``);
+    } else if (i.k === 'list') refuse(i.args.find(sum), 'in a list or a tuple');
+    else if (i.k === 'loop')
+      refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
+    else if (i.k === 'region')
+      refuse(
+        [...i.args, ...i.regions.flatMap((r) => r.yields)].find(sum),
+        'made at each element of a list'
+      );
+  };
+
   /** Lower `e`. With `want` false its value is not used (a statement).
-   *  `entryResult` admits tagged dictionaries at the return site. */
+   *  `entryResult` admits tagged dictionaries at the return site, and a
+   *  sum. */
   const value = (
     e: Expression,
     want = true,
     entryResult = false
+  ): V | undefined => {
+    const admitted = entryResult || sumRead === e;
+    sumRead = undefined;
+    sumAdmitted.push(admitted);
+    sumNodes.push(e);
+    // The values made from here on are those of this node (`sumProven`).
+    const first = b.types.length;
+    let v: V | undefined;
+    try {
+      v = valueOfNode(e, want, entryResult);
+    } finally {
+      sumAdmitted.pop();
+      sumNodes.pop();
+    }
+    if (v !== undefined && type(v).lane === 'sum') {
+      if (!admitted) sumDecline(e, type(v), 'read by an operator');
+      // The static type of the node is a type of the value
+      // (`Lowering.sumProven`).
+      // Only of a node that made the value: the static type of a node that
+      // reads a value made before it (a name, a block that ends with one)
+      // can hold on its path only, and the table is read on every path.
+      const [t, known] = [e.type.type, sumProven.get(v)];
+      if (
+        v >= first &&
+        !isUntyped(t) &&
+        (known === undefined || isSubtype(t, known))
+      )
+        sumProven.set(v, t);
+    }
+    return v;
+  };
+  const valueOfNode = (
+    e: Expression,
+    want: boolean,
+    entryResult: boolean
   ): V | undefined => {
     // A list operand of an integrand integrated element by element: its
     // element at the index of the loop (`elementIntegral()`).
@@ -2495,6 +2590,15 @@ function lowerOnce(
             tests[i] === undefined
               ? typeTests.delete(x)
               : typeTests.set(x, tests[i])
+          );
+        // The tests of a sum too (`sumTests`): the names are bound to the
+        // same values (`m.reads`).
+        const sumsOf = m.sums;
+        if (sumsOf !== undefined)
+          testNodes(e).forEach((x, i) =>
+            sumsOf[i] === undefined
+              ? sumTests.delete(x)
+              : sumTests.set(x, sumsOf[i])
           );
         rowsNode = undefined;
         return unlisted(e, wholeOnly(e, m.v, admitted));
@@ -2551,11 +2655,13 @@ function lowerOnce(
         bound(n),
       ]);
       const tests = testNodes(e).map((x) => typeTests.get(x));
+      const sumsOf = testNodes(e).map((x) => sumTests.get(x));
       memo.set(id, {
         v,
         region,
         reads,
         tests: tests.some((x) => x !== undefined) ? tests : undefined,
+        sums: sumsOf.some((x) => x !== undefined) ? sumsOf : undefined,
         ...(repeatsChoice ? { seededAt: b.effects } : {}),
       });
     }
@@ -3920,9 +4026,10 @@ function lowerOnce(
         return lists.reduce(e, r, [lists.source(l)], scalar(init));
       }
       case 'Typed':
+        // The value of the operand: a sum where the node is admitted.
         return passesWhole(e) && want
-          ? wholeRows(e.ops[0])
-          : value(e.ops[0], want);
+          ? wholeRows(passed(e.ops[0]))
+          : value(passed(e.ops[0]), want);
       case 'WithRandomSeed': {
         // The value of the frame, admitted whole where the frame is.
         const whole = passesWhole(e);
@@ -6174,6 +6281,7 @@ function lowerOnce(
     return { region, result, after, bindings, before };
   };
 
+  const ARMS_OF_TWO_TYPES = 'arms of two types';
   /** A conditional on the value `cond`. Each arm starts from the bindings
    *  before it; a binding that an arm changes becomes a result. */
   const branch = (
@@ -6181,7 +6289,12 @@ function lowerOnce(
     cond: V,
     then: () => V | undefined,
     otherwise: () => V | undefined,
-    want: boolean
+    want: boolean,
+    // The value of the conditional can be a sum (`IRType.arms`): arms of
+    // two types that do not join, each an arm of a sum, give the value of
+    // the arm taken (`conditional()`, an `If` or a `Which` whose value the
+    // program moves, returns or tests).
+    makeSum = false
   ): V | undefined => {
     const a = arm(then);
     const c = arm(otherwise, a.bindings);
@@ -6231,7 +6344,8 @@ function lowerOnce(
       x: V,
       y: V,
       cause: string,
-      whole?: { points?: boolean }
+      whole?: { points?: boolean },
+      sum = makeSum && cause === ARMS_OF_TWO_TYPES
     ): V => {
       const points = whole?.points === true;
       // Colours of two spaces: each arm in OKLCh, a colour that can be of
@@ -6311,6 +6425,8 @@ function lowerOnce(
           t = { lane: lane!.lane, shape: [{ v: l }, ...inner] };
         }
       }
+      if (t === undefined && sum && !tuples.has(x) && !tuples.has(y))
+        t = sumOf(type(x), type(y));
       // Arms of two ranks, or a tuple and a list, have no settled shape;
       // lists of two lengths do. Two lanes that do not join (a colour and
       // a real) keep 'outside-profile'.
@@ -6369,14 +6485,17 @@ function lowerOnce(
         a.after[i],
         c.after[i],
         'a local written with two types',
-        x.whole
+        x.whole,
+        // A local declared with a union of scalar types (`Binding.sum`):
+        // the sum of the values of the two arms.
+        x.sum !== undefined
       );
     });
     let result: V | undefined;
     if (want) {
       if (a.result === undefined || c.result === undefined)
         decline(node, 'an arm with no value');
-      result = join(a.result, c.result, 'arms of two types');
+      result = join(a.result, c.result, ARMS_OF_TWO_TYPES);
     }
     b.emit({ k: 'if', outs, cond, then: a.region, else: c.region });
     changed.forEach((x, j) => (x.v = joined[j]));
@@ -6886,6 +7005,75 @@ function lowerOnce(
     return all.every((x) => x === !stop) ? !stop : undefined;
   };
 
+  /** What the condition `test` says of the names that hold a sum
+   *  (`sumTests`), where it holds (`then`) and where it does not (`else`):
+   *  for each name, its value and the kinds of the arms that it can be.
+   *  A test `x is T`, its `Not`, an `And` of such conditions where it
+   *  holds, and an `Or` of them where it does not. The lowering reads no
+   *  other condition and follows no other path of control flow: a test
+   *  stored in a local says nothing. */
+  type Narrowing = { name: string; v: V; kinds: readonly SumKind[] };
+  const narrowing = (
+    test: Expression
+  ): { then: Narrowing[]; else: Narrowing[] } => {
+    const direct = sumTests.get(test);
+    if (direct !== undefined) {
+      const all = type(direct.v).arms!.map((a) => sumArm(a)!);
+      return {
+        then: [direct],
+        else: [
+          { ...direct, kinds: all.filter((k) => !direct.kinds.includes(k)) },
+        ],
+      };
+    }
+    if (!isFunction(test) || !isLibrary(test)) return { then: [], else: [] };
+    if (test.operator === 'Not' && test.nops === 1) {
+      const n = narrowing(test.ops[0]);
+      return { then: n.else, else: n.then };
+    }
+    if (test.operator === 'And')
+      return { then: test.ops.flatMap((x) => narrowing(x).then), else: [] };
+    if (test.operator === 'Or')
+      return { then: [], else: test.ops.flatMap((x) => narrowing(x).else) };
+    return { then: [], else: [] };
+  };
+  /** `f` run with each name of `ns` bound to its value as the arms of its
+   *  kinds (`sum.take.<lane>` for one arm, `sum.rest` for several, which
+   *  emit no code). A name that the arm writes declines: the binding after
+   *  the arm would be of the type of one arm. */
+  const narrowed = <T>(node: Expression, ns: Narrowing[], f: () => T): T => {
+    const taken: [Binding, V, V][] = [];
+    for (const n of ns) {
+      const x = lookup(n.name)?.binding;
+      if (x === undefined || x.v !== n.v || n.kinds.length === 0) continue;
+      const arms = type(n.v).arms!.filter((a) => n.kinds.includes(sumArm(a)!));
+      const v =
+        arms.length === 1
+          ? b.op(`sum.take.${arms[0].lane}`, [n.v], arms[0])
+          : b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
+      taken.push([x, n.v, v]);
+      x.v = v;
+    }
+    // The bindings are restored also when the arm declines: a caller can
+    // catch the decline and lower another form (`trial()`).
+    let written = false;
+    let result: T;
+    try {
+      result = f();
+    } finally {
+      for (const [x, before, v] of taken) {
+        if (x.v !== v) written = true;
+        x.v = before;
+      }
+    }
+    if (written)
+      decline(
+        node,
+        'a write to a name in the arm of a conditional that tests its type'
+      );
+    return result;
+  };
+
   const conditional = (
     node: Expression,
     clauses: [Expression, Expression][],
@@ -6897,8 +7085,11 @@ function lowerOnce(
   ): V | undefined => {
     // `whole`: the conditional is admitted whole (`passesWhole()`), and so
     // is each arm (a list of lists of run-time length, CE-1736).
+    // The value of an arm is the value of the conditional: a sum where
+    // the conditional is admitted (`passed()`).
     const lowered = (x: Expression): V | undefined =>
-      whole && want ? wholeRows(x) : value(x, want);
+      whole && want ? wholeRows(passed(x)) : value(passed(x), want);
+    const makeSum = sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
     // An arm `List()` of a conditional whose type is a flat list of
     // integers or reals (the other arms give the element type,
     // `If(n < 1, [], Range(1, n))`): the empty list of that lane, which
@@ -6976,6 +7167,7 @@ function lowerOnce(
     // lowered for other types) do not count (`typeDecided()`).
     const forget = (x: Expression): void => {
       typeTests.delete(x);
+      sumTests.delete(x);
       if (isFunction(x) && ['And', 'Or', 'Not'].includes(x.operator))
         x.ops.forEach(forget);
     };
@@ -7032,12 +7224,20 @@ function lowerOnce(
     // dictionary literal): nothing is evaluated, as in the interpreter.
     if (typed === false && !want && first === undefined) return undefined;
     const at = b.types.length;
+    // A test of the type of a name that holds a sum (`sumTests`): in the
+    // arm that the test selects, the name is its value as the arms for
+    // which the test holds; in the other arm, as the other arms.
+    const narrows = narrowing(test);
     return branch(
       node,
       cond,
-      () => (first = arm(then)),
-      () => conditional(node, rest, otherwise, want, first, at, whole),
-      want
+      () => narrowed(node, narrows.then, () => (first = arm(then))),
+      () =>
+        narrowed(node, narrows.else, () =>
+          conditional(node, rest, otherwise, want, first, at, whole)
+        ),
+      want,
+      makeSum
     );
   };
 
@@ -7573,6 +7773,17 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
+        // A sum (`IRType.arms`): a local that holds the value, which no
+        // statement writes.
+        if (type(v).lane === 'sum') {
+          if (e.ops.some((y) => facts(y).writes.has(n)))
+            decline(
+              s,
+              `a value of type \`${typeToString(type(v), -1)}\`, known only when the code runs, in the local ${n}, which a statement writes`
+            );
+          frame.names.set(n, { v, role: 'constant' });
+          return void (result = v);
+        }
         // With no type, a number is a real: a later write of a real to
         // `let t = 0` is valid. An integer stays one in the bigint mode,
         // and where a later read has an integer engine type (its type
@@ -7789,6 +8000,35 @@ function lowerOnce(
             });
             return void (result = v);
           }
+          // A local declared with a union of scalar types (`let v: real |
+          // string = 0`; CE-2563): its value is a value of an arm or of
+          // the sum. One that no statement writes is a local of no stated
+          // type, whose value proves the stated type; one that a statement
+          // writes holds a value of the sum of its type (`Binding.sum`).
+          const sum =
+            sums && stated !== undefined ? scalarSumOf(stated) : undefined;
+          if (sum !== undefined) {
+            if (!isSubtype(value.type.type, stated!))
+              decline(
+                s,
+                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
+              );
+            const v = cx.value(moved(value))!;
+            if (!isSubType(type(v), sum))
+              decline(
+                s,
+                `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${typeName}\``
+              );
+            if (!written) {
+              bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
+              return;
+            }
+            if (isSymbol(constant, 'True'))
+              decline(s, 'a write to a constant');
+            frame.names.set(name.symbol, { v, role: 'local', sum });
+            return void (result = undefined);
+          }
           if (!scalarLocal && listType === undefined && wholeType === undefined)
             decline(s, `a local of type \`${typeName}\``);
           // A constant list that a later statement writes declines (the
@@ -7806,10 +8046,12 @@ function lowerOnce(
           // of lists of run-time length is its value too (CE-1736). A
           // `List()` in the value has the lane of its place in the stated
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
+          // The value of a local of no stated type can be a sum
+          // (`moved()`).
           const v = withPlacedEmptyLists(
             value,
             typeName === 'unknown' ? value.type.type : ce.type(typeName).type,
-            () => wholeRows(value)
+            () => wholeRows(typeName === 'unknown' ? moved(value) : value)
           );
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
@@ -7889,6 +8131,9 @@ function lowerOnce(
               : undefined;
           const before = whole;
           if (own?.role === 'list') whole = own;
+          // The value of the last statement is the value of the block: a
+          // sum where the block is admitted (`passed()`).
+          if (want && i === e.nops - 1) passed(s);
           try {
             result =
               wholeValue && want && i === e.nops - 1
@@ -8000,6 +8245,11 @@ function lowerOnce(
         assigns.some((s) => s.name === n);
       return x.binding.role === 'local' || state ? [x.binding] : [];
     });
+    if (carried.some((x) => x.sum !== undefined))
+      decline(
+        e,
+        'a loop that writes a local declared with a union type (`real | string`)'
+      );
     if (done) carried.push(done);
     // A list local written whole is carried as two values: its length, then
     // the list of that length (`wholeLocal()`). `slot` is the position of
@@ -8888,6 +9138,14 @@ function lowerOnce(
     );
   };
 
+  /** A write other than an assignment of one name to a local declared
+   *  with a union of scalar types (`Binding.sum`) declines. */
+  const sumWrite = (e: Fn): never =>
+    decline(
+      e,
+      'a write other than `=` of one name to a local declared with a union type (`real | string`)'
+    );
+
   const assign = (e: Fn, want: boolean): V | undefined => {
     const name = e.ops[0];
     if (isFunction(name, 'Tuple')) return parallelAssign(e, name, want);
@@ -9062,6 +9320,26 @@ function lowerOnce(
       stageWrite(name, binding);
       return binding.v;
     }
+    // A local declared with a union of scalar types (`Binding.sum`): a
+    // value of an arm, or of a sum of some of them.
+    if (binding.sum !== undefined) {
+      const x = value(moved(e.ops[1]));
+      if (x === undefined || !isSubType(type(x), binding.sum)) {
+        const expected = typeToString(binding.sum, -1);
+        const actual =
+          x === undefined
+            ? 'nothing'
+            : typeToString(type(x), tuples.get(x) ?? -1);
+        decline(
+          e,
+          `a value of type \`${actual}\` written to a local of type \`${expected}\``,
+          typeMismatch(expected, actual)
+        );
+      }
+      binding.v = x;
+      // The value of the write can be a sum: a statement gives none.
+      return want ? x : undefined;
+    }
     const v = local(e, scalar(e.ops[1]), binding.lane!);
     binding.v = v;
     stageWrite(name, binding);
@@ -9095,6 +9373,7 @@ function lowerOnce(
           `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a list of lists of run-time length`
         );
     });
+    if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
     const vs = values.ops.map((x, k) => local(e, scalar(x), bindings[k].lane!));
     bindings.forEach((x, k) => {
       x.v = vs[k];
@@ -9155,6 +9434,7 @@ function lowerOnce(
       );
     }
     const binding = writable(e, target);
+    if (binding.sum !== undefined) sumWrite(e);
     const before = binding.v;
     const v = local(
       e,
@@ -9972,6 +10252,8 @@ function lowerOnce(
     frames,
     scopes,
     value,
+    moved,
+    passed,
     scalar,
     wholeRows,
     asMatrix,
@@ -9984,6 +10266,8 @@ function lowerOnce(
     staticType,
     revokeReal,
     typeTests,
+    sumTests,
+    sumProven,
     listed: new Map(),
     trackListed,
     known: (v) => {

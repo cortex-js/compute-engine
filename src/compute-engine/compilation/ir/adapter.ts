@@ -600,8 +600,12 @@ function compileIr(
   // The list inputs that a batch shares between its cells, also with the
   // checks off (`plan.lists` is what the check reads).
   const shared: Key[] = [];
-  // A string input, or a string result: no batch (a batch is of numbers).
-  let strings = entry.results.some((t) => t.lane === 'string');
+  // A string input, or a string result: no batch (a batch is of numbers);
+  // nor a result of a type known only when the code runs (`IRType.arms`),
+  // which can be a string.
+  let strings = entry.results.some(
+    (t) => t.lane === 'string' || t.lane === 'sum'
+  );
   // A list of rows of different lengths as the result: no batch either;
   // nor a record input or result (README, "Records").
   const rows = entry.results.some((t) => t.lane === 'rows');

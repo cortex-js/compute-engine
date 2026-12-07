@@ -279,7 +279,13 @@ describe('declines', () => {
     // A read of an element of a list of strings and `Equal` of strings
     // compile (CE-1556, `compile-ir-list-of-strings.test.ts`).
     ['At of a string', ['At', 's', 1]],
-    ['a string and a number', ['If', ['Less', 'n', 0], 's', 1]],
+    // A string and a number as the arms of an `If` compile when the value is
+    // the result (CE-2563, `compile-sum-values-ce2563.test.ts`); read by an
+    // operator, the value declines.
+    [
+      'a string and a number, read by an operator',
+      ['Equal', ['If', ['Less', 'n', 0], 's', 1], 1],
+    ],
     // The interpreter keeps the exact value, `3/2` at `n = 3`, where the
     // compiled code has the double (CE-2080).
     ['String of a rational', ['String', 's', ['Divide', 'n', 2]]],

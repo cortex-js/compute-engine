@@ -836,6 +836,9 @@ const hoist: Pass = (p, rows) => {
   const fx = effects(p, rows);
   return rewrite(p, (i, { constants }) => {
     if (i.k !== 'if' || i.outs.length !== 1) return undefined;
+    // A boolean result only: the value of a sum (`IRType.arms`) with an arm
+    // `false` or `true` is not the value of an `and` or an `or`.
+    if (p.types[i.outs[0]].lane !== 'boolean') return undefined;
     const decided = (r: Region) => {
       const c = r.body.find((x) => x.k === 'const' && x.out === r.yields[0]);
       return r.body.every((x) => x.k === 'const')

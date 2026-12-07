@@ -23,6 +23,7 @@ import {
   sameFields,
   sameShape,
   scalarType,
+  sumArm,
   typeToString,
   vectorRecord,
   type FieldLength,
@@ -111,9 +112,23 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'record',
           'nothing',
           'array',
+          'sum',
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
+      // A sum: two or more arms of different kinds, and no list of sums.
+      if ((t.lane === 'sum') !== (t.arms !== undefined))
+        fail(`v${v}: arms of ${typeToString(t)}`);
+      if (t.lane === 'sum') {
+        const kinds = t.arms!.map(sumArm);
+        if (
+          t.shape.length > 0 ||
+          kinds.length < 2 ||
+          kinds.includes(undefined) ||
+          new Set(kinds).size !== kinds.length
+        )
+          fail(`v${v}: the sum ${typeToString(t)}`);
+      }
       // A list of records has rank 1 (README, "Records"); an array is not
       // an element of a list.
       if (t.lane === 'record' && t.shape.length > 1)
@@ -283,6 +298,28 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             if (!operandFits(row.row, row.signature[0], k, type(a), isSubLane))
               fail(`${i.op}: operand ${k} is ${typeToString(type(a))}`);
           });
+          return;
+        }
+        // A read of a sum (`sum.is.<kind>`, `sum.take.<lane>`, `sum.rest`):
+        // of a sum, or of a value of one arm (a pass can replace the sum
+        // with the value of the arm taken); `sum.rest` gives a sum of
+        // arms of its operand.
+        if (i.op.startsWith('sum.')) {
+          const [t, out] = [type(i.args[0]), type(i.out)];
+          if (i.args.length !== 1 || (t.lane !== 'sum' && sumArm(t) === undefined))
+            fail(`${i.op}: its operand is ${typeToString(t)}`);
+          const want =
+            i.op === 'sum.rest'
+              ? undefined
+              : rowOfOp(rows, i.op)?.signature[1];
+          if (
+            want === undefined
+              ? i.op !== 'sum.rest' ||
+                out.lane !== 'sum' ||
+                (t.lane === 'sum' && !isSubType(out, t, constant))
+              : !equal(out, scalarType(want as IRType['lane']))
+          )
+            fail(`${i.op} v${i.out}: the result is ${typeToString(out)}`);
           return;
         }
         const found =

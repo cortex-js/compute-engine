@@ -1436,6 +1436,12 @@ and dispatch"). It comes from the declared or inferred static type of the
 value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
+One exception, on JavaScript: the code tests a type where the program writes
+the test (`v is boolean`), for a value that is a number, a boolean or a
+string by the arm of a conditional that made it. No operator chooses its
+code from a run-time type. "A value of a type known only when the code
+runs", at the end of this section, gives the details.
+
 A check of a value is a different thing from a test of a shape, and it is
 judged by its cost. An operation that costs one or a few machine operations
 (arithmetic, a comparison, a boolean operator, a string operation, one read
@@ -1750,6 +1756,88 @@ steps off.
 - A value outside its type gives an undefined result. To get a defined
   result for `NaN` or `±Infinity`, declare the input
   `real | signed_infinity | nan`.
+
+### A value of a type known only when the code runs
+
+On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
+are scalars of two of these kinds compiles when the program only moves or
+tests its value: a number (an integer and a real are one kind), a boolean, a
+string. The value in the code is the value of the arm taken, with no box and
+no tag. With `x: real` and
+
+```
+function g(x: real) { if x > 0 { 1 } else { true } }
+```
+
+`g(x)` gives `1` at `x = 2` and `true` at `x = -2`, as the interpreter does.
+The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
+(GitHub #638) gives `false`, `0` and `true` at `n = -1`, `1` and `5`.
+
+**Moved.** The value can be:
+
+- the result of the compiled expression, of a block or of a user function,
+  with no declared result or with one declared as the union
+  (`-> integer | boolean`);
+- the value of an arm of another conditional that is moved;
+- the value of a local of no stated type that no statement writes
+  (`let v = g(x)`), or of a local declared with the union
+  (`let v: real | string = 0`), which an arm of a conditional can write
+  (`if x > 0 { v = "pos" }`);
+- an argument of a parameter of a user function that holds the type of its
+  argument: a parameter of no stated type, of type `any`, or of a union type
+  (R4). The function is compiled once for the value.
+
+**Tested.** `v is T` of a name `v` that holds such a value compiles to one
+test of the kind of the value (`typeof v === 'boolean'`), when `T` holds
+every value of some kinds and no value of the others. In the arm of the
+`If` or of the `Which` that the test selects, `v` is a value of those kinds;
+in the other arm, of the other kinds. A value of one kind is read as any
+value of that type:
+
+```
+function h(x: real) { let v = g(x); if v is boolean { 0 } else { v + 1 } }
+```
+
+`h(x)` gives `2` at `x = 2` and `0` at `x = -2`. The condition can be the
+test, its `Not`, an `And` of tests and other conditions (which says nothing
+in the `else` arm), or an `Or` of them (which says nothing in the `then`
+arm). This is the one place where the compiler reads a path of control
+flow: the condition of the conditional whose arm it lowers. It does not
+follow an assignment or a test stored in a local:
+`let b = v is boolean; if b { 0 } else { v + 1 }` declines.
+
+**Every other read declines**, so the program can compile where it tests the
+value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
+`sin(g(x))`), a condition, an element of a list, of a tuple or of a
+dictionary, an index, an argument of a parameter of a declared scalar type
+or of a function of the host. The cause names the type and the remedy: "a
+value of type `integer | boolean`, known only when the code runs, read by an
+operator: test its type first (`if v is boolean { … }`)". A conditional
+whose value is an operand is not made such a value at all, and keeps the
+cause "arms of two types". These cases decline too:
+
+- an arm that is a list, a tuple, a record, a complex number, a colour or
+  `Nothing`: `If(x > 0, [1, 2], 3)` (R3);
+- `v is integer` where the number can be a real (`if x > 0 { x } else
+  { "neg" }`): one test does not tell an integer from a real;
+- a write of `v` in the arm that a test of `v` selects, a loop that writes a
+  local declared with the union, and a local of no stated type that a
+  statement writes;
+- a recursive function whose declared result is the union;
+- an operation of a string arm that the lowering selects from the static
+  type of its operand, which stays the union in the arm:
+  `if v is string { length(v) } else { v }` declines ("a scalar where a list
+  is required"); `v == "neg"` in that arm compiles;
+- an input declared with the union (R4), `glsl`, `interval-js` and the
+  `bigint` mode ("arms of two types").
+
+A `Which` with no `True` clause whose clauses are booleans gives `NaN` where
+no clause holds, as a conditional of numbers does; the interpreter gives
+`Missing` ("Caveats of compiled code").
+
+A result of such a type is not a number of a batch: `broadcast()` refuses
+it as it refuses a string result, and `runAsync()` runs it in the calling
+thread.
 
 ## Fail closed
 

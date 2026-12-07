@@ -4040,7 +4040,8 @@ program whose last statement is a definition is `Nothing` and declines.
 ## Match, x is T and N
 
 `lower-match.ts`. None of them emits a test of a type at run time
-(`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time").
+(`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time"), except
+`x is T` of a name that holds a sum value ("Sum values").
 
 - `N(x)` and `N(x, p)` of a number (an integer, a rational, a real or a
   complex), a string or a boolean is `x`. `p`, when given, is a literal integer
@@ -4098,6 +4099,78 @@ program whose last statement is a definition is `Nothing` and declines.
   declared result (`function f(s: string) -> boolean { match s { … } }`, the
   body `Typed(…, "boolean")`; a signature that the host declares) is kept, and a
   body that contradicts it declines.
+
+## Sum values
+
+A value whose type is known only when the code runs (CE-2563; the contract
+is in `docs/COMPILATION-MODEL.md`, "A value of a type known only when the
+code runs"). JavaScript only, not in the `bigint` or the interval mode
+(`sums` of `lower.ts`).
+
+**The type.** The lane `sum`, with `IRType.arms`: two or three scalar arms
+of distinct kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and
+`integer`, `boolean`, `string`), in that order. The value of a sum is the
+value of its arm: the printers emit nothing for it. An arm is a subtype of
+its sum and a sum of the sums that have its arms (`isSubType()`), and
+`joinType()` of a sum and a subtype is the sum; so a move needs no
+operation. `sumOf()` makes the sum of two types that do not join.
+
+**The operations** (`operators.ts`, spelled in `print-js-text.ts`):
+`sum.is.number`, `sum.is.boolean`, `sum.is.string` (`typeof $0 === '…'`),
+`sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the
+value as the sum of some of its arms); the last two print their operand. The
+verifier checks that the operand is a sum or an arm, and that the result of
+`sum.rest` is a subtype of its operand.
+
+**Where a sum is made.** `conditional()` passes `makeSum` to `branch()` when
+the value of the conditional is admitted (below): `join()` then gives
+`sumOf()` of the two arms where `joinType()` gives nothing. A conditional
+that is not admitted declines as before ("arms of two types"). A local
+declared with a union of the kinds (`Binding.sum`, from `scalarSumOf()` of
+`lower-context.ts`) joins the same way after a conditional that writes it.
+A user function whose declared result is such a union has an open result
+(`signatureTypes()`): its body decides.
+
+**Two nets refuse every other read.**
+
+1. `value()` declines a node whose value is a sum unless its reader admitted
+   it. A reader admits one operand with `cx.moved(x)` before it lowers it
+   (the value of a local, the body of a function with an open result, an
+   argument of a parameter that holds the type of its argument, the subject
+   of `x is T`), or forwards its own admission with `cx.passed(x)` (the
+   arms of a conditional, the last statement of a block, the operand of
+   `Typed`). The entry result is admitted. The admission is for one node:
+   `value()` clears it.
+2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction
+   is emitted, an operation other than `sum.*` with a sum operand, a list
+   or a tuple with a sum element, and a loop or a region that carries or
+   yields one. A handler that reads a value without `value()` meets this
+   net.
+
+**The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name
+whose value is a sum. The type of the value at each arm is the members of
+its static type of the kind of the arm; the static type is the narrowest of
+the types of the nodes that had this value (`Lowering.sumProven`, recorded
+by `value()`), of the argument that a parameter holds (`IRType.proven` of
+the sum, a part of the lane key of the function) and of the subject. A test
+decided the same at every arm is a constant; an arm that neither proves nor
+excludes the type declines; otherwise the test is the `or` of
+`sum.is.<kind>` of the arms where it holds, and `Lowering.sumTests` records
+the node.
+
+**The narrowing.** `conditional()` reads the condition of each clause
+(`narrowing()`: a test of `sumTests`, its `Not`, an `And` where it holds, an
+`Or` where it does not) and lowers each arm with the name bound to
+`sum.take.<lane>` or `sum.rest` of its value (`narrowed()`), then restores
+the binding, so that `branch()` joins no narrowed binding. A write of the
+name in the arm declines. The static types in the arm still hold the union:
+a handler that selects its code from the static type of the name can
+decline there (`length(v)` of a string arm).
+
+**The passes and the adapter.** `hoist` rewrites an `if` to `and` or `or`
+only for a boolean result (an arm `false` of a sum is not a boolean
+operation). A sum result is not batched nor shipped to a worker
+(`strings` of `adapter.ts`).
 
 ## Records
 

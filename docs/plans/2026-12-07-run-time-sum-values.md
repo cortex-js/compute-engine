@@ -1,8 +1,11 @@
 # Run-time sum values in compiled JavaScript
 
-**Status**: PROPOSED, waits for the board (CE-2563) · **Date**: 2026-12-07 ·
+**Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
+implemented for scalar arms (section 11); the rest is not started ·
+**Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
-Part B of `2026-08-12-sum-type-sugar-and-compilation.md`
+Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
+GitHub #638 (section 1)
 
 ## 1. The problem
 
@@ -23,6 +26,25 @@ the code runs declines. Measured on JavaScript at
 
 The interpreter gives a value for each. The decline costs the whole function:
 it runs in the interpreter.
+
+**A corpus.** GitHub #638, the reporter's census of 2026-12-03 on 0.208.0
+(every definition of a combinatorics corpus through
+`compile(ce.box(expr), { fallback: false })`, counted at its first decline):
+"`If` arms of two types" is the most common decline left, 13 family operations
+and 38 maps. The reporter gives two forms; the split between them is not
+given. Measured on JavaScript at `b72384d5d71e81e8cd70eb252586177e9ee0691a`,
+with `n: integer`:
+
+| Program | Today | In this plan |
+| --- | --- | --- |
+| `If(n < 0, False, If(n < 3, 0, True))` | declines: "arms of two types" | stage 2a: the value is the result |
+| `Map(i ↦ If(i < 2, 0, True), Range(1, n))` (mine, not the reporter's) | the same | not in 2a as written: an element of a list (section 4) |
+| `Equal(If(n < 0, False, n), False)` (mine) | the same | not in 2b as written: a comparison, not `is` (section 5) |
+| `If(n < 0, List(), [[1], [2]])` | the same | not a sum: an empty list of rows, CE-2569 |
+
+The census shows the first decline of a definition, not what the definition
+does with the value. In the reporter's form the value is the result of the
+program, which stage 2a compiles. No program on record tests such a value.
 
 Two reasons for the decline were given when R3 was written: a test of a type
 at run time costs most of a scalar operation, and each operator would need one
@@ -104,7 +126,14 @@ treats "not this lane" as another lane is the hazard; two measures cover it:
   type first (`if v is boolean { … }`)".
 
 Stage 2a needs no change to the rule on control flow. It compiles the first
-two rows of the table of section 1 when the host only receives the value.
+two rows of the table of section 1 when the host only receives the value, and
+the first form of #638.
+
+Open, decided by the reporter's answer (section 10): a sum as an element of a
+list (`Map(i ↦ If(i < 2, 0, True), Range(1, n))`). A list of numbers is a
+typed array or an array of numbers on the real lane; a list of sums is a plain
+array of another lane, and every consumer of a list would have to refuse it.
+It is left out of 2a unless the corpus holds it.
 
 ## 5. Stage 2b: a test discharges a sum
 
@@ -120,6 +149,12 @@ to:
   nothing);
 - an arm of a `Match` whose pattern is a type or a variant of a
   representation-disjoint sum (Part B1 and B3 of the sum-type plan).
+
+A program written in MathJSON has no `is`: it compares the value with a
+literal (`Equal(v, False)`, `If(v == False, …)`). A comparison of a sum with a
+literal of one arm is a test of the same cost (`v === false`), and it
+discharges only that literal, not the arm. It is not part of 2b as written;
+it is added if the corpus of #638 reads its two-type values that way.
 
 It does not follow an assignment, a `Return`, a `Break`, or a test stored in a
 local: `let b = v is string; if b { … }` declines. The name must not be
@@ -183,11 +218,23 @@ it. Nothing is measured.
 
 ## 10. Decisions for the board
 
-1. **Approve 2a.** Recommended: yes.
-2. **Approve 2b**, with the exception to the control-flow rule. Recommended:
-   yes, once two or three programs that users wrote are named: they decide
-   which arms and which forms of test come first. The one example on record is
-   an `If` that gives an integer in one arm and a boolean in the other.
+1. **Approve 2a.** Recommended: yes. GitHub #638 is its corpus witness (51
+   definitions, of which a part not stated has the second form of section 1,
+   CE-2569).
+2. **Approve 2b**, with the exception to the control-flow rule. The user named
+   GitHub #638 for it on 2026-12-07. The programs of #638 give the value as
+   their result, which is 2a; none tests it. Recommended: yes, with 2a, and
+   the `is` form first. Its witness is `plausible`, which is enough to remove
+   a decline: `let v = g(x); if v is boolean { 0 } else { v + 1 }`, with `g`
+   of section 1, gives `2` at `x = 2` and `0` at `x = -2` in the interpreter
+   and declines in `compile()` (measured at
+   `b72384d5d71e81e8cd70eb252586177e9ee0691a`). A corpus is not a fair test
+   for it: a census counts the first decline of a definition, which is the
+   `If` that makes the value, and a host that needs compiled code rewrites
+   such a definition. Without 2b, the program cannot use a value that 2a
+   lets it make. The reporter's answer decides two points of scope only: a
+   comparison with a literal as a test (section 5), and a sum as an element
+   of a list (section 4).
 3. **A lane `sum`, or the flag of today.** Recommended: the lane, for the
    reason of section 3.
 4. **One number arm.** `integer | real | string` has one number arm, on the
@@ -195,3 +242,41 @@ it. Nothing is measured.
    is `Number.isInteger`, which disagrees with the interpreter for a real
    whose value is whole only if the interpreter types `2.0` as a real, which
    is not verified.
+
+## 11. What the first delivery holds (CE-2563)
+
+The contract is `docs/COMPILATION-MODEL.md`, "A value of a type known only
+when the code runs"; the code is described in
+`src/compute-engine/compilation/ir/README.md`, "Sum values"; the tests are
+`test/compute-engine/compilation/control-flow/compile-sum-values-ce2563.test.ts`.
+
+Delivered:
+
+- The lane `sum` with arms of three kinds: a number (an integer and a real
+  are one arm), a boolean, a string.
+- 2a: made by an `If` or a `Which` whose value is moved; moved as a result,
+  through a block, a local, the result of a user function (inferred or
+  declared with the union), an argument of a parameter that holds the type
+  of its argument, a local declared with the union (also written in an arm
+  of a conditional).
+- 2b: `x is T` of a name, in the condition of an `If` or a `Which`, with
+  `Not`, `And` and `Or`.
+- The static types in the arm (section 5): neither remedy was needed for the
+  operators on numbers and booleans and for `==` of strings, which lower
+  from the IR type of the narrowed name. A handler that selects its code
+  from the static type declines (`length(v)` of a string arm). Remedy 1 is
+  the next step if a program needs it.
+- Decision 4 (one number arm): as recommended. `v is integer` of a real arm
+  declines.
+
+Not delivered, each a decline today:
+
+- arms `Nothing`, a list, a record (section 3), and stage 2c;
+- a sum as a field of a record or as an element of a list or of a record of
+  no names (section 4);
+- a `Match` on a type and the condition of a `while` as tests (section 5);
+- a comparison with a literal as a test (`v == False`, section 5);
+- a loop that carries a sum, and a write of a local of no stated type that
+  holds one;
+- a recursive function whose result is a sum;
+- the timing row of section 7.

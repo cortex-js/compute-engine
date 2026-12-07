@@ -441,13 +441,21 @@ describe('IR profile, batch G17: If with a boolean arm and no else', () => {
     check(['If', ['If', ['Less', 0, 'x'], ['Less', 0, 'y']], 1, 2], points);
   });
 
-  test('a number arm stays NaN, a Which with no True clause declines', () => {
+  test('a number arm stays NaN, and so does a Which with no True clause', () => {
     expect(
       js(['If', ['Less', 0, 'x'], 'y']).run!({ x: -1, y: 2 } as never)
     ).toBeNaN();
-    expect(
-      failure(() => js(['Which', ['Less', 0, 'x'], ['Less', 0, 'y']]))
-    ).toMatch(/arms of two types/);
+    // The value is a boolean where the clause holds and `NaN` where no
+    // clause does (the interpreter gives `Missing`): a value of a type
+    // known only when the code runs (CE-2563), made where the value is
+    // the result. As an operand, or on GLSL, the `Which` declines.
+    const which = ['Which', ['Less', 0, 'x'], ['Less', 0, 'y']];
+    const r = js(which);
+    expect(r.run!({ x: 1, y: 2 } as never)).toBe(true);
+    expect(r.run!({ x: 1, y: -2 } as never)).toBe(false);
+    expect(r.run!({ x: -1, y: 2 } as never)).toBeNaN();
+    expect(failure(() => glsl(which))).toMatch(/arms of two types/);
+    expect(failure(() => js(['Not', which]))).toMatch(/arms of two types/);
   });
 
   test('GLSL compiles it', () => {

@@ -1,9 +1,9 @@
 /**
  * The lowering of `N`, `MatchesType`, `Match`, and `Element` of a number
- * set (README, "Match, x is T and N"; CE-1652, step 1; CE-1738). No
- * run-time test of a type is emitted: a type test is decided from the
- * static type of its subject, and a `Tuple` pattern from the shape of the
- * subject.
+ * set (README, "Match, x is T and N"; CE-1652, step 1; CE-1738). A type
+ * test is decided from the static type of its subject, and a `Tuple`
+ * pattern from the shape of the subject. One test of a type is emitted:
+ * `x is T` of a name that holds a sum (README, "Sum values"; CE-2563).
  */
 
 import type { Expression, IComputeEngine } from '../../global-types.js';
@@ -30,9 +30,11 @@ import {
   isRecord,
   isSubLane,
   scalarType,
+  sumArm,
   typeToString as irTypeToString,
   type FieldType,
   type IRType,
+  type SumKind,
   type V,
 } from './ir.js';
 import type { Type, TypeReference } from '../../../common/type/types.js';
@@ -267,6 +269,85 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     return v;
   };
 
+  /** `x is T` (`e`) of the name `name` whose value `v` is a sum
+   *  (`IRType.arms`; CE-2563), of the static type `s`. The type of the
+   *  value at each arm is the members of `s` of the kind of the arm (of
+   *  `integer | boolean`: `integer` at the number arm), or the widest type
+   *  of the kind when `s` is not a union of such members (`number`,
+   *  `boolean`, `string`). The test is decided at each arm as the static
+   *  type decides it: decided the same at every arm, it is a constant;
+   *  otherwise it is the test that the value is of an arm where it holds
+   *  (`sum.is.<kind>`), the one place where compiled code tests a type.
+   *  An arm that neither proves nor excludes `T` (`x is integer` at an arm
+   *  `real`) declines. */
+  const sumTest = (
+    e: Fn,
+    name: string,
+    v: V,
+    s: Type,
+    settled: { readonly type: Type; readonly canonicalText: string }
+  ): V => {
+    const top: Record<SumKind, Type> = {
+      number: 'number',
+      boolean: 'boolean',
+      string: 'string',
+    };
+    const kindOf = (m: Type): SumKind | undefined =>
+      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));
+    // The narrowest static type of the value: of the node that made it
+    // (`Lowering.sumProven`), of the argument that a parameter holds
+    // (`IRType.proven`), through the arms that a test left (`sum.rest`),
+    // or of the subject, which is a type of the value where this test
+    // runs.
+    const proven = (u: V): Type | undefined => {
+      const d = b.defs.get(u);
+      return (
+        cx.type(u).proven ??
+        cx.sumProven.get(u) ??
+        (d?.op === 'sum.rest' ? proven(d.args[0]) : undefined)
+      );
+    };
+    const splits = (u: Type | undefined): readonly Type[] | undefined =>
+      typeof u === 'object' &&
+      u.kind === 'union' &&
+      !u.types.some((m) => !kindOf(m))
+        ? u.types
+        : undefined;
+    const members = splits(proven(v)) ?? splits(s);
+    const split = members !== undefined;
+    const armType = (k: SumKind): Type => {
+      const of = split ? members.filter((m) => kindOf(m) === k) : [];
+      return of.length === 0
+        ? top[k]
+        : of.length === 1
+          ? of[0]
+          : { kind: 'union', types: of };
+    };
+    const kinds = cx.type(v).arms!.map((a) => sumArm(a)!);
+    const verdicts = kinds.map((k) => {
+      const t = armType(k);
+      return isSubtype(t, settled.type)
+        ? true
+        : !typesOverlap(t, settled.type)
+          ? false
+          : undefined;
+    });
+    if (verdicts.includes(undefined))
+      decline(
+        e,
+        `\`MatchesType\` of a value of type \`${typeToString(s)}\`, here \`${irTypeToString(cx.type(v), -1)}\`, of which an arm neither proves nor excludes \`${settled.canonicalText}\``
+      );
+    if (verdicts.every((x) => x === verdicts[0])) {
+      cx.typeTests.set(e, verdicts[0]!);
+      return b.constant(verdicts[0]!, 'boolean');
+    }
+    const yes = kinds.filter((_, i) => verdicts[i] === true);
+    cx.sumTests.set(e, { name, v, kinds: yes });
+    return yes
+      .map((k) => b.op(`sum.is.${k}`, [v], scalarType('boolean')))
+      .reduce((x, y) => b.op('or', [x, y], scalarType('boolean')));
+  };
+
   /** `MatchesType(x, T)` (`x is T`): `True` when the static type of `x` is
    *  a subtype of `T`, `False` when the two types do not overlap; the
    *  subject is lowered only for its effect. When the static type does not
@@ -276,7 +357,8 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  engine type, settled by the operand of the record's constructor; a
    *  field that holds the static type of the value that made it (a field
    *  of a dictionary literal), by that type (`IRType.proven`; CE-2036).
-   *  Otherwise it declines: no run-time test of a type is emitted. */
+   *  A name that holds a sum is tested when the code runs (`sumTest()`),
+   *  the one test of a type that is emitted. Otherwise it declines. */
   const matchesType = (e: Fn): V => {
     // The node is lowered again in each function lowered for other types:
     // its entry in `typeTests` is that lowering's.
@@ -307,9 +389,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         : !typesOverlap(t, settled.type)
           ? false
           : undefined;
+    cx.sumTests.delete(e);
     const verdict = decide(s);
     if (verdict !== undefined) {
-      if (subject.isPure !== true) cx.value(subject, false);
+      if (subject.isPure !== true) cx.value(cx.moved(subject), false);
       return b.constant(verdict, 'boolean');
     }
     // A parameter of no stated type, of type `any` or of a union type
@@ -321,7 +404,11 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       isSymbol(subject) &&
       (isUntyped(s) || (typeof s === 'object' && s.kind === 'union'))
     ) {
-      const p = cx.value(subject)!;
+      const p = cx.value(cx.moved(subject))!;
+      // A name that holds a sum (`IRType.arms`; CE-2563): the test of the
+      // kind of its value, which the code runs.
+      if (cx.type(p).lane === 'sum')
+        return sumTest(e, subject.symbol, p, s, settled);
       const held = cx.heldParams.has(p)
         ? engineTypeOf(e, cx.type(p), cx.tuples.get(p))
         : undefined;

@@ -80,10 +80,17 @@ nightly run, tell the user; do not take over that investigation unless asked.
   user function declared with a union (`real | dictionary`,
   `broadcastable<A | B>`) is settled by the argument of each call, when the
   static type of the argument proves an arm of the union: one function per
-  type of argument, and no test of a type (R4). The host supplies
+  type of argument, and no test of a type (R4). One exception, on
+  JavaScript (CE-2563): a value that is a number, a boolean or a string by
+  the arm of the conditional that made it compiles where the program only
+  moves it or tests it; the code tests a type only where the program writes
+  the test (`v is boolean`), the compiler reads only the condition of the
+  conditional whose arm it lowers, and no operator chooses its code from a
+  run-time type. The host supplies
   every input with a value of its declared type; otherwise the result is
   undefined and can differ between targets. The rule is in
-  `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time" (R1 to R6).
+  `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time" (R1 to
+  R6, and "A value of a type known only when the code runs").
 - A run-time check of a value (a length, a dimension, an order, a range) is
   judged by its cost against the cost of the operation it guards. An
   operation whose cost is one or a few machine operations (arithmetic, a

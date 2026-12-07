@@ -81,6 +81,26 @@
   a parameter, and an input of the compiled expression declared with a union
   still declines.
 
+- **A conditional whose arms are a number, a boolean or a string compiles to
+  JavaScript when the program moves or tests its value** (CE-2563, GitHub
+  #638). `If(n < 0, False, If(n < 3, 0, True))` and
+  `function g(x: real) { if x > 0 { 1 } else { true } }` declined ("arms of
+  two types"). They now compile: the value in the code is the value of the
+  arm taken, and `g(x)` gives `1` at `x = 2` and `true` at `x = -2`. The
+  value can be the result, the value of a local, the result of a user
+  function (also one declared `-> integer | boolean`), an argument of a
+  parameter of no stated type, of type `any` or of a union type, and the
+  value of a local declared with the union (`let v: real | string = 0`).
+  A test of its type compiles to one `typeof` test, and each arm of the
+  conditional reads the value with the type that the test leaves:
+  `let v = g(x); if v is boolean { 0 } else { v + 1 }` gives `2` at `x = 2`
+  and `0` at `x = -2`. Every other read still declines, and the diagnostic
+  says to test the type first: `g(x) + 1`, `[g(x), 2]`, `sin(g(x))`. An arm
+  that is a list, a tuple, a record or `Nothing` still declines, and so do
+  the `interval-js` and GLSL targets and the `bigint` mode. A `Which` of
+  boolean clauses with no `True` clause now compiles too, and gives `NaN`
+  where no clause holds (the interpreter gives `Missing`).
+
 ### Behavior Changes
 
 - **A closing delimiter command that no enclosure opened gives the same error

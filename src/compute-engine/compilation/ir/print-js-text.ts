@@ -63,6 +63,20 @@ export const TEXT = {
   ),
 };
 
+/** The reads of a sum (`IRType.arms`; CE-2563): its value is the value of
+ *  its arm, so the test of a kind is `typeof`, and the value as an arm or
+ *  as the sum of the arms left is the value. */
+export const SUMS = {
+  'sum.is.number': "(typeof $0 === 'number')",
+  'sum.is.boolean': "(typeof $0 === 'boolean')",
+  'sum.is.string': "(typeof $0 === 'string')",
+  'sum.take.real': '$0',
+  'sum.take.integer': '$0',
+  'sum.take.boolean': '$0',
+  'sum.take.string': '$0',
+  'sum.rest': '$0',
+};
+
 /** The region rows of the string lane: `Characters(s)`, its grapheme
  *  clusters, each conditioned, and their count. */
 export const TEXT_REGIONS: Record<string, RegionSpelling> = {

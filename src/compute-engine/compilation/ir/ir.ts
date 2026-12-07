@@ -42,7 +42,8 @@ export type Lane =
   | 'rows'
   | 'record'
   | 'nothing'
-  | 'array';
+  | 'array'
+  | 'sum';
 
 /** The space of a value of the lane `color` (`IRType.space`). */
 export type ColorSpace = 'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch';
@@ -214,7 +215,55 @@ export type IRType = {
    *  per value. Only the argument of a call reads it (`engineArgument()`
    *  of `lower.ts`). */
   readonly engine?: number;
+  /** A value of the lane `sum` (shape `[]`; CE-2563, `README.md`, "Sum
+   *  values"): the types of which its value is one, known only when the
+   *  code runs. Two or more, in the order of `sumOf()`, each a scalar that
+   *  JavaScript tells apart from the others in constant time (`sumArm()`).
+   *  The value is the value of its arm, unchanged. */
+  readonly arms?: readonly IRType[];
 };
+
+/** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
+ *  apart from the others (`sum.is.<kind>`): one number arm (a real, or an
+ *  integer when no arm is a real), a boolean, a string. `undefined`: a
+ *  value of the type `t` is not an arm of a sum (a list, a record, a
+ *  complex number, a colour, `Nothing`). */
+export type SumKind = 'number' | 'boolean' | 'string';
+
+export function sumArm(t: FieldType): SumKind | undefined {
+  if (
+    t.shape.length > 0 ||
+    t.opaque !== undefined ||
+    t.engine !== undefined ||
+    t.fields !== undefined
+  )
+    return undefined;
+  if (t.lane === 'real' || t.lane === 'integer') return 'number';
+  return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
+}
+
+const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string'];
+
+/** The arms of the type `t`: those of a sum, or `t` when it is an arm
+ *  itself; `undefined` for any other type. */
+function armsOf(t: IRType): readonly IRType[] | undefined {
+  if (t.lane === 'sum') return t.arms;
+  return sumArm(t) === undefined ? undefined : [scalarType(t.lane)];
+}
+
+/** The sum of the types `a` and `b`, each an arm (`sumArm()`) or a sum: one
+ *  arm per kind, an integer and a real being one real arm. `undefined` when
+ *  one of them is not, or when they are one arm (which `joinType()` joins). */
+export function sumOf(a: IRType, b: IRType): IRType | undefined {
+  const [x, y] = [armsOf(a), armsOf(b)];
+  if (x === undefined || y === undefined) return undefined;
+  const arms = SUM_ORDER.flatMap((kind) => {
+    const of = [...x, ...y].filter((t) => sumArm(t) === kind);
+    if (of.length === 0) return [];
+    return [of.find((t) => t.lane === 'real') ?? of[0]];
+  });
+  return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
+}
 
 /** A typed literal. An integer beyond the safe integers is a `bigint`
  *  (`mode: 'bigint'` only); a safe one is always a number. `inexact`
@@ -641,6 +690,7 @@ export function withShape(t: IRType, shape: readonly Length[]): IRType {
       ...(t.space === undefined ? {} : { space: t.space }),
       ...(t.mixed === undefined ? {} : { mixed: t.mixed }),
     };
+  if (t.lane === 'sum') return { lane: t.lane, shape, arms: t.arms };
   if (t.lane !== 'record')
     return t.proven === undefined || shape.length !== t.shape.length
       ? { lane: t.lane, shape }
@@ -713,6 +763,18 @@ export function isSubType(
   b: FieldType,
   constant?: (v: V) => number | undefined
 ): boolean {
+  // A sum (`IRType.arms`): a value of one of its arms, or of a sum of some
+  // of them. A sum stands only where a sum is read.
+  if (b.lane === 'sum' || a.lane === 'sum') {
+    if (b.lane !== 'sum' || b.shape.length > 0 || a.shape.length > 0)
+      return false;
+    const arms = a.lane === 'sum' ? (a.arms ?? []) : [a];
+    return arms.every((x) =>
+      (b.arms ?? []).some(
+        (y) => sumArm(x) !== undefined && isSubType(x, y, constant)
+      )
+    );
+  }
   return (
     subShape(a.shape, b.shape, constant) &&
     isSubLane(a.lane, b.lane) &&
@@ -950,6 +1012,20 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
  *  carried length where they differ (`widens()`). */
 export function joinType(a: IRType, b: IRType): IRType | undefined {
   if (!sameShape(a.shape, b.shape)) return undefined;
+  // A sum and a value of one of its arms, or two sums of which one holds
+  // the arms of the other. Two types that do not join make a sum only
+  // where the lowering says so (`sumOf()`, `branch()` of `lower.ts`).
+  // The static type that a sum holds (`IRType.proven`, `heldOf()` of
+  // `lower-functions.ts`) stays only when both have the same one (the same
+  // object: two equal types lose it, and a test that it would decide
+  // declines).
+  if (a.lane === 'sum' || b.lane === 'sum') {
+    const t = isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
+    if (t === undefined || t.proven === undefined || a.proven === b.proven)
+      return t;
+    const { proven: _, ...rest } = t;
+    return rest;
+  }
   if (a.lane === 'array' || b.lane === 'array')
     return sameFields(a, b) ? a : undefined;
   if (a.lane === 'record' || b.lane === 'record')
@@ -1024,6 +1100,8 @@ export function typeToString(
   if (t.constant !== undefined) return JSON.stringify(t.constant);
   if (t.array !== undefined) return `array<${t.array.cell}>`;
   if (t.engine !== undefined) return `function value ${t.engine}`;
+  if (t.lane === 'sum')
+    return (t.arms ?? []).map((a) => typeToString(a, axis)).join(' | ');
   // A record: its fields, named or not; a list of records, the record
   // and its lengths (`Fig[3]`).
   if (t.lane === 'record')
@@ -1166,6 +1244,10 @@ export class Builder {
   positional = 0;
   /** The entry is a root function literal. */
   literal = false;
+  /** Called with each instruction before it is emitted: the lowering
+   *  refuses there an instruction that reads a value it must not read (a
+   *  sum, `sumGuard()` of `lower.ts`). */
+  check?: (i: Instr) => void;
 
   constructor(
     private readonly pure: (op: string) => boolean,
@@ -1297,6 +1379,7 @@ export class Builder {
   }
 
   emit(i: Instr): void {
+    this.check?.(i);
     if (this.effectful(i)) {
       this.effects++;
       if (this.hostRead(i)) this.reads++;
@@ -1332,6 +1415,7 @@ export class Builder {
   entryOp(op: string, args: V[], type: IRType): V {
     const out = this.newValue(type);
     const i: Instr & { k: 'op' } = { k: 'op', out, op, args };
+    this.check?.(i);
     this.defs.set(out, i);
     this.open[0].body.push(i);
     if (this.pure(op))

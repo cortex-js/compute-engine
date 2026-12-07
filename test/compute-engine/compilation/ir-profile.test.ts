@@ -1328,9 +1328,13 @@ describe('a recursive function with no declared result is a real scalar', () => 
     expect((r.run as (x: object) => unknown)({ k: 3 })).toBe(true);
   });
   test('a complex or a boolean body declines with the cause of the recursive call', () => {
+    // `Pb`: its arms are a number and the result of `Qb`, a value of a
+    // type known only when the code runs (CE-2563), so the cause is the
+    // recursive call.
     for (const [json, name] of [
       [['C', 'k'], 'C'],
       [['Ba', 'k'], 'Ba'],
+      [['Pb', 'k'], 'Pb'],
     ] as const) {
       const o = outcome(box(json, e));
       expect('message' in o && o.message).toMatch(
@@ -1339,15 +1343,9 @@ describe('a recursive function with no declared result is a real scalar', () => 
         )
       );
     }
-    // A recursive call read where a list or a boolean is: the decline of
-    // that node.
-    for (const json of [
-      ['Lr', 'k'],
-      ['Pb', 'k'],
-    ]) {
-      const o = outcome(box(json, e));
-      expect('message' in o && o.message).toMatch(/: arms of two types/);
-    }
+    // A recursive call read where a list is: the decline of that node.
+    const o = outcome(box(['Lr', 'k'], e));
+    expect('message' in o && o.message).toMatch(/: arms of two types/);
   });
   test('two functions that call each other', () => {
     againstInterpreter(e, ['Ev', 'k'], [{ k: 5 }, { k: 4 }, { k: 0 }]);

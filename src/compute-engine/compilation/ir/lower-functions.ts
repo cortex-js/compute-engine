@@ -41,6 +41,7 @@ import {
   isSubLane,
   isSubType,
   sameArrayCells,
+  sumArm,
   sameShape,
   scalarType,
   typeToString,
@@ -58,6 +59,8 @@ import {
   coversListed,
   decline,
   hasUnsettledShape,
+  isScalarSum,
+  scalarSumOf,
   isUntyped,
   LANE_MISMATCH,
   OUTSIDE_PROFILE,
@@ -806,12 +809,15 @@ function signatureTypes(
   // of a function of the host of result `nothing` is (`nothingPlace()` of
   // `lower.ts`; `define()`; CE-1652, step 5).
   const nothing = r === 'nothing';
+  // A union of scalar kinds (`integer | boolean`; CE-2563): the body
+  // decides too, a value of one of them or, on JavaScript, a sum.
   const open =
     r === undefined ||
     r === 'number' ||
     r === 'any' ||
     r === 'value' ||
     loose(r) ||
+    isScalarSum(r) ||
     refinedComplex;
   const points = list === undefined && r ? pointLength(r) : undefined;
   // A list of elements of no stated type: the shape of the body.
@@ -1312,6 +1318,23 @@ export function functionLowering(
     }
     if (t.lane === 'array' || t.engine !== undefined)
       return 'record' in p && p.record === true ? t : undefined;
+    // A sum (`IRType.arms`; CE-2563), at a parameter of no stated type, of
+    // type `any` or of a union type: the parameter holds the value, which
+    // the body moves or tests (`x is T`). One function per sum.
+    // Its static type (`Lowering.sumProven`, or that of the argument) is a
+    // part of its type (`IRType.proven`, `provenKey()`): a test in the body
+    // reads it.
+    if (t.lane === 'sum') {
+      if (!javascript || !('record' in p) || p.record !== true)
+        return undefined;
+      // The static type of the argument is a type of its value at this
+      // call, also when the argument is a name whose type the engine
+      // narrowed on this path: the function lowered for it is called with
+      // such a value only (the type is a part of the lane key).
+      const { proven: _, ...sum } = t;
+      const s = t.proven ?? cx.sumProven.get(v) ?? op?.type.type;
+      return s === undefined || isUntyped(s) ? sum : { ...sum, proven: s };
+    }
     // A parameter of a list type that settles no IR type (`list`): a
     // record of no names or a list of records, whose lanes the type admits
     // and, where the argument has a static type, that type too (CE-1921).
@@ -1498,10 +1521,12 @@ export function functionLowering(
   let begun = 0;
   // The depth of the calls of `mapOver()` (CE-1776).
   let mapping = 0;
-  const noResult = (call: Fn): never =>
+  const noResult = (call: Fn, declared?: Type): never =>
     decline(
       call,
-      `a recursive call of \`${call.operator}\`, which has no declared result type (declare it, as (real) -> real or (real) -> complex)`
+      declared !== undefined && isScalarSum(declared)
+        ? `a recursive call of \`${call.operator}\`, whose declared result type \`${engineTypeToString(declared)}\` does not settle the type of its value (declare one type, as (real) -> real or (real) -> boolean)`
+        : `a recursive call of \`${call.operator}\`, which has no declared result type (declare it, as (real) -> real or (real) -> complex)`
     );
 
   /** A parameter `name` of the type `t` of the IR function `ir`. */
@@ -1716,7 +1741,12 @@ export function functionLowering(
       // A flat list of numbers of a proven static type (CE-1923), bound
       // whole: a list parameter of its length, which holds that type. A
       // point of a proven static type (CE-1968): a point parameter.
-      if (h?.proven !== undefined && h.lane !== 'record') {
+      if (
+        h?.proven !== undefined &&
+        h.lane !== 'record' &&
+        // A sum holds its static type too (`heldOf()`): a scalar.
+        h.lane !== 'sum'
+      ) {
         const point = cx.tuples.get(args![i]) === 0;
         if (!point && sig.mapsAt(i, false, listPositions(e.ops)))
           return declared;
@@ -2123,7 +2153,9 @@ export function functionLowering(
           grid !== undefined
             ? cx.wholeRows(literal.ops[0])
             : list || open || points !== undefined || shaped || record
-              ? cx.value(literal.ops[0])!
+              ? // The value of the body can be a sum (`IRType.arms`) where
+                // no result type settles it.
+                cx.value(open ? cx.moved(literal.ops[0]) : literal.ops[0])!
               : cx.scalar(literal.ops[0]);
         // The constructor function of a declared record type: the
         // dictionary of its body, of that type (README, "Records").
@@ -2132,6 +2164,34 @@ export function functionLowering(
             ? made
             : records.declared(literal, literal.ops[0], made, declared);
         const t = type(body);
+        // A result declared with a union of scalar kinds (CE-2563): the
+        // static type of the body, without the ascription of the result
+        // type (`Typed`, which asserts the type and proves nothing), proves
+        // the union, and its value is of the kinds of the union. The
+        // interpreter gives an `incompatible-type` error for another value
+        // (`"bad"` or `0.5` at `-> integer | boolean`).
+        const union = r === undefined ? undefined : scalarSumOf(r);
+        if (union !== undefined) {
+          const unascribed = (x: Expression): Expression =>
+            isFunction(x, 'Block') && x.nops > 0
+              ? unascribed(x.ops[x.nops - 1])
+              : isFunction(x, 'Typed')
+                ? unascribed(x.ops[0])
+                : x;
+          const s = unascribed(literal.ops[0]).type.type;
+          const kinds = union.arms!.map((a) => sumArm(a));
+          const arms = t.lane === 'sum' ? t.arms! : [t];
+          if (
+            isUntyped(s) ||
+            !isSubtype(s, r!) ||
+            !arms.every((a) => kinds.includes(sumArm(a)))
+          )
+            decline(
+              literal,
+              `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``,
+              typeMismatch(engineTypeToString(r!), typeToString(t, -1))
+            );
+        }
         // A result that is not a scalar: a record, of the nominal type of
         // the result type when it is one.
         if (record) {
@@ -2188,7 +2248,7 @@ export function functionLowering(
         // A recursive call assumed a real scalar (`call()`): the body must
         // be one, an integer widened.
         if (fn.guess && (t.shape.length > 0 || !isSubLane(t.lane, 'real')))
-          noResult(fn.guess);
+          noResult(fn.guess, r);
         // A list of elements of no stated type: a flat list of numbers or
         // booleans, or a list of points, of the lengths that it states.
         const axis = cx.tuples.get(body);
@@ -2345,7 +2405,9 @@ export function functionLowering(
     op: Expression,
     lane: Lane | undefined,
     declared?: Type,
-    listed?: ListedArguments
+    listed?: ListedArguments,
+    // The parameter holds the type of its argument (`held()`), a sum too.
+    holds = false
   ): V => {
     if (lane === 'rows') return cx.wholeRows(op);
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
@@ -2354,7 +2416,7 @@ export function functionLowering(
     const empty = declared === undefined ? undefined : emptyAt(op, declared);
     if (empty !== undefined) return empty;
     const effects = b.changes();
-    const v = cx.value(op)!;
+    const v = cx.value(holds ? cx.moved(op) : op)!;
     // An argument that the interpreter lists (`listedArguments()`).
     if (
       listed !== undefined &&
@@ -2616,9 +2678,20 @@ export function functionLowering(
           // function per value (`held()`; CE-1911).
           if (isSymbol(op, 'Nothing'))
             return b.op('nothing', [], { lane: 'nothing', shape: [] });
-          const lowered = () =>
-            cx.engineArgument(op) ??
-            argument(op, p.lane, sig.declaredTypes[i], listed);
+          const lowered = () => {
+            const given = cx.engineArgument(op);
+            if (given !== undefined) return given;
+            const v = argument(op, p.lane, sig.declaredTypes[i], listed, true);
+            // A sum (`IRType.arms`) that the parameter does not hold
+            // (`held()`: a union that the static type of the argument does
+            // not prove).
+            if (type(v).lane === 'sum' && held(p, v, op) === undefined)
+              decline(
+                op,
+                `an argument of \`${e.operator}\` of type \`${typeToString(type(v), -1)}\`, known only when the code runs, for a parameter that does not hold it`
+              );
+            return v;
+          };
           return binding.declared !== undefined &&
             'union' in p &&
             p.union !== undefined &&

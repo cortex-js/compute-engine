@@ -18,6 +18,7 @@ import type {
   TypeReference,
 } from '../../../common/type/types.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
+import { isSubtype } from '../../../common/type/subtype.js';
 import type { CompileDiagnosticKind } from '../types.js';
 import {
   isNumericScalarType,
@@ -36,8 +37,10 @@ import type {
   IRType,
   Lane,
   Region,
+  SumKind,
   V,
 } from './ir.js';
+import { scalarType } from './ir.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
@@ -195,6 +198,39 @@ export function hasUnsettledShape(t: Type): boolean {
   return false;
 }
 
+/** A union of scalar types of two or more of the kinds that a sum tells
+ *  apart (`sumArm()` of `ir.ts`; CE-2563): real numbers, booleans and
+ *  strings (`integer | boolean`, `real | string`). A value of such a type
+ *  is a sum on JavaScript, or a value of one of the kinds. */
+export function isScalarSum(t: Type): boolean {
+  return scalarSumOf(t) !== undefined;
+}
+
+/** The sum (`IRType.arms`) of the values of the type `t` when it is such a
+ *  union (`isScalarSum()`): its number arm is an integer when every number
+ *  member of `t` is. Otherwise `undefined`. */
+export function scalarSumOf(t: Type): IRType | undefined {
+  if (typeof t !== 'object' || t.kind !== 'union') return undefined;
+  const of = (top: Type) => t.types.filter((x) => isSubtype(x, top));
+  const [numbers, booleans, strings] = [
+    of('real'),
+    of('boolean'),
+    of('string'),
+  ];
+  if (numbers.length + booleans.length + strings.length !== t.types.length)
+    return undefined;
+  const arms: IRType[] = [];
+  if (numbers.length > 0)
+    arms.push(
+      scalarType(
+        numbers.every((x) => isSubtype(x, 'integer')) ? 'integer' : 'real'
+      )
+    );
+  if (booleans.length > 0) arms.push(scalarType('boolean'));
+  if (strings.length > 0) arms.push(scalarType('string'));
+  return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
+}
+
 /** Whether the declared type `t` of a parameter settles no shape: an
  *  unsettled type (`hasUnsettledShape()`), or a union of such types and
  *  tuples with at least one of the first (`collection<any> | tuple`, the
@@ -340,6 +376,12 @@ export type Binding = {
    *  and `marked` when it holds them in their space, marked `mixed` (a
    *  loop writes it with a `mixed` colour of the same space, CE-2292). */
   color?: { declaration: Expression; wide: boolean; marked: boolean };
+  /** A local declared with a union of scalar types that a statement
+   *  writes (`let v: real | string = 0`; CE-2563): the sum of its type
+   *  (`scalarSumOf()`). Its value is a value of an arm, or of the sum after
+   *  a conditional that writes it in an arm. A loop that carries it
+   *  declines. */
+  sum?: IRType;
   /** A list local whose elements are known when the code is emitted
    *  (CE-1925): each write rebinds it to such a list, of any length and
    *  elements (`knownElements` of `lower.ts`). A loop that carries it
@@ -465,6 +507,15 @@ export type Lowering = {
    *  block. */
   readonly scopes: Scope[];
   value(e: Expression, want?: boolean): V | undefined;
+  /** `x`, admitted for the next `value(x)` when its value is a sum
+   *  (`IRType.arms`; CE-2563): the caller moves the value (a local, an
+   *  argument, the value of a function) or tests its type. Any other read
+   *  of a sum declines. */
+  moved(x: Expression): Expression;
+  /** `x`, admitted as `moved()` does when the node being lowered is: its
+   *  value is the value of that node (an arm, the last statement of a
+   *  block). */
+  passed(x: Expression): Expression;
   /** The value of `e`, which must be a scalar. */
   scalar(e: Expression): V;
   /** The value of `e`, which may be of the lane `rows` (`rowsParams`): a
@@ -506,6 +557,23 @@ export type Lowering = {
    *  A condition made of such tests (`And`, `Or`, `Not`) takes its arm,
    *  and the other arm is not lowered (`conditional()` of `lower.ts`). */
   readonly typeTests: Map<Expression, boolean>;
+  /** The static type of a node that made the sum `v` (`value()` of
+   *  `lower.ts`; a node that reads a value made before it is not one):
+   *  the type of the interpreter's value, which says more than the arms
+   *  (`integer | boolean` of an arm `integer`), and more than the type of a
+   *  local that holds it, which the engine widens (`boolean | number`). The
+   *  narrowest one recorded. A parameter that holds a sum has it in its
+   *  type (`IRType.proven`, `held()`). */
+  readonly sumProven: Map<V, Type>;
+  /** The tests `x is T` of a name `x` that holds a sum (`IRType.arms`;
+   *  CE-2563) which the code runs (`matchesType()` of `lower-match.ts`):
+   *  the name, its value, and the kinds of the arms for which the test
+   *  holds. In the arm of a conditional that such a test selects, the name
+   *  is its value as those arms (`conditional()` of `lower.ts`). */
+  readonly sumTests: Map<
+    Expression,
+    { readonly name: string; readonly v: V; readonly kinds: readonly SumKind[] }
+  >;
   /** Whether the engine's value of a value of the code is the value that
    *  the code makes of it for a function of the host (`Listed`), for the
    *  values that the lowering knows (CE-1652, step 5): a value not here is
@@ -624,7 +692,8 @@ export type Lowering = {
     cond: V,
     then: () => V | undefined,
     otherwise: () => V | undefined,
-    want: boolean
+    want: boolean,
+    makeSum?: boolean
   ): V | undefined;
   withFrame<T>(loop: boolean, f: (frame: Frame) => T): T;
   /** The region row `op` over the region `f` makes from `params`; a

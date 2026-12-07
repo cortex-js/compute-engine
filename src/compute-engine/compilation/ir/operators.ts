@@ -138,6 +138,7 @@ export const I: Lane = 'integer';
 const B: Lane = 'boolean';
 const K: Lane = 'color';
 const S: Lane = 'string';
+const SUM: Lane = 'sum';
 /** The spaces of a colour (`IRType.space`). */
 export const COLOR_SPACES: readonly ColorSpace[] = [
   'rgb',
@@ -517,6 +518,17 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // is true.
   row(undefined,      1,          [[[R], B, 'isnan']],           { ...list, fold: Number.isNaN }),
   row(undefined,      1,          [[[B], B, 'isundef'], [[S], B, 'text.isundef']], list),
+  // A sum (`IRType.arms`; CE-2563, JavaScript only): the test that its
+  // value is of the arm of a kind (`SumKind`), which a test of the program
+  // (`x is T`) lowers to; the value as that arm, where the test holds; and
+  // the value as the sum of the arms left, where it does not (`sum.rest`,
+  // whose result type the verifier reads from the value). The last two
+  // emit no code.
+  row(undefined,      1,          [[[SUM], B, 'sum.is.number']],  list),
+  row(undefined,      1,          [[[SUM], B, 'sum.is.boolean']], list),
+  row(undefined,      1,          [[[SUM], B, 'sum.is.string']],  list),
+  row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
+  row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
   // A real count of a rotation as an integer, which fails where it is not
   // one (the interpreter gives `incompatible-type`); JavaScript only.
