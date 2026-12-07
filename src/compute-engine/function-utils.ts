@@ -314,6 +314,7 @@ type ValidateArgumentsFn = (
   internals?: {
     listElementCheck?: boolean;
     lazyListElementCheck?: boolean;
+    readsComputedViews?: boolean | ((index: number) => boolean);
     literalApplication?: boolean;
     mapElement?: boolean;
   }
@@ -323,11 +324,13 @@ type ValidateArgumentsFn = (
  * function literal: a list with an element that the element type of its
  * parameter refuses is refused, as when the call is boxed
  * (`listElementRefuted()`, `boxed-expression/validate.ts`), and so is a
- * short view of such a list, such as `Reverse([2, 1.5])` at `list<integer>`
- * (`ValidateArgumentsInternals.lazyListElementCheck`). */
+ * view of such a list, such as `Reverse([2, 1.5])` or `Map(y ↦ y/2, [1, 2])`
+ * at `list<integer>` (`ValidateArgumentsInternals.lazyListElementCheck` and
+ * `readsComputedViews`). */
 const LITERAL_ARGUMENT_CHECKS = {
   listElementCheck: true,
   lazyListElementCheck: true,
+  readsComputedViews: true,
 } as const;
 
 /** The checks `checks`, for the arguments of an application with the
@@ -339,14 +342,33 @@ const LITERAL_ARGUMENT_CHECKS = {
  * The check then also reads a held argument at a parameter typed as a list,
  * but only a view that runs no computation (`readsElementsWithoutComputing()`,
  * `validate.ts`: a `Range`, or a `Reverse`, `Take` or `Drop` of a list): the
- * read gives the values of its elements and has no effect. */
+ * read gives the values of its elements and has no effect. A view that
+ * computes its elements (`Map`, `Filter`) is read only at the position of an
+ * argument that is not held (`holdsArgumentAt()`, `restIndex` is the
+ * position of the rest parameter or `-1`): the read would compute a held
+ * argument, and the `List` of its elements would replace it. */
 function argumentChecks<T extends object>(
   checks: T,
-  options: ApplyOptions | undefined
-): T & { lazyListElementCheck?: boolean } {
-  return options?.holdArguments === true
-    ? { ...checks, lazyListElementCheck: false }
-    : checks;
+  options: ApplyOptions | undefined,
+  restIndex: number
+): T & {
+  lazyListElementCheck?: boolean;
+  readsComputedViews?: boolean | ((index: number) => boolean);
+} {
+  const held = options?.holdArguments;
+  if (held === true)
+    return {
+      ...checks,
+      lazyListElementCheck: false,
+      readsComputedViews: false,
+    };
+  if (Array.isArray(held) && held.some((x) => x === true))
+    return {
+      ...checks,
+      readsComputedViews: (index: number) =>
+        !holdsArgumentAt(options, index, restIndex),
+    };
+  return checks;
 }
 
 /** Whether the application with `options` holds its argument at position
@@ -11123,7 +11145,7 @@ function makeLambda(
             undefined,
             undefined,
             undefined,
-            argumentChecks(LITERAL_ARGUMENT_CHECKS, options)
+            argumentChecks(LITERAL_ARGUMENT_CHECKS, options, restIndex)
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
@@ -11328,7 +11350,8 @@ function makeLambda(
           options?.mapElement === true
             ? MAP_ELEMENT_CHECKS
             : LITERAL_APPLICATION_CHECKS,
-          options
+          options,
+          restIndex
         )
       );
       if (validated !== null) {
@@ -11654,11 +11677,10 @@ function makeLambda(
     // `cleanup` removes the records.
     const releaseHeldArguments = options?.holdArguments
       ? leaves
-          .filter(
-            (leaf) =>
-              leaf.index === undefined
-                ? options.holdArguments === true
-                : holdsArgumentAt(options, leaf.index, restIndex)
+          .filter((leaf) =>
+            leaf.index === undefined
+              ? options.holdArguments === true
+              : holdsArgumentAt(options, leaf.index, restIndex)
           )
           .map((leaf) =>
             registerHeldArgument(leaf.value, {

@@ -84,6 +84,25 @@
 
 ### Resolved Issues
 
+- **A function with a list parameter refuses a mapped or filtered list, and a
+  long reversed range, that holds an element of another type** (CE-2463). With
+  `h` declared `(list<integer>) -> integer` and `h := x ↦ x[1]`,
+  `h(Map(y ↦ y/2, [1, 2]))` ran the body and gave `1/2`, and
+  `h(Reverse(Range(0.5, 200)))` gave `199.5`, while `h([0.5, 1])` is an
+  `incompatible-type` error. When the call is evaluated, a `Map` or a `Filter`
+  whose sources have at most 100 elements is now read once, its elements are
+  checked as the elements of a list are, and the body receives the list of its
+  elements: each element is computed once, at the call, also an element that the
+  body does not read. A `Range`, or a `Reverse`, `Take` or `Drop` of a range, of
+  more than 100 elements is checked at its first, second and last elements,
+  which decide a numeric element type such as `integer`.
+
+  ```
+  h(Map(y ↦ y/2, [1, 2]))       // was 1/2, now Error(incompatible-type, "list<integer>", "vector<rational^2>")
+  h(Reverse(Range(0.5, 200)))   // was 199.5, now Error(incompatible-type, "list<integer>", "list<real>")
+  h(Map(y ↦ y/2, [4, 2]))       // 2, as before
+  ```
+
 - **Epsil: a variable of the calling function in a bound of a sum, or in the
   order of a derivative, is the error `held-argument-reads-caller-local`**
   (CE-2523). With `hold id(e) = e`,
