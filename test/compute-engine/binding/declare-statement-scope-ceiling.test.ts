@@ -28,7 +28,8 @@ function errorCode(ce: ComputeEngine, expr: unknown): unknown {
   return Array.isArray(json) && json[0] === 'Error' ? json[1][1] : undefined;
 }
 
-const INCOMPATIBLE = "'incompatible-type'";
+// A function with no effect specifier that writes outside it (CE-2520).
+const SCOPE_NOT_DECLARED = "'scope-not-declared'";
 
 describe('a `Declare` statement in the global scope', () => {
   it.each([
@@ -40,7 +41,7 @@ describe('a `Declare` statement in the global scope', () => {
     ],
   ])('refuses a writer with %s', (_label, statement) => {
     const ce = engineWithCounter();
-    expect(errorCode(ce, statement)).toBe(INCOMPATIBLE);
+    expect(errorCode(ce, statement)).toBe(SCOPE_NOT_DECLARED);
     expect(ce.lookupDefinition('f')).toBeUndefined();
     expect(ce.box(COUNTER).evaluate().re).toBe(0);
   });
@@ -82,7 +83,7 @@ describe('a `Declare` statement in a scope that the host pushed', () => {
     const ce = engineWithCounter();
     ce.pushScope();
     const statement = ['Declare', 'f', { str: '() -> number' }, writer];
-    expect(errorCode(ce, statement)).toBe(INCOMPATIBLE);
+    expect(errorCode(ce, statement)).toBe(SCOPE_NOT_DECLARED);
     expect(ce.lookupDefinition('f')).toBeUndefined();
     ce.popScope();
   });
@@ -214,7 +215,7 @@ describe('a refused `Declare` statement', () => {
     const ce = engineWithCounter();
     ce.box(['Declare', 'f', 'unknown', 5] as never).evaluate();
     const statement = ['Declare', 'f', 'unknown', writer];
-    expect(errorCode(ce, statement)).toBe(INCOMPATIBLE);
+    expect(errorCode(ce, statement)).toBe(SCOPE_NOT_DECLARED);
     expect(ce.box('f').evaluate().re).toBe(5);
     ce.box(['Assign', 'f', 6] as never).evaluate();
     expect(ce.box('f').evaluate().re).toBe(6);
@@ -274,7 +275,7 @@ describe('a refused `Declare` statement', () => {
         ['KeyValuePair', { str: 'constant' }, 'True'],
       ],
     ];
-    expect(errorCode(ce, statement)).toBe(INCOMPATIBLE);
+    expect(errorCode(ce, statement)).toBe(SCOPE_NOT_DECLARED);
     ce.box(['Assign', 'f', 5] as never).evaluate();
     expect(ce.box('f').evaluate().re).toBe(5);
   });
@@ -283,7 +284,7 @@ describe('a refused `Declare` statement', () => {
     const ce = engineWithCounter();
     ce.box(['Declare', 'f', 'unknown', 5] as never).evaluate();
     expect(errorCode(ce, ['Declare', 'f', 'unknown', writer])).toBe(
-      INCOMPATIBLE
+      SCOPE_NOT_DECLARED
     );
     ce.box(['Declare', 'f', 'unknown', 7] as never).evaluate();
     expect(ce.box('f').evaluate().re).toBe(7);
