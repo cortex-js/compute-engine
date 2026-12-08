@@ -44,6 +44,16 @@
 
 ### Resolved Issues
 
+- **An overload added with `addSignature` maps over a list at the positions it
+  declares `broadcastable<T>`** (#700). After
+  `ce.declare('IsPrime', { addSignature: '(broadcastable<number>, any*) -> boolean' }, { extend: true })`,
+  `IsPrime([5, 7])` was `False`: the handler received the list whole. It is
+  now `[True, True]`, and `IsPrime([5, 8], x)` is `[True, False]`: the first
+  operand maps and the trailing operands are taken whole. A position maps
+  when an overload declares it `broadcastable<T>` and no other overload can
+  take a list there whole. With `(number, any*) -> boolean` a list is an
+  `incompatible-type` error, as before.
+
 - **`MinimalPolynomial` of a sum, product, quotient or rational power of
   radicals of different bases is its polynomial, not left unevaluated** (#697,
   contributed by [enumeratio](https://github.com/enumeratio)). An argument that

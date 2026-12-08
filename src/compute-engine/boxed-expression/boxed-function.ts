@@ -346,6 +346,7 @@ import type {
 import { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { parseType } from '../../common/type/parse.js';
+import { typeToString } from '../../common/type/serialize.js';
 import { boundTypeSize } from '../../common/type/size-cap.js';
 import { internType, isInternedType } from '../../common/type/intern.js';
 import { reduceType } from '../../common/type/reduce.js';
@@ -17217,10 +17218,13 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           : def.signature;
     // The DECLARED `broadcastable<T>` slot plan of this definition
     // (`broadcastableParamSlots`). `undefined` for every built-in, for a
-    // lambda with no `broadcastable<T>` parameter, and for an OVERLOAD set,
-    // which binds a collection whole even when a clause declares
-    // `broadcastable<T>` (`docs/plans/2026-11-28-parameter-binding-model.md`,
-    // section 2).
+    // lambda with no `broadcastable<T>` parameter, and for the clauses of a
+    // user function, which bind a collection whole even when a clause
+    // declares `broadcastable<T>`
+    // (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2). An
+    // overload set that `addSignature` made has one when its arms agree on
+    // the result and on the cells of each mapped position
+    // (`overloadSetSlots()`).
     const declaredSlots = broadcastableParamSlots(def);
 
     // An overload set resolves to its most-specific viable arm, and the result
@@ -20542,6 +20546,14 @@ export function broadcastableParamSlots(
     ? source.signature?.type
     : source;
   if (!sigType || typeof sigType === 'string') return undefined;
+  // An overload set maps only for an operator definition that is not a user
+  // function (an extension with `addSignature`): the clauses of a user
+  // function take a list whole (above), and a bare signature type does not
+  // say which it is.
+  if (sigType.kind === 'intersection')
+    return isOperatorDefinition(source) && !isUserFunctionDef(source)
+      ? overloadSetSlots(sigType.types)
+      : undefined;
   if (sigType.kind !== 'signature') return undefined;
 
   const cached = BROADCAST_SLOT_PLANS.get(sigType);
@@ -20587,6 +20599,93 @@ export function broadcastableParamSlots(
       ? { at: (i: number) => slots[i] ?? rest }
       : null;
   BROADCAST_SLOT_PLANS.set(sigType, plan);
+  return plan ?? undefined;
+}
+
+/** Memoized per OVERLOAD SET (the `types` array of the intersection), as
+ * `BROADCAST_SLOT_PLANS`. */
+const OVERLOAD_SET_SLOT_PLANS = new WeakMap<
+  ReadonlyArray<Type>,
+  BroadcastSlotPlan | null
+>();
+
+/**
+ * The per-slot plan of an overload set, as an extension with `addSignature`
+ * makes: a position maps when an arm declares it `broadcastable<T>` and no
+ * other arm can take a list there whole, so that a list at that position is
+ * meant element by element. Each element call is resolved against the arms
+ * again. With `IsPrime` extended by `(broadcastable<number>, any*) -> boolean`,
+ * `IsPrime([5, 7], x)` is `[IsPrime(5, x), IsPrime(7, x)]`, and
+ * `IsPrime([5, 7])` is `[IsPrime(5), IsPrime(7)]` (the library arm is
+ * `(number) -> boolean`). A position where another arm takes a list whole
+ * (`list<number>`, `any`) binds whole, and so does a position where two
+ * arms declare different cells. `undefined` when no arm declares
+ * `broadcastable<T>`, when an arm is not a signature, or when the arms do not
+ * have the same result type: the type of a mapped call is read from one arm.
+ * Such an overload set takes a list whole, as before it mapped.
+ */
+function overloadSetSlots(
+  arms: ReadonlyArray<Type>
+): BroadcastSlotPlan | undefined {
+  const cached = OVERLOAD_SET_SLOT_PLANS.get(arms);
+  if (cached !== undefined) return cached ?? undefined;
+  const sigs = arms.filter(
+    (a): a is FunctionSignature =>
+      typeof a !== 'string' && a.kind === 'signature'
+  );
+  const plans = sigs.map((s) => broadcastableParamSlots(s));
+  let plan: BroadcastSlotPlan | null = null;
+  // The type of a mapped call is read from one arm (the arm that the whole
+  // operand resolves to), so the arms must agree on their result: otherwise
+  // an element that resolves to another arm gives a value of another type.
+  const sameResult = sigs.every(
+    (s) => typeToString(s.result) === typeToString(sigs[0].result)
+  );
+  if (
+    sigs.length === arms.length &&
+    sameResult &&
+    plans.some((p) => p !== undefined)
+  ) {
+    // The type of the parameter of `sig` at position `i`, `undefined` past
+    // its last parameter.
+    const typeAt = (sig: FunctionSignature, i: number): Type | undefined => {
+      const fixed = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+      const t = fixed[i]?.type ?? sig.variadicArg?.type;
+      return t === undefined
+        ? undefined
+        : substituteDeclaredBounds(sig.typeParams, t);
+    };
+    const slotAt = (i: number): BroadcastSlot => {
+      let declared: BroadcastSlot | undefined;
+      for (const [k, sig] of sigs.entries()) {
+        const slot = plans[k]?.at(i);
+        if (slot?.declared === true) {
+          // Two arms that declare different cells: the elements would be
+          // checked against the first arm's only. Bind whole.
+          if (
+            declared !== undefined &&
+            typeToString(declared.elements ?? 'any') !==
+              typeToString(slot.elements ?? 'any')
+          )
+            return WHOLE_SLOT;
+          declared ??= slot;
+          continue;
+        }
+        const t = typeAt(sig, i);
+        if (t !== undefined && !cannotHoldAList(t)) return WHOLE_SLOT;
+      }
+      return declared ?? WHOLE_SLOT;
+    };
+    // Past the longest list of fixed parameters, every position reads the
+    // variadic parameter of each arm, or none: one slot describes them all.
+    const fixedCount = Math.max(
+      ...sigs.map((s) => (s.args?.length ?? 0) + (s.optArgs?.length ?? 0))
+    );
+    const slots = Array.from({ length: fixedCount + 1 }, (_, i) => slotAt(i));
+    if (slots.some((s) => s.declared === true))
+      plan = { at: (i: number) => slots[Math.min(i, fixedCount)] };
+  }
+  OVERLOAD_SET_SLOT_PLANS.set(arms, plan);
   return plan ?? undefined;
 }
 

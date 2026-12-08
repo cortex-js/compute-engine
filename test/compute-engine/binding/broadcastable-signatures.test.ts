@@ -892,6 +892,42 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ).toBe(23);
   });
 
+  // GitHub #700: trailing options added to a library function keep the
+  // mapping of a position that the added overload declares broadcastable<T>.
+  test('an added overload maps the positions it declares broadcastable<T>', () => {
+    const engine = new ComputeEngine();
+    engine.declare(
+      'IsPrime',
+      { addSignature: '(broadcastable<number>, any*) -> boolean' } as any,
+      { extend: true } as any
+    );
+    expect(engine.box(['IsPrime', ['List', 5, 7]]).evaluate().json).toEqual([
+      'List',
+      'True',
+      'True',
+    ]);
+    const withOption = engine.box(['IsPrime', ['List', 5, 8], 'x']);
+    expect(withOption.type.toString()).toBe('list<boolean^2>');
+    expect(withOption.evaluate().json).toEqual(['List', 'True', 'False']);
+    expect(engine.box(['IsPrime', 7, 'x']).evaluate().json).toBe('True');
+    // A ragged list maps as for a declaration with that signature.
+    expect(
+      engine
+        .box(['IsPrime', ['List', ['List', 5, 4], ['List', 7]]])
+        .evaluate().json
+    ).toEqual(['List', ['List', 'True', 'False'], ['List', 'True']]);
+    // `number` at the first position takes a list whole: an error.
+    const plain = new ComputeEngine();
+    plain.declare(
+      'IsPrime',
+      { addSignature: '(number, any*) -> boolean' } as any,
+      { extend: true } as any
+    );
+    expect(
+      plain.box(['IsPrime', ['List', 5, 7]]).evaluate().operator
+    ).toBe('Error');
+  });
+
   test('an asynchronous-only mixed operator maps its broadcastable<T> position', async () => {
     const engine = new ComputeEngine();
     engine.declare('am', {
