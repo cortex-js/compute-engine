@@ -1,4 +1,7 @@
 import { BoxedType } from '../../../src/common/type/boxed-type';
+import { parseType } from '../../../src/common/type/parse';
+import { typeToString } from '../../../src/common/type/serialize';
+import { narrow } from '../../../src/common/type/subtype';
 
 /**
  * `BoxedType.couldMatch()` — "could a value of this type be a `target`?".
@@ -268,5 +271,85 @@ describe('BoxedType.couldMatch with nonEmpty', () => {
       false
     );
     expect(new BoxedType('list<number>').couldMatch(POINT, nonEmpty)).toBe(false);
+  });
+});
+
+describe('a list type and the negation of a list type (CE-2557)', () => {
+  const meet = (a: string, b: string) =>
+    typeToString(narrow(parseType(a), parseType(b)));
+
+  test.each([
+    // `[1, 2]` and `[]` are not of length 3.
+    ['list<integer>', '!list<integer^3>'],
+    ['list', '!list<integer^3>'],
+    ['tensor<integer>', '!list<integer^3>'],
+    // A range of length 4.
+    ['range', '!list<integer^3>'],
+    ['list<integer^3>', '!list<integer^4>'],
+    ['vector<integer>', '!vector<integer^3>'],
+    ['matrix<integer^(2x3)>', '!list<integer^3>'],
+    ['matrix<integer^(2x3)>', '!matrix<integer^(2x4)>'],
+    ['list<integer>', '!matrix<integer^(2x3)>'],
+    // `[1]` is not a list of strings.
+    ['list<integer>', '!list<string>'],
+  ])('%s and %s share a value', (a, b) => {
+    expect(new BoxedType(a).couldMatch(b)).toBe(true);
+    expect(new BoxedType(b).couldMatch(a)).toBe(true);
+    expect(meet(a, b)).not.toBe('never');
+    expect(meet(b, a)).not.toBe('never');
+  });
+
+  test.each([
+    ['list<integer^3>', '!list<integer^3>'],
+    ['list<integer^3>', '!list<real^3>'],
+    ['list<integer>', '!list<real>'],
+    ['list<integer>', '!list'],
+    ['vector<integer^3>', '!vector<integer>'],
+  ])('%s and %s share no value', (a, b) => {
+    expect(new BoxedType(a).couldMatch(b)).toBe(false);
+    expect(new BoxedType(b).couldMatch(a)).toBe(false);
+    expect(meet(a, b)).toBe('never');
+    expect(meet(b, a)).toBe('never');
+  });
+
+  test('narrow keeps the pair as an intersection, as the reducer does', () => {
+    expect(meet('list<integer>', '!list<integer^3>')).toBe(
+      'list<integer> & !vector<integer^3>'
+    );
+    expect(meet('!integer', '!string')).toBe('!integer & !string');
+    // A type disjoint from the excluded type is inside the negation.
+    expect(meet('tuple<integer, integer>', '!list<integer^3>')).toBe(
+      'tuple<integer, integer>'
+    );
+  });
+
+  test('the kept intersection meets a third type member by member', () => {
+    const narrowAll = (...ts: string[]) =>
+      typeToString(narrow(...ts.map((t) => parseType(t))));
+    // `[1, 2, 3, 4]` is in all three. The subtype test does not prove
+    // that a list of length 4 is inside `!list<integer^3>`, so the
+    // negation stays as a member.
+    expect(
+      narrowAll('list<integer>', '!list<integer^3>', 'list<integer^4>')
+    ).toBe('vector<integer^4> & !vector<integer^3>');
+    // The members of several intersections are met as one flat list, so
+    // the result does not grow by multiplication.
+    expect(
+      narrowAll('!integer & !string', '!boolean & !symbol', '!set & !tuple')
+    ).toBe('!integer & !string & !boolean & !symbol & !set & !tuple');
+    // Two signatures share a function (an overload set): the pair is kept.
+    expect(
+      narrowAll(
+        '((integer) -> integer) & ((string) -> string)',
+        '(real) -> real'
+      )
+    ).not.toBe('never');
+    expect(
+      narrowAll('list<integer>', '!list<integer^3>', 'list<integer^3>')
+    ).toBe('never');
+    // `[1, 2]` is in both.
+    expect(meet('list<integer>', '!list<integer^3> & !list<string>')).not.toBe(
+      'never'
+    );
   });
 });

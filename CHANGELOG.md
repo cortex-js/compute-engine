@@ -100,6 +100,18 @@
   of two roots of one quartic with group S₄ (`PolynomialRoot(x⁴ + x + 1, x, 1)
   + PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
 
+- **A list type and the negation of a list type with a fixed length share the
+  lists of another length** (CE-2557). `BoxedType.couldMatch()` said that
+  `list<integer>` and `!list<integer^3>` share no value, and the narrowest
+  common type of the two was `never`, although `[1, 2]` is in both. The two now
+  share a value, and their common type is `list<integer> & !vector<integer^3>`,
+  as the intersection of the two types reduces to. The same holds for `range`,
+  for two lengths (`list<integer^3>` and `!list<integer^4>`), for two matrix
+  shapes, and for two lists whose elements differ (`list<integer>` and
+  `!list<string>` share `[1]`). The common type of a type and a negation, or of
+  two negations (`!integer` and `!string`), is their intersection when they
+  share a value; it was `never`.
+
 ### Performance
 
 - **`Arctan`, `Arcsin` and `Arccos` evaluate faster from about 150 digits.** The
