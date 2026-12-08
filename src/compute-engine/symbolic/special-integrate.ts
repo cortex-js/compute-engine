@@ -32,7 +32,10 @@ export function specialAntiderivative(
   const k = coefficients[1].evaluate();
   if (exactSign(k) === undefined || exactSign(k) === 0) return undefined;
   if (fn.operator === 'Erf' || fn.operator === 'Erfc') {
-    if (shadowsLibraryName(ce, 'Pi') || shadowsLibraryName(ce, 'Exp'))
+    if (
+      shadowsLibraryName(ce, 'Pi', { calculus: true }) ||
+      shadowsLibraryName(ce, 'Exp', { calculus: true })
+    )
       return undefined;
     const gaussian = ce.function('Exp', [u.pow(2).neg()]).div(ce.Pi.sqrt());
     return u
@@ -48,7 +51,11 @@ export function specialAntiderivative(
   const order = unary ? ce.number(fn.operator === 'Digamma' ? 0 : 1) : fn.op1;
   if (!isNumber(order) || !order.isInteger || order.isNegative)
     return undefined;
-  if (shadowsLibraryName(ce, order.isSame(0) ? 'LogGamma' : 'PolyGamma'))
+  if (
+    shadowsLibraryName(ce, order.isSame(0) ? 'LogGamma' : 'PolyGamma', {
+      calculus: true,
+    })
+  )
     return undefined;
   return (
     order.isSame(0)
@@ -87,7 +94,7 @@ export function polygammaDomainKnown(
     const b = u.subs({ [variable]: hi });
     if (exactSign(a) === 1 && exactSign(b) === 1) return true;
     const ce = fn.engine;
-    if (shadowsLibraryName(ce, 'Floor')) return false;
+    if (shadowsLibraryName(ce, 'Floor', { calculus: true })) return false;
     const n = ce.function('Floor', [a]).evaluate();
     if (!isNumber(n) || !n.isExact || !n.isInteger || n.isNegative !== true)
       return false;
@@ -129,8 +136,8 @@ export function integrateBoseMoment(
     !definiteUnshadowed(fn) ||
     !lower.isPure ||
     !upper.isPure ||
-    shadowsLibraryName(ce, 'Zeta') ||
-    shadowsLibraryName(ce, 'Factorial')
+    shadowsLibraryName(ce, 'Zeta', { calculus: true }) ||
+    shadowsLibraryName(ce, 'Factorial', { calculus: true })
   )
     return undefined;
   if (isFunction(fn, 'Negate'))

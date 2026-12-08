@@ -65,7 +65,7 @@ export function logarithmicSeriesMoment(
   if (!(lower.isSame(0) && upper.isSame(1)) && !reverse) return undefined;
   if (
     ['Zeta', 'HurwitzZeta', 'PolyGamma', 'EulerGamma'].some((h) =>
-      shadowsLibraryName(ce, h)
+      shadowsLibraryName(ce, h, { calculus: true })
     )
   )
     return undefined;
@@ -181,7 +181,9 @@ export function integratedPowerSeries(
     !isFunction(f.op2, 'Limits') ||
     f.op2.nops !== 3 ||
     !f.op2.op3.isSame(ce.PositiveInfinity) ||
-    ['Zeta', 'HurwitzZeta'].some((h) => shadowsLibraryName(ce, h))
+    ['Zeta', 'HurwitzZeta'].some((h) =>
+      shadowsLibraryName(ce, h, { calculus: true })
+    )
   )
     return undefined;
   const index = sym(f.op2.op1),

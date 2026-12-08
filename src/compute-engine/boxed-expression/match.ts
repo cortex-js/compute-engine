@@ -29,8 +29,22 @@ import {
 } from './type-guards.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 
+/**
+ * The options of `match()` that only the engine sets.
+ *
+ * `calculus`: a pattern head that is a library name also admits a call of an
+ * extension made with `calculus: 'inherit'` (`headAdmits()`). The rule scan
+ * of `Integrate` sets it: its tables are keyed on the operator name, and such
+ * an extension is the operator they describe. A nested match (a rule
+ * condition, the boxing of a replacement) has options of its own and does not
+ * read it.
+ */
+export type InternalMatchOptions = PatternMatchOptions & {
+  calculus?: boolean;
+};
+
 /** Internal options extending the public PatternMatchOptions */
-type MatchOptions = PatternMatchOptions & {
+type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
 };
 
@@ -196,7 +210,8 @@ type OperatorDefinitionLike = { readonly commutativeMatch?: boolean };
  * subject is a call of the library operator (`isLibraryOperator()`): a call
  * of a user function `Sqrt` is another function, and a library rule for
  * `Sqrt` must not apply to it. A pattern head that is not a library name
- * matches by name.
+ * matches by name. With the option `calculus`, the head also admits a call of
+ * an extension made with `calculus: 'inherit'` (`InternalMatchOptions`).
  *
  * `subject` is the call whose operator the matcher reads, before the matcher
  * builds a variant of it: for the pattern `Divide(_a, _b)` and the subject
@@ -206,7 +221,11 @@ type OperatorDefinitionLike = { readonly commutativeMatch?: boolean };
  * matcher builds such a node only from a subject that this test admitted,
  * so it is admitted.
  */
-function headAdmits(name: string, subject: Expression): boolean {
+function headAdmits(
+  name: string,
+  subject: Expression,
+  options: { calculus?: boolean }
+): boolean {
   const ce = subject.engine;
   if (systemOperatorDefinition(ce, name) === undefined) return true;
   if (
@@ -215,7 +234,11 @@ function headAdmits(name: string, subject: Expression): boolean {
   )
     return true;
   if (!isBoundNode(subject)) return true;
-  return isLibraryOperator(subject);
+  return isLibraryOperator(
+    subject,
+    undefined,
+    options.calculus === true ? { calculus: true } : undefined
+  );
 }
 
 /**
@@ -229,14 +252,18 @@ function headAdmits(name: string, subject: Expression): boolean {
  * necessary condition only, and the matcher compares each anchor again with
  * `matchOnce()`, which applies `headAdmits()`.
  */
-function literalHeadsAdmit(subject: Expression, pattern: Expression): boolean {
+function literalHeadsAdmit(
+  subject: Expression,
+  pattern: Expression,
+  options: MatchOptions
+): boolean {
   if (!isFunction(pattern) || !isFunction(subject)) return true;
   if (subject.operator !== pattern.operator) return true;
-  if (!headAdmits(pattern.operator, subject)) return false;
+  if (!headAdmits(pattern.operator, subject, options)) return false;
   if (subject.nops !== pattern.nops) return true;
   if (isUnorderedSet(pattern.operator, pattern.ops)) return true;
   const ops = subject.ops;
-  return pattern.ops.every((op, i) => literalHeadsAdmit(ops[i], op));
+  return pattern.ops.every((op, i) => literalHeadsAdmit(ops[i], op, options));
 }
 
 /**
@@ -245,8 +272,15 @@ function literalHeadsAdmit(subject: Expression, pattern: Expression): boolean {
  * pattern admits the call of the subject at its position
  * (`literalHeadsAdmit()`).
  */
-function sameLiteral(subject: Expression, pattern: Expression): boolean {
-  return sameSyntactic(subject, pattern) && literalHeadsAdmit(subject, pattern);
+function sameLiteral(
+  subject: Expression,
+  pattern: Expression,
+  options: MatchOptions
+): boolean {
+  return (
+    sameSyntactic(subject, pattern) &&
+    literalHeadsAdmit(subject, pattern, options)
+  );
 }
 
 /**
@@ -383,7 +417,7 @@ function matchOnce(
       operator === 'Divide' &&
       isFunction(expr) &&
       expr.operator === 'Multiply' &&
-      headAdmits(operator, expr)
+      headAdmits(operator, expr, options)
     ) {
       const ops = expr.ops;
       for (let i = 0; i < ops.length; i++) {
@@ -426,7 +460,7 @@ function matchOnce(
       isFunction(expr) &&
       expr.operator === 'Divide' &&
       expr.op1.isSame(1) &&
-      headAdmits(operator, expr)
+      headAdmits(operator, expr, options)
     ) {
       // Create a synthetic Power expression: Power(x, -1)
       const powerExpr = ce.function('Power', [expr.op2, ce.number(-1)], {
@@ -446,7 +480,7 @@ function matchOnce(
     if (
       operator === 'Power' &&
       isFunction(expr, 'Root') &&
-      headAdmits(operator, expr)
+      headAdmits(operator, expr, options)
     ) {
       // Create a synthetic Power expression: Power(x, 1/n)
       const powerExpr = ce.function(
@@ -470,7 +504,10 @@ function matchOnce(
       result = captureWildcard(operator, ce.expr(expr.operator), substitution);
       if (result !== null)
         result = matchArguments(expr, pattern.ops, result, options);
-    } else if (operator === expr.operator && headAdmits(operator, expr)) {
+    } else if (
+      operator === expr.operator &&
+      headAdmits(operator, expr, options)
+    ) {
       //
       // 2. Both operator names match, and a pattern head that is a library
       // name admits the subject only when the subject is a call of the
@@ -590,7 +627,7 @@ function matchVariations(
   expr: Expression,
   pattern: Expression,
   substitution: BoxedSubstitution,
-  options: PatternMatchOptions
+  options: MatchOptions
 ): BoxedSubstitution | null {
   if (!options.useVariations) return null;
   const ce = expr.engine;
@@ -618,7 +655,7 @@ function matchVariations(
     if (result !== null) return result;
 
     // a-b -> a+(-b)
-    if (isFunction(expr, 'Subtract') && headAdmits(operator, expr))
+    if (isFunction(expr, 'Subtract') && headAdmits(operator, expr, options))
       result = matchVariation('Add', [expr.op1, ['Negate', expr.op2]]);
 
     if (result !== null) return result;
@@ -631,7 +668,7 @@ function matchVariations(
     if (result !== null) return result;
 
     // -a -> 0-a
-    if (isFunction(expr, 'Negate') && headAdmits(operator, expr))
+    if (isFunction(expr, 'Negate') && headAdmits(operator, expr, options))
       result = matchVariation('Subtract', [0, expr.op1]);
 
     if (result !== null) return result;
@@ -644,13 +681,13 @@ function matchVariations(
     if (result !== null) return result;
 
     // -x -> -1*x
-    if (isFunction(expr, 'Negate') && headAdmits(operator, expr)) {
+    if (isFunction(expr, 'Negate') && headAdmits(operator, expr, options)) {
       result = matchVariation('Multiply', [-1, expr.op1]);
       if (result !== null) return result;
     }
 
     // x/a -> (1/a)*x
-    if (isFunction(expr, 'Divide') && headAdmits(operator, expr)) {
+    if (isFunction(expr, 'Divide') && headAdmits(operator, expr, options)) {
       result = matchVariation('Multiply', [expr.op1, ['Divide', 1, expr.op2]]);
       if (result !== null) return result;
     }
@@ -674,7 +711,7 @@ function matchVariations(
     if (
       isFunction(expr, 'Power') &&
       isSymbol(expr.op1, 'ExponentialE') &&
-      headAdmits(operator, expr)
+      headAdmits(operator, expr, options)
     ) {
       const result = matchVariation('Exp', [expr.op2]);
       if (result !== null) return result;
@@ -721,7 +758,7 @@ function matchPermutation(
   expr: Expression,
   pattern: Expression,
   substitution: BoxedSubstitution,
-  options: PatternMatchOptions
+  options: MatchOptions
 ): BoxedSubstitution | null {
   console.assert(expr.operator === pattern.operator);
   console.assert(isFunction(expr) && isFunction(pattern));
@@ -793,7 +830,10 @@ function matchPermutation(
             // it asks about syntax, not about which binding a symbol denotes.
             // A call of the pattern that is a library name admits only a
             // call of the library operator (`sameLiteral()`).
-            if (!usedIndices.has(idx) && sameLiteral(exprOps[idx], op)) {
+            if (
+              !usedIndices.has(idx) &&
+              sameLiteral(exprOps[idx], op, options)
+            ) {
               usedIndices.add(idx);
               found = true;
               break;
@@ -807,7 +847,9 @@ function matchPermutation(
       const availableOps = [...exprOps];
       for (const op of patternOps) {
         if (!hasWildcards(op)) {
-          const idx = availableOps.findIndex((e) => sameLiteral(e, op));
+          const idx = availableOps.findIndex((e) =>
+            sameLiteral(e, op, options)
+          );
           if (idx === -1) return null; // Anchor not found
           availableOps.splice(idx, 1); // Remove to handle multiplicity
         }
@@ -1855,7 +1897,7 @@ function combinations(n: number, k: number): number[][] {
 export function match(
   subject: Expression,
   pattern: string | ExpressionInput,
-  options?: PatternMatchOptions
+  options?: InternalMatchOptions
 ): BoxedSubstitution | null {
   const ce = subject.engine;
   let autoWildcard = false;
@@ -1895,6 +1937,7 @@ export function match(
     acceptVariants: useVariations,
     matchPermutations: options?.matchPermutations ?? true,
     matchMissingTerms: options?.matchMissingTerms ?? autoWildcard,
+    calculus: options?.calculus,
   };
 
   // For string patterns, accept unprefixed keys in substitution

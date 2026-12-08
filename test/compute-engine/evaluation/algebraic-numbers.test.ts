@@ -256,9 +256,104 @@ const cases: Case[] = [
   ],
   [
     'MinimalPolynomial',
-    'sixth-root-and-real-cube-root-stay-unevaluated',
+    'principal-sixth-root-and-real-cube-root',
     ['MinimalPolynomial', ['Add', ['Root', -2, 6], ['Root', -2, 3]], 'x'],
-    ['MinimalPolynomial', ['Add', ['Root', -2, 6], ['Root', -2, 3]], 'x'],
+    [
+      'Add',
+      ['Power', 'x', 12],
+      ['Multiply', 8, ['Power', 'x', 9]],
+      ['Multiply', -18, ['Power', 'x', 8]],
+      ['Multiply', -12, ['Power', 'x', 7]],
+      ['Multiply', 28, ['Power', 'x', 6]],
+      ['Multiply', -72, ['Power', 'x', 5]],
+      ['Multiply', 276, ['Power', 'x', 4]],
+      ['Multiply', -168, ['Power', 'x', 3]],
+      ['Multiply', 36, ['Power', 'x', 2]],
+      ['Multiply', -72, 'x'],
+      36,
+    ],
+  ],
+  [
+    'MinimalPolynomial',
+    'sum-of-two-square-roots',
+    ['MinimalPolynomial', ['Add', ['Sqrt', 2], ['Sqrt', 3]], 'x'],
+    ['Add', ['Power', 'x', 4], ['Multiply', -10, ['Power', 'x', 2]], 1],
+  ],
+  [
+    'MinimalPolynomial',
+    'product-of-a-square-root-and-a-cube-root',
+    ['MinimalPolynomial', ['Multiply', ['Sqrt', 2], ['Root', 3, 3]], 'x'],
+    ['Add', ['Power', 'x', 6], -72],
+  ],
+  [
+    'MinimalPolynomial',
+    'sum-of-radicals-of-coprime-degrees',
+    ['MinimalPolynomial', ['Add', ['Root', 2, 6], ['Root', 3, 3]], 'x'],
+    [
+      'Add',
+      ['Power', 'x', 18],
+      ['Multiply', -18, ['Power', 'x', 15]],
+      ['Multiply', 129, ['Power', 'x', 12]],
+      ['Multiply', -1440, ['Power', 'x', 9]],
+      ['Multiply', -6387, ['Power', 'x', 6]],
+      ['Multiply', -10278, ['Power', 'x', 3]],
+      343,
+    ],
+  ],
+  [
+    'MinimalPolynomial',
+    'sum-of-three-square-roots',
+    ['MinimalPolynomial', ['Add', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]], 'x'],
+    [
+      'Add',
+      ['Power', 'x', 8],
+      ['Multiply', -40, ['Power', 'x', 6]],
+      ['Multiply', 352, ['Power', 'x', 4]],
+      ['Multiply', -960, ['Power', 'x', 2]],
+      576,
+    ],
+  ],
+  [
+    'MinimalPolynomial',
+    'sum-of-dependent-radicals-collapses',
+    ['MinimalPolynomial', ['Add', ['Sqrt', 2], ['Sqrt', 8]], 'x'],
+    ['Add', ['Power', 'x', 2], -18],
+  ],
+  [
+    'MinimalPolynomial',
+    'reciprocal-of-a-sum-of-square-roots',
+    [
+      'MinimalPolynomial',
+      ['Divide', 1, ['Add', ['Sqrt', 2], ['Sqrt', 3]]],
+      'x',
+    ],
+    ['Add', ['Power', 'x', 4], ['Multiply', -10, ['Power', 'x', 2]], 1],
+  ],
+  [
+    'MinimalPolynomial',
+    'cube-root-of-a-sum-of-square-roots',
+    ['MinimalPolynomial', ['Root', ['Add', ['Sqrt', 2], ['Sqrt', 3]], 3], 'x'],
+    ['Add', ['Power', 'x', 12], ['Multiply', -10, ['Power', 'x', 6]], 1],
+  ],
+  [
+    'MinimalPolynomial',
+    'sum-of-square-roots-past-the-degree-cap-declines',
+    [
+      'MinimalPolynomial',
+      ['Add', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5], ['Sqrt', 7], ['Sqrt', 11]],
+      'x',
+    ],
+    [
+      'MinimalPolynomial',
+      ['Add', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5], ['Sqrt', 7], ['Sqrt', 11]],
+      'x',
+    ],
+  ],
+  [
+    'MinimalPolynomial',
+    'float-radicals-stay-unevaluated',
+    ['MinimalPolynomial', ['Add', ['Sqrt', 2.5], ['Sqrt', 3]], 'x'],
+    ['MinimalPolynomial', ['Add', ['Sqrt', 2.5], ['Sqrt', 3]], 'x'],
   ],
   [
     'MinimalPolynomial',
@@ -905,7 +1000,9 @@ describe('the index of a PolynomialRoot is part of the generator', () => {
     expect(cube.im).toBeCloseTo(0, 12);
   });
 
-  test('a splitting field past the cap declines, and does not take long', () => {
+  test('two roots of a quartic with group S4 combine by a resultant, and do not take long', () => {
+    // The splitting field is past the cap; the resultant of the sum is degree 16 and its factor
+    // at the number is x^6 - 4x^2 - 1.
     const s4 = ['Add', ['Power', 'x', 4], 'x', 1];
     const call: MathJsonExpression = [
       'MinimalPolynomial',
@@ -913,7 +1010,9 @@ describe('the index of a PolynomialRoot is part of the generator', () => {
       'x',
     ];
     const start = Date.now();
-    expect(run(call)).toEqual(ce.expr(call).json);
+    expect(run(call)).toEqual(
+      poly(['Power', 'x', 6], ['Multiply', -4, ['Power', 'x', 2]], -1)
+    );
     expect(Date.now() - start).toBeLessThan(5000);
   });
 
@@ -937,19 +1036,22 @@ describe('the index of a PolynomialRoot is part of the generator', () => {
     );
   });
 
-  test('a root of another polynomial beside it declines', () => {
+  test('a root of another polynomial beside it combines by a resultant', () => {
     const other: MathJsonExpression = [
       'PolynomialRoot',
       ['Add', ['Power', 'x', 3], -3],
       'x',
       1,
     ];
-    const call: MathJsonExpression = [
-      'MinimalPolynomial',
-      ['Add', root(1), other],
-      'x',
-    ];
-    expect(run(call)).toEqual(ce.expr(call).json);
+    // The sum of the real cube roots of 2 and 3.
+    expect(run(['MinimalPolynomial', ['Add', root(1), other], 'x'])).toEqual(
+      poly(
+        ['Power', 'x', 9],
+        ['Multiply', -15, ['Power', 'x', 6]],
+        ['Multiply', -87, ['Power', 'x', 3]],
+        -125
+      )
+    );
   });
 });
 
@@ -1035,12 +1137,24 @@ describe('radicals of a negative base are the numbers the engine means', () => {
     expect(
       ce.expr(['MinimalPolynomial', ['Root', -2, 3], 'x']).evaluate().json
     ).toEqual(ce.expr(['Add', ['Power', 'x', 3], 2]).json);
+    // Wolfram's x^6 + 4x^3 + 18x^2 + 12x + 6 is for the principal cube root; with the real
+    // one the sum is a root of a degree 12 polynomial (that of (-2)^(1/6) - 2^(1/3)).
     const mixed: MathJsonExpression = [
       'MinimalPolynomial',
       ['Add', ['Root', -2, 6], ['Root', -2, 3]],
       'x',
     ];
-    expect(ce.expr(mixed).evaluate().json).toEqual(ce.expr(mixed).json);
+    const m = ce.expr(mixed).evaluate().json;
+    expect(m).not.toEqual(ce.expr(mixed).json);
+    expect(
+      ce
+        .expr([
+          'MinimalPolynomial',
+          ['Subtract', ['Root', -2, 6], ['Root', 2, 3]],
+          'x',
+        ])
+        .evaluate().json
+    ).toEqual(m);
   });
 
   test('(-1)^(3/2) is -i, not i', () => {

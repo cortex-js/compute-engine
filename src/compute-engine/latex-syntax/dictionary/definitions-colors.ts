@@ -15,35 +15,35 @@ export const DEFINITIONS_COLORS: LatexDictionary = [
     latexTrigger: ['\\operatorname{rgb}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{rgb}' + serializer.wrapArguments(expr),
+      '\\operatorname{Rgb}' + serializer.wrapArguments(expr),
   },
   {
     name: 'Hsv',
     latexTrigger: ['\\operatorname{hsv}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{hsv}' + serializer.wrapArguments(expr),
+      '\\operatorname{Hsv}' + serializer.wrapArguments(expr),
   },
   {
     name: 'Hsl',
     latexTrigger: ['\\operatorname{hsl}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{hsl}' + serializer.wrapArguments(expr),
+      '\\operatorname{Hsl}' + serializer.wrapArguments(expr),
   },
   {
     name: 'Oklab',
     latexTrigger: ['\\operatorname{oklab}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{oklab}' + serializer.wrapArguments(expr),
+      '\\operatorname{Oklab}' + serializer.wrapArguments(expr),
   },
   {
     name: 'Oklch',
     latexTrigger: ['\\operatorname{oklch}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{oklch}' + serializer.wrapArguments(expr),
+      '\\operatorname{Oklch}' + serializer.wrapArguments(expr),
   },
 
   // Conversion functions (color → color in the named space)
@@ -52,35 +52,35 @@ export const DEFINITIONS_COLORS: LatexDictionary = [
     latexTrigger: ['\\operatorname{asRgb}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{asRgb}' + serializer.wrapArguments(expr),
+      '\\operatorname{AsRgb}' + serializer.wrapArguments(expr),
   },
   {
     name: 'AsHsv',
     latexTrigger: ['\\operatorname{asHsv}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{asHsv}' + serializer.wrapArguments(expr),
+      '\\operatorname{AsHsv}' + serializer.wrapArguments(expr),
   },
   {
     name: 'AsHsl',
     latexTrigger: ['\\operatorname{asHsl}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{asHsl}' + serializer.wrapArguments(expr),
+      '\\operatorname{AsHsl}' + serializer.wrapArguments(expr),
   },
   {
     name: 'AsOklab',
     latexTrigger: ['\\operatorname{asOklab}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{asOklab}' + serializer.wrapArguments(expr),
+      '\\operatorname{AsOklab}' + serializer.wrapArguments(expr),
   },
   {
     name: 'AsOklch',
     latexTrigger: ['\\operatorname{asOklch}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{asOklch}' + serializer.wrapArguments(expr),
+      '\\operatorname{AsOklch}' + serializer.wrapArguments(expr),
   },
 
   // Perceptual difference (returns a scalar in [0, ~1])
@@ -89,6 +89,6 @@ export const DEFINITIONS_COLORS: LatexDictionary = [
     latexTrigger: ['\\operatorname{colorDelta}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{colorDelta}' + serializer.wrapArguments(expr),
+      '\\operatorname{ColorDelta}' + serializer.wrapArguments(expr),
   },
 ];

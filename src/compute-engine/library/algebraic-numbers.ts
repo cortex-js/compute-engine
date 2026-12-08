@@ -2,8 +2,10 @@
 // IsAlgebraicInteger, AlgebraicNumberNorm and AlgebraicNumberTrace, and the field an algebraic
 // number generates: NumberFieldDiscriminant, NumberFieldIntegralBasis, NumberFieldSignature.
 // An argument is read as a polynomial in one generator — a radical of a rational, i, the golden
-// ratio or a PolynomialRoot — and anything else is left unevaluated. The arithmetic is the
-// engine's `RationalNumberField`. The reading is checked against the numeric value of the
+// ratio or a PolynomialRoot. The arithmetic is the engine's `RationalNumberField`. The
+// `MinimalPolynomial` of an argument that no one generator holds (radicals of different bases,
+// a sum, product, quotient or rational power of them) is built from its operands by resultants;
+// anything else is left unevaluated. The reading is checked against the numeric value of the
 // argument, so a radical the engine takes on another branch (the real cube root of a negative
 // number) is declined, not read as the principal one.
 
@@ -28,6 +30,7 @@ import type {
   NumberFieldElement,
   RationalNumberField,
 } from '../polynomial/number-field.js';
+import { factorRationalPolynomial } from '../polynomial/factor-rational.js';
 import { splittingField } from '../polynomial/splitting-field.js';
 import {
   degree,
@@ -859,6 +862,383 @@ const ofNumber =
     return numericApproximation ? exact.N() : exact;
   };
 
+// --- sums, products and powers of algebraic numbers --------------------------------------------
+
+/** A combination whose resultant has more roots than this isn't attempted (Σ of three square roots is 8, four is 16). */
+const MAX_COMBINED_DEGREE = 24;
+
+/** Integer powers past this aren't taken as one resultant (its matrix grows with the exponent). */
+const MAX_COMBINED_POWER = 24;
+
+/** An algebraic number: its minimal polynomial (primitive, positive leading coefficient) and the complex number it stands for. */
+interface Algebraic {
+  readonly poly: readonly bigint[];
+  readonly z: Complex;
+}
+
+const complexMultiply = (a: Complex, b: Complex): Complex => ({
+  re: a.re * b.re - a.im * b.im,
+  im: a.re * b.im + a.im * b.re,
+});
+
+const complexInverse = (a: Complex): Complex => {
+  const d = a.re * a.re + a.im * a.im;
+  return { re: a.re / d, im: -a.im / d };
+};
+
+/** Principal `n`-th root. */
+function principalRoot(a: Complex, n: number): Complex {
+  const r = Math.pow(Math.hypot(a.re, a.im), 1 / n);
+  const t = Math.atan2(a.im, a.re) / n;
+  return { re: r * Math.cos(t), im: r * Math.sin(t) };
+}
+
+const rationalAdd = (a: Rational, b: Rational): Rational =>
+  rational(a.num * b.den + b.num * a.den, a.den * b.den);
+const rationalMul = (a: Rational, b: Rational): Rational =>
+  rational(a.num * b.num, a.den * b.den);
+
+const polyMulInt = (a: readonly bigint[], b: readonly bigint[]): bigint[] => {
+  const out = new Array<bigint>(a.length + b.length - 1).fill(0n);
+  for (let i = 0; i < a.length; i++)
+    for (let j = 0; j < b.length; j++) out[i + j]! += a[i]! * b[j]!;
+  return out;
+};
+
+/** The resultant of `a` and `b` taken at their stated degrees (a leading zero stays a row of the matrix), by Bareiss elimination. */
+function resultantOf(a: readonly bigint[], b: readonly bigint[]): bigint {
+  const m = a.length - 1;
+  const n = b.length - 1;
+  const size = m + n;
+  const M: bigint[][] = [];
+  for (let i = 0; i < n; i++) {
+    const row = new Array<bigint>(size).fill(0n);
+    for (let j = 0; j <= m; j++) row[i + j] = a[m - j]!;
+    M.push(row);
+  }
+  for (let i = 0; i < m; i++) {
+    const row = new Array<bigint>(size).fill(0n);
+    for (let j = 0; j <= n; j++) row[i + j] = b[n - j]!;
+    M.push(row);
+  }
+  let sign = 1n;
+  let previous = 1n;
+  for (let k = 0; k < size - 1; k++) {
+    if (M[k]![k] === 0n) {
+      const swap = M.findIndex((row, i) => i > k && row[k] !== 0n);
+      if (swap < 0) return 0n;
+      [M[k], M[swap]] = [M[swap]!, M[k]!];
+      sign = -sign;
+    }
+    for (let i = k + 1; i < size; i++)
+      for (let j = k + 1; j < size; j++)
+        M[i]![j] = (M[i]![j]! * M[k]![k]! - M[i]![k]! * M[k]![j]!) / previous;
+    previous = M[k]![k]!;
+  }
+  return sign * M[size - 1]![size - 1]!;
+}
+
+/**
+ * The polynomial in x of degree `d` that `value(x0)` takes at x0 = 0…d, by Newton interpolation:
+ * an integer polynomial up to a common denominator, as a primitive one.
+ */
+function interpolate(d: number, value: (x0: bigint) => bigint): bigint[] {
+  const xs = Array.from({ length: d + 1 }, (_, i) => BigInt(i));
+  const c = xs.map((x) => rational(value(x)));
+  // Divided differences, in place.
+  for (let k = 1; k <= d; k++)
+    for (let i = d; i >= k; i--)
+      c[i] = rationalMul(
+        rationalAdd(c[i]!, rational(-c[i - 1]!.num, c[i - 1]!.den)),
+        rational(1n, xs[i]! - xs[i - k]!)
+      );
+  // Horner on the Newton form: p = p·(x − xₖ) + cₖ.
+  let p: Rational[] = [c[d]!];
+  for (let k = d - 1; k >= 0; k--) {
+    const next: Rational[] = new Array(p.length + 1).fill(rational(0n));
+    p.forEach((t, i) => {
+      next[i + 1] = rationalAdd(next[i + 1]!, t);
+      next[i] = rationalAdd(next[i]!, rationalMul(t, rational(-xs[k]!)));
+    });
+    next[0] = rationalAdd(next[0]!, c[k]!);
+    p = next;
+  }
+  while (p.length > 1 && p[p.length - 1]!.num === 0n) p.pop();
+  return primitivePolynomial(p);
+}
+
+/** `p` at `z`, and the sum of its terms' sizes. */
+function evaluateAt(
+  p: readonly bigint[],
+  z: Complex
+): { value: Complex; size: number } {
+  let value: Complex = { re: 0, im: 0 };
+  let size = 0;
+  for (let i = p.length - 1; i >= 0; i--) {
+    const t = Number(p[i]!);
+    value = complexMultiply(value, z);
+    value = { re: value.re + t, im: value.im };
+  }
+  let power: Complex = { re: 1, im: 0 };
+  for (const c of p) {
+    size += Math.abs(Number(c)) * Math.hypot(power.re, power.im);
+    power = complexMultiply(power, z);
+  }
+  return { value, size };
+}
+
+/**
+ * The irreducible factor of `p` that vanishes at `z`: `undefined` unless exactly one does, so two
+ * conjugates too close for the double `z` to tell apart decline rather than guess.
+ */
+function factorAt(
+  ce: ComputeEngine,
+  p: readonly bigint[],
+  z: Complex
+): bigint[] | undefined {
+  let factors;
+  try {
+    factors = factorRationalPolynomial(
+      p.map((c) => q(c)),
+      { check: tickOf(ce), maxDegree: MAX_COMBINED_DEGREE }
+    );
+  } catch (e) {
+    if (e instanceof RangeError || e instanceof PolynomialBudgetExceeded)
+      return undefined;
+    throw e;
+  }
+  if (factors.status !== 'complete') return undefined;
+  const hits = factors.factors
+    .map((f) => [...f.coefficients])
+    .filter((f) => {
+      const { value, size } = evaluateAt(f, z);
+      return Math.hypot(value.re, value.im) <= 1e-9 * size;
+    });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+const rationalAlgebraic = (r: Rational): Algebraic => ({
+  poly: [-r.num, r.den],
+  z: { re: Number(r.num) / Number(r.den), im: 0 },
+});
+
+const isZero = (a: Algebraic): boolean =>
+  a.poly.length === 2 && a.poly[0] === 0n;
+
+function negateAlgebraic(a: Algebraic): Algebraic {
+  const flipped = a.poly.map((c, i) => (i % 2 === 0 ? c : -c));
+  const sign = flipped[flipped.length - 1]! < 0n ? -1n : 1n;
+  return {
+    poly: flipped.map((c) => sign * c),
+    z: { re: -a.z.re, im: -a.z.im },
+  };
+}
+
+function reciprocalAlgebraic(a: Algebraic): Algebraic | undefined {
+  if (isZero(a)) return undefined;
+  const reversed = [...a.poly].reverse();
+  const sign = reversed[reversed.length - 1]! < 0n ? -1n : 1n;
+  return { poly: reversed.map((c) => sign * c), z: complexInverse(a.z) };
+}
+
+/** α + β or α·β: the factor of the resultant over α's conjugates that vanishes at the combined number. */
+function combine(
+  ce: ComputeEngine,
+  a: Algebraic,
+  b: Algebraic,
+  op: 'sum' | 'product'
+): Algebraic | undefined {
+  if (op === 'product' && (isZero(a) || isZero(b)))
+    return { poly: [0n, 1n], z: { re: 0, im: 0 } };
+  const m = a.poly.length - 1;
+  const n = b.poly.length - 1;
+  if (m * n > MAX_COMBINED_DEGREE) return undefined;
+  const tick = tickOf(ce);
+  const resultant = interpolate(m * n, (x0) => {
+    tick();
+    if (op === 'product') {
+      // yⁿ·q(x₀/y)
+      return resultantOf(
+        a.poly,
+        b.poly.map((c, i) => c * x0 ** BigInt(i)).reverse()
+      );
+    }
+    // q(x₀ − y)
+    let g: bigint[] = [0n];
+    let power: bigint[] = [1n];
+    b.poly.forEach((c) => {
+      g = g.map((t, i) => t + c * (power[i] ?? 0n));
+      if (power.length > g.length)
+        g = [...g, ...power.slice(g.length).map((t) => c * t)];
+      power = polyMulInt(power, [x0, -1n]);
+    });
+    while (g.length < n + 1) g.push(0n);
+    return resultantOf(a.poly, g);
+  });
+  const z =
+    op === 'sum'
+      ? { re: a.z.re + b.z.re, im: a.z.im + b.z.im }
+      : complexMultiply(a.z, b.z);
+  const poly = factorAt(ce, resultant, z);
+  return poly && { poly, z };
+}
+
+/** αᵏ, 1 < k ≤ `MAX_COMBINED_POWER`: the factor of Res_y(p(y), x − yᵏ) that vanishes at it. */
+function powerOfAlgebraic(
+  ce: ComputeEngine,
+  a: Algebraic,
+  k: number
+): Algebraic | undefined {
+  const d = a.poly.length - 1;
+  const tick = tickOf(ce);
+  const resultant = interpolate(d, (x0) => {
+    tick();
+    const g = new Array<bigint>(k + 1).fill(0n);
+    g[0] = x0;
+    g[k] = -1n;
+    return resultantOf(a.poly, g);
+  });
+  let z: Complex = { re: 1, im: 0 };
+  for (let i = 0; i < k; i++) z = complexMultiply(z, a.z);
+  const poly = factorAt(ce, resultant, z);
+  return poly && { poly, z };
+}
+
+/** The principal `n`-th root, n > 1: the factor of p(xⁿ) that vanishes at it. */
+function rootOfAlgebraic(
+  ce: ComputeEngine,
+  a: Algebraic,
+  n: number
+): Algebraic | undefined {
+  if (isZero(a)) return a;
+  const d = a.poly.length - 1;
+  if (d * n > MAX_COMBINED_DEGREE) return undefined;
+  const spread = new Array<bigint>(d * n + 1).fill(0n);
+  a.poly.forEach((c, i) => (spread[i * n] = c));
+  const z = principalRoot(a.z, n);
+  const poly = factorAt(ce, spread, z);
+  return poly && { poly, z };
+}
+
+/**
+ * `j` as an algebraic number, built from rationals and `PolynomialRoot`s by sums, products,
+ * quotients and rational powers; `undefined` for anything else, or where the degrees run past
+ * `MAX_COMBINED_DEGREE`. Roots are principal, as the engine's are; the caller checks the result
+ * against the engine's value of the whole.
+ */
+function algebraicOf(ce: ComputeEngine, j: Json): Algebraic | undefined {
+  tickOf(ce)();
+  const r = rationalOf(j);
+  if (r !== undefined) return rationalAlgebraic(r);
+  const h = head(j);
+  const ops = args(j);
+  const fold = (
+    xs: readonly Algebraic[],
+    op: 'sum' | 'product'
+  ): Algebraic | undefined => {
+    let acc: Algebraic | undefined = xs[0];
+    for (const x of xs.slice(1)) acc = acc && combine(ce, acc, x, op);
+    return acc;
+  };
+  const all = (): Algebraic[] | undefined => {
+    const xs = ops.map((o) => algebraicOf(ce, o));
+    return xs.every((x) => x !== undefined) ? (xs as Algebraic[]) : undefined;
+  };
+  const power = (a: Algebraic, e: Rational): Algebraic | undefined => {
+    let x: Algebraic | undefined = a;
+    const k = e.num < 0n ? -e.num : e.num;
+    if (e.den > BigInt(MAX_DEGREE) || k > BigInt(MAX_COMBINED_POWER))
+      return undefined;
+    if (e.den > 1n) x = rootOfAlgebraic(ce, a, Number(e.den));
+    if (x === undefined) return undefined;
+    if (k === 0n) return rationalAlgebraic(rational(1n));
+    if (k > 1n) x = powerOfAlgebraic(ce, x, Number(k));
+    return e.num < 0n && x ? reciprocalAlgebraic(x) : x;
+  };
+  switch (h) {
+    case POLYNOMIAL_ROOT: {
+      // Only a numbered root has a value to pick a factor by.
+      if (ops.length < 3) return undefined;
+      const expr = ce.expr(j as MathJsonExpression);
+      const rd = read(ce, expr);
+      const n = expr.N();
+      return (
+        rd && {
+          poly: minimalOf(rd, ce),
+          z: { re: n.re, im: n.im },
+        }
+      );
+    }
+    case 'Add': {
+      const xs = all();
+      return xs && fold(xs, 'sum');
+    }
+    case 'Subtract': {
+      const xs = all();
+      return xs && fold([xs[0]!, ...xs.slice(1).map(negateAlgebraic)], 'sum');
+    }
+    case 'Negate': {
+      const x = algebraicOf(ce, ops[0]);
+      return x && negateAlgebraic(x);
+    }
+    case 'Multiply': {
+      const xs = all();
+      return xs && fold(xs, 'product');
+    }
+    case 'Divide': {
+      const xs = all();
+      const inverted = xs && xs.slice(1).map(reciprocalAlgebraic);
+      return (
+        (xs &&
+          inverted!.every((x) => x !== undefined) &&
+          fold([xs[0]!, ...(inverted as Algebraic[])], 'product')) ||
+        undefined
+      );
+    }
+    case 'Sqrt': {
+      const x = algebraicOf(ce, ops[0]);
+      return x && power(x, rational(1n, 2n));
+    }
+    case 'Root': {
+      const x = algebraicOf(ce, ops[0]);
+      const n = rationalOf(ops[1]);
+      return x && n && n.den === 1n && n.num > 0n
+        ? power(x, rational(1n, n.num))
+        : undefined;
+    }
+    case 'Square': {
+      const x = algebraicOf(ce, ops[0]);
+      return x && power(x, rational(2n));
+    }
+    case 'Power': {
+      const x = algebraicOf(ce, ops[0]);
+      const e = rationalOf(ops[1]);
+      return x && e ? power(x, e) : undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The minimal polynomial of an argument that no one generator holds (radicals of different
+ * bases, a sum or product of them), when the engine's value of it is the number built.
+ * A combination that is 0 is answered only when its evaluation folds it to 0: the factor `x`
+ * vanishes at the double value only when that value is exactly 0, so a rounding residue
+ * (`√2 + √3 − √(5 + 2√6)`) leaves the call unevaluated.
+ */
+function minimalOfCombination(
+  ce: ComputeEngine,
+  arg: Expression
+): bigint[] | undefined {
+  const exact = arg.evaluate();
+  const a = algebraicOf(ce, normalize(exact.json));
+  if (a === undefined) return undefined;
+  const n = exact.N();
+  if (!Number.isFinite(n.re) || !Number.isFinite(n.im)) return undefined;
+  const gap = Math.hypot(n.re - a.z.re, n.im - a.z.im);
+  return gap <= 1e-9 * (1 + Math.hypot(n.re, n.im)) ? [...a.poly] : undefined;
+}
+
 const fractionJson = (num: bigint, den: bigint): Json =>
   rationalJson(rational(num, den));
 
@@ -968,7 +1348,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
     parameters: {
       a: {
         description:
-          'The algebraic number, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated.',
+          'The algebraic number: a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`), or a sum, product, quotient or rational power of such numbers; another value stays unevaluated.',
         sample: 'sqrt(2)',
       },
       variable: {
@@ -979,12 +1359,14 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
     examples: [
       'MinimalPolynomial(Sqrt(2), x)  // x^2 - 2',
       'MinimalPolynomial(1 + Root(2, 3), x)  // x^3 - 3x^2 + 3x - 3',
+      'MinimalPolynomial(Sqrt(2) + Sqrt(3), x)  // x^4 - 10x^2 + 1',
     ],
     operands: held(2),
     evaluate: (ops: readonly Expression[], { engine: ce }: Options) => {
       const result = withinBudget(() => {
         const r = read(ce, ops[0]!);
-        return r && polynomialIn(minimalOf(r, ce), ops[1]!.json);
+        const m = r ? minimalOf(r, ce) : minimalOfCombination(ce, ops[0]!);
+        return m && polynomialIn(m, ops[1]!.json);
       });
       return result === undefined ? undefined : boxed(ce, result);
     },
