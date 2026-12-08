@@ -1,9 +1,12 @@
 # CE-1287: the cost of the search for a closed form of a derivative
 
-Status: measurements and options. The user approved the design of option (e)
-at the end on 2026-12-07, with the recommended answer to each choice, and it
-is implemented as `ce.withDerivativeBudget`; "As implemented" at the end
-lists what differs from the design. Options (f) and (g) are not started.
+Status: done. The user approved the design of option (e) on 2026-12-07,
+with the recommended answer to each choice, and it is implemented as
+`ce.withDerivativeBudget` (commit
+`853a6350f5898e1dfe3b69a424e21798df8c27b9`); "As implemented" lists what
+differs from the design. CE-1287 is closed (`issues/CLOSED.md`); "Decisions"
+at the end has the record. Options (f) and (g) are not started and are not
+recorded elsewhere.
 
 ## The question
 
@@ -340,4 +343,25 @@ in CE on 2026-12-07: with `w(x)` a radical of depth 6 and
 evaluated result has 1,993, because the evaluation writes out the bodies of
 the functions after the differentiation. The budget bounds the search, not
 the size of what the evaluation returns.
+
+## Decisions
+
+All by the user, on 2026-12-07.
+
+- Option (a) of the issue (a term of `add()` that is a sum is not split) is
+  taken as a change of performance and of the form of mixed exact and float
+  sums, without closing the issue: commit
+  `f3bb945bf48a058d694958f2395b88f6565aa0a2`.
+- The closed form of a derivative is worth its search only when it is
+  cheaper to evaluate than the numeric derivative, and the host may pass a
+  budget. A limit relative to the size of `f` was withdrawn after the
+  measurement above.
+- Option (e) is designed first, then approved with the recommended answer
+  to each of the choices A to E.
+- CE-1287 is closed now that a host bounds the search. Not done: with no
+  span, the nested quotient of the issue still takes more than a second and
+  then declines; inside a span it follows the budget only in steps (choice
+  E).
+- Tycho replaces its 1000 ms span around a derivative with a budget of 2,000
+  nodes. The change is made in Tycho.
 
