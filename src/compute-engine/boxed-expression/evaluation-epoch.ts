@@ -27,7 +27,6 @@
  */
 import {
   frameWallDeadline,
-  type AllocationBudget,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import type { UnitEnvironment } from '../binding-unit.js';
@@ -144,7 +143,8 @@ export function mergeDeadlineFrames(
     (sameClock || a.paused === undefined) &&
     frameWallDeadline(a) <= frameWallDeadline(b) &&
     (b.budgets ?? []).every((x) => (a.budgets ?? []).includes(x)) &&
-    chargesAllocation(a.allocation, b.allocation) &&
+    chargesBudget(a.allocation, b.allocation) &&
+    chargesBudget(a.derivative, b.derivative) &&
     b.spans.every((x) => a.spans.includes(x));
   if (covers(outer, inner)) return outer;
   if (covers(inner, outer)) return inner;
@@ -169,20 +169,29 @@ export function mergeDeadlineFrames(
   // parents hold the other one charges both. Two budgets of which neither
   // holds the other cannot be charged together by one frame: the inner one
   // applies, as it is the budget of the code that runs now.
-  const allocation = chargesAllocation(inner.allocation, outer.allocation)
+  const allocation = chargesBudget(inner.allocation, outer.allocation)
     ? inner.allocation
-    : chargesAllocation(outer.allocation, inner.allocation)
+    : chargesBudget(outer.allocation, inner.allocation)
       ? outer.allocation
       : inner.allocation;
   if (allocation !== undefined) frame.allocation = allocation;
+  // The same rule for the budget of nodes of the differentiations
+  // (`DerivativeBudget`), which has the same chain of parents.
+  const derivative = chargesBudget(inner.derivative, outer.derivative)
+    ? inner.derivative
+    : chargesBudget(outer.derivative, inner.derivative)
+      ? outer.derivative
+      : inner.derivative;
+  if (derivative !== undefined) frame.derivative = derivative;
   return frame;
 }
 
-/** Does a charge of the allocation budget `a` (`chargeAllocation()`) also
- * charge `b`: is `b` absent, `a` itself or one of its parents? */
-function chargesAllocation(
-  a: AllocationBudget | undefined,
-  b: AllocationBudget | undefined
+/** Does a charge of the budget `a` (an `AllocationBudget` or a
+ * `DerivativeBudget`) also charge `b`: is `b` absent, `a` itself or one of
+ * its parents? */
+function chargesBudget<T extends { readonly parent?: T }>(
+  a: T | undefined,
+  b: T | undefined
 ): boolean {
   if (b === undefined) return true;
   for (let x = a; x !== undefined; x = x.parent) if (x === b) return true;

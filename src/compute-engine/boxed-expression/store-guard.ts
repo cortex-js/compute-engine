@@ -35,6 +35,10 @@
  *   was answered with a value that is not final (`cachedValue()`,
  *   `cache.ts`). This count can also go down: the outermost computation of
  *   a cell takes back the answers that only it received.
+ * - `derivativeBudget`: a differentiation declined because of the budget of
+ *   nodes of a span (`ce.withDerivativeBudget`, `symbolic/derivative.ts`).
+ *   The same differentiation closes outside the span, or in a span with
+ *   more nodes left, and no key records the budget.
  *
  * A cache begins a guard before its computation and asks the guard at the
  * end whether it may store the value:
@@ -74,7 +78,8 @@ export type StoreGuardCount =
   | 'incompleteWalk'
   | 'iterationLimit'
   | 'lazyValueProvisional'
-  | 'cellProvisional';
+  | 'cellProvisional'
+  | 'derivativeBudget';
 
 /**
  * The counts of the events that stop a store, other than the iteration
@@ -89,6 +94,7 @@ export const failClosedCounts = {
   incompleteWalk: 0,
   lazyValueProvisional: 0,
   cellProvisional: 0,
+  derivativeBudget: 0,
 };
 
 /** The counts when a computation began, compared at its end. */
@@ -101,6 +107,7 @@ export class StoreGuard {
   private readonly iterationLimit = iterationLimitCancellationCount();
   private readonly lazyValueProvisional = failClosedCounts.lazyValueProvisional;
   private readonly cellProvisional = failClosedCounts.cellProvisional;
+  private readonly derivativeBudget = failClosedCounts.derivativeBudget;
 
   /** True when no count changed since the guard began. */
   allowsStore(): boolean {
@@ -112,7 +119,8 @@ export class StoreGuard {
       this.incompleteWalk === failClosedCounts.incompleteWalk &&
       this.iterationLimit === iterationLimitCancellationCount() &&
       this.lazyValueProvisional === failClosedCounts.lazyValueProvisional &&
-      this.cellProvisional === failClosedCounts.cellProvisional
+      this.cellProvisional === failClosedCounts.cellProvisional &&
+      this.derivativeBudget === failClosedCounts.derivativeBudget
     );
   }
 
@@ -137,6 +145,8 @@ export class StoreGuard {
         );
       case 'cellProvisional':
         return this.cellProvisional !== failClosedCounts.cellProvisional;
+      case 'derivativeBudget':
+        return this.derivativeBudget !== failClosedCounts.derivativeBudget;
     }
   }
 
@@ -164,6 +174,7 @@ const STORE_GUARD_COUNTS: readonly StoreGuardCount[] = [
   'iterationLimit',
   'lazyValueProvisional',
   'cellProvisional',
+  'derivativeBudget',
 ];
 
 /** Sample every count, before a computation whose value a cache may keep. */

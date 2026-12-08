@@ -1,5 +1,8 @@
 import { apply, isApplicableDef } from '../function-utils.js';
-import { checkDeadlineEvery } from '../../common/interruptible.js';
+import {
+  checkDeadlineEvery,
+  type DerivativeBudget,
+} from '../../common/interruptible.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { mayBeMatrixValued } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
@@ -45,7 +48,10 @@ import {
   shadowsLibraryOperator,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
-import { beginStoreGuard } from '../boxed-expression/store-guard.js';
+import {
+  beginStoreGuard,
+  failClosedCounts,
+} from '../boxed-expression/store-guard.js';
 import type { Type } from '../../common/type/types.js';
 import {
   type AliasDescent,
@@ -125,7 +131,9 @@ const MAX_DIFFERENTIATION_DEPTH = 100;
  * differentiation decline.
  *
  * Deliberately internal: a safety valve against pathological input, not a
- * tuning knob.
+ * tuning knob. A host that wants a lower limit sets a budget of nodes on a
+ * span (`ce.withDerivativeBudget`, `spanBudget` below), which this limit
+ * still bounds.
  */
 const MAX_DERIVATIVE_NODES = 25_000;
 
@@ -146,9 +154,13 @@ const MAX_SELECTED_ELEMENT_NODES = 10_000;
  * Node counts, memoized by expression identity. Boxed expressions are
  * immutable, and each differentiation rule reuses its operand instances in
  * the terms it builds, so measuring a result costs O(nodes newly built at
- * this step), not O(size of the result).
+ * this step), not O(size of the result), within one differentiation.
+ *
+ * Each top-level differentiation starts a new memo, so that its count,
+ * which a budget of a span is charged with, does not depend on what the
+ * engine differentiated before.
  */
-const nodeCountCache = new WeakMap<Expression, number>();
+let nodeCountCache = new WeakMap<Expression, number>();
 
 /**
  * Distinct nodes measured since the current top-level differentiation
@@ -161,6 +173,74 @@ const nodeCountCache = new WeakMap<Expression, number>();
  * is done. The footprint grows term by term and trips in the middle.
  */
 let differentiationFootprint = 0;
+
+/**
+ * The nodes measured since the current top-level differentiation started.
+ * Unlike `differentiationFootprint`, it does not start again at each
+ * element of a list (`withLimitPerElement()`).
+ */
+let differentiationCounted = 0;
+
+/**
+ * What the current top-level differentiation takes from the budget of
+ * nodes of the span: the nodes it has measured (`differentiationCounted`),
+ * or the size of the largest result of one of its levels when that is
+ * more. A result that shares nodes has more nodes than were measured (the
+ * derivative of a radical of depth 12 has 1,921 nodes, 1,139 of them
+ * distinct), and the work on it afterwards follows its size.
+ *
+ * A budget with exactly this number left closes the differentiation, so
+ * a host that reads how much a span used can use that number as a budget.
+ */
+let differentiationNeeded = 0;
+
+/**
+ * The budget of nodes of the span in which the current top-level
+ * differentiation runs (`ce.withDerivativeBudget`), and the smallest `left`
+ * of the budget and of its parents: `Infinity` when there is no budget.
+ *
+ * Only a request for a derivative has a budget (the `request` argument
+ * of `differentiate()`). The differentiations that another search makes
+ * for itself (integration, limits, series, residues, a fit) have none: a
+ * budget that a host sized for a derivative must not change the result of
+ * an integral.
+ */
+let spanBudget: DerivativeBudget | undefined = undefined;
+let spanNodesLeft = Infinity;
+
+/** Whether the current top-level differentiation stopped because it
+ * needed more nodes than `spanNodesLeft`. */
+let differentiationOverSpanBudget = false;
+
+/**
+ * Stop the current differentiation because it needs more nodes than the
+ * budget of the span has left. The decline is the one of the size limit
+ * (`kOverBudget`), but it is not a property of the expression: the count
+ * of the store guard keeps every cache from recording it, the memos of
+ * derivatives among them (`store-guard.ts`).
+ */
+function overSpanBudget(): never {
+  differentiationOverSpanBudget = true;
+  failClosedCounts.derivativeBudget += 1;
+  differentiationOverBudget = true;
+  throw kOverBudget;
+}
+
+/**
+ * At the end of a top-level differentiation, take what it needed
+ * (`differentiationNeeded`) from the budget of the span and from each of
+ * its parents, and mark as spent the budgets that made it decline: those
+ * with fewer nodes left than it needed, which then have 0 left.
+ */
+function chargeSpanBudget(): void {
+  for (let b = spanBudget; b !== undefined; b = b.parent) {
+    if (differentiationOverSpanBudget && b.left < differentiationNeeded)
+      b.spent = true;
+    b.left = Math.max(0, b.left - differentiationNeeded);
+  }
+  spanBudget = undefined;
+  spanNodesLeft = Infinity;
+}
 
 /**
  * The number of nodes of the list derivatives that the current call of
@@ -193,6 +273,7 @@ function boundedNodeCount(expr: Expression, limit: number): number {
   const cached = nodeCountCache.get(expr);
   if (cached !== undefined) return cached;
   differentiationFootprint += 1;
+  differentiationCounted += 1;
   let n = 1;
   if (isFunction(expr)) {
     for (const op of expr.ops) {
@@ -1983,7 +2064,7 @@ export function derivative(
         const input: Expression = result;
         activeStateReads = stepReads;
         try {
-          result = differentiate(input, v);
+          result = differentiate(input, v, 0, undefined, true);
           // A step that finds no derivative depends on the symbols of its
           // input, as a closed form does (see `declineReads()`).
           if (result === undefined) declineReads(input);
@@ -2071,7 +2152,7 @@ export function derivative(
           noteStateReads(symbolDependencies(result, next));
         }
         simplified = false;
-        result = differentiate(next, v);
+        result = differentiate(next, v, 0, undefined, true);
         if (result === undefined) declineReads(next);
         step += 1;
       }
@@ -2299,18 +2380,34 @@ function differentiateApplied(
  * @param expr - The expression to differentiate
  * @param v - The variable to differentiate with respect to
  * @param depth - Internal recursion depth counter (do not pass manually)
+ * @param request - True for a request of the derivative itself: the
+ * evaluation of `D` and of `Derivative`, which a compilation runs too for
+ * the closed form. Inside a `ce.withDerivativeBudget` span, such a
+ * differentiation is limited by the budget of the span and takes from it.
+ * It is read only by a call that starts a differentiation: a call made
+ * while another differentiation runs shares the state of that one, with
+ * its budget or with none.
  * @returns The derivative expression, or `undefined` if unable to differentiate
  */
 export function differentiate(
   expr: Expression,
   v: string,
   depth: number = 0,
-  trace?: DerivativeTrace
+  trace?: DerivativeTrace,
+  request: boolean = false
 ): Expression | undefined {
   if (differentiationNesting === 0) {
     differentiationFootprint = 0;
     differentiationListAllowance = 0;
     differentiationOverBudget = false;
+    nodeCountCache = new WeakMap();
+    differentiationCounted = 0;
+    differentiationNeeded = 0;
+    differentiationOverSpanBudget = false;
+    spanBudget = request ? expr.engine._deadlineFrame?.derivative : undefined;
+    spanNodesLeft = Infinity;
+    for (let b = spanBudget; b !== undefined; b = b.parent)
+      spanNodesLeft = Math.min(spanNodesLeft, b.left);
   }
   differentiationNesting += 1;
   const callerListAllowance = differentiationListAllowance;
@@ -2329,13 +2426,22 @@ export function differentiate(
     // limit of the result adds the lists that this level accepted with a
     // limit for each element (`differentiationListAllowance`).
     const sizeLimit = MAX_DERIVATIVE_NODES + differentiationListAllowance;
-    if (
-      result !== undefined &&
-      (boundedNodeCount(result, sizeLimit) > sizeLimit ||
-        differentiationFootprint > MAX_DERIVATIVE_NODES)
-    ) {
-      differentiationOverBudget = true;
-      throw kOverBudget;
+    if (result !== undefined) {
+      const size = boundedNodeCount(result, sizeLimit);
+      if (size > sizeLimit || differentiationFootprint > MAX_DERIVATIVE_NODES) {
+        differentiationOverBudget = true;
+        throw kOverBudget;
+      }
+      // The budget of nodes of the span, after the limit above: a decline
+      // that the limit gives with no span is a property of the expression,
+      // and a memo may record it. The budget bounds what the
+      // differentiation has counted, and the size of each result.
+      differentiationNeeded = Math.max(
+        differentiationNeeded,
+        size,
+        differentiationCounted
+      );
+      if (differentiationNeeded > spanNodesLeft) overSpanBudget();
     }
     return result;
   } catch (e) {
@@ -2349,6 +2455,8 @@ export function differentiate(
     if (depth === 0) differentiationListAllowance = callerListAllowance;
     else differentiationListAllowance += callerListAllowance;
     differentiationNesting -= 1;
+    if (differentiationNesting === 0 && spanBudget !== undefined)
+      chargeSpanBudget();
   }
 }
 

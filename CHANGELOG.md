@@ -64,6 +64,23 @@
 
 ### New Features
 
+- **`ce.withDerivativeBudget({ nodes, label }, fn)` limits the search for the
+  closed form of a derivative** (CE-1287). The search takes time in
+  proportion to the nodes it builds (measured on one machine: 0.1 s for 2,000
+  nodes, 0.4 s for 8,500), and a closed form repays it only when it is
+  evaluated often enough. Inside the span, a differentiation that needs more
+  nodes than the budget has left declines: `D(…)` stays unevaluated, and a
+  compilation to JavaScript uses a numeric derivative. Nothing is thrown.
+  `ce.derivativeBudgetSpent` tells this decline from "no closed form", and
+  `ce.derivativeNodesLeft` gives what remains, so that
+  `nodes - ce.derivativeNodesLeft` in a span with a large budget is the
+  budget that a derivative needs. The budget is one total for the span, spans
+  nest, and the count is the same on every machine. A budget does not raise
+  the engine's own limit of 25,000 nodes for one differentiation. A decline
+  that a budget caused is not kept in a memo: the same derivative closes
+  outside the span. With a budget of 1,000 nodes, the derivative of
+  `√(x + √(x + …))` of depth 12 (1,921 nodes) declines; with 2,000 it closes.
+
 - **`IsSame` compares the value of an operand wrapped in `Evaluate` or
   `ReleaseHold`** (CE-2438). `IsSame` compares its operands as written; an
   operand wrapped in `Evaluate` or `ReleaseHold` is now evaluated in the

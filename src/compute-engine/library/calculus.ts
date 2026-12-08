@@ -7505,7 +7505,13 @@ volumes
                     const variables = overHoles ? holes : params;
                     for (let i = 0; i < orders.length && body; i++)
                       for (let d = 0; d < orders[i] && body; d++)
-                        body = differentiate(body, variables[i]!);
+                        body = differentiate(
+                          body,
+                          variables[i]!,
+                          0,
+                          undefined,
+                          true
+                        );
                   });
                 } finally {
                   ce.popScope();
@@ -7973,7 +7979,7 @@ volumes
                     f = undefined;
                     break;
                   }
-                  f = differentiate(f!, paramSym);
+                  f = differentiate(f!, paramSym, 0, undefined, true);
                   if (f === undefined) break;
                 }
                 f = f?.canonical;
