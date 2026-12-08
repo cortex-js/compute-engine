@@ -755,6 +755,8 @@ MathJSON `Evaluate` · `(any) -> unknown`
 
 Evaluate an expression.
 
+As an operand of `isSame`, which compares its operands as written, the expression is evaluated before the comparison: `isSame(evaluate(1 + 1), 2)` is True.
+
 ```epsil
 evaluate(x + x)
 // ➔ 2x
@@ -1407,7 +1409,7 @@ randomExpression()
 
 `(any) -> unknown`
 
-Release an expression held by `Hold`
+Release an expression held by `Hold` As an operand of `isSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `evaluate`.
 
 ```epsil
 ReleaseHold(Hold(1 + 2))

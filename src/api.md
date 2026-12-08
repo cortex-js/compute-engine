@@ -9461,6 +9461,10 @@ argument (`\operatorname{log}_2(x)` is `Log(x, 2)`) — so subscript
 absorption must not fold `name_sub` into a plain symbol and preempt the
 function reading.
 
+A declared name is not claimed by an entry that reads it as another
+name: after `ce.declare('log', 'function')`, `\operatorname{log}` is the
+declared `log`, and it takes a subscript as any other name does.
+
 ####### name
 
 `string`
