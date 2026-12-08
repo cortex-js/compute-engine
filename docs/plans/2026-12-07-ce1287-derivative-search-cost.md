@@ -1,7 +1,7 @@
 # CE-1287: the cost of the search for a closed form of a derivative
 
-Status: measurements and options, for a decision of the board. No design is
-approved.
+Status: measurements and options. The design of option (e) at the end waits
+for the approval of the board; nothing of it is implemented.
 
 ## The question
 
@@ -139,3 +139,122 @@ For option (f):
   restricted body `D(If(c, e), x)`; the values of the closed form in degree
   mode and for `Arctan2`; a defined result for a `Sum` whose bound reads the
   variable.
+
+## Design of option (e), for approval
+
+User decision 2026-12-07: start (e) as a span with a limit in nodes built,
+with the design written first. Nothing below is implemented.
+
+### The public members
+
+```ts
+ce.withDerivativeBudget({ nodes: 2_000, label: 'row 12' }, () =>
+  expr.evaluate()
+);
+ce.derivativeBudgetSpent; // boolean, read inside the callback
+ce.derivativeNodesLeft;   // number | undefined, read inside the callback
+```
+
+- Inside the callback, the differentiations build at most `nodes` nodes in
+  total. A differentiation that would pass the budget declines, as one that
+  passes 25,000 nodes declines today: `D(…)` stays unevaluated, and the
+  compiler takes the numeric derivative where it has one (JavaScript, order
+  1) or declines.
+- `derivativeBudgetSpent` is true once a differentiation declined because of
+  a budget of an enclosing span. It tells "too large for the budget" from
+  "no closed form".
+- `derivativeNodesLeft` is what remains of the innermost budget. A host
+  sizes its budget with it: the nodes that a search used are the budget less
+  this value.
+- Spans nest, and a node counts against every enclosing budget, as a step
+  does in `withStepBudget`. One span around a row and one around each
+  derivative of the row give the two levels that Tycho has today in time.
+- `nodes` is a non-negative safe integer. The callback is synchronous, as
+  for `withTimeLimit`.
+
+### The count
+
+- The unit is the count that the differentiation keeps today
+  (`differentiationFootprint` in `symbolic/derivative.ts`): the nodes of the
+  results it builds, each node once, and the size of each result.
+- The count must not depend on what the engine differentiated before. Today
+  it does: the memo of node counts (`nodeCountCache`) lives for the process,
+  so a node measured by an earlier differentiation is not counted again. The
+  change starts a new memo at each top-level differentiation. A first
+  differentiation counts the same as today, so no result of a first run
+  changes.
+- The count is the same on every machine. It is not comparable from one
+  release to the next: a rule that builds another form changes it. The
+  documentation says to size the budget again at each release, as for steps.
+
+Measured 2026-12-07 on `1ee4fac2d2cd8aa4463cc61823551b2a1d585a63` with the
+limit of the differentiator set to each value (a copy of `src`), the Windows
+box, load 0. Radical: the deepest `√(x + √(x + …))` whose first derivative
+closes, and the time of a decline in a process that has run other
+differentiations. Quotient: the nested quotient of depth 5 of this issue, in
+a new process.
+
+```
+limit  | radical closes | radical declines | quotient of depth 5
+       | to depth       | in               | declines in
+   500 |  6 (277 nodes) |  41 to  69 ms    |  168 ms
+ 1,000 |  8 (609)       |  59 to  82 ms    |  253 ms
+ 2,000 | 12 (1,921)     |  96 to 107 ms    |  511 ms
+ 5,000 | 16 (4,417)     | 180 to 184 ms    |  492 ms
+10,000 | 20 (8,481)     | 392 ms           | 1,618 ms
+25,000 | 28 (22,849)    | 1,072 ms (new process, depth 37) | 1,661 ms
+```
+
+The time of a decline follows the limit for the radical. For the quotient it
+moves in steps: a result is counted after it is built, and the quotient of
+depth 5 builds about 74,000 nodes in its last step. The quotient of depth 4
+(7,681 nodes) is built in about 0.5 s before a limit of 2,000 or 5,000
+refuses it.
+
+### The memo of derivatives
+
+- A decline that a budget caused is not recorded (`withDerivativeMemo()` in
+  `library/calculus.ts`, `memoizedDerivativeResult()` and
+  `memoizedPartialDerivative()` in `symbolic/derivative.ts`), as a decline
+  inside another differentiation is not recorded today. The same derivative
+  then closes outside the span.
+- A closed form found inside a span is recorded as today. A recorded closed
+  form is served inside a span and costs no node. A decline recorded at the
+  default limit is served inside a span: it is a decline at every lower
+  limit.
+
+### Choices, each with the recommended answer first
+
+- A. A spent budget: (1) the differentiation declines and
+  `derivativeBudgetSpent` says why (recommended: a compilation inside the
+  span still gives the numeric derivative, and an expression with two
+  derivatives keeps the one that closed); (2) it throws a
+  `CancellationError` with its own `cause`, as a spent step budget does
+  (the form tycho-desk asked for: no partial result can be read as a value).
+- B. The budget: (1) one total for the span (recommended, it nests); (2) a
+  limit for each differentiation.
+- C. A budget above 25,000: (1) has no effect, the limit of 25,000 stays
+  (recommended: `symbolic/derivative.ts` records declines of 17 to 85 s at
+  100,000); (2) raises the limit.
+- D. The names: `withDerivativeBudget`, `derivativeBudgetSpent`,
+  `derivativeNodesLeft`.
+- E. A count inside the expansion of a product, which would make the
+  quotient follow the limit: (1) not in this change; measured and proposed
+  alone if the steps above matter to a host (recommended); (2) in this
+  change.
+
+### The change
+
+`symbolic/derivative.ts` (the limit read from the span, the memo of counts,
+the charge), `index.ts` and `types-engine.ts` (the three members, declared on
+`IComputeEngine`), the frame of `_withBudget()`, the three memos above,
+tests, the guide of the site that describes `withTimeLimit` and
+`withStepBudget`, `CHANGELOG.md`. Size M.
+
+Tests, all on counts: the radical of depth 12 closes with 2,000 nodes and
+declines with 1,000; the flag; two nested spans; a decline in a span, then
+the closed form outside it; the same count on a second run.
+
+Not in this change: Tycho's use of the span, which needs its own decision
+there. tycho-desk offered to size the first value on the 39 corpus states
+with a derivative, on a build that has the span.
