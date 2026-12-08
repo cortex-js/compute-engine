@@ -132,7 +132,8 @@ For option (f):
   necessary, and has a roadmap row to remove it after a corpus measurement.
 - The inputs of a compiled function keep a slider variable free: with
   `a := 3` and `f(x) := a x^2`, `f'(x)` compiles to `((2 * _.a) * _.x)`
-  (probed by tycho-desk on CE 0.210.2).
+  (probed by tycho-desk on CE 0.210.2 and on CE 0.213.0, with the same
+  result on javascript, interval-js and glsl).
 - Tycho would need from a forward mode: every target, or a closed form on
   the targets without it; orders of 2 and more; the exact derivative of a
   restricted body `D(If(c, e), x)`; the values of the closed form in degree
