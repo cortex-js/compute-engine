@@ -80,8 +80,61 @@ Limits of the measurement: one family of functions, one machine, one run.
 (e) bounds the loss now. (f) or (g) removes the trade between the search and
 the stencil.
 
-## Open, with Tycho (asked 2026-12-07, session tycho-desk)
+## Tycho's answer (session tycho-desk, 2026-12-07)
 
-- The number of evaluations of a row with a derivative over its life.
-- The search time Tycho accepts at the opening of a document.
-- Whether Tycho can leave a derivative node to the compiler under (f).
+The figures and views below are estimates of that session from the Tycho
+source. They are not user decisions, and no census was run.
+
+Evaluations of a row over its life:
+
+- A row compiles once. A slider step does not compile again.
+- One cold frame of a line row makes about 2,000 to 7,000 compiled calls at
+  800 pixels. A frame is cold after a zoom, a resize, a change of the
+  function, and each change of a slider or an animation value. A pan reuses
+  the samples.
+- A static row makes about 10,000 calls in its life, below the 78,000 of
+  depth 10: its search is not paid back. A row that reads a slider makes
+  100,000 to 400,000 calls a second during a drag or an animation: the search
+  is paid back in one or two seconds, and the stencil would take about 6 ms
+  of a 16 ms frame where the closed form takes 0.3 ms.
+- A GLSL row has no stencil: the choice is the closed form or no GPU band.
+
+For option (e):
+
+- A successful search of some hundreds of milliseconds is acceptable at the
+  opening of a document; the limit matters for the search that fails.
+- A limit in nodes agrees with a standing rule of Tycho: wall-clock time
+  must not decide how a row is drawn, and a time limit stays only as a hang
+  guard. Tycho would replace its 1000 ms span by the limit. That change needs
+  its own decision.
+- The form that suits Tycho is a span, like `ce.withStepBudget`:
+  `ce.with…({ nodes, label }, fn)`. It nests (one limit for a node inside one
+  for a row), and it reaches a differentiation inside a called function,
+  which an option of `evaluate()` may not. An engine setting is the worst
+  form.
+- A spent limit must differ from "no closed form": a `CancellationError`
+  with its own `cause` and the label of the span, and no partial result
+  returned as a value.
+- The count must be the same on every machine, and either comparable from
+  one release to the next or documented as sized again at each release.
+- The limit cannot differ by target in Tycho: it lowers the derivative once,
+  before a target is chosen. After a refused search, JavaScript must give the
+  stencil for `D` and for `Apply(Derivative(f, 1), x)`; GLSL and interval-js
+  may decline. A cap for GLSL, if one is needed, belongs on the size of the
+  emitted code.
+- Tycho would size the first value so that every corpus row that closes
+  today still closes (39 of its 688 Desmos states hold a derivative), once a
+  build with the option exists.
+
+For option (f):
+
+- Tycho records that its evaluation before the compile is no longer
+  necessary, and has a roadmap row to remove it after a corpus measurement.
+- The inputs of a compiled function keep a slider variable free: with
+  `a := 3` and `f(x) := a x^2`, `f'(x)` compiles to `((2 * _.a) * _.x)`
+  (probed by tycho-desk on CE 0.210.2).
+- Tycho would need from a forward mode: every target, or a closed form on
+  the targets without it; orders of 2 and more; the exact derivative of a
+  restricted body `D(If(c, e), x)`; the values of the closed form in degree
+  mode and for `Arctan2`; a defined result for a `Sum` whose bound reads the
+  variable.
