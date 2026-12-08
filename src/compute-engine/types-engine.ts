@@ -1844,6 +1844,66 @@ export interface IComputeEngine {
   ): T;
 
   /**
+   * Run `fn` with a budget of `limit.nodes` nodes for the symbolic
+   * differentiations it makes (the evaluation of `D` and `Derivative`, and
+   * the closed form that a compilation looks for). The search for a closed
+   * form costs time in proportion to the nodes it builds; the host sets how
+   * much of it an expression is worth. The differentiations that another
+   * computation makes for itself (an integral, a limit, a series, a
+   * residue, a fit) are not limited and take nothing from the budget.
+   *
+   * A differentiation takes from the budget the nodes of the results it
+   * builds, each node once, or the number of nodes of its largest result
+   * when that is more. One that needs more than the budget has left
+   * declines: `D(…)` stays unevaluated, as when there is no closed form,
+   * and nothing throws. Read {@link derivativeBudgetSpent} to tell the two
+   * cases apart. Spans nest: a differentiation is limited by the smallest
+   * remaining budget and counts against each. A budget above the engine's
+   * own limit of 25,000 nodes for one differentiation does not raise that
+   * limit.
+   *
+   * A node is an opaque unit: the count is the same on every machine for
+   * one differentiation on one engine state, and it is not comparable
+   * across engine versions. A decline that a budget caused is not kept in a
+   * memo, so the same derivative closes outside the span.
+   *
+   * **⚠️ `fn` MUST be synchronous**, as for `withTimeLimit`.
+   */
+  withDerivativeBudget<T>(
+    limit: { nodes: number; label?: string },
+    fn: () => T extends Promise<unknown> ? never : T
+  ): T;
+
+  /**
+   * True inside a `withDerivativeBudget` span (or a span nested in one)
+   * when a differentiation declined because of the budget of the current
+   * span or of an enclosing one; false otherwise, and always false outside
+   * any span.
+   *
+   * An unevaluated `D(…)` in a result then means "too large for the
+   * budget", not "no closed form". A host that stores results in a cache
+   * reads this before a write.
+   */
+  readonly derivativeBudgetSpent: boolean;
+
+  /**
+   * The number of nodes left in the budget of the innermost
+   * `withDerivativeBudget` span, or `undefined` when no such span is
+   * active. It is never negative: a differentiation that declines because
+   * of this budget leaves 0 in it, and with 0 left every later
+   * differentiation of the span declines. A differentiation is limited by
+   * the smallest number left in the budgets of the enclosing spans, so it
+   * can decline because of an enclosing span while this number is above 0;
+   * {@link derivativeBudgetSpent} is then true.
+   *
+   * Read inside the callback, `nodes - ce.derivativeNodesLeft` is what the
+   * differentiations of the span took. A budget of that number closes the
+   * same differentiations on the same engine state, which is how a host
+   * sizes its budget.
+   */
+  readonly derivativeNodesLeft: number | undefined;
+
+  /**
    * The number of milliseconds left before the earliest deadline of the
    * active `withTimeLimit` spans (an enclosing span preempts a later inner
    * limit), and `0` or less once that deadline has passed. `Infinity` when
@@ -1914,6 +1974,9 @@ export interface IComputeEngine {
       ms?: number;
       steps?: number;
       allocation?: number;
+      /** The budget of nodes of the differentiations of the span
+       * (`DerivativeBudget` in `common/interruptible.ts`). */
+      derivativeNodes?: number;
       label?: string;
       ruleSteps?: boolean;
       /** Set by `withStepBudget` only: see `StepBudget.host`. */

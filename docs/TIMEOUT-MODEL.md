@@ -76,6 +76,21 @@ A spent budget throws a `CancellationError` with `cause: 'step-budget'`, so a
 host can tell it from the clock's `'timeout'`; both are budget expiries for
 `isTimeoutCancellation` and the fallback rules of §2.
 
+`withDerivativeBudget()` gives the symbolic differentiations of a span a
+budget of nodes (`DerivativeBudget` in `common/interruptible.ts`):
+
+```ts
+ce.withDerivativeBudget({ nodes: 2_000, label: "row" }, () => expr.evaluate());
+```
+
+It is not a cancellation. A differentiation that needs more nodes than the
+budget has left declines, as one over the size limit of the differentiator
+does (`MAX_DERIVATIVE_NODES` in `symbolic/derivative.ts`), and
+`ce.derivativeBudgetSpent` is then true. The decline raises a count of the
+store guard (`derivativeBudget`, `boxed-expression/store-guard.ts`), so no
+cache keeps a value that holds it. The budget is in the deadline frame, so
+an `evaluateAsync()` call started in the span keeps it.
+
 The deadline stack is engine state. Entry pushes a frame and every exit path —
 normal return, cancellation, or another exception — restores the exact prior
 frame.

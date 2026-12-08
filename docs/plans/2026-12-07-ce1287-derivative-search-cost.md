@@ -1,7 +1,9 @@
 # CE-1287: the cost of the search for a closed form of a derivative
 
-Status: measurements and options. The design of option (e) at the end waits
-for the approval of the board; nothing of it is implemented.
+Status: measurements and options. The user approved the design of option (e)
+at the end on 2026-12-07, with the recommended answer to each choice, and it
+is implemented as `ce.withDerivativeBudget`; "As implemented" at the end
+lists what differs from the design. Options (f) and (g) are not started.
 
 ## The question
 
@@ -140,10 +142,11 @@ For option (f):
   mode and for `Arctan2`; a defined result for a `Sum` whose bound reads the
   variable.
 
-## Design of option (e), for approval
+## Design of option (e)
 
 User decision 2026-12-07: start (e) as a span with a limit in nodes built,
-with the design written first. Nothing below is implemented.
+with the design written first. User decision 2026-12-07: the design below is
+approved, with the recommended answer to each of the choices A to E.
 
 ### The public members
 
@@ -258,3 +261,45 @@ the closed form outside it; the same count on a second run.
 Not in this change: Tycho's use of the span, which needs its own decision
 there. tycho-desk offered to size the first value on the 39 corpus states
 with a derivative, on a build that has the span.
+
+### As implemented
+
+Code: `DerivativeBudget` in `common/interruptible.ts` (a field of the
+deadline frame, with a chain of parents as `AllocationBudget` has), the
+three members in `index.ts` and `types-engine.ts`, the charge in
+`symbolic/derivative.ts`, the count `derivativeBudget` in
+`boxed-expression/store-guard.ts`. Tests:
+`test/compute-engine/calculus/differentiation/with-derivative-budget.test.ts`.
+
+What differs from the design above:
+
+- The charge. A differentiation takes from the budget the nodes it
+  measured, or the size of its largest result when that is more. The nodes
+  measured alone are fewer than the size of the result, because a result
+  shares nodes (the derivative of the radical of depth 12 has 1,921 nodes,
+  1,139 of them distinct), and a budget of what a span took must close the
+  same derivative. With this rule `nodes - ce.derivativeNodesLeft` is that
+  budget: 1,921 closes the radical of depth 12, and 1,920 declines. For one
+  differentiation the budget acts as the limit of the table above.
+- A spent budget has 0 left. A differentiation that declines because of a
+  budget takes what it needed when it stopped, which is more than the budget
+  had, so `derivativeNodesLeft` is 0 and every later differentiation of the
+  span declines at once, a constant included. An expression with two
+  derivatives keeps the one that closed before the budget was spent.
+- The memos. The decline raises a count of the store guard instead of a
+  test in each of the three memos. Every cache of an evaluated value
+  compares that count, so none keeps a value that holds the decline; the
+  three memos of derivatives use the guard already.
+- The memo of counts starts again at each top-level differentiation, as
+  designed. No expression was found whose charge depends on an earlier
+  differentiation, with the old memo or the new one (9 expressions that
+  share an operand with an earlier differentiation, 2026-12-07): the charge
+  is at least the size of the result, which does not depend on the memo.
+- The budget is in the deadline frame, so an `evaluateAsync()` call started
+  in the span keeps it.
+- Only a request for a derivative has the budget: the evaluation of `D` and
+  of `Derivative` (the `request` argument of `differentiate()`), which a compilation runs for
+  the closed form. The differentiations that integration, limits, series,
+  residues and fits make for themselves have none, so a budget sized for a
+  derivative does not change the result of an integral (found by the review
+  of the change: the first version limited every differentiation).
