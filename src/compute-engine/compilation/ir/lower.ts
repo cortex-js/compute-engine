@@ -157,6 +157,7 @@ import {
   settlesNoShape,
   scalarSumOf,
   isDeclaredRecordType,
+  isDictionaryType,
   isUntyped,
   LANE_MISMATCH,
   OUTSIDE_PROFILE,
@@ -7952,8 +7953,9 @@ function lowerOnce(
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
           }
-          // A local of a named tuple type or a declared record type
-          // (`let out: Figure = fig`): a record, as a local of no stated
+          // A local of a named tuple type, a declared record type
+          // (`let out: Figure = fig`) or a dictionary type (`let o:
+          // dictionary = x`; CE-2580): a record, as a local of no stated
           // type that holds one (`bindLocal()`; CE-1919). Its value proves
           // the stated type.
           const stated = scalarLocal ? undefined : ce.type(typeName).type;
@@ -7961,7 +7963,9 @@ function lowerOnce(
             stated !== undefined &&
             listType === undefined &&
             wholeType === undefined &&
-            (tupleBody(stated) !== undefined || isDeclaredRecordType(stated))
+            (tupleBody(stated) !== undefined ||
+              isDeclaredRecordType(stated) ||
+              isDictionaryType(stated))
           ) {
             if (!isSubtype(value.type.type, stated))
               decline(

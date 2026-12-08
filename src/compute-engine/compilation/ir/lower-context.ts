@@ -259,6 +259,16 @@ export function isUntyped(t: Type): boolean {
   return r === 'unknown' || r === 'any';
 }
 
+/** Whether `t` is `dictionary` or `dictionary<T>`, after the transparent
+ *  aliases that name it: a type that states no key, whose value is a
+ *  record of the IR by the type of that value (CE-2580). */
+export function isDictionaryType(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  return (
+    r === 'dictionary' || (typeof r === 'object' && r.kind === 'dictionary')
+  );
+}
+
 /** The definition `def` of the operator `name` has a `compile` handler
  *  other than the one of the standard library's definition of `name` (a
  *  host that sets `ce.lookupDefinition('At').operator.compile`). The key

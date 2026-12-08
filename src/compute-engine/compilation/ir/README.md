@@ -4295,13 +4295,14 @@ tuple, the discharges of `absent()`.
   of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
   lanes, also one that holds its head because it goes to a function of the host;
   CE-2088) or a dictionary literal of such values (CE-1970:
-  `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
-  colour or a record of a nominal type declines. `N` of `Nothing` is `Nothing`.
-  A `Tuple` pattern of a `Match` does not take a value of a named tuple type
-  (the interpreter's), and declines on a record with no names. Every other
-  reader declines: arithmetic, `Equal`, `Length` (but of the arguments of a rest
-  parameter, below), `Map`. A field of a carried length is read with its length
-  first (above).
+  `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`), also when the static
+  type of the operand is `dictionary` or `dictionary<T>` (a parameter
+  `options: dictionary`; CE-2580); a complex number, a colour or a record of a
+  nominal type declines. `N` of `Nothing` is `Nothing`. A `Tuple` pattern of a
+  `Match` does not take a value of a named tuple type (the interpreter's), and
+  declines on a record with no names. Every other reader declines: arithmetic,
+  `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
+  field of a carried length is read with its length first (above).
 - **Lists of records** (stage 3 of
   `docs/plans/2026-11-27-records-objects-and-held-lengths.md`; JavaScript only).
   A record is a value of the lane `record` and the shape `[]` (`isRecord()` of

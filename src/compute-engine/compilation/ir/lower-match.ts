@@ -21,6 +21,7 @@ import { typeToString } from '../../../common/type/serialize.js';
 import { isPolytype, settleTypeText } from '../../library/type-value-utils.js';
 import {
   decline,
+  isDictionaryType,
   isUntyped,
   STATIC_TYPE_ERROR,
   type Fn,
@@ -214,9 +215,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       typeof t === 'object' &&
       (t.kind === 'list' || t.kind === 'tuple') &&
       ofReals(t);
-    // A dictionary: its record, by the IR type below.
+    // A dictionary or a record: its record, by the IR type below. The bare
+    // `dictionary` states no key, as `any` (CE-2580).
     const dictionary =
-      typeof t === 'object' && (t.kind === 'record' || t.kind === 'dictionary');
+      isDictionaryType(t) || (typeof t === 'object' && t.kind === 'record');
     if (!list && !dictionary && !isUntyped(t))
       decline(
         e,

@@ -44,6 +44,15 @@
 
 ### Resolved Issues
 
+- **A value typed `dictionary` compiles on JavaScript as the same value typed
+  `any` does** (CE-2580). `N(o, 15)` of a parameter `o: dictionary` declined
+  ("`N` of a value of type `dictionary`"), and so did a local
+  `let o: dictionary = x` ("a local of type `dictionary`"). A function such
+  as `canvas(shapes, options: dictionary)` that calls `N(options, 15)` then ran
+  in the interpreter. Both now compile, also with `dictionary<T>`: `N` gives
+  the dictionary when each value is its own `N`, and the local holds the
+  record of its value.
+
 - **The printed partial derivative of a polylogarithm parses back to
   `PolyLog`.** `\frac{\partial\operatorname{Li}_{n}(z)}{\partial z}`, which is
   how `D(PolyLog(n, z), z)` is written, read as the derivative of an unknown

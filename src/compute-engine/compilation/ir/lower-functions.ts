@@ -69,6 +69,7 @@ import {
   provenInteger,
   tupleBody,
   isDeclaredRecordType,
+  isDictionaryType,
   UNSETTLED_SHAPE,
   type Binding,
   type DeclaredRecord,
@@ -429,14 +430,11 @@ function copyOnlyParameters(
   return out;
 }
 
-/** `t` is a dictionary type (`dictionary`, `dictionary<boolean>`): a
- *  parameter of that type holds the record of a dictionary literal
- *  (`held()`; CE-1911). */
-function isDictionaryType(t: Type): boolean {
-  const r = resolveTypeAlias(present(t));
-  return (
-    r === 'dictionary' || (typeof r === 'object' && r.kind === 'dictionary')
-  );
+/** `t`, without its absent arm, is a dictionary type (`dictionary`,
+ *  `dictionary<boolean>`): a parameter of that type holds the record of a
+ *  dictionary literal (`held()`; CE-1911). */
+function isDictionaryParameter(t: Type): boolean {
+  return isDictionaryType(present(t));
 }
 
 /** The call `e` of the function literal of `binding` with the default of
@@ -728,7 +726,7 @@ function signatureTypes(
           // dictionary type: the record of a dictionary literal only
           // (`dictionary`).
           record:
-            isUntyped(t) || isDictionaryType(t) || union
+            isUntyped(t) || isDictionaryParameter(t) || union
               ? (true as const)
               : tupleBody(t) !== undefined || isDeclaredRecordType(t)
                 ? (t as TypeReference)
@@ -749,7 +747,7 @@ function signatureTypes(
           // `list<real | string>`): a record of no names or a list of
           // records whose lanes it admits (`held()`; CE-1921).
           listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
-          dictionary: isDictionaryType(t),
+          dictionary: isDictionaryParameter(t),
           // Declared `color`: the colour of its argument, of its space
           // (`held()`; CE-1952).
           color: present(t) === 'color',
