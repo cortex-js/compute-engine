@@ -132,7 +132,10 @@ is still going without the lock competes with the next holder.
    the main tree. If the check fails, reconcile with the Edit tool. Run no
    formatter (`prettier --write`) in the main tree: it rewrites the whole of a
    shared file such as `CHANGELOG.md`, and that buries other sessions' lines
-   in one diff; format in the worktree before the patch. Then run
+   in one diff; format in the worktree before the patch, each changed file
+   except `CHANGELOG.md`, because that file is not formatted at HEAD and a
+   formatter pass rewrites the other sessions' entries too: wrap your own
+   lines of it by hand. Then run
    in the main tree the targeted tests again and `npm run test:core`, and
    `npm run check:deps` when imports changed. Do not run the full suite
    (`npm test`): the runner of the batch runs it once for each group of
