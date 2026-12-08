@@ -44,6 +44,15 @@
 
 ### Resolved Issues
 
+- **The derivative of a function declared with a `broadcastable<number>`
+  parameter is found from its body** (#699, CE-2588). With `RA` declared
+  `(broadcastable<number>) -> number` and an `evaluate` handler that returns
+  `|x|`, `D(RA(x), x)` stayed unevaluated, where the same function declared
+  `(number) -> number` gave `Sign(x)`. The variable then has the type of the
+  parameter, and `Abs` of an operand of type `broadcastable<number>` was read
+  as the norm of a vector. It is now read as a number or a list of numbers,
+  over which `Abs` maps, and `D(RA(x), x)` is `Sign(x)`.
+
 - **A value typed `dictionary` compiles on JavaScript as the same value typed
   `any` does** (CE-2580). `N(o, 15)` of a parameter `o: dictionary` declined
   ("`N` of a value of type `dictionary`"), and so did a local

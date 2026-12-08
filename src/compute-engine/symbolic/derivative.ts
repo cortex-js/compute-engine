@@ -2912,6 +2912,17 @@ function isUnmappedCollectionDerivative(
   return mappedSlots(fn)?.(slot) !== 'cells';
 }
 
+/** Whether a value of type `t` can be a number, and each of its values is a
+ * number or a tensor of numbers (`broadcastable<number>`,
+ * `number | list<number>`). An operator that maps over a tensor (`Abs`)
+ * then has the derivative of its scalar rule, cell by cell. A type that is
+ * a collection (`list<number>`, a tuple) is not read here. */
+function mapsAsScalar(t: Type): boolean {
+  return isSubtype(t, BROADCASTABLE_NUMBER) && !isSubtype(t, 'collection');
+}
+
+const BROADCASTABLE_NUMBER = parseType('broadcastable<number>');
+
 /** Whether `t` is a collection type or a union with a collection member.
  * A string is not a collection here, as in `differentiateMappedCall()`, and
  * neither is `never`. A transparent alias is unfolded
@@ -4569,10 +4580,17 @@ function differentiateNode(
   // Undefined at `v = 0`, exactly as the scalar rule is undefined at 0.
   // Verified numerically against a central difference, including a complex
   // component, before landing.
+  //
+  // An operand that may be a number and whose every value is a number or a
+  // tensor of numbers (type `broadcastable<number>`, not a collection) is
+  // not a norm: `Abs` maps over a tensor, so the scalar rule below applies
+  // to each cell. Inside `D(u(x), x)`, with `u` declared
+  // `(broadcastable<number>) -> number`, the variable `x` has that type.
   if (
     expr.operator === 'Abs' &&
     expr.nops === 1 &&
-    expr.op1.isNumber !== true
+    expr.op1.isNumber !== true &&
+    !mapsAsScalar(expr.op1.type.type)
   ) {
     // A norm that does not mention `v` is constant in `v`, whatever its
     // components are — including an opaque operand this rule cannot take
@@ -4771,6 +4789,15 @@ function isNonRealType(t: Type): boolean {
   if (isSubtype(t, 'complex')) return !isSubtype(t, 'real | signed_infinity');
   if (typeof t === 'object' && t.kind === 'union')
     return t.types.every(isNonRealType);
+  // A `broadcastable<T>` and a tensor are read by their cells `T`: their
+  // element type is `T | tensor<T>`, and the walk of that union would not
+  // end.
+  if (
+    typeof t === 'object' &&
+    (t.kind === 'broadcastable' ||
+      (t.kind === 'list' && t.dimensions !== undefined))
+  )
+    return isNonRealType(t.elements);
   const element = collectionElementType(t);
   return element !== undefined && isNonRealType(element);
 }

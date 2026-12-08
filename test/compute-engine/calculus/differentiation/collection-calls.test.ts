@@ -420,4 +420,62 @@ describe("Broadcasting over lists", () => {
       expect(d(['f', x2])).toBe('2x * Apply(Derivative(f, 1), x^2)');
     });
   });
+
+  describe('CE-2588: a host function with a broadcastable parameter', () => {
+    /**
+     * Inside `D(RA(x), x)`, the variable `x` gets the type of the parameter,
+     * `broadcastable<number>`, and so does the body `|x|`. `Abs` maps over a
+     * tensor of numbers, so the scalar rule applies: the operand is not a
+     * norm. Witness: GitHub #699.
+     */
+    function hostEngine(sig: string): ComputeEngine {
+      const host = new ComputeEngine();
+      host.declare('RA', {
+        signature: sig,
+        evaluate: (ops) => host.function('Abs', [ops[0]]).evaluate(),
+      });
+      return host;
+    }
+
+    function dHost(host: ComputeEngine, json: unknown): string {
+      return host
+        .box(['D', json, 'x'] as never)
+        .evaluate()
+        .toString();
+    }
+
+    test.each(['(number) -> number', '(broadcastable<number>) -> number'])(
+      'the body of %s is differentiated',
+      (sig) => {
+        const host = hostEngine(sig);
+        expect(dHost(host, ['RA', 'x'])).toBe('Sign(x)');
+        expect(dHost(host, ['RA', ['Sin', 'x']])).toBe('cos(x) * Sign(sin(x))');
+      }
+    );
+
+    test('a list argument maps', () => {
+      const host = hostEngine('(broadcastable<number>) -> number');
+      expect(dHost(host, ['RA', ['List', 'x', x2]])).toBe(
+        '[Sign(x),2x * Sign(x^2)]'
+      );
+    });
+
+    test('|x| next to a broadcastable call', () => {
+      expect(d(['Multiply', ['f', 'x'], ['Abs', 'x']])).toBe(
+        '|x| * Apply(Derivative(f, 1), x) + Sign(x) * f(x)'
+      );
+    });
+
+    test('a tuple is a norm, and a list or a complex operand stays unevaluated', () => {
+      const host = new ComputeEngine();
+      host.declare('W', 'broadcastable<complex>');
+      expect(dHost(host, ['Abs', ['Multiply', 'W', 'x']])).toBe(
+        'D(|W * x|, x)'
+      );
+      expect(dHost(host, ['Abs', ['List', 'x', x2]])).toBe('D(|[x,x^2]|, x)');
+      expect(dHost(host, ['Abs', ['Tuple', 'x', 2]])).toBe(
+        'Real(Conjugate(x)) / sqrt(|x|^2 + 4)'
+      );
+    });
+  });
 });
