@@ -59,6 +59,16 @@
 
 ### Resolved Issues
 
+- **In the JavaScript `bigint` compile mode, an exact quotient whose dividend is
+  itself a number minus its remainder compiles** (CE-2575, #638). With `n` and
+  `m` declared `integer`, `Divide((n - Mod(n, m)) - Mod(n - Mod(n, m), m), m)`
+  declined with "`Divide` of `integer`, `integer`, whose value is not an integer
+  (the bigint mode)": the canonical form flattens the dividend into a sum with
+  two terms `-Mod(…)`, and only a sum with one such term was read as
+  `a - Mod(a, m)`. It now compiles to the floor division of `n - Mod(n, m)` by
+  `m`, as `Divide(n - Mod(n, m), m)` compiles to the floor division of `n` by
+  `m`.
+
 - **`Chop` and `Conjugate` of a product of matrices keep the expression** (#685,
   CE-2590). `Chop(Dot(q, Transpose(q)))` for an undeclared `q` gave
   `Chop(Error(ErrorCode("incompatible-type", "number", "value"), …))`, where

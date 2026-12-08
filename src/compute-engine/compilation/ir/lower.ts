@@ -4883,25 +4883,33 @@ function lowerOnce(
     const library = (y: Expression, name: string, n: number) =>
       isFunction(y, name) && y.nops === n && isLibrary(y as Fn);
     // `a` is the sum of the other terms: the canonical form flattens
-    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`.
+    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`, and
+    // `(n - Mod(n, c)) - Mod(n - Mod(n, c), c)` into
+    // `n - Mod(n - Mod(n, c), c) - Mod(n, c)`. The loop takes the term
+    // `-Mod(a, c)` whose `a` is the sum of the other terms and whose `c` is
+    // the divisor.
     if (!isFunction(x, 'Add') || !isLibrary(x) || x.nops < 2) return undefined;
     const terms = x.ops;
-    const negated = (y: Expression) =>
-      library(y, 'Negate', 1) && library((y as Fn).ops[0], 'Mod', 2);
-    const k = terms.findIndex(negated);
-    if (k < 0 || terms.some((y, i) => i > k && negated(y))) return undefined;
-    const m = (terms[k] as Fn).ops[0];
-    const others = terms.filter((_, i) => i !== k);
-    const sum = others.length === 1 ? others[0] : ce.function('Add', others);
-    // `a` is the dividend of the `Mod`, a node of the program: `sum` is built
-    // here, outside its scopes.
-    const [a, mc] = (m as Fn).ops;
-    if (!a.isSame(sum)) return undefined;
-    if (q !== undefined) {
+    const divisor = (mc: Expression) => {
+      if (q === undefined) return mc.isSame(c!);
       const r = rational(mc);
-      if (r === undefined || r[1] !== 1n || r[0] !== q) return undefined;
-      c = mc;
-    } else if (!mc.isSame(c!)) return undefined;
+      return r !== undefined && r[1] === 1n && r[0] === q;
+    };
+    let a: Expression | undefined;
+    for (const [k, y] of terms.entries()) {
+      if (!library(y, 'Negate', 1)) continue;
+      const m = (y as Fn).ops[0];
+      if (!library(m, 'Mod', 2) || !divisor((m as Fn).ops[1])) continue;
+      const others = terms.filter((_, i) => i !== k);
+      const sum = others.length === 1 ? others[0] : ce.function('Add', others);
+      // The dividend of the `Mod` is a node of the program: `sum` is built
+      // here, outside its scopes.
+      if (!(m as Fn).ops[0].isSame(sum)) continue;
+      a = (m as Fn).ops[0];
+      if (q !== undefined) c = (m as Fn).ops[1];
+      break;
+    }
+    if (a === undefined) return undefined;
     const pure = (y: Expression) =>
       y.isPure === true && facts(y).writes.size === 0;
     if (!pure(a) || !pure(c!)) return undefined;
