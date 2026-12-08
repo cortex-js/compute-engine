@@ -44,6 +44,13 @@
 
 ### Resolved Issues
 
+- **`Length` of a tuple input whose parts have different types compiles on
+  JavaScript.** With `T` declared `tuple<string, integer>` or
+  `tuple<list<integer>, list<integer>>`, `compile(Length(T))` declined ("`T`, a
+  tuple whose parts have different lanes, other than in a read of a part at a
+  constant index"). It now compiles to the number of parts that the type
+  states, `2`, as the interpreter gives (#638, CE-2573).
+
 - **`\imaginaryJ` reads as the imaginary unit with every parse option, as
   `\imaginaryI` does.** `toLatex({ imaginaryUnit: '\\imaginaryJ' })` writes
   `3+2i` as `3+2\imaginaryJ`, but the parser gave an `unexpected-command` error

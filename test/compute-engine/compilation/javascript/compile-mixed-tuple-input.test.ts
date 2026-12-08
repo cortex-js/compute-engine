@@ -3,8 +3,9 @@ import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 // An input that is a tuple whose parts are strings and numbers
 // (`tuple<string, integer>`, #640) is read part by part on JavaScript: `At`
-// of a constant index reads one part. Each compiled result must equal
-// `evaluate()`; every other read of the tuple declines.
+// of a constant index reads one part, and `Length` is the number of parts.
+// Each compiled result must equal `evaluate()`; every other read of the
+// tuple declines.
 
 const ce = new ComputeEngine();
 ce.declare('T', 'tuple<string, integer>');
@@ -104,6 +105,40 @@ describe('a tuple input of strings and numbers', () => {
     }
   );
 
+  // The type states the number of parts: `Length` reads no part (CE-2573).
+  it.each([
+    ['the length', ['Length', 'T'], { T: ['A', 3] }],
+    ['the length of three parts', ['Length', 'U'], { U: ['x', 1.5, true] }],
+    [
+      'the length and a part',
+      ['Add', ['Length', 'T'], ['At', 'T', 2]],
+      { T: ['A', 3] },
+    ],
+    [
+      'a part and the length',
+      ['Add', ['At', 'T', 2], ['Length', 'T']],
+      { T: ['A', 3] },
+    ],
+  ] as [string, MathJsonExpression, Record<string, unknown>][])(
+    '%s agrees with evaluate()',
+    (_, expr, scope) => {
+      const { compiled, expected } = both(expr, scope);
+      expect(compiled).toEqual(expected);
+    }
+  );
+
+  it('the length of a tuple of two lists', () => {
+    const ce2 = new ComputeEngine();
+    ce2.declare('L', 'tuple<list<integer>, list<integer>>');
+    const box = ce2.box(['Length', 'L']);
+    const c = compile(box, { fallback: false }) as any;
+    expect(c.run({ L: [[1, 2], [3]] })).toBe(2);
+    const r = box
+      .subs({ L: ce2.box(['Tuple', ['List', 1, 2], ['List', 3]]) })
+      .evaluate();
+    expect(r.re).toBe(2);
+  });
+
   it('the guide example', () => {
     const f = compile(
       ce.box([
@@ -175,7 +210,6 @@ describe('what declines', () => {
 
   it.each([
     ['the whole tuple', 'T'],
-    ['the length', ['Length', 'T']],
     ['a part at a run-time index', ['At', 'T', 'n']],
     ['a part out of range', ['At', 'T', 3]],
     ['a third part of a pair', ['Third', 'T']],

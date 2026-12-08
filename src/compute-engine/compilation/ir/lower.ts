@@ -2677,6 +2677,19 @@ function lowerOnce(
     return out;
   };
 
+  /** The binding of the name `c`. The first read of a tuple input read
+   *  part by part (`tupleParts()`) makes its binding (`input()`). */
+  const partsOwner = (c: Expression & { symbol: string }) => {
+    if (
+      lookup(c.symbol) === undefined &&
+      tupleParts(c.type.type, cx.wide) !== undefined
+    ) {
+      partsRead = c;
+      symbol(c, true);
+    }
+    return lookup(c.symbol);
+  };
+
   /** `At(c, k)` (`e`) where `c` is read part by part, `k` the index from 1
    *  (from the end when negative), `undefined` when it is not a constant
    *  integer. A tuple input whose parts have different lanes
@@ -2696,16 +2709,7 @@ function lowerOnce(
       return c.ops.map((op) => value(op)!)[j];
     }
     if (!isSymbol(c)) return undefined;
-    // The first read of a tuple input read part by part makes its binding
-    // (`input()`).
-    if (
-      lookup(c.symbol) === undefined &&
-      tupleParts(c.type.type, cx.wide) !== undefined
-    ) {
-      partsRead = c;
-      symbol(c, true);
-    }
-    const owned = lookup(c.symbol);
+    const owned = partsOwner(c);
     const parts = owned?.binding.parts;
     if (parts === undefined) return undefined;
     const what =
@@ -3723,6 +3727,15 @@ function lowerOnce(
         // The count of the cells of an array.
         const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
         if (array !== undefined) return arrays.length(e, array);
+        // Of a tuple input read part by part (`tupleParts()`): the number
+        // of its parts, which its type states (CE-2573).
+        const whole = e.nops === 1 ? e.ops[0] : undefined;
+        const tuple = isSymbol(whole) ? partsOwner(whole) : undefined;
+        if (
+          tuple?.binding.role === 'input' &&
+          tuple.binding.parts !== undefined
+        )
+          return b.constant(tuple.binding.parts.length, 'integer');
         // The length of a list local written in place: no write changes it.
         const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
         if (e.nops === 1 && owned?.binding.role === 'list') {
