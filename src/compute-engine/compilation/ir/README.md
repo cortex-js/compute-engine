@@ -1784,56 +1784,67 @@ type) declines ("an empty list"; `placeEmptyLists()` records it as `null`). A
 `List()` that no place reaches (an operand of a `Tuple` of the program,
 `First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
 takes the integer lane, as arms that are all `List()` do: it has no element to
-read, and a join with a list of another lane widens it or declines. On GLSL and
-in the interval mode, `List()` declines ("an empty list"). The invariant: a
-value that a type names (of a value or of a function's result) is live wherever
-that type is, so `dce` keeps it; when `fold` takes the arm of an `if` whose list
-is the program's result, the length constant of that arm is read by the result
-type only. GLSL and the interval mode decline lists of two lengths ("arms that
-are lists of two lengths"): GLSL has no run-time length, and in the interval
-mode a length is a plain number that an undecided condition cannot join. A list
-arm beside a scalar arm, tuples of two lengths, lists of lists and lists of two
-lanes that do not join (booleans and reals) decline with "arms of two types".
-`elem` reads an element from 0; `At` is the interpreter's rule (from 1, from the
-end when negative, NaN outside; on GLSL a conditional that reads the element
-only in range, with the length as a literal, `$#0` in the spelling), and the
-fold turns an `At` of a constant index in range into an `elem`. Another index
-can be out of range. On JavaScript, of a list of booleans it is `atu`,
-`undefined` out of range where the interpreter gives `Missing` (`At(X > 0, 5)`
-of a list `X` of three numbers), a pure read: no operation on a boolean fails on
-`undefined`; of a list of real points it is `atp`, a point of NaN coordinates
-out of range, the interpreter's value (`At(P, 0)` is `[NaN, NaN]`). Of a list of
-lists of numbers of stated lengths (`P: list<list<real^2>>`) it is `atrow`, the
-row, or `undefined` out of range where the interpreter gives `Missing`, only
-where the `At` (or a `First`, a `Last`) is the whole program (the root, or the
-body of a root function literal, in a `Block` of one expression or not;
-CE-1540): no operation reads the row, so none folds it away (`Length` of the row
-is a constant, a discharge reads a list as present). Of a list of complex
-numbers or another read of a list of lists it declines: a read of an absent row
-must not fail, and no program of Tycho's corpus reads one. GLSL, the interval
-and the bigint modes decline every such index. `build` and `filter` are region
-rows. A `Length`, a reduction, a `Map` or a `Filter` of a `Range` reads its
-count and the arithmetic of its elements, so `Length(Range(1, n))` makes no
-list. On GLSL, which has no build, a `Map` (and a one-clause `Comprehension`)
-over a source of a constant length of 1 to 64 (`SCALARIZE_LIMIT`) is the list of
-its elements, the body lowered once per element in order: a `vecN` or a
-`float[n]` (`Map(f, L)` of `L: list<real^3>`, `Map(f, List(a, b, c))`). A
-`Range` of integer constant operands is a source of a constant length, its exact
-count (`Min(Comprehension((x - k)², Element(k, Range(1, 16))))` is a
-`float[16]`); not with `constantFold: false`. The elements of such builds in one
-program are at most 4,096; past that, a `Filter`, a `Range` of a run-time
-length, of a real operand or of no element, and a list of a run-time length, the
-build declines on GLSL. The short lists: on JavaScript (the interval mode
-included; not in the bigint and complex modes), a list of a constant length of 1
-to 16 elements (`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of
-the lowering and of the passes; GLSL keeps its 64 for builds) is written out. A
-build over a source of such a length, and a list that `built()` makes (a
-`Range`, a `Comprehension` of several clauses), is the list of its elements, as
-on GLSL; on JavaScript a build whose body has an effect (a draw) keeps its loop,
-as a sum written out does, so that a draw stays one site of its frame and the
-warnings are the loop's. A reduction of such a list is folded through the sums
-written out (below), from the value the loop starts from. One exception: for
-`Sum`, `Product`, `Max` and `Min` (`reduction()`), when that value is still the
+read, and a join with a list of another lane widens it or declines. An empty
+list (a value that `emptyList()` made, `emptyLists`) that `branch()` joins with
+a list of lists of reals or integers (a value of the lane `rows`, or a list of
+rank 2 that is not a list of points) makes both values of the lane `rows`, on
+JavaScript outside the bigint and interval modes: the empty list is the list of
+no row (`rowsList()`), and the list of rank 2 is its rows (`asRows()`; CE-2569,
+`If(n < 0, List(), [[1], [2]])`). A literal of rows of different constant
+lengths (`[[1, 2], [3]]`) is a record of lists, not a list of rank 2, and still
+declines. The joined value has no row length, so a reader of a matrix
+(`If(…) + 1`) declines; a user function whose result type the engine infers from
+such a body (`list<vector<integer^1>>`) reads its body as a matrix and declines,
+and one declared `list<list<integer>>` compiles. On GLSL and in the interval
+mode, `List()` declines ("an empty list"). The invariant: a value that a type
+names (of a value or of a function's result) is live wherever that type is, so
+`dce` keeps it; when `fold` takes the arm of an `if` whose list is the program's
+result, the length constant of that arm is read by the result type only. GLSL
+and the interval mode decline lists of two lengths ("arms that are lists of two
+lengths"): GLSL has no run-time length, and in the interval mode a length is a
+plain number that an undecided condition cannot join. A list arm beside a scalar
+arm, tuples of two lengths, lists of lists and lists of two lanes that do not
+join (booleans and reals) decline with "arms of two types". `elem` reads an
+element from 0; `At` is the interpreter's rule (from 1, from the end when
+negative, NaN outside; on GLSL a conditional that reads the element only in
+range, with the length as a literal, `$#0` in the spelling), and the fold turns
+an `At` of a constant index in range into an `elem`. Another index can be out of
+range. On JavaScript, of a list of booleans it is `atu`, `undefined` out of
+range where the interpreter gives `Missing` (`At(X > 0, 5)` of a list `X` of
+three numbers), a pure read: no operation on a boolean fails on `undefined`; of
+a list of real points it is `atp`, a point of NaN coordinates out of range, the
+interpreter's value (`At(P, 0)` is `[NaN, NaN]`). Of a list of lists of numbers
+of stated lengths (`P: list<list<real^2>>`) it is `atrow`, the row, or
+`undefined` out of range where the interpreter gives `Missing`, only where the
+`At` (or a `First`, a `Last`) is the whole program (the root, or the body of a
+root function literal, in a `Block` of one expression or not; CE-1540): no
+operation reads the row, so none folds it away (`Length` of the row is a
+constant, a discharge reads a list as present). Of a list of complex numbers or
+another read of a list of lists it declines: a read of an absent row must not
+fail, and no program of Tycho's corpus reads one. GLSL, the interval and the
+bigint modes decline every such index. `build` and `filter` are region rows. A
+`Length`, a reduction, a `Map` or a `Filter` of a `Range` reads its count and
+the arithmetic of its elements, so `Length(Range(1, n))` makes no list. On GLSL,
+which has no build, a `Map` (and a one-clause `Comprehension`) over a source of
+a constant length of 1 to 64 (`SCALARIZE_LIMIT`) is the list of its elements,
+the body lowered once per element in order: a `vecN` or a `float[n]`
+(`Map(f, L)` of `L: list<real^3>`, `Map(f, List(a, b, c))`). A `Range` of
+integer constant operands is a source of a constant length, its exact count
+(`Min(Comprehension((x - k)², Element(k, Range(1, 16))))` is a `float[16]`); not
+with `constantFold: false`. The elements of such builds in one program are at
+most 4,096; past that, a `Filter`, a `Range` of a run-time length, of a real
+operand or of no element, and a list of a run-time length, the build declines on
+GLSL. The short lists: on JavaScript (the interval mode included; not in the
+bigint and complex modes), a list of a constant length of 1 to 16 elements
+(`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of the lowering
+and of the passes; GLSL keeps its 64 for builds) is written out. A build over a
+source of such a length, and a list that `built()` makes (a `Range`, a
+`Comprehension` of several clauses), is the list of its elements, as on GLSL; on
+JavaScript a build whose body has an effect (a draw) keeps its loop, as a sum
+written out does, so that a draw stays one site of its frame and the warnings
+are the loop's. A reduction of such a list is folded through the sums written
+out (below), from the value the loop starts from. One exception: for `Sum`,
+`Product`, `Max` and `Min` (`reduction()`), when that value is still the
 identity (no scalar operand and no list before this one), and the loop's
 accumulator has the lane of the first element, the fold starts at the first
 element: in the interval mode `Sum(L)` of `L: list<real^3>` is `(L₁ + L₂) + L₃`.

@@ -3854,7 +3854,16 @@ of the program, which no place types, is an empty list of integers too (#638):
 (`g(xs: list<integer>) = length(xs)` in `g([]) + t`). An empty list of points
 (`let x: list<tuple<real, real>> = []`, or as the argument of a parameter of
 that type) and one at a union type (`list<string> | nothing`) still decline,
-and so do GLSL and `interval-js`.
+and so do GLSL and `interval-js`. A `[]` in one arm of a conditional whose other
+arm is a list of lists of numbers (`if n < 0 { [] } else { [[1], [2]] }`, an
+input of type `list<list<integer>>`, or a `Map` whose rows are lists) is a list
+of no row on `javascript` (CE-2569). A literal whose rows have different
+lengths (`[[1, 2], [3]]`) in the other arm still declines. The value is read as
+a list of lists of run-time length, so an operation on it as a matrix
+(`If(…) + 1`) declines. A function
+whose body is such a conditional, with a literal of rows of one length in the
+other arm, declines when its result type is not declared; declare it
+(`function f(k: integer) -> list<list<integer>> { … }`).
 
 ### Functions of the host
 

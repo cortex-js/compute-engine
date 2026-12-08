@@ -44,6 +44,17 @@
 
 ### Resolved Issues
 
+- **A conditional that gives an empty list in one case and a list of lists in
+  the other compiles on JavaScript** (CE-2569, #638). With `n: integer`,
+  `If(n < 0, [], [[1], [2]])` declined ("arms of two types") and ran in the
+  interpreter; so did the same form with the arms exchanged, with an input
+  `L: list<list<integer>>` in the other arm, and under `Length`. It now
+  compiles: at `n = 1` it gives `[[1], [2]]`, and at `n = -1` it gives `[]`.
+  The value is a list of lists of run-time length, so an operation that reads
+  it as a matrix (`If(…) + 1`) still declines. A function with such a body and
+  a literal in the other arm compiles when its result type is declared
+  (`-> list<list<integer>>`).
+
 - **The derivative of a function declared with a `broadcastable<number>`
   parameter is found from its body** (#699, CE-2588). With `RA` declared
   `(broadcastable<number>) -> number` and an `evaluate` handler that returns

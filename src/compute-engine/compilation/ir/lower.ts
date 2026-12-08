@@ -6377,6 +6377,29 @@ function lowerOnce(
         y = b.reopen(c.region, () => colors.oklch(node, y));
       }
       let t = joinType(type(x), type(y));
+      // An empty list and a list of lists of reals or integers (an input, a
+      // literal, a build; CE-2569): both of the lane `rows`, the empty list
+      // as a value of no row, on a target with run-time lengths.
+      if (t === undefined && options.runtimeLengths && !interval && !bigint) {
+        const rows = (v: V) =>
+          type(v).lane === 'rows'
+            ? rowsElements.has(v)
+            : type(v).shape.length === 2 &&
+              !tuples.has(v) &&
+              (type(v).lane === 'integer' || type(v).lane === 'real');
+        const asRows = (r: Region, v: V): V =>
+          b.reopen(r, () =>
+            emptyLists.has(v)
+              ? lists.rowsList(node as Fn, [])
+              : type(v).lane === 'rows'
+                ? v
+                : lists.asRows(node as Fn, v)!
+          );
+        if ((emptyLists.has(x) && rows(y)) || (emptyLists.has(y) && rows(x))) {
+          [x, y] = [asRows(a.region, x), asRows(c.region, y)];
+          t = joinType(type(x), type(y));
+        }
+      }
       // Flat lists of reals or integers of two lengths: one constant length
       // is a stated length; otherwise the length of the arm taken is a
       // result too, before the list (README, "Lists"). With `points` (a
@@ -10018,6 +10041,10 @@ function lowerOnce(
     }
   };
 
+  /** The values that `emptyList()` made: a list of no element, which an
+   *  arm of a conditional can give as a list of lists (`branch()`). */
+  const emptyLists = new Set<V>();
+
   /** The list of no element of the lane `lane`: a build of no element (a
    *  stated length is at least 1). `element` makes the element of the
    *  build from the zero of the lane (a point of zeros for a list of
@@ -10032,13 +10059,15 @@ function lowerOnce(
       lane
     );
     const k = b.newValue(scalarType('integer'));
-    return region(
+    const [out] = region(
       'build',
       [b.constant(0, 'integer')],
       [k],
       () => [element(zero)],
       e
-    )[0];
+    );
+    emptyLists.add(out);
+    return out;
   };
 
   /** `List()` as a list whose elements are known when the code is emitted

@@ -4398,6 +4398,8 @@ export function listLowering(cx: Lowering) {
     parallelComprehension,
     join,
     rowsLiteral,
+    rowsList,
+    asRows,
     matrixRows,
     joinLists,
     isIterate,
