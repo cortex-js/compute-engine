@@ -44,6 +44,16 @@
 
 ### Resolved Issues
 
+- **`EllipticPi` with the characteristic 0 is the integral of the first kind**
+  (#701). `EllipticPi(0, φ, m)` and `EllipticPi(0, m)` stayed as written, so
+  `EllipticPi(0, ∞, 0)` and `EllipticPi(0, x, 0)` did not give `∞` and `x` as
+  `EllipticF(∞, 0)` and `EllipticF(x, 0)` do. They now evaluate as
+  `EllipticF(φ, m)` and `EllipticK(m)` (DLMF 19.6.1): `EllipticPi(0, x, 0)` is
+  `x`, `EllipticPi(0, 0)` is `π/2`, and `EllipticPi(0, x, m)` is
+  `EllipticF(x, m)`. The compiled JavaScript of `EllipticPi(0, x, m)` gives
+  the value of `EllipticF(x, m)`, also `±∞` at an infinite `x` with `m = 0`,
+  where it gave `NaN`.
+
 - **Adding `−∞` to a sum that holds `∞·c`, with `c` of unknown sign, no
   longer gives `−∞`.** `(∞·c + x).add(−∞)` was `−∞`, and `(∞·c + ∞).add(−∞)`
   was `−∞`. They now give what the same terms give in one sum: `∞·c + x − ∞`
