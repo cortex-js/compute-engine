@@ -3245,6 +3245,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     serialize: (serializer) => serializer.options.imaginaryUnit,
   },
   {
+    // The serializer writes `\imaginaryJ` with the option
+    // `imaginaryUnit: '\imaginaryJ'`; read it back whatever the parse option.
+    latexTrigger: '\\imaginaryJ',
+    parse: 'ImaginaryUnit',
+  },
+  {
     latexTrigger: '\\operatorname{i}',
     parse: 'ImaginaryUnit',
   },

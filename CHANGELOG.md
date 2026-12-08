@@ -44,6 +44,13 @@
 
 ### Resolved Issues
 
+- **`\imaginaryJ` reads as the imaginary unit with every parse option, as
+  `\imaginaryI` does.** `toLatex({ imaginaryUnit: '\\imaginaryJ' })` writes
+  `3+2i` as `3+2\imaginaryJ`, but the parser gave an `unexpected-command` error
+  for it unless the parse option was also `\imaginaryJ`. A document that parses
+  with `imaginaryUnit: 'j'` now reads both `j` and the `\imaginaryJ` that the
+  engine writes (CE-2546).
+
 - **An overload added with `addSignature` maps over a list at the positions it
   declares `broadcastable<T>`** (#700). After
   `ce.declare('IsPrime', { addSignature: '(broadcastable<number>, any*) -> boolean' }, { extend: true })`,
