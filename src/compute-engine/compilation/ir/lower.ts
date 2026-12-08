@@ -7089,7 +7089,8 @@ function lowerOnce(
     // the conditional is admitted (`passed()`).
     const lowered = (x: Expression): V | undefined =>
       whole && want ? wholeRows(passed(x)) : value(passed(x), want);
-    const makeSum = sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
+    const makeSum =
+      sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
     // An arm `List()` of a conditional whose type is a flat list of
     // integers or reals (the other arms give the element type,
     // `If(n < 1, [], Range(1, n))`): the empty list of that lane, which
@@ -8024,8 +8025,7 @@ function lowerOnce(
               bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
               return;
             }
-            if (isSymbol(constant, 'True'))
-              decline(s, 'a write to a constant');
+            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
             frame.names.set(name.symbol, { v, role: 'local', sum });
             return void (result = undefined);
           }

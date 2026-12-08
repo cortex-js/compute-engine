@@ -1252,7 +1252,8 @@ export function functionLowering(
       isSubtype(op.type.type, p.union);
     // A record, a list of records or an array (`real | dictionary`,
     // CE-2544): the static type of the argument proves the union.
-    if (h.lane === 'record' || h.lane === 'array') return proves ? h : undefined;
+    if (h.lane === 'record' || h.lane === 'array')
+      return proves ? h : undefined;
     if (h.shape.length === 1)
       return h.proven !== undefined && isSubtype(h.proven, p.union)
         ? h
@@ -1627,9 +1628,7 @@ export function functionLowering(
           resolved(x) === resolved(y);
     const same = (x: Expression, y: Expression): boolean => {
       if (isSymbol(x))
-        return (
-          isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y)
-        );
+        return isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y);
       if (isFunction(x))
         return (
           isFunction(y) &&
@@ -1694,9 +1693,7 @@ export function functionLowering(
         again.nops === literal.nops &&
         again.ops.slice(1).every((p, i) => {
           const q = literal.ops[i + 1];
-          return at[i]
-            ? parameterName(p) === parameterName(q)
-            : same(q, p);
+          return at[i] ? parameterName(p) === parameterName(q) : same(q, p);
         }) &&
         same(literal.ops[0], again.ops[0])
       )

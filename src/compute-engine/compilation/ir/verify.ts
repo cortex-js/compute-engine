@@ -306,12 +306,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // arms of its operand.
         if (i.op.startsWith('sum.')) {
           const [t, out] = [type(i.args[0]), type(i.out)];
-          if (i.args.length !== 1 || (t.lane !== 'sum' && sumArm(t) === undefined))
+          if (
+            i.args.length !== 1 ||
+            (t.lane !== 'sum' && sumArm(t) === undefined)
+          )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
           const want =
-            i.op === 'sum.rest'
-              ? undefined
-              : rowOfOp(rows, i.op)?.signature[1];
+            i.op === 'sum.rest' ? undefined : rowOfOp(rows, i.op)?.signature[1];
           if (
             want === undefined
               ? i.op !== 'sum.rest' ||
