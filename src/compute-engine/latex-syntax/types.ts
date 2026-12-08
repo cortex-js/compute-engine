@@ -1322,6 +1322,25 @@ export interface Parser {
    */
   _hasDictionaryName?(name: string): boolean;
 
+  /**
+   * @internal
+   * Whether a dictionary entry reads a call at the current index. Only a
+   * name followed by an opening parenthesis, after an optional subscript,
+   * can be a call: an entry that reads an implicit argument (`\mathrm{tr}`)
+   * does not count without one. The first `kind: 'function'` entry that
+   * accepts the name decides, else the first `kind: 'expression'` entry:
+   * the reading is a call when it is an
+   * expression with an operator (`\operatorname{Li}_{n}(z)` is
+   * `PolyLog(n, z)`), or when a function entry gives a name and arguments
+   * follow (`\operatorname{erf}(z)`). A name with no arguments
+   * (`\mathrm{tr}`) and an entry that gives a symbol (`\mathrm{e}` is
+   * `ExponentialE`) are not calls. Only an entry whose trigger matches more
+   * than one token counts: a trigger of one token (`\mathrm`, which reads
+   * units) and an entry with no trigger match any name. The entries are
+   * tried speculatively: the index and the diagnostics are restored.
+   */
+  _atFunctionCall?(): boolean;
+
   pushSymbolTable(): void;
 
   popSymbolTable(): void;

@@ -1851,6 +1851,57 @@ export class _Parser implements Parser {
     return false;
   }
 
+  /** @internal See {@link Parser._atFunctionCall}. */
+  _atFunctionCall(): boolean {
+    const start = this.index;
+    const checkpoint = this._diagnosticsCheckpoint();
+    // Whether an opening parenthesis follows the name that ends at token
+    // `end`, after an optional subscript (`\operatorname{Li}_{n}(z)`). An
+    // entry that reads an implicit argument (`\mathrm{tr}` is `Trace`) would
+    // otherwise take what follows the name, such as the rest of a chain
+    // `\partial \mathrm{tr}\,\partial x`.
+    const opensCall = (end: number): boolean => {
+      this.index = end;
+      this.skipSpaceTokens();
+      if (this.match('_')) {
+        if (this.parseGroup() === null && this.parseToken() === null)
+          return false;
+        this.skipSpaceTokens();
+      }
+      let i = this.index;
+      if (OPEN_DELIMITER_PREFIX[this._tokens[i]]) {
+        i += 1;
+        if (this._tokens[i] === '<{>') i += 1;
+      }
+      return DELIMITER_SHORTHAND['('].includes(this._tokens[i]);
+    };
+    // The reading of the first entry that accepts the name: `true` for a
+    // call, `false` for a name, `null` when the entry declines it.
+    const reading = (
+      entries: [IndexedExpressionEntry | IndexedFunctionEntry, number][]
+    ): boolean | null => {
+      for (const [def, n] of entries) {
+        if (n <= 1 || !opensCall(start + n)) continue;
+        this.index = start + n;
+        const expr =
+          typeof def.parse === 'function' ? def.parse(this, undefined) : null;
+        if (typeof def.parse === 'function' && expr === null) continue;
+        if (operator(expr) !== '') return true;
+        // A function entry that gives a name (`\operatorname{erf}` is `Erf`)
+        // is a call when arguments follow it.
+        return def.kind === 'function' && this.parseArguments() !== null;
+      }
+      return null;
+    };
+    const call =
+      reading(this.peekDefinitions('function')) ??
+      reading(this.peekDefinitions('expression')) ??
+      false;
+    this.index = start;
+    this._rollbackDiagnostics(checkpoint);
+    return call;
+  }
+
   /**
    * Shared emission point for a symbol *reference*: records an
    * `undeclared-symbol` diagnostic iff `id` does not resolve (see

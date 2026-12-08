@@ -297,9 +297,22 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
       // marker in a numerator gives the differentiand, which is that element.
       // `parseFraction()` reads a marker in a denominator as a variable, and
       // gives it the joined name `n_0` (see `Parser.binderSymbol()`).
-      const parseVariable = (): MathJsonExpression | null => {
+      //
+      // With `first`, the term right after the `\partial` that started the
+      // marker: a call that an entry of the dictionary reads
+      // (`\operatorname{Li}_{n}(z)`, `\operatorname{erf}(z)`, see
+      // `Parser._atFunctionCall()`) is not a variable, because the symbol
+      // parser would read its name as a symbol (`Li_n`) before the entry is
+      // tried. The term is then left to the group parser, which reads it as
+      // an ordinary expression after the marker (`PolyLog(n, z)`), as the
+      // differentiand of a `\mathrm{d}` numerator is read. A name with no
+      // call (`\mathrm{tr}`, `\mathrm{e}`) stays a variable, as does every
+      // later term of a chain (`\partial x\,\partial \mathrm{max}`): a chain
+      // is a denominator, whose terms are variables.
+      const parseVariable = (first: boolean): MathJsonExpression | null => {
         const group = parser.parseGroup();
         if (group !== null) return group;
+        if (first && parser._atFunctionCall?.() === true) return null;
         const id = parser.parseSymbol();
         if (typeof id !== 'string') return id;
         const start = parser.index;
@@ -368,7 +381,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
         order: MathJsonExpression | null;
         written: MathJsonExpression;
       }[] = [];
-      const grabItem = () => {
+      const grabItem = (first: boolean) => {
         parser.skipSpace();
         // A term of a chain can put its order on the `\partial`
         // (`\partial x\,\partial^2 y`) instead of on the variable
@@ -378,7 +391,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
           order = parser.parseGroup() ?? parser.parseToken();
           parser.skipSpace();
         }
-        let v: MathJsonExpression = parseVariable() ?? 'Nothing';
+        let v: MathJsonExpression = parseVariable(first) ?? 'Nothing';
         let written = v;
         if (order === null) {
           if (operator(v) === 'Power') {
@@ -430,19 +443,19 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
       if (sup !== 'Nothing') {
         const start = parser.index;
         parser.skipSpace();
-        const first = parseVariable();
+        const first = parseVariable(true);
         if (first === null || !matchNextTerm()) {
           parser.index = start;
           return ['PartialDerivative', 'Nothing', sup] as MathJsonExpression;
         }
         items.push(...derivativeOrder(first, sup));
         // `matchNextTerm()` has consumed the `\partial` of the second term.
-        do grabItem();
+        do grabItem(false);
         while (matchNextTerm());
         items.push(...termVariables());
       } else {
-        grabItem();
-        while (matchNextTerm()) grabItem();
+        grabItem(true);
+        while (matchNextTerm()) grabItem(false);
         if (terms.length === 1) items.push(terms[0].written);
         else items.push(...termVariables());
       }

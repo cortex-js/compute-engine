@@ -44,6 +44,16 @@
 
 ### Resolved Issues
 
+- **The printed partial derivative of a polylogarithm parses back to
+  `PolyLog`.** `\frac{\partial\operatorname{Li}_{n}(z)}{\partial z}`, which is
+  how `D(PolyLog(n, z), z)` is written, read as the derivative of an unknown
+  function `Li_n`. After a bare `\partial`, a name that an entry of the LaTeX
+  dictionary reads as a function (`\operatorname{Li}_{n}`,
+  `\operatorname{erf}`, an entry that a host adds) is now read by that entry,
+  as after `\mathrm{d}`: the result is `D(PolyLog(n, z), z)`, and
+  `\frac{\partial\operatorname{erf}(z)}{\partial z}` is `D(Erf(z), z)` (#702,
+  CE-2582).
+
 - **`EllipticPi` with the characteristic 0 is the integral of the first kind**
   (#701). `EllipticPi(0, φ, m)` and `EllipticPi(0, m)` stayed as written, so
   `EllipticPi(0, ∞, 0)` and `EllipticPi(0, x, 0)` did not give `∞` and `x` as
