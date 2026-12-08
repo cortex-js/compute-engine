@@ -77,6 +77,14 @@
   of two roots of one quartic with group S₄ (`PolynomialRoot(x⁴ + x + 1, x, 1)
   + PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
 
+### Performance
+
+- **`Arctan`, `Arcsin` and `Arccos` evaluate faster from about 150 digits.** The
+  series sums four terms with one division. On an ARM64 Mac, a warm
+  `Arcsin(0.3)` fell from 28 µs to 19 µs at 150 digits, from 44 µs to 26 µs at
+  200 digits and from 88 µs to 49 µs at 300 digits (CE-2436). `Arctan(0.4)` fell
+  from 81 µs to 42 µs at 300 digits.
+
 ## 0.214.0 _2026-12-07_
 
 ### New Features

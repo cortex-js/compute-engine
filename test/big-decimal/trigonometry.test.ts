@@ -297,6 +297,33 @@ describe('BigDecimal atan', () => {
     expect(new BigDecimal(x).atan(200).toString()).toBe(expected);
   });
 
+  // The series kernel used from 512 bits groups its terms by four. Machin's
+  // formula checks it against π from the Chudnovsky series, through a long
+  // series (1/5, about 150 to 430 terms) and a short one (1/239, about 40 to
+  // 250 terms).
+  test.each([150, 200, 300, 500, 1000])(
+    'CE-2436: Machin’s formula gives π at %i digits',
+    (p) => {
+      const w = p + 10;
+      const a = new BigDecimal('0.2').atan(w);
+      const b = BigDecimal.ONE.div(new BigDecimal(239), w).atan(w);
+      const machin = a.mul(16).sub(b.mul(4));
+      expectRelativeAccuracy(machin, BigDecimal.pi(w), p);
+    }
+  );
+
+  // At 12,000 digits, atan(0.07) needs about 6,600 terms: past about 4,870
+  // the product of four denominators is not exact, and the kernel takes one
+  // division per term. Two halvings, atan(x) = 2·atan(x/(1 + √(1 + x²))),
+  // give a series of about 4,000 terms, which stays grouped.
+  test('CE-2436: atan past the grouped terms agrees with two halvings', () => {
+    const w = 12020;
+    const half = (v: BigDecimal) =>
+      v.div(BigDecimal.ONE.add(BigDecimal.ONE.add(v.mul(v)).sqrt(w)), w);
+    const x = new BigDecimal('0.07');
+    expectRelativeAccuracy(x.atan(w), half(half(x)).atan(w).mul(4), 12000);
+  });
+
   test('atan(large value) close to π/2', () => {
     const piHalf = BigDecimal.PI.div(new BigDecimal('2'));
     const result = new BigDecimal('1000').atan();
@@ -349,6 +376,14 @@ describe('BigDecimal asin', () => {
     const diff = x.asin().sin().sub(x).abs();
     expect(diff.lt(new BigDecimal('1e-45'))).toBe(true);
   });
+
+  test.each([150, 200, 300, 500])(
+    'CE-2436: sin(asin(0.3)) = 0.3 at %i digits',
+    (p) => {
+      const x = new BigDecimal('0.3');
+      expectRelativeAccuracy(x.asin(p + 10).sin(p + 10), x, p);
+    }
+  );
 
   test('asin(2) = NaN (out of range)', () => {
     expect(new BigDecimal('2').asin().isNaN()).toBe(true);
