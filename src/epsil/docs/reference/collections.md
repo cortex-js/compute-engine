@@ -247,7 +247,7 @@ such as a list, a tuple, a range or a string.
 
 Many operations take a function: a predicate for `filter`, `any` or
 `countIf`, a key for `sort` or `groupBy`, a reducer for `reduce`. You can
-write it as an anonymous function, `x => x > 5`, or as an expression with the
+write it as a function literal, `x => x > 5`, or as an expression with the
 placeholder `_`, `_ > 5`:
 
 ```epsil
