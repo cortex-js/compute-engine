@@ -1899,7 +1899,9 @@ export interface IComputeEngine {
    * Read inside the callback, `nodes - ce.derivativeNodesLeft` is what the
    * differentiations of the span took. A budget of that number closes the
    * same differentiations on the same engine state, which is how a host
-   * sizes its budget.
+   * sizes its budget. It is not the size of the evaluated result: the
+   * evaluation of a derivative that calls user functions writes out their
+   * bodies after the differentiation, so the result can have more nodes.
    */
   readonly derivativeNodesLeft: number | undefined;
 

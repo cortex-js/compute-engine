@@ -303,3 +303,41 @@ What differs from the design above:
   residues and fits make for themselves have none, so a budget sized for a
   derivative does not change the result of an integral (found by the review
   of the change: the first version limited every differentiation).
+
+### Census on the Tycho corpus (session tycho-desk, 2026-12-07)
+
+The figures are those of tycho-desk, from one run of its instrument
+(`tycho/scripts/repros/2026-12-07-ce1287-derivative-budget-census.mts`, not
+committed) on Tycho commit `a294fa88c80287744d965948caff093567ba625e`, with
+a production build of CE commit `853a6350f5898e1dfe3b69a424e21798df8c27b9`
+and a budget of 10,000,000 nodes around each evaluation of a derivative,
+inside Tycho's 1000 ms span. The times are single readings. They are not
+user decisions.
+
+- 75 of the 688 Desmos states hold a derivative (the 39 above was a
+  miscount), and 24 of them reach the evaluation of a derivative: 155
+  evaluations, 102 at the load of a document and 53 in rows.
+- Rows: 39 derivatives close and 13 do not. The largest that close take
+  760, 457, 445, 194, 154 and 101 nodes. A budget would refuse 13 of the 39
+  at 50 nodes, 6 at 100, 3 at 200, 1 at 500 and none at 1,000.
+- Over the 50 derivatives with a closed form (load and rows): at least 1
+  node, median 17, 90th percentile 154, at most 760.
+- The only derivative above 760 is the witness of this issue
+  (`neyret/7kn7eakzkd`, `f'(x)`): 22,850 nodes, no closed form, 573 ms. On
+  the released 0.213.0 the same evaluation ends at Tycho's 1000 ms limit.
+  It is the only one of the 155 records whose outcome differs between the
+  two engines.
+- The other 12 row derivatives with no closed form take at most 676 nodes
+  and 14 ms.
+- Any budget from 760 to 22,849 nodes gives the outcomes of today on this
+  corpus, and refuses the witness early.
+
+The nodes taken are not the size of the evaluated result. In the census
+`s'(x)` of `neyret/vwbagbcerj` took 445 nodes and its result has 4,794
+(counted on the MathJSON), and `o'(x)` took 457 for a result of 76. Checked
+in CE on 2026-12-07: with `w(x)` a radical of depth 6 and
+`s(x) := w(x)·w(x + 1)·w(2x)`, `D(s(x), x)` takes 1,240 nodes and its
+evaluated result has 1,993, because the evaluation writes out the bodies of
+the functions after the differentiation. The budget bounds the search, not
+the size of what the evaluation returns.
+
