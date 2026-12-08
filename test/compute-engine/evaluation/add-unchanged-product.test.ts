@@ -88,6 +88,47 @@ describe('a term that is a sum', () => {
     ]);
   });
 
+  // CE-2579. The result was `−∞` for each sum.
+  it('reads the infinities inside the sum', () => {
+    const ce = new ComputeEngine();
+    const infC: MathJsonExpression = ['Multiply', 'PositiveInfinity', 'c'];
+    const cases: [Sum, MathJsonExpression][] = [
+      [['Add', infC, 'x'], 'NegativeInfinity'],
+      [['Add', infC, 'PositiveInfinity'], 'NegativeInfinity'],
+    ];
+    for (const [sum, term] of cases) {
+      const nested = ce.expr(sum).add(ce.expr(term));
+      const flat = ce.expr(['Add', ...sum.slice(1), term]).evaluate();
+      expect(nested.json).toEqual(flat.json);
+    }
+    const withInf = ce.expr(['Add', infC, 'PositiveInfinity']);
+    expect(withInf.add(ce.NegativeInfinity).isNaN).toBe(true);
+    // A multiple of the sum.
+    const twice = ce
+      .expr(['Add', ['Multiply', 2, ['Add', infC, 'x']], 'NegativeInfinity'])
+      .evaluate();
+    expect(twice.json).toEqual([
+      'Add',
+      infC,
+      ['Multiply', 2, 'x'],
+      'NegativeInfinity',
+    ]);
+    // The terms of an infinite multiple of a sum are not read as signed
+    // infinities: `−∞·(x + 1)` is `+∞` at `x = −2`, so the sum with `+∞` is
+    // not settled as `NaN`. (Its form is distributed, CE-2602.)
+    const infTimesSum = ce.expr([
+      'Multiply',
+      'NegativeInfinity',
+      ['Add', 'x', 1],
+    ]);
+    expect(infTimesSum.add(ce.PositiveInfinity).json).toEqual([
+      'Add',
+      ['Multiply', 'NegativeInfinity', 'x'],
+      'NegativeInfinity',
+      'PositiveInfinity',
+    ]);
+  });
+
   it('is not factored', () => {
     const ce = new ComputeEngine();
     const sum = ce.expr(['Add', ['Multiply', 6, 'x'], ['Multiply', 4, 'y'], ['Multiply', 2, ['Sqrt', 'x']]]);

@@ -1303,7 +1303,10 @@ export class Terms {
     // for example (0.1 - 0.1 + 1/4) -> 1/4.
     // If we added as we go, we would get 0.25.
     const numericValues: NumericValue[] = [];
-    for (const term of terms) {
+    // Add one term, scaled by `scale` when it is a term of a sum that is a
+    // term of this one. Return true when the term absorbs the whole sum
+    // (`~oo` or `NaN`).
+    const addTerm = (term: Expression, scale?: NumericValue): boolean => {
       // `~oo` absorbs the whole sum: adding anything to the single undirected
       // point at infinity leaves it there, and it must be caught HERE, before
       // the signed-infinity counters below — those track only real ±∞ and
@@ -1319,7 +1322,7 @@ export class Terms {
       // function expression computes the type of the whole expression.
       if (isNumber(term) && term.isInfinity && term.isComplex) {
         this.terms = [{ term: ce.ComplexInfinity, coef: [] }];
-        return;
+        return true;
       }
       // A function expression never answers `isNaN === true` (it answers
       // `false` or `undefined`), and for it the question computes the type
@@ -1335,18 +1338,34 @@ export class Terms {
       // stays a term, and `evaluate()` reads its value.
       if (isNumber(term) && term.isNaN) {
         this.terms = [{ term: ce.NaN, coef: [] }];
-        return;
+        return true;
       }
 
-      // A term that is a sum is not split: `_add()` adds its terms one by
-      // one, and splits each of them. The split of the whole sum
+      // A term that is a sum is not split: the split of the whole sum
       // (`toNumericValue()`) factors it, which costs as much as the sum is
       // large, and its common factor is a float when one coefficient is a
       // float with an integer value: `(6x + 4.0y) + z` became
       // `6.0x + 4.0y + z`.
-      const [coef, rest] = isFunction(term, 'Add')
+      const [split, rest] = isFunction(term, 'Add')
         ? [ce._numericValue(1), term]
         : exactSplit(ce, term);
+      const coef = scale ? scale.mul(split, ce.precision) : split;
+      // A sum, or a multiple of a sum `k·(a + b)`: each of its terms, scaled
+      // by `k`, goes through the tests below, as in the expanded sum. An
+      // `∞`, a `±∞·c` of unknown sign or a `NaN` inside it then decides the
+      // result as it does in the flat sum: added whole, `(∞·c + x) − ∞` gave
+      // `−∞`. With an infinite `k`, the terms are not tested one by one:
+      // `−∞·(x + 1)` is `+∞` at `x = −2`, where `−∞·x − ∞` is `∞ − ∞`. The
+      // tests below read `k·(a + b)` as one term, with the sign of the sum.
+      const notFinite =
+        coef.isPositiveInfinity ||
+        coef.isNegativeInfinity ||
+        coef.isComplexInfinity ||
+        coef.isNaN;
+      if (isFunction(rest, 'Add') && !notFinite) {
+        for (const x of rest.ops) if (addTerm(x, coef)) return true;
+        return false;
+      }
       // An infinite coefficient absorbs the sum only when the sign of the
       // term is known: a pure `±∞`, or `±∞·c` with a `c` of decided sign,
       // which can flip it. With a `c` of unknown sign the term stays in the
@@ -1372,8 +1391,10 @@ export class Terms {
 
       if (rest.isSame(1)) {
         if (!coef.isZero || !coef.isExact) numericValues.push(coef);
-      } else this._add(coef, rest, term);
-    }
+      } else this._add(coef, rest, scale ? undefined : term);
+      return false;
+    };
+    for (const term of terms) if (addTerm(term)) return;
 
     // `∞·c − ∞·c` with a `c` of unknown sign: both infinite coefficients
     // were kept on the same term, and their sum has no value. The form is

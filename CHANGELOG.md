@@ -44,6 +44,12 @@
 
 ### Resolved Issues
 
+- **Adding `−∞` to a sum that holds `∞·c`, with `c` of unknown sign, no
+  longer gives `−∞`.** `(∞·c + x).add(−∞)` was `−∞`, and `(∞·c + ∞).add(−∞)`
+  was `−∞`. They now give what the same terms give in one sum: `∞·c + x − ∞`
+  and `NaN`. The same holds for a multiple of such a sum: `2(∞·c + x) − ∞` is
+  `∞·c + 2x − ∞` (CE-2579).
+
 - **`Length` of a tuple input whose parts have different types compiles on
   JavaScript.** With `T` declared `tuple<string, integer>` or
   `tuple<list<integer>, list<integer>>`, `compile(Length(T))` declined ("`T`, a
