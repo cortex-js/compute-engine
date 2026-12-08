@@ -71,6 +71,15 @@
   list whose cells can be tuples (`list<real | tuple<real, real>>`). This holds
   for every operator and function declared with such a signature.
 
+- **A function with a parameter declared as a list of lists compiles on
+  JavaScript when it is called with an empty list** (CE-2571, #638).
+  `Apply((d: list<list<integer>>) ↦ Length(d), [])` declined ("not a list of
+  lists of run-time length") and ran in the interpreter; so did
+  `function g(d: list<list<integer>>) -> integer { Length(d) }` called as
+  `g([])`, and a `Fold` whose seed is such a parameter. The empty list is now a
+  list of no row: the first gives `0`. At a parameter of a matrix type the
+  interpreter gives an error, and the compilation still declines.
+
 - **A conditional that gives an empty list in one case and a list of lists in
   the other compiles on JavaScript** (CE-2569, #638). With `n: integer`,
   `If(n < 0, [], [[1], [2]])` declined ("arms of two types") and ran in the

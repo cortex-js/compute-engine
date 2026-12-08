@@ -2404,7 +2404,24 @@ export function functionLowering(
     // The parameter holds the type of its argument (`held()`), a sum too.
     holds = false
   ): V => {
-    if (lane === 'rows') return cx.wholeRows(op);
+    if (lane === 'rows') {
+      // `[]` at a parameter declared a list of lists of two lengths not
+      // stated (`list<list<integer>>`; not a matrix type, whose rows must
+      // have a length): the list of no row, of the lane of the declared
+      // elements (#638, CE-2571).
+      const element =
+        declared === undefined || isFreeMatrix(declared)
+          ? undefined
+          : rowsElementLane(declared, cx.wide);
+      if (
+        element !== undefined &&
+        isFunction(op, 'List') &&
+        op.nops === 0 &&
+        cx.isLibrary(op)
+      )
+        return lists.rowsList(op, [], element);
+      return cx.wholeRows(op);
+    }
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field
     // of a nominal tuple type.

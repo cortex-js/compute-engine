@@ -4406,7 +4406,16 @@ function lowerOnce(
           // run-time length whole, as a parameter of a user function does:
           // of lists of integers, one of lists of integers only.
           if (d?.lane === 'rows') {
-            let raw = wholeRows(a);
+            // `List()` at a parameter of a type other than a matrix type
+            // is the list of no row, of the lane of the declared elements
+            // (CE-2571).
+            const element = isFreeMatrix(d.t)
+              ? undefined
+              : rowsElementLane(d.t, cx.wide);
+            let raw =
+              element !== undefined && isEmptyList(a) && isLibrary(a as Fn)
+                ? lists.rowsList(a as Fn, [], element)
+                : wholeRows(a);
             // A list of rank 2 binds as its rows (`matrixRows()`), whose
             // rows have its stated length: at a parameter of a matrix
             // type, and at one of type `list<list<integer>>` (#638).

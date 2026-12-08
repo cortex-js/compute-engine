@@ -1110,20 +1110,21 @@ that a loop carries) still declines. An argument at a parameter of a matrix
 type, of a user function or of `Apply`, must have rows of one length
 (`matrixRows()` of `lower-lists.ts`; at a parameter of the lane `rows` of
 another type, `list<list<integer>>`, a list of rank 2 is taken as its rows the
-same way, #638): a value of the lane with the fact is taken as it is, and a list
-of rank 2 of reals or integers (a matrix of stated size, a literal, a build of a
-constant row length) is taken as its rows, a `rows.build` of them (`asRows()`)
-whose `rowCounts` and `rowWidths` are its two lengths; a `list<list<real>>`
-input, a value whose rows can differ (a `Filter` inside the rows), a call result
-and a join decline ("…, a matrix, whose rows can have different lengths"), since
-the interpreter gives `incompatible-type` for rows of different lengths. A call
-result has no fact even when the declared result type of the user function is a
-matrix type: the interpreter does not check that type (a body `[[1, 2], [3]]`
-gives that list). The element `number` is a real outside the mode `complex`; a
-matrix of one stated dimension (`matrix<real^2x?>`), of complex numbers or of
-booleans, GLSL and the interval and the bigint modes decline the input, with its
-type in the cause. A matrix type of stated dimensions (`matrix<real^2x3>`) is a
-list of rank 2, as before.
+same way, #638; `List()` there is the list of no row, `rowsList()`, of the lane
+of the declared elements, CE-2571): a value of the lane with the fact is taken
+as it is, and a list of rank 2 of reals or integers (a matrix of stated size, a
+literal, a build of a constant row length) is taken as its rows, a `rows.build`
+of them (`asRows()`) whose `rowCounts` and `rowWidths` are its two lengths; a
+`list<list<real>>` input, a value whose rows can differ (a `Filter` inside the
+rows), a call result and a join decline ("…, a matrix, whose rows can have
+different lengths"), since the interpreter gives `incompatible-type` for rows of
+different lengths. A call result has no fact even when the declared result type
+of the user function is a matrix type: the interpreter does not check that type
+(a body `[[1, 2], [3]]` gives that list). The element `number` is a real outside
+the mode `complex`; a matrix of one stated dimension (`matrix<real^2x?>`), of
+complex numbers or of booleans, GLSL and the interval and the bigint modes
+decline the input, with its type in the cause. A matrix type of stated
+dimensions (`matrix<real^2x3>`) is a list of rank 2, as before.
 
 A list of lists of real or integer numbers that the program makes, whose rows
 have a run-time length, is of the lane too, on JavaScript outside the interval

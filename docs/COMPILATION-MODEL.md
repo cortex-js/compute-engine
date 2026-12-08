@@ -3863,7 +3863,12 @@ a list of lists of run-time length, so an operation on it as a matrix
 (`If(…) + 1`) declines. A function
 whose body is such a conditional, with a literal of rows of one length in the
 other arm, declines when its result type is not declared; declare it
-(`function f(k: integer) -> list<list<integer>> { … }`).
+(`function f(k: integer) -> list<list<integer>> { … }`). A `[]` given to a
+parameter declared a list of lists of integers or reals of no stated lengths
+(`function g(d: list<list<integer>>)` in `g([])`, or a parameter of a function
+literal applied to `[]`) is a list of no row on `javascript` (CE-2571). At a
+parameter of a matrix type the interpreter gives an error, and the compilation
+declines.
 
 ### Functions of the host
 
