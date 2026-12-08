@@ -879,12 +879,11 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       // declare is the NaN policy, which is explicit here because the
       // `number` bound admits `nan` and would otherwise leave NaN to the
       // handler (inert). The bound is deliberately NOT the precise spelling
-      // `complex | infinity`: the generic solver tests a bound by SUBTYPE,
-      // so a `number`-typed operand (`Conjugate(Sinc(z))`, thirteen Fungrim
-      // identities) would be a bound violation there, while a ground
-      // carrier admits such an operand provisionally and leaves the
-      // refutation to the runtime. Until the polytype route gains that
-      // parity, the bound stays `number`.
+      // `complex | infinity`: a `number`-typed operand (`Conjugate(Sinc(z))`,
+      // thirteen Fungrim identities) would only overlap that bound, so it
+      // would be admitted provisionally (the overlap admission of a bound
+      // in `validateArguments`) instead of by subtype, and a valueless
+      // symbol would not be narrowed.
       //
       // A FUNCTION operand is admitted by the canonical handler, not by the
       // signature: widening the bound to `number | function` made every

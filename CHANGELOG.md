@@ -24,6 +24,21 @@
 
 ### Behavior Changes
 
+- **A function declared with a bounded type variable takes an argument whose
+  type overlaps the bound, and checks the value when it is evaluated**
+  (CE-2590). With `g` declared `(T, T) -> T where T: integer` and `r: real`,
+  `g(n, r)` was an `incompatible-type` error when it was boxed; it is now a
+  valid call, as with `(integer, integer) -> integer`. When such a call is
+  evaluated, an argument whose value is outside the bound gives an
+  `incompatible-type` error before the `evaluate` handler runs: with `h`
+  declared `(x: T) -> T where T: number`, `h(u)` with `u` assigned `"hello"`
+  gives `Error(ErrorCode("incompatible-type", "number", "string"), "hello")`,
+  where the handler got the string before. The `NaN` policy derived from such a
+  signature reads the result at the bound, as the ground signature does:
+  `(x: T) -> T where T: real` propagates a `NaN` argument, as
+  `(x: real) -> real` does: a function `fT` declared so gives `NaN` for
+  `fT(NaN)`, where it was an `incompatible-type` error.
+
 - **The LaTeX of `Triangle`, the color heads, `ColorDelta`, `Distance`,
   `Apply` and `Chop` is written under the head's own name,** as a head with no
   entry is (#670, contributed by [enumeratio](https://github.com/enumeratio)).
@@ -43,6 +58,18 @@
   pass it to `new LatexSyntax({ dictionary })`.
 
 ### Resolved Issues
+
+- **`Chop` and `Conjugate` of a product of matrices keep the expression** (#685,
+  CE-2590). `Chop(Dot(q, Transpose(q)))` for an undeclared `q` gave
+  `Chop(Error(ErrorCode("incompatible-type", "number", "value"), …))`, where
+  `Floor`, `Abs` and `Sqrt` of the same operand kept it. A parameter whose type
+  is a type variable with a bound (`(x: T) -> T where T: number`) now admits an
+  operand whose type overlaps the bound, as a parameter `number` does, and the
+  value is checked against the bound when the call is evaluated: with `M`
+  assigned a matrix, `Chop(Dot(M, M))` evaluates. An operand whose type has no
+  value in common with the bound (`Chop("abc")`) is still an error, and so is a
+  list whose cells can be tuples (`list<real | tuple<real, real>>`). This holds
+  for every operator and function declared with such a signature.
 
 - **A conditional that gives an empty list in one case and a list of lists in
   the other compiles on JavaScript** (CE-2569, #638). With `n: integer`,

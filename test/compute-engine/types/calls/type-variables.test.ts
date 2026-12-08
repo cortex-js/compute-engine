@@ -242,16 +242,21 @@ describe('END TO END — a user-declared generic operator', () => {
     expect(rev.op2.isValid).toBe(true);
     expect(rev.op2.toString()).toBe('5');
 
-    // A widening join, no union: `real` is what does not fit `T: integer`,
-    // and the reported actual is `real` — never the innocent `integer`.
+    // A `real` symbol only overlaps `T: integer`, and it is admitted, as at
+    // a parameter `integer` (CE-2590).
     ce.declare('gInt', { signature: '(T, T) -> T where T: integer' });
     ce.declare('iSym', 'integer');
     ce.declare('rSym', 'real');
-    const g = ce.box(['gInt', 'iSym', 'rSym']);
+    expect(ce.box(['gInt', 'iSym', 'rSym']).isValid).toBe(true);
+    // A `string` has no value in common with `T: integer`: it is what does
+    // not fit, and the reported actual is `string`, never the innocent
+    // `integer`.
+    ce.declare('sSym', 'string');
+    const g = ce.box(['gInt', 'iSym', 'sSym']);
     expect(g.isValid).toBe(false);
     expect(g.op1.isValid).toBe(true);
     expect(g.op2.toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "integer", "real"), "rSym")'
+      'Error(ErrorCode("incompatible-type", "integer", "string"), "sSym")'
     );
   });
 
@@ -394,7 +399,8 @@ describe('END TO END — a user-declared generic operator', () => {
     // `matrix<integer | vector<integer^2>^(2x2)>` — the very
     // mixed encoding the wrapper exists to repair.)
     ce.declare('pRem', {
-      signature: '(a: broadcastable<T>, b: broadcastable<T>) -> T where T: number',
+      signature:
+        '(a: broadcastable<T>, b: broadcastable<T>) -> T where T: number',
     });
     expect(ce.box(['pRem', m22, 7]).type.toString()).toBe(
       'matrix<integer^(2x2)>'

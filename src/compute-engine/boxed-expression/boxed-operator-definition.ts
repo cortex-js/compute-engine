@@ -1774,10 +1774,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     );
     if (carrier === undefined) return 'inert';
     if (isSubtype('nan', carrier)) return 'inert';
+    // A type variable in the result is read at its bound, as the carrier
+    // is: `(x: T) -> T where T: real` derives the policy of
+    // `(x: real) -> real`.
+    const grounded = readTypeVariablesAsBounds(sig);
     const resultIsNumeric =
-      typeof sig !== 'string' &&
-      sig.kind === 'signature' &&
-      isSubtype(sig.result, 'number');
+      typeof grounded !== 'string' &&
+      grounded.kind === 'signature' &&
+      isSubtype(grounded.result, 'number');
     if (
       resultIsNumeric &&
       isSubtype(carrier, 'complex') &&
