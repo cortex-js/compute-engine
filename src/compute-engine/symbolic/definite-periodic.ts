@@ -98,7 +98,7 @@ export function integrateWeightedDiscrete(
     argument.op1.isSame(hi) &&
     exactSign(hi) === 1 &&
     finiteConstant(hi) &&
-    !shadowsLibraryName(ce, 'Zeta')
+    !shadowsLibraryName(ce, 'Zeta', { calculus: true })
   ) {
     if (!polynomial[0].isSame(0)) return undefined;
     const terms: Expression[] = [];

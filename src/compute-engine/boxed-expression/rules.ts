@@ -48,6 +48,7 @@ import {
   readBinding,
 } from './type-guards.js';
 import { getRuleIndex, candidateRules } from './rule-index.js';
+import type { InternalMatchOptions } from './match.js';
 import { scopeForRebuild } from './binding-sites.js';
 import { withCallableBinding } from './binders.js';
 import { subsWithCapture } from './subs-capture-mode.js';
@@ -1072,9 +1073,14 @@ function canonicalMatchLosesWildcards(match: Expression): boolean {
  * `isMergeable()`) is refused, because each occurrence of the draw is an
  * independent value. `simplify()` sets it. The public `match()` and
  * `replace()` do not: they stay structural.
+ *
+ * `calculus`: the match patterns admit a call of an extension made with
+ * `calculus: 'inherit'` where they name the library operator
+ * (`InternalMatchOptions`, `match.ts`). The antiderivative rule scan sets it.
  */
 export type InternalReplaceOptions = Partial<ReplaceOptions> & {
   refuseRepeatedDraws?: boolean;
+  calculus?: boolean;
 };
 
 /**
@@ -1199,14 +1205,14 @@ export function applyRule(
   // For debugging
   onBeforeMatch?.(rule, expr);
 
-  const sub = match
-    ? expr.match(match, {
-        substitution,
-        useVariations,
-        recursive: false,
-        matchPermutations,
-      })
-    : {};
+  const matchOptions: InternalMatchOptions = {
+    substitution,
+    useVariations,
+    recursive: false,
+    matchPermutations,
+    calculus: options?.calculus,
+  };
+  const sub = match ? expr.match(match, matchOptions) : {};
 
   // Stamp the purpose of the firing rule onto emitted steps
   const stepOf = (value: Expression): RuleStep =>
@@ -1620,7 +1626,7 @@ export function matchAnyRulesWithSteps(
   expr: Expression,
   rules: BoxedRuleSet,
   sub: BoxedSubstitution,
-  options?: Partial<ReplaceOptions>
+  options?: InternalReplaceOptions
 ): RuleStep[] {
   const results: RuleStep[] = [];
 
@@ -1662,7 +1668,7 @@ export function matchAnyRules(
   expr: Expression,
   rules: BoxedRuleSet,
   sub: BoxedSubstitution,
-  options?: Partial<ReplaceOptions>
+  options?: InternalReplaceOptions
 ): Expression[] {
   return matchAnyRulesWithSteps(expr, rules, sub, options).map((s) => s.value);
 }

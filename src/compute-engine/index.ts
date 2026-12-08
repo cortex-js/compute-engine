@@ -71,6 +71,7 @@ import type {
   IntegrationProvider,
   ILatexSyntax,
   BoxedDefinition,
+  BoxedOperatorDefinition,
   SymbolDefinitionInput,
   DeclareOptions,
   OperatorDefinitionPatch,
@@ -3350,13 +3351,14 @@ export class ComputeEngine implements IComputeEngine {
   _declareSymbolOperator(
     name: string,
     def: OperatorDefinition,
-    scope?: Scope
+    scope?: Scope,
+    accept?: (operator: BoxedOperatorDefinition) => void
   ): BoxedDefinition {
     // A call of `name` in the body of a function literal of the definition
     // is a recursive call while the declaration types the body
     // (`whileDefining()`).
     return whileDefining(this, name, () =>
-      declareSymbolOperatorImpl(this, name, def, scope)
+      declareSymbolOperatorImpl(this, name, def, scope, accept)
     );
   }
 

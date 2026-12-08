@@ -1042,7 +1042,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
     latexTrigger: ['\\operatorname{triangle}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{triangle}' + serializer.wrapArguments(expr),
+      '\\operatorname{Triangle}' + serializer.wrapArguments(expr),
   },
   // Desmos point-list surface form: `PointList(...)` zips collection components
   // into a list of point-tuples. Importers emit `\operatorname{PointList}(...)`;

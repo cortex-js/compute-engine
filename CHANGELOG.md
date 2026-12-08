@@ -1,3 +1,65 @@
+## [Unreleased]
+
+### New Features
+
+- **`ce.declare(name, { evaluate, calculus: 'inherit' }, { extend: true })`
+  keeps the library calculus of the operator.** An extension that replaces
+  `evaluate` is a user definition for `D`, `Series` and `Integrate`, which read
+  the library by name and would bypass the new `evaluate`: after
+  `ce.declare('Sin', { evaluate, compile: 'inherit' }, { extend: true })`,
+  `D(Sin(x), x)` is `Apply(Derivative(Sin, 1), x)` and `Integrate(Sin(x), x)`
+  stays unevaluated. With `calculus: 'inherit'` the host says that its
+  `evaluate` agrees with the library on what these read, and they give
+  `cos(x)`, the Taylor polynomial and `-cos(x)`, as without the extension. The
+  same holds for `Gamma`, `Erf` and every head with a `derivative` or an
+  antiderivative rule, and for the definite, discrete and piecewise integration
+  paths (`Integrate(Sin(x)^2, x)`, `Integrate(Floor(x), [x, 0, 3])`), and for
+  differentiation under the integral sign (the Leibniz rule:
+  `\frac{d}{dx}\int_0^1 \sin(x e^t)\,dt` is `-sin(x)/x + sin(ex)/x`). A later
+  extension that keeps the `evaluate` keeps it. The option throws when the
+  definition would not keep the library `derivative`, `canonical` or flags
+  (replaced by the patch or by an earlier extension), and on an operator that
+  extends no library definition. Without the option nothing
+  changes (#678, contributed by [enumeratio](https://github.com/enumeratio)).
+
+### Behavior Changes
+
+- **The LaTeX of `Triangle`, the color heads, `ColorDelta`, `Distance`,
+  `Apply` and `Chop` is written under the head's own name,** as a head with no
+  entry is (#670, contributed by [enumeratio](https://github.com/enumeratio)).
+  This changes the printed LaTeX. `Triangle(1)` was
+  `\operatorname{triangle}(1)` and is `\operatorname{Triangle}(1)`; likewise
+  `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch` (was `\operatorname{rgb}(1)`...),
+  `AsRgb`, `AsHsl`, `AsHsv`, `AsOklab`, `AsOklch` (was
+  `\operatorname{asRgb}(1)`...), `ColorDelta` (was
+  `\operatorname{colorDelta}(1)`), `Distance` (was
+  `\operatorname{distance}(1)`) and `Apply` (was
+  `\operatorname{apply}(f_{(k)}, x, y)`). `Chop(1)` was `\mathrm{chop}(1)` and
+  is `\mathrm{Chop}(1)`. Every lowercase spelling (the Desmos-style
+  `\operatorname{rgb}(...)` and the rest) still parses to the same head, and so
+  does the own-name form. A host that wants the lowercase output replaces the
+  `serialize` of the entry: map `LATEX_DICTIONARY` to a copy whose `Rgb` entry
+  has `serialize: (s, e) => '\\operatorname{rgb}' + s.wrapArguments(e)`, and
+  pass it to `new LatexSyntax({ dictionary })`.
+
+### Resolved Issues
+
+- **`MinimalPolynomial` of a sum, product, quotient or rational power of
+  radicals of different bases is its polynomial, not left unevaluated** (#697,
+  contributed by [enumeratio](https://github.com/enumeratio)). An argument that
+  no one generator holds stayed `MinimalPolynomial(…)`.
+  `MinimalPolynomial(√2 + √3, x)` is `x⁴ − 10x² + 1`,
+  `MinimalPolynomial(√2 · ∛3, x)` is `x⁶ − 72`, and
+  `MinimalPolynomial(⁶√2 + ∛3, x)` is
+  `x¹⁸ − 18x¹⁵ + 129x¹² − 1440x⁹ − 6387x⁶ − 10278x³ + 343`. A sum or product
+  takes the resultant of the operands' minimal polynomials, a power the
+  resultant of `x − yᵏ` or the substitution `xⁿ`; the irreducible factor that
+  vanishes at the number is the answer, and the call stays unevaluated when two
+  factors can't be told apart there, when the engine's value of the argument
+  isn't the number built (a branch of a root), or past a degree of 24. The sum
+  of two roots of one quartic with group S₄ (`PolynomialRoot(x⁴ + x + 1, x, 1)
+  + PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
+
 ## 0.214.0 _2026-12-07_
 
 ### New Features

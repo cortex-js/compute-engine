@@ -8040,6 +8040,7 @@ type OperatorDefinitionPatch = Omit<OperatorDefinition, "compile"> & {
   addSignature:   | Type
      | TypeString;
   compile: "inherit" | OperatorCompileHandler;
+  calculus: "inherit";
 };
 ```
 
@@ -8073,7 +8074,8 @@ compilation and the numeric evaluation of the library still apply to it.
 An extension that replaces one of these handlers is treated as a user
 definition with the same name, as a plain `ce.declare()` is. The `compile`
 field of the patch (`'inherit'` or a handler) lets such an extension keep
-the library lowering for compilation.
+the library lowering for compilation, and `calculus: 'inherit'` lets it keep
+the library calculus (`D`, `Series`, `Integrate`).
 
 #### OperatorDefinitionPatch.compile?
 
@@ -8093,7 +8095,27 @@ How the patch treats the compiled lowering of the operator.
 A patch that replaces `evaluate` and states no `compile` declines to
 compile the operator. Only the compiler reads this field: `D` and the
 canonical folds treat a definition with another `evaluate` as a user
-definition.
+definition, unless `calculus: 'inherit'` is given.
+
+#### OperatorDefinitionPatch.calculus?
+
+```ts
+calculus?: "inherit";
+```
+
+`'inherit'`: the new `evaluate` agrees with the library on what `D`,
+`Series` and `Integrate` read (the `derivative` and `canonical` of the
+library and the rule tables keyed on the operator name), so these treat
+the operator as the library one: `D(Sin(x), x)` stays `cos(x)`.
+
+Without it, an extension that replaces `evaluate` is a user definition
+for `D`, `Series` and `Integrate`.
+
+Throws, and installs nothing, when the definition would not keep the
+library `derivative`, `canonical`, `lazy`, `evaluateAsync` or
+element-wise mapping (replaced by the patch or by an earlier extension;
+the library's own `derivative`, spread from its definition, is fine), and
+on an operator that extends no library definition.
 
 </MemberCard>
 

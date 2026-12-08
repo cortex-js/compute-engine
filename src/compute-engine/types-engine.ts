@@ -664,7 +664,8 @@ export type InferResult = {
  * An extension that replaces one of these handlers is treated as a user
  * definition with the same name, as a plain `ce.declare()` is. The `compile`
  * field of the patch (`'inherit'` or a handler) lets such an extension keep
- * the library lowering for compilation.
+ * the library lowering for compilation, and `calculus: 'inherit'` lets it keep
+ * the library calculus (`D`, `Series`, `Integrate`).
  *
  * @category Definitions
  */
@@ -683,9 +684,25 @@ export type OperatorDefinitionPatch = Omit<OperatorDefinition, 'compile'> & {
    * A patch that replaces `evaluate` and states no `compile` declines to
    * compile the operator. Only the compiler reads this field: `D` and the
    * canonical folds treat a definition with another `evaluate` as a user
-   * definition.
+   * definition, unless `calculus: 'inherit'` is given.
    */
   compile?: 'inherit' | OperatorCompileHandler;
+  /**
+   * `'inherit'`: the new `evaluate` agrees with the library on what `D`,
+   * `Series` and `Integrate` read (the `derivative` and `canonical` of the
+   * library and the rule tables keyed on the operator name), so these treat
+   * the operator as the library one: `D(Sin(x), x)` stays `cos(x)`.
+   *
+   * Without it, an extension that replaces `evaluate` is a user definition
+   * for `D`, `Series` and `Integrate`.
+   *
+   * Throws, and installs nothing, when the definition would not keep the
+   * library `derivative`, `canonical`, `lazy`, `evaluateAsync` or
+   * element-wise mapping (replaced by the patch or by an earlier extension;
+   * the library's own `derivative`, spread from its definition, is fine), and
+   * on an operator that extends no library definition.
+   */
+  calculus?: 'inherit';
 };
 
 export interface IComputeEngine {
@@ -2736,11 +2753,15 @@ export interface IComputeEngine {
 
   /**
    * For internal use. Use `ce.declare()` instead.
+   *
+   * `accept` is called with the new operator definition before the
+   * declaration commits; when it throws, the previous binding is put back.
    * @internal */
   _declareSymbolOperator(
     name: string,
     def: OperatorDefinition,
-    scope?: Scope
+    scope?: Scope,
+    accept?: (operator: BoxedOperatorDefinition) => void
   ): BoxedDefinition;
 
   /**

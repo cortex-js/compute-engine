@@ -75,7 +75,7 @@ export function logarithmicParameter(
     !lo.isSame(0) ||
     !finiteConstant(hi) ||
     exactSign(hi) !== 1 ||
-    shadowsLibraryName(ce, 'PolyLog')
+    shadowsLibraryName(ce, 'PolyLog', { calculus: true })
   )
     return undefined;
   const fs = multiplicativeFactors(f);
@@ -153,7 +153,7 @@ export function betaLogMoment(
   if (!(lower.isSame(0) && upper.isSame(1)) && !reverse) return undefined;
   if (
     ['Beta', 'Gamma', 'PolyGamma', 'Zeta', 'EulerGamma'].some((h) =>
-      shadowsLibraryName(ce, h)
+      shadowsLibraryName(ce, h, { calculus: true })
     )
   )
     return undefined;

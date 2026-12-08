@@ -40,6 +40,7 @@ import {
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
+  keepsLibraryCalculus,
   libraryRuleBlocked,
   shadowsLibraryOperator,
 } from '../library-shadowing.js';
@@ -318,14 +319,27 @@ export function derivativeKeyUseCount(): number {
  * library that the caller gave to the constructor
  * (`engine._customLibraryOperators`), which is installed in the system scope
  * too?
+ *
+ * With `calculus: true`, an extension of that definition made with
+ * `calculus: 'inherit'` (`keepsLibraryCalculus()`) is accepted too: its
+ * `evaluate` agrees with the library on what `D`, `Series` and `Integrate`
+ * read.
  */
-export function isEngineAuthoredDefinition(opSym: Expression): boolean {
+export function isEngineAuthoredDefinition(
+  opSym: Expression,
+  options?: { calculus?: boolean }
+): boolean {
   if (!isSymbol(opSym)) return false;
   const ce = opSym.engine;
   if (ce._customLibraryOperators.has(opSym.symbol)) return false;
   const systemDef = ce.contextStack[0]?.lexicalScope.bindings.get(opSym.symbol);
+  if (!isOperatorDef(systemDef)) return false;
+  const def = opSym.operatorDefinition;
+  if (systemDef.operator === def) return true;
   return (
-    isOperatorDef(systemDef) && systemDef.operator === opSym.operatorDefinition
+    options?.calculus === true &&
+    def !== undefined &&
+    keepsLibraryCalculus(def, systemDef.operator)
   );
 }
 
@@ -881,7 +895,10 @@ function isUserFunction(sym: Expression): boolean {
     // builtin too (`isShadowOf()`, `library-shadowing.ts`). The test reads
     // the definition of `sym`, not the definition that the name has in the
     // current scope, which is another one for a symbol made in another scope.
-    if (isOperatorDef(systemDef) && !isShadowOf({ operator: opDef }, systemDef))
+    if (
+      isOperatorDef(systemDef) &&
+      !isShadowOf({ operator: opDef }, systemDef, { calculus: true })
+    )
       return false;
     return true;
   }
@@ -3212,7 +3229,7 @@ function differentiateNode(
   // function, as `evaluate()` does, never with the library operator's rule.
   // The test reads the definition of the call, so a call made in a scope
   // that is popped keeps the meaning it had there.
-  if (shadowsLibraryOperator(expr))
+  if (shadowsLibraryOperator(expr, { calculus: true }))
     return differentiateUnknownApplication(expr, v, depth, trace);
 
   // A call of the library operator is not differentiated when the current
@@ -3226,7 +3243,7 @@ function differentiateNode(
   // call, which is differentiated when it is evaluated where its name reads
   // the library. A call whose operands do not depend on `v` has the
   // derivative 0 for any definition, so it is not left unevaluated.
-  if (libraryRuleBlocked(expr, isApplicableDef))
+  if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
   if (expr.operator === 'Negate') {
@@ -3581,7 +3598,7 @@ function differentiateNode(
     const position = ce.function(selector, [list]);
     if (
       !isFunction(position, selector) ||
-      libraryRuleBlocked(position, isApplicableDef)
+      libraryRuleBlocked(position, isApplicableDef, { calculus: true })
     )
       return undefined;
     const recorded = trace?.length ?? 0;
@@ -3602,7 +3619,7 @@ function differentiateNode(
     const result = ce.function('At', [dList, position]);
     if (
       !isFunction(result, 'At') ||
-      libraryRuleBlocked(result, isApplicableDef)
+      libraryRuleBlocked(result, isApplicableDef, { calculus: true })
     )
       return decline();
     const written = result.evaluate();
@@ -5666,7 +5683,7 @@ function isContinuousInVariable(
   if (body.operator === 'Block') return body.nops === 1 && ok();
   const ce = body.engine;
   const opSym = withCallableBinding(body, () => ce.symbol(body.operator));
-  if (isEngineAuthoredDefinition(opSym)) {
+  if (isEngineAuthoredDefinition(opSym, { calculus: true })) {
     if (EVERYWHERE_CONTINUOUS_OPERATORS.has(body.operator)) return ok();
     if (body.operator === 'Power') {
       const [base, exponent] = [body.op1, body.op2];
@@ -5687,7 +5704,7 @@ function isContinuousInVariable(
   // (`binding-unit.ts`) the definition that its name resolves to now.
   const read = readBinding(opSym);
   if (
-    !isEngineAuthoredDefinition(opSym) &&
+    !isEngineAuthoredDefinition(opSym, { calculus: true }) &&
     (read === undefined || ('value' in read && read.value.value === undefined))
   )
     return ok();
