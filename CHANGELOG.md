@@ -272,6 +272,14 @@
 
 ### Resolved Issues
 
+- **`simplify()` of a divergent geometric series with no limit stays as it
+  is** (CE-142). `\sum_{k=0}^{\infty} (-2)^k` simplified to `ComplexInfinity`
+  and `\sum_{k=1}^{\infty} (-1)^k` to `NaN`, although the partial sums are
+  real and oscillate. Now `simplify()` leaves such a sum unevaluated, as
+  `evaluate()` does. The same holds for a ratio `r` with `|r| ≥ 1` other than
+  a real `r ≥ 1`, such as `i` or `2i`. `\sum_{k=1}^{\infty} 2^k` is still
+  `+∞`.
+
 - **A protocol can have one conformance for lists of lists of strings and
   another for lists of lists of integers** (CE-306). `type
   list<list<integer>> is Sizer` after `type list<list<string>> is Sizer` was

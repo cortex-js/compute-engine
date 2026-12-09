@@ -573,7 +573,12 @@ function simplifySumRules(x: Expression): RuleStep | undefined {
   // not a value, so the rule does not apply. The sum then gets the closed
   // form of `evaluate()` with its condition (`x/(1 − x)` when `|x| < 1`),
   // from `bigOpClosedFormStep()`. For a number ratio the limit has a value
-  // (`(1/2)^(+∞)` is 0), and the rule applies.
+  // (`(1/2)^(+∞)` is 0), and the rule applies. The rule also applies when
+  // the limit is +∞ (`2^(+∞)`): the terms are positive and the sum is +∞.
+  // Any other limit is not the value of the sum: `(−2)^(+∞)` is complex
+  // infinity and `(−1)^(+∞)` is NaN, but the partial sums of `Σ (−2)^k` and
+  // `Σ (−1)^k` are real and oscillate. The rule then does not apply, and the
+  // sum stays unevaluated, as with `evaluate()`.
   //
   // The closed forms are built with `ce.function()`, not with the `.sub()`,
   // `.pow()` and `.div()` methods: the methods fold exact numbers to floats,
@@ -588,16 +593,21 @@ function simplifySumRules(x: Expression): RuleStep | undefined {
         ? ce.PositiveInfinity
         : ce.function('Add', [upper, ce.One]),
     ]);
-  const tailIsALimit = (r: Expression): boolean => {
+  const tailHasNoValue = (r: Expression): boolean => {
     if (upper.isInfinity !== true) return false;
     const tail = geometricTail(r);
-    return isFunction(tail, 'Power') && tail.op2.isInfinity === true;
+    if (isFunction(tail, 'Power') && tail.op2.isInfinity === true) return true;
+    return (
+      upper.isPositive === true &&
+      tail.isFinite !== true &&
+      !tail.isSame(ce.PositiveInfinity)
+    );
   };
   if (
     isFunction(body, 'Power') &&
     sym(body.op2) === index &&
     !dependsOnIndex(body.op1) &&
-    !tailIsALimit(body.op1)
+    !tailHasNoValue(body.op1)
   ) {
     const r = body.op1;
 

@@ -190,6 +190,23 @@ describe('simplify() of a geometric series with an infinite upper bound', () => 
     );
   });
 
+  test.each([
+    ['(-2)'],
+    ['(-1)'],
+    ['(-\\sqrt{2})'],
+    ['\\imaginaryI'],
+    ['(2\\imaginaryI)'],
+  ])('a number ratio %s with no limit of r^k: the sum stays as it is', (r) => {
+    // `(−2)^(+∞)` is complex infinity and `(−1)^(+∞)` is NaN, but the
+    // partial sums of `Σ (−2)^k` and `Σ (−1)^k` are real and oscillate:
+    // neither value describes the sum (CE-142).
+    for (const lower of ['0', '1']) {
+      const sum = ce.parse(`\\sum_{k=${lower}}^{\\infty} ${r}^k`);
+      expect(sum.simplify().json).toEqual(sum.json);
+      expect(sum.evaluate().json).toEqual(sum.json);
+    }
+  });
+
   test('a symbolic upper bound: the finite closed form applies', () => {
     expect(ce.parse('\\sum_{k=0}^{n} x^k').simplify().toString()).toBe(
       '(1 - x^(n + 1)) / (1 - x)'
