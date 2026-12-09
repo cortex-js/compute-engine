@@ -1,17 +1,19 @@
 # CE-111.4: an asynchronous iterator for lazy collections
 
-Status: spec, revision 3 (after two dual reviews,
-`docs/scratch/2026-10-31-ce111-4-async-lazy-iterator_SPEC_REVIEW.md` and
+Status: spec, revision 4. Revision 3 followed two dual reviews
+(`docs/scratch/2026-10-31-ce111-4-async-lazy-iterator_SPEC_REVIEW.md` and
 `docs/scratch/2026-10-31-ce111-4-async-lazy-iterator_SPEC_REVIEW_ROUND2.md`). The
-trade-offs of section 7 were chosen by the user on 2026-10-31. Decision of
-2026-10-31 (ROADMAP CE-111.4): a lazy collection gives its elements
+trade-offs of section 7 were chosen by the user on 2026-10-31; on 2026-12-08 the
+user replaced T3 (a) by T3 (b), and revision 4 brings the spec to the code at
+commit `2450df0c5` (rules 3 and 5, rule 9, sections 3, 5, 6, 9 and 10). Decision
+of 2026-10-31 (ROADMAP CE-111.4): a lazy collection gives its elements
 asynchronously to the asynchronous readers.
 
 ## 1. The defect
 
 `AsyncOnly` is declared `(number) -> number` and has only an `evaluateAsync`
 handler, which returns `x + 5` (setup in
-`test/compute-engine/apply-evaluate-async.test.ts`). The element of a lazy view
+`test/compute-engine/binding/apply-evaluate-async.test.ts`). The element of a lazy view
 is computed by the synchronous iterator of the view: `mapIteratorImpl()`
 (`library/collections.ts`) applies the callback with the synchronous `apply()`.
 So, under `evaluateAsync()`, the callback never awaits, and every reader that
@@ -19,14 +21,23 @@ gets the elements from `each()` reads the synchronous elements.
 
 Measured on the main tree over commit
 `ddf9650f0a1fb1aa4e9c4fd1bc82de6ccdc1e8bd` (with the uncommitted work of the
-peer sessions) with `await ce.box(…).evaluateAsync(options)`. "Proposal" is the
-value under the rule of section 2 and the choices of section 7.
+peer sessions) with `await ce.box(…).evaluateAsync(options)`, and measured
+again at commit `fa8f72b4b` (2026-12-08): every row gives the same value,
+except the three `Filter` rows, which now stay unevaluated instead of giving
+or throwing the error. "Proposal" is the value under the rule of section 2 and
+the choices of section 7.
+
+`Apply` maps over a list only at a parameter declared `broadcastable<T>`
+(`applyLiteralMaps`, `library/core.ts`). So the witness of the lazy `Apply` is
+written with a typed parameter, `(y: broadcastable<real>) ↦ AsyncOnly(y)`;
+with an untyped `y` the range is bound whole and the application is an
+`incompatible-type` error on both routes.
 
 | Input                                                      | Options                 | Today                                        | Proposal                     |
 | ---------------------------------------------------------- | ----------------------- | -------------------------------------------- | ---------------------------- |
 | `Map(AsyncOnly, [1, 2])`                                   | none                    | the view; prints `[AsyncOnly(1), AsyncOnly(2)]` | `List [6, 7]` (T1)        |
 | `Map(y ↦ y + 1, [1, 2])`                                   | none                    | the view; prints `[2, 3]`                    | `List [2, 3]` (T1)           |
-| `Take(Apply(y ↦ AsyncOnly(y), Range(1, 100000)), 2)`       | none                    | the view; prints `[AsyncOnly(1), AsyncOnly(2)]` | `List [6, 7]` (T1)        |
+| `Take(Apply((y: broadcastable<real>) ↦ AsyncOnly(y), Range(1, 100000)), 2)` | none | the view; prints `[AsyncOnly(1), AsyncOnly(2)]` | `List [6, 7]` (T1) |
 | `Map(y ↦ String(AsyncOnly(y)), [1, 2])`                    | `materialization: true` | `["AsyncOnly(1)", "AsyncOnly(2)"]`           | `["6", "7"]`                 |
 | `Take(Map(AsyncOnly, Range(1, ∞)), 3)`                     | `materialization: true` | `[6, 7, 8]`                                  | `[6, 7, 8]`, 3 calls         |
 | `FlatMap([1, 2], y ↦ [AsyncOnly(y)])`                      | `materialization: true` | `[AsyncOnly(1), AsyncOnly(2)]`, 0 calls      | `[6, 7]`, 2 calls            |
@@ -74,14 +85,23 @@ rule 7. A reader reads one element with `atAsync(collection, index, options)`.
    calls, no other positions. A view that reads its source by position on the
    synchronous route (`Reverse`, `RotateLeft`, a negative `Take`) reads it with
    `atAsync()` on the asynchronous route.
-3. **Shortcut.** `eachAsync()` asks the collection's `asyncIterator` handler
-   for an iterator. A handler can return `undefined`: then the collection is
-   read with its synchronous `each()` and `at()`, with no `await` per element.
-   A kind-C view always returns an iterator. A kind-P view returns `undefined`
-   when every source returns `undefined`. A kind-S collection has no handler.
-   A custom collection decides for itself. So a custom view with its own
-   asynchronous handler is never bypassed, and a tree with no callback view
-   costs no `await`.
+3. **Shortcut.** `eachAsync()` asks the collection for its asynchronous walk
+   (section 5). A collection can give none: then it is read with its
+   synchronous `each()` and `at()`, with no `await` per element. A kind-C view
+   gives its walk only when its callback can apply an operator that has only
+   an `evaluateAsync` handler (`appliesAsyncOnlyOperator()`,
+   `async-only-descendants.ts`; an engine that has never declared such an
+   operator answers `false` with one field read). Any other kind-C view has
+   the same elements on both routes, and its synchronous iterator keeps the
+   broadcast-chain lowering, the compiled element function and the element
+   memo. A kind-P view gives its walk when a source gives one. A kind-S
+   collection gives none. A custom collection decides for itself. So a
+   custom view with its own asynchronous handler is never bypassed, and a
+   tree with no callback that awaits costs no `await`. The test can miss an
+   operator that it cannot see (a function value that a host operator with
+   an `evaluate` handler returns, and that applies an asynchronous-only
+   operator); such a view is read synchronously, and its elements are the
+   held calls that the reader then evaluates, as before this change.
 4. **Pacing.** The deadline is the deadline of the evaluation
    (`ce._deadlineFrame` and the time limit of `evaluateAsync()`); no walk adds
    its own. The walk checks `options.signal` and the deadline before each pull
@@ -93,13 +113,18 @@ rule 7. A reader reads one element with `atAsync(collection, index, options)`.
    `eachAsync()` or `atAsync()` yields to the event loop once per slice of
    16 ms. The inner levels of a nested walk never yield on their own.
 5. **Context.** Every synchronous step of the walk (a pull from a source, the
-   start of an application, the test of a predicate result) runs inside
-   `ce.withEvaluationContext(options, …)`: the host capability registry, the
-   evaluation-context stack (the scopes of the enclosing scoped operators) and
-   the working precision of this evaluation. No module-level window
-   (`computeBroadcastCell()`, `withAmbientDeadline()`, a transient precision) is
-   open across an `await`: a step closes its window before it awaits, and the
-   next step opens it again.
+   start of an application, the test of a predicate result) runs in the
+   activation of the view (`lazy-view-context.ts`: a view keeps the activation
+   of the evaluation that made it, and is read in it, as `each()` and `at()`
+   do with `eachInLazyViewContext()` and `inLazyViewContext()`), in the
+   operation environment that `each()` opens, and with the host capability
+   registry, the working precision and the abort signal of the reader's
+   evaluation (`ce.withEvaluationContext(options, …)` around the step, by the
+   reader's driver). A callback that awaits resumes on the context stack of
+   the reader's evaluation with the activation of the view on top
+   (`lazyViewContextStack()`), so a parameter of the call that made the view
+   is read through the view, also when the view is read after that call
+   returned.
 6. **End.** When the reader stops early (a short-circuit of `Any`, the end of a
    `Take`, an abort, an error), the walk calls `return()` on every source
    iterator it opened, as the synchronous walk does.
@@ -129,43 +154,64 @@ rule 7. A reader reads one element with `atAsync(collection, index, options)`.
    from the shared count, which cannot be read across an `await`. ROADMAP
    CE-111.5 records the same limit for `IndexWhere`; its fix (a count for each
    evaluation context) fixes this case too, and is not part of this change.
+9. **No frame across a yield.** No engine-global frame (the activation of a
+   view, an evaluation context, an operation environment, a broadcast-cell
+   window, `withAmbientDeadline()`, a transient precision, a random seed, the
+   measurement of the incomplete-walk count) is open across a `yield` of the
+   shared walk (section 7, T3 (b)). The code that drives a walk opens each
+   frame around one call of `next()`, `throw()` or `return()`, and the walk
+   suspends at each `yield`, so the call returns before the driver awaits.
+   A frame is never opened inside the walk around a `yield`.
 
 ## 3. Which operators get the asynchronous iterator
 
-The census is every `iterator` handler in `src/compute-engine` (72 handlers at
-commit `ddf9650f0`). Each operator is in one kind.
+The census is every `iterator` handler in `src/compute-engine/library` and
+`collection-utils.ts`: 74 handlers at commit `2450df0c5` (72 at commit
+`ddf9650f0`). Each operator is in one kind. With T3 (b), the iterator of an
+operator becomes one generator, shared by the synchronous iterator and the
+asynchronous walk (section 5): the operator does not get a second iterator.
 
-- **Kind C, views that apply a callback per element.** `Map`, `Filter`, `Scan`,
-  `TakeWhile`, `DropWhile`, `FlatMap`, `Tabulate`, `Fill`, `ChunkBy`, `Iterate`,
-  `FixedPoint`, `Comprehension`. Each gets an `asyncIterator` handler. `Map`,
-  `Tabulate` and `Fill` also get `atAsync` (one application at the position,
-  as their synchronous `at`), and `Filter` gets `containsAsync` (the source
-  membership is read synchronously, then the predicate is applied to the
-  target only, as the synchronous `contains`). Every other synchronous facet of
-  a kind-C view that applies the callback at chosen positions only gets the
-  same kind of twin; the implementation lists them.
+- **Kind C, views that apply a callback per element.** `Map` (and so the lazy
+  `Apply` and every lazy broadcast, which are `Map` views:
+  `lazyBroadcastMap()`, `collection-utils.ts`), `Filter`, `Scan`,
+  `TakeWhile`, `DropWhile`, `FlatMap`, `Tabulate`, `Fill`, `ChunkBy`,
+  `Iterate`, `FixedPoint`, the comprehension
+  (`comprehensionCollectionHandlers()`, `control-structures.ts`). `Map`,
+  `Tabulate` and `Fill` also share their `at` (one application at the
+  position), and `Filter` its `contains` (the source membership is read
+  synchronously, then the predicate is applied to the target only). Every
+  other synchronous facet of a kind-C view that applies the callback at
+  chosen positions only is shared the same way; the implementation lists
+  them.
 - **Kind P, views over one or more sources, with no callback.** `Take`, `Drop`,
   `Rest`, `Most`, `Slice`, `Reverse`, `RotateLeft`, `RotateRight`, `DeleteAt`,
   `Insert`, `ReplaceAt`, `Append`, `Join`, `ListJoin`, `DictionaryFrom`, `Zip`,
   `Cycle`, `Repeat`, `Dedup`, `Differences`, `Partition`, `SlidingWindow`, the
-  restricted view of `When` (`whenCollectionHandlers()`), `Union`,
-  `Intersection`, `SetMinus`, `SymmetricDifference`, `Complement`,
-  `CartesianProduct`, `PowerSet`, `Permutations`, `Combinations`. Each gets an
-  `asyncIterator`, and each that reads a source by position gets `atAsync`. Both
-  are used only when the source tree holds a kind-C view (rule 3).
+  restricted view of `When` (`restrictionCollectionHandlers()`,
+  `control-structures.ts`), `Union`, `Intersection`, `SetMinus`,
+  `SymmetricDifference`, `Complement`, `CartesianProduct`, `PowerSet`,
+  `Permutations`, `Combinations`. Each shares its iterator, and each that
+  reads a source by position shares its `at`. The walk is used only when the
+  source tree holds a kind-C view that gives one (rule 3).
 - **Kind S, sources.** `List`, `Tuple`, `Set` literals, `Range`, `Interval`,
   `Linspace`, the number sets (`Integers`, `Primes`, `RealNumbers` and the
-  others in `library/sets.ts`), `QuotientRing`, `EmptySet`, strings,
-  dictionaries. They keep the synchronous `each()`. A symbol whose value is a
-  collection (`defaultCollectionHandlers()`) reads that value with
-  `eachAsync()`.
+  others in `library/sets.ts`, `MatrixSpace`, `VectorSpace`), `QuotientRing`,
+  `EmptySet`, strings, dictionaries. They keep the synchronous `each()`. A
+  symbol whose value is a collection (`defaultCollectionHandlers()`) reads
+  that value with `eachAsync()`.
 
-Shared iterator code: `refusingUnindexedSource()` (18 kind-P and kind-C
-operators), `windowedCollectionOps()` and `JOIN_COLLECTION_HANDLERS` each get
-one asynchronous form, so their operators do not each need their own.
+Shared iterator code: `refusingUnindexedSource()`, `windowedCollectionOps()`
+(and `stringAwareWindowedCollectionOps()`) and `JOIN_COLLECTION_HANDLERS` each
+become one shared generator, so their operators do not each need their own.
 
-The asynchronous twins (T3) share their pure helpers (position and count
-arithmetic, deduplication keys) with the synchronous iterators.
+Readers of section 4, item 4 that have an `evaluateAsync` handler at commit
+`2450df0c5` (in `library/collections.ts`): `All`, `Any`, `ArgMax`, `ArgMin`,
+`ChunkBy`, `CountIf`, `Dedup`, `DictionaryFrom`, `Find`, `FlatMap`, `GroupBy`,
+`IndexWhere`, `List`, `MaxBy`, `MinBy`, `Ordering`, `Partition`, `Position`,
+`Reduce`, `Set`, `Sort`, `TakeWhile`; `Sum` and `Product` in `arithmetic.ts`.
+Their walks are generators driven by `runWalkAsync()` (`collections.ts`), which
+already await their callbacks (`applyCallback()`, CE-111.3); each reads its
+source with `each()`, which becomes a read of the source's walk (section 4).
 
 ## 4. Which readers use it
 
@@ -235,7 +281,40 @@ arithmetic, deduplication keys) with the synchronous iterators.
 
 ## 5. The asynchronous handlers
 
-Three optional collection handlers are added to the public types (T2 (a)):
+**The walk protocol (internal).** A collection gives its asynchronous walk
+through two internal collection handlers (`types-definitions.ts`, marked
+`@internal`; `boxed-expression/element-steps.ts`):
+
+- `walkSteps?: (collection, route) => Iterator<Expression |
+  PromiseLike<unknown>, undefined, unknown> | undefined`: each step yields an
+  element, or the promise of a callback applied with the options `route`
+  (`awaitStatements`, the abort signal, the registry, the context stack and
+  the precision window of the reader's evaluation). The driver awaits the
+  promise and hands its settled value back with `next(value)`, or throws its
+  rejection into the walk with `throw(error)`.
+- `atSteps?: (collection, index, route) => Generator<PromiseLike<unknown>,
+  Expression | undefined, unknown> | undefined`: the element at a positive
+  position, as a computation that yields the promise of each callback.
+
+The operator's iterator is one generator over a route: with no route it
+applies its callbacks with no options and never yields a promise, and the
+synchronous iterator is that generator driven by `next()`; with a route it is
+the walk. A reader reads a source as a step of its own walk with
+`yield* pullElement(eachSteps(source, route))` and
+`yield* atSteps(source, index, route)` (`boxed-function.ts`), which fall back
+to `each()` and `at()` when the source gives no walk. A reader driven by
+`runAsync()` (`runWalkAsync()`) yields each promise to its driver, which
+already awaits a thenable (rule 4); the materialization driver
+(`runMaterializationAsync()`) awaits it the same way. `BoxedFunction` opens
+the frames of rule 5 around each step (`_eachSteps()`, `_atSteps()`).
+
+**The public handlers (T2 (a)).** `asyncIterator`, `atAsync` and
+`containsAsync` stay the public, optional handlers of a host collection, with
+the types of revision 3 below. They are added in the stage of the custom
+collections (section 9): `eachAsync()` adapts an `asyncIterator` to the walk
+protocol by yielding the promise of each `next()`. A host collection does not
+get `walkSteps` or `atSteps` (`withHostCollectionHandlers()` copies only the
+names it lists).
 
 - `asyncIterator?: (collection: Expression, options: EvaluateHandlerOptions) =>
   AsyncIterator<Expression, undefined> | undefined` in
@@ -247,21 +326,21 @@ Three optional collection handlers are added to the public types (T2 (a)):
   EvaluateHandlerOptions) => Promise<Expression | undefined>` in the indexed
   collection handlers.
 
-A collection with no `asyncIterator` is read with its synchronous `each()` on
-the asynchronous route, as today; a collection with no `atAsync` or
+A collection with no walk is read with its synchronous `each()` on the
+asynchronous route, as today; a collection with no `atSteps`/`atAsync` or
 `containsAsync` is read with `eachAsync()` up to the index or the match.
 
 A host collection handler is wrapped so that the memos do not keep a result
 that depends on host code that does not state its purity
 (`withHostCollectionHandlers()`, `COLLECTION_HANDLER_NAMES`,
 `shared-evaluation-memo.ts`; rule in `host-handler-changes.ts`). The three
-handlers are added to that list. Their wrapper counts the call from its start
-to the end of the promise that it returns (and, for an iterator, of each
+public handlers are added to that list. Their wrapper counts the call from its
+start to the end of the promise that it returns (and, for an iterator, of each
 `next()`, `return()` and `throw()`), as the host `evaluateAsync` call is
-counted with `Promise.resolve(answer).finally(…)` in `boxed-function.ts`. Their documentation in `types-definitions.ts`
-states rules 1, 2 and 5 as the contract of a handler. `eachAsync()` and
-`atAsync()` are internal functions; a user reads a collection on the
-asynchronous route through `evaluateAsync()`.
+counted with `Promise.resolve(answer).finally(…)` in `boxed-function.ts`. Their
+documentation in `types-definitions.ts` states rules 1, 2 and 5 as the contract
+of a handler. `eachAsync()` and `atAsync()` are internal functions; a user
+reads a collection on the asynchronous route through `evaluateAsync()`.
 
 ## 6. Hard cases
 
@@ -273,11 +352,10 @@ asynchronous route through `evaluateAsync()`.
   synchronous run cannot be checked afterwards: `String(AsyncOnly(1))` gives a
   string with no held call left. A test before the run is not sound either:
   the compiler reads custom `compile` handlers of operators that have no
-  `evaluate` handler (`compiler-core.ts`). Cost: a numeric `Map` under
-  `evaluateAsync()` is interpreted, not compiled. A sound test that keeps the
-  compiled route (for example, every operator in the callback, and in the body
-  of every function it calls, has an `evaluate` handler) is a separate task,
-  done when the user asks for it.
+  `evaluate` handler (`compiler-core.ts`). This applies to a view that gives
+  its walk; rule 3 gives none for a view whose callback cannot apply an
+  asynchronous-only operator, so a numeric `Map` under `evaluateAsync()` keeps
+  the compiled route.
 - **`Take` of an infinite source.** `Take(Map(AsyncOnly, Range(1, ∞)), 3)`
   pulls three elements of the `Map`, calls `return()` on it, and never computes
   a fourth element (rule 2). `TakeWhile` stops at the first awaited `False`.
@@ -299,7 +377,18 @@ asynchronous route through `evaluateAsync()`.
   does this for a synchronous generator driven by `runAsync()`; the
   asynchronous iterator calls `withEvaluationContext()` around each of its
   synchronous steps.
-- **The element memo (T4 (a)).** A kind-C view keeps the elements of a complete
+- **The element memo (T4 (a), reconsidered for T3 (b)).** With one shared
+  generator, the asynchronous walk still needs its own memo, for the reason
+  of revision 3: its elements can differ from those of the synchronous walk,
+  so the synchronous memo cannot serve it. Rule 3 makes the case narrow: the
+  walk runs only for a view whose callback can apply an asynchronous-only
+  operator, and the memo matters only for such a view that also draws
+  (`Map(u ↦ Random() + AsyncPure(u), [1, 2])`). Until its stage (section 9),
+  the asynchronous walk neither reads nor fills a memo, so two complete
+  asynchronous walks of such a view draw twice; a view with no
+  asynchronous-only operator keeps the synchronous memo on both routes. The
+  design below is unchanged.
+  A kind-C view keeps the elements of a complete
   synchronous walk (`elementMemo`, `collection-element-memo.ts`), and
   `docs/RANDOMNESS-MODEL.md` ("One instance, one draw set") makes two complete
   walks of one impure view give the same draws. The asynchronous walk keeps a
@@ -371,9 +460,17 @@ asynchronous route through `evaluateAsync()`.
 - **T2 (a).** `asyncIterator`, `atAsync` and `containsAsync` are public,
   optional handlers (section 5). The user chose (a) for `asyncIterator`; the
   other two were added after that choice, by the review, and follow it.
-- **T3 (a).** An asynchronous twin of each iterator (section 3); the
-  synchronous iterators do not change.
-- **T4 (a).** The asynchronous walk keeps its own element memo (section 6).
+- **T3 (b)** (user decision 2026-12-08, replaces (a)). Each iterator is one
+  generator, shared by a synchronous driver and an asynchronous driver
+  (section 5), as `runWalk()`/`runWalkAsync()` and `reduceEvaluate` already
+  do; (a), an asynchronous twin of each iterator, was dropped because since
+  revision 3 the iterators had grown many rules (the broadcast-chain
+  lowering, walk-invariant values, broadcast origins, absence markers,
+  activations) that a twin would have to repeat and keep in step. The
+  synchronous cost of the shared generator is measured at each stage
+  (section 9).
+- **T4 (a).** The asynchronous walk keeps its own element memo (section 6;
+  kept under T3 (b), last stage).
 - **T5, the recommendation.** The positional and count readers as in section 4,
   item 5.
 
@@ -391,21 +488,56 @@ asynchronous route through `evaluateAsync()`.
 
 ## 9. Order of work
 
-The CE-111.3 work (the awaited callbacks of the eager walk readers; the
-ROADMAP entry is removed because it is fixed) is committed in `07b9f66fa4253abc92e8ab941a04a9edd0970800` ("Eager collection
-operators await their callback under evaluateAsync()"). This change replaces
-the `each()` reads of those readers. Check at the start which readers of
-section 4, item 4 have an `evaluateAsync` handler at that commit; a reader
-that still has none gets one in step 4.
+The CE-111.3 work (the awaited callbacks of the eager walk readers) is
+committed in `07b9f66fa4253abc92e8ab941a04a9edd0970800`. Each stage is a change
+of its own, with its tests, and the synchronous results of its operators do
+not change.
 
-Steps, each with its tests: (1) `eachAsync()`, `atAsync()`, the handler types
-and the kind-C iterators; (2) materialization and its checks (section 4,
-items 1 to 3) and T1; (3) the kind-P iterators; (4) the walk, positional and
-other readers (items 4 to 6); (5) the element memo.
+1. **`Map` only, with a measurement gate.** The walk protocol (section 5,
+   internal handlers, `eachSteps()`, `atSteps()`, `pullElement()`), the
+   `Map` iterator and its `at` as shared generators, and the reader that
+   materializes a result with the `materialization` option
+   (`materializeAsync()` and `materializeLazyResultAsync()`, section 4, item
+   1, the head from the walk and the tail from `atSteps`). Gate: the
+   synchronous cost of a lazy `Map` read (`Sum(Map(x ↦ x^2 + 1, Range(1,
+   10^5)))`, a drain of `each()`, a prefix of an infinite `Map`, repeated
+   `at()`, a lowered broadcast spine), base commit against the change, several
+   runs; the user decides whether the later stages go on, or need a direct
+   synchronous call path. Measured for stage 1 at base
+   `2450df0c50b837cfe914b1dd790412c078595cd9` against the change, same
+   machine, six alternating process pairs of nine repetitions (median of the
+   per-process medians): `Sum(Map(x ↦ x^2+1, Range(1, 10^5)))` 31.0 against
+   31.1 ms (+0.3%); a drain of `each()` of that `Map` 70.1 against 70.5 ms
+   (+0.5%); a drain of `Take(Map(…, Range(1, ∞)), 1000)` 21.0 against 21.4 ms
+   (+2.0%); 2,000 `at(k)` reads on new views 729.9 against 730.5 ms (+0.1%);
+   the lowered spine `Range(1, 10^5)^2 + 1`, ten pairs of fifteen
+   repetitions, 121.6 against 118.7 ms (−2.4%; a first run of six pairs gave
+   +4.5%, within its spread). No direct synchronous call path is needed on
+   these numbers.
+2. **`Filter`, `Tabulate` (and so every lazy `Apply`), T1, the checks before
+   the element loop.** The shared generators of `Filter` (with `contains`)
+   and `Tabulate` (with `at`); T1 for the final result (section 7); the
+   facets of section 4, item 2 over the walk (one buffered walk, as
+   `RepeatableWalk`). Open from stage 1: the result of a user-function call
+   under `evaluateAsync({ materialization: true })`
+   (`g(10)` with `g := k ↦ Map(y ↦ AsyncOnly(y + k), [1, 2])` gives
+   `[AsyncOnly(11), AsyncOnly(12)]`, as before stage 1, while the view that
+   `g(10)` returns, read later, gives `[16, 17]`).
+3. **The other kind-C views**, one kind at a time (`Scan`, `TakeWhile`,
+   `DropWhile`, `FlatMap` with its eager branch, `Fill`, `ChunkBy`,
+   `Iterate`, `FixedPoint`, the comprehension).
+4. **The kind-P views** (section 3), through the shared code first.
+5. **The walk, positional and other readers** (section 4, items 4 to 6),
+   and the public handlers of T2 for host collections (section 5).
+6. **The element memo** of the asynchronous walk (T4).
 
 ## 10. Definition of done
 
-- A new `test/compute-engine/lazy-collection-evaluate-async.test.ts` with: each
+Each stage adds its cases to
+`test/compute-engine/concurrency/lazy-collection-evaluate-async.test.ts`
+(stage 1 created it). For the whole change:
+
+- That test file with: each
   row of the table of section 1; one test per kind-C and kind-P operator over a
   kind-C source; for `Take` of an infinite `Map`, for `Length(Map(…))` and for
   `Take(Reverse(Map(…)), 1)`, the count of callback calls (3, 0 and 1); an abort

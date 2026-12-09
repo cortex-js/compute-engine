@@ -653,12 +653,20 @@ import {
   isPureEffectSet,
 } from '../../common/type/effects.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
+import type { ApplyOptions } from '../function-utils.js';
+import {
+  pullElement,
+  steppedCall,
+  steppedWalk,
+  type ElementSteps,
+} from './element-steps.js';
 import { noteConstantAssignmentSite } from '../constant-assignment-error.js';
 import {
   CancellationError,
   chargeAllocation,
   checkDeadline,
   checkDeadlineEvery,
+  isThenable,
 } from '../../common/interruptible.js';
 import {
   applyPoleOverride,
@@ -8381,6 +8389,56 @@ export class BoxedFunction
     return eachInLazyViewContext(this, () => this._eachInReadingContext());
   }
 
+  /**
+   * The asynchronous walk of this collection (`walkSteps` of its collection
+   * handlers, see `element-steps.ts`), or `undefined` when it is read with
+   * `each()` on the asynchronous route too. `route` holds the options with
+   * which a callback is applied (`awaitStatements`, the abort signal, the
+   * registry, the context stack and the precision window of the
+   * evaluation).
+   *
+   * Each step runs as a step of `each()` does: in the operation environment
+   * that `each()` opens, and in the activation of the view
+   * (`lazy-view-context.ts`). A callback that awaits resumes on the context
+   * stack of the evaluation with that activation on top. The walk neither
+   * reads nor fills the element memo: its elements can differ from those
+   * of the synchronous walk (`AsyncOnly(1)` against `6`).
+   *
+   * @internal
+   */
+  _eachSteps(route: ApplyOptions): ElementSteps | undefined {
+    const handler = this.operatorDefinition?.collection?.walkSteps;
+    if (handler === undefined || this._optedOutOfCollection) return undefined;
+    if (viewOverDrawnSource(this, rebuildWithSameBinding) !== undefined)
+      return undefined;
+    const ce = this.engine;
+    let operation: (<T>(fn: () => T) => T) | undefined;
+    if (ce._opensOperation(false)) {
+      const env = UnitEnvironment.forOperation(this, ce.context?.lexicalScope);
+      const state = ce._boxingState;
+      operation = (fn) => state.withOperation(env, fn);
+    }
+    const step = <T>(fn: () => T): T =>
+      operation === undefined
+        ? inLazyViewContext(this, fn)
+        : operation(() => inLazyViewContext(this, fn));
+    const stack = lazyViewContextStack(
+      this,
+      route._contextStack ?? ce._evalContextStack
+    );
+    const viewRoute =
+      stack === undefined ? route : { ...route, _contextStack: stack };
+    const inner = step(() => handler(this, viewRoute));
+    if (inner === undefined) return undefined;
+    let i = 0;
+    return steppedWalk(inner, step, (element) => {
+      // An enumeration can be unbounded: respect the deadline of the
+      // evaluation, as `each()` does.
+      if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+      return element;
+    });
+  }
+
   private _eachInReadingContext(): Generator<Expression> {
     // An operator that opted out of being a collection for THIS instance has
     // inert handlers: enumerate nothing rather than iterate a scalar.
@@ -8517,6 +8575,57 @@ export class BoxedFunction
       return elementMemoRecordingStream(this, source, walkBaseline);
 
     return source as Generator<Expression>;
+  }
+
+  /**
+   * The element at the 1-based position `index` on the asynchronous route
+   * (`atSteps` of the collection handlers, see `element-steps.ts`), as a
+   * computation that yields the promise of each callback, or `undefined`
+   * when the element is read with `at()` on that route too: no `atSteps`
+   * handler, or a position that is not a positive integer (a negative
+   * position is converted by `at()`). Each step runs as `at()` runs: in the
+   * operation environment and in the activation of the view. As `at()`,
+   * the element is not known (`undefined`) when a step met a collection
+   * whose elements are not known (`unlessWalkMissedElements()`); the count
+   * of such walks is read around each synchronous step only. The element
+   * memo is not read or filled (see `_eachSteps`).
+   *
+   * @internal
+   */
+  _atSteps(
+    index: number,
+    route: ApplyOptions
+  ):
+    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
+    | undefined {
+    const handler = this.operatorDefinition?.collection?.atSteps;
+    if (handler === undefined || this._optedOutOfCollection) return undefined;
+    if (!Number.isInteger(index) || index < 1) return undefined;
+    const ce = this.engine;
+    const opens = ce._opensOperation(false);
+    let missed = false;
+    const step = <T>(fn: () => T): T => {
+      const before = incompleteWalkCount();
+      try {
+        return opens
+          ? ce._withOperation(this, () => inLazyViewContext(this, fn))
+          : inLazyViewContext(this, fn);
+      } finally {
+        if (incompleteWalkCount() !== before) missed = true;
+      }
+    };
+    const stack = lazyViewContextStack(
+      this,
+      route._contextStack ?? ce._evalContextStack
+    );
+    const viewRoute =
+      stack === undefined ? route : { ...route, _contextStack: stack };
+    const inner = step(() => handler(this, index, viewRoute));
+    if (inner === undefined) return undefined;
+    return (function* () {
+      const value = yield* steppedCall(inner, step);
+      return missed ? undefined : value;
+    })();
   }
 
   /** A lazy collection is read in the activation it was made in
@@ -24890,7 +24999,12 @@ function materializeLazyResultAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     result.engine,
-    lazyResultSteps(result, options, elementsMaterialized),
+    lazyResultSteps(
+      result,
+      options,
+      elementsMaterialized,
+      asyncWalkRoute(options)
+    ),
     options,
     failure
   ).then((value) => unlessWalkFailed(result, value, failure));
@@ -24924,7 +25038,8 @@ function handlerMaterializedElements(
 function* lazyResultSteps(
   result: Expression,
   options: Partial<EvaluateOptions> | undefined,
-  elementsMaterialized: boolean
+  elementsMaterialized: boolean,
+  route?: ApplyOptions
 ): MaterializationSteps {
   if (!(result instanceof BoxedFunction)) return result;
   // A container LITERAL's elements are part of the result, so the option
@@ -24961,7 +25076,7 @@ function* lazyResultSteps(
   if (h === 'Which' || h === 'If') return result;
   const def = result.operatorDefinition;
   if (def === undefined) return result;
-  return yield* materializationSteps(result, def, options);
+  return yield* materializationSteps(result, def, options, route);
 }
 
 /**  Eagerly evaluate xs by iterating over its elements.
@@ -25046,6 +25161,125 @@ function unlessWalkFailed(
 }
 
 /**
+ * The asynchronous walk of `expr` with the options of an asynchronous
+ * evaluation `route` (`BoxedFunction._eachSteps()`), or its synchronous
+ * `each()` when it has none or `route` is `undefined`. A reader that walks a
+ * source as a step of its own walk reads it with this
+ * (`element-steps.ts`).
+ */
+export function eachSteps(
+  expr: Expression,
+  route: ApplyOptions | undefined
+): ElementSteps {
+  if (route === undefined || !(expr instanceof BoxedFunction))
+    return expr.each();
+  return expr._eachSteps(route) ?? expr.each();
+}
+
+/**
+ * The element of `expr` at the position `index`, as a step of a walk that
+ * reads it: `const x = yield* atSteps(expr, index, route)`. On the
+ * asynchronous route (`route` given), a view with an `atSteps` handler
+ * yields the promise of each callback (`BoxedFunction._atSteps()`); any
+ * other read is `expr.at(index)`.
+ */
+export function* atSteps(
+  expr: Expression,
+  index: number,
+  route: ApplyOptions | undefined
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  const steps =
+    route !== undefined && expr instanceof BoxedFunction
+      ? expr._atSteps(index, route)
+      : undefined;
+  if (steps === undefined) return expr.at(index);
+  return yield* steps;
+}
+
+/**
+ * The options with which an asynchronous walk applies a callback, from the
+ * options of the asynchronous evaluation that reads it: the abort signal,
+ * the registry, the context stack and the precision window, and
+ * `awaitStatements`. `numericApproximation` is not passed, as the
+ * synchronous iterator applies the callback with no options: the reader
+ * evaluates each element with its options afterwards.
+ */
+function asyncWalkRoute(
+  options: Partial<EvaluateOptions> | undefined
+): ApplyOptions {
+  return {
+    signal: options?.signal,
+    _effects: options?._effects,
+    _contextStack: options?._contextStack,
+    _precisionWindow: options?._precisionWindow,
+    awaitStatements: true,
+  };
+}
+
+/**
+ * The head of a materialization read from the asynchronous walk `stepped`
+ * of `expr` (`materializationSteps`, the branch that reads only a head):
+ * at most `last` elements, each yielded to be evaluated, then the
+ * `ContinuationPlaceholder` when the walk goes on. `undefined` when the
+ * lazy form stays (a full materialization past `last`, a walk that missed
+ * elements), and an expression when the walk gives up on an element that a
+ * keyed merge cannot take, as on the synchronous walk. The count of
+ * incomplete walks is read around each synchronous step only, never across
+ * an `await` (`incomplete-walks.ts`).
+ */
+function* steppedHeadSteps(
+  expr: BoxedFunction,
+  stepped: ElementSteps,
+  last: number,
+  full: boolean
+): Generator<
+  Expression | PromiseLike<unknown>,
+  Expression[] | Expression | undefined,
+  Expression
+> {
+  const xs: Expression[] = [];
+  let missed = false;
+  const step = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) missed = true;
+    }
+  };
+  try {
+    for (;;) {
+      const r = yield* pullElement(stepped, step);
+      if (r.done) break;
+      if (xs.length === last) {
+        if (full) return undefined;
+        xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+        break;
+      }
+      xs.push(yield r.value);
+    }
+  } catch (e) {
+    // As on the synchronous walk of `materializationSteps`.
+    if (
+      !(e instanceof CancellationError) ||
+      e.cause !== 'iteration-limit-exceeded'
+    )
+      throw e;
+    if (isExpression(e.value))
+      return expr.engine.typeError(
+        parseType('tuple<string, any>'),
+        e.value.type,
+        e.value
+      );
+    xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+  } finally {
+    step(() => stepped.return?.(undefined));
+  }
+  if (missed) return undefined;
+  return xs;
+}
+
+/**
  * The asynchronous twin of `materialize()`: each element is evaluated with
  * `evaluateAsync()`. The synchronous iterator of a view cannot run an
  * operator that has only an `evaluateAsync` handler: the elements of
@@ -25061,7 +25295,7 @@ function materializeAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     expr.engine,
-    materializationSteps(expr, def, options),
+    materializationSteps(expr, def, options, asyncWalkRoute(options)),
     options,
     failure
   ).then((value) => unlessWalkFailed(expr, value, failure));
@@ -25077,7 +25311,7 @@ function materializeAsync(
  * the walk handles it as it handles an error of its own iterator.
  */
 type MaterializationSteps<R = Expression> = Generator<
-  Expression,
+  Expression | PromiseLike<unknown>,
   R,
   Expression
 >;
@@ -25098,7 +25332,9 @@ function runMaterialization<R>(
   while (!step.done) {
     let value: Expression;
     try {
-      value = step.value.evaluate(options);
+      // The synchronous route reads no asynchronous walk, so a step is
+      // always an element.
+      value = (step.value as Expression).evaluate(options);
     } catch (e) {
       step = measureWalkFailure(failure, () => steps.throw(e));
       continue;
@@ -25127,7 +25363,22 @@ async function runMaterializationAsync<R>(
   while (!step.done) {
     let value: Expression;
     try {
-      value = await step.value.evaluateAsync(options);
+      // A promise is the pending callback of an asynchronous walk
+      // (`element-steps.ts`): its settled value goes back to the walk.
+      // Anything else is an element to evaluate.
+      const pending = step.value;
+      if (isThenable(pending)) {
+        value = (await pending) as Expression;
+        // Cancellation is cooperative: a host handler that awaits its own
+        // promise is not interrupted, so the signal is checked when the
+        // promise settles, before the walk gives the element. The error is
+        // thrown into the walk, which closes its sources.
+        const signal = options?.signal;
+        if (signal?.aborted)
+          throw new CancellationError({
+            cause: (signal as { reason?: unknown }).reason,
+          });
+      } else value = await pending.evaluateAsync(options);
     } catch (e) {
       step = measureWalkFailure(failure, () =>
         ce.withEvaluationContext(options, () => steps.throw(e))
@@ -25476,7 +25727,8 @@ function walkDecidesEmptiness(expr: Expression): RepeatableWalk | undefined {
 function* materializationSteps(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  options?: Partial<EvaluateOptions>
+  options?: Partial<EvaluateOptions>,
+  route?: ApplyOptions
 ): MaterializationSteps {
   // A view whose only errors sit in the cells of a `List` or `Set` literal
   // is materialized like a valid one: each element it gives is a value,
@@ -25493,7 +25745,7 @@ function* materializationSteps(
   const listedView = viewOverListedSource(expr);
   if (listedView === null) return expr;
   if (listedView instanceof BoxedFunction)
-    return yield* materializationSteps(listedView, def, options);
+    return yield* materializationSteps(listedView, def, options, route);
 
   // Emptiness indeterminate (e.g. Range(1, n) with a symbolic bound): the
   // collection cannot be enumerated, so fabricating a literal would collapse
@@ -25626,65 +25878,78 @@ function* materializationSteps(
         typeof materialization === 'number'
           ? materialization
           : materialization[0];
+      // On the asynchronous route, a view with an asynchronous walk is read
+      // with it (`steppedHeadSteps`), when no walk was started above.
+      const stepped =
+        walk === undefined && route !== undefined
+          ? expr._eachSteps(route)
+          : undefined;
+      if (stepped !== undefined) {
+        const head = yield* steppedHeadSteps(expr, stepped, last, full);
+        if (!Array.isArray(head)) return head ?? expr;
+        xs.push(...head);
+      }
       // The walk is a `RepeatableWalk` also when no walk was started above,
       // so that a walk that missed elements is detected below.
-      walk ??= RepeatableWalk.of(expr);
-      const iter = walk.walk();
-      try {
-        for (const x of iter) {
-          if (xs.length === last) {
-            // A full materialization that reaches the size cap leaves the
-            // collection lazy rather than returning a truncated list.
-            if (full) return expr;
-            // Reaching another element with the head already full means the
-            // collection continues past the preview, so mark the tail. `x`
-            // ITSELF is that element — testing `iter.next()` instead asked
-            // about the element AFTER `x`, so a collection of exactly
-            // `last + 1` elements dropped its final one and reported no
-            // continuation at all (a 6-element lazy set previewed as 5
-            // elements with no `...`).
-            xs.push(expr.engine.symbol('ContinuationPlaceholder'));
-            break;
+      else {
+        walk ??= RepeatableWalk.of(expr);
+        const iter = walk.walk();
+        try {
+          for (const x of iter) {
+            if (xs.length === last) {
+              // A full materialization that reaches the size cap leaves the
+              // collection lazy rather than returning a truncated list.
+              if (full) return expr;
+              // Reaching another element with the head already full means the
+              // collection continues past the preview, so mark the tail. `x`
+              // ITSELF is that element — testing `iter.next()` instead asked
+              // about the element AFTER `x`, so a collection of exactly
+              // `last + 1` elements dropped its final one and reported no
+              // continuation at all (a 6-element lazy set previewed as 5
+              // elements with no `...`).
+              xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+              break;
+            }
+            xs.push(yield x);
           }
-          xs.push(yield x);
+        } catch (e) {
+          // A deduplicating enumeration gives up on an unbroken run of
+          // duplicates (`Join(Set(1), Repeat(1))`, `Map(x -> 1, Integers)`) by
+          // throwing `iteration-limit-exceeded`. A walk that cannot get past
+          // such a run IS a continuation, which is exactly what the placeholder
+          // means, so the preview ends with `...` rather than propagating the
+          // cancellation. Letting it escape made `evaluate()` THROW and
+          // `toString()` render an error string for expressions that had
+          // previewed fine — and reaching this walk at all is new, because the
+          // explicit `isEmpty`/`isFinite` handlers these operators now declare
+          // stopped `materialize()` bailing early on an undefined emptiness.
+          // Any other cancellation (deadline/timeout) still propagates.
+          if (
+            !(e instanceof CancellationError) ||
+            e.cause !== 'iteration-limit-exceeded'
+          )
+            throw e;
+          // A keyed merge (a `Join` or `Append` that adopts the dictionary kind
+          // of an operand) gives up on an element that is not a key-value
+          // entry, and attaches that element as the error's `value`
+          // (`keyedMergeIterator`, `library/collections.ts`). That is not a
+          // continuation: the collection cannot be formed at all. Answer a
+          // type error that names the element. A placeholder here made the
+          // `Dictionary` built below report the internal
+          // `ContinuationPlaceholder` symbol as the offending entry.
+          if (isExpression(e.value))
+            return expr.engine.typeError(
+              parseType('tuple<string, any>'),
+              e.value.type,
+              e.value
+            );
+          xs.push(expr.engine.symbol('ContinuationPlaceholder'));
         }
-      } catch (e) {
-        // A deduplicating enumeration gives up on an unbroken run of
-        // duplicates (`Join(Set(1), Repeat(1))`, `Map(x -> 1, Integers)`) by
-        // throwing `iteration-limit-exceeded`. A walk that cannot get past
-        // such a run IS a continuation, which is exactly what the placeholder
-        // means, so the preview ends with `...` rather than propagating the
-        // cancellation. Letting it escape made `evaluate()` THROW and
-        // `toString()` render an error string for expressions that had
-        // previewed fine — and reaching this walk at all is new, because the
-        // explicit `isEmpty`/`isFinite` handlers these operators now declare
-        // stopped `materialize()` bailing early on an undefined emptiness.
-        // Any other cancellation (deadline/timeout) still propagates.
-        if (
-          !(e instanceof CancellationError) ||
-          e.cause !== 'iteration-limit-exceeded'
-        )
-          throw e;
-        // A keyed merge (a `Join` or `Append` that adopts the dictionary kind
-        // of an operand) gives up on an element that is not a key-value
-        // entry, and attaches that element as the error's `value`
-        // (`keyedMergeIterator`, `library/collections.ts`). That is not a
-        // continuation: the collection cannot be formed at all. Answer a
-        // type error that names the element. A placeholder here made the
-        // `Dictionary` built below report the internal
-        // `ContinuationPlaceholder` symbol as the offending entry.
-        if (isExpression(e.value))
-          return expr.engine.typeError(
-            parseType('tuple<string, any>'),
-            e.value.type,
-            e.value
-          );
-        xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+        // A walk that missed elements gives the wrong elements: the
+        // `FlatMap` of a callback that returns `Join([x], v)` for a valueless
+        // `v` listed `[1, 2]` for the elements of `v` too. Keep the lazy form.
+        if (walk.incomplete) return expr;
       }
-      // A walk that missed elements gives the wrong elements: the
-      // `FlatMap` of a callback that returns `Join([x], v)` for a valueless
-      // `v` listed `[1, 2]` for the elements of `v` too. Keep the lazy form.
-      if (walk.incomplete) return expr;
     } else {
       //
       // We are indexed and finite, so we can materialize the head and tail
@@ -25699,11 +25964,29 @@ function* materializationSteps(
 
       // Materialize the head
       let i = 1;
-      const iter = walk?.walk() ?? expr.each();
-      for (const x of iter) {
-        xs.push(yield x);
-        i += 1;
-        if (i > headSize) break;
+      const stepped =
+        walk === undefined && route !== undefined
+          ? expr._eachSteps(route)
+          : undefined;
+      if (stepped !== undefined) {
+        try {
+          for (;;) {
+            const r = yield* pullElement(stepped);
+            if (r.done) break;
+            xs.push(yield r.value);
+            i += 1;
+            if (i > headSize) break;
+          }
+        } finally {
+          stepped.return?.(undefined);
+        }
+      } else {
+        const iter = walk?.walk() ?? expr.each();
+        for (const x of iter) {
+          xs.push(yield x);
+          i += 1;
+          if (i > headSize) break;
+        }
       }
 
       // Nothing enumerable despite claiming elements (e.g. Linspace with a
@@ -25728,7 +26011,10 @@ function* materializationSteps(
 
         i = tailStartIndex;
         while (i <= count) {
-          const x = expr.at(i);
+          // On the asynchronous route, a view with an asynchronous read by
+          // position awaits its callback (`atSteps`).
+          const x =
+            route === undefined ? expr.at(i) : yield* atSteps(expr, i, route);
           if (!x) break;
           xs.push(yield x);
           i += 1;

@@ -27,6 +27,23 @@
   for the characters to strip of `Trim`, `TrimStart` and `TrimEnd`:
   `Trim("xax", ["x", 1])` is an error. An element that may still be text, such
   as a symbol with no value, leaves the call unevaluated.
+- **`evaluateAsync()` awaits the elements of a `Map` whose function or source
+  applies an operator that has only an `evaluateAsync` handler** (CE-111.4,
+  stage 1). With
+  `AsyncOnly` such an operator that returns `x + 5`,
+  `Map(y ↦ String(AsyncOnly(y)), [1, 2]).evaluateAsync({ materialization: true })`
+  gave `["AsyncOnly(1)", "AsyncOnly(2)"]`: each element was computed
+  synchronously, and only evaluated again afterwards. It now gives
+  `["6", "7"]`. A `Map` that applies no such operator, in its function or
+  its source, is read as before, with its compiled path and its element memo. Still computed
+  synchronously, until later stages of CE-111.4: the elements of `Filter`,
+  `Tabulate` and the other lazy views; a `Map` read through another view, such
+  as `Take` (so `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)),
+  Range(1, 100000)), 2)` still gives `["AsyncOnly(1)", "AsyncOnly(2)"]`); a
+  `Map` whose source has no known count, read in full; a `Map` whose
+  emptiness is not known before it is read; a `Map` that gives a set; a `Map`
+  returned by a function call;
+  and a result without the `materialization` option.
 
 ## 0.215.0 _2026-12-08_
 

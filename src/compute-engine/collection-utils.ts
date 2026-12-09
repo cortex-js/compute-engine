@@ -7206,6 +7206,7 @@ export function defaultCollectionHandlers(
   if (def.elementMemo) result.elementMemo = def.elementMemo;
   if (def.callsCallbackOnRead)
     result.callsCallbackOnRead = def.callsCallbackOnRead;
+  if (def.walkSteps) result.walkSteps = def.walkSteps;
   if (def.eltsgn) result.eltsgn = def.eltsgn;
   if (def.elttype) result.elttype = def.elttype;
   if (def.countOf) result.countOf = def.countOf;
@@ -7214,6 +7215,7 @@ export function defaultCollectionHandlers(
     result.indexWhere = def.indexWhere ?? collectionIndexWhere;
     if (def.atBigint) result.atBigint = def.atBigint;
     if (def.indexOf) result.indexOf = def.indexOf;
+    if (def.atSteps) result.atSteps = def.atSteps;
   }
   return result;
 }

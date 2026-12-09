@@ -1822,6 +1822,22 @@ export interface BaseCollectionHandlers {
     collection: Expression
   ) => Iterator<Expression, undefined> | undefined;
 
+  /**
+   * The walk of the elements on the asynchronous route, written once with
+   * the synchronous iterator (`boxed-expression/element-steps.ts`): each
+   * step yields an element, or the promise of a callback applied with the
+   * options `route`, which the reader awaits. `undefined` when the
+   * collection is read with `iterator` on both routes. A host collection
+   * has no such handler.
+   *
+   * @internal
+   */
+  walkSteps?: (
+    collection: Expression,
+    route: Partial<EvaluateOptions>
+  ) =>
+    Iterator<Expression | PromiseLike<unknown>, undefined, unknown> | undefined;
+
   /** Return the number of elements in the collection.
    *
    * An empty collection has a count of 0. An infinite collection has a count
@@ -2006,6 +2022,23 @@ export interface IndexedCollectionHandlers {
     collection: Expression,
     index: number | string
   ) => undefined | Expression;
+
+  /**
+   * The element at a 1-based position on the asynchronous route, written
+   * once with `at` (see `walkSteps`): a computation that yields the promise
+   * of each callback it applies with the options `route`, which the reader
+   * awaits, and returns the element. `undefined` when the element is read
+   * with `at` on both routes.
+   *
+   * @internal
+   */
+  atSteps?: (
+    collection: Expression,
+    index: number,
+    route: Partial<EvaluateOptions>
+  ) =>
+    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
+    | undefined;
 
   /**
    * Return the index of the first element that matches the predicate.

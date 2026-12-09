@@ -201,7 +201,17 @@ import {
   withBroadcastFrame,
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
-import { refusedLiteralArgumentError } from '../boxed-expression/boxed-function.js';
+import {
+  atSteps,
+  eachSteps,
+  refusedLiteralArgumentError,
+} from '../boxed-expression/boxed-function.js';
+import {
+  pullElement,
+  steppedCall,
+  steppedWalk,
+  type ElementSteps,
+} from '../boxed-expression/element-steps.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
   isIndexReadTuple,
@@ -16114,32 +16124,26 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             )
           : base;
       },
-      at: (expr: Expression, index: number | string) => {
-        if (!isFunction(expr)) return undefined;
-        if (typeof index !== 'number') return undefined;
-        // Indexed access computes ONE cell, so it opens the same window the
-        // drain route opens per element: otherwise `at(i)` and `each()`
-        // would answer type questions differently for the same element, and
-        // an at()-only workload would keep paying the per-cell literal-type
-        // cost the drain no longer pays.
-        const origin = lazyBroadcastOrigin(expr);
-        const row: MapRow | undefined = origin === undefined ? undefined : {};
-        const v = computeBroadcastCell(expr.engine, () =>
-          mapAtCell(expr, index, row)
-        );
-        if (v === undefined) return undefined;
-        const cell = absentCellMarker(expr)?.(v) ?? v;
-        // A set-kind map records no row: its cell comes from the iterator,
-        // which gave it the error of the eager loop.
-        if (origin === undefined || row?.items === undefined || cell.isValid)
-          return cell;
-        const length = finiteSmallCount(expr);
-        // The `At` operator calls this handler with the index as written,
-        // which counts from the end when it is negative.
-        const position =
-          index < 0 && length !== undefined ? length + 1 + index : index;
-        return lazyBroadcastCell(origin, cell, row.items, position, length);
-      },
+      // On the asynchronous route, a `Map` whose callback can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
+      // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
+      // is read with the iterator: its elements are the same on both routes,
+      // and the iterator keeps the compiled path and the element memo. A
+      // set-kind `Map` deduplicates its cells, which the asynchronous walk
+      // does not do yet: it is read with the iterator too.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && !producesSet(expr) && appliesAsyncOnlyOperator(expr)
+          ? mapAsyncWalk(expr, route)
+          : undefined,
+      at: (expr: Expression, index: number | string) =>
+        runUnyielding(mapAtSteps(expr, index, undefined)),
+      // The cell at one position on the asynchronous route, with the same
+      // test as `walkSteps`.
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && !producesSet(expr) && appliesAsyncOnlyOperator(expr)
+          ? mapAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -28129,23 +28133,18 @@ function snapshotListJoin(
   return ce._fn('List', elements);
 }
 
-/** The undeduplicated element enumeration of a `Map` node.
- *
- * Extracted from the `iterator` handler so the set-kind wrap (see there) has
- * a single place to apply: this body has four element-producing forms (the two
- * broadcast-spine forms, the zipWith form and the general form), each with
- * its own return, and wrapping them individually would have to be kept in
- * step by hand. */
 /**
- * One element of a lazy `Map` by index — the body of the `at` handler,
- * separated so the handler can run it inside a broadcast-cell window
- * (`broadcast-cell-widening.ts`) without re-indenting the logic.
+ * One element of a lazy `Map` by index on `route` (see `CallbackRoute`) —
+ * the body of `mapAtSteps`, separated so that it runs each step inside a
+ * broadcast-cell window (`broadcast-cell-widening.ts`). On the synchronous
+ * route it yields nothing.
  */
-function mapAtCell(
+function* mapAtCell(
   expr: Expression,
   index: number,
-  row?: MapRow
-): Expression | undefined {
+  row: MapRow | undefined,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isFunction(expr)) return undefined;
 
   // A set-kind result is indexed through the DEDUPLICATED enumeration,
@@ -28161,8 +28160,9 @@ function mapAtCell(
     });
 
   // Random access re-derives the element through the memoized lowered
-  // chain (R5). Each `at()` remains its own auto-compile micro-drain.
-  const spine = lowerMapSpine(expr);
+  // chain (R5). Each `at()` remains its own auto-compile micro-drain. The
+  // asynchronous route applies the callback itself (see `mapCellsAsync`).
+  const spine = route === undefined ? lowerMapSpine(expr) : undefined;
   if (spine) {
     const ce = expr.engine;
     const levels = spine.levels;
@@ -28204,19 +28204,23 @@ function mapAtCell(
     // needed (a source with an unknown count still answers `at`).
     const collections = expr.ops.slice(1);
     if (index < 1) return undefined;
-    const items = collections.map((c) => mapSource(c).at(index));
-    if (items.some((x) => x === undefined)) return undefined;
-    if (row !== undefined) row.items = items as Expression[];
+    const read: (Expression | undefined)[] = [];
+    for (const c of collections)
+      read.push(yield* atSteps(mapSource(c), index, route));
+    if (read.some((x) => x === undefined)) return undefined;
+    const items = read as Expression[];
+    if (row !== undefined) row.items = items;
     // Each at() access is its own micro-drain (resets the
     // once-per-drain attempt bound, so a cleared `{symbol}` mark can
     // re-attempt on an at()-only access pattern).
-    const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.(
-      items as Expression[]
-    );
-    if (compiled !== undefined) return compiled;
+    if (route === undefined) {
+      const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.(
+        items
+      );
+      if (compiled !== undefined) return compiled;
+    }
     return (
-      mapCellValue(applicable(expr.op1), items as Expression[]) ??
-      failedArgumentError(items as Expression[])
+      (yield* mapCallbackCell(expr, items, route)) ?? failedArgumentError(items)
     );
   }
 
@@ -28231,15 +28235,69 @@ function mapAtCell(
   const source = mapSource(expr.op2);
   if (source.isIndexedCollection === false) return undefined;
   if (!Number.isFinite(index) || index === 0) return undefined;
-  const raw = source.at(index);
+  const raw = yield* atSteps(source, index, route);
   if (!raw) return undefined;
   if (row !== undefined) row.items = [raw];
   // Each at() access is its own micro-drain (see the zip form above).
-  const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
-  if (compiled !== undefined) return compiled;
+  if (route === undefined) {
+    const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
+    if (compiled !== undefined) return compiled;
+  }
   return (
-    mapCellValue(applicable(expr.op1), [raw]) ?? failedArgumentError([raw])
+    (yield* mapCallbackCell(expr, [raw], route)) ?? failedArgumentError([raw])
   );
+}
+
+/**
+ * The cell of the `Map` `expr` for the row `items`: its callback applied on
+ * `route` (see `CallbackRoute`), as `mapCellValue()`.
+ */
+function* mapCallbackCell(
+  expr: Expression & { op1: Expression },
+  items: ReadonlyArray<Expression>,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  const v = yield* applyCallback(applicable(expr.op1), items, route);
+  if (v === undefined) return undefined;
+  return refusedLiteralArgumentError(v, items, 'Map', 1) ?? v;
+}
+
+/**
+ * The element of the `Map` `expr` at `index` on `route` (see
+ * `CallbackRoute`): the `at` handler on the synchronous route, and the
+ * `atSteps` handler on the asynchronous route, where the callback is
+ * awaited by the driver.
+ *
+ * Indexed access computes ONE cell, so it opens the same window the drain
+ * route opens per element: otherwise `at(i)` and `each()` would answer type
+ * questions differently for the same element, and an at()-only workload
+ * would keep paying the per-cell literal-type cost the drain no longer
+ * pays. The window is closed while a promise is pending.
+ */
+function* mapAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (!isFunction(expr)) return undefined;
+  if (typeof index !== 'number') return undefined;
+  const origin = lazyBroadcastOrigin(expr);
+  const row: MapRow | undefined = origin === undefined ? undefined : {};
+  const v = yield* steppedCall(mapAtCell(expr, index, row, route), (fn) =>
+    computeBroadcastCell(expr.engine, fn)
+  );
+  if (v === undefined) return undefined;
+  const cell = absentCellMarker(expr)?.(v) ?? v;
+  // A set-kind map records no row: its cell comes from the iterator,
+  // which gave it the error of the eager loop.
+  if (origin === undefined || row?.items === undefined || cell.isValid)
+    return cell;
+  const length = finiteSmallCount(expr);
+  // The `At` operator calls this handler with the index as written,
+  // which counts from the end when it is negative.
+  const position =
+    index < 0 && length !== undefined ? length + 1 + index : index;
+  return lazyBroadcastCell(origin, cell, row.items, position, length);
 }
 
 /**
@@ -28351,51 +28409,86 @@ function failedArgumentError(
  */
 function mapIterator(expr: Expression): Iterator<Expression> {
   const ce = expr.engine;
+  const { cells, finish } = mapWalk(expr, undefined);
+  // On the synchronous route the walk applies its callback with no options,
+  // so it never yields a promise: each step is an element.
+  if (finish === undefined)
+    return {
+      next: () =>
+        computeBroadcastCell(ce, () => cells.next()) as IteratorResult<
+          Expression,
+          undefined
+        >,
+    };
+  return {
+    next: () => {
+      const r = computeBroadcastCell(ce, () => cells.next()) as IteratorResult<
+        Expression,
+        undefined
+      >;
+      return r.done ? r : { value: finish(r.value), done: false };
+    },
+  };
+}
+
+/**
+ * The asynchronous walk of a `Map` (the `walkSteps` handler, see
+ * `boxed-expression/element-steps.ts`): the walk of `mapIterator()`, whose
+ * callback is applied with the options of `route` (`awaitStatements`), so
+ * that an operator in it that has only an `evaluateAsync` handler is
+ * awaited. Each step is a cell, in the same window as on the synchronous
+ * route; the window is closed while a promise is pending.
+ */
+function mapAsyncWalk(expr: Expression, route: ApplyOptions): ElementSteps {
+  const ce = expr.engine;
+  const { cells, finish } = mapWalk(expr, route);
+  return steppedWalk(cells, (fn) => computeBroadcastCell(ce, fn), finish);
+}
+
+/**
+ * The walk of the cells of the `Map` `expr` on `route` (see
+ * `CallbackRoute`), and the function that each cell goes through after its
+ * step (`undefined` when there is none): the absence marker of the cell
+ * type (`absentCellMarker`), and for a failed cell of the lazy map of an
+ * element-wise application the error of the eager loop
+ * (`lazyBroadcastCell`).
+ */
+function mapWalk(
+  expr: Expression,
+  route: CallbackRoute
+): {
+  cells: ElementSteps;
+  finish: ((cell: Expression) => Expression) | undefined;
+} {
   const marker = absentCellMarker(expr);
   const origin = lazyBroadcastOrigin(expr);
-  if (origin === undefined) {
-    const inner = mapIteratorImpl(expr);
-    if (marker === undefined)
-      return {
-        next: () => computeBroadcastCell(ce, () => inner.next()),
-      };
-    return {
-      next: () => {
-        const r = computeBroadcastCell(ce, () => inner.next());
-        return r.done ? r : { value: marker(r.value), done: false };
-      },
-    };
-  }
+  if (origin === undefined)
+    return { cells: mapCells(expr, undefined, route), finish: marker };
   const row: MapRow = {};
-  const inner = mapIteratorImpl(expr, row);
+  const cells = mapCells(expr, row, route);
   let index = 0;
   // The number of elements is read at the first failed cell, once for the
   // walk.
   let length: number | undefined;
   let counted = false;
   return {
-    next: () => {
-      const r = computeBroadcastCell(ce, () => inner.next());
-      if (r.done) return r;
+    cells,
+    finish: (v) => {
       index += 1;
-      const cell = marker?.(r.value) ?? r.value;
-      if (cell.isValid || row.items === undefined)
-        return { value: cell, done: false };
+      const cell = marker?.(v) ?? v;
+      if (cell.isValid || row.items === undefined) return cell;
       if (!counted) {
         length = finiteSmallCount(expr);
         counted = true;
       }
-      return {
-        value: lazyBroadcastCell(origin, cell, row.items, index, length),
-        done: false,
-      };
+      return lazyBroadcastCell(origin, cell, row.items, index, length);
     },
   };
 }
 
 /**
  * The row of the last cell that a cell route of `Map` computed (`mapAtCell`,
- * `mapIteratorImpl`): one element per source, as read from the source, in the
+ * `mapCells`): one element per source, as read from the source, in the
  * order of the sources. The route writes it for the caller, which reads the
  * elements of a failed cell without a second read of the sources.
  */
@@ -28498,9 +28591,20 @@ function computeAbsentCellMarker(
   return (v) => (isNumber(v) && v.isNaN ? missing : v);
 }
 
-function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
-  if (!isFunction(expr))
-    return { next: () => ({ value: undefined, done: true }) };
+/**
+ * The undeduplicated cells of a `Map` node, one per step, on `route` (see
+ * `CallbackRoute`). The synchronous iterator (`mapIterator`) and the
+ * asynchronous walk (`mapAsyncWalk`) both read them, so each rule of the
+ * cells is written once. `row` receives the row of each cell.
+ */
+function mapCells(
+  expr: Expression,
+  row: MapRow | undefined,
+  route: CallbackRoute
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+
+  if (route !== undefined) return mapCellsAsync(expr, row, route);
 
   // Broadcast-chain lowering (see `map-lowering.ts`): a stack of
   // broadcast-shaped lazy `Map`s is served from ONE loop that applies
@@ -28529,37 +28633,34 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
       const sources = spine.bases.map((c) => walkedSource(c).each());
-      return {
-        next: () => {
+      return (function* () {
+        for (;;) {
           const items: Expression[] = [];
           for (const source of sources) {
             const { value, done } = source.next();
-            if (done || value === undefined)
-              return { value: undefined, done: true };
+            if (done || value === undefined) return undefined;
             items.push(value);
           }
           if (spineRow !== undefined) spineRow.items = items;
           // A level that produced no value is a COMPUTATION FAILURE,
           // not an erasure: the runner already substituted the marker,
           // so this fallback is unreachable (kept for type totality).
-          const v = run(items) ?? absenceMarker(ce, expr);
-          return { value: v, done: false };
-        },
-      };
+          yield run(items) ?? absenceMarker(ce, expr);
+        }
+      })();
     }
     const source = walkedSource(spine.bases[0]).each();
-    return {
-      next: () => {
+    return (function* () {
+      for (;;) {
         const { value: raw, done } = source.next();
-        if (done || raw === undefined) return { value: undefined, done: true };
+        if (done || raw === undefined) return undefined;
         const items = [raw];
         if (spineRow !== undefined) spineRow.items = items;
         // See above: a failed mapping is the marker, not an erasure.
         // The runner substitutes it; this fallback is unreachable.
-        const v = run(items) ?? absenceMarker(ce, expr);
-        return { value: v, done: false };
-      },
-    };
+        yield run(items) ?? absenceMarker(ce, expr);
+      }
+    })();
   }
 
   // Auto-compile trigger (see `map-auto-compile.ts`): when the element
@@ -28577,58 +28678,110 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
     // zipped with a finite one) still iterates; the zip ends as soon
     // as any source ends.
     const f = walkInvariantApplicable(expr.op1, applicable(expr.op1));
-    if (!f) return { next: () => ({ value: undefined, done: true }) };
+    if (!f) return noSteps();
     const sources = expr.ops.slice(1).map((c) => walkedSource(c).each());
-    return {
-      next: () => {
+    return (function* () {
+      for (;;) {
         const items: Expression[] = [];
         for (const source of sources) {
           const { value, done } = source.next();
-          if (done || value === undefined)
-            return { value: undefined, done: true };
+          if (done || value === undefined) return undefined;
           items.push(value);
         }
         if (row !== undefined) row.items = items;
         const compiled = auto?.(items);
-        if (compiled !== undefined) return { value: compiled, done: false };
+        if (compiled !== undefined) {
+          yield compiled;
+          continue;
+        }
         // A mapping function that produced no value is a COMPUTATION
         // FAILURE, not an erasure: emit the position-preserving marker
         // (`Nothing` here would silently shorten the result), or the
         // error of a failed argument (`failedArgumentError()`).
-        const v =
+        yield (
           mapCellValue(f, items) ??
           failedArgumentError(items) ??
-          absenceMarker(expr.engine, expr);
-        return { value: v, done: false };
-      },
-    };
+          absenceMarker(expr.engine, expr)
+        );
+      }
+    })();
   }
 
   // A sub-expression of the mapping function that does not depend on the
   // element is evaluated once in the walk (`walk-invariant-values.ts`).
   const f = walkInvariantApplicable(expr.op1, applicable(expr.op1));
-  if (!f) return { next: () => ({ value: undefined, done: true }) };
+  if (!f) return noSteps();
 
   const source = walkedSource(expr.op2).each();
 
-  return {
-    next: () => {
-      while (true) {
-        const { value: raw, done } = source.next();
-        if (done || raw === undefined) return { value: undefined, done: true };
-        const items = [raw];
-        if (row !== undefined) row.items = items;
-        const compiled = auto?.(items);
-        if (compiled !== undefined) return { value: compiled, done: false };
-        // See above: a failed mapping is the marker, not an erasure.
-        const v =
-          mapCellValue(f, items) ??
-          failedArgumentError(items) ??
-          absenceMarker(expr.engine, expr);
-        return { value: v, done: false };
+  return (function* () {
+    for (;;) {
+      const { value: raw, done } = source.next();
+      if (done || raw === undefined) return undefined;
+      const items = [raw];
+      if (row !== undefined) row.items = items;
+      const compiled = auto?.(items);
+      if (compiled !== undefined) {
+        yield compiled;
+        continue;
       }
-    },
-  };
+      // See above: a failed mapping is the marker, not an erasure.
+      yield (
+        mapCellValue(f, items) ??
+        failedArgumentError(items) ??
+        absenceMarker(expr.engine, expr)
+      );
+    }
+  })();
+}
+
+/**
+ * The cells of the `Map` `expr` on the asynchronous route (see `mapCells`):
+ * the general path, with the callback applied with the options of `route`
+ * and awaited by the driver of the walk. The broadcast-chain lowering and
+ * the compiled element function are not used: they apply the callback
+ * synchronously. A source is read with its own asynchronous walk when it
+ * has one (`eachSteps`), so that the elements of a nested view are awaited
+ * before the callback reads them.
+ */
+function mapCellsAsync(
+  expr: Expression,
+  row: MapRow | undefined,
+  route: ApplyOptions
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const ce = expr.engine;
+  const f = applicable(expr.op1);
+  const sources = expr.ops
+    .slice(1)
+    .map((c) => eachSteps(walkedSource(c), route));
+  return (function* () {
+    try {
+      for (;;) {
+        const items: Expression[] = [];
+        for (const source of sources) {
+          const r = yield* pullElement(source);
+          if (r.done || r.value === undefined) return undefined;
+          items.push(r.value);
+        }
+        if (row !== undefined) row.items = items;
+        const v = yield* applyCallback(f, items, route);
+        // As `mapCellValue()` on the synchronous route.
+        const cell =
+          v === undefined
+            ? undefined
+            : (refusedLiteralArgumentError(v, items, 'Map', 1) ?? v);
+        yield cell ?? failedArgumentError(items) ?? absenceMarker(ce, expr);
+      }
+    } finally {
+      for (const source of sources) source.return?.(undefined);
+    }
+  })();
+}
+
+/** A walk with no element. */
+function* noSteps(): Generator<Expression, undefined, unknown> {
+  return undefined;
 }
 
 /** The most elements that `compiledMapDoubles()` reads. */
@@ -28644,7 +28797,7 @@ const COMPILED_MAP_DOUBLES_PER_STEP = 4096;
  * function gives every element: `values[i]` is the double of element `i`,
  * `exact[i]` is 1 when the element is an exact integer and 0 when it is a
  * float. `undefined` when the caller must walk the collection itself. The
- * elements are those the walk of the `Map` gives (`mapIteratorImpl`): the
+ * elements are those the walk of the `Map` gives (`mapCells`): the
  * same source walk and the same runner, without the boxing of each element
  * (ROADMAP CE-432). The function declines:
  *
