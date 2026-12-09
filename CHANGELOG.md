@@ -14,6 +14,17 @@
 
 ### Behavior Changes
 
+- **`ReplaceAll` reads a variable that holds the expression or the rules**
+  (CE-2058). An argument, or a member of a list of rules, that is a variable
+  with a value (a `let` or a `const` of Epsil, or a value that the host
+  assigned) now reads as its value: `let e = x + f(x); replaceAll(e, Rule(x,
+  5))` gave `x + f(x)` and now gives `5 + f(5)`, and
+  `let r1 = Rule(f(_x), _x^2); replaceAll(f(3), r1)` stayed unevaluated and
+  now gives `9`. A symbol with no value, a mathematical constant such as `Pi`
+  and the name of a function stay the symbol. A target that is a variable
+  with a value is replaced in its value, not as a name:
+  `let x = 2; replaceAll(x, Rule(x, 5))` gave `5` and now gives `2`.
+
 - **`StringJoin` joins a list; a string, a set or a tuple is an
   `incompatible-type` error.** The signature is now `(list<string | character>,
   separator: (string | character)?) -> string`. A string subject meant its

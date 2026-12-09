@@ -11208,6 +11208,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'group of terms or factors of a sum or product. A product that has a',
         'matrix factor keeps the order of its factors, so it is replaced whole',
         'only.',
+        '',
+        'An argument that is a variable with a value is read as its value: after',
+        '`let e = x + f(x)`, `ReplaceAll(e, Rule(x, 5))` is `5 + f(5)`, and a',
+        'variable can hold a rule or a list of rules. A symbol with no value,',
+        'a mathematical constant such as `Pi` and the name of a function stay',
+        'the symbol.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
       // and the rules carry raw `To`/`Rule` forms.
@@ -11238,24 +11244,29 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Inside a function body, a parameter of the function in the target
         // or in a rule means the argument of the call, not the symbol:
         // `x ↦ ReplaceAll(x, a → b)` applied to `a` is `b`.
+        // An operand that is a variable with a value reads as its value
+        // (`let e = x + f(x); replaceAll(e, x → 5)` is `5 + f(5)`).
         const held = ops[0]?.canonical;
         if (held === undefined) return undefined;
-        const target = inlineCallParameters(ce, held);
+        const target = heldVariableValue(inlineCallParameters(ce, held));
 
         // Gather the rule operands: the 2nd and any further arguments, plus the
-        // members of a `List`/`Set` of rules. An operand that is a parameter
-        // holding the rules (`(e, r) ↦ ReplaceAll(e, r)`) reads as its value.
+        // members of a `List`/`Set` of rules. An operand or a member that is
+        // a parameter or a variable holding the rules
+        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`) reads as its value.
+        const read = (x: Expression): Expression =>
+          isSymbol(x)
+            ? heldVariableValue(inlineCallParameters(ce, x.canonical))
+            : x;
         const ruleOps: Expression[] = [];
         for (const held of ops.slice(1)) {
-          const op = isSymbol(held)
-            ? inlineCallParameters(ce, held.canonical)
-            : held;
+          const op = read(held);
           if (
             isFunction(op, 'List') ||
             isFunction(op, 'Set') ||
             isFunction(op, 'Sequence')
           )
-            ruleOps.push(...op.ops);
+            ruleOps.push(...op.ops.map(read));
           else ruleOps.push(op);
         }
 
@@ -15340,6 +15351,18 @@ type PatternRule = {
 
 /** A rule of `ReplaceAll`: a rule for a name, or a pattern rule. */
 type ReplaceAllRule = { symbol: string } | PatternRule;
+
+/**
+ * The value of a held operand of `ReplaceAll` that is a variable with a
+ * value (a `let` or a `const` of Epsil), or the operand itself. A
+ * mathematical constant (`Pi`, whose value is read only by `N`), a name of
+ * an operator and a symbol with no value stay the symbol, so
+ * `ReplaceAll(x + 1, x → 5)` replaces the symbol `x`.
+ */
+function heldVariableValue(op: Expression): Expression {
+  if (!isSymbol(op) || op.valueDefinition?.holdUntil !== 'evaluate') return op;
+  return op.value ?? op;
+}
 
 /** The pattern rule `lhs → rhs` of `ReplaceAll`, with its condition. */
 function patternRule(
