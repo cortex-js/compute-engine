@@ -4480,7 +4480,9 @@ function walkOfListedSource(
  * chain has at most that many levels, and a loop pays one copy of the list
  * for each `MAX_REBUILD_VIEW_DEPTH` turns. One view over a large source
  * stays lazy, and so does a chain over a source that is not a `List` and has
- * more than `maxCollectionSize` elements (a long `Range`).
+ * more than `maxCollectionSize` elements (a long `Range`). The evaluation of
+ * `ReplaceAt` changes a chain of writes over a long range of integers into
+ * one `Join` (`writesOverRangeAsJoin()`).
  */
 function eagerElementsOf(xs: Expression): Expression[] | undefined {
   const size = xs.count;
@@ -4573,6 +4575,176 @@ function elementsOfWritesOverList(
     elements[position - 1] = views[i].op3;
   }
   return elements;
+}
+
+/**
+ * A part of the elements of a collection, for
+ * {@link writesOverRangeAsJoin}: a list of elements, or `count` integers of a
+ * range from `lo` by `step`.
+ */
+type WrittenSpan =
+  { elements: Expression[] } | { lo: number; step: number; count: number };
+
+/**
+ * The number of elements of a range that a write lists: the block of this
+ * size, aligned on the start of the range, that holds the written position.
+ */
+const RANGE_WRITE_BLOCK = 64;
+
+/**
+ * The value of `xs`, a chain of {@link MAX_REBUILD_VIEW_DEPTH} `ReplaceAt`
+ * views over a `Range` of integers, or over a `Join` of such ranges and of
+ * lists, as one `Join` of ranges and lists, or `undefined` for another `xs`.
+ *
+ * {@link eagerElementsOf} does not list such a chain when it has more than
+ * `maxCollectionSize` elements, because the elements of a range are not in
+ * memory (`1..10^9`). A loop that writes the elements of a variable that
+ * holds a long range then made one view for each write, and a read of an
+ * element went through every view by recursion: after some thousands of
+ * writes it exceeded the JavaScript call stack. Here each write lists only
+ * the block of {@link RANGE_WRITE_BLOCK} elements of the range that holds
+ * its position, and the other elements stay ranges. The next writes make
+ * views over the `Join`, and at the same depth they go into a new `Join`, so
+ * the chain has at most `MAX_REBUILD_VIEW_DEPTH` levels. The lists hold
+ * `RANGE_WRITE_BLOCK` elements for each write at most, and adjacent lists
+ * are one list.
+ */
+function writesOverRangeAsJoin(xs: Expression): Expression | undefined {
+  const n = xs.count;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n)) return undefined;
+  const chain = rebuildViewChain(xs);
+  if (chain.depth < MAX_REBUILD_VIEW_DEPTH) return undefined;
+  const spans = spansOfRangeSource(chain.source);
+  if (spans === undefined) return undefined;
+  let total = 0;
+  for (const span of spans)
+    total += 'elements' in span ? span.elements.length : span.count;
+  if (total !== n) return undefined;
+  const views: (Expression & FunctionInterface)[] = [];
+  for (
+    let node = xs;
+    node !== chain.source;
+    node = views[views.length - 1].op1
+  ) {
+    if (!isFunction(node, 'ReplaceAt') || !isRebuildView(node))
+      return undefined;
+    views.push(node);
+  }
+  for (let i = views.length - 1; i >= 0; i--) {
+    const position = targetPositionOf(views[i], n);
+    if (position === undefined) return undefined;
+    writeInSpans(xs.engine, spans, position, views[i].op3);
+  }
+  const ce = xs.engine;
+  const parts: Expression[] = [];
+  for (const span of spans) {
+    const last = parts[parts.length - 1];
+    if ('elements' in span) {
+      // Adjacent lists are one list.
+      if (last !== undefined && isFunction(last, 'List'))
+        parts[parts.length - 1] = ce.function('List', [
+          ...last.ops,
+          ...span.elements,
+        ]);
+      else parts.push(ce.function('List', span.elements));
+      continue;
+    }
+    const hi = span.lo + (span.count - 1) * span.step;
+    parts.push(
+      ce.function(
+        'Range',
+        span.step === 1
+          ? [ce.number(span.lo), ce.number(hi)]
+          : [ce.number(span.lo), ce.number(hi), ce.number(span.step)]
+      )
+    );
+  }
+  return parts.length === 1 ? parts[0] : ce.function('Join', parts);
+}
+
+/**
+ * The spans of `source` for {@link writesOverRangeAsJoin}: one span for a
+ * `Range` whose bounds and step are safe integers, one span for each operand
+ * of a `Join` of such ranges and of lists, and `undefined` for another
+ * source.
+ */
+function spansOfRangeSource(source: Expression): WrittenSpan[] | undefined {
+  const rangeSpan = (r: Expression): WrittenSpan | undefined => {
+    if (!isFunction(r, 'Range') || !isLibraryOperator(r, 'Range'))
+      return undefined;
+    const bounds = r.ops.map((op) =>
+      isNumber(op) && op.isInteger === true ? op.re : NaN
+    );
+    if (bounds.length < 2 || bounds.length > 3) return undefined;
+    if (!bounds.every((b) => Number.isSafeInteger(b))) return undefined;
+    // Without a step, `Range(20000, 1)` counts down (`range()`).
+    const step = range(r)[2];
+    const count = r.count;
+    if (step === 0 || typeof count !== 'number') return undefined;
+    if (!Number.isSafeInteger(bounds[0] + (count - 1) * step)) return undefined;
+    return { lo: bounds[0], step, count };
+  };
+  if (isFunction(source, 'Range')) {
+    const span = rangeSpan(source);
+    return span && [span];
+  }
+  if (!isFunction(source, 'Join') || !isLibraryOperator(source, 'Join'))
+    return undefined;
+  const spans: WrittenSpan[] = [];
+  for (const op of source.ops) {
+    if (isFunction(op, 'List')) {
+      spans.push({ elements: [...op.ops] });
+      continue;
+    }
+    const span = rangeSpan(op);
+    if (span === undefined) return undefined;
+    spans.push(span);
+  }
+  return spans;
+}
+
+/**
+ * Store `value` at the 1-based `position` of the elements that `spans`
+ * hold, in place. A position in a range lists the block of
+ * {@link RANGE_WRITE_BLOCK} elements of the range that holds it, between
+ * the ranges of the elements before and after the block.
+ */
+function writeInSpans(
+  ce: ComputeEngine,
+  spans: WrittenSpan[],
+  position: number,
+  value: Expression
+): void {
+  let offset = position - 1;
+  for (let j = 0; j < spans.length; j++) {
+    const span = spans[j];
+    const size = 'elements' in span ? span.elements.length : span.count;
+    if (offset >= size) {
+      offset -= size;
+      continue;
+    }
+    if ('elements' in span) {
+      span.elements[offset] = value;
+      return;
+    }
+    const start = offset - (offset % RANGE_WRITE_BLOCK);
+    const end = Math.min(start + RANGE_WRITE_BLOCK, span.count);
+    const elements: Expression[] = [];
+    for (let k = start; k < end; k++)
+      elements.push(ce.number(span.lo + k * span.step));
+    elements[offset - start] = value;
+    const parts: WrittenSpan[] = [];
+    if (start > 0) parts.push({ lo: span.lo, step: span.step, count: start });
+    parts.push({ elements });
+    if (end < span.count)
+      parts.push({
+        lo: span.lo + end * span.step,
+        step: span.step,
+        count: span.count - end,
+      });
+    spans.splice(j, 1, ...parts);
+    return;
+  }
 }
 
 /**
@@ -21221,7 +21393,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // handlers below (Tycho item 52). A finite source with no count is
       // listed first (`eagerElementsOf()`).
       const all = eagerElementsOf(xs);
-      if (all === undefined) return undefined;
+      if (all === undefined) {
+        // A chain of writes over a long range is not listed: its writes go
+        // into one `Join` (`writesOverRangeAsJoin()`), and this write is a
+        // view over it.
+        const joined = writesOverRangeAsJoin(xs);
+        return joined && ce.function('ReplaceAt', [joined, idx, value]);
+      }
       const index = toInteger(idx);
       if (index === null) return undefined;
       const n = all.length;

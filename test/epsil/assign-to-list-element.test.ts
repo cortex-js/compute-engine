@@ -317,17 +317,84 @@ describe('a write that does not give a list is an error, and the variable keeps 
     expect([...xs.each()].map((x) => x.re)).toEqual(expected);
   });
 
-  test('a chain over a range of more than 10 000 elements stays a chain (CE-1796)', () => {
-    // The elements of a range are not in memory, and a list of them can be
-    // larger than `ce.maxCollectionSize` allows. Such a chain has no limit
-    // of depth: issue CE-1832.
+  // The elements of a range are not in memory, and a list of them can be
+  // larger than `ce.maxCollectionSize` allows. A chain of writes over a long
+  // range of integers becomes a `Join` of ranges and of the blocks of 64
+  // elements that hold the written positions.
+  test('a loop that writes the elements of a long range (CE-1832)', () => {
+    const { value, diagnostics } = run(
+      'let xs: list<integer> = 1..20000\nfor k in 1..3000 { xs[k] = 0 }\nxs[3000] + xs[3001]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.re).toBe(3001);
+  });
+
+  test('a chain over a range of more than 10 000 elements has a limit of depth (CE-1832)', () => {
     const ce = new ComputeEngine();
     let xs = ce.function('Range', [ce.number(1), ce.number(20000)]).evaluate();
     for (let k = 1; k <= 40; k++)
-      xs = ce.function('ReplaceAt', [xs, ce.number(k), ce.number(0)]).evaluate();
-    expect(chainDepth(xs)).toBe(40);
+      xs = ce
+        .function('ReplaceAt', [xs, ce.number(k), ce.number(0)])
+        .evaluate();
+    expect(chainDepth(xs)).toBe(8);
     expect(xs.at(40)?.re).toBe(0);
     expect(xs.at(41)?.re).toBe(41);
+    expect(xs.count).toBe(20000);
+    expect(xs.type.toString()).toBe('list<integer>');
+  });
+
+  test('scattered writes over a range with a step (CE-1832)', () => {
+    const ce = new ComputeEngine();
+    // 66 667 elements: 5, 8, …, 200 003.
+    let xs = ce
+      .function('Range', [ce.number(5), ce.number(200004), ce.number(3)])
+      .evaluate();
+    const expected = Array.from({ length: 66667 }, (_, i) => 5 + 3 * i);
+    let seed = 7;
+    for (let k = 1; k <= 500; k++) {
+      seed = (seed * 48271) % 2147483647;
+      const position = (seed % 66667) + 1;
+      // A negative index counts from the end.
+      const index = k % 3 === 0 ? position - 66668 : position;
+      xs = ce
+        .function('ReplaceAt', [xs, ce.number(index), ce.number(-k)])
+        .evaluate();
+      expected[position - 1] = -k;
+      expect(chainDepth(xs)).toBeLessThanOrEqual(32);
+    }
+    expect(xs.count).toBe(66667);
+    expect([...xs.each()].map((x) => x.re)).toEqual(expected);
+    for (const position of [1, 64, 65, 30000, 66667])
+      expect(xs.at(position)?.re).toBe(expected[position - 1]);
+  });
+
+  test('writes over a range that counts down (CE-1832)', () => {
+    const ce = new ComputeEngine();
+    let xs = ce.function('Range', [ce.number(20000), ce.number(1)]).evaluate();
+    for (let k = 1; k <= 40; k++)
+      xs = ce
+        .function('ReplaceAt', [xs, ce.number(k), ce.number(0)])
+        .evaluate();
+    expect(chainDepth(xs)).toBeLessThanOrEqual(32);
+    expect(xs.at(40)?.re).toBe(0);
+    expect(xs.at(41)?.re).toBe(19960);
+    expect(xs.at(100)?.re).toBe(19901);
+    expect(xs.at(20000)?.re).toBe(1);
+  });
+
+  test('writes over a range of integers larger than 10^7 (CE-1832)', () => {
+    const ce = new ComputeEngine();
+    let xs = ce
+      .function('Range', [ce.number(10 ** 9), ce.number(2 * 10 ** 9)])
+      .evaluate();
+    for (let k = 1; k <= 40; k++)
+      xs = ce
+        .function('ReplaceAt', [xs, ce.number(2 * k), ce.number(0)])
+        .evaluate();
+    expect(chainDepth(xs)).toBeLessThanOrEqual(32);
+    expect(xs.at(80)?.re).toBe(0);
+    expect(xs.at(81)?.isSame(ce.number(10 ** 9 + 80))).toBe(true);
+    expect(xs.at(10 ** 9 + 1)?.re).toBe(2 * 10 ** 9);
   });
 
   // After each write, the read of the variable walked the whole stored

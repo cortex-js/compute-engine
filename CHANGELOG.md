@@ -25,6 +25,15 @@
 
 ### Resolved Issues
 
+- **A loop that writes the elements of a variable that holds a long range no
+  longer ends with the error "Maximum call stack size exceeded"** (CE-1832).
+  With `let xs: list<integer> = 1..20000`, the loop
+  `for k in 1..3000 { xs[k] = 0 }` gave this error. A range with more than
+  `maxCollectionSize` elements is not listed, so each write was one more view
+  over the last one, and a read went through every view. Now, after 32 writes,
+  the writes over a range of integers go into one `Join` of ranges and of
+  lists: each write lists the 64 elements of the range around its position.
+
 - **`EllipticPi(n, φ, m)` with a complex `n` and `φ` for which `1 − n·sin²φ` is
   a negative real number no longer jumps between the two sides of a branch cut**
   (CE-2396). The computed imaginary part of `1 − n·sin²φ` was rounding noise,
