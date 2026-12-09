@@ -1344,6 +1344,35 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ## Epsil
 
+### CE-2634. A type test narrows a local that is never assigned again
+
+**Status:** waits for user (approval); capability, M. Extends CE-2604
+(`0b09a991ca9bf61ec7dcdf8c9d843ed1fcc92491`); CE-2632 extends the same narrowing
+to `&&`, `||` and `match`. **Witness:** plausible;
+`function f(w: real, x: real | dictionary) -> real { let r = x; if r is dictionary { shape(w, r) } else { w } }`
+with `function shape(a: real, opts: dictionary) -> real { a }` is a static error
+(``expected `dictionary`, got `dictionary | number` at `r` ``), and so is
+`const g: real | dictionary = {->}; if g is dictionary { shape(1, g) } else { 0 }`
+at the top level of a program, where the same test of a parameter narrows it.
+
+The narrowing of CE-2604 (`boxed-expression/type-test-narrowing.ts`) applies
+only to a parameter of a function literal that the body never assigns or
+declares again (`ce._narrowableParameterType()`, `ce._shadowedParameterDef()`,
+`assignedNamesOf()`). The same proof holds for two more kinds of name:
+
+- a `const`, in a block or at the top level of a program: its value cannot
+  change between the test and the read;
+- a `let` in a block or a function body that no statement of its scope assigns
+  after its declaration, at any depth, a function literal included (the scan of
+  `assignedNamesOf()` over the scope instead of the body).
+
+A top-level `let` is left out: a function of the program, a later statement or
+the host can write it between the test and the read. Steps: look up the binding
+of a block local as `_shadowedParameterDef()` does for a parameter; widen the
+test of `typeTestNarrowings()` to these bindings; tests for each kind, for a
+`let` assigned after the test (no narrowing), and for a local read in a function
+literal that the arm makes.
+
 ### CE-2188. Types and protocols owned by a program and declared once per scope
 
 **Status:** ready (approved 2026-11-30); capability, L. Spec:
