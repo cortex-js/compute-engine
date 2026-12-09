@@ -629,6 +629,16 @@
   elements over a `Filter`-like view, which stays unevaluated.
   `evaluate()` is unchanged.
 
+### Performance
+
+- **Reading the elements of an `Iterate` in order applies its function once
+  per element** (CE-2620). The element `k` of `Iterate(f, x0)`, read by
+  position, applied `f` `k` times, and `Take`, `Drop`, `Rest` and `Slice`
+  read their source by position: reading `Take(Iterate(x ↦ x + 1, 0), 2000)`
+  element by element took 1.3 s, and now takes about 25 ms. The read of an
+  element now starts from the element before it when the engine kept it,
+  which it does when the function is pure.
+
 ## 0.215.0 _2026-12-08_
 
 ### New Features

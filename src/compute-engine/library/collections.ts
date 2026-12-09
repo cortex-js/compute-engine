@@ -45,6 +45,7 @@ import {
   withEvaluationEffects,
 } from '../effects-registry.js';
 import {
+  elementMemoAt,
   memoDepsStillValid,
   snapshotMemoDeps,
 } from '../boxed-expression/collection-element-memo.js';
@@ -4372,8 +4373,23 @@ function* iterateAtSteps(
   // loop used to stop one step early, so `at(1)` handed back the INITIAL
   // value and every `at`-served route (`Take`, indexing,
   // materialization) was shifted one element against `each()`.
+  //
+  // On the synchronous route, the read starts from the element `index - 1`
+  // when the element memo of `expr` holds it (`elementMemoAt()`), which a
+  // read by position of a pure instance keeps: reading the positions 1 to
+  // `n` in order (`Take(Iterate(f, x0), n)`) then applies `f` `n` times,
+  // not about n²/2 times. The memo holds an element only while it is the
+  // value that the loop would compute.
+  let start = 1;
   let acc = expr.op2 ?? expr.engine.Nothing;
-  for (let i = 1; i <= index; i++)
+  if (route === undefined && index >= 2) {
+    const previous = elementMemoAt(expr, index - 1);
+    if (previous !== undefined) {
+      start = index;
+      acc = previous;
+    }
+  }
+  for (let i = start; i <= index; i++)
     acc = yield* iterateStep(expr, f, i, acc, route);
   return acc;
 }
@@ -23868,7 +23884,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // The walk is shared with the asynchronous route (`iterateCells`).
       iterator: (expr) =>
         iterateCells(expr, undefined) as Iterator<Expression, undefined>,
-      // @todo: use cache
+      // A read starts from the element before it when the element memo
+      // holds it (see `iterateAtSteps`).
       at: (expr, index) =>
         runUnyielding(iterateAtSteps(expr, index, undefined)),
       // On the asynchronous route, an `Iterate` whose function can apply an
