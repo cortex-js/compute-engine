@@ -272,6 +272,16 @@
 
 ### Resolved Issues
 
+- **A field read with a dot through a key that is not there has the same
+  value as the read with brackets** (CE-1104). With `d` declared
+  `dictionary<record{b: integer}>`, `d.zz.b` was `Missing` and `d["zz"]["b"]`
+  was `NaN`. Now a read with a dot on an absent value gives the absent value
+  of the field's type, as the read with brackets does: `NaN` for a numeric
+  field or a color channel (`d.zz.c.r`), a point of `NaN` coordinates for a
+  point field, and `Missing` for a field of another type. A coordinate of
+  such a point (`d.zz.p.x`) is `NaN`; it was `Missing`, and an
+  `incompatible-type` error after a read with brackets (`d["zz"]["p"].x`).
+
 - **`evaluate({ materialization: true })` lists the lazy result of a call to
   a user function with a declared signature** (CE-2618). With `g` declared
   `(integer) -> list<number>` and assigned `k ↦ Map([1, 2], y ↦ y + k)`,

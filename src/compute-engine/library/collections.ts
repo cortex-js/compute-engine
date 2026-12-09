@@ -369,6 +369,7 @@ import {
   isAbsentValue,
   isDictionary,
   isFunction,
+  isNaNPointValue,
   isNumber,
   isObject,
   isMutableArray,
@@ -11252,6 +11253,21 @@ function optionalFieldAbsenceMarker(
     : domainAbsenceMarker(ce, fieldType);
 }
 
+/** True when `written`, the type of an operand as written, is a tuple type
+ *  with an element named `name`. */
+function isTupleCoordinateName(
+  written: Type | undefined,
+  name: string
+): boolean {
+  if (written === undefined) return false;
+  const t = resolveTypeAlias(written);
+  return (
+    typeof t === 'object' &&
+    t.kind === 'tuple' &&
+    t.elements.some((x) => x.name === name)
+  );
+}
+
 /** True when `idx` is a collection index (an integer gather or boolean mask),
  *  as opposed to a scalar or string index. */
 function isCollectionIndex(idx: Expression | undefined): boolean {
@@ -18619,9 +18635,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         );
       }
 
-      // An ABSENT base propagates the marker, exactly as a chained `At` does
-      // (`d.zz.x` ≡ `d["zz"]["x"]` even through the miss).
-      if (isAbsentValue(base)) return base;
+      // An ABSENT base gives the absent value of the read as written, as a
+      // chained `At` does at its last index (`chainAbsorbMarker()`), so
+      // `d.zz.b` ≡ `d["zz"]["b"]` even through the miss: `NaN` for a numeric
+      // field. A `NaN` point is the absent value of a point field
+      // (`domainAbsenceMarker()`), so a read of one of its coordinates
+      // (`d.zz.p.x`) is absent too; any other name on a `NaN` point (a
+      // protocol property) takes the tuple arm below. A read whose type does
+      // not show its domain keeps the marker of the base.
+      if (
+        isAbsentValue(base) ||
+        (isNaNPointValue(base) &&
+          isFunction(expression) &&
+          isTupleCoordinateName(expression.ops[0]?.type.type, name))
+      ) {
+        const t = isFunction(expression)
+          ? stripMissingFromType(expression.type.type)
+          : 'unknown';
+        if (t !== 'unknown' && t !== 'any' && t !== 'never' && t !== 'error')
+          return domainAbsenceMarker(ce, t);
+        if (isAbsentValue(base)) return base;
+      }
 
       // A plain dictionary/record VALUE: exactly `d["x"]` — delegate to `At`
       // so the two surfaces can never drift (absence markers included).
