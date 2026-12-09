@@ -7543,6 +7543,8 @@ export class _Parser implements Parser {
     while (this.peek === '_' || this.peek === '^') {
       const isSub = this.nextToken() === '_';
       if ((isSub ? sub : sup) !== null) return decline();
+      // `__a` is not a prescript `_` on `a`: a script is not a `_` or a `^`
+      if (this.peek === '_' || this.peek === '^') return decline();
       let script = this.parseGroup();
       // In non-strict mode, an unbraced script of digits is the whole run,
       // as after a base (`x_12` is `x_{12}`). A run that starts with `0`
@@ -7569,6 +7571,9 @@ export class _Parser implements Parser {
     const beforeSpacing = this.index;
     this.skipVisualSpace();
     if (this.index !== beforeSpacing) return decline();
+    // A sign is an operator, not the start of a base: in `_a + 1` the `+`
+    // is an addition, not the sign of a number `+1`
+    if (this.peek === '+' || this.peek === '-') return decline();
     const base = this.parsePrimary(until);
     if (base === null || isEmptySequence(base) || operator(base) === 'Error')
       return decline();

@@ -119,6 +119,25 @@ describe('SUPSUB', () => {
     expect(ce.parse('_1+x').json).toEqual(['Add', '_', 'x']);
     expect(ce.parse('(_1)').json).toEqual('_');
   });
+  test('A sign after the scripts is an operator, not the base of a prescript', () => {
+    expect(ce.parse('_a + 1', { form: 'raw' }).json).toEqual([
+      'Add',
+      ['InvisibleOperator', '_', 'a'],
+      1,
+    ]);
+    expect(ce.parse('_a - 1', { form: 'raw' }).json).toEqual([
+      'Subtract',
+      ['InvisibleOperator', '_', 'a'],
+      1,
+    ]);
+  });
+  test('A `_` or `^` is not a prescript', () => {
+    expect(ce.parse('__a + 1', { form: 'raw' }).json).toEqual([
+      'Add',
+      '__a',
+      1,
+    ]);
+  });
   test('Prescript round trip', () => {
     for (const latex of [
       '_p^qx',
