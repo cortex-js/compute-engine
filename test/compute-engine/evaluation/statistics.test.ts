@@ -1089,6 +1089,31 @@ describe('Histogram/BinCounts reject values they cannot bin', () => {
   });
 });
 
+// CE-2616: with a number of bins, the last edge was `min + n · width`, a
+// rounded sum that can fall below the maximum, so the maximum was in no bin.
+describe('Histogram/BinCounts with a number of bins count the maximum', () => {
+  const data = [
+    3.2, 5.8, 7.1, 2.4, 9.6, 4.4, 6.3, 12.8, 5.1, 3.9, 8.2, 6.7, 4.8, 15.2,
+    5.5, 7.7, 3.1, 6.0, 10.4, 4.6,
+  ];
+
+  test('the counts add up to the number of values', () => {
+    expect(ce.box(['BinCounts', L(data), 5]).evaluate().toString()).toBe(
+      '[7,7,3,1,2]'
+    );
+    const h = ce.box(['Histogram', L(data), 5]).evaluate();
+    expect(h.ops!.map((t) => t.ops![1].re)).toEqual([7, 7, 3, 1, 2]);
+  });
+
+  test('every count adds up to the number of values for many bin counts', () => {
+    for (let n = 1; n <= 40; n++) {
+      const counts = ce.box(['BinCounts', L(data), n]).evaluate();
+      const sum = counts.ops!.reduce((acc, c) => acc + c.re, 0);
+      expect(sum).toBe(data.length);
+    }
+  });
+});
+
 // A value with no finite real reading in the X column used
 // to be diagnosed by the Gaussian elimination rather than by the data: the
 // pivot search found no non-zero pivot and the head reported `degenerate

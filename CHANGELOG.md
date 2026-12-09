@@ -131,6 +131,11 @@
 
 ### Resolved Issues
 
+- **`Histogram` and `BinCounts` with a number of bins count the largest value**
+  (CE-2616). The last bin edge was a rounded sum that could fall below the
+  largest value, so that value was in no bin. Now `BinCounts` of 20 values
+  from 2.4 to 15.2 with 5 bins is `[7, 7, 3, 1, 2]`, not `[7, 7, 3, 1, 1]`.
+
 - **A substitution keeps the target of an assignment** (CE-1029). `subs()`
   replaced the target of an `Assign` with its replacement, which is not a
   valid target: `["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with
