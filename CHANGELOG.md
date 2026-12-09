@@ -47,6 +47,20 @@
 
 ### Improvements
 
+- **More integer and string operators compile to JavaScript.**
+  `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
+  `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`,
+  `StringSplit` and `UnicodeScalars` compiled only through the interpreter
+  fallback, and now compile:
+  `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))` gives
+  `[1, 2, 3, 4]` at `n = 1234`, and `StringSplit(s, ",")` gives
+  `["a", "b", "", "c"]` at `s = "a,b,,c"`. An operand that is not a safe
+  integer (beyond ±2^53) throws a `RangeError`, as for `Totient`; a literal
+  operand out of the domain (`Divisors(0)`, `IntegerString(5, 37)`,
+  `NumberFrom("abc")`) declines. `NumberFrom` gives the double of the
+  numeral, where the interpreter keeps an exact integer or decimal. GLSL,
+  `interval-js` and the `bigint` mode decline these operators.
+
 - **Other work can run on an engine while `executeEpsilAsync()` waits**
   (CE-314.1). A run waits for the evaluation of its statements, and for its
   debugger during a pause. The state of the run (its batch, the hooks that
@@ -62,20 +76,6 @@
   the program defines it, and an `allocationLimit` of the run also counts
   the collections made during the wait by work that has no allocation limit
   of its own.
-
-- **More integer and string operators compile to JavaScript.**
-  `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
-  `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`,
-  `StringSplit` and `UnicodeScalars` compiled only through the interpreter
-  fallback, and now compile:
-  `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))` gives
-  `[1, 2, 3, 4]` at `n = 1234`, and `StringSplit(s, ",")` gives
-  `["a", "b", "", "c"]` at `s = "a,b,,c"`. An operand that is not a safe
-  integer (beyond ±2^53) throws a `RangeError`, as for `Totient`; a literal
-  operand out of the domain (`Divisors(0)`, `IntegerString(5, 37)`,
-  `NumberFrom("abc")`) declines. `NumberFrom` gives the double of the
-  numeral, where the interpreter keeps an exact integer or decimal. GLSL,
-  `interval-js` and the `bigint` mode decline these operators.
 
 - **`isIdenticallyEqual()`, `checkIdentity()` and `\equiv` use the domain of
   the free variables when each one is known to be non-negative** (CE-2400).

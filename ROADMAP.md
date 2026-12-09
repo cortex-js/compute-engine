@@ -1341,6 +1341,35 @@ place, a conformance lives on the record of its owner, and the repair code
 goes. Steps: spec, section 9. A prototype of an earlier form measured the test
 changes and the cost (spec, section 8).
 
+### CE-2642. Epsil completion finds a name of the engine by its description
+
+**Status:** waits for user (approval); capability, S.
+
+`epsilCompletions()` finds a standard-library name by a keyword of its
+definition or a word of the first paragraph of its description (`adjoint`
+gives `conjugateTranspose`; `matchedTerm`). A name that the engine defines
+above the standard library (a function of a prelude that the host ran, a
+name declared with `ce.declare()`) has a description too, from its `///`
+comment or its definition, but is found by its name only. Give these
+entries (`engineEntries()` in `src/epsil/completion.ts`) search terms as
+`libraryEntries()` does. A prelude's descriptions are few, so the
+common-word rule (a word in more than 20 descriptions is not a term) needs
+the counts of the library and the engine together. Tests in
+`test/epsil/editor/completion.test.ts`.
+
+### CE-2644. A host supplies the LaTeX commands that completion offers in a `$…$` island
+
+**Status:** waits for user (approval); capability, S.
+
+In a `$…$` island, `epsilCompletions()` offers the commands that the LaTeX
+parser of the engine reads (`latexCommands()` in `src/epsil/completion.ts`,
+about 250). An editor whose math input knows more commands (MathLive's list)
+or other ones cannot offer them. Add an option of `epsilCompletions()` that
+gives the list of commands, each with an optional detail, in place of the
+engine's list or added to it; the choice between the two is part of the
+work. The `parseLatex` option of the island parser is the precedent for an
+option that replaces what the engine gives.
+
 ### CE-2178. Epsil imports from a file, and the export of types
 
 **Status:** waits for user (design); capability, L. The feature and its stages
