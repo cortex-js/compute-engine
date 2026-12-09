@@ -3001,6 +3001,9 @@ function reportSignAfterSign(parser: Parser, signStart: number): void {
  */
 function reportPrefixPlusMinus(parser: Parser, signStart: number): void {
   if (parser.options.strict !== false) return;
+  // With the parse option `plusMinus: 'branches'` the sign is read as the
+  // two values: there is no other reading to report.
+  if (readsPlusMinusAsBranches(parser)) return;
   parser._emitAmbiguity?.('ambiguous-sign', signStart, parser.index, {
     signs: parser.latex(signStart, parser.index),
   });
@@ -3010,17 +3013,153 @@ function reportPrefixPlusMinus(parser: Parser, signStart: number): void {
  * Read the operand of a prefix `∓` (spelled `∓`, `\mp`, or `-+` in the
  * lenient grammar), whose sign ends at the current position and starts at
  * token `signStart` (the token before the current position by default):
- * `∓1` is `MinusPlus(0, 1)`. The operand binds as the operand of a prefix
- * `±` does. In the lenient grammar, report an `ambiguous-sign` diagnostic.
+ * `∓1` is `MinusPlus(0, 1)` (`-PlusMinus(0, 1)` with the parse option
+ * `plusMinus: 'branches'`). The operand binds as the operand of a prefix
+ * `±` does (`parsePrefixSign()`).
  */
 function parsePrefixMinusPlus(
   parser: Parser,
   terminator: Readonly<Terminator> | undefined,
   signStart = parser.index - 1
 ): MathJsonExpression {
+  return parsePrefixSign(parser, terminator, 'MinusPlus', signStart);
+}
+
+/**
+ * True when the parse option `plusMinus` is `'branches'`: `p \pm q` and
+ * `p \mp q` are then `PlusMinus(p, q)`, the two values `p - q` and `p + q`.
+ */
+function readsPlusMinusAsBranches(parser: Parser): boolean {
+  return parser.options.plusMinus === 'branches';
+}
+
+/**
+ * Read the operand of a prefix `±` or `∓` (in every spelling) whose sign
+ * ends at the current position and starts at token `signStart`: `±1` is
+ * `Measurement(0, 1)` and `∓1` is `MinusPlus(0, 1)` (`head`). With the
+ * parse option `plusMinus: 'branches'`, they are the two values
+ * (`branchesOf()`). In the lenient grammar, report an `ambiguous-sign`
+ * diagnostic for the first two readings.
+ */
+function parsePrefixSign(
+  parser: Parser,
+  terminator: Readonly<Terminator> | undefined,
+  head: 'Measurement' | 'MinusPlus',
+  signStart = parser.index - 1
+): MathJsonExpression {
   reportPrefixPlusMinus(parser, signStart);
-  const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-  return ['MinusPlus', 0, missingIfEmpty(rhs)] as MathJsonExpression;
+  const rhs = missingIfEmpty(
+    parser.parseExpression({ ...terminator, minPrec: 400 })
+  );
+  if (readsPlusMinusAsBranches(parser))
+    return branchesOf(head === 'Measurement' ? '±' : '∓', 0, rhs);
+  return [head, 0, rhs] as MathJsonExpression;
+}
+
+/**
+ * The two values `p ± q` or `p ∓ q`, read with the parse option
+ * `plusMinus: 'branches'`. `p ± q` is `PlusMinus(p, q)`, which evaluates to
+ * the tuple `(p - q, p + q)`. `p ∓ q` is `-PlusMinus(-p, q)`, the tuple
+ * `(p + q, p - q)`: the same values in the other order. The order matters
+ * when both signs are in one formula, because an operation on two tuples
+ * pairs their elements, and the upper sign of `±` goes with the upper sign
+ * of `∓`: `\cos(a \pm b) = \cos a \cos b \mp \sin a \sin b`.
+ */
+function branchesOf(
+  sign: '±' | '∓',
+  p: MathJsonExpression,
+  q: MathJsonExpression
+): MathJsonExpression {
+  if (sign === '±') return ['PlusMinus', p, q] as MathJsonExpression;
+  return [
+    'Negate',
+    ['PlusMinus', p === 0 ? 0 : ['Negate', p], q],
+  ] as MathJsonExpression;
+}
+
+/**
+ * With the parse option `plusMinus: 'branches'`, add `term` to `lhs` (or
+ * subtract it, for `Subtract`) when `lhs` is the two values of a `±` or `∓`
+ * (`branchesOf()`), by moving the term into the left operand of the
+ * `PlusMinus`: `a \pm b + c` is `PlusMinus(a + c, b)`, the same two values.
+ * Otherwise return `null`. A `PlusMinus` is a tuple, and `Add` of a tuple
+ * and a number is an `incompatible-type` error, so `Add(PlusMinus(a, b), c)`
+ * would have no value.
+ */
+function addToBranches(
+  parser: Parser,
+  lhs: MathJsonExpression,
+  term: MathJsonExpression,
+  op: 'Add' | 'Subtract'
+): MathJsonExpression | null {
+  if (!readsPlusMinusAsBranches(parser)) return null;
+  const combine = (
+    x: MathJsonExpression,
+    head: 'Add' | 'Subtract'
+  ): MathJsonExpression =>
+    head === 'Add'
+      ? parser._appendAssociativeOperand('Add', x, term)
+      : (['Subtract', x, term] as MathJsonExpression);
+  if (operator(lhs) === 'PlusMinus' && nops(lhs) === 2)
+    return [
+      'PlusMinus',
+      combine(operand(lhs, 1)!, op),
+      operand(lhs, 2)!,
+    ] as MathJsonExpression;
+  // `-PlusMinus(x, q) + c` is `-PlusMinus(x - c, q)`
+  const inner = operator(lhs) === 'Negate' ? operand(lhs, 1) : null;
+  if (inner && operator(inner) === 'PlusMinus' && nops(inner) === 2)
+    return [
+      'Negate',
+      [
+        'PlusMinus',
+        combine(operand(inner, 1)!, op === 'Add' ? 'Subtract' : 'Add'),
+        operand(inner, 2)!,
+      ],
+    ] as MathJsonExpression;
+  return null;
+}
+
+/**
+ * With the parse option `plusMinus: 'branches'`, read the right operand of
+ * an infix `±` or `∓` (`sign`, in every spelling), whose sign ends at the
+ * current position: `a \pm b` is `PlusMinus(a, b)` (`branchesOf()`). The
+ * right operand ends where the right operand of `-` ends, and the `+` or `-`
+ * after it moves its term to the left operand (`addToBranches()`):
+ * `a \pm b \cdot c + d` is `PlusMinus(a + d, b·c)`, which has the values of
+ * `a ± b·c + d`. Otherwise return `null`, and the entry that reads a
+ * measurement (`±`) or `MinusPlus` (`∓`) reads the sign.
+ */
+function parseInfixBranches(
+  parser: Parser,
+  lhs: MathJsonExpression,
+  terminator: Readonly<Terminator>,
+  sign: '±' | '∓' = '±'
+): MathJsonExpression | null {
+  if (!readsPlusMinusAsBranches(parser)) return null;
+  const rhs = parser.parseExpression({
+    ...terminator,
+    minPrec: ADDITION_PRECEDENCE + 3,
+  });
+  return branchesOf(sign, lhs, missingIfEmpty(rhs));
+}
+
+/**
+ * Serialize `PlusMinus(p, q)` as `p\pm q`, which the parse option
+ * `plusMinus: 'branches'` reads back. The right operand is wrapped as the
+ * right operand of `-` is: `PlusMinus(a, b + c)` is `a\pm(b+c)`.
+ */
+function serializePlusMinus(
+  serializer: Serializer,
+  expr: MathJsonExpression | null
+): string {
+  if (!expr) return '\\pm';
+  if (nops(expr) !== 2) return serializer.serializeFunction(expr);
+  return joinLatex([
+    serializer.wrap(operand(expr, 1), ARROW_PRECEDENCE),
+    '\\pm',
+    serializer.wrap(operand(expr, 2), ADDITION_PRECEDENCE + 3),
+  ]);
 }
 
 export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
@@ -3361,6 +3500,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (parser.options.strict === false && parser.peek === '-') {
         if (until.minPrec > ARROW_PRECEDENCE) return null;
         parser.nextToken();
+        const branches = parseInfixBranches(parser, lhs, until);
+        if (branches !== null) return branches;
         const rhs = parser.parseExpression({ ...until, minPrec: 400 });
         return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
       }
@@ -3380,6 +3521,11 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // to give a chance to something else to continue the parsing
       // This is the case for |a+|b||.
       if (rhs === null) return null;
+
+      // With the parse option `plusMinus: 'branches'`, `a \pm b + c` is
+      // `PlusMinus(a + c, b)`.
+      const branches = addToBranches(parser, lhs, rhs, 'Add');
+      if (branches !== null) return branches;
 
       // Preserve explicit `+ -n` as a negative numeric literal in raw form
       // (while subtraction `a-b` still keeps a `Negate` term).
@@ -3419,9 +3565,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (parser.options.strict === false && parser.peek === '-') {
         const signStart = parser.index - 1;
         parser.nextToken();
-        reportPrefixPlusMinus(parser, signStart);
-        const rhs = parser.parseExpression({ ...until, minPrec: 400 });
-        return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
+        return parsePrefixSign(parser, until, 'Measurement', signStart);
       }
       reportSignAfterSign(parser, parser.index - 1);
       return parser.parseExpression({ ...until, minPrec: 400 });
@@ -4320,6 +4464,26 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     precedence: ARROW_PRECEDENCE,
     parse: 'MinusPlus',
   },
+  // With the parse option `plusMinus: 'branches'`, `a \mp b` is
+  // `-PlusMinus(-a, b)`, the two values of `a \pm b` in the other order
+  // (`branchesOf()`). Otherwise these entries decline and the two entries
+  // above read `MinusPlus`.
+  {
+    latexTrigger: ['\\mp'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: (parser, lhs, terminator) =>
+      parseInfixBranches(parser, lhs, terminator, '∓'),
+  },
+  {
+    latexTrigger: ['∓'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: (parser, lhs, terminator) =>
+      parseInfixBranches(parser, lhs, terminator, '∓'),
+  },
   // A prefix `∓` has no left operand: `∓1` is `MinusPlus(0, 1)`, as a prefix
   // `±` is `Measurement(0, 1)`. In the lenient grammar it is reported as
   // `ambiguous-sign`: a person often means the two values `-1` and `1`.
@@ -4709,7 +4873,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   {
     // `a \pm b` is a measurement: a nominal value carrying a 1σ absolute error.
     // (The former branch-tuple `PlusMinus` role migrated to an explicit `List`
-    // of the two branch values on the engine-output side.)
+    // of the two branch values on the engine-output side.) With the parse
+    // option `plusMinus: 'branches'`, the `PlusMinus` entry below reads it.
     name: 'Measurement',
     latexTrigger: ['\\pm'],
     kind: 'infix',
@@ -4718,14 +4883,23 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     serialize: serializeMeasurement,
   },
   {
+    // `a \pm b` is the two values `a - b` and `a + b` with the parse option
+    // `plusMinus: 'branches'`. Otherwise this entry declines and the
+    // `Measurement` entry reads the sign: a later entry is tried first.
+    name: 'PlusMinus',
+    latexTrigger: ['\\pm'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: parseInfixBranches,
+    serialize: serializePlusMinus,
+  },
+  {
     latexTrigger: ['\\pm'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   {
     latexTrigger: ['\\plusmn'],
@@ -4733,6 +4907,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     associativity: 'any',
     precedence: ARROW_PRECEDENCE,
     parse: (parser, lhs, terminator) => {
+      const branches = parseInfixBranches(parser, lhs, terminator);
+      if (branches !== null) return branches;
       const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
       return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
     },
@@ -4741,11 +4917,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\plusmn'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   // Unicode plus-minus spelling (paste/keyboard input), parsed the same as
   // `\pm`/`\plusmn`.
@@ -4755,6 +4928,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     associativity: 'any',
     precedence: ARROW_PRECEDENCE,
     parse: (parser, lhs, terminator) => {
+      const branches = parseInfixBranches(parser, lhs, terminator);
+      if (branches !== null) return branches;
       const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
       return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
     },
@@ -4763,11 +4938,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['±'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   {
     name: 'Power',
@@ -4941,12 +5113,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         parser._emitAmbiguity?.('ambiguous-sign', signStart, parser.index, {
           signs: '-+',
         });
+        const branches = readsPlusMinusAsBranches(parser);
         const rhs = parser.parseExpression({
           ...terminator,
-          minPrec: ARROW_PRECEDENCE + 1,
+          minPrec: branches ? ADDITION_PRECEDENCE + 3 : ARROW_PRECEDENCE + 1,
         });
         if (rhs === null) return null;
-        return ['MinusPlus', lhs, rhs] as MathJsonExpression;
+        if (!branches) return ['MinusPlus', lhs, rhs] as MathJsonExpression;
+        return branchesOf('∓', lhs, rhs);
       }
       reportSignAfterSign(parser, parser.index - 1);
       const rhs = parser.parseExpression({
@@ -4954,7 +5128,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         minPrec: ADDITION_PRECEDENCE + 3,
       });
       if (rhs === null) return null;
-      return ['Subtract', lhs, rhs] as MathJsonExpression;
+      // With the parse option `plusMinus: 'branches'`, `a \pm b - c` is
+      // `PlusMinus(a - c, b)`.
+      return (
+        addToBranches(parser, lhs, rhs, 'Subtract') ??
+        (['Subtract', lhs, rhs] as MathJsonExpression)
+      );
     },
     serialize: (serializer, expr) => {
       // A negative number at the start of a difference needs no

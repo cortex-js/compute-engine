@@ -13862,7 +13862,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         args = checkNumericArgs(ce, args, 2);
         if (args.length === 0) return ce.error('missing');
-        return ce._fn('PlusMinus', [args[0], args[1].abs()]);
+        // `q` stays as written: `PlusMinus(p, q)` is the tuple
+        // `(p - q, p + q)` for every `q`, so two signs in one formula pair
+        // their branches in order even when a symbolic `q` is negative.
+        return ce._fn('PlusMinus', [args[0], args[1]]);
       },
       // Complete precondition: the evaluate handler has no decline path — a
       // valid `PlusMinus` always builds the `(x - y, x + y)` tuple, symbolic

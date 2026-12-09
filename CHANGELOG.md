@@ -11,6 +11,20 @@
   handlers is read synchronously; without `atAsync`, a read by position walks
   the iterator from the start.
 
+- **The parse option `plusMinus: 'branches'` reads `p \pm q` as the two
+  values `p − q` and `p + q`** (CE-2402). By default `\pm` is a value with an
+  uncertainty: `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` is
+  `["Equal", "x", ["Divide", ["Measurement", ["Negate", "b"], …], 2]]`. With
+  `ce.parse(latex, { plusMinus: 'branches' })` it is
+  `["Equal", "x", ["Divide", ["PlusMinus", ["Negate", "b"], …], 2]]`, and
+  `3 \pm 2` evaluates to the tuple `(1, 5)`. The option applies to every
+  spelling of `±` and `∓`, also with no left operand: `\pm 2` is
+  `["PlusMinus", 0, 2]`. `3 \mp 2` is `["Negate", ["PlusMinus", -3, 2]]`,
+  the tuple `(5, 1)`, so that the upper signs of `±` and `∓` in one formula
+  go together. A term added after the sign goes to the left operand, so that
+  the expression has a value: `y = \pm\sqrt{x} + 1` is
+  `["Equal", "y", ["PlusMinus", 1, ["Sqrt", "x"]]]`.
+
 ### Improvements
 
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
@@ -35,6 +49,19 @@
   and does not make the run slower as an `onStatement` hook does.
 
 ### Behavior Changes
+
+- **`PlusMinus(p, q)` is written `p\pm q`** (CE-2402). It was written
+  `\operatorname{PlusMinus}(p, q)`. The default parse reads `p\pm q` as
+  `["Measurement", p, q]`: parse it with the option `plusMinus: 'branches'`
+  to read it back as `PlusMinus`.
+
+- **The canonical form of `PlusMinus(p, q)` keeps `q` as written** (CE-2402).
+  It replaced `q` by `|q|`. `PlusMinus(p, q)` is now the tuple
+  `(p − q, p + q)` for every `q`: `["PlusMinus", 5, -3]` stays
+  `PlusMinus(5, -3)` and evaluates to `(8, 2)`; it was `(2, 8)`. Two signs in
+  one formula then pair their values in order also when a symbolic `q` is
+  negative: `\sin(a\pm b) - (\sin a\cos b\pm\cos a\sin b)` is `(0, 0)` for
+  every `a` and `b`.
 
 - **`ReplaceAll` reads a variable that holds the expression or the rules**
   (CE-2058). An argument, or a member of a list of rules, that is a variable

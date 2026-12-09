@@ -67,7 +67,10 @@ export type Hold = 'none' | 'all' | 'first' | 'rest' | 'last' | 'most';
  *   no left operand, read as `MinusPlus(0, …)` (`x = ∓1` and `-+x` are
  *   read as `MinusPlus(0, 1)` and `MinusPlus(0, x)`), or two signs in a row
  *   (`--x`, `x - -y`, `a + -b`, and `a -+ b`, which is read as
- *   `MinusPlus(a, b)`).
+ *   `MinusPlus(a, b)`). With the parse option `plusMinus: 'branches'`, a
+ *   prefix `±` or `∓` is read as the two values (`±1` is `PlusMinus(0, 1)`)
+ *   and is not reported; `a -+ b` is read as the two values of `a ∓ b` and
+ *   is still reported, because the two signs are often a typing error.
  *   `detail: { signs }`, the signs as written with no white space. The span
  *   covers the signs. `a +- b` with no white space is read as
  *   `Measurement(a, b)` and is not reported.
