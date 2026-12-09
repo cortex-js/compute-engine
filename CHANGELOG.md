@@ -220,6 +220,17 @@
   in a local function, or uses as the index of a loop is not narrowed. A
   union argument with no test is still a static error.
 
+- **A type test narrows a `const`, and a `let` that is never assigned again**
+  (CE-2634), as it narrows a parameter. With the same `shape`,
+  `function f(w: real, x: real | dictionary) -> real { let r = x; if r is
+  dictionary { shape(w, r) } else { w } }` was refused with ``expected
+  `dictionary`, got `dictionary | number` at `r` ``; now `f(1, {->})` is `1`.
+  The same holds for `const g: real | dictionary = {->}; if g is dictionary {
+  shape(1, g) } else { 0 }` at the top level of a program. A `let` that its
+  block assigns anywhere, also in a local function, is not narrowed, and
+  neither is a `let` at the top level of a program, which the host or a later
+  statement can write.
+
 - **A white space in the script of a signed number set does not stop it**
   (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R}^{> 0}` gave an
   `expected-closing-delimiter` error, and `\mathbb{R} ^{>0}` too, although

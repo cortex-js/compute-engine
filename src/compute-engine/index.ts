@@ -3672,6 +3672,10 @@ export class ComputeEngine implements IComputeEngine {
      * again (`_noteAssignedNames()`). `undefined` when they were not
      * collected: then no parameter is narrowed by a type test. */
     assignedNames?: ReadonlySet<string>;
+    /** For a `Block`: its locals that a type test can narrow
+     * (`_noteNarrowableLocals()`), computed by the first type test that
+     * reads them. */
+    narrowableLocals?: ReadonlySet<string> | (() => ReadonlySet<string>);
   }[] = [];
 
   /** @internal */
@@ -3797,12 +3801,28 @@ export class ComputeEngine implements IComputeEngine {
     if (frame?.functionLiteral === true) frame.assignedNames = names;
   }
 
-  /** See `IComputeEngine._narrowableParameterType`. @internal */
-  _narrowableParameterType(name: string): Type | undefined {
+  /** See `IComputeEngine._noteNarrowableLocals`. @internal */
+  _noteNarrowableLocals(names: () => ReadonlySet<string>): void {
+    const frame = this._shadowedParameterStack.at(-1);
+    if (frame !== undefined && !frame.functionLiteral)
+      frame.narrowableLocals = names;
+  }
+
+  /** See `IComputeEngine._narrowableType`. @internal */
+  _narrowableType(name: string): Type | undefined {
     const frame = this._shadowFrame(name);
+    if (frame === undefined) return undefined;
+    // A local of a block: the type of its binding, while the test is read.
+    if (!frame.functionLiteral) {
+      if (typeof frame.narrowableLocals === 'function')
+        frame.narrowableLocals = frame.narrowableLocals();
+      if (frame.narrowableLocals?.has(name) !== true) return undefined;
+      const def = frame.defs.get(name);
+      return def !== undefined && isValueDef(def)
+        ? def.value.type.type
+        : undefined;
+    }
     if (
-      frame === undefined ||
-      !frame.functionLiteral ||
       frame.liftedBody ||
       frame.assignedNames === undefined ||
       frame.assignedNames.has(name)

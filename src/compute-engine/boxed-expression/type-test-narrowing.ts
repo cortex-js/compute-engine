@@ -26,12 +26,27 @@ import { withSeparateCanonicalReads } from './transient-canonical.js';
  * `shape(w, radius)` in the arm of `if radius is dictionary` reads `radius`
  * as a `dictionary`, and is valid at a `dictionary` parameter.
  *
- * The simple, sound version: `v` is a parameter of a function literal,
- * declared with a union type, that the body of the literal never assigns or
- * declares again, at any depth (`assignedNamesOf()`). Then the value of `v`
- * in an arm is the value that the test read, also in a function literal that
- * the arm makes and calls later. Any other test, subject or type gives no
- * narrowing.
+ * The simple, sound version: `v` is a name whose value cannot change between
+ * the test and a read in an arm, also in a function literal that the arm
+ * makes and calls later:
+ *
+ * - a parameter of a function literal, declared with a union type, that the
+ *   body of the literal never assigns or declares again, at any depth
+ *   (`assignedNamesOf()`);
+ * - a local of a `Block` (CE-2634) that no statement of the block assigns,
+ *   at any depth, and that the block declares once: a `const`, or a `let`
+ *   of a block that is not a program (`narrowableLocals()`). A `let` at the
+ *   top level of a program is left out: the host can write it between the
+ *   test and the read.
+ *
+ * Any other test, subject or type gives no narrowing.
+ *
+ * A known limitation of the version for locals: a local function statement
+ * of the block, called before the `let`, can run the test on the value
+ * before the declaration, make a function literal in the arm and return it;
+ * a call of that literal after the `let` reads the new value with the type
+ * of the arm. A read of the local before its statement in the block itself
+ * is a static error.
  *
  * The narrowed type is a property of each occurrence of `v` boxed while the
  * arm is canonicalized (`BoxedSymbol._narrowedType`): the binding of `v` and
@@ -90,15 +105,15 @@ export function typeTestNarrowings(
   const subject = test.op1;
   if (!isSymbol(subject)) return {};
   const name = subject.symbol;
-  const declared = ce._narrowableParameterType(name);
-  if (declared === undefined) return {};
   const tested = testedType(ce, test.op2);
   if (tested === undefined) return {};
-  // The binding of the parameter: the first reference in the body makes it,
-  // and the subject of the test can be that reference.
+  // The binding of the parameter or local: the first reference in the body
+  // makes it, and the subject of the test can be that reference.
   void subject.canonical;
   const def = ce._shadowedParameterDef(name);
   if (def === undefined) return {};
+  const declared = ce._narrowableType(name);
+  if (declared === undefined) return {};
   const current = NARROWED.get(def) ?? declared;
   const yes = typeWhenTrue(current, tested);
   const no = typeWhenFalse(current, tested);
@@ -180,7 +195,67 @@ export function assignedNamesOf(
   return into;
 }
 
-function symbolNames(x: Expression, into: Set<string>): void {
+/**
+ * The locals of a block, with the raw statements `statements`, that a type
+ * test can narrow: each name of `names` that the statements declare once and
+ * never assign, at any depth, also in a nested function literal (the test is
+ * by spelling, so a local of the same name in a nested scope counts too).
+ * In a program (`program`), only a name of `constants`: a `let` at the top
+ * level of a program can be written by the host between the test and the
+ * read. A node shared by several statements is scanned once; a name that
+ * it declares counts as declared again at each later occurrence.
+ */
+export function narrowableLocals(
+  statements: ReadonlyArray<Expression>,
+  names: Iterable<string>,
+  constants: ReadonlySet<string>,
+  program: boolean
+): Set<string> {
+  const declared = new Map<string, number>();
+  const bound = new Set<string>();
+  // The names that each node scanned declares, at any depth.
+  const declaredIn = new Map<Expression, ReadonlySet<string>>();
+  const none: ReadonlySet<string> = new Set();
+  const scan = (e: Expression): ReadonlySet<string> => {
+    if (!isFunction(e)) return none;
+    const known = declaredIn.get(e);
+    if (known !== undefined) {
+      for (const n of known) bound.add(n);
+      return known;
+    }
+    let here: Set<string> | undefined;
+    if (BINDING_HEADS.has(e.operator) && e.nops > 0) {
+      const these = symbolNames(e.ops[0], new Set());
+      if (e.operator === 'Declare') {
+        here = these;
+        for (const n of these) declared.set(n, (declared.get(n) ?? 0) + 1);
+      } else for (const n of these) bound.add(n);
+    }
+    for (const op of e.ops) {
+      const inner = scan(op);
+      if (inner.size > 0) {
+        here ??= new Set();
+        for (const n of inner) here.add(n);
+      }
+    }
+    const result = here ?? none;
+    declaredIn.set(e, result);
+    return result;
+  };
+  for (const statement of statements) scan(statement);
+  const result = new Set<string>();
+  for (const name of names)
+    if (
+      (!program || constants.has(name)) &&
+      declared.get(name) === 1 &&
+      !bound.has(name)
+    )
+      result.add(name);
+  return result;
+}
+
+function symbolNames(x: Expression, into: Set<string>): Set<string> {
   if (isSymbol(x)) into.add(x.symbol);
   else if (isFunction(x)) for (const op of x.ops) symbolNames(op, into);
+  return into;
 }

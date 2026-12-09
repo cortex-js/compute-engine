@@ -29,9 +29,9 @@ import type {
   IComputeEngine as ComputeEngine,
 } from './global-types.js';
 
-/** `sym`, an occurrence of the annotated parameter bound to `def`, with the
- * type that a type test of the parameter proves in the arm being
- * canonicalized, if any (`type-test-narrowing.ts`). */
+/** `sym`, an occurrence of the parameter or block local bound to `def`, with
+ * the type that a type test of it proves in the arm being canonicalized, if
+ * any (`type-test-narrowing.ts`). */
 function narrowedOccurrence(
   engine: SymbolHost,
   sym: BoxedSymbol,
@@ -237,7 +237,11 @@ export function createSymbolExpression(
     // the use.
     const cachedBare = engine._shadowedParameterDef(name);
     if (cachedBare !== undefined)
-      return new BoxedSymbol(engine, name, { metadata, def: cachedBare });
+      return narrowedOccurrence(
+        engine,
+        new BoxedSymbol(engine, name, { metadata, def: cachedBare }),
+        cachedBare
+      );
 
     let autoScope = engine.context.lexicalScope;
     while (autoScope.noAutoDeclare && autoScope.parent)
@@ -310,7 +314,7 @@ export function createSymbolExpression(
         axis: 'type',
         cause: bareParamSym,
       });
-    return bareParamSym;
+    return narrowedOccurrence(engine, bareParamSym, pdef);
   }
 
   // `Object.hasOwn`, not a bare index: a symbol name is arbitrary user text, so

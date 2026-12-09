@@ -216,6 +216,18 @@ the index of a binder count), so that the value in an arm is the value the
 test read. A union argument with no test stays an `incompatible-type` error
 at a parameter that only one arm fits.
 
+A local of a `Block` is narrowed in the same way (CE-2634), with the type of
+its binding in place of a declared type, when its value cannot change between
+the test and a read in an arm: the block declares it once and assigns or
+rebinds it nowhere, at any depth, and it is a `const`, or a `let` of a block
+that is not a program. A `let` at the top level of a program is not
+narrowed: the host can write it. Known limitation: a local function
+statement called before the `let` runs the test on the value before the
+declaration, and a function literal made in its arm and called after the
+`let` reads the new value with the type of that arm. A `let` with no declared type has a widened type (`let r = x`, with `x`
+of type `real | dictionary`, gives `dictionary | number`), so `!(r is real)`
+does not narrow it to `dictionary`: `number` is not a subtype of `real`.
+
 ## Collection family contracts
 
 A bare collection name constrains kind, not contents. `list`, `set`,

@@ -370,6 +370,19 @@ Here `radius` is a `dictionary` in the call of `shape` and a `real` in
 narrowing applies only to a parameter that the body of the function never
 assigns, also in a local function, and never uses as the index of a loop.
 
+A `const`, and a `let` that its block never assigns again, also in a local
+function, are narrowed in the same way:
+
+```epsil
+function g(w: real, x: real | dictionary) -> real {
+  let r = x
+  if r is dictionary { shape(w, r) } else { w }
+}
+```
+
+A `let` at the top level of a program is not narrowed: the host or a later
+statement can change its value.
+
 `is` is a **contextual** word, not a reserved one — it is recognized only
 between an operand and a type name, so `let is = 5` and `f(is)` remain legal.
 

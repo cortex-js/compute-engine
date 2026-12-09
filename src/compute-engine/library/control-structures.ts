@@ -69,6 +69,7 @@ import {
 } from '../effects-registry.js';
 import { checkConditions } from '../boxed-expression/rules.js';
 import {
+  narrowableLocals,
   typeTestNarrowings,
   withNarrowing,
 } from '../boxed-expression/type-test-narrowing.js';
@@ -5765,10 +5766,14 @@ function canonicalSequence(
 
   // The scope that encloses the block: the boundary of the shadow of its
   // names (`_shadowedParameterBoundary()`).
-  ce._pushShadowedParameters(
-    [...(program ? hoistedNames : accepted)].filter(
-      (name) => !UNBINDABLE_NAMES.has(name)
-    )
+  const shadowedNames = [...(program ? hoistedNames : accepted)].filter(
+    (name) => !UNBINDABLE_NAMES.has(name)
+  );
+  ce._pushShadowedParameters(shadowedNames);
+  // The locals whose value a type test proves in the arms of the test
+  // (`type-test-narrowing.ts`).
+  ce._noteNarrowableLocals(() =>
+    narrowableLocals(ops, shadowedNames, declaredConstants, program)
   );
   if (program && scope !== undefined)
     for (const name of hoistedNames) {

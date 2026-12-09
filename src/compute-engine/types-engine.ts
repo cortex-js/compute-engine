@@ -3011,11 +3011,18 @@ export interface IComputeEngine {
    * that its body assigns or binds again (`assignedNamesOf()`,
    * `type-test-narrowing.ts`). @internal */
   _noteAssignedNames(names: ReadonlySet<string>): void;
-  /** The declared type of `name` when it is a parameter of the function
-   * literal being boxed that a type test can narrow: the body never assigns
-   * it or binds it again (`typeTestNarrowings()`). `undefined` otherwise.
+  /** Record, on the frame of the `Block` pushed last, its locals that a type
+   * test can narrow (`narrowableLocals()`, `type-test-narrowing.ts`): a
+   * function that computes them, called by the first type test of a local of
+   * the block. @internal */
+  _noteNarrowableLocals(names: () => ReadonlySet<string>): void;
+  /** The type of `name` when a type test can narrow it
+   * (`typeTestNarrowings()`): the declared type of a parameter of the
+   * function literal being boxed that the body never assigns or binds again,
+   * or the type of the binding of a narrowable local of a `Block`
+   * (`_noteNarrowableLocals()`). `undefined` otherwise.
    * @internal */
-  _narrowableParameterType(name: string): Type | undefined;
+  _narrowableType(name: string): Type | undefined;
   /** True when `def` is the binding of a parameter of a function literal
    * that is being boxed. @internal */
   _isEnclosingParameter(def: BoxedValueDefinition): boolean;
