@@ -291,7 +291,11 @@ declared, `describe(3)` still answers `"a number"` — an `integer` *is* a
 specific implementation, and values that are integers get it. (Two
 conformances whose types overlap without one containing the other are
 rejected — `protocol-conformance-overlap` — because a value in the
-intersection would have no best implementation.)
+intersection would have no best implementation. Values that hold no element
+other than empty lists do not count: `list<string>` and `list<integer>` share
+only `[]`, `list<list<string>>` and `list<list<integer>>` share only values
+such as `[[]]`, so both conformances of each pair are accepted, and a call on
+such a value is `protocol-call-ambiguous`.)
 
 Calling a protocol function on a value with **no** applicable
 implementation produces the `protocol-implementation-missing` error value;

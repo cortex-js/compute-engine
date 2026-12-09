@@ -3637,8 +3637,13 @@ function overlapConflict(
  * tensor whose length is open or zero, or a plain list and an abstract
  * collection. So when one target is a list and the other a list or an
  * abstract collection, this test asks two things: whether they overlap at
- * all, and whether their element types overlap (a non-empty shared value
- * holds a shared element). An element type here is what one index returns
+ * all, and whether their element types share a value by this same test (a
+ * non-empty shared value holds a shared element). The test on the elements is
+ * this one, not `typesOverlap`, so a value whose only shared elements are
+ * empty lists counts as the empty list: `list<list<string>>` and
+ * `list<list<integer>>` share only values such as `[[]]` and `[[], []]`, and
+ * both are admitted; a call on such a value is ambiguous at dispatch, as a
+ * call on `[]` is. An element type here is what one index returns
  * (`collectionElementType`): the elements of a plain list, the rows of a
  * matrix, `U | tensor<U>` for a tensor of unknown rank. A target whose
  * first axis is zero holds only the empty list. A union is read arm by arm,
@@ -3680,7 +3685,7 @@ function sharesNonEmptyValue(
   const ea = collectionElementType(ra);
   const eb = collectionElementType(rb);
   if (ea === undefined || eb === undefined) return true;
-  return typesOverlap(ea, eb);
+  return sharesNonEmptyValue(ea, eb, ua.seen, ub.seen);
 }
 
 /** The meet of two overlapping targets, for the diagnostic's benefit. */

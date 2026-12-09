@@ -271,6 +271,38 @@ type list<integer> is Sizer {
     expect(call(ce, 'sizeOf', ['List', { str: 'a' }])).toBe('"strings"');
     expect(call(ce, 'sizeOf', ['List', 1])).toBe('"integers"');
   });
+
+  test('a value whose only shared elements are EMPTY lists ties too (CE-306)', () => {
+    // `list<list<string>>` and `list<list<integer>>` share `[[]]` and
+    // `[[], []]`, which hold no element that could select an implementation:
+    // both conformances are accepted, and those values tie at dispatch.
+    const ce = new ComputeEngine();
+    const declared = executeEpsil(
+      ce,
+      `protocol Sizer {
+  function sizeOf(self: Self) -> string
+}
+type list<list<string>> is Sizer {
+  function sizeOf(self: Self) -> string { "strings" }
+}
+type list<list<integer>> is Sizer {
+  function sizeOf(self: Self) -> string { "integers" }
+}`
+    );
+    expect(declared.value.toString()).toBe('"Nothing"');
+    expect(errorCode(call(ce, 'sizeOf', ['List', ['List']]))).toBe(
+      'protocol-call-ambiguous'
+    );
+    expect(errorCode(call(ce, 'sizeOf', ['List', ['List'], ['List']]))).toBe(
+      'protocol-call-ambiguous'
+    );
+    expect(call(ce, 'sizeOf', ['List', ['List', { str: 'a' }]])).toBe(
+      '"strings"'
+    );
+    expect(call(ce, 'sizeOf', ['List', ['List'], ['List', 1]])).toBe(
+      '"integers"'
+    );
+  });
 });
 
 describe('P1: the static half', () => {
@@ -1170,7 +1202,6 @@ Quartile([1, 2, 3, 4, 5])`
 });
 
 describe('compilation', () => {
-
   // A protocol with NO conformance at all has nothing to dispatch to: the
   // compiler still declines (fail closed, D6) — deliberately re-pinned.
   test('a qualified dispatch with no conformance declines', () => {
@@ -1423,10 +1454,7 @@ type U = tuple<kind: string, n: real> is Movable {
       'a typed receiver',
       'function f(s: U, c) { s.move(c) }\nf(U("a", 1), (1, 2))',
     ],
-    [
-      'a set parameter',
-      'function f(c) { U("a", 1).along(c) }\nf(Set(1, 2))',
-    ],
+    ['a set parameter', 'function f(c) { U("a", 1).along(c) }\nf(Set(1, 2))'],
     [
       'a dictionary parameter',
       'function f(c) { U("a", 1).styled(c) }\nf({a -> 1})',

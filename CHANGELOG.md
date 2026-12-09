@@ -272,6 +272,14 @@
 
 ### Resolved Issues
 
+- **A protocol can have one conformance for lists of lists of strings and
+  another for lists of lists of integers** (CE-306). `type
+  list<list<integer>> is Sizer` after `type list<list<string>> is Sizer` was
+  refused with `protocol-conformance-overlap`, because the two types share
+  `[[]]`. Such a value holds no element other than empty lists, so it now
+  counts as the empty list does: both conformances are accepted, and a call
+  on `[[]]` is `protocol-call-ambiguous`, as a call on `[]` is.
+
 - **A type test narrows a parameter of a union type in its branches**
   (CE-2604). With `function shape(a: real, opts: dictionary) -> real { a }`,
   the function `function f(w: real, radius: real | dictionary) -> real { if
