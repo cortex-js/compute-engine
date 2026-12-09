@@ -131,32 +131,49 @@ function compileTo(expr: Expression, to: 'glsl') {
 // ── The default: an operator with no lowering entry declines ────────────────
 
 describe('D8 lock: an operator with NO lowering entry declines on every target', () => {
-  // The whole GLSL column of the Phase-2 matrix — and the
-  // JavaScript `NumberFrom` cell — rests on this default. `NumberFrom` is the
-  // witness: D8 leaves it fail-closed on purpose (its parse contract and its
-  // exactness rules — an integer numeral is an exact integer, a fractional one
-  // an exact Decimal — have no compiled equivalent), so it has no entry in ANY
-  // target's function table and must be refused by the compiler itself.
+  // The whole GLSL column of the Phase-2 matrix rests on this default.
+  // `Tally` of a list of strings is the witness: it has no entry in ANY
+  // target's function table, so the compiler itself must refuse it.
   //
-  // If this test ever fails, some target has grown a `NumberFrom` entry and the
-  // fail-closed cells below stop being guaranteed by the default.
+  // If this test ever fails, some target has grown a `Tally` entry: choose
+  // another operator with no lowering as the witness.
+  const tally = ['Tally', ['List', { str: 'a' }, { str: 'b' }, { str: 'a' }]];
   test.each(['javascript', 'glsl'] as const)(
-    '`NumberFrom` declines on the %s target',
+    '`Tally` declines on the %s target',
     (to) => {
-      const r = compile(ce.box(['NumberFrom', { str: '12' }]), {
+      const r = compile(ce.box(tally as never), {
         to,
         constantFold: false,
       } as never);
       expect(r.success).toBe(false);
       expect(r.diagnostic?.code).toBe('outside-profile');
       expect(r.error).toMatch(
-        /the operator `NumberFrom` is not supported by the compiler/
+        /the operator `Tally` is not supported by the compiler/
       );
     }
   );
+});
 
-  test('the interpreter answers `NumberFrom` correctly (the fallback)', () => {
-    expect(ce.box(['NumberFrom', { str: '1.5e3' }]).evaluate().re).toBe(1500);
+// ── NumberFrom — compiled to a double (CE-233) ──────────────────────────────
+
+describe('`NumberFrom` compiles on JavaScript to the double of the numeral', () => {
+  // The interpreter keeps an exact integer or decimal; the compiled value is
+  // its double (the precision of the target).
+  test('a decimal numeral and a numeral of a base', () => {
+    expect(compile(ce.box(['NumberFrom', { str: '1.5e3' }])).run!()).toBe(1500);
+    const r = compile(ce.box(['NumberFrom', { str: 'ff' }, 16]), {
+      constantFold: false,
+    } as never);
+    expect(r.success).toBe(true);
+    expect(r.run!()).toBe(255);
+  });
+
+  test('a literal that is not a numeral declines', () => {
+    expect(
+      compile(ce.box(['NumberFrom', { str: '5.' }]), {
+        constantFold: false,
+      } as never).success
+    ).toBe(false);
   });
 });
 

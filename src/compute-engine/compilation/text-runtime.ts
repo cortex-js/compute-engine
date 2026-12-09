@@ -36,6 +36,10 @@ const WHITESPACE =
  *  (`UNICODE_WHITESPACE` of `library/core.ts`). */
 const WHITESPACE_RUN = new RegExp(WHITESPACE.source.slice(1, -1));
 
+/** A decimal numeral of `NumberFrom(s)` (`NUMBER_FROM_DECIMAL` of
+ *  `library/core.ts`). */
+const NUMERAL = /^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
 /** A count that the interpreter reads with `asSmallInteger()`: an integer
  *  from `min` to `SMALL_INTEGER`, else its error value (a throw here). */
 function domi(n: number, min: number, message: string): number {
@@ -247,6 +251,40 @@ export const TEXT_HELPERS = {
     if (!Number.isInteger(base) || base < 2 || base > 36)
       throw new RangeError('`IntegerString`: a base from 2 to 36');
     return n.toString(base);
+  },
+  /** `NumberFrom(s)`: the double of the decimal numeral `s`, or of one of
+   *  `oo`, `+oo`, `-oo`, `NaN`, `Indeterminate`, with Unicode White_Space
+   *  around it. Other text is an error value of the interpreter. */
+  tnumfrom: (s: string): number => {
+    const t = trimText(s, undefined, true, true);
+    if (t === 'NaN' || t === 'Indeterminate') return NaN;
+    if (t === 'oo' || t === '+oo') return Infinity;
+    if (t === '-oo') return -Infinity;
+    if (!NUMERAL.test(t))
+      throw new RangeError(`\`NumberFrom\`: "${s}" is not a numeral`);
+    return Number(t);
+  },
+  /** `NumberFrom(s, base)` of a base from 2 to 36: the integer of the
+   *  numeral `s` of that base, with an optional sign. Other text, and
+   *  another base, are error values of the interpreter. A `0x` or `0b`
+   *  prefix is refused, as by the interpreter, where its letter is not a
+   *  digit of the base. */
+  tnumfromb: (s: string, base: number): number => {
+    if (!Number.isInteger(base) || base < 2 || base > 36)
+      throw new RangeError('`NumberFrom`: a base from 2 to 36');
+    const t = trimText(s, undefined, true, true);
+    if (!/^[+-]?[0-9a-zA-Z]+$/.test(t))
+      throw new RangeError(`\`NumberFrom\`: "${s}" is not a numeral`);
+    let value = 0;
+    for (const c of t.replace(/^[+-]/, '')) {
+      const d = Number.parseInt(c, 36);
+      if (d >= base)
+        throw new RangeError(
+          `\`NumberFrom\`: "${c}" is not a digit of the base ${base}`
+        );
+      value = value * base + d;
+    }
+    return t.startsWith('-') ? -value : value;
   },
   /** `StringJoin(l, sep)` of a list of strings: each element conditioned
    *  as the engine boxes it, then joined. An input list is read here only,

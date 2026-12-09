@@ -46,6 +46,8 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['PowerMod', 'n', 'b', 'm'], { n: 2, b: 7830457, m: 1e10 }, 9700303872],
   [['IntegerString', 'n'], { n: -42 }, '-42'],
   [['IntegerString', 'n', 'b'], { n: -5, b: 2 }, '-101'],
+  [['NumberFrom', 's'], { s: ' -.5e3 ' }, -500],
+  [['NumberFrom', 's', 'b'], { s: '-ff', b: 16 }, -255],
   [['UnicodeScalars', 's'], { s: 'A😀b' }, [65, 128512, 98]],
   [['StringSplit', 's'], { s: '  one two\u3000three ' }, ['one', 'two', 'three']],
   [['StringSplit', 's', 't'], { s: 'a,b,,c', t: ',' }, ['a', 'b', '', 'c']],
@@ -77,6 +79,10 @@ describe('CE-233: operands out of the domain', () => {
     expect(() => run(['IntegerString', 'n', 'b'], { n: 5, b: 37 })).toThrow(
       RangeError
     );
+    expect(() => run(['NumberFrom', 's'], { s: '5.' })).toThrow(RangeError);
+    expect(() => run(['NumberFrom', 's', 'b'], { s: '0x1f', b: 16 })).toThrow(
+      RangeError
+    );
   });
 
   test('an operand beyond the safe integer range throws', () => {
@@ -95,6 +101,8 @@ describe('CE-233: operands out of the domain', () => {
       ['Divisors', 0],
       ['IntegerDigits', 'n', 1],
       ['PowerMod', 2, -1, 4],
+      ['NumberFrom', { str: 'abc' }],
+      ['NumberFrom', 's', 40],
     ])
       expect(() =>
         compile(ce.box(json as any), { to: 'javascript', fallback: false })

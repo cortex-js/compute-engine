@@ -1173,9 +1173,12 @@ count is bounded by the subject length).
      delegation fix (an eager producer materializing to a `BoxedString`
      previously enumerated nothing — `Join("a", Sort("cb"))` was `"a"`).
    - Compile targets: JavaScript lowers every Phase-2 operator
-     grapheme-correctly except `NumberFrom` (fails closed) and `DeleteAt`
-     (no list lowering exists); operands whose VALUE decides between a
-     result and an error value (`from`, `count`, `n`, `pad`, an empty
+     grapheme-correctly except `DeleteAt` (no list lowering exists).
+     `NumberFrom` failed closed until CE-233 (user ruling 2026-12-09): it
+     now compiles to the double of the numeral, where the interpreter keeps
+     an exact integer or decimal (the precision of the target). Operands
+     whose VALUE decides between a result and an error value (`from`,
+     `count`, `n`, `pad`, an empty
      `target`) must be literals or the call declines; GLSL fails
      closed by the target-capability default, now pinned per operator.
    - Promotions shipped: `RandomShuffle`, `RandomSample`, `DeleteAt` return

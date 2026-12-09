@@ -36,9 +36,11 @@ export const TEXT = {
   'text.endswith': '_SYS.seqat($0, $1, true)',
   'text.compare': '_SYS.cmpc($0, $1)',
   'text.num': '_SYS.tnum($0)',
-  // `IntegerString` (CE-233).
+  // `IntegerString` and `NumberFrom` (CE-233).
   'text.intstr10': '_SYS.tintstr($0, 10)',
   'text.intstr': '_SYS.tintstr($0, $1)',
+  'text.numfrom': '_SYS.tnumfrom($0)',
+  'text.numfromb': '_SYS.tnumfromb($0, $1)',
   'text.concat': '_SYS.tconcat($0, $1)',
   'text.empty': "''",
   'text.string': '$0',

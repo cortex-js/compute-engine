@@ -65,15 +65,17 @@
 
 - **More integer and string operators compile to JavaScript.**
   `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
-  `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `StringSplit`
-  and `UnicodeScalars` compiled only through the interpreter fallback, and
-  now compile: `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))`
-  gives `[1, 2, 3, 4]` at `n = 1234`, and `StringSplit(s, ",")` gives
+  `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`,
+  `StringSplit` and `UnicodeScalars` compiled only through the interpreter
+  fallback, and now compile:
+  `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))` gives
+  `[1, 2, 3, 4]` at `n = 1234`, and `StringSplit(s, ",")` gives
   `["a", "b", "", "c"]` at `s = "a,b,,c"`. An operand that is not a safe
   integer (beyond ±2^53) throws a `RangeError`, as for `Totient`; a literal
-  operand out of the domain (`Divisors(0)`, `IntegerString(5, 37)`)
-  declines. GLSL, `interval-js` and the `bigint` mode decline these
-  operators.
+  operand out of the domain (`Divisors(0)`, `IntegerString(5, 37)`,
+  `NumberFrom("abc")`) declines. `NumberFrom` gives the double of the
+  numeral, where the interpreter keeps an exact integer or decimal. GLSL,
+  `interval-js` and the `bigint` mode decline these operators.
 
 - **`isIdenticallyEqual()`, `checkIdentity()` and `\equiv` use the domain of
   the free variables when each one is known to be non-negative** (CE-2400).

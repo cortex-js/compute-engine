@@ -4464,6 +4464,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   IntegerDigits: [[0, -Infinity], [1, 2]],
   DigitSum: [[0, -Infinity], [1, 2]],
   IntegerString: [[0, -Infinity], [1, 2, 36]],
+  NumberFrom: [[1, 2, 36]],
   Divisors: [[0]],
   PrimeFactors: [[0]],
   Sigma0: [[0, 1]],
@@ -4474,7 +4475,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
 /** Decline `e`, a call of an operator of `INTEGER_DOMAINS`, when a literal
  *  operand is out of its domain, or when every operand is a literal and
  *  the interpreter's value is an error or the call unevaluated
- *  (`PowerMod(2, -1, 4)`): a known-bad call does not
+ *  (`PowerMod(2, -1, 4)`, `NumberFrom("abc")`): a known-bad call does not
  *  compile, as for the text operators (`checkTextDomains()`). */
 export function checkIntegerDomains(e: Fn): void {
   const domains = INTEGER_DOMAINS[e.operator];
