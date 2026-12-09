@@ -532,7 +532,7 @@ String-specific operators today:
 
 | Area | Operators |
 | --- | --- |
-| Construction / concatenation | `String` (coercing interpolation join), `StringJoin` (strict: non-string operand stays symbolic), `Text` (like `String`, but unwraps `Annotated` — the LaTeX text-mode carrier) |
+| Construction / concatenation | `String` (coercing interpolation join), `StringJoin` (strict: joins a list; an element that cannot be text is an `incompatible-type` error), `Text` (like `String`, but unwraps `Annotated` — the LaTeX text-mode carrier) |
 | Splitting | `StringSplit(s, sep?)` (no `sep`: split on Unicode White_Space runs, dropping empties; with `sep`: JS `split` semantics, empties kept; `sep = ""`: split into grapheme clusters) |
 | Views | `Characters`/`GraphemeClusters`, `UnicodeScalars`, `Utf16`, `Utf8` |
 | Numeric ↔ string | `IntegerString(n, base?)`, `DigitsFrom(s, base?)`, `BaseForm`, `StringFrom(x, format?)` (from `utf-8`/`utf-16`/`unicode-scalars` integer collections; with no `format`, a number or a list of numbers is read as Unicode scalars and any other argument is printed) |
@@ -615,13 +615,16 @@ later, since widening a trigger is not a breaking change.
   spelling.)
 
 The sharpened contract: **`StringJoin(xs, separator?)`** — join the
-elements of one collection of strings/characters into a string, with the
+elements of one list of strings/characters into a string (a list since
+2026-12-08: a string, a set or a tuple is an error), with the
 separator between consecutive elements, defaulting to `""` (which makes
 the shipped single-collection form a special case of the new signature).
 Precedents: Python's `sep.join(xs)`, Mathematica's `StringRiffle`. It is
 the inverse of `StringSplit`: `StringJoin(StringSplit(s, sep), sep) == s`
 whenever `sep` occurs in `s` only as a separator. Strictness is unchanged:
-a non-string, non-character element leaves the expression unevaluated.
+an element whose type is disjoint from `string | character` is an
+`incompatible-type` error, and an element that may still be text leaves the
+expression unevaluated.
 An EMPTY collection joins to `""` (with any separator — no separator is
 emitted before the first element, and there is none); a one-element
 collection yields that element unchanged. A non-finite collection leaves
@@ -846,7 +849,7 @@ dictionary), `StringMatchAll`, plus regex overloads of `StringReplace`
   surface without adding capability interpolation doesn't already have.
   Note the semantic difference between the spellings: interpolation
   COERCES each hole via its default string representation, while
-  `StringJoin` is strict (a non-string operand stays symbolic) — both
+  `StringJoin` is strict (an element that cannot be text is an error) — both
   behaviors remain available, and this is a feature, not a conflict.
 - **Collation.** Character `Sort` order in v1 is the scalar-sequence order
   defined in "The `character` value model". Locale-aware collation is
@@ -1149,6 +1152,13 @@ count is bounded by the subject length).
      silently changes meaning (`"acdb"`); the CHANGELOG says so loudly and
      gives the migration (`Join(a, b)` / interpolation). A bare `character`
      subject is a type error (not a collection).
+     **Superseded 2026-12-08 (user decision):** the subject is
+     `list<string | character>`, so a string, a set or a tuple subject is
+     an `incompatible-type` error, and `StringJoin("ab", "cd")` is the
+     signature error that the 2026-08-14 ruling asked for. The characters
+     of `s` with a separator are `StringJoin(Characters(s), sep)`. A set
+     was refused for the reason of `docs/COLLECTIONS-MODEL.md`: it has no
+     order.
    - `Slice` gained `range | nothing` arms: `Slice(xs, Nothing)` evaluates
      to `Nothing`, so the law `Slice(xs, RangeOf(xs, needle))` typechecks
      when nested directly and absence propagates. Known imprecision: for a

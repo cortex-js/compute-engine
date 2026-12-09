@@ -44,6 +44,9 @@ export type CancellationCause =
  *  - `allocation`: the allocation budget of the innermost span that has one
  *    (see `AllocationBudget`). A span with no budget of its own keeps the
  *    budget of the enclosing frame.
+ *  - `derivative`: the budget of nodes for the differentiations of the
+ *    innermost span that has one (see `DerivativeBudget`), kept by a span
+ *    with no such budget of its own, as `allocation` is.
  */
 export interface DeadlineFrame {
   at: number;
@@ -51,6 +54,7 @@ export interface DeadlineFrame {
   spans: string[];
   budgets?: StepBudget[];
   allocation?: AllocationBudget;
+  derivative?: DerivativeBudget;
   /**
    * The pause clock of the debug run that the frame belongs to (see
    * `PauseClock`). The frame's clock is `Date.now()` minus the paused time
@@ -129,7 +133,10 @@ export interface StepBudget {
  * progress (`engine._allocationFrame`), is charged its number of elements
  * (`chargeAllocation()`): the operands of a function expression (a list, a
  * tuple, a sum), the code units of a string, the cells of an array, the
- * entries of a dictionary and the fields of an object (at least one). The
+ * entries of a dictionary and the fields of an object (at least one). A
+ * lazy `Join` view is charged the elements of its operands, as if it copied
+ * them, because a chain of views that share their operands stands for a
+ * number of elements that grows faster than its nodes. The
  * charge is the total of what the span made,
  * not the size of what is still alive: a collection that is made and dropped
  * is charged too. A collection that the code of a compiled statement makes is
@@ -155,6 +162,31 @@ export interface AllocationBudget {
   /** The number of elements that the span may make. */
   readonly limit: number;
   readonly parent?: AllocationBudget;
+}
+
+/**
+ * A budget of nodes for the symbolic differentiations of a span
+ * (`ce.withDerivativeBudget`).
+ *
+ * The search for the closed form of a derivative costs time in proportion
+ * to the nodes it builds, and only the host knows how many evaluations of
+ * the closed form will repay it. The differentiator
+ * (`symbolic/derivative.ts`) counts what each differentiation needs: the
+ * nodes it measures, each node once, or the size of its largest result
+ * when that is more. At the end of the differentiation it subtracts that
+ * number from `left`, which stops at 0. A differentiation that needs more
+ * than `left` declines as one over the fixed size limit does, and sets
+ * `spent`. Nothing throws: the unevaluated derivative is the result.
+ *
+ * `parent` is the budget of the enclosing frame when there is one: a
+ * differentiation is limited by the smallest `left` of the chain, and is
+ * charged to each budget of it.
+ */
+export interface DerivativeBudget {
+  left: number;
+  /** True once a differentiation declined because of this budget. */
+  spent: boolean;
+  readonly parent?: DerivativeBudget;
 }
 
 /** Charge `count` elements against the allocation budget of `frame` and of

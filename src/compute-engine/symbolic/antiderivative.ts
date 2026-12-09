@@ -5065,11 +5065,13 @@ function establishedAntiderivativeInRadians(
   ce.pushScope();
   try {
     const [collapsed, restore] = collapseLinearCoefficients(xfn, '_x');
+    // `calculus`: an extension made with `calculus: 'inherit'` matches the
+    // rules of the library operator that it extends.
     result = matchAnyRules(
       collapsed,
       rules,
       { _x: ce.symbol('_x') },
-      { useVariations: true, form: 'canonical' }
+      { useVariations: true, form: 'canonical', calculus: true }
     );
     if (result && result[0] && Object.keys(restore).length > 0)
       result = [result[0].subs(restore, { canonical: true })];

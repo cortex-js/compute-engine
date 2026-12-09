@@ -1059,6 +1059,40 @@ export type ParseLatexOptions = NumberFormat & {
   bareLogBase?: 10 | 'e';
 
   /**
+   * How `p \pm q` and `p \mp q` are read (also spelled `±`, `\plusmn`, `∓`,
+   * and, in the lenient grammar, `+-` and `-+`).
+   *
+   * - `"measurement"`: `p \pm q` is `["Measurement", p, q]`, a value with an
+   *   uncertainty (`3 \pm 0.1`), and `p \mp q` is `["MinusPlus", p, q]`.
+   * - `"branches"`: `p \pm q` is `["PlusMinus", p, q]`, the two values
+   *   `p - q` and `p + q`, as in the quadratic formula:
+   *   `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` is
+   *   `["Equal", "x", ["Divide", ["PlusMinus", ["Negate", "b"], ["Sqrt", …]], 2]]`.
+   *   `p \mp q` is `["Negate", ["PlusMinus", ["Negate", p], q]]`, the values
+   *   `p + q` and `p - q`.
+   *   The right operand ends where the right operand of `-` ends, and a term
+   *   added or subtracted after it goes to the left operand: `a \pm b + c`
+   *   is `["PlusMinus", ["Add", "a", "c"], "b"]`, the values of `a ± b + c`.
+   *   A sign with no left operand has a left operand of 0: `\pm 2` is
+   *   `["PlusMinus", 0, 2]`, and the lenient grammar does not report it as
+   *   `ambiguous-sign`.
+   *
+   * A `PlusMinus` evaluates to the tuple `(p - q, p + q)`, and the `∓` form
+   * to `(p + q, p - q)`. An operation on two such tuples pairs their
+   * elements, so the upper signs of `±` and `∓` in one formula go together:
+   * `\cos(a \pm b) - (\cos a \cos b \mp \sin a \sin b)` is `(0, 0)`. A
+   * product, a quotient or a power of a tuple is a tuple too, but a sum is
+   * not: `2 \cdot \pm 3 + 1`, `(a \pm b) + c` and `a \pm b \pm c` have no
+   * value (an `incompatible-type` error) when the operands are numbers.
+   *
+   * `PlusMinus` is written `p\pm q`, so a host that stores the written LaTeX
+   * passes `"branches"` again when it parses that LaTeX.
+   *
+   * **Default:** `"measurement"`
+   */
+  plusMinus?: 'measurement' | 'branches';
+
+  /**
    * The tolerance used when validating inferred range steps from sampled
    * elements (e.g. `[0, 0.1, 0.2, \ldots, 1]`). Two consecutive differences
    * are considered equal when they differ by less than this value.
@@ -1306,6 +1340,10 @@ export interface Parser {
    * argument (`\operatorname{log}_2(x)` is `Log(x, 2)`) — so subscript
    * absorption must not fold `name_sub` into a plain symbol and preempt the
    * function reading.
+   *
+   * A declared name is not claimed by an entry that reads it as another
+   * name: after `ce.declare('log', 'function')`, `\operatorname{log}` is the
+   * declared `log`, and it takes a subscript as any other name does.
    */
   isFunctionTriggerName(name: string): boolean;
 
@@ -1317,6 +1355,25 @@ export interface Parser {
    * (`\operatorname{var}` is `Variance`).
    */
   _hasDictionaryName?(name: string): boolean;
+
+  /**
+   * @internal
+   * Whether a dictionary entry reads a call at the current index. Only a
+   * name followed by an opening parenthesis, after an optional subscript,
+   * can be a call: an entry that reads an implicit argument (`\mathrm{tr}`)
+   * does not count without one. The first `kind: 'function'` entry that
+   * accepts the name decides, else the first `kind: 'expression'` entry:
+   * the reading is a call when it is an
+   * expression with an operator (`\operatorname{Li}_{n}(z)` is
+   * `PolyLog(n, z)`), or when a function entry gives a name and arguments
+   * follow (`\operatorname{erf}(z)`). A name with no arguments
+   * (`\mathrm{tr}`) and an entry that gives a symbol (`\mathrm{e}` is
+   * `ExponentialE`) are not calls. Only an entry whose trigger matches more
+   * than one token counts: a trigger of one token (`\mathrm`, which reads
+   * units) and an entry with no trigger match any name. The entries are
+   * tried speculatively: the index and the diagnostics are restored.
+   */
+  _atFunctionCall?(): boolean;
 
   pushSymbolTable(): void;
 

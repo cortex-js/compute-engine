@@ -6,8 +6,9 @@ import { engine as ce } from '../../utils';
 // the indexing set of `\sum`: an integer range `i=a` with the superscript
 // `b`, or `i=a..b`, is the set `["Range", a, b, 1]`, and the conditions after
 // `x \in S` filter `S`. Both gave an `expected-set-membership` error. An
-// inequality `a \le x \le b` stays an error: under `\sup` it is usually a real
-// interval, and the integers in it would give a wrong value.
+// inequality `a \le x \le b` stays an error unless its index is named `i`,
+// `j`, `k`, `m` or `n` (CE-2126): under `\sup` it is usually a real interval,
+// and the integers in it would give a wrong value.
 
 function raw(latex: string): MathJsonExpression {
   return ce.parse(latex, { canonical: false }).json as MathJsonExpression;
@@ -131,7 +132,6 @@ describe('CE-1751: an extremum over a range or a filtered set', () => {
       // An inequality: under `\sup` it is usually a real interval, whose
       // supremum is 1/4, not the value 0 at the integers 0 and 1.
       '\\sup_{0 \\le x \\le 1} x(1-x)',
-      '\\max_{1 \\le i \\le 3} i',
       // One bound: `i \le 3` gives no lower bound.
       '\\min_{i \\le 3} i',
       '\\max_{i \\ge 1} i',

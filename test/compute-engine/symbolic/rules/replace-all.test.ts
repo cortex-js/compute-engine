@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 const evalStr = (e: any) => ce.box(e).evaluate().toString();
@@ -178,6 +179,62 @@ describe('ReplaceAll in a block with a local variable', () => {
     expect(
       evalStr(['ReplaceAll', block(['Assign', 'a', ['Sin', 'b']], ['Add', 'a', 1]), ['Rule', ['Sin', '_a'], 4]])
     ).toBe('5');
+  });
+});
+
+// CE-2058: an operand that is a variable with a value reads as its value.
+describe('ReplaceAll with an operand held in a variable', () => {
+  const value = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value?.toString();
+
+  test('the expression', () => {
+    expect(value('let e = x + f(x); replaceAll(e, Rule(x, 5))')).toBe(
+      '5 + f(5)'
+    );
+    expect(value('let e = f(5); replaceAll(e, Rule(f(_x), f(_x + 1)))')).toBe(
+      'f(6)'
+    );
+  });
+
+  test('the rules', () => {
+    expect(value('let r1 = Rule(f(_x), _x^2); replaceAll(f(3), r1)')).toBe('9');
+    expect(
+      value('let rules = [Rule(f(_x), _x^2)]; replaceAll(f(3), rules)')
+    ).toBe('9');
+    expect(
+      value('let e = x + 1; let r = Rule(x, 2); replaceAll(e, r, Rule(y, 3))')
+    ).toBe('3');
+    expect(
+      value(
+        'let r1 = Rule(x, 5); let r2 = Rule(y, 1); replaceAll(x + y, [r1, r2])'
+      )
+    ).toBe('6');
+  });
+
+  test('a const binding', () => {
+    expect(value('const e = x + 1; replaceAll(e, Rule(x, 5))')).toBe('6');
+    expect(value('const r = Rule(f(_x), _x^2); replaceAll(f(3), r)')).toBe(
+      '9'
+    );
+  });
+
+  test('a variable assigned by the host', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('p', ce2.box(['Add', 'x', ['Sin', 'x']]));
+    expect(
+      ce2.box(['ReplaceAll', 'p', ['Rule', 'x', 0]]).evaluate().toString()
+    ).toBe('0');
+  });
+
+  test('a symbol with no value, a constant and a function stay a symbol', () => {
+    expect(value('replaceAll(x + 1, Rule(x, 5))')).toBe('6');
+    expect(value('replaceAll(x, Rule(x, 5))')).toBe('5');
+    expect(value('replaceAll(Pi, Rule(Pi, 3))')).toBe('3');
+    expect(value('function h(a) { a }; replaceAll(h, Rule(h, k))')).toBe('k');
+  });
+
+  test('a variable that holds a number is read', () => {
+    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('2');
   });
 });
 

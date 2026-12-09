@@ -71,6 +71,7 @@ import type {
   IntegrationProvider,
   ILatexSyntax,
   BoxedDefinition,
+  BoxedOperatorDefinition,
   SymbolDefinitionInput,
   DeclareOptions,
   OperatorDefinitionPatch,
@@ -773,6 +774,15 @@ export class ComputeEngine implements IComputeEngine {
 
   /** See `IComputeEngine._epsilStatementRunner`. @internal */
   _epsilStatementRunner: EpsilStatementRunner | undefined = undefined;
+
+  /** See `IComputeEngine._epsilStatementCheck`. @internal */
+  _epsilStatementCheck:
+    | ((
+        statement: Expression,
+        programIndex: number,
+        value: Expression
+      ) => Expression | undefined)
+    | undefined = undefined;
 
   /** Capture the registry's state and return a rollback thunk restoring it.
    *
@@ -1567,6 +1577,8 @@ export class ComputeEngine implements IComputeEngine {
 
   _hasAsyncOnlyOperator = false;
 
+  _hasAsyncHostCollection = false;
+
   /** When true, a scope being discarded tombstones its value definitions and
    * the symbol resolution sites report a use of a dead binding with both
    * stacks (`boxed-expression/binding-tombstone.ts`). Debugging aid, not a
@@ -2169,6 +2181,79 @@ export class ComputeEngine implements IComputeEngine {
     return this._withBudget({ steps, label, host: true }, fn);
   }
 
+  /**
+   * Run `fn` with a budget of `limit.nodes` nodes for the symbolic
+   * differentiations it makes: the evaluation of `D` and `Derivative`, and
+   * the closed form that a compilation looks for. The differentiations that
+   * another computation makes for itself (an integral, a limit, a series, a
+   * residue, a fit) are not limited and take nothing from the budget.
+   *
+   * The search for the closed form of a derivative costs time in proportion
+   * to the nodes it builds, and a closed form is worth its search only when
+   * it is evaluated often enough. Only the host knows that number, so it
+   * sets the budget: low for an expression that is evaluated a few thousand
+   * times, high for one that is evaluated on every frame.
+   *
+   * Each differentiation takes from the budget the nodes of the results it
+   * builds, each node once, or the number of nodes of its largest result
+   * when that is more: for one derivative, usually the number of nodes of
+   * the closed form. A differentiation that needs more than the budget has
+   * left **declines**: `D(…)` stays unevaluated, as when the engine finds
+   * no closed form, and a compilation to JavaScript uses a numeric
+   * derivative. Nothing throws. The budget that made it decline then has 0
+   * left, and every later differentiation in its span declines at once. Read
+   * `derivativeBudgetSpent` to tell this decline from "no closed form", and
+   * `derivativeNodesLeft` to size a budget.
+   *
+   * ```ts
+   * const d = ce.withDerivativeBudget({ nodes: 2_000, label: 'row 12' }, () => {
+   *   const result = ce.expr(['D', f, 'x']).evaluate();
+   *   if (ce.derivativeBudgetSpent) report('derivative too large');
+   *   return result;
+   * });
+   * ```
+   *
+   * Spans nest: a differentiation is limited by the smallest remaining
+   * budget of the enclosing spans, and counts against each of them. The
+   * engine has a limit of its own of 25,000 nodes for one differentiation,
+   * which a larger budget does not raise. `nodes` must be a non-negative
+   * integer no larger than `Number.MAX_SAFE_INTEGER`.
+   *
+   * The count is the same on every machine for the same differentiation on
+   * the same engine state. It is not comparable across engine versions:
+   * size the budget again on a new version. A derivative that the engine
+   * already computed is served from its memo and counts no node. A decline
+   * that a budget caused is not kept in a memo: the same derivative closes
+   * outside the span.
+   *
+   * **⚠️ `fn` MUST be synchronous**, for the reason given at
+   * `withTimeLimit`.
+   */
+  withDerivativeBudget<T>(
+    limit: { nodes: number; label?: string },
+    fn: () => T extends Promise<unknown> ? never : T
+  ): T {
+    const { nodes, label } = limit;
+    if (!Number.isSafeInteger(nodes) || nodes < 0)
+      throw new Error(
+        `withDerivativeBudget: \`nodes\` must be a non-negative integer no larger than Number.MAX_SAFE_INTEGER, got ${String(nodes)}`
+      );
+    return this._withBudget({ derivativeNodes: nodes, label }, fn);
+  }
+
+  /** See `IComputeEngine.derivativeBudgetSpent`. */
+  get derivativeBudgetSpent(): boolean {
+    let budget = this._runtimeState.deadlineFrame?.derivative;
+    for (; budget !== undefined; budget = budget.parent)
+      if (budget.spent) return true;
+    return false;
+  }
+
+  /** See `IComputeEngine.derivativeNodesLeft`. */
+  get derivativeNodesLeft(): number | undefined {
+    return this._runtimeState.deadlineFrame?.derivative?.left;
+  }
+
   /** See `IComputeEngine.timeRemaining`. Unlike the internal
    * `_timeRemaining`, a spent step budget does not make it `0`: the two
    * conditions are read separately (`stepBudgetSpent`). */
@@ -2222,6 +2307,10 @@ export class ComputeEngine implements IComputeEngine {
    * elements in total (see `AllocationBudget`). The budget is charged with
    * the budget of the enclosing frame, if any.
    *
+   * With `derivativeNodes`, the differentiations of the span have that
+   * budget of nodes (see `DerivativeBudget`), inside the budget of the
+   * enclosing frame, if any.
+   *
    * @internal
    */
   _withBudget<T>(
@@ -2229,6 +2318,7 @@ export class ComputeEngine implements IComputeEngine {
       ms?: number;
       steps?: number;
       allocation?: number;
+      derivativeNodes?: number;
       label?: string;
       ruleSteps?: boolean;
       host?: true;
@@ -2236,7 +2326,8 @@ export class ComputeEngine implements IComputeEngine {
     },
     fn: () => T
   ): T {
-    const { ms, steps, allocation, label, ruleSteps, host } = limit;
+    const { ms, steps, allocation, derivativeNodes, label, ruleSteps, host } =
+      limit;
     const prevFrame = this._runtimeState.deadlineFrame;
     // A span inside a debug run is on the pause clock of the run
     // (`PauseClock`), which it inherits from the enclosing frame: the time a
@@ -2289,6 +2380,18 @@ export class ComputeEngine implements IComputeEngine {
             };
     else if (enclosingAllocation !== undefined)
       frame.allocation = enclosingAllocation;
+    const enclosingDerivative = prevFrame?.derivative;
+    if (derivativeNodes !== undefined)
+      frame.derivative =
+        enclosingDerivative === undefined
+          ? { left: derivativeNodes, spent: false }
+          : {
+              left: derivativeNodes,
+              spent: false,
+              parent: enclosingDerivative,
+            };
+    else if (enclosingDerivative !== undefined)
+      frame.derivative = enclosingDerivative;
 
     this._runtimeState.deadlineFrame = frame;
     try {
@@ -3350,13 +3453,14 @@ export class ComputeEngine implements IComputeEngine {
   _declareSymbolOperator(
     name: string,
     def: OperatorDefinition,
-    scope?: Scope
+    scope?: Scope,
+    accept?: (operator: BoxedOperatorDefinition) => void
   ): BoxedDefinition {
     // A call of `name` in the body of a function literal of the definition
     // is a recursive call while the declaration types the body
     // (`whileDefining()`).
     return whileDefining(this, name, () =>
-      declareSymbolOperatorImpl(this, name, def, scope)
+      declareSymbolOperatorImpl(this, name, def, scope, accept)
     );
   }
 
@@ -3913,7 +4017,11 @@ export class ComputeEngine implements IComputeEngine {
    * - `signature` replaces the signature. `addSignature` adds an overload: the
    *   new signature is `old & addSignature`. The new signature must be a
    *   subtype of the old one, so that every call that was valid stays valid.
-   *   Otherwise the call throws and nothing is installed.
+   *   Otherwise the call throws and nothing is installed. An `addSignature`
+   *   also throws when an overload declares a position `broadcastable<T>`
+   *   and the new overload set takes a list whole there (another overload
+   *   takes a list at that position, two overloads declare different element
+   *   types there, or the overloads have different result types).
    * - Extending a name that is already declared in the target scope replaces
    *   that binding. Without `extend`, this throws as before.
    * - It is an error to extend a name that has no visible operator

@@ -415,8 +415,10 @@ test('async Reduce over a listed FlatMap reads a reducer local to a Block', asyn
 });
 
 // The callback of an operator inside the inner result can be a symbol that
-// names an operator with only an `evaluateAsync` handler: the view stays
-// lazy, as for a callback that calls it directly.
+// names an operator with only an `evaluateAsync` handler: on the
+// synchronous route the view stays lazy, as for a callback that calls it
+// directly. Under `evaluateAsync()`, each inner `Map` is read with its walk,
+// which awaits `slowF` (CE-111.4, stage 3): the view is `[10, 10, 20]`.
 describe('a FlatMap whose inner result maps an asynchronous-only symbol', () => {
   const engine = new ComputeEngine();
   engine.declare('slowF', {
@@ -429,23 +431,26 @@ describe('a FlatMap whose inner result maps an asynchronous-only symbol', () => 
     ['Function', ['Map', 'slowF', ['Range', 1, 'x']], 'x'],
   ] as Parameters<typeof engine.box>[0];
 
-  test('the materialization stays lazy', async () => {
+  test('the materialization stays lazy on the synchronous route', async () => {
     expect(engine.box(view).evaluate({ materialization: true }).operator).toBe(
       'FlatMap'
     );
     expect(
-      (await engine.box(view).evaluateAsync({ materialization: true })).operator
-    ).toBe('FlatMap');
+      (
+        await engine.box(view).evaluateAsync({ materialization: true })
+      ).toString()
+    ).toBe('[10,10,20]');
   });
 
-  test.each(['Sum', 'ListFrom', 'Count'])(
-    '%s stays unevaluated',
-    async (op) => {
-      const json = [op, view] as Parameters<typeof engine.box>[0];
-      expect(engine.box(json).evaluate().operator).toBe(op);
-      expect((await engine.box(json).evaluateAsync()).operator).toBe(op);
-    }
-  );
+  test.each([
+    ['Sum', '40'],
+    ['ListFrom', '[10,10,20]'],
+    ['Count', '3'],
+  ])('%s stays unevaluated on the synchronous route', async (op, expected) => {
+    const json = [op, view] as Parameters<typeof engine.box>[0];
+    expect(engine.box(json).evaluate().operator).toBe(op);
+    expect((await engine.box(json).evaluateAsync()).toString()).toBe(expected);
+  });
 });
 
 // A function symbol that the callback returns as data is not applied: it is

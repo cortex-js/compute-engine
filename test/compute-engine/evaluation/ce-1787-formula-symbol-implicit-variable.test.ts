@@ -151,6 +151,31 @@ describe('The candidates of the implicit variable', () => {
     expect(implicitVariableCandidates(ce.parse('M + t'))).toEqual(['c', 't']);
   });
 
+  // CE-2497: an integral with no limits is not an implicit form. Its
+  // parameters are the unknowns of the integrand, and a symbol with an
+  // assigned value is not an unknown (`docs/SCOPING-MODEL.md`).
+  test('an integral with no limits takes no symbol with a value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const integral = ce.box(['Integrate', ['Power', 'x', 2]]);
+    expect(integral.json).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Power', 'x', 2]]],
+    ]);
+    expect(integral.evaluate().json).toEqual(integral.json);
+    // A definite integral with no written variable and a derivative take `x`.
+    expect(
+      ce
+        .box(['Integrate', ['Power', 'x', 2], ['Limits', 'Nothing', 0, 1]])
+        .evaluate().json
+    ).toEqual(['Rational', 1, 3]);
+    expect(ce.box(['D', ['Power', 'x', 3]]).evaluate().json).toEqual([
+      'Multiply',
+      3,
+      ['Power', 'x', 2],
+    ]);
+  });
+
   test('a value that reaches its own symbol again ends', () => {
     const ce = new ComputeEngine();
     ce.assign('P', ce.parse('Q + 1'));

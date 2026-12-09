@@ -1426,12 +1426,16 @@ export function listLowering(cx: Lowering) {
 
   /** A value of the lane `rows` whose rows are `rows`, flat lists of reals
    *  or integers (the `List` literal of them, CE-1736): an array of their
-   *  arrays, of reals where one row is. */
-  const rowsList = (e: Fn, rows: V[]): V => {
+   *  arrays, of reals where one row is, or where `element` is `'real'`. */
+  const rowsList = (
+    e: Fn,
+    rows: V[],
+    element: 'integer' | 'real' = 'integer'
+  ): V => {
     const lanes = rows.map((v) => rowLane(e, v));
     const out = b.list(rows, { lane: 'rows', shape: [] });
     cx.rowsParams.add(out);
-    cx.rowsElements.set(out, lanes.includes('real') ? 'real' : 'integer');
+    cx.rowsElements.set(out, lanes.includes('real') ? 'real' : element);
     return out;
   };
 
@@ -4398,6 +4402,8 @@ export function listLowering(cx: Lowering) {
     parallelComprehension,
     join,
     rowsLiteral,
+    rowsList,
+    asRows,
     matrixRows,
     joinLists,
     isIterate,

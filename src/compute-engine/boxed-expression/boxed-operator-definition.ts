@@ -134,6 +134,7 @@ import { latestDeclaredEffectsSite } from './effects-provenance.js';
 import { isLocalBinding } from './declared-local.js';
 import { isInstallingStandardLibrary } from './host-handler-changes.js';
 import {
+  hasAsyncCollectionHandler,
   noteHostCollectionSource,
   withHostCollectionHandlers,
 } from './shared-evaluation-memo.js';
@@ -1774,10 +1775,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     );
     if (carrier === undefined) return 'inert';
     if (isSubtype('nan', carrier)) return 'inert';
+    // A type variable in the result is read at its bound, as the carrier
+    // is: `(x: T) -> T where T: real` derives the policy of
+    // `(x: real) -> real`.
+    const grounded = readTypeVariablesAsBounds(sig);
     const resultIsNumeric =
-      typeof sig !== 'string' &&
-      sig.kind === 'signature' &&
-      isSubtype(sig.result, 'number');
+      typeof grounded !== 'string' &&
+      grounded.kind === 'signature' &&
+      isSubtype(grounded.result, 'number');
     if (
       resultIsNumeric &&
       isSubtype(carrier, 'complex') &&
@@ -2658,8 +2663,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
               () => !this._purityStated
             )
       );
-      if (!this._standardLibrary)
+      if (!this._standardLibrary) {
         noteHostCollectionSource(this.collection, def.collection);
+        if (hasAsyncCollectionHandler(this.collection))
+          this.engine._hasAsyncHostCollection = true;
+      }
     }
 
     // An `isCollection` handler declares that collection-ness is decided

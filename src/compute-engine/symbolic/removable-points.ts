@@ -136,7 +136,8 @@ export function removablePointSlot(expr: Expression): number | undefined {
   if (!isFunction(expr)) return undefined;
   const entry = ENTRIES.get(expr.operator);
   if (entry === undefined || !entry.arity.includes(expr.nops)) return undefined;
-  if (!isLibraryOperator(expr)) return undefined;
+  if (!isLibraryOperator(expr, expr.operator, { calculus: true }))
+    return undefined;
   if (entry.admits && !entry.admits(expr.ops)) return undefined;
   return entry.slot;
 }

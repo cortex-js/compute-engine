@@ -141,15 +141,15 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     ).toBe(true);
     expect(maps('h3', '(broadcastable<number>+) -> number')).toBe(true);
     // A parameter that takes its argument whole.
-    expect(
-      maps('h4', '(broadcastable<number>, list<number>) -> number')
-    ).toBe(false);
+    expect(maps('h4', '(broadcastable<number>, list<number>) -> number')).toBe(
+      false
+    );
     // Cells that hold a list or a tuple: one rank, or the tuple whole.
     expect(maps('h5', '(broadcastable<value>) -> value')).toBe(false);
     expect(maps('h6', '(broadcastable<list<number>>) -> number')).toBe(false);
-    expect(
-      maps('h7', '(broadcastable<tuple<number, number>>) -> number')
-    ).toBe(false);
+    expect(maps('h7', '(broadcastable<tuple<number, number>>) -> number')).toBe(
+      false
+    );
     // No handler: the call stays as written.
     expect(maps('h8', '(broadcastable<list<number>>) -> number', false)).toBe(
       false
@@ -644,7 +644,9 @@ describe('BROADCASTABLE SIGNATURES: user functions are unchanged', () => {
       signature: '(x: broadcastable<value>) -> value',
       evaluate: ['Function', ['Length', 'x'], 'x'],
     });
-    expect(mapsEveryOperand(engine.lookupDefinition('g')?.operator)).toBe(false);
+    expect(mapsEveryOperand(engine.lookupDefinition('g')?.operator)).toBe(
+      false
+    );
     expect(
       engine.box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]]).evaluate()
         .json
@@ -879,17 +881,137 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       2,
       3,
     ]);
-    // An overload that takes two lists whole: the handler receives them.
+    // An overload that takes a list whole at the position that `x` declares
+    // `broadcastable<real>`: `f([1, 2])` would give the list whole to the
+    // handler, so the extension is refused and the old definition stays.
     const whole = declared();
-    whole.declare(
-      'f',
-      { addSignature: '(list<real>, list<real>) -> real' } as any,
+    expect(() =>
+      whole.declare(
+        'f',
+        { addSignature: '(list<real>, list<real>) -> real' } as any,
+        { extend: true } as any
+      )
+    ).toThrow(
+      'Cannot extend `f`: the overload `(x: broadcastable<real>) -> real` declares the parameter at position 1 as `broadcastable`, but another overload takes a list whole at that position'
+    );
+    expect(whole.box(['f', ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      2,
+      3,
+    ]);
+  });
+
+  // CE-2596: an added overload that leaves a declared `broadcastable<T>`
+  // position bound whole would give a list whole to the arm's handler.
+  test('an added overload that binds whole a position that an arm declares broadcastable<T> is refused', () => {
+    const listFirst = new ComputeEngine();
+    listFirst.declare('H', {
+      signature: '(list<number>) -> number',
+      evaluate: (ops, { engine }) => engine.number(ops[0].nops),
+    });
+    expect(() =>
+      listFirst.declare(
+        'H',
+        { addSignature: '(broadcastable<number>, string) -> number' } as any,
+        { extend: true } as any
+      )
+    ).toThrow(
+      'Cannot extend `H`: the overload `(broadcastable<number>, string) -> number` declares the parameter at position 1 as `broadcastable`, but another overload takes a list whole at that position'
+    );
+    // The old definition stays.
+    expect(listFirst.box(['H', ['List', 5, 7]]).evaluate().json).toBe(2);
+
+    // Two arms that declare different cells at a position.
+    const cells = new ComputeEngine();
+    cells.declare('H', {
+      signature: '(broadcastable<integer>, string) -> string',
+      evaluate: ([x], { engine }) => engine.string(`${x.re}`),
+    });
+    expect(() =>
+      cells.declare(
+        'H',
+        { addSignature: '(broadcastable<string>, number) -> string' } as any,
+        { extend: true } as any
+      )
+    ).toThrow('another overload declares a different element type');
+    expect(cells.box(['H', ['List', 5, 7], "'a'"]).evaluate().json).toEqual([
+      'List',
+      "'5'",
+      "'7'",
+    ]);
+
+    // Arms with different result types.
+    const results = new ComputeEngine();
+    results.declare('H', { signature: '(integer) -> boolean' });
+    expect(() =>
+      results.declare(
+        'H',
+        { addSignature: '(broadcastable<real>, any*) -> string' } as any,
+        { extend: true } as any
+      )
+    ).toThrow('the overloads have different result types');
+
+    // A position that the old set already binds whole does not refuse an
+    // overload that adds fixed parameters.
+    const variadic = new ComputeEngine();
+    variadic.declare('K', {
+      signature:
+        '((broadcastable<number>*) -> number) & ((list<number>*) -> number)',
+    });
+    expect(() =>
+      variadic.declare(
+        'K',
+        { addSignature: '(string, string) -> number' } as any,
+        { extend: true } as any
+      )
+    ).not.toThrow();
+
+    // An operator declared without a signature: its inferred signature takes
+    // every call first.
+    const inferred = new ComputeEngine();
+    inferred.declare('G', { evaluate: (ops, { engine }) => engine.number(1) });
+    expect(() =>
+      inferred.declare(
+        'G',
+        { addSignature: '(broadcastable<number>) -> number' } as any,
+        { extend: true } as any
+      )
+    ).not.toThrow();
+  });
+
+  // GitHub #700: trailing options added to a library function keep the
+  // mapping of a position that the added overload declares broadcastable<T>.
+  test('an added overload maps the positions it declares broadcastable<T>', () => {
+    const engine = new ComputeEngine();
+    engine.declare(
+      'IsPrime',
+      { addSignature: '(broadcastable<number>, any*) -> boolean' } as any,
       { extend: true } as any
     );
-    expect(mapsEveryOperand(whole.lookupDefinition('f')!.operator)).toBe(false);
+    expect(engine.box(['IsPrime', ['List', 5, 7]]).evaluate().json).toEqual([
+      'List',
+      'True',
+      'True',
+    ]);
+    const withOption = engine.box(['IsPrime', ['List', 5, 8], 'x']);
+    expect(withOption.type.toString()).toBe('list<boolean^2>');
+    expect(withOption.evaluate().json).toEqual(['List', 'True', 'False']);
+    expect(engine.box(['IsPrime', 7, 'x']).evaluate().json).toBe('True');
+    // A ragged list maps as for a declaration with that signature.
     expect(
-      whole.box(['f', ['List', 1, 2], ['List', 3, 4, 5]]).evaluate().json
-    ).toBe(23);
+      engine.box(['IsPrime', ['List', ['List', 5, 4], ['List', 7]]]).evaluate()
+        .json
+    ).toEqual(['List', ['List', 'True', 'False'], ['List', 'True']]);
+    // `number` at the first position takes a list whole: an error.
+    const plain = new ComputeEngine();
+    plain.declare(
+      'IsPrime',
+      { addSignature: '(number, any*) -> boolean' } as any,
+      { extend: true } as any
+    );
+    expect(plain.box(['IsPrime', ['List', 5, 7]]).evaluate().operator).toBe(
+      'Error'
+    );
   });
 
   test('an asynchronous-only mixed operator maps its broadcastable<T> position', async () => {
@@ -981,9 +1103,13 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ).toThrow('`Max`: the key `broadcastable` was removed');
     // `false` is refused too: an extension cannot turn the mapping off.
     expect(() =>
-      engine.declare('Sin', { broadcastable: false } as any, {
-        extend: true,
-      } as any)
+      engine.declare(
+        'Sin',
+        { broadcastable: false } as any,
+        {
+          extend: true,
+        } as any
+      )
     ).toThrow('`Sin`: the key `broadcastable` was removed');
   });
 

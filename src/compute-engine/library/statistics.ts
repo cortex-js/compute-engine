@@ -292,9 +292,12 @@ function computeBinning(
     const binCount = toInteger(binsArg);
     if (binCount === null || binCount <= 0) return undefined;
     const binWidth = (max - min) / binCount;
-    binEdges = Array.from(
-      { length: binCount + 1 },
-      (_, i) => min + i * binWidth
+    // The last edge is the maximum itself, not `min + binCount * binWidth`:
+    // that sum is rounded and can fall below the maximum, and the closed last
+    // bin then fails to hold it (`Histogram` of 20 values from 2.4 to 15.2
+    // with 5 bins counted 19 values).
+    binEdges = Array.from({ length: binCount + 1 }, (_, i) =>
+      i === binCount ? max : min + i * binWidth
     );
   }
   if (binEdges.length < 2) return undefined;

@@ -3402,6 +3402,15 @@ function isText(op: Expression): boolean {
   return isString(op) || isCharacter(op);
 }
 
+/** The type of an element that a text operator reads as text. */
+const TEXT_ELEMENT_TYPE: Type = {
+  kind: 'union',
+  types: ['character', 'string'],
+};
+
+/** The type of the subject of `StringJoin`. */
+const TEXT_LIST_TYPE: Type = parseType('list<character | string>');
+
 /**
  * The error for an absent element (`Missing`) that a text operator reads from a collection of
  * text values: `StringJoin`'s operand, the `chars` set of `Trim`.
@@ -3414,11 +3423,7 @@ function isText(op: Expression): boolean {
  * `ToUpperCase(Missing)` is "expected `character | string`, got `missing`".
  */
 function absentTextElementError(element: Expression): Expression {
-  return element.engine.typeError(
-    { kind: 'union', types: ['character', 'string'] },
-    'missing',
-    element
-  );
+  return element.engine.typeError(TEXT_ELEMENT_TYPE, 'missing', element);
 }
 
 /**
@@ -3434,8 +3439,12 @@ function absentTextElementError(element: Expression): Expression {
  * - `undefined`: the operand is neither text nor a finite collection of text,
  *   so the caller leaves the expression unevaluated (the house rule for a
  *   non-string operand of a string operator).
- * - an error: an element of the collection is absent, and the caller answers
- *   this error (`absentTextElementError`).
+ * - an error: an element of the collection is absent
+ *   (`absentTextElementError`), or its type is disjoint from `string |
+ *   character`, and the caller answers this error. Argument validation
+ *   admits a list typed `list<integer | string>`, which may hold only
+ *   strings (`docs/ERROR-MODEL.md` §2 rule 2), so the element is checked
+ *   here.
  */
 function trimCharacterSet(
   chars: Expression | undefined
@@ -3450,7 +3459,15 @@ function trimCharacterSet(
     // An absent element is an error that names it, which the caller returns
     // — see `absentTextElementError`.
     if (isAbsentSymbol(c)) return absentTextElementError(c);
-    if (!isString(c) && !isCharacter(c)) return undefined;
+    if (!isString(c) && !isCharacter(c)) {
+      if (provablyDisjoint(c.type.type, TEXT_ELEMENT_TYPE))
+        return chars.engine.typeError(
+          parseType('string | character | collection<string | character>'),
+          chars.type,
+          chars
+        );
+      return undefined;
+    }
     for (const g of splitGraphemeClusters(c.string)) set.add(g);
   }
   return set;
@@ -11191,6 +11208,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'group of terms or factors of a sum or product. A product that has a',
         'matrix factor keeps the order of its factors, so it is replaced whole',
         'only.',
+        '',
+        'An argument that is a variable with a value is read as its value: after',
+        '`let e = x + f(x)`, `ReplaceAll(e, Rule(x, 5))` is `5 + f(5)`, and a',
+        'variable can hold a rule or a list of rules. A symbol with no value,',
+        'a mathematical constant such as `Pi` and the name of a function stay',
+        'the symbol.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
       // and the rules carry raw `To`/`Rule` forms.
@@ -11221,24 +11244,29 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Inside a function body, a parameter of the function in the target
         // or in a rule means the argument of the call, not the symbol:
         // `x ↦ ReplaceAll(x, a → b)` applied to `a` is `b`.
+        // An operand that is a variable with a value reads as its value
+        // (`let e = x + f(x); replaceAll(e, x → 5)` is `5 + f(5)`).
         const held = ops[0]?.canonical;
         if (held === undefined) return undefined;
-        const target = inlineCallParameters(ce, held);
+        const target = heldVariableValue(inlineCallParameters(ce, held));
 
         // Gather the rule operands: the 2nd and any further arguments, plus the
-        // members of a `List`/`Set` of rules. An operand that is a parameter
-        // holding the rules (`(e, r) ↦ ReplaceAll(e, r)`) reads as its value.
+        // members of a `List`/`Set` of rules. An operand or a member that is
+        // a parameter or a variable holding the rules
+        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`) reads as its value.
+        const read = (x: Expression): Expression =>
+          isSymbol(x)
+            ? heldVariableValue(inlineCallParameters(ce, x.canonical))
+            : x;
         const ruleOps: Expression[] = [];
         for (const held of ops.slice(1)) {
-          const op = isSymbol(held)
-            ? inlineCallParameters(ce, held.canonical)
-            : held;
+          const op = read(held);
           if (
             isFunction(op, 'List') ||
             isFunction(op, 'Set') ||
             isFunction(op, 'Sequence')
           )
-            ruleOps.push(...op.ops);
+            ruleOps.push(...op.ops.map(read));
           else ruleOps.push(op);
         }
 
@@ -12329,46 +12357,51 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
-    // Join the elements of ONE collection of strings/characters into a
-    // string, with `separator` between consecutive elements. This is the
-    // inverse of `StringSplit`: `StringJoin(StringSplit(s, sep), sep) == s`
-    // whenever `sep` occurs in `s` only as a separator. Precedents: Python's
+    // Join the elements of ONE list of strings/characters into a string,
+    // with `separator` between consecutive elements. This is the inverse of
+    // `StringSplit`: `StringJoin(StringSplit(s, sep), sep) == s` whenever
+    // `sep` occurs in `s` only as a separator. Precedents: Python's
     // `sep.join(xs)` and Mathematica's `StringRiffle`.
     //
-    // The VARIADIC form (`StringJoin("ab", "cd")` for `"abcd"`) was REMOVED
-    // in Phase 2 of the strings work: once a string is itself a collection of
-    // characters, "a collection and a separator" and "two strings to
-    // concatenate" are the same shape and cannot both be supported. Variadic
-    // concatenation is `Join(a, b, …)`, or `"\(a)\(b)"` interpolation in
-    // Epsil. A two-string call is therefore still well-typed and means the
-    // separator form: `StringJoin("abc", "-")` is `"a-b-c"`, exactly as
-    // Python's `"-".join("abc")` is.
+    // The subject is a LIST: a string, a set or a tuple is an
+    // `incompatible-type` error. So the removed variadic form
+    // `StringJoin("ab", "cd")` is an error, not the characters of `"ab"`
+    // joined with `"cd"`. Concatenation is `Join(a, b, …)` or `"\(a)\(b)"`
+    // interpolation in Epsil; the characters of `s` with a separator are
+    // `StringJoin(Characters(s), sep)`. A set has no order, so joining it
+    // would give an order the user did not choose
+    // (`docs/COLLECTIONS-MODEL.md`).
     //
     // Unlike `String` (which coerces any operand to its default string
-    // representation), `StringJoin` is strict: a non-string, non-character
-    // ELEMENT leaves the expression unevaluated, as does a non-finite
-    // collection (there is nothing to join). See `docs/STRING_ROADMAP.md`,
-    // "`Join` vs. `StringJoin`".
+    // representation), `StringJoin` is strict: an ELEMENT whose type is
+    // disjoint from `string | character` is the `incompatible-type` error, an
+    // element that may still be text (a symbol with no value) leaves the
+    // expression unevaluated, as does a non-finite collection (there is
+    // nothing to join). See `docs/STRING_ROADMAP.md`, "`Join` vs.
+    // `StringJoin`".
     StringJoin: {
       description: [
-        'StringJoin(xs): join the elements of the finite collection `xs` ' +
-          '(strings or characters) into a string.',
+        'StringJoin(xs): join the elements of the finite list `xs` ' +
+          '(strings or characters), in order, into a string. A string, a ' +
+          'set or a tuple is an `incompatible-type` error: to join the ' +
+          'characters of a string `s`, write StringJoin(Characters(s), sep).',
         'StringJoin(xs, sep): the same, with `sep` between consecutive ' +
-          'elements. The inverse of StringSplit. An empty collection joins ' +
-          'to "", a one-element collection to that element. A non-text ' +
-          'element, or a non-finite collection, leaves the expression ' +
-          'unevaluated. For variadic concatenation use Join(a, b, …) or ' +
-          'string interpolation.',
+          'elements. The inverse of StringSplit. An empty list joins ' +
+          'to "", a one-element list to that element. An element ' +
+          'that cannot be text, such as a number, is an `incompatible-type` ' +
+          'error; an element that may still be text, or a non-finite ' +
+          'list, leaves the expression unevaluated. For variadic ' +
+          'concatenation use Join(a, b, …) or string interpolation.',
       ],
       // The element type admits `character` as well as `string`: the elements
-      // of a string, and of `Characters(s)`, are characters, so both
-      // `StringJoin(Characters(s))` and `StringJoin(s)` must type-check.
+      // of `Characters(s)` are characters, so `StringJoin(Characters(s))`
+      // must type-check.
       signature:
-        '(collection<string | character>, separator: (string | character)?) -> string',
+        '(list<string | character>, separator: (string | character)?) -> string',
       parameters: [
         {
           description:
-            'The finite collection of strings or characters to join; an empty collection gives `""`.',
+            'The finite list of strings or characters to join; an empty list gives `""`.',
           sample: '["a", "b", "c"]',
         },
         {
@@ -12386,9 +12419,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (text === undefined) return undefined;
           sep = text;
         }
-        // A lazy collection (e.g. a `Map` result) is materialized via
-        // `.each()`; a non-finite one stays symbolic. A string subject is a
-        // collection of its own characters, so it needs no special case.
+        // The parameter refuses a written string, set or tuple when the call
+        // is boxed, but a symbol of a wider declared type can hold one.
+        if (provablyDisjoint(xs.type.type, 'list'))
+          return engine.typeError(TEXT_LIST_TYPE, xs.type, xs);
+        // A lazy list (e.g. a `Map` result) is materialized via `.each()`; a
+        // non-finite one stays symbolic.
         if (!xs.isCollection || !isWalkableFiniteCollection(xs))
           return undefined;
         const parts: string[] = [];
@@ -12399,7 +12435,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // A CHARACTER contributes its content just as a string does — the
           // elements of a string, and of `Characters(s)`, are characters, so
           // `StringJoin(Characters(s))` must round-trip.
-          if (!isString(op) && !isCharacter(op)) return undefined;
+          if (!isString(op) && !isCharacter(op)) {
+            // Argument validation admits a list typed `list<integer |
+            // string>` (it may hold only strings, `docs/ERROR-MODEL.md` §2
+            // rule 2), so an element that cannot be text is refused here,
+            // with the error validation gives a list of numbers.
+            if (provablyDisjoint(op.type.type, TEXT_ELEMENT_TYPE))
+              return engine.typeError(TEXT_LIST_TYPE, xs.type, xs);
+            return undefined;
+          }
           parts.push(op.string);
         }
         return engine.string(parts.join(sep));
@@ -13813,6 +13857,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Over-paren accent (`\\overparen{BC}`) — opaque typed head; not evaluated.',
       signature: '(any+) -> expression',
       examples: ['OverParen(B, C)'],
+    },
+    Prescript: {
+      description:
+        'Scripts on the left of a base (`{}_{n}C_k`, `{}^{14}_{6}C`) — opaque typed head; not evaluated.',
+      // A base with scripts on its left denotes an entity of the kind of the
+      // base, as `Prime` does: `{}_nC_k` on a number is a number.
+      signature: '(T, any, any) -> T where T',
+      parameters: [
+        { description: 'The base.', sample: 'C' },
+        {
+          description: 'The script on the lower left, or `Nothing`.',
+          sample: '6',
+        },
+        {
+          description: 'The script on the upper left, or `Nothing`.',
+          sample: '14',
+        },
+      ],
+      examples: ['Prescript(C, 6, 14)', 'Prescript(x, p, Nothing)'],
     },
     To: {
       description: 'Action arrow / mapping (`a \\to b`) — opaque typed head.',
@@ -15307,6 +15370,18 @@ type PatternRule = {
 
 /** A rule of `ReplaceAll`: a rule for a name, or a pattern rule. */
 type ReplaceAllRule = { symbol: string } | PatternRule;
+
+/**
+ * The value of a held operand of `ReplaceAll` that is a variable with a
+ * value (a `let` or a `const` of Epsil), or the operand itself. A
+ * mathematical constant (`Pi`, whose value is read only by `N`), a name of
+ * an operator and a symbol with no value stay the symbol, so
+ * `ReplaceAll(x + 1, x → 5)` replaces the symbol `x`.
+ */
+function heldVariableValue(op: Expression): Expression {
+  if (!isSymbol(op) || op.valueDefinition?.holdUntil !== 'evaluate') return op;
+  return op.value ?? op;
+}
 
 /** The pattern rule `lhs → rhs` of `ReplaceAll`, with its condition. */
 function patternRule(

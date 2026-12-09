@@ -175,7 +175,9 @@ export function generalizedBeta(
 ): DefiniteReduction | undefined {
   const ce = f.engine,
     op = definiteArithmetic(ce);
-  if (['Beta', 'Gamma'].some((h) => shadowsLibraryName(ce, h)))
+  if (
+    ['Beta', 'Gamma'].some((h) => shadowsLibraryName(ce, h, { calculus: true }))
+  )
     return undefined;
   let lo = lower,
     hi = upper,

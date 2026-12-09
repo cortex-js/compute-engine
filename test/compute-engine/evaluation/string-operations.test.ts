@@ -78,20 +78,42 @@ describe('StringJoin — narrowed to (collection, separator?)', () => {
     ).toBe('a.b');
   });
 
-  test('a STRING subject is the collection of its own characters', () => {
-    // A string IS an indexed collection of characters, so it is a legal
-    // subject: `StringJoin("abc", "-")` interleaves the separator between
-    // `"abc"`'s characters — exactly what Python's `"-".join("abc")` does.
-    expect(text(['StringJoin', str('abc'), str('-')])).toBe('a-b-c');
-    expect(text(['StringJoin', str('abc')])).toBe('abc');
+  test('a STRING subject is an error: the subject is a list', () => {
+    // The characters of a string, with a separator, are
+    // `StringJoin(Characters(s), sep)`.
+    const boxed = ce.box(['StringJoin', str('abc'), str('-')] as never);
+    expect(boxed.isValid).toBe(false);
+    expect(JSON.stringify(boxed.evaluate().json)).toBe(
+      `["Error",["ErrorCode","'incompatible-type'","'list<character | string>'","'string'"],"'abc'",["ErrorTrace",["ErrorFrame","'StringJoin'",1]]]`
+    );
+    expect(text(['StringJoin', ['Characters', str('abc')], str('-')])).toBe(
+      'a-b-c'
+    );
   });
 
-  test('the VARIADIC form is gone: two strings are subject + separator', () => {
-    // Before Phase 2 this was `"abcd"`. Variadic concatenation is now `Join`
-    // (or `"\(a)\(b)"` interpolation in Epsil); a two-string `StringJoin`
-    // call is read as the separator form and interleaves.
-    expect(text(['StringJoin', str('ab'), str('cd')])).toBe('acdb');
+  test('the VARIADIC form is gone: two strings are an error', () => {
+    // Before Phase 2 this was `"abcd"`. Concatenation is `Join` (or
+    // `"\(a)\(b)"` interpolation in Epsil).
+    expect(evalBox(['StringJoin', str('ab'), str('cd')]).operator).toBe(
+      'Error'
+    );
     expect(text(['Join', str('ab'), str('cd')])).toBe('abcd');
+  });
+
+  test('a set or a tuple subject is an error: a set has no order', () => {
+    for (const xs of [
+      ['Set', str('b'), str('a')],
+      ['Tuple', str('a'), str('b')],
+    ])
+      expect(evalBox(['StringJoin', xs, str('-')]).operator).toBe('Error');
+    // A symbol of a wider declared type that holds a set is refused when
+    // the call is evaluated.
+    const ce2 = new ComputeEngine();
+    ce2.declare('c', 'collection<string>');
+    ce2.assign('c', ce2.box(['Set', str('a'), str('b')] as never));
+    expect(
+      ce2.box(['StringJoin', 'c', str('-')] as never).evaluate().operator
+    ).toBe('Error');
   });
 
   test('a subject is required', () => {
@@ -107,11 +129,19 @@ describe('StringJoin — narrowed to (collection, separator?)', () => {
     expect(r.string).toBeUndefined();
   });
 
-  test('a non-text element leaves the expression unevaluated, never coerced', () => {
-    // The type `list<string | integer>` of the list shares the arm `string`
+  test('an element that cannot be text is an error, never coerced (CE-2598)', () => {
+    // The type `list<integer | string>` of the list shares the arm `string`
     // with the element type of the parameter, so the call is admitted when
-    // it is boxed (CE-2408), and the handler refuses the element `3`.
-    const r = evalBox(['StringJoin', ['List', str('a'), 3]]);
+    // it is boxed, and the handler gives the error for the element `3`.
+    const boxed = ce.box(['StringJoin', ['List', str('a'), 3]] as never);
+    expect(boxed.isValid).toBe(true);
+    expect(JSON.stringify(boxed.evaluate().json)).toBe(
+      `["Error",["ErrorCode","'incompatible-type'","'list<character | string>'","'list<integer | string>'"],["List","'a'",3],["ErrorTrace",["ErrorFrame","'StringJoin'",1]]]`
+    );
+  });
+
+  test('an element that may still be text leaves the expression unevaluated', () => {
+    const r = evalBox(['StringJoin', ['List', str('a'), 'x']]);
     expect(r.operator).toBe('StringJoin');
     expect(r.string).toBeUndefined();
   });
@@ -265,6 +295,16 @@ describe('Trim / TrimStart / TrimEnd', () => {
     expect(
       text(['Trim', str('xyaxy'), ['StringSplit', str('x,y'), str(',')]])
     ).toBe('a');
+  });
+
+  test('an element of `chars` that cannot be text is an error (CE-2598)', () => {
+    const r = evalBox(['Trim', str('xax'), ['List', str('x'), 1]]);
+    expect(r.operator).toBe('Error');
+    expect(r.op1.op1.string).toBe('incompatible-type');
+    // An element that may still be text leaves the expression unevaluated.
+    expect(
+      evalBox(['Trim', str('xax'), ['List', str('x'), 'y']]).operator
+    ).toBe('Trim');
   });
 
   test('trimming walks whole characters', () => {

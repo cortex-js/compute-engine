@@ -269,7 +269,6 @@ describe('broadcast route: string PARTICIPANTS, not just string operands', () =>
   });
 
   describe('the participant gate does not reach numeric broadcasts', () => {
-
     test('an UNTYPED list element type is not string evidence', () => {
       // `collectionElementType` reports `any` for a bare `list`, which is not a
       // subtype of `string` — so a list-typed parameter of unknown element type
@@ -407,7 +406,9 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
       ]);
       const r = compile(expr, { constantFold: false });
       expect(r.success).toBe(false);
-      expect(r.error).toMatch(/`IndexOf` of a value that the interpreter may hold exactly/);
+      expect(r.error).toMatch(
+        /`IndexOf` of a value that the interpreter may hold exactly/
+      );
       expect(expr.evaluate().re).toBe(2);
     });
   });
@@ -585,7 +586,6 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
 });
 
 describe('the string-evidence walk has no depth cutoff', () => {
-
   test('a RECURSIVE type alias does not hang the walk', () => {
     // `strish` is reached again through its own body, so an unbounded walk
     // needs the cycle guard. Evidence is still found (the `string` arm).
@@ -596,7 +596,6 @@ describe('the string-evidence walk has no depth cutoff', () => {
 });
 
 describe('the gate does not reach past string operands', () => {
-
   test('numeric tolerance equality is unchanged', () => {
     const r = compile(ce.parse('0.1 + 0.2 = 0.3'), { fallback: false });
     expect(r.success).toBe(true);
@@ -638,7 +637,6 @@ describe('tier 2: scalar string equality lowers to exact content equality', () =
 });
 
 describe('tier 2: a UNION arm that is a collection disqualifies the scalar ===', () => {
-
   test('…and the interpreter it falls back to BROADCASTS (the shape a `===` cannot express)', () => {
     ce.assign('lq', ce.box(['List', { str: 'a' }, { str: 'b' }]));
     expect(
@@ -715,24 +713,26 @@ describe('tier 2: Characters / GraphemeClusters', () => {
 describe('tier 2: StringJoin', () => {
   // Probed interpreter semantics, NARROWED in Phase 2 of the strings work
   // (`docs/STRING_ROADMAP.md`, decision D2):
-  // `StringJoin(xs, sep?)` joins ONE collection of strings/characters, with
-  // `sep` between consecutive elements. The variadic concatenation form was
-  // REMOVED — once a string is itself a collection of characters, "a collection
-  // and a separator" and "two strings to concatenate" are the same shape and
-  // cannot both be supported — so a two-string call is the SEPARATOR form and
-  // `StringJoin("abc", "-")` is `"a-b-c"`, exactly as Python's `"-".join("abc")`
-  // is. Variadic concatenation is `Join(a, b, …)`.
+  // `StringJoin(xs, sep?)` joins ONE list of strings/characters, with `sep`
+  // between consecutive elements. A string, a set or a tuple subject is an
+  // error, so the removed variadic form `StringJoin("ab", "cd")` is an error
+  // too. Concatenation is `Join(a, b, …)`.
 
   test.each([
     // These never reach the lowering: the signature check
-    // (`(collection<string | character>, separator: string?)`) makes them
+    // (`(list<string | character>, separator: string?)`) makes them
     // `Error` nodes, which the compiler refuses outright — the interpreter
     // reports `incompatible-type` or `unexpected-argument`.
-    ['a non-string separator', ['StringJoin', { str: 'a' }, 1], false],
+    ['a string subject', ['StringJoin', { str: 'abc' }, { str: '-' }], false],
+    [
+      'a non-string separator',
+      ['StringJoin', ['List', { str: 'a' }], 1],
+      false,
+    ],
     ['a numeric list', ['StringJoin', ['List', 1, 2]], false],
     [
       'a LIST separator',
-      ['StringJoin', { str: 'a' }, ['List', { str: 'b' }]],
+      ['StringJoin', ['List', { str: 'a' }], ['List', { str: 'b' }]],
       false,
     ],
     // A scalar `character` is one element, not a collection of them.
@@ -747,12 +747,24 @@ describe('tier 2: StringJoin', () => {
       ['StringJoin', { str: 'a' }, { str: 'b' }, { str: 'c' }],
       false,
     ],
-    // This type-checks (a `Set` IS a `collection<string>`, and the interpreter
-    // joins it), so the lowering's own gate is what closes it: a set does not
-    // lower to an indexed JS array.
+    // A set has no order, and a tuple is not a list: the signature refuses
+    // both.
     [
-      'a non-indexed collection subject',
+      'a set subject',
       ['StringJoin', ['Set', { str: 'a' }, { str: 'b' }]],
+      false,
+    ],
+    [
+      'a tuple subject',
+      ['StringJoin', ['Tuple', { str: 'a' }, { str: 'b' }], { str: '-' }],
+      false,
+    ],
+    // This type-checks (a `list<integer | string>` may hold only strings),
+    // and the interpreter gives an error for the element `1`, so the
+    // lowering's own gate is what closes it.
+    [
+      'a list that may hold a number',
+      ['StringJoin', ['List', { str: 'a' }, 1]],
       true,
     ],
   ] as const)('%s fails closed', (_label, json, ownGate) => {
@@ -781,7 +793,6 @@ describe('tier 2: StringJoin', () => {
 // -----------------------------------------------------------------------------
 
 describe('a wide index-slot union is not string evidence', () => {
-
   test('the DECLINES survive: only "no information at all" is exempt', () => {
     // A union of exactly TWO sorts is a real possibility of a mixed pair, not
     // an absence of information, so it keeps failing closed.

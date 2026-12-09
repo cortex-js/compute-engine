@@ -157,6 +157,7 @@ import {
   settlesNoShape,
   scalarSumOf,
   isDeclaredRecordType,
+  isDictionaryType,
   isUntyped,
   LANE_MISMATCH,
   OUTSIDE_PROFILE,
@@ -2677,6 +2678,19 @@ function lowerOnce(
     return out;
   };
 
+  /** The binding of the name `c`. The first read of a tuple input read
+   *  part by part (`tupleParts()`) makes its binding (`input()`). */
+  const partsOwner = (c: Expression & { symbol: string }) => {
+    if (
+      lookup(c.symbol) === undefined &&
+      tupleParts(c.type.type, cx.wide) !== undefined
+    ) {
+      partsRead = c;
+      symbol(c, true);
+    }
+    return lookup(c.symbol);
+  };
+
   /** `At(c, k)` (`e`) where `c` is read part by part, `k` the index from 1
    *  (from the end when negative), `undefined` when it is not a constant
    *  integer. A tuple input whose parts have different lanes
@@ -2696,16 +2710,7 @@ function lowerOnce(
       return c.ops.map((op) => value(op)!)[j];
     }
     if (!isSymbol(c)) return undefined;
-    // The first read of a tuple input read part by part makes its binding
-    // (`input()`).
-    if (
-      lookup(c.symbol) === undefined &&
-      tupleParts(c.type.type, cx.wide) !== undefined
-    ) {
-      partsRead = c;
-      symbol(c, true);
-    }
-    const owned = lookup(c.symbol);
+    const owned = partsOwner(c);
     const parts = owned?.binding.parts;
     if (parts === undefined) return undefined;
     const what =
@@ -3723,6 +3728,15 @@ function lowerOnce(
         // The count of the cells of an array.
         const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
         if (array !== undefined) return arrays.length(e, array);
+        // Of a tuple input read part by part (`tupleParts()`): the number
+        // of its parts, which its type states (CE-2573).
+        const whole = e.nops === 1 ? e.ops[0] : undefined;
+        const tuple = isSymbol(whole) ? partsOwner(whole) : undefined;
+        if (
+          tuple?.binding.role === 'input' &&
+          tuple.binding.parts !== undefined
+        )
+          return b.constant(tuple.binding.parts.length, 'integer');
         // The length of a list local written in place: no write changes it.
         const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
         if (e.nops === 1 && owned?.binding.role === 'list') {
@@ -4392,7 +4406,16 @@ function lowerOnce(
           // run-time length whole, as a parameter of a user function does:
           // of lists of integers, one of lists of integers only.
           if (d?.lane === 'rows') {
-            let raw = wholeRows(a);
+            // `List()` at a parameter of a type other than a matrix type
+            // is the list of no row, of the lane of the declared elements
+            // (CE-2571).
+            const element = isFreeMatrix(d.t)
+              ? undefined
+              : rowsElementLane(d.t, cx.wide);
+            let raw =
+              element !== undefined && isEmptyList(a) && isLibrary(a as Fn)
+                ? lists.rowsList(a as Fn, [], element)
+                : wholeRows(a);
             // A list of rank 2 binds as its rows (`matrixRows()`), whose
             // rows have its stated length: at a parameter of a matrix
             // type, and at one of type `list<list<integer>>` (#638).
@@ -4860,25 +4883,33 @@ function lowerOnce(
     const library = (y: Expression, name: string, n: number) =>
       isFunction(y, name) && y.nops === n && isLibrary(y as Fn);
     // `a` is the sum of the other terms: the canonical form flattens
-    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`.
+    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`, and
+    // `(n - Mod(n, c)) - Mod(n - Mod(n, c), c)` into
+    // `n - Mod(n - Mod(n, c), c) - Mod(n, c)`. The loop takes the term
+    // `-Mod(a, c)` whose `a` is the sum of the other terms and whose `c` is
+    // the divisor.
     if (!isFunction(x, 'Add') || !isLibrary(x) || x.nops < 2) return undefined;
     const terms = x.ops;
-    const negated = (y: Expression) =>
-      library(y, 'Negate', 1) && library((y as Fn).ops[0], 'Mod', 2);
-    const k = terms.findIndex(negated);
-    if (k < 0 || terms.some((y, i) => i > k && negated(y))) return undefined;
-    const m = (terms[k] as Fn).ops[0];
-    const others = terms.filter((_, i) => i !== k);
-    const sum = others.length === 1 ? others[0] : ce.function('Add', others);
-    // `a` is the dividend of the `Mod`, a node of the program: `sum` is built
-    // here, outside its scopes.
-    const [a, mc] = (m as Fn).ops;
-    if (!a.isSame(sum)) return undefined;
-    if (q !== undefined) {
+    const divisor = (mc: Expression) => {
+      if (q === undefined) return mc.isSame(c!);
       const r = rational(mc);
-      if (r === undefined || r[1] !== 1n || r[0] !== q) return undefined;
-      c = mc;
-    } else if (!mc.isSame(c!)) return undefined;
+      return r !== undefined && r[1] === 1n && r[0] === q;
+    };
+    let a: Expression | undefined;
+    for (const [k, y] of terms.entries()) {
+      if (!library(y, 'Negate', 1)) continue;
+      const m = (y as Fn).ops[0];
+      if (!library(m, 'Mod', 2) || !divisor((m as Fn).ops[1])) continue;
+      const others = terms.filter((_, i) => i !== k);
+      const sum = others.length === 1 ? others[0] : ce.function('Add', others);
+      // The dividend of the `Mod` is a node of the program: `sum` is built
+      // here, outside its scopes.
+      if (!(m as Fn).ops[0].isSame(sum)) continue;
+      a = (m as Fn).ops[0];
+      if (q !== undefined) c = (m as Fn).ops[1];
+      break;
+    }
+    if (a === undefined) return undefined;
     const pure = (y: Expression) =>
       y.isPure === true && facts(y).writes.size === 0;
     if (!pure(a) || !pure(c!)) return undefined;
@@ -6363,6 +6394,29 @@ function lowerOnce(
         y = b.reopen(c.region, () => colors.oklch(node, y));
       }
       let t = joinType(type(x), type(y));
+      // An empty list and a list of lists of reals or integers (an input, a
+      // literal, a build; CE-2569): both of the lane `rows`, the empty list
+      // as a value of no row, on a target with run-time lengths.
+      if (t === undefined && options.runtimeLengths && !interval && !bigint) {
+        const rows = (v: V) =>
+          type(v).lane === 'rows'
+            ? rowsElements.has(v)
+            : type(v).shape.length === 2 &&
+              !tuples.has(v) &&
+              (type(v).lane === 'integer' || type(v).lane === 'real');
+        const asRows = (r: Region, v: V): V =>
+          b.reopen(r, () =>
+            emptyLists.has(v)
+              ? lists.rowsList(node as Fn, [])
+              : type(v).lane === 'rows'
+                ? v
+                : lists.asRows(node as Fn, v)!
+          );
+        if ((emptyLists.has(x) && rows(y)) || (emptyLists.has(y) && rows(x))) {
+          [x, y] = [asRows(a.region, x), asRows(c.region, y)];
+          t = joinType(type(x), type(y));
+        }
+      }
       // Flat lists of reals or integers of two lengths: one constant length
       // is a stated length; otherwise the length of the arm taken is a
       // result too, before the list (README, "Lists"). With `points` (a
@@ -7089,7 +7143,8 @@ function lowerOnce(
     // the conditional is admitted (`passed()`).
     const lowered = (x: Expression): V | undefined =>
       whole && want ? wholeRows(passed(x)) : value(passed(x), want);
-    const makeSum = sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
+    const makeSum =
+      sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
     // An arm `List()` of a conditional whose type is a flat list of
     // integers or reals (the other arms give the element type,
     // `If(n < 1, [], Range(1, n))`): the empty list of that lane, which
@@ -7938,8 +7993,9 @@ function lowerOnce(
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
           }
-          // A local of a named tuple type or a declared record type
-          // (`let out: Figure = fig`): a record, as a local of no stated
+          // A local of a named tuple type, a declared record type
+          // (`let out: Figure = fig`) or a dictionary type (`let o:
+          // dictionary = x`; CE-2580): a record, as a local of no stated
           // type that holds one (`bindLocal()`; CE-1919). Its value proves
           // the stated type.
           const stated = scalarLocal ? undefined : ce.type(typeName).type;
@@ -7947,7 +8003,9 @@ function lowerOnce(
             stated !== undefined &&
             listType === undefined &&
             wholeType === undefined &&
-            (tupleBody(stated) !== undefined || isDeclaredRecordType(stated))
+            (tupleBody(stated) !== undefined ||
+              isDeclaredRecordType(stated) ||
+              isDictionaryType(stated))
           ) {
             if (!isSubtype(value.type.type, stated))
               decline(
@@ -8024,8 +8082,7 @@ function lowerOnce(
               bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
               return;
             }
-            if (isSymbol(constant, 'True'))
-              decline(s, 'a write to a constant');
+            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
             frame.names.set(name.symbol, { v, role: 'local', sum });
             return void (result = undefined);
           }
@@ -10001,6 +10058,10 @@ function lowerOnce(
     }
   };
 
+  /** The values that `emptyList()` made: a list of no element, which an
+   *  arm of a conditional can give as a list of lists (`branch()`). */
+  const emptyLists = new Set<V>();
+
   /** The list of no element of the lane `lane`: a build of no element (a
    *  stated length is at least 1). `element` makes the element of the
    *  build from the zero of the lane (a point of zeros for a list of
@@ -10015,13 +10076,15 @@ function lowerOnce(
       lane
     );
     const k = b.newValue(scalarType('integer'));
-    return region(
+    const [out] = region(
       'build',
       [b.constant(0, 'integer')],
       [k],
       () => [element(zero)],
       e
-    )[0];
+    );
+    emptyLists.add(out);
+    return out;
   };
 
   /** `List()` as a list whose elements are known when the code is emitted

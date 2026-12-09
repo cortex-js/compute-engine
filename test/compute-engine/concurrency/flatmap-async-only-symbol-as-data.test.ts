@@ -74,8 +74,9 @@ describe('a FlatMap whose callback gives an asynchronous-only symbol as data', (
 // not known. Under `evaluateAsync()`, the walk of `FlatMap` awaits its
 // callback, so a callback that applies the operator is listed. A callback
 // result that is itself a view (`Map(slowF, Range(1, x))`) has elements that
-// are computed synchronously when they are read: that view still declines on
-// both routes.
+// are computed when they are read: the synchronous route declines, and under
+// `evaluateAsync()` the view is read with its walk, which awaits `slowF`
+// (CE-111.4, stage 3).
 describe('a FlatMap whose walk applies an asynchronous-only operator', () => {
   test.each([
     ['an application in the callback', ['Function', ['slowRange', 'x'], 'x']],
@@ -89,11 +90,11 @@ describe('a FlatMap whose walk applies an asynchronous-only operator', () => {
     }
   );
 
-  test('a symbol at the callback parameter of Map: Count stays unevaluated', async () => {
+  test('a symbol at the callback parameter of Map: Count stays unevaluated, and is 3 under evaluateAsync', async () => {
     const fn: Json = ['Function', ['Map', 'slowF', ['Range', 1, 'x']], 'x'];
     const json: Json = ['Count', ['FlatMap', ['List', 1, 2], fn]];
     expect(engine.box(json).evaluate().operator).toBe('Count');
-    expect((await engine.box(json).evaluateAsync()).operator).toBe('Count');
+    expect(show(await engine.box(json).evaluateAsync())).toBe('3');
   });
 });
 
@@ -179,29 +180,40 @@ describe('a symbol at an operand position that can apply it', () => {
     );
   });
 
+  // The inner `Tabulate` is read with its walk, which awaits `slowF`
+  // (CE-111.4, stage 3): `[10] ++ [10, 20]`.
+  test('the generator of Tabulate', async () => {
+    const json: Json = [
+      'Sum',
+      [
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['Tabulate', 'slowF', 'x'], 'x'],
+      ],
+    ];
+    expect(ce.box(json).evaluate().operator).toBe('Sum');
+    expect(show(await ce.box(json).evaluateAsync())).toBe('40');
+  });
+
+  // The inner result `Take(Iterate(slowF, x), 2)` is read with the walk of
+  // the `Take`, which reads the `Iterate` with its walk.
+  test('the function of Iterate', async () => {
+    const json: Json = [
+      'ListFrom',
+      [
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['Take', ['Iterate', 'slowF', 'x'], 2], 'x'],
+      ],
+    ];
+    expect(ce.box(json).evaluate().operator).toBe('ListFrom');
+    expect(show(await ce.box(json).evaluateAsync())).toBe(
+      '["List",10,100,20,200]'
+    );
+  });
+
+  // `Map` over a set has no asynchronous walk.
   test.each([
-    [
-      'the generator of Tabulate',
-      [
-        'Sum',
-        [
-          'FlatMap',
-          ['List', 1, 2],
-          ['Function', ['Tabulate', 'slowF', 'x'], 'x'],
-        ],
-      ],
-    ],
-    [
-      'the function of Iterate',
-      [
-        'ListFrom',
-        [
-          'FlatMap',
-          ['List', 1, 2],
-          ['Function', ['Take', ['Iterate', 'slowF', 'x'], 2], 'x'],
-        ],
-      ],
-    ],
     [
       'an alias at the callback of Map in the source',
       [

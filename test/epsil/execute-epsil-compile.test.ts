@@ -605,6 +605,106 @@ describe('EXECUTE EPSIL COMPILE — limits', () => {
     expect(ok.value.toString()).toBe('1001000');
   });
 
+  test('elementLimit stops the run at a statement whose value is over it', () => {
+    const source = 'let L = [1, 2, 3, 4, 5, 6]\nL = [1]\nL';
+    for (const mode of ['interpret', 'compile'] as const) {
+      const ce = new ComputeEngine();
+      const r = executeEpsil(ce, source, { mode, elementLimit: 5 });
+      expect(r.value.operator).toBe('Error');
+      expect(r.value.op2.toString()).toBe('"element-limit"');
+      expect(r.statements.map((s) => s.names)).toEqual([['L']]);
+      // The name keeps the value that the statement wrote.
+      expect(r.values.map((v) => v.expression.nops)).toEqual([6]);
+    }
+    // A value at the limit is not over it.
+    const ok = executeEpsil(new ComputeEngine(), source, {
+      mode: 'compile',
+      elementLimit: 6,
+    });
+    expect(ok.value.toString()).toBe('[1]');
+    expect(ok.diagnostics).toEqual([]);
+  });
+
+  test('elementLimit counts the elements of nested lists and tuples', () => {
+    const source = 'let T = [(1, 2), (3, 4)]\nlet n = 1\nn';
+    const over = executeEpsil(new ComputeEngine(), source, {
+      mode: 'compile',
+      elementLimit: 5,
+    });
+    expect(routesOf(over)).toEqual(['compiled']);
+    expect(over.value.op1.toString()).toBe(
+      '"`T` has more than 5 elements, the element limit of the run"'
+    );
+    const at = executeEpsil(new ComputeEngine(), source, {
+      mode: 'compile',
+      elementLimit: 6,
+    });
+    expect(at.value.toString()).toBe('1');
+  });
+
+  test('elementLimit checks the value of a statement that writes no name', () => {
+    const r = executeEpsil(new ComputeEngine(), '[1, 2, 3]\n1..10', {
+      elementLimit: 5,
+    });
+    expect(r.statements).toHaveLength(2);
+    expect(r.value.op1.toString()).toBe(
+      '"The value of the statement has more than 5 elements, the element limit of the run"'
+    );
+    // Not the last statement: a diagnostic, and the run ends there.
+    const early = executeEpsil(new ComputeEngine(), '[1, 2, 3, 4, 5, 6]\n2', {
+      elementLimit: 5,
+    });
+    expect(early.statements).toHaveLength(1);
+    expect(early.diagnostics.map((d) => d.message[0])).toEqual([
+      'runtime-error',
+    ]);
+    expect(early.diagnostics[0].message[1]).toBe(
+      'The value of the statement has more than 5 elements, the element limit of the run'
+    );
+  });
+
+  test('elementLimit checks a name that a function body assigns when it changes', () => {
+    // The function writes `L` when it is called.
+    const called = executeEpsil(
+      new ComputeEngine(),
+      'let L = [1]\nfunction grow() scope { L = [1, 2, 3, 4, 5, 6] }\ngrow()\nL = [1]\nL',
+      { elementLimit: 5 }
+    );
+    expect(called.value.op2.toString()).toBe('"element-limit"');
+    expect(called.statements).toHaveLength(3);
+    // A value from before the run does not stop a statement that did not
+    // change it.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let X = [1, 2, 3, 4, 5, 6]');
+    const outer = executeEpsil(
+      ce,
+      'function reset() scope { X = [] }\nlet n = 1\nn',
+      { elementLimit: 5 }
+    );
+    expect(outer.value.toString()).toBe('1');
+  });
+
+  test('elementLimit on executeEpsilAsync()', async () => {
+    const r = await executeEpsilAsync(
+      new ComputeEngine(),
+      'let L = [1, 2, 3, 4, 5, 6]\nL = [1]\nL',
+      { mode: 'compile', elementLimit: 5 }
+    );
+    expect(r.value.op2.toString()).toBe('"element-limit"');
+    expect(r.statements).toHaveLength(1);
+  });
+
+  test('an invalid elementLimit throws', () => {
+    for (const elementLimit of [-1, 1.5, Number.NaN])
+      expect(() =>
+        executeEpsil(new ComputeEngine(), '1', { elementLimit })
+      ).toThrow('`elementLimit` must be an integer of at least 0');
+    expect(
+      executeEpsil(new ComputeEngine(), '[1, 2]', { elementLimit: Infinity })
+        .value.nops
+    ).toBe(2);
+  });
+
   test('timeLimitMs bounds a compiled loop', () => {
     const r = executeEpsil(
       new ComputeEngine(),
@@ -648,6 +748,7 @@ describe('EXECUTE EPSIL COMPILE — limits', () => {
     expect(ce.box('a').evaluate().toString()).toBe('2');
     expect(ce._epsilStatementResultHook).toBeUndefined();
     expect(ce._epsilStatementRunner).toBeUndefined();
+    expect(ce._epsilStatementCheck).toBeUndefined();
   });
 
   test('a cancellation during the compilation is the failure of the statement', () => {

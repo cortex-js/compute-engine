@@ -963,6 +963,11 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
  * Evaluate atan(t)/t in blocks of powers of t², using Horner's rule
  * between blocks. The power table and Horner steps reduce the number
  * of full-width multiplications to O(√terms).
+ *
+ * Four consecutive terms share one division by the product of their
+ * denominators, which stays below 2⁵³ and so is one limb: a division of
+ * a wide bigint by one limb costs much more than a multiplication by one
+ * limb, most of all on ARM64, which has no 128-by-64-bit divide.
  */
 function atanRectangular(
   r: bigint,
@@ -970,7 +975,8 @@ function atanRectangular(
   scale: bigint,
   terms: number
 ): bigint {
-  const blockSize = Math.ceil(Math.sqrt(terms));
+  // A multiple of 4, so that each group of four starts at an even k (+).
+  const blockSize = 4 * Math.ceil(Math.sqrt(terms) / 4);
   const z = (r * r) >> B;
   const powers = [scale, z];
   for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
@@ -984,7 +990,27 @@ function atanRectangular(
   ) {
     sum = (sum * blockPower) >> B;
     const count = Math.min(blockSize, terms - start);
-    for (let j = 0; j < count; j++) {
+    let j = 0;
+    for (; j + 3 < count; j += 4) {
+      // zʲ/a − zʲ⁺¹/b + zʲ⁺²/c − zʲ⁺³/d over the common denominator abcd
+      const a = 2 * (start + j) + 1;
+      const b = a + 2;
+      const c = a + 4;
+      const d = a + 6;
+      const ab = a * b;
+      const cd = c * d;
+      const abcd = ab * cd;
+      // From about 4,870 terms (d > 9741) the product is not exact: the
+      // remaining terms take one division each.
+      if (!Number.isSafeInteger(abcd)) break;
+      sum +=
+        (powers[j] * BigInt(b * cd) -
+          powers[j + 1] * BigInt(a * cd) +
+          powers[j + 2] * BigInt(ab * d) -
+          powers[j + 3] * BigInt(ab * c)) /
+        BigInt(abcd);
+    }
+    for (; j < count; j++) {
       const k = start + j;
       const term = powers[j] / BigInt(2 * k + 1);
       if (k % 2 === 0) sum += term;

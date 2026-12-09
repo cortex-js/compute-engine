@@ -15,6 +15,7 @@ import {
   machineValue,
   isEmptySequence,
   stringValue,
+  symbol,
 } from '../../../math-json/utils.js';
 import {
   MathJsonExpression,
@@ -189,6 +190,70 @@ function serializeGeometryAccent(
   };
 }
 
+/** A dictionary entry for an arrow accent over a run of point labels,
+ *  `\vec{AB}` ↔ `["OverVector", "A", "B"]`. As for the geometry accents, a
+ *  juxtaposition of symbols in the argument is spread into the operands;
+ *  only symbols spread, so `\vec{2x}` stays `["OverVector", 2x]` and
+ *  `\vec{x}` is `["OverVector", "x"]`. A single operand that is a product of
+ *  symbols is written in parentheses, `\vec{(ab)}`, so that it reads back as
+ *  one operand. */
+function pointRunCommand(
+  name: MathJsonSymbol,
+  cmd: string
+): LatexDictionary[number] {
+  return {
+    name,
+    latexTrigger: [cmd],
+    parse: (parser: Parser): MathJsonExpression => {
+      const arg = parser.parseGroup();
+      if (arg === null) return [name];
+      if (isSymbolRun(arg, 'InvisibleOperator'))
+        return [name, ...operands(arg)];
+      return [name, arg];
+    },
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const args = operands(expr);
+      if (args.length === 0) return cmd;
+      if (args.length === 1) {
+        const arg = args[0];
+        const body = serializer.serialize(arg);
+        return isSymbolRun(arg, 'InvisibleOperator') ||
+          isSymbolRun(arg, 'Multiply')
+          ? `${cmd}{(${body})}`
+          : `${cmd}{${body}}`;
+      }
+      return `${cmd}{${joinLatex(args.map((x) => serializer.serialize(x)))}}`;
+    },
+  };
+}
+
+/** True if `expr` is a call of `op` with two or more operands, each a
+ *  symbol. */
+function isSymbolRun(expr: MathJsonExpression, op: string): boolean {
+  if (operator(expr) !== op) return false;
+  const args = operands(expr);
+  return args.length > 1 && args.every((x) => symbol(x) !== null);
+}
+
+/** Serialize `Prescript(base, sub, sup)` as `{{}_{sub}^{sup}base}`, with no
+ *  script for a `Nothing` operand. The outer braces make it one operand
+ *  wherever it is written: after an operand, `{}_{p}` is a subscript of that
+ *  operand (`a{}_{p}x` is `a_p·x`), and a superscript after the base would
+ *  belong to the base. */
+function serializePrescript(
+  serializer: Serializer,
+  expr: MathJsonExpression
+): string {
+  const base = operand(expr, 1);
+  const script = (x: MathJsonExpression | null, mark: string): string =>
+    x === null || symbol(x) === 'Nothing'
+      ? ''
+      : `${mark}{${serializer.serialize(x)}}`;
+  const sub = script(operand(expr, 2), '_');
+  const sup = script(operand(expr, 3), '^');
+  return `{{}${sub}${sup}${serializer.wrapShort(base)}}`;
+}
+
 /** Parse a LaTeX "switch" command that sets a math style for everything
  *  following it in the current group (e.g. `{\displaystyle x+y}`). */
 function parseMathStyleSwitch(
@@ -297,9 +362,22 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
       // marker in a numerator gives the differentiand, which is that element.
       // `parseFraction()` reads a marker in a denominator as a variable, and
       // gives it the joined name `n_0` (see `Parser.binderSymbol()`).
-      const parseVariable = (): MathJsonExpression | null => {
+      //
+      // With `first`, the term right after the `\partial` that started the
+      // marker: a call that an entry of the dictionary reads
+      // (`\operatorname{Li}_{n}(z)`, `\operatorname{erf}(z)`, see
+      // `Parser._atFunctionCall()`) is not a variable, because the symbol
+      // parser would read its name as a symbol (`Li_n`) before the entry is
+      // tried. The term is then left to the group parser, which reads it as
+      // an ordinary expression after the marker (`PolyLog(n, z)`), as the
+      // differentiand of a `\mathrm{d}` numerator is read. A name with no
+      // call (`\mathrm{tr}`, `\mathrm{e}`) stays a variable, as does every
+      // later term of a chain (`\partial x\,\partial \mathrm{max}`): a chain
+      // is a denominator, whose terms are variables.
+      const parseVariable = (first: boolean): MathJsonExpression | null => {
         const group = parser.parseGroup();
         if (group !== null) return group;
+        if (first && parser._atFunctionCall?.() === true) return null;
         const id = parser.parseSymbol();
         if (typeof id !== 'string') return id;
         const start = parser.index;
@@ -368,7 +446,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
         order: MathJsonExpression | null;
         written: MathJsonExpression;
       }[] = [];
-      const grabItem = () => {
+      const grabItem = (first: boolean) => {
         parser.skipSpace();
         // A term of a chain can put its order on the `\partial`
         // (`\partial x\,\partial^2 y`) instead of on the variable
@@ -378,7 +456,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
           order = parser.parseGroup() ?? parser.parseToken();
           parser.skipSpace();
         }
-        let v: MathJsonExpression = parseVariable() ?? 'Nothing';
+        let v: MathJsonExpression = parseVariable(first) ?? 'Nothing';
         let written = v;
         if (order === null) {
           if (operator(v) === 'Power') {
@@ -430,19 +508,19 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
       if (sup !== 'Nothing') {
         const start = parser.index;
         parser.skipSpace();
-        const first = parseVariable();
+        const first = parseVariable(true);
         if (first === null || !matchNextTerm()) {
           parser.index = start;
           return ['PartialDerivative', 'Nothing', sup] as MathJsonExpression;
         }
         items.push(...derivativeOrder(first, sup));
         // `matchNextTerm()` has consumed the `\partial` of the second term.
-        do grabItem();
+        do grabItem(false);
         while (matchNextTerm());
         items.push(...termVariables());
       } else {
-        grabItem();
-        while (matchNextTerm()) grabItem();
+        grabItem(true);
+        while (matchNextTerm()) grabItem(false);
         if (terms.length === 1) items.push(terms[0].written);
         else items.push(...termVariables());
       }
@@ -472,15 +550,15 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
   // an expression built as MathJSON.
   { name: 'OverBar', serialize: singleArgSerializer('\\overline') },
   singleArgCommand('UnderBar', '\\underline'),
-  singleArgCommand('OverVector', '\\vec'),
+  pointRunCommand('OverVector', '\\vec'),
   singleArgCommand('OverTilde', '\\tilde'),
   singleArgCommand('OverHat', '\\hat'),
-  singleArgCommand('OverRightArrow', '\\overrightarrow'),
-  singleArgCommand('OverLeftArrow', '\\overleftarrow'),
+  pointRunCommand('OverRightArrow', '\\overrightarrow'),
+  pointRunCommand('OverLeftArrow', '\\overleftarrow'),
   singleArgCommand('OverRightDoubleArrow', '\\Overrightarrow'),
   singleArgCommand('OverLeftHarpoon', '\\overleftharpoon'),
   singleArgCommand('OverRightHarpoon', '\\overrightharpoon'),
-  singleArgCommand('OverLeftRightArrow', '\\overleftrightarrow'),
+  pointRunCommand('OverLeftRightArrow', '\\overleftrightarrow'),
   singleArgCommand('OverBrace', '\\overbrace'),
   singleArgCommand('UnderBrace', '\\underbrace'),
   singleArgCommand('OverLineSegment', '\\overlinesegment'),
@@ -1042,7 +1120,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
     latexTrigger: ['\\operatorname{triangle}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{triangle}' + serializer.wrapArguments(expr),
+      '\\operatorname{Triangle}' + serializer.wrapArguments(expr),
   },
   // Desmos point-list surface form: `PointList(...)` zips collection components
   // into a list of point-tuples. Importers emit `\operatorname{PointList}(...)`;
@@ -1163,6 +1241,11 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
     parse: parseGeometryAccent('OverParen'),
     serialize: serializeGeometryAccent('\\overparen'),
   },
+
+  // Scripts on the left of a base, `_p^qx` → `Prescript(x, p, q)`. The
+  // parser reads them at the start of a primary (`parsePrescript()` in
+  // `parse.ts`).
+  { name: 'Prescript', serialize: serializePrescript },
 ];
 
 // https://reference.wolfram.com/language/tutorial/TextualInputAndOutput.html

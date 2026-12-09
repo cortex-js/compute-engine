@@ -3323,7 +3323,15 @@ function runtimeConformanceArms(
         };
   let arms: RuntimeConformanceArm[] | null = null;
   if (sigArms !== null && sigArms.length > 0) {
-    arms = sigArms.map((a) => {
+    // A generic arm is checked with each type variable read at its bound
+    // (`unknown` when it has none, which is exempt): a call admitted because
+    // its operand overlaps the bound (`value` at `T: number`) is checked
+    // here, as at a ground parameter.
+    arms = sigArms.map((declared) => {
+      const a =
+        declared.typeParams !== undefined && declared.typeParams.length > 0
+          ? (readTypeVariablesAsBounds(declared) as FunctionSignature)
+          : declared;
       const req = (a.args ?? []).map((x) => blank(x.type));
       const opt = (a.optArgs ?? []).map((x) => blank(x.type));
       return {
@@ -3974,6 +3982,35 @@ export function checkType(
   if (overlapAdmission(arg, type)) return arg;
 
   return ce.typeError(type, arg.type, arg);
+}
+
+/**
+ * `checkType()` for an argument of a call whose arguments the signature
+ * check of a function (`validateArguments`) does not see: a call of a
+ * protocol member. At a parameter with a function type, the argument is
+ * checked as `validateArguments` checks it: first its arity
+ * (`arrowSlotArityRejection`, worded with `operatorName`), then its
+ * compatibility with the parameter type (`arrowSlotAdmission`). So a
+ * function literal with no parameter type, `(t) => t + 1`, and a library
+ * function, `cos`, are admitted at `(real) -> real`, as at the same
+ * parameter of a function.
+ */
+export function checkArgumentType(
+  ce: ComputeEngine,
+  arg: Expression,
+  type: Type,
+  operatorName: string
+): Expression {
+  arg = arg.canonical;
+  if (!arg.isValid) return arg;
+  const arityError = arrowSlotArityRejection(arg, type, operatorName);
+  if (arityError !== undefined) return arityError;
+  if (!arg.type.matches(type)) {
+    const verdict = arrowSlotAdmission(ce, arg, type, undefined);
+    if (verdict === 'admit') return arg;
+    if (verdict !== undefined) return verdict;
+  }
+  return checkType(ce, arg, type);
 }
 
 /** The signature-kind arms a parameter type offers a function-typed operand:
@@ -6800,6 +6837,99 @@ export function validateArguments(
       ) {
         deferredIdx.add(idx);
         continue;
+      }
+      // An operand whose type only overlaps the declared bound (`value` at
+      // `T: number`, as `Dot(q, Transpose(q))` at `Chop`) is admitted as at a
+      // ground parameter (`overlapAdmission()`): `(T) -> T where T: number`
+      // holds the call where `(number) -> number` does. Every operand whose
+      // own type violates the bound must be admitted so, or the first that
+      // is not is blamed. A collection arm of what such an operand gives the
+      // variable must overlap the bound: a cell type `real | tuple<real,
+      // real>` at `broadcastable<T>` is refused, because the call would map
+      // a tuple cell over its components and give a value that the type of
+      // the call does not describe. A scalar arm outside the bound (`string`
+      // in `real | string`) is left to the run-time check, as at a ground
+      // parameter. A violation by the join alone
+      // (`violators` empty) stays refused. Not active in the strict pass of
+      // overload resolution, as at the other overlap admissions.
+      if (
+        f.kind === 'bound' &&
+        f.violators !== undefined &&
+        f.violators.length > 0 &&
+        (!internals?.trial || internals?.overlapTrial)
+      ) {
+        const atBound: Record<string, Type> = {
+          ...solved.bindings,
+          [f.variable]: f.expected,
+        };
+        const refusedAt = f.violators.find(({ index: j, type }): boolean => {
+          const op = ops[j];
+          if (op === undefined || j >= result.length || !result[j].isValid)
+            return true;
+          if (
+            paramArms(type).some(
+              (a) => isCollectionKindArm(a) && !typesOverlap(a, f.expected)
+            )
+          )
+            return true;
+          const pattern = patterns[j];
+          const param: Type =
+            (pattern !== undefined
+              ? instantiatedParam(pattern, atBound)
+              : undefined) ?? f.expected;
+          return !overlapAdmission(op, param);
+        });
+        if (refusedAt === undefined) {
+          // The variable is read at the bound, so a callback that names it
+          // is checked at the bound, as at the ground parameter: a
+          // `(string) -> boolean` at `(T) -> boolean` is refused. The solver
+          // records no upper bound for a callback that is a declared symbol.
+          let callbackRefused = false;
+          for (let k = 0; k < patterns.length && k < result.length; k++) {
+            const pattern = patterns[k];
+            const op = ops[k];
+            if (pattern === undefined || op === undefined) continue;
+            if (!result[k].isValid || f.violators.some((v) => v.index === k))
+              continue;
+            if (!freeTypeVariables(pattern).has(f.variable)) continue;
+            const param = instantiatedParam(pattern, atBound);
+            if (param === undefined || op.type.matches(param)) continue;
+            const verdict = arrowSlotAdmission(ce, op, param, param);
+            if (verdict === undefined || verdict === 'admit') continue;
+            result[k] = verdict;
+            isValid = false;
+            callbackRefused = true;
+          }
+          if (!callbackRefused)
+            for (const v of f.violators) deferredIdx.add(v.index);
+          continue;
+        }
+        const refused = refusedAt.index;
+        // The first refused operand is blamed: `idx` falls through to the
+        // blame below; another operand gets the error here, unless it
+        // already holds one.
+        if (refused !== idx) {
+          if (
+            refused >= result.length ||
+            !result[refused].isValid ||
+            ops[refused] === undefined
+          ) {
+            isValid = false;
+            continue;
+          }
+          const pattern = patterns[refused];
+          const expected =
+            (pattern !== undefined
+              ? instantiatedParam(pattern, atBound)
+              : undefined) ?? f.expected;
+          result[refused] = ce.typeError(
+            expected,
+            ops[refused].type,
+            ops[refused]
+          );
+          isValid = false;
+          continue;
+        }
       }
       // A `where T is P` constraint (protocols design P19) is not a subtype
       // violation, so it does not report as one: the offending operand carries

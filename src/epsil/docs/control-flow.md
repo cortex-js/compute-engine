@@ -420,6 +420,26 @@ function f(p) { id(id(Numerator(p / x))) }
 f(2)   // ➔ 2, as id(Numerator(p / x))
 ```
 
+A hold function can have a [rest parameter](#function-literals):
+it is bound to a tuple of the remaining arguments, each one as written.
+
+```epsil
+let a = 3
+hold function shapes(first, ...rest) { [head(first), head(rest), Length(rest)] }
+shapes(a + 1, 5, a)
+// ➔ [Add, Tuple, 2]
+```
+
+A function of the host (an operator that the host declares, with a handler
+in JavaScript) receives the argument as written only when the host declares
+it `lazy`: in `hold function plot(...args) { Draw(args) }`, a `lazy`
+operator `Draw` reads the tuple `(histogram(rolls, 1), 5)` and evaluates
+each item itself; an operator that is not `lazy` receives the evaluated
+tuple, with the counts of the histogram. The handler reads the argument
+with `operand.canonical.value`, and each item keeps the names of the
+caller. The `lazy` flag of `OperatorDefinition` in the API reference states
+this contract.
+
 A hold function statement in a function body or a block defines a hold
 function of that block, not a [local function](#local-functions): its calls
 in the block hold their arguments, and its `bind` parameters bind, as at the

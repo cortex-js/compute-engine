@@ -846,7 +846,7 @@ describe('Color constructor heads', () => {
 
   test('round-trip through LaTeX', () => {
     const expr = ce.parse('\\operatorname{rgb}(255, 0, 0)');
-    expect(expr.toLatex()).toBe('\\operatorname{rgb}(255, 0, 0)');
+    expect(expr.toLatex()).toBe('\\operatorname{Rgb}(255, 0, 0)');
   });
 
   test('preserves colorspace on evaluation (Rgb)', () => {

@@ -87,9 +87,9 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
     expect(f.run!({ n: 0, x: 0 })).toEqual(value);
   });
 
-  // An arm of booleans, of points or of lists: the empty list of integers
-  // does not join with it (the join of two lengths takes flat lists of
-  // numbers only).
+  // An arm of booleans or of points: the empty list of integers does not
+  // join with it (the join of two lengths takes flat lists of numbers
+  // only).
   test.each([
     [
       'an arm of booleans',
@@ -99,14 +99,21 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
       'an arm of points',
       ['If', ['Less', 'n', 1], ['List'], ['List', ['Tuple', 1, 2]]],
     ],
-    [
-      'an arm of lists',
-      ['If', ['Less', 'n', 1], ['List'], ['List', ['List', 1, 2]]],
-    ],
   ])('%s declines', (_, json) => {
     expect(() => compile(ce.box(json as never), strict)).toThrow(
       /arms of two types/
     );
+  });
+
+  // An arm of lists of numbers: both arms are lists of lists of run-time
+  // length, the empty one of no row (CE-2569).
+  test('an arm of lists compiles', () => {
+    const f = compile(
+      ce.box(['If', ['Less', 'n', 1], ['List'], ['List', ['List', 1, 2]]]),
+      strict
+    );
+    expect(f.success).toBe(true);
+    expect([0, 1].map((n) => f.run!({ n, x: 0 }))).toEqual([[], [[1, 2]]]);
   });
 
   // Every target with no run-time length (GLSL, the interval mode).

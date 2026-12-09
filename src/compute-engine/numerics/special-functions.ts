@@ -8004,6 +8004,8 @@ export function ellipticPiIncomplete(
   m: number
 ): number {
   if (Number.isNaN(n) || Number.isNaN(phi) || Number.isNaN(m)) return NaN;
+  // Π(0; φ|m) = F(φ|m), ±∞ included (DLMF 19.6.1)
+  if (n === 0) return ellipticF(phi, m);
   if (Math.abs(phi) > Math.PI / 2) {
     // Π(n; φ + kπ|m) = Π(n; φ|m) + 2k·Π(n|m)
     const k = Math.round(phi / Math.PI);

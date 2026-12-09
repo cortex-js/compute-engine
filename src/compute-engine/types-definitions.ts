@@ -1822,6 +1822,62 @@ export interface BaseCollectionHandlers {
     collection: Expression
   ) => Iterator<Expression, undefined> | undefined;
 
+  /**
+   * The walk of the elements on the asynchronous route, written once with
+   * the synchronous iterator (`boxed-expression/element-steps.ts`): each
+   * step yields an element, or the promise of a callback applied with the
+   * options `route`, which the reader awaits. `undefined` when the
+   * collection is read with `iterator` on both routes. A host collection
+   * has no such handler.
+   *
+   * @internal
+   */
+  walkSteps?: (
+    collection: Expression,
+    route: Partial<EvaluateOptions>
+  ) =>
+    Iterator<Expression | PromiseLike<unknown>, undefined, unknown> | undefined;
+
+  /**
+   * Return an asynchronous iterator over the elements of the collection, or
+   * `undefined` to have the collection read with `iterator`.
+   *
+   * It is used by `evaluateAsync()`: an operator that reads the elements of
+   * the collection (`Sum`, `Map` with the `materialization` option, `Take`,
+   * `Any`, …) reads them with this iterator, and awaits each element.
+   * `evaluate()` always reads the collection with `iterator`. A collection
+   * without this handler is read with `iterator` on both routes. The
+   * handler is read from the `collection` of an operator definition; a
+   * symbol declared with collection handlers is read with `iterator` on
+   * both routes.
+   *
+   * The contract of the handler:
+   *
+   * - **Values.** The iterator gives the same elements as `iterator`, in the
+   *   same order. Each element is an `Expression`.
+   * - **Demand.** The engine calls `next()` only after the promise of the
+   *   previous `next()` has settled, and only while the reader needs
+   *   another element: `First(xs)` calls `next()` once. When the reader
+   *   stops before the end (a short-circuit of `Any`, the end of a `Take`,
+   *   an error, an abort), the engine calls `return()`, without awaiting
+   *   it. When a `next()` rejects, the error is the error of the reader,
+   *   and `return()` is not called.
+   * - **Context.** The handler, and each call of `next()` and `return()`,
+   *   starts in the evaluation context of the reader. Code after an
+   *   `await` in the host runs outside it: read engine state before the
+   *   first `await`. `options.signal` is the abort signal of the
+   *   evaluation. The engine checks it when each promise settles; a long
+   *   wait in the host should observe it.
+   *
+   * Each call of the handler, and of a method of the iterator, is a call of
+   * a collection handler for the memos (see `OperatorDefinition.pure`),
+   * from its start to the end of its promise.
+   */
+  asyncIterator?: (
+    collection: Expression,
+    options: EvaluateHandlerOptions
+  ) => AsyncIterator<Expression, undefined> | undefined;
+
   /** Return the number of elements in the collection.
    *
    * An empty collection has a count of 0. An infinite collection has a count
@@ -1934,6 +1990,28 @@ export interface BaseCollectionHandlers {
   ) => boolean | undefined;
 
   /**
+   * The asynchronous form of `contains`, used by `Contains` under
+   * `evaluateAsync()`. The promise gives `true` if `target` is in the
+   * collection, `false` if it is not, and `undefined` when the membership
+   * cannot be determined (`Contains` then stays unevaluated).
+   *
+   * A finite collection without this handler that has an `asyncIterator`
+   * is searched with that iterator, up to the first element that is the
+   * same as `target` (the `isSame()` comparison); so is the search of
+   * `IndexOf`. A collection that has a `contains` handler (for `Contains`),
+   * an `indexOf` handler (for `IndexOf`) or an `indexWhere` handler (for
+   * both) is searched with that handler instead, as by `evaluate()`. A
+   * collection that is not known to be finite is not searched with the
+   * iterator. The contract of `asyncIterator` (values, demand, context)
+   * applies to this handler too: the answer is the one `contains` gives.
+   */
+  containsAsync?: (
+    collection: Expression,
+    target: Expression,
+    options: EvaluateHandlerOptions
+  ) => Promise<boolean | undefined>;
+
+  /**
    * Return the number of elements of the collection that are structurally
    * the same as `target` (the `isSame()` comparison), without a walk of the
    * collection. `Count(xs, v)` reads it.
@@ -2006,6 +2084,46 @@ export interface IndexedCollectionHandlers {
     collection: Expression,
     index: number | string
   ) => undefined | Expression;
+
+  /**
+   * The element at a 1-based position on the asynchronous route, written
+   * once with `at` (see `walkSteps`): a computation that yields the promise
+   * of each callback it applies with the options `route`, which the reader
+   * awaits, and returns the element. `undefined` when the element is read
+   * with `at` on both routes.
+   *
+   * @internal
+   */
+  atSteps?: (
+    collection: Expression,
+    index: number,
+    route: Partial<EvaluateOptions>
+  ) =>
+    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
+    | undefined;
+
+  /**
+   * The asynchronous form of `at`, used under `evaluateAsync()` by the
+   * readers of one element (`First`, `At`, `Last`, …) and by the views that
+   * read an element by position (`Take`, `Reverse`, `Map`). A collection
+   * with this handler must also have an `at` handler. The engine
+   * calls it with a 1-based position that is a positive integer; a
+   * position from the end is converted with `count` first. The promise
+   * gives the element, or `undefined` when the position is outside the
+   * collection.
+   *
+   * A collection without this handler that has an `asyncIterator` is read
+   * with that iterator, from the first element up to the position, for
+   * each position that is read: a view that reads the collection by
+   * position (`Reverse`) walks it once for each element. The contract of
+   * `asyncIterator` (values, demand, context) applies to this handler too:
+   * the element is the one `at` gives.
+   */
+  atAsync?: (
+    collection: Expression,
+    index: number | string,
+    options: EvaluateHandlerOptions
+  ) => Promise<Expression | undefined>;
 
   /**
    * Return the index of the first element that matches the predicate.
@@ -2850,6 +2968,33 @@ export type OperatorDefinitionFlags = {
    * instead. To keep a value operand unevaluated and keep the checks of an
    * operator that is not lazy (signature, type, broadcast), give it the
    * `held` role.
+   *
+   * **A parameter of a `hold` function as the operand.** In an Epsil hold
+   * function (`hold function plot(...args) { Draw(args) }`, or a parameter
+   * marked `hold`), the parameter is bound to the argument as written. A
+   * lazy operator that the body calls with that parameter receives the
+   * parameter's symbol (`args`), not canonical. The handler reads the
+   * held argument with `operand.canonical.value`: `.canonical` binds the
+   * symbol in the scope of the body, and `.value` is the argument that it
+   * is bound to. These rules are a contract:
+   *
+   * - A rest parameter (`...args`) is bound to a `Tuple` of the arguments
+   *   as written, in order: `plot(histogram(rolls, 1), 5)` gives
+   *   `["Tuple", ["Histogram", "rolls", 1], 5]`, and a call with no
+   *   argument gives `["Tuple"]`. Another parameter is bound to its
+   *   argument: `["Add", "a", 1]` for `f(a + 1)`.
+   * - Each held argument keeps the scope of the caller: its `evaluate()`
+   *   reads the caller's names, so the handler evaluates the items that it
+   *   needs, when it needs them (`["Histogram", "rolls", 1]` evaluates to
+   *   the counts).
+   * - When the caller is a function, each name of a local of that function
+   *   is replaced by its value before the hold function runs: in
+   *   `function h(p) { plot(p + 1) }`, `h(10)` binds `args` to
+   *   `["Tuple", 11]`. A local is not visible to the hold function's
+   *   body, so the held argument cannot keep its name.
+   *
+   * Without `lazy: true`, the operator receives the evaluated value of the
+   * parameter: the counts of the histogram, not the expression.
    *
    */
   lazy: boolean;

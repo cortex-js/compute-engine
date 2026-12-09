@@ -2077,13 +2077,13 @@ function couldMatchStructure(a: Type, b: Type): boolean {
   if (
     typeof b === 'object' &&
     b.kind === 'negation' &&
-    hasPartOutside(a, b.type)
+    (hasPartOutside(a, b.type) || listHasValueOutside(a, b.type))
   )
     return true;
   if (
     typeof a === 'object' &&
     a.kind === 'negation' &&
-    hasPartOutside(b, a.type)
+    (hasPartOutside(b, a.type) || listHasValueOutside(b, a.type))
   )
     return true;
 
@@ -2124,6 +2124,81 @@ function hasPartOutside(a: Type, b: Type): boolean {
     (p) =>
       p !== a && !isEmptyType(p) && isSubtype(p, a) && provablyDisjoint(p, b)
   );
+}
+
+/**
+ * Whether the list type (or `range`) `a` has a value that is provably not a
+ * value of the list type `b`: the second witness `couldMatch` uses for `a`
+ * and the negation `!b`. `hasPartOutside` finds none here, since a list of
+ * another length is not a part of `a` with a type of its own:
+ * `list<integer>` and `!list<integer^3>` share `[1, 2]`.
+ *
+ * Each witness is a value whose outer length, or whose elements, `b` does
+ * not admit, whatever reading of a list the subtype rule takes (a list type
+ * with no dimensions also admits a tensor of its element type):
+ * - `b` fixes its first axis to `n` (`list<integer^3>`, `matrix<real^(2x2)>`),
+ *   and `a` admits another outer length: the empty list, when `a` holds it
+ *   and `n > 0`; a range of length `n + 1`; or a value of `a` whose first
+ *   axis is open (`-1`) or fixed to another length, when every axis of `a`
+ *   is open or positive and its cells have a value.
+ * - `a` and `b` are two tensors whose cells cannot be lists, and `a` has a
+ *   shape that `b` does not admit (`matrix<integer^(2x3)>` and
+ *   `!matrix<integer^(2x4)>`).
+ * - `a` and `b` are two lists with no dimensions, or two tensors of the same
+ *   rank whose shapes can be equal, and an element of `a` that cannot be a
+ *   list is outside the elements of `b`: the list of that element (`[1]`
+ *   for `list<integer>` and `!list<string>`), or the tensor whose cells are
+ *   all that element.
+ *
+ * `false` means "not shown", as for `hasPartOutside`.
+ */
+function listHasValueOutside(a: Type, b: Type): boolean {
+  if (typeof b !== 'object' || b.kind !== 'list') return false;
+  const db = b.dimensions;
+  const firstAxis = Array.isArray(db) && db.length > 0 ? db[0] : -1;
+
+  if (a === 'range') return firstAxis >= 0;
+  if (a === 'list') return listHasValueOutside(BARE_LIST_STRUCTURAL_TYPE, b);
+  if (typeof a !== 'object' || a.kind !== 'list') return false;
+  const da = a.dimensions;
+
+  // A plain list and a tensor of unknown rank hold the empty list
+  // (`inhabitation`).
+  if (!Array.isArray(da)) {
+    if (firstAxis > 0) return true;
+    if (da === undefined && db === undefined)
+      return elementOutside(a.elements, b.elements);
+    return false;
+  }
+
+  // A tensor of fixed rank: a value with a positive length on each axis, so
+  // that its shape is the one chosen, exists when its cells have a value.
+  if (da.length === 0 || !da.every((d) => d === -1 || d > 0)) return false;
+  if (inhabitation(a.elements) !== 'inhabited') return false;
+  if (firstAxis >= 0 && da[0] !== firstAxis) return true;
+  if (!Array.isArray(db)) return false;
+  // When no cell of either side can be a list, the shape of a value is
+  // its tensor shape, and `a` has a shape that `b` does not admit when the
+  // ranks differ or `b` fixes an axis that `a` leaves open or fixes to
+  // another length.
+  if (
+    cannotHoldAList(a.elements) &&
+    cannotHoldAList(b.elements) &&
+    (da.length !== db.length || db.some((d, i) => d >= 0 && da[i] !== d))
+  )
+    return true;
+  if (
+    db.length === da.length &&
+    db.every((d) => d === -1 || d > 0) &&
+    dimensionsCouldMatch(da, db)
+  )
+    return elementOutside(a.elements, b.elements);
+  return false;
+}
+
+/** Whether a value of `a` that is not a list is outside `b`. */
+function elementOutside(a: Type, b: Type): boolean {
+  return cannotHoldAList(a) && hasPartOutside(a, b);
 }
 
 /**
@@ -4669,6 +4744,73 @@ function narrow2(a: Readonly<Type>, b: Readonly<Type>): Readonly<Type> {
     if (kept.length === 0) return 'never';
     if (kept.length === 1) return kept[0];
     return kept.reduce((u, t) => unionTypes(u, t));
+  }
+
+  // An intersection meets as the list of its members (an intersection
+  // inside a member is read as its members): `(A ∧ B) ∧ C` is `A ∧ B ∧ C`.
+  // Each pair of members is met: a pair with no common value makes the
+  // whole empty, and a pair whose meet is one type (`list<integer>` and
+  // `list<integer^4>`) is replaced by it. So the intersection that the
+  // negation rule below keeps meets a third type (`narrow(list<integer>,
+  // !list<integer^3>, list<integer^4>)` is not `never`), and the result
+  // has at most as many members as the two operands together. A member that
+  // contains another one adds nothing and is dropped.
+  if (
+    (typeof a === 'object' && a.kind === 'intersection') ||
+    (typeof b === 'object' && b.kind === 'intersection')
+  ) {
+    const members: Type[] = [];
+    const collect = (t: Type): void => {
+      if (typeof t === 'object' && t.kind === 'intersection')
+        t.types.forEach(collect);
+      else members.push(t);
+    };
+    collect(a as Type);
+    collect(b as Type);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < members.length && !changed; i++)
+        for (let j = i + 1; j < members.length && !changed; j++) {
+          const m = narrow2(members[i], members[j]) as Type;
+          if (m === 'never') {
+            // Two signatures can share a function (the identity is both
+            // `(integer) -> integer` and `(string) -> string`, an overload
+            // set), although `narrow2` gives them no meet: they are kept.
+            const signature = (t: Type) =>
+              typeof t === 'object' && t.kind === 'signature';
+            if (signature(members[i]) && signature(members[j])) continue;
+            return 'never';
+          }
+          if (typeof m === 'object' && m.kind === 'intersection') continue;
+          // The meet is one type: it replaces the pair, so the list
+          // shortens and the loop ends.
+          members.splice(j, 1);
+          members[i] = m;
+          changed = true;
+        }
+    }
+    return members.length === 1
+      ? members[0]
+      : { kind: 'intersection', types: members };
+  }
+
+  // A negation `!B` against a type that is not inside `B` shares the values
+  // of that type outside `B`, and two negations share every value outside
+  // both: the pair is kept as an intersection, as the intersection reducer
+  // (`meet2` in `reduce.ts`) keeps it. `list<integer>` and
+  // `!list<integer^3>` share `[1, 2]`, so `never` would be wrong. A type
+  // inside `B` has no value outside it; a type disjoint from `B` is inside
+  // `!B` and was answered by the subtype tests above. The kept intersection
+  // can be empty when the subtype test cannot prove a containment
+  // (`number` against `!(complex | infinity | nan)`), as the reducer's can:
+  // it then names no value, and is never a type with a wrong value.
+  const negA = typeof a === 'object' && a.kind === 'negation' ? a : undefined;
+  const negB = typeof b === 'object' && b.kind === 'negation' ? b : undefined;
+  if (negA !== undefined || negB !== undefined) {
+    if (negA === undefined && isSubtype(a as Type, negB!.type)) return 'never';
+    if (negB === undefined && isSubtype(b as Type, negA!.type)) return 'never';
+    return { kind: 'intersection', types: [a as Type, b as Type] };
   }
 
   // Two numeric types, at least one of them a bounded range, that are not

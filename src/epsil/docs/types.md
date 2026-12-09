@@ -115,6 +115,33 @@ r                  // Error(ErrorCode("incompatible-type", "integer", "1.5"), â€
 At a parameter typed `real` or `number`, the body is applied to a name with no
 type and no value: with `function f(x: real) { x^2 }`, `f(x)` gives `x^2`.
 
+The type of a parameter also decides whether a call is applied to each
+element of a list:
+
+- A parameter with **no type** (or `any`, `value`, `expression`, `unknown`)
+  takes its argument whole. A local assigned from it is the same value.
+- A parameter declared **`broadcastable<T>`** is applied to each element of a
+  list, and to each component of a tuple when `T` cannot hold a tuple.
+- Any **other type** is strict: `double([1, 2, 3])` with `x: real` is an
+  `incompatible-type` error.
+- A parameter that is not `broadcastable<T>` takes its argument whole in each
+  call of the map.
+
+```epsil
+function size(v) { length(v) }
+size([1, 2, 3])   // 3
+
+function w(v) { let u = v; mean(u) }
+w([1, 2, 3])      // 2
+
+function double(x: broadcastable<real>) { 2 * x }
+[double([1, 2, 3]), double((1, 2)), double([(1, 2), (3, 4)])]
+// [[2,4,6],(2, 4),[(2, 4),(6, 8)]]
+
+function k(xs: list<number>, n: broadcastable<integer>) { mean(xs) + n }
+k([1, 2, 6], [1, 2])   // [4,5]
+```
+
 A list parameter checks the elements that the list holds:
 
 ```epsil
@@ -1149,6 +1176,48 @@ Each arrow points from a subtype to its supertype: every type from `integer`
 up to `complex` holds finite numbers only, and `infinity` and `nan` meet them
 at `number`. `never` has no values and is below every type, including the
 ones not drawn here.
+
+The number tower is one branch of the whole hierarchy. The diagrams below
+show the rest, in four parts; each child is a subtype of its parent. They are
+an overview: parameterized types, unions and intersections are not drawn. The
+[Compute Engine types guide](/compute-engine/guides/types/#type-hierarchy)
+describes each type.
+
+```mermaid
+flowchart TD
+  any --> error & nothing & missing & expression
+  expression --> symbol & function & value
+```
+
+The `value` branch:
+
+```mermaid
+flowchart LR
+  value --> color & regexp & residue & measurement & quantity & type & object & array & scalar & collection
+```
+
+The `scalar` branch:
+
+```mermaid
+flowchart TD
+  scalar --> boolean & character & number
+  number --> infinity & nan & complex
+  complex --> imaginary & real
+  real --> rational --> integer
+```
+
+The `collection` branch:
+
+```mermaid
+flowchart TD
+  collection --> set & dictionary & indexed_collection
+  dictionary --> record
+  indexed_collection --> tuple & string & list
+  list --> range & vector & matrix
+```
+
+`unknown` is not drawn: it marks a type that is still to be inferred, not a
+set of values of its own.
 
 Any two types have a **join** (the narrowest type that covers both â€” the
 join of `integer` and `real` is `real`) and a **meet** (the widest type

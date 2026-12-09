@@ -1,5 +1,8 @@
 import { apply, isApplicableDef } from '../function-utils.js';
-import { checkDeadlineEvery } from '../../common/interruptible.js';
+import {
+  checkDeadlineEvery,
+  type DerivativeBudget,
+} from '../../common/interruptible.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { mayBeMatrixValued } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
@@ -35,16 +38,21 @@ import {
   liftIntegrand,
   rebindEscaping,
   isClosedFormCandidate,
+  isTransformerCall,
   reduceClosedFormCall,
   withValueShield,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
+  keepsLibraryCalculus,
   libraryRuleBlocked,
   shadowsLibraryOperator,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
-import { beginStoreGuard } from '../boxed-expression/store-guard.js';
+import {
+  beginStoreGuard,
+  failClosedCounts,
+} from '../boxed-expression/store-guard.js';
 import type { Type } from '../../common/type/types.js';
 import {
   type AliasDescent,
@@ -124,7 +132,9 @@ const MAX_DIFFERENTIATION_DEPTH = 100;
  * differentiation decline.
  *
  * Deliberately internal: a safety valve against pathological input, not a
- * tuning knob.
+ * tuning knob. A host that wants a lower limit sets a budget of nodes on a
+ * span (`ce.withDerivativeBudget`, `spanBudget` below), which this limit
+ * still bounds.
  */
 const MAX_DERIVATIVE_NODES = 25_000;
 
@@ -145,9 +155,13 @@ const MAX_SELECTED_ELEMENT_NODES = 10_000;
  * Node counts, memoized by expression identity. Boxed expressions are
  * immutable, and each differentiation rule reuses its operand instances in
  * the terms it builds, so measuring a result costs O(nodes newly built at
- * this step), not O(size of the result).
+ * this step), not O(size of the result), within one differentiation.
+ *
+ * Each top-level differentiation starts a new memo, so that its count,
+ * which a budget of a span is charged with, does not depend on what the
+ * engine differentiated before.
  */
-const nodeCountCache = new WeakMap<Expression, number>();
+let nodeCountCache = new WeakMap<Expression, number>();
 
 /**
  * Distinct nodes measured since the current top-level differentiation
@@ -160,6 +174,74 @@ const nodeCountCache = new WeakMap<Expression, number>();
  * is done. The footprint grows term by term and trips in the middle.
  */
 let differentiationFootprint = 0;
+
+/**
+ * The nodes measured since the current top-level differentiation started.
+ * Unlike `differentiationFootprint`, it does not start again at each
+ * element of a list (`withLimitPerElement()`).
+ */
+let differentiationCounted = 0;
+
+/**
+ * What the current top-level differentiation takes from the budget of
+ * nodes of the span: the nodes it has measured (`differentiationCounted`),
+ * or the size of the largest result of one of its levels when that is
+ * more. A result that shares nodes has more nodes than were measured (the
+ * derivative of a radical of depth 12 has 1,921 nodes, 1,139 of them
+ * distinct), and the work on it afterwards follows its size.
+ *
+ * A budget with exactly this number left closes the differentiation, so
+ * a host that reads how much a span used can use that number as a budget.
+ */
+let differentiationNeeded = 0;
+
+/**
+ * The budget of nodes of the span in which the current top-level
+ * differentiation runs (`ce.withDerivativeBudget`), and the smallest `left`
+ * of the budget and of its parents: `Infinity` when there is no budget.
+ *
+ * Only a request for a derivative has a budget (the `request` argument
+ * of `differentiate()`). The differentiations that another search makes
+ * for itself (integration, limits, series, residues, a fit) have none: a
+ * budget that a host sized for a derivative must not change the result of
+ * an integral.
+ */
+let spanBudget: DerivativeBudget | undefined = undefined;
+let spanNodesLeft = Infinity;
+
+/** Whether the current top-level differentiation stopped because it
+ * needed more nodes than `spanNodesLeft`. */
+let differentiationOverSpanBudget = false;
+
+/**
+ * Stop the current differentiation because it needs more nodes than the
+ * budget of the span has left. The decline is the one of the size limit
+ * (`kOverBudget`), but it is not a property of the expression: the count
+ * of the store guard keeps every cache from recording it, the memos of
+ * derivatives among them (`store-guard.ts`).
+ */
+function overSpanBudget(): never {
+  differentiationOverSpanBudget = true;
+  failClosedCounts.derivativeBudget += 1;
+  differentiationOverBudget = true;
+  throw kOverBudget;
+}
+
+/**
+ * At the end of a top-level differentiation, take what it needed
+ * (`differentiationNeeded`) from the budget of the span and from each of
+ * its parents, and mark as spent the budgets that made it decline: those
+ * with fewer nodes left than it needed, which then have 0 left.
+ */
+function chargeSpanBudget(): void {
+  for (let b = spanBudget; b !== undefined; b = b.parent) {
+    if (differentiationOverSpanBudget && b.left < differentiationNeeded)
+      b.spent = true;
+    b.left = Math.max(0, b.left - differentiationNeeded);
+  }
+  spanBudget = undefined;
+  spanNodesLeft = Infinity;
+}
 
 /**
  * The number of nodes of the list derivatives that the current call of
@@ -192,6 +274,7 @@ function boundedNodeCount(expr: Expression, limit: number): number {
   const cached = nodeCountCache.get(expr);
   if (cached !== undefined) return cached;
   differentiationFootprint += 1;
+  differentiationCounted += 1;
   let n = 1;
   if (isFunction(expr)) {
     for (const op of expr.ops) {
@@ -318,14 +401,27 @@ export function derivativeKeyUseCount(): number {
  * library that the caller gave to the constructor
  * (`engine._customLibraryOperators`), which is installed in the system scope
  * too?
+ *
+ * With `calculus: true`, an extension of that definition made with
+ * `calculus: 'inherit'` (`keepsLibraryCalculus()`) is accepted too: its
+ * `evaluate` agrees with the library on what `D`, `Series` and `Integrate`
+ * read.
  */
-export function isEngineAuthoredDefinition(opSym: Expression): boolean {
+export function isEngineAuthoredDefinition(
+  opSym: Expression,
+  options?: { calculus?: boolean }
+): boolean {
   if (!isSymbol(opSym)) return false;
   const ce = opSym.engine;
   if (ce._customLibraryOperators.has(opSym.symbol)) return false;
   const systemDef = ce.contextStack[0]?.lexicalScope.bindings.get(opSym.symbol);
+  if (!isOperatorDef(systemDef)) return false;
+  const def = opSym.operatorDefinition;
+  if (systemDef.operator === def) return true;
   return (
-    isOperatorDef(systemDef) && systemDef.operator === opSym.operatorDefinition
+    options?.calculus === true &&
+    def !== undefined &&
+    keepsLibraryCalculus(def, systemDef.operator)
   );
 }
 
@@ -881,7 +977,10 @@ function isUserFunction(sym: Expression): boolean {
     // builtin too (`isShadowOf()`, `library-shadowing.ts`). The test reads
     // the definition of `sym`, not the definition that the name has in the
     // current scope, which is another one for a symbol made in another scope.
-    if (isOperatorDef(systemDef) && !isShadowOf({ operator: opDef }, systemDef))
+    if (
+      isOperatorDef(systemDef) &&
+      !isShadowOf({ operator: opDef }, systemDef, { calculus: true })
+    )
       return false;
     return true;
   }
@@ -1966,7 +2065,7 @@ export function derivative(
         const input: Expression = result;
         activeStateReads = stepReads;
         try {
-          result = differentiate(input, v);
+          result = differentiate(input, v, 0, undefined, true);
           // A step that finds no derivative depends on the symbols of its
           // input, as a closed form does (see `declineReads()`).
           if (result === undefined) declineReads(input);
@@ -2054,7 +2153,7 @@ export function derivative(
           noteStateReads(symbolDependencies(result, next));
         }
         simplified = false;
-        result = differentiate(next, v);
+        result = differentiate(next, v, 0, undefined, true);
         if (result === undefined) declineReads(next);
         step += 1;
       }
@@ -2282,18 +2381,34 @@ function differentiateApplied(
  * @param expr - The expression to differentiate
  * @param v - The variable to differentiate with respect to
  * @param depth - Internal recursion depth counter (do not pass manually)
+ * @param request - True for a request of the derivative itself: the
+ * evaluation of `D` and of `Derivative`, which a compilation runs too for
+ * the closed form. Inside a `ce.withDerivativeBudget` span, such a
+ * differentiation is limited by the budget of the span and takes from it.
+ * It is read only by a call that starts a differentiation: a call made
+ * while another differentiation runs shares the state of that one, with
+ * its budget or with none.
  * @returns The derivative expression, or `undefined` if unable to differentiate
  */
 export function differentiate(
   expr: Expression,
   v: string,
   depth: number = 0,
-  trace?: DerivativeTrace
+  trace?: DerivativeTrace,
+  request: boolean = false
 ): Expression | undefined {
   if (differentiationNesting === 0) {
     differentiationFootprint = 0;
     differentiationListAllowance = 0;
     differentiationOverBudget = false;
+    nodeCountCache = new WeakMap();
+    differentiationCounted = 0;
+    differentiationNeeded = 0;
+    differentiationOverSpanBudget = false;
+    spanBudget = request ? expr.engine._deadlineFrame?.derivative : undefined;
+    spanNodesLeft = Infinity;
+    for (let b = spanBudget; b !== undefined; b = b.parent)
+      spanNodesLeft = Math.min(spanNodesLeft, b.left);
   }
   differentiationNesting += 1;
   const callerListAllowance = differentiationListAllowance;
@@ -2312,13 +2427,22 @@ export function differentiate(
     // limit of the result adds the lists that this level accepted with a
     // limit for each element (`differentiationListAllowance`).
     const sizeLimit = MAX_DERIVATIVE_NODES + differentiationListAllowance;
-    if (
-      result !== undefined &&
-      (boundedNodeCount(result, sizeLimit) > sizeLimit ||
-        differentiationFootprint > MAX_DERIVATIVE_NODES)
-    ) {
-      differentiationOverBudget = true;
-      throw kOverBudget;
+    if (result !== undefined) {
+      const size = boundedNodeCount(result, sizeLimit);
+      if (size > sizeLimit || differentiationFootprint > MAX_DERIVATIVE_NODES) {
+        differentiationOverBudget = true;
+        throw kOverBudget;
+      }
+      // The budget of nodes of the span, after the limit above: a decline
+      // that the limit gives with no span is a property of the expression,
+      // and a memo may record it. The budget bounds what the
+      // differentiation has counted, and the size of each result.
+      differentiationNeeded = Math.max(
+        differentiationNeeded,
+        size,
+        differentiationCounted
+      );
+      if (differentiationNeeded > spanNodesLeft) overSpanBudget();
     }
     return result;
   } catch (e) {
@@ -2332,6 +2456,8 @@ export function differentiate(
     if (depth === 0) differentiationListAllowance = callerListAllowance;
     else differentiationListAllowance += callerListAllowance;
     differentiationNesting -= 1;
+    if (differentiationNesting === 0 && spanBudget !== undefined)
+      chargeSpanBudget();
   }
 }
 
@@ -2787,6 +2913,17 @@ function isUnmappedCollectionDerivative(
   return mappedSlots(fn)?.(slot) !== 'cells';
 }
 
+/** Whether a value of type `t` can be a number, and each of its values is a
+ * number or a tensor of numbers (`broadcastable<number>`,
+ * `number | list<number>`). An operator that maps over a tensor (`Abs`)
+ * then has the derivative of its scalar rule, cell by cell. A type that is
+ * a collection (`list<number>`, a tuple) is not read here. */
+function mapsAsScalar(t: Type): boolean {
+  return isSubtype(t, BROADCASTABLE_NUMBER) && !isSubtype(t, 'collection');
+}
+
+const BROADCASTABLE_NUMBER = parseType('broadcastable<number>');
+
 /** Whether `t` is a collection type or a union with a collection member.
  * A string is not a collection here, as in `differentiateMappedCall()`, and
  * neither is `never`. A transparent alias is unfolded
@@ -3212,7 +3349,7 @@ function differentiateNode(
   // function, as `evaluate()` does, never with the library operator's rule.
   // The test reads the definition of the call, so a call made in a scope
   // that is popped keeps the meaning it had there.
-  if (shadowsLibraryOperator(expr))
+  if (shadowsLibraryOperator(expr, { calculus: true }))
     return differentiateUnknownApplication(expr, v, depth, trace);
 
   // A call of the library operator is not differentiated when the current
@@ -3226,7 +3363,7 @@ function differentiateNode(
   // call, which is differentiated when it is evaluated where its name reads
   // the library. A call whose operands do not depend on `v` has the
   // derivative 0 for any definition, so it is not left unevaluated.
-  if (libraryRuleBlocked(expr, isApplicableDef))
+  if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
   if (expr.operator === 'Negate') {
@@ -3581,7 +3718,7 @@ function differentiateNode(
     const position = ce.function(selector, [list]);
     if (
       !isFunction(position, selector) ||
-      libraryRuleBlocked(position, isApplicableDef)
+      libraryRuleBlocked(position, isApplicableDef, { calculus: true })
     )
       return undefined;
     const recorded = trace?.length ?? 0;
@@ -3602,7 +3739,7 @@ function differentiateNode(
     const result = ce.function('At', [dList, position]);
     if (
       !isFunction(result, 'At') ||
-      libraryRuleBlocked(result, isApplicableDef)
+      libraryRuleBlocked(result, isApplicableDef, { calculus: true })
     )
       return decline();
     const written = result.evaluate();
@@ -4444,10 +4581,17 @@ function differentiateNode(
   // Undefined at `v = 0`, exactly as the scalar rule is undefined at 0.
   // Verified numerically against a central difference, including a complex
   // component, before landing.
+  //
+  // An operand that may be a number and whose every value is a number or a
+  // tensor of numbers (type `broadcastable<number>`, not a collection) is
+  // not a norm: `Abs` maps over a tensor, so the scalar rule below applies
+  // to each cell. Inside `D(u(x), x)`, with `u` declared
+  // `(broadcastable<number>) -> number`, the variable `x` has that type.
   if (
     expr.operator === 'Abs' &&
     expr.nops === 1 &&
-    expr.op1.isNumber !== true
+    expr.op1.isNumber !== true &&
+    !mapsAsScalar(expr.op1.type.type)
   ) {
     // A norm that does not mention `v` is constant in `v`, whatever its
     // components are — including an opaque operand this rule cannot take
@@ -4646,6 +4790,15 @@ function isNonRealType(t: Type): boolean {
   if (isSubtype(t, 'complex')) return !isSubtype(t, 'real | signed_infinity');
   if (typeof t === 'object' && t.kind === 'union')
     return t.types.every(isNonRealType);
+  // A `broadcastable<T>` and a tensor are read by their cells `T`: their
+  // element type is `T | tensor<T>`, and the walk of that union would not
+  // end.
+  if (
+    typeof t === 'object' &&
+    (t.kind === 'broadcastable' ||
+      (t.kind === 'list' && t.dimensions !== undefined))
+  )
+    return isNonRealType(t.elements);
   const element = collectionElementType(t);
   return element !== undefined && isNonRealType(element);
 }
@@ -5666,7 +5819,7 @@ function isContinuousInVariable(
   if (body.operator === 'Block') return body.nops === 1 && ok();
   const ce = body.engine;
   const opSym = withCallableBinding(body, () => ce.symbol(body.operator));
-  if (isEngineAuthoredDefinition(opSym)) {
+  if (isEngineAuthoredDefinition(opSym, { calculus: true })) {
     if (EVERYWHERE_CONTINUOUS_OPERATORS.has(body.operator)) return ok();
     if (body.operator === 'Power') {
       const [base, exponent] = [body.op1, body.op2];
@@ -5687,7 +5840,7 @@ function isContinuousInVariable(
   // (`binding-unit.ts`) the definition that its name resolves to now.
   const read = readBinding(opSym);
   if (
-    !isEngineAuthoredDefinition(opSym) &&
+    !isEngineAuthoredDefinition(opSym, { calculus: true }) &&
     (read === undefined || ('value' in read && read.value.value === undefined))
   )
     return ok();
@@ -5755,6 +5908,9 @@ function differentiateUnknownApplication(
     }
   }
 
+  const transformed = differentiateTransformerCall(expr, v, depth, trace);
+  if (transformed !== null) return transformed;
+
   const closedForm = differentiateClosedForm(expr, v, depth, trace);
   if (closedForm !== null) return closedForm;
 
@@ -5782,6 +5938,36 @@ function differentiateUnknownApplication(
     trace,
     expr
   );
+}
+
+/**
+ * The derivative of `expr`, a call of an expression transformer of the
+ * library (`isTransformerCall()`: `Expand`, `Simplify`, `Factor`, …), as the
+ * derivative of the transformed expression: `D(Expand((x + 1)^2), x)` is the
+ * derivative of `x² + 2x + 1`. The call is evaluated with `v` shielded, so
+ * `v` stays symbolic, as `Integrate` and `Limit` do with such an operand.
+ *
+ * Returns `null` when `expr` is not such a call, or when its evaluation keeps
+ * the operator: the caller continues with its other rules.
+ */
+function differentiateTransformerCall(
+  expr: Expression & FunctionInterface,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  if (!isTransformerCall(expr)) return null;
+  const transformed = withValueShield(expr.engine, [v], () => expr.evaluate());
+  if (transformed.operator === expr.operator) return null;
+  // An `Abs` that the transformer adds is not differentiated, for the reason
+  // `differentiateClosedForm()` gives: `Simplify(√(x²))` is `|x|` and the
+  // derivative rule of `Abs` takes `x` as real.
+  if (containsOperator(transformed, 'Abs') && !containsOperator(expr, 'Abs'))
+    return null;
+  recordD(trace, expr, v, 'derivative.rewrite', () =>
+    dPlaceholder(transformed, v)
+  );
+  return differentiate(transformed, v, depth + 1, trace);
 }
 
 /**

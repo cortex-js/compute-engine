@@ -277,6 +277,28 @@ describe('names', () => {
   test('the span', () => {
     expect(span('-_1', 'ambiguous-missing-base')).toBe('_1');
   });
+  test('scripts on the left of a base are not reported (CE-305)', () => {
+    expect(lenient('_p x').json).toBe('["Prescript","x","p","Nothing"]');
+    expect(lenient('-_1 + {}_p x').codes).toEqual(['ambiguous-missing-base']);
+    expect(lenient('-_1 + {}_{12}^q x').codes).toEqual([
+      'ambiguous-missing-base',
+    ]);
+    // After an operator, the `_` is not a prescript: both are reported
+    expect(lenient('-_1 + _p x').codes).toEqual([
+      'ambiguous-missing-base',
+      'ambiguous-missing-base',
+    ]);
+    // A repeated script is not a prescript
+    expect(lenient('-_1_2 x').codes).toEqual(['ambiguous-missing-base']);
+    // A base that starts with a command; an empty group is not a base
+    const missingBase = (input: string) =>
+      lenient(input).codes.filter((c) => c === 'ambiguous-missing-base').length;
+    expect(missingBase('-_1, _p\\sin x')).toBe(1);
+    expect(missingBase('-_1, _p\\frac{1}{2}')).toBe(1);
+    expect(missingBase('-_1, _p{}')).toBe(2);
+    // An unbraced run of digits is one script, as after a base
+    expect(lenient('_12x').json).toBe('["Prescript","x",12,"Nothing"]');
+  });
   test('a subscript after an operand and white space is not reported', () => {
     // `x _2` is `x_2`, also when a `_` with no base occurs on the same line
     expect(lenient('-_1 + x _2').codes).toEqual(['ambiguous-missing-base']);

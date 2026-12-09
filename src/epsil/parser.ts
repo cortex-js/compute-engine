@@ -5877,8 +5877,7 @@ export class Parser {
       );
       hold = false;
     }
-    if (hold && holdTok !== undefined)
-      flag('hold', holdTok.start, holdTok.end);
+    if (hold && holdTok !== undefined) flag('hold', holdTok.start, holdTok.end);
     else if (hold) nameList('hold', heldParams);
 
     const bind = extra.markers?.bind ?? [];

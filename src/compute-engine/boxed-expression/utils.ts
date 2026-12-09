@@ -426,6 +426,18 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
 }
 
 /**
+ * Whether `expr` is a call of a library operator of `TRANSFORMER_HEADS`
+ * (`Expand((x + 1)^2)`, `Simplify(…)`). The test does not evaluate anything.
+ */
+export function isTransformerCall(expr: Expression): boolean {
+  return (
+    TRANSFORMER_HEADS.has(expr.operator) &&
+    isFunction(expr) &&
+    isLibraryOperator(expr)
+  );
+}
+
+/**
  * Reduce a held (already canonical) operand whose head is an
  * expression-transformer (see `TRANSFORMER_HEADS`) so that a structural
  * algorithm sees the transformed expression rather than the transformer

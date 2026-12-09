@@ -1110,20 +1110,21 @@ that a loop carries) still declines. An argument at a parameter of a matrix
 type, of a user function or of `Apply`, must have rows of one length
 (`matrixRows()` of `lower-lists.ts`; at a parameter of the lane `rows` of
 another type, `list<list<integer>>`, a list of rank 2 is taken as its rows the
-same way, #638): a value of the lane with the fact is taken as it is, and a list
-of rank 2 of reals or integers (a matrix of stated size, a literal, a build of a
-constant row length) is taken as its rows, a `rows.build` of them (`asRows()`)
-whose `rowCounts` and `rowWidths` are its two lengths; a `list<list<real>>`
-input, a value whose rows can differ (a `Filter` inside the rows), a call result
-and a join decline ("…, a matrix, whose rows can have different lengths"), since
-the interpreter gives `incompatible-type` for rows of different lengths. A call
-result has no fact even when the declared result type of the user function is a
-matrix type: the interpreter does not check that type (a body `[[1, 2], [3]]`
-gives that list). The element `number` is a real outside the mode `complex`; a
-matrix of one stated dimension (`matrix<real^2x?>`), of complex numbers or of
-booleans, GLSL and the interval and the bigint modes decline the input, with its
-type in the cause. A matrix type of stated dimensions (`matrix<real^2x3>`) is a
-list of rank 2, as before.
+same way, #638; `List()` there is the list of no row, `rowsList()`, of the lane
+of the declared elements, CE-2571): a value of the lane with the fact is taken
+as it is, and a list of rank 2 of reals or integers (a matrix of stated size, a
+literal, a build of a constant row length) is taken as its rows, a `rows.build`
+of them (`asRows()`) whose `rowCounts` and `rowWidths` are its two lengths; a
+`list<list<real>>` input, a value whose rows can differ (a `Filter` inside the
+rows), a call result and a join decline ("…, a matrix, whose rows can have
+different lengths"), since the interpreter gives `incompatible-type` for rows of
+different lengths. A call result has no fact even when the declared result type
+of the user function is a matrix type: the interpreter does not check that type
+(a body `[[1, 2], [3]]` gives that list). The element `number` is a real outside
+the mode `complex`; a matrix of one stated dimension (`matrix<real^2x?>`), of
+complex numbers or of booleans, GLSL and the interval and the bigint modes
+decline the input, with its type in the cause. A matrix type of stated
+dimensions (`matrix<real^2x3>`) is a list of rank 2, as before.
 
 A list of lists of real or integer numbers that the program makes, whose rows
 have a run-time length, is of the lane too, on JavaScript outside the interval
@@ -1784,56 +1785,67 @@ type) declines ("an empty list"; `placeEmptyLists()` records it as `null`). A
 `List()` that no place reaches (an operand of a `Tuple` of the program,
 `First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
 takes the integer lane, as arms that are all `List()` do: it has no element to
-read, and a join with a list of another lane widens it or declines. On GLSL and
-in the interval mode, `List()` declines ("an empty list"). The invariant: a
-value that a type names (of a value or of a function's result) is live wherever
-that type is, so `dce` keeps it; when `fold` takes the arm of an `if` whose list
-is the program's result, the length constant of that arm is read by the result
-type only. GLSL and the interval mode decline lists of two lengths ("arms that
-are lists of two lengths"): GLSL has no run-time length, and in the interval
-mode a length is a plain number that an undecided condition cannot join. A list
-arm beside a scalar arm, tuples of two lengths, lists of lists and lists of two
-lanes that do not join (booleans and reals) decline with "arms of two types".
-`elem` reads an element from 0; `At` is the interpreter's rule (from 1, from the
-end when negative, NaN outside; on GLSL a conditional that reads the element
-only in range, with the length as a literal, `$#0` in the spelling), and the
-fold turns an `At` of a constant index in range into an `elem`. Another index
-can be out of range. On JavaScript, of a list of booleans it is `atu`,
-`undefined` out of range where the interpreter gives `Missing` (`At(X > 0, 5)`
-of a list `X` of three numbers), a pure read: no operation on a boolean fails on
-`undefined`; of a list of real points it is `atp`, a point of NaN coordinates
-out of range, the interpreter's value (`At(P, 0)` is `[NaN, NaN]`). Of a list of
-lists of numbers of stated lengths (`P: list<list<real^2>>`) it is `atrow`, the
-row, or `undefined` out of range where the interpreter gives `Missing`, only
-where the `At` (or a `First`, a `Last`) is the whole program (the root, or the
-body of a root function literal, in a `Block` of one expression or not;
-CE-1540): no operation reads the row, so none folds it away (`Length` of the row
-is a constant, a discharge reads a list as present). Of a list of complex
-numbers or another read of a list of lists it declines: a read of an absent row
-must not fail, and no program of Tycho's corpus reads one. GLSL, the interval
-and the bigint modes decline every such index. `build` and `filter` are region
-rows. A `Length`, a reduction, a `Map` or a `Filter` of a `Range` reads its
-count and the arithmetic of its elements, so `Length(Range(1, n))` makes no
-list. On GLSL, which has no build, a `Map` (and a one-clause `Comprehension`)
-over a source of a constant length of 1 to 64 (`SCALARIZE_LIMIT`) is the list of
-its elements, the body lowered once per element in order: a `vecN` or a
-`float[n]` (`Map(f, L)` of `L: list<real^3>`, `Map(f, List(a, b, c))`). A
-`Range` of integer constant operands is a source of a constant length, its exact
-count (`Min(Comprehension((x - k)², Element(k, Range(1, 16))))` is a
-`float[16]`); not with `constantFold: false`. The elements of such builds in one
-program are at most 4,096; past that, a `Filter`, a `Range` of a run-time
-length, of a real operand or of no element, and a list of a run-time length, the
-build declines on GLSL. The short lists: on JavaScript (the interval mode
-included; not in the bigint and complex modes), a list of a constant length of 1
-to 16 elements (`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of
-the lowering and of the passes; GLSL keeps its 64 for builds) is written out. A
-build over a source of such a length, and a list that `built()` makes (a
-`Range`, a `Comprehension` of several clauses), is the list of its elements, as
-on GLSL; on JavaScript a build whose body has an effect (a draw) keeps its loop,
-as a sum written out does, so that a draw stays one site of its frame and the
-warnings are the loop's. A reduction of such a list is folded through the sums
-written out (below), from the value the loop starts from. One exception: for
-`Sum`, `Product`, `Max` and `Min` (`reduction()`), when that value is still the
+read, and a join with a list of another lane widens it or declines. An empty
+list (a value that `emptyList()` made, `emptyLists`) that `branch()` joins with
+a list of lists of reals or integers (a value of the lane `rows`, or a list of
+rank 2 that is not a list of points) makes both values of the lane `rows`, on
+JavaScript outside the bigint and interval modes: the empty list is the list of
+no row (`rowsList()`), and the list of rank 2 is its rows (`asRows()`; CE-2569,
+`If(n < 0, List(), [[1], [2]])`). A literal of rows of different constant
+lengths (`[[1, 2], [3]]`) is a record of lists, not a list of rank 2, and still
+declines. The joined value has no row length, so a reader of a matrix
+(`If(…) + 1`) declines; a user function whose result type the engine infers from
+such a body (`list<vector<integer^1>>`) reads its body as a matrix and declines,
+and one declared `list<list<integer>>` compiles. On GLSL and in the interval
+mode, `List()` declines ("an empty list"). The invariant: a value that a type
+names (of a value or of a function's result) is live wherever that type is, so
+`dce` keeps it; when `fold` takes the arm of an `if` whose list is the program's
+result, the length constant of that arm is read by the result type only. GLSL
+and the interval mode decline lists of two lengths ("arms that are lists of two
+lengths"): GLSL has no run-time length, and in the interval mode a length is a
+plain number that an undecided condition cannot join. A list arm beside a scalar
+arm, tuples of two lengths, lists of lists and lists of two lanes that do not
+join (booleans and reals) decline with "arms of two types". `elem` reads an
+element from 0; `At` is the interpreter's rule (from 1, from the end when
+negative, NaN outside; on GLSL a conditional that reads the element only in
+range, with the length as a literal, `$#0` in the spelling), and the fold turns
+an `At` of a constant index in range into an `elem`. Another index can be out of
+range. On JavaScript, of a list of booleans it is `atu`, `undefined` out of
+range where the interpreter gives `Missing` (`At(X > 0, 5)` of a list `X` of
+three numbers), a pure read: no operation on a boolean fails on `undefined`; of
+a list of real points it is `atp`, a point of NaN coordinates out of range, the
+interpreter's value (`At(P, 0)` is `[NaN, NaN]`). Of a list of lists of numbers
+of stated lengths (`P: list<list<real^2>>`) it is `atrow`, the row, or
+`undefined` out of range where the interpreter gives `Missing`, only where the
+`At` (or a `First`, a `Last`) is the whole program (the root, or the body of a
+root function literal, in a `Block` of one expression or not; CE-1540): no
+operation reads the row, so none folds it away (`Length` of the row is a
+constant, a discharge reads a list as present). Of a list of complex numbers or
+another read of a list of lists it declines: a read of an absent row must not
+fail, and no program of Tycho's corpus reads one. GLSL, the interval and the
+bigint modes decline every such index. `build` and `filter` are region rows. A
+`Length`, a reduction, a `Map` or a `Filter` of a `Range` reads its count and
+the arithmetic of its elements, so `Length(Range(1, n))` makes no list. On GLSL,
+which has no build, a `Map` (and a one-clause `Comprehension`) over a source of
+a constant length of 1 to 64 (`SCALARIZE_LIMIT`) is the list of its elements,
+the body lowered once per element in order: a `vecN` or a `float[n]`
+(`Map(f, L)` of `L: list<real^3>`, `Map(f, List(a, b, c))`). A `Range` of
+integer constant operands is a source of a constant length, its exact count
+(`Min(Comprehension((x - k)², Element(k, Range(1, 16))))` is a `float[16]`); not
+with `constantFold: false`. The elements of such builds in one program are at
+most 4,096; past that, a `Filter`, a `Range` of a run-time length, of a real
+operand or of no element, and a list of a run-time length, the build declines on
+GLSL. The short lists: on JavaScript (the interval mode included; not in the
+bigint and complex modes), a list of a constant length of 1 to 16 elements
+(`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of the lowering
+and of the passes; GLSL keeps its 64 for builds) is written out. A build over a
+source of such a length, and a list that `built()` makes (a `Range`, a
+`Comprehension` of several clauses), is the list of its elements, as on GLSL; on
+JavaScript a build whose body has an effect (a draw) keeps its loop, as a sum
+written out does, so that a draw stays one site of its frame and the warnings
+are the loop's. A reduction of such a list is folded through the sums written
+out (below), from the value the loop starts from. One exception: for `Sum`,
+`Product`, `Max` and `Min` (`reduction()`), when that value is still the
 identity (no scalar operand and no list before this one), and the loop's
 accumulator has the lane of the first element, the fold starts at the first
 element: in the interval mode `Sum(L)` of `L: list<real^3>` is `(L₁ + L₂) + L₃`.
@@ -4102,75 +4114,71 @@ program whose last statement is a definition is `Nothing` and declines.
 
 ## Sum values
 
-A value whose type is known only when the code runs (CE-2563; the contract
-is in `docs/COMPILATION-MODEL.md`, "A value of a type known only when the
-code runs"). JavaScript only, not in the `bigint` or the interval mode
-(`sums` of `lower.ts`).
+A value whose type is known only when the code runs (CE-2563; the contract is in
+`docs/COMPILATION-MODEL.md`, "A value of a type known only when the code runs").
+JavaScript only, not in the `bigint` or the interval mode (`sums` of
+`lower.ts`).
 
-**The type.** The lane `sum`, with `IRType.arms`: two or three scalar arms
-of distinct kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and
-`integer`, `boolean`, `string`), in that order. The value of a sum is the
-value of its arm: the printers emit nothing for it. An arm is a subtype of
-its sum and a sum of the sums that have its arms (`isSubType()`), and
-`joinType()` of a sum and a subtype is the sum; so a move needs no
-operation. `sumOf()` makes the sum of two types that do not join.
+**The type.** The lane `sum`, with `IRType.arms`: two or three scalar arms of
+distinct kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and
+`integer`, `boolean`, `string`), in that order. The value of a sum is the value
+of its arm: the printers emit nothing for it. An arm is a subtype of its sum and
+a sum of the sums that have its arms (`isSubType()`), and `joinType()` of a sum
+and a subtype is the sum; so a move needs no operation. `sumOf()` makes the sum
+of two types that do not join.
 
 **The operations** (`operators.ts`, spelled in `print-js-text.ts`):
 `sum.is.number`, `sum.is.boolean`, `sum.is.string` (`typeof $0 === '…'`),
-`sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the
-value as the sum of some of its arms); the last two print their operand. The
-verifier checks that the operand is a sum or an arm, and that the result of
-`sum.rest` is a subtype of its operand.
+`sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the value
+as the sum of some of its arms); the last two print their operand. The verifier
+checks that the operand is a sum or an arm, and that the result of `sum.rest` is
+a subtype of its operand.
 
-**Where a sum is made.** `conditional()` passes `makeSum` to `branch()` when
-the value of the conditional is admitted (below): `join()` then gives
-`sumOf()` of the two arms where `joinType()` gives nothing. A conditional
-that is not admitted declines as before ("arms of two types"). A local
-declared with a union of the kinds (`Binding.sum`, from `scalarSumOf()` of
-`lower-context.ts`) joins the same way after a conditional that writes it.
-A user function whose declared result is such a union has an open result
-(`signatureTypes()`): its body decides.
+**Where a sum is made.** `conditional()` passes `makeSum` to `branch()` when the
+value of the conditional is admitted (below): `join()` then gives `sumOf()` of
+the two arms where `joinType()` gives nothing. A conditional that is not
+admitted declines as before ("arms of two types"). A local declared with a union
+of the kinds (`Binding.sum`, from `scalarSumOf()` of `lower-context.ts`) joins
+the same way after a conditional that writes it. A user function whose declared
+result is such a union has an open result (`signatureTypes()`): its body
+decides.
 
 **Two nets refuse every other read.**
 
-1. `value()` declines a node whose value is a sum unless its reader admitted
-   it. A reader admits one operand with `cx.moved(x)` before it lowers it
-   (the value of a local, the body of a function with an open result, an
-   argument of a parameter that holds the type of its argument, the subject
-   of `x is T`), or forwards its own admission with `cx.passed(x)` (the
-   arms of a conditional, the last statement of a block, the operand of
-   `Typed`). The entry result is admitted. The admission is for one node:
-   `value()` clears it.
-2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction
-   is emitted, an operation other than `sum.*` with a sum operand, a list
-   or a tuple with a sum element, and a loop or a region that carries or
-   yields one. A handler that reads a value without `value()` meets this
-   net.
+1. `value()` declines a node whose value is a sum unless its reader admitted it.
+   A reader admits one operand with `cx.moved(x)` before it lowers it (the value
+   of a local, the body of a function with an open result, an argument of a
+   parameter that holds the type of its argument, the subject of `x is T`), or
+   forwards its own admission with `cx.passed(x)` (the arms of a conditional,
+   the last statement of a block, the operand of `Typed`). The entry result is
+   admitted. The admission is for one node: `value()` clears it.
+2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
+   emitted, an operation other than `sum.*` with a sum operand, a list or a
+   tuple with a sum element, and a loop or a region that carries or yields one.
+   A handler that reads a value without `value()` meets this net.
 
-**The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name
-whose value is a sum. The type of the value at each arm is the members of
-its static type of the kind of the arm; the static type is the narrowest of
-the types of the nodes that had this value (`Lowering.sumProven`, recorded
-by `value()`), of the argument that a parameter holds (`IRType.proven` of
-the sum, a part of the lane key of the function) and of the subject. A test
-decided the same at every arm is a constant; an arm that neither proves nor
-excludes the type declines; otherwise the test is the `or` of
-`sum.is.<kind>` of the arms where it holds, and `Lowering.sumTests` records
-the node.
+**The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose
+value is a sum. The type of the value at each arm is the members of its static
+type of the kind of the arm; the static type is the narrowest of the types of
+the nodes that had this value (`Lowering.sumProven`, recorded by `value()`), of
+the argument that a parameter holds (`IRType.proven` of the sum, a part of the
+lane key of the function) and of the subject. A test decided the same at every
+arm is a constant; an arm that neither proves nor excludes the type declines;
+otherwise the test is the `or` of `sum.is.<kind>` of the arms where it holds,
+and `Lowering.sumTests` records the node.
 
 **The narrowing.** `conditional()` reads the condition of each clause
 (`narrowing()`: a test of `sumTests`, its `Not`, an `And` where it holds, an
 `Or` where it does not) and lowers each arm with the name bound to
-`sum.take.<lane>` or `sum.rest` of its value (`narrowed()`), then restores
-the binding, so that `branch()` joins no narrowed binding. A write of the
-name in the arm declines. The static types in the arm still hold the union:
-a handler that selects its code from the static type of the name can
-decline there (`length(v)` of a string arm).
+`sum.take.<lane>` or `sum.rest` of its value (`narrowed()`), then restores the
+binding, so that `branch()` joins no narrowed binding. A write of the name in
+the arm declines. The static types in the arm still hold the union: a handler
+that selects its code from the static type of the name can decline there
+(`length(v)` of a string arm).
 
-**The passes and the adapter.** `hoist` rewrites an `if` to `and` or `or`
-only for a boolean result (an arm `false` of a sum is not a boolean
-operation). A sum result is not batched nor shipped to a worker
-(`strings` of `adapter.ts`).
+**The passes and the adapter.** `hoist` rewrites an `if` to `and` or `or` only
+for a boolean result (an arm `false` of a sum is not a boolean operation). A sum
+result is not batched nor shipped to a worker (`strings` of `adapter.ts`).
 
 ## Records
 
@@ -4299,13 +4307,14 @@ tuple, the discharges of `absent()`.
   of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
   lanes, also one that holds its head because it goes to a function of the host;
   CE-2088) or a dictionary literal of such values (CE-1970:
-  `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
-  colour or a record of a nominal type declines. `N` of `Nothing` is `Nothing`.
-  A `Tuple` pattern of a `Match` does not take a value of a named tuple type
-  (the interpreter's), and declines on a record with no names. Every other
-  reader declines: arithmetic, `Equal`, `Length` (but of the arguments of a rest
-  parameter, below), `Map`. A field of a carried length is read with its length
-  first (above).
+  `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`), also when the static
+  type of the operand is `dictionary` or `dictionary<T>` (a parameter
+  `options: dictionary`; CE-2580); a complex number, a colour or a record of a
+  nominal type declines. `N` of `Nothing` is `Nothing`. A `Tuple` pattern of a
+  `Match` does not take a value of a named tuple type (the interpreter's), and
+  declines on a record with no names. Every other reader declines: arithmetic,
+  `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
+  field of a carried length is read with its length first (above).
 - **Lists of records** (stage 3 of
   `docs/plans/2026-11-27-records-objects-and-held-lengths.md`; JavaScript only).
   A record is a value of the lane `record` and the shape `[]` (`isRecord()` of
@@ -4571,56 +4580,57 @@ tuple, the discharges of `absent()`.
   `Nothing` (written as the argument, or a value of the lane `nothing`). A
   parameter that takes the shape of its argument (a point, a list of points, a
   flat list; below) is in `heldParams` too: every call gives that shape. A
-  parameter of a stated union type (`radius: real | dictionary`; CE-2544; a
-  type annotated in the literal, `statedAt` of `signatureTypes()`, not one that
-  the engine inferred from the body) holds what one of type `any` holds, where the static type of the argument proves
-  the union (`isUnionParam()`, `held()`), and its function is lowered from the
-  literal boxed again with the parameter declared `any` (`asAny()`), so that
-  the body has the static types of the function of the `any` parameter:
-  `k * s.x` of `k: real | tuple<real, real>` has the static type of the union,
-  which proves no `real` field. `asAny()` keeps the literal as written when the
-  copy is not the same program: another canonical structure, or a name that the
-  literal does not bind with another definition (the copy is boxed in the scope
-  that holds the function, found from the scope of the walk), or a literal of
-  more than `MAX_FOLD_EXPANDED_NODES` nodes as a tree, which is not written out. A union of scalar
-  types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
-  proves the payload of a declared record type that its body copies it to.
+  parameter of a stated union type (`radius: real | dictionary`; CE-2544; a type
+  annotated in the literal, `statedAt` of `signatureTypes()`, not one that the
+  engine inferred from the body) holds what one of type `any` holds, where the
+  static type of the argument proves the union (`isUnionParam()`, `held()`), and
+  its function is lowered from the literal boxed again with the parameter
+  declared `any` (`asAny()`), so that the body has the static types of the
+  function of the `any` parameter: `k * s.x` of `k: real | tuple<real, real>`
+  has the static type of the union, which proves no `real` field. `asAny()`
+  keeps the literal as written when the copy is not the same program: another
+  canonical structure, or a name that the literal does not bind with another
+  definition (the copy is boxed in the scope that holds the function, found from
+  the scope of the walk), or a literal of more than `MAX_FOLD_EXPANDED_NODES`
+  nodes as a tree, which is not written out. A union of scalar types
+  (`fill: string | nothing`; CE-1949) is not boxed again: its static type proves
+  the payload of a declared record type that its body copies it to.
   `MatchesType` of such a parameter whose static type does not decide (`any`,
-  `unknown`, a union) is decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a
-  scalar of the lane `string`, `color`, `boolean`, `integer`, `real` or
-  `nothing` by that type; a record, a point or a list by an engine type that
-  holds every value of the IR type (`valueTypeOf()`): a record by its nominal
-  type (not a parameterized one); a record of no names by the tuple of its
-  fields (`tuple<tuple<number, number>, tuple<number, number>>` for a box
-  `((x0, y0), (x1, y1))`), or by that tuple or the list of the fields where the
-  fields do not join (`(t, "a")` and `[t, "a"]` are one IR type); the axis of
-  the tuple mark by a `tuple` of its length, another axis by a `list`; a number
-  of any lane by `number` (the interpreter's value can be `NaN`, which is not a
-  `real`). The test is decided with `isSubtype()` and `typesOverlap()`, as the
-  interpreter decides it on the value (`dynamicTypeTest()`): `box is nothing` of
-  a box is `False`, `(t, 1) is tuple` is `True`, `[t, 1] is tuple` is `False`; a
-  test that the type does not decide (`k is integer` of a real,
-  `(t, 1) is tuple<real, real>`, `(t, "a") is tuple`) declines. A value
-  `nothing` is still refused as the argument of a call (`nothingRefusal()` of
-  `index.ts`), so `Nothing` as an argument compiles where the passes remove the
-  call (`boxCenter(Nothing)`, whose result is the constant `(0, 0)`). `Equal`
-  and `NotEqual` of a string and a real, an integer, a boolean, `nothing` or a
-  tuple of reals are the constants `False` and `True` (`apart()` of `lower.ts`),
-  the interpreter's values for those types (checked: `(0, 0) == "default"`,
-  `2 == "a"`, `NaN == "a"`, `True == "a"`, `Nothing == "a"` are `False`); a list
-  threads, and a record or a colour with a string is left unevaluated by the
-  interpreter, so those still decline. Both kinds of decided test are recorded
-  in `Lowering.typeTests`; a condition of an `If` or a `Which` made only of them
-  (`And`, `Or`, `Not`; `typeDecided()` of `lower.ts`) takes its arm and the
-  other arm is not lowered, as for a decided scalar condition
-  (`docs/COMPILATION-MODEL.md`, "The arms of a conditional"): such a condition
-  declined before, so no program that compiled changes. A parameter whose type
-  settles no shape (`point` of `signatureTypes()`: no stated type, `any`,
-  `list`) is lowered once per shape of its argument (a scalar, a point `p2`, a
-  flat list `w3` that binds whole, of strings `w1s` on JavaScript; `laneKey()`),
-  so its arguments are lowered before the function is chosen at every call, not
-  only the first. A list of strings declines in a record field, also as a
-  literal (`figureOf("invalid", ["message"])`,
+  `unknown`, a union) is decided by its IR type (`engineTypeOf()` of
+  `lower-match.ts`): a scalar of the lane `string`, `color`, `boolean`,
+  `integer`, `real` or `nothing` by that type; a record, a point or a list by an
+  engine type that holds every value of the IR type (`valueTypeOf()`): a record
+  by its nominal type (not a parameterized one); a record of no names by the
+  tuple of its fields (`tuple<tuple<number, number>, tuple<number, number>>` for
+  a box `((x0, y0), (x1, y1))`), or by that tuple or the list of the fields
+  where the fields do not join (`(t, "a")` and `[t, "a"]` are one IR type); the
+  axis of the tuple mark by a `tuple` of its length, another axis by a `list`; a
+  number of any lane by `number` (the interpreter's value can be `NaN`, which is
+  not a `real`). The test is decided with `isSubtype()` and `typesOverlap()`, as
+  the interpreter decides it on the value (`dynamicTypeTest()`):
+  `box is nothing` of a box is `False`, `(t, 1) is tuple` is `True`,
+  `[t, 1] is tuple` is `False`; a test that the type does not decide
+  (`k is integer` of a real, `(t, 1) is tuple<real, real>`, `(t, "a") is tuple`)
+  declines. A value `nothing` is still refused as the argument of a call
+  (`nothingRefusal()` of `index.ts`), so `Nothing` as an argument compiles where
+  the passes remove the call (`boxCenter(Nothing)`, whose result is the constant
+  `(0, 0)`). `Equal` and `NotEqual` of a string and a real, an integer, a
+  boolean, `nothing` or a tuple of reals are the constants `False` and `True`
+  (`apart()` of `lower.ts`), the interpreter's values for those types (checked:
+  `(0, 0) == "default"`, `2 == "a"`, `NaN == "a"`, `True == "a"`,
+  `Nothing == "a"` are `False`); a list threads, and a record or a colour with a
+  string is left unevaluated by the interpreter, so those still decline. Both
+  kinds of decided test are recorded in `Lowering.typeTests`; a condition of an
+  `If` or a `Which` made only of them (`And`, `Or`, `Not`; `typeDecided()` of
+  `lower.ts`) takes its arm and the other arm is not lowered, as for a decided
+  scalar condition (`docs/COMPILATION-MODEL.md`, "The arms of a conditional"):
+  such a condition declined before, so no program that compiled changes. A
+  parameter whose type settles no shape (`point` of `signatureTypes()`: no
+  stated type, `any`, `list`) is lowered once per shape of its argument (a
+  scalar, a point `p2`, a flat list `w3` that binds whole, of strings `w1s` on
+  JavaScript; `laneKey()`), so its arguments are lowered before the function is
+  chosen at every call, not only the first. A list of strings declines in a
+  record field, also as a literal (`figureOf("invalid", ["message"])`,
   `Figure("invalid", ["message"], …)`), and where a body reads one given to such
   a parameter (`g[1]` of `g: list` given `["a", "b"]`): "a list of strings other
   than a literal…". `N(x, p)` of a list or a tuple of reals (by its static type,

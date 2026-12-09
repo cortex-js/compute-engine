@@ -79,7 +79,6 @@ describe('the operators of the string lane, against the interpreter', () => {
     'TrimEnd',
     'Length',
     'String',
-    'StringJoin',
   ];
   test.each(unary)('%s', (op) => {
     for (const s of TEXTS)
@@ -95,7 +94,8 @@ describe('the operators of the string lane, against the interpreter', () => {
     ['StringCompare', ['StringCompare', 's', 't']],
     ['String of two', ['String', 's', 't']],
     ['String of three', ['String', 's', 't', 's']],
-    ['StringJoin with a separator', ['StringJoin', 's', 't']],
+    ['StringJoin', ['StringJoin', ['Characters', 's']]],
+    ['StringJoin with a separator', ['StringJoin', ['Characters', 's'], 't']],
     ['Trim of a set', ['Trim', 's', 't']],
     ['TrimStart of a set', ['TrimStart', 's', 't']],
     ['TrimEnd of a set', ['TrimEnd', 's', 't']],

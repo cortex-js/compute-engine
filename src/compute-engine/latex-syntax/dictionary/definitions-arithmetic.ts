@@ -3001,6 +3001,9 @@ function reportSignAfterSign(parser: Parser, signStart: number): void {
  */
 function reportPrefixPlusMinus(parser: Parser, signStart: number): void {
   if (parser.options.strict !== false) return;
+  // With the parse option `plusMinus: 'branches'` the sign is read as the
+  // two values: there is no other reading to report.
+  if (readsPlusMinusAsBranches(parser)) return;
   parser._emitAmbiguity?.('ambiguous-sign', signStart, parser.index, {
     signs: parser.latex(signStart, parser.index),
   });
@@ -3010,17 +3013,153 @@ function reportPrefixPlusMinus(parser: Parser, signStart: number): void {
  * Read the operand of a prefix `∓` (spelled `∓`, `\mp`, or `-+` in the
  * lenient grammar), whose sign ends at the current position and starts at
  * token `signStart` (the token before the current position by default):
- * `∓1` is `MinusPlus(0, 1)`. The operand binds as the operand of a prefix
- * `±` does. In the lenient grammar, report an `ambiguous-sign` diagnostic.
+ * `∓1` is `MinusPlus(0, 1)` (`-PlusMinus(0, 1)` with the parse option
+ * `plusMinus: 'branches'`). The operand binds as the operand of a prefix
+ * `±` does (`parsePrefixSign()`).
  */
 function parsePrefixMinusPlus(
   parser: Parser,
   terminator: Readonly<Terminator> | undefined,
   signStart = parser.index - 1
 ): MathJsonExpression {
+  return parsePrefixSign(parser, terminator, 'MinusPlus', signStart);
+}
+
+/**
+ * True when the parse option `plusMinus` is `'branches'`: `p \pm q` and
+ * `p \mp q` are then `PlusMinus(p, q)`, the two values `p - q` and `p + q`.
+ */
+function readsPlusMinusAsBranches(parser: Parser): boolean {
+  return parser.options.plusMinus === 'branches';
+}
+
+/**
+ * Read the operand of a prefix `±` or `∓` (in every spelling) whose sign
+ * ends at the current position and starts at token `signStart`: `±1` is
+ * `Measurement(0, 1)` and `∓1` is `MinusPlus(0, 1)` (`head`). With the
+ * parse option `plusMinus: 'branches'`, they are the two values
+ * (`branchesOf()`). In the lenient grammar, report an `ambiguous-sign`
+ * diagnostic for the first two readings.
+ */
+function parsePrefixSign(
+  parser: Parser,
+  terminator: Readonly<Terminator> | undefined,
+  head: 'Measurement' | 'MinusPlus',
+  signStart = parser.index - 1
+): MathJsonExpression {
   reportPrefixPlusMinus(parser, signStart);
-  const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-  return ['MinusPlus', 0, missingIfEmpty(rhs)] as MathJsonExpression;
+  const rhs = missingIfEmpty(
+    parser.parseExpression({ ...terminator, minPrec: 400 })
+  );
+  if (readsPlusMinusAsBranches(parser))
+    return branchesOf(head === 'Measurement' ? '±' : '∓', 0, rhs);
+  return [head, 0, rhs] as MathJsonExpression;
+}
+
+/**
+ * The two values `p ± q` or `p ∓ q`, read with the parse option
+ * `plusMinus: 'branches'`. `p ± q` is `PlusMinus(p, q)`, which evaluates to
+ * the tuple `(p - q, p + q)`. `p ∓ q` is `-PlusMinus(-p, q)`, the tuple
+ * `(p + q, p - q)`: the same values in the other order. The order matters
+ * when both signs are in one formula, because an operation on two tuples
+ * pairs their elements, and the upper sign of `±` goes with the upper sign
+ * of `∓`: `\cos(a \pm b) = \cos a \cos b \mp \sin a \sin b`.
+ */
+function branchesOf(
+  sign: '±' | '∓',
+  p: MathJsonExpression,
+  q: MathJsonExpression
+): MathJsonExpression {
+  if (sign === '±') return ['PlusMinus', p, q] as MathJsonExpression;
+  return [
+    'Negate',
+    ['PlusMinus', p === 0 ? 0 : ['Negate', p], q],
+  ] as MathJsonExpression;
+}
+
+/**
+ * With the parse option `plusMinus: 'branches'`, add `term` to `lhs` (or
+ * subtract it, for `Subtract`) when `lhs` is the two values of a `±` or `∓`
+ * (`branchesOf()`), by moving the term into the left operand of the
+ * `PlusMinus`: `a \pm b + c` is `PlusMinus(a + c, b)`, the same two values.
+ * Otherwise return `null`. A `PlusMinus` is a tuple, and `Add` of a tuple
+ * and a number is an `incompatible-type` error, so `Add(PlusMinus(a, b), c)`
+ * would have no value.
+ */
+function addToBranches(
+  parser: Parser,
+  lhs: MathJsonExpression,
+  term: MathJsonExpression,
+  op: 'Add' | 'Subtract'
+): MathJsonExpression | null {
+  if (!readsPlusMinusAsBranches(parser)) return null;
+  const combine = (
+    x: MathJsonExpression,
+    head: 'Add' | 'Subtract'
+  ): MathJsonExpression =>
+    head === 'Add'
+      ? parser._appendAssociativeOperand('Add', x, term)
+      : (['Subtract', x, term] as MathJsonExpression);
+  if (operator(lhs) === 'PlusMinus' && nops(lhs) === 2)
+    return [
+      'PlusMinus',
+      combine(operand(lhs, 1)!, op),
+      operand(lhs, 2)!,
+    ] as MathJsonExpression;
+  // `-PlusMinus(x, q) + c` is `-PlusMinus(x - c, q)`
+  const inner = operator(lhs) === 'Negate' ? operand(lhs, 1) : null;
+  if (inner && operator(inner) === 'PlusMinus' && nops(inner) === 2)
+    return [
+      'Negate',
+      [
+        'PlusMinus',
+        combine(operand(inner, 1)!, op === 'Add' ? 'Subtract' : 'Add'),
+        operand(inner, 2)!,
+      ],
+    ] as MathJsonExpression;
+  return null;
+}
+
+/**
+ * With the parse option `plusMinus: 'branches'`, read the right operand of
+ * an infix `±` or `∓` (`sign`, in every spelling), whose sign ends at the
+ * current position: `a \pm b` is `PlusMinus(a, b)` (`branchesOf()`). The
+ * right operand ends where the right operand of `-` ends, and the `+` or `-`
+ * after it moves its term to the left operand (`addToBranches()`):
+ * `a \pm b \cdot c + d` is `PlusMinus(a + d, b·c)`, which has the values of
+ * `a ± b·c + d`. Otherwise return `null`, and the entry that reads a
+ * measurement (`±`) or `MinusPlus` (`∓`) reads the sign.
+ */
+function parseInfixBranches(
+  parser: Parser,
+  lhs: MathJsonExpression,
+  terminator: Readonly<Terminator>,
+  sign: '±' | '∓' = '±'
+): MathJsonExpression | null {
+  if (!readsPlusMinusAsBranches(parser)) return null;
+  const rhs = parser.parseExpression({
+    ...terminator,
+    minPrec: ADDITION_PRECEDENCE + 3,
+  });
+  return branchesOf(sign, lhs, missingIfEmpty(rhs));
+}
+
+/**
+ * Serialize `PlusMinus(p, q)` as `p\pm q`, which the parse option
+ * `plusMinus: 'branches'` reads back. The right operand is wrapped as the
+ * right operand of `-` is: `PlusMinus(a, b + c)` is `a\pm(b+c)`.
+ */
+function serializePlusMinus(
+  serializer: Serializer,
+  expr: MathJsonExpression | null
+): string {
+  if (!expr) return '\\pm';
+  if (nops(expr) !== 2) return serializer.serializeFunction(expr);
+  return joinLatex([
+    serializer.wrap(operand(expr, 1), ARROW_PRECEDENCE),
+    '\\pm',
+    serializer.wrap(operand(expr, 2), ADDITION_PRECEDENCE + 3),
+  ]);
 }
 
 export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
@@ -3245,6 +3384,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     serialize: (serializer) => serializer.options.imaginaryUnit,
   },
   {
+    // The serializer writes `\imaginaryJ` with the option
+    // `imaginaryUnit: '\imaginaryJ'`; read it back whatever the parse option.
+    latexTrigger: '\\imaginaryJ',
+    parse: 'ImaginaryUnit',
+  },
+  {
     latexTrigger: '\\operatorname{i}',
     parse: 'ImaginaryUnit',
   },
@@ -3355,6 +3500,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (parser.options.strict === false && parser.peek === '-') {
         if (until.minPrec > ARROW_PRECEDENCE) return null;
         parser.nextToken();
+        const branches = parseInfixBranches(parser, lhs, until);
+        if (branches !== null) return branches;
         const rhs = parser.parseExpression({ ...until, minPrec: 400 });
         return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
       }
@@ -3374,6 +3521,11 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // to give a chance to something else to continue the parsing
       // This is the case for |a+|b||.
       if (rhs === null) return null;
+
+      // With the parse option `plusMinus: 'branches'`, `a \pm b + c` is
+      // `PlusMinus(a + c, b)`.
+      const branches = addToBranches(parser, lhs, rhs, 'Add');
+      if (branches !== null) return branches;
 
       // Preserve explicit `+ -n` as a negative numeric literal in raw form
       // (while subtraction `a-b` still keeps a `Negate` term).
@@ -3413,9 +3565,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (parser.options.strict === false && parser.peek === '-') {
         const signStart = parser.index - 1;
         parser.nextToken();
-        reportPrefixPlusMinus(parser, signStart);
-        const rhs = parser.parseExpression({ ...until, minPrec: 400 });
-        return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
+        return parsePrefixSign(parser, until, 'Measurement', signStart);
       }
       reportSignAfterSign(parser, parser.index - 1);
       return parser.parseExpression({ ...until, minPrec: 400 });
@@ -3455,7 +3605,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     kind: 'function',
     parse: 'Ceil',
   },
-  { name: 'Chop', symbolTrigger: 'chop', kind: 'function', parse: 'Chop' },
+  {
+    name: 'Chop',
+    symbolTrigger: 'chop',
+    kind: 'function',
+    parse: 'Chop',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
+      '\\mathrm{Chop}' + serializer.wrapArguments(expr),
+  },
   {
     name: 'Complex',
     precedence: ADDITION_PRECEDENCE - 1, // One less than precedence of `Add`: used for correct wrapping
@@ -4307,6 +4464,26 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     precedence: ARROW_PRECEDENCE,
     parse: 'MinusPlus',
   },
+  // With the parse option `plusMinus: 'branches'`, `a \mp b` is
+  // `-PlusMinus(-a, b)`, the two values of `a \pm b` in the other order
+  // (`branchesOf()`). Otherwise these entries decline and the two entries
+  // above read `MinusPlus`.
+  {
+    latexTrigger: ['\\mp'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: (parser, lhs, terminator) =>
+      parseInfixBranches(parser, lhs, terminator, '∓'),
+  },
+  {
+    latexTrigger: ['∓'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: (parser, lhs, terminator) =>
+      parseInfixBranches(parser, lhs, terminator, '∓'),
+  },
   // A prefix `∓` has no left operand: `∓1` is `MinusPlus(0, 1)`, as a prefix
   // `±` is `Measurement(0, 1)`. In the lenient grammar it is reported as
   // `ambiguous-sign`: a person often means the two values `-1` and `1`.
@@ -4696,7 +4873,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   {
     // `a \pm b` is a measurement: a nominal value carrying a 1σ absolute error.
     // (The former branch-tuple `PlusMinus` role migrated to an explicit `List`
-    // of the two branch values on the engine-output side.)
+    // of the two branch values on the engine-output side.) With the parse
+    // option `plusMinus: 'branches'`, the `PlusMinus` entry below reads it.
     name: 'Measurement',
     latexTrigger: ['\\pm'],
     kind: 'infix',
@@ -4705,14 +4883,23 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     serialize: serializeMeasurement,
   },
   {
+    // `a \pm b` is the two values `a - b` and `a + b` with the parse option
+    // `plusMinus: 'branches'`. Otherwise this entry declines and the
+    // `Measurement` entry reads the sign: a later entry is tried first.
+    name: 'PlusMinus',
+    latexTrigger: ['\\pm'],
+    kind: 'infix',
+    associativity: 'none',
+    precedence: ARROW_PRECEDENCE,
+    parse: parseInfixBranches,
+    serialize: serializePlusMinus,
+  },
+  {
     latexTrigger: ['\\pm'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   {
     latexTrigger: ['\\plusmn'],
@@ -4720,6 +4907,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     associativity: 'any',
     precedence: ARROW_PRECEDENCE,
     parse: (parser, lhs, terminator) => {
+      const branches = parseInfixBranches(parser, lhs, terminator);
+      if (branches !== null) return branches;
       const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
       return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
     },
@@ -4728,11 +4917,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\plusmn'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   // Unicode plus-minus spelling (paste/keyboard input), parsed the same as
   // `\pm`/`\plusmn`.
@@ -4742,6 +4928,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     associativity: 'any',
     precedence: ARROW_PRECEDENCE,
     parse: (parser, lhs, terminator) => {
+      const branches = parseInfixBranches(parser, lhs, terminator);
+      if (branches !== null) return branches;
       const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
       return ['Measurement', lhs, missingIfEmpty(rhs)] as MathJsonExpression;
     },
@@ -4750,11 +4938,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['±'],
     kind: 'prefix',
     precedence: ARROW_PRECEDENCE,
-    parse: (parser, terminator) => {
-      reportPrefixPlusMinus(parser, parser.index - 1);
-      const rhs = parser.parseExpression({ ...terminator, minPrec: 400 });
-      return ['Measurement', 0, missingIfEmpty(rhs)] as MathJsonExpression;
-    },
+    parse: (parser, terminator) =>
+      parsePrefixSign(parser, terminator, 'Measurement'),
   },
   {
     name: 'Power',
@@ -4928,12 +5113,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         parser._emitAmbiguity?.('ambiguous-sign', signStart, parser.index, {
           signs: '-+',
         });
+        const branches = readsPlusMinusAsBranches(parser);
         const rhs = parser.parseExpression({
           ...terminator,
-          minPrec: ARROW_PRECEDENCE + 1,
+          minPrec: branches ? ADDITION_PRECEDENCE + 3 : ARROW_PRECEDENCE + 1,
         });
         if (rhs === null) return null;
-        return ['MinusPlus', lhs, rhs] as MathJsonExpression;
+        if (!branches) return ['MinusPlus', lhs, rhs] as MathJsonExpression;
+        return branchesOf('∓', lhs, rhs);
       }
       reportSignAfterSign(parser, parser.index - 1);
       const rhs = parser.parseExpression({
@@ -4941,7 +5128,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         minPrec: ADDITION_PRECEDENCE + 3,
       });
       if (rhs === null) return null;
-      return ['Subtract', lhs, rhs] as MathJsonExpression;
+      // With the parse option `plusMinus: 'branches'`, `a \pm b - c` is
+      // `PlusMinus(a - c, b)`.
+      return (
+        addToBranches(parser, lhs, rhs, 'Subtract') ??
+        (['Subtract', lhs, rhs] as MathJsonExpression)
+      );
     },
     serialize: (serializer, expr) => {
       // A negative number at the start of a difference needs no
@@ -4975,7 +5167,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\operatorname{distance}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{distance}' + serializer.wrapArguments(expr),
+      '\\operatorname{Distance}' + serializer.wrapArguments(expr),
   },
 ];
 
@@ -5858,14 +6050,18 @@ function parseExp(
  * holds one clause:
  * - an integer range, `i=1` with the superscript `n`, or `i=1..n`: the set
  *   is `["Range", 1, "n", 1]`;
+ * - an inequality `1 \le i \le n` whose index is named `i`, `j`, `k`, `m` or
+ *   `n`: the same integer range;
  * - `x \in S`, with conditions after it, `x \in S, x > 1`: the set is `S`,
  *   or `["Filter", S, ["Function", condition, "x"]]` with the conditions.
  *
  * Without a subscript, return `null`: the next entry reads `\max(a, b)`.
  * Another subscript or superscript (a variable alone `\max_x`, an
- * inequality `0 \le x \le 1`, a range with one bound or a step, two
- * variables, a range with a condition, a superscript after `x \in S`) is an
- * `expected-set-membership` error (`extremumDomain()`).
+ * inequality with another index name `0 \le x \le 1` or written with `\ge`
+ * (`3 \ge i \ge 1`), a range with one bound
+ * or a step, two variables, a range with a condition, a superscript after
+ * `x \in S` or after an inequality) is an `expected-set-membership` error
+ * (`extremumDomain()`).
  */
 function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
   return (parser: Parser): MathJsonExpression | null => {
@@ -5933,6 +6129,14 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
 }
 
 /**
+ * The index names that are integers by convention. In the subscript of an
+ * extremum, an inequality `a \le i \le b` with one of these names is the
+ * integer range from `a` to `b` (`extremumDomain()`); with another name it
+ * is an error.
+ */
+const INTEGER_INDEX_NAMES = new Set(['i', 'j', 'k', 'm', 'n']);
+
+/**
  * The variable, the set and the condition of the subscript of an extremum
  * (`parseExtremumOverSet()`), or `null` when the subscript and the
  * superscript `sup` are not one integer range with both bounds or one clause
@@ -5972,15 +6176,35 @@ function extremumDomain(
     if (set === null) return null;
     return { variable, set, condition: operand(clause.element, 3) };
   }
-  // Only the forms whose index is an integer by convention are a range:
-  // `i=a` with the superscript `b`, and `i=a..b`. An inequality is not:
-  // `\sup_{0 \le x \le 1}` is usually over the real interval, and the
-  // integers 0 and 1 would give a wrong value. `i \le b` also gets the lower
-  // bound 1 from `getIndexAssignment()`, which the text does not give. A
-  // stepped range `i=1..3..9` would lose its step. The upper bound comes
-  // from one place: `getIndexes()` drops a superscript that it does not use
-  // (`\max_{i=1..3}^{5}`, `\max_{i=1}^{3, 4}`).
   const item = items[0];
+  // An inequality `a \le i \le b` is an integer range only when the index
+  // has a name of an integer by convention (`INTEGER_INDEX_NAMES`):
+  // `\sup_{0 \le x \le 1}` is usually over the real interval, and the
+  // integers 0 and 1 would give a wrong value. `i \le b` is not a range: it
+  // gets the lower bound 1 from `getIndexAssignment()`, which the text does
+  // not give. A superscript after the inequality is not used by
+  // `getIndexes()`, so it is an error.
+  if (operator(item) === 'LessEqual') {
+    if (
+      items.length !== 1 ||
+      nops(item) !== 3 ||
+      sup !== null ||
+      !INTEGER_INDEX_NAMES.has(variable) ||
+      clause.lower === undefined ||
+      clause.upper === undefined
+    )
+      return null;
+    return {
+      variable,
+      set: ['Range', clause.lower, clause.upper, 1],
+      condition: null,
+    };
+  }
+  // The other forms of a range are `i=a` with the superscript `b`, and
+  // `i=a..b`, whose index is an integer by the notation. A stepped range
+  // `i=1..3..9` would lose its step. The upper bound comes from one place:
+  // `getIndexes()` drops a superscript that it does not use
+  // (`\max_{i=1..3}^{5}`, `\max_{i=1}^{3, 4}`).
   const rhs = operand(item, 2);
   const ownUpper = operator(rhs) === 'Range';
   if (

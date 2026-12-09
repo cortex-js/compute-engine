@@ -121,7 +121,7 @@ const EPSIL_CASES: [string, string, string, string[]][] = [
   [
     'StringJoin',
     'stringJoin(xs)',
-    '(xs: collection<character | string>) -> string',
+    '(xs: list<character | string>) -> string',
     ['["a", "b"]'],
   ],
   // A parameter used both whole and element-wise is consumed whole: the

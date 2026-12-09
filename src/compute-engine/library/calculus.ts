@@ -5704,8 +5704,9 @@ function shadowedCallsIn(
     if (result === 'local' || !isFunction(x)) return;
     if (isOperatorDef(system?.bindings.get(x.operator))) {
       if (local.has(x.operator)) result = 'local';
-      else if (shadowsLibraryOperator(x)) result = 'call';
-      else if (libraryRuleBlocked(x, isApplicableDef)) result = 'local';
+      else if (shadowsLibraryOperator(x, { calculus: true })) result = 'call';
+      else if (libraryRuleBlocked(x, isApplicableDef, { calculus: true }))
+        result = 'local';
     }
     let inner = local;
     const add = (name: string) => {
@@ -5787,7 +5788,12 @@ function inlineShadowedCalls(
 
   let failed = false;
   const result = integrand.map((x) => {
-    if (failed || !isFunction(x) || !shadowsLibraryOperator(x)) return x;
+    if (
+      failed ||
+      !isFunction(x) ||
+      !shadowsLibraryOperator(x, { calculus: true })
+    )
+      return x;
     // The body is that of the function the call was made with, not of a
     // declaration of the same name in a scope pushed later: `bodyOf()` reads
     // the function by name (`withCallableBinding()`).
@@ -6385,7 +6391,7 @@ export function removableDerivativeOfApply(
   if (isSymbol(f)) {
     // The binding of `f` where it was written, not the one where it is
     // evaluated: `EllipticK` shadowed in a scope that is gone is the user's.
-    if (!isEngineAuthoredDefinition(f)) return undefined;
+    if (!isEngineAuthoredDefinition(f, { calculus: true })) return undefined;
     // A placeholder operand: the slot of the variable is not read.
     call = ce._fn(f.symbol, [ce.Zero]);
     if (removablePointSlot(call) !== 0) return undefined;
@@ -6841,7 +6847,9 @@ function loneFormulaLiteral(
  *
  * A bare-symbol integrand, a `Function` literal and a literal with
  * anonymous slots (`_`) keep `fn`, because they name their own parameters
- * or are not a literal.
+ * or are not a literal. An integral with no limits keeps `fn` too, so a
+ * symbol with an assigned value is not one of its variables: after
+ * `x := 5`, `Integrate(x^2)` has no parameter (`docs/SCOPING-MODEL.md`).
  */
 function implicitLiteralParameters(
   ce: ComputeEngine,
@@ -7500,7 +7508,13 @@ volumes
                     const variables = overHoles ? holes : params;
                     for (let i = 0; i < orders.length && body; i++)
                       for (let d = 0; d < orders[i] && body; d++)
-                        body = differentiate(body, variables[i]!);
+                        body = differentiate(
+                          body,
+                          variables[i]!,
+                          0,
+                          undefined,
+                          true
+                        );
                   });
                 } finally {
                   ce.popScope();
@@ -7968,7 +7982,7 @@ volumes
                     f = undefined;
                     break;
                   }
-                  f = differentiate(f!, paramSym);
+                  f = differentiate(f!, paramSym, 0, undefined, true);
                   if (f === undefined) break;
                 }
                 f = f?.canonical;

@@ -1263,6 +1263,11 @@ export interface TypeInferenceFailure {
    * declared-bound violation, the constraining position for an upper bound
    * (§8 deterministic blame). `undefined` when no position is on record. */
   index?: number;
+  /** For a `'bound'` failure of a variable solved from the operands: every
+   * position whose own contribution violates the declared bound, with that
+   * contribution, in order (`index` is the first). Empty when only the join
+   * of the contributions violates it. `undefined` for the other failures. */
+  violators?: ReadonlyArray<{ index: number; type: Type }>;
   /** The §8 supplementary line (variable, solved value, pinning positions,
    * declared bound). */
   detail: string;
@@ -1629,17 +1634,18 @@ export function solveTypeArguments(
       // contribution individually satisfies the bound and only the JOIN
       // violates it, no single position is at fault, so the first pinning
       // position is blamed as before.
-      const culprit =
-        pinnedBy.find(
-          (b) =>
-            b.index !== undefined && !algebra().isSubtype(b.type, declaredBound)
-        ) ?? pinnedBy[0];
+      const violators = pinnedBy.filter(
+        (b) =>
+          b.index !== undefined && !algebra().isSubtype(b.type, declaredBound)
+      );
+      const culprit = violators[0] ?? pinnedBy[0];
       failures.push({
         kind: 'bound',
         variable: p.name,
         solution,
         expected: declaredBound,
         index: culprit?.index,
+        violators: violators.map((b) => ({ index: b.index!, type: b.type })),
         detail: `\`${p.name}\` is declared with bound \`${typeToString(declaredBound)}\`, but was solved to \`${typeToString(solution)}\`${pinnedText}`,
       });
       continue;

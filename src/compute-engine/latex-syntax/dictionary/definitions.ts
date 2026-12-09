@@ -653,6 +653,17 @@ function makeIndexedEntry(
     result.latexTrigger = tokensToString(tokensTrigger);
   if (idTrigger !== null) result.symbolTrigger = idTrigger;
 
+  // See `CommonEntry.yieldsToDeclaration`. The keyword words (`if`, `for`,
+  // `where`) are prefix and infix entries: they keep their reading.
+  if (
+    idTrigger !== null &&
+    (result.kind === 'function' || result.kind === 'expression')
+  ) {
+    const parse = (entry as { parse?: unknown }).parse;
+    const reading = typeof parse === 'string' ? parse : entry.name;
+    if (reading !== idTrigger) result.yieldsToDeclaration = true;
+  }
+
   //
   // Make a default serialize handler if none is provided
   //

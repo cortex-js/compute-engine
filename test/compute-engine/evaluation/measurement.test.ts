@@ -259,6 +259,209 @@ describe('Measurement — \\pm parses to Measurement', () => {
   });
 });
 
+// CE-2402: with the parse option `plusMinus: 'branches'`, `\pm` and `\mp`
+// are the two values `p - q` and `p + q`, not a measurement.
+describe('the parse option plusMinus: branches', () => {
+  const branches = { plusMinus: 'branches' } as const;
+  const raw = (latex: string, options: object = branches) =>
+    ce.parse(latex, { ...options, form: 'raw' }).json;
+
+  test('the quadratic formula has a PlusMinus node', () => {
+    expect(raw('x=\\frac{-b\\pm\\sqrt{b^2-4c}}{2}')).toEqual([
+      'Equal',
+      'x',
+      [
+        'Divide',
+        [
+          'PlusMinus',
+          ['Negate', 'b'],
+          [
+            'Sqrt',
+            ['Subtract', ['Power', 'b', 2], ['InvisibleOperator', 4, 'c']],
+          ],
+        ],
+        2,
+      ],
+    ]);
+    expect(
+      ce
+        .parse('x=\\frac{-b\\pm\\sqrt{b^2-4c}}{2}', branches)
+        .subs({ b: -6, c: 5 })
+        .evaluate().json
+    ).toEqual(['Equal', 'x', ['Tuple', 1, 5]]);
+  });
+
+  test('every spelling of ± gives PlusMinus', () => {
+    for (const latex of ['3\\pm 2', '3\\plusmn 2', '3 ± 2'])
+      expect(raw(latex)).toEqual(['PlusMinus', 3, 2]);
+    expect(raw('3 +- 2', { ...branches, strict: false })).toEqual([
+      'PlusMinus',
+      3,
+      2,
+    ]);
+    expect(ce.parse('3\\pm 2', branches).evaluate().json).toEqual([
+      'Tuple',
+      1,
+      5,
+    ]);
+  });
+
+  test('every spelling of ∓ gives the two values in the other order', () => {
+    const minusPlus = ['Negate', ['PlusMinus', ['Negate', 3], 2]];
+    for (const latex of ['3\\mp 2', '3 ∓ 2'])
+      expect(raw(latex)).toEqual(minusPlus);
+    expect(raw('3 -+ 2', { ...branches, strict: false })).toEqual(minusPlus);
+    expect(ce.parse('3\\mp 2', branches).evaluate().json).toEqual([
+      'Tuple',
+      5,
+      1,
+    ]);
+  });
+
+  test('two signs pair their values in order for any sign of the operands', () => {
+    // With `q` replaced by `|q|`, a negative value of the right operand
+    // reversed one tuple and broke the pairing: at `a = 2`, `b = 0.5` this
+    // was `(0.399, -0.399)`.
+    for (const [a, b] of [
+      [1, 0.5],
+      [2, 0.5],
+      [2, -0.5],
+      [-1, 3],
+    ]) {
+      const difference = ce
+        .parse('\\sin(a\\pm b)-(\\sin a\\cos b\\pm\\cos a\\sin b)', branches)
+        .subs({ a, b })
+        .N();
+      expect(difference.operator).toBe('Tuple');
+      for (const x of difference.ops!)
+        expect(Math.abs(x.re)).toBeLessThan(1e-12);
+    }
+  });
+
+  test('the upper signs of ± and ∓ in one formula go together', () => {
+    const difference = ce
+      .parse('\\cos(a\\pm b)-(\\cos a\\cos b\\mp\\sin a\\sin b)', branches)
+      .subs({ a: 1, b: 0.5 })
+      .N();
+    expect(difference.operator).toBe('Tuple');
+    for (const x of difference.ops!) expect(Math.abs(x.re)).toBeLessThan(1e-12);
+    // 2^{+1} + 3^{-1} = 7/3 and 2^{-1} + 3^{+1} = 7/2
+    expect(ce.parse('2^{\\pm 1}+3^{\\mp 1}', branches).evaluate().json).toEqual(
+      ['Tuple', ['Rational', 7, 2], ['Rational', 7, 3]]
+    );
+  });
+
+  test('a sign with no left operand has a left operand of 0', () => {
+    for (const latex of ['\\pm 2', '\\plusmn 2', '± 2'])
+      expect(raw(latex)).toEqual(['PlusMinus', 0, 2]);
+    for (const latex of ['\\mp 2', '∓ 2'])
+      expect(raw(latex)).toEqual(['Negate', ['PlusMinus', 0, 2]]);
+    expect(raw('+-2', { ...branches, strict: false })).toEqual([
+      'PlusMinus',
+      0,
+      2,
+    ]);
+  });
+
+  test('the right operand ends where the right operand of - ends', () => {
+    expect(raw('a\\pm b\\cdot c')).toEqual([
+      'PlusMinus',
+      'a',
+      ['Multiply', 'b', 'c'],
+    ]);
+    expect(raw('c+a\\pm b')).toEqual(['PlusMinus', ['Add', 'c', 'a'], 'b']);
+  });
+
+  test('a term added after the sign goes to the left operand', () => {
+    expect(raw('a\\pm b+c')).toEqual(['PlusMinus', ['Add', 'a', 'c'], 'b']);
+    expect(raw('a\\pm b-c')).toEqual([
+      'PlusMinus',
+      ['Subtract', 'a', 'c'],
+      'b',
+    ]);
+    // `-PlusMinus(-a, b) - c` is `-PlusMinus(-a + c, b)`
+    expect(raw('a\\mp b-c')).toEqual([
+      'Negate',
+      ['PlusMinus', ['Add', ['Negate', 'a'], 'c'], 'b'],
+    ]);
+    expect(ce.parse('3\\mp 2-1', branches).evaluate().json).toEqual([
+      'Tuple',
+      4,
+      0,
+    ]);
+    const value = (latex: string, options: object = branches) =>
+      ce.parse(latex, options).evaluate().json;
+    expect(value('3\\pm 2+1')).toEqual(['Tuple', 2, 6]);
+    expect(value('3\\pm 2-1')).toEqual(['Tuple', 0, 4]);
+    expect(value('\\pm 2+1')).toEqual(['Tuple', -1, 3]);
+    expect(value('3 +- 2 + 1', { ...branches, strict: false })).toEqual([
+      'Tuple',
+      2,
+      6,
+    ]);
+    expect(value('y=\\pm\\sqrt{x}+1')).toEqual([
+      'Equal',
+      'y',
+      [
+        'Tuple',
+        ['Add', ['Negate', ['Sqrt', 'x']], 1],
+        ['Add', ['Sqrt', 'x'], 1],
+      ],
+    ]);
+    // A product is a sum operand of its own: the term is not moved.
+    expect(raw('2\\cdot\\pm 3+1')).toEqual([
+      'Add',
+      ['Multiply', 2, ['PlusMinus', 0, 3]],
+      1,
+    ]);
+  });
+
+  test('the default reading is unchanged', () => {
+    expect(raw('3\\pm 2', {})).toEqual(['Measurement', 3, 2]);
+    expect(raw('3\\pm 2', { plusMinus: 'measurement' })).toEqual([
+      'Measurement',
+      3,
+      2,
+    ]);
+    expect(raw('a\\mp b', {})).toEqual(['MinusPlus', 'a', 'b']);
+  });
+
+  test('a prefix ± is not ambiguous-sign in the lenient grammar', () => {
+    const codes = (options: object) =>
+      (
+        ce.parse('x = \\pm 1', {
+          strict: false,
+          diagnostics: true,
+          ...options,
+        }).parseDiagnostics ?? []
+      ).map((d) => d.code);
+    expect(codes({})).toContain('ambiguous-sign');
+    expect(codes(branches)).not.toContain('ambiguous-sign');
+  });
+
+  test('PlusMinus is written with \\pm and reads back with the option', () => {
+    for (const json of [
+      ['PlusMinus', 'a', 'b'],
+      ['PlusMinus', 'a', ['Add', 'b', 'c']],
+      ['Add', 'c', ['PlusMinus', 'a', 'b']],
+      ['Multiply', 2, ['PlusMinus', 'a', 'b']],
+      ['PlusMinus', ['PlusMinus', 'a', 'b'], 'c'],
+      ['PlusMinus', 5, -3],
+      ['PlusMinus', 'a', ['Negate', 'b']],
+    ]) {
+      const latex = ce.box(json, { form: 'raw' }).latex;
+      expect(latex).toContain('\\pm');
+      expect(ce.parse(latex, branches).isSame(ce.box(json))).toBe(true);
+      // The canonical form reads back too.
+      const canonical = ce.box(json);
+      expect(ce.parse(canonical.latex, branches).isSame(canonical)).toBe(true);
+    }
+    expect(
+      ce.box(['PlusMinus', 'a', ['Add', 'b', 'c']], { form: 'raw' }).latex
+    ).toBe('a\\pm(b+c)');
+  });
+});
+
 describe('Measurement — error-aware display rounding', () => {
   // Default (`digits: 'auto'`): round the error to 2 significant figures, then
   // round the nominal to the error's least-significant displayed decimal place
@@ -717,17 +920,29 @@ describe('`.abs()` on a Negate head — |−x| = |x|, not −x', () => {
     expect(ce.box(['Abs', ['Tuple', 1, 2]]).abs().toString()).toBe('|(1, 2)|');
   });
 
-  test('a `PlusMinus` error term is normalized (the reachable witness)', () => {
-    // `PlusMinus`/`Measurement` canonicalization calls `.abs()` on the error
-    // term, so the defect surfaced as a stored NEGATIVE uncertainty.
+  test('a `Measurement` error term is normalized (the reachable witness)', () => {
+    // `Measurement` canonicalization calls `.abs()` on the error term, so the
+    // defect surfaced as a stored NEGATIVE uncertainty.
+    const ce = new ComputeEngine();
+    ce.declare('e', 'real');
+    expect(ce.box(['Measurement', 5, ['Negate', 'e']]).toString()).toBe(
+      '5 ± |e|'
+    );
+  });
+
+  test('`PlusMinus` keeps its second operand as written', () => {
+    // `PlusMinus(p, q)` is the tuple `(p - q, p + q)` for every `q`.
     const ce = new ComputeEngine();
     ce.declare('e', 'real');
     expect(ce.box(['PlusMinus', 5, ['Negate', 'e']]).toString()).toBe(
-      'PlusMinus(5, |e|)'
+      'PlusMinus(5, -e)'
     );
-    // A numeric negative was always normalized — the literal path never
-    // reaches the short-circuit — which is why this survived.
-    expect(ce.box(['PlusMinus', 5, -3]).toString()).toBe('PlusMinus(5, 3)');
+    expect(ce.box(['PlusMinus', 5, -3]).toString()).toBe('PlusMinus(5, -3)');
+    expect(ce.box(['PlusMinus', 5, -3]).evaluate().json).toEqual([
+      'Tuple',
+      8,
+      2,
+    ]);
   });
 });
 

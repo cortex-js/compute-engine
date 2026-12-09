@@ -244,6 +244,26 @@ function incompleteAtZeroParameter(
 }
 
 /**
+ * The value of `EllipticPi` at the characteristic `n = 0`: the integral of
+ * the first kind, `Π(0; φ|m) = F(φ|m)` and `Π(0|m) = K(m)` (DLMF 19.6.1),
+ * evaluated, so that its own special values apply (`F(φ|0) = φ`,
+ * `K(0) = π/2`). Returns `undefined` when `n` is not 0. A float `0.0`
+ * evaluates the integral numerically, as the float operand would have made
+ * `EllipticPi` do.
+ */
+function atZeroCharacteristic(
+  n: Expression,
+  head: 'EllipticF' | 'EllipticK',
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | undefined {
+  if (!isNumber(n) || n.isComplex || !n.isSame(0)) return undefined;
+  return n.engine.function(head, [...ops]).evaluate({
+    numericApproximation: numericApproximation || !n.isExact,
+  });
+}
+
+/**
  * What a head whose limits at infinity depend on its other parameters does
  * when an operand is infinite (`Hypergeometric2F1`, `Hypergeometric1F1`,
  * `AppellF1`, `PolyLog`, the incomplete elliptic integrals and
@@ -832,6 +852,14 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           // Π(n; 0|m) = 0 exactly
           if (isNumber(phi) && !phi.isComplex && phi.isSame(0))
             return engine.Zero;
+          // Π(0; φ|m) = F(φ|m) (DLMF 19.6.1)
+          const atZero = atZeroCharacteristic(
+            n,
+            'EllipticF',
+            [phi, m],
+            !!numericApproximation
+          );
+          if (atZero !== undefined) return atZero;
           const held = symbolicAtInfinity(ops);
           if (held !== undefined) return held ?? undefined;
           return shouldNumericize(numericApproximation, n, phi, m)
@@ -844,6 +872,14 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
               )
             : undefined;
         }
+        // Π(0|m) = K(m) (DLMF 19.6.1)
+        const atZero = atZeroCharacteristic(
+          ops[0],
+          'EllipticK',
+          [ops[1]],
+          !!numericApproximation
+        );
+        if (atZero !== undefined) return atZero;
         const held = symbolicAtInfinity(ops);
         if (held !== undefined) return held ?? undefined;
         return shouldNumericize(numericApproximation, ...ops)

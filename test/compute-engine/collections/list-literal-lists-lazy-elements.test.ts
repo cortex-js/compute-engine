@@ -226,7 +226,9 @@ describe('the asynchronous route lists each finite lazy element', () => {
     ]);
   });
 
-  test('an element that holds an asynchronous-only operator stays lazy', async () => {
+  // The final result of `evaluateAsync()` lists the view with its elements
+  // awaited (CE-111.4, T1).
+  test('an element that holds an asynchronous-only operator is listed when awaited', async () => {
     const ce = new ComputeEngine();
     ce.declare('AsyncOnly', {
       signature: '(number) -> number',
@@ -236,7 +238,7 @@ describe('the asynchronous route lists each finite lazy element', () => {
     const value = await ce
       .box(['List', ['Map', ['Function', ['AsyncOnly', 'x'], 'x'], 'xs']])
       .evaluateAsync();
-    expect(value.op1.operator).toBe('Map');
+    expect(value.toString()).toBe('[[6,7]]');
   });
 
   // The callback of the view is the NAME of an asynchronous-only operator,
@@ -244,8 +246,10 @@ describe('the asynchronous route lists each finite lazy element', () => {
   // iterator of the view gives `AsyncOnly(1)`, `AsyncOnly(2)` unevaluated,
   // so a listing would hold these applications unevaluated. Before, the
   // check found the applications in the view only, not the names, and the
-  // literal was `[[AsyncOnly(1), AsyncOnly(2)]]` on both routes.
-  test('a view whose callback names an asynchronous-only operator stays lazy', async () => {
+  // literal was `[[AsyncOnly(1), AsyncOnly(2)]]` on both routes. The final
+  // result of `evaluateAsync()` lists the view with its elements awaited
+  // (CE-111.4, T1).
+  test('a view whose callback names an asynchronous-only operator stays lazy on the synchronous route', async () => {
     const ce = new ComputeEngine();
     ce.declare('AsyncOnly', {
       signature: '(number) -> number',
@@ -256,7 +260,7 @@ describe('the asynchronous route lists each finite lazy element', () => {
       const literal = ce.box(['List', ['Map', callback, ['List', 1, 2]]]);
       expect(literal.evaluate().op1.operator).toBe('Map');
       const value = await literal.evaluateAsync();
-      expect(value.op1.operator).toBe('Map');
+      expect(value.toString()).toBe('[[6,7]]');
     }
   });
 });

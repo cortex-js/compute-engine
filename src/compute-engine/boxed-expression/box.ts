@@ -2657,6 +2657,25 @@ export function threadableGate(
 }
 
 /**
+ * The `threadable` gate of an application of the operator definition
+ * `opDef` (`threadableGate()`). An operator with an `evaluate` handler maps
+ * the positions of its handler plan (`handlerBroadcastPlan()`), which also
+ * reads an overload set that `addSignature` made: the plan of
+ * `opDef.signature.type` alone does not, since a bare overload set can be
+ * the clauses of a user function, which take a list whole.
+ */
+function operatorThreadableGate(opDef: BoxedOperatorDefinition): Threadable {
+  const handlerPlan = handlerBroadcastPlan(opDef);
+  if (handlerPlan !== undefined)
+    return (i: number) => handlerPlan.at(i).declared === true;
+  return threadableGate(
+    opDef.signature.type,
+    opDef._mapsEveryOperand === true,
+    handlerPlan !== undefined
+  );
+}
+
+/**
  * The types to annotate an inline callback literal's parameters with, given
  * the type DECLARED for the slot the literal occupies — or `undefined` when
  * the slot is not a concrete arrow type and carries no information.
@@ -3765,11 +3784,7 @@ function declinedCallOperands(
       ops,
       opDef._validationSignature ?? opDef.signature.type,
       false,
-      threadableGate(
-        opDef.signature.type,
-        opDef._mapsEveryOperand === true,
-        handlerBroadcastPlan(opDef) !== undefined
-      ),
+      operatorThreadableGate(opDef),
       undefined,
       {
         resolutionOut,
@@ -5528,11 +5543,7 @@ function applyOperatorDefinition(
             opDef.lazy,
             // Declared-`broadcastable<T>` slots are threadable by declaration,
             // per position — see the value-definition site above.
-            threadableGate(
-              opDef.signature.type,
-              opDef._mapsEveryOperand === true,
-              handlerBroadcastPlan(opDef) !== undefined
-            ),
+            operatorThreadableGate(opDef),
             undefined,
             {
               resolutionOut: lazyResolutionOut,
@@ -5718,11 +5729,7 @@ function applyOperatorDefinition(
             result.ops,
             opDef.signature.type,
             opDef.lazy,
-            threadableGate(
-              opDef.signature.type,
-              opDef._mapsEveryOperand === true,
-              handlerBroadcastPlan(opDef) !== undefined
-            ),
+            operatorThreadableGate(opDef),
             (i) => opDef.stripsMissingAt(i),
             {
               resolutionOut: seamResolution,
@@ -5871,11 +5878,7 @@ function applyOperatorDefinition(
         opDef.lazy,
         // Declared-`broadcastable<T>` slots are threadable by declaration, per
         // position — see the value-definition site above.
-        threadableGate(
-          opDef.signature.type,
-          opDef._mapsEveryOperand === true,
-          handlerBroadcastPlan(opDef) !== undefined
-        ),
+        operatorThreadableGate(opDef),
         // Strip-before-validate (§3.B): a `propagate`/`handle` operator admits
         // an absent (`Missing`) or possibly-absent (`T | missing`) operand in a
         // stripped position; the runtime gate carries the absence. A function

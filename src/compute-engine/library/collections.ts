@@ -5,6 +5,7 @@ import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
   hasAsyncOnlyApplication,
+  walksAsynchronously,
 } from '../boxed-expression/async-only-descendants.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
 import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
@@ -32,6 +33,7 @@ import {
 import {
   isThenable,
   CancellationError,
+  chargeAllocation,
   checkAllocation,
   checkDeadline,
   run,
@@ -201,7 +203,20 @@ import {
   withBroadcastFrame,
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
-import { refusedLiteralArgumentError } from '../boxed-expression/boxed-function.js';
+import {
+  atSteps,
+  awaitsAsyncOnlyOperators,
+  eachSteps,
+  facetsApplyAsyncOnlyOperator,
+  positionalViewWalks,
+  refusedLiteralArgumentError,
+} from '../boxed-expression/boxed-function.js';
+import {
+  pullElement,
+  steppedCall,
+  steppedWalk,
+  type ElementSteps,
+} from '../boxed-expression/element-steps.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
   isIndexReadTuple,
@@ -756,12 +771,14 @@ export function innerRun(
  *
  * Only `at` and `iterator` differ — every geometric facet (`count`,
  * `isFinite`, `isEmpty`, `isEnumerable`) counts windows, not characters, and is
- * identical either way. The base handlers build each window as a `List`, so the
- * wrapper unpacks that `List` and rejoins it; the double pass is negligible
- * beside the source walk that produced it. For the same reason the wrapper
- * calls `getParams` a second time (the base handler already called it once):
- * extracting the geometry is a couple of operand reads, while the base `at`
- * just walked `size` elements of the source to build the window.
+ * identical either way. Each window is built as a `List` (`windowCells`,
+ * `windowedAtSteps`), and over a string the `List` is unpacked and rejoined;
+ * the double pass is negligible beside the source walk that produced it.
+ *
+ * On the asynchronous route, a view whose source can apply an operator that
+ * has only an `evaluateAsync` handler gives its windows from the walk and
+ * the read by position of its source (`positionalViewWalks()`, which reads
+ * a size and a step that are literal integers only).
  */
 export function stringAwareWindowedCollectionOps(
   getParams: (collection: Expression) => WindowedParams | undefined
@@ -772,38 +789,201 @@ export function stringAwareWindowedCollectionOps(
   // `p.src` is the RAW operand, so it may be a symbol holding a string or a
   // string-valued application rather than a `BoxedString`; see
   // `resolveTextSource`.
-  const sourceString = (expr: Expression): Expression | undefined => {
-    const p = getParams(expr);
-    if (p === undefined) return undefined;
+  const sourceString = (p: WindowedParams): Expression | undefined => {
     const src = resolveTextSource(p.src);
     return isString(src) ? src : undefined;
   };
+  const cells = (expr: Expression, route: CallbackRoute): ElementSteps => {
+    const p = getParams(expr);
+    if (p === undefined) return noSteps();
+    const windows = windowedCells(p, expr.engine, route);
+    const src = sourceString(p);
+    if (src === undefined) return windows;
+    const ce = expr.engine;
+    return steppedWalk(
+      windows,
+      (fn) => fn(),
+      (w) => innerRun(ce, src, [...w.each()] as Expression[])
+    );
+  };
+  const atCell = function* (
+    expr: Expression,
+    index: number | string,
+    route: CallbackRoute
+  ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+    if (typeof index !== 'number' || index < 1) return undefined;
+    const p = getParams(expr);
+    if (p === undefined) return undefined;
+    const window = yield* windowedAtSteps(p, index, expr.engine, route);
+    const src = window === undefined ? undefined : sourceString(p);
+    if (src === undefined) return window;
+    return innerRun(expr.engine, src, [...window!.each()] as Expression[]);
+  };
   return {
     ...base,
-    at: (expr, index) => {
-      const window = base.at?.(expr, index);
-      const src = window === undefined ? undefined : sourceString(expr);
-      if (src === undefined) return window;
-      return innerRun(expr.engine, src, [...window!.each()] as Expression[]);
-    },
-    iterator: (expr) => {
-      const it = base.iterator?.(expr);
-      if (it === undefined) return undefined;
-      const src = sourceString(expr);
-      if (src === undefined) return it;
-      const ce = expr.engine;
-      return {
-        next: () => {
-          const r = it.next();
-          if (r.done || r.value === undefined) return r;
-          return {
-            value: innerRun(ce, src, [...r.value.each()] as Expression[]),
-            done: false,
-          };
-        },
-      };
-    },
+    at: (expr, index) => runUnyielding(atCell(expr, index, undefined)),
+    iterator: (expr) =>
+      getParams(expr) === undefined
+        ? undefined
+        : (cells(expr, undefined) as Iterator<Expression, undefined>),
+    walkSteps: (expr, route) =>
+      positionalViewWalks(expr) && getParams(expr) !== undefined
+        ? cells(expr, route)
+        : undefined,
+    atSteps: (expr, index, route) =>
+      positionalViewWalks(expr) && getParams(expr) !== undefined
+        ? atCell(expr, index, route)
+        : undefined,
   };
+}
+
+/**
+ * The windows of the geometry `p` (see `windowedCollectionOps()`), each a
+ * `List`, on `route` (see `CallbackRoute`): the synchronous iterator, and
+ * the asynchronous walk (the `walkSteps` handler), where the source is read
+ * with its own walk (`eachSteps`), closed when the walk ends.
+ */
+function windowedCells(
+  p: WindowedParams,
+  ce: ComputeEngine,
+  route: CallbackRoute
+): ElementSteps {
+  const { src, size, step, keepPartial } = p;
+  // The synchronous iterator opens its source when it is made. The walk
+  // opens it at its first step, so that a walk closed before its first
+  // step leaves no source open (rule 6 of the spec).
+  const syncSource = route === undefined ? src.each() : undefined;
+  return (function* () {
+    const source: ElementSteps = syncSource ?? eachSteps(src, route);
+    // On the synchronous route, the source is read directly: a generator
+    // for each read made a drain of `Partition` 8% slower.
+    let ended = false;
+    try {
+      const buffer: Expression[] = [];
+      let skip = 0; // leading source elements still to discard (when step > size)
+      for (;;) {
+        // Discard elements skipped between windows (only when step > size).
+        while (skip > 0) {
+          const r =
+            syncSource !== undefined
+              ? (syncSource.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (r.done) {
+            ended = true;
+            return undefined;
+          }
+          skip -= 1;
+        }
+        // Fill the buffer up to a full window.
+        while (buffer.length < size) {
+          const r =
+            syncSource !== undefined
+              ? (syncSource.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (r.done) {
+            ended = true;
+            // Trailing partial: only the chunk form keeps it (step === size,
+            // so any buffered elements are un-emitted).
+            if (keepPartial && buffer.length > 0)
+              yield ce.function('List', buffer.splice(0, buffer.length));
+            return undefined;
+          }
+          buffer.push(r.value);
+        }
+        // Emit a complete window (a copy of the buffered elements).
+        const window = buffer.slice(0, size);
+        if (step < size)
+          buffer.splice(0, step); // retain the overlap
+        else {
+          buffer.length = 0;
+          skip = step - size;
+        }
+        yield ce.function('List', window);
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined && !ended) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The window at the 1-based position `index` of the geometry `p` (see
+ * `windowedCollectionOps()`), a `List`, on `route` (see `CallbackRoute`):
+ * the `at` handler on the synchronous route, and the `atSteps` handler on
+ * the asynchronous route, where the source is read with its own read by
+ * position (`atSteps`) or its own walk (`eachSteps`).
+ */
+function* windowedAtSteps(
+  p: WindowedParams,
+  index: number,
+  ce: ComputeEngine,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  const { src, size, step, keepPartial } = p;
+  const n = smallCount(src);
+  const start = (index - 1) * step + 1;
+  const end = start + size - 1;
+  if (n === undefined) {
+    // The count of the source is not known (`FlatMap([1, 2, 3], x ↦
+    // [x, x])`), or it is a `bigint` (`Permutations(Range(1, 25))`).
+    // The view claims to be enumerable, and `Take`, `Drop` and `Rest`
+    // read it by position, so a window at a positive position must be
+    // given also with no count: when this returned `undefined`,
+    // `Take(Partition(FlatMap(…), 2), 1)` was `[]`.
+    //
+    // The source is read with ONE walk: the first `start − 1` elements
+    // are skipped, and the next `size` elements are the window. A read
+    // of each element by position is a walk from the start for such a
+    // source, so `First(Partition(Permutations(Range(1, 25)), 10000))`
+    // took 78 s. A walk that ends before the start means that the
+    // window is past the end.
+    if (!Number.isSafeInteger(end)) return undefined;
+    if (src.isIndexedCollection !== true) return undefined;
+    const iter: ElementSteps =
+      route === undefined ? src.each() : eachSteps(src, route);
+    const next = function* (): Generator<
+      PromiseLike<unknown>,
+      IteratorResult<Expression, undefined>,
+      unknown
+    > {
+      return route === undefined
+        ? (iter.next() as IteratorResult<Expression, undefined>)
+        : yield* pullElement(iter);
+    };
+    try {
+      for (let j = 1; j < start; j++)
+        if ((yield* next()).done === true) return undefined;
+      const items: Expression[] = [];
+      for (let j = start; j <= end; j++) {
+        const step = yield* next();
+        if (step.done === true) {
+          // An incomplete window is kept only by the chunk form, as its
+          // trailing partial chunk.
+          if (j === start || !keepPartial) return undefined;
+          break;
+        }
+        items.push(step.value);
+      }
+      return ce.function('List', items);
+    } finally {
+      iter.return?.(undefined);
+    }
+  }
+  let last = end;
+  if (Number.isFinite(n)) {
+    if (keepPartial) {
+      if (start > n) return undefined; // past the last (partial) chunk
+      if (last > n) last = n; // clamp the trailing partial chunk
+    } else if (end > n) return undefined; // incomplete window: out of range
+  }
+  const items: Expression[] = [];
+  for (let j = start; j <= last; j++) {
+    const el = route === undefined ? src.at(j) : yield* atSteps(src, j, route);
+    if (el === undefined) return undefined; // non-indexed source
+    items.push(el);
+  }
+  return ce.function('List', items);
 }
 
 /**
@@ -1644,10 +1824,18 @@ function refusingUnindexedSource(
 ): CollectionHandlers {
   const { iterator, count, isEmpty, isFinite, isEnumerable, at, indexWhere } =
     handlers;
-  const { contains, subsetOf } = handlers;
+  const { contains, subsetOf, walkSteps, atSteps } = handlers;
   return {
     ...handlers,
     iterator: (expr) => (hasSource(expr) ? undefined : iterator(expr)),
+    ...(walkSteps && {
+      walkSteps: (expr, route) =>
+        hasSource(expr) ? undefined : walkSteps(expr, route),
+    }),
+    ...(atSteps && {
+      atSteps: (expr, index, route) =>
+        hasSource(expr) ? undefined : atSteps(expr, index, route),
+    }),
     count: (expr) => (hasSource(expr) ? undefined : count(expr)),
     ...(isEmpty && {
       isEmpty: (expr) => (hasSource(expr) ? undefined : isEmpty(expr)),
@@ -4125,19 +4313,68 @@ function iterateArgs(
  * `{Iterate, 1}`; `Iterate((k: integer) ↦ k, 2.5)` starts with the error
  * with the frame `{Iterate, 2}`.
  */
-function iterateStep(
+function* iterateStep(
   expr: Expression,
-  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  f: (
+    xs: ReadonlyArray<Expression>,
+    options?: ApplyOptions
+  ) => Expression | undefined,
   n: number,
-  acc: Expression
-): Expression {
+  acc: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
   if (!isFunction(expr)) return acc;
   const args = iterateArgs(expr.engine, expr.op1, n, acc);
   return (
-    callbackValue(f(args), args, 'Iterate', (k) =>
+    callbackValue(yield* applyCallback(f, args, route), args, 'Iterate', (k) =>
       k === args.length && n === 1 && expr.nops >= 2 ? 2 : 1
     ) ?? absenceMarker(expr.engine, expr)
   );
+}
+
+/**
+ * The elements of the `Iterate` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the function is awaited by the driver of the walk (see
+ * `iterateStep`).
+ */
+function iterateCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op1);
+  if (!f) return noSteps();
+  return (function* () {
+    let acc = expr.op2 ?? expr.engine.Nothing;
+    for (let n = 1; ; n++) {
+      acc = yield* iterateStep(expr, f, n, acc, route);
+      yield acc;
+    }
+  })();
+}
+
+/**
+ * The element of the `Iterate` `expr` at the 1-based position `index`, on
+ * `route` (see `CallbackRoute`): the `at` handler on the synchronous route,
+ * and the `atSteps` handler on the asynchronous route, where the function
+ * is awaited by the driver.
+ */
+function* iterateAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const f = applicable(expr.op1);
+  if (!f) return undefined;
+  // Element k is `f(k, element(k-1))`, with `element(0)` the initial
+  // value — the contract the head comment and the iterator state. The
+  // loop used to stop one step early, so `at(1)` handed back the INITIAL
+  // value and every `at`-served route (`Take`, indexing,
+  // materialization) was shifted one element against `each()`.
+  let acc = expr.op2 ?? expr.engine.Nothing;
+  for (let i = 1; i <= index; i++)
+    acc = yield* iterateStep(expr, f, i, acc, route);
+  return acc;
 }
 
 /**
@@ -4470,7 +4707,9 @@ function walkOfListedSource(
  * chain has at most that many levels, and a loop pays one copy of the list
  * for each `MAX_REBUILD_VIEW_DEPTH` turns. One view over a large source
  * stays lazy, and so does a chain over a source that is not a `List` and has
- * more than `maxCollectionSize` elements (a long `Range`).
+ * more than `maxCollectionSize` elements (a long `Range`). The evaluation of
+ * `ReplaceAt` changes a chain of writes over a long range of integers into
+ * one `Join` (`writesOverRangeAsJoin()`).
  */
 function eagerElementsOf(xs: Expression): Expression[] | undefined {
   const size = xs.count;
@@ -4563,6 +4802,176 @@ function elementsOfWritesOverList(
     elements[position - 1] = views[i].op3;
   }
   return elements;
+}
+
+/**
+ * A part of the elements of a collection, for
+ * {@link writesOverRangeAsJoin}: a list of elements, or `count` integers of a
+ * range from `lo` by `step`.
+ */
+type WrittenSpan =
+  { elements: Expression[] } | { lo: number; step: number; count: number };
+
+/**
+ * The number of elements of a range that a write lists: the block of this
+ * size, aligned on the start of the range, that holds the written position.
+ */
+const RANGE_WRITE_BLOCK = 64;
+
+/**
+ * The value of `xs`, a chain of {@link MAX_REBUILD_VIEW_DEPTH} `ReplaceAt`
+ * views over a `Range` of integers, or over a `Join` of such ranges and of
+ * lists, as one `Join` of ranges and lists, or `undefined` for another `xs`.
+ *
+ * {@link eagerElementsOf} does not list such a chain when it has more than
+ * `maxCollectionSize` elements, because the elements of a range are not in
+ * memory (`1..10^9`). A loop that writes the elements of a variable that
+ * holds a long range then made one view for each write, and a read of an
+ * element went through every view by recursion: after some thousands of
+ * writes it exceeded the JavaScript call stack. Here each write lists only
+ * the block of {@link RANGE_WRITE_BLOCK} elements of the range that holds
+ * its position, and the other elements stay ranges. The next writes make
+ * views over the `Join`, and at the same depth they go into a new `Join`, so
+ * the chain has at most `MAX_REBUILD_VIEW_DEPTH` levels. The lists hold
+ * `RANGE_WRITE_BLOCK` elements for each write at most, and adjacent lists
+ * are one list.
+ */
+function writesOverRangeAsJoin(xs: Expression): Expression | undefined {
+  const n = xs.count;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n)) return undefined;
+  const chain = rebuildViewChain(xs);
+  if (chain.depth < MAX_REBUILD_VIEW_DEPTH) return undefined;
+  const spans = spansOfRangeSource(chain.source);
+  if (spans === undefined) return undefined;
+  let total = 0;
+  for (const span of spans)
+    total += 'elements' in span ? span.elements.length : span.count;
+  if (total !== n) return undefined;
+  const views: (Expression & FunctionInterface)[] = [];
+  for (
+    let node = xs;
+    node !== chain.source;
+    node = views[views.length - 1].op1
+  ) {
+    if (!isFunction(node, 'ReplaceAt') || !isRebuildView(node))
+      return undefined;
+    views.push(node);
+  }
+  for (let i = views.length - 1; i >= 0; i--) {
+    const position = targetPositionOf(views[i], n);
+    if (position === undefined) return undefined;
+    writeInSpans(xs.engine, spans, position, views[i].op3);
+  }
+  const ce = xs.engine;
+  const parts: Expression[] = [];
+  for (const span of spans) {
+    const last = parts[parts.length - 1];
+    if ('elements' in span) {
+      // Adjacent lists are one list.
+      if (last !== undefined && isFunction(last, 'List'))
+        parts[parts.length - 1] = ce.function('List', [
+          ...last.ops,
+          ...span.elements,
+        ]);
+      else parts.push(ce.function('List', span.elements));
+      continue;
+    }
+    const hi = span.lo + (span.count - 1) * span.step;
+    parts.push(
+      ce.function(
+        'Range',
+        span.step === 1
+          ? [ce.number(span.lo), ce.number(hi)]
+          : [ce.number(span.lo), ce.number(hi), ce.number(span.step)]
+      )
+    );
+  }
+  return parts.length === 1 ? parts[0] : ce.function('Join', parts);
+}
+
+/**
+ * The spans of `source` for {@link writesOverRangeAsJoin}: one span for a
+ * `Range` whose bounds and step are safe integers, one span for each operand
+ * of a `Join` of such ranges and of lists, and `undefined` for another
+ * source.
+ */
+function spansOfRangeSource(source: Expression): WrittenSpan[] | undefined {
+  const rangeSpan = (r: Expression): WrittenSpan | undefined => {
+    if (!isFunction(r, 'Range') || !isLibraryOperator(r, 'Range'))
+      return undefined;
+    const bounds = r.ops.map((op) =>
+      isNumber(op) && op.isInteger === true ? op.re : NaN
+    );
+    if (bounds.length < 2 || bounds.length > 3) return undefined;
+    if (!bounds.every((b) => Number.isSafeInteger(b))) return undefined;
+    // Without a step, `Range(20000, 1)` counts down (`range()`).
+    const step = range(r)[2];
+    const count = r.count;
+    if (step === 0 || typeof count !== 'number') return undefined;
+    if (!Number.isSafeInteger(bounds[0] + (count - 1) * step)) return undefined;
+    return { lo: bounds[0], step, count };
+  };
+  if (isFunction(source, 'Range')) {
+    const span = rangeSpan(source);
+    return span && [span];
+  }
+  if (!isFunction(source, 'Join') || !isLibraryOperator(source, 'Join'))
+    return undefined;
+  const spans: WrittenSpan[] = [];
+  for (const op of source.ops) {
+    if (isFunction(op, 'List')) {
+      spans.push({ elements: [...op.ops] });
+      continue;
+    }
+    const span = rangeSpan(op);
+    if (span === undefined) return undefined;
+    spans.push(span);
+  }
+  return spans;
+}
+
+/**
+ * Store `value` at the 1-based `position` of the elements that `spans`
+ * hold, in place. A position in a range lists the block of
+ * {@link RANGE_WRITE_BLOCK} elements of the range that holds it, between
+ * the ranges of the elements before and after the block.
+ */
+function writeInSpans(
+  ce: ComputeEngine,
+  spans: WrittenSpan[],
+  position: number,
+  value: Expression
+): void {
+  let offset = position - 1;
+  for (let j = 0; j < spans.length; j++) {
+    const span = spans[j];
+    const size = 'elements' in span ? span.elements.length : span.count;
+    if (offset >= size) {
+      offset -= size;
+      continue;
+    }
+    if ('elements' in span) {
+      span.elements[offset] = value;
+      return;
+    }
+    const start = offset - (offset % RANGE_WRITE_BLOCK);
+    const end = Math.min(start + RANGE_WRITE_BLOCK, span.count);
+    const elements: Expression[] = [];
+    for (let k = start; k < end; k++)
+      elements.push(ce.number(span.lo + k * span.step));
+    elements[offset - start] = value;
+    const parts: WrittenSpan[] = [];
+    if (start > 0) parts.push({ lo: span.lo, step: span.step, count: start });
+    parts.push({ elements });
+    if (end < span.count)
+      parts.push({
+        lo: span.lo + end * span.step,
+        step: span.step,
+        count: span.count - end,
+      });
+    spans.splice(j, 1, ...parts);
+    return;
+  }
 }
 
 /**
@@ -12523,36 +12932,44 @@ const reduceEvaluate = <R>(
           // A walk that met an inner collection that it cannot walk misses
           // elements (see `MeasuredWalk`), and its fold is not the fold of
           // the collection: the fold stays unevaluated.
-          const walk = new MeasuredWalk(() => collection.each());
-          for (const item of walk) {
-            empty = false;
-            if (first && hasInitial) {
-              // The seed takes the same reading as an element: an underflowed
-              // seed (`10^-400`) is NaN, so that the exact fold recovers it.
-              const { value, re } = machineStep(ce, initial!, yield* seed());
-              noteValue(re);
-              accumulator = Number.isFinite(re) ? re : value;
+          const walk = new ReaderWalk(collection, route);
+          try {
+            for (;;) {
+              const pulled =
+                route === undefined ? walk.nextSync() : yield* walk.next();
+              if (pulled.done) break;
+              const item = pulled.value;
+              empty = false;
+              if (first && hasInitial) {
+                // The seed takes the same reading as an element: an underflowed
+                // seed (`10^-400`) is NaN, so that the exact fold recovers it.
+                const { value, re } = machineStep(ce, initial!, yield* seed());
+                noteValue(re);
+                accumulator = Number.isFinite(re) ? re : value;
+              }
+              if (first && !hasInitial) {
+                const { value, re } = machineStep(ce, item);
+                noteValue(re);
+                accumulator = Number.isFinite(re) ? re : value;
+              } else if (typeof accumulator === 'number') {
+                const { value, re } = machineStep(ce, item);
+                noteValue(re);
+                const next: unknown = Number.isFinite(re)
+                  ? compiled.run!(accumulator, re)
+                  : undefined;
+                accumulator =
+                  typeof next === 'number' && Number.isFinite(next)
+                    ? next
+                    : yield* stepInterp(ce.number(accumulator), value);
+              } else {
+                noteValue(item);
+                accumulator = yield* stepInterp(accumulator, item);
+              }
+              first = false;
+              yield;
             }
-            if (first && !hasInitial) {
-              const { value, re } = machineStep(ce, item);
-              noteValue(re);
-              accumulator = Number.isFinite(re) ? re : value;
-            } else if (typeof accumulator === 'number') {
-              const { value, re } = machineStep(ce, item);
-              noteValue(re);
-              const next: unknown = Number.isFinite(re)
-                ? compiled.run!(accumulator, re)
-                : undefined;
-              accumulator =
-                typeof next === 'number' && Number.isFinite(next)
-                  ? next
-                  : yield* stepInterp(ce.number(accumulator), value);
-            } else {
-              noteValue(item);
-              accumulator = yield* stepInterp(accumulator, item);
-            }
-            first = false;
-            yield;
+          } finally {
+            walk.close();
           }
           if (walk.missedElements) return undefined;
           if (enumerationDeclinedAfterWalk(collection, empty ? 0 : 1))
@@ -12597,11 +13014,19 @@ const reduceEvaluate = <R>(
         let acc: Expression | undefined = undefined;
         // See the compiled fold above: a walk that missed elements does not
         // give the fold of the collection.
-        const walk = new MeasuredWalk(() => collection.each());
-        for (const x of walk) {
-          noteValue(x);
-          acc = acc === undefined ? settled(numeric(x)) : yield* step(acc, x);
-          yield acc;
+        const walk = new ReaderWalk(collection, route);
+        try {
+          for (;;) {
+            const pulled =
+              route === undefined ? walk.nextSync() : yield* walk.next();
+            if (pulled.done) break;
+            const x = pulled.value;
+            noteValue(x);
+            acc = acc === undefined ? settled(numeric(x)) : yield* step(acc, x);
+            yield acc;
+          }
+        } finally {
+          walk.close();
         }
         if (walk.missedElements) return undefined;
         if (enumerationDeclinedAfterWalk(collection, acc === undefined ? 0 : 1))
@@ -12623,13 +13048,21 @@ const reduceEvaluate = <R>(
       let walked = 0;
       // See the compiled fold above: a walk that missed elements does not
       // give the fold of the collection.
-      const walk = new MeasuredWalk(() => collection.each());
-      for (const x of walk) {
-        if (acc === undefined) noteValue(initial!);
-        noteValue(x);
-        acc = yield* step(acc ?? (yield* seed()), x);
-        walked += 1;
-        yield acc;
+      const walk = new ReaderWalk(collection, route);
+      try {
+        for (;;) {
+          const pulled =
+            route === undefined ? walk.nextSync() : yield* walk.next();
+          if (pulled.done) break;
+          const x = pulled.value;
+          if (acc === undefined) noteValue(initial!);
+          noteValue(x);
+          acc = yield* step(acc ?? (yield* seed()), x);
+          walked += 1;
+          yield acc;
+        }
+      } finally {
+        walk.close();
       }
       if (walk.missedElements) return undefined;
       if (enumerationDeclinedAfterWalk(collection, walked)) return undefined;
@@ -12637,6 +13070,200 @@ const reduceEvaluate = <R>(
     })()
   );
 };
+
+/**
+ * The elements of the `Join` or `ListJoin` `expr`, in the order of its
+ * operands, before a set-kind result deduplicates them or a keyed result
+ * merges them, on `route` (see `CallbackRoute`): the concatenation of the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where each operand is read with its own walk (`eachSteps`),
+ * opened at the first step of the walk and closed when it ends.
+ */
+function joinCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  if (route === undefined) {
+    // An operand whose value is now one number is one element
+    // (`settledScalarJoinOperand`): its `each()` has no element.
+    const sources = expr.ops.map((op) =>
+      isAtomicJoinOperand(op) ? op : (settledScalarJoinOperand(op) ?? op.each())
+    );
+    return (function* () {
+      for (const source of sources) {
+        // An atomic (tuple) operand contributes exactly one element
+        if (!isIterator(source)) yield source;
+        else
+          for (;;) {
+            const { value, done } = source.next();
+            if (done) break;
+            yield value;
+          }
+      }
+      return undefined;
+    })();
+  }
+  const ops = expr.ops;
+  return (function* () {
+    // Each operand is settled and its walk opened at the first step, as the
+    // synchronous iterator does when it is made: a drawn source in a later
+    // operand is drawn before the callbacks of an earlier operand run.
+    const ones = ops.map((op) =>
+      isAtomicJoinOperand(op) ? op : settledScalarJoinOperand(op)
+    );
+    const sources = ops.map((op, i) =>
+      ones[i] === undefined ? eachSteps(op, route) : undefined
+    );
+    const ended = new Set<ElementSteps>();
+    try {
+      for (let i = 0; i < ops.length; i++) {
+        const source = sources[i];
+        if (source === undefined) {
+          yield ones[i]!;
+          continue;
+        }
+        for (;;) {
+          const r = yield* pullElement(source);
+          if (r.done) break;
+          yield r.value;
+        }
+        ended.add(source);
+      }
+    } finally {
+      for (const source of sources)
+        if (source !== undefined && !ended.has(source))
+          source.return?.(undefined);
+    }
+    return undefined;
+  })();
+}
+
+/**
+ * The element of the `Join` or `ListJoin` `expr` at the 1-based position
+ * `index` (a negative index counts from the end) on `route` (see
+ * `CallbackRoute`): the `at` handler on the synchronous route, and the
+ * `atSteps` handler on the asynchronous route, where each operand is read
+ * with its own read by position (`atSteps`) or its own walk (`eachSteps`).
+ */
+function* joinAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || !isFunction(expr)) return undefined;
+
+  // An operand that the canonical form did not wrap (`2z`, CE-2195) and
+  // whose value is now one number is that value, one element, as in the
+  // `iterator` handler.
+  const settled = new Set<Expression>();
+  const ops = expr.ops.map((op) => {
+    const value = settledScalarJoinOperand(op);
+    if (value === undefined) return op;
+    settled.add(value);
+    return value;
+  });
+  const single = (op: Expression): boolean =>
+    isAtomicJoinOperand(op) || settled.has(op);
+  const countOf = (op: Expression): number | undefined =>
+    single(op) ? 1 : smallCount(op);
+
+  // A set-kind result has to be indexed through the DEDUPLICATED
+  // enumeration, and a keyed one through the MERGED entries, so that
+  // `at`, `each` and `count` agree; the per-operand arithmetic below
+  // counts repeats and would skip past elements. The concatenated
+  // length is computed only if a negative index asks for it (see
+  // `distinctAt`).
+  if (producesMergedView(expr)) {
+    return distinctAt(expr, index, () => {
+      let total = 0;
+      for (const op of ops) {
+        const count = countOf(op);
+        if (count === undefined || !Number.isFinite(count)) return undefined;
+        total += count;
+      }
+      return total;
+    });
+  }
+
+  // A negative index counts from the end of the joined collection
+  if (index < 0) {
+    let total = 0;
+    for (const op of ops) {
+      const count = countOf(op);
+      if (count === undefined || !Number.isFinite(count)) return undefined;
+      total += count;
+    }
+    index = total + index + 1;
+  }
+  if (index < 1) return undefined;
+
+  // Walk the sources, skipping over each one's elements
+  for (const op of ops) {
+    // A count that is a `bigint`, or a `number` that is not a safe integer
+    // (`Range(1, 10^20)`), is larger than every position that `index` can
+    // hold, so the element is in this part. `smallCount()` reads such a
+    // count as not known, and `First(Join(Permutations(Range(1, 25)),
+    // [1]))` was `Missing`.
+    const exact = single(op) ? 1 : op.count;
+    const count =
+      typeof exact === 'bigint' ||
+      (typeof exact === 'number' &&
+        Number.isFinite(exact) &&
+        !Number.isSafeInteger(exact))
+        ? Infinity
+        : exact;
+    if (count === undefined) return undefined;
+    if (index <= count) {
+      if (single(op)) return op;
+      if (op.isIndexedCollection)
+        return route === undefined
+          ? op.at(index)
+          : yield* atSteps(op, index, route);
+      // An application with no collection handlers whose type is a list
+      // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
+      // collection before it is evaluated, but it reads its elements by
+      // position, without evaluation when it can (`at()` in
+      // `boxed-function.ts`).
+      if (op.type.matches('list<any>')) {
+        const element =
+          route === undefined ? op.at(index) : yield* atSteps(op, index, route);
+        if (element !== undefined) return element;
+      }
+      // An operand that is not indexed (a set, a dictionary, or a lazy
+      // view over one) has no positional `at`: a dictionary answers `at`
+      // only for a key. A `ListJoin` is typed as a list, so it reports
+      // itself as indexed whatever its operands hold, and it must read
+      // such an operand by position through the operand's iterator, in
+      // the order `each()` and the `iterator` handler above enumerate it.
+      // The walk stops at the element asked for.
+      if (route === undefined) {
+        let i = 0;
+        for (const x of op.each()) {
+          i += 1;
+          if (i === index) return x;
+        }
+        return undefined;
+      }
+      const walk = eachSteps(op, route);
+      let ended = false;
+      try {
+        for (let i = 1; ; i++) {
+          const r = yield* pullElement(walk);
+          if (r.done) {
+            ended = true;
+            return undefined;
+          }
+          if (i === index) return r.value;
+        }
+      } catch (e) {
+        ended = true;
+        throw e;
+      } finally {
+        if (!ended) walk.return?.(undefined);
+      }
+    }
+    index -= count;
+  }
+  return undefined;
+}
 
 /**
  * The collection handlers of `Join`, shared by `ListJoin` and by no other
@@ -12818,28 +13445,9 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   iterator: (expr) => {
     if (!isFunction(expr))
       return { next: () => ({ value: undefined, done: true }) };
-    // An operand whose value is now one number is one element
-    // (`settledScalarJoinOperand`): its `each()` has no element.
-    const sources = expr.ops.map((op) =>
-      isAtomicJoinOperand(op) ? op : (settledScalarJoinOperand(op) ?? op.each())
-    );
-    let index = 0;
-    const concatenation: Iterator<Expression> = {
-      next: () => {
-        while (true) {
-          if (index >= sources.length) return { value: undefined, done: true };
-          const source = sources[index];
-          if (!isIterator(source)) {
-            // An atomic (tuple) operand contributes exactly one element
-            index += 1;
-            return { value: source, done: false };
-          }
-          const { value, done } = source.next();
-          if (!done) return { value, done: false };
-          index += 1;
-        }
-      },
-    };
+    // The concatenation is shared with the asynchronous route
+    // (`joinCells`).
+    const concatenation = joinCells(expr, undefined) as Iterator<Expression>;
     // A keyed result merges its entries by key (last value wins), and a
     // set-kind one enumerates each element ONCE however often the operands
     // repeat it. A keyed merge cannot stream, so it declines rather than
@@ -12859,100 +13467,22 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
         )
       : concatenation;
   },
-  at: (expr: Expression, index: number | string): undefined | Expression => {
-    if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-
-    // An operand that the canonical form did not wrap (`2z`, CE-2195) and
-    // whose value is now one number is that value, one element, as in the
-    // `iterator` handler.
-    const settled = new Set<Expression>();
-    const ops = expr.ops.map((op) => {
-      const value = settledScalarJoinOperand(op);
-      if (value === undefined) return op;
-      settled.add(value);
-      return value;
-    });
-    const single = (op: Expression): boolean =>
-      isAtomicJoinOperand(op) || settled.has(op);
-    const countOf = (op: Expression): number | undefined =>
-      single(op) ? 1 : smallCount(op);
-
-    // A set-kind result has to be indexed through the DEDUPLICATED
-    // enumeration, and a keyed one through the MERGED entries, so that
-    // `at`, `each` and `count` agree; the per-operand arithmetic below
-    // counts repeats and would skip past elements. The concatenated
-    // length is computed only if a negative index asks for it (see
-    // `distinctAt`).
-    if (producesMergedView(expr)) {
-      return distinctAt(expr, index, () => {
-        let total = 0;
-        for (const op of ops) {
-          const count = countOf(op);
-          if (count === undefined || !Number.isFinite(count)) return undefined;
-          total += count;
-        }
-        return total;
-      });
-    }
-
-    // A negative index counts from the end of the joined collection
-    if (index < 0) {
-      let total = 0;
-      for (const op of ops) {
-        const count = countOf(op);
-        if (count === undefined || !Number.isFinite(count)) return undefined;
-        total += count;
-      }
-      index = total + index + 1;
-    }
-    if (index < 1) return undefined;
-
-    // Walk the sources, skipping over each one's elements
-    for (const op of ops) {
-      // A count that is a `bigint`, or a `number` that is not a safe integer
-      // (`Range(1, 10^20)`), is larger than every position that `index` can
-      // hold, so the element is in this part. `smallCount()` reads such a
-      // count as not known, and `First(Join(Permutations(Range(1, 25)),
-      // [1]))` was `Missing`.
-      const exact = single(op) ? 1 : op.count;
-      const count =
-        typeof exact === 'bigint' ||
-        (typeof exact === 'number' &&
-          Number.isFinite(exact) &&
-          !Number.isSafeInteger(exact))
-          ? Infinity
-          : exact;
-      if (count === undefined) return undefined;
-      if (index <= count) {
-        if (single(op)) return op;
-        if (op.isIndexedCollection) return op.at(index);
-        // An application with no collection handlers whose type is a list
-        // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
-        // collection before it is evaluated, but it reads its elements by
-        // position, without evaluation when it can (`at()` in
-        // `boxed-function.ts`).
-        if (op.type.matches('list<any>')) {
-          const element = op.at(index);
-          if (element !== undefined) return element;
-        }
-        // An operand that is not indexed (a set, a dictionary, or a lazy
-        // view over one) has no positional `at`: a dictionary answers `at`
-        // only for a key. A `ListJoin` is typed as a list, so it reports
-        // itself as indexed whatever its operands hold, and it must read
-        // such an operand by position through the operand's iterator, in
-        // the order `each()` and the `iterator` handler above enumerate it.
-        // The walk stops at the element asked for.
-        let i = 0;
-        for (const x of op.each()) {
-          i += 1;
-          if (i === index) return x;
-        }
-        return undefined;
-      }
-      index -= count;
-    }
-    return undefined;
-  },
+  // The read by position is shared with the asynchronous route
+  // (`joinAtSteps`).
+  at: (expr, index) => runUnyielding(joinAtSteps(expr, index, undefined)),
+  // On the asynchronous route, a `Join` that does not deduplicate or merge
+  // keys, and whose operands can apply an operator that has only an
+  // `evaluateAsync` handler, gives its elements from the walk of each
+  // operand (`positionalViewWalks()`). It reads an element by position with
+  // the read by position of its operands, unless the count of an operand
+  // would apply such an operator (a `Filter`): it is then read with its
+  // walk (`atSteps()`).
+  walkSteps: (expr, route) =>
+    positionalViewWalks(expr) ? joinCells(expr, route) : undefined,
+  atSteps: (expr, index, route) =>
+    positionalViewWalks(expr) && !facetsApplyAsyncOnlyOperator(expr)
+      ? joinAtSteps(expr, index, route)
+      : undefined,
 };
 
 export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
@@ -16114,32 +16644,26 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             )
           : base;
       },
-      at: (expr: Expression, index: number | string) => {
-        if (!isFunction(expr)) return undefined;
-        if (typeof index !== 'number') return undefined;
-        // Indexed access computes ONE cell, so it opens the same window the
-        // drain route opens per element: otherwise `at(i)` and `each()`
-        // would answer type questions differently for the same element, and
-        // an at()-only workload would keep paying the per-cell literal-type
-        // cost the drain no longer pays.
-        const origin = lazyBroadcastOrigin(expr);
-        const row: MapRow | undefined = origin === undefined ? undefined : {};
-        const v = computeBroadcastCell(expr.engine, () =>
-          mapAtCell(expr, index, row)
-        );
-        if (v === undefined) return undefined;
-        const cell = absentCellMarker(expr)?.(v) ?? v;
-        // A set-kind map records no row: its cell comes from the iterator,
-        // which gave it the error of the eager loop.
-        if (origin === undefined || row?.items === undefined || cell.isValid)
-          return cell;
-        const length = finiteSmallCount(expr);
-        // The `At` operator calls this handler with the index as written,
-        // which counts from the end when it is negative.
-        const position =
-          index < 0 && length !== undefined ? length + 1 + index : index;
-        return lazyBroadcastCell(origin, cell, row.items, position, length);
-      },
+      // On the asynchronous route, a `Map` whose callback can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
+      // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
+      // is read with the iterator: its elements are the same on both routes,
+      // and the iterator keeps the compiled path and the element memo. A
+      // set-kind `Map` deduplicates its cells, which the asynchronous walk
+      // does not do yet: it is read with the iterator too.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
+          ? mapAsyncWalk(expr, route)
+          : undefined,
+      at: (expr: Expression, index: number | string) =>
+        runUnyielding(mapAtSteps(expr, index, undefined)),
+      // The cell at one position on the asynchronous route, with the same
+      // test as `walkSteps`.
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
+          ? mapAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -16324,47 +16848,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           throw e;
         }
       },
-      contains: (expr, target) => {
-        // True if target is in the source collection and the predicate returns
-        // True for that target. Note: query the source (`op1`), not `expr` —
-        // `expr.contains()` would dispatch back into this handler.
-        if (!isFunction(expr)) return false;
-        // An UNDECIDED source membership must propagate as `undefined`: `??
-        // false` here asserted a definite "not a member" about a source that
-        // could not answer at all. A definite `false` still refutes.
-        // The source the iterator walks (`walkedSource`), read by element
-        // VALUE as the iterator emits them, so that a query and a walk of the
-        // same `Filter` read the same elements.
-        const inSource = selectedSourceContains(walkedSource(expr.op1), target);
-        if (inSource !== true) return inSource === false ? false : undefined;
-        // See the `iterator` handler.
-        if (predicateUnboundInView(expr)) return undefined;
-        const f = applicable(expr.op2);
-        const applied = f([target]);
-        // Mirror the iterator's verdicts on the predicate result, so a query
-        // and a walk of the same `Filter` never disagree.
-        if (applied === undefined) throw invalidPredicateError(expr.op2);
-        // A `Missing` answer is "not selected" (`selectionVerdict`).
-        const verdict = selectionVerdict(applied);
-        if (verdict === 'True') return true;
-        if (verdict === 'False') return false;
-        // An element-valued predicate failure (see `predicateErrorValue`)
-        // leaves membership UNDECIDED: answering `false` would be an unsound
-        // definite answer about an element the predicate could not judge.
-        if (predicateErrorValue(applied)) return undefined;
-        // A boolean result that is neither `True` nor `False` (`0 < z` for a
-        // `z` with no value) is an undecided verdict, not a malformed
-        // predicate: the membership is undecided too, and `z ∈ Filter([z],
-        // y ↦ y > 0)` stays unevaluated.
-        if (applied.isValid && applied.type.matches('boolean'))
-          return undefined;
-        // Any other non-boolean result is a malformed predicate. Report it the
-        // way every other Filter facet does — `each`/`count`/`isEmpty` all
-        // throw this exact message, as do the sibling predicate consumers
-        // (`Find`, `CountIf`, `Position`, `IndexWhere`, `Partition`) —
-        // instead of silently answering `false`.
-        throw predicateResultError('Filter', expr.op2);
-      },
+      // The membership test of `filterContainsSteps`, on the synchronous
+      // route.
+      contains: (expr, target) =>
+        runUnyielding(filterContainsSteps(expr, target, undefined)),
       iterator: (expr) => {
         if (!isFunction(expr))
           return { next: () => ({ value: undefined, done: true }) };
@@ -16379,88 +16866,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               return { value: undefined, done: true };
             },
           };
-        // A sub-expression of the predicate that does not depend on the
-        // element is evaluated once in the walk (`walk-invariant-values.ts`).
-        const f = walkInvariantApplicable(expr.op2, applicable(expr.op2));
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-
-        // An impure literal, or one with an element that may evaluate to
-        // `Nothing`, is walked by its value (`walkedSource`).
-        const source = walkedSource(expr.op1).each();
-        // Pulls since the last element was EMITTED, not pulls in total. The
-        // cap exists to turn a walk that can never finish into an error
-        // instead of a hang — a predicate that never matches over an infinite
-        // source — and only an unbroken run of REJECTIONS is that walk. A
-        // filter that keeps emitting has proved it is not stuck, and is
-        // bounded by whatever consumes it: counting its productive pulls too
-        // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
-        // 1024 for a walk that rejects nothing.
-        let sinceEmit = 0;
-        const limit = expr.engine.iterationLimit;
-        const emit = (value: Expression): IteratorYieldResult<Expression> => {
-          sinceEmit = 0;
-          return { value, done: false };
-        };
-        const reject = () => {
-          if (++sinceEmit > limit)
-            throw new CancellationError({
-              cause: 'iteration-limit-exceeded',
-              message: `Iteration limit of ${limit} exceeded while evaluating Filter()`,
-            });
-        };
-        // A condition with an exact-tier proof (an integer comparison over
-        // a source with proved integer bounds, `exactPredicateShape()`) is
-        // computed by compiled code. The runner gives `undefined` for an
-        // element that the interpreter must judge. A new iterator is a new
-        // walk.
-        const compiled = predicateCompiledRunner(expr, { drainStart: true });
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              // The value the predicate judges is the value emitted.
-              const value = selectedElementValue(next.value);
-              const fast = compiled?.([value]);
-              if (fast === true) return emit(value);
-              if (fast === false) {
-                reject();
-                continue;
-              }
-              const pred = f([value]);
-              if (!pred) {
-                throw invalidPredicateError(expr.op2);
-              }
-              // A `Missing` answer is "not selected" (`selectionVerdict`).
-              const verdict = selectionVerdict(pred);
-              if (verdict === 'True') return emit(value);
-              if (verdict !== 'False') {
-                // The predicate failed on this ELEMENT (e.g. its `Typed`
-                // parameter annotation rejected it): emit that `Error` value
-                // in the element's place, as `Map` does, instead of throwing
-                // a message about the predicate.
-                const err = predicateErrorValue(pred);
-                // An error VALUE takes the element's place, so this pull is
-                // productive too and resets the counter.
-                if (err) return emit(err);
-                // An undecided verdict (`0 < z` for a `z` with no value, see
-                // `isUndecidedVerdict`) neither selects nor rejects the
-                // element. The walk misses it, and records that it missed an
-                // element (`noteIncompleteWalk()`), so that every reader of
-                // the walk (the evaluation of the `Filter`, its count, its
-                // first element) stays unevaluated. The pull counts toward
-                // the cap, as a rejection does.
-                if (!isUndecidedVerdict(pred))
-                  throw predicateResultError('Filter', expr.op2);
-                reportUndecidedVerdict('Filter', value, pred);
-                noteIncompleteWalk();
-              }
-              // REJECTED — the only pull that counts toward the cap.
-              reject();
-            }
-          },
-        };
+        // The walk is shared with the asynchronous route (`filterCells`).
+        return filterCells(expr, undefined) as Iterator<Expression, undefined>;
       },
+      // On the asynchronous route, a `Filter` whose predicate or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the predicate awaited (`filterCells`). Any other
+      // `Filter` is read with the iterator: its elements are the same on
+      // both routes, and the iterator keeps the compiled predicate and the
+      // element memo.
+      walkSteps: (expr, route) =>
+        isFunction(expr) &&
+        !predicateUnboundInView(expr) &&
+        walksAsynchronously(expr)
+          ? filterCells(expr, route)
+          : undefined,
       /**
        * Return the element at the given 1‑based `index` **after** applying the
        * filter predicate.
@@ -16902,39 +17323,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
       isFinite: (expr) =>
         isFunction(expr) ? finitenessOfSource(expr.op1) : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        let acc: Expression | undefined = undefined;
-        return {
-          next: () => {
-            const { value, done } = source.next();
-            if (done) return { value: undefined, done: true };
-            acc = scanStep(expr, f, acc, value);
-            return { value: acc, done: false };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`scanCells`).
+      iterator: (expr) =>
+        scanCells(expr, undefined) as Iterator<Expression, undefined>,
       // The k-th cumulative element requires folding the first k source
       // elements; O(k) per call, so this stays cheap for the small indices
       // `Take` requests. Mirrors `Iterate`'s fold-from-the-start `at`.
-      at: (expr, index) => {
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const f = applicable(expr.op2);
-        if (!f) return undefined;
-        let i = 0;
-        let acc: Expression | undefined = undefined;
-        for (const item of expr.op1.each()) {
-          i += 1;
-          acc = scanStep(expr, f, acc, item);
-          if (i === index) return acc;
-        }
-        return undefined;
-      },
+      at: (expr, index) => runUnyielding(scanAtSteps(expr, index, undefined)),
+      // On the asynchronous route, a `Scan` whose reducer or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the reducer awaited. Any other `Scan` is read
+      // with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? scanCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? scanAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -17026,36 +17435,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isFinite: (expr) =>
         isFunction(expr) ? finitenessOfSource(expr.op1) : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        const first = source.next();
-        if (first.done)
-          return { next: () => ({ value: undefined, done: true }) };
-        let prev = first.value as Expression;
-        return {
-          next: () => {
-            const { value, done } = source.next();
-            if (done) return { value: undefined, done: true };
-            // Build each difference as a canonical subtraction and evaluate it,
-            // so exact operands stay exact (e.g. 3/4 − 1/2 = 1/4, not 0.25).
-            const diff = expr.engine
-              .function('Subtract', [value, prev])
-              .evaluate();
-            prev = value as Expression;
-            return { value: diff, done: false };
-          },
-        };
-      },
-      at: (expr, index) => {
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const a = expr.op1.at(index);
-        const b = expr.op1.at(index + 1);
-        if (a === undefined || b === undefined) return undefined;
-        return expr.engine.function('Subtract', [b, a]).evaluate();
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`differencesCells`, `differencesAtSteps`).
+      iterator: (expr) =>
+        differencesCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(differencesAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? differencesCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? differencesAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -17176,67 +17568,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return undefined;
         return true;
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is judged and emitted by its value
-        // (`selectedElementValue`).
-        const source = walkedSource(expr.op1).each();
-        let stopped = false;
-        let count = 0;
-        const limit = expr.engine.iterationLimit;
-        return {
-          next: () => {
-            if (stopped) return { value: undefined, done: true };
-            const next = source.next();
-            if (next.done) {
-              stopped = true;
-              return { value: undefined, done: true };
-            }
-            const value = selectedElementValue(next.value);
-            count += 1;
-            if (count > limit) {
-              throw new CancellationError({
-                cause: 'iteration-limit-exceeded',
-                message: `Iteration limit of ${limit} exceeded while evaluating TakeWhile()`,
-              });
-            }
-            const pred = f([value]);
-            // A predicate that cannot be applied at all is a broken predicate:
-            // throw, as Filter does. Otherwise take while the result is exactly
-            // True, and stop at the first result that is not True.
-            if (pred === undefined) {
-              throw new Error(
-                `Invalid TakeWhile predicate. ${spellCheckMessage(expr.op2)}`
-              );
-            }
-            if (sym(pred) === 'True') return { value, done: false };
-            stopped = true;
-            // The predicate failed on this ELEMENT (e.g. its `Typed` parameter
-            // annotation rejected it): whether the element belongs to the
-            // prefix is UNDECIDED, and silently stopping would be
-            // indistinguishable from a legitimate `False`. Emit that `Error`
-            // value in the element's place — as `Filter`/`Map` do — then
-            // terminate: no later element can be in the prefix either.
-            const err = predicateErrorValue(pred);
-            if (err) return { value: err, done: false };
-            // An undecided verdict (`0 < z` for a `z` with no value, or a call
-            // that only `evaluateAsync()` can run; see `isUndecidedVerdict`)
-            // does not say whether the prefix ends here. The walk ends, and
-            // records that it missed an element (`noteIncompleteWalk()`), so
-            // that every reader of the walk (the evaluation of the
-            // `TakeWhile`, its count, its elements) stays unevaluated, as for
-            // `Filter`. A stop would claim that the prefix ends here:
-            // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`.
-            if (isUndecidedVerdict(pred)) noteIncompleteWalk();
-            return { value: undefined, done: true };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`takeWhileCells`).
+      iterator: (expr) =>
+        takeWhileCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `TakeWhile` whose predicate or source
+      // can apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the predicate awaited (`takeWhileCells`). Any other
+      // `TakeWhile` is read with the iterator: its elements are the same on
+      // both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? takeWhileCells(expr, route)
+          : undefined,
       // The k-th taken element: iterate the guarded TakeWhile iterator (which
       // applies the predicate, stops at the first non-True, and caps the walk
       // at `ce.iterationLimit`) until the k-th element is reached or the prefix
@@ -17348,53 +17692,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         isFunction(expr) && finitenessOfSource(expr.op1) === true
           ? true
           : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is emitted by its value (`selectedElementValue`) — the
-        // elements of the dropped run are judged by that value, and the
-        // elements after it are values too, as the materialized result has.
-        const source = walkedSource(expr.op1).each();
-        let dropping = true;
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              const value = selectedElementValue(next.value);
-              if (dropping) {
-                const pred = f([value]);
-                if (sym(pred) === 'True') continue;
-                dropping = false;
-                // Mirror of `TakeWhile`: an element-valued predicate failure
-                // (see `predicateErrorValue`) leaves it UNDECIDED whether this
-                // element is still part of the dropped run, so including it
-                // silently as a value would be indistinguishable from a
-                // legitimate `False`. Emit the `Error` in the element's place;
-                // the rest of the source is not predicate-dependent (the
-                // predicate is never applied past the first non-True element)
-                // and passes through unchanged.
-                const err = predicateErrorValue(pred);
-                if (err) return { value: err, done: false };
-                // An undecided verdict (see `isUndecidedVerdict`) does not say
-                // whether the dropped run ends here, so no element after it is
-                // known to be in the result. The walk ends, and records that
-                // it missed an element (`noteIncompleteWalk()`), as the walk
-                // of `TakeWhile` does.
-                if (pred !== undefined && isUndecidedVerdict(pred)) {
-                  noteIncompleteWalk();
-                  return { value: undefined, done: true };
-                }
-              }
-              return { value, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`dropWhileCells`).
+      iterator: (expr) =>
+        dropWhileCells(expr, undefined) as Iterator<Expression, undefined>,
+      // As `TakeWhile`: the walk with the predicate awaited, for a
+      // `DropWhile` that can apply an operator that has only an
+      // `evaluateAsync` handler.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? dropWhileCells(expr, route)
+          : undefined,
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -17692,45 +17999,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (dims !== null && dims.every((d) => d >= 0)) return true;
         return emptySource(expr.op1);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        let inner: Iterator<Expression> | null = null;
-        return {
-          next: () => {
-            while (true) {
-              if (inner) {
-                const r = inner.next();
-                if (!r.done) return { value: r.value, done: false };
-                inner = null;
-              }
-              const { value, done } = source.next();
-              if (done) return { value: undefined, done: true };
-              const mapped =
-                callbackValue(f([value]), [value], 'FlatMap', () => 1) ??
-                absenceMarker(expr.engine, expr);
-              // An inner result that cannot be walked now is spliced as
-              // before (it yields nothing, or a symbol is one element), but
-              // the walk is then not a complete listing of the collection.
-              // The iterator cannot tell its consumer, so it records the
-              // event (`noteIncompleteWalk()`): a consumer that lists the
-              // whole collection then stays unevaluated.
-              if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
-              // A STRING result is a single element, not a collection to
-              // splice: strings are atomic under every deep-descent walk
-              // (`docs/STRING_ROADMAP.md`, design constraint 6), so a
-              // `(T) -> string` callback contributes one string per source
-              // element rather than exploding into its characters.
-              if (mapped.isCollection && !isString(mapped))
-                inner = mapped.each();
-              else return { value: mapped, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`flatMapCells`).
+      iterator: (expr) =>
+        flatMapCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `FlatMap` whose callback or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the callback awaited, and each inner result read
+      // with its own walk (`flatMapCells`). Any other `FlatMap` is read with
+      // the iterator: its elements are the same on both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? flatMapCells(expr, route)
+          : undefined,
       // Nested access requires walking the flattened stream up to `index`
       // (O(index)); FlatMap is `list`-typed, so an `at` handler is required.
       at: (expr, index) => {
@@ -19722,37 +20003,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (count !== undefined && Number.isFinite(count)) return true;
         return finitenessOfSource(expr.op1);
       },
-      iterator: takeIterator,
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number' || index === 0) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const bound = takeDropCount(expr.op1, expr.op2);
-        if (bound === null) return undefined; // symbolic bound
-        const n = bound ?? 0;
-        // A negative bound takes the last elements (see
-        // `negativeCountWindow`).
-        if (n < 0)
-          return windowAt(
-            expr.op1,
-            negativeCountWindow(expr.op1, n, 'Take'),
-            index
-          );
-        if (n === 0) return undefined;
-
-        if (index > 0) {
-          if (index > n) return undefined;
-          return expr.op1.at(index);
-        }
-
-        const count = takeCount(expr);
-        if (count === undefined || count === 0) return undefined;
-        if (index < -count) return undefined;
-        // Negative index counts from the end: at(-1) is the count-th element.
-        return expr.op1.at(count + index + 1);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`takeCells`, `takeAtSteps`).
+      iterator: (expr) =>
+        takeCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) => runUnyielding(takeAtSteps(expr, index, undefined)),
+      // On the asynchronous route, a `Take` whose source can apply an
+      // operator that has only an `evaluateAsync` handler gives its
+      // elements, and its element at a position, from the walk and the read
+      // by position of its source (`positionalViewWalks()`). Any other
+      // `Take` is read with the iterator and `at`.
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? takeCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) && !facetsApplyAsyncOnlyOperator(expr)
+          ? takeAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -19865,67 +20131,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             : undefined;
         return finitenessOfSource(expr.op1);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const [xs, nExpr] = expr.ops;
-
-        const dropped = takeDropCount(xs, nExpr);
-        if (dropped === null)
-          return { next: () => ({ value: undefined, done: true }) };
-        const n = dropped ?? 0;
-        // A negative count drops the last elements (see
-        // `negativeCountWindow`).
-        if (n < 0)
-          return windowIterator(xs, negativeCountWindow(xs, n, 'Drop'));
-        if (n === 0) return xs.each();
-
-        const count = xs.count;
-        let index = n + 1;
-
-        return {
-          next: () => {
-            // Stop at the end of a finite collection: `List.at()` returns an
-            // Error (not `undefined`) past the end, so the count bound is what
-            // reliably terminates iteration.
-            if (count !== undefined && index > count)
-              return { value: undefined, done: true };
-            const value = xs.at(index++);
-            if (value === undefined) return { value: undefined, done: true };
-            return { value, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-        const [xs, nExpr] = expr.ops;
-
-        const dropped = takeDropCount(xs, nExpr);
-        if (dropped === null) return undefined; // symbolic bound
-        const n = dropped ?? 0;
-        // A negative count drops the last elements (see
-        // `negativeCountWindow`).
-        if (n < 0)
-          return windowAt(xs, negativeCountWindow(xs, n, 'Drop'), index);
-        // Dropping 0 elements is the identity (matches the iterator, which
-        // returns `xs.each()` for n = 0).
-        if (n === 0) return xs.at(index);
-
-        // A negative index counts from the end. Dropping from the front does
-        // not move the tail, so `xs.at(index)` is already correct — but reject
-        // indices that would reach back into the dropped prefix.
-        if (index < 0) {
-          const count = smallCount(xs);
-          if (count !== undefined && -index > count - n) return undefined;
-          return xs.at(index);
-        }
-        if (index < 1) return undefined;
-        return xs.at(index + n);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`dropCells`, `dropAtSteps`).
+      iterator: (expr) =>
+        dropCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) => runUnyielding(dropAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? dropCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) && !facetsApplyAsyncOnlyOperator(expr)
+          ? dropAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -20262,55 +20479,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (!isFunction(expr)) return undefined;
         return finitenessOfSource(expr.op1);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // Rest yields the collection without its first element, i.e. starting
-        // at the second element. `index` must persist across `next()` calls.
-        const op1 = expr.op1;
-        const count = op1.count;
-        let index = 2;
-        return {
-          next: () => {
-            // Terminate at the end of a finite collection. `List.at()` returns
-            // an Error (not `undefined`) past the end, so the count bound is
-            // what reliably stops iteration; the `undefined` check covers
-            // unbounded collections.
-            if (count !== undefined && index > count)
-              return { value: undefined, done: true };
-            const value = op1.at(index);
-            if (value === undefined) {
-              // A first read that finds nothing, in an eager source with no
-              // count that is not evaluated yet and gives no first element
-              // either, is a read the source cannot answer
-              // (`Rest(Sort("cab"))`): the walk misses its elements (see
-              // `enumerableFromSmallSource()`). A lazy source (an operator
-              // with an `iterator` handler) answers its reads by position.
-              if (
-                index === 2 &&
-                count === undefined &&
-                isFunction(op1) &&
-                op1.operatorDefinition?.collection?.iterator === undefined &&
-                op1.isEmptyCollection !== true &&
-                op1.at(1) === undefined
-              )
-                noteIncompleteWalk();
-              return { value: undefined, done: true };
-            }
-            index += 1;
-            return { value, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-
-        return expr.op1.at(index > 0 ? index + 1 : index);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`restCells`, `restAtSteps`).
+      iterator: (expr) =>
+        restCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) => runUnyielding(restAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? restCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) ? restAtSteps(expr, index, route) : undefined,
     }),
   },
 
@@ -20384,73 +20562,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (count === undefined) return undefined;
         return count <= 1;
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // A finite source with no count: see `walkOfListedSource()`.
-        const listed = walkOfListedSource(expr);
-        if (listed) return listed;
-        // An eager source (`Divisors(12)`) has a count once it is evaluated
-        // (`countOfSource()`).
-        const count = expr.op1.count ?? countOfSource(expr.op1);
-        // A source count that is not a safe integer (a `bigint`) is larger
-        // than every index this walk can reach, so the walk reads the source
-        // from its first element and never reaches the element it omits. It
-        // must still walk: `isEnumerable` answers from the source, and an
-        // empty walk would read as an empty collection
-        // (`Any(Most(Permutations(Range(1, 20))), p)`).
-        if (typeof count === 'bigint') {
-          let i = 1;
-          return {
-            next: () => {
-              const value = expr.op1.at(i++);
-              if (value === undefined) return { value: undefined, done: true };
-              return { value, done: false };
-            },
-          };
-        }
-        const l = count;
-        if (l === undefined) {
-          // The source cannot be read by position: the walk misses its
-          // elements (see `enumerableFromSmallSource()`).
-          if (expr.op1.isEmptyCollection !== true) noteIncompleteWalk();
-          return { next: () => ({ value: undefined, done: true }) };
-        }
-        if (l <= 1) return { next: () => ({ value: undefined, done: true }) };
-
-        let index = 1;
-        const last = l - 1;
-        return {
-          next: () => {
-            if (index > last) return { value: undefined, done: true };
-            const value = expr.op1.at(index++)!;
-            return { value, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
-        // A source count that is not a safe integer is a `bigint`. A positive
-        // index that is a safe integer is then always before the omitted last
-        // element: it is less than 2^53, and the count of `Most` is at least
-        // 2^53. An index that is not a safe integer (`1e20`) can be the
-        // omitted element or past it, and a `number` cannot compare with the
-        // count exactly, so the result is not known.
-        if (typeof count === 'bigint')
-          return index >= 1 && Number.isSafeInteger(index)
-            ? expr.op1.at(index)
-            : undefined;
-        const l = count;
-        if (l === undefined) return undefined;
-        if (index < 1) index = l + 1 + index;
-        if (index < 1 || index > l - 1) return undefined;
-        return expr.op1.at(index);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`mostCells`, `mostAtSteps`).
+      iterator: (expr) =>
+        mostCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) => runUnyielding(mostAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? mostCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) ? mostAtSteps(expr, index, route) : undefined,
     }),
   },
 
@@ -20584,45 +20705,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (!bounds) return undefined;
         return Number.isFinite(Math.max(0, bounds.end - bounds.start + 1));
       },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        const bounds = sliceBounds(expr);
-        if (!bounds) return undefined;
-        if (!isFunction(expr)) return undefined;
-
-        // `index` is 1-based within the slice; a negative index counts from
-        // the end of the slice. Return the element at that position.
-        const length = bounds.end - bounds.start + 1;
-        if (length <= 0) return undefined;
-        if (index < 0) {
-          // Counting from the end of an infinite tail is unresolvable.
-          if (!Number.isFinite(length)) return undefined;
-          index = length + 1 + index;
-        }
-        if (index < 1 || index > length) return undefined;
-        return expr.op1.at(bounds.start + index - 1);
-      },
-      iterator: (expr) => {
-        const bounds = sliceBounds(expr);
-        if (!bounds || !isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-
-        let index = bounds.start;
-        const last = bounds.end; // May be Infinity: an unbounded tail streams.
-
-        return {
-          next: () => {
-            if (index > last) return { value: undefined, done: true };
-            const value = expr.op1.at(index);
-            if (value === undefined) return { value: undefined, done: true };
-            index += 1;
-            return { value, done: false };
-          },
-        };
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`sliceCells`, `sliceAtSteps`).
+      at: (expr, index) => runUnyielding(sliceAtSteps(expr, index, undefined)),
+      iterator: (expr) =>
+        sliceCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? sliceCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? sliceAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -20698,51 +20792,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // definite "not a member" the source never gave).
         return expr.op1.contains(target);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // A finite source with no count: see `walkOfListedSource()`.
-        const listed = walkOfListedSource(expr);
-        if (listed) return listed;
-        // Walk `op1` from the last element to the first using negative
-        // (from-the-end) indices, so this works even when `op1.count` isn't
-        // known upfront. Termination must be based on `.at()` returning
-        // `undefined` (out of range), not on `index` reaching a sentinel
-        // value: previously this compared `index === 0`, but `index` starts
-        // at -1 and is decremented (-1, -2, -3, …), so it never equals 0 and
-        // the iterator ran past the end, yielding `undefined` "elements"
-        // forever (surfacing as a raw "Cannot read properties of undefined"
-        // once a consumer called `.evaluate()` on one of them).
-        let index = -1;
-        return {
-          next: () => {
-            const value = expr.op1.at(index);
-            if (value === undefined) {
-              // A first read that finds nothing, in a source with no count
-              // that is not known to be empty, is a read the source cannot
-              // answer: the walk misses its elements (see
-              // `enumerableFromSmallSource()`).
-              if (
-                index === -1 &&
-                expr.op1.count === undefined &&
-                expr.op1.isEmptyCollection !== true
-              )
-                noteIncompleteWalk();
-              return { value: undefined, done: true };
-            }
-            index -= 1;
-            return { value, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-        return expr.op1.at(-index);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`reverseCells`, `reverseAtSteps`).
+      iterator: (expr) =>
+        reverseCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(reverseAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? reverseCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? reverseAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -21217,7 +21279,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // handlers below (Tycho item 52). A finite source with no count is
       // listed first (`eagerElementsOf()`).
       const all = eagerElementsOf(xs);
-      if (all === undefined) return undefined;
+      if (all === undefined) {
+        // A chain of writes over a long range is not listed: its writes go
+        // into one `Join` (`writesOverRangeAsJoin()`), and this write is a
+        // view over it.
+        const joined = writesOverRangeAsJoin(xs);
+        return joined && ce.function('ReplaceAt', [joined, idx, value]);
+      }
       const index = toInteger(idx);
       if (index === null) return undefined;
       const n = all.length;
@@ -21394,59 +21462,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // definite "not a member" the source never gave).
         return expr.op1.contains(target);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // A finite source with no count: see `walkOfListedSource()`.
-        const listed = walkOfListedSource(expr);
-        if (listed) return listed;
-        // An eager source (`Divisors(12)`) has a count once it is evaluated
-        // (`countOfSource()`).
-        const l = countOfSource(expr.op1);
-        const offset = integerParam(expr.op2);
-        // With no count, or with an offset that has no value, the walk
-        // cannot compute a position: it misses the elements of the source
-        // (see `enumerableFromSmallSource()`).
-        if (
-          (l === undefined && expr.op1.isEmptyCollection !== true) ||
-          (offset === null && (l === undefined || l > 0))
-        )
-          noteIncompleteWalk();
-        if (l === undefined || l <= 0 || offset === null)
-          return { next: () => ({ value: undefined, done: true }) };
-        let n = offset ?? 1;
-        n = ((n % l) + l) % l; // Normalize shift
-
-        let index = 1;
-        const last = l;
-
-        return {
-          next: () => {
-            if (index === last + 1) return { value: undefined, done: true };
-            index += 1;
-            const v = expr.op1.at(((index - 1 - 1 + n) % l) + 1);
-            if (v === undefined) return { value: undefined, done: true };
-            return { value: v, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-        const l = smallCount(expr.op1);
-        if (l === undefined || l <= 0) return undefined;
-        if (index < 1) index = l + 1 + index;
-        if (index < 1 || index > l) return undefined;
-        const offset = integerParam(expr.op2);
-        if (offset === null) return undefined; // symbolic offset
-        let n = offset ?? 1;
-        n = ((n % l) + l) % l; // Normalize shift
-
-        return expr.op1.at(((index - 1 + n) % l) + 1);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`rotationCells`, `rotationAtSteps`).
+      iterator: (expr) =>
+        rotationCells(expr, 1, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(rotationAtSteps(expr, index, 1, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? rotationCells(expr, 1, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? rotationAtSteps(expr, index, 1, route)
+          : undefined,
     }),
   },
 
@@ -21509,59 +21537,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // definite "not a member" the source never gave).
         return expr.op1.contains(target);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // A finite source with no count: see `walkOfListedSource()`.
-        const listed = walkOfListedSource(expr);
-        if (listed) return listed;
-        // An eager source (`Divisors(12)`) has a count once it is evaluated
-        // (`countOfSource()`).
-        const l = countOfSource(expr.op1);
-        const offset = integerParam(expr.op2);
-        // With no count, or with an offset that has no value, the walk
-        // cannot compute a position: it misses the elements of the source
-        // (see `enumerableFromSmallSource()`).
-        if (
-          (l === undefined && expr.op1.isEmptyCollection !== true) ||
-          (offset === null && (l === undefined || l > 0))
-        )
-          noteIncompleteWalk();
-        if (l === undefined || l <= 0 || offset === null)
-          return { next: () => ({ value: undefined, done: true }) };
-        let n = offset ?? 1;
-        n = ((n % l) + l) % l; // Normalize shift
-
-        let index = 1;
-
-        return {
-          next: () => {
-            if (index === l + 1) return { value: undefined, done: true };
-            index += 1;
-            const i = ((index - 1 - 1 + (l - n)) % l) + 1;
-            const v = expr.op1.at(i);
-            if (v === undefined) return { value: undefined, done: true };
-            return { value: v, done: false };
-          },
-        };
-      },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number') return undefined;
-        if (!isFunction(expr)) return undefined;
-        const l = smallCount(expr.op1);
-        if (l === undefined || l <= 0) return undefined;
-        if (index < 1) index = l + 1 + index;
-        if (index < 1 || index > l) return undefined;
-        const offset = integerParam(expr.op2);
-        if (offset === null) return undefined; // symbolic offset
-        let n = offset ?? 1;
-        n = ((n % l) + l) % l; // Normalize shift
-        const i = ((index - 1 + (l - n)) % l) + 1;
-        return expr.op1.at(i);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`rotationCells`, `rotationAtSteps`).
+      iterator: (expr) =>
+        rotationCells(expr, -1, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(rotationAtSteps(expr, index, -1, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? rotationCells(expr, -1, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? rotationAtSteps(expr, index, -1, route)
+          : undefined,
     }),
   },
   // Return a list of the elements of each collection.
@@ -22701,8 +22689,24 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const c = tabulateCount(expr);
         return c === undefined ? undefined : Number.isFinite(c);
       },
-      iterator: tabulateIterator,
-      at: (expr, index) => tabulateAt(expr, index),
+      iterator: (expr) =>
+        tabulateCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(tabulateAtSteps(expr, index, undefined)),
+      // On the asynchronous route, a `Tabulate` whose generator can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the generator awaited. Any other `Tabulate` is
+      // read with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? tabulateCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? tabulateAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -23517,102 +23521,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Empty iff the source is empty (a non-empty source has ≥ 1 run).
       isEmpty: (expr) =>
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const ce = expr.engine;
-        // Resolved ONCE per iterator: the raw operand may be a symbol holding a
-        // string or a string-valued application, which `innerRun`'s literal
-        // test would miss (see `resolveTextSource`).
-        const src = resolveTextSource(expr.op1);
-        const source = src.each();
-        // The first element of the next run, read ahead (and its key), so a run
-        // boundary can be detected before the run is emitted.
-        let pending: Expression | undefined = undefined;
-        let pendingKey: Expression | undefined = undefined;
-        // The error of the element read after the last run, when the key
-        // function refused it (`chunkKey`): the next element of the result.
-        let pendingError: Expression | undefined = undefined;
-        let done = false;
-        // A run is read whole before it is given, so a run of the whole
-        // source (a key that never changes) is a pull that reads every
-        // element: `ChunkBy(Permutations(Range(1, 25)), x ↦ 1)` did not end.
-        // When the count of the source is a `bigint` (more than 2^53
-        // elements), a run longer than `ce.maxCollectionSize` elements ends
-        // the walk, and the walk is recorded as a walk that missed elements
-        // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
-        // other source a run of any length is read, as before
-        // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
-        const runLimit =
-          typeof expr.op1.count === 'bigint' ? ce.maxCollectionSize : Infinity;
-        let tooLong = false;
-        return {
-          next: () => {
-            if (pendingError !== undefined) {
-              const error = pendingError;
-              pendingError = undefined;
-              return { value: error, done: false };
-            }
-            if (tooLong || (done && pending === undefined))
-              return { value: undefined, done: true };
-            // Seed the run with the pending element, or read the first one.
-            let run: Expression[];
-            let key: Expression;
-            if (pending !== undefined) {
-              run = [pending];
-              key = pendingKey!;
-              pending = undefined;
-              pendingKey = undefined;
-            } else {
-              const first = source.next();
-              if (first.done) {
-                done = true;
-                return { value: undefined, done: true };
-              }
-              const firstKey = chunkKey(ce, f([first.value]), first.value);
-              if (firstKey.refused)
-                return { value: firstKey.value, done: false };
-              run = [first.value];
-              key = firstKey.value;
-            }
-            // Extend the run while the key (compared with `.isSame()`, matching
-            // the eager path) stays constant; hold the first differing element.
-            for (;;) {
-              const { value, done: d } = source.next();
-              if (d) {
-                done = true;
-                break;
-              }
-              const next = chunkKey(ce, f([value]), value);
-              if (next.refused) {
-                pendingError = next.value;
-                break;
-              }
-              const k = next.value;
-              if (key.isSame(k)) {
-                if (run.length >= runLimit) {
-                  tooLong = true;
-                  noteIncompleteWalk();
-                  return { value: undefined, done: true };
-                }
-                run.push(value);
-              } else {
-                pending = value;
-                pendingKey = k;
-                break;
-              }
-            }
-            // `innerRun` makes the run a STRING when the source is a string,
-            // matching the leading string arm in the signature. Rejoining
-            // grapheme clusters re-runs segmentation and two adjacent clusters
-            // can merge, but only when the source itself contained a lone
-            // combining mark (`docs/STRING_ROADMAP.md`, design constraint 3).
-            return { value: innerRun(ce, src, run), done: false };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`chunkByCells`).
+      iterator: (expr) =>
+        chunkByCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `ChunkBy` view whose key function or
+      // source can apply an operator that has only an `evaluateAsync`
+      // handler (`appliesAsyncOnlyOperator()`) gives its runs from the walk
+      // of its iterator with the key function awaited (`chunkByCells`). Any
+      // other `ChunkBy` view is read with the iterator: its runs are the
+      // same on both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? chunkByCells(expr, route)
+          : undefined,
       // The k-th run: walk our own run iterator.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
@@ -23770,33 +23691,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // Driven by each source's iterator — not by up-front counts — so a
         // source with an unknown count (or an infinite one zipped with a
         // finite one) still iterates; the zip ends as soon as any source ends.
-        iterator: (expr) => {
-          if (!isFunction(expr) || expr.nops === 0)
-            return { next: () => ({ value: undefined, done: true }) };
-          const sources = expr.ops.map((op) => op.each());
-          return {
-            next: () => {
-              const items: Expression[] = [];
-              for (const source of sources) {
-                const { value, done } = source.next();
-                if (done || value === undefined)
-                  return { value: undefined, done: true };
-                items.push(value);
-              }
-              return { value: zipElement(expr.engine, items), done: false };
-            },
-          };
-        },
-        at: (expr, index) => {
-          if (typeof index !== 'number' || index < 1) return undefined;
-          if (!isFunction(expr) || expr.nops === 0) return undefined;
-          // No up-front count needed — a source with an unknown count still
-          // answers `at`, and any source without an element there bounds the
-          // zip.
-          const items = expr.ops.map((op) => op.at(index));
-          if (items.some((x) => x === undefined)) return undefined;
-          return zipElement(expr.engine, items as Expression[]);
-        },
+        // The walk and the read by position are shared with the
+        // asynchronous route (`zipCells`, `zipAtSteps`).
+        iterator: (expr) =>
+          zipCells(expr, undefined) as Iterator<Expression, undefined>,
+        at: (expr, index) => runUnyielding(zipAtSteps(expr, index, undefined)),
+        // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+        walkSteps: (expr, route) =>
+          positionalViewWalks(expr) ? zipCells(expr, route) : undefined,
+        atSteps: (expr, index, route) =>
+          positionalViewWalks(expr)
+            ? zipAtSteps(expr, index, route)
+            : undefined,
       },
       hasUnindexedOperand
     ),
@@ -23925,36 +23831,26 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       callsCallbackOnRead: true,
       elementMemo: true,
       count: () => Infinity,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op1);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        let acc = expr.op2 ?? expr.engine.Nothing;
-        let n = 0;
-        return {
-          next: () => {
-            n += 1;
-            acc = iterateStep(expr, f, n, acc);
-            return { value: acc, done: false };
-          },
-        };
-      },
-      at: (expr, index) => {
-        // @todo: use cache
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const f = applicable(expr.op1);
-        if (!f) return undefined;
-        // Element k is `f(k, element(k-1))`, with `element(0)` the initial
-        // value — the contract the head comment and the iterator state. The
-        // loop used to stop one step early, so `at(1)` handed back the INITIAL
-        // value and every `at`-served route (`Take`, indexing,
-        // materialization) was shifted one element against `each()`.
-        let acc = expr.op2 ?? expr.engine.Nothing;
-        for (let i = 1; i <= index; i++) acc = iterateStep(expr, f, i, acc);
-        return acc;
-      },
+      // The walk is shared with the asynchronous route (`iterateCells`).
+      iterator: (expr) =>
+        iterateCells(expr, undefined) as Iterator<Expression, undefined>,
+      // @todo: use cache
+      at: (expr, index) =>
+        runUnyielding(iterateAtSteps(expr, index, undefined)),
+      // On the asynchronous route, an `Iterate` whose function can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the function awaited. Any other `Iterate` is
+      // read with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? iterateCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && walksAsynchronously(expr)
+          ? iterateAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -24221,43 +24117,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // definite "not a member" the source never gave).
         return expr.op1.contains(target);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        let index = 1;
-        const count = expr.op1.count;
-        // A source count that is not a safe integer (a `bigint`) is larger
-        // than every index this walk can reach, so the walk never wraps
-        // around: it reads the source in order.
-        const l = typeof count === 'bigint' ? Infinity : count;
-        if (l === undefined) return cycleWalk(expr.op1);
-        if (l === 0) return { next: () => ({ value: undefined, done: true }) };
-        return {
-          next: () => {
-            const i = l === Infinity ? index : ((index - 1) % l) + 1;
-            const value = expr.op1.at(i);
-            if (value === undefined) return { value: undefined, done: true };
-            index += 1;
-            return { value, done: false };
-          },
-        };
-      },
-      at: (expr, index) => {
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
-        // A safe-integer index never wraps around a source whose count is not
-        // a safe integer (a `bigint`): see the iterator. An index that is not
-        // a safe integer (`2e20`) can wrap, and a `number` cannot hold the
-        // wrapped position exactly, so the result is not known.
-        if (typeof count === 'bigint')
-          return Number.isSafeInteger(index) ? expr.op1.at(index) : undefined;
-        const l = count;
-        if (l === undefined) return cycleAt(expr.op1, index);
-        if (l === 0) return undefined;
-        const i = ((index - 1) % l) + 1; // 1-based index
-        return expr.op1.at(i);
-      },
+      // The walk and the read by position are shared with the asynchronous
+      // route (`cycleCells`, `cycleAtSteps`).
+      iterator: (expr) =>
+        cycleCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) => runUnyielding(cycleAtSteps(expr, index, undefined)),
+      // On the asynchronous route, as `Take` (`positionalViewWalks()`).
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? cycleCells(expr, route) : undefined,
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr)
+          ? cycleAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -25457,6 +25328,118 @@ function isSymbolicOperand(op: Expression | undefined): boolean {
 }
 
 /**
+ * The walk of the elements of `xs` by a reader that applies a callback
+ * (`Any`, `All`, `Find`, `CountIf`, `IndexWhere`, `Reduce`), on `route`
+ * (see `CallbackRoute`). It measures the start of the walk and each pull,
+ * as `MeasuredWalk` does, and gives the same `missedElements`,
+ * `exceededLimit` and `complete`.
+ *
+ * On the asynchronous route a view that gives an asynchronous walk is read
+ * with it (`eachSteps()`), so that the elements of a view that applies an
+ * operator with only an `evaluateAsync` handler are its awaited values,
+ * and each synchronous step of a pull is measured on its own, never across
+ * an `await` (rule 8 of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`).
+ * On the synchronous route the walk is `xs.each()`.
+ *
+ * A reader pulls an element with `route === undefined ? walk.nextSync() :
+ * yield* walk.next()`, and closes the walk in a `finally` (`close()`), so
+ * that a walk that stops early, also at an awaited callback that the driver
+ * closes (an abort), closes the walks that it opened (rule 6).
+ */
+class ReaderWalk {
+  missedElements = false;
+  exceededLimit = false;
+  private iter: ElementSteps | undefined;
+  private ended = false;
+  private count = 0;
+
+  constructor(
+    private readonly xs: Expression,
+    private readonly route: CallbackRoute,
+    private readonly limit = Infinity
+  ) {}
+
+  /** True when the walk gave every element of the collection. */
+  get complete(): boolean {
+    return !this.missedElements && !this.exceededLimit;
+  }
+
+  /** The walk, made and measured at the first pull, or `undefined` when
+   * the walk has ended. */
+  private started(): ElementSteps | undefined {
+    if (this.ended) return undefined;
+    if (this.iter !== undefined) return this.iter;
+    const before = incompleteWalkCount();
+    this.iter = eachSteps(this.xs, this.route);
+    if (incompleteWalkCount() !== before) {
+      this.missedElements = true;
+      this.close();
+      return undefined;
+    }
+    return this.iter;
+  }
+
+  /** The next element on the synchronous route. */
+  nextSync(): IteratorResult<Expression, undefined> {
+    const iter = this.started();
+    if (iter === undefined) return { done: true, value: undefined };
+    const before = incompleteWalkCount();
+    const step = iter.next() as IteratorResult<Expression, undefined>;
+    return this.settled(step, incompleteWalkCount() !== before);
+  }
+
+  /** The next element on the asynchronous route, as a step of the reader:
+   * each promise of the walk is yielded to the driver of the reader. */
+  *next(): Generator<
+    PromiseLike<unknown>,
+    IteratorResult<Expression, undefined>,
+    unknown
+  > {
+    const iter = this.started();
+    if (iter === undefined) return { done: true, value: undefined };
+    let missed = false;
+    const step = yield* pullElement(iter, <T>(fn: () => T): T => {
+      const before = incompleteWalkCount();
+      try {
+        return fn();
+      } finally {
+        if (incompleteWalkCount() !== before) missed = true;
+      }
+    });
+    return this.settled(step, missed);
+  }
+
+  private settled(
+    step: IteratorResult<Expression, undefined>,
+    missed: boolean
+  ): IteratorResult<Expression, undefined> {
+    if (missed) {
+      this.missedElements = true;
+      this.close();
+      return { done: true, value: undefined };
+    }
+    if (step.done) {
+      this.ended = true;
+      return step;
+    }
+    if (this.count >= this.limit) {
+      this.exceededLimit = true;
+      this.close();
+      return { done: true, value: undefined };
+    }
+    this.count += 1;
+    return step;
+  }
+
+  /** Close the walk, when it has not ended. */
+  close(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.iter?.return?.(undefined);
+  }
+}
+
+/**
  * Shared evaluation for the `Any`/`All` quantifiers.
  *
  * Three-valued and short-circuiting: `Any` returns True at the first element
@@ -25561,8 +25544,10 @@ function quantifierWalk(
     // walk (see `MeasuredWalk`). A short-circuit on an element before that
     // point is correct. The answer at the end of the walk (`False` for
     // `Any`, `True` for `All`) is not: `All(FlatMap([1, 2], x ↦ Join([x],
-    // v)), x ↦ x < 5)` was `True` for a valueless `v`.
-    const walk = new MeasuredWalk(() => collection.each());
+    // v)), x ↦ x < 5)` was `True` for a valueless `v`. On the
+    // asynchronous route a view is read with its asynchronous walk
+    // (`ReaderWalk`).
+    const walk = new ReaderWalk(collection, route);
     // A predicate with an exact-tier proof (an integer comparison over a
     // source with proved integer bounds, `exactPredicateShape()`) is
     // computed by compiled code. The runner gives `undefined` for an element
@@ -25572,42 +25557,52 @@ function quantifierWalk(
       instance !== undefined
         ? predicateCompiledRunner(instance, { drainStart: true })
         : undefined;
-    for (const item of walk) {
-      read += 1;
-      const fast = compiled?.([item]);
-      // Without a predicate, the element itself is the answer. On the
-      // asynchronous route it is evaluated with `evaluateAsync()` and
-      // awaited, as the predicate is.
-      const result =
-        fast !== undefined
-          ? fast
-            ? ce.True
-            : ce.False
-          : f
-            ? yield* applyCallback(f, [item], route)
-            : route === undefined
-              ? item.evaluate()
-              : ((yield item.evaluateAsync(route)) as Expression);
-      // An absent answer (`Missing`) reads as `False`, as in
-      // `Or` and `And`: the logic is two-valued (user decision 2026-11-02).
-      const s =
-        result !== undefined && isAbsentSymbol(result) ? 'False' : sym(result);
-      if (s === shortSym) return shortValue;
-      if (s !== definiteSym) {
-        // See `predicateErrorValue`: an element-valued predicate failure is
-        // the operator's answer, not absorbed as "undetermined", unless an
-        // element after it decides (`Any([1, err, 3], x ↦ x > 2)` is `True`).
-        // Anything else is evidence that has not arrived yet.
-        const err = predicateErrorValue(result);
-        if (err === undefined) sawUndetermined = true;
-        else failed ??= err;
+    try {
+      for (;;) {
+        const pulled =
+          route === undefined ? walk.nextSync() : yield* walk.next();
+        if (pulled.done) break;
+        const item = pulled.value;
+        read += 1;
+        const fast = compiled?.([item]);
+        // Without a predicate, the element itself is the answer. On the
+        // asynchronous route it is evaluated with `evaluateAsync()` and
+        // awaited, as the predicate is.
+        const result =
+          fast !== undefined
+            ? fast
+              ? ce.True
+              : ce.False
+            : f
+              ? yield* applyCallback(f, [item], route)
+              : route === undefined
+                ? item.evaluate()
+                : ((yield item.evaluateAsync(route)) as Expression);
+        // An absent answer (`Missing`) reads as `False`, as in
+        // `Or` and `And`: the logic is two-valued (user decision 2026-11-02).
+        const s =
+          result !== undefined && isAbsentSymbol(result)
+            ? 'False'
+            : sym(result);
+        if (s === shortSym) return shortValue;
+        if (s !== definiteSym) {
+          // See `predicateErrorValue`: an element-valued predicate failure is
+          // the operator's answer, not absorbed as "undetermined", unless an
+          // element after it decides (`Any([1, err, 3], x ↦ x > 2)` is `True`).
+          // Anything else is evidence that has not arrived yet.
+          const err = predicateErrorValue(result);
+          if (err === undefined) sawUndetermined = true;
+          else failed ??= err;
+        }
+        // To make an element of a lazy source runs code, which can have an
+        // effect (`Map(H, Repeat(1))` calls `H`). So the walk checks the cap
+        // before it asks for another element, and makes at most `limit`
+        // elements.
+        if (read >= limit) return undefined;
+        yield;
       }
-      // To make an element of a lazy source runs code, which can have an
-      // effect (`Map(H, Repeat(1))` calls `H`). So the walk checks the cap
-      // before it asks for another element, and makes at most `limit`
-      // elements.
-      if (read >= limit) return undefined;
-      yield;
+    } finally {
+      walk.close();
     }
     if (walk.missedElements) return undefined;
     // A failed element outranks an undetermined answer, as a failed operand
@@ -25760,12 +25755,15 @@ function* applyCallback(
  * The view itself is unchanged: a read of a prefix (`At(…, 3)`, `First`)
  * walks the first inner collection lazily and stays valid.
  *
- * Only the callback is awaited. The elements of the source and of each
- * inner result are read with the synchronous `each()`. So, on the
- * asynchronous route, the view stays lazy when the source, or an awaited
- * inner result, still applies an operator that has only an `evaluateAsync`
- * handler (`appliesAsyncOnlyOperator()`): the synchronous read would give
- * its unevaluated calls as elements.
+ * On the asynchronous route, the source and each inner result are read
+ * with their own walk when they have one (`eachSteps`), so that the
+ * elements of a view that applies an operator with only an `evaluateAsync`
+ * handler are awaited (`Map(slowF, [1, 2])` as the source, or
+ * `x ↦ Map(slowF, Range(1, x))` as the callback). The view stays lazy when
+ * the source, or an awaited inner result, applies such an operator that its
+ * walk does not await (`awaitsAsyncOnlyOperators()`: a held call, or a view
+ * with no asynchronous walk): the synchronous read would give its
+ * unevaluated calls as elements.
  *
  * The count of incomplete walks (`incompleteWalkCount()`) is read around
  * each synchronous step of the walk, never across an `await`, because
@@ -25782,11 +25780,16 @@ function* flatMapListingWalk(
   if (!materialization) return undefined;
   const expr = engine._fn('FlatMap', ops);
   if (!isWalkableFiniteCollection(ops[0])) return undefined;
-  // On the asynchronous route the elements of the source are still read
-  // synchronously: a source such as `Map(slowF, [1, 2])` would give the
-  // callback `slowF(1)` unevaluated, and `x ↦ String(x)` would make the
-  // string "slowF(1)" of it.
-  if (route !== undefined && appliesAsyncOnlyOperator(ops[0])) return undefined;
+  // On the asynchronous route a source with no walk that awaits its
+  // operators is read synchronously: a source such as `Take(Map(slowF,
+  // [1, 2]), 1)` would give the callback `slowF(1)` unevaluated, and
+  // `x ↦ String(x)` would make the string "slowF(1)" of it.
+  if (
+    route !== undefined &&
+    appliesAsyncOnlyOperator(ops[0]) &&
+    !awaitsAsyncOnlyOperators(ops[0])
+  )
+    return undefined;
   const f = applicable(ops[1]);
   const cap = engine.maxCollectionSize;
   // On the asynchronous route, a source with more elements than the cap,
@@ -25797,8 +25800,11 @@ function* flatMapListingWalk(
   // reads, so a host operator with effects would run twice for them. A
   // source within the cap whose inner results go past it still has that
   // limit.
+  // The count of a source whose count applies such an operator (a
+  // `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would apply
+  // its callback synchronously.
   if (route !== undefined) {
-    const n = ops[0].count;
+    const n = facetsApplyAsyncOnlyOperator(ops[0]) ? undefined : ops[0].count;
     if (n !== undefined && n > cap && appliesAsyncOnlyOperator(expr))
       return undefined;
   }
@@ -25808,98 +25814,168 @@ function* flatMapListingWalk(
   // can be walked: `FlatMap([1], x ↦ FlatMap([x], y ↦ Join([y], v)))` with a
   // valueless `v` listed `[1]`. Such a walk records an incomplete walk
   // (`noteIncompleteWalk()`), and the view then stays lazy. `mark` is the
-  // count at the start of the current synchronous step.
+  // count at the start of the current synchronous step. On the asynchronous
+  // route, a pull from the walk of the source or of an inner result can
+  // await: each of its steps is measured on its own (`measured`), and
+  // `missed` records that one of them missed elements.
   let mark = incompleteWalkCount();
-  for (const value of ops[0].each()) {
-    // On the asynchronous route, a pull that missed elements stops the walk
-    // before the callback starts. A callback that started an asynchronous
-    // application is always awaited, so that it does not run on after the
-    // evaluation ended, and a rejection of it is handled. The synchronous
-    // route reads the count after the application, as it always did.
-    if (route !== undefined && incompleteWalkCount() !== mark) return undefined;
-    let applied = f([value], route);
-    if (isThenable(applied)) {
-      const missedElements = incompleteWalkCount() !== mark;
-      applied = (yield applied) as Expression | undefined;
-      if (missedElements) return undefined;
-      mark = incompleteWalkCount();
+  let missed = false;
+  const measured = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) missed = true;
     }
-    const mapped =
-      callbackValue(
-        applied as Expression | undefined,
-        [value],
-        'FlatMap',
-        () => 1
-      ) ?? absenceMarker(engine, expr);
-    // An inner result that cannot be walked now (`Join([x], v)` with a
-    // valueless `v`, or a symbol of a list type with no value) has elements
-    // that are not known: the view stays lazy. Before, the splice read it as
-    // empty, or kept the symbol as one element, and the list had the wrong
-    // elements.
-    if (innerCollectionCannotBeWalked(mapped)) return undefined;
-    // A result that holds an operator with only an `evaluateAsync` handler
-    // was not evaluated by it: on the synchronous route, or on the
-    // asynchronous route when the application did not await (a free symbol
-    // in an argument, a recursive callback), or when the result is a view
-    // whose elements are computed when they are read
-    // (`x ↦ Map(slowF, Range(1, x))`). Its elements are then not known, and
-    // the view stays lazy. Before, the unevaluated call was one element, and
-    // `FlatMap([1, 2], x ↦ slowRange(x))` listed
-    // `[slowRange(1), slowRange(2)]`.
-    // A symbol at the callback parameter of an operator in the result
-    // (`x ↦ Map(slowF, Range(1, x))`) is applied too
-    // (`appliesAsyncOnlyOperator`). A symbol in the result as data
-    // (`x ↦ (x, slowF)`) is not applied, and is one element.
-    if (appliesAsyncOnlyOperator(mapped)) return undefined;
-    // A `Filter` over a provably infinite source can be finite
-    // (`Filter(Range(1, ∞), y ↦ y < 3)`), but its walk never ends: it stops
-    // only at `maxCollectionSize` or at the iteration limit of `Filter`, and
-    // then the view stays lazy. The view stays lazy at once, so that the
-    // walk is not done on every evaluation. (A `FlatMap` over an infinite
-    // source is infinite by its `isFinite` handler, and is the error below.)
-    if (isFunction(mapped, 'Filter') && mapped.op1.isFiniteCollection === false)
-      return undefined;
-    if (!mapped.isCollection || isString(mapped)) {
-      xs.push(mapped);
-    } else {
-      if (mapped.isFiniteCollection === false) {
-        if (materialization !== true) return undefined;
-        // The error is recorded (`markInfiniteListing`), so that a consumer
-        // that lists the view (`listedFlatMapView`) can tell it from another
-        // error: it proves that the view is infinite.
-        return markInfiniteListing(
-          withErrorFrames(
-            engine.error([
-              'out-of-range',
-              'a finite collection',
-              mapped.toString(),
-            ]),
-            [{ operator: 'FlatMap', index: 2 }]
-          )
-        );
-      }
-      // The walk of an inner `Filter` with a long run of rejected elements
-      // stops with the `iteration-limit-exceeded` cancellation
-      // (`Filter(Filter(Range(1, ∞), y ↦ y > 0), y ↦ y < 0)`): the view then
-      // stays lazy, as the `Filter` itself does. The cancellation escaped to
-      // the caller of `evaluate()`.
-      try {
-        for (const x of mapped.each()) {
-          if (xs.length >= cap) return undefined;
-          xs.push(x);
-        }
-      } catch (e) {
-        if (
-          e instanceof CancellationError &&
-          e.cause === 'iteration-limit-exceeded'
-        )
-          return undefined;
-        throw e;
-      }
-    }
-    if (xs.length > cap) return undefined;
+  };
+  // A pull from `walk`, on `route`: on the asynchronous route, the step
+  // before the pull is closed, and the step after it starts.
+  function* pull(
+    walk: ElementSteps
+  ): Generator<
+    PromiseLike<unknown>,
+    IteratorResult<Expression, undefined>,
+    unknown
+  > {
+    if (route === undefined)
+      return walk.next() as IteratorResult<Expression, undefined>;
+    if (incompleteWalkCount() !== mark) missed = true;
+    const r = yield* pullElement(walk, measured);
+    mark = incompleteWalkCount();
+    return r;
   }
-  if (incompleteWalkCount() !== mark) return undefined;
+  const source: ElementSteps =
+    route === undefined ? ops[0].each() : eachSteps(ops[0], route);
+  // Each walk is closed when the loop that reads it stops before its end,
+  // as `for … of` does. On the asynchronous route a pull can stop at an
+  // awaited callback, and the driver then closes this walk (an abort, a
+  // rejected callback): the walk being pulled is closed too, so the walks it
+  // opened are closed (spec rule 6). Closing a finished walk does nothing.
+  let sourceOpen = false;
+  try {
+    for (;;) {
+      sourceOpen = route !== undefined;
+      const pulled = yield* pull(source);
+      if (pulled.done) break;
+      sourceOpen = true;
+      const value = pulled.value;
+      // On the asynchronous route, a pull that missed elements stops the walk
+      // before the callback starts. A callback that started an asynchronous
+      // application is always awaited, so that it does not run on after the
+      // evaluation ended, and a rejection of it is handled. The synchronous
+      // route reads the count after the application, as it always did.
+      if (route !== undefined && (missed || incompleteWalkCount() !== mark))
+        return undefined;
+      let applied = f([value], route);
+      if (isThenable(applied)) {
+        const missedElements = incompleteWalkCount() !== mark;
+        applied = (yield applied) as Expression | undefined;
+        if (missedElements) return undefined;
+        mark = incompleteWalkCount();
+      }
+      const mapped =
+        callbackValue(
+          applied as Expression | undefined,
+          [value],
+          'FlatMap',
+          () => 1
+        ) ?? absenceMarker(engine, expr);
+      // An inner result that cannot be walked now (`Join([x], v)` with a
+      // valueless `v`, or a symbol of a list type with no value) has elements
+      // that are not known: the view stays lazy. Before, the splice read it as
+      // empty, or kept the symbol as one element, and the list had the wrong
+      // elements.
+      if (innerCollectionCannotBeWalked(mapped)) return undefined;
+      // A result that holds an operator with only an `evaluateAsync` handler
+      // was not evaluated by it: on the synchronous route, or on the
+      // asynchronous route when the application did not await (a free symbol
+      // in an argument, a recursive callback), or when the result is a view
+      // whose elements are computed when they are read
+      // (`x ↦ Map(slowF, Range(1, x))`). Its elements are then not known, and
+      // the view stays lazy. Before, the unevaluated call was one element, and
+      // `FlatMap([1, 2], x ↦ slowRange(x))` listed
+      // `[slowRange(1), slowRange(2)]`.
+      // A symbol at the callback parameter of an operator in the result
+      // (`x ↦ Map(slowF, Range(1, x))`) is applied too
+      // (`appliesAsyncOnlyOperator`). A symbol in the result as data
+      // (`x ↦ (x, slowF)`) is not applied, and is one element.
+      // On the asynchronous route, an inner collection whose walk awaits each
+      // such operator (`awaitsAsyncOnlyOperators()`) is spliced from that
+      // walk.
+      if (
+        appliesAsyncOnlyOperator(mapped) &&
+        !(
+          route !== undefined &&
+          mapped.isCollection &&
+          !isString(mapped) &&
+          awaitsAsyncOnlyOperators(mapped)
+        )
+      )
+        return undefined;
+      // A `Filter` over a provably infinite source can be finite
+      // (`Filter(Range(1, ∞), y ↦ y < 3)`), but its walk never ends: it stops
+      // only at `maxCollectionSize` or at the iteration limit of `Filter`, and
+      // then the view stays lazy. The view stays lazy at once, so that the
+      // walk is not done on every evaluation. (A `FlatMap` over an infinite
+      // source is infinite by its `isFinite` handler, and is the error below.)
+      if (
+        isFunction(mapped, 'Filter') &&
+        mapped.op1.isFiniteCollection === false
+      )
+        return undefined;
+      if (!mapped.isCollection || isString(mapped)) {
+        xs.push(mapped);
+      } else {
+        if (mapped.isFiniteCollection === false) {
+          if (materialization !== true) return undefined;
+          // The error is recorded (`markInfiniteListing`), so that a consumer
+          // that lists the view (`listedFlatMapView`) can tell it from another
+          // error: it proves that the view is infinite.
+          return markInfiniteListing(
+            withErrorFrames(
+              engine.error([
+                'out-of-range',
+                'a finite collection',
+                mapped.toString(),
+              ]),
+              [{ operator: 'FlatMap', index: 2 }]
+            )
+          );
+        }
+        // The walk of an inner `Filter` with a long run of rejected elements
+        // stops with the `iteration-limit-exceeded` cancellation
+        // (`Filter(Filter(Range(1, ∞), y ↦ y > 0), y ↦ y < 0)`): the view then
+        // stays lazy, as the `Filter` itself does. The cancellation escaped to
+        // the caller of `evaluate()`.
+        const inner: ElementSteps =
+          route === undefined ? mapped.each() : eachSteps(mapped, route);
+        let innerOpen = false;
+        try {
+          for (;;) {
+            innerOpen = route !== undefined;
+            const r = yield* pull(inner);
+            if (r.done) break;
+            innerOpen = true;
+            if (xs.length >= cap) return undefined;
+            xs.push(r.value);
+          }
+        } catch (e) {
+          if (
+            e instanceof CancellationError &&
+            e.cause === 'iteration-limit-exceeded'
+          )
+            return undefined;
+          throw e;
+        } finally {
+          if (innerOpen) inner.return?.(undefined);
+        }
+      }
+      if (xs.length > cap) return undefined;
+    }
+  } finally {
+    if (sourceOpen) source.return?.(undefined);
+  }
+  if (missed || incompleteWalkCount() !== mark) return undefined;
   return engine._fn('List', xs);
 }
 
@@ -27168,6 +27244,31 @@ function eagerElementWalk(
   return new MeasuredWalk(() => xs.each(), cap);
 }
 
+/**
+ * The walk of {@link eagerElementWalk} on `route` (see `CallbackRoute`), as
+ * a `ReaderWalk`: on the asynchronous route a view is read with its
+ * asynchronous walk. On that route the count of a source whose count
+ * applies an operator with only an `evaluateAsync` handler
+ * (`facetsApplyAsyncOnlyOperator()`, a `Filter`) is not read, since it would
+ * apply that operator synchronously: the source is walked with the bound,
+ * as a source with no count.
+ */
+function eagerReaderWalk(
+  xs: Expression,
+  route: CallbackRoute
+): ReaderWalk | undefined {
+  const cap = xs.engine.maxCollectionSize;
+  const count =
+    route !== undefined && facetsApplyAsyncOnlyOperator(xs)
+      ? undefined
+      : xs.count;
+  if (xs.isLazyCollection !== true && typeof count !== 'bigint')
+    return new ReaderWalk(xs, route);
+  if (typeof count === 'bigint' || (count !== undefined && count > cap))
+    return undefined;
+  return new ReaderWalk(xs, route, cap);
+}
+
 /** The elements of `xs`, listed by {@link eagerElementWalk}, or `undefined`
  * when that walk does not give every element. */
 function eagerElements(xs: Expression): Expression[] | undefined {
@@ -27837,7 +27938,44 @@ function canonicalJoin(
   // (`xs = [...xs, k]` with `xs` holding `[...1..oo]`).
   if (head === 'ListJoin') joined = mergeAdjacentListLiterals(ce, joined);
 
-  return ce._fn(head, joined);
+  const view = ce._fn(head, joined);
+  chargeJoinView(ce, view);
+  return view;
+}
+
+/**
+ * Charge a lazy `Join` or `ListJoin` view against the allocation limit of a
+ * run (`AllocationBudget`) as if it copied the elements of its operands.
+ *
+ * A view stores only its operands, and the constructor charges only those.
+ * But a view can be an operand of the next view, so `xs = Join(xs, xs)` or
+ * `xs = [...xs, ...xs]` repeated `n` times stands for `2ⁿ` elements with
+ * `O(n)` nodes, and the first reader that lists them (a materialization,
+ * the serialization of the value by the host) runs out of memory. So the
+ * view is charged the elements it stands for: the count of each operand
+ * with a finite count that is known now, and one for a one-element
+ * operand. A finite lazy operand (`1..10^6`) counts in full too, as the
+ * elements that a reader of the view would list. A set-kind or keyed join
+ * is charged the concatenated length, which is at least its count.
+ *
+ * A symbol operand is charged nothing: the join that the source writes
+ * (`Join(xs, xs)`) is boxed before it is evaluated, and only its
+ * evaluation, whose operands are values, makes the view that holds the
+ * elements. A join that is never evaluated (`sum(join(xs, xs))` reads its
+ * elements one at a time) so makes no charge for its elements.
+ */
+function chargeJoinView(ce: ComputeEngine, view: Expression): void {
+  const frame = ce._allocationFrame;
+  if (frame?.allocation === undefined || !isFunction(view)) return;
+  let total = 0;
+  for (const op of view.ops) {
+    if (isOneElementJoinOperand(op)) total += 1;
+    else if (!isSymbol(op)) {
+      const count = op.count;
+      if (typeof count === 'number' && Number.isFinite(count)) total += count;
+    }
+  }
+  chargeAllocation(frame, Math.max(0, total - view.nops));
 }
 
 /**
@@ -28129,23 +28267,18 @@ function snapshotListJoin(
   return ce._fn('List', elements);
 }
 
-/** The undeduplicated element enumeration of a `Map` node.
- *
- * Extracted from the `iterator` handler so the set-kind wrap (see there) has
- * a single place to apply: this body has four element-producing forms (the two
- * broadcast-spine forms, the zipWith form and the general form), each with
- * its own return, and wrapping them individually would have to be kept in
- * step by hand. */
 /**
- * One element of a lazy `Map` by index — the body of the `at` handler,
- * separated so the handler can run it inside a broadcast-cell window
- * (`broadcast-cell-widening.ts`) without re-indenting the logic.
+ * One element of a lazy `Map` by index on `route` (see `CallbackRoute`) —
+ * the body of `mapAtSteps`, separated so that it runs each step inside a
+ * broadcast-cell window (`broadcast-cell-widening.ts`). On the synchronous
+ * route it yields nothing.
  */
-function mapAtCell(
+function* mapAtCell(
   expr: Expression,
   index: number,
-  row?: MapRow
-): Expression | undefined {
+  row: MapRow | undefined,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isFunction(expr)) return undefined;
 
   // A set-kind result is indexed through the DEDUPLICATED enumeration,
@@ -28161,8 +28294,9 @@ function mapAtCell(
     });
 
   // Random access re-derives the element through the memoized lowered
-  // chain (R5). Each `at()` remains its own auto-compile micro-drain.
-  const spine = lowerMapSpine(expr);
+  // chain (R5). Each `at()` remains its own auto-compile micro-drain. The
+  // asynchronous route applies the callback itself (see `mapCellsAsync`).
+  const spine = route === undefined ? lowerMapSpine(expr) : undefined;
   if (spine) {
     const ce = expr.engine;
     const levels = spine.levels;
@@ -28204,19 +28338,27 @@ function mapAtCell(
     // needed (a source with an unknown count still answers `at`).
     const collections = expr.ops.slice(1);
     if (index < 1) return undefined;
-    const items = collections.map((c) => mapSource(c).at(index));
-    if (items.some((x) => x === undefined)) return undefined;
-    if (row !== undefined) row.items = items as Expression[];
+    const read: (Expression | undefined)[] = [];
+    for (const c of collections)
+      read.push(
+        route === undefined
+          ? mapSource(c).at(index)
+          : yield* atSteps(mapSource(c), index, route)
+      );
+    if (read.some((x) => x === undefined)) return undefined;
+    const items = read as Expression[];
+    if (row !== undefined) row.items = items;
     // Each at() access is its own micro-drain (resets the
     // once-per-drain attempt bound, so a cleared `{symbol}` mark can
     // re-attempt on an at()-only access pattern).
-    const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.(
-      items as Expression[]
-    );
-    if (compiled !== undefined) return compiled;
+    if (route === undefined) {
+      const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.(
+        items
+      );
+      if (compiled !== undefined) return compiled;
+    }
     return (
-      mapCellValue(applicable(expr.op1), items as Expression[]) ??
-      failedArgumentError(items as Expression[])
+      (yield* mapCallbackCell(expr, items, route)) ?? failedArgumentError(items)
     );
   }
 
@@ -28231,15 +28373,69 @@ function mapAtCell(
   const source = mapSource(expr.op2);
   if (source.isIndexedCollection === false) return undefined;
   if (!Number.isFinite(index) || index === 0) return undefined;
-  const raw = source.at(index);
+  const raw = yield* atSteps(source, index, route);
   if (!raw) return undefined;
   if (row !== undefined) row.items = [raw];
   // Each at() access is its own micro-drain (see the zip form above).
-  const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
-  if (compiled !== undefined) return compiled;
+  if (route === undefined) {
+    const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
+    if (compiled !== undefined) return compiled;
+  }
   return (
-    mapCellValue(applicable(expr.op1), [raw]) ?? failedArgumentError([raw])
+    (yield* mapCallbackCell(expr, [raw], route)) ?? failedArgumentError([raw])
   );
+}
+
+/**
+ * The cell of the `Map` `expr` for the row `items`: its callback applied on
+ * `route` (see `CallbackRoute`), as `mapCellValue()`.
+ */
+function* mapCallbackCell(
+  expr: Expression & { op1: Expression },
+  items: ReadonlyArray<Expression>,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  const v = yield* applyCallback(applicable(expr.op1), items, route);
+  if (v === undefined) return undefined;
+  return refusedLiteralArgumentError(v, items, 'Map', 1) ?? v;
+}
+
+/**
+ * The element of the `Map` `expr` at `index` on `route` (see
+ * `CallbackRoute`): the `at` handler on the synchronous route, and the
+ * `atSteps` handler on the asynchronous route, where the callback is
+ * awaited by the driver.
+ *
+ * Indexed access computes ONE cell, so it opens the same window the drain
+ * route opens per element: otherwise `at(i)` and `each()` would answer type
+ * questions differently for the same element, and an at()-only workload
+ * would keep paying the per-cell literal-type cost the drain no longer
+ * pays. The window is closed while a promise is pending.
+ */
+function* mapAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (!isFunction(expr)) return undefined;
+  if (typeof index !== 'number') return undefined;
+  const origin = lazyBroadcastOrigin(expr);
+  const row: MapRow | undefined = origin === undefined ? undefined : {};
+  const v = yield* steppedCall(mapAtCell(expr, index, row, route), (fn) =>
+    computeBroadcastCell(expr.engine, fn)
+  );
+  if (v === undefined) return undefined;
+  const cell = absentCellMarker(expr)?.(v) ?? v;
+  // A set-kind map records no row: its cell comes from the iterator,
+  // which gave it the error of the eager loop.
+  if (origin === undefined || row?.items === undefined || cell.isValid)
+    return cell;
+  const length = finiteSmallCount(expr);
+  // The `At` operator calls this handler with the index as written,
+  // which counts from the end when it is negative.
+  const position =
+    index < 0 && length !== undefined ? length + 1 + index : index;
+  return lazyBroadcastCell(origin, cell, row.items, position, length);
 }
 
 /**
@@ -28293,22 +28489,338 @@ function callbackValue(
  * `Scan` and the position of the operand that supplied it: 3 for the initial
  * value, 1 (the source) for an element and for an earlier cumulative element.
  */
-function scanStep(
+function* scanStep(
   expr: Expression,
-  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  f: (
+    xs: ReadonlyArray<Expression>,
+    options?: ApplyOptions
+  ) => Expression | undefined,
   acc: Expression | undefined,
-  item: Expression
-): Expression {
+  item: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
   if (!isFunction(expr)) return item;
   const ce = expr.engine;
   let value: Expression | undefined;
   if (acc !== undefined) {
-    value = callbackValue(f([acc, item]), [acc, item], 'Scan', () => 1);
+    const args = [acc, item];
+    value = callbackValue(
+      yield* applyCallback(f, args, route),
+      args,
+      'Scan',
+      () => 1
+    );
   } else if (expr.nops >= 3) {
     const args = [expr.op3, item];
-    value = callbackValue(f(args), args, 'Scan', (k) => (k === 1 ? 3 : 1));
+    value = callbackValue(
+      yield* applyCallback(f, args, route),
+      args,
+      'Scan',
+      (k) => (k === 1 ? 3 : 1)
+    );
   } else value = item;
   return settledAccumulator(ce, value ?? absenceMarker(ce, expr.op1), false);
+}
+
+/**
+ * The elements of the `Scan` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the reducer is awaited by the driver of the walk (see
+ * `scanStep`). On the asynchronous route the source is read with its own
+ * walk when it has one (`eachSteps`), and closed when the walk ends.
+ */
+function scanCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    let acc: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        acc = yield* scanStep(expr, f, acc, next.value, route);
+        yield acc;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The element of the `Scan` `expr` at the 1-based position `index`, on
+ * `route` (see `CallbackRoute`): the first `index` elements of the source
+ * folded from the start, as the `at` handler on the synchronous route, and
+ * as the `atSteps` handler on the asynchronous route, where the reducer is
+ * awaited and the source is read with its own walk (`eachSteps`). The
+ * source is closed when the position is reached before its end.
+ */
+function* scanAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const f = applicable(expr.op2);
+  if (!f) return undefined;
+  let i = 0;
+  let acc: Expression | undefined = undefined;
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  let ended = false;
+  try {
+    for (;;) {
+      const next =
+        route === undefined
+          ? (source.next() as IteratorResult<Expression, undefined>)
+          : yield* pullElement(source);
+      if (next.done) {
+        ended = true;
+        return undefined;
+      }
+      i += 1;
+      acc = yield* scanStep(expr, f, acc, next.value, route);
+      if (i === index) return acc;
+    }
+  } finally {
+    if (!ended) source.return?.(undefined);
+  }
+}
+
+/**
+ * The elements of the `TakeWhile` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the predicate is awaited by the driver of the walk. On
+ * the asynchronous route the source is read with its own walk when it has
+ * one (`eachSteps`), and closed when the walk ends.
+ *
+ * As `Filter`: an impure literal, or one with an element that may evaluate
+ * to `Nothing`, is walked by its value (`walkedSource`), and each element
+ * is judged and emitted by its value (`selectedElementValue`).
+ */
+function takeWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  const limit = expr.engine.iterationLimit;
+  return (function* () {
+    let count = 0;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        count += 1;
+        if (count > limit) {
+          throw new CancellationError({
+            cause: 'iteration-limit-exceeded',
+            message: `Iteration limit of ${limit} exceeded while evaluating TakeWhile()`,
+          });
+        }
+        const pred = yield* applyCallback(f, [value], route);
+        // A predicate that cannot be applied at all is a broken predicate:
+        // throw, as Filter does. Otherwise take while the result is exactly
+        // True, and stop at the first result that is not True.
+        if (pred === undefined) {
+          throw new Error(
+            `Invalid TakeWhile predicate. ${spellCheckMessage(expr.op2)}`
+          );
+        }
+        if (sym(pred) === 'True') {
+          yield value;
+          continue;
+        }
+        // The predicate failed on this ELEMENT (e.g. its `Typed` parameter
+        // annotation rejected it): whether the element belongs to the
+        // prefix is UNDECIDED, and silently stopping would be
+        // indistinguishable from a legitimate `False`. Emit that `Error`
+        // value in the element's place — as `Filter`/`Map` do — then
+        // terminate: no later element can be in the prefix either.
+        const err = predicateErrorValue(pred);
+        if (err) {
+          yield err;
+          return undefined;
+        }
+        // An undecided verdict (`0 < z` for a `z` with no value, or a call
+        // that only `evaluateAsync()` can run; see `isUndecidedVerdict`)
+        // does not say whether the prefix ends here. The walk ends, and
+        // records that it missed an element (`noteIncompleteWalk()`), so
+        // that every reader of the walk (the evaluation of the
+        // `TakeWhile`, its count, its elements) stays unevaluated, as for
+        // `Filter`. A stop would claim that the prefix ends here:
+        // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`.
+        if (isUndecidedVerdict(pred)) noteIncompleteWalk();
+        return undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The elements of the `DropWhile` `expr` on `route` (see `CallbackRoute`),
+ * as `takeWhileCells`: the predicate is applied to the leading elements
+ * only, until the first element for which it is not `True`, and awaited by
+ * the driver on the asynchronous route.
+ *
+ * As `Filter`: an impure literal, or one with an element that may evaluate
+ * to `Nothing`, is walked by its value (`walkedSource`), and each element
+ * is emitted by its value (`selectedElementValue`) — the elements of the
+ * dropped run are judged by that value, and the elements after it are
+ * values too, as the materialized result has.
+ */
+function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  return (function* () {
+    let dropping = true;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        if (dropping) {
+          const pred = yield* applyCallback(f, [value], route);
+          if (sym(pred) === 'True') continue;
+          dropping = false;
+          // Mirror of `TakeWhile`: an element-valued predicate failure (see
+          // `predicateErrorValue`) leaves it UNDECIDED whether this element
+          // is still part of the dropped run, so including it silently as a
+          // value would be indistinguishable from a legitimate `False`. Emit
+          // the `Error` in the element's place; the rest of the source is
+          // not predicate-dependent (the predicate is never applied past the
+          // first non-True element) and passes through unchanged.
+          const err = predicateErrorValue(pred);
+          if (err) {
+            yield err;
+            continue;
+          }
+          // An undecided verdict (see `isUndecidedVerdict`) does not say
+          // whether the dropped run ends here, so no element after it is
+          // known to be in the result. The walk ends, and records that it
+          // missed an element (`noteIncompleteWalk()`), as the walk of
+          // `TakeWhile` does.
+          if (pred !== undefined && isUndecidedVerdict(pred)) {
+            noteIncompleteWalk();
+            return undefined;
+          }
+        }
+        yield value;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The elements of the `FlatMap` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the callback is awaited by the driver of the walk. On the
+ * asynchronous route the source and each inner result are read with their
+ * own walk when they have one (`eachSteps`), and closed when the walk ends.
+ *
+ * On the asynchronous route, an inner result that applies an operator with
+ * only an `evaluateAsync` handler that its walk does not await
+ * (`awaitsAsyncOnlyOperators()`: a held call, when the application did not
+ * await, or a view with no asynchronous walk) has elements that are not
+ * known: the walk ends there and records that it missed elements
+ * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
+ * listing of `flatMapListingWalk` does.
+ */
+function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    let inner: ElementSteps | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = next.value;
+        const mapped =
+          callbackValue(
+            yield* applyCallback(f, [value], route),
+            [value],
+            'FlatMap',
+            () => 1
+          ) ?? absenceMarker(expr.engine, expr);
+        // An inner result that cannot be walked now is spliced as before (it
+        // yields nothing, or a symbol is one element), but the walk is then
+        // not a complete listing of the collection. The iterator cannot tell
+        // its consumer, so it records the event (`noteIncompleteWalk()`): a
+        // consumer that lists the whole collection then stays unevaluated.
+        if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
+        // A STRING result is a single element, not a collection to splice:
+        // strings are atomic under every deep-descent walk
+        // (`docs/STRING_ROADMAP.md`, design constraint 6), so a
+        // `(T) -> string` callback contributes one string per source element
+        // rather than exploding into its characters.
+        const splices = mapped.isCollection && !isString(mapped);
+        if (
+          route !== undefined &&
+          appliesAsyncOnlyOperator(mapped) &&
+          !(splices && awaitsAsyncOnlyOperators(mapped))
+        ) {
+          noteIncompleteWalk();
+          return undefined;
+        }
+        if (!splices) {
+          yield mapped;
+          continue;
+        }
+        inner = route === undefined ? mapped.each() : eachSteps(mapped, route);
+        for (;;) {
+          const r =
+            route === undefined
+              ? (inner.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(inner);
+          if (r.done) break;
+          yield r.value;
+        }
+        inner = undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source or an inner
+      // result.
+      if (route !== undefined) {
+        inner?.return?.(undefined);
+        source.return?.(undefined);
+      }
+    }
+  })();
 }
 
 /**
@@ -28351,51 +28863,86 @@ function failedArgumentError(
  */
 function mapIterator(expr: Expression): Iterator<Expression> {
   const ce = expr.engine;
+  const { cells, finish } = mapWalk(expr, undefined);
+  // On the synchronous route the walk applies its callback with no options,
+  // so it never yields a promise: each step is an element.
+  if (finish === undefined)
+    return {
+      next: () =>
+        computeBroadcastCell(ce, () => cells.next()) as IteratorResult<
+          Expression,
+          undefined
+        >,
+    };
+  return {
+    next: () => {
+      const r = computeBroadcastCell(ce, () => cells.next()) as IteratorResult<
+        Expression,
+        undefined
+      >;
+      return r.done ? r : { value: finish(r.value), done: false };
+    },
+  };
+}
+
+/**
+ * The asynchronous walk of a `Map` (the `walkSteps` handler, see
+ * `boxed-expression/element-steps.ts`): the walk of `mapIterator()`, whose
+ * callback is applied with the options of `route` (`awaitStatements`), so
+ * that an operator in it that has only an `evaluateAsync` handler is
+ * awaited. Each step is a cell, in the same window as on the synchronous
+ * route; the window is closed while a promise is pending.
+ */
+function mapAsyncWalk(expr: Expression, route: ApplyOptions): ElementSteps {
+  const ce = expr.engine;
+  const { cells, finish } = mapWalk(expr, route);
+  return steppedWalk(cells, (fn) => computeBroadcastCell(ce, fn), finish);
+}
+
+/**
+ * The walk of the cells of the `Map` `expr` on `route` (see
+ * `CallbackRoute`), and the function that each cell goes through after its
+ * step (`undefined` when there is none): the absence marker of the cell
+ * type (`absentCellMarker`), and for a failed cell of the lazy map of an
+ * element-wise application the error of the eager loop
+ * (`lazyBroadcastCell`).
+ */
+function mapWalk(
+  expr: Expression,
+  route: CallbackRoute
+): {
+  cells: ElementSteps;
+  finish: ((cell: Expression) => Expression) | undefined;
+} {
   const marker = absentCellMarker(expr);
   const origin = lazyBroadcastOrigin(expr);
-  if (origin === undefined) {
-    const inner = mapIteratorImpl(expr);
-    if (marker === undefined)
-      return {
-        next: () => computeBroadcastCell(ce, () => inner.next()),
-      };
-    return {
-      next: () => {
-        const r = computeBroadcastCell(ce, () => inner.next());
-        return r.done ? r : { value: marker(r.value), done: false };
-      },
-    };
-  }
+  if (origin === undefined)
+    return { cells: mapCells(expr, undefined, route), finish: marker };
   const row: MapRow = {};
-  const inner = mapIteratorImpl(expr, row);
+  const cells = mapCells(expr, row, route);
   let index = 0;
   // The number of elements is read at the first failed cell, once for the
   // walk.
   let length: number | undefined;
   let counted = false;
   return {
-    next: () => {
-      const r = computeBroadcastCell(ce, () => inner.next());
-      if (r.done) return r;
+    cells,
+    finish: (v) => {
       index += 1;
-      const cell = marker?.(r.value) ?? r.value;
-      if (cell.isValid || row.items === undefined)
-        return { value: cell, done: false };
+      const cell = marker?.(v) ?? v;
+      if (cell.isValid || row.items === undefined) return cell;
       if (!counted) {
         length = finiteSmallCount(expr);
         counted = true;
       }
-      return {
-        value: lazyBroadcastCell(origin, cell, row.items, index, length),
-        done: false,
-      };
+      return lazyBroadcastCell(origin, cell, row.items, index, length);
     },
   };
 }
 
 /**
  * The row of the last cell that a cell route of `Map` computed (`mapAtCell`,
- * `mapIteratorImpl`): one element per source, as read from the source, in the
+ * `mapCells`): one element per source, as read from the source, in the
  * order of the sources. The route writes it for the caller, which reads the
  * elements of a failed cell without a second read of the sources.
  */
@@ -28498,9 +29045,20 @@ function computeAbsentCellMarker(
   return (v) => (isNumber(v) && v.isNaN ? missing : v);
 }
 
-function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
-  if (!isFunction(expr))
-    return { next: () => ({ value: undefined, done: true }) };
+/**
+ * The undeduplicated cells of a `Map` node, one per step, on `route` (see
+ * `CallbackRoute`). The synchronous iterator (`mapIterator`) and the
+ * asynchronous walk (`mapAsyncWalk`) both read them, so each rule of the
+ * cells is written once. `row` receives the row of each cell.
+ */
+function mapCells(
+  expr: Expression,
+  row: MapRow | undefined,
+  route: CallbackRoute
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+
+  if (route !== undefined) return mapCellsAsync(expr, row, route);
 
   // Broadcast-chain lowering (see `map-lowering.ts`): a stack of
   // broadcast-shaped lazy `Map`s is served from ONE loop that applies
@@ -28529,37 +29087,34 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
       const sources = spine.bases.map((c) => walkedSource(c).each());
-      return {
-        next: () => {
+      return (function* () {
+        for (;;) {
           const items: Expression[] = [];
           for (const source of sources) {
             const { value, done } = source.next();
-            if (done || value === undefined)
-              return { value: undefined, done: true };
+            if (done || value === undefined) return undefined;
             items.push(value);
           }
           if (spineRow !== undefined) spineRow.items = items;
           // A level that produced no value is a COMPUTATION FAILURE,
           // not an erasure: the runner already substituted the marker,
           // so this fallback is unreachable (kept for type totality).
-          const v = run(items) ?? absenceMarker(ce, expr);
-          return { value: v, done: false };
-        },
-      };
+          yield run(items) ?? absenceMarker(ce, expr);
+        }
+      })();
     }
     const source = walkedSource(spine.bases[0]).each();
-    return {
-      next: () => {
+    return (function* () {
+      for (;;) {
         const { value: raw, done } = source.next();
-        if (done || raw === undefined) return { value: undefined, done: true };
+        if (done || raw === undefined) return undefined;
         const items = [raw];
         if (spineRow !== undefined) spineRow.items = items;
         // See above: a failed mapping is the marker, not an erasure.
         // The runner substitutes it; this fallback is unreachable.
-        const v = run(items) ?? absenceMarker(ce, expr);
-        return { value: v, done: false };
-      },
-    };
+        yield run(items) ?? absenceMarker(ce, expr);
+      }
+    })();
   }
 
   // Auto-compile trigger (see `map-auto-compile.ts`): when the element
@@ -28577,58 +29132,280 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
     // zipped with a finite one) still iterates; the zip ends as soon
     // as any source ends.
     const f = walkInvariantApplicable(expr.op1, applicable(expr.op1));
-    if (!f) return { next: () => ({ value: undefined, done: true }) };
+    if (!f) return noSteps();
     const sources = expr.ops.slice(1).map((c) => walkedSource(c).each());
-    return {
-      next: () => {
+    return (function* () {
+      for (;;) {
         const items: Expression[] = [];
         for (const source of sources) {
           const { value, done } = source.next();
-          if (done || value === undefined)
-            return { value: undefined, done: true };
+          if (done || value === undefined) return undefined;
           items.push(value);
         }
         if (row !== undefined) row.items = items;
         const compiled = auto?.(items);
-        if (compiled !== undefined) return { value: compiled, done: false };
+        if (compiled !== undefined) {
+          yield compiled;
+          continue;
+        }
         // A mapping function that produced no value is a COMPUTATION
         // FAILURE, not an erasure: emit the position-preserving marker
         // (`Nothing` here would silently shorten the result), or the
         // error of a failed argument (`failedArgumentError()`).
-        const v =
+        yield (
           mapCellValue(f, items) ??
           failedArgumentError(items) ??
-          absenceMarker(expr.engine, expr);
-        return { value: v, done: false };
-      },
-    };
+          absenceMarker(expr.engine, expr)
+        );
+      }
+    })();
   }
 
   // A sub-expression of the mapping function that does not depend on the
   // element is evaluated once in the walk (`walk-invariant-values.ts`).
   const f = walkInvariantApplicable(expr.op1, applicable(expr.op1));
-  if (!f) return { next: () => ({ value: undefined, done: true }) };
+  if (!f) return noSteps();
 
   const source = walkedSource(expr.op2).each();
 
-  return {
-    next: () => {
-      while (true) {
-        const { value: raw, done } = source.next();
-        if (done || raw === undefined) return { value: undefined, done: true };
-        const items = [raw];
-        if (row !== undefined) row.items = items;
-        const compiled = auto?.(items);
-        if (compiled !== undefined) return { value: compiled, done: false };
-        // See above: a failed mapping is the marker, not an erasure.
-        const v =
-          mapCellValue(f, items) ??
-          failedArgumentError(items) ??
-          absenceMarker(expr.engine, expr);
-        return { value: v, done: false };
+  return (function* () {
+    for (;;) {
+      const { value: raw, done } = source.next();
+      if (done || raw === undefined) return undefined;
+      const items = [raw];
+      if (row !== undefined) row.items = items;
+      const compiled = auto?.(items);
+      if (compiled !== undefined) {
+        yield compiled;
+        continue;
       }
-    },
+      // See above: a failed mapping is the marker, not an erasure.
+      yield (
+        mapCellValue(f, items) ??
+        failedArgumentError(items) ??
+        absenceMarker(expr.engine, expr)
+      );
+    }
+  })();
+}
+
+/**
+ * The cells of the `Map` `expr` on the asynchronous route (see `mapCells`):
+ * the general path, with the callback applied with the options of `route`
+ * and awaited by the driver of the walk. The broadcast-chain lowering and
+ * the compiled element function are not used: they apply the callback
+ * synchronously. A source is read with its own asynchronous walk when it
+ * has one (`eachSteps`), so that the elements of a nested view are awaited
+ * before the callback reads them.
+ */
+function mapCellsAsync(
+  expr: Expression,
+  row: MapRow | undefined,
+  route: ApplyOptions
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const ce = expr.engine;
+  const f = applicable(expr.op1);
+  const sources = expr.ops
+    .slice(1)
+    .map((c) => eachSteps(walkedSource(c), route));
+  return (function* () {
+    try {
+      for (;;) {
+        const items: Expression[] = [];
+        for (const source of sources) {
+          const r = yield* pullElement(source);
+          if (r.done || r.value === undefined) return undefined;
+          items.push(r.value);
+        }
+        if (row !== undefined) row.items = items;
+        const v = yield* applyCallback(f, items, route);
+        // As `mapCellValue()` on the synchronous route.
+        const cell =
+          v === undefined
+            ? undefined
+            : (refusedLiteralArgumentError(v, items, 'Map', 1) ?? v);
+        yield cell ?? failedArgumentError(items) ?? absenceMarker(ce, expr);
+      }
+    } finally {
+      for (const source of sources) source.return?.(undefined);
+    }
+  })();
+}
+
+/** A walk with no element. */
+function* noSteps(): Generator<Expression, undefined, unknown> {
+  return undefined;
+}
+
+/**
+ * The elements of the `Filter` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator (`route` is `undefined`, after the `iterator`
+ * handler has handled a predicate with no value in a type computation) and
+ * the asynchronous walk (the `walkSteps` handler), where the predicate is
+ * awaited by the driver of the walk. On the asynchronous route the source
+ * is read with its own walk when it has one (`eachSteps`), and the
+ * walk-invariant values and the compiled predicate are not used: they
+ * evaluate the predicate synchronously.
+ */
+function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // A sub-expression of the predicate that does not depend on the
+  // element is evaluated once in the walk (`walk-invariant-values.ts`).
+  const f =
+    route === undefined
+      ? walkInvariantApplicable(expr.op2, applicable(expr.op2))
+      : applicable(expr.op2);
+  if (!f) return noSteps();
+
+  // An impure literal, or one with an element that may evaluate to
+  // `Nothing`, is walked by its value (`walkedSource`).
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  // Pulls since the last element was EMITTED, not pulls in total. The
+  // cap exists to turn a walk that can never finish into an error
+  // instead of a hang — a predicate that never matches over an infinite
+  // source — and only an unbroken run of REJECTIONS is that walk. A
+  // filter that keeps emitting has proved it is not stuck, and is
+  // bounded by whatever consumes it: counting its productive pulls too
+  // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
+  // 1024 for a walk that rejects nothing.
+  let sinceEmit = 0;
+  const limit = expr.engine.iterationLimit;
+  const reject = () => {
+    if (++sinceEmit > limit)
+      throw new CancellationError({
+        cause: 'iteration-limit-exceeded',
+        message: `Iteration limit of ${limit} exceeded while evaluating Filter()`,
+      });
   };
+  // A condition with an exact-tier proof (an integer comparison over
+  // a source with proved integer bounds, `exactPredicateShape()`) is
+  // computed by compiled code. The runner gives `undefined` for an
+  // element that the interpreter must judge. A new iterator is a new
+  // walk.
+  const compiled =
+    route === undefined
+      ? predicateCompiledRunner(expr, { drainStart: true })
+      : undefined;
+  return (function* () {
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        // The value the predicate judges is the value emitted.
+        const value = selectedElementValue(next.value);
+        const fast = compiled?.([value]);
+        if (fast === true) {
+          sinceEmit = 0;
+          yield value;
+          continue;
+        }
+        if (fast === false) {
+          reject();
+          continue;
+        }
+        let pred = f([value], route);
+        if (isThenable(pred)) pred = (yield pred) as Expression | undefined;
+        if (!pred) throw invalidPredicateError(expr.op2);
+        // A `Missing` answer is "not selected" (`selectionVerdict`).
+        const verdict = selectionVerdict(pred);
+        if (verdict === 'True') {
+          sinceEmit = 0;
+          yield value;
+          continue;
+        }
+        if (verdict !== 'False') {
+          // The predicate failed on this ELEMENT (e.g. its `Typed`
+          // parameter annotation rejected it): emit that `Error` value
+          // in the element's place, as `Map` does, instead of throwing
+          // a message about the predicate.
+          const err = predicateErrorValue(pred);
+          // An error VALUE takes the element's place, so this pull is
+          // productive too and resets the counter.
+          if (err) {
+            sinceEmit = 0;
+            yield err;
+            continue;
+          }
+          // An undecided verdict (`0 < z` for a `z` with no value, see
+          // `isUndecidedVerdict`) neither selects nor rejects the
+          // element. The walk misses it, and records that it missed an
+          // element (`noteIncompleteWalk()`), so that every reader of
+          // the walk (the evaluation of the `Filter`, its count, its
+          // first element) stays unevaluated. The pull counts toward
+          // the cap, as a rejection does.
+          if (!isUndecidedVerdict(pred))
+            throw predicateResultError('Filter', expr.op2);
+          reportUndecidedVerdict('Filter', value, pred);
+          noteIncompleteWalk();
+        }
+        // REJECTED — the only pull that counts toward the cap.
+        reject();
+      }
+    } finally {
+      // The synchronous iterator never closed its source; the asynchronous
+      // walk closes it, as `mapCellsAsync` does.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * Whether `target` is an element of the `Filter` `expr`, on `route` (see
+ * `CallbackRoute`): the `contains` handler on the synchronous route. The
+ * membership in the source is read synchronously, then the predicate is
+ * applied to `target` only, and awaited by the driver on the asynchronous
+ * route.
+ */
+function* filterContainsSteps(
+  expr: Expression,
+  target: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, boolean | undefined, unknown> {
+  // True if target is in the source collection and the predicate returns
+  // True for that target. Note: query the source (`op1`), not `expr` —
+  // `expr.contains()` would dispatch back into this handler.
+  if (!isFunction(expr)) return false;
+  // An UNDECIDED source membership must propagate as `undefined`: `??
+  // false` here asserted a definite "not a member" about a source that
+  // could not answer at all. A definite `false` still refutes.
+  // The source the iterator walks (`walkedSource`), read by element
+  // VALUE as the iterator emits them, so that a query and a walk of the
+  // same `Filter` read the same elements.
+  const inSource = selectedSourceContains(walkedSource(expr.op1), target);
+  if (inSource !== true) return inSource === false ? false : undefined;
+  // See the `iterator` handler.
+  if (predicateUnboundInView(expr)) return undefined;
+  const f = applicable(expr.op2);
+  const applied = yield* applyCallback(f, [target], route);
+  // Mirror the iterator's verdicts on the predicate result, so a query
+  // and a walk of the same `Filter` never disagree.
+  if (applied === undefined) throw invalidPredicateError(expr.op2);
+  // A `Missing` answer is "not selected" (`selectionVerdict`).
+  const verdict = selectionVerdict(applied);
+  if (verdict === 'True') return true;
+  if (verdict === 'False') return false;
+  // An element-valued predicate failure (see `predicateErrorValue`)
+  // leaves membership UNDECIDED: answering `false` would be an unsound
+  // definite answer about an element the predicate could not judge.
+  if (predicateErrorValue(applied)) return undefined;
+  // A boolean result that is neither `True` nor `False` (`0 < z` for a
+  // `z` with no value) is an undecided verdict, not a malformed
+  // predicate: the membership is undecided too, and `z ∈ Filter([z],
+  // y ↦ y > 0)` stays unevaluated.
+  if (applied.isValid && applied.type.matches('boolean')) return undefined;
+  // Any other non-boolean result is a malformed predicate. Report it the
+  // way every other Filter facet does — `each`/`count`/`isEmpty` all
+  // throw this exact message, as do the sibling predicate consumers
+  // (`Find`, `CountIf`, `Position`, `IndexWhere`, `Partition`) —
+  // instead of silently answering `false`.
+  throw predicateResultError('Filter', expr.op2);
 }
 
 /** The most elements that `compiledMapDoubles()` reads. */
@@ -28644,7 +29421,7 @@ const COMPILED_MAP_DOUBLES_PER_STEP = 4096;
  * function gives every element: `values[i]` is the double of element `i`,
  * `exact[i]` is 1 when the element is an exact integer and 0 when it is a
  * float. `undefined` when the caller must walk the collection itself. The
- * elements are those the walk of the `Map` gives (`mapIteratorImpl`): the
+ * elements are those the walk of the `Map` gives (`mapCells`): the
  * same source walk and the same runner, without the boxing of each element
  * (ROADMAP CE-432). The function declines:
  *
@@ -29112,29 +29889,52 @@ const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
  * The read stops at the first failed element (`failedCellError()`), and its
  * error is the second item of the result: the order is then not needed, so
  * the elements after it are not computed.
+ *
+ * On the asynchronous route (`route`, see `CallbackRoute`), the source is
+ * read with its asynchronous walk (`ReaderWalk`), and the count of a source
+ * whose count applies an operator with only an `evaluateAsync` handler
+ * (`facetsApplyAsyncOnlyOperator()`, a `Filter`) is not read, since it
+ * would apply that operator synchronously: the source is read as a source
+ * with no count. When that walk does not give every element, the source is
+ * `undefined` and the sort stays unevaluated: the source as it is would be
+ * read with that operator applied synchronously.
  */
-function sortSource(
-  xs: Expression
-): [source: Expression, failed: Expression | undefined] {
+function* sortSource(
+  xs: Expression,
+  route: CallbackRoute
+): Generator<
+  PromiseLike<unknown>,
+  [source: Expression | undefined, failed: Expression | undefined],
+  unknown
+> {
   if (isString(xs) || xs.isLazyCollection !== true) return [xs, undefined];
   // The count is read once: the count of a `Filter` applies its predicate.
-  const count = xs.count;
-  let walk: MeasuredWalk<Expression> | undefined;
+  const unread = route !== undefined && facetsApplyAsyncOnlyOperator(xs);
+  const count = unread ? undefined : xs.count;
+  let walk: ReaderWalk | undefined;
   if (count === undefined)
-    walk = new MeasuredWalk(() => xs.each(), xs.engine.maxCollectionSize);
+    walk = new ReaderWalk(xs, route, xs.engine.maxCollectionSize);
   else if (typeof count === 'number' && count <= MAX_ARRAY_LENGTH)
-    walk = new MeasuredWalk(() => xs.each());
+    walk = new ReaderWalk(xs, route);
   // A `bigint` or an infinite count, or one larger than an array can hold
   // (`Sort(Range(1, 10^12))`), is not walked: the sort cannot build its
   // result (`sortedIndicesWalk()`).
   if (walk === undefined) return [xs, undefined];
   const elements: Expression[] = [];
-  for (const x of walk) {
-    const failed = failedCellError(x);
-    if (failed !== undefined) return [xs, failed];
-    elements.push(x);
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const x = pulled.value;
+      const failed = failedCellError(x);
+      if (failed !== undefined) return [xs, failed];
+      elements.push(x);
+    }
+  } finally {
+    walk.close();
   }
-  return [walk.complete ? xs.engine._fn('List', elements) : xs, undefined];
+  if (walk.complete) return [xs.engine._fn('List', elements), undefined];
+  return [unread ? undefined : xs, undefined];
 }
 
 export function sortedIndices(
@@ -29469,62 +30269,69 @@ function* groupByWalk(
 
   // The groups hold every element: the source is walked with the bound
   // of an eager operator (`eagerElementWalk()`).
-  const walk = eagerElementWalk(xs);
+  const walk = eagerReaderWalk(xs, route);
   if (walk === undefined) return undefined;
-  for (const item of walk) {
-    const applied = yield* applyCallback(f, [item], route);
-    // An element whose key a function literal refused (`callbackValue`) is in
-    // no group, and a dictionary has no position to hold its error: the
-    // error, with the frame `{GroupBy, 1}`, is the value of the call.
-    if (applied !== undefined) {
-      const refused = refusedLiteralArgumentError(
-        applied,
-        [item],
-        'GroupBy',
-        0
-      );
-      if (refused !== undefined) return refused;
-    }
-    const keyExpr = applied ?? ce.Nothing;
-
-    // A key that is an inert application of an operator that was only
-    // auto-declared by this very use (no operator definition, inferred
-    // value type) is almost certainly a typo (`Even` for `IsEven`): every
-    // element would land in its own garbage group ("Even(1)", "Even(2)",
-    // …). Report it like Filter reports a broken predicate. Explicitly
-    // declared symbols are untouched — grouping by a symbolic key is
-    // legitimate. A call with a free head (`isFreeCallHead()`,
-    // `binding-unit.ts`) reads the definition that its name resolves to now,
-    // and with none it is such an application too.
-    if (isFunction(keyExpr)) {
-      const freeHead = isFreeCallHead(keyExpr);
-      const keyDef = freeHead
-        ? freeBinding(keyExpr)
-        : ce.lookupDefinition(keyExpr.operator);
-      if (
-        (keyDef === undefined && freeHead) ||
-        (keyDef !== undefined &&
-          'value' in keyDef &&
-          keyDef.value?.inferredType === true)
-      ) {
-        throw new Error(
-          `Unknown function \`${keyExpr.operator}\` in GroupBy key function. ${spellCheckMessage(keyExpr)}`
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const applied = yield* applyCallback(f, [item], route);
+      // An element whose key a function literal refused (`callbackValue`) is in
+      // no group, and a dictionary has no position to hold its error: the
+      // error, with the frame `{GroupBy, 1}`, is the value of the call.
+      if (applied !== undefined) {
+        const refused = refusedLiteralArgumentError(
+          applied,
+          [item],
+          'GroupBy',
+          0
         );
+        if (refused !== undefined) return refused;
       }
+      const keyExpr = applied ?? ce.Nothing;
+
+      // A key that is an inert application of an operator that was only
+      // auto-declared by this very use (no operator definition, inferred
+      // value type) is almost certainly a typo (`Even` for `IsEven`): every
+      // element would land in its own garbage group ("Even(1)", "Even(2)",
+      // …). Report it like Filter reports a broken predicate. Explicitly
+      // declared symbols are untouched — grouping by a symbolic key is
+      // legitimate. A call with a free head (`isFreeCallHead()`,
+      // `binding-unit.ts`) reads the definition that its name resolves to now,
+      // and with none it is such an application too.
+      if (isFunction(keyExpr)) {
+        const freeHead = isFreeCallHead(keyExpr);
+        const keyDef = freeHead
+          ? freeBinding(keyExpr)
+          : ce.lookupDefinition(keyExpr.operator);
+        if (
+          (keyDef === undefined && freeHead) ||
+          (keyDef !== undefined &&
+            'value' in keyDef &&
+            keyDef.value?.inferredType === true)
+        ) {
+          throw new Error(
+            `Unknown function \`${keyExpr.operator}\` in GroupBy key function. ${spellCheckMessage(keyExpr)}`
+          );
+        }
+      }
+
+      // A character key is the same value as the one-character string
+      // (`ce.string('a').isSame(ce.character('a'))`), so it groups under
+      // the same text key: `toString()` would quote it (`"a"`).
+      const key =
+        (isSymbol(keyExpr) ? keyExpr.symbol : undefined) ??
+        (isString(keyExpr) || isCharacter(keyExpr)
+          ? keyExpr.string
+          : undefined) ??
+        keyExpr.toString();
+
+      if (!(key in groups)) groups[key] = [];
+      groups[key].push(item);
     }
-
-    // A character key is the same value as the one-character string
-    // (`ce.string('a').isSame(ce.character('a'))`), so it groups under
-    // the same text key: `toString()` would quote it (`"a"`).
-    const key =
-      (isSymbol(keyExpr) ? keyExpr.symbol : undefined) ??
-      (isString(keyExpr) || isCharacter(keyExpr)
-        ? keyExpr.string
-        : undefined) ??
-      keyExpr.toString();
-
-    if (!(key in groups)) groups[key] = [];
-    groups[key].push(item);
+  } finally {
+    walk.close();
   }
   if (!walk.complete) return undefined;
 
@@ -29641,6 +30448,13 @@ function* partitionWalk(
     // larger — or unknown-length — sources stay symbolic and are served
     // lazily by the `collection` handlers below (Tycho item 52). The
     // predicate form below is EXEMPT (it needs totality — no lazy view).
+    // On the asynchronous route the count of a source whose count applies
+    // an operator with only an `evaluateAsync` handler is not read: it
+    // would apply that operator synchronously. A source that applies such
+    // an operator and is read here is listed with its elements awaited
+    // first (`listedReaderOperands()`, `boxed-function.ts`).
+    if (route !== undefined && facetsApplyAsyncOnlyOperator(xs))
+      return undefined;
     const size = xs.count;
     if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
       return undefined;
@@ -29700,39 +30514,46 @@ function* partitionWalk(
   const falseGroup: Expression[] = [];
   // The two groups hold every element: the source is walked with the
   // bound of an eager operator (`eagerElementWalk()`).
-  const walk = eagerElementWalk(xs);
+  const walk = eagerReaderWalk(xs, route);
   if (walk === undefined) return undefined;
-  for (const item of walk) {
-    const applied = yield* applyCallback(fn, [item], route);
-    // A `Missing` answer puts the element in the FALSE group: a partition
-    // keeps every element, and "not decidedly satisfied" is the group a
-    // selection would leave it out of (`selectionVerdict`).
-    const pred = selectionVerdict(applied);
-    if (pred === 'True') trueGroup.push(item);
-    else if (pred === 'False') falseGroup.push(item);
-    else {
-      // An element-valued predicate failure (see `predicateErrorValue`) is
-      // an error, not an undecided predicate: surface it as the operator's
-      // result before the "undecided" arm below can swallow it.
-      const err = predicateErrorValue(applied);
-      if (err) return err;
-      if (
-        applied === undefined ||
-        applied.type.isUnknown ||
-        applied.type.matches('boolean')
-      )
-        // An UNDECIDED predicate, in either of its two shapes: unresolved —
-        // a symbol declared `function` with no value applies to a symbolic
-        // `g(x)` typed `unknown` — or resolved but not decidable yet, an
-        // unevaluated relation already typed `boolean` (`x => x > n` with
-        // `n` free, which is neither `True` nor `False`). Both are undecided,
-        // not wrong: stay unevaluated, mirroring `If`, which reserves its
-        // throw for a condition that is not boolean at all. The throw below
-        // keeps the case the spell-check hint was written for: a predicate
-        // that resolves to a concrete non-boolean (`x => x + 1`).
-        return undefined;
-      throw predicateResultError('Partition', arg);
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const applied = yield* applyCallback(fn, [item], route);
+      // A `Missing` answer puts the element in the FALSE group: a partition
+      // keeps every element, and "not decidedly satisfied" is the group a
+      // selection would leave it out of (`selectionVerdict`).
+      const pred = selectionVerdict(applied);
+      if (pred === 'True') trueGroup.push(item);
+      else if (pred === 'False') falseGroup.push(item);
+      else {
+        // An element-valued predicate failure (see `predicateErrorValue`) is
+        // an error, not an undecided predicate: surface it as the operator's
+        // result before the "undecided" arm below can swallow it.
+        const err = predicateErrorValue(applied);
+        if (err) return err;
+        if (
+          applied === undefined ||
+          applied.type.isUnknown ||
+          applied.type.matches('boolean')
+        )
+          // An UNDECIDED predicate, in either of its two shapes: unresolved —
+          // a symbol declared `function` with no value applies to a symbolic
+          // `g(x)` typed `unknown` — or resolved but not decidable yet, an
+          // unevaluated relation already typed `boolean` (`x => x > n` with
+          // `n` free, which is neither `True` nor `False`). Both are undecided,
+          // not wrong: stay unevaluated, mirroring `If`, which reserves its
+          // throw for a condition that is not boolean at all. The throw below
+          // keeps the case the spell-check hint was written for: a predicate
+          // that resolves to a concrete non-boolean (`x => x + 1`).
+          return undefined;
+        throw predicateResultError('Partition', arg);
+      }
     }
+  } finally {
+    walk.close();
   }
   if (!walk.complete) return undefined;
 
@@ -29762,7 +30583,11 @@ function* chunkByWalk(
   if (!isWalkableFiniteCollection(xs)) return undefined;
   // Small finite sources materialize eagerly (all existing semantics);
   // larger — or unknown-length — sources stay symbolic and are served
-  // lazily by the `collection` handlers below (Tycho item 52).
+  // lazily by the `collection` handlers below (Tycho item 52). On the
+  // asynchronous route the count of a source whose count applies an
+  // operator with only an `evaluateAsync` handler is not read: it would
+  // apply that operator synchronously. The view is served lazily then.
+  if (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) return undefined;
   const size = xs.count;
   if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION) return undefined;
   const f = applicable(fn);
@@ -29775,32 +30600,39 @@ function* chunkByWalk(
   let current: Expression[] = [];
   // The runs hold every element: the source is walked with the bound of
   // an eager operator (`eagerElementWalk()`).
-  const walk = eagerElementWalk(xs);
+  const walk = eagerReaderWalk(xs, route);
   if (walk === undefined) return undefined;
-  for (const item of walk) {
-    const key = chunkKey(ce, yield* applyCallback(f, [item], route), item);
-    if (key.refused) {
-      if (current.length > 0) runs.push(current);
-      runs.push(key.value);
-      current = [];
-      currentKey = undefined;
-      continue;
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const key = chunkKey(ce, yield* applyCallback(f, [item], route), item);
+      if (key.refused) {
+        if (current.length > 0) runs.push(current);
+        runs.push(key.value);
+        current = [];
+        currentKey = undefined;
+        continue;
+      }
+      // Compare run keys with `.isSame()` — exact structural/symbolic
+      // equality, the engine's internal-comparison convention. `.isEqual()`
+      // is deliberately avoided: it can be undetermined and can equate
+      // structurally-distinct exact values, which would make the run
+      // boundaries unstable.
+      if (current.length === 0) {
+        current = [item];
+        currentKey = key.value;
+      } else if (currentKey!.isSame(key.value)) {
+        current.push(item);
+      } else {
+        runs.push(current);
+        current = [item];
+        currentKey = key.value;
+      }
     }
-    // Compare run keys with `.isSame()` — exact structural/symbolic
-    // equality, the engine's internal-comparison convention. `.isEqual()`
-    // is deliberately avoided: it can be undetermined and can equate
-    // structurally-distinct exact values, which would make the run
-    // boundaries unstable.
-    if (current.length === 0) {
-      current = [item];
-      currentKey = key.value;
-    } else if (currentKey!.isSame(key.value)) {
-      current.push(item);
-    } else {
-      runs.push(current);
-      current = [item];
-      currentKey = key.value;
-    }
+  } finally {
+    walk.close();
   }
   if (!walk.complete) return undefined;
   if (current.length > 0) runs.push(current);
@@ -29836,6 +30668,134 @@ function chunkKey(
   return refused !== undefined
     ? { value: refused, refused: true }
     : { value: key, refused: false };
+}
+
+/**
+ * The runs of the `ChunkBy` view `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the key function is awaited by the driver of the walk. On
+ * the asynchronous route the source is read with its own walk when it has
+ * one (`eachSteps`), and closed when the walk ends.
+ *
+ * The first element of the next run is read ahead (with its key), so that a
+ * run boundary is detected before the run is given. The error of an element
+ * whose key a function literal refused (`chunkKey`) is the element after
+ * the run before it.
+ */
+function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const ce = expr.engine;
+  // Resolved ONCE per iterator: the raw operand may be a symbol holding a
+  // string or a string-valued application, which `innerRun`'s literal
+  // test would miss (see `resolveTextSource`).
+  const src = resolveTextSource(expr.op1);
+  const source: ElementSteps =
+    route === undefined ? src.each() : eachSteps(src, route);
+  // A run is read whole before it is given, so a run of the whole
+  // source (a key that never changes) is a pull that reads every
+  // element: `ChunkBy(Permutations(Range(1, 25)), x ↦ 1)` did not end.
+  // When the count of the source is a `bigint` (more than 2^53
+  // elements), a run longer than `ce.maxCollectionSize` elements ends
+  // the walk, and the walk is recorded as a walk that missed elements
+  // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
+  // other source a run of any length is read, as before
+  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
+  // On the asynchronous route, the count of a source whose count applies a
+  // callback that applies an operator with only an `evaluateAsync` handler
+  // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
+  // apply that callback synchronously. A run of such a source is limited to
+  // `ce.maxCollectionSize` elements.
+  const runLimit =
+    route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
+      ? ce.maxCollectionSize
+      : typeof expr.op1.count === 'bigint'
+        ? ce.maxCollectionSize
+        : Infinity;
+  return (function* () {
+    // The first element of the next run, read ahead, and its key.
+    let pending: Expression | undefined = undefined;
+    let pendingKey: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        // Seed the run with the pending element, or read the first one.
+        let run: Expression[];
+        let key: Expression;
+        if (pending !== undefined) {
+          run = [pending];
+          key = pendingKey!;
+          pending = undefined;
+          pendingKey = undefined;
+        } else {
+          const first =
+            route === undefined
+              ? (source.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (first.done) return undefined;
+          const firstKey = chunkKey(
+            ce,
+            yield* applyCallback(f, [first.value], route),
+            first.value
+          );
+          if (firstKey.refused) {
+            yield firstKey.value;
+            continue;
+          }
+          run = [first.value];
+          key = firstKey.value;
+        }
+        // Extend the run while the key (compared with `.isSame()`, matching
+        // the eager path) stays constant; hold the first differing element.
+        // The error of the element read after the run, when the key
+        // function refused it, is the element after the run.
+        let pendingError: Expression | undefined = undefined;
+        let ended = false;
+        for (;;) {
+          const next =
+            route === undefined
+              ? (source.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (next.done) {
+            ended = true;
+            break;
+          }
+          const value = next.value;
+          const k = chunkKey(
+            ce,
+            yield* applyCallback(f, [value], route),
+            value
+          );
+          if (k.refused) {
+            pendingError = k.value;
+            break;
+          }
+          if (key.isSame(k.value)) {
+            if (run.length >= runLimit) {
+              noteIncompleteWalk();
+              return undefined;
+            }
+            run.push(value);
+          } else {
+            pending = value;
+            pendingKey = k.value;
+            break;
+          }
+        }
+        // `innerRun` makes the run a STRING when the source is a string,
+        // matching the leading string arm in the signature. Rejoining
+        // grapheme clusters re-runs segmentation and two adjacent clusters
+        // can merge, but only when the source itself contained a lone
+        // combining mark (`docs/STRING_ROADMAP.md`, design constraint 3).
+        yield innerRun(ce, src, run);
+        if (pendingError !== undefined) yield pendingError;
+        if (ended) return undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
 }
 
 /**
@@ -29900,7 +30860,7 @@ function* indexWhereAsyncWalk(
   if (xs.isIndexedCollection !== true) return undefined;
   const finite = xs.isFiniteCollection === true;
   const limit = finite ? Infinity : ce.iterationLimit;
-  const walk = new MeasuredWalk(() => xs.each());
+  const walk = new ReaderWalk(xs, route);
   let index = 0;
   // Whether a step of the predicate that answered synchronously met an
   // inner collection that it cannot walk. Then the search has no index and
@@ -29908,21 +30868,30 @@ function* indexWhereAsyncWalk(
   // (`unlessWalkMissedElements` in `searchIndex`).
   let predicateMissed = false;
   try {
-    for (const x of walk) {
-      index += 1;
-      const before = incompleteWalkCount();
-      const result = f([x], route);
-      // Read before any `await`, so that the synchronous part of the step
-      // is measured on both branches (see the doc comment above).
-      if (incompleteWalkCount() !== before) predicateMissed = true;
-      const applied = isThenable(result)
-        ? ((yield result) as Expression | undefined)
-        : result;
-      const test = indexWhereTest(applied, fn);
-      if (test === true) return predicateMissed ? undefined : ce.number(index);
-      if (test === 'undecided') return undefined;
-      if (test !== false) return test;
-      if (index >= limit) return undefined;
+    try {
+      for (;;) {
+        const pulled =
+          route === undefined ? walk.nextSync() : yield* walk.next();
+        if (pulled.done) break;
+        const x = pulled.value;
+        index += 1;
+        const before = incompleteWalkCount();
+        const result = f([x], route);
+        // Read before any `await`, so that the synchronous part of the step
+        // is measured on both branches (see the doc comment above).
+        if (incompleteWalkCount() !== before) predicateMissed = true;
+        const applied = isThenable(result)
+          ? ((yield result) as Expression | undefined)
+          : result;
+        const test = indexWhereTest(applied, fn);
+        if (test === true)
+          return predicateMissed ? undefined : ce.number(index);
+        if (test === 'undecided') return undefined;
+        if (test !== false) return test;
+        if (index >= limit) return undefined;
+      }
+    } finally {
+      walk.close();
     }
   } catch (e) {
     // Over a source that is not known to be finite, the source iterator can
@@ -29973,7 +30942,8 @@ function* orderingWalk(
   if (cmpError) return cmpError;
   // As for `Sort`: the order demands the value of every element, so a
   // failed cell gives its error.
-  const [source, failedCell] = sortSource(xs);
+  const [source, failedCell] = yield* sortSource(xs, route);
+  if (source === undefined) return undefined;
   const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   const indices = yield* sortedIndicesWalk(source, fn, route);
@@ -30018,7 +30988,8 @@ function* sortWalk(
   // of the walk, and is checked as far as that bound (`'incomplete'`): a
   // failed element after it makes the order undetermined, and the sort
   // then stays unevaluated.
-  const [source, failedCell] = sortSource(xs);
+  const [source, failedCell] = yield* sortSource(xs, route);
+  if (source === undefined) return undefined;
   const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   // A comparator whose declared parameter type is disjoint from the
@@ -30126,20 +31097,28 @@ function* findWalk(
   // A walk that meets an inner collection that it cannot walk ends early
   // (see `MeasuredWalk`): a match before that point is the first match,
   // but the end of the walk is not grounds for the NOT-FOUND answer.
-  const walk = new MeasuredWalk(() => xs.each());
-  for (const item of walk) {
-    const applied = yield* applyCallback(f, [item], route);
-    const pred = selectionVerdict(applied);
-    if (pred === 'False') continue;
-    if (pred === 'True') return item;
-    // See `predicateErrorValue`: an element-valued predicate failure is
-    // surfaced as the operator's result.
-    const err = predicateErrorValue(applied);
-    if (err) return err;
-    // An undecided verdict leaves the first match unknown
-    // (`isUndecidedVerdict`).
-    if (applied !== undefined && isUndecidedVerdict(applied)) return undefined;
-    throw predicateResultError('Find', fn);
+  const walk = new ReaderWalk(xs, route);
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const applied = yield* applyCallback(f, [item], route);
+      const pred = selectionVerdict(applied);
+      if (pred === 'False') continue;
+      if (pred === 'True') return item;
+      // See `predicateErrorValue`: an element-valued predicate failure is
+      // surfaced as the operator's result.
+      const err = predicateErrorValue(applied);
+      if (err) return err;
+      // An undecided verdict leaves the first match unknown
+      // (`isUndecidedVerdict`).
+      if (applied !== undefined && isUndecidedVerdict(applied))
+        return undefined;
+      throw predicateResultError('Find', fn);
+    }
+  } finally {
+    walk.close();
   }
   if (walk.missedElements) return undefined;
   return absenceMarker(ce, xs, readType);
@@ -30168,25 +31147,32 @@ function* countIfWalk(
   // and misses elements (see `MeasuredWalk`), so its count is not the
   // count: `CountIf(Take(FlatMap([1, 2], x ↦ Join([x], v)), 3), x ↦ x >
   // 0)` was `0`.
-  const walk = new MeasuredWalk(() => xs.each());
-  for (const item of walk) {
-    const applied = yield* applyCallback(f, [item], route);
-    const pred = selectionVerdict(applied);
-    if (pred === 'False') continue;
-    if (pred === 'True') count++;
-    else {
-      // See `predicateErrorValue`: an element-valued predicate failure is
-      // surfaced as the operator's result.
-      const err = predicateErrorValue(applied);
-      if (err) return err;
-      // An undecided verdict leaves the count unknown
-      // (`isUndecidedVerdict`).
-      if (applied !== undefined && isUndecidedVerdict(applied)) {
-        reportUndecidedVerdict('CountIf', item, applied);
-        return undefined;
+  const walk = new ReaderWalk(xs, route);
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const applied = yield* applyCallback(f, [item], route);
+      const pred = selectionVerdict(applied);
+      if (pred === 'False') continue;
+      if (pred === 'True') count++;
+      else {
+        // See `predicateErrorValue`: an element-valued predicate failure is
+        // surfaced as the operator's result.
+        const err = predicateErrorValue(applied);
+        if (err) return err;
+        // An undecided verdict leaves the count unknown
+        // (`isUndecidedVerdict`).
+        if (applied !== undefined && isUndecidedVerdict(applied)) {
+          reportUndecidedVerdict('CountIf', item, applied);
+          return undefined;
+        }
+        throw predicateResultError('CountIf', fn);
       }
-      throw predicateResultError('CountIf', fn);
     }
+  } finally {
+    walk.close();
   }
   if (walk.missedElements) return undefined;
   return ce.number(count);
@@ -30214,24 +31200,31 @@ function* positionWalk(
   let index = 1;
   // The result can hold an index for each element, so the source is
   // walked with the bound of an eager operator (`eagerElementWalk()`).
-  const walk = eagerElementWalk(xs);
+  const walk = eagerReaderWalk(xs, route);
   if (walk === undefined) return undefined;
-  for (const item of walk) {
-    const applied = yield* applyCallback(f, [item], route);
-    const pred = selectionVerdict(applied);
-    if (pred === 'True') indices.push(ce.number(index));
-    else if (pred !== 'False') {
-      // See `predicateErrorValue`: an element-valued predicate failure is
-      // surfaced as the operator's result.
-      const err = predicateErrorValue(applied);
-      if (err) return err;
-      // An undecided verdict leaves the positions unknown
-      // (`isUndecidedVerdict`).
-      if (applied !== undefined && isUndecidedVerdict(applied))
-        return undefined;
-      throw predicateResultError('Position', fn);
+  try {
+    for (;;) {
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
+      if (pulled.done) break;
+      const item = pulled.value;
+      const applied = yield* applyCallback(f, [item], route);
+      const pred = selectionVerdict(applied);
+      if (pred === 'True') indices.push(ce.number(index));
+      else if (pred !== 'False') {
+        // See `predicateErrorValue`: an element-valued predicate failure is
+        // surfaced as the operator's result.
+        const err = predicateErrorValue(applied);
+        if (err) return err;
+        // An undecided verdict leaves the positions unknown
+        // (`isUndecidedVerdict`).
+        if (applied !== undefined && isUndecidedVerdict(applied))
+          return undefined;
+        throw predicateResultError('Position', fn);
+      }
+      index++;
     }
-    index++;
+  } finally {
+    walk.close();
   }
   if (!walk.complete) return undefined;
   return ce.function('List', indices);
@@ -30365,36 +31358,49 @@ function* extremumBy(
   let best: Expression | undefined = undefined;
   let bestKey: Expression | undefined = undefined;
   let index = 0;
-  for (const item of xs.each()) {
-    index += 1;
-    // The element is evaluated once. The operator is `lazy`, so an element
-    // of its operand can be unevaluated (`MaxBy([a + 1, 2], x ↦ x)`,
-    // `ArgMax([Tick(), Tick()])`). The key function receives that value, and
-    // the result is that value: the element as written would be computed
-    // again by each comparison and by each later read of the result, with a
-    // new value for an operator that is not pure.
-    const value = yield* elementValue(item, route);
-    const key = f ? yield* applyCallback(f, [value], route) : value;
-    if (key === undefined) return undefined;
-    // A failed cell, or a key computed from one, cannot be compared: the
-    // comparison demands its value, so the answer is its error, as for `Max`.
-    const failed = failedCellError(key);
-    if (failed !== undefined) return failed;
-    const winner = want === 'index' ? ce.number(index) : value;
-    if (bestKey === undefined) {
-      bestKey = key;
-      best = winner;
+  // On the asynchronous route a view is read with its asynchronous walk
+  // (`eachSteps()`), and the walk is closed when the read stops early.
+  const walk = eachSteps(xs, route);
+  try {
+    for (;;) {
+      const pulled =
+        route === undefined
+          ? (walk.next() as IteratorResult<Expression, undefined>)
+          : yield* pullElement(walk);
+      if (pulled.done) break;
+      const item = pulled.value;
+      index += 1;
+      // The element is evaluated once. The operator is `lazy`, so an element
+      // of its operand can be unevaluated (`MaxBy([a + 1, 2], x ↦ x)`,
+      // `ArgMax([Tick(), Tick()])`). The key function receives that value, and
+      // the result is that value: the element as written would be computed
+      // again by each comparison and by each later read of the result, with a
+      // new value for an operator that is not pure.
+      const value = yield* elementValue(item, route);
+      const key = f ? yield* applyCallback(f, [value], route) : value;
+      if (key === undefined) return undefined;
+      // A failed cell, or a key computed from one, cannot be compared: the
+      // comparison demands its value, so the answer is its error, as for `Max`.
+      const failed = failedCellError(key);
+      if (failed !== undefined) return failed;
+      const winner = want === 'index' ? ce.number(index) : value;
+      if (bestKey === undefined) {
+        bestKey = key;
+        best = winner;
+        yield undefined;
+        continue;
+      }
+      const cmp = compareKeys(bestKey, key);
+      if (cmp === undefined) return undefined;
+      const takeNew = mode === 'max' ? cmp === -1 : cmp === 1;
+      if (takeNew) {
+        bestKey = key;
+        best = winner;
+      }
       yield undefined;
-      continue;
     }
-    const cmp = compareKeys(bestKey, key);
-    if (cmp === undefined) return undefined;
-    const takeNew = mode === 'max' ? cmp === -1 : cmp === 1;
-    if (takeNew) {
-      bestKey = key;
-      best = winner;
-    }
-    yield undefined;
+  } finally {
+    walk.return?.(undefined);
   }
   return best;
 }
@@ -30679,42 +31685,53 @@ function negativeCountWindow(
   return { start: 1, length: sourceLength - k };
 }
 
-/** Walk the source elements selected by {@link negativeCountWindow}. */
-function windowIterator(
+/** Walk the source elements selected by {@link negativeCountWindow}, on
+ * `route` (see `CallbackRoute`): on the asynchronous route each element is
+ * read with the read by position of the source (`atSteps`). */
+function windowCells(
   xs: Expression,
-  window: { start: number; length: number } | undefined
-): Iterator<Expression> {
-  if (window === undefined)
-    return { next: () => ({ value: undefined, done: true }) };
-  let i = 0;
-  return {
-    next: () => {
-      if (i >= window.length) return { value: undefined, done: true };
-      const value = xs.at(window.start + i);
-      if (value === undefined) return { value: undefined, done: true };
-      i += 1;
-      return { value, done: false };
-    },
-  };
+  window: { start: number; length: number } | undefined,
+  route: CallbackRoute
+): ElementSteps {
+  if (window === undefined) return noSteps();
+  return (function* () {
+    for (let i = 0; i < window.length; i++) {
+      const value =
+        route === undefined
+          ? xs.at(window.start + i)
+          : yield* atSteps(xs, window.start + i, route);
+      if (value === undefined) return undefined;
+      yield value;
+    }
+    return undefined;
+  })();
 }
 
 /**
  * The element at `index` (1-based; a negative index counts from the end of
  * the selection) of the source elements selected by
  * {@link negativeCountWindow}, or `undefined` when the index is outside the
- * selection or the selection is not known.
+ * selection or the selection is not known, on `route` (see
+ * `CallbackRoute`).
  */
-function windowAt(
+function* windowAtSteps(
   xs: Expression,
   window: { start: number; length: number } | undefined,
-  index: number
-): Expression | undefined {
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (window === undefined) return undefined;
   if (index > 0)
-    return index <= window.length ? xs.at(window.start + index - 1) : undefined;
+    return index <= window.length
+      ? route === undefined
+        ? xs.at(window.start + index - 1)
+        : yield* atSteps(xs, window.start + index - 1, route)
+      : undefined;
   if (index < 0)
     return -index <= window.length
-      ? xs.at(window.start + window.length + index)
+      ? route === undefined
+        ? xs.at(window.start + window.length + index)
+        : yield* atSteps(xs, window.start + window.length + index, route)
       : undefined;
   return undefined;
 }
@@ -30758,7 +31775,8 @@ function countByWalk(expr: Expression, source: Expression): number | undefined {
 }
 
 /**
- * The walk of `Cycle(source)` when the count of `source` is not known
+ * The walk of `Cycle(source)` on `route` (see `CallbackRoute`) when the
+ * count of `source` is not known
  * (`FlatMap([1, 2, 3], x ↦ [x, x])`, whose count needs the results of its
  * callback). The walk with a count reads the source at a position taken
  * modulo the count, so without a count it would yield nothing, while `Cycle`
@@ -30773,60 +31791,104 @@ function countByWalk(expr: Expression, source: Expression): number | undefined {
  * is then the source). A source with an element memo (`FlatMap`) serves the
  * later walks from the memo, so its callback is not applied again.
  */
-function cycleWalk(source: Expression): Iterator<Expression> {
-  let walk: Iterator<Expression> = source.each();
-  let yielded = false;
-  let ended = false;
-  return {
-    next: () => {
-      if (ended) return { value: undefined, done: true };
-      try {
-        let step = walk.next();
-        if (step.done && yielded) {
-          walk = source.each();
-          yielded = false;
-          step = walk.next();
+function cycleWalk(source: Expression, route: CallbackRoute): ElementSteps {
+  const open = (): ElementSteps =>
+    route === undefined ? source.each() : eachSteps(source, route);
+  // The synchronous iterator opens its source when it is made. The walk
+  // opens it at its first step, so that a walk closed before its first
+  // step leaves no source open (rule 6 of the spec).
+  const syncWalk = route === undefined ? open() : undefined;
+  return (function* () {
+    let walk: ElementSteps = syncWalk ?? open();
+    // On the synchronous route, the source is read directly (see
+    // `windowedCells`).
+    const pull = function* (): Generator<
+      PromiseLike<unknown>,
+      IteratorResult<Expression, undefined>,
+      unknown
+    > {
+      return yield* pullElement(walk);
+    };
+    let ended = false;
+    try {
+      let yielded = false;
+      for (;;) {
+        let step: IteratorResult<Expression, undefined>;
+        try {
+          step =
+            route === undefined
+              ? (walk.next() as IteratorResult<Expression, undefined>)
+              : yield* pull();
+          if (step.done && yielded) {
+            walk = open();
+            yielded = false;
+            step =
+              route === undefined
+                ? (walk.next() as IteratorResult<Expression, undefined>)
+                : yield* pull();
+          }
+        } catch (e) {
+          // The walk of a source whose finiteness is not known can give up
+          // (`Filter(Range(1, ∞), x ↦ x < 3)` stops at its iteration limit
+          // after a long run of rejected elements). The source can still
+          // have elements after that point, so the walk is recorded as a
+          // walk that missed elements (`noteIncompleteWalk()`) and ends: its
+          // consumer stays unevaluated. Any other cancellation (a deadline)
+          // propagates.
+          if (
+            e instanceof CancellationError &&
+            e.cause === 'iteration-limit-exceeded'
+          ) {
+            ended = true;
+            noteIncompleteWalk();
+            return undefined;
+          }
+          throw e;
         }
-        if (step.done) return { value: undefined, done: true };
-        yielded = true;
-        return { value: step.value, done: false };
-      } catch (e) {
-        // The walk of a source whose finiteness is not known can give up
-        // (`Filter(Range(1, ∞), x ↦ x < 3)` stops at its iteration limit
-        // after a long run of rejected elements). The source can still
-        // have elements after that point, so the walk is recorded as a
-        // walk that missed elements (`noteIncompleteWalk()`) and ends: its
-        // consumer stays unevaluated. Any other cancellation (a deadline)
-        // propagates.
-        if (
-          e instanceof CancellationError &&
-          e.cause === 'iteration-limit-exceeded'
-        ) {
+        if (step.done) {
           ended = true;
-          noteIncompleteWalk();
-          return { value: undefined, done: true };
+          return undefined;
         }
-        throw e;
+        yielded = true;
+        yield step.value;
       }
-    },
-  };
+    } finally {
+      // The synchronous walk never closed its source.
+      if (route !== undefined && !ended) walk.return?.(undefined);
+    }
+  })();
 }
 
 /**
- * The element of `Cycle(source)` at the positive position `index`, when the
- * count of `source` is not known (see {@link cycleWalk}). The first walk of
+ * The element of `Cycle(source)` at the positive position `index`, on
+ * `route` (see `CallbackRoute`), when the count of `source` is not known
+ * (see {@link cycleWalk}). The first walk of
  * the source finds the element when `index` is in the first cycle, and gives
  * the count of the source otherwise: the element is then read at the
  * position modulo that count.
  */
-function cycleAt(source: Expression, index: number): Expression | undefined {
+function* cycleAt(
+  source: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   let n = 0;
+  const walk: ElementSteps =
+    route === undefined ? source.each() : eachSteps(source, route);
+  let ended = false;
   try {
-    for (const x of source.each()) {
+    for (;;) {
+      const r =
+        route === undefined
+          ? (walk.next() as IteratorResult<Expression, undefined>)
+          : yield* pullElement(walk);
+      if (r.done) break;
       n += 1;
-      if (n === index) return x;
+      if (n === index) return r.value;
     }
+    ended = true;
   } catch (e) {
+    ended = true;
     // The walk gave up (see {@link cycleWalk}): the count of the source is
     // not known, so the element is not known. The walk is recorded as a
     // walk that missed elements, so that the miss is not read as a
@@ -30839,29 +31901,44 @@ function cycleAt(source: Expression, index: number): Expression | undefined {
       return undefined;
     }
     throw e;
+  } finally {
+    // The synchronous read closed its source when it found the element, as
+    // a `for … of` loop does.
+    if (!ended) walk.return?.(undefined);
   }
   if (n === 0) return undefined;
-  return source.at(((index - 1) % n) + 1);
+  return route === undefined
+    ? source.at(((index - 1) % n) + 1)
+    : yield* atSteps(source, ((index - 1) % n) + 1, route);
 }
 
-function takeIterator(expr: Expression): Iterator<Expression> {
-  if (!isFunction(expr))
-    return { next: () => ({ value: undefined, done: true }) };
+/**
+ * The elements of the `Take` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where a source is read with its own walk (`eachSteps`) or its
+ * own read by position (`atSteps`). On the asynchronous route, a source
+ * whose count would apply a callback (`facetsApplyAsyncOnlyOperator()`, a
+ * `Filter`) is walked in order, as a lazy source with no count is: its
+ * count is not read.
+ */
+function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
   // Number of elements to take. A symbolic bound has no indeterminate
   // channel here (an iterator either yields or does not), so it yields
   // nothing — the count/at facets report `undefined`, which is what keeps
   // the expression from materializing at all.
   const bound = takeDropCount(expr.op1, expr.op2);
-  if (bound === null) return { next: () => ({ value: undefined, done: true }) };
+  if (bound === null) return noSteps();
   const count = bound ?? 0;
   // A negative count takes the last elements (see `negativeCountWindow`).
   if (count < 0)
-    return windowIterator(
+    return windowCells(
       expr.op1,
-      negativeCountWindow(expr.op1, count, 'Take')
+      negativeCountWindow(expr.op1, count, 'Take'),
+      route
     );
 
-  if (count === 0) return { next: () => ({ value: undefined, done: true }) };
+  if (count === 0) return noSteps();
 
   // A lazy source with no count (`FlatMap(Range(1, 2000), x ↦ [x])`, a
   // `Filter`) reads an element by position with a walk from its start, so
@@ -30870,57 +31947,734 @@ function takeIterator(expr: Expression): Iterator<Expression> {
   // order. A source with a count, and an eager source (`Divisors(12)`, whose
   // `at()` reads one cached evaluation where each walk evaluates it again),
   // are read by position, as before.
-  if (expr.op1.count === undefined && expr.op1.isLazyCollection === true) {
-    const source = expr.op1.each();
-    let taken = 0;
-    let ended = false;
-    return {
-      next: () => {
-        if (ended) return { value: undefined, done: true };
-        if (taken >= count) {
-          ended = true;
-          source.return?.(undefined);
-          return { value: undefined, done: true };
-        }
-        let step: IteratorResult<Expression>;
-        try {
-          step = source.next();
-        } catch (e) {
-          // The walk of the source gave up (a `Filter` with a long run of
-          // rejected elements): the walk ends, as the read by position
-          // ends when `Filter.at` gives up.
-          if (
-            e instanceof CancellationError &&
-            e.cause === 'iteration-limit-exceeded'
-          ) {
-            ended = true;
-            return { value: undefined, done: true };
+  const xs = expr.op1;
+  if (
+    (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) ||
+    (xs.count === undefined && xs.isLazyCollection === true)
+  ) {
+    // The synchronous iterator opens its source when it is made. The walk
+    // opens it at its first step, so that a walk closed before its first
+    // step leaves no source open (rule 6 of the spec).
+    const syncSource = route === undefined ? xs.each() : undefined;
+    return (function* () {
+      const source: ElementSteps = syncSource ?? eachSteps(xs, route);
+      let ended = false;
+      try {
+        for (let taken = 0; taken < count; taken++) {
+          let step: IteratorResult<Expression, undefined>;
+          try {
+            step =
+              route === undefined
+                ? (source.next() as IteratorResult<Expression, undefined>)
+                : yield* pullElement(source);
+          } catch (e) {
+            // The walk of the source gave up (a `Filter` with a long run of
+            // rejected elements): the walk ends, as the read by position
+            // ends when `Filter.at` gives up.
+            if (
+              e instanceof CancellationError &&
+              e.cause === 'iteration-limit-exceeded'
+            ) {
+              ended = true;
+              return undefined;
+            }
+            throw e;
           }
-          throw e;
+          if (step.done === true) {
+            ended = true;
+            return undefined;
+          }
+          yield step.value;
         }
-        if (step.done === true) {
-          ended = true;
-          return { value: undefined, done: true };
-        }
-        taken += 1;
-        return { value: step.value, done: false };
-      },
-    };
+        ended = true;
+        source.return?.(undefined);
+        return undefined;
+      } finally {
+        // The synchronous iterator closed its source only after the last
+        // element.
+        if (route !== undefined && !ended) source.return?.(undefined);
+      }
+    })();
   }
 
-  let index = 1;
-  let n = 0;
+  return (function* () {
+    for (let index = 1; index <= count; index++) {
+      const value =
+        route === undefined ? xs.at(index) : yield* atSteps(xs, index, route);
+      if (!value) return undefined;
+      yield value;
+    }
+    return undefined;
+  })();
+}
 
-  return {
-    next: () => {
-      if (n >= count) return { value: undefined, done: true };
-      const value = expr.op1.at(index);
-      if (!value) return { value: undefined, done: true };
-      index += 1;
-      n += 1;
-      return { value, done: false };
-    },
+/**
+ * The elements of the `Drop` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where a source is read with its own walk (`eachSteps`) or its
+ * own read by position (`atSteps`). On the asynchronous route, a source
+ * whose count would apply a callback (`facetsApplyAsyncOnlyOperator()`, a
+ * `Filter`) is walked in order, and its count is not read.
+ */
+function dropCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const [xs, nExpr] = expr.ops;
+
+  const dropped = takeDropCount(xs, nExpr);
+  if (dropped === null) return noSteps();
+  const n = dropped ?? 0;
+  // A negative count drops the last elements (see
+  // `negativeCountWindow`).
+  if (n < 0) return windowCells(xs, negativeCountWindow(xs, n, 'Drop'), route);
+  if (route === undefined) {
+    if (n === 0) return xs.each();
+  } else if (n === 0 || facetsApplyAsyncOnlyOperator(xs)) {
+    return (function* () {
+      // Opened at the first step: see `takeCells`.
+      const source = eachSteps(xs, route);
+      let ended = false;
+      try {
+        for (let i = 0; ; i++) {
+          const step = yield* pullElement(source);
+          if (step.done) {
+            ended = true;
+            return undefined;
+          }
+          if (i >= n) yield step.value;
+        }
+      } finally {
+        if (!ended) source.return?.(undefined);
+      }
+    })();
+  }
+
+  const count = xs.count;
+  return (function* () {
+    for (let index = n + 1; ; index++) {
+      // Stop at the end of a finite collection: `List.at()` returns an
+      // Error (not `undefined`) past the end, so the count bound is what
+      // reliably terminates iteration.
+      if (count !== undefined && index > count) return undefined;
+      const value =
+        route === undefined ? xs.at(index) : yield* atSteps(xs, index, route);
+      if (value === undefined) return undefined;
+      yield value;
+    }
+  })();
+}
+
+/**
+ * The element of the `Drop` `expr` at the 1-based position `index` (a
+ * negative index counts from the end) on `route` (see `CallbackRoute`): the
+ * `at` handler on the synchronous route, and the `atSteps` handler on the
+ * asynchronous route, where the source is read with its own read by
+ * position (`atSteps`).
+ */
+function* dropAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  if (!isFunction(expr)) return undefined;
+  const [xs, nExpr] = expr.ops;
+
+  const dropped = takeDropCount(xs, nExpr);
+  if (dropped === null) return undefined; // symbolic bound
+  const n = dropped ?? 0;
+  // A negative count drops the last elements (see
+  // `negativeCountWindow`).
+  if (n < 0)
+    return yield* windowAtSteps(
+      xs,
+      negativeCountWindow(xs, n, 'Drop'),
+      index,
+      route
+    );
+  // Dropping 0 elements is the identity (matches the iterator, which
+  // returns `xs.each()` for n = 0).
+  if (n === 0)
+    return route === undefined
+      ? xs.at(index)
+      : yield* atSteps(xs, index, route);
+
+  // A negative index counts from the end. Dropping from the front does
+  // not move the tail, so `xs.at(index)` is already correct — but reject
+  // indices that would reach back into the dropped prefix.
+  if (index < 0) {
+    const count = smallCount(xs);
+    if (count !== undefined && -index > count - n) return undefined;
+    return route === undefined
+      ? xs.at(index)
+      : yield* atSteps(xs, index, route);
+  }
+  if (index < 1) return undefined;
+  return route === undefined
+    ? xs.at(index + n)
+    : yield* atSteps(xs, index + n, route);
+}
+
+/**
+ * The element of `xs` at the 1-based position `index`, a negative index
+ * counting from the end, as a step of a walk on `route` (see
+ * `CallbackRoute`). On the asynchronous route a negative index is turned
+ * into a positive one with the count of `xs`, as `at()` does, so that the
+ * element is read with the read by position of `xs` (`atSteps`, which reads
+ * positive positions only). With no finite count, `at()` gives no element
+ * for a negative index, and it is read with `at()`.
+ */
+function* signedAtSteps(
+  xs: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (route === undefined || index >= 0)
+    return route === undefined
+      ? xs.at(index)
+      : yield* atSteps(xs, index, route);
+  const count = smallCount(xs);
+  if (count === undefined || !Number.isFinite(count)) return xs.at(index);
+  const i = count + 1 + index;
+  if (i < 1) return undefined;
+  return route === undefined ? xs.at(i) : yield* atSteps(xs, i, route);
+}
+
+/**
+ * The elements of the `Rest` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the source is read with its own read by position
+ * (`atSteps`).
+ */
+function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // Rest yields the collection without its first element, i.e. starting at
+  // the second element.
+  const op1 = expr.op1;
+  const count = op1.count;
+  return (function* () {
+    for (let index = 2; ; index++) {
+      // Terminate at the end of a finite collection. `List.at()` returns an
+      // Error (not `undefined`) past the end, so the count bound is what
+      // reliably stops iteration; the `undefined` check covers unbounded
+      // collections.
+      if (count !== undefined && index > count) return undefined;
+      const value =
+        route === undefined ? op1.at(index) : yield* atSteps(op1, index, route);
+      if (value === undefined) {
+        // A first read that finds nothing, in an eager source with no count
+        // that is not evaluated yet and gives no first element either, is a
+        // read the source cannot answer (`Rest(Sort("cab"))`): the walk
+        // misses its elements (see `enumerableFromSmallSource()`). A lazy
+        // source (an operator with an `iterator` handler) answers its reads
+        // by position.
+        if (
+          index === 2 &&
+          count === undefined &&
+          isFunction(op1) &&
+          op1.operatorDefinition?.collection?.iterator === undefined &&
+          op1.isEmptyCollection !== true &&
+          op1.at(1) === undefined
+        )
+          noteIncompleteWalk();
+        return undefined;
+      }
+      yield value;
+    }
+  })();
+}
+
+/** The element of the `Rest` `expr` at `index`, on `route` (see
+ * `restCells`). */
+function* restAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  if (!isFunction(expr)) return undefined;
+  return yield* signedAtSteps(expr.op1, index > 0 ? index + 1 : index, route);
+}
+
+/**
+ * The elements of the `Most` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the source is read with its own read by position
+ * (`atSteps`).
+ */
+function mostCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // A finite source with no count: see `walkOfListedSource()`.
+  const listed = walkOfListedSource(expr);
+  if (listed) return listed;
+  const op1 = expr.op1;
+  // An eager source (`Divisors(12)`) has a count once it is evaluated
+  // (`countOfSource()`).
+  const count = op1.count ?? countOfSource(op1);
+  const at = function* (
+    i: number
+  ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+    return route === undefined ? op1.at(i) : yield* atSteps(op1, i, route);
   };
+  // A source count that is not a safe integer (a `bigint`) is larger than
+  // every index this walk can reach, so the walk reads the source from its
+  // first element and never reaches the element it omits. It must still
+  // walk: `isEnumerable` answers from the source, and an empty walk would
+  // read as an empty collection (`Any(Most(Permutations(Range(1, 20))), p)`).
+  if (typeof count === 'bigint') {
+    return (function* () {
+      for (let i = 1; ; i++) {
+        const value = yield* at(i);
+        if (value === undefined) return undefined;
+        yield value;
+      }
+    })();
+  }
+  const l = count;
+  if (l === undefined) {
+    // The source cannot be read by position: the walk misses its elements
+    // (see `enumerableFromSmallSource()`).
+    if (op1.isEmptyCollection !== true) noteIncompleteWalk();
+    return noSteps();
+  }
+  if (l <= 1) return noSteps();
+  const last = l - 1;
+  return (function* () {
+    for (let index = 1; index <= last; index++) {
+      // A read that misses (`atSteps()` on a walk that missed) ends the walk.
+      const value = yield* at(index);
+      if (value === undefined) return undefined;
+      yield value;
+    }
+    return undefined;
+  })();
+}
+
+/** The element of the `Most` `expr` at `index`, on `route` (see
+ * `mostCells`). */
+function* mostAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  if (!isFunction(expr)) return undefined;
+  const count = expr.op1.count;
+  // A source count that is not a safe integer is a `bigint`. A positive
+  // index that is a safe integer is then always before the omitted last
+  // element: it is less than 2^53, and the count of `Most` is at least 2^53.
+  // An index that is not a safe integer (`1e20`) can be the omitted element
+  // or past it, and a `number` cannot compare with the count exactly, so
+  // the result is not known.
+  if (typeof count === 'bigint')
+    return index >= 1 && Number.isSafeInteger(index)
+      ? route === undefined
+        ? expr.op1.at(index)
+        : yield* atSteps(expr.op1, index, route)
+      : undefined;
+  const l = count;
+  if (l === undefined) return undefined;
+  if (index < 1) index = l + 1 + index;
+  if (index < 1 || index > l - 1) return undefined;
+  return route === undefined
+    ? expr.op1.at(index)
+    : yield* atSteps(expr.op1, index, route);
+}
+
+/**
+ * The elements of the `Slice` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the source is read with its own read by position
+ * (`atSteps`).
+ */
+function sliceCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  const bounds = sliceBounds(expr);
+  if (!bounds || !isFunction(expr)) return noSteps();
+  const op1 = expr.op1;
+  const last = bounds.end; // May be Infinity: an unbounded tail streams.
+  return (function* () {
+    for (let index = bounds.start; index <= last; index++) {
+      const value =
+        route === undefined ? op1.at(index) : yield* atSteps(op1, index, route);
+      if (value === undefined) return undefined;
+      yield value;
+    }
+    return undefined;
+  })();
+}
+
+/** The element of the `Slice` `expr` at `index`, on `route` (see
+ * `sliceCells`). */
+function* sliceAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  const bounds = sliceBounds(expr);
+  if (!bounds) return undefined;
+  if (!isFunction(expr)) return undefined;
+
+  // `index` is 1-based within the slice; a negative index counts from the
+  // end of the slice. Return the element at that position.
+  const length = bounds.end - bounds.start + 1;
+  if (length <= 0) return undefined;
+  if (index < 0) {
+    // Counting from the end of an infinite tail is unresolvable.
+    if (!Number.isFinite(length)) return undefined;
+    index = length + 1 + index;
+  }
+  if (index < 1 || index > length) return undefined;
+  return route === undefined
+    ? expr.op1.at(bounds.start + index - 1)
+    : yield* atSteps(expr.op1, bounds.start + index - 1, route);
+}
+
+/**
+ * The elements of the `Reverse` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the source is read with its own read by position
+ * (`signedAtSteps`).
+ */
+function reverseCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // A finite source with no count: see `walkOfListedSource()`.
+  const listed = walkOfListedSource(expr);
+  if (listed) return listed;
+  const op1 = expr.op1;
+  // Walk `op1` from the last element to the first using negative
+  // (from-the-end) indices, so this works even when `op1.count` isn't known
+  // upfront. Termination must be based on `.at()` returning `undefined` (out
+  // of range), not on `index` reaching a sentinel value: previously this
+  // compared `index === 0`, but `index` starts at -1 and is decremented (-1,
+  // -2, -3, …), so it never equals 0 and the iterator ran past the end,
+  // yielding `undefined` "elements" forever (surfacing as a raw "Cannot read
+  // properties of undefined" once a consumer called `.evaluate()` on one of
+  // them).
+  return (function* () {
+    for (let index = -1; ; index--) {
+      const value =
+        route === undefined
+          ? op1.at(index)
+          : yield* signedAtSteps(op1, index, route);
+      if (value === undefined) {
+        // A first read that finds nothing, in a source with no count that is
+        // not known to be empty, is a read the source cannot answer: the walk
+        // misses its elements (see `enumerableFromSmallSource()`).
+        if (
+          index === -1 &&
+          op1.count === undefined &&
+          op1.isEmptyCollection !== true
+        )
+          noteIncompleteWalk();
+        return undefined;
+      }
+      yield value;
+    }
+  })();
+}
+
+/** The element of the `Reverse` `expr` at `index`, on `route` (see
+ * `reverseCells`). */
+function* reverseAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  if (!isFunction(expr)) return undefined;
+  return yield* signedAtSteps(expr.op1, -index, route);
+}
+
+/**
+ * The elements of the `RotateLeft` (`sign` 1) or `RotateRight` (`sign` -1)
+ * `expr` on `route` (see `CallbackRoute`): the synchronous iterator, and the
+ * asynchronous walk (the `walkSteps` handler), where the source is read with
+ * its own read by position (`atSteps`).
+ */
+function rotationCells(
+  expr: Expression,
+  sign: 1 | -1,
+  route: CallbackRoute
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // A finite source with no count: see `walkOfListedSource()`.
+  const listed = walkOfListedSource(expr);
+  if (listed) return listed;
+  // An eager source (`Divisors(12)`) has a count once it is evaluated
+  // (`countOfSource()`).
+  const l = countOfSource(expr.op1);
+  const offset = integerParam(expr.op2);
+  // With no count, or with an offset that has no value, the walk cannot
+  // compute a position: it misses the elements of the source (see
+  // `enumerableFromSmallSource()`).
+  if (
+    (l === undefined && expr.op1.isEmptyCollection !== true) ||
+    (offset === null && (l === undefined || l > 0))
+  )
+    noteIncompleteWalk();
+  if (l === undefined || l <= 0 || offset === null) return noSteps();
+  let n = offset ?? 1;
+  n = ((n % l) + l) % l; // Normalize shift
+  const shift = sign === 1 ? n : l - n;
+  const op1 = expr.op1;
+  return (function* () {
+    for (let index = 1; index <= l; index++) {
+      const i = ((index - 1 + shift) % l) + 1;
+      const v = route === undefined ? op1.at(i) : yield* atSteps(op1, i, route);
+      if (v === undefined) return undefined;
+      yield v;
+    }
+    return undefined;
+  })();
+}
+
+/** The element of the rotation `expr` at `index`, on `route` (see
+ * `rotationCells`). */
+function* rotationAtSteps(
+  expr: Expression,
+  index: number | string,
+  sign: 1 | -1,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number') return undefined;
+  if (!isFunction(expr)) return undefined;
+  const l = smallCount(expr.op1);
+  if (l === undefined || l <= 0) return undefined;
+  if (index < 1) index = l + 1 + index;
+  if (index < 1 || index > l) return undefined;
+  const offset = integerParam(expr.op2);
+  if (offset === null) return undefined; // symbolic offset
+  let n = offset ?? 1;
+  n = ((n % l) + l) % l; // Normalize shift
+  const shift = sign === 1 ? n : l - n;
+  return route === undefined
+    ? expr.op1.at(((index - 1 + shift) % l) + 1)
+    : yield* atSteps(expr.op1, ((index - 1 + shift) % l) + 1, route);
+}
+
+/**
+ * The elements of the `Differences` `expr` on `route` (see
+ * `CallbackRoute`): the synchronous iterator, and the asynchronous walk
+ * (the `walkSteps` handler), where the source is read with its own walk
+ * (`eachSteps`), closed when the walk ends.
+ */
+function differencesCells(
+  expr: Expression,
+  route: CallbackRoute
+): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // Opened at the first step on the asynchronous route: see `takeCells`.
+  const syncSource = route === undefined ? expr.op1.each() : undefined;
+  const ce = expr.engine;
+  return (function* () {
+    const source: ElementSteps = syncSource ?? eachSteps(expr.op1, route);
+    let ended = false;
+    try {
+      let prev: Expression | undefined;
+      for (;;) {
+        const r =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (r.done) {
+          ended = true;
+          return undefined;
+        }
+        // Build each difference as a canonical subtraction and evaluate it,
+        // so exact operands stay exact (e.g. 3/4 − 1/2 = 1/4, not 0.25).
+        if (prev !== undefined)
+          yield ce.function('Subtract', [r.value, prev]).evaluate();
+        prev = r.value;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined && !ended) source.return?.(undefined);
+    }
+  })();
+}
+
+/** The element of the `Differences` `expr` at `index`, on `route` (see
+ * `differencesCells`). */
+function* differencesAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const a =
+    route === undefined
+      ? expr.op1.at(index)
+      : yield* atSteps(expr.op1, index, route);
+  const b =
+    route === undefined
+      ? expr.op1.at(index + 1)
+      : yield* atSteps(expr.op1, index + 1, route);
+  if (a === undefined || b === undefined) return undefined;
+  return expr.engine.function('Subtract', [b, a]).evaluate();
+}
+
+/**
+ * The elements of the `Cycle` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the source is read with its own read by position
+ * (`atSteps`), or with its own walk when its count is not known
+ * (`cycleWalk`).
+ */
+function cycleCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const op1 = expr.op1;
+  const count = op1.count;
+  // A source count that is not a safe integer (a `bigint`) is larger than
+  // every index this walk can reach, so the walk never wraps around: it
+  // reads the source in order.
+  const l = typeof count === 'bigint' ? Infinity : count;
+  if (l === undefined) return cycleWalk(op1, route);
+  if (l === 0) return noSteps();
+  return (function* () {
+    for (let index = 1; ; index++) {
+      const i = l === Infinity ? index : ((index - 1) % l) + 1;
+      const value =
+        route === undefined ? op1.at(i) : yield* atSteps(op1, i, route);
+      if (value === undefined) return undefined;
+      yield value;
+    }
+  })();
+}
+
+/** The element of the `Cycle` `expr` at `index`, on `route` (see
+ * `cycleCells`). */
+function* cycleAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const count = expr.op1.count;
+  // A safe-integer index never wraps around a source whose count is not a
+  // safe integer (a `bigint`): see the iterator. An index that is not a
+  // safe integer (`2e20`) can wrap, and a `number` cannot hold the wrapped
+  // position exactly, so the result is not known.
+  if (typeof count === 'bigint')
+    return Number.isSafeInteger(index)
+      ? route === undefined
+        ? expr.op1.at(index)
+        : yield* atSteps(expr.op1, index, route)
+      : undefined;
+  const l = count;
+  if (l === undefined) return yield* cycleAt(expr.op1, index, route);
+  if (l === 0) return undefined;
+  const i = ((index - 1) % l) + 1; // 1-based index
+  return route === undefined
+    ? expr.op1.at(i)
+    : yield* atSteps(expr.op1, i, route);
+}
+
+/**
+ * The elements of the `Zip` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where each source is read with its own walk (`eachSteps`),
+ * opened at the first step of the walk and closed when it ends. The zip
+ * ends as soon as any source ends.
+ */
+function zipCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr) || expr.nops === 0) return noSteps();
+  const ops = expr.ops;
+  // The synchronous iterator opens its sources when it is made: see
+  // `takeCells`.
+  const syncSources =
+    route === undefined ? ops.map((op) => op.each()) : undefined;
+  const ce = expr.engine;
+  return (function* () {
+    const sources: ElementSteps[] =
+      syncSources ?? ops.map((op) => eachSteps(op, route));
+    try {
+      for (;;) {
+        const items: Expression[] = [];
+        for (const source of sources) {
+          const { value, done } =
+            route === undefined
+              ? (source.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (done || value === undefined) return undefined;
+          items.push(value);
+        }
+        yield zipElement(ce, items);
+      }
+    } finally {
+      // The synchronous iterator never closed its sources.
+      if (route !== undefined)
+        for (const source of sources) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The element of the `Zip` `expr` at the 1-based position `index`, on
+ * `route` (see `CallbackRoute`): each source is read with its own read by
+ * position (`atSteps`), in order. No up-front count is needed: a source
+ * with an unknown count still answers `at`, and any source without an
+ * element there bounds the zip.
+ */
+function* zipAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr) || expr.nops === 0) return undefined;
+  const items: (Expression | undefined)[] = [];
+  for (const op of expr.ops)
+    items.push(
+      route === undefined ? op.at(index) : yield* atSteps(op, index, route)
+    );
+  if (items.some((x) => x === undefined)) return undefined;
+  return zipElement(expr.engine, items as Expression[]);
+}
+
+/**
+ * The element of the `Take` `expr` at the 1-based position `index` (a
+ * negative index counts from the end) on `route` (see `CallbackRoute`): the
+ * `at` handler on the synchronous route, and the `atSteps` handler on the
+ * asynchronous route, where the source is read with its own read by
+ * position (`atSteps`).
+ */
+function* takeAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index === 0) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const bound = takeDropCount(expr.op1, expr.op2);
+  if (bound === null) return undefined; // symbolic bound
+  const n = bound ?? 0;
+  // A negative bound takes the last elements (see
+  // `negativeCountWindow`).
+  if (n < 0)
+    return yield* windowAtSteps(
+      expr.op1,
+      negativeCountWindow(expr.op1, n, 'Take'),
+      index,
+      route
+    );
+  if (n === 0) return undefined;
+
+  if (index > 0) {
+    if (index > n) return undefined;
+    return route === undefined
+      ? expr.op1.at(index)
+      : yield* atSteps(expr.op1, index, route);
+  }
+
+  const count = takeCount(expr);
+  if (count === undefined || count === 0) return undefined;
+  if (index < -count) return undefined;
+  // Negative index counts from the end: at(-1) is the count-th element.
+  return route === undefined
+    ? expr.op1.at(count + index + 1)
+    : yield* atSteps(expr.op1, count + index + 1, route);
 }
 
 function takeCount(expr: Expression): number | undefined {
@@ -31097,10 +32851,18 @@ function tabulateElement(
   }
 }
 
-function tabulateAt(
+/**
+ * The element of the `Tabulate` `expr` at the 1-based position `index` (a
+ * negative position counts from the end), on `route` (see `CallbackRoute`):
+ * the `at` handler on the synchronous route, and the `atSteps` handler on
+ * the asynchronous route, where the generator of a 1-D tabulation is
+ * awaited by the driver.
+ */
+function* tabulateAtSteps(
   expr: Expression,
-  index: number | string
-): Expression | undefined {
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number' || !Number.isInteger(index) || index === 0)
     return undefined;
   if (!isFunction(expr)) return undefined;
@@ -31111,18 +32873,40 @@ function tabulateAt(
   let i = index;
   if (i < 0) i = dims[0] + i + 1;
   if (i < 1 || i > dims[0]) return undefined;
-  return tabulateElement(expr, fn, dims, i);
+  if (route === undefined || dims.length > 1)
+    return tabulateElement(expr, fn, dims, i);
+  // A 1-D element is the generator applied to its index, as in
+  // `tabulateElement`.
+  const v = yield* applyCallback(fn, [expr.engine.number(i)], route);
+  return v ?? expr.engine.Missing;
 }
 
-function* tabulateIterator(
-  expr: Expression
-): Generator<Expression, undefined, any> {
+/**
+ * The elements of the `Tabulate` `expr`, on `route` (see `CallbackRoute`):
+ * the synchronous iterator and the asynchronous walk. An element of a 1-D
+ * tabulation is the generator applied to its index, awaited by the driver
+ * on the asynchronous route; an element of a tabulation of higher rank is a
+ * lazy row (`tabulateElement`), whose own walk applies the generator.
+ */
+function* tabulateCells(
+  expr: Expression,
+  route: CallbackRoute
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
   if (!isFunction(expr)) return;
   const dims = tabulateDims(expr);
   if (dims === null || dims.length === 0) return;
   const fn = applicable(expr.op1);
   if (!fn) return;
-  for (let i = 1; i <= dims[0]; i++) yield tabulateElement(expr, fn, dims, i);
+  const ce = expr.engine;
+  for (let i = 1; i <= dims[0]; i++) {
+    if (route === undefined || dims.length > 1) {
+      yield tabulateElement(expr, fn, dims, i);
+      continue;
+    }
+    let v = fn([ce.number(i)], route);
+    if (isThenable(v)) v = (yield v) as Expression | undefined;
+    yield v ?? ce.Missing;
+  }
 }
 
 // The length of an element-wise combination of collections (Zip, and the

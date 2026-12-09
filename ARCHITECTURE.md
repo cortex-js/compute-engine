@@ -1101,12 +1101,18 @@ for two different tolerances:
 
 The invariant for complex values:
 
-- **No part is removed after the fact, except by the big-decimal kernels.** The
+- **No part is removed after the fact, except by the big-decimal kernels and
+  for one intermediate argument of `ellipticPiIncompleteComplex()`.** The
   machine kernels (`boxed-expression/apply.ts`, the `pow`/`root`/`exp` complex
   branches of `MachineNumericValue`, the compiled complex helpers) return their
   value as computed; an exact input is reduced exactly before it reaches them
   (see above). The complex branches of `BigNumericValue` remove noise as
-  described next.
+  described next. One machine kernel sets an intermediate argument, not a
+  returned part, to the axis: `ellipticPiIncompleteComplex()` takes the
+  imaginary part of `p = 1 − n·sin²φ` as 0 when `Re p < 0` and the part is
+  inside the rounding bound of the cancellation that computed it, so that the
+  side of the branch cut of R_J does not follow the sign of the noise. A true
+  imaginary part inside that bound also takes the side `+ i0⁺`.
 - **In `BigNumericValue`, a legitimately small component does not reach the
   chop, except in one case named below.** Magnitude alone cannot tell rounding
   noise from a small correct component: `e^{iπ}` computes `-1 + 1.2e-21i` at 21

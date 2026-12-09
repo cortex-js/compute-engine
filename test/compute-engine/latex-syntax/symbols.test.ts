@@ -1,4 +1,7 @@
 import { isValidSymbol, validateSymbol } from '../../../src/math-json/symbols';
+import { ComputeEngine } from '../../../src/compute-engine';
+import { LatexSyntax, LATEX_DICTIONARY } from '../../../src/latex-syntax';
+import type { LatexDictionaryEntry } from '../../../src/compute-engine/latex-syntax/types';
 import { engine as ce, exprToString, latex } from '../../utils';
 
 function symbol(expr) {
@@ -366,7 +369,7 @@ describe('SYMBOLS', () => {
       expect(parse('\\vec{x}')).toMatchInlineSnapshot(`["OverVector", "x"]`);
       expect(parse('x^\\prime')).toMatchInlineSnapshot(`["Prime", "x"]`);
       expect(parse('\\vec{AB}')).toMatchInlineSnapshot(
-        `["OverVector", ["Multiply", "A", "B"]]`
+        `["OverVector", "A", "B"]`
       );
     });
 
@@ -812,5 +815,210 @@ describe('CAPITAL PI (\\Pi)', () => {
 
   test('\\pi still parses as the Pi constant', () => {
     expect(JSON.stringify(ce.parse('\\pi').json)).toBe('"Pi"');
+  });
+});
+
+// CE-2536. The dictionary reads some words as a library operator: `gcd` is
+// `GCD`, `max` is `Max`, `mean` is `Mean`. A name that the host declares is
+// read as that name. The command (`\gcd`, `\max`) is the library operator in
+// every scope.
+describe('A DECLARED NAME THAT IS A WORD OF THE LATEX DICTIONARY', () => {
+  const read = (engine: ComputeEngine, s: string) => engine.parse(s).json;
+
+  test('a declared function is read as that function', () => {
+    const local = new ComputeEngine();
+    local.declare('gcd', 'function');
+    for (const s of [
+      '\\mathrm{gcd}(x, y)',
+      '\\operatorname{gcd}(x, y)',
+      '\\operatorname{\\mathrm{gcd}}(x, y)',
+      '\\mathrm{gcd}\\left(x, y\\right)',
+    ])
+      expect([s, read(local, s)]).toEqual([s, ['gcd', 'x', 'y']]);
+    expect(read(local, '\\operatorname{gcd}(x, y)^2')).toEqual([
+      'Power',
+      ['gcd', 'x', 'y'],
+      2,
+    ]);
+    // The written form reads back.
+    const call = local.box(['gcd', 'x', 'y']);
+    expect(call.latex).toBe('\\mathrm{gcd}(x, y)');
+    expect(read(local, call.latex)).toEqual(call.json);
+    // The command and the name of the library operator are not shadowed.
+    for (const s of ['\\gcd(x, y)', '\\mathrm{GCD}(x, y)'])
+      expect([s, read(local, s)]).toEqual([s, ['GCD', 'x', 'y']]);
+  });
+
+  test('a declared variable is read as that variable', () => {
+    const local = new ComputeEngine();
+    local.declare('max', 'real');
+    local.assign('rank', 3);
+    for (const name of ['max', 'rank']) {
+      const sum = local.box(['Add', name, 1]);
+      expect(sum.latex).toBe(`\\mathrm{${name}}+1`);
+      expect(read(local, sum.latex)).toEqual(['Add', name, 1]);
+    }
+    expect(read(local, '\\max(a, b)')).toEqual(['Max', 'a', 'b']);
+  });
+
+  test('before a parenthesis, the word of a declared variable is still the library function', () => {
+    const local = new ComputeEngine();
+    local.declare('max', 'real');
+    local.declare('mean', 'real');
+    local.declare('sin', 'real');
+    for (const [s, expected] of [
+      ['\\mathrm{max}(a, b)', ['Max', 'a', 'b']],
+      ['\\mathrm{max}\\left(a, b\\right)', ['Max', 'a', 'b']],
+      ['\\operatorname{sin}(x)^2', ['Power', ['Sin', 'x'], 2]],
+      ['\\mathrm{sin}+1', ['Add', 'sin', 1]],
+      // Every spelling of the parenthesis gives the same reading.
+      ['\\operatorname{mean}\\bigl(x\\bigr)', ['Mean', 'x']],
+      ['\\operatorname{mean}\\mleft(x\\mright)', ['Mean', 'x']],
+      ['\\operatorname{mean}\\lparen x\\rparen', ['Mean', 'x']],
+      ['\\operatorname{mean}\\left\\lparen x\\right\\rparen', ['Mean', 'x']],
+      ['\\operatorname{mean}\\mathopen{(}x\\mathclose{)}', ['Mean', 'x']],
+      // A product is written with a space command or an operator.
+      ['\\mathrm{mean}\\,(x)', ['Multiply', 'mean', 'x']],
+      ['\\mathrm{mean}\\cdot(x)', ['Multiply', 'mean', 'x']],
+    ] as const)
+      expect([s, read(local, s)]).toEqual([s, expected]);
+    // The LaTeX that the serializer writes for `Mean` reads back.
+    const mean = local.box(['Mean', 'x']);
+    expect(mean.latex).toBe('\\operatorname{mean}(x)');
+    expect(read(local, mean.latex)).toEqual(['Mean', 'x']);
+    expect(read(local, '\\mathrm{mean}+1')).toEqual(['Add', 'mean', 1]);
+  });
+
+  test('a fact of the resolveSymbol handler is a declaration', () => {
+    const local = new ComputeEngine();
+    const options = {
+      resolveSymbol: (id: string) =>
+        id === 'mean' ? { type: 'function' } : undefined,
+    };
+    expect(local.parse('\\operatorname{mean}(x)', options).json).toEqual([
+      'mean',
+      'x',
+    ]);
+    expect(local.parse('\\operatorname{median}(x)', options).json).toEqual([
+      'Median',
+      'x',
+    ]);
+  });
+
+  test('a name that was only used is not a declaration', () => {
+    const local = new ComputeEngine();
+    expect(read(local, '\\mathrm{max}+1')).toEqual(['Max', 1]);
+    local.box(['Add', 'max', 1]).evaluate();
+    local.box(['lcm', 4, 6]).evaluate();
+    expect(read(local, '\\mathrm{max}+1')).toEqual(['Max', 1]);
+    expect(read(local, '\\operatorname{lcm}(4, 6)')).toEqual(['LCM', 4, 6]);
+  });
+
+  test('a word that the dictionary reads as itself is not shadowed', () => {
+    const local = new ComputeEngine();
+    // The library declares `GCD` and `Heaviside` in every engine.
+    expect(read(local, '\\operatorname{GCD}(12, 18)')).toEqual(['GCD', 12, 18]);
+    expect(read(local, '\\operatorname{Heaviside}(x)')).toEqual([
+      'Heaviside',
+      'x',
+    ]);
+  });
+
+  test('a keyword keeps its reading', () => {
+    const local = new ComputeEngine();
+    const before = read(local, 'x \\operatorname{where} x = 1');
+    local.declare('where', 'real');
+    expect(read(local, 'x \\operatorname{where} x = 1')).toEqual(before);
+  });
+
+  test('a declared name takes a subscript as any other name does', () => {
+    const local = new ComputeEngine();
+    expect(read(local, '\\operatorname{log}_2(8)')).toEqual(['Log', 8, 2]);
+    local.declare('log', 'function');
+    expect(read(local, '\\operatorname{log}_2(8)')).toEqual(['log_2', 8]);
+    expect(read(local, '\\log_2(8)')).toEqual(['Log', 8, 2]);
+
+    // A variable too: the digits of the subscript are kept, as for `speed`.
+    const variables = new ComputeEngine();
+    for (const name of ['mean', 'mean_01', 'speed', 'speed_01'])
+      variables.declare(name, 'real');
+    expect(read(variables, '\\mathrm{mean}_{01}')).toBe('mean_01');
+    expect(read(variables, '\\mathrm{speed}_{01}')).toBe('speed_01');
+    expect(read(variables, '\\mathrm{mean}_{i}+1')).toEqual([
+      'Add',
+      'mean_i',
+      1,
+    ]);
+    // So the word of a variable before a subscript is not the library
+    // function, also when a parenthesis follows the subscript.
+    variables.declare('log', 'real');
+    expect(read(variables, '\\operatorname{log}_2(8)')).toEqual(['log_2', 8]);
+    expect(read(variables, '\\operatorname{log}(8)')).toEqual(['Log', 8]);
+    expect(read(variables, '\\log_2(8)')).toEqual(['Log', 8, 2]);
+  });
+
+  // A limitation: the serializer does not know the scope, so a library
+  // operator that is written with the word is read as the declared function.
+  test('the word form of a library operator is read as the declared function', () => {
+    const local = new ComputeEngine();
+    local.declare('mean', 'function');
+    expect(local.box(['Mean', 'x']).latex).toBe('\\operatorname{mean}(x)');
+    expect(read(local, '\\operatorname{mean}(x)')).toEqual(['mean', 'x']);
+  });
+
+  test('an entry that reads the word as its own name is kept', () => {
+    // The host declares `double` and gives it a syntax of its own.
+    const entry: LatexDictionaryEntry = {
+      name: 'double',
+      kind: 'function',
+      symbolTrigger: 'double',
+      parse: (parser) => {
+        const arg = parser.parseGroup();
+        return arg === null ? null : ['double', arg];
+      },
+    };
+    const local = new ComputeEngine({
+      latexSyntax: new LatexSyntax({
+        dictionary: [...LATEX_DICTIONARY, entry],
+      }),
+    });
+    local.declare('double', 'function');
+    expect(read(local, '\\operatorname{double}{5}')).toEqual(['double', 5]);
+  });
+
+  test('an entry of the host is kept when another entry of the word yields', () => {
+    // The default dictionary reads `sin` as `Sin`. The host declares its own
+    // `sin` and gives it a syntax: only the default entry yields.
+    const entry: LatexDictionaryEntry = {
+      name: 'sin',
+      kind: 'function',
+      symbolTrigger: 'sin',
+      parse: (parser) => {
+        const arg = parser.parseGroup();
+        return arg === null ? null : ['sin', arg];
+      },
+    };
+    const local = new ComputeEngine({
+      latexSyntax: new LatexSyntax({
+        dictionary: [...LATEX_DICTIONARY, entry],
+      }),
+    });
+    local.declare('sin', 'function');
+    expect(read(local, '\\operatorname{sin}{5}')).toEqual(['sin', 5]);
+    expect(read(local, '\\sin(x)')).toEqual(['Sin', 'x']);
+  });
+});
+
+// CE-2577
+describe('THE WORD stddev', () => {
+  test('is the standard deviation, and it is written with that word', () => {
+    const local = new ComputeEngine();
+    const expr = local.parse('\\operatorname{stddev}([1, 2, 3, 4])');
+    expect(expr.json).toEqual(['StandardDeviation', ['List', 1, 2, 3, 4]]);
+    expect(expr.evaluate().json).toEqual(['Divide', ['Sqrt', 15], 3]);
+    expect(local.parse(expr.latex).json).toEqual(expr.json);
+    expect(local.box(['StandardDeviation', 'x']).latex).toBe(
+      '\\operatorname{stddev}(x)'
+    );
   });
 });

@@ -69,6 +69,7 @@ import {
   provenInteger,
   tupleBody,
   isDeclaredRecordType,
+  isDictionaryType,
   UNSETTLED_SHAPE,
   type Binding,
   type DeclaredRecord,
@@ -429,14 +430,11 @@ function copyOnlyParameters(
   return out;
 }
 
-/** `t` is a dictionary type (`dictionary`, `dictionary<boolean>`): a
- *  parameter of that type holds the record of a dictionary literal
- *  (`held()`; CE-1911). */
-function isDictionaryType(t: Type): boolean {
-  const r = resolveTypeAlias(present(t));
-  return (
-    r === 'dictionary' || (typeof r === 'object' && r.kind === 'dictionary')
-  );
+/** `t`, without its absent arm, is a dictionary type (`dictionary`,
+ *  `dictionary<boolean>`): a parameter of that type holds the record of a
+ *  dictionary literal (`held()`; CE-1911). */
+function isDictionaryParameter(t: Type): boolean {
+  return isDictionaryType(present(t));
 }
 
 /** The call `e` of the function literal of `binding` with the default of
@@ -728,7 +726,7 @@ function signatureTypes(
           // dictionary type: the record of a dictionary literal only
           // (`dictionary`).
           record:
-            isUntyped(t) || isDictionaryType(t) || union
+            isUntyped(t) || isDictionaryParameter(t) || union
               ? (true as const)
               : tupleBody(t) !== undefined || isDeclaredRecordType(t)
                 ? (t as TypeReference)
@@ -749,7 +747,7 @@ function signatureTypes(
           // `list<real | string>`): a record of no names or a list of
           // records whose lanes it admits (`held()`; CE-1921).
           listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
-          dictionary: isDictionaryType(t),
+          dictionary: isDictionaryParameter(t),
           // Declared `color`: the colour of its argument, of its space
           // (`held()`; CE-1952).
           color: present(t) === 'color',
@@ -1252,7 +1250,8 @@ export function functionLowering(
       isSubtype(op.type.type, p.union);
     // A record, a list of records or an array (`real | dictionary`,
     // CE-2544): the static type of the argument proves the union.
-    if (h.lane === 'record' || h.lane === 'array') return proves ? h : undefined;
+    if (h.lane === 'record' || h.lane === 'array')
+      return proves ? h : undefined;
     if (h.shape.length === 1)
       return h.proven !== undefined && isSubtype(h.proven, p.union)
         ? h
@@ -1627,9 +1626,7 @@ export function functionLowering(
           resolved(x) === resolved(y);
     const same = (x: Expression, y: Expression): boolean => {
       if (isSymbol(x))
-        return (
-          isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y)
-        );
+        return isSymbol(y) && x.symbol === y.symbol && sameName(x.symbol, x, y);
       if (isFunction(x))
         return (
           isFunction(y) &&
@@ -1694,9 +1691,7 @@ export function functionLowering(
         again.nops === literal.nops &&
         again.ops.slice(1).every((p, i) => {
           const q = literal.ops[i + 1];
-          return at[i]
-            ? parameterName(p) === parameterName(q)
-            : same(q, p);
+          return at[i] ? parameterName(p) === parameterName(q) : same(q, p);
         }) &&
         same(literal.ops[0], again.ops[0])
       )
@@ -2409,7 +2404,24 @@ export function functionLowering(
     // The parameter holds the type of its argument (`held()`), a sum too.
     holds = false
   ): V => {
-    if (lane === 'rows') return cx.wholeRows(op);
+    if (lane === 'rows') {
+      // `[]` at a parameter declared a list of lists of two lengths not
+      // stated (`list<list<integer>>`; not a matrix type, whose rows must
+      // have a length): the list of no row, of the lane of the declared
+      // elements (#638, CE-2571).
+      const element =
+        declared === undefined || isFreeMatrix(declared)
+          ? undefined
+          : rowsElementLane(declared, cx.wide);
+      if (
+        element !== undefined &&
+        isFunction(op, 'List') &&
+        op.nops === 0 &&
+        cx.isLibrary(op)
+      )
+        return lists.rowsList(op, [], element);
+      return cx.wholeRows(op);
+    }
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field
     // of a nominal tuple type.

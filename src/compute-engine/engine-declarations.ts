@@ -131,6 +131,7 @@ import type {
   OperatorCompileHandler,
 } from './global-types.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
+import { unmappedBroadcastPositions } from './boxed-expression/boxed-function.js';
 
 import {
   _BoxedValueDefinition,
@@ -171,7 +172,13 @@ import {
   extendedLibraryOperator,
   hidesLibraryBinding,
   inSerializationScope,
+  keptCalculusLibrary,
+  libraryOfExtension,
   loweringLibraryOperator,
+  keepsLibraryCalculus,
+  keepsLibraryFlags,
+  markCalculusExtension,
+  markExtensionChain,
   markLibraryExtension,
   markLoweringExtension,
 } from './library-shadowing.js';
@@ -776,7 +783,11 @@ export function declareSymbolOperator(
   ce: IComputeEngine,
   name: string,
   def: OperatorDefinition,
-  scope?: Scope
+  scope?: Scope,
+  /** Called with the new operator definition once it is built, before the
+   * declaration commits (the value kind, the scope note, the state event).
+   * When it throws, the binding is put back as for a refused definition. */
+  accept?: (operator: BoxedOperatorDefinition) => void
 ): BoxedDefinition {
   scope ??= ce.context.lexicalScope;
   def = withLiteralSignature(ce, def);
@@ -845,15 +856,25 @@ export function declareSymbolOperator(
   // `updateDef` can also throw AFTER it installed the operator half (when
   // the rebuild of a definition that waited on this name fails). The new
   // definition is then committed and stays: the binding is restored only
-  // while it still holds the placeholder value half.
+  // while it still holds the placeholder value half, or when `accept`
+  // refused the new definition.
+  let refused = false;
   try {
     // The parameter defaults of the declared type are checked and boxed in
     // `scope`, the scope that receives the declaration.
     inDeclaringScope(ce, name, scope, () =>
       updateDef(ce, name, boxedDef, def, scope, fresh)
     );
+    if (accept !== undefined && isOperatorDef(boxedDef)) {
+      refused = true;
+      accept(boxedDef.operator);
+      refused = false;
+    }
   } catch (e) {
-    if (!isOperatorDef(boxedDef) && scope.bindings.get(name) === boxedDef) {
+    if (
+      (refused || !isOperatorDef(boxedDef)) &&
+      scope.bindings.get(name) === boxedDef
+    ) {
       if (fresh) scope.bindings.delete(name);
       else scope.bindings.set(name, replaced!);
     }
@@ -2458,6 +2479,20 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   `library-shadowing.ts`): `D`, compilation and the canonical folds keep
  *   treating the operator as the library one.
  *
+ * - `calculus: 'inherit'` says that the new `evaluate` agrees with the
+ *   library on what `D`, `Series` and `Integrate` read: the `derivative` and
+ *   `canonical` of the library and the rule tables keyed on the operator name.
+ *   The definition is then the library operator for these three
+ *   (`markCalculusExtension()`, read with `{ calculus: true }`), and a
+ *   later extension that keeps its `evaluate` and `compile` keeps it. Without
+ *   the option, an extension that replaces `evaluate` is a user definition
+ *   for `D`, `Series` and `Integrate`. The option throws, and installs
+ *   nothing, when the definition would not keep the library `derivative`,
+ *   `canonical` and the flags that `keepsLibraryCalculus()` compares
+ *   (replaced by the patch, by an earlier extension, or by the constructor),
+ *   and when the operator was not built from a library definition by a chain
+ *   of extensions (`markExtensionChain()`).
+ *
  * - `compile` is `'inherit'` or a handler. `'inherit'` says that the new
  *   `evaluate` agrees with every call that the library lowering compiles: the
  *   definition keeps the `compile` of the one it extends, and the compiler
@@ -2467,7 +2502,8 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   `undefined` defers to the library lowering. Both apply to compilation
  *   only (`markLoweringExtension()`): a definition that replaces `evaluate`
  *   still shadows the library name for `D` and the canonical folds, which
- *   read the library by name and would bypass the new `evaluate`. A patch
+ *   read the library by name and would bypass the new `evaluate`, unless
+ *   `calculus: 'inherit'` is given. A patch
  *   that replaces `evaluate` and states no `compile` declines to compile
  *   (it has the library's own `compile`, when the library has one), and so
  *   does `'inherit'` on an operator that extends no library definition and
@@ -2539,6 +2575,21 @@ function extendedOperatorDefinition(
           : typeof statedCompile
       }`
     );
+  // `calculus: 'inherit'`: the new `evaluate` agrees with the library on what
+  // `D`, `Series` and `Integrate` read. It is a flag of the patch, not a field
+  // of the definition.
+  const statedCalculus = (fields as { calculus?: unknown }).calculus;
+  if (statedCalculus !== undefined && statedCalculus !== 'inherit')
+    throw new Error(
+      `Cannot extend \`${id}\`: \`calculus\` must be \`"inherit"\`, not ${
+        typeof statedCalculus === 'string'
+          ? JSON.stringify(statedCalculus)
+          : typeof statedCalculus
+      }`
+    );
+  const inheritsCalculus = statedCalculus === 'inherit';
+  delete (fields as { calculus?: unknown }).calculus;
+
   const inheritsCompile = statedCompile === 'inherit';
   // `'inherit'` keeps the `compile` of the extended definition.
   if (inheritsCompile) delete (fields as { compile?: unknown }).compile;
@@ -2692,6 +2743,49 @@ function extendedOperatorDefinition(
       throw new Error(
         `Cannot extend \`${id}\`: the signature \`${newType}\` is not a subtype of the current signature \`${typeToString(oldSignature)}\`, so some calls that are valid now would become invalid`
       );
+    // An added overload must not make a position that an arm declares
+    // `broadcastable<T>` bind whole: a call that resolves to that arm would
+    // give a list whole to a handler that takes its elements one at a time.
+    // A position that the old overload set already binds whole is left as
+    // it is. An inferred old signature (`(any*) -> unknown`) takes every
+    // call first, so no call reaches an added arm.
+    if (
+      addSignature !== undefined &&
+      typeof signature === 'object' &&
+      old.inferredSignature !== true
+    ) {
+      // Both sets are read up to the same position: the last one read stands
+      // for the variadic parameters.
+      const through = Math.max(
+        0,
+        ...armsOf(signature).map((a) =>
+          typeof a === 'object' && a.kind === 'signature'
+            ? (a.args?.length ?? 0) + (a.optArgs?.length ?? 0)
+            : 0
+        )
+      );
+      const before = new Set(
+        unmappedBroadcastPositions(armsOf(oldSignature), through).map(
+          (u) => u.position
+        )
+      );
+      const unmapped = unmappedBroadcastPositions(
+        armsOf(signature),
+        through
+      ).find((u) => !before.has(u.position));
+      if (unmapped !== undefined) {
+        const why = {
+          'whole': 'another overload takes a list whole at that position',
+          'cells':
+            'another overload declares a different element type at that position',
+          'result': 'the overloads have different result types',
+          'not-a-signature': 'an overload is not a function signature',
+        }[unmapped.reason];
+        throw new Error(
+          `Cannot extend \`${id}\`: the overload \`${typeToString(unmapped.arm)}\` declares the parameter at position ${unmapped.position + 1} as \`broadcastable\`, but ${why}, so a list there would reach the handler whole instead of element by element. Give the overloads the same result type and element type at that position, or replace the signature with \`signature\``
+        );
+      }
+    }
     def.signature = newType;
     def.inferredSignature = false;
     def._derivedSignature = false;
@@ -2763,7 +2857,67 @@ function extendedOperatorDefinition(
       handler(args, compile, { ...context, inherited });
   }
 
+  // The library definition that the chain of extensions started from: the
+  // old definition if it is the definition of the system scope, or the one
+  // that the chain of the old definition started from, whatever the earlier
+  // patches replaced (`markExtensionChain()`).
+  const chainLibrary =
+    systemBinding !== undefined &&
+    isOperatorDef(systemBinding) &&
+    systemBinding.operator === old
+      ? old
+      : libraryOfExtension(old);
+
+  // The library definition whose calculus the extension keeps: `D`, `Series`
+  // and `Integrate` read its `derivative`, `canonical` and the rule tables of
+  // the name. Only `calculus: 'inherit'` sets it, and an extension that keeps
+  // the `evaluate` and `compile` of one that did keeps it
+  // (`markCalculusExtension()`). `carry` marks it only when the installed
+  // `derivative` and `canonical` are the library's.
+  const calculusLibrary = inheritsCalculus
+    ? chainLibrary
+    : !('evaluate' in fields) && !('compile' in fields)
+      ? keptCalculusLibrary(old)
+      : undefined;
+
+  // The definition to install must keep what `D`, `Series` and `Integrate`
+  // read of the library: its `derivative` and `canonical`, from the patch or
+  // from the extended definition, and the flags `keepsLibraryCalculus()`
+  // compares. `carry` checks the installed definition again: the constructor
+  // can remove the library `canonical` (`{ associative: false }` for `Add`).
+  if (inheritsCalculus) {
+    if (calculusLibrary === undefined)
+      throw new Error(
+        `Cannot extend \`${id}\`: \`calculus: "inherit"\` needs an operator that extends a library definition`
+      );
+    const effective = (key: string): unknown =>
+      key in fields
+        ? (fields as Record<string, unknown>)[key]
+        : (old as unknown as Record<string, unknown>)[key];
+    for (const key of ['derivative', 'canonical'] as const)
+      if (effective(key) !== (calculusLibrary as Record<string, unknown>)[key])
+        throw new Error(
+          key in fields
+            ? `Cannot extend \`${id}\`: \`calculus: "inherit"\` keeps the library \`${key}\`, which the patch replaces`
+            : `Cannot extend \`${id}\`: \`calculus: "inherit"\` keeps the library \`${key}\`, which an earlier extension replaced`
+        );
+    if (
+      !keepsLibraryFlags(
+        {
+          lazy: effective('lazy'),
+          evaluateAsync: effective('evaluateAsync'),
+          _mapsEveryOperand: effective('_mapsEveryOperand'),
+        },
+        calculusLibrary
+      )
+    )
+      throw new Error(
+        `Cannot extend \`${id}\`: \`calculus: "inherit"\` needs the library \`lazy\`, \`evaluateAsync\` and element-wise mapping, which the definition changes`
+      );
+  }
+
   const carry = (installed: BoxedOperatorDefinition): void => {
+    if (chainLibrary !== undefined) markExtensionChain(installed, chainLibrary);
     // A patch that keeps both the `evaluate` and the `compile` of an earlier
     // extension that inherits the library lowering inherits it too.
     if (
@@ -2794,6 +2948,27 @@ function extendedOperatorDefinition(
       installed.canonical === (library as { canonical?: unknown }).canonical
     )
       markLibraryExtension(installed, library);
+    if (
+      calculusLibrary !== undefined &&
+      installed.canonical ===
+        (calculusLibrary as { canonical?: unknown }).canonical &&
+      installed.derivative ===
+        (calculusLibrary as { derivative?: unknown }).derivative
+    )
+      markCalculusExtension(installed, calculusLibrary);
+    // `calculus: "inherit"` on a definition that the constructor changed
+    // (it removed the library `canonical`, or the signature changed the
+    // element-wise mapping): `D`, `Series` and `Integrate` would not read
+    // it as the library operator. `declareSymbolOperator()` puts back the
+    // old binding.
+    if (
+      inheritsCalculus &&
+      calculusLibrary !== undefined &&
+      !keepsLibraryCalculus(installed, calculusLibrary)
+    )
+      throw new Error(
+        `Cannot extend \`${id}\`: \`calculus: "inherit"\` needs the library \`canonical\` and flags, and the extended definition does not keep them`
+      );
   };
 
   return { def, carry, keepsStandardLibraryCode };
@@ -2866,12 +3041,13 @@ export function declareFn(
       arg2,
       scope
     );
-    const installed = keepsStandardLibraryCode
-      ? withStandardLibraryInstall(() =>
-          ce._declareSymbolOperator(id, def, scope)
-        )
-      : ce._declareSymbolOperator(id, def, scope);
-    if (isOperatorDef(installed)) carry(installed.operator);
+    // `carry` runs before the declaration commits: when it refuses the
+    // definition, the previous binding is put back.
+    if (keepsStandardLibraryCode)
+      withStandardLibraryInstall(() =>
+        ce._declareSymbolOperator(id, def, scope, carry)
+      );
+    else ce._declareSymbolOperator(id, def, scope, carry);
     return ce;
   }
 

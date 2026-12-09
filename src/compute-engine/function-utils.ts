@@ -4359,6 +4359,7 @@ export function evaluateStatements(
     // operators and `Return` is unregistered, so a literal control-flow
     // statement evaluates to itself with its operand evaluated.
     let failure: unknown;
+    let overLimit = false;
     let reportingFrame = ce._deadlineFrame;
     const savedRoute = ce._epsilDeclarationRoute;
     if (program)
@@ -4395,6 +4396,14 @@ export function evaluateStatements(
       // run with no check after it (the last act of a handler): the
       // statement, not the next one, gets the error (`AllocationBudget`).
       if (program) checkAllocation(ce._allocationFrame);
+      // The `elementLimit` of the run: a value over it ends the run.
+      const refused = program
+        ? statementCheckValue(ce, op, i, result)
+        : undefined;
+      if (refused !== undefined) {
+        result = refused;
+        overLimit = true;
+      }
     } catch (error) {
       if (!program || isDebugHookFailure(error)) throw error;
       failure = error;
@@ -4458,11 +4467,28 @@ export function evaluateStatements(
       h === 'Continue' ||
       (!program && h === 'Error') ||
       (program && isTimeoutCancellation(failure)) ||
-      (program && ce._epsilStatementRunner?.stopped === true)
+      (program && ce._epsilStatementRunner?.stopped === true) ||
+      overLimit
     )
       break;
   }
   return statementListValue(ce, ops, result);
+}
+
+/** The error value of the top-level statement `op` (at index `i` of its
+ * `Program`) when the check of the run (`ce._epsilStatementCheck`, the
+ * `elementLimit` of `executeEpsil()`) refuses its value `result`, else
+ * `undefined`. A statement whose value is already an error is not checked:
+ * it keeps its error. */
+function statementCheckValue(
+  ce: ComputeEngine,
+  op: Expression,
+  i: number,
+  result: Expression
+): Expression | undefined {
+  const check = ce._epsilStatementCheck;
+  if (check === undefined || result.operator === 'Error') return undefined;
+  return check(op, i, result);
 }
 
 /** Convert ordinary Program statement throws to values. Cancellation stops
@@ -4769,6 +4795,7 @@ export async function evaluateStatementsAsync(
     // ones (for a statement of a program, a copy of the stack with the same
     // frames and a new number).
     let failure: unknown;
+    let overLimit = false;
     let reportingFrame = ce._deadlineFrame;
     const savedRoute = ce._epsilDeclarationRoute;
     if (program)
@@ -4862,6 +4889,15 @@ export async function evaluateStatementsAsync(
       // After the `await`, the frame on the engine is the frame outside the
       // run, and `_allocationFrame` is the frame of the run.
       if (program) checkAllocation(ce._allocationFrame);
+      // As on the synchronous route.
+      const value = result;
+      const refused = program
+        ? inOwnFrame(() => statementCheckValue(ce, op, i, value))
+        : undefined;
+      if (refused !== undefined) {
+        result = refused;
+        overLimit = true;
+      }
     } catch (error) {
       if (!program || signal?.aborted || isDebugHookFailure(error)) throw error;
       failure = error;
@@ -4914,7 +4950,8 @@ export async function evaluateStatementsAsync(
       h === 'Continue' ||
       (!program && h === 'Error') ||
       (program && isTimeoutCancellation(failure)) ||
-      (program && ce._epsilStatementRunner?.stopped === true)
+      (program && ce._epsilStatementRunner?.stopped === true) ||
+      overLimit
     )
       break;
   }

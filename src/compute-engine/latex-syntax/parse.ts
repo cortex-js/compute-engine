@@ -93,6 +93,7 @@ import {
   numberBeforePercent,
   openingParenthesisBefore,
   operandEnd,
+  prescriptMayStartAt,
   reportLineAmbiguities,
 } from './lenient-ambiguity.js';
 
@@ -1777,9 +1778,63 @@ export class _Parser implements Parser {
    * `log_2` candidate would miss the `log` claim).
    */
   isFunctionTriggerName(name: string): boolean {
+    const defs = this._dictionary.symbolTriggerDefs.get('function')?.get(name);
+    if (defs === undefined) return false;
+    // A declared name takes its subscript as any other name does: the
+    // entries that yield to the declaration do not claim it.
     return (
-      this._dictionary.symbolTriggerDefs.get('function')?.has(name) ?? false
+      this.triggerWordDeclaration(name) === undefined ||
+      defs.some((def) => def.yieldsToDeclaration !== true)
     );
+  }
+
+  /**
+   * How `word` is declared, for the entries that yield to a declaration
+   * (`CommonEntry.yieldsToDeclaration`): as a `'function'`, or as a `'value'`
+   * of another type. `undefined` when no declaration takes the word.
+   *
+   * Only an explicit declaration takes a word: `ce.declare()`, `ce.assign()`,
+   * a name bound by the expression being parsed, or a fact of the
+   * `resolveSymbol` handler. A name whose type the engine inferred from an
+   * earlier use does not count, so reading an expression does not change how
+   * a later one is read. A macro is a value: the parser does not read a
+   * macro as a function.
+   */
+  private triggerWordDeclaration(
+    word: string
+  ): 'function' | 'value' | undefined {
+    const info = this.resolveSymbol(word);
+    if (info === undefined || info.inferred === true) return undefined;
+    return info.type.matches('function') ? 'function' : 'value';
+  }
+
+  /**
+   * Whether the entries that yield to a declaration
+   * (`CommonEntry.yieldsToDeclaration`) yield the trigger word `word`, which
+   * ends before the token at `next`.
+   *
+   * A declared function takes the word in every position:
+   * `\operatorname{gcd}(x, y)` is a call of the declared `gcd`. A declared
+   * value takes the word except directly before an opening parenthesis, in
+   * any spelling (`(`, `\lparen`, `\left(`, `\bigl(`): with `mean` declared
+   * as a number, `\mathrm{mean}+1` is `mean + 1`, and `\operatorname{mean}(x)`
+   * is still `Mean(x)`, which is the LaTeX the serializer writes for `Mean`.
+   * A subscript or a superscript between the word and the parenthesis gives
+   * the word to the value: with `log` declared as a number,
+   * `\operatorname{log}_2(x)` is not a logarithm. The command (`\gcd`,
+   * `\max`, `\log_2`) is not a trigger word and is not affected.
+   */
+  private triggerWordYields(word: string, next: number): boolean {
+    const declared = this.triggerWordDeclaration(word);
+    if (declared !== 'value') return declared === 'function';
+    let i = next;
+    while (this._tokens[i] === '<space>') i += 1;
+    if (OPEN_DELIMITER_PREFIX[this._tokens[i]]) {
+      i += 1;
+      // The braced form of a delimiter after a prefix: `\mathopen{(}`.
+      if (this._tokens[i] === '<{>') i += 1;
+    }
+    return !DELIMITER_SHORTHAND['('].includes(this._tokens[i]);
   }
 
   /** @internal See {@link Parser._hasDictionaryName}. */
@@ -1795,6 +1850,57 @@ export class _Parser implements Parser {
       )
         return true;
     return false;
+  }
+
+  /** @internal See {@link Parser._atFunctionCall}. */
+  _atFunctionCall(): boolean {
+    const start = this.index;
+    const checkpoint = this._diagnosticsCheckpoint();
+    // Whether an opening parenthesis follows the name that ends at token
+    // `end`, after an optional subscript (`\operatorname{Li}_{n}(z)`). An
+    // entry that reads an implicit argument (`\mathrm{tr}` is `Trace`) would
+    // otherwise take what follows the name, such as the rest of a chain
+    // `\partial \mathrm{tr}\,\partial x`.
+    const opensCall = (end: number): boolean => {
+      this.index = end;
+      this.skipSpaceTokens();
+      if (this.match('_')) {
+        if (this.parseGroup() === null && this.parseToken() === null)
+          return false;
+        this.skipSpaceTokens();
+      }
+      let i = this.index;
+      if (OPEN_DELIMITER_PREFIX[this._tokens[i]]) {
+        i += 1;
+        if (this._tokens[i] === '<{>') i += 1;
+      }
+      return DELIMITER_SHORTHAND['('].includes(this._tokens[i]);
+    };
+    // The reading of the first entry that accepts the name: `true` for a
+    // call, `false` for a name, `null` when the entry declines it.
+    const reading = (
+      entries: [IndexedExpressionEntry | IndexedFunctionEntry, number][]
+    ): boolean | null => {
+      for (const [def, n] of entries) {
+        if (n <= 1 || !opensCall(start + n)) continue;
+        this.index = start + n;
+        const expr =
+          typeof def.parse === 'function' ? def.parse(this, undefined) : null;
+        if (typeof def.parse === 'function' && expr === null) continue;
+        if (operator(expr) !== '') return true;
+        // A function entry that gives a name (`\operatorname{erf}` is `Erf`)
+        // is a call when arguments follow it.
+        return def.kind === 'function' && this.parseArguments() !== null;
+      }
+      return null;
+    };
+    const call =
+      reading(this.peekDefinitions('function')) ??
+      reading(this.peekDefinitions('expression')) ??
+      false;
+    this.index = start;
+    this._rollbackDiagnostics(checkpoint);
+    return call;
   }
 
   /**
@@ -2329,7 +2435,16 @@ export class _Parser implements Parser {
       }
       if (candidate && n > 0) {
         const defs = symbolTriggerDefs.get(candidate);
-        if (defs) for (const def of defs) result.push([def, n]);
+        if (defs) {
+          // A declared name is read as that name, not as the operator of an
+          // entry that yields to a declaration (see `triggerWordYields()`).
+          const yields =
+            defs.some((def) => def.yieldsToDeclaration === true) &&
+            this.triggerWordYields(candidate, this.index + n);
+          for (const def of defs)
+            if (!(yields && def.yieldsToDeclaration === true))
+              result.push([def, n]);
+        }
       }
     }
 
@@ -7395,6 +7510,77 @@ export class _Parser implements Parser {
   }
 
   /**
+   * Scripts on the left of a base: `_p^qx` is `Prescript(x, p, q)`, and
+   * `{}^{14}_{6}C` is `Prescript(C, 6, 14)` (the `{}` before them is white
+   * space, see `skipSpace()`). A missing script is `Nothing`. There is at
+   * most one subscript and one superscript, in either order. The base is the
+   * next primary with its own scripts and postfix operators: `_p^qx_r^s` is
+   * `Prescript(Power(x_r, s), p, q)`.
+   *
+   * The scripts start the input or a group, or follow an opening bracket, a
+   * separator or an empty group `{}` (`prescriptMayStartAt()`). After an
+   * operator, a script is a script of the operator, as in TeX
+   * (`M\otimes_R N`), and `a+{}_nC_k` is the spelling of a prescript there.
+   * After an operand, a script is a script of that operand
+   * (`parseSupsub()`). When no base follows the scripts (`_1`, `(_1)`,
+   * `_1 + x`), or a script repeats, nothing is read, and the `_` keeps its
+   * reading as the symbol `_`.
+   */
+  private parsePrescript(
+    until?: Readonly<Terminator>
+  ): MathJsonExpression | null {
+    if (this.peek !== '_' && this.peek !== '^') return null;
+    if (!prescriptMayStartAt(this._tokens, this.index)) return null;
+    const start = this.index;
+    const checkpoint = this._diagnosticsCheckpoint();
+    const decline = (): null => {
+      this.index = start;
+      this._rollbackDiagnostics(checkpoint);
+      return null;
+    };
+    let sub: MathJsonExpression | null = null;
+    let sup: MathJsonExpression | null = null;
+    while (this.peek === '_' || this.peek === '^') {
+      const isSub = this.nextToken() === '_';
+      if ((isSub ? sub : sup) !== null) return decline();
+      // `__a` is not a prescript `_` on `a`: a script is not a `_` or a `^`
+      if (this.peek === '_' || this.peek === '^') return decline();
+      let script = this.parseGroup();
+      // In non-strict mode, an unbraced script of digits is the whole run,
+      // as after a base (`x_12` is `x_{12}`). A run that starts with `0`
+      // gives only the `0`, as there.
+      if (
+        script === null &&
+        this.options.strict === false &&
+        /^[1-9]$/.test(this.peek)
+      ) {
+        let digits = '';
+        while (/^[0-9]$/.test(this.peek)) digits += this.nextToken();
+        const value = Number(digits);
+        script = Number.isSafeInteger(value) ? value : { num: digits };
+      }
+      script ??= this.parseToken();
+      if (script === null || isEmptySequence(script)) return decline();
+      if (isSub) sub = script;
+      else sup = script;
+      this.skipSpace();
+    }
+    if (this.atBoundary || this.atTerminator(until)) return decline();
+    // A spacing command is not a base: `{}^{x}\,/\,{}_{10}` keeps its
+    // reading
+    const beforeSpacing = this.index;
+    this.skipVisualSpace();
+    if (this.index !== beforeSpacing) return decline();
+    // A sign is an operator, not the start of a base: in `_a + 1` the `+`
+    // is an addition, not the sign of a number `+1`
+    if (this.peek === '+' || this.peek === '-') return decline();
+    const base = this.parsePrimary(until);
+    if (base === null || isEmptySequence(base) || operator(base) === 'Error')
+      return decline();
+    return ['Prescript', base, sub ?? 'Nothing', sup ?? 'Nothing'];
+  }
+
+  /**
    * <primary> :=
    *  (<number> | <symbol> | <environment> | <matchfix-expr>)
    *    <subsup>* <postfix-operator>*
@@ -7429,6 +7615,9 @@ export class _Parser implements Parser {
 
     // A fraction in the `nice-solidus` style, `{}^{a}\!\!/\!{}_{b}`
     result ??= this.parseNiceSolidus();
+
+    // Scripts on the left of a base, `_p^qx` or `{}^{14}_{6}C`
+    result ??= this.parsePrescript(until);
 
     result ??= this.parseGroup();
 

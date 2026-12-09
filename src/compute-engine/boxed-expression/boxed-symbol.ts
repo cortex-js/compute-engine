@@ -166,8 +166,14 @@ import { beginStoreGuard } from './store-guard.js';
 import {
   asyncEvaluationOf,
   beginAsyncEvaluation,
+  capturedPrecisionWindow,
   copyContextStack,
 } from './evaluation-epoch.js';
+import { materializeFinalResultAsync } from './boxed-function.js';
+import {
+  releaseHostEagerSourceValues,
+  releaseKeptEagerSourceValues,
+} from './eager-source-values.js';
 import { cacheOff } from '../../common/cache-switches.js';
 import {
   checkParameterDefaultsUnboxed,
@@ -3012,10 +3018,48 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   evaluateAsync(options?: Partial<EvaluateOptions>): Promise<Expression> {
+    // The final result of an evaluation that this read starts, asked with
+    // no `materialization` option, is materialized as in
+    // `BoxedFunction.evaluateAsync()` (`materializeFinalResultAsync()`).
+    const finalResult =
+      options?.materialization === undefined &&
+      asyncEvaluationOf(options?._contextStack) === undefined;
     options = this._inAsyncEvaluation(options);
-    return this.engine.withEvaluationContext(options, () =>
-      this._evaluateAsyncValue(options)
-    );
+    if (!finalResult)
+      return this.engine.withEvaluationContext(options, () =>
+        this._evaluateAsyncValue(options)
+      );
+    // The registry and the precision window of the evaluation are read now,
+    // and the evaluation stays pending until the result is materialized, as
+    // in `BoxedFunction.evaluateAsync()`.
+    const ce = this.engine;
+    const evaluation = asyncEvaluationOf(options._contextStack)!;
+    const carried: Partial<EvaluateOptions> = {
+      ...options,
+      _effects: options._effects ?? ce._evaluationEffects ?? ce.effects,
+      _precisionWindow: options._precisionWindow ?? capturedPrecisionWindow(ce),
+    };
+    ce._inFlightAsyncEvaluations += 1;
+    evaluation.pending += 1;
+    const done = () => {
+      ce._inFlightAsyncEvaluations -= 1;
+      evaluation.pending -= 1;
+      releaseKeptEagerSourceValues(ce);
+      if (evaluation.pending === 0)
+        releaseHostEagerSourceValues(ce, evaluation.epoch);
+    };
+    let result: Promise<Expression>;
+    try {
+      result = ce.withEvaluationContext(options, () =>
+        this._evaluateAsyncValue(options)
+      );
+    } catch (error) {
+      done();
+      throw error;
+    }
+    return result
+      .then((value) => materializeFinalResultAsync(value, carried))
+      .finally(done);
   }
 
   /** The asynchronous numeric read used by N, which has the same hold
@@ -3806,6 +3850,25 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     } finally {
       exitCycleQuery(key, guard);
     }
+  }
+
+  /**
+   * The value that `each()` and `at()` read, when it is a lazy collection
+   * and this symbol has no collection handlers of its own: the
+   * asynchronous walk of a reader reads that value with its own walk
+   * (`eachSteps()` and `atSteps()`, `boxed-function.ts`; section 3 of
+   * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`). `undefined`
+   * otherwise: the symbol is then read with `each()` and `at()`.
+   *
+   * @internal
+   */
+  _lazyCollectionValue(): Expression | undefined {
+    if (this._isFreeName)
+      return this._resolvedFreeSymbol()?._lazyCollectionValue();
+    if (this._def === undefined || this._asCollection !== undefined)
+      return undefined;
+    const value = this._value;
+    return isFunction(value) && value.isLazyCollection ? value : undefined;
   }
 
   each(): Generator<Expression> {

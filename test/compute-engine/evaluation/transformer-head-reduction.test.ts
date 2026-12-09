@@ -91,4 +91,51 @@ describe('Transformer-head reduction in hold operators', () => {
       ).toEqual(1);
     });
   });
+
+  // CE-1640
+  describe('D', () => {
+    const square = ['Power', ['Add', 'x', 1], 2];
+
+    test('D(Expand((x + 1)²), x) differentiates the expanded expression', () => {
+      const e = ce.box(['D', ['Expand', square], 'x']);
+      expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
+    });
+
+    test('D(Simplify((x + 1)²), x) differentiates the simplified expression', () => {
+      const e = ce.box(['D', ['Simplify', square], 'x']);
+      expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
+    });
+
+    test('the derivative of a transformer call parsed from LaTeX', () => {
+      const e = ce.parse('\\frac{d}{dx}\\operatorname{Expand}((x+1)^2)');
+      expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
+    });
+
+    test('an Abs that the transformer adds is not differentiated', () => {
+      const e = ce.box(['D', ['Simplify', ['Sqrt', ['Power', 'x', 2]]], 'x']);
+      expect(e.evaluate().operator).toEqual('D');
+    });
+
+    test('a transformer call inside a product follows the product rule', () => {
+      const e = ce.box([
+        'D',
+        ['Multiply', 'x', ['Factor', ['Add', ['Power', 'x', 2], -1]]],
+        'x',
+      ]);
+      // 2x² + (x − 1)(x + 1) = 3x² − 1
+      expect(e.evaluate().toString()).toEqual('2x^2 + (x - 1) * (x + 1)');
+    });
+
+    test('the variable of differentiation stays symbolic when it has a value', () => {
+      const ce2 = new ComputeEngine();
+      ce2.assign('x', 5);
+      const e = ce2.box(['D', ['Expand', square], 'x']);
+      expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
+    });
+
+    test('the second derivative of a transformer call', () => {
+      const e = ce.box(['D', ['Expand', square], 'x', 'x']);
+      expect(e.evaluate().json).toEqual(2);
+    });
+  });
 });

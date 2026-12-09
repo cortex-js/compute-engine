@@ -43,7 +43,7 @@ export function integrateDiscrete(
       : undefined;
   };
   const floor = (x: Expression): Expression | undefined => {
-    if (shadowsLibraryName(ce, 'Floor')) return undefined;
+    if (shadowsLibraryName(ce, 'Floor', { calculus: true })) return undefined;
     const n = ce.function('Floor', [x]).evaluate();
     if (!isNumber(n) || !n.isExact || !n.isInteger) return undefined;
     // Exact enclosure refinement must separate both neighbors. A rounded
@@ -66,7 +66,10 @@ export function integrateDiscrete(
       body.ops.filter((x) => x !== selector)
     );
   }
-  if (!isFunction(selector) || libraryRuleBlocked(selector, isApplicableDef))
+  if (
+    !isFunction(selector) ||
+    libraryRuleBlocked(selector, isApplicableDef, { calculus: true })
+  )
     return undefined;
   if (['Floor', 'Ceil', 'Fract'].includes(selector.operator)) {
     const p = affine(selector.op1);
@@ -118,7 +121,10 @@ export function integrateDiscrete(
     if (c.has(variable) || c.isFinite !== true || exactSign(c) !== 1)
       return undefined;
     if (selector.operator !== 'Fract') return ce.PositiveInfinity;
-    if (shadowsLibraryName(ce, 'EulerGamma') || shadowsLibraryName(ce, 'Ln'))
+    if (
+      shadowsLibraryName(ce, 'EulerGamma', { calculus: true }) ||
+      shadowsLibraryName(ce, 'Ln', { calculus: true })
+    )
       return undefined;
     const t = div(c, hi);
     const n = floor(t);
@@ -146,10 +152,10 @@ export function integrateDiscrete(
     !['Abs', 'Sign'].includes(selector.operator) ||
     !isFunction(selector.op1) ||
     !['Sin', 'Cos'].includes(selector.op1.operator) ||
-    libraryRuleBlocked(selector.op1, isApplicableDef)
+    libraryRuleBlocked(selector.op1, isApplicableDef, { calculus: true })
   )
     return undefined;
-  if (shadowsLibraryName(ce, 'Pi')) return undefined;
+  if (shadowsLibraryName(ce, 'Pi', { calculus: true })) return undefined;
   const p = affine(selector.op1.op1);
   if (!p) return undefined;
   const [m, k] = p;

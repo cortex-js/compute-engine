@@ -448,7 +448,32 @@ const COLLECTION_HANDLER_NAMES = [
   'indexWhere',
   'atBigint',
   'indexOf',
+  'asyncIterator',
+  'containsAsync',
+  'atAsync',
 ] as const;
+
+/** Whether the collection handlers `handlers` have an asynchronous handler
+ * (`asyncIterator`, `atAsync` or `containsAsync`). */
+export function hasAsyncCollectionHandler(
+  handlers: object | undefined
+): boolean {
+  if (handlers === undefined) return false;
+  const h = handlers as Record<string, unknown>;
+  return (
+    h.asyncIterator !== undefined ||
+    h.atAsync !== undefined ||
+    h.containsAsync !== undefined
+  );
+}
+
+/** The collection handlers that return a promise (`asyncIterator` returns
+ * an iterator whose methods do): a call is counted from its start to the
+ * end of its promise. */
+const ASYNC_COLLECTION_HANDLERS: ReadonlySet<string> = new Set([
+  'containsAsync',
+  'atAsync',
+]);
 
 /** The collection handlers that describe the collection (its kind, its
  * element type and sign) and compute no value of it. A call of one of them
@@ -505,6 +530,13 @@ export function hostCollectionSource(
  * iterator that the `iterator` handler returns is wrapped too: each call of
  * its `next`, `return` and `throw` is a call of host code.
  *
+ * A call of `atAsync` or `containsAsync`, and of a method of the iterator
+ * that `asyncIterator` returns, is counted from its start to the end of the
+ * promise that it returns, as the call of the `evaluateAsync` handler of a
+ * host operator is (`boxed-function.ts`): host code that does not state its
+ * purity is counted at the start and when the promise settles, and other
+ * host code when the persistent evaluation version moved between the two.
+ *
  * The handlers that describe the collection (`isCollection`, `isLazy`,
  * `isEnumerable`, `eltsgn`, `elttype`) compute no value of it and are not
  * counted.
@@ -535,6 +567,23 @@ export function withHostCollectionHandlers<T extends object>(
     noteUncachedHostEvaluation(engine);
     return f();
   };
+  const runAsync = (f: () => unknown): unknown => {
+    const isUncached = uncached();
+    if (isUncached) noteUncachedHostEvaluation(engine);
+    const versionBefore = engine._persistentEvaluationVersion;
+    const settled = () => {
+      if (isUncached || engine._persistentEvaluationVersion !== versionBefore)
+        noteUncachedHostEvaluation(engine);
+    };
+    let answer: unknown;
+    try {
+      answer = f();
+    } catch (e) {
+      settled();
+      throw e;
+    }
+    return Promise.resolve(answer).finally(settled);
+  };
   const result: Record<string, unknown> = {};
   for (const key of COLLECTION_HANDLER_NAMES) {
     const handler = source[key];
@@ -546,6 +595,20 @@ export function withHostCollectionHandlers<T extends object>(
     const call = handler as (...args: unknown[]) => unknown;
     if (DESCRIPTIVE_COLLECTION_HANDLERS.has(key)) {
       result[key] = (...args: unknown[]) => call.apply(handlers, args);
+      continue;
+    }
+    if (key === 'asyncIterator') {
+      result[key] = (...args: unknown[]) =>
+        withHostAsyncIterator(
+          runAsync,
+          run(() => call.apply(handlers, args)) as
+            AsyncIterator<unknown> | undefined
+        );
+      continue;
+    }
+    if (ASYNC_COLLECTION_HANDLERS.has(key)) {
+      result[key] = (...args: unknown[]) =>
+        runAsync(() => call.apply(handlers, args));
       continue;
     }
     result[key] =
@@ -584,6 +647,34 @@ function withHostIterator(
     wrapped.return = (value?: unknown) => run(() => iterator.return!(value));
   if (iterator.throw !== undefined)
     wrapped.throw = (e?: unknown) => run(() => iterator.throw!(e));
+  return wrapped;
+}
+
+/** `iterator`, an asynchronous iterator of host code, with each call of its
+ * `next`, `return` and `throw` methods run under `runAsync`, which counts
+ * the call to the end of its promise. */
+function withHostAsyncIterator(
+  runAsync: (f: () => unknown) => unknown,
+  iterator: AsyncIterator<unknown> | undefined
+): AsyncIterator<unknown> | undefined {
+  if (iterator === undefined || iterator === null) return iterator;
+  const wrapped: AsyncIterator<unknown> & AsyncIterable<unknown> = {
+    next: (...args: [] | [unknown]) =>
+      runAsync(() => iterator.next(...args)) as Promise<
+        IteratorResult<unknown>
+      >,
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  };
+  if (iterator.return !== undefined)
+    wrapped.return = (value?: unknown) =>
+      runAsync(() => iterator.return!(value)) as Promise<
+        IteratorResult<unknown>
+      >;
+  if (iterator.throw !== undefined)
+    wrapped.throw = (e?: unknown) =>
+      runAsync(() => iterator.throw!(e)) as Promise<IteratorResult<unknown>>;
   return wrapped;
 }
 

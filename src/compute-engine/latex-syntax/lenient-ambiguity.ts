@@ -545,8 +545,11 @@ function reportFactorialOperand(
  * that is missing, or the text has a typing error. The `_` follows the
  * start of the line, an operator or an opening bracket, with white space
  * between them or not. After an operand and white space, the `_` is a
- * subscript of the operand (`x _2` is `x_2`), and is not reported. The
- * span is the `_` and the script after it.
+ * subscript of the operand (`x _2` is `x_2`), and is not reported. Scripts
+ * where a prescript can start (`prescriptMayStartAt()`) and followed by an
+ * operand are scripts on the left of that operand (`_p x` is
+ * `Prescript(x, p, Nothing)`), and are not reported either. The span is the
+ * `_` and the script after it.
  */
 function reportMissingBase(
   tokens: readonly string[],
@@ -561,11 +564,107 @@ function reportMissingBase(
     let before = i - 1;
     while (tokens[before] === SPACE) before -= 1;
     if (isOperandEnd(tokens[before])) continue;
+    if (prescriptMayStartAt(tokens, i) && prescriptBaseFollows(at, i)) continue;
     const next = tokens[i + 1];
     const scripted = next === '<{>' || isDigit(next) || isLetter(next);
     emit('ambiguous-missing-base', i, scripted ? operandEnd(at, i) : i + 1);
   }
 }
+
+/**
+ * True when the `_` or `^` at index `i` can start scripts on the left of a
+ * base (`parsePrescript()` in `parse.ts`): at the start of the input or of a
+ * group, after an opening bracket (`(`, `[`, `\{`, `\langle`, `\lvert`), a
+ * separator (`,`, `;`, `&`, `\\`), or an empty group `{}`. After an
+ * operator, a script is a script of the
+ * operator, as in TeX: `M\otimes_R N` and `a\equiv_n b` are not a
+ * `Prescript` of the right operand. Write `a+{}_nC_k` for one there.
+ */
+export function prescriptMayStartAt(
+  tokens: readonly string[],
+  i: number
+): boolean {
+  let k = i - 1;
+  while (tokens[k] === SPACE) k -= 1;
+  const t = tokens[k];
+  if (t === undefined) return true;
+  if (t === '<}>') {
+    k -= 1;
+    while (tokens[k] === SPACE) k -= 1;
+    return tokens[k] === '<{>';
+  }
+  return (
+    t === '<{>' ||
+    t === '(' ||
+    t === '[' ||
+    t === '\\lbrack' ||
+    t === '\\lparen' ||
+    t === '\\{' ||
+    t === '\\lbrace' ||
+    t === '\\langle' ||
+    t === '\\lvert' ||
+    t === ',' ||
+    t === ';' ||
+    t === '&' ||
+    t === '\\\\'
+  );
+}
+
+/**
+ * True when an operand follows the scripts that start at the `_` or `^` at
+ * index `i`, so that the parser reads them as scripts on the left of that
+ * operand (`parsePrescript()` in `parse.ts`). A script is a braced group, a
+ * run of digits or one token, and there is at most one subscript and one
+ * superscript. The operand starts with a letter, a digit, a command spelled
+ * with letters that is not a spacing command, a parenthesis, a `|` or a
+ * group that is not empty. An operator command (`\cdot`) passes this test,
+ * although the parser finds no base there: then a `_` that is the symbol
+ * `_` is not reported.
+ */
+function prescriptBaseFollows(
+  at: (k: number) => string | undefined,
+  i: number
+): boolean {
+  let k = i;
+  const seen = new Set<string>();
+  while (at(k) === '_' || at(k) === '^') {
+    if (seen.has(at(k)!)) return false;
+    seen.add(at(k)!);
+    k += 1;
+    const t = at(k);
+    if (t === undefined) return false;
+    if (t === '<{>') {
+      const close = matchingBracket(at, k);
+      if (close < 0) return false;
+      k = close + 1;
+    } else if (isDigit(t)) {
+      while (isDigit(at(k))) k += 1;
+    } else k += 1;
+    while (at(k) === SPACE) k += 1;
+  }
+  const t = at(k);
+  if (t === '<{>') return at(k + 1) !== '<}>';
+  if (t !== undefined && /^\\[a-zA-Z]+$/.test(t)) return !SPACING_WORDS.has(t);
+  return isOperandStartToken(t) || t === '(' || t === '|';
+}
+
+/** The spacing commands spelled with letters: they are not a base. */
+const SPACING_WORDS: ReadonlySet<string> = new Set([
+  '\\quad',
+  '\\qquad',
+  '\\hspace',
+  '\\enspace',
+  '\\thinspace',
+  '\\medspace',
+  '\\thickspace',
+  '\\negthinspace',
+  '\\negmedspace',
+  '\\negthickspace',
+  '\\kern',
+  '\\hskip',
+  '\\mkern',
+  '\\mskip',
+]);
 
 /**
  * `ambiguous-radical`: a run of Latin letters directly before the radical

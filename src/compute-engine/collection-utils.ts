@@ -1263,16 +1263,36 @@ export function viewOverDrawnSource(
 }
 
 /**
+ * Whether {@link viewOverDrawnSource} can give a view for `expr`, decided
+ * without evaluating the source: `expr` is a chain of views that read their
+ * source by position, over an eager producer that may draw. `false` means
+ * that it gives none. `true` is also the answer when the evaluation of the
+ * source would show that it gives none.
+ */
+export function mayReadDrawnSource(expr: Expression): boolean {
+  if (!isFunction(expr) || expr.nops === 0) return false;
+  if (!VIEWS_THAT_READ_THE_SOURCE_BY_POSITION.has(expr.operator)) return false;
+  if (!isLibraryOperator(expr, expr.operator)) return false;
+  return mayBeDrawingSource(expr.op1) || mayReadDrawnSource(expr.op1);
+}
+
+/** The tests of {@link valueOfDrawingSource} that come before the
+ * evaluation of `source`. */
+function mayBeDrawingSource(source: Expression): boolean {
+  if (!isFunction(source) || !source.isValid) return false;
+  const def = source.operatorDefinition;
+  if (def === undefined || def.collection !== undefined) return false;
+  if (!typeCouldBeUnkeyedCollection(source.type.type)) return false;
+  return !isDrawFreeBroadcast(source);
+}
+
+/**
  * The value of `source` when it is an eager producer that draws when it is
  * evaluated (see {@link viewOverDrawnSource}), and the value is a collection
  * that can be read by position; `undefined` otherwise.
  */
 function valueOfDrawingSource(source: Expression): Expression | undefined {
-  if (!isFunction(source) || !source.isValid) return undefined;
-  const def = source.operatorDefinition;
-  if (def === undefined || def.collection !== undefined) return undefined;
-  if (!typeCouldBeUnkeyedCollection(source.type.type)) return undefined;
-  if (isDrawFreeBroadcast(source)) return undefined;
+  if (!mayBeDrawingSource(source)) return undefined;
   const value = source.evaluate();
   if (
     value === source ||
@@ -6282,8 +6302,8 @@ export interface WindowedParams {
 }
 
 /**
- * A parameterized builder for the lazy `collection` handlers shared by the
- * windowing operators — `Partition` (chunk form `Partition(xs, n)` and
+ * A parameterized builder for the geometric `collection` handlers shared by
+ * the windowing operators — `Partition` (chunk form `Partition(xs, n)` and
  * sliding-window form `Partition(xs, n, step)`) and `SlidingWindow(xs, k,
  * step?)`. `getParams(expr)` extracts the window geometry from a given operator
  * expression, or returns `undefined` for a form that has no lazy view (e.g.
@@ -6296,10 +6316,14 @@ export interface WindowedParams {
  *   partial chunk is KEPT → `size = step = n`, `keepPartial = true`.
  * - Sliding window (`Partition(xs, n, step)`, `SlidingWindow(xs, k, step?)`):
  *   only COMPLETE windows are emitted → `keepPartial = false`.
+ *
+ * The `at` and `iterator` handlers, which read the source, are added by
+ * `stringAwareWindowedCollectionOps()` (`library/collections.ts`), with the
+ * asynchronous walk that shares their code.
  */
 export function windowedCollectionOps(
   getParams: (collection: Expression) => WindowedParams | undefined
-): CollectionHandlers {
+): Omit<CollectionHandlers, 'at' | 'iterator'> {
   // Number of windows produced from a source of length `n`.
   const windowCount = (p: WindowedParams, n: number): number => {
     if (!Number.isFinite(n)) return Infinity;
@@ -6335,113 +6359,6 @@ export function windowedCollectionOps(
       const n = smallCount(p.src);
       if (n === undefined) return undefined;
       return windowCount(p, n) === 0;
-    },
-    at: (expr, index) => {
-      if (typeof index !== 'number' || index < 1) return undefined;
-      const p = getParams(expr);
-      if (p === undefined) return undefined;
-      const { src, size, step, keepPartial } = p;
-      const n = smallCount(src);
-      const start = (index - 1) * step + 1;
-      const end = start + size - 1;
-      if (n === undefined) {
-        // The count of the source is not known (`FlatMap([1, 2, 3], x ↦
-        // [x, x])`), or it is a `bigint` (`Permutations(Range(1, 25))`).
-        // The view claims to be enumerable, and `Take`, `Drop` and `Rest`
-        // read it by position, so a window at a positive position must be
-        // given also with no count: when this returned `undefined`,
-        // `Take(Partition(FlatMap(…), 2), 1)` was `[]`.
-        //
-        // The source is read with ONE walk: the first `start − 1` elements
-        // are skipped, and the next `size` elements are the window. A read
-        // of each element by position is a walk from the start for such a
-        // source, so `First(Partition(Permutations(Range(1, 25)), 10000))`
-        // took 78 s. A walk that ends before the start means that the
-        // window is past the end.
-        if (!Number.isSafeInteger(end)) return undefined;
-        if (src.isIndexedCollection !== true) return undefined;
-        const iter = src.each();
-        try {
-          for (let j = 1; j < start; j++)
-            if (iter.next().done === true) return undefined;
-          const items: Expression[] = [];
-          for (let j = start; j <= end; j++) {
-            const step = iter.next();
-            if (step.done === true) {
-              // An incomplete window is kept only by the chunk form, as its
-              // trailing partial chunk.
-              if (j === start || !keepPartial) return undefined;
-              break;
-            }
-            items.push(step.value);
-          }
-          return expr.engine.function('List', items);
-        } finally {
-          iter.return?.(undefined);
-        }
-      }
-      let last = end;
-      if (Number.isFinite(n)) {
-        if (keepPartial) {
-          if (start > n) return undefined; // past the last (partial) chunk
-          if (last > n) last = n; // clamp the trailing partial chunk
-        } else if (end > n) return undefined; // incomplete window: out of range
-      }
-      const items: Expression[] = [];
-      for (let j = start; j <= last; j++) {
-        const el = src.at(j);
-        if (el === undefined) return undefined; // non-indexed source
-        items.push(el);
-      }
-      return expr.engine.function('List', items);
-    },
-    iterator: (expr) => {
-      const p = getParams(expr);
-      if (p === undefined) return undefined;
-      const { src, size, step, keepPartial } = p;
-      const ce = expr.engine;
-      const source = src.each();
-      const buffer: Expression[] = [];
-      let skip = 0; // leading source elements still to discard (when step > size)
-      let done = false;
-      return {
-        next: () => {
-          if (done) return { value: undefined, done: true };
-          // Discard elements skipped between windows (only when step > size).
-          while (skip > 0) {
-            const r = source.next();
-            if (r.done) {
-              done = true;
-              return { value: undefined, done: true };
-            }
-            skip -= 1;
-          }
-          // Fill the buffer up to a full window.
-          while (buffer.length < size) {
-            const r = source.next();
-            if (r.done) {
-              done = true;
-              // Trailing partial: only the chunk form keeps it (step === size,
-              // so any buffered elements are un-emitted).
-              if (keepPartial && buffer.length > 0) {
-                const w = buffer.splice(0, buffer.length);
-                return { value: ce.function('List', w), done: false };
-              }
-              return { value: undefined, done: true };
-            }
-            buffer.push(r.value);
-          }
-          // Emit a complete window (a copy of the buffered elements).
-          const window = buffer.slice(0, size);
-          if (step < size)
-            buffer.splice(0, step); // retain the overlap
-          else {
-            buffer.length = 0;
-            skip = step - size;
-          }
-          return { value: ce.function('List', window), done: false };
-        },
-      };
     },
   };
 }
@@ -7180,6 +7097,12 @@ export function defaultCollectionHandlers(
     );
   }
 
+  if (def.atAsync && def.at === undefined) {
+    throw new Error(
+      'A collection with an `atAsync` handler must also have an `at` handler'
+    );
+  }
+
   const result: CollectionHandlers = {
     iterator: def.iterator,
     count: def.count,
@@ -7206,6 +7129,9 @@ export function defaultCollectionHandlers(
   if (def.elementMemo) result.elementMemo = def.elementMemo;
   if (def.callsCallbackOnRead)
     result.callsCallbackOnRead = def.callsCallbackOnRead;
+  if (def.walkSteps) result.walkSteps = def.walkSteps;
+  if (def.asyncIterator) result.asyncIterator = def.asyncIterator;
+  if (def.containsAsync) result.containsAsync = def.containsAsync;
   if (def.eltsgn) result.eltsgn = def.eltsgn;
   if (def.elttype) result.elttype = def.elttype;
   if (def.countOf) result.countOf = def.countOf;
@@ -7214,6 +7140,8 @@ export function defaultCollectionHandlers(
     result.indexWhere = def.indexWhere ?? collectionIndexWhere;
     if (def.atBigint) result.atBigint = def.atBigint;
     if (def.indexOf) result.indexOf = def.indexOf;
+    if (def.atSteps) result.atSteps = def.atSteps;
+    if (def.atAsync) result.atAsync = def.atAsync;
   }
   return result;
 }

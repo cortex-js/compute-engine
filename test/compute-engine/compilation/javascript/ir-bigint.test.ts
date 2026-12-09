@@ -465,6 +465,55 @@ describe('IR bigint: the interpreter, exactly', () => {
       ],
     ])
       agrees(j, [...points, ...big]);
+    // A dividend that is itself `n - Mod(n, c)`: the canonical form has two
+    // terms `-Mod(…)`, and one of them is the remainder of the sum of the
+    // others (CE-2575).
+    const twice = (c: Json): Json => {
+      const a: Json = ['Subtract', 'n', ['Mod', 'n', c]];
+      return ['Divide', ['Subtract', a, ['Mod', a, c]], c];
+    };
+    agrees(twice('m'), [
+      ...[-7, -6, -1, 0, 1, 5, 7].flatMap((n) =>
+        [-3, 2, 3].map((m) => ({ n, m }))
+      ),
+      ...big,
+    ]);
+    agrees(twice(3), [...points, ...big]);
+    expect(compiled(twice('m')).code).toMatch(/bfloorDiv/);
+    // The matching term is the second `-Mod(…)` of the canonical form
+    // `n - Mod(k, m) - Mod(n - Mod(k, m), m)`: the first one is skipped.
+    const a: Json = ['Subtract', 'n', ['Mod', 'k', 'm']];
+    agrees(
+      ['Divide', ['Subtract', a, ['Mod', a, 'm']], 'm'],
+      [-7, -1, 0, 5, 7].flatMap((n) =>
+        [-3, 2, 3].map((m) => ({ n, m, k: n + 4 }))
+      )
+    );
+    // Two terms `-Mod(…)`, neither the remainder of the sum of the others:
+    // `n - 2·Mod(n, m)` and `n - Mod(n, m) - Mod(n + 1, m)` are not multiples
+    // of `m`.
+    for (const x of [
+      [
+        'Divide',
+        [
+          'Add',
+          'n',
+          ['Negate', ['Mod', 'n', 'm']],
+          ['Negate', ['Mod', 'n', 'm']],
+        ],
+        'm',
+      ],
+      [
+        'Divide',
+        [
+          'Subtract',
+          ['Subtract', 'n', ['Mod', 'n', 'm']],
+          ['Mod', ['Add', 'n', 1], 'm'],
+        ],
+        'm',
+      ],
+    ])
+      expect(() => compiled(x)).toThrow(/bigint mode/);
     // The remainder of another dividend is not the floor division.
     expect(() =>
       compiled([

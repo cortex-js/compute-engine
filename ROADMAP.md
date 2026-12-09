@@ -199,9 +199,9 @@ point (the first evaluation of the operator).
 
 ### CE-111. Some lazy operators still run synchronously under `evaluateAsync`
 
-**Status:** ready; capability. Issue #392. Approved 2026-11-01. **Witness:**
-corpus; CE-111.4 approved 2026-10-31 (async iterator, spec ready); CE-111.1, .5
-are design (keep); rest proposed under issue #392.
+**Status:** ready; capability. Issue #392. Approved 2026-11-01; CE-111.4
+approved 2026-10-31 and 2026-12-08. **Witness:** corpus; CE-111.1, .5 are
+design (keep); rest proposed under issue #392.
 
 An operator opts in to the asynchronous route with `evaluatesOperands` ("the
 handler demands and evaluates every held operand and reads nothing else of their
@@ -259,46 +259,69 @@ collection through `runAsync`) already yield and honour an abort signal.
   adds to the count of the evaluation that is current. The same count would let
   the other asynchronous walks over lazy sources (CE-111.4) check their reads
   across an `await`. Documented in the CHANGELOG entry of `07b9f66fa`.
-- **CE-111.4** Design needed. The elements of a lazy collection are computed
-  synchronously when they are read, also under `evaluateAsync()`. So an operator
-  that has only an `evaluateAsync` handler stays unevaluated in each element.
-  With `AsyncOnly` declared `(number) -> number` with only an `evaluateAsync`
-  handler that returns `x + 5`,
-  `await Take(Apply(y ↦ AsyncOnly(y), Range(1, 100000)), 2).evaluateAsync()`
-  gives `[AsyncOnly(1), AsyncOnly(2)]`; it should give `[6, 7]`. `Apply` makes a
-  lazy `Map` for a large source or a source of unknown length
-  (`applyLiteralMapped`, `library/core.ts`), and the reader computes each
-  element with `evaluate()`. A small source is mapped eagerly and is awaited
-  (`Apply(y ↦ AsyncOnly(y), [1, 2])` is `[6, 7]`). `Map` and `Filter` are always
-  lazy views, for a source of any size: `Map` has no `evaluate` or
-  `evaluateAsync` handler, and its elements are computed when the view is read
-  (`materialize()`, `boxed-function.ts`). So, at commit `80a1c36c2`,
-  `await Map(AsyncOnly, [1, 2]).evaluateAsync()` and
-  `await Pipe([1, 2], Map(AsyncOnly)).evaluateAsync()` read
-  `[AsyncOnly(1), AsyncOnly(2)]`, and `Map(y ↦ -AsyncOnly(y), [1, 2])` and
-  `Map(Composition(Negate, AsyncOnly), [1, 2])` read
-  `[-AsyncOnly(1), -AsyncOnly(2)]`; `Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7)`
-  reads as the error "Filter predicate must return "True" or "False"". Until the
-  iterator exists, `evaluateAsync({ materialization: true })` gives the awaited
-  values for `Map` (`[6, 7]` and `[-6, -7]`), because `materializeAsync()`
-  awaits each element; it does not help `Filter`, which then throws the same
-  error, because the predicate is still applied synchronously. A fix needs a way
-  for a lazy collection to give its elements asynchronously (an asynchronous
-  iterator next to `each()`, used by the asynchronous readers), or a rule that a
-  lazy collection whose element expression holds an operator with only an
-  asynchronous handler is made eager under `evaluateAsync()`. The first keeps
-  the size of a large source; the second is simple but computes every element.
-  User decision 2026-10-31: the first option, an asynchronous iterator of the
-  elements of a lazy collection, used by the asynchronous readers. A one-page
-  spec comes before the implementation: which lazy operators get the iterator,
-  which readers use it, and how an abort signal and the evaluation context carry
-  across each `await`. Done 2026-11-07 (CE-767): `FlatMap` has an
-  `evaluateAsync` twin of its listing (spec section 4, item 3), which awaits the
-  callback but still reads the source and each inner result with `each()`;
-  `Max`, `Min`, `Supremum`, `Infimum` and `Sum` list a `FlatMap` operand with
-  it. A view over the `FlatMap` (`Max(Take(FlatMap(…), 3))`) and the other
-  readers of spec section 4, item 6 (`Mean`, `Median`, `Total`) still read it
-  synchronously.
+- **CE-111.4** Under `evaluateAsync()`, the elements of a lazy collection
+  are computed synchronously when they are read, except for the views that
+  share one generator with the asynchronous walk (`Map`, `Filter`,
+  `Tabulate`, `Scan`, `TakeWhile`, `DropWhile`, `FlatMap`, `Iterate`, a
+  `ChunkBy` that stays a view, and the views over sources `Take`, `Drop`,
+  `Rest`, `Most`, `Slice`, `Reverse`, `RotateLeft`, `RotateRight`, `Join`,
+  `ListJoin`, `Partition`, `SlidingWindow`, `Differences`, `Cycle` and `Zip`,
+  read directly, or as the final result, and the readers of such a view,
+  such as `Sum`, `Mean`, `At`, `Length`, `Any` and `Sort`; the
+  CHANGELOG entries of
+  CE-111.4 list the exceptions), so an operator that has only an
+  `evaluateAsync` handler stays unevaluated in each element. With `AsyncOnly`
+  declared `(number) -> number` with only an `evaluateAsync` handler that
+  returns `x + 5`,
+  `Sum(Dedup(Map(AsyncOnly, [1, 2, 3])))` gives
+  `AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)`; it should give `21`. The
+  design: each iterator is one generator shared by the synchronous and the
+  asynchronous route, the walk of the asynchronous route awaits each callback
+  (spec `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`, revision 4).
+  The remaining stages, in the order of its section 9: (3) the
+  comprehension, which stage 3 left synchronous (its index values are
+  written in its scope, and an awaited body would need them across the
+  `await`, against rule 9 of the spec: it needs a design that passes the
+  index values to the body without that scope); (4) the views over
+  sources that stage 4 left synchronous (`Insert`, `Append`, `DeleteAt`,
+  `ReplaceAt`, `Dedup`, `DictionaryFrom`, the restriction view of `When`,
+  the set operations, `CartesianProduct`, `Permutations`, `Combinations`,
+  `PowerSet`; a `Join` or a `ListJoin` that gives a set or a dictionary; a
+  `Partition` or a `SlidingWindow` whose size or step is not a positive
+  integer literal; a view over a source of 2^53 elements or more; a view
+  over a source that draws when it is evaluated; and, over a `Filter`-like
+  source, every view other than a `Take` or a `Drop` of a non-negative
+  integer literal and a `Join`), and a `Map` that gives a set; (5) the
+  readers that stage 5 left synchronous: `Contains` and `IndexOf` of a
+  view (over an operator that has only an `evaluateAsync` handler they stay
+  unevaluated; over a host collection, `Contains(Take(S(), 3), v)`, they are
+  read synchronously), `Dedup`, `StringJoin`, `Dot`, `IsSame`, `Loop` and
+  the eager branch of `Apply` (these two not yet examined: they may read
+  such a view synchronously), a reader of every element (`Sum`, `Mean`,
+  `Max`, …) over a view of more than `maxCollectionSize` elements (read
+  synchronously), `Max`, `Min`, `Supremum` and `Infimum` over a view whose
+  element is a residue class, a value of a kind or a lazy collection (they
+  stay unevaluated), the count and the emptiness of a view over a
+  `Filter`-like view other than a `Take` or a `Drop` of a literal
+  (`Length(Map(f, Filter(…)))` stays unevaluated), a position past the end
+  of a view whose elements are not known to be numbers, or that a local
+  declared `any` holds, or of
+  a view over a `Filter`-like view that is read with `atSteps()`
+  (`First(Map(f, Filter(…)))` of an empty `Filter` stays unevaluated), a
+  `Sort` or an
+  `Ordering` of a `Filter`-like view of more than `maxCollectionSize`
+  elements (stays unevaluated), and a `Partition` or a `SlidingWindow` of
+  at most 100 elements over a `Filter`-like view; a
+  head and a tail of a view over a `Filter`, a `TakeWhile`, a `DropWhile`,
+  a `FlatMap` or a `ChunkBy` (`Map(f, Filter(…))` with
+  `materialization: [2, 2]` stays a view, at the start of
+  `materializationLoop()`: its count would come from its walk, which
+  applies `f` at positions that the synchronous route does not read; the
+  read by position of such a source is a walk to the position,
+  `walkedAtSteps()`), the facets of a `Filter` over a host collection (its
+  count and its emptiness are read with `iterator` before the walk), and
+  the asynchronous handlers of a symbol that the host declares with
+  collection handlers (it is read with `iterator`).
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare
 
@@ -345,6 +368,36 @@ probe, with the lines it removes, the programs that change, and the programs of
 CE-1251 (commit `05cdc84ca6c13ddbb8e4c2847c41e50e126ea3eb`) and of the list in
 `docs/plans/2026-11-11-bound-once-evidence/step1-state.md` (answers wrong before
 and after step 1).
+
+### CE-2614. Stored function bodies as units, and the deletions they unblock
+
+**Status:** waits for user (design); design, L. Recorded by the user
+2026-12-08. The binding workstream was paused by the user on 2026-11-15
+(`docs/plans/2026-11-15-binding-workstream-post-mortem.md`). **Witness:**
+plausible; `docs/scratch/2026-11-14-binding-part2-handoff.md`, part 2, item
+4, and the probe of 2026-11-15 in `~/dev/compute-engine-recovery/stored-bodies/`
+(outside the repository).
+
+A stored function body is boxed once, and its free names are bound once, as
+the bound-once spec (`docs/plans/2026-11-11-bound-once-spec.md`) does for
+other expressions. Today a free-head call is noted in the provisional registry
+(`provisional-application.ts`, 593 lines) so that its function can be derived
+again when the head gets a definition. The probe of 2026-11-15 measured that
+derivation is rare: 450 of 54,432 stored definitions in the suite, of which
+20 change the body, 154 the signature and 117 the effects. The design it
+sketched nets about −515 lines, but still makes events at a read and changes
+the identity of the free names of a re-bound body. `deriveCallerSignatures`
+is still needed: with `q` and `h` already defined,
+`Block(Assign(q, a ↦ h(a)), Assign(h, t ↦ Count(t)), q([1, 2]))` gives `2`
+with it and a list of two errors without it, and no test covers that program.
+The post-mortem counts 2,711 lines of Tycho that wait for this work.
+
+- **CE-2614.1** A spec: the rule for a stored body whose free head later gets
+  a definition, what replaces the provisional registry, and the lines removed
+  in CE and in Tycho. The test above is added first.
+- **CE-2614.2** After the spec: remove the provisional registry and the
+  re-derivation, and the remaining items of the handoff's part 2 that the spec
+  unblocks.
 
 ## Symbolic computation
 
@@ -1363,6 +1416,36 @@ remain, each with a design document first.
   program of CE-2188, which ships with it.
 
 ## Performance
+
+### CE-2612. Boxing and repeated evaluation of small Programs as fast as 0.186.0
+
+**Status:** waits for user (approval); performance, M. Recorded by the user
+2026-12-08. CE-1210 (closed, "gap accepted") decided that the gap is not a
+defect; this entry is the work to close it anyway. **Witness:** corpus;
+`docs/scratch/2026-11-20-binding-performance-review.md`, measured at 0.196 on
+Node 26.13.0, six paired runs against 0.186.0 (the source comparator is
+`c4856e003557e367d4a2272d37d1567e9dd7a9b3`, `benchmarks/README.md`).
+
+Measured on 2026-11-20 (positive is slower than 0.186.0): boxing the
+polynomial `x² + 1` +22%, boxing the function `x ↦ x² + 1` +32%, `N()` of a
+Program with a 100-iteration accumulator +12% (+15% after the fix of
+`672b22cfa`, which gives each loop iteration its own activation again). Saved
+`Apply` is 67 to 72% faster and must stay so. The note's profiles point at
+unit-dependent type reads and the copies made when a function is boxed, and at
+activation creation and scope-chain work per iteration (1,608 `Map`
+constructions per 100 iterations against 1,311 on 0.186.0). The trials it
+lists (no copy of empty parameter requirement maps; one compact value record
+for a single index) each gained less than the variation between controls.
+
+- **CE-2612.1** Measure again at the current head with the stable-batch
+  harness (`benchmarks/stable-batch.mjs`), with 0.186.0 and the current head
+  as arms, and the three cases above plus saved `Apply`. The numbers of
+  2026-11-20 predate the Document API and every release since 0.196.
+- **CE-2612.2** For the cases still slower, profile and remove the work
+  that the prepared route no longer needs: prepared expressions read the
+  finalized binding contracts directly, and an iteration whose scope cannot
+  escape reuses its record while a closure that captures the index keeps its
+  own.
 
 ### CE-2042. Organize the tests by topic, and test the numeric kernels apart from the engine
 

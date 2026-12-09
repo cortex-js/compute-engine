@@ -770,13 +770,39 @@ The two kinds of limit end differently:
   is bounded too, not only one whose single statement runs long. A spent
   **allocation limit** (the `allocationLimit` option: the number of elements
   that the collections made during the run may have in total) ends the
-  program the same way, with the cause `"allocation-limit"`.
+  program the same way, with the cause `"allocation-limit"`, and so does a
+  value of a statement over the **element limit** (the `elementLimit`
+  option: the number of elements of the value of each top-level name that a
+  statement writes, or of the value of a statement that writes no name), with
+  the cause `"element-limit"`.
 - A breached **count-based cap** (`iterationLimit`, `recursionLimit`) is
   per-construct: the next statement gets a fresh allowance, so the program
   continues past it. The statement that breached evaluates to the error value,
   and — because a loop is imperative — whatever it assigned before the breach
   stays assigned. A program that reads such a variable afterwards therefore
   sees a *partial* result alongside the `evaluation-canceled` diagnostic.
+
+A program that ends early on a budget (the time budget, the allocation limit,
+the `iterationBudget` of a compiled statement or a step budget of
+`ce.withStepBudget()`)
+keeps the functions that it prepared. The program defines its top-level
+`function` statements before its first statement runs (see the start of this
+page), so a function whose statement comes after the statement that hit the
+budget is defined although its statement did not run, and a later program on
+the same engine can call it:
+
+```ts
+const source = `let s = 0
+while true { s += 1 }
+function g(x) { x + 1 }`;
+executeEpsil(ce, source, { timeLimitMs: 300 }).value.json;
+// ➔ ["Error", "'Timeout exceeded …'", "'timeout'"]
+executeEpsil(ce, "g(2)").value.json;
+// ➔ 3
+```
+
+A budget that expires while the program is prepared, before its first
+statement runs, can leave some of these functions not defined.
 
 An Epsil program has **no iteration limit** by default: a loop runs until it
 ends, and a program that does not end is a valid program. The time budget is

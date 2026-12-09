@@ -110,6 +110,24 @@ describe('345 the glyphs of i and e are serialization options', () => {
     ).toBe(true);
   });
 
+  test('\\imaginaryJ reads as the imaginary unit with every parse option', () => {
+    const written = ce
+      .box(['Complex', 3, 2])
+      .toLatex({ imaginaryUnit: '\\imaginaryJ' });
+    expect(written).toBe('3+2\\imaginaryJ');
+    for (const opt of [{}, { imaginaryUnit: 'j' }]) {
+      expect(ce.parse('\\imaginaryJ', opt).json).toEqual(['Complex', 0, 1]);
+      expect(ce.parse(written, opt).json).toEqual(['Complex', 3, 2]);
+    }
+    expect(ce.parse('j', { imaginaryUnit: 'j' }).json).toEqual([
+      'Complex',
+      0,
+      1,
+    ]);
+    // Without the option, `j` stays a symbol
+    expect(ce.parse('j').json).toBe('j');
+  });
+
   test('exponentialE is honoured', () => {
     const opt = { exponentialE: '\\mathrm{e}' };
     expect(ce.box('ExponentialE').toLatex(opt)).toBe('\\mathrm{e}');

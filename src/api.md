@@ -343,6 +343,51 @@ current scope reads. The set of an engine with no macro is empty.
 
 <MemberCard>
 
+##### ComputeEngine.derivativeBudgetSpent {#derivativebudgetspent-1}
+
+```ts
+readonly derivativeBudgetSpent: boolean;
+```
+
+True inside a `withDerivativeBudget` span (or a span nested in one)
+when a differentiation declined because of the budget of the current
+span or of an enclosing one; false otherwise, and always false outside
+any span.
+
+An unevaluated `D(…)` in a result then means "too large for the
+budget", not "no closed form". A host that stores results in a cache
+reads this before a write.
+
+</MemberCard>
+
+<MemberCard>
+
+##### ComputeEngine.derivativeNodesLeft {#derivativenodesleft-1}
+
+```ts
+readonly derivativeNodesLeft: number | undefined;
+```
+
+The number of nodes left in the budget of the innermost
+`withDerivativeBudget` span, or `undefined` when no such span is
+active. It is never negative: a differentiation that declines because
+of this budget leaves 0 in it, and with 0 left every later
+differentiation of the span declines. A differentiation is limited by
+the smallest number left in the budgets of the enclosing spans, so it
+can decline because of an enclosing span while this number is above 0;
+[derivativeBudgetSpent](#derivativebudgetspent-1) is then true.
+
+Read inside the callback, `nodes - ce.derivativeNodesLeft` is what the
+differentiations of the span took. A budget of that number closes the
+same differentiations on the same engine state, which is how a host
+sizes its budget. It is not the size of the evaluated result: the
+evaluation of a derivative that calls user functions writes out their
+bodies after the differentiation, so the result can have more nodes.
+
+</MemberCard>
+
+<MemberCard>
+
 ##### ComputeEngine.timeRemaining {#timeremaining-1}
 
 ```ts
@@ -947,6 +992,57 @@ and the span's `label` as its `attribution`.
 ####### limit
 
 ####### steps
+
+`number`
+
+####### label?
+
+`string`
+
+####### fn
+
+() => `T` *extends* `Promise`\<`unknown`\> ? `never` : `T`
+
+</MemberCard>
+
+<MemberCard>
+
+##### ComputeEngine.withDerivativeBudget() {#withderivativebudget-1}
+
+```ts
+withDerivativeBudget<T>(limit, fn): T
+```
+
+Run `fn` with a budget of `limit.nodes` nodes for the symbolic
+differentiations it makes (the evaluation of `D` and `Derivative`, and
+the closed form that a compilation looks for). The search for a closed
+form costs time in proportion to the nodes it builds; the host sets how
+much of it an expression is worth. The differentiations that another
+computation makes for itself (an integral, a limit, a series, a
+residue, a fit) are not limited and take nothing from the budget.
+
+A differentiation takes from the budget the nodes of the results it
+builds, each node once, or the number of nodes of its largest result
+when that is more. One that needs more than the budget has left
+declines: `D(…)` stays unevaluated, as when there is no closed form,
+and nothing throws. Read [derivativeBudgetSpent](#derivativebudgetspent-1) to tell the two
+cases apart. Spans nest: a differentiation is limited by the smallest
+remaining budget and counts against each. A budget above the engine's
+own limit of 25,000 nodes for one differentiation does not raise that
+limit.
+
+A node is an opaque unit: the count is the same on every machine for
+one differentiation on one engine state, and it is not comparable
+across engine versions. A decline that a budget caused is not kept in a
+memo, so the same derivative closes outside the span.
+
+**⚠️ `fn` MUST be synchronous**, as for `withTimeLimit`.
+
+• T
+
+####### limit
+
+####### nodes
 
 `number`
 
@@ -2186,6 +2282,7 @@ declare(arg1, arg2?, arg3?): IComputeEngine
   \| [`ValueType`](#valuetype)
   \| [`TypeVariable`](#typevariable)
   \| [`TypeReference`](#typereference)
+  \| [`BoxedOperatorDefinition`](#boxedoperatordefinition)
   \| `Partial`\<`OnlyFirst`\<[`ValueDefinition`](#valuedefinition), [`BaseDefinition`](#basedefinition) & \{
   `holdUntil`: `"never"` \| `"evaluate"` \| `"N"`;
   `type`:   \| `string`
@@ -2362,7 +2459,6 @@ declare(arg1, arg2?, arg3?): IComputeEngine
      \| `undefined`)[]
      \| `undefined`;
  \}\>\>
-  \| [`BoxedOperatorDefinition`](#boxedoperatordefinition)
   \| [`OperatorDefinitionPatch`](#operatordefinitionpatch)
 
 ####### arg3?
@@ -8040,6 +8136,7 @@ type OperatorDefinitionPatch = Omit<OperatorDefinition, "compile"> & {
   addSignature:   | Type
      | TypeString;
   compile: "inherit" | OperatorCompileHandler;
+  calculus: "inherit";
 };
 ```
 
@@ -8073,7 +8170,8 @@ compilation and the numeric evaluation of the library still apply to it.
 An extension that replaces one of these handlers is treated as a user
 definition with the same name, as a plain `ce.declare()` is. The `compile`
 field of the patch (`'inherit'` or a handler) lets such an extension keep
-the library lowering for compilation.
+the library lowering for compilation, and `calculus: 'inherit'` lets it keep
+the library calculus (`D`, `Series`, `Integrate`).
 
 #### OperatorDefinitionPatch.compile?
 
@@ -8093,7 +8191,27 @@ How the patch treats the compiled lowering of the operator.
 A patch that replaces `evaluate` and states no `compile` declines to
 compile the operator. Only the compiler reads this field: `D` and the
 canonical folds treat a definition with another `evaluate` as a user
-definition.
+definition, unless `calculus: 'inherit'` is given.
+
+#### OperatorDefinitionPatch.calculus?
+
+```ts
+calculus?: "inherit";
+```
+
+`'inherit'`: the new `evaluate` agrees with the library on what `D`,
+`Series` and `Integrate` read (the `derivative` and `canonical` of the
+library and the rule tables keyed on the operator name), so these treat
+the operator as the library one: `D(Sin(x), x)` stays `cos(x)`.
+
+Without it, an extension that replaces `evaluate` is a user definition
+for `D`, `Series` and `Integrate`.
+
+Throws, and installs nothing, when the definition would not keep the
+library `derivative`, `canonical`, `lazy`, `evaluateAsync` or
+element-wise mapping (replaced by the patch or by an earlier extension;
+the library's own `derivative`, spread from its definition, is fine), and
+on an operator that extends no library definition.
 
 </MemberCard>
 
@@ -9460,6 +9578,10 @@ syntax — including any subscript, which its parser may bind as an
 argument (`\operatorname{log}_2(x)` is `Log(x, 2)`) — so subscript
 absorption must not fold `name_sub` into a plain symbol and preempt the
 function reading.
+
+A declared name is not claimed by an entry that reads it as another
+name: after `ce.declare('log', 'function')`, `\operatorname{log}` is the
+declared `log`, and it takes a subscript as any other name does.
 
 ####### name
 
@@ -14069,6 +14191,51 @@ current scope reads. The set of an engine with no macro is empty.
 
 <MemberCard>
 
+##### IComputeEngine.derivativeBudgetSpent {#derivativebudgetspent}
+
+```ts
+readonly derivativeBudgetSpent: boolean;
+```
+
+True inside a `withDerivativeBudget` span (or a span nested in one)
+when a differentiation declined because of the budget of the current
+span or of an enclosing one; false otherwise, and always false outside
+any span.
+
+An unevaluated `D(…)` in a result then means "too large for the
+budget", not "no closed form". A host that stores results in a cache
+reads this before a write.
+
+</MemberCard>
+
+<MemberCard>
+
+##### IComputeEngine.derivativeNodesLeft {#derivativenodesleft}
+
+```ts
+readonly derivativeNodesLeft: number | undefined;
+```
+
+The number of nodes left in the budget of the innermost
+`withDerivativeBudget` span, or `undefined` when no such span is
+active. It is never negative: a differentiation that declines because
+of this budget leaves 0 in it, and with 0 left every later
+differentiation of the span declines. A differentiation is limited by
+the smallest number left in the budgets of the enclosing spans, so it
+can decline because of an enclosing span while this number is above 0;
+[derivativeBudgetSpent](#derivativebudgetspent-1) is then true.
+
+Read inside the callback, `nodes - ce.derivativeNodesLeft` is what the
+differentiations of the span took. A budget of that number closes the
+same differentiations on the same engine state, which is how a host
+sizes its budget. It is not the size of the evaluated result: the
+evaluation of a derivative that calls user functions writes out their
+bodies after the differentiation, so the result can have more nodes.
+
+</MemberCard>
+
+<MemberCard>
+
 ##### IComputeEngine.timeRemaining {#timeremaining}
 
 ```ts
@@ -14673,6 +14840,57 @@ and the span's `label` as its `attribution`.
 ####### limit
 
 ####### steps
+
+`number`
+
+####### label?
+
+`string`
+
+####### fn
+
+() => `T` *extends* `Promise`\<`unknown`\> ? `never` : `T`
+
+</MemberCard>
+
+<MemberCard>
+
+##### IComputeEngine.withDerivativeBudget() {#withderivativebudget}
+
+```ts
+withDerivativeBudget<T>(limit, fn): T
+```
+
+Run `fn` with a budget of `limit.nodes` nodes for the symbolic
+differentiations it makes (the evaluation of `D` and `Derivative`, and
+the closed form that a compilation looks for). The search for a closed
+form costs time in proportion to the nodes it builds; the host sets how
+much of it an expression is worth. The differentiations that another
+computation makes for itself (an integral, a limit, a series, a
+residue, a fit) are not limited and take nothing from the budget.
+
+A differentiation takes from the budget the nodes of the results it
+builds, each node once, or the number of nodes of its largest result
+when that is more. One that needs more than the budget has left
+declines: `D(…)` stays unevaluated, as when there is no closed form,
+and nothing throws. Read [derivativeBudgetSpent](#derivativebudgetspent-1) to tell the two
+cases apart. Spans nest: a differentiation is limited by the smallest
+remaining budget and counts against each. A budget above the engine's
+own limit of 25,000 nodes for one differentiation does not raise that
+limit.
+
+A node is an opaque unit: the count is the same on every machine for
+one differentiation on one engine state, and it is not comparable
+across engine versions. A decline that a budget caused is not kept in a
+memo, so the same derivative closes outside the span.
+
+**⚠️ `fn` MUST be synchronous**, as for `withTimeLimit`.
+
+• T
+
+####### limit
+
+####### nodes
 
 `number`
 
@@ -15912,6 +16130,7 @@ declare(arg1, arg2?, arg3?): IComputeEngine
   \| [`ValueType`](#valuetype)
   \| [`TypeVariable`](#typevariable)
   \| [`TypeReference`](#typereference)
+  \| [`BoxedOperatorDefinition`](#boxedoperatordefinition)
   \| `Partial`\<`OnlyFirst`\<[`ValueDefinition`](#valuedefinition), [`BaseDefinition`](#basedefinition) & \{
   `holdUntil`: `"never"` \| `"evaluate"` \| `"N"`;
   `type`:   \| `string`
@@ -16088,7 +16307,6 @@ declare(arg1, arg2?, arg3?): IComputeEngine
      \| `undefined`)[]
      \| `undefined`;
  \}\>\>
-  \| [`BoxedOperatorDefinition`](#boxedoperatordefinition)
   \| [`OperatorDefinitionPatch`](#operatordefinitionpatch)
 
 ####### arg3?
