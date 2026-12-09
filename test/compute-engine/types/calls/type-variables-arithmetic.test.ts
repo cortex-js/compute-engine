@@ -7,8 +7,11 @@ import { ComputeEngine } from '../../../../src/compute-engine';
  * signature.
  *
  *   Chop       `(T) -> T where T: number`        (broadcastable)
- *   PlusMinus  `(T, U) -> tuple<T, U> where T: value, U: value`
  *   Remainder  `(T, T) -> T where T: number`     (broadcastable)
+ *
+ * `PlusMinus` was converted to `(T, U) -> tuple<T, U>` and is no longer: its
+ * value `(p - q, p + q)` does not have the operand types (`PlusMinus(3, 0.5)`
+ * is `(2.5, 3.5)`), so a `type:` handler derives the two element types.
  *
  * The signature now IS the contract: each `type:` handler was deleted, so
  * these tests pin that the substituted result type reproduces what the
@@ -35,16 +38,14 @@ function engine(): ComputeEngine {
 }
 
 describe('TYPE VARIABLES / arithmetic — declared signatures', () => {
-  test('the four operators carry `where` signatures', () => {
+  test('the declared signatures', () => {
     const ce = engine();
     const sig = (op: string) =>
       ce.box(op).operatorDefinition!.signature.toString();
     expect(sig('Chop')).toBe(
       '(x: T, tolerance: real<0..>?) -> T where T: number'
     );
-    expect(sig('PlusMinus')).toBe(
-      '(T, U) -> tuple<T, U> where T: value, U: value'
-    );
+    expect(sig('PlusMinus')).toBe('(value, value) -> tuple<value, value>');
     expect(sig('Remainder')).toBe('(T, T) -> T where T: number');
     // NOT converted to a `where` signature — see the file header. Its
     // carrier moved with the Contract B arithmetic-core flip (Phase F
@@ -166,8 +167,8 @@ describe('TYPE VARIABLES / Negate — conversion DECLINED (blocking behavior)', 
   });
 });
 
-describe('TYPE VARIABLES / PlusMinus — `(T, U) -> tuple<T, U> where T: value, U: value`', () => {
-  test('the two variables are independent (per-position echo)', () => {
+describe('PlusMinus — the elements have the types of `p - q` and `p + q`', () => {
+  test('each element has the type of its difference or sum', () => {
     const ce = engine();
     expect(
       ce.function('PlusMinus', [ce.number(2), ce.number(3)]).type.toString()
@@ -175,10 +176,36 @@ describe('TYPE VARIABLES / PlusMinus — `(T, U) -> tuple<T, U> where T: value, 
     expect(ce.box(['PlusMinus', 2, 3]).type.toString()).toBe(
       'tuple<integer, integer>'
     );
-    // Mixed exact/inexact: each position keeps its own type — the reason the
-    // signature needs TWO variables.
+    // Mixed exact/inexact: both elements are inexact, as the value
+    // `(-0.5, 5.5)` is. The operand types are not the element types.
     expect(ce.box(['PlusMinus', 2.5, 3]).type.toString()).toBe(
-      'tuple<real, integer>'
+      'tuple<real, real>'
+    );
+    // CE-2628: the first element of `3 ± 0.5` is 2.5, not an integer.
+    const first = ce.box(['At', ['PlusMinus', 3, 0.5], 1]);
+    expect(first.type.toString()).toBe('real');
+    expect(first.isInteger).not.toBe(true);
+    expect(first.evaluate().json).toBe(2.5);
+    expect(ce.box(['PlusMinus', 3, 0.5]).type.toString()).toBe(
+      'tuple<real, real>'
+    );
+    ce.declare('pmN', 'integer');
+    expect(ce.box(['PlusMinus', 'pmN', 1]).type.toString()).toBe(
+      'tuple<integer, integer>'
+    );
+    // A collection operand broadcasts in each element.
+    const pmList = ce.box(['PlusMinus', ['List', 1, 2], 1]);
+    expect(pmList.type.toString()).toBe(
+      'tuple<vector<integer^2>, vector<integer^2>>'
+    );
+    expect(pmList.evaluate().type.toString()).toBe(pmList.type.toString());
+    // Number literals give the tier of each element, as the value has.
+    const pmFloat = ce.box(['PlusMinus', 1, 0.1]);
+    expect(pmFloat.type.toString()).toBe('tuple<real, real>');
+    expect(pmFloat.evaluate().type.toString()).toBe('tuple<real, real>');
+    // An operand that the arithmetic refuses makes the whole type `error`.
+    expect(ce.box(['PlusMinus', 1, ['Tuple', 1, 2]]).type.toString()).toBe(
+      'error'
     );
     expect(ce.parse('\\operatorname{PlusMinus}(2,3)').type.toString()).toBe(
       'tuple<integer, integer>'

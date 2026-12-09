@@ -289,6 +289,13 @@
 
 ### Resolved Issues
 
+- **The elements of `PlusMinus(p, q)` have the types of `p - q` and
+  `p + q`** (CE-2628). The type of `PlusMinus(3, 0.5)` was
+  `tuple<integer, real>`, the types of the operands, so
+  `At(PlusMinus(3, 0.5), 1)` had the type `integer` and `isInteger` true,
+  but its value is 2.5. Now the type is `tuple<real, real>`. The declared
+  signature of `PlusMinus` is `(value, value) -> tuple<value, value>`.
+
 - **A lazy collection that reads another lazy collection is computed again
   after a store to an object field that the inner collection read**
   (CE-2624). With `w` the value of

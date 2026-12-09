@@ -5564,6 +5564,23 @@ function subtractTypeHandler(
   return addTypeHandler(terms, context);
 }
 
+/**
+ * The type of an element of `PlusMinus(...ops)`, from the derived type `t`
+ * of its difference or sum. When every operand is a number literal, the
+ * element evaluates to a number literal, so its type is the tier of `t`, as
+ * the type of an element of a `Tuple` literal is (`storedComponentTypeD`):
+ * a sum of literals derives a value or a narrow range (`4`,
+ * `real<1.099..1.1>` for `1 + 0.1`) that is not a stored type.
+ */
+function plusMinusElementType(
+  ops: ReadonlyArray<OperandDescriptor>,
+  t: Type
+): Type {
+  return ops.every((x) => x.structureOf?.()?.kind === 'number')
+    ? stripNumericRanges(t)
+    : t;
+}
+
 /** A literal-only boolean claim for a number-theory predicate: when the
  * operand is a number LITERAL, the verdict is a type fact (boolean value
  * types, `docs/plans/2026-08-29-boolean-value-types.md` §3.1). Anything
@@ -13857,7 +13874,32 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Plus or Minus',
       wikidata: 'Q260387',
       complexity: 1200,
-      signature: '(T, U) -> tuple<T, U> where T: value, U: value',
+      // The value is the tuple `(p - q, p + q)`, so each element has the
+      // type of that difference or sum, not the type of an operand:
+      // `PlusMinus(3, 0.5)` is `(2.5, 3.5)`, of type `tuple<real, real>`.
+      // The handler derives both; the declared result is the bound that
+      // applies when it declines. An operand may be a collection, which the
+      // two arithmetic operators broadcast over.
+      signature: '(value, value) -> tuple<value, value>',
+      type: (ops, context) => {
+        const lower = context.derive('Subtract', ops);
+        const upper = context.derive('Add', ops);
+        if (lower === undefined || upper === undefined) return undefined;
+        // An operand that the arithmetic refuses (a tuple) makes the value
+        // an error, not a tuple of errors.
+        if (lower === 'error' || upper === 'error')
+          return context.engine.type('error');
+        return BoxedType.forResult(
+          {
+            kind: 'tuple',
+            elements: [
+              { type: plusMinusElementType(ops, lower) },
+              { type: plusMinusElementType(ops, upper) },
+            ],
+          },
+          context.engine._typeResolver
+        );
+      },
       examples: ['PlusMinus(1, 0.1)'],
       canonical: (args, { engine: ce }) => {
         args = checkNumericArgs(ce, args, 2);
