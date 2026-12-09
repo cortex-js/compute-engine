@@ -115,12 +115,15 @@ describe('evaluateAsync({ materialization: true }) awaits the elements of a view
 // applications unevaluated. The check now looks into each clause of a
 // multi-clause user function too. Before, it found no such operator in `h`,
 // and the literal was `[[0, AsyncOnly(1), AsyncOnly(2)]]` on both routes.
+// The final result of `evaluateAsync()` lists such a view with its elements
+// awaited (CE-111.4, T1), when the view has an asynchronous walk: the
+// `ListJoin` of a spread has none until stage 4, and stays a view.
 describe('a view whose callback is a multi-clause function stays lazy in a literal', () => {
   test('in a list literal', async () => {
     const ce = engine();
     const literal = ce.box(['List', BY_CLAUSES]);
     expect(literal.evaluate().op1.operator).toBe('Map');
-    expect((await literal.evaluateAsync()).op1.operator).toBe('Map');
+    expect((await literal.evaluateAsync()).toString()).toBe('[[0,10,20]]');
   });
 
   test('in a spread', async () => {

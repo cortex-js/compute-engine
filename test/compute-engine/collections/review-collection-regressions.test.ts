@@ -115,7 +115,9 @@ test('async-only detection follows helper calls and stored callback aliases', as
   for (const callback of ['h', 'g', 'alias']) {
     const literal = ce.box(['List', ['Map', callback, ['List', 1, 2]]]);
     expect(literal.evaluate().op1.operator).toBe('Map');
-    expect((await literal.evaluateAsync()).op1.operator).toBe('Map');
+    // The final result of `evaluateAsync()` lists the view with its
+    // elements awaited (CE-111.4, T1).
+    expect((await literal.evaluateAsync()).toString()).toBe('[[6,7]]');
   }
   expect(hasAsyncOnlyApplication(ce.box(['g', 1]))).toBe(true);
   expect(hasAsyncOnlyApplication(ce.box(['Hold', ['g', 1]]))).toBe(false);

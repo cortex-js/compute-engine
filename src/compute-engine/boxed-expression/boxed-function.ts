@@ -64,6 +64,7 @@ import {
   topLevelEvaluationEpoch,
 } from './evaluation-epoch.js';
 import {
+  appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
   hasAsyncOnlyApplication,
 } from './async-only-descendants.js';
@@ -180,6 +181,7 @@ import {
   listedHostArguments,
   mayBeSetComprehension,
   producesKeyed,
+  producesSet,
 } from './listed-element.js';
 import { isHostFunctionDefinition } from './definition-guards.js';
 import {
@@ -7009,6 +7011,11 @@ export class BoxedFunction
     if (this._isValueData(literalDataOptions(options)))
       return Promise.resolve(this);
     let evaluation = asyncEvaluationOf(options?._contextStack);
+    // The final result of an evaluation that this call starts, asked with
+    // no `materialization` option, is materialized when it is a small view
+    // that applies a callback (`materializeFinalResultAsync()`).
+    const finalResult =
+      evaluation === undefined && options?.materialization === undefined;
     let contextStack = options?._contextStack;
     if (evaluation === undefined)
       ({ stack: contextStack, evaluation } = beginAsyncEvaluation(
@@ -7105,6 +7112,9 @@ export class BoxedFunction
           options._precisionWindow
         );
       })
+      .then((result) =>
+        finalResult ? materializeFinalResultAsync(result, options) : result
+      )
       .finally(() => {
         this.engine._inFlightAsyncEvaluations -= 1;
         evaluation.pending -= 1;
@@ -19194,23 +19204,30 @@ async function applyFunctionLiteralAsync(
     for (const x of expr.ops)
       ops.push(await x.evaluateAsync(operandOptions(carried)));
   }
-  if (!capturedCheckApplies(def, value))
-    return await runWithEvaluationEffects(
-      engine,
-      effects,
-      () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
-      contextStack,
-      options?._precisionWindow
-    );
-  return await checkedLiteralCall(expr, value!, () =>
-    runWithEvaluationEffects(
-      engine,
-      effects,
-      () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
-      contextStack,
-      options?._precisionWindow
-    )
-  );
+  const result = !capturedCheckApplies(def, value)
+    ? await runWithEvaluationEffects(
+        engine,
+        effects,
+        () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
+        contextStack,
+        options?._precisionWindow
+      )
+    : await checkedLiteralCall(expr, value!, () =>
+        runWithEvaluationEffects(
+          engine,
+          effects,
+          () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
+          contextStack,
+          options?._precisionWindow
+        )
+      );
+  // The body runs its statements with no `materialization` option
+  // (`evaluateStatementsAsync()`), so a lazy collection that the call
+  // answers is materialized as asked here, with its elements awaited
+  // (`materializeLazyResultAsync`), as the result of a handler is (step 5b
+  // of `evaluateAsync`). Read as a view, its elements were the
+  // synchronous ones (`AsyncOnly(11)` where the awaited element is `16`).
+  return await materializeLazyResultAsync(result, carried);
 }
 
 /** The name of the operator that `value` names, when `value` is the symbol
@@ -25011,6 +25028,287 @@ function materializeLazyResultAsync(
 }
 
 /**
+ * The final result of an asynchronous evaluation that was asked with no
+ * `materialization` option (choice T1 (b) of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`, section 7). A
+ * lazy view that applies a callback when it is read, or a view over one
+ * (`readsCallbackView()`), with at most `MAX_SIZE_EAGER_COLLECTION`
+ * elements by its count bound (`countBound()`), is materialized: its
+ * elements are computed on the asynchronous route, and awaited. A view
+ * whose tree applies an operator that has only an `evaluateAsync` handler
+ * is materialized only when it gives an asynchronous walk
+ * (`finalResultSteps()`). A later
+ * synchronous read of the view (`toString()`, `.json`) cannot await, and
+ * would show the synchronous elements (`AsyncOnly(1)` where the awaited
+ * element is `6`). The same holds for such a view that is an element of a
+ * container literal result (`Tuple(Map(AsyncOnly, [1, 2]), 3)` is
+ * `([6, 7], 3)`), and for such a view that is an element of the list made
+ * here (a row of a `Tabulate` of rank 2).
+ *
+ * This applies to the final result only, not to an operand: the operand of
+ * `Take(Map(f, Range(1, 100)), 1)` is not materialized, and `f` is applied
+ * once. Each element is evaluated with the options of the evaluation, with
+ * no `materialization` option.
+ *
+ * It is run by the `evaluateAsync()` call that starts the evaluation:
+ * `BoxedFunction.evaluateAsync()`, and `BoxedSymbol.evaluateAsync()` for
+ * the value of a symbol.
+ */
+export function materializeFinalResultAsync(
+  result: Expression,
+  options: Partial<EvaluateOptions>
+): Promise<Expression> {
+  if (!holdsFinalLazyResult(result)) return Promise.resolve(result);
+  const failure: WalkFailure = {};
+  return runMaterializationAsync(
+    result.engine,
+    finalResultSteps(result, options, asyncWalkRoute(options)),
+    options,
+    failure
+  ).then((value) => unlessWalkFailed(result, value, failure));
+}
+
+/** Whether `x` is materialized by `materializeFinalResultAsync()`, or is a
+ * container literal that holds such an element. A literal can share an
+ * operand at several places (`(a, a)` nested forty times has 2^40
+ * leaves): `seen` keeps the answer for each node, so each node is examined
+ * once. */
+function holdsFinalLazyResult(
+  x: Expression,
+  seen: Map<Expression, boolean> = new Map()
+): boolean {
+  if (!(x instanceof BoxedFunction)) return false;
+  const container =
+    CONTAINER_LITERAL_HEADS.has(x.operator) && !x.isLazyCollection;
+  // A container of plain data (a tuple of numbers) holds no view: it is not
+  // kept in `seen`, so a large result (a list of 20,000 points) costs one
+  // pass over its nodes.
+  if (container && !x.ops.some((op) => op instanceof BoxedFunction))
+    return false;
+  const known = seen.get(x);
+  if (known !== undefined) return known;
+  let answer: boolean;
+  if (container) answer = x.ops.some((op) => holdsFinalLazyResult(op, seen));
+  else answer = materializesAsFinalResult(x);
+  seen.set(x, answer);
+  return answer;
+}
+
+/** Whether the view `x` is materialized by
+ * `materializeFinalResultAsync()`. */
+function materializesAsFinalResult(x: BoxedFunction): boolean {
+  // A view whose value is a string is joined, not listed
+  // (`evaluateStringPreservingCollection()`).
+  return (
+    x.isLazyCollection &&
+    x.operator !== 'Which' &&
+    x.operator !== 'If' &&
+    x.operatorDefinition !== undefined &&
+    !x.type.matches('string') &&
+    readsCallbackView(x) &&
+    (countBound(x) ?? Infinity) <= MAX_SIZE_EAGER_COLLECTION
+  );
+}
+
+/** The steps of `materializeFinalResultAsync()`: see `MaterializationSteps`.
+ * `done` holds the value of each node already visited, so a node that a
+ * literal shares at several places is materialized once. */
+function* finalResultSteps(
+  result: Expression,
+  options: Partial<EvaluateOptions>,
+  route: ApplyOptions,
+  seen: Map<Expression, boolean> = new Map(),
+  done: Map<Expression, Expression> = new Map()
+): MaterializationSteps {
+  if (!holdsFinalLazyResult(result, seen) || !(result instanceof BoxedFunction))
+    return result;
+  const known = done.get(result);
+  if (known !== undefined) return known;
+  if (
+    CONTAINER_LITERAL_HEADS.has(result.operator) &&
+    !result.isLazyCollection
+  ) {
+    const ops: Expression[] = [];
+    for (const op of result.ops)
+      ops.push(yield* finalResultSteps(op, options, route, seen, done));
+    // Every element stayed as it was (a view with no asynchronous walk,
+    // below): the literal is the result.
+    const rebuilt = ops.every((op, i) => op === result.ops[i])
+      ? result
+      : result.engine.function(result.operator, ops);
+    done.set(result, rebuilt);
+    return rebuilt;
+  }
+  // A view whose tree applies an operator that has only an `evaluateAsync`
+  // handler is listed only when it awaits that operator
+  // (`awaitsAsyncOnlyOperators()`): a view with no asynchronous walk
+  // (`Take` until stage 4) is read with its synchronous iterator, and its
+  // elements would hold the synchronous values (`String(AsyncOnly(1))` is
+  // `"AsyncOnly(1)"`). It stays a view.
+  if (appliesAsyncOnlyOperator(result) && !awaitsAsyncOnlyOperators(result)) {
+    done.set(result, result);
+    return result;
+  }
+  const value = yield* materializationSteps(
+    result,
+    result.operatorDefinition!,
+    { ...options, materialization: true },
+    route
+  );
+  // The elements of the list are evaluated, with no `materialization`
+  // option: an element that is itself such a view is materialized here. A
+  // view that stays a view (also another view over a listed source,
+  // `viewOverListedSource()`) is the result.
+  const listed = value.isLazyCollection
+    ? value
+    : yield* finalResultSteps(value, options, route, seen, done);
+  done.set(result, listed);
+  return listed;
+}
+
+/**
+ * Whether the view `x` computes its elements with each operator that has
+ * only an `evaluateAsync` handler awaited: `x` gives an asynchronous walk
+ * (`givesAsyncWalk()`), and so does each lazy operand of `x` that applies
+ * such an operator (`appliesAsyncOnlyOperator()`), down to that operator.
+ * The walk of a `Map` reads a source with no walk of its own (a `Take`)
+ * with its synchronous iterator: `Map(s ↦ s, Take(Map(y ↦
+ * String(AsyncOnly(y)), …), 2))` would list `"AsyncOnly(1)"`.
+ */
+function awaitsAsyncOnlyOperators(x: Expression): boolean {
+  if (!(x instanceof BoxedFunction) || !givesAsyncWalk(x)) return false;
+  return x.ops.every(
+    (op) =>
+      !(
+        isFunction(op) &&
+        op.isLazyCollection &&
+        appliesAsyncOnlyOperator(op)
+      ) || awaitsAsyncOnlyOperators(op)
+  );
+}
+
+/**
+ * Whether the view `x`, which applies an operator that has only an
+ * `evaluateAsync` handler, gives an asynchronous walk
+ * (`BoxedFunction._eachSteps()`), decided from the tests of the `walkSteps`
+ * handlers of `Map`, `Filter` and `Tabulate` (`library/collections.ts`),
+ * without calling them: a handler reads the walked source at once, and a
+ * host function in a literal source would be called one more time. Any
+ * other view answers `false`, and stays a view.
+ */
+function givesAsyncWalk(x: BoxedFunction): boolean {
+  const handlers = x.operatorDefinition?.collection;
+  if (handlers?.walkSteps === undefined) return false;
+  if (handlers.isCollection?.(x) === false || !isLibraryOperator(x))
+    return false;
+  if (x.operator === 'Map') return !producesSet(x);
+  // The handler of `Filter` gives no walk for a function-literal predicate
+  // in a type computation (`predicateUnboundInView()`).
+  if (x.operator === 'Filter') return !staticViewDiverges(x.engine);
+  return x.operator === 'Tabulate';
+}
+
+/** The views that apply a callback when they are read: kind C of section 3
+ * of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`. */
+const CALLBACK_VIEWS: ReadonlySet<string> = new Set([
+  'Map',
+  'Filter',
+  'Scan',
+  'TakeWhile',
+  'DropWhile',
+  'FlatMap',
+  'Tabulate',
+  'Fill',
+  'ChunkBy',
+  'Iterate',
+  'FixedPoint',
+  'Comprehension',
+]);
+
+/** Whether `x` is a view that applies a callback when it is read
+ * (`CALLBACK_VIEWS`), or a lazy view over such a view. */
+function readsCallbackView(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  if (CALLBACK_VIEWS.has(x.operator)) return true;
+  return x.ops.some(
+    (op) => isFunction(op) && op.isLazyCollection && readsCallbackView(op)
+  );
+}
+
+/** The views whose `count` facet walks the view (`countBound()`): the
+ * views of `CALLBACK_FACET_VIEWS`, and `Dedup`. */
+const WALKED_COUNT_VIEWS: ReadonlySet<string> = new Set([
+  'Filter',
+  'TakeWhile',
+  'DropWhile',
+  'FlatMap',
+  'ChunkBy',
+  'Iterate',
+  'FixedPoint',
+  'Dedup',
+]);
+
+/** The views with at most the elements of their first operand. */
+const SHRINKING_VIEWS: ReadonlySet<string> = new Set([
+  'Filter',
+  'TakeWhile',
+  'DropWhile',
+  'Dedup',
+  'ChunkBy',
+  'Drop',
+  'Rest',
+  'Most',
+  'Slice',
+  'Reverse',
+  'RotateLeft',
+  'RotateRight',
+  'DeleteAt',
+  'ReplaceAt',
+]);
+
+/**
+ * An upper bound of the number of elements of `x` that applies no callback
+ * (T1 of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`): the count
+ * when no view in `x` walks to count (`WALKED_COUNT_VIEWS`); for a view
+ * that keeps at most the elements of its source (`SHRINKING_VIEWS`), the
+ * bound of the source; for `Take(·, n)`, the smaller of `n` and the bound
+ * of the source; for a `Map`, the smallest bound of its sources. Otherwise
+ * (`FlatMap`, `Iterate`, `FixedPoint`, a custom view) `undefined`.
+ */
+function countBound(x: Expression): number | undefined {
+  if (!holdsWalkedCount(x)) {
+    const n = x.count;
+    return typeof n === 'number' ? n : undefined;
+  }
+  if (!isFunction(x)) return undefined;
+  const op = x.operator;
+  if (SHRINKING_VIEWS.has(op)) return countBound(x.op1);
+  if (op === 'Take') {
+    const n = x.op2.re;
+    if (!isNumber(x.op2) || !Number.isInteger(n)) return undefined;
+    const bound = countBound(x.op1);
+    return bound === undefined ? Math.abs(n) : Math.min(Math.abs(n), bound);
+  }
+  if (op === 'Map') {
+    const bounds = x.ops
+      .slice(1)
+      .map(countBound)
+      .filter((b): b is number => b !== undefined);
+    return bounds.length === 0 ? undefined : Math.min(...bounds);
+  }
+  return undefined;
+}
+
+/** Whether a view in `x` walks to give its count (`WALKED_COUNT_VIEWS`). */
+function holdsWalkedCount(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  if (WALKED_COUNT_VIEWS.has(x.operator)) return true;
+  return x.ops.some(
+    (op) => isFunction(op) && op.isLazyCollection && holdsWalkedCount(op)
+  );
+}
+
+/**
  * Whether the handler of `operator` (definition `def`) already evaluated
  * each element of its container literal `result` with the options of the
  * evaluation, `materialization` included. This is true of the `List` and
@@ -25217,19 +25515,17 @@ function asyncWalkRoute(
 }
 
 /**
- * The head of a materialization read from the asynchronous walk `stepped`
- * of `expr` (`materializationSteps`, the branch that reads only a head):
- * at most `last` elements, each yielded to be evaluated, then the
+ * The head of a materialization read from the buffered asynchronous walk
+ * `stepped` of `expr` (`materializationSteps`, the branch that reads only a
+ * head): at most `last` elements, each yielded to be evaluated, then the
  * `ContinuationPlaceholder` when the walk goes on. `undefined` when the
  * lazy form stays (a full materialization past `last`, a walk that missed
  * elements), and an expression when the walk gives up on an element that a
- * keyed merge cannot take, as on the synchronous walk. The count of
- * incomplete walks is read around each synchronous step only, never across
- * an `await` (`incomplete-walks.ts`).
+ * keyed merge cannot take, as on the synchronous walk.
  */
 function* steppedHeadSteps(
   expr: BoxedFunction,
-  stepped: ElementSteps,
+  stepped: BufferedSteps,
   last: number,
   full: boolean
 ): Generator<
@@ -25238,18 +25534,9 @@ function* steppedHeadSteps(
   Expression
 > {
   const xs: Expression[] = [];
-  let missed = false;
-  const step = <T>(fn: () => T): T => {
-    const before = incompleteWalkCount();
-    try {
-      return fn();
-    } finally {
-      if (incompleteWalkCount() !== before) missed = true;
-    }
-  };
   try {
-    for (;;) {
-      const r = yield* pullElement(stepped, step);
+    for (let i = 0; ; i++) {
+      const r = yield* stepped.at(i);
       if (r.done) break;
       if (xs.length === last) {
         if (full) return undefined;
@@ -25273,10 +25560,204 @@ function* steppedHeadSteps(
       );
     xs.push(expr.engine.symbol('ContinuationPlaceholder'));
   } finally {
-    step(() => stepped.return?.(undefined));
+    stepped.close();
   }
-  if (missed) return undefined;
+  if (stepped.incomplete) return undefined;
   return xs;
+}
+
+/**
+ * The asynchronous walk of a view (`BoxedFunction._eachSteps()`), kept as
+ * it is read, as `RepeatableWalk` keeps a synchronous walk: the emptiness
+ * decision, the count to the cap and the element loop of
+ * `materializationSteps()` read one walk, so each callback is applied once
+ * per position. An error of the walk is given again to each later read at
+ * the same place.
+ *
+ * `incomplete` is true when a step of the walk met a collection whose
+ * elements are not known (`incomplete-walks.ts`). The count of such walks
+ * is read around each synchronous step only, never across an `await`: the
+ * count belongs to the process, and another evaluation can change it
+ * during an `await`.
+ */
+class BufferedSteps {
+  private readonly pulled: Expression[] = [];
+  private ended = false;
+  private failed = false;
+  private error: unknown;
+  incomplete = false;
+
+  private constructor(private readonly steps: ElementSteps) {}
+
+  /** The buffered asynchronous walk of `expr` on `route`, or `undefined`
+   * when `expr` is read with `each()` on that route too. The call that makes
+   * the walk is measured, as in `RepeatableWalk.of()`. */
+  static of(
+    expr: BoxedFunction,
+    route: ApplyOptions
+  ): BufferedSteps | undefined {
+    const before = incompleteWalkCount();
+    const steps = expr._eachSteps(route);
+    if (steps === undefined) return undefined;
+    const buffered = new BufferedSteps(steps);
+    if (incompleteWalkCount() !== before) buffered.incomplete = true;
+    return buffered;
+  }
+
+  private measured<T>(fn: () => T): T {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) this.incomplete = true;
+    }
+  }
+
+  /** The element at the 0-based position `i`, as a step of a walk that
+   * reads it: pulled from the walk when the earlier reads did not pull it.
+   * The positions are read in order. */
+  *at(
+    i: number
+  ): Generator<
+    PromiseLike<unknown>,
+    IteratorResult<Expression, undefined>,
+    unknown
+  > {
+    if (i < this.pulled.length) return { done: false, value: this.pulled[i] };
+    if (this.failed) throw this.error;
+    if (this.ended) return { done: true, value: undefined };
+    let r: IteratorResult<Expression, undefined>;
+    try {
+      r = yield* pullElement(this.steps, <T>(fn: () => T): T =>
+        this.measured(fn)
+      );
+    } catch (e) {
+      this.ended = this.failed = true;
+      this.error = e;
+      throw e;
+    }
+    if (r.done) {
+      this.ended = true;
+      return r;
+    }
+    this.pulled.push(r.value);
+    return r;
+  }
+
+  /** Whether a pull of the first element decides the emptiness of `expr`,
+   * the view of this walk: the rule of `walkDecidesEmptiness()`. When the
+   * emptiness of `expr` applies a callback (`byWalk`), the pull decides it
+   * as the `isEmpty` facet of `Filter` does, also for an infinite view. */
+  *decidesEmptiness(
+    expr: Expression,
+    byWalk: boolean
+  ): Generator<PromiseLike<unknown>, boolean, unknown> {
+    if (!byWalk && expr.isFiniteCollection !== true) return false;
+    if (expr.isEnumerableCollection !== true) return false;
+    try {
+      yield* this.at(0);
+    } catch (e) {
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return false;
+      throw e;
+    }
+    return !this.incomplete;
+  }
+
+  /** Whether the walk has at most `cap` elements, and missed none: the
+   * count before a full materialization of `materializationSteps()`. A walk
+   * that gives up with `iteration-limit-exceeded` is not a size result: the
+   * element loop meets the same error and handles it. */
+  *countsWithin(
+    cap: number
+  ): Generator<PromiseLike<unknown>, boolean, unknown> {
+    let n = 0;
+    try {
+      for (;;) {
+        const r = yield* this.at(n);
+        if (r.done) break;
+        n += 1;
+        if (n > cap) return false;
+      }
+    } catch (e) {
+      if (
+        !(e instanceof CancellationError) ||
+        e.cause !== 'iteration-limit-exceeded'
+      )
+        throw e;
+    }
+    return !this.incomplete;
+  }
+
+  /** The emptiness that the walk has found: `false` after an element,
+   * `true` when it ended with none, `undefined` before. */
+  emptiness(): boolean | undefined {
+    if (this.pulled.length > 0) return false;
+    return this.ended && !this.failed ? true : undefined;
+  }
+
+  /** The number of elements of the walk, as the `count` facet of `Filter`
+   * gives it: `undefined` when it has more than `limit` elements, when it
+   * gives up with `iteration-limit-exceeded`, or when it missed elements. */
+  *countUpTo(
+    limit: number
+  ): Generator<PromiseLike<unknown>, number | undefined, unknown> {
+    let n = 0;
+    try {
+      for (;;) {
+        const r = yield* this.at(n);
+        if (r.done) break;
+        if (++n > limit) return undefined;
+      }
+    } catch (e) {
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return undefined;
+      throw e;
+    }
+    return this.incomplete ? undefined : n;
+  }
+
+  /** Close the walk, when it has not ended. */
+  close(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.measured(() => this.steps.return?.(undefined));
+  }
+}
+
+/** The views whose emptiness and count apply their callback (section 4,
+ * item 2, of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`). */
+const CALLBACK_FACET_VIEWS: ReadonlySet<string> = new Set([
+  'Filter',
+  'TakeWhile',
+  'DropWhile',
+  'FlatMap',
+  'ChunkBy',
+  'Iterate',
+  'FixedPoint',
+]);
+
+/**
+ * Whether the emptiness or the count of the view `x` can apply a callback
+ * that applies an operator with only an `evaluateAsync` handler
+ * (`appliesAsyncOnlyOperator()`): `x`, or a source of `x`, is a view that
+ * applies its callback to answer these facets (`CALLBACK_FACET_VIEWS`).
+ * The callback of a `Map` and the generator of a `Tabulate` are not read by
+ * these facets: the count of `Map(AsyncOnly, [1, 2])` is the count of its
+ * source.
+ */
+function facetsApplyAsyncOnlyOperator(x: Expression): boolean {
+  if (!x.engine._hasAsyncOnlyOperator || !isFunction(x)) return false;
+  if (CALLBACK_FACET_VIEWS.has(x.operator)) return appliesAsyncOnlyOperator(x);
+  if (x.operator === 'Tabulate') return false;
+  const sources = x.operator === 'Map' ? x.ops.slice(1) : x.ops;
+  return sources.some(facetsApplyAsyncOnlyOperator);
 }
 
 /**
@@ -25752,10 +26233,69 @@ function* materializationSteps(
   // it (previously to the 1-element list [1]). Keep the lazy form, unless a
   // walk can decide the emptiness (`walkDecidesEmptiness`). The walks below
   // then continue that walk.
+  //
+  // On the asynchronous route, a view with an asynchronous walk
+  // (`_eachSteps()`) is read with one buffered walk (`BufferedSteps`): the
+  // emptiness decision, the count to the cap and the element loop read it,
+  // so its callback is applied once per position, and awaited. When the
+  // emptiness or the count of the view applies a callback that can apply
+  // an operator with only an `evaluateAsync` handler (a `Filter` in its
+  // tree, `facetsApplyAsyncOnlyOperator()`), these facets are not read:
+  // they would apply the callback synchronously. They are decided by the
+  // walk. A view whose value is a string (a `Filter` over a string) is
+  // joined, not listed (`evaluateStringPreservingCollection()`), which
+  // does not read this walk yet: it is read as before.
+  const stepped =
+    route === undefined || expr.type.matches('string')
+      ? undefined
+      : BufferedSteps.of(expr, route);
+  try {
+    return yield* materializationLoop(expr, def, options, route, stepped);
+  } finally {
+    stepped?.close();
+  }
+}
+
+/** The steps of `materializationSteps()` after the view over a listed
+ * source: `stepped` is the buffered asynchronous walk of `expr`, if any. */
+function* materializationLoop(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition,
+  options: Partial<EvaluateOptions> | undefined,
+  route: ApplyOptions | undefined,
+  stepped: BufferedSteps | undefined
+): MaterializationSteps {
+  const callbackFacets =
+    stepped !== undefined && facetsApplyAsyncOnlyOperator(expr);
+  // A view over such a view (a `Map` over a `Filter`) has no count from
+  // its walk: that walk applies the callback of the `Map` at each position,
+  // which the count does not read. A head or a tail would then be read at
+  // positions that the synchronous route does not read (rule 2 of the
+  // spec), so only a full read is done; otherwise the view is kept.
+  if (
+    callbackFacets &&
+    !CALLBACK_FACET_VIEWS.has(expr.operator) &&
+    !(options?.materialization === true && expr.isFiniteCollection === true)
+  )
+    return expr;
+  // The facets, read as on the synchronous route unless they apply such a
+  // callback. Each read is a read of the facet, as before this change.
+  // Otherwise the emptiness is what the walk has found, and the count is
+  // `walkedCount`, set below.
+  let walkedCount: number | undefined;
+  const isEmpty = (): boolean | undefined =>
+    callbackFacets ? stepped.emptiness() : expr.isEmptyCollection;
+  const countOf = (): number | bigint | undefined =>
+    callbackFacets ? walkedCount : expr.count;
   let walk: RepeatableWalk | undefined;
-  if (expr.isEmptyCollection === undefined) {
-    walk = walkDecidesEmptiness(expr);
-    if (walk === undefined) return expr;
+  if (isEmpty() === undefined) {
+    if (stepped !== undefined) {
+      const decided = yield* stepped.decidesEmptiness(expr, callbackFacets);
+      if (!decided) return expr;
+    } else {
+      walk = walkDecidesEmptiness(expr);
+      if (walk === undefined) return expr;
+    }
   }
 
   // A source that provably cannot be walked yet — a collection-typed symbol
@@ -25768,8 +26308,7 @@ function* materializationSteps(
   // form, exactly as `Length(v)` and `Reverse(v)` stay symbolic. A view that
   // is provably EMPTY is exempt: `Zip([], v)` cannot be walked either, but
   // its literal is `[]` whatever `v` turns out to hold.
-  if (expr.isEmptyCollection !== true && expr.isEnumerableCollection === false)
-    return expr;
+  if (isEmpty() !== true && expr.isEnumerableCollection === false) return expr;
 
   const option = options?.materialization ?? false;
 
@@ -25807,6 +26346,19 @@ function* materializationSteps(
       expr.op1.isIndexedCollection === true);
   const isFinite = expr.isFiniteCollection;
 
+  // The count that the facet of a view such as `Filter` gives by walking
+  // the view, on the buffered walk: `undefined` past `iterationLimit`
+  // elements, as the facet answers. Only for such a view at the top: a view
+  // over one (above) is read in full, with its count `undefined`.
+  if (
+    callbackFacets &&
+    CALLBACK_FACET_VIEWS.has(expr.operator) &&
+    isIndexed &&
+    isFinite &&
+    isEmpty() === false
+  )
+    walkedCount = yield* stepped.countUpTo(expr.engine.iterationLimit);
+
   // `true` asks for EVERY element of a finite collection (issue #380: it
   // used to give the 5 + 5 display preview, which the option's documentation
   // does not describe). The walk is bounded by `maxCollectionSize`: a
@@ -25822,7 +26374,7 @@ function* materializationSteps(
   // Leave oversized indexed collections in their lazy form. Consumers
   // can detect the size via `.count` without risking OOM.
   if (isIndexed && isFinite) {
-    const count = expr.count;
+    const count = countOf();
     if (count !== undefined && count > expr.engine.maxCollectionSize) {
       walk?.close();
       return expr;
@@ -25838,30 +26390,35 @@ function* materializationSteps(
   // unbroken run of duplicates, or a keyed merge over an element that is not
   // an entry) is not a size result: the walk below meets the same
   // cancellation and handles it.
-  if (full && !expr.isEmptyCollection && expr.count === undefined) {
+  if (full && !isEmpty() && countOf() === undefined) {
     const cap = expr.engine.maxCollectionSize;
-    let n = 0;
-    walk ??= RepeatableWalk.of(expr);
-    try {
-      for (const _ of walk.walk()) {
-        n += 1;
-        if (n > cap) return expr;
+    if (stepped !== undefined) {
+      // The same count on the buffered asynchronous walk.
+      if (!(yield* stepped.countsWithin(cap))) return expr;
+    } else {
+      let n = 0;
+      walk ??= RepeatableWalk.of(expr);
+      try {
+        for (const _ of walk.walk()) {
+          n += 1;
+          if (n > cap) return expr;
+        }
+      } catch (e) {
+        if (
+          !(e instanceof CancellationError) ||
+          e.cause !== 'iteration-limit-exceeded'
+        )
+          throw e;
       }
-    } catch (e) {
-      if (
-        !(e instanceof CancellationError) ||
-        e.cause !== 'iteration-limit-exceeded'
-      )
-        throw e;
+      // A walk that missed elements (see `RepeatableWalk.incomplete`) cannot
+      // give the full list.
+      if (walk.incomplete) return expr;
     }
-    // A walk that missed elements (see `RepeatableWalk.incomplete`) cannot
-    // give the full list.
-    if (walk.incomplete) return expr;
   }
 
   const xs: Expression[] = [];
 
-  if (!expr.isEmptyCollection) {
+  if (!isEmpty()) {
     // The head+tail rendering needs the exact `count` (it indexes the tail
     // from the end). A collection can be provably FINITE without knowing its
     // count — `Take(xs, 10)` over a source that may exhaust early, a `Filter`
@@ -25869,7 +26426,7 @@ function* materializationSteps(
     // `ContinuationPlaceholder` for a collection that had already ended.
     // Finiteness and exact count are separate questions: fall back to the
     // head-only walk, which probes the iterator for a genuine continuation.
-    if (full || !isIndexed || !isFinite || expr.count === undefined) {
+    if (full || !isIndexed || !isFinite || countOf() === undefined) {
       //
       // If we're not indexed, or not finite (or of unknown length), we can
       // only materialize the head
@@ -25879,11 +26436,7 @@ function* materializationSteps(
           ? materialization
           : materialization[0];
       // On the asynchronous route, a view with an asynchronous walk is read
-      // with it (`steppedHeadSteps`), when no walk was started above.
-      const stepped =
-        walk === undefined && route !== undefined
-          ? expr._eachSteps(route)
-          : undefined;
+      // with it (`steppedHeadSteps`).
       if (stepped !== undefined) {
         const head = yield* steppedHeadSteps(expr, stepped, last, full);
         if (!Array.isArray(head)) return head ?? expr;
@@ -25964,22 +26517,15 @@ function* materializationSteps(
 
       // Materialize the head
       let i = 1;
-      const stepped =
-        walk === undefined && route !== undefined
-          ? expr._eachSteps(route)
-          : undefined;
       if (stepped !== undefined) {
-        try {
-          for (;;) {
-            const r = yield* pullElement(stepped);
-            if (r.done) break;
-            xs.push(yield r.value);
-            i += 1;
-            if (i > headSize) break;
-          }
-        } finally {
-          stepped.return?.(undefined);
+        for (;;) {
+          const r = yield* stepped.at(i - 1);
+          if (r.done) break;
+          xs.push(yield r.value);
+          i += 1;
+          if (i > headSize) break;
         }
+        stepped.close();
       } else {
         const iter = walk?.walk() ?? expr.each();
         for (const x of iter) {
@@ -25994,7 +26540,7 @@ function* materializationSteps(
       // the lazy form rather than fabricate a placeholder literal.
       if (xs.length === 0) return expr;
 
-      const count = smallCount(expr);
+      const count = callbackFacets ? walkedCount : smallCount(expr);
       if (count === undefined || count <= headSize) {
         // If the collection is smaller than the head, we don't need to evaluate the tail
         if (count === undefined || xs.length < count)
@@ -26012,9 +26558,14 @@ function* materializationSteps(
         i = tailStartIndex;
         while (i <= count) {
           // On the asynchronous route, a view with an asynchronous read by
-          // position awaits its callback (`atSteps`).
+          // position awaits its callback (`atSteps`). A view whose count was
+          // walked has every element in the buffered walk.
           const x =
-            route === undefined ? expr.at(i) : yield* atSteps(expr, i, route);
+            route === undefined
+              ? expr.at(i)
+              : callbackFacets
+                ? (yield* stepped.at(i - 1)).value
+                : yield* atSteps(expr, i, route);
           if (!x) break;
           xs.push(yield x);
           i += 1;
@@ -26026,7 +26577,7 @@ function* materializationSteps(
   // A collection that claims elements but yielded none cannot be enumerated
   // (e.g. Linspace with a symbolic endpoint, whose iterator declines): keep
   // the lazy form rather than fabricate an empty or placeholder literal.
-  if (xs.length === 0 && expr.isEmptyCollection === false) return expr;
+  if (xs.length === 0 && isEmpty() === false) return expr;
 
   //
   // Convert to a List, Set or Dictionary depending on the type of

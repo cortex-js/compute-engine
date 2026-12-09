@@ -16500,47 +16500,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           throw e;
         }
       },
-      contains: (expr, target) => {
-        // True if target is in the source collection and the predicate returns
-        // True for that target. Note: query the source (`op1`), not `expr` —
-        // `expr.contains()` would dispatch back into this handler.
-        if (!isFunction(expr)) return false;
-        // An UNDECIDED source membership must propagate as `undefined`: `??
-        // false` here asserted a definite "not a member" about a source that
-        // could not answer at all. A definite `false` still refutes.
-        // The source the iterator walks (`walkedSource`), read by element
-        // VALUE as the iterator emits them, so that a query and a walk of the
-        // same `Filter` read the same elements.
-        const inSource = selectedSourceContains(walkedSource(expr.op1), target);
-        if (inSource !== true) return inSource === false ? false : undefined;
-        // See the `iterator` handler.
-        if (predicateUnboundInView(expr)) return undefined;
-        const f = applicable(expr.op2);
-        const applied = f([target]);
-        // Mirror the iterator's verdicts on the predicate result, so a query
-        // and a walk of the same `Filter` never disagree.
-        if (applied === undefined) throw invalidPredicateError(expr.op2);
-        // A `Missing` answer is "not selected" (`selectionVerdict`).
-        const verdict = selectionVerdict(applied);
-        if (verdict === 'True') return true;
-        if (verdict === 'False') return false;
-        // An element-valued predicate failure (see `predicateErrorValue`)
-        // leaves membership UNDECIDED: answering `false` would be an unsound
-        // definite answer about an element the predicate could not judge.
-        if (predicateErrorValue(applied)) return undefined;
-        // A boolean result that is neither `True` nor `False` (`0 < z` for a
-        // `z` with no value) is an undecided verdict, not a malformed
-        // predicate: the membership is undecided too, and `z ∈ Filter([z],
-        // y ↦ y > 0)` stays unevaluated.
-        if (applied.isValid && applied.type.matches('boolean'))
-          return undefined;
-        // Any other non-boolean result is a malformed predicate. Report it the
-        // way every other Filter facet does — `each`/`count`/`isEmpty` all
-        // throw this exact message, as do the sibling predicate consumers
-        // (`Find`, `CountIf`, `Position`, `IndexWhere`, `Partition`) —
-        // instead of silently answering `false`.
-        throw predicateResultError('Filter', expr.op2);
-      },
+      // The membership test of `filterContainsSteps`, on the synchronous
+      // route.
+      contains: (expr, target) =>
+        runUnyielding(filterContainsSteps(expr, target, undefined)),
       iterator: (expr) => {
         if (!isFunction(expr))
           return { next: () => ({ value: undefined, done: true }) };
@@ -16555,88 +16518,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               return { value: undefined, done: true };
             },
           };
-        // A sub-expression of the predicate that does not depend on the
-        // element is evaluated once in the walk (`walk-invariant-values.ts`).
-        const f = walkInvariantApplicable(expr.op2, applicable(expr.op2));
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-
-        // An impure literal, or one with an element that may evaluate to
-        // `Nothing`, is walked by its value (`walkedSource`).
-        const source = walkedSource(expr.op1).each();
-        // Pulls since the last element was EMITTED, not pulls in total. The
-        // cap exists to turn a walk that can never finish into an error
-        // instead of a hang — a predicate that never matches over an infinite
-        // source — and only an unbroken run of REJECTIONS is that walk. A
-        // filter that keeps emitting has proved it is not stuck, and is
-        // bounded by whatever consumes it: counting its productive pulls too
-        // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
-        // 1024 for a walk that rejects nothing.
-        let sinceEmit = 0;
-        const limit = expr.engine.iterationLimit;
-        const emit = (value: Expression): IteratorYieldResult<Expression> => {
-          sinceEmit = 0;
-          return { value, done: false };
-        };
-        const reject = () => {
-          if (++sinceEmit > limit)
-            throw new CancellationError({
-              cause: 'iteration-limit-exceeded',
-              message: `Iteration limit of ${limit} exceeded while evaluating Filter()`,
-            });
-        };
-        // A condition with an exact-tier proof (an integer comparison over
-        // a source with proved integer bounds, `exactPredicateShape()`) is
-        // computed by compiled code. The runner gives `undefined` for an
-        // element that the interpreter must judge. A new iterator is a new
-        // walk.
-        const compiled = predicateCompiledRunner(expr, { drainStart: true });
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              // The value the predicate judges is the value emitted.
-              const value = selectedElementValue(next.value);
-              const fast = compiled?.([value]);
-              if (fast === true) return emit(value);
-              if (fast === false) {
-                reject();
-                continue;
-              }
-              const pred = f([value]);
-              if (!pred) {
-                throw invalidPredicateError(expr.op2);
-              }
-              // A `Missing` answer is "not selected" (`selectionVerdict`).
-              const verdict = selectionVerdict(pred);
-              if (verdict === 'True') return emit(value);
-              if (verdict !== 'False') {
-                // The predicate failed on this ELEMENT (e.g. its `Typed`
-                // parameter annotation rejected it): emit that `Error` value
-                // in the element's place, as `Map` does, instead of throwing
-                // a message about the predicate.
-                const err = predicateErrorValue(pred);
-                // An error VALUE takes the element's place, so this pull is
-                // productive too and resets the counter.
-                if (err) return emit(err);
-                // An undecided verdict (`0 < z` for a `z` with no value, see
-                // `isUndecidedVerdict`) neither selects nor rejects the
-                // element. The walk misses it, and records that it missed an
-                // element (`noteIncompleteWalk()`), so that every reader of
-                // the walk (the evaluation of the `Filter`, its count, its
-                // first element) stays unevaluated. The pull counts toward
-                // the cap, as a rejection does.
-                if (!isUndecidedVerdict(pred))
-                  throw predicateResultError('Filter', expr.op2);
-                reportUndecidedVerdict('Filter', value, pred);
-                noteIncompleteWalk();
-              }
-              // REJECTED — the only pull that counts toward the cap.
-              reject();
-            }
-          },
-        };
+        // The walk is shared with the asynchronous route (`filterCells`).
+        return filterCells(expr, undefined) as Iterator<Expression, undefined>;
       },
+      // On the asynchronous route, a `Filter` whose predicate or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the predicate awaited (`filterCells`). Any other
+      // `Filter` is read with the iterator: its elements are the same on
+      // both routes, and the iterator keeps the compiled predicate and the
+      // element memo.
+      walkSteps: (expr, route) =>
+        isFunction(expr) &&
+        !predicateUnboundInView(expr) &&
+        appliesAsyncOnlyOperator(expr)
+          ? filterCells(expr, route)
+          : undefined,
       /**
        * Return the element at the given 1‑based `index` **after** applying the
        * filter predicate.
@@ -22883,8 +22780,24 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const c = tabulateCount(expr);
         return c === undefined ? undefined : Number.isFinite(c);
       },
-      iterator: tabulateIterator,
-      at: (expr, index) => tabulateAt(expr, index),
+      iterator: (expr) =>
+        tabulateCells(expr, undefined) as Iterator<Expression, undefined>,
+      at: (expr, index) =>
+        runUnyielding(tabulateAtSteps(expr, index, undefined)),
+      // On the asynchronous route, a `Tabulate` whose generator can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the generator awaited. Any other `Tabulate` is
+      // read with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? tabulateCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? tabulateAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -28962,6 +28875,176 @@ function* noSteps(): Generator<Expression, undefined, unknown> {
   return undefined;
 }
 
+/**
+ * The elements of the `Filter` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator (`route` is `undefined`, after the `iterator`
+ * handler has handled a predicate with no value in a type computation) and
+ * the asynchronous walk (the `walkSteps` handler), where the predicate is
+ * awaited by the driver of the walk. On the asynchronous route the source
+ * is read with its own walk when it has one (`eachSteps`), and the
+ * walk-invariant values and the compiled predicate are not used: they
+ * evaluate the predicate synchronously.
+ */
+function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // A sub-expression of the predicate that does not depend on the
+  // element is evaluated once in the walk (`walk-invariant-values.ts`).
+  const f =
+    route === undefined
+      ? walkInvariantApplicable(expr.op2, applicable(expr.op2))
+      : applicable(expr.op2);
+  if (!f) return noSteps();
+
+  // An impure literal, or one with an element that may evaluate to
+  // `Nothing`, is walked by its value (`walkedSource`).
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  // Pulls since the last element was EMITTED, not pulls in total. The
+  // cap exists to turn a walk that can never finish into an error
+  // instead of a hang — a predicate that never matches over an infinite
+  // source — and only an unbroken run of REJECTIONS is that walk. A
+  // filter that keeps emitting has proved it is not stuck, and is
+  // bounded by whatever consumes it: counting its productive pulls too
+  // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
+  // 1024 for a walk that rejects nothing.
+  let sinceEmit = 0;
+  const limit = expr.engine.iterationLimit;
+  const reject = () => {
+    if (++sinceEmit > limit)
+      throw new CancellationError({
+        cause: 'iteration-limit-exceeded',
+        message: `Iteration limit of ${limit} exceeded while evaluating Filter()`,
+      });
+  };
+  // A condition with an exact-tier proof (an integer comparison over
+  // a source with proved integer bounds, `exactPredicateShape()`) is
+  // computed by compiled code. The runner gives `undefined` for an
+  // element that the interpreter must judge. A new iterator is a new
+  // walk.
+  const compiled =
+    route === undefined
+      ? predicateCompiledRunner(expr, { drainStart: true })
+      : undefined;
+  return (function* () {
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        // The value the predicate judges is the value emitted.
+        const value = selectedElementValue(next.value);
+        const fast = compiled?.([value]);
+        if (fast === true) {
+          sinceEmit = 0;
+          yield value;
+          continue;
+        }
+        if (fast === false) {
+          reject();
+          continue;
+        }
+        let pred = f([value], route);
+        if (isThenable(pred)) pred = (yield pred) as Expression | undefined;
+        if (!pred) throw invalidPredicateError(expr.op2);
+        // A `Missing` answer is "not selected" (`selectionVerdict`).
+        const verdict = selectionVerdict(pred);
+        if (verdict === 'True') {
+          sinceEmit = 0;
+          yield value;
+          continue;
+        }
+        if (verdict !== 'False') {
+          // The predicate failed on this ELEMENT (e.g. its `Typed`
+          // parameter annotation rejected it): emit that `Error` value
+          // in the element's place, as `Map` does, instead of throwing
+          // a message about the predicate.
+          const err = predicateErrorValue(pred);
+          // An error VALUE takes the element's place, so this pull is
+          // productive too and resets the counter.
+          if (err) {
+            sinceEmit = 0;
+            yield err;
+            continue;
+          }
+          // An undecided verdict (`0 < z` for a `z` with no value, see
+          // `isUndecidedVerdict`) neither selects nor rejects the
+          // element. The walk misses it, and records that it missed an
+          // element (`noteIncompleteWalk()`), so that every reader of
+          // the walk (the evaluation of the `Filter`, its count, its
+          // first element) stays unevaluated. The pull counts toward
+          // the cap, as a rejection does.
+          if (!isUndecidedVerdict(pred))
+            throw predicateResultError('Filter', expr.op2);
+          reportUndecidedVerdict('Filter', value, pred);
+          noteIncompleteWalk();
+        }
+        // REJECTED — the only pull that counts toward the cap.
+        reject();
+      }
+    } finally {
+      // The synchronous iterator never closed its source; the asynchronous
+      // walk closes it, as `mapCellsAsync` does.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * Whether `target` is an element of the `Filter` `expr`, on `route` (see
+ * `CallbackRoute`): the `contains` handler on the synchronous route. The
+ * membership in the source is read synchronously, then the predicate is
+ * applied to `target` only, and awaited by the driver on the asynchronous
+ * route.
+ */
+function* filterContainsSteps(
+  expr: Expression,
+  target: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, boolean | undefined, unknown> {
+  // True if target is in the source collection and the predicate returns
+  // True for that target. Note: query the source (`op1`), not `expr` —
+  // `expr.contains()` would dispatch back into this handler.
+  if (!isFunction(expr)) return false;
+  // An UNDECIDED source membership must propagate as `undefined`: `??
+  // false` here asserted a definite "not a member" about a source that
+  // could not answer at all. A definite `false` still refutes.
+  // The source the iterator walks (`walkedSource`), read by element
+  // VALUE as the iterator emits them, so that a query and a walk of the
+  // same `Filter` read the same elements.
+  const inSource = selectedSourceContains(walkedSource(expr.op1), target);
+  if (inSource !== true) return inSource === false ? false : undefined;
+  // See the `iterator` handler.
+  if (predicateUnboundInView(expr)) return undefined;
+  const f = applicable(expr.op2);
+  const applied = yield* applyCallback(f, [target], route);
+  // Mirror the iterator's verdicts on the predicate result, so a query
+  // and a walk of the same `Filter` never disagree.
+  if (applied === undefined) throw invalidPredicateError(expr.op2);
+  // A `Missing` answer is "not selected" (`selectionVerdict`).
+  const verdict = selectionVerdict(applied);
+  if (verdict === 'True') return true;
+  if (verdict === 'False') return false;
+  // An element-valued predicate failure (see `predicateErrorValue`)
+  // leaves membership UNDECIDED: answering `false` would be an unsound
+  // definite answer about an element the predicate could not judge.
+  if (predicateErrorValue(applied)) return undefined;
+  // A boolean result that is neither `True` nor `False` (`0 < z` for a
+  // `z` with no value) is an undecided verdict, not a malformed
+  // predicate: the membership is undecided too, and `z ∈ Filter([z],
+  // y ↦ y > 0)` stays unevaluated.
+  if (applied.isValid && applied.type.matches('boolean')) return undefined;
+  // Any other non-boolean result is a malformed predicate. Report it the
+  // way every other Filter facet does — `each`/`count`/`isEmpty` all
+  // throw this exact message, as do the sibling predicate consumers
+  // (`Find`, `CountIf`, `Position`, `IndexWhere`, `Partition`) —
+  // instead of silently answering `false`.
+  throw predicateResultError('Filter', expr.op2);
+}
+
 /** The most elements that `compiledMapDoubles()` reads. */
 const MAX_COMPILED_MAP_DOUBLES = 10_000_000;
 
@@ -31428,10 +31511,18 @@ function tabulateElement(
   }
 }
 
-function tabulateAt(
+/**
+ * The element of the `Tabulate` `expr` at the 1-based position `index` (a
+ * negative position counts from the end), on `route` (see `CallbackRoute`):
+ * the `at` handler on the synchronous route, and the `atSteps` handler on
+ * the asynchronous route, where the generator of a 1-D tabulation is
+ * awaited by the driver.
+ */
+function* tabulateAtSteps(
   expr: Expression,
-  index: number | string
-): Expression | undefined {
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number' || !Number.isInteger(index) || index === 0)
     return undefined;
   if (!isFunction(expr)) return undefined;
@@ -31442,18 +31533,40 @@ function tabulateAt(
   let i = index;
   if (i < 0) i = dims[0] + i + 1;
   if (i < 1 || i > dims[0]) return undefined;
-  return tabulateElement(expr, fn, dims, i);
+  if (route === undefined || dims.length > 1)
+    return tabulateElement(expr, fn, dims, i);
+  // A 1-D element is the generator applied to its index, as in
+  // `tabulateElement`.
+  const v = yield* applyCallback(fn, [expr.engine.number(i)], route);
+  return v ?? expr.engine.Missing;
 }
 
-function* tabulateIterator(
-  expr: Expression
-): Generator<Expression, undefined, any> {
+/**
+ * The elements of the `Tabulate` `expr`, on `route` (see `CallbackRoute`):
+ * the synchronous iterator and the asynchronous walk. An element of a 1-D
+ * tabulation is the generator applied to its index, awaited by the driver
+ * on the asynchronous route; an element of a tabulation of higher rank is a
+ * lazy row (`tabulateElement`), whose own walk applies the generator.
+ */
+function* tabulateCells(
+  expr: Expression,
+  route: CallbackRoute
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
   if (!isFunction(expr)) return;
   const dims = tabulateDims(expr);
   if (dims === null || dims.length === 0) return;
   const fn = applicable(expr.op1);
   if (!fn) return;
-  for (let i = 1; i <= dims[0]; i++) yield tabulateElement(expr, fn, dims, i);
+  const ce = expr.engine;
+  for (let i = 1; i <= dims[0]; i++) {
+    if (route === undefined || dims.length > 1) {
+      yield tabulateElement(expr, fn, dims, i);
+      continue;
+    }
+    let v = fn([ce.number(i)], route);
+    if (isThenable(v)) v = (yield v) as Expression | undefined;
+    yield v ?? ce.Missing;
+  }
 }
 
 // The length of an element-wise combination of collections (Zip, and the

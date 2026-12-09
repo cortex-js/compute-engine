@@ -522,7 +522,51 @@ not change.
    under `evaluateAsync({ materialization: true })`
    (`g(10)` with `g := k ↦ Map(y ↦ AsyncOnly(y + k), [1, 2])` gives
    `[AsyncOnly(11), AsyncOnly(12)]`, as before stage 1, while the view that
-   `g(10)` returns, read later, gives `[16, 17]`).
+   `g(10)` returns, read later, gives `[16, 17]`). As implemented:
+   `filterCells`, `filterContainsSteps`, `tabulateCells` and
+   `tabulateAtSteps` (`library/collections.ts`) give the synchronous
+   iterator, `contains` and `at` (route `undefined`) and the walk;
+   `BufferedSteps` (`boxed-function.ts`) is the one buffered walk of the
+   checks and the element loop, and the facets are read from it only when a
+   view in the tree applies such a callback to answer them
+   (`facetsApplyAsyncOnlyOperator()`); the emptiness is decided by a pull
+   of the first element, also for an infinite view, as the `isEmpty` facet
+   of `Filter` does; the count is walked only for such a view at the top
+   (`Filter`, …), whose walk applies only the callback that decides it, and
+   then the tail is read from the buffer; a `Map` over such a view is read
+   only in full (`materialization: true` on a finite view), and with a head
+   or a tail asked it stays a view, as its walk would apply its callback at
+   positions that the synchronous route does not read (rule 2). T1 is
+   `materializeFinalResultAsync()`,
+   run by the `evaluateAsync()` call that starts the evaluation
+   (`BoxedFunction.evaluateAsync()`, and `BoxedSymbol.evaluateAsync()` for
+   the value of a symbol); it applies to a view whose tree holds a view of
+   kind C (`readsCallbackView()`) and applies no asynchronous-only operator,
+   as the table of section 1 and T1 say, or that gives an asynchronous walk
+   (rule 3; a `Map`, `Filter` or `Tabulate` in this stage) as does each
+   lazy operand on the path to such an operator (`awaitsAsyncOnlyOperators()`,
+   decided from the tests of the `walkSteps` handlers, without calling
+   them), and not to a view whose value is a string (stage 5 form of
+   `evaluateStringPreservingCollection()`). Any other view that applies an
+   asynchronous-only operator stays a view until stage 4:
+   `Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2)`, a view over it
+   (`Map(s ↦ s, Take(…))`, whose walk reads the `Take` with its synchronous
+   iterator), the row of `Take(Apply(…))` in the table of section 1, and the
+   `ListJoin` of a spread. T1 changed 4 tests in 3 files
+   (a `Map` in a list literal, read with `evaluateAsync()`, is now listed
+   with its elements awaited) and no snapshot, over the 565 test files that
+   name `Filter`, `Tabulate`, `Map` or `evaluateAsync`. The function call:
+   `applyFunctionLiteralAsync()` materializes the result as asked (the
+   statements of the body run with no `materialization` option). Measured
+   for stage 2 at base `79c95c84dcb3d510514c9bd507bfd7afd243b7b0` against
+   the change, same machine, six alternating process pairs of nine
+   repetitions (median of the per-process medians): the five cases of stage
+   1, +0.9%, +0.5%, +1.6%, −0.1%, +0.2%; a drain of
+   `Filter(Range(1, 10^5), x ↦ x mod 2 = 0)` 40.9 against 41.7 ms (+1.9%);
+   `Sum(Filter(Range(1, 10^5), x ↦ x^2 mod 3 = 1))` 136.8 against 135.2 ms
+   (−1.2%); a drain of `Tabulate(i ↦ i^2 + 1, 10^4)` 109.3 against 108.0 ms
+   (−1.1%); 2,000 `at(k)` reads on new `Tabulate` views 112.8 against
+   112.4 ms (−0.4%).
 3. **The other kind-C views**, one kind at a time (`Scan`, `TakeWhile`,
    `DropWhile`, `FlatMap` with its eager branch, `Fill`, `ChunkBy`,
    `Iterate`, `FixedPoint`, the comprehension).

@@ -15,6 +15,34 @@
   A symbol of a wider
   declared type that holds a string, a set or a tuple gives the error when the
   call is evaluated.
+- **`evaluateAsync()` with no `materialization` option lists a small lazy view
+  that applies a function** (CE-111.4, stage 2). When the result is a `Map`,
+  `Filter`, `Tabulate` or another view that applies a function when it is
+  read, or a view over one, and it has at most 100 elements, the result is
+  now a `List` (a `Set` or a `Dictionary` for a view of that kind), with the
+  elements computed on the asynchronous route. This applies to a view that
+  applies no operator that has only an `evaluateAsync` handler, and to a
+  view that computes its elements with such an operator awaited (in this
+  release, a `Map`, a `Filter` or a `Tabulate`). With `AsyncOnly` an
+  operator that has only an `evaluateAsync` handler and returns `x + 5`,
+  `Map(AsyncOnly, [1, 2]).evaluateAsync()` gave the view, which printed
+  `[AsyncOnly(1), AsyncOnly(2)]`; it now gives the list `[6, 7]`. A view that
+  applies no such operator is listed too: `Map(y ↦ y + 1, [1, 2])` gives the
+  list `[2, 3]`. A view whose elements are still computed synchronously (see
+  the entry on `Filter` and `Tabulate` under Resolved Issues), or a view over
+  one, stays a view:
+  `Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2)` and
+  `Map(s ↦ s, Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2))` are
+  views. A view
+  that is an element of a tuple, a list or a set result is listed the same
+  way: `Tuple(Map(AsyncOnly, [1, 2]), 3)` gives `([6, 7], 3)`. The value of
+  a symbol is listed the same way: with `v` assigned
+  `Map(AsyncOnly, [1, 2])`, `v.evaluateAsync()` gives `[6, 7]`. Only the
+  result is listed, not an operand: `Take(Map(f, Range(1, 100)), 1)` gives a
+  list of one element and applies `f` once. A view with more than 100
+  elements, or with no known bound, and a view whose value is a string, stay
+  views; `materialization: false` keeps the view. `evaluate()` is
+  unchanged.
 
 - **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when `1 −
   n·sin²φ` has a negative real part and an imaginary part smaller than about
@@ -81,15 +109,39 @@
   gave `["AsyncOnly(1)", "AsyncOnly(2)"]`: each element was computed
   synchronously, and only evaluated again afterwards. It now gives
   `["6", "7"]`. A `Map` that applies no such operator, in its function or
-  its source, is read as before, with its compiled path and its element memo. Still computed
-  synchronously, until later stages of CE-111.4: the elements of `Filter`,
-  `Tabulate` and the other lazy views; a `Map` read through another view, such
-  as `Take` (so `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)),
-  Range(1, 100000)), 2)` still gives `["AsyncOnly(1)", "AsyncOnly(2)"]`); a
-  `Map` whose source has no known count, read in full; a `Map` whose
-  emptiness is not known before it is read; a `Map` that gives a set; a `Map`
-  returned by a function call;
-  and a result without the `materialization` option.
+  its source, is read as before, with its compiled path and its element memo. Stage 2 (the
+  entry on `Filter` and `Tabulate` below) extends this to more views and
+  lists what is still computed synchronously.
+- **`evaluateAsync()` awaits the predicate of a `Filter` and the function of a
+  `Tabulate`** (CE-111.4, stage 2), when it applies an operator that has only
+  an `evaluateAsync` handler. With `AsyncOnly` as above,
+  `Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7).evaluateAsync()` stayed
+  unevaluated; it now gives `[3]`.
+  `Tabulate(i ↦ String(AsyncOnly(i)), 2)` gave
+  `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization` option; it
+  now gives `["6", "7"]`. A `Map` reads such a `Filter` with its predicate
+  awaited: `Map(y ↦ String(AsyncOnly(y)), Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7))`
+  gives `["8"]`. With the `materialization` option, the emptiness and the
+  count of such a view are read from the same walk as its elements, so each
+  predicate is applied once (`Filter([1, 2, 3], y ↦ AsyncOnly(y) > 0)` calls
+  `AsyncOnly` three times); this also lists a `Map` whose source has no known
+  count or no known emptiness, which stage 1 left with the synchronous
+  elements. A `Map` over such a `Filter` is listed with
+  `materialization: true` only: asked for a head and a tail, it stays a
+  view, as its count is not known without applying its function to every
+  element. A function call that returns such a view is listed as asked:
+  with `g` declared `(integer) -> list<number>` and assigned
+  `k ↦ Map(y ↦ AsyncOnly(y + k), [1, 2])`,
+  `g(10).evaluateAsync({ materialization: true })` gave the view, which
+  printed `[AsyncOnly(11), AsyncOnly(12)]`; it now gives `[16, 17]`. Still
+  computed synchronously, until later stages of CE-111.4: the elements of a
+  view read through another view (`Take`, `Reverse`, …), so
+  `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)), Range(1, 100000)), 2)`
+  still gives `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization`
+  option (with no option, it stays a view); the other views that apply
+  a function (`Scan`, `FlatMap`, …); a `Map` that gives a set; a `Filter` over
+  a string; and the elements that `Sum`, `Length`, `At` and the other readers
+  read.
 
 ## 0.215.0 _2026-12-08_
 

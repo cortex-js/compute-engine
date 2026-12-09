@@ -166,8 +166,14 @@ import { beginStoreGuard } from './store-guard.js';
 import {
   asyncEvaluationOf,
   beginAsyncEvaluation,
+  capturedPrecisionWindow,
   copyContextStack,
 } from './evaluation-epoch.js';
+import { materializeFinalResultAsync } from './boxed-function.js';
+import {
+  releaseHostEagerSourceValues,
+  releaseKeptEagerSourceValues,
+} from './eager-source-values.js';
 import { cacheOff } from '../../common/cache-switches.js';
 import {
   checkParameterDefaultsUnboxed,
@@ -3012,10 +3018,48 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   evaluateAsync(options?: Partial<EvaluateOptions>): Promise<Expression> {
+    // The final result of an evaluation that this read starts, asked with
+    // no `materialization` option, is materialized as in
+    // `BoxedFunction.evaluateAsync()` (`materializeFinalResultAsync()`).
+    const finalResult =
+      options?.materialization === undefined &&
+      asyncEvaluationOf(options?._contextStack) === undefined;
     options = this._inAsyncEvaluation(options);
-    return this.engine.withEvaluationContext(options, () =>
-      this._evaluateAsyncValue(options)
-    );
+    if (!finalResult)
+      return this.engine.withEvaluationContext(options, () =>
+        this._evaluateAsyncValue(options)
+      );
+    // The registry and the precision window of the evaluation are read now,
+    // and the evaluation stays pending until the result is materialized, as
+    // in `BoxedFunction.evaluateAsync()`.
+    const ce = this.engine;
+    const evaluation = asyncEvaluationOf(options._contextStack)!;
+    const carried: Partial<EvaluateOptions> = {
+      ...options,
+      _effects: options._effects ?? ce._evaluationEffects ?? ce.effects,
+      _precisionWindow: options._precisionWindow ?? capturedPrecisionWindow(ce),
+    };
+    ce._inFlightAsyncEvaluations += 1;
+    evaluation.pending += 1;
+    const done = () => {
+      ce._inFlightAsyncEvaluations -= 1;
+      evaluation.pending -= 1;
+      releaseKeptEagerSourceValues(ce);
+      if (evaluation.pending === 0)
+        releaseHostEagerSourceValues(ce, evaluation.epoch);
+    };
+    let result: Promise<Expression>;
+    try {
+      result = ce.withEvaluationContext(options, () =>
+        this._evaluateAsyncValue(options)
+      );
+    } catch (error) {
+      done();
+      throw error;
+    }
+    return result
+      .then((value) => materializeFinalResultAsync(value, carried))
+      .finally(done);
   }
 
   /** The asynchronous numeric read used by N, which has the same hold

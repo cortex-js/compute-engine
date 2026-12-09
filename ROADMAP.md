@@ -200,9 +200,8 @@ point (the first evaluation of the operator).
 ### CE-111. Some lazy operators still run synchronously under `evaluateAsync`
 
 **Status:** ready; capability. Issue #392. Approved 2026-11-01; CE-111.4
-approved 2026-10-31 and 2026-12-08, and waits for user (decision, in its
-bullet). **Witness:** corpus; CE-111.1, .5 are design (keep); rest proposed
-under issue #392.
+approved 2026-10-31 and 2026-12-08. **Witness:** corpus; CE-111.1, .5 are
+design (keep); rest proposed under issue #392.
 
 An operator opts in to the asynchronous route with `evaluatesOperands` ("the
 handler demands and evaluates every held operand and reads nothing else of their
@@ -260,39 +259,32 @@ collection through `runAsync`) already yield and honour an abort signal.
   adds to the count of the evaluation that is current. The same count would let
   the other asynchronous walks over lazy sources (CE-111.4) check their reads
   across an `await`. Documented in the CHANGELOG entry of `07b9f66fa`.
-- **CE-111.4** Waits for user (decision). Under `evaluateAsync()`, the
-  elements of a lazy collection are computed synchronously when they are read,
-  except for most `Map` views read directly with the `materialization` option
-  (the CHANGELOG entry of CE-111.4, stage 1, lists the exceptions), so an
-  operator that has only an `evaluateAsync` handler stays unevaluated in each
-  element. With `AsyncOnly` declared `(number) -> number` with only an
-  `evaluateAsync` handler that returns `x + 5`,
+- **CE-111.4** Under `evaluateAsync()`, the elements of a lazy collection
+  are computed synchronously when they are read, except for the views that
+  share one generator with the asynchronous walk (`Map`, `Filter`,
+  `Tabulate`, read directly, or as the final result; the CHANGELOG entries of
+  CE-111.4 list the exceptions), so an operator that has only an
+  `evaluateAsync` handler stays unevaluated in each element. With `AsyncOnly`
+  declared `(number) -> number` with only an `evaluateAsync` handler that
+  returns `x + 5`,
   `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)), Range(1, 100000)), 2)`,
   read with the `materialization` option, gives
   `["AsyncOnly(1)", "AsyncOnly(2)"]`; it should give `["6", "7"]`. The
   design: each iterator is one generator shared by the synchronous and the
   asynchronous route, the walk of the asynchronous route awaits each callback
   (spec `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`, revision 4).
-  The remaining stages, in the order of its section 9: (2) `Filter`,
-  `Tabulate` (so every lazy `Apply`), T1 (the final result of
-  `evaluateAsync()` without the option), the checks before the element loop,
-  and the result of a function call that returns a `Map`; (3) the other views
-  that apply a callback, one kind at a time (`FlatMap` has an `evaluateAsync`
-  form of its listing, which still reads the source and each inner result with
-  `each()`); (4) the views over sources (`Take`, `Reverse`, `Join`, …); (5)
-  the walk, positional and other readers (`Sum`, `Mean`, `At`, `Length`, …)
-  and the public handlers for host collections; (6) the element memo of the
-  asynchronous walk.
-
-  The decision: whether stage 2 goes on with shared generators. (a) Go on:
-  the shared `Map` generator costs the synchronous route nothing measurable
-  (five cases, −2.4% to +2.0%, spec section 9); each stage still rewrites the
-  synchronous iterators of its views, which every user runs, for a case that
-  only `evaluateAsync()` with an asynchronous-only operator reaches. (b) Stop
-  at stage 1: no more synchronous code changes, and every other view keeps
-  the behavior above. (c) Add a direct synchronous call path next to each
-  generator first: no measurement asks for it, and it brings back two paths
-  per iterator. Recommended: (a).
+  The remaining stages, in the order of its section 9: (3) the other views
+  that apply a callback, one kind at a time (`Scan`, `TakeWhile`,
+  `DropWhile`, `FlatMap` with the `evaluateAsync` form of its listing, which
+  still reads the source and each inner result with `each()`, `Fill`,
+  `ChunkBy`, `Iterate`, `FixedPoint`, the comprehension); (4) the views over
+  sources (`Take`, `Reverse`, `Join`, …), and a `Map` that gives a set;
+  (5) the walk, positional and other readers (`Sum`, `Mean`, `At`,
+  `Length`, …), the asynchronous form of
+  `evaluateStringPreservingCollection()` (a `Filter` over a string), an
+  asynchronous read by position of a `Filter`, so that a `Map` over it read
+  with a head and a tail is listed, and the public handlers for host
+  collections; (6) the element memo of the asynchronous walk.
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare
 
