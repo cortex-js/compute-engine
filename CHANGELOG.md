@@ -50,6 +50,31 @@
 
 ### Behavior Changes
 
+- **`\vec{AB}` is the vector from `A` to `B`, `["OverVector", "A", "B"]`**
+  (CE-305). It was `["OverVector", ["Multiply", "A", "B"]]`, a vector over
+  the product of `A` and `B`. A run of symbols in the argument of `\vec`,
+  `\overrightarrow`, `\overleftarrow` and `\overleftrightarrow` gives one
+  operand for each symbol, as `\widehat{ABC}` gives `["Arc", "A", "B", "C"]`.
+  Only symbols spread: `\vec{2x}` is still
+  `["OverVector", ["Multiply", 2, "x"]]`, and `\vec{x}` is
+  `["OverVector", "x"]`. `["OverVector", ["Multiply", "a", "b"]]` now
+  serializes as `\vec{(ab)}`.
+
+- **Scripts on the left of a base are the new inert operator `Prescript`**
+  (CE-305). `{}^{14}_{6}C` is `["Prescript", "C", 6, 14]` (it was
+  `["Superscript", ["Error", "missing"], 14]`), and `{}_nC_k` is
+  `["Prescript", "C_k", "n", "Nothing"]` (it was the product
+  `["Multiply", "C_k", "_", "n"]`). A missing script is `Nothing`. The base
+  keeps its own scripts: `_p^qx_r^s` is
+  `["Prescript", ["Power", "x_r", "s"], "p", "q"]`. `Prescript` is not
+  evaluated, and serializes as `{{}_{6}^{14}C}`. The scripts start the
+  input or a group, or follow an opening bracket, a separator (`,`, `;`,
+  `&`, `\\`) or `{}`: after an
+  operator they are scripts of the operator (`M\otimes_R N` is unchanged),
+  so write `a+{}_nC_k`. A `_` with no base after its script (`_1 + x`)
+  keeps its reading as the symbol `_`, and after an operand, `{}_n` is
+  still a subscript of that operand (`a{}_nx` is `a_n x`).
+
 - **`ce.declare(…, { extend: true })` refuses an `addSignature` that takes a
   list whole where an overload declares `broadcastable<T>`** (CE-2596). With
   `H` declared `(list<number>) -> number`, the extension

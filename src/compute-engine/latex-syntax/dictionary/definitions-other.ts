@@ -15,6 +15,7 @@ import {
   machineValue,
   isEmptySequence,
   stringValue,
+  symbol,
 } from '../../../math-json/utils.js';
 import {
   MathJsonExpression,
@@ -187,6 +188,70 @@ function serializeGeometryAccent(
     const args = operands(expr);
     return cmd + '{' + args.map((x) => serializer.serialize(x)).join('') + '}';
   };
+}
+
+/** A dictionary entry for an arrow accent over a run of point labels,
+ *  `\vec{AB}` ↔ `["OverVector", "A", "B"]`. As for the geometry accents, a
+ *  juxtaposition of symbols in the argument is spread into the operands;
+ *  only symbols spread, so `\vec{2x}` stays `["OverVector", 2x]` and
+ *  `\vec{x}` is `["OverVector", "x"]`. A single operand that is a product of
+ *  symbols is written in parentheses, `\vec{(ab)}`, so that it reads back as
+ *  one operand. */
+function pointRunCommand(
+  name: MathJsonSymbol,
+  cmd: string
+): LatexDictionary[number] {
+  return {
+    name,
+    latexTrigger: [cmd],
+    parse: (parser: Parser): MathJsonExpression => {
+      const arg = parser.parseGroup();
+      if (arg === null) return [name];
+      if (isSymbolRun(arg, 'InvisibleOperator'))
+        return [name, ...operands(arg)];
+      return [name, arg];
+    },
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const args = operands(expr);
+      if (args.length === 0) return cmd;
+      if (args.length === 1) {
+        const arg = args[0];
+        const body = serializer.serialize(arg);
+        return isSymbolRun(arg, 'InvisibleOperator') ||
+          isSymbolRun(arg, 'Multiply')
+          ? `${cmd}{(${body})}`
+          : `${cmd}{${body}}`;
+      }
+      return `${cmd}{${joinLatex(args.map((x) => serializer.serialize(x)))}}`;
+    },
+  };
+}
+
+/** True if `expr` is a call of `op` with two or more operands, each a
+ *  symbol. */
+function isSymbolRun(expr: MathJsonExpression, op: string): boolean {
+  if (operator(expr) !== op) return false;
+  const args = operands(expr);
+  return args.length > 1 && args.every((x) => symbol(x) !== null);
+}
+
+/** Serialize `Prescript(base, sub, sup)` as `{{}_{sub}^{sup}base}`, with no
+ *  script for a `Nothing` operand. The outer braces make it one operand
+ *  wherever it is written: after an operand, `{}_{p}` is a subscript of that
+ *  operand (`a{}_{p}x` is `a_p·x`), and a superscript after the base would
+ *  belong to the base. */
+function serializePrescript(
+  serializer: Serializer,
+  expr: MathJsonExpression
+): string {
+  const base = operand(expr, 1);
+  const script = (x: MathJsonExpression | null, mark: string): string =>
+    x === null || symbol(x) === 'Nothing'
+      ? ''
+      : `${mark}{${serializer.serialize(x)}}`;
+  const sub = script(operand(expr, 2), '_');
+  const sup = script(operand(expr, 3), '^');
+  return `{{}${sub}${sup}${serializer.wrapShort(base)}}`;
 }
 
 /** Parse a LaTeX "switch" command that sets a math style for everything
@@ -485,15 +550,15 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
   // an expression built as MathJSON.
   { name: 'OverBar', serialize: singleArgSerializer('\\overline') },
   singleArgCommand('UnderBar', '\\underline'),
-  singleArgCommand('OverVector', '\\vec'),
+  pointRunCommand('OverVector', '\\vec'),
   singleArgCommand('OverTilde', '\\tilde'),
   singleArgCommand('OverHat', '\\hat'),
-  singleArgCommand('OverRightArrow', '\\overrightarrow'),
-  singleArgCommand('OverLeftArrow', '\\overleftarrow'),
+  pointRunCommand('OverRightArrow', '\\overrightarrow'),
+  pointRunCommand('OverLeftArrow', '\\overleftarrow'),
   singleArgCommand('OverRightDoubleArrow', '\\Overrightarrow'),
   singleArgCommand('OverLeftHarpoon', '\\overleftharpoon'),
   singleArgCommand('OverRightHarpoon', '\\overrightharpoon'),
-  singleArgCommand('OverLeftRightArrow', '\\overleftrightarrow'),
+  pointRunCommand('OverLeftRightArrow', '\\overleftrightarrow'),
   singleArgCommand('OverBrace', '\\overbrace'),
   singleArgCommand('UnderBrace', '\\underbrace'),
   singleArgCommand('OverLineSegment', '\\overlinesegment'),
@@ -1176,6 +1241,11 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
     parse: parseGeometryAccent('OverParen'),
     serialize: serializeGeometryAccent('\\overparen'),
   },
+
+  // Scripts on the left of a base, `_p^qx` → `Prescript(x, p, q)`. The
+  // parser reads them at the start of a primary (`parsePrescript()` in
+  // `parse.ts`).
+  { name: 'Prescript', serialize: serializePrescript },
 ];
 
 // https://reference.wolfram.com/language/tutorial/TextualInputAndOutput.html

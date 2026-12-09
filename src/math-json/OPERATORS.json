@@ -7912,6 +7912,22 @@
       ]
     },
     {
+      "name": "Prescript",
+      "category": "Core",
+      "arity": "3",
+      "signature": "(T, any, any) -> T where T",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "Scripts on the left of a base (`{}_{n}C_k`, `{}^{14}_{6}C`) — opaque typed head; not evaluated.",
+      "examples": [
+        "Prescript(C, 6, 14)",
+        "Prescript(x, p, Nothing)"
+      ]
+    },
+    {
       "name": "Prime",
       "category": "Core",
       "arity": "optional",

@@ -369,7 +369,7 @@ describe('SYMBOLS', () => {
       expect(parse('\\vec{x}')).toMatchInlineSnapshot(`["OverVector", "x"]`);
       expect(parse('x^\\prime')).toMatchInlineSnapshot(`["Prime", "x"]`);
       expect(parse('\\vec{AB}')).toMatchInlineSnapshot(
-        `["OverVector", ["Multiply", "A", "B"]]`
+        `["OverVector", "A", "B"]`
       );
     });
 

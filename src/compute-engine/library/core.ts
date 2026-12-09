@@ -13858,6 +13858,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       signature: '(any+) -> expression',
       examples: ['OverParen(B, C)'],
     },
+    Prescript: {
+      description:
+        'Scripts on the left of a base (`{}_{n}C_k`, `{}^{14}_{6}C`) — opaque typed head; not evaluated.',
+      // A base with scripts on its left denotes an entity of the kind of the
+      // base, as `Prime` does: `{}_nC_k` on a number is a number.
+      signature: '(T, any, any) -> T where T',
+      parameters: [
+        { description: 'The base.', sample: 'C' },
+        {
+          description: 'The script on the lower left, or `Nothing`.',
+          sample: '6',
+        },
+        {
+          description: 'The script on the upper left, or `Nothing`.',
+          sample: '14',
+        },
+      ],
+      examples: ['Prescript(C, 6, 14)', 'Prescript(x, p, Nothing)'],
+    },
     To: {
       description: 'Action arrow / mapping (`a \\to b`) — opaque typed head.',
       signature: '(any, any) -> nothing',

@@ -35,28 +35,112 @@ describe('SUPSUB', () => {
     );
     expect(ce.parse('x_n_{+1}')).toMatchInlineSnapshot(`x_n_1`);
   });
+  // CE-305: scripts on the left of a base are `Prescript(base, sub, sup)`
   test('Pre-sup, pre-sub', () => {
-    expect(ce.parse('_p^qx')).toMatchInlineSnapshot(
-      `["Multiply", "_", "x", ["Power", "p", "q"]]`
-    ); // @fixme: nope...
-    expect(ce.parse('_p^qx_r^s')).toMatchInlineSnapshot(
-      `["Multiply", "_", ["Power", "p", "q"], ["Power", "x_r", "s"]]`
-    ); // @fixme: nope...
+    expect(ce.parse('_p^qx').json).toEqual(['Prescript', 'x', 'p', 'q']);
+    expect(ce.parse('{}_p^qx').json).toEqual(['Prescript', 'x', 'p', 'q']);
+    expect(ce.parse('{}^{14}_{6}C').json).toEqual(['Prescript', 'C', 6, 14]);
+    expect(ce.parse('{}_nC_k').json).toEqual([
+      'Prescript',
+      'C_k',
+      'n',
+      'Nothing',
+    ]);
+    // The base keeps its own scripts
+    expect(ce.parse('_p^qx_r^s').json).toEqual([
+      'Prescript',
+      ['Power', 'x_r', 's'],
+      'p',
+      'q',
+    ]);
     expect(ce.parse('_{p+1}^{q+1}x_{r+1}^{s+1}')).toMatchInlineSnapshot(`
       [
-        "Multiply",
-        "_",
-        ["Power", ["Add", "p", 1], ["Add", "q", 1]],
-        ["Power", ["Subscript", "x", ["Add", "r", 1]], ["Add", "s", 1]]
+        "Prescript",
+        ["Power", ["Subscript", "x", ["Add", "r", 1]], ["Add", "s", 1]],
+        ["Add", "p", 1],
+        ["Add", "q", 1]
       ]
-    `); // @fixme: nope...
+    `);
+    expect(ce.parse('a+{}_nC_k').json).toEqual([
+      'Add',
+      'a',
+      ['Prescript', 'C_k', 'n', 'Nothing'],
+    ]);
+    expect(ce.parse('-{}_1x').json).toEqual([
+      'Negate',
+      ['Prescript', 'x', 1, 'Nothing'],
+    ]);
+    expect(ce.parse('f(a, _px)').json).toEqual([
+      'f',
+      'a',
+      ['Prescript', 'x', 'p', 'Nothing'],
+    ]);
+    expect(ce.parse('\\{_px, _qy\\}', { form: 'raw' }).json).toEqual([
+      'Set',
+      ['Prescript', 'x', 'p', 'Nothing'],
+      ['Prescript', 'y', 'q', 'Nothing'],
+    ]);
+    expect(
+      ce.parse('\\begin{pmatrix}a & _px\\\\ _qy & b\\end{pmatrix}', {
+        form: 'raw',
+      }).json
+    ).toEqual([
+      'Matrix',
+      [
+        'List',
+        ['List', 'a', ['Prescript', 'x', 'p', 'Nothing']],
+        ['List', ['Prescript', 'y', 'q', 'Nothing'], 'b'],
+      ],
+    ]);
+    // After an operator, a script is a script of the operator, as in TeX
+    expect(ce.parse('M\\otimes_R N', { form: 'raw' }).json).toEqual([
+      'CircleTimes',
+      'M',
+      ['InvisibleOperator', '_', 'R', 'N'],
+    ]);
+    expect(ce.parse('-_1x', { form: 'raw' }).json).toEqual([
+      'InvisibleOperator',
+      ['Negate', '_'],
+      1,
+      'x',
+    ]);
+    // After an operand, `{}` is white space and the scripts belong to the
+    // operand, as `\alpha{}_{01}` is `alpha_1` (`script-order.test.ts`)
     expect(ce.parse('x{}_{p+1}^{q+1}x_{r+1}^{s+1}')).toMatchInlineSnapshot(`
       [
         "Multiply",
         ["Power", ["Subscript", "x", ["Add", "p", 1]], ["Add", "q", 1]],
         ["Power", ["Subscript", "x", ["Add", "r", 1]], ["Add", "s", 1]]
       ]
-    `); // @fixme: nope...
+    `);
+  });
+  test('Pre-sub with no base keeps the symbol `_`', () => {
+    expect(ce.parse('-_1').json).toEqual(['Negate', '_']);
+    expect(ce.parse('_1+x').json).toEqual(['Add', '_', 'x']);
+    expect(ce.parse('(_1)').json).toEqual('_');
+  });
+  test('Prescript round trip', () => {
+    for (const latex of [
+      '_p^qx',
+      '{}^{14}_{6}C',
+      '{}_nC_k',
+      '_p^qx_r^s',
+      '{}_p(a+b)',
+      '2\\cdot{}_nC_k',
+      '({}_nC_k)^2',
+    ]) {
+      const expr = ce.parse(latex);
+      expect(ce.parse(expr.latex).json).toEqual(expr.json);
+    }
+    expect(ce.parse('{}^{14}_{6}C').latex).toBe('{{}_{6}^{14}C}');
+    // A product: juxtaposed, `{}_{p}` would be a subscript of `a`
+    const product = ce.box([
+      'Multiply',
+      'a',
+      ['Prescript', 'x', 'p', 'Nothing'],
+    ]);
+    expect(product.latex).toBe('a{{}_{p}x}');
+    expect(ce.parse(product.latex).json).toEqual(product.json);
   });
   test('Sup/Sub groups', () => {
     expect(ce.parse('(x+1)^{n-1}')).toMatchInlineSnapshot(
@@ -68,25 +152,68 @@ describe('SUPSUB', () => {
     expect(ce.parse('(x+1)^n_0')).toMatchInlineSnapshot(
       `["Power", ["Add", "x", 1], "n_0"]`
     );
-    expect(ce.parse('^p_q{x+1}^n_0')).toMatchInlineSnapshot(`
-      [
-        "Superscript",
-        ["Error", "'missing'", ["LatexString", "^"]],
-        ["Error", "'missing'"]
-      ]
-    `); // @fixme: nope...
-    expect(ce.parse('^{12}_{34}(x+1)^n_0')).toMatchInlineSnapshot(
-      `["Superscript", ["Error", "'missing'", ["LatexString", "^"]], 12]`
-    ); // @fixme: nope...
+    // An unbraced superscript reads `p_q` as one symbol, as in `x^p_q`
+    expect(ce.parse('^p_q{x+1}^n_0').json).toEqual([
+      'Prescript',
+      ['Power', ['Add', 'x', 1], 'n_0'],
+      'Nothing',
+      'p_q',
+    ]);
+    expect(ce.parse('^{12}_{34}(x+1)^n_0').json).toEqual([
+      'Prescript',
+      ['Power', ['Add', 'x', 1], 'n_0'],
+      34,
+      12,
+    ]);
   });
+  // CE-305: a run of symbols under an arrow is a run of point labels
   test('Accents', () => {
     expect(ce.parse('\\vec{x}')).toMatchInlineSnapshot(`["OverVector", "x"]`);
-    expect(ce.parse('\\vec{AB}')).toMatchInlineSnapshot(
-      `["OverVector", ["Multiply", "A", "B"]]`
-    ); // @fixme: nope...
-    expect(ce.parse('\\vec{AB}^{-1}')).toMatchInlineSnapshot(
-      `["Power", ["OverVector", ["Multiply", "A", "B"]], -1]`
+    expect(ce.parse('\\vec{AB}').json).toEqual(['OverVector', 'A', 'B']);
+    expect(ce.parse('\\vec{AB}^{-1}').json).toEqual([
+      'Power',
+      ['OverVector', 'A', 'B'],
+      -1,
+    ]);
+    expect(ce.parse('\\overrightarrow{AB}').json).toEqual([
+      'OverRightArrow',
+      'A',
+      'B',
+    ]);
+    expect(ce.parse('\\overleftarrow{A_1B_1}').json).toEqual([
+      'OverLeftArrow',
+      'A_1',
+      'B_1',
+    ]);
+    expect(ce.parse('\\overleftrightarrow{\\alpha b}').json).toEqual([
+      'OverLeftRightArrow',
+      'alpha',
+      'b',
+    ]);
+    // Only symbols spread
+    expect(ce.parse('\\vec{2x}').json).toEqual([
+      'OverVector',
+      ['Multiply', 2, 'x'],
+    ]);
+  });
+  test('Accents round trip', () => {
+    for (const latex of [
+      '\\vec{AB}',
+      '\\vec{x}',
+      '\\vec{2x}',
+      '\\overleftrightarrow{\\alpha b}',
+      '\\vec{\\mathrm{AB}C}',
+    ]) {
+      const expr = ce.parse(latex);
+      expect(ce.parse(expr.latex).json).toEqual(expr.json);
+    }
+    expect(ce.parse('\\overleftrightarrow{\\alpha b}').latex).toBe(
+      '\\overleftrightarrow{\\alpha b}'
     );
+    // A product of symbols as one operand is written in parentheses
+    const product = ce.box(['OverVector', ['Multiply', 'a', 'b']]);
+    expect(product.latex).toBe('\\vec{(ab)}');
+    expect(ce.parse(product.latex).json).toEqual(product.json);
   });
 });
 

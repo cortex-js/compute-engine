@@ -93,6 +93,7 @@ import {
   numberBeforePercent,
   openingParenthesisBefore,
   operandEnd,
+  prescriptMayStartAt,
   reportLineAmbiguities,
 } from './lenient-ambiguity.js';
 
@@ -7509,6 +7510,72 @@ export class _Parser implements Parser {
   }
 
   /**
+   * Scripts on the left of a base: `_p^qx` is `Prescript(x, p, q)`, and
+   * `{}^{14}_{6}C` is `Prescript(C, 6, 14)` (the `{}` before them is white
+   * space, see `skipSpace()`). A missing script is `Nothing`. There is at
+   * most one subscript and one superscript, in either order. The base is the
+   * next primary with its own scripts and postfix operators: `_p^qx_r^s` is
+   * `Prescript(Power(x_r, s), p, q)`.
+   *
+   * The scripts start the input or a group, or follow an opening bracket, a
+   * separator or an empty group `{}` (`prescriptMayStartAt()`). After an
+   * operator, a script is a script of the operator, as in TeX
+   * (`M\otimes_R N`), and `a+{}_nC_k` is the spelling of a prescript there.
+   * After an operand, a script is a script of that operand
+   * (`parseSupsub()`). When no base follows the scripts (`_1`, `(_1)`,
+   * `_1 + x`), or a script repeats, nothing is read, and the `_` keeps its
+   * reading as the symbol `_`.
+   */
+  private parsePrescript(
+    until?: Readonly<Terminator>
+  ): MathJsonExpression | null {
+    if (this.peek !== '_' && this.peek !== '^') return null;
+    if (!prescriptMayStartAt(this._tokens, this.index)) return null;
+    const start = this.index;
+    const checkpoint = this._diagnosticsCheckpoint();
+    const decline = (): null => {
+      this.index = start;
+      this._rollbackDiagnostics(checkpoint);
+      return null;
+    };
+    let sub: MathJsonExpression | null = null;
+    let sup: MathJsonExpression | null = null;
+    while (this.peek === '_' || this.peek === '^') {
+      const isSub = this.nextToken() === '_';
+      if ((isSub ? sub : sup) !== null) return decline();
+      let script = this.parseGroup();
+      // In non-strict mode, an unbraced script of digits is the whole run,
+      // as after a base (`x_12` is `x_{12}`). A run that starts with `0`
+      // gives only the `0`, as there.
+      if (
+        script === null &&
+        this.options.strict === false &&
+        /^[1-9]$/.test(this.peek)
+      ) {
+        let digits = '';
+        while (/^[0-9]$/.test(this.peek)) digits += this.nextToken();
+        const value = Number(digits);
+        script = Number.isSafeInteger(value) ? value : { num: digits };
+      }
+      script ??= this.parseToken();
+      if (script === null || isEmptySequence(script)) return decline();
+      if (isSub) sub = script;
+      else sup = script;
+      this.skipSpace();
+    }
+    if (this.atBoundary || this.atTerminator(until)) return decline();
+    // A spacing command is not a base: `{}^{x}\,/\,{}_{10}` keeps its
+    // reading
+    const beforeSpacing = this.index;
+    this.skipVisualSpace();
+    if (this.index !== beforeSpacing) return decline();
+    const base = this.parsePrimary(until);
+    if (base === null || isEmptySequence(base) || operator(base) === 'Error')
+      return decline();
+    return ['Prescript', base, sub ?? 'Nothing', sup ?? 'Nothing'];
+  }
+
+  /**
    * <primary> :=
    *  (<number> | <symbol> | <environment> | <matchfix-expr>)
    *    <subsup>* <postfix-operator>*
@@ -7543,6 +7610,9 @@ export class _Parser implements Parser {
 
     // A fraction in the `nice-solidus` style, `{}^{a}\!\!/\!{}_{b}`
     result ??= this.parseNiceSolidus();
+
+    // Scripts on the left of a base, `_p^qx` or `{}^{14}_{6}C`
+    result ??= this.parsePrescript(until);
 
     result ??= this.parseGroup();
 
