@@ -1,5 +1,10 @@
 # Plan: split `base-compiler.ts` and `gpu-target.ts` into modules
 
+**Obsolete.** Steps 1 to 3 and 5 were done on 2026-10-30. Step 4 will not be
+done: `base-compiler.ts` and the compilers that used it were deleted in
+0.194.0 (`e16216680ad989db8c278027e4e9c18e86a9e86f`), when `compile()` moved to
+the pipeline in `src/compute-engine/compilation/ir/`.
+
 Date: 2026-10-30. Written by the session that measured the two files at
 commit `cca0280f4` with uncommitted peer edits present. The user decided on
 2026-10-30: do the split, and an API change is acceptable (the `BaseCompiler`

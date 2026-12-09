@@ -532,7 +532,7 @@ String-specific operators today:
 
 | Area | Operators |
 | --- | --- |
-| Construction / concatenation | `String` (coercing interpolation join), `StringJoin` (strict: non-string operand stays symbolic), `Text` (like `String`, but unwraps `Annotated` — the LaTeX text-mode carrier) |
+| Construction / concatenation | `String` (coercing interpolation join), `StringJoin` (strict: joins a list; an element that cannot be text is an `incompatible-type` error), `Text` (like `String`, but unwraps `Annotated` — the LaTeX text-mode carrier) |
 | Splitting | `StringSplit(s, sep?)` (no `sep`: split on Unicode White_Space runs, dropping empties; with `sep`: JS `split` semantics, empties kept; `sep = ""`: split into grapheme clusters) |
 | Views | `Characters`/`GraphemeClusters`, `UnicodeScalars`, `Utf16`, `Utf8` |
 | Numeric ↔ string | `IntegerString(n, base?)`, `DigitsFrom(s, base?)`, `BaseForm`, `StringFrom(x, format?)` (from `utf-8`/`utf-16`/`unicode-scalars` integer collections; with no `format`, a number or a list of numbers is read as Unicode scalars and any other argument is printed) |
@@ -849,7 +849,7 @@ dictionary), `StringMatchAll`, plus regex overloads of `StringReplace`
   surface without adding capability interpolation doesn't already have.
   Note the semantic difference between the spellings: interpolation
   COERCES each hole via its default string representation, while
-  `StringJoin` is strict (a non-string operand stays symbolic) — both
+  `StringJoin` is strict (an element that cannot be text is an error) — both
   behaviors remain available, and this is a feature, not a conflict.
 - **Collation.** Character `Sort` order in v1 is the scalar-sequence order
   defined in "The `character` value model". Locale-aware collation is
