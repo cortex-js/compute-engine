@@ -5046,10 +5046,13 @@ export function describeError(error: MathJsonExpression): string {
 }
 
 /** Whether `expr` is the cause operand of a cancellation error value: one
- * of the `CancellationCause` spellings (`common/interruptible.ts`). */
+ * of the `CancellationCause` spellings (`common/interruptible.ts`), or
+ * `element-limit`, the cause of a statement over the `elementLimit` of
+ * `executeEpsil()`. */
 function isCancellationCauseOperand(expr: MathJsonExpression | null): boolean {
   const cause = expr === null ? null : stringValue(expr);
   return (
+    cause === 'element-limit' ||
     cause === 'timeout' ||
     cause === 'step-budget' ||
     cause === 'allocation-limit' ||

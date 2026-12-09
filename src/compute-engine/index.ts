@@ -775,6 +775,15 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._epsilStatementRunner`. @internal */
   _epsilStatementRunner: EpsilStatementRunner | undefined = undefined;
 
+  /** See `IComputeEngine._epsilStatementCheck`. @internal */
+  _epsilStatementCheck:
+    | ((
+        statement: Expression,
+        programIndex: number,
+        value: Expression
+      ) => Expression | undefined)
+    | undefined = undefined;
+
   /** Capture the registry's state and return a rollback thunk restoring it.
    *
    * For the Epsil STATIC PRE-PASS, which canonicalizes every top-level

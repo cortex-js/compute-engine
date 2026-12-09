@@ -770,7 +770,11 @@ The two kinds of limit end differently:
   is bounded too, not only one whose single statement runs long. A spent
   **allocation limit** (the `allocationLimit` option: the number of elements
   that the collections made during the run may have in total) ends the
-  program the same way, with the cause `"allocation-limit"`.
+  program the same way, with the cause `"allocation-limit"`, and so does a
+  value of a statement over the **element limit** (the `elementLimit`
+  option: the number of elements of the value of each top-level name that a
+  statement writes, or of the value of a statement that writes no name), with
+  the cause `"element-limit"`.
 - A breached **count-based cap** (`iterationLimit`, `recursionLimit`) is
   per-construct: the next statement gets a fresh allowance, so the program
   continues past it. The statement that breached evaluates to the error value,

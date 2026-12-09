@@ -311,7 +311,11 @@ cancellation model. The option `timeLimitMs` does the same without the span:
 beside `statementTimeLimitMs`, which bounds each statement. The option
 `allocationLimit` bounds the number of elements that the collections made
 during the run may have in total; over it, the run ends the same way, with
-`Error(message, "allocation-limit")`.
+`Error(message, "allocation-limit")`. The option `elementLimit` bounds the
+number of elements of the value of each top-level name that a statement
+writes (or of the value of a statement that writes no name), counted over
+nested lists and tuples; over it, the statement gets
+`Error(message, "element-limit")` and no later statement runs.
 
 A host that runs a program it did not write (an answer check, a tool of an
 assistant) can keep the writes of the run in a scope of its own with the

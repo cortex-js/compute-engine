@@ -1232,6 +1232,24 @@ export interface IComputeEngine {
    * @internal */
   _epsilStatementRunner: EpsilStatementRunner | undefined;
 
+  /** The check of the `elementLimit` option of `executeEpsil()` or
+   * `executeEpsilAsync()`, set for the duration of the evaluation of its
+   * `Program`. `evaluateStatements` and `evaluateStatementsAsync` call it
+   * after each top-level statement whose value is not an error, with the
+   * statement, its index in the `Program` and its value. It returns the
+   * error value of the statement when a value is over the limit: the
+   * statement gets it, and the statements after it do not run. A field of
+   * the engine, for the reason given at `_epsilStatementResultHook`.
+   * `undefined` outside such a run.
+   * @internal */
+  _epsilStatementCheck:
+    | ((
+        statement: Expression,
+        programIndex: number,
+        value: Expression
+      ) => Expression | undefined)
+    | undefined;
+
   /** Absolute time (`Date.now()` epoch ms) beyond which evaluation should
    * not proceed, or `undefined` when no time limit is active. A derived view
    * of `_deadlineFrame` (which adds attribution); prefer passing

@@ -12,6 +12,17 @@
   functions" section of the Epsil guide and the card for AI agents describe
   it. The behavior is unchanged.
 
+- **New option `elementLimit` of `executeEpsil()` and `executeEpsilAsync()`**
+  (CE-2300). After each top-level statement, the run counts the elements of
+  the value of each top-level name that the statement writes, over nested
+  lists and tuples (`[(1, 2), (3, 4)]` has 6 elements). Over the limit, the
+  statement gets the error value `["Error", message, "element-limit"]` and
+  the statements after it do not run. So `let L = [1, 2, 3, 4, 5, 6]`
+  followed by `L = [1]` now stops at the first statement with a limit of 5;
+  a host that checked only the final values let it pass. In the `compile`
+  mode, the check counts the arrays of compiled code with no conversion,
+  and does not make the run slower as an `onStatement` hook does.
+
 ### Behavior Changes
 
 - **`ReplaceAll` reads a variable that holds the expression or the rules**

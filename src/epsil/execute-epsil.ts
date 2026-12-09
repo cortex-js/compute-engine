@@ -236,6 +236,30 @@ export interface ExecuteEpsilOptions {
    * count the collections that it makes. A limit of `Infinity` sets no limit
    * and is accepted in each mode. */
   allocationLimit?: number;
+  /** The number of elements that a value of a top-level statement may
+   * have. After each top-level statement, the run counts the elements of
+   * the value of each top-level name that the statement declares or
+   * assigns (and of each name that a function of the program assigns),
+   * or, for a statement that writes no name, of the value of the
+   * statement. An operand of a list or a tuple is one element, and the
+   * operands of a list or a tuple in it count too: `[(1, 2), (3, 4)]` has
+   * 6 elements. Another collection counts its number of elements (a range,
+   * a set, a dictionary, a string, an array, a lazy collection), and one
+   * with no finite number of elements is over every limit. In the
+   * `compile` and `compile-only` modes, a value that compiled code made is
+   * counted on its JavaScript array, with no conversion.
+   *
+   * Over the limit, the statement has the error value `["Error", message,
+   * "element-limit"]` (reported as a `runtime-error` diagnostic when the
+   * statement is not the last), and the statements after it do not run.
+   * The names that the statement wrote keep their values. So `let L =
+   * [1, 2, 3, 4, 5, 6]` followed by `L = [1]` stops at the first statement
+   * with a limit of 5. A statement whose value is already an error is not
+   * checked. The limit is checked between statements only: it does not
+   * stop a statement that makes a large list, and the size of what a run
+   * makes in total is `allocationLimit`. `NaN`, a negative value or a value
+   * that is not an integer throws an `Error`; `Infinity` sets no limit. */
+  elementLimit?: number;
 }
 
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
@@ -489,6 +513,120 @@ function checkRunOptions(
     throw new Error(
       `executeEpsil: \`allocationLimit\` requires the "interpret" mode, got ${JSON.stringify(mode)}`
     );
+  const elements = options.elementLimit;
+  if (
+    elements !== undefined &&
+    elements !== Infinity &&
+    !(Number.isInteger(elements) && elements >= 0)
+  )
+    throw new Error(
+      `executeEpsil: \`elementLimit\` must be an integer of at least 0, got ${String(elements)}`
+    );
+}
+
+/** The number of elements of `value`, as the `elementLimit` option counts
+ * them, or a number over `limit` as soon as the count passes it. An operand
+ * of a list or a tuple is one element, and the operands of a nested list or
+ * tuple count too; another collection counts its `count`, and one with no
+ * finite count is `Infinity`. */
+function elementCount(value: Expression, limit: number): number {
+  let total = 0;
+  const pending: Expression[] = [value];
+  while (pending.length > 0 && total <= limit) {
+    const e = pending.pop()!;
+    if (isFunction(e, 'List') || isFunction(e, 'Tuple')) {
+      total += e.nops;
+      for (const op of e.ops)
+        if (isFunction(op) || op.isCollection === true) pending.push(op);
+      continue;
+    }
+    if (e.isCollection === true) {
+      const count = e.count;
+      total += typeof count === 'number' ? count : Infinity;
+    }
+  }
+  return total;
+}
+
+/** The number of elements of a value that compiled code made (a number, a
+ * boolean, or an array for a list or a tuple), counted as `elementCount()`
+ * counts the boxed value, or a number over `limit` as soon as the count
+ * passes it. */
+function jsElementCount(value: unknown, limit: number): number {
+  let total = 0;
+  const pending: unknown[] = [value];
+  while (pending.length > 0 && total <= limit) {
+    const v = pending.pop();
+    if (Array.isArray(v)) {
+      total += v.length;
+      for (const item of v) if (Array.isArray(item)) pending.push(item);
+    } else if (ArrayBuffer.isView(v)) {
+      total += (v as unknown as { length: number }).length ?? 0;
+    }
+  }
+  return total;
+}
+
+/** The check of the `elementLimit` option (`ce._epsilStatementCheck`), or
+ * `undefined` when the option sets no limit. `ops` are the statements of the
+ * `Program` of the run, and `order` the index in the source of each. A
+ * statement of another `Program` that a statement evaluates is not
+ * checked. */
+function elementLimitCheck(
+  ce: ComputeEngine,
+  limit: number | undefined,
+  names: StatementNames | undefined,
+  ops: ReadonlyArray<Expression>,
+  order: readonly number[],
+  runner: CompiledStatementRunner | undefined
+): ComputeEngine['_epsilStatementCheck'] {
+  if (limit === undefined || limit === Infinity) return undefined;
+  const refusal = (what: string): Expression =>
+    ce._fn('Error', [
+      ce.string(
+        `${what} has more than ${limit} elements, the element limit of the run`
+      ),
+      ce.string('element-limit'),
+    ]);
+  // The value of `name` as the run holds it: the JavaScript value that a
+  // compiled statement made, else the value of its definition.
+  const valueOf = (name: string): unknown => {
+    const js = runner?.jsOf(name);
+    if (js !== undefined) return js;
+    const definition = ce.lookupDefinition(name);
+    return definition !== undefined && isValueDef(definition)
+      ? definition.value.value
+      : undefined;
+  };
+  // The value of each name that a function body assigns, when it was last
+  // checked: such a name is checked only when its value changed since, so
+  // that a value from before the run (a name of an outer scope) does not
+  // stop a statement that did not write it.
+  const volatile = names?.volatile ?? new Set<string>();
+  const seen = new Map<string, unknown>();
+  for (const name of volatile) seen.set(name, valueOf(name));
+  return (statement, i, value) => {
+    if (ops[i] !== statement || DECLARATION_STATEMENTS.has(statement.operator))
+      return undefined;
+    const written = names?.written[order[i]] ?? [];
+    let writes = false;
+    for (const name of new Set([...written, ...volatile])) {
+      const v = valueOf(name);
+      const own = written.includes(name);
+      if (!own && v === seen.get(name)) continue;
+      if (volatile.has(name)) seen.set(name, v);
+      if (v === undefined) continue;
+      if (own) writes = true;
+      const count =
+        typeof v === 'object' && v !== null && 'isCollection' in v
+          ? elementCount(v as Expression, limit)
+          : jsElementCount(v, limit);
+      if (count > limit) return refusal(`\`${name}\``);
+    }
+    if (!writes && elementCount(value, limit) > limit)
+      return refusal('The value of the statement');
+    return undefined;
+  };
 }
 
 /** The `_withBudget()` limit of the span of a run: its time limit and its
@@ -1725,6 +1863,15 @@ function* executeEpsilSteps(
   let statementStart = globalThis.performance.now();
   const enclosingRunner = ce._epsilStatementRunner;
   ce._epsilStatementRunner = runner;
+  const enclosingCheck = ce._epsilStatementCheck;
+  ce._epsilStatementCheck = elementLimitCheck(
+    ce,
+    options?.elementLimit,
+    names,
+    isFunction(program, 'Program') ? program.ops : [],
+    order,
+    runner
+  );
   // `false` while the run unwinds from an exception or a cancellation: a
   // failure of the flush below then does not replace it.
   let completed = false;
@@ -1739,6 +1886,7 @@ function* executeEpsilSteps(
   } finally {
     ce._epsilStatementTimeLimitMs = savedStatementLimit;
     ce._epsilStatementRunner = enclosingRunner;
+    ce._epsilStatementCheck = enclosingCheck;
     // Each top-level name has its value in the scope of the program after
     // the run, also a run that ends early (a cancelled generator): a value
     // that a compiled statement made is bound now. The deadline of the run
