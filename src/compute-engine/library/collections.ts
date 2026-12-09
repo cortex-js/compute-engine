@@ -18720,11 +18720,32 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         );
       }
 
+      /** The error of a name that a tuple does not have, after the protocol
+       * rungs. The message names the elements that have a name; a tuple
+       * with no named elements has no field (CE-2638). */
+      const tupleFieldError = (names: string): Expression =>
+        property() ??
+        protocolFunctionFieldError(ce, base.type.type, name, base.toString()) ??
+        ce.error(
+          names === ''
+            ? ['unknown-field', name]
+            : ['unknown-field', name, names],
+          base.toString()
+        );
+
       const rt = fieldBearingType(base.type.type);
       if (rt === undefined) return undefined; // unknown operand: stay symbolic
       // A settled non-field-bearing operand: a protocol property if one
-      // answers, else the static defect it has always been.
-      if (rt === 'none')
+      // answers, else the static defect it has always been. A plain tuple
+      // with no named elements is a tuple too, so the type error would say
+      // that a tuple was expected and a tuple was given: it gets the error of
+      // a name that the tuple does not have, also through a type alias. A
+      // value of a nominal type defined as such a tuple keeps the type error,
+      // which names the type.
+      if (rt === 'none') {
+        const t = resolveTypeAlias(base.type.type);
+        if (typeof t === 'object' && t.kind === 'tuple')
+          return tupleFieldError('');
         return (
           property() ??
           ce.typeError(
@@ -18733,6 +18754,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             base
           )
         );
+      }
 
       // A settled OBJECT type whose VALUE is not (yet) a `BoxedObject` — an
       // unresolved symbol, a call that has not been evaluated. Only the
@@ -18786,15 +18808,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (rt.kind === 'tuple') {
         const i = rt.elements.findIndex((x) => x.name === name);
         if (i < 0)
-          return (
-            property() ??
-            protocolFunctionFieldError(
-              ce,
-              base.type.type,
-              name,
-              base.toString()
-            ) ??
-            ce.error(['unknown-field', name], base.toString())
+          return tupleFieldError(
+            rt.elements
+              .flatMap((x) => (x.name === undefined ? [] : [x.name]))
+              .join(', ')
           );
         // A tagged nominal value spreads its tuple payload inline
         // (`["pt", 1, 2]`); a plain `Tuple` value has the same shape.

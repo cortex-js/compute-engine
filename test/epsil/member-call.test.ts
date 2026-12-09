@@ -379,7 +379,7 @@ describe('what the dot does NOT do', () => {
 
   test('a member the receiver does not have is the field error', () => {
     expect(run('c.aera()').value).toContain(
-      'ErrorCode("unknown-field", "aera")'
+      'ErrorCode("unknown-field", "aera", "r")'
     );
   });
 

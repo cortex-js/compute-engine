@@ -431,7 +431,9 @@ A record type lists every field of its values: \`record{a: integer, b: string}\`
 
 A value that can have any keys is a dictionary: declare it \`dictionary<V>\`, and read a key with \`d["b"]\`.
 
-An object, or a value of a declared type, also has a fixed list of fields; the message names them.`,
+An object, or a value of a declared type, also has a fixed list of fields; the message names them.
+
+A tuple has fields only when its elements have names, as in \`tuple<x: real, y: real>\`. A tuple whose elements have no names, such as \`p = (3, 4)\`, has no field: read an element by its position, \`p[1]\`.`,
 
   'dot-call-not-a-protocol-function': `A function that is not a protocol member was called with a dot, as in \`xs.Sort()\`.
 

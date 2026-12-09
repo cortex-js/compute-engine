@@ -116,6 +116,18 @@
 
 ### Behavior Changes
 
+- **A field read on a tuple whose elements have no names is an
+  `unknown-field` error** (CE-2638). `["Field", ["Tuple", 3, 4], "'x'"]`,
+  in Epsil `let p = (3, 4); p.x`, gave the error `incompatible-type` with
+  "expected `dictionary | object | record | tuple`, got
+  `tuple<integer, integer>`", which said that a tuple was expected and a
+  tuple was given. Now it gives `["ErrorCode", "'unknown-field'", "'x'"]`,
+  "`x` is not a field". The `unknown-field` error of a named tuple now has
+  a third operand, the names of its elements, as for an object: with
+  `type P = tuple<x: integer, y: integer>`, `P(3, 4).z` gives
+  `["ErrorCode", "'unknown-field'", "'z'", "'x, y'"]`, "`z` is not a field;
+  the fields are `x`, `y`".
+
 - **A variable of a program or a block has no value until its `let` or
   `const` runs** (CE-1007). These inputs give a different result:
   - a read of a variable whose declaration was refused or did not run is
