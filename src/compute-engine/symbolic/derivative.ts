@@ -38,6 +38,7 @@ import {
   liftIntegrand,
   rebindEscaping,
   isClosedFormCandidate,
+  isTransformerCall,
   reduceClosedFormCall,
   withValueShield,
 } from '../boxed-expression/utils.js';
@@ -5907,6 +5908,9 @@ function differentiateUnknownApplication(
     }
   }
 
+  const transformed = differentiateTransformerCall(expr, v, depth, trace);
+  if (transformed !== null) return transformed;
+
   const closedForm = differentiateClosedForm(expr, v, depth, trace);
   if (closedForm !== null) return closedForm;
 
@@ -5934,6 +5938,36 @@ function differentiateUnknownApplication(
     trace,
     expr
   );
+}
+
+/**
+ * The derivative of `expr`, a call of an expression transformer of the
+ * library (`isTransformerCall()`: `Expand`, `Simplify`, `Factor`, …), as the
+ * derivative of the transformed expression: `D(Expand((x + 1)^2), x)` is the
+ * derivative of `x² + 2x + 1`. The call is evaluated with `v` shielded, so
+ * `v` stays symbolic, as `Integrate` and `Limit` do with such an operand.
+ *
+ * Returns `null` when `expr` is not such a call, or when its evaluation keeps
+ * the operator: the caller continues with its other rules.
+ */
+function differentiateTransformerCall(
+  expr: Expression & FunctionInterface,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  if (!isTransformerCall(expr)) return null;
+  const transformed = withValueShield(expr.engine, [v], () => expr.evaluate());
+  if (transformed.operator === expr.operator) return null;
+  // An `Abs` that the transformer adds is not differentiated, for the reason
+  // `differentiateClosedForm()` gives: `Simplify(√(x²))` is `|x|` and the
+  // derivative rule of `Abs` takes `x` as real.
+  if (containsOperator(transformed, 'Abs') && !containsOperator(expr, 'Abs'))
+    return null;
+  recordD(trace, expr, v, 'derivative.rewrite', () =>
+    dPlaceholder(transformed, v)
+  );
+  return differentiate(transformed, v, depth + 1, trace);
 }
 
 /**

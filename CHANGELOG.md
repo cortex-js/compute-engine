@@ -25,6 +25,13 @@
 
 ### Resolved Issues
 
+- **The derivative of a call of `Expand`, `Simplify`, `Factor` or another
+  expression transformer is computed** (CE-1640). `D` differentiates the
+  transformed expression: `["D", ["Expand", ["Power", ["Add", "x", 1], 2]],
+  "x"]` was returned unevaluated and is now `2x + 2`. The variable of
+  differentiation stays a symbol when it has a value, as in `Integrate` and
+  `Limit`.
+
 - **A loop that writes the elements of a variable that holds a long range no
   longer ends with the error "Maximum call stack size exceeded"** (CE-1832).
   With `let xs: list<integer> = 1..20000`, the loop
