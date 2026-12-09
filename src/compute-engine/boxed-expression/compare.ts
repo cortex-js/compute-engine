@@ -45,7 +45,11 @@ import {
 } from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
-import { sampledDifference, stochasticEqual } from './stochastic-equal.js';
+import {
+  sampledDifference,
+  stochasticEqual,
+  stochasticEqualInDomain,
+} from './stochastic-equal.js';
 import {
   isComparableKindValue,
   isKindValuePair,
@@ -1381,8 +1385,26 @@ function eqImpl(
     // *agreement* suggests an identity, which holds under any constraints —
     // the pragmatic `true` is kept. (Decision D9, FINDINGS-TRACKER.md; makes
     // free-variable answers uniform with `x.isEqual(2)` → undefined.)
+    //
+    // A disagreement can be outside the domain that the types and the
+    // assumptions give the free variables: with `x > 0`, `√(x²)` and `x`
+    // differ only at a negative `x`. When each free variable is known to be
+    // non-negative, the pair is sampled again in that domain, and agreement
+    // there is the same pragmatic `true` (CE-2400). No symbolic proof is
+    // tried instead: some rules of `simplify()` hold only for a value that is
+    // not negative (`ln(u³) → 3 ln(u)`), and apply to any `u` that is not
+    // provably negative (`docs/SIMPLIFY.md`), so with `x > 0` they would
+    // prove `ln((x−1)³) ≡ 3 ln(x−1)`, which is false at `x = 1/2`.
     const sampled = stochasticEqual(a, b);
-    if (sampled !== undefined) return sampled === false ? undefined : sampled;
+    if (sampled === true) return true;
+    if (sampled === false)
+      return stochasticEqualInDomain(
+        a,
+        b,
+        [...contextAssumptions(a.engine)].map(([fact]) => fact)
+      ) === true
+        ? true
+        : undefined;
 
     // Sampling was uninformative (no compilable/finite sample points — e.g.
     // non-numeric subexpressions or poles everywhere): fall back to the

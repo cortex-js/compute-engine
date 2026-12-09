@@ -27,6 +27,22 @@
 
 ### Improvements
 
+- **`isIdenticallyEqual()`, `checkIdentity()` and `\equiv` use the domain of
+  the free variables when each one is known to be non-negative** (CE-2400).
+  After `ce.assume(ce.parse('x > 0'))`, `\sqrt{x^2}` against `x` and `|x|`
+  against `x` are `true` (`'identical'`), and, with `y > 0` too, so is
+  `\ln(xy)` against `\ln x + \ln y`. They were `undefined`, because the two
+  sides differ at a negative `x`. A type such as `real<0..>` is a domain
+  too. When the two sides differ at a sample point, they are sampled again
+  at non-negative points that are in the type of each variable and at which
+  each assumption about the variables is `True`; agreement at 20 or more of
+  these points gives a `true` of the same strength as the sampling on the
+  whole line. A domain that is not known to be non-negative (`x \ne 0`,
+  `x > -1`, `x > y`) stays `undefined`. The random points are in [0, 1000],
+  so a domain that holds few of them (`real<0..2>`, `0 < x < 1`, `x > 2000`)
+  stays `undefined` too. With `x > 0`, `\ln((x-1)^3)` against `3\ln(x-1)`
+  stays `undefined`: the two differ at `x = 1/2`.
+
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
   function are now a documented contract.** In
   `hold function plot(...args) { Draw(args) }`, a `Draw` declared

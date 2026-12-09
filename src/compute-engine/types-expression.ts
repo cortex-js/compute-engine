@@ -3126,6 +3126,18 @@ export interface Expression {
    * ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
    * makes a complete decision procedure impossible).
    *
+   * When each free variable is known to be non-negative, by an assumption
+   * (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
+   * identity is on that domain: two expressions that differ at a sample
+   * point are sampled again at non-negative points that are in the type of
+   * each variable and at which each assumption about the variables is
+   * `True`. With `x > 0`, `√(x²)` and `x` are `true`, and `ln((x−1)³)` and
+   * `3 ln(x−1)`, which differ at `x = 1/2`, are `undefined`. Another domain
+   * (`x ≠ 0`, `x > −1`, `x > y`) is not used. A `true` needs agreement at
+   * 20 or more points of the domain, and the random points are in
+   * [0, 1000]: a domain that holds few of them (`real<0..2>`, `0 < x < 1`,
+   * `x > 2000`) gives `undefined`.
+   *
    * This is the API counterpart of the `IdenticallyEqual` operator (`\equiv`
    * in LaTeX).
    *

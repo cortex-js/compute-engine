@@ -72,9 +72,10 @@ describe('CHECK IDENTITY', () => {
     expect(point(ce.parse('(-1)^{n}').checkIdentity(1))).toEqual({ n: -1 });
 
     ce.declare('r', 'real<0..>');
-    // Equal for each r ≥ 0, different for r < 0
+    // Equal for each r ≥ 0, different for r < 0: identical on the domain
+    // (CE-2400)
     expect(ce.parse('\\sqrt{r^2}').checkIdentity(ce.parse('r'))).toEqual({
-      result: 'undecided',
+      result: 'identical',
     });
     const at = point(ce.parse('\\sqrt{r^2}').checkIdentity(ce.parse('-r')))!;
     expect(at.r).toBeGreaterThan(0);
@@ -95,6 +96,120 @@ describe('CHECK IDENTITY', () => {
     } finally {
       ce.popScope();
     }
+  });
+
+  // CE-2400: when each free variable is known to be non-negative, a pair
+  // that differs only outside the domain is identical on the domain
+  describe('the domain of the free variables', () => {
+    const identity = (
+      declare: (ce: ComputeEngine) => void,
+      a: string,
+      b: string
+    ) => {
+      const ce = new ComputeEngine();
+      ce.pushScope();
+      try {
+        declare(ce);
+        return {
+          identical: ce.parse(a).isIdenticallyEqual(ce.parse(b)),
+          check: ce.parse(a).checkIdentity(ce.parse(b)).result,
+        };
+      } finally {
+        ce.popScope();
+      }
+    };
+    const positive = (ce: ComputeEngine) => {
+      ce.declare('x', 'real');
+      ce.declare('y', 'real');
+      ce.assume(ce.parse('x > 0'));
+      ce.assume(ce.parse('y > 0'));
+    };
+
+    test.each([
+      ['\\sqrt{x^2}', 'x'],
+      ['|x|', 'x'],
+      ['\\ln(xy)', '\\ln x+\\ln y'],
+      ['\\ln(x^3)', '3\\ln x'],
+      ['\\sqrt{x^2}+1', 'x+1'],
+    ])('with x > 0 and y > 0, %s is identical to %s', (a, b) => {
+      expect(identity(positive, a, b)).toEqual({
+        identical: true,
+        check: 'identical',
+      });
+    });
+
+    test.each([
+      // Different at each positive x
+      ['\\sqrt{x^2}', '-x'],
+      // Different at x = 1/2, which is in the domain
+      ['\\ln((x-1)^3)', '3\\ln(x-1)'],
+      // Different at x = 3π/2
+      ['\\ln(\\sin(x)^3)', '3\\ln(\\sin x)'],
+    ])('with x > 0, %s is not identical to %s', (a, b) => {
+      expect(identity(positive, a, b)).toEqual({
+        identical: undefined,
+        check: 'undecided',
+      });
+    });
+
+    // A domain that is not known to be non-negative is not sampled: the
+    // pair stays undecided, as with no assumption
+    test.each([
+      ['x \\ne 0', (ce: ComputeEngine) => ce.assume(ce.parse('x \\ne 0'))],
+      ['x > -1', (ce: ComputeEngine) => ce.assume(ce.parse('x > -1'))],
+      ['x > -0.4', (ce: ComputeEngine) => ce.assume(ce.parse('x > -0.4'))],
+      [
+        '-0.5 < x < 0.5',
+        (ce: ComputeEngine) => {
+          ce.assume(ce.parse('x > -0.5'));
+          ce.assume(ce.parse('x < 0.5'));
+        },
+      ],
+      ['x > y', (ce: ComputeEngine) => ce.assume(ce.parse('x > y'))],
+      [
+        'x: real<-0.4..>',
+        (ce: ComputeEngine) => ce.declare('x', 'real<-0.4..>'),
+      ],
+    ])('with %s, ln(x^3) and sqrt(x^2) are not identical', (_, declare) => {
+      expect(
+        identity(declare, '\\ln(x^3)', '3\\ln x').identical
+      ).toBeUndefined();
+      expect(identity(declare, '\\sqrt{x^2}', 'x').identical).toBeUndefined();
+    });
+
+    test('an assumption that names another variable leaves no point', () => {
+      const declare = (ce: ComputeEngine) => {
+        ce.assume(ce.parse('x > 0'));
+        ce.assume(ce.parse('x > y'));
+      };
+      expect(identity(declare, '\\sqrt{x^2}', 'x').identical).toBeUndefined();
+    });
+
+    test('an integer variable gets integer points', () => {
+      const integer = (ce: ComputeEngine) => ce.declare('n', 'integer');
+      expect(
+        identity(integer, '\\ln(n^3)', '3\\ln n').identical
+      ).toBeUndefined();
+      const natural = (ce: ComputeEngine) => {
+        ce.declare('n', 'integer');
+        ce.assume(ce.parse('n \\ge 0'));
+      };
+      expect(identity(natural, '\\sqrt{n^2}', 'n').identical).toBe(true);
+    });
+
+    test('a bounded domain has too few points for an identity', () => {
+      const bounded = (ce: ComputeEngine) => ce.declare('r', 'real<0..2>');
+      // Equal at r = 0, 1/2 and 1, different at r = 2
+      expect(
+        identity(bounded, 'r', 'r + r(r-1/2)(r-1)').identical
+      ).toBeUndefined();
+      expect(identity(bounded, '\\sqrt{r^2}', 'r').identical).toBeUndefined();
+      const unit = (ce: ComputeEngine) => {
+        ce.assume(ce.parse('x > 0'));
+        ce.assume(ce.parse('x < 1'));
+      };
+      expect(identity(unit, 'x', '2x^2').identical).toBeUndefined();
+    });
   });
 
   test('a random draw gives no point', () => {

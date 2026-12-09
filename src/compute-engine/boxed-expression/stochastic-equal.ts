@@ -34,8 +34,25 @@ const RANDOM_RANGE = 1000;
 // the compiled (machine-float) values is checked again at engine precision.
 // See `testPoint` in `stochasticEqual`.
 const MAX_PRECISE_RECHECKS = 3;
+// The minimum number of informative points for a `true` in a domain (see
+// `stochasticEqualInDomain`). The points of a domain are the points of the
+// whole line that the domain accepts, with random values in [0, 1000]: a
+// domain that holds few of them (`real<0..2>`, `0 < x < 1`, `x > 2000`)
+// accepts few points, and agreement at two or three points is not an
+// identity. A domain `x > 0` or `x ≥ 0` accepts each random point.
+const MIN_DOMAIN_POINTS = 20;
 
 type ComplexValue = { re: number; im: number };
+
+/**
+ * A domain of the free variables in which `stochasticEqual()` samples: each
+ * variable is non-negative, a variable in `integers` gets integer values, and
+ * a point is used only when `accept` is `true` for it.
+ */
+type SampleDomain = {
+  integers: ReadonlySet<string>;
+  accept: (vars: Record<string, number>) => boolean;
+};
 
 /**
  * Stochastic equality check: evaluate both expressions at random sample points
@@ -43,10 +60,15 @@ type ComplexValue = { re: number; im: number };
  * agree at all informative points, `false` if they disagree, or `undefined`
  * if no informative points were found or a disagreement could not be
  * confirmed at engine precision.
+ *
+ * With a `domain`, the sample points are the absolute values of the usual
+ * points, a point that `domain` does not accept is skipped, and `true` needs
+ * at least `MIN_DOMAIN_POINTS` informative points.
  */
 export function stochasticEqual(
   a: Expression,
-  b: Expression
+  b: Expression,
+  domain?: SampleDomain
 ): boolean | undefined {
   const tolerance = a.engine.tolerance;
   const { evalA, evalB, doEvalA, doEvalB, subsEval } = sampleEvaluators(a, b);
@@ -118,14 +140,120 @@ export function stochasticEqual(
     return undefined;
   };
 
-  for (const vars of samplePoints(a, b)) {
+  for (const vars of samplePoints(
+    a,
+    b,
+    domain?.integers,
+    domain !== undefined
+  )) {
+    if (domain !== undefined && !domain.accept(vars)) continue;
     const result = testPoint(vars);
     if (result === false) return false;
     if (result === 'unconfirmed') return undefined;
   }
 
   if (informativeCount === 0) return undefined;
+  if (domain !== undefined && informativeCount < MIN_DOMAIN_POINTS)
+    return undefined;
   return true;
+}
+
+/**
+ * `stochasticEqual()` in the domain of the free variables of `a` and `b`
+ * that their types and the assumptions `facts` give, when each variable is
+ * known to be non-negative (`x > 0`, `real<0..>`). Otherwise, and when a
+ * free variable is not a symbol of the trees, `undefined`.
+ *
+ * A point is used only when its value of each variable is in the type of
+ * each symbol of that name (see `sampledDifference()`), and when each fact
+ * that names a free variable evaluates to `True` at the point. A fact that
+ * names another variable (`x > y`, with `y` not free in `a` or `b`) is
+ * never `True` at a point, so it leaves no point.
+ *
+ * The domain is used only when it is non-negative, because the sample
+ * points are then the absolute values of the usual points: a domain with a
+ * small negative part (`x > -0.4`) would get no point there. The random
+ * points are in [0, 1000]: a domain that holds few of them (`real<0..2>`,
+ * `0 < x < 1`, `x > 2000`) accepts too few points for a `true`
+ * (`MIN_DOMAIN_POINTS`), and its pairs stay `undefined`.
+ */
+export function stochasticEqualInDomain(
+  a: Expression,
+  b: Expression,
+  facts: Iterable<Expression>
+): boolean | undefined {
+  const ce = a.engine;
+  const symbols = symbolsOfTrees(a, b);
+  const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
+  if (unknowns.length === 0) return undefined;
+  if (unknowns.some((u) => !symbols.has(u))) return undefined;
+  if (
+    !unknowns.every((u) =>
+      symbols.get(u)!.every((node) => node.isNonNegative === true)
+    )
+  )
+    return undefined;
+
+  const free = new Set(unknowns);
+  const domainFacts = [...facts].filter((fact) =>
+    fact.unknowns.some((u) => free.has(u))
+  );
+  const integers = new Set(
+    unknowns.filter((u) =>
+      symbols.get(u)!.some((node) => node.type.matches('integer'))
+    )
+  );
+  const accept = (vars: Record<string, number>) =>
+    inTypes(ce, unknowns, symbols, vars) &&
+    domainFacts.every((fact) => {
+      try {
+        const value = fact.subs(vars).evaluate();
+        return isSymbol(value) && value.symbol === 'True';
+      } catch (e) {
+        // A deadline expiry must unwind. Any other error skips the point.
+        if (e instanceof CancellationError) throw e;
+        return false;
+      }
+    });
+
+  return stochasticEqual(a, b, { integers, accept });
+}
+
+/**
+ * The symbols of each name in the trees of `a` and `b`. A bound variable
+ * (the index of a `Sum`) can have the name of a free variable and another
+ * type, and the walk does not tell the two apart: a reader asks each symbol
+ * of a name. This can skip a point that is in the domain, never accept one
+ * that is not.
+ */
+function symbolsOfTrees(
+  a: Expression,
+  b: Expression
+): Map<string, Expression[]> {
+  const symbols = new Map<string, Expression[]>();
+  const visit = (node: Expression) => {
+    if (isSymbol(node)) {
+      const list = symbols.get(node.symbol);
+      if (list === undefined) symbols.set(node.symbol, [node]);
+      else list.push(node);
+    } else if (isFunction(node)) node.ops.forEach(visit);
+  };
+  visit(a);
+  visit(b);
+  return symbols;
+}
+
+/** Whether the value of each variable is in the type of each of its symbols. */
+function inTypes(
+  ce: Expression['engine'],
+  unknowns: readonly string[],
+  symbols: Map<string, Expression[]>,
+  vars: Record<string, number>
+): boolean {
+  return unknowns.every((u) => {
+    const value = ce.number(vars[u]).type;
+    return symbols.get(u)!.every((node) => value.matches(node.type));
+  });
 }
 
 /**
@@ -149,35 +277,21 @@ export function sampledDifference(
   const tolerance = ce.tolerance;
   const { evalA, evalB, doEvalA, doEvalB, subsEval } = sampleEvaluators(a, b);
 
-  // The types of the symbols of each name in the trees. A bound variable
-  // (the index of a `Sum`) can have the name of a free variable and another
-  // type, and the walk does not tell the two apart: the value of a variable
-  // must be in the type of each symbol of its name. This can skip a point
-  // that is in the domain, never accept one that is not.
-  const types = new Map<string, Expression['type'][]>();
-  const visit = (node: Expression) => {
-    if (isSymbol(node)) {
-      const list = types.get(node.symbol);
-      if (list === undefined) types.set(node.symbol, [node.type]);
-      else list.push(node.type);
-    } else if (isFunction(node)) node.ops.forEach(visit);
-  };
-  visit(a);
-  visit(b);
-
+  // The value of a variable must be in the type of each symbol of its name
+  // (`symbolsOfTrees()`).
+  const symbols = symbolsOfTrees(a, b);
   const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
   // A variable that is not a symbol of the trees (a variable of a function
   // literal or of a definition that the expression calls) has no type to
   // check, and its domain is not known: no point is a witness.
-  if (unknowns.some((u) => !types.has(u))) return undefined;
+  if (unknowns.some((u) => !symbols.has(u))) return undefined;
   const integers = new Set(
-    unknowns.filter((u) => types.get(u)!.some((t) => t.matches('integer')))
+    unknowns.filter((u) =>
+      symbols.get(u)!.some((node) => node.type.matches('integer'))
+    )
   );
   const inDomain = (vars: Record<string, number>) =>
-    unknowns.every((u) => {
-      const value = ce.number(vars[u]).type;
-      return types.get(u)!.every((t) => value.matches(t));
-    });
+    inTypes(ce, unknowns, symbols, vars);
 
   // Values that are finite in both components and differ in one of them by
   // much more than the tolerance (its square root), so that a rounding error
@@ -217,17 +331,22 @@ export function sampledDifference(
  * The sample points of the free variables of `a` and `b`: the well-known
  * points (one value for all the variables), then random points (one value
  * for each variable). A variable in `integers` gets the nearest integer of
- * each random value.
+ * each random value. With `nonNegative`, each value is the absolute value of
+ * the usual one, and a well-known point is not repeated.
  */
 function* samplePoints(
   a: Expression,
   b: Expression,
-  integers?: ReadonlySet<string>
+  integers?: ReadonlySet<string>,
+  nonNegative = false
 ): Generator<Record<string, number>> {
   const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
 
   // Test well-known points (same value for all unknowns)
-  for (const v of WELL_KNOWN_POINTS) {
+  const wellKnown = nonNegative
+    ? [...new Set(WELL_KNOWN_POINTS.map(Math.abs))]
+    : WELL_KNOWN_POINTS;
+  for (const v of wellKnown) {
     const vars: Record<string, number> = {};
     for (const u of unknowns) vars[u] = v;
     yield vars;
@@ -247,7 +366,8 @@ function* samplePoints(
   for (let i = 0; i < NUM_RANDOM; i++) {
     const vars: Record<string, number> = {};
     for (const u of unknowns) {
-      const v = (draw() - 0.5) * 2 * RANDOM_RANGE;
+      let v = (draw() - 0.5) * 2 * RANDOM_RANGE;
+      if (nonNegative) v = Math.abs(v);
       vars[u] = integers?.has(u) ? Math.round(v) : v;
     }
     yield vars;
