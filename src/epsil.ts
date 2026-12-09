@@ -58,6 +58,8 @@ export type {
   EpsilCompletionItem,
   EpsilCompletions,
 } from './epsil/completion.js';
+export { epsilInlayHints } from './epsil/inlay-hints.js';
+export type { EpsilInlayHint } from './epsil/inlay-hints.js';
 export { epsilSignatureHelp } from './epsil/signature-help.js';
 export type {
   EpsilSignature,

@@ -5,6 +5,7 @@ import {
   DiagnosticSeverity,
   DidChangeConfigurationNotification,
   DocumentHighlightKind,
+  InlayHintKind,
   InsertTextFormat,
   LSPErrorCodes,
   MarkupKind,
@@ -15,11 +16,13 @@ import {
   TextDocumentSyncKind,
   type CodeAction,
   type CompletionItem,
+  type CompletionList,
   type Diagnostic,
   type DocumentHighlight,
   type DocumentSymbol,
   type InitializeParams,
   type InitializeResult,
+  type InlayHint,
   type Location,
   type Range,
   type SignatureHelp,
@@ -80,6 +83,7 @@ import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations.js';
 import { HARD_RESERVED_WORDS } from '../../src/epsil/reserved-words.js';
 import type { ParsingDiagnostic } from '../../src/epsil/diagnostics.js';
 import { tokenize } from '../../src/epsil/lexer.js';
+import { epsilInlayHints } from '../../src/epsil/inlay-hints.js';
 import type { Token } from '../../src/epsil/tokens.js';
 
 /** Idle time before a modified document is re-checked. */
@@ -197,6 +201,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       completionProvider: {},
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       documentFormattingProvider: true,
+      inlayHintProvider: true,
     },
   };
 });
@@ -297,7 +302,32 @@ const COMPLETION_KINDS: Record<
   'library-constant': CompletionItemKind.Constant,
   'keyword': CompletionItemKind.Keyword,
   'value': CompletionItemKind.Value,
+  'latex-command': CompletionItemKind.Keyword,
 };
+
+// The types of the declarations that write none (`let a = 5` shows `: number`
+// after `a`), from `epsilInlayHints()`. A double-click on a hint writes it
+// as the type annotation.
+connection.languages.inlayHint.on(({ textDocument, range }): InlayHint[] => {
+  const document = documents.get(textDocument.uri);
+  if (document === undefined) return [];
+  hoverEngine ??= new ComputeEngine();
+  const start = document.offsetAt(range.start);
+  const end = document.offsetAt(range.end);
+  return epsilInlayHints(hoverEngine, document.getText())
+    .filter((hint) => start <= hint.offset && hint.offset <= end)
+    .map((hint) => {
+      const position = document.positionAt(hint.offset);
+      return {
+        position,
+        label: `: ${hint.type}`,
+        kind: InlayHintKind.Type,
+        textEdits: [
+          { range: { start: position, end: position }, newText: `: ${hint.type}` },
+        ],
+      };
+    });
+});
 
 // The items come from `epsilCompletions()`, the function Tycho's editor
 // calls too. Its `range` becomes each item's text edit, so that the client
@@ -313,9 +343,9 @@ const COMPLETION_KINDS: Record<
 // typed after it no longer matches that `filterText`, and the client drops
 // the item until it asks again. A fix-it with no such edit, or with
 // overlapping edits, is not sent.
-connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
+connection.onCompletion(({ textDocument, position }): CompletionList => {
   const document = documents.get(textDocument.uri);
-  if (document === undefined) return [];
+  if (document === undefined) return { isIncomplete: false, items: [] };
   hoverEngine ??= new ComputeEngine();
   const text = document.getText();
   const offset = document.offsetAt(position);
@@ -335,7 +365,12 @@ connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
     },
     newText,
   });
-  return result.items.flatMap((item, index): CompletionItem[] => {
+  // The list is incomplete: the client asks again at each character typed.
+  // A word of three characters or more also finds library names by a term
+  // of their description (`adj` gives `conjugateTranspose`), which the list
+  // of a shorter word does not hold, so filtering that list on the client
+  // would never show them.
+  const items = result.items.flatMap((item, index): CompletionItem[] => {
     const common = {
       label: item.label,
       kind: COMPLETION_KINDS[item.kind],
@@ -344,6 +379,11 @@ connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
         ? {}
         : { documentation: item.documentation }),
       sortText: String(index).padStart(5, '0'),
+      // A library name found by what it does (`adj` gives
+      // `conjugateTranspose`) is kept by the client by the term it matched.
+      ...(item.matchedTerm === undefined
+        ? {}
+        : { filterText: item.matchedTerm }),
     };
     if (item.edits !== undefined) {
       const main = item.edits.find(
@@ -381,6 +421,7 @@ connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
       },
     ];
   });
+  return { isIncomplete: true, items };
 });
 
 // The signatures come from `epsilSignatureHelp()`, the function Tycho's

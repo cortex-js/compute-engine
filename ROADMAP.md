@@ -1341,31 +1341,6 @@ place, a conformance lives on the record of its owner, and the repair code
 goes. Steps: spec, section 9. A prototype of an earlier form measured the test
 changes and the cost (spec, section 8).
 
-### CE-1664. Epsil editor completion: fewer names where few fit, better matching, richer insertion
-
-**Status:** ready (approved 2026-11-21); capability, L. Sub-items in priority
-order; CE-1664.11 last. Builds on CE-1661 (the `fit` field, the types of
-unannotated names, functions judged by signature) and CE-1663 (members after
-`.`). File: `src/epsil/completion.ts`; tests in
-`test/epsil/editor/completion.test.ts`. **Witness:** plausible;
-`epsilCompletions` lists all of about 600 names at each position below, where
-the context allows a few.
-
-`epsilCompletions` knows an expected type at a call argument and at a declared
-value; at the positions below it has none, and the menu lists every name of the
-program and the library.
-
-- **CE-1664.8** A function found by what it does: match the library description
-  and keywords (`adjoint`, `rref`, `norm`), ranked below the name matches.
-- **CE-1664.9** Order among the names that fit: common functions first (`sqrt`,
-  `sin`, `plot`, `map`), from counts of the names in Tycho's documents;
-  alphabetical today.
-- **CE-1664.10** Inferred types shown inline (`const another = 5  : integer`), a
-  new query for the host, from the same inference as CE-1661.
-- **CE-1664.11** LaTeX commands inside a `$…$` island (`$\fr` gives `\frac`),
-  from MathLive's command list. Lowest priority: the interactive math editor
-  covers LaTeX input.
-
 ### CE-2178. Epsil imports from a file, and the export of types
 
 **Status:** waits for user (design); capability, L. The feature and its stages

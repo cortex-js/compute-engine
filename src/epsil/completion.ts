@@ -16,7 +16,10 @@ import type {
 import type { ImportResolver, Scope } from '../compute-engine/global-types.js';
 import { isOptionalField } from '../common/type/types.js';
 import { isEffectSubset } from '../common/type/effects.js';
-import { substituteTypeVariables } from '../common/type/instantiate.js';
+import {
+  hasFreeTypeVariables,
+  substituteTypeVariables,
+} from '../common/type/instantiate.js';
 import { conditionalTargetInstance } from '../common/type/conditional-conformance.js';
 import { parseType, type ParseTypeOptions } from '../common/type/parse.js';
 import { PRIMITIVE_TYPES } from '../common/type/primitive.js';
@@ -61,6 +64,7 @@ import {
   importedDefinition,
 } from './describe-name.js';
 import { epsilExamples } from './example-spelling.js';
+import { LIBRARY_NAME_COUNTS } from './library-name-counts.js';
 import {
   definitionDocs,
   mergeParameterDocs,
@@ -122,7 +126,8 @@ export type EpsilCompletionItem = {
     | 'library-function'
     | 'library-constant'
     | 'keyword'
-    | 'value';
+    | 'value'
+    | 'latex-command';
   /** The text inserted over the `range` of the completions, when it differs
    * from `label`. A fix-it has `edits` instead. */
   insertText?: string;
@@ -187,6 +192,13 @@ export type EpsilCompletionItem = {
    * `identityMatrix` at `[[0, 2], [8, 9]]`). Absent for a prefix match:
    * the first `range[1] - range[0]` characters of `label` matched. */
   matchRanges?: readonly [start: number, end: number][];
+  /** For a library name found by what it does (`adj` gives
+   * `conjugateTranspose`, whose description says "adjoint"): the keyword
+   * of its definition, or the word of the first paragraph of its
+   * description, that starts with the typed word. An editor that filters
+   * the items by their label itself filters this item by `matchedTerm`
+   * instead. */
+  matchedTerm?: string;
 };
 
 /** The completions at an offset of an Epsil source. */
@@ -206,11 +218,30 @@ export type EpsilCompletions = {
    * (`idM` gives `identityMatrix`, `invH` gives `inverseHaversine`: each
    * character continues a hump or starts a later one). A label that holds
    * the characters of the word in order, with a run that starts inside a
-   * hump, does not match (`fte` does not give `filter`). Within each of the
-   * two, the items are sorted by
+   * hump, does not match (`fte` does not give `filter`). Then, for a word
+   * of three characters or more, the library names found by what they do
+   * (`matchedTerm`): first those with a keyword that starts with the word
+   * (`antid` gives `integrate`), then those with a word of the first
+   * paragraph of the description that does (`adjoint` gives
+   * `conjugateTranspose` and `adjugateMatrix`). A word of the description
+   * that is in more than 20 of the library's descriptions (`return`,
+   * `matrix`) is not a search term, and a typed word that starts such a
+   * word (`ret`, `the`) searches the keywords only. Within each group, the items are sorted by
    * `rank`, then the names that may fit before those that cannot (`fit`),
-   * then locals before globals, then label. */
+   * then locals before globals, then the library names that Tycho's
+   * notebooks use most (`print`, `map`, `length`) before the others, then
+   * label. */
   items: EpsilCompletionItem[];
+};
+
+/** An item while the items are collected: `tier` sorts the items of one
+ * rank (locals before globals); `terms` are the search terms of a library
+ * name (`LibraryEntry.terms`) and `uses` the count of the name in Tycho's
+ * notebooks (`LIBRARY_NAME_COUNTS`). */
+type Candidate = EpsilCompletionItem & {
+  tier: number;
+  terms?: SearchTerms;
+  uses?: number;
 };
 
 /** Statement heads, offered at the start of a statement. */
@@ -341,9 +372,50 @@ type LibraryEntry = {
   union?: boolean;
   /** Whether the function maps over a list argument. */
   broadcastable?: boolean;
+  /** The search terms of the name (`searchTerms()`). */
+  terms?: SearchTerms;
 };
 
+/** The search terms of a library name, lowercase: the words of the
+ * keywords of its definition, and the words of the first paragraph of its
+ * description that are in at most `MAX_TERM_DESCRIPTIONS` descriptions. */
+type SearchTerms = { keywords: readonly string[]; description: readonly string[] };
+
+/** A word of a description is a search term only when at most this many
+ * descriptions of the library have it: a word in more (`return`, `value`,
+ * `matrix`) names no function. Measured 2026-12-09: 49 of the 1,621 words
+ * of the 631 first paragraphs are in more than 20. */
+const MAX_TERM_DESCRIPTIONS = 20;
+
+/** The shortest word that searches the terms. */
+const MIN_TERM_PREFIX = 3;
+
+/** The words of a text, lowercase, of `MIN_TERM_PREFIX` characters or more. */
+function wordsOf(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    (w) => w.length >= MIN_TERM_PREFIX
+  );
+}
+
 const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryEntry[]>();
+
+/** The words of the first paragraphs of the descriptions of the library
+ * that are in more than `MAX_TERM_DESCRIPTIONS` of them, per engine. */
+const COMMON_WORDS = new WeakMap<ComputeEngine, readonly string[]>();
+
+/**
+ * Whether the word `prefix` searches the descriptions of the library: it
+ * has `MIN_TERM_PREFIX` characters or more and starts no word that is in
+ * more than `MAX_TERM_DESCRIPTIONS` descriptions. A word that starts a
+ * common word (`ret` of `return`, `the`) would find a function by
+ * `returned` or `their`, which says nothing of what it does.
+ */
+function searchesDescriptions(ce: ComputeEngine, prefix: string): boolean {
+  if (prefix.length < MIN_TERM_PREFIX) return false;
+  libraryEntries(ce);
+  const word = prefix.toLowerCase();
+  return !(COMMON_WORDS.get(ce) ?? []).some((w) => w.startsWith(word));
+}
 
 /**
  * The completion items at `offset` of `source`.
@@ -417,7 +489,13 @@ export function epsilCompletions(
     return { range, replaceEnd, items: [] };
 
   if (insideLiteralOrComment(source, tokens, start))
-    return { range, replaceEnd, items: [] };
+    return (
+      latexCommandsAt(ce, source, tokens, offset) ?? {
+        range,
+        replaceEnd,
+        items: [],
+      }
+    );
   const before = tokens.filter((t) => t.type !== 'EOF' && t.end <= start);
 
   let { text, placeholder, ast } = parseWithHole(
@@ -445,7 +523,7 @@ export function epsilCompletions(
   const declarations = collectDeclarations(ast, options?.resolveImport);
   const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
 
-  const items: (EpsilCompletionItem & { tier: number })[] = [];
+  const items: Candidate[] = [];
 
   if (isTypePosition(source, before, start)) {
     const seen = new Set<string>();
@@ -1058,6 +1136,10 @@ export function epsilCompletions(
       rank: library ? (fit === 'match' ? 3 : 5) : fit === 'match' ? 2 : 4,
       ...(fit === undefined ? {} : { fit }),
       tier: library ? 0 : 1,
+      ...(entry.terms === undefined ? {} : { terms: entry.terms }),
+      ...(library && LIBRARY_NAME_COUNTS.has(entry.label)
+        ? { uses: LIBRARY_NAME_COUNTS.get(entry.label) }
+        : {}),
       ...(spelling === entry.label ? {} : { insertText: spelling }),
       ...snippetOf(
         spelling,
@@ -1111,7 +1193,79 @@ export function epsilCompletions(
     range,
     replaceEnd,
     ...(expectedType === undefined ? {} : { expectedType }),
-    items: finish(items, prefix),
+    items: finish(items, prefix, searchesDescriptions(ce, prefix)),
+  };
+}
+
+/** The commands of the LaTeX parser of the engine that no entry of its
+ * dictionary has as a trigger: the parser reads them itself. */
+const STRUCTURAL_LATEX_COMMANDS = ['\\begin', '\\end', '\\mathrm', '\\right'];
+
+/** The LaTeX commands that the parser of the engine reads, with the names
+ * of the operators and symbols that they stand for. Not cached: an entry
+ * added with `ce.latexSyntax.addEntries()` adds its command. */
+function latexCommands(ce: ComputeEngine): ReadonlyMap<string, readonly string[]> {
+  const commands = new Map<string, string[]>();
+  for (const { name, triggers } of ce.latexSyntax?.getNamedTriggers?.() ?? [])
+    for (const trigger of triggers) {
+      const command = /^\\[a-zA-Z]+/.exec(trigger)?.[0];
+      if (command === undefined) continue;
+      const names = commands.get(command) ?? [];
+      if (!names.includes(name)) names.push(name);
+      commands.set(command, names);
+    }
+  if (commands.size > 0)
+    for (const command of STRUCTURAL_LATEX_COMMANDS)
+      if (!commands.has(command)) commands.set(command, []);
+  return commands;
+}
+
+/**
+ * The completions of a LaTeX command typed in a `$…$` island (`$\fr▮`
+ * gives `\frac`), or `undefined` when the offset is not after a `\` and
+ * letters in an island. The items are the commands that the LaTeX parser
+ * of the engine reads (its dictionary, `ce.latexSyntax`), whatever the
+ * `parseLatex` option, with the names of the operators or symbols that each
+ * one stands for as its `detail`. The range starts at the backslash.
+ */
+function latexCommandsAt(
+  ce: ComputeEngine,
+  source: string,
+  tokens: readonly Token[],
+  offset: number
+): EpsilCompletions | undefined {
+  const island = tokens.find(
+    (t) => t.type === 'LATEX_ISLAND' && t.start < offset && offset <= t.end
+  );
+  if (island === undefined) return undefined;
+  // A closed island ends with its `$`: the offset is before it.
+  const closed = !island.diagnostics?.length;
+  if (closed && offset === island.end) return undefined;
+  const isLetter = (c: string | undefined) =>
+    c !== undefined && /[a-zA-Z]/.test(c);
+  let start = offset;
+  while (start > island.start && isLetter(source[start - 1])) start -= 1;
+  // The backslash starts a command when an even number of backslashes
+  // precede it (`\\fr` is a line break, then `fr`).
+  if (source[start - 1] !== '\\') return undefined;
+  start -= 1;
+  let slashes = 0;
+  while (start - 1 - slashes > island.start && source[start - 1 - slashes] === '\\')
+    slashes += 1;
+  if (slashes % 2 === 1) return undefined;
+  let end = offset;
+  while (end < island.end && isLetter(source[end])) end += 1;
+  const items: Candidate[] = [...latexCommands(ce)].map(([command, names]) => ({
+    label: command,
+    kind: 'latex-command',
+    rank: 0,
+    tier: 0,
+    ...(names.length === 0 ? {} : { detail: names.join(', ') }),
+  }));
+  return {
+    range: [start, offset],
+    replaceEnd: end,
+    items: finish(items, source.slice(start, offset)),
   };
 }
 
@@ -1270,12 +1424,13 @@ export function visibleBindings(
  * hump match gets its `matchRanges`.
  */
 function finish(
-  items: (EpsilCompletionItem & { tier: number })[],
-  prefix: string
+  items: Candidate[],
+  prefix: string,
+  descriptions = false
 ): EpsilCompletionItem[] {
   const seen = new Set<string>();
   return items
-    .map((item) => ({ item, match: matchClass(item, prefix) }))
+    .map((item) => ({ item, match: matchClass(item, prefix, descriptions) }))
     .filter(({ match }) => match.order >= 0)
     .sort(
       ({ item: a, match: ma }, { item: b, match: mb }) =>
@@ -1283,12 +1438,15 @@ function finish(
         a.rank - b.rank ||
         Number(a.fit === 'never') - Number(b.fit === 'never') ||
         a.tier - b.tier ||
+        (b.uses ?? 0) - (a.uses ?? 0) ||
         (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)
     )
     .map(({ item, match }) =>
-      match.positions === undefined
-        ? item
-        : { ...item, matchRanges: rangesOf(match.positions) }
+      match.positions !== undefined
+        ? { ...item, matchRanges: rangesOf(match.positions) }
+        : match.term !== undefined
+          ? { ...item, matchedTerm: match.term }
+          : item
     )
     .filter((item) => {
       // A text offered twice (a keyword that is also a likely value, such
@@ -1298,24 +1456,29 @@ function finish(
       seen.add(text);
       return true;
     })
-    .map(({ tier: _tier, ...item }) => item);
+    .map(({ tier: _tier, terms: _terms, uses: _uses, ...item }) => item);
 }
 
 /**
  * How the label of `item` matches the word `prefix`, ignoring case: `order`
- * is 0 when it starts with the word, 1 when the word matches its humps, -1
- * when it does not match. A word whose characters are only somewhere in the
- * label, in order, does not match: `fte` does not match `filter`, whose `t`
- * and `e` start no hump. A word of one character, a fix-it, a keyword and a
- * likely value match by prefix only. `positions` are the offsets in the
- * label of the characters of the word, for a hump match.
+ * is 0 when it starts with the word, 1 when the word matches its humps, 2
+ * when a keyword of a library name starts with it, 3 when a word of its
+ * description does and `descriptions` is set (`searchesDescriptions()`;
+ * `term` is that keyword or word), -1 when it does not match. A word whose
+ * characters are only somewhere in the label, in order, does not match:
+ * `fte` does not match `filter`, whose `t` and `e` start no hump. A word of
+ * one character, a fix-it, a keyword, a likely value and a LaTeX command
+ * match by prefix only. `positions` are the offsets in the label of the
+ * characters of the word, for a hump match.
  */
 function matchClass(
-  item: EpsilCompletionItem,
-  prefix: string
-): { order: number; positions?: number[] } {
+  item: Candidate,
+  prefix: string,
+  descriptions: boolean
+): { order: number; positions?: number[]; term?: string } {
   const label = item.label;
-  if (label.toLowerCase().startsWith(prefix.toLowerCase())) return { order: 0 };
+  const word = prefix.toLowerCase();
+  if (label.toLowerCase().startsWith(word)) return { order: 0 };
   // The matchers compare UTF-16 code units: a word with a character outside
   // the BMP (a surrogate pair) could match half of one character and half of
   // another, so such a word matches by prefix only.
@@ -1324,11 +1487,20 @@ function matchClass(
     /[\uD800-\uDFFF]/.test(prefix) ||
     item.kind === 'fixit' ||
     item.kind === 'keyword' ||
-    item.kind === 'value'
+    item.kind === 'value' ||
+    item.kind === 'latex-command'
   )
     return { order: -1 };
   const humps = matchesHumps(label, prefix);
   if (humps !== undefined) return { order: 1, positions: humps };
+  if (item.terms === undefined || word.length < MIN_TERM_PREFIX)
+    return { order: -1 };
+  const keyword = item.terms.keywords.find((t) => t.startsWith(word));
+  if (keyword !== undefined) return { order: 2, term: keyword };
+  const described = descriptions
+    ? item.terms.description.find((t) => t.startsWith(word))
+    : undefined;
+  if (described !== undefined) return { order: 3, term: described };
   return { order: -1 };
 }
 
@@ -2096,7 +2268,7 @@ function matchVariantItems(
         parseLatex?: (latex: string) => MathJsonExpression;
       }
     | undefined
-): (EpsilCompletionItem & { tier: number })[] | undefined {
+): Candidate[] | undefined {
   let tree: MathJsonExpression | null = null;
   try {
     [tree] = parseEpsil(source.slice(0, start) + source.slice(end), undefined, {
@@ -2140,7 +2312,7 @@ function matchVariantItems(
   const patterns = missing.map((v) => variantPattern(context, v));
   // Before a `(` (`re▮()`), the name only.
   const called = /^[ \t]*\(/.test(source.slice(end));
-  const items: (EpsilCompletionItem & { tier: number })[] = missing.map(
+  const items: Candidate[] = missing.map(
     (variant, i) => {
       const insert = called ? escapeSymbol(variant.name) : patterns[i];
       return {
@@ -4275,20 +4447,25 @@ export function receiverTypeOf(
       )
         return parseSourceType(context.ce, callee, context.typeNames);
       // A value made by a function that the engine defines (a prelude's
-      // `let c = circle(…)`) has the declared result type of the function.
+      // `let c = circle(…)`, the library's `let r = sqrt(2)`) has the
+      // declared result type of the function.
       if (binding !== undefined) return undefined;
-      const signature = context.ce.operatorInfo(callee)?.signature?.type;
+      const engineName = libraryCalleeName(context.ce, callee) ?? callee;
+      const signature = context.ce.operatorInfo(engineName)?.signature?.type;
       const result =
         typeof signature === 'object' && signature.kind === 'signature'
           ? signature.result
           : undefined;
       // A function that maps over a list has a result of another shape
-      // than its signature's (`Sin([1, 2])`).
+      // than its signature's (`Sin([1, 2])`). A result with type variables
+      // (`Pair`: `tuple<T, U>`) depends on the arguments: not known here.
       return result === undefined ||
+        hasFreeTypeVariables(result) ||
         result === 'unknown' ||
         result === 'any' ||
         result === 'expression' ||
-        (isBroadcastable(context.ce, callee) && !declaration.scalarArguments)
+        (isBroadcastable(context.ce, engineName) &&
+          !declaration.scalarArguments)
         ? undefined
         : result;
     }
@@ -6022,6 +6199,10 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
   const cached = LIBRARY_ENTRIES.get(ce);
   if (cached !== undefined) return cached;
   const entries: LibraryEntry[] = [];
+  // The words of the keywords and of the first paragraph of the
+  // description of each entry, then how many descriptions have each word.
+  const words = new Map<LibraryEntry, { keywords: string[]; summary: string[] }>();
+  const descriptions = new Map<string, number>();
   for (const [spelling, name] of epsilLibraryNames()) {
     const entry = describeName(ce, name);
     if (entry === undefined) continue;
@@ -6055,7 +6236,33 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
         ? { broadcastable: true }
         : {}),
     });
+    const label = spelling.toLowerCase();
+    const summary = [
+      ...new Set(wordsOf(entry.description?.[0] ?? '')),
+    ].filter((w) => w !== label);
+    for (const w of summary) descriptions.set(w, (descriptions.get(w) ?? 0) + 1);
+    words.set(entries[entries.length - 1], {
+      keywords: [...new Set((entry.keywords ?? []).flatMap(wordsOf))].filter(
+        (w) => w !== label
+      ),
+      summary,
+    });
   }
+  for (const [entry, { keywords, summary }] of words) {
+    const description = summary.filter(
+      (w) =>
+        !keywords.includes(w) &&
+        (descriptions.get(w) ?? 0) <= MAX_TERM_DESCRIPTIONS
+    );
+    if (keywords.length > 0 || description.length > 0)
+      entry.terms = { keywords, description };
+  }
+  COMMON_WORDS.set(
+    ce,
+    [...descriptions]
+      .filter(([, n]) => n > MAX_TERM_DESCRIPTIONS)
+      .map(([w]) => w)
+  );
   LIBRARY_ENTRIES.set(ce, entries);
   return entries;
 }

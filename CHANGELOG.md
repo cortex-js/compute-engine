@@ -2,6 +2,26 @@
 
 ### New Features
 
+- **Epsil editor: a library name found by what it does, common names
+  first, inferred types and LaTeX commands** (CE-1664).
+  `epsilCompletions()` finds a standard-library name by a keyword of its
+  definition or a word of its description, after the name matches:
+  `adjoint` gives `adjugateMatrix` and `conjugateTranspose`, `rref` gives
+  `rowReduce`, `antid` gives `integrate`. Such an item has the new field
+  `matchedTerm`, the word it matched, by which an editor that filters the
+  items itself keeps it (the VS Code extension sets it as `filterText`).
+  In one rank, the library names that Tycho's notebooks use most come
+  first: `let a = s` lists `sin`, `sqrt` and `sum` before `sec`, which came
+  first by label before. In a `$…$` LaTeX island, `$\fr` gives the LaTeX
+  commands that the engine's parser reads (`\frac`), as items of the new
+  kind `"latex-command"`; a host that maps each kind must add it. The new
+  function `epsilInlayHints(ce, source)` gives the types of the `let` and
+  `const` declarations that write none (`const another = 5` is `integer`),
+  and the VS Code extension shows them as inlay hints. A value made by a
+  call of a library function written with its Epsil spelling
+  (`let r = sqrt(2)`) now has the result type of the function, as one
+  written with its MathJSON name had.
+
 - **New collection handlers `asyncIterator`, `atAsync` and
   `containsAsync`**: a collection operator that the host declares with
   `ce.declare()` can give its elements asynchronously, and `evaluateAsync()`

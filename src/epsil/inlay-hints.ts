@@ -1,0 +1,189 @@
+import type { ComputeEngine } from '../compute-engine.js';
+import type { ImportResolver } from '../compute-engine/global-types.js';
+import type { MathJsonExpression } from '../math-json/types.js';
+import { operand, operands, operator, symbol } from '../math-json/utils.js';
+import { typeToString } from '../common/type/serialize.js';
+import { widenLocalType } from '../compute-engine/boxed-expression/boxed-value-definition.js';
+
+import {
+  collectDeclarations,
+  collectSourceTypes,
+  receiverTypeOf,
+  spanOf,
+  visibleBindings,
+  type Context,
+} from './completion.js';
+import { islandParser } from './latex-islands.js';
+import { documentBindings } from './occurrences.js';
+import { parseEpsil } from './parse-epsil.js';
+import { definedOutsideProgram } from './resolve-library-names.js';
+
+//
+// The types of the `let` and `const` declarations that write no type, for
+// an editor that shows them in the text (`const another = 5  : integer`).
+// The type is the one that completion gives the name (CE-1661): the type of
+// a literal value, widened as the engine widens it, and the result type of
+// the callee of a call. A declaration whose type is not known that way has
+// no hint.
+//
+
+/** The type of a declaration that writes none. */
+export type EpsilInlayHint = {
+  /** The offset after the declared name, where a type annotation goes
+   * (`let a▮ = 5`): an editor that inserts `: <type>` there writes the
+   * annotation. */
+  offset: number;
+  /** The end of the declaration statement (`let a = 5▮`), for an editor that
+   * shows the type at the end of the statement. */
+  end: number;
+  /** The name declared. */
+  name: string;
+  /** The type, in the syntax of a type annotation (`integer`,
+   * `list<real>`). */
+  type: string;
+};
+
+/** Whether a `Declare` node is a `const`: its attributes hold
+ * `constant: True`. */
+function isConstant(node: MathJsonExpression): boolean {
+  return operands(operand(node, 2)).some(
+    (kv) =>
+      operator(kv) === 'KeyValuePair' &&
+      symbol(operand(kv, 1)) === 'constant' &&
+      symbol(operand(kv, 2)) === 'True'
+  );
+}
+
+/** The types that say nothing about a value. */
+const UNINFORMATIVE: ReadonlySet<string> = new Set([
+  'any',
+  'unknown',
+  'expression',
+  'value',
+  'error',
+]);
+
+/**
+ * The types of the `let` and `const` declarations of `source` that write
+ * no type, in the order of the source.
+ *
+ * The type of a declaration is the type that `epsilCompletions()` gives the
+ * name, widened for a `let` as the engine widens the value of a variable,
+ * so that the hint written as an annotation admits what the program may
+ * assign: the type of a literal value (`const a = 5` is `integer`,
+ * `let a = 5` is `number`, `let s = "ab"` is `string`); the type of a value
+ * made by the constructor of a nominal type of the source
+ * (`let c = Circle(1)`); and the declared result type of a function that
+ * the engine defines (`const m = length(xs)` is `infinity | integer`,
+ * `let n = length(xs)` is `number`), except where a function that maps
+ * over a list may return a list. A declaration whose
+ * value is of another form, and one whose type is `any`, `unknown`,
+ * `expression`, `value` or `error`, has no hint. A `let` that declares a
+ * type (`let a: real = 5`), a declaration with no value (`let a`) and a
+ * function have no hint.
+ *
+ * The source is parsed and not evaluated. The options are those of
+ * `epsilCompletions()`.
+ */
+export function epsilInlayHints(
+  ce: ComputeEngine,
+  source: string,
+  options?: {
+    typeNames?: readonly string[];
+    protocolNames?: readonly string[];
+    sumVariants?: Readonly<Record<string, string>>;
+    parseLatex?: (latex: string) => MathJsonExpression;
+    resolveImport?: ImportResolver;
+  }
+): EpsilInlayHint[] {
+  let ast: MathJsonExpression | null = null;
+  try {
+    [ast] = parseEpsil(source, undefined, {
+      typeNames: [...ce._typeResolver.names, ...(options?.typeNames ?? [])],
+      protocolNames: options?.protocolNames,
+      sumVariants: options?.sumVariants,
+      parseLatex: islandParser(ce, options?.parseLatex),
+    });
+  } catch {
+    // A `#error` pragma throws: no tree.
+    return [];
+  }
+  if (ast === null) return [];
+
+  const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
+  const declarations = collectDeclarations(ast, options?.resolveImport);
+  const groups = documentBindings(ast, source, {
+    defined: definedOutsideProgram(ce),
+  });
+  const typeNames = new Set([
+    ...(options?.typeNames ?? []),
+    ...sourceTypes.keys(),
+    ...[...sourceTypes.values()].flatMap((declared) =>
+      declared.kind === 'sum'
+        ? declared.variants
+            .filter((v) => v.payload !== undefined)
+            .map((v) => v.name)
+        : []
+    ),
+  ]);
+
+  const hints: EpsilInlayHint[] = [];
+  const visit = (node: MathJsonExpression) => {
+    if (operator(node) === 'Declare') hint(node);
+    for (const op of operands(node)) visit(op);
+  };
+  const hint = (node: MathJsonExpression) => {
+    const nameNode = operand(node, 1);
+    const name = symbol(nameNode);
+    const nameSpan = spanOf(nameNode);
+    const statement = spanOf(node);
+    if (name === null || nameSpan === undefined || statement === undefined)
+      return;
+    const declaration = declarations.get(nameSpan[0]);
+    if (declaration?.kind !== 'literal' && declaration?.kind !== 'call')
+      return;
+    // The binding that the statement declares, and the names visible at
+    // the statement, where the callee of its value is resolved.
+    const group = groups.find(
+      (g) =>
+        g.name === name &&
+        g.occurrences.some(
+          (o) => o.role === 'definition' && o.start === nameSpan[0]
+        )
+    );
+    if (group === undefined) return;
+    const visible = visibleBindings(groups, '', statement[0]);
+    visible.set(name, group);
+    const context: Context = {
+      ce,
+      nodes: [],
+      indices: [],
+      ast,
+      visible,
+      declarations,
+      sourceTypes,
+      text: source,
+      typeNames,
+    };
+    // A type that the engine refuses to build gives no hint for this
+    // declaration, and leaves the hints of the others.
+    let text: string;
+    try {
+      let type = receiverTypeOf(context, nameNode);
+      if (type === undefined) return;
+      // The value of a variable is widened as the engine widens it (`let n =
+      // length(xs)` is a `number` variable), so that the hint written as the
+      // annotation admits what the program may assign. A literal value is
+      // widened already (`literalTypeText()`).
+      if (declaration.kind === 'call' && !isConstant(node))
+        type = widenLocalType(ce, type);
+      text = typeToString(type);
+    } catch {
+      return;
+    }
+    if (UNINFORMATIVE.has(text)) return;
+    hints.push({ offset: nameSpan[1], end: statement[1], name, type: text });
+  };
+  visit(ast);
+  return hints;
+}

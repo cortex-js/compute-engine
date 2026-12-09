@@ -2243,9 +2243,10 @@ describe('EPSIL COMPLETION: MATCHING BEYOND A PREFIX', () => {
   });
 
   test('a prefix match ranks before a hump match', () => {
+    // `isMissing`, which Tycho's notebooks use, before `isMatch`.
     expect(labels(complete('isM▮'))).toEqual([
-      'isMatch',
       'isMissing',
+      'isMatch',
       'isSquareMatrix',
     ]);
   });
@@ -2258,7 +2259,9 @@ describe('EPSIL COMPLETION: MATCHING BEYOND A PREFIX', () => {
     expect(result).toEqual(['ivSum']);
     // The prefix and hump matches stay.
     expect(labels(complete('let a = parFr▮'))).toEqual(['partialFraction']);
-    expect(labels(complete('let a = plan▮'))).toEqual(['planckConstant']);
+    // `complexInfinity` follows, found by the word `plane` of its
+    // description (CE-1664.8).
+    expect(labels(complete('let a = plan▮'))[0]).toBe('planckConstant');
   });
 
   test('a word of one character matches by prefix only', () => {
@@ -2418,5 +2421,138 @@ describe('EPSIL COMPLETION: NAMES THAT THE ENGINE DEFINES', () => {
 
   test('a library name that the engine does not define stays a library item', () => {
     expect(item(at('si▮'), 'sin')?.kind).toBe('library-function');
+  });
+});
+
+describe('EPSIL COMPLETION: A LIBRARY NAME FOUND BY WHAT IT DOES (CE-1664.8)', () => {
+  /** The label and the matched term of the items found by a term. */
+  function byTerm(source: string): [string, string][] {
+    return complete(source)
+      .items.filter((i) => i.matchedTerm !== undefined)
+      .map((i) => [i.label, i.matchedTerm!]);
+  }
+
+  test('a word of the description finds the function', () => {
+    expect(byTerm('let a = adjoint▮')).toEqual([
+      ['adjugateMatrix', 'adjoint'],
+      ['conjugateTranspose', 'adjoint'],
+    ]);
+    expect(byTerm('let a = rref▮')).toEqual([['rowReduce', 'rref']]);
+  });
+
+  test('a keyword of the definition finds the function', () => {
+    expect(byTerm('let a = antid▮')).toEqual([['integrate', 'antiderivative']]);
+    expect(byTerm('let a = average▮')).toEqual([['mean', 'average']]);
+  });
+
+  test('the name matches come first, then the keywords, then the descriptions', () => {
+    const items = complete('let a = norm▮').items;
+    const order = items.map((i) =>
+      i.matchedTerm === undefined
+        ? 0
+        : i.matchedTerm === 'norm' && i.label === 'algebraicNumberNorm'
+          ? 1
+          : 2
+    );
+    expect(items[0].label).toBe('norm');
+    expect(order).toEqual([...order].sort());
+    // A match by a term has no `matchRanges`: the label does not hold the word.
+    for (const i of items)
+      if (i.matchedTerm !== undefined) expect(i.matchRanges).toBeUndefined();
+  });
+
+  test('a word of fewer than three characters searches no term', () => {
+    expect(byTerm('let a = ad▮')).toEqual([]);
+  });
+
+  test('a word that starts a common word of the descriptions searches the keywords only', () => {
+    // `ret` starts `return`, in more than 20 descriptions: no function is
+    // found by `returned`.
+    expect(byTerm('let a = ret▮')).toEqual([]);
+    // `the` starts `the`; the keyword `residue theorem` still finds.
+    expect(byTerm('let a = the▮').map(([label]) => label)).toEqual([
+      'contourIntegrate',
+    ]);
+  });
+
+  test('a name of the source is not found by a term', () => {
+    expect(byTerm('/// The adjoint.\nfunction f(x) { x }\nlet a = adjoint▮')).toEqual([
+      ['adjugateMatrix', 'adjoint'],
+      ['conjugateTranspose', 'adjoint'],
+    ]);
+  });
+});
+
+describe('EPSIL COMPLETION: COMMON NAMES FIRST (CE-1664.9)', () => {
+  test('among the library names of one rank, the names that Tycho uses most come first', () => {
+    const result = labels(complete('let a = s▮'));
+    // `sin`, `sqrt` and `sum` are common in Tycho's notebooks; `sec` is not.
+    expect(result.indexOf('sin')).toBeLessThan(result.indexOf('sec'));
+    expect(result.indexOf('sqrt')).toBeLessThan(result.indexOf('sec'));
+    expect(result.indexOf('sum')).toBeLessThan(result.indexOf('sec'));
+  });
+
+  test('the count does not reorder the ranks or the fits', () => {
+    // An integer is expected: `floor` (a match) comes before `print`, used
+    // more but whose result is not an integer.
+    const result = complete('let a: integer = ▮');
+    const floor = result.items.findIndex((i) => i.label === 'floor');
+    const print = result.items.findIndex((i) => i.label === 'print');
+    expect(floor).toBeLessThan(print);
+  });
+
+  test('a name of the source comes before a common library name', () => {
+    const result = labels(complete('let spin = 1\nlet a = s▮'));
+    expect(result.indexOf('spin')).toBeLessThan(result.indexOf('sin'));
+  });
+});
+
+describe('EPSIL COMPLETION: LATEX COMMANDS IN AN ISLAND (CE-1664.11)', () => {
+  test('a backslash and letters in an island give the LaTeX commands', () => {
+    const result = complete('let a = $\\fr▮');
+    expect(result.range).toEqual([9, 12]);
+    expect(result.items[0]).toMatchObject({
+      label: '\\frac',
+      kind: 'latex-command',
+    });
+    expect(result.items.every((i) => i.label.startsWith('\\fr'))).toBe(true);
+  });
+
+  test('in a closed island, the word after the offset is replaced too', () => {
+    const result = complete('let a = $\\sq▮rt{2}$');
+    expect(result.range).toEqual([9, 12]);
+    expect(result.replaceEnd).toBe(14);
+    expect(labels(result)).toContain('\\sqrt');
+  });
+
+  test('a command names what it stands for', () => {
+    const frac = item(complete('let a = $\\frac▮'), '\\frac');
+    expect(frac?.detail).toContain('Divide');
+  });
+
+  test('the commands that the parser reads itself are offered', () => {
+    expect(labels(complete('let a = $\\left( x \\ri▮'))).toContain('\\right');
+    expect(labels(complete('let a = $\\beg▮'))).toEqual(['\\begin']);
+  });
+
+  test('no command after an escaped backslash, or outside a command', () => {
+    expect(complete('let a = $x \\\\fr▮').items).toEqual([]);
+    expect(complete('let a = $x + fr▮').items).toEqual([]);
+    expect(complete('let a = "\\fr▮"').items).toEqual([]);
+  });
+
+  test('a command added to the dictionary of the engine is offered', () => {
+    const engine = new ComputeEngine();
+    const before = epsilCompletions(engine, 'let a = $\\myOp', 13);
+    expect(before.items.map((i) => i.label)).toEqual([]);
+    engine.latexSyntax!.addEntries([
+      { name: 'MyOp', latexTrigger: '\\myOp', kind: 'symbol' },
+    ]);
+    const after = epsilCompletions(engine, 'let a = $\\myOp', 13);
+    expect(after.items.map((i) => i.label)).toEqual(['\\myOp']);
+  });
+
+  test('a command matches by prefix only', () => {
+    expect(labels(complete('let a = $\\sR▮'))).toEqual([]);
   });
 });
