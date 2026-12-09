@@ -16,7 +16,25 @@
   declared type that holds a string, a set or a tuple gives the error when the
   call is evaluated.
 
+- **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when `1 −
+  n·sin²φ` has a negative real part and an imaginary part smaller than about
+  `8ε·(|Re n·Im sin²φ| + |Im n|·|sin²φ|)`** (CE-2396). Such an imaginary part
+  is taken as rounding noise. A true imaginary part this small now gives the
+  value of the other side: `EllipticPi(i, π/4 − 20i, 0.5)` was `2.0871369 −
+  0.4336100i` and is now `−0.3790189 − 0.8338120i`.
+
 ### Resolved Issues
+
+- **`EllipticPi(n, φ, m)` with a complex `n` and `φ` for which `1 − n·sin²φ` is
+  a negative real number no longer jumps between the two sides of a branch cut**
+  (CE-2396). The computed imaginary part of `1 − n·sin²φ` was rounding noise,
+  and its sign chose the side, so the value changed by a constant from one
+  argument to the next. An antiderivative from the integration rules, such as
+  the one of `√(a + b·x² + c·x⁴)/√(d + e·x²)`, had an imaginary part that
+  jumped between two values, and a definite integral computed from it had a
+  wrong imaginary part. Such an argument now always takes the side `+ i0⁺`. A
+  value of `1 − n·sin²φ` with a true imaginary part smaller than the rounding
+  error of the product also takes this side.
 
 - **`StringJoin` of a list that holds a number is an `incompatible-type` error
   again** (CE-2598). `StringJoin(["a", 1])` gave the call back unevaluated:

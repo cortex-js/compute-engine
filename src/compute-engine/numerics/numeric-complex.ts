@@ -5210,8 +5210,24 @@ export function ellipticPiIncompleteComplex(
   const cc = c.mul(c);
   const ss = s.mul(s);
   const y = C_ONE.sub(m.mul(ss));
-  const p = C_ONE.sub(n.mul(ss));
+  let p = C_ONE.sub(n.mul(ss));
   if (p.isZero()) return new Complex(Infinity, 0);
+  // A negative real p is on the branch cut of R_J, and its two sides differ
+  // by a residue term. When n·sin²φ is real but n and sin²φ are not, Im p
+  // is the difference of two products that cancel, and its computed value
+  // is rounding noise whose sign changes from one argument to the next
+  // (CE-2396: an antiderivative whose imaginary part jumped between two
+  // constants). An Im p inside the rounding bound of that difference is
+  // taken as 0, the side p + i0⁺. This is the one place where a machine
+  // kernel removes a part (ARCHITECTURE.md, "No part is removed after the
+  // fact"): an intermediate argument, not a returned part.
+  if (p.re < 0 && p.im !== 0) {
+    const bound =
+      8 *
+      Number.EPSILON *
+      (Math.abs(n.re * ss.im) + Math.abs(n.im) * Math.hypot(ss.re, ss.im));
+    if (Math.abs(p.im) <= bound) p = new Complex(p.re, 0);
+  }
   return s.mul(carlsonRFComplex(cc, y, C_ONE)).add(
     n
       .div(3)

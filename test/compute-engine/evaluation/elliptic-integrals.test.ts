@@ -504,6 +504,64 @@ describe('COMPLEX-PARAMETER EllipticPi (#422)', () => {
     expect(Math.abs(r.re - re)).toBeLessThan(scale);
     expect(Math.abs(r.im - im)).toBeLessThan(scale);
   });
+
+  test('1 − n·sin²φ real and negative, with n and φ complex, stays on one side of the cut', () => {
+    // The EllipticPi term of the Rubi antiderivative of
+    // √(a + b·x² + c·x⁴)/√(d + e·x²) at a = 1.7, b = 0.6, c = 2.3,
+    // d = 1.1, e = 0.7. n·sin²φ = 1 + d/(e·x²) is real, but n and sin²φ
+    // are not, so the computed Im p of p = 1 − n·sin²φ is rounding noise.
+    // Its sign chose the side of the cut of R_J, and the value jumped by
+    // a residue term between x = 0.30999 and x = 0.31 (CE-2396).
+    const [a, b, c, d, e] = [1.7, 0.6, 2.3, 1.1, 0.7];
+    const root = ['Sqrt', b * b - 4 * a * c];
+    const w = ['Add', -b * d + 2 * a * e, ['Multiply', d, root]];
+    const pi = (x: number) =>
+      ce
+        .expr([
+          'EllipticPi',
+          ['Divide', w, 2 * a * e],
+          [
+            'Arcsin',
+            [
+              'Divide',
+              ['Multiply', ['Sqrt', 2], ['Sqrt', a], ['Sqrt', e + d / (x * x)]],
+              ['Sqrt', w],
+            ],
+          ],
+          [
+            'Divide',
+            ['Subtract', b * d - 2 * a * e, ['Multiply', d, root]],
+            ['Add', b * d - 2 * a * e, ['Multiply', d, root]],
+          ],
+        ] as any)
+        .N();
+    // The value at x = 0.2, where the noise had the sign + already.
+    const v = pi(0.2);
+    expect(Math.abs(v.re - -0.2908722017909424)).toBeLessThan(1e-12);
+    expect(Math.abs(v.im - -1.2507527330844734)).toBeLessThan(1e-12);
+    // The value is continuous in x: a step of 10⁻⁵ changes it by less
+    // than 10⁻³ at each of 50 points of [0.01, 4.9].
+    for (let i = 0; i < 50; i++) {
+      const x = 0.01 + (i * 4.89) / 49;
+      const [p, q] = [pi(x), pi(x + 1e-5)];
+      expect(Math.hypot(p.re - q.re, p.im - q.im)).toBeLessThan(1e-3);
+    }
+    expect(pi(0.31).im).toBeCloseTo(pi(0.30999).im, 3);
+  });
+
+  test('a real Im p inside the rounding bound takes the side + i0⁺ (known limit)', () => {
+    // p = 1 − i·sin²(π/4 − 20i) is −5.9·10¹⁶ − 23.03i (mpmath, 30
+    // digits). The double computation gives Im p = −32, inside the
+    // rounding bound 105 of the cancellation, so p is taken as real and
+    // the value is that of the side + i0⁺. mpmath gives
+    // 2.0871369169589 − 0.4336100106234i. The rounding error of Re sin²φ
+    // there is about 9, so no bound separates this case from noise.
+    const v = ce
+      .expr(['EllipticPi', z(0, 1), z(0.7853981633974485, -20), 0.5])
+      .N();
+    expect(v.re).toBeCloseTo(-0.3790188539437914, 10);
+    expect(v.im).toBeCloseTo(-0.8338119961280124, 10);
+  });
 });
 
 describe('elliptic integral precision', () => {
