@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **`StringJoin` of a list that holds a number is an `incompatible-type` error
+  again** (CE-2598). `StringJoin(["a", 1])` gave the call back unevaluated:
+  since 0.212.0 the list, typed `list<integer | string>`, is admitted when it is
+  boxed, because a value of that type may hold only strings, and the handler
+  left the call unevaluated for an element that is not text. It now gives the
+  error that `StringJoin([1, 2])` gives, when it is evaluated. The same holds
+  for the characters to strip of `Trim`, `TrimStart` and `TrimEnd`:
+  `Trim("xax", ["x", 1])` is an error. An element that may still be text, such
+  as a symbol with no value, leaves the call unevaluated.
+
 ## 0.215.0 _2026-12-08_
 
 ### New Features

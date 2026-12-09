@@ -1600,7 +1600,7 @@ MathJSON `StringJoin` · `(collection<character | string>, separator: (character
 
 StringJoin(xs): join the elements of the finite collection `xs` (strings or characters) into a string.
 
-StringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty collection joins to "", a one-element collection to that element. A non-text element, or a non-finite collection, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.
+StringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty collection joins to "", a one-element collection to that element. An element that cannot be text, such as a number, is an `incompatible-type` error; an element that may still be text, or a non-finite collection, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.
 
 ```epsil
 stringJoin(["a", "b", "c"], "-")

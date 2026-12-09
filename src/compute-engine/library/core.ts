@@ -3402,6 +3402,12 @@ function isText(op: Expression): boolean {
   return isString(op) || isCharacter(op);
 }
 
+/** The type of an element that a text operator reads as text. */
+const TEXT_ELEMENT_TYPE: Type = {
+  kind: 'union',
+  types: ['character', 'string'],
+};
+
 /**
  * The error for an absent element (`Missing`) that a text operator reads from a collection of
  * text values: `StringJoin`'s operand, the `chars` set of `Trim`.
@@ -3414,11 +3420,7 @@ function isText(op: Expression): boolean {
  * `ToUpperCase(Missing)` is "expected `character | string`, got `missing`".
  */
 function absentTextElementError(element: Expression): Expression {
-  return element.engine.typeError(
-    { kind: 'union', types: ['character', 'string'] },
-    'missing',
-    element
-  );
+  return element.engine.typeError(TEXT_ELEMENT_TYPE, 'missing', element);
 }
 
 /**
@@ -3434,8 +3436,12 @@ function absentTextElementError(element: Expression): Expression {
  * - `undefined`: the operand is neither text nor a finite collection of text,
  *   so the caller leaves the expression unevaluated (the house rule for a
  *   non-string operand of a string operator).
- * - an error: an element of the collection is absent, and the caller answers
- *   this error (`absentTextElementError`).
+ * - an error: an element of the collection is absent
+ *   (`absentTextElementError`), or its type is disjoint from `string |
+ *   character`, and the caller answers this error. Argument validation
+ *   admits a list typed `list<integer | string>`, which may hold only
+ *   strings (`docs/ERROR-MODEL.md` §2 rule 2), so the element is checked
+ *   here.
  */
 function trimCharacterSet(
   chars: Expression | undefined
@@ -3450,7 +3456,15 @@ function trimCharacterSet(
     // An absent element is an error that names it, which the caller returns
     // — see `absentTextElementError`.
     if (isAbsentSymbol(c)) return absentTextElementError(c);
-    if (!isString(c) && !isCharacter(c)) return undefined;
+    if (!isString(c) && !isCharacter(c)) {
+      if (provablyDisjoint(c.type.type, TEXT_ELEMENT_TYPE))
+        return chars.engine.typeError(
+          parseType('string | character | collection<string | character>'),
+          chars.type,
+          chars
+        );
+      return undefined;
+    }
     for (const g of splitGraphemeClusters(c.string)) set.add(g);
   }
   return set;
@@ -12345,20 +12359,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // Python's `"-".join("abc")` is.
     //
     // Unlike `String` (which coerces any operand to its default string
-    // representation), `StringJoin` is strict: a non-string, non-character
-    // ELEMENT leaves the expression unevaluated, as does a non-finite
-    // collection (there is nothing to join). See `docs/STRING_ROADMAP.md`,
-    // "`Join` vs. `StringJoin`".
+    // representation), `StringJoin` is strict: an ELEMENT whose type is
+    // disjoint from `string | character` is the `incompatible-type` error, an
+    // element that may still be text (a symbol with no value) leaves the
+    // expression unevaluated, as does a non-finite collection (there is
+    // nothing to join). See `docs/STRING_ROADMAP.md`, "`Join` vs.
+    // `StringJoin`".
     StringJoin: {
       description: [
         'StringJoin(xs): join the elements of the finite collection `xs` ' +
           '(strings or characters) into a string.',
         'StringJoin(xs, sep): the same, with `sep` between consecutive ' +
           'elements. The inverse of StringSplit. An empty collection joins ' +
-          'to "", a one-element collection to that element. A non-text ' +
-          'element, or a non-finite collection, leaves the expression ' +
-          'unevaluated. For variadic concatenation use Join(a, b, …) or ' +
-          'string interpolation.',
+          'to "", a one-element collection to that element. An element ' +
+          'that cannot be text, such as a number, is an `incompatible-type` ' +
+          'error; an element that may still be text, or a non-finite ' +
+          'collection, leaves the expression unevaluated. For variadic ' +
+          'concatenation use Join(a, b, …) or string interpolation.',
       ],
       // The element type admits `character` as well as `string`: the elements
       // of a string, and of `Characters(s)`, are characters, so both
@@ -12399,7 +12416,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // A CHARACTER contributes its content just as a string does — the
           // elements of a string, and of `Characters(s)`, are characters, so
           // `StringJoin(Characters(s))` must round-trip.
-          if (!isString(op) && !isCharacter(op)) return undefined;
+          if (!isString(op) && !isCharacter(op)) {
+            // Argument validation admits a list typed `list<integer |
+            // string>` (it may hold only strings, `docs/ERROR-MODEL.md` §2
+            // rule 2), so an element that cannot be text is refused here,
+            // with the error validation gives a list of numbers.
+            if (provablyDisjoint(op.type.type, TEXT_ELEMENT_TYPE))
+              return engine.typeError(
+                parseType('collection<character | string>'),
+                xs.type,
+                xs
+              );
+            return undefined;
+          }
           parts.push(op.string);
         }
         return engine.string(parts.join(sep));

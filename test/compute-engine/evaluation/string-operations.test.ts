@@ -107,11 +107,19 @@ describe('StringJoin — narrowed to (collection, separator?)', () => {
     expect(r.string).toBeUndefined();
   });
 
-  test('a non-text element leaves the expression unevaluated, never coerced', () => {
-    // The type `list<string | integer>` of the list shares the arm `string`
+  test('an element that cannot be text is an error, never coerced (CE-2598)', () => {
+    // The type `list<integer | string>` of the list shares the arm `string`
     // with the element type of the parameter, so the call is admitted when
-    // it is boxed (CE-2408), and the handler refuses the element `3`.
-    const r = evalBox(['StringJoin', ['List', str('a'), 3]]);
+    // it is boxed, and the handler gives the error for the element `3`.
+    const boxed = ce.box(['StringJoin', ['List', str('a'), 3]] as never);
+    expect(boxed.isValid).toBe(true);
+    expect(JSON.stringify(boxed.evaluate().json)).toBe(
+      `["Error",["ErrorCode","'incompatible-type'","'collection<character | string>'","'list<integer | string>'"],["List","'a'",3],["ErrorTrace",["ErrorFrame","'StringJoin'",1]]]`
+    );
+  });
+
+  test('an element that may still be text leaves the expression unevaluated', () => {
+    const r = evalBox(['StringJoin', ['List', str('a'), 'x']]);
     expect(r.operator).toBe('StringJoin');
     expect(r.string).toBeUndefined();
   });
@@ -265,6 +273,16 @@ describe('Trim / TrimStart / TrimEnd', () => {
     expect(
       text(['Trim', str('xyaxy'), ['StringSplit', str('x,y'), str(',')]])
     ).toBe('a');
+  });
+
+  test('an element of `chars` that cannot be text is an error (CE-2598)', () => {
+    const r = evalBox(['Trim', str('xax'), ['List', str('x'), 1]]);
+    expect(r.operator).toBe('Error');
+    expect(r.op1.op1.string).toBe('incompatible-type');
+    // An element that may still be text leaves the expression unevaluated.
+    expect(
+      evalBox(['Trim', str('xax'), ['List', str('x'), 'y']]).operator
+    ).toBe('Trim');
   });
 
   test('trimming walks whole characters', () => {

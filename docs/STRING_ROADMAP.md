@@ -621,7 +621,9 @@ the shipped single-collection form a special case of the new signature).
 Precedents: Python's `sep.join(xs)`, Mathematica's `StringRiffle`. It is
 the inverse of `StringSplit`: `StringJoin(StringSplit(s, sep), sep) == s`
 whenever `sep` occurs in `s` only as a separator. Strictness is unchanged:
-a non-string, non-character element leaves the expression unevaluated.
+an element whose type is disjoint from `string | character` is an
+`incompatible-type` error, and an element that may still be text leaves the
+expression unevaluated.
 An EMPTY collection joins to `""` (with any separator — no separator is
 emitted before the first element, and there is none); a one-element
 collection yields that element unchanged. A non-finite collection leaves
