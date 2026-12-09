@@ -40,7 +40,10 @@
  * after it that can start have run.
  *
  * The brief's parts that depend on the machine are filled in here: the path
- * of the main tree (`{{REPO}}`), the commands that link and remove the
+ * of the main tree (`{{REPO}}`), the path of the session's worktree (`{{WT}}`,
+ * under `.claude/worktrees/` of the main tree, so that Claude Code loads the
+ * `AGENTS.md` files there as it does in the main tree; it loads none in a
+ * worktree outside the repo), the commands that link and remove the
  * `node_modules` of a worktree (`{{LINK}}`, `{{REMOVE}}`: a junction on
  * Windows, which `git worktree remove --force` would follow), and the notes on
  * the machine (`{{MACHINE}}`: Windows, no `~/dev/cortexjs.io`, `--secondary`).
@@ -393,17 +396,18 @@ const nameOf = (item) => `cebatch-${item.id.slice(3)}`;
 // The parts of the brief that depend on the machine (see the header).
 const windows = process.platform === 'win32';
 const repoPath = repo.replaceAll('\\', '/');
+const worktreeOf = (name) => `${repoPath}/.claude/worktrees/wt-${name}`;
 const linkOf = (name) =>
   windows
     ? // `ln -s` in Git Bash copies the directory: a junction instead.
-      `powershell -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w /tmp/wt-${name}/node_modules)' -Target '$(cygpath -w ${repoPath}/node_modules)'" > /dev/null`
-    : `ln -s ${repoPath}/node_modules /tmp/wt-${name}/node_modules`;
+      `powershell -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w ${worktreeOf(name)}/node_modules)' -Target '$(cygpath -w ${repoPath}/node_modules)'" > /dev/null`
+    : `ln -s ${repoPath}/node_modules ${worktreeOf(name)}/node_modules`;
 const removeOf = (name) =>
   windows
     ? // `git worktree remove --force` follows a junction and deletes the
       // files of its target, the `node_modules` of the main tree.
-      `cmd //c rmdir "$(cygpath -w /tmp/wt-${name}/node_modules)" && git worktree remove --force /tmp/wt-${name}`
-    : `git worktree remove --force /tmp/wt-${name}`;
+      `cmd //c rmdir "$(cygpath -w ${worktreeOf(name)}/node_modules)" && git worktree remove --force ${worktreeOf(name)}`
+    : `git worktree remove --force ${worktreeOf(name)}`;
 const machineNotes = [
   ...(windows
     ? [
@@ -433,6 +437,7 @@ const briefOf = (item) =>
     .replaceAll('{{REMOVE}}', removeOf(nameOf(item)))
     .replaceAll('{{ID}}', item.id)
     .replaceAll('{{TITLE}}', item.title)
+    .replaceAll('{{WT}}', worktreeOf(nameOf(item)))
     .replaceAll('{{NAME}}', nameOf(item));
 
 /** The full hash of the HEAD of the main tree. */
@@ -462,6 +467,7 @@ const suiteBriefOf = (name, base) =>
         encoding: 'utf8',
       }).trim() || '- (no commit)'
     )
+    .replaceAll('{{WT}}', worktreeOf(name))
     .replaceAll('{{NAME}}', name);
 
 mkdirSync(values.out, { recursive: true });

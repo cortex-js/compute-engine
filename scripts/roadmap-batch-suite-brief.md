@@ -56,17 +56,17 @@ The main tree is `{{REPO}}`.{{MACHINE}}
 ## Steps
 
 1. Make a worktree at the HEAD of the main tree:
-   `git worktree add --detach /tmp/wt-{{NAME}} HEAD`, then `{{LINK}}`. Record
+   `git worktree add --detach {{WT}} HEAD`, then `{{LINK}}`. Record
    the full hash of that HEAD. The suite runs there, not in the main tree,
    because the main tree can hold the uncommitted changes of other sessions,
    and their failures are not failures of the batch. Write every later command
-   for it with an absolute path or `git -C /tmp/wt-{{NAME}}`.
+   for it with an absolute path or `git -C {{WT}}`.
 2. Take the box lock:
    `node ~/.claude/scripts/box-lock.mjs acquire {{NAME}} 40 "full suite of the batch" --wait`,
    as a command of its own, with no pipe after it, because a pipe ends the
    wait before the lock is held.
 3. Run the full suite in the worktree, with no extra argument:
-   `cd /tmp/wt-{{NAME}} && node ~/.claude/scripts/run-summarized.mjs --name suite --log /tmp/{{NAME}}.log -- "timeout -k 30 1800 npm test"`.
+   `cd {{WT}} && node ~/.claude/scripts/run-summarized.mjs --name suite --log /tmp/{{NAME}}.log -- "timeout -k 30 1800 npm test"`.
    Release the lock (`box-lock.mjs release {{NAME}}`) only after the run has
    printed `suite: EXIT=<code>`, because a run that is still going without the
    lock competes with the next holder.
@@ -83,7 +83,7 @@ The main tree is `{{REPO}}`.{{MACHINE}}
      of the list: it does not exempt the failure, so go to the next step.
    - Otherwise find the commit of the list above that causes it: read the
      failing test and the diffs of the commits. When that does not decide, run
-     the file at `{{BASE}}` (`git -C /tmp/wt-{{NAME}} checkout --detach {{BASE}}`,
+     the file at `{{BASE}}` (`git -C {{WT}} checkout --detach {{BASE}}`,
      then back to the recorded HEAD). A file that also fails at `{{BASE}}`,
      with no issue, gets an issue file in `issues/` of the main tree, written
      as `docs/ISSUE_TRACKING.md` says; it is not a failure of the batch.
@@ -106,7 +106,7 @@ The main tree is `{{REPO}}`.{{MACHINE}}
    Then run each file that failed again, and `npx oxlint` on the changed
    source files. Do not run the full suite a second time.
 7. Deliver and commit the fixes:
-   `git -C /tmp/wt-{{NAME}} diff HEAD > /tmp/{{NAME}}.patch` (copy new
+   `git -C {{WT}} diff HEAD > /tmp/{{NAME}}.patch` (copy new
    untracked files by hand), then `git apply --check` and `git apply` in the
    main tree; if the check fails, reconcile with the Edit tool. Run the files
    that failed again in the main tree, and `npm run test:core`. Commit with

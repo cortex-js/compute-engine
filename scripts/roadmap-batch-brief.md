@@ -93,16 +93,16 @@ is still going without the lock competes with the next holder.
    fix commit, set `fixed-in` to the full hash of the fix commit and commit
    that file alone as `{{ID}}: fixed-in <hash>`, because the HEAD hash names
    the parent, which does not contain the fix.
-4. Make a worktree: `git worktree add --detach /tmp/wt-{{NAME}} HEAD`, then
+4. Make a worktree: `git worktree add --detach {{WT}} HEAD`, then
    `{{LINK}}`.
    Write every later command for it with an absolute path or
-   `git -C /tmp/wt-{{NAME}}`. When `/tmp/wt-{{NAME}}` already exists, an
+   `git -C {{WT}}`. When `{{WT}}` already exists, an
    earlier session stopped there, and the "State of the work" paragraph of
    the issue says what remains: do not make a new worktree; read its
-   `git -C /tmp/wt-{{NAME}} diff HEAD` and do only the steps that remain. Its
+   `git -C {{WT}} diff HEAD` and do only the steps that remain. Its
    base can be older than HEAD; step 8 reconciles the patch. Do the fix and
-   its tests there: give every Edit and Write a path under `/tmp/wt-{{NAME}}`, never under
-   `{{REPO}}`, because an edit in the main tree enters the tests and commits
+   its tests there: give every Edit and Write a path under `{{WT}}`, never another path
+   under `{{REPO}}`, because an edit in the main tree enters the tests and commits
    of the other sessions before your checks. Do the work
    yourself; use a subagent only for the review.
 5. Before the checks and the review, add in the worktree a `CHANGELOG.md`
@@ -127,7 +127,7 @@ is still going without the lock competes with the next holder.
    step 8a says, because a fix of the second round's findings that no
    reviewer reads can bring a new defect. If the Codex reviewer fails on a usage limit,
    finish the Claude review and say so in the report.
-8. Deliver: `git -C /tmp/wt-{{NAME}} diff HEAD > /tmp/{{NAME}}.patch` (copy
+8. Deliver: `git -C {{WT}} diff HEAD > /tmp/{{NAME}}.patch` (copy
    new untracked files by hand), then `git apply --check` and `git apply` in
    the main tree. If the check fails, reconcile with the Edit tool. Run no
    formatter (`prettier --write`) in the main tree: it rewrites the whole of a
