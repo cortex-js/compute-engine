@@ -69,6 +69,10 @@ import {
 } from '../effects-registry.js';
 import { checkConditions } from '../boxed-expression/rules.js';
 import {
+  typeTestNarrowings,
+  withNarrowing,
+} from '../boxed-expression/type-test-narrowing.js';
+import {
   declaredBinders,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
@@ -790,12 +794,26 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         // The condition (op 0) is an ordinary expression, checked for a
         // provably non-boolean type (`conditionOperand`); the then/else
         // branches (ops 1+) are statement positions, so reject a bare
-        // `Break`/`Continue` symbol there.
-        const xs = ops.map((op, i) =>
-          i === 0
-            ? conditionOperand(engine, op.canonical)
-            : canonicalArm(engine, op)
-        );
+        // `Break`/`Continue` symbol there. A type test of a parameter in the
+        // condition narrows the parameter in each arm (`typeTestNarrowings`).
+        const xs: Expression[] = [];
+        let narrowings: ReturnType<typeof typeTestNarrowings> = {};
+        ops.forEach((op, i) => {
+          if (i === 0) {
+            xs.push(conditionOperand(engine, op.canonical));
+            narrowings = typeTestNarrowings(engine, xs[0]);
+          } else
+            xs.push(
+              withNarrowing(
+                i === 1
+                  ? narrowings.then
+                  : i === 2
+                    ? narrowings.else
+                    : undefined,
+                () => canonicalArm(engine, op)
+              )
+            );
+        });
         // The condition and the then branch are required. A missing one is
         // an `Error("missing")` operand in its place, as `checkArity()` does
         // for other operators: the expression is invalid, and its evaluate

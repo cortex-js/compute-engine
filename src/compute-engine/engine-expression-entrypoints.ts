@@ -17,6 +17,8 @@ import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
 import { NumericValue } from './numeric-value/types.js';
 import { isRational } from './numerics/rationals.js';
 import { freeNameHomeScope } from './binding-unit.js';
+import { narrowedTypeOf } from './boxed-expression/type-test-narrowing.js';
+import { BoxedType } from '../common/type/boxed-type.js';
 import type { Rational } from './numerics/types.js';
 import type {
   BoxedDefinition,
@@ -26,6 +28,20 @@ import type {
   ValueDefinition,
   IComputeEngine as ComputeEngine,
 } from './global-types.js';
+
+/** `sym`, an occurrence of the annotated parameter bound to `def`, with the
+ * type that a type test of the parameter proves in the arm being
+ * canonicalized, if any (`type-test-narrowing.ts`). */
+function narrowedOccurrence(
+  engine: SymbolHost,
+  sym: BoxedSymbol,
+  def: BoxedDefinition
+): BoxedSymbol {
+  const narrowed = narrowedTypeOf(def);
+  if (narrowed !== undefined)
+    sym._narrowedType = BoxedType.forResult(narrowed, engine._typeResolver);
+  return sym;
+}
 
 export type CommonNumberTable = {
   [num: number]: null | Expression;
@@ -152,7 +168,11 @@ export function createSymbolExpression(
       // recursion through Block-wrapped branches would read it.
       const cached = engine._shadowedParameterDef(name);
       if (cached !== undefined)
-        return new BoxedSymbol(engine, name, { metadata, def: cached });
+        return narrowedOccurrence(
+          engine,
+          new BoxedSymbol(engine, name, { metadata, def: cached }),
+          cached
+        );
 
       // The binding goes in the outermost scope below the boundary of the
       // frame on the current chain: the scope whose parent is the boundary.
@@ -204,7 +224,7 @@ export function createSymbolExpression(
           axis: 'type',
           cause: typedParamSym,
         });
-      return typedParamSym;
+      return narrowedOccurrence(engine, typedParamSym, pdef);
     }
 
     // Reuse the binding a prior reference to this bare parameter already

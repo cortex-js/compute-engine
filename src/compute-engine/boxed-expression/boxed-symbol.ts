@@ -450,6 +450,13 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * @internal */
   _keptName?: true;
 
+  /** For an occurrence of a parameter in an arm of a type test of it: the
+   * type that the test proves there, narrower than the declared type
+   * (`type-test-narrowing.ts`). The binding and its type do not change. Set
+   * on a fresh symbol only, when it is made.
+   * @internal */
+  _narrowedType?: BoxedType;
+
   /**
    * For a symbol with a definition: the scope whose chain gave the definition
    * when the symbol was made. The symbol resolves its name from this scope
@@ -602,6 +609,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     result._parseScope = this._parseScope;
     // A copy for diagnostics keeps the structural form of its source.
     if (this._structuralForm) result._structuralForm = true;
+    if (this._narrowedType !== undefined)
+      result._narrowedType = this._narrowedType;
     return result;
   }
 
@@ -2348,6 +2357,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * 'unknown'
    */
   get type(): BoxedType {
+    // An occurrence in an arm of a type test of the symbol
+    // (`type-test-narrowing.ts`).
+    if (this._narrowedType !== undefined) return this._narrowedType;
     const unitType = this._unitType();
     if (unitType !== undefined) return unitType;
     const def = this._def;

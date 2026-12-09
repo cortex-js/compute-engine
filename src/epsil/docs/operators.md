@@ -353,6 +353,23 @@ This first version resolves **simple named types** only: a compound type
 (`!error`, `integer | string`, `list<integer>`) parses but reports
 `type-pattern-unsupported`, exactly as the equivalent typed pattern does.
 
+In the branches of `if x is T`, a parameter `x` declared with a union type
+has a narrower type: in the first branch, the part of its type that is `T`;
+in the `else` branch, the other types of the union. So a call in a branch
+checks the argument against that type:
+
+```epsil
+function shape(a: real, opts: dictionary) -> real { a }
+function f(w: real, radius: real | dictionary) -> real {
+  if radius is dictionary { shape(w, radius) } else { w + radius }
+}
+```
+
+Here `radius` is a `dictionary` in the call of `shape` and a `real` in
+`w + radius`. Without the test, `shape(w, radius)` is a static error. The
+narrowing applies only to a parameter that the body of the function never
+assigns, also in a local function, and never uses as the index of a loop.
+
 `is` is a **contextual** word, not a reserved one — it is recognized only
 between an operand and a type name, so `let is = 5` and `f(is)` remain legal.
 

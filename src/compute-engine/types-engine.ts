@@ -3007,6 +3007,15 @@ export interface IComputeEngine {
     ((symbol: MathJsonSymbol) => SymbolResolution | undefined) | undefined;
   /** The declared type of an active shadowed parameter, if any. @internal */
   _shadowedParameterType(name: string): Type | undefined;
+  /** Record, on the frame of the function literal pushed last, the names
+   * that its body assigns or binds again (`assignedNamesOf()`,
+   * `type-test-narrowing.ts`). @internal */
+  _noteAssignedNames(names: ReadonlySet<string>): void;
+  /** The declared type of `name` when it is a parameter of the function
+   * literal being boxed that a type test can narrow: the body never assigns
+   * it or binds it again (`typeTestNarrowings()`). `undefined` otherwise.
+   * @internal */
+  _narrowableParameterType(name: string): Type | undefined;
   /** True when `def` is the binding of a parameter of a function literal
    * that is being boxed. @internal */
   _isEnclosingParameter(def: BoxedValueDefinition): boolean;

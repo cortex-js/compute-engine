@@ -3668,6 +3668,10 @@ export class ComputeEngine implements IComputeEngine {
      * signature: the types that signature gives its bare parameters
      * (`declaredParamTypes` of `canonicalFunctionLiteralArguments()`). */
     declaredTypes: ReadonlyMap<string, Type> | undefined;
+    /** For a function literal: the names that its body assigns or binds
+     * again (`_noteAssignedNames()`). `undefined` when they were not
+     * collected: then no parameter is narrowed by a type test. */
+    assignedNames?: ReadonlySet<string>;
   }[] = [];
 
   /** @internal */
@@ -3785,6 +3789,26 @@ export class ComputeEngine implements IComputeEngine {
   /** The declared type of an active shadowed parameter, if any. @internal */
   _shadowedParameterType(name: string): Type | undefined {
     return this._shadowFrame(name)?.types?.get(name);
+  }
+
+  /** See `IComputeEngine._noteAssignedNames`. @internal */
+  _noteAssignedNames(names: ReadonlySet<string>): void {
+    const frame = this._shadowedParameterStack.at(-1);
+    if (frame?.functionLiteral === true) frame.assignedNames = names;
+  }
+
+  /** See `IComputeEngine._narrowableParameterType`. @internal */
+  _narrowableParameterType(name: string): Type | undefined {
+    const frame = this._shadowFrame(name);
+    if (
+      frame === undefined ||
+      !frame.functionLiteral ||
+      frame.liftedBody ||
+      frame.assignedNames === undefined ||
+      frame.assignedNames.has(name)
+    )
+      return undefined;
+    return frame.types?.get(name);
   }
 
   /** See `IComputeEngine._isEnclosingParameter`. The binding is found by

@@ -146,6 +146,7 @@ import {
   scopeActivationTemplate,
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
+import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
   acceptsAbsentOrNaNValueAt,
   hasPointArm,
@@ -1633,6 +1634,15 @@ export function canonicalFunctionLiteralArguments(
     options?.liftedBody === true,
     declaredHints
   );
+  // A parameter declared with a union type can be narrowed by a type test in
+  // the body, when the body never assigns it (`type-test-narrowing.ts`).
+  if (
+    !bodyOp.isCanonical &&
+    [...shadowTypes.values()].some(
+      (t) => typeof t === 'object' && t.kind === 'union'
+    )
+  )
+    ce._noteAssignedNames(assignedNamesOf(bodyOp));
   // What a first boxing of the body that is discarded must leave as it was
   // (`typesToBoxAgain()`): the entries of the unit environments and the
   // requirements on the parameters of the enclosing literals.

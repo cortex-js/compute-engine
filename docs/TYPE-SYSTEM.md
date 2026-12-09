@@ -205,6 +205,17 @@ are lazy and held operators. The discharges are `x ?? fallback`, an
 returned even when it is absent, so with `y: missing` the result is still
 possibly absent.
 
+A type test narrows a parameter (`type-test-narrowing.ts`). In the arms of
+`If(MatchesType(v, T), a, b)`, where `v` is a parameter of a function literal
+declared with a union type, each occurrence of `v` boxed in `a` has the type
+`narrow(declared, T)`, and each one in `b` the arms of the union that are not
+a subtype of `T`; `Not(MatchesType(v, T))` exchanges the arms. The binding
+and its declared type do not change. This is the simple, sound version: the
+body must assign or rebind `v` nowhere, at any depth (a nested function and
+the index of a binder count), so that the value in an arm is the value the
+test read. A union argument with no test stays an `incompatible-type` error
+at a parameter that only one arm fits.
+
 ## Collection family contracts
 
 A bare collection name constrains kind, not contents. `list`, `set`,

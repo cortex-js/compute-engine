@@ -209,6 +209,17 @@
 
 ### Resolved Issues
 
+- **A type test narrows a parameter of a union type in its branches**
+  (CE-2604). With `function shape(a: real, opts: dictionary) -> real { a }`,
+  the function `function f(w: real, radius: real | dictionary) -> real { if
+  radius is dictionary { shape(w, radius) } else { w + radius } }` was refused
+  with ``expected `dictionary`, got `dictionary | real` `` and was not
+  defined. Now `radius` is a `dictionary` in the first branch and a `real` in
+  the `else` branch, so `f` is defined and `f(1, {->}) + f(1, 2)` is `4`.
+  `!(x is T)` exchanges the branches. A parameter that the body assigns, also
+  in a local function, or uses as the index of a loop is not narrowed. A
+  union argument with no test is still a static error.
+
 - **A white space in the script of a signed number set does not stop it**
   (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R}^{> 0}` gave an
   `expected-closing-delimiter` error, and `\mathbb{R} ^{>0}` too, although
