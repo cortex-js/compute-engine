@@ -6846,7 +6846,9 @@ function loneFormulaLiteral(
  *
  * A bare-symbol integrand, a `Function` literal and a literal with
  * anonymous slots (`_`) keep `fn`, because they name their own parameters
- * or are not a literal.
+ * or are not a literal. An integral with no limits keeps `fn` too, so a
+ * symbol with an assigned value is not one of its variables: after
+ * `x := 5`, `Integrate(x^2)` has no parameter (`docs/SCOPING-MODEL.md`).
  */
 function implicitLiteralParameters(
   ce: ComputeEngine,

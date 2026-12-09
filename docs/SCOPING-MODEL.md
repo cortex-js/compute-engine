@@ -593,6 +593,18 @@ an unknown type at boxing, so it is a candidate: boxed before
 `L := [1, 2, 3]`, `Integrate(Sum(L)·t, Limits(0, 1))` takes `L` as its
 variable; boxed after, it takes `t`.
 
+An integral with no limits, `Integrate(expr)`, is not one of these forms. Its
+integrand is a function literal whose parameters are the unknowns of `expr`
+(`canonicalFunctionLiteral()`), and a symbol with an assigned value is not an
+unknown, so it is not a variable of the integral: after `x := 5`,
+`Integrate(x^2)` has no parameter and stays unevaluated, where
+`Integrate(x^2, Limits(Nothing, 0, 1))` is 1/3 and `D(x^3)` is `3x^2`. Write
+the variable (`Integrate(x^2, x)`) to integrate in a symbol with a value. A
+hold function that receives the integral reads it in the scope of the caller
+(`heldIntegrandLiteral()` in `function-utils.ts`), so a local of a function
+with a value is not a variable either: `hold id(e) = e; function f(x) {
+id(Integrate(x^2)) }; f(5)` gives `Integrate(Function(Block(25)))`.
+
 The variable of a definite limit of `Integrate` that names no variable is
 bound in the integrand, as a written variable is: it is not an unknown of the
 integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
