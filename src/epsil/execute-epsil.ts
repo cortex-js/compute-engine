@@ -210,6 +210,12 @@ export interface ExecuteEpsilOptions {
    * The count is the total of what the run makes, not the size of what is
    * still in memory: a list that is made and then dropped counts too, so
    * `xs = append(xs, i)` repeated `n` times counts about `n²/2` elements.
+   * A `join` that is evaluated (`ys = join(xs, xs)`) counts the elements of
+   * its operands, also when it keeps them in a lazy view and copies none,
+   * so `xs = join(xs, xs)` repeated `n` times counts about `2ⁿ⁺¹` elements;
+   * a finite lazy operand (`join(1..1000000, [0])`) counts in full.
+   * A `join` that a reduction reads one element at a time
+   * (`sum(join(xs, xs))`) makes no list, and its elements do not count.
    * The engine makes collections of its own as it evaluates (a sum, a
    * product), and they count too.
    *
@@ -221,11 +227,14 @@ export interface ExecuteEpsilOptions {
    * the run ends; `arrayFrom` and `stringRepeat` check the limit before
    * they allocate. On `executeEpsilAsync()`, the collections that another
    * evaluation on the engine makes while the run waits count too, and such
-   * an evaluation can be refused with the same error. The
-   * collections that the code of a
-   * compiled statement makes (the `compile` and `compile-only` modes) are
-   * not counted. A limit of an enclosing run still applies. `NaN`, a
-   * negative value or a value that is not an integer throws an `Error`. */
+   * an evaluation can be refused with the same error. A limit of an
+   * enclosing run still applies. `NaN`, a negative value or a value that is
+   * not an integer throws an `Error`.
+   *
+   * Only the `interpret` mode counts: the option with the `compile` or
+   * `compile-only` mode throws an `Error`, because compiled code does not
+   * count the collections that it makes. A limit of `Infinity` sets no limit
+   * and is accepted in each mode. */
   allocationLimit?: number;
 }
 
@@ -468,6 +477,17 @@ function checkRunOptions(
   )
     throw new Error(
       `executeEpsil: \`allocationLimit\` must be an integer of at least 0, got ${String(allocation)}`
+    );
+  // Compiled code does not count what it allocates, so a limit there would
+  // not stop a program that allocates without bound.
+  if (
+    allocation !== undefined &&
+    allocation !== Infinity &&
+    mode !== undefined &&
+    mode !== 'interpret'
+  )
+    throw new Error(
+      `executeEpsil: \`allocationLimit\` requires the "interpret" mode, got ${JSON.stringify(mode)}`
     );
 }
 

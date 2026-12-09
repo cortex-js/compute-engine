@@ -513,6 +513,74 @@ describe('EXECUTE EPSIL RESULTS — options', () => {
     expect(String(executeEpsil(ce, appends).value)).toBe('1000');
   });
 
+  test('allocationLimit counts the elements of a lazy join', async () => {
+    // Past `maxCollectionSize`, a join keeps its operands in a lazy view,
+    // and the views share them: 22 passes stand for 4,194,304 elements with
+    // a few hundred nodes. The view counts as a copy of its elements.
+    for (const body of ['xs = join(xs, xs)', 'xs = [...xs, ...xs]']) {
+      const doubling = `let xs = [1]\nfor i in 1..22 { ${body} }\nlength(xs)`;
+      for (const r of [
+        executeEpsil(new ComputeEngine(), doubling, {
+          allocationLimit: 1_000_000,
+        }),
+        await executeEpsilAsync(new ComputeEngine(), doubling, {
+          allocationLimit: 1_000_000,
+        }),
+      ])
+        expect(r.value.op2.toString()).toBe('"allocation-limit"');
+      // 15 passes make about 2¹⁶ = 65,536 elements.
+      const short = doubling.replace('1..22', '1..15');
+      expect(
+        executeEpsil(new ComputeEngine(), short, {
+          allocationLimit: 60_000,
+        }).value.op2.toString()
+      ).toBe('"allocation-limit"');
+      expect(
+        String(
+          executeEpsil(new ComputeEngine(), short, { allocationLimit: 70_000 })
+            .value
+        )
+      ).toBe('32768');
+    }
+    // A join that a reduction reads one element at a time makes no list:
+    // the 16,000 elements of `join(xs, xs)` do not count. The 8,000
+    // elements of `xs` count twice: `listFrom` gathers them, then makes the
+    // list.
+    const reduced = 'let xs = listFrom(1..8000)\nsum(join(xs, xs))';
+    expect(
+      String(
+        executeEpsil(new ComputeEngine(), reduced, { allocationLimit: 17_000 })
+          .value
+      )
+    ).toBe('64008000');
+    // An infinite operand adds nothing to the count.
+    expect(
+      String(
+        executeEpsil(
+          new ComputeEngine(),
+          'let ys = join(1..oo, [1])\ntake(ys, 3)',
+          { allocationLimit: 1_000 }
+        ).value
+      )
+    ).toBe('[1,2,3]');
+  });
+
+  test('allocationLimit requires the interpret mode', () => {
+    const ce = new ComputeEngine();
+    for (const mode of ['compile', 'compile-only'] as const)
+      expect(() =>
+        executeEpsil(ce, '1', { allocationLimit: 1_000, mode })
+      ).toThrow(/`allocationLimit` requires the "interpret" mode/);
+    expect(
+      String(
+        executeEpsil(ce, '1 + 1', {
+          allocationLimit: Infinity,
+          mode: 'compile',
+        }).value
+      )
+    ).toBe('2');
+  });
+
   test('allocationLimit stops a listing and a last statement', async () => {
     const ce = new ComputeEngine();
     // The walk of `listFrom` gathers the elements before it makes the list:

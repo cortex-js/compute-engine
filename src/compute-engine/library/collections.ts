@@ -32,6 +32,7 @@ import {
 import {
   isThenable,
   CancellationError,
+  chargeAllocation,
   checkAllocation,
   checkDeadline,
   run,
@@ -27932,7 +27933,44 @@ function canonicalJoin(
   // (`xs = [...xs, k]` with `xs` holding `[...1..oo]`).
   if (head === 'ListJoin') joined = mergeAdjacentListLiterals(ce, joined);
 
-  return ce._fn(head, joined);
+  const view = ce._fn(head, joined);
+  chargeJoinView(ce, view);
+  return view;
+}
+
+/**
+ * Charge a lazy `Join` or `ListJoin` view against the allocation limit of a
+ * run (`AllocationBudget`) as if it copied the elements of its operands.
+ *
+ * A view stores only its operands, and the constructor charges only those.
+ * But a view can be an operand of the next view, so `xs = Join(xs, xs)` or
+ * `xs = [...xs, ...xs]` repeated `n` times stands for `2ⁿ` elements with
+ * `O(n)` nodes, and the first reader that lists them (a materialization,
+ * the serialization of the value by the host) runs out of memory. So the
+ * view is charged the elements it stands for: the count of each operand
+ * with a finite count that is known now, and one for a one-element
+ * operand. A finite lazy operand (`1..10^6`) counts in full too, as the
+ * elements that a reader of the view would list. A set-kind or keyed join
+ * is charged the concatenated length, which is at least its count.
+ *
+ * A symbol operand is charged nothing: the join that the source writes
+ * (`Join(xs, xs)`) is boxed before it is evaluated, and only its
+ * evaluation, whose operands are values, makes the view that holds the
+ * elements. A join that is never evaluated (`sum(join(xs, xs))` reads its
+ * elements one at a time) so makes no charge for its elements.
+ */
+function chargeJoinView(ce: ComputeEngine, view: Expression): void {
+  const frame = ce._allocationFrame;
+  if (frame?.allocation === undefined || !isFunction(view)) return;
+  let total = 0;
+  for (const op of view.ops) {
+    if (isOneElementJoinOperand(op)) total += 1;
+    else if (!isSymbol(op)) {
+      const count = op.count;
+      if (typeof count === 'number' && Number.isFinite(count)) total += count;
+    }
+  }
+  chargeAllocation(frame, Math.max(0, total - view.nops));
 }
 
 /**

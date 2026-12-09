@@ -51,6 +51,19 @@
   value of the other side: `EllipticPi(i, π/4 − 20i, 0.5)` was `2.0871369 −
   0.4336100i` and is now `−0.3790189 − 0.8338120i`.
 
+- **The option `allocationLimit` of `executeEpsil()` and `executeEpsilAsync()`
+  counts the elements of a lazy `join`, and requires the `interpret` mode**
+  (CE-2490). Past `maxCollectionSize` elements, a `join` (and a list literal
+  with a spread, `[...xs, ...xs]`) keeps its operands in a lazy view and copies
+  nothing, so the views of `let xs = [1]` and then
+  `for i in 1..22 { xs = join(xs, xs) }` stand for 4,194,304 elements, and the
+  limit did not count them: the first reader that listed them could exhaust the
+  memory of the host. Such a view now counts its elements as if it copied them,
+  and with `{ allocationLimit: 1_000_000 }` that program ends with the error
+  value `["Error", message, "allocation-limit"]`. Compiled code does not count
+  what it makes, so the option with the `compile` or `compile-only` mode now
+  throws an `Error`; a limit of `Infinity` is accepted in each mode.
+
 ### Resolved Issues
 
 - **The derivative of a call of `Expand`, `Simplify`, `Factor` or another

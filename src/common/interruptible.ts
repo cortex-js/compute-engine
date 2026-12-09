@@ -133,7 +133,10 @@ export interface StepBudget {
  * progress (`engine._allocationFrame`), is charged its number of elements
  * (`chargeAllocation()`): the operands of a function expression (a list, a
  * tuple, a sum), the code units of a string, the cells of an array, the
- * entries of a dictionary and the fields of an object (at least one). The
+ * entries of a dictionary and the fields of an object (at least one). A
+ * lazy `Join` view is charged the elements of its operands, as if it copied
+ * them, because a chain of views that share their operands stands for a
+ * number of elements that grows faster than its nodes. The
  * charge is the total of what the span made,
  * not the size of what is still alive: a collection that is made and dropped
  * is charged too. A collection that the code of a compiled statement makes is
