@@ -74,8 +74,9 @@
   `Map(AsyncOnly, [1, 2])`, `v.evaluateAsync()` gives `[6, 7]`. Only the
   result is listed, not an operand: `Take(Map(f, Range(1, 100)), 1)` gives a
   list of one element and applies `f` once. A view with more than 100
-  elements, or with no known bound, and a view whose value is a string, stay
-  views; `materialization: false` keeps the view. `evaluate()` is
+  elements, or with no known bound, stays a view, and a view whose value is
+  a string is not listed (see the entry on the readers of such a view);
+  `materialization: false` keeps the view. `evaluate()` is
   unchanged.
 
 - **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when `1 −
@@ -190,10 +191,9 @@
   `g(10).evaluateAsync({ materialization: true })` gave the view, which
   printed `[AsyncOnly(11), AsyncOnly(12)]`; it now gives `[16, 17]`. Still
   computed synchronously: a comprehension
-  (the next entries cover the other views that apply a function and the
-  views over a source, such as `Take`); a `Map` that gives a set; a `Filter`
-  over a string; and the elements that `Sum`, `Length`, `At` and the other
-  readers read.
+  (the next entries cover the other views that apply a function, the
+  views over a source, such as `Take`, a `Filter` over a string, and the
+  readers, such as `Sum`, `Length` and `At`); and a `Map` that gives a set.
 - **`evaluateAsync()` awaits the function of a `Scan`, a `TakeWhile`, a
   `DropWhile`, a `FlatMap`, an `Iterate` and a `ChunkBy` view** (CE-111.4,
   stage 3), when it applies an operator that has only an `evaluateAsync`
@@ -225,8 +225,7 @@
   `maxCollectionSize` 2 calls `slowF` for 1 and 2, where it called it for 1.
   Still computed synchronously: a comprehension, whose index values are
   written in its scope, which an awaited body would need across the
-  `await`; and the elements of the source of a `ChunkBy` of at most 100
-  elements, which it reads with `each()` (its key function is awaited).
+  `await`.
 - **`evaluateAsync()` reads the source of `Take`, `Drop`, `Rest`, `Most`,
   `Slice`, `Reverse`, `RotateLeft`, `RotateRight`, `Join`, `ListJoin`,
   `Partition`, `SlidingWindow`, `Differences`, `Cycle` and `Zip` with its
@@ -249,21 +248,66 @@
   operator reads that view in order, without its count: with `above8` the predicate `y ↦ AsyncOnly(y) > 8`,
   `Take(Filter(Range(1, 5), above8), 2)` stayed unevaluated; it now gives
   `[4, 5]`. The other views over such a source stay views:
-  `Reverse(Filter(Range(1, 5), above8))` is a view. With no option, a view
-  over a symbol whose value is such a view stays a view too (with `v`
-  assigned `Map(y ↦ String(AsyncOnly(y)), [1, 2, 3])`, `Map(s ↦ s, v)`
-  listed the strings `"AsyncOnly(1)"`, …; it now stays a view); with
-  `materialization: true` it still lists these strings (CE-2622). Still
+  `Reverse(Filter(Range(1, 5), above8))` is a view. A view over a symbol
+  whose value is such a view reads it with its callbacks awaited (see the
+  entry on the readers of such a view). Still
   computed synchronously: `Insert`, `Append`, `DeleteAt`, `ReplaceAt`,
   `Dedup`, `DictionaryFrom`, the restriction view of `When`, the set
   operations, `CartesianProduct`, `Permutations`, `Combinations` and
   `PowerSet` of such a view; a `Join` or a `ListJoin` that gives a set or a
   dictionary; a `Partition` or a `SlidingWindow` whose size or step is not
-  a positive integer literal, and one of at most 100 elements, which their
-  `evaluate` handler lists with `each()`; a view over a source of 2^53
+  a positive integer literal; a view over a source of 2^53
   elements or more
   (`Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 10^20)), 2)`); and a view
   over a source that draws when it is evaluated (`RandomShuffle`).
+  `evaluate()` is unchanged.
+- **`evaluateAsync()` reads the elements of a view with its callbacks
+  awaited in `Sum`, `Mean`, `At`, `First`, `Length`, `Any`, `Sort` and the
+  other readers** (CE-111.4, CE-2622), when the view applies an operator
+  that has only an `evaluateAsync` handler. With `AsyncOnly` as above,
+  `Sum(Map(AsyncOnly, [1, 2, 3])).evaluateAsync()` gave
+  `AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)`; it now gives `21`, and
+  `Mean` of that view gives `7`. `At(Map(AsyncOnly, [1, 2, 3]), 2)` gave
+  `AsyncOnly(2)`; it now gives `7` and applies `AsyncOnly` once. With
+  `above8` as above, `First(Filter(Range(1, 5), above8))` stayed
+  unevaluated; it now gives `4`, and `Length` of that view gives `2`. The
+  same holds for `Second`, `Third`, `Last`, `Count`, `IsEmpty`, `All`,
+  `Find`, `CountIf`, `IndexWhere`, `Reduce`, `Ordering`, `MaxBy`, `ArgMax`,
+  `GroupBy`, `Position`, `ChunkBy`, `Partition`, `SlidingWindow`, `Unique`,
+  `ListFrom`, `Product`, `Max`, `Median` and `Variance`. A reader that
+  returns or keeps an element returns the awaited element: `Find` and `Sort`
+  give the values, not the calls. Each function is applied at the positions
+  that `evaluate()` reads, and at no other: `First(Filter(Range(1, 5),
+  above8))` calls `AsyncOnly` 4 times, and `Mean` of a view whose second
+  element is an error stops after that element, as `evaluate()` does. A
+  reader that reads every element, such as `Sum` or `Mean`, receives the
+  list of the awaited elements of a view of at most `maxCollectionSize`
+  elements, so each function of the view is applied before the reader
+  starts; a larger view is read as before
+  (`Mean(Map(AsyncOnly, Range(1, 10^6)))` stays unevaluated). A count that
+  applies no such operator is read with no call:
+  `Length(Map(AsyncOnly, Range(1, ∞)))` is `+∞`. A read past the end of
+  the view gives what `evaluate()` gives: `First` of a `Filter` that keeps
+  no element of `Range(1, 5)` is `NaN`, and `First` of it with the default
+  `0` is `0`. A read that cannot be completed stays unevaluated: a position
+  past the end of a view whose elements are not known to be numbers, or
+  that a local declared `any` holds, or of a `Map` over a `Filter`, and a `Sort` or an `Ordering` of a `Filter`-like view of
+  more than `maxCollectionSize` elements. A symbol whose value is such a
+  view, also a parameter of a function or a local of a `Block`, is read the
+  same way (CE-2622): with `v` assigned
+  `Map(y ↦ String(AsyncOnly(y)), [1, 2, 3])`, `First(v)` gave
+  `"AsyncOnly(1)"` and now gives `"6"`, and `Map(s ↦ s, v)` gives
+  `["6", "7", "8"]`, with or without the `materialization` option (it gave
+  the strings `"AsyncOnly(1)"`, …, or the view). A view whose value is a
+  string gives its string from the awaited walk:
+  `Filter("hello", y ↦ AsyncOnly(1) > 5)` stayed a view; it now gives
+  `"hello"`. `Contains(Map(AsyncOnly, [1, 2, 3]), 7)` gave `False` and
+  `IndexOf` gave `0`; they now stay unevaluated. Still read synchronously:
+  `Dedup`, `StringJoin`, `Dot` and `IsSame` of such a view; the count and
+  the emptiness of a view over a `Filter`-like view other than a `Take` or
+  a `Drop` (`Length(Map(Negate, Filter(Range(1, 5), above8)))` stays
+  unevaluated); and a `Partition` or a `SlidingWindow` of at most 100
+  elements over a `Filter`-like view, which stays unevaluated.
   `evaluate()` is unchanged.
 
 ## 0.215.0 _2026-12-08_

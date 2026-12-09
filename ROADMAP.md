@@ -266,14 +266,15 @@ collection through `runAsync`) already yield and honour an abort signal.
   `ChunkBy` that stays a view, and the views over sources `Take`, `Drop`,
   `Rest`, `Most`, `Slice`, `Reverse`, `RotateLeft`, `RotateRight`, `Join`,
   `ListJoin`, `Partition`, `SlidingWindow`, `Differences`, `Cycle` and `Zip`,
-  read directly, or as the final result; the
+  read directly, or as the final result, and the readers of such a view,
+  such as `Sum`, `Mean`, `At`, `Length`, `Any` and `Sort`; the
   CHANGELOG entries of
   CE-111.4 list the exceptions), so an operator that has only an
   `evaluateAsync` handler stays unevaluated in each element. With `AsyncOnly`
   declared `(number) -> number` with only an `evaluateAsync` handler that
   returns `x + 5`,
-  `Sum(Take(Map(AsyncOnly, Range(1, 100)), 2))` gives
-  `AsyncOnly(1) + AsyncOnly(2)`; it should give `13`. The
+  `Sum(Dedup(Map(AsyncOnly, [1, 2, 3])))` gives
+  `AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)`; it should give `21`. The
   design: each iterator is one generator shared by the synchronous and the
   asynchronous route, the walk of the asynchronous route awaits each callback
   (spec `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`, revision 4).
@@ -290,19 +291,32 @@ collection through `runAsync`) already yield and honour an abort signal.
   integer literal; a view over a source of 2^53 elements or more; a view
   over a source that draws when it is evaluated; and, over a `Filter`-like
   source, every view other than a `Take` or a `Drop` of a non-negative
-  integer literal and a `Join`), and a `Map` that gives a set; (5) the walk, positional and other readers (`Sum`, `Mean`, `At`,
-  `Length`, …), the asynchronous form of
-  `evaluateStringPreservingCollection()` (a `Filter` over a string), a
+  integer literal and a `Join`), and a `Map` that gives a set; (5) the
+  readers that stage 5 left synchronous: `Contains` and `IndexOf` (they
+  stay unevaluated), `Dedup`, `StringJoin`, `Dot`, `IsSame`, `Loop` and
+  the eager branch of `Apply` (these two not yet examined: they may read
+  such a view synchronously), a reader of every element (`Sum`, `Mean`,
+  `Max`, …) over a view of more than `maxCollectionSize` elements (read
+  synchronously), `Max`, `Min`, `Supremum` and `Infimum` over a view whose
+  element is a residue class, a value of a kind or a lazy collection (they
+  stay unevaluated), the count and the emptiness of a view over a
+  `Filter`-like view other than a `Take` or a `Drop` of a literal
+  (`Length(Map(f, Filter(…)))` stays unevaluated), a position past the end
+  of a view whose elements are not known to be numbers, or that a local
+  declared `any` holds, or of
+  a view over a `Filter`-like view that is read with `atSteps()`
+  (`First(Map(f, Filter(…)))` of an empty `Filter` stays unevaluated), a
+  `Sort` or an
+  `Ordering` of a `Filter`-like view of more than `maxCollectionSize`
+  elements (stays unevaluated), and a `Partition` or a `SlidingWindow` of
+  at most 100 elements over a `Filter`-like view; a
   head and a tail of a view over a `Filter`, a `TakeWhile`, a `DropWhile`,
   a `FlatMap` or a `ChunkBy` (`Map(f, Filter(…))` with
   `materialization: [2, 2]` stays a view, at the start of
   `materializationLoop()`: its count would come from its walk, which
   applies `f` at positions that the synchronous route does not read; the
   read by position of such a source is a walk to the position,
-  `walkedAtSteps()`), the eager branch of `ChunkBy` (a source
-  of at most 100 elements, read with `each()`), the eager listing of a
-  `Partition` and a `SlidingWindow` of at most 100 elements (read with
-  `each()`), and the public handlers for host
+  `walkedAtSteps()`), and the public handlers for host
   collections; (6) the element memo of the asynchronous walk.
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare

@@ -3852,6 +3852,25 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     }
   }
 
+  /**
+   * The value that `each()` and `at()` read, when it is a lazy collection
+   * and this symbol has no collection handlers of its own: the
+   * asynchronous walk of a reader reads that value with its own walk
+   * (`eachSteps()` and `atSteps()`, `boxed-function.ts`; section 3 of
+   * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`). `undefined`
+   * otherwise: the symbol is then read with `each()` and `at()`.
+   *
+   * @internal
+   */
+  _lazyCollectionValue(): Expression | undefined {
+    if (this._isFreeName)
+      return this._resolvedFreeSymbol()?._lazyCollectionValue();
+    if (this._def === undefined || this._asCollection !== undefined)
+      return undefined;
+    const value = this._value;
+    return isFunction(value) && value.isLazyCollection ? value : undefined;
+  }
+
   each(): Generator<Expression> {
     if (this._isFreeName)
       return this._resolvedFreeSymbol()?.each() ?? (function* () {})();

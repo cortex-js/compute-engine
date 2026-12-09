@@ -445,30 +445,32 @@ describe('THE FINAL RESULT OF evaluateAsync() IS MATERIALIZED (T1)', () => {
     expect(counter.calls).toBe(0);
   });
 
-  // A source that is a symbol whose value is such a view is read with its
-  // synchronous iterator by the walk of the view over it.
-  test('a view over a symbol that holds such a view stays a view', async () => {
+  // A source that is a symbol whose value is such a view is read with the
+  // walk of that view by the walk of the view over it (CE-2622).
+  test('a view over a symbol that holds such a view is listed', async () => {
     const counter: Counter = { calls: 0 };
     const ce = engine(counter);
     ce.assign('v', ce.box(['Map', asString, ['List', 1, 2, 3]] as never));
+    const results: string[] = [];
     for (const json of [
       ['Map', ['Function', 's', 's'], 'v'],
       ['Map', ['Function', 's', 's'], ['Take', 'v', 2]],
       ['Map', ['Function', 's', 's'], ['Join', 'v', ['List', 4]]],
     ])
-      expect((await ce.box(json as never).evaluateAsync()).operator).toBe(
-        'Map'
-      );
-    expect(counter.calls).toBe(0);
+      results.push((await ce.box(json as never).evaluateAsync()).toString());
+    expect(results).toEqual(['["6","7","8"]', '["6","7"]', '["6","7","8",4]']);
+    expect(counter.calls).toBe(8);
   });
 
-  test('a filter of a string stays a view', async () => {
+  // The characters of a view whose value is a string are read from its
+  // walk, and joined (`evaluateStringPreservingCollectionAsync()`).
+  test('a filter of a string is joined', async () => {
     const result = await value([
       'Filter',
       "'hello'",
       ['Function', ['Greater', ['AsyncOnly', 1], 7], 'y'],
     ]);
-    expect(result.operator).toBe('Filter');
+    expect(result.toString()).toBe('""');
   });
 
   test('the value of a symbol', async () => {
@@ -920,6 +922,49 @@ describe('THE FUNCTION OF AN ITERATE IS AWAITED', () => {
   });
 });
 
+// Rule 6: each walk that `_eachSteps()` gives is recorded until it ends
+// or is closed. The walk of a view closes the walk of each source that it
+// opened when it is closed, also while a callback is pending.
+type Walk = Iterator<unknown, unknown, unknown>;
+function recordWalks(expr: unknown): {
+  open: Set<Walk>;
+  restore: () => void;
+} {
+  const proto = Object.getPrototypeOf(expr) as {
+    _eachSteps: (route: unknown) => Walk | undefined;
+  };
+  const original = proto._eachSteps;
+  const open = new Set<Walk>();
+  proto._eachSteps = function (route) {
+    const walk = original.call(this, route);
+    if (walk === undefined) return walk;
+    open.add(walk);
+    const [next, close, raise] = [
+      walk.next.bind(walk),
+      walk.return!.bind(walk),
+      walk.throw!.bind(walk),
+    ];
+    const ended = <T>(fn: () => IteratorResult<T>) => {
+      try {
+        const r = fn();
+        if (r.done) open.delete(walk);
+        return r;
+      } catch (e) {
+        open.delete(walk);
+        throw e;
+      }
+    };
+    walk.next = (value?: unknown) => ended(() => next(value));
+    walk.throw = (e?: unknown) => ended(() => raise(e));
+    walk.return = (value?: unknown) => {
+      open.delete(walk);
+      return close(value);
+    };
+    return walk;
+  };
+  return { open, restore: () => (proto._eachSteps = original) };
+}
+
 // CE-111.4, stage 4: the views over one or more sources, with no callback
 // of their own (`Take`, `Drop`, `Rest`, `Most`, `Slice`, `Reverse`,
 // `RotateLeft`, `RotateRight`, `Join`, `ListJoin`, `Partition`,
@@ -1150,49 +1195,6 @@ describe('A VIEW OVER A SOURCE READS IT ON THE ASYNCHRONOUS ROUTE', () => {
     });
   });
 
-  // Rule 6: each walk that `_eachSteps()` gives is recorded until it ends
-  // or is closed. The walk of a view closes the walk of each source that it
-  // opened when it is closed, also while a callback is pending.
-  type Walk = Iterator<unknown, unknown, unknown>;
-  function recordWalks(expr: unknown): {
-    open: Set<Walk>;
-    restore: () => void;
-  } {
-    const proto = Object.getPrototypeOf(expr) as {
-      _eachSteps: (route: unknown) => Walk | undefined;
-    };
-    const original = proto._eachSteps;
-    const open = new Set<Walk>();
-    proto._eachSteps = function (route) {
-      const walk = original.call(this, route);
-      if (walk === undefined) return walk;
-      open.add(walk);
-      const [next, close, raise] = [
-        walk.next.bind(walk),
-        walk.return!.bind(walk),
-        walk.throw!.bind(walk),
-      ];
-      const ended = <T>(fn: () => IteratorResult<T>) => {
-        try {
-          const r = fn();
-          if (r.done) open.delete(walk);
-          return r;
-        } catch (e) {
-          open.delete(walk);
-          throw e;
-        }
-      };
-      walk.next = (value?: unknown) => ended(() => next(value));
-      walk.throw = (e?: unknown) => ended(() => raise(e));
-      walk.return = (value?: unknown) => {
-        open.delete(walk);
-        return close(value);
-      };
-      return walk;
-    };
-    return { open, restore: () => (proto._eachSteps = original) };
-  }
-
   test('an abort closes the walks of the sources', async () => {
     for (const json of [
       ['Take', ['Filter', infinite, above(10)], 3],
@@ -1316,5 +1318,585 @@ describe('A VIEW OVER A SOURCE READS IT ON THE ASYNCHRONOUS ROUTE', () => {
     expect(sync(['Take', ['Filter', infinite, above(10)], 3])).toBe(
       'Take(Filter(Range(1, +oo), (y) => 10 < AsyncOnly(y)), 3)'
     );
+  });
+});
+
+// CE-111.4, stage 5: the readers of a view (`Sum`, `Mean`, `First`, `At`,
+// `Length`, `Any`, `Find`, `Sort`, …) read the awaited elements of a view
+// whose callback applies an operator that has only an `evaluateAsync`
+// handler, and a symbol whose value is such a view is read with the walk of
+// that view (CE-2622).
+
+describe('THE READERS OF A VIEW READ ITS AWAITED ELEMENTS', () => {
+  const R = (a: number, b: number | string) => ['Range', a, b];
+  const infinite = R(1, 'PositiveInfinity');
+  // A `Map` of `f`, and a `Filter` whose predicate applies `f`.
+  const MF = (f: string, src: unknown) => ['Map', f, src];
+  const FF = (f: string, src: unknown) => [
+    'Filter',
+    src,
+    ['Function', ['Greater', [f, 'y'], 10], 'y'],
+  ];
+  const p = (n: number) => ['Function', ['Greater', 'x', n], 'x'];
+
+  // `AsyncAt` has only an `evaluateAsync` handler, `SyncAt` only an
+  // `evaluate` handler; both give `x + 5` and record `x`. With `fail`, the
+  // value at 2 is an error, a string or a dictionary.
+  type Fail = 'error' | 'string' | 'dictionary';
+  function positionsEngine(positions: number[], fail?: Fail): ComputeEngine {
+    const ce = engine();
+    const value = (x: number) => {
+      positions.push(x);
+      if (x === 2 && fail === 'error') return ce.error('bad');
+      if (x === 2 && fail === 'string') return ce.string('a');
+      if (x === 2 && fail === 'dictionary')
+        return ce.box(['Dictionary', ['KeyValuePair', "'a'", 1]] as never);
+      return ce.number(x + 5);
+    };
+    ce.declare('AsyncAt', {
+      signature: '(number) -> any',
+      evaluateAsync: async ([x]) => value(x.re),
+    } as never);
+    ce.declare('SyncAt', {
+      signature: '(number) -> any',
+      evaluate: ([x]) => value(x.re),
+    } as never);
+    return ce;
+  }
+
+  // The value of `make(f)` under `evaluate()` with `f = SyncAt`, and under
+  // `evaluateAsync()` with `f = AsyncAt`, and the positions of each route.
+  async function bothRoutes(
+    make: (f: string) => unknown,
+    setup?: (f: string) => unknown,
+    fail?: Fail
+  ) {
+    const syncPositions: number[] = [];
+    const asyncPositions: number[] = [];
+    const sce = positionsEngine(syncPositions, fail);
+    const ace = positionsEngine(asyncPositions, fail);
+    if (setup) {
+      sce.box(setup('SyncAt') as never).evaluate();
+      ace.box(setup('AsyncAt') as never).evaluate();
+    }
+    syncPositions.length = 0;
+    const sync = sce
+      .box(make('SyncAt') as never)
+      .evaluate()
+      .toString();
+    const awaited = (
+      await ace.box(make('AsyncAt') as never).evaluateAsync()
+    ).toString();
+    return { sync, awaited, syncPositions, asyncPositions };
+  }
+
+  // Rule 2: the asynchronous route applies the callback at positions that
+  // the synchronous route reads, and not more often.
+  function readsNoOtherPosition(sync: number[], awaited: number[]): boolean {
+    const left = [...sync];
+    for (const x of awaited) {
+      const i = left.indexOf(x);
+      if (i < 0) return false;
+      left.splice(i, 1);
+    }
+    return true;
+  }
+
+  const readers: [string, (f: string) => unknown, string, number][] = [
+    ['Sum', (f) => ['Sum', MF(f, R(1, 10))], '105', 10],
+    ['Sum of a Take', (f) => ['Sum', ['Take', MF(f, R(1, 100)), 2]], '13', 2],
+    ['Product', (f) => ['Product', ['Take', MF(f, R(1, 100)), 3]], '336', 3],
+    ['Mean', (f) => ['Mean', MF(f, R(1, 10))], '21/2', 10],
+    ['Median', (f) => ['Median', MF(f, R(1, 4))], '15/2', 4],
+    ['Max', (f) => ['Max', MF(f, R(1, 10))], '15', 10],
+    ['Unique', (f) => ['Unique', MF(f, R(1, 4))], '[6,7,8,9]', 4],
+    ['ListFrom', (f) => ['ListFrom', MF(f, R(1, 4))], '[6,7,8,9]', 4],
+    ['Mean of a Filter', (f) => ['Mean', FF(f, R(1, 10))], '8', 10],
+    ['First', (f) => ['First', MF(f, R(1, 100))], '6', 1],
+    ['Second', (f) => ['Second', MF(f, R(1, 100))], '7', 1],
+    ['Third', (f) => ['Third', MF(f, R(1, 100))], '8', 1],
+    ['Last', (f) => ['Last', MF(f, R(1, 100))], '105', 1],
+    ['At', (f) => ['At', MF(f, R(1, 100)), 3], '8', 1],
+    ['At from the end', (f) => ['At', MF(f, R(1, 100)), -2], '104', 1],
+    ['First of an infinite map', (f) => ['First', MF(f, infinite)], '6', 1],
+    ['First of a Filter', (f) => ['First', FF(f, R(1, 20))], '6', 6],
+    ['Last of a Filter', (f) => ['Last', FF(f, R(1, 20))], '20', 20],
+    [
+      'At of a Map over a Filter',
+      (f) => ['At', ['Map', 'Negate', FF(f, R(1, 20))], 2],
+      '-7',
+      7,
+    ],
+    ['Length of a Filter', (f) => ['Length', FF(f, R(1, 20))], '15', 20],
+    ['Count of a Filter', (f) => ['Count', FF(f, R(1, 20))], '15', 20],
+    ['IsEmpty of a Filter', (f) => ['IsEmpty', FF(f, R(1, 20))], '"False"', 6],
+    [
+      'Length of a Take of a Filter',
+      (f) => ['Length', ['Take', FF(f, R(1, 20)), 2]],
+      '2',
+      7,
+    ],
+    ['Any', (f) => ['Any', MF(f, R(1, 100)), p(7)], '"True"', 3],
+    [
+      'All',
+      (f) => ['All', MF(f, R(1, 100)), ['Function', ['Less', 'x', 8], 'x']],
+      '"False"',
+      3,
+    ],
+    ['Find', (f) => ['Find', MF(f, R(1, 100)), p(7)], '8', 3],
+    [
+      'CountIf',
+      (f) => ['CountIf', ['Take', MF(f, R(1, 100)), 5], p(7)],
+      '3',
+      5,
+    ],
+    ['IndexWhere', (f) => ['IndexWhere', MF(f, R(1, 100)), p(7)], '3', 3],
+    [
+      'Reduce',
+      (f) => ['Reduce', ['Take', MF(f, R(1, 100)), 3], 'Add'],
+      '21',
+      3,
+    ],
+    [
+      'Sort',
+      (f) => ['Sort', ['Take', MF(f, R(1, 100)), 3], 'Greater'],
+      '[8,7,6]',
+      3,
+    ],
+    [
+      'Ordering',
+      (f) => ['Ordering', ['Take', MF(f, R(1, 100)), 3]],
+      '[1,2,3]',
+      3,
+    ],
+    ['ArgMax', (f) => ['ArgMax', ['Take', MF(f, R(1, 100)), 3]], '3', 3],
+    [
+      'MaxBy',
+      (f) => ['MaxBy', ['Take', MF(f, R(1, 100)), 3], 'Negate'],
+      '6',
+      3,
+    ],
+    [
+      'GroupBy',
+      (f) => [
+        'GroupBy',
+        ['Take', MF(f, R(1, 100)), 4],
+        ['Function', ['Mod', 'x', 2], 'x'],
+      ],
+      '{"0" -> [6,8], "1" -> [7,9]}',
+      4,
+    ],
+    [
+      'Position',
+      (f) => ['Position', ['Take', MF(f, R(1, 100)), 4], p(7)],
+      '[3,4]',
+      4,
+    ],
+    [
+      'ChunkBy',
+      (f) => ['ChunkBy', ['Take', MF(f, R(1, 100)), 4], p(7)],
+      '[[6,7],[8,9]]',
+      4,
+    ],
+    [
+      'Partition by a predicate',
+      (f) => ['Partition', ['Take', MF(f, R(1, 100)), 4], p(7)],
+      '[[8,9],[6,7]]',
+      4,
+    ],
+    [
+      'Partition by a size',
+      (f) => ['Partition', ['Take', MF(f, R(1, 100)), 4], 2],
+      '[[6,7],[8,9]]',
+      4,
+    ],
+    [
+      'SlidingWindow',
+      (f) => ['SlidingWindow', ['Take', MF(f, R(1, 100)), 3], 2],
+      '[[6,7],[7,8]]',
+      3,
+    ],
+  ];
+
+  test.each(readers)(
+    '%s: the value of the synchronous route, at its positions',
+    async (_name, make, value, calls) => {
+      const r = await bothRoutes(make);
+      expect(r.awaited).toBe(value);
+      expect(r.sync).toBe(value);
+      expect(r.asyncPositions.length).toBe(calls);
+      expect(readsNoOtherPosition(r.syncPositions, r.asyncPositions)).toBe(
+        true
+      );
+    }
+  );
+
+  // A statistic stops at its first failed or non-numeric datum, and so
+  // does the list of the awaited elements that it reads: no callback runs
+  // after position 2. An extremum stops at a dictionary, and reads every
+  // element after an error. `Sum` reads every element.
+  test.each([
+    ['Mean', 'error', [1, 2]],
+    ['Variance', 'string', [1, 2]],
+    ['Max', 'dictionary', [1, 2]],
+    ['Min', 'dictionary', [1, 2]],
+    ['Max', 'error', [1, 2, 3, 4, 5]],
+    ['Min', 'error', [1, 2, 3, 4, 5]],
+    ['Sum', 'error', [1, 2, 3, 4, 5]],
+  ] as const)(
+    '%s over a view with a %s at position 2',
+    async (reader, fail, positions) => {
+      const r = await bothRoutes(
+        (f) => [reader, MF(f, R(1, 5))],
+        undefined,
+        fail
+      );
+      expect(r.awaited).toBe(r.sync);
+      expect(r.syncPositions).toEqual(positions);
+      expect(r.asyncPositions).toEqual(positions);
+    }
+  );
+
+  test('a symbol whose value is such a view (CE-2622)', async () => {
+    const setup = (f: string) => ['Assign', 'v', MF(f, R(1, 10))];
+    for (const [make, value, calls] of [
+      [() => ['Sum', 'v'], '105', 10],
+      [() => ['First', 'v'], '6', 1],
+      [() => ['At', 'v', 3], '8', 1],
+      [() => ['Any', 'v', p(7)], '"True"', 3],
+    ] as const) {
+      const r = await bothRoutes(make, setup);
+      expect([value, r.awaited, r.asyncPositions.length]).toEqual([
+        r.sync,
+        value,
+        calls,
+      ]);
+    }
+    const filter = (f: string) => ['Assign', 'v', FF(f, R(1, 20))];
+    const r = await bothRoutes(() => ['Length', 'v'], filter);
+    expect([r.awaited, r.asyncPositions.length]).toEqual(['15', 20]);
+  });
+
+  // The witness of CE-2622: a view over a symbol that holds such a view,
+  // with the `materialization` option.
+  test('a view over a symbol, with the materialization option (CE-2622)', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    ce.assign('v', ce.box(['Map', asString, ['List', 1, 2, 3]] as never));
+    const read = async (json: unknown) =>
+      (
+        await ce.box(json as never).evaluateAsync({ materialization: true })
+      ).toString();
+    expect(await read(['Map', ['Function', 's', 's'], 'v'])).toBe(
+      '["6","7","8"]'
+    );
+    expect(await read(['Take', 'v', 2])).toBe('["6","7"]');
+    expect(await read(['Join', 'v', ['List', "'x'"]])).toBe(
+      '["6","7","8","x"]'
+    );
+    expect(await read(['Reverse', 'v'])).toBe('["8","7","6"]');
+    expect(counter.calls).toBe(11);
+    // The synchronous route is unchanged.
+    expect(
+      ce
+        .box(['Take', 'v', 2] as never)
+        .evaluate({ materialization: true })
+        .toString()
+    ).toBe('["AsyncOnly(1)","AsyncOnly(2)"]');
+  });
+
+  // A view held in a local: a parameter of a function, and a local of a
+  // `Block`. The reader finds it in the context of the evaluation, also
+  // after an `await`.
+  test('a local whose value is such a view', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const MS = ['Map', asString, ['List', 1, 2, 3]];
+    const MA = ['Map', 'AsyncOnly', ['List', 1, 2, 3]];
+    const FA = ['Filter', ['List', 1, 2, 3, 4], above(7)];
+    for (const [name, body] of [
+      ['sum', ['Sum', 'v']],
+      ['product', ['Product', 'v']],
+      ['first', ['First', 'v']],
+      ['length', ['Length', 'v']],
+      ['take', ['Take', 'v', 2]],
+      ['map', ['Map', ['Function', 's', 's'], 'v']],
+    ])
+      ce.box(['Assign', name, ['Function', body, 'v']] as never).evaluate();
+    const inBlock = (view: unknown, body: unknown) => [
+      'Block',
+      ['Declare', 'w', "'any'"],
+      ['Assign', 'w', view],
+      body,
+    ];
+    for (const [json, value, calls] of [
+      [['sum', MA], '21', 3],
+      [['product', MA], '336', 3],
+      [['first', MS], '"6"', 1],
+      [['length', FA], '2', 4],
+      [['take', MS], '["6","7"]', 2],
+      [['map', MS], '["6","7","8"]', 3],
+      [inBlock(MA, ['Sum', 'w']), '21', 3],
+      [inBlock(MA, ['Product', 'w']), '336', 3],
+      [inBlock(MS, ['First', 'w']), '"6"', 1],
+      [inBlock(FA, ['Length', 'w']), '2', 4],
+      [inBlock(MS, ['Take', 'w', 2]), '["6","7"]', 2],
+      [inBlock(MS, ['Map', ['Function', 's', 's'], 'w']), '["6","7","8"]', 3],
+    ] as const) {
+      counter.calls = 0;
+      const result = await ce
+        .box(json as never)
+        .evaluateAsync({ materialization: true });
+      expect([json, result.toString(), counter.calls]).toEqual([
+        json,
+        value,
+        calls,
+      ]);
+    }
+  });
+
+  // A facet that applies no callback is read synchronously.
+  test('the length of an infinite map applies no callback', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box(['Length', ['Map', 'AsyncOnly', infinite]] as never)
+      .evaluateAsync();
+    expect([result.toString(), counter.calls]).toEqual(['+oo', 0]);
+  });
+
+  // A walk that ends before the position gives the default of `First` or
+  // `Last`, or the absence marker of the handler.
+  test.each([
+    ['First of an empty view', (f) => ['First', FF(f, R(1, 5))], 'NaN', 5],
+    ['First with a default', (f) => ['First', FF(f, R(1, 5)), 42], '42', 5],
+    ['Last with a default', (f) => ['Last', FF(f, R(1, 5)), 42], '42', 5],
+    ['Third of a short view', (f) => ['Third', FF(f, R(1, 7))], 'NaN', 7],
+    ['At of a short view', (f) => ['At', FF(f, R(1, 7)), 3], 'NaN', 7],
+    ['At from the end', (f) => ['At', FF(f, R(1, 7)), -3], 'NaN', 7],
+  ] as [string, (f: string) => unknown, string, number][])(
+    '%s',
+    async (_name, make, value, calls) => {
+      const r = await bothRoutes(make);
+      expect([r.awaited, r.sync]).toEqual([value, value]);
+      expect(r.asyncPositions.length).toBe(calls);
+      expect(readsNoOtherPosition(r.syncPositions, r.asyncPositions)).toBe(
+        true
+      );
+    }
+  );
+
+  // A walk that ends before the position, where the marker of the
+  // synchronous route is not the marker of the handler over an empty list:
+  // the elements of the view have no known type (the synchronous handler
+  // reads them to choose `NaN`), or the operand is a local declared `any`
+  // (the type of the application gives `Missing`). The read stays
+  // unevaluated.
+  test.each([
+    [
+      'At of a view whose elements have no known type',
+      (f) => [
+        'At',
+        [
+          'Filter',
+          ['Map', f, R(1, 7)],
+          ['Function', ['Greater', 'y', 10], 'y'],
+        ],
+        5,
+      ],
+      'At',
+    ],
+    [
+      'Third of a local declared any',
+      (f) => [
+        'Block',
+        ['Declare', 'w', "'any'"],
+        ['Assign', 'w', FF(f, R(1, 7))],
+        ['Third', 'w'],
+      ],
+      'Third',
+    ],
+  ] as [string, (f: string) => unknown, string][])(
+    '%s stays unevaluated',
+    async (_name, make, operator) => {
+      const r = await bothRoutes(make);
+      expect(r.sync).toBe('NaN');
+      expect(r.awaited.startsWith(`${operator}(`)).toBe(true);
+      expect(readsNoOtherPosition(r.syncPositions, r.asyncPositions)).toBe(
+        true
+      );
+    }
+  );
+
+  // A read that cannot be completed stays unevaluated: an element that is
+  // not found where the handler would read the elements of the view to
+  // choose the absence marker, a view larger than `maxCollectionSize`
+  // (read by the handler, as before), and a sort of a source whose count
+  // applies such an operator and that has more elements than
+  // `maxCollectionSize`.
+  test('a read that cannot be completed stays unevaluated', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    ce.declare('AsyncAny', {
+      signature: '(number) -> any',
+      evaluateAsync: async ([x]) => {
+        counter.calls += 1;
+        return ce.number(x.re + 5);
+      },
+    } as never);
+    const empty = [
+      'Filter',
+      ['Map', 'AsyncAny', R(1, 5)],
+      ['Function', ['Greater', 'y', 100], 'y'],
+    ];
+    expect(
+      (await ce.box(['First', empty] as never).evaluateAsync()).toString()
+    ).toBe('First(Filter(Map("AsyncAny", Range(1, 5)), (y) => 100 < y))');
+    expect(counter.calls).toBe(5);
+    ce.maxCollectionSize = 50;
+    counter.calls = 0;
+    expect(
+      (
+        await ce
+          .box(['Mean', ['Map', 'AsyncOnly', R(1, 60)]] as never)
+          .evaluateAsync()
+      ).operator
+    ).toBe('Mean');
+    expect(counter.calls).toBe(0);
+    counter.calls = 0;
+    expect(
+      (
+        await ce
+          .box(['Sort', ['Filter', R(1, 60), above(0)]] as never)
+          .evaluateAsync()
+      ).toString()
+    ).toBe('Sort(Filter(Range(1, 60), (y) => 0 < AsyncOnly(y)))');
+    expect(counter.calls).toBe(51);
+  });
+
+  // A position outside a known count is answered by the handler, with no
+  // call. A search of an element (`Contains`, `IndexOf`) compares the
+  // elements of the synchronous route, and stays unevaluated.
+  test('a position outside the count, and a search', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const MA = ['Map', 'AsyncOnly', ['List', 1, 2, 3]];
+    const read = async (json: unknown) =>
+      (await ce.box(json as never).evaluateAsync()).toString();
+    expect(await read(['At', MA, 9])).toBe('NaN');
+    expect(await read(['At', MA, -9])).toBe('NaN');
+    expect(await read(['Contains', MA, 7])).toBe(
+      'Contains(Map("AsyncOnly", [1,2,3]), 7)'
+    );
+    expect(await read(['IndexOf', MA, 7])).toBe(
+      'IndexOf(Map("AsyncOnly", [1,2,3]), 7)'
+    );
+    expect(counter.calls).toBe(0);
+  });
+
+  test('an abort closes the walks of a reader', async () => {
+    const MA = (src: unknown) => ['Map', 'AsyncOnly', src];
+    for (const json of [
+      ['First', ['Filter', infinite, above(10)]],
+      ['Length', ['Filter', R(1, 50), above(10)]],
+      ['Sum', MA(R(1, 5))],
+      ['Any', MA(infinite), p(100)],
+      ['Find', MA(R(1, 5)), p(100)],
+      ['Sort', ['Take', MA(R(1, 5)), 3]],
+      ['ArgMax', MA(R(1, 5))],
+      ['GroupBy', MA(R(1, 5)), p(100)],
+    ]) {
+      let release!: () => void;
+      const counter: Counter = {
+        calls: 0,
+        gate: new Promise<void>((resolve) => (release = resolve)),
+      };
+      const ce = engine(counter);
+      const expr = ce.box(json as never);
+      const { open, restore } = recordWalks(expr);
+      try {
+        const controller = new AbortController();
+        const result = expr.evaluateAsync({ signal: controller.signal });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect([json, counter.calls]).toEqual([json, 1]);
+        controller.abort();
+        release();
+        await expect(result).rejects.toThrow();
+      } finally {
+        restore();
+      }
+      expect([json, open.size, counter.calls]).toEqual([json, 0, 1]);
+    }
+  });
+
+  // A reader that stops early closes the walk that it read.
+  test('a reader that stops early closes its walk', async () => {
+    const MA = (src: unknown) => ['Map', 'AsyncOnly', src];
+    for (const json of [
+      ['First', ['Filter', infinite, above(10)]],
+      ['Any', MA(infinite), p(7)],
+      ['Find', ['Take', MA(infinite), 5], p(7)],
+      ['IsEmpty', ['Filter', infinite, above(10)]],
+    ]) {
+      const ce = engine();
+      const expr = ce.box(json as never);
+      const { open, restore } = recordWalks(expr);
+      try {
+        await expr.evaluateAsync();
+      } finally {
+        restore();
+      }
+      expect([json, open.size]).toEqual([json, 0]);
+    }
+  });
+
+  test('a view whose value is a string is joined', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const keep = ['Function', ['Greater', ['AsyncOnly', 1], 5], 'y'];
+    const read = async (json: unknown) =>
+      (await ce.box(json as never).evaluateAsync()).toString();
+    expect(await read(['Filter', "'hello'", keep])).toBe('"hello"');
+    expect(counter.calls).toBe(5);
+    counter.calls = 0;
+    expect(await read(['Take', ['Filter', "'hello'", keep], 2])).toBe('"he"');
+    expect(counter.calls).toBe(2);
+    counter.calls = 0;
+    ce.assign('s', ce.string('abc'));
+    expect(await read(['Filter', 's', keep])).toBe('"abc"');
+    expect(counter.calls).toBe(3);
+    // A reader of every element reads it as the string, as the synchronous
+    // route does, not as the list of its characters.
+    expect(await read(['Unique', ['Filter', "'hello'", keep]])).toBe('"helo"');
+    expect(await read(['Sum', ['Filter', "'hello'", keep]])).toBe(
+      'Error(ErrorCode("incompatible-type", "number", "character"))'
+    );
+    // The synchronous route is unchanged.
+    expect(
+      ce
+        .box(['Filter', "'hello'", keep] as never)
+        .evaluate()
+        .toString()
+    ).toBe('Filter("hello", (y) => 5 < AsyncOnly(1))');
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    const sync = (json: unknown) =>
+      ce
+        .box(json as never)
+        .evaluate()
+        .toString();
+    const MA = ['Map', 'AsyncOnly', R(1, 3)];
+    expect(sync(['Sum', MA])).toBe(
+      'AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)'
+    );
+    expect(sync(['First', MA])).toBe('AsyncOnly(1)');
+    expect(sync(['At', MA, -1])).toBe('AsyncOnly(3)');
+    expect(sync(['Length', MA])).toBe('3');
+    expect(sync(['Any', MA, p(7)])).toBe(
+      'Any(Map("AsyncOnly", Range(1, 3)), (x) => 7 < x)'
+    );
+    expect(sync(['Sort', MA])).toBe('Sort(Map("AsyncOnly", Range(1, 3)))');
   });
 });

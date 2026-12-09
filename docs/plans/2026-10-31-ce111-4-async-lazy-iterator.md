@@ -704,7 +704,105 @@ not change.
    synchronous route, gave +7.9% for the `Partition` drain and +6.9% for
    the `at` reads; the synchronous route now reads the source directly.
 5. **The walk, positional and other readers** (section 4, items 4 to 6),
-   and the public handlers of T2 for host collections (section 5).
+   and the public handlers of T2 for host collections (section 5). As
+   implemented (part): a step of `_computeValueAsyncUnabsorbed()` after
+   the operands are evaluated (`boxed-function.ts`) reads the operand of a
+   library reader whose first operand is a lazy view, or a symbol whose
+   value is one (`lazyCollectionValue()`, `BoxedSymbol._lazyCollectionValue()`),
+   that applies an operator that has only an `evaluateAsync` handler and
+   awaits it. `awaitedViewRead()` answers `First`, `Second`, `Third`,
+   `Last`, `At` with one integer index, `Length`, `Count` and `IsEmpty`: an
+   element at a positive position with `atSteps()`; a position from the
+   end with the count when the count applies no such operator, otherwise
+   from the walk; a count or an emptiness that applies such an operator
+   from one buffered walk (`BufferedSteps.countUpTo()`,
+   `decidesEmptiness`), only for a view whose walk applies no callback that
+   the facet does not apply (`walkReadsFacetPositions()`: the
+   `CALLBACK_FACET_VIEWS` except `Iterate` and `FixedPoint`, and a `Take`
+   or a `Drop` of a literal over one). A position outside a count that
+   applies no such operator is left to the handler (`NaN`). `Contains` and
+   `IndexOf` of such a view stay unevaluated (`SEARCH_READERS`): the
+   `contains` facet of a `Filter` applies its predicate to the searched
+   value, which no walk reproduces, and before this stage they gave `False`
+   and `0`. `listedReaderOperands()` lists the operand of the readers that
+   read every element (`ALL_ELEMENT_READERS`: the statistics of
+   `collectData()`, which stop after the first failed or non-numeric datum
+   (`statisticStopsAt()`), `Max`, `Min`, `Supremum` and `Infimum`, which
+   stop at a dictionary or `Nothing` (`extremumStopsAt()`, as
+   `processMinMaxItem()` does), and `Sum`, `Product`, `Tally`, `Norm`,
+   `GCD`, `LCM`, `Unique`, `ListFrom`, which read every element; the last
+   two for an indexed view only), up to
+   `maxCollectionSize` by `countBound()`, and the eager branch of
+   `Partition` and `SlidingWindow` (sizes that are positive integer
+   literals, a count of at most `MAX_SIZE_EAGER_COLLECTION` that applies
+   no such operator). `Total` is not on the list: on the synchronous route
+   it reads no element of such a view and stays unevaluated; `Dot` takes
+   two collections and is read synchronously. The readers with
+   a callback walk (`Any`, `All`, `Find`, `CountIf`, `IndexWhere`,
+   `Reduce`, the source of `Sort` and `Ordering`, `MaxBy`, `MinBy`,
+   `ArgMax`, `ArgMin`, `GroupBy`, `Position`, the eager `ChunkBy`, the
+   predicate form of `Partition`; `library/collections.ts`) read their
+   collection with `ReaderWalk` (`eachSteps()` on the route, `each()` with
+   no route, with the measurement of `MeasuredWalk`) or `eagerReaderWalk()`,
+   which skips the count on the asynchronous route when the count applies
+   such an operator; `chunkByWalk` and the eager branch of `Partition(n)`
+   decline on that route for such a source. `eachSteps()` and `atSteps()`
+   follow a symbol to its lazy value, and `awaitsAsyncOnlyOperators()`
+   accepts a symbol operand whose value awaits (CE-2622; stage 4 refused
+   it). `evaluateStringPreservingCollectionAsync()` joins the characters of
+   a finite view whose value is a string and whose string operands read a
+   string value, from one buffered walk, and keeps the view when the walk
+   gives an element that is not a character or a string, misses elements,
+   or reaches `iterationLimit`.
+
+   Deviations from section 4: a reader of `ALL_ELEMENT_READERS` and the
+   window readers receive the list of the awaited elements, so every
+   callback of the view runs before the reader starts (the set of positions
+   is the one the synchronous route reads; the order of the callbacks and
+   the reader's own work changes). A positional read whose walk ends before
+   the position calls the handler with an empty `List` in place of the
+   view, so the default of `First` and `Last` or the absence marker of the
+   type of the application comes from the handler. Without a default this
+   is done only when the element type of the view and the type of the
+   application are both numbers (`markersAreNaN()`): the synchronous
+   handler reads the marker from the element type of the view, or from its
+   elements when that type does not decide it, while the handler over the
+   empty `List` reads it from the type of the application, which follows
+   the operand as written (a local declared `any` gives `Missing`). In the
+   other cases, and for a position read with `atSteps()` from a
+   view whose walk applies other callbacks than its count
+   (`Map(f, Filter(…))`), the read stays unevaluated. The source of `Sort`
+   and `Ordering` whose count applies such an operator is walked up to
+   `maxCollectionSize`; a longer source stays unevaluated (`sortSource()`).
+   Step 3d and the string join read the view in the context of the
+   evaluation, so that a view held in a parameter or a local of a `Block`
+   is found after an `await`.
+
+   Not done in this stage: the public handlers `asyncIterator`, `atAsync`
+   and `containsAsync` for host collections (section 5); the head and the
+   tail of a view over a `Filter`-like source; `Contains` and `IndexOf`
+   read from the walk; `Dedup`, `StringJoin`, `Dot` and `IsSame` of such a
+   view (read synchronously); the count and the emptiness of a view over a
+   `Filter`-like view other than a `Take` or a `Drop`
+   (`Length(Map(Negate, Filter(…)))` stays unevaluated); and a `Partition`
+   or a `SlidingWindow` of at most 100 elements over a `Filter`-like view
+   (stays unevaluated). Stage 5 changed 2 tests in 1 file (the CE-2622
+   witness, which pinned a view and now gives the list, and a `Filter`
+   over a string, which pinned a view and now gives the string), and no
+   snapshot.
+
+   Measured for stage 5 at base
+   `def866b842a8bea020ee1626417e3a1cec721ebc` against the change, same
+   machine, five alternating process pairs of nine repetitions (median of
+   the per-process medians, `iterationLimit` raised to 10^6), each on the
+   synchronous route with `evaluate()`: `Sum(Map(x ↦ x + 1, Range(1,
+   10^4)))` 4.59 against 4.59 ms (0%); 1,000 `At(Map(x ↦ x + 1, Range(1,
+   10^5)), 37k)` 375.0 against 371.8 ms (−0.9%); 1,000 `First` of such a
+   `Map` 330.8 against 335.3 ms (+1.4%); `Any` over `Map(x ↦ x + 1,
+   Range(1, 10^4))` 9.50 against 9.08 ms (−4.4%); `Reduce` with `Add` over
+   that `Map` 42.4 against 40.8 ms (−3.8%); `Sort(Map(x ↦ −x, Range(1,
+   2000)))` 2.64 against 2.61 ms (−1.3%); `GroupBy(Range(1, 10^4), x ↦ x
+   mod 7)` 94.9 against 97.4 ms (+2.6%).
 6. **The element memo** of the asynchronous walk (T4).
 
 ## 10. Definition of done
