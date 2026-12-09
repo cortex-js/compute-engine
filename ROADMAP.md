@@ -321,8 +321,7 @@ collection through `runAsync`) already yield and honour an abort signal.
   `walkedAtSteps()`), the facets of a `Filter` over a host collection (its
   count and its emptiness are read with `iterator` before the walk), and
   the asynchronous handlers of a symbol that the host declares with
-  collection handlers (it is read with `iterator`); (6)
-  the element memo of the asynchronous walk.
+  collection handlers (it is read with `iterator`).
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare
 

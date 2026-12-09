@@ -631,6 +631,37 @@ when it ends, so the read made during the walk and every later read agree.
 The consumer of the suspended walk saw the elements of its own walk: that is
 the one read that can differ.
 
+**One draw set on each route, not across the routes (CE-111.4).** A view
+whose function can apply an operator that has only an `evaluateAsync`
+handler is read on the asynchronous route with that operator awaited
+(`BoxedFunction._eachSteps()`), and its elements there differ from its
+synchronous elements (`6` against the held call `AsyncOnly(1)`). Such a view
+keeps a second element memo on the same instance, for its asynchronous
+walks: a complete asynchronous walk serves the next asynchronous walk and a
+read by position on that route, and the two memos are never read across
+(`collection-element-memo.ts`, `asyncElementMemoRecordingWalk()`). So "two
+readers of the same list see the same numbers" holds on each route: with
+`AsyncPure` such an operator declared `pure: true` and
+`v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, two `evaluateAsync()` reads
+of `Sum(v)` give the same sum, and `Sum(v).evaluate()` gives
+`r₁ + r₂ + AsyncPure(1) + AsyncPure(2)` with draws of its own. The same holds
+for the `toString()` of such a view of more than 100 elements that
+`evaluateAsync()` returns (it shows the synchronous elements) against the
+asynchronous reader that read it. A view that applies no such operator has
+the same elements on both routes, is read with its synchronous walk on both,
+and keeps one draw set. The asynchronous memo keeps a walk only when nothing
+moved while the walk waited for an operator (the semantic and world
+versions, the write version of each dependency, the count of object field
+reads, the counts of the store guard, among them the count of uncached host
+calls): another evaluation can run during that wait, and its changes cannot
+be told from the walk's own. A walk that was cut short keeps nothing, and
+there is no partial asynchronous memo, for a pure view either. An engine that
+has made a mutable object keeps no asynchronous walk, so there each
+asynchronous walk of such a view draws again. A read by position of such a
+view under `evaluateAsync()` before any complete asynchronous walk is kept
+draws its own numbers (CE-2626): `At(v, 1)` read twice gives two numbers,
+where the synchronous route reads it from a complete walk.
+
 ### Known limitations
 
 - (crafted, CE-657) The purity of a node does not follow the value of a

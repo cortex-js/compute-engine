@@ -269,6 +269,9 @@ import { isRelationalOperator } from '../latex-syntax/utils.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
 import {
   validElementMemo,
+  validAsyncElementMemo,
+  asyncElementMemoCount,
+  asyncElementMemoRecordingWalk,
   elementMemoRecordingStream,
   elementMemoWalkBaseline,
   elementMemoAt,
@@ -8439,8 +8442,11 @@ export class BoxedFunction
    * that `each()` opens, and in the activation of the view
    * (`lazy-view-context.ts`). A callback that awaits resumes on the context
    * stack of the evaluation with that activation on top. The walk neither
-   * reads nor fills the element memo: its elements can differ from those
-   * of the synchronous walk (`AsyncOnly(1)` against `6`).
+   * reads nor fills the element memo of the synchronous walk: its elements
+   * can differ from those of the synchronous walk (`AsyncOnly(1)` against
+   * `6`). A view with the `elementMemo` flag keeps its last complete
+   * asynchronous walk in a memo of its own (`validAsyncElementMemo()`,
+   * `asyncElementMemoRecordingWalk()`).
    *
    * A collection of the host has no `walkSteps` handler: its walk is the
    * walk of the iterator that its `asyncIterator` handler returns
@@ -8478,16 +8484,77 @@ export class BoxedFunction
     );
     const viewRoute =
       stack === undefined ? route : { ...route, _contextStack: stack };
-    const inner = step(() => {
-      if (handler !== undefined) return handler(this, viewRoute);
-      const iterator = asyncIterator!(this, hostHandlerOptions(ce, viewRoute));
-      return iterator === undefined || iterator === null
-        ? undefined
-        : asyncIteratorSteps(iterator);
-    });
-    if (inner === undefined) return undefined;
+    const memoized = handlers?.elementMemo === true;
+    // The walk of the view, recorded when the view has the `elementMemo`
+    // flag (`asyncElementMemoRecordingWalk()`), or `undefined` when the
+    // view gives no walk now. `run` runs each step of making it. A view
+    // that is infinite by its form is not recorded, as on the synchronous
+    // route.
+    const makeWalk = (run: <T>(fn: () => T) => T): ElementSteps | undefined => {
+      // Begun before the walk is made, as on the synchronous route: making
+      // it can evaluate an operand that runs host code, which is part of
+      // the walk that the element memo may keep (`elementMemoWalkBaseline()`).
+      const walkBaseline = memoized ? elementMemoWalkBaseline() : undefined;
+      const inner = run(() => {
+        if (handler !== undefined) return handler(this, viewRoute);
+        const iterator = asyncIterator!(
+          this,
+          hostHandlerOptions(ce, viewRoute)
+        );
+        return iterator === undefined || iterator === null
+          ? undefined
+          : asyncIteratorSteps(iterator);
+      });
+      if (inner === undefined || !memoized) return inner;
+      if (run(() => this.isFiniteCollection) === false) return inner;
+      return run(() =>
+        asyncElementMemoRecordingWalk(this, inner, walkBaseline)
+      );
+    };
+    // The element memo of the asynchronous walk (T4 of the plan): a view
+    // with the `elementMemo` flag serves the next asynchronous walk from its
+    // last complete one. The memo is read before the walk is made: making
+    // it makes the walks of the sources (`mapCellsAsync()`), and the walk
+    // of a collection of the host calls its `asyncIterator` handler. A
+    // valid entry was kept from a walk that this view gave, and its stamps
+    // cover what the handler tests to give one (the form of the view, the
+    // definitions and the values it reads; no entry is served in a type
+    // computation), so the view gives a walk now. The entry is read again
+    // at the first step of the reader, where its object stamps go to the
+    // collectors of the reader (an outer view that records its walk opens
+    // them only at its steps); an entry that is no longer valid then is
+    // replaced by the walk of the view, made at that step.
+    let walk: ElementSteps | undefined;
+    if (memoized && step(() => asyncElementMemoCount(this)) !== undefined) {
+      const view = this;
+      walk = (function* () {
+        const kept = validAsyncElementMemo(view);
+        if (kept !== undefined) {
+          yield* kept;
+          return undefined;
+        }
+        // A walk that the view no longer gives: a collection of the host
+        // whose `asyncIterator` handler returned `undefined` is read with
+        // its synchronous iterator, with the same elements; any other view
+        // ends as a walk that missed elements, so that its readers decline
+        // as on the live route (`each()` would compute held calls).
+        let made = makeWalk((fn) => fn());
+        if (made === undefined) {
+          if (handler !== undefined) {
+            noteIncompleteWalk();
+            return undefined;
+          }
+          made = view.each();
+        }
+        const walk = made;
+        return yield* { [Symbol.iterator]: () => walk };
+      })();
+    } else {
+      walk = makeWalk(step);
+      if (walk === undefined) return undefined;
+    }
     let i = 0;
-    return steppedWalk(inner, step, (element) => {
+    return steppedWalk(walk, step, (element) => {
       // An enumeration can be unbounded: respect the deadline of the
       // evaluation, as `each()` does.
       if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
@@ -8644,7 +8711,9 @@ export class BoxedFunction
    * the element is not known (`undefined`) when a step met a collection
    * whose elements are not known (`unlessWalkMissedElements()`); the count
    * of such walks is read around each synchronous step only. The element
-   * memo is not read or filled (see `_eachSteps`).
+   * memo of the synchronous walk is not read or filled (see `_eachSteps`);
+   * a position that the memo of the last complete asynchronous walk covers
+   * is read from it.
    *
    * A collection of the host has no `atSteps` handler: its element is read
    * with its `atAsync` handler, when it has one.
@@ -8685,13 +8754,49 @@ export class BoxedFunction
     );
     const viewRoute =
       stack === undefined ? route : { ...route, _contextStack: stack };
-    const inner = step(() =>
+    // The read by position that the handler makes, or `undefined` when it
+    // makes none.
+    const makeRead = () =>
       handler !== undefined
         ? handler(this, index, viewRoute)
         : promisedElementSteps(() =>
             atAsync!(this, index, hostHandlerOptions(ce, viewRoute))
-          )
-    );
+          );
+    // A position that the last complete asynchronous walk covers is read
+    // from the element memo of that walk, before the read is made, as in
+    // `_eachSteps`: so a read by position and a walk of one impure view
+    // give the same draws. The entry is read again at the first step of
+    // the reader, in the activation of the view (where its dependencies
+    // resolve), and its object stamps go to the collectors of the reader;
+    // an entry that is no longer valid then gives the read of the handler,
+    // made at that step, or an element that is not known when the handler
+    // makes no read.
+    if (handlers?.elementMemo === true) {
+      const count = step(() => asyncElementMemoCount(this));
+      if (count !== undefined && index <= count) {
+        const view = this;
+        const served = (function* (): Generator<
+          PromiseLike<unknown>,
+          Expression | undefined,
+          unknown
+        > {
+          const kept = validAsyncElementMemo(view);
+          if (kept !== undefined && index <= kept.length)
+            return kept[index - 1];
+          const inner = makeRead();
+          if (inner === undefined) {
+            noteIncompleteWalk();
+            return undefined;
+          }
+          return yield* inner;
+        })();
+        return (function* () {
+          const value = yield* steppedCall(served, step);
+          return missed ? undefined : value;
+        })();
+      }
+    }
+    const inner = step(makeRead);
     if (inner === undefined) return undefined;
     return (function* () {
       const value = yield* steppedCall(inner, step);

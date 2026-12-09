@@ -874,7 +874,85 @@ not change.
    (the gates differ only when `_hasAsyncHostCollection` is set), so it was
    not measured. Tests:
    `test/compute-engine/concurrency/host-async-collection-handlers.test.ts`.
-6. **The element memo** of the asynchronous walk (T4).
+6. **The element memo** of the asynchronous walk (T4). As implemented:
+   `asyncElementMemoCaches`, `validAsyncElementMemo()` and
+   `asyncElementMemoRecordingWalk()` (`collection-element-memo.ts`), a
+   second `WeakMap` keyed on the instance, with the entry type and the
+   validation of the synchronous memo (world version, fact-blind side,
+   `memoDepsStillValid()`, `objectDepsValid()`, `memoSuspended()`,
+   `cacheOff('element')`), and `ELEMENT_MEMO_CAP`. The one place is
+   `BoxedFunction._eachSteps()`: for a view with the `elementMemo` flag, it
+   reads the memo before the walk is made, because making the walk makes
+   the walks of the sources (`mapCellsAsync()`, `filterCells()`), and the
+   walk of a collection of the host calls its `asyncIterator` handler (an
+   iterator that a served read would never close, rule 6). A valid entry
+   was kept from a walk that the view gave, and its stamps cover what the
+   handler tests to give one, so the view gives a walk now. It serves a
+   valid complete entry with no `await`, and reads the entry again at the
+   first pull, where it hands the object stamps of the entry to the
+   collectors of the reader (an outer view opens its collectors only at its
+   steps, after it made the walks of its sources); an entry that is no
+   longer valid then is replaced by the walk of the view, made at that
+   pull. Otherwise it makes the walk and wraps it in the recording walk, in
+   the activation of the view, unless the view is infinite by its form, as
+   `each()` does. The store guard is begun before the walk is made
+   (`elementMemoWalkBaseline()`), as on the synchronous route. Every reader
+   that walks a view on the route goes through `_eachSteps()`
+   (`eachSteps()`, `BufferedSteps`, `ReaderWalk`, `walkedAtSteps()`, the
+   walk of an outer view), so each one serves and fills the memo.
+   `BoxedFunction._atSteps()` also serves a position that a valid entry
+   covers, read before the read by position is made and again at its first
+   step, so `At(v, 1)` after `Sum(v)` reads the same draw; it fills
+   nothing (no partial entry). The recording walk opens a collector of
+   object reads and a store guard around each synchronous step (from a
+   resumption to the next `yield`, of a promise or of an element), and at
+   each suspension samples `_semanticVersion`, `_worldVersion`, the
+   `_writeVersion` of the value definition of each dependency of the
+   instance (an ephemeral write, the index of a `Sum` of another
+   evaluation, moves only that), `objectReadCount()` and the counts of the
+   store guard (`host` among them), and compares them at the next step;
+   the lexical scope must be the same at every step, and no step may run
+   in a transient precision window. Any movement, a step whose guard moved
+   beyond `ELEMENT_MEMO_ACCEPTED`, more than `ELEMENT_MEMO_CAP` elements,
+   an element that holds an object, a dependency that resolves to another
+   binding at the end than when the walk was made, or a walk that did not
+   end (closed, aborted, thrown) commits nothing. An engine that has made a
+   mutable object (`engineHasObjects()`) keeps no asynchronous walk: the
+   suspended part of a callback can read a field of an object that the
+   dependencies of the view do not reach, or be served by a memo whose
+   stamps then go to no collector, and the samples do not always see it
+   (with `Who` a pure host function that returns the object `p`,
+   `v = Map(u ↦ AsyncPure(u + Who(u).age), [1, 2])` and
+   `w = Map(x ↦ x + AsyncPure(x), v)`, the walk of `w` was kept with no
+   stamp of `p` and served after a store to `p.age`). The first complete
+   walk of an impure instance is kept, as on the synchronous route.
+
+   Deviations: `_anyVersion` is not sampled, because the application of a
+   callback that awaits ends while the walk is suspended, and the pop of
+   its scope advances it: sampled, no walk with an awaited callback would
+   ever be kept. The work that a callback does after its own first
+   `await` runs while the walk is suspended, so the memo cannot tell it
+   from another evaluation's: such a callback that writes a dependency,
+   reads an object field or runs host code that states no purity there
+   prevents the store (a sound narrowing; the synchronous route absorbs the
+   writes of a pull). The suspension between two elements, where the
+   driver can await a time slice, is sampled like the `await` of a
+   callback: a reader that writes a dependency or the semantic version
+   between two pulls prevents the store, where the synchronous route
+   compares the dependency snapshots before and after (`depsUnmoved()`).
+   Not done (CE-2626): the read by position of a view kept by the
+   synchronous memo (`impureElementFromCompleteWalk()`,
+   `refusedCompleteWalks`) has no asynchronous counterpart; a read by
+   position before any complete asynchronous walk computes its one element
+   with its own draws. The synchronous route has the gap that the first
+   pull closes here: an inner view served when the outer iterator is made
+   gives its object stamps to no collector (CE-2624).
+
+   This stage changes no existing test and no snapshot; the synchronous
+   route is not touched (`each()`, `at()` and the synchronous memo
+   functions are unchanged; `_eachSteps()` and `_atSteps()` run only on
+   the asynchronous route), so it was not measured. Tests:
+   `test/compute-engine/concurrency/async-element-memo.test.ts`.
 
 ## 10. Definition of done
 

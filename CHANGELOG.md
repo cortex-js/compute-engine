@@ -90,6 +90,25 @@
   `materialization: false` keeps the view. `evaluate()` is
   unchanged.
 
+- **Two readers of one lazy view under `evaluateAsync()` see the same random
+  draws, also when the view awaits an operator that has only an
+  `evaluateAsync` handler.** With `AsyncPure` such an operator, declared
+  `pure: true`, and `v` assigned `Map(u ↦ Random() + AsyncPure(u), [1, 2])`,
+  two evaluations of `Sum(v)` with `evaluateAsync()`, or
+  `List(Sum(v), Sum(v))`, drew new numbers for each read; they now give the
+  same sum, and `At(v, 1)` and `Max(v)` read the same elements. The view
+  keeps the elements of its last complete asynchronous read, as it already
+  kept those of a synchronous read. The two routes keep separate elements:
+  `Sum(v).evaluate()` gives held calls `r + AsyncPure(1) + …` with draws of
+  its own. The elements are not kept when the read was cut short (an abort,
+  a reader such as `Any` that stops early), when the view calls host code
+  that does not state its purity, or when, while the read waited for an
+  operator, the state of the engine changed (another evaluation assigned a
+  value, made an assumption or read a field of an object): the next read
+  then computes the elements again. An engine that has made a mutable
+  object keeps no such elements. A view that applies no such operator is
+  unchanged: it reads the same elements on both routes.
+
 - **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when `1 −
   n·sin²φ` has a negative real part and an imaginary part smaller than about
   `8ε·(|Re n·Im sin²φ| + |Im n|·|sin²φ|)`** (CE-2396). Such an imaginary part

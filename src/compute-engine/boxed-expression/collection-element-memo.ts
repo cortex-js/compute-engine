@@ -28,8 +28,10 @@ import {
   accumulateObjectDeps,
   beginObjectDeps,
   endObjectDeps,
+  engineHasObjects,
   mergeObjectDeps,
   objectDepsValid,
+  objectReadCount,
   type ObjectDeps,
 } from './object-deps.js';
 import { containsObject } from './object-walk.js';
@@ -39,7 +41,7 @@ import {
 } from './transitive-purity.js';
 import { beginStoreGuard, type StoreGuard } from './store-guard.js';
 import { cacheOff } from '../../common/cache-switches.js';
-import { CancellationError } from '../../common/interruptible.js';
+import { CancellationError, isThenable } from '../../common/interruptible.js';
 import { staticViewDiverges } from '../static-typing-view.js';
 
 /**
@@ -1823,6 +1825,295 @@ export function elementMemoFillTo(
 export function elementMemoCanKeep(expr: Expression): boolean {
   if (cacheOff('element') || memoSuspended(expr.engine)) return false;
   return snapshotDeps(expr, true) !== undefined;
+}
+
+/**
+ * The element memo of the asynchronous walk (ROADMAP CE-111.4, T4,
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md` section 6).
+ *
+ * A view whose callback can apply an operator that has only an
+ * `evaluateAsync` handler gives an asynchronous walk
+ * (`BoxedFunction._eachSteps()`), and its elements on that route can differ
+ * from the elements of its synchronous walk (`6` against `AsyncOnly(1)`).
+ * So a complete asynchronous walk is kept in a second memo, keyed on the
+ * same instance and validated by the same stamps (the world version, the
+ * fact-blind side, the dependencies of the instance, the object stamps),
+ * and it serves only the next asynchronous walk. The synchronous memo
+ * (`elementMemoCaches`) never serves the asynchronous walk, and this memo
+ * never serves a synchronous read.
+ *
+ * Only a complete walk is kept: a partial walk, a walk that was closed, or
+ * one that threw (an abort, the deadline) keeps nothing.
+ */
+const asyncElementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
+
+/** The asynchronous memo entry of `expr` when it is still valid (the
+ * checks of `validEntryOf()`), or `undefined`. The object stamps of the
+ * entry are not handed to the enclosing collectors. */
+function validAsyncEntryOf(expr: Expression): ElementMemoCache | undefined {
+  if (cacheOff('element')) return undefined;
+  const ce = expr.engine;
+  if (memoSuspended(ce)) return undefined;
+  const entry = asyncElementMemoCaches.get(expr);
+  if (
+    entry === undefined ||
+    entry.worldVersion !== ce._worldVersion ||
+    entry.factsHidden !== ce._factsHidden() ||
+    !memoDepsStillValid(expr, entry.deps) ||
+    !objectDepsValid(entry.objectDeps)
+  )
+    return undefined;
+  return entry;
+}
+
+/** The elements of the complete asynchronous walk of `expr` that the memo
+ * keeps, when the entry is still valid (`validAsyncEntryOf()`), or
+ * `undefined`. The object stamps of the entry are handed to the enclosing
+ * collectors, as `validElementMemo()` does: call it in the step of the
+ * reader that is served, not when its walk is made (an outer view makes
+ * the walks of its sources before a collector of its own walk is open). */
+export function validAsyncElementMemo(
+  expr: Expression
+): ReadonlyArray<Expression> | undefined {
+  const entry = validAsyncEntryOf(expr);
+  if (entry === undefined) return undefined;
+  mergeObjectDeps(entry.objectDeps);
+  return entry.elements;
+}
+
+/** The number of elements of the valid asynchronous memo entry of `expr`
+ * (`validAsyncEntryOf()`), or `undefined`. It hands no object stamps to the
+ * enclosing collectors: a caller decides with it to serve a walk, and the
+ * walk calls `validAsyncElementMemo()` at its first step. */
+export function asyncElementMemoCount(expr: Expression): number | undefined {
+  return validAsyncEntryOf(expr)?.elements.length;
+}
+
+/** The cap of the asynchronous memo (`ELEMENT_MEMO_CAP`), lowered by a test
+ * (`_setAsyncElementMemoCapForTest()`). */
+let asyncElementMemoCap = ELEMENT_MEMO_CAP;
+
+/** TEST-ONLY: set the number of elements above which the asynchronous memo
+ * keeps no walk, or restore `ELEMENT_MEMO_CAP` with `undefined`. */
+export function _setAsyncElementMemoCapForTest(cap: number | undefined): void {
+  asyncElementMemoCap = cap ?? ELEMENT_MEMO_CAP;
+}
+
+/** The state that an asynchronous walk samples when it suspends, and
+ * compares when it resumes. Another evaluation can run while the walk is
+ * suspended (at the `await` of a callback, or of a time slice of its
+ * driver), and its changes cannot be told from the walk's own changes. */
+interface AcrossSuspension {
+  semantic: number;
+  world: number;
+  /** The write version of the value definition of each dependency of the
+   * instance. An ephemeral write (the index of a `Sum`) advances it, and
+   * neither the semantic nor the world version. */
+  writes: Array<number | undefined>;
+  objectReads: number;
+  /** The counts of the store guard, among them the count of the uncached
+   * host calls (`host-handler-changes.ts`). */
+  guard: StoreGuard;
+}
+
+function sampleAcrossSuspension(
+  ce: IComputeEngine,
+  deps: ElementMemoDep[]
+): AcrossSuspension {
+  return {
+    semantic: ce._semanticVersion,
+    world: ce._worldVersion,
+    writes: deps.map((d) => d.valueDef?._writeVersion),
+    objectReads: objectReadCount(),
+    guard: beginStoreGuard(),
+  };
+}
+
+function movedAcrossSuspension(
+  ce: IComputeEngine,
+  deps: ElementMemoDep[],
+  sample: AcrossSuspension
+): boolean {
+  if (
+    ce._semanticVersion !== sample.semantic ||
+    ce._worldVersion !== sample.world ||
+    objectReadCount() !== sample.objectReads ||
+    !sample.guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)
+  )
+    return true;
+  for (let i = 0; i < deps.length; i++)
+    if (deps[i].valueDef?._writeVersion !== sample.writes[i]) return true;
+  return false;
+}
+
+/**
+ * The asynchronous walk `walk` of `expr`, recorded: when it ends, its
+ * elements are kept in the asynchronous memo (`validAsyncElementMemo()`).
+ * Returns `walk` itself when the memo cannot follow every dependency of the
+ * instance (`snapshotDeps()`). The caller makes it when the instance has
+ * the `elementMemo` flag and no valid entry, in the context of the view (the
+ * dependencies are resolved there, as at the commit and at a serve), and
+ * runs each call of its `next()`, `throw()` and `return()` in that context,
+ * as it runs the steps of `walk`. `baseline` is the store guard that the caller began
+ * before it made `walk` (`elementMemoWalkBaseline()`).
+ *
+ * The synchronous memo records a walk with a collector of object reads and
+ * a store guard (`recordingStream()`), and treats a change made inside a
+ * pull as the walk's own. Neither works across an `await`: a collector or a
+ * guard open across a suspension sees the reads and the events of another
+ * evaluation, and a write by another evaluation looks like the walk's own.
+ * So the collector and the store guard are open around each synchronous
+ * step only (from a resumption of the walk to its next `yield`), and the
+ * walk samples, when it suspends, the semantic and the world versions, the
+ * write version of each dependency, `objectReadCount()` and the counts of
+ * the store guard (the count of uncached host calls among them). A walk in
+ * which any of these moved while it was suspended is not kept. The `any`
+ * version is not sampled: the application of a callback that awaits ends
+ * while the walk is suspended, and the pop of its scope advances it. The
+ * work that a callback does after its own first `await` runs while the
+ * walk is suspended, so a callback that writes a dependency, reads an
+ * object field or runs host code that states no purity there also prevents
+ * the store: no entry is always safe.
+ *
+ * An engine that has made a mutable object (`engineHasObjects()`) keeps no
+ * asynchronous walk. The suspended part of a callback can read a field of
+ * an object that the dependencies of the view do not reach (an object
+ * returned by host code that states its purity), or be served by a memo
+ * whose object stamps then go to no collector, and such a read is not
+ * always seen by the samples above: with `Who` a pure host function that
+ * returns the object `p`, `v = Map(u ↦ AsyncPure(u + Who(u).age), [1, 2])`
+ * and `w = Map(x ↦ x + AsyncPure(x), v)`, the walk of `w` was kept with no
+ * stamp of `p`, and served after a store to `p.age`.
+ *
+ * The other rules of a commit are those of `commitRecordedWalk()`: no
+ * element that holds a mutable object, at most `ELEMENT_MEMO_CAP` elements,
+ * no store inside a transient precision window or a type computation
+ * (`memoSuspended()`), the lexical scope of the reader unchanged between the
+ * steps, each dependency resolved at the end to the binding it resolved to
+ * when the walk was made (`sameResolutions()`), and the first complete walk
+ * of an impure instance is its draw set (`docs/RANDOMNESS-MODEL.md`, "One
+ * instance, one draw set").
+ */
+export function asyncElementMemoRecordingWalk(
+  expr: Expression,
+  walk: Iterator<Expression | PromiseLike<unknown>, undefined, unknown>,
+  baseline?: ElementMemoWalkBaseline
+): Iterator<Expression | PromiseLike<unknown>, undefined, unknown> {
+  if (engineHasObjects(expr.engine)) return walk;
+  const deps = snapshotDeps(expr, true);
+  if (deps === undefined) return walk;
+  // Sampled when the walk is made, not at its first step (the body of a
+  // generator runs at its first `next()`): the reader can run other steps
+  // before its first pull. The counts of the store guard are those of
+  // `baseline` when the caller began it before it made `walk`.
+  const across = sampleAcrossSuspension(expr.engine, deps);
+  if (baseline !== undefined) across.guard = baseline;
+  return recordingAsyncWalk(expr, walk, deps, across);
+}
+
+/** Whether each dependency of `end` resolves to the binding that the
+ * dependency of `start` with the same value definition, operator and name
+ * resolved to: a walk whose names resolved to other bindings when it ended
+ * (a shadowing declaration, another activation) is not kept. */
+function sameResolutions(
+  start: ElementMemoDep[],
+  end: ElementMemoDep[]
+): boolean {
+  if (start.length !== end.length) return false;
+  for (const d of end) {
+    const s = start.find(
+      (x) =>
+        x.valueDef === d.valueDef &&
+        x.resolvedOperator === d.resolvedOperator &&
+        x.name === d.name
+    );
+    if (s === undefined || s.resolved !== d.resolved) return false;
+  }
+  return true;
+}
+
+function* recordingAsyncWalk(
+  expr: Expression,
+  walk: Iterator<Expression | PromiseLike<unknown>, undefined, unknown>,
+  deps: ElementMemoDep[],
+  made: AcrossSuspension
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
+  const ce = expr.engine;
+  const buffer: Expression[] = [];
+  let refused = false;
+  let ended = false;
+  let objectDeps: ObjectDeps | undefined;
+  let across = made;
+  let scope: unknown;
+  let scoped = false;
+  // One synchronous step of the walk. It runs from a resumption to the
+  // next `yield`, so no collector and no guard stays open across a
+  // suspension (rule 9 of the plan).
+  const step = (
+    fn: () => IteratorResult<Expression | PromiseLike<unknown>, undefined>
+  ): IteratorResult<Expression | PromiseLike<unknown>, undefined> => {
+    if (movedAcrossSuspension(ce, deps, across)) refused = true;
+    if (memoSuspended(ce)) refused = true;
+    const current = ce.context?.lexicalScope;
+    if (!scoped) {
+      scope = current;
+      scoped = true;
+    } else if (current !== scope) refused = true;
+    const guard = beginStoreGuard();
+    beginObjectDeps();
+    try {
+      return fn();
+    } finally {
+      objectDeps = accumulateObjectDeps(objectDeps, endObjectDeps());
+      if (!guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)) refused = true;
+      across = sampleAcrossSuspension(ce, deps);
+    }
+  };
+  let r = step(() => walk.next());
+  try {
+    while (!r.done) {
+      const value = r.value;
+      if (isThenable(value)) {
+        let settled: unknown;
+        try {
+          settled = yield value;
+        } catch (e) {
+          if (walk.throw === undefined) throw e;
+          r = step(() => walk.throw!(e));
+          continue;
+        }
+        r = step(() => walk.next(settled));
+        continue;
+      }
+      if (!refused) {
+        if (buffer.length < asyncElementMemoCap)
+          buffer.push(value as Expression);
+        else refused = true;
+      }
+      yield value;
+      r = step(() => walk.next());
+    }
+    ended = true;
+  } finally {
+    // A walk closed before its end, or one that threw (an abort, the
+    // deadline, an error of a callback), keeps nothing.
+    if (!ended) walk.return?.(undefined);
+  }
+  if (refused || memoSuspended(ce) || cacheOff('element')) return undefined;
+  if (engineHasObjects(ce) || buffer.some(containsObject)) return undefined;
+  if (!expr.isPure && validAsyncEntryOf(expr) !== undefined) return undefined;
+  const endDeps = snapshotDeps(expr, true);
+  if (endDeps === undefined || !sameResolutions(deps, endDeps))
+    return undefined;
+  asyncElementMemoCaches.set(expr, {
+    worldVersion: ce._worldVersion,
+    factsHidden: ce._factsHidden(),
+    deps: endDeps,
+    complete: true,
+    elements: buffer,
+    objectDeps,
+  });
+  return undefined;
 }
 
 /** TEST-ONLY: drop an instance's element memo, so a test of a layer BELOW
