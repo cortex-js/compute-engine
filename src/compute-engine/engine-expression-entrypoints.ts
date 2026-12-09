@@ -349,7 +349,14 @@ export function createSymbolExpression(
   if (isValueDef(def) && def.value.holdUntil === 'never')
     return def.value.value ?? engine.Nothing;
 
-  if (def) return new BoxedSymbol(engine, name, { metadata, def });
+  // A read in the body of a `Match` case, boxed when the case runs, has the
+  // narrowing of the case (`matchCaseNarrowing()`).
+  if (def)
+    return narrowedOccurrence(
+      engine,
+      new BoxedSymbol(engine, name, { metadata, def }),
+      def
+    );
 
   // Resolve-only: the name resolved to nothing, and this caller (or the
   // enclosing region) does not want a declaration written to its scope. Leave

@@ -228,6 +228,20 @@ declaration, and a function literal made in its arm and called after the
 of type `real | dictionary`, gives `dictionary | number`), so `!(r is real)`
 does not narrow it to `dictionary`: `number` is not a subtype of `real`.
 
+A type test narrows in the same way where a later expression is evaluated
+only after the test (CE-2632): the operands after it of `And` (the then arm)
+and of `Or` (the else arm), and the bodies of the cases of
+`Match(v, MatchCase(_x, MatchesType(x, T), body), …)`, where a case whose
+pattern is a single wildcard and whose guard tests `T` on the capture or on
+`v` narrows `v` in its body, and a later case reads `v` with the type of the
+else arm. A case with another pattern or guard narrows nothing. A case body
+is canonicalized when the case runs, so the narrowing is recorded on the
+canonical operands of the `Match` and applied then. An `And` or `Or` with a
+collection-shaped operand is applied element-wise and evaluates every
+operand, so its operands are not narrowed. Known limitation: a test that
+stays undecided (a parameter bound to a symbolic value) does not stop the
+operands or the cases after it, which read the value with the narrowed type.
+
 ## Collection family contracts
 
 A bare collection name constrains kind, not contents. `list`, `set`,

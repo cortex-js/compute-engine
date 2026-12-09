@@ -231,6 +231,18 @@
   neither is a `let` at the top level of a program, which the host or a later
   statement can write.
 
+- **A type test narrows in `&&`, `||` and `match` as it does in `if`**
+  (CE-2632). With the same `shape`, `function f(w: real, radius: real |
+  dictionary) -> boolean { radius is dictionary && shape(w, radius) > 0 }`
+  was refused with ``expected `dictionary`, got `dictionary | real` `` and was
+  not defined; now `f(1, {->})` is `True`. After `||`, the operands have the
+  type of the `else` branch (`radius is real || shape(w, radius) > 0`). In a
+  `match`, the body of a case `d: dictionary => shape(w, radius)` or
+  `_ if radius is dictionary => …` reads `radius` as a `dictionary`, and a
+  later case reads it with the types left: `match radius { d: dictionary =>
+  shape(w, radius); _ => w + radius }` gave an `incompatible-type` error when
+  it ran, and now `f(1, {->})` is `1` and `f(1, 2)` is `3`.
+
 - **A white space in the script of a signed number set does not stop it**
   (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R}^{> 0}` gave an
   `expected-closing-delimiter` error, and `\mathbb{R} ^{>0}` too, although

@@ -33,6 +33,7 @@ import {
 import { CLAUSE_ROLE, RAW_ROLE, operandRolesFrom } from './operand-roles.js';
 import { validateArguments } from '../boxed-expression/validate.js';
 import { flatten } from '../boxed-expression/flatten.js';
+import { canonicalOperandsAfterTests } from '../boxed-expression/type-test-narrowing.js';
 import { isOperatorDef } from '../boxed-expression/utils.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import {
@@ -161,7 +162,7 @@ function canonicalShortCircuit(
     // and, for `And`/`Or`, flatten nested same-operator operands, preserving
     // the written order.
     let args: ReadonlyArray<Expression> = flatten(
-      ops,
+      narrowedShortCircuitOperands(ce, name, ops) ?? ops,
       flattenNested ? name : undefined
     );
     // While `ce._libraryCall()` boxes the qualified call `std::And(…)` in a
@@ -187,6 +188,31 @@ function canonicalShortCircuit(
     }
     return ce._fn(name, args);
   };
+}
+
+/**
+ * The canonical operands of `And`/`Or`, each with the narrowing that a type
+ * test before it proves when it is evaluated (`canonicalOperandsAfterTests()`),
+ * or `undefined` for another operator or when an operand is
+ * collection-shaped: the application is then element-wise and evaluates
+ * every operand (`evaluateShortCircuit`), whatever the test gives.
+ */
+function narrowedShortCircuitOperands(
+  ce: ComputeEngine,
+  name: ShortCircuitOperator,
+  ops: ReadonlyArray<Expression>
+): Expression[] | undefined {
+  if (name !== 'And' && name !== 'Or') return undefined;
+  // The test reads the operands that the evaluation sees: after `flatten()`,
+  // which splices a `Sequence` operand. When it fails, the operands after a
+  // type test are canonicalized a second time, without narrowing; a nest of
+  // `&&` and `||` with a type test and a list operand at each level repeats
+  // this at each level (a known cost, for programs that no corpus has).
+  const xs = flatten(
+    canonicalOperandsAfterTests(ce, ops, name === 'And' ? 'then' : 'else'),
+    name
+  );
+  return xs.some(isCollectionShaped) ? undefined : xs;
 }
 
 /**

@@ -21,7 +21,14 @@ import { withSeparateCanonicalReads } from './transient-canonical.js';
  * - in `a`, the meet of the declared type and `T`;
  * - in `b`, the arms of the declared union that are not a subtype of `T`.
  *
- * `Not(MatchesType(v, T))` exchanges the two arms. So, with
+ * `Not(MatchesType(v, T))` exchanges the two arms. The same test narrows `v`
+ * in the operands after it of an `And` (as in `a`) and of an `Or` (as in
+ * `b`), and in the body of a case of a `Match` on `v` (CE-2632,
+ * `canonicalOperandsAfterTests()`, `noteMatchCaseNarrowings()`). A known
+ * limitation of these two: a test that stays undecided (a parameter bound to
+ * a symbolic value, whose `MatchesType` has no verdict) does not stop the
+ * evaluation of the operands after it, nor of the cases after it, which then
+ * read the value with the narrowed type. So, with
  * `function f(w: real, radius: real | dictionary)`, the call
  * `shape(w, radius)` in the arm of `if radius is dictionary` reads `radius`
  * as a `dictionary`, and is valid at a `dictionary` parameter.
@@ -122,6 +129,147 @@ export function typeTestNarrowings(
   return negated
     ? { then: whenFalse, else: whenTrue }
     : { then: whenTrue, else: whenFalse };
+}
+
+/**
+ * The canonical forms of the operands `ops` of a short-circuit `And` (`arm`
+ * `then`) or `Or` (`arm` `else`), left to right (CE-2632). An operand is
+ * evaluated only when each operand before it was true (`And`) or false
+ * (`Or`), so it is canonicalized with the narrowing that a type test before
+ * it gives that arm: in `v is dictionary && shape(1, v)`, `v` is a
+ * `dictionary` in the call. A raw nested operand of the same operator is
+ * spliced first (`And(And(a, b), c)` is `And(a, b, c)`, as `flatten()` makes
+ * it), so that a test in it narrows the operands after it.
+ */
+export function canonicalOperandsAfterTests(
+  ce: ComputeEngine,
+  operands: ReadonlyArray<Expression>,
+  arm: 'then' | 'else'
+): Expression[] {
+  const operator = arm === 'then' ? 'And' : 'Or';
+  const ops: Expression[] = [];
+  const splice = (xs: ReadonlyArray<Expression>): void => {
+    for (const x of xs)
+      if (!x.isCanonical && isFunction(x, operator)) splice(x.ops);
+      else ops.push(x);
+  };
+  splice(operands);
+  const result: Expression[] = [];
+  const from = (i: number): void => {
+    for (; i < ops.length; i++) {
+      const x = ops[i].canonical;
+      result.push(x);
+      const n = typeTestNarrowings(ce, x)[arm];
+      if (n !== undefined) {
+        const next = i + 1;
+        withNarrowing(n, () => from(next));
+        return;
+      }
+    }
+  };
+  from(0);
+  return result;
+}
+
+/** The narrowings of the case bodies of a `Match`, keyed by its canonical
+ * operands, by operand index (`noteMatchCaseNarrowings()`): the name of the
+ * subject and its type in the body. The key is the operands, not a
+ * `MatchCase`: a canonical case shared by two `Match` expressions can follow
+ * different cases in each. */
+const CASE_NARROWINGS = new WeakMap<
+  ReadonlyArray<Expression>,
+  Map<number, { name: string; type: Type }>
+>();
+
+/** The narrowing of the body of the case at index `index` of the canonical
+ * `Match` operands `ops`, if any. The
+ * body is canonicalized when the case runs, in the scope of the `Match`
+ * (`match-dispatch.ts`), where the name of the subject has the binding of the
+ * call frame, not the one of the canonical pass: the binding is found by
+ * name. */
+export function matchCaseNarrowing(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  index: number
+): ArmNarrowing | undefined {
+  const n = CASE_NARROWINGS.get(ops)?.get(index);
+  if (n === undefined) return undefined;
+  const def = ce.lookupDefinition(n.name);
+  return def === undefined ? undefined : { def, type: n.type };
+}
+
+/**
+ * Record the narrowing of the body of each case of the canonical `Match`
+ * operands `ops` (CE-2632), when the subject is a symbol that a type test
+ * can narrow (`typeTestNarrowings()`).
+ *
+ * A case whose pattern is a single wildcard (`_` or `_x`) with the guard
+ * `MatchesType(x, T)` or `MatchesType(v, T)`, where `x` is its capture and
+ * `v` the subject (the Epsil cases `x: T => …` and `_ if v is T => …`),
+ * narrows `v` in its body as the then arm of `if v is T` does. When it does
+ * not match, the later cases see the narrowing of the else arm, as in a chain
+ * of `else if`. A case with another pattern or guard narrows nothing, and
+ * leaves the narrowing of the cases before it to its body and the later
+ * cases.
+ */
+export function noteMatchCaseNarrowings(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): void {
+  const subject = ops[0];
+  if (!isSymbol(subject)) return;
+  const name = subject.symbol;
+  // The narrowing that the cases tried before the current one prove.
+  let before: ArmNarrowing | undefined;
+  const narrowings = new Map<number, { name: string; type: Type }>();
+  for (const [index, c] of ops.entries()) {
+    if (index === 0) continue;
+    if (!isFunction(c, 'MatchCase') || c.nops < 2) continue;
+    const pattern = c.ops[0];
+    const capture =
+      isSymbol(pattern) && /^_(?!_)/.test(pattern.symbol)
+        ? pattern.symbol.slice(1)
+        : undefined;
+    const guard = c.nops >= 3 ? c.ops[1] : undefined;
+    const test =
+      capture === undefined || guard === undefined
+        ? undefined
+        : subjectTest(ce, guard, name, capture);
+    const n =
+      test === undefined
+        ? {}
+        : withNarrowing(before, () => typeTestNarrowings(ce, test));
+    const body = n.then ?? before;
+    if (body !== undefined) narrowings.set(index, { name, type: body.type });
+    if (n.else !== undefined) before = n.else;
+  }
+  if (narrowings.size > 0) CASE_NARROWINGS.set(ops, narrowings);
+}
+
+/** The canonical test `MatchesType(subject, T)`, or its negation, that the
+ * raw guard `guard` of a case makes on the subject `subject`, read as itself
+ * or as the capture `capture` of a single-wildcard pattern. */
+function subjectTest(
+  ce: ComputeEngine,
+  guard: Expression,
+  subject: string,
+  capture: string
+): Expression | undefined {
+  const negated = isFunction(guard, 'Not') && guard.nops === 1;
+  const test = negated ? guard.op1 : guard;
+  if (!isFunction(test, 'MatchesType') || test.nops !== 2) return undefined;
+  const on = test.op1;
+  if (
+    !isSymbol(on) ||
+    (on.symbol !== subject && (capture === '' || on.symbol !== capture))
+  )
+    return undefined;
+  const raw = ce.function(
+    'MatchesType',
+    [ce.symbol(subject, { canonical: false }), test.op2],
+    { form: 'raw' }
+  );
+  return (negated ? ce.function('Not', [raw], { form: 'raw' }) : raw).canonical;
 }
 
 /** The type of the settled type operand `TypeFrom("<text>")` of a canonical

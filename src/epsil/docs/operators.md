@@ -383,6 +383,24 @@ function g(w: real, x: real | dictionary) -> real {
 A `let` at the top level of a program is not narrowed: the host or a later
 statement can change its value.
 
+The test narrows in the same way after `&&` and `||`, and in the cases of a
+`match`:
+
+```epsil
+function h(w: real, radius: real | dictionary) -> real {
+  match radius {
+    d: dictionary => shape(w, radius)
+    _ => w + radius
+  }
+}
+```
+
+In `radius is dictionary && shape(w, radius) > 0`, `radius` is a `dictionary`
+in the call. After `||`, it has the other types: in
+`radius is real || shape(w, radius) > 0`, it is a `dictionary`. In a `match`,
+the case `d: dictionary` (or `_ if radius is dictionary`) reads `radius` as a
+`dictionary`, and the cases after it read it with the types that are left.
+
 `is` is a **contextual** word, not a reserved one — it is recognized only
 between an operand and a type name, so `let is = 5` and `f(is)` remain legal.
 

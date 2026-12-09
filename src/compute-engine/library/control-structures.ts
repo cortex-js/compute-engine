@@ -69,7 +69,9 @@ import {
 } from '../effects-registry.js';
 import { checkConditions } from '../boxed-expression/rules.js';
 import {
+  matchCaseNarrowing,
   narrowableLocals,
+  noteMatchCaseNarrowings,
   typeTestNarrowings,
   withNarrowing,
 } from '../boxed-expression/type-test-narrowing.js';
@@ -1572,8 +1574,13 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
               return ce.error(['assignment-to-undeclared-variable', name]);
           }
         }
+        // The narrowing of each case body by the type tests of the cases
+        // (`noteMatchCaseNarrowings()`), while the parameters and locals of
+        // the enclosing body are known.
+        noteMatchCaseNarrowings(ce, ops2);
         // Case bodies remain raw for pattern matching. Check their writes
-        // against fixed local contracts in the capture scope.
+        // against fixed local contracts in the capture scope, with the
+        // narrowing of the case.
         {
           for (const cc of getMatchPlan(ce, ops2).segments.flatMap(
             (seg) => seg.cases
@@ -1584,7 +1591,12 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
               // of the `Match`, as in a branch of an `If`
               // (`assignment-type-mismatch`).
               const mismatch = assignmentTypeMismatchIn(
-                buildCaseClosure(ce, part, cc.captureNames)
+                withNarrowing(
+                  part === cc.body
+                    ? matchCaseNarrowing(ce, ops2, cc.operandIndex)
+                    : undefined,
+                  () => buildCaseClosure(ce, part, cc.captureNames)
+                )
               );
               if (mismatch !== undefined) return mismatch;
             }

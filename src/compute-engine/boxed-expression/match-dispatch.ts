@@ -28,6 +28,7 @@ import {
   wildcardType,
 } from './pattern-utils.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
+import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
 import {
   isFiniteIndexedCollection,
   isTextAtom,
@@ -369,12 +370,12 @@ export function evaluateMatch(
     if (seg.kind === 'dispatch') {
       const idx = dispatchIndex(ce, seg, subject);
       if (idx !== undefined) {
-        const r = runCase(ce, seg.cases[idx], subject, options);
+        const r = runCase(ce, seg.cases[idx], ops, subject, options);
         if (r !== undefined) return r;
       }
     } else {
       for (const cc of seg.cases) {
-        const r = runCase(ce, cc, subject, options);
+        const r = runCase(ce, cc, ops, subject, options);
         if (r !== undefined) return r;
       }
     }
@@ -404,10 +405,14 @@ export function evaluateMatchReference(
 
   // Flatten cases (resolving Pins and expanding Alternatives). A named wildcard
   // inside an alternative is a hard error for the whole Match.
-  const cases: { pattern: Expression; guard?: Expression; body: Expression }[] =
-    [];
-  for (const caseExpr of ops.slice(1)) {
-    if (!isFunction(caseExpr, 'MatchCase')) continue;
+  const cases: {
+    pattern: Expression;
+    guard?: Expression;
+    body: Expression;
+    operandIndex: number;
+  }[] = [];
+  for (const [operandIndex, caseExpr] of ops.entries()) {
+    if (operandIndex === 0 || !isFunction(caseExpr, 'MatchCase')) continue;
     const cops = caseExpr.ops;
     if (cops.length < 2) continue;
     const patternRaw = cops[0];
@@ -420,10 +425,10 @@ export function evaluateMatchReference(
       for (const alt of patternRaw.ops) {
         if (collectCaptures(alt).length > 0)
           return ce._fn('Error', [ce.string('match-alternative-binding'), alt]);
-        cases.push({ pattern: alt, guard, body });
+        cases.push({ pattern: alt, guard, body, operandIndex });
       }
     } else {
-      cases.push({ pattern: patternRaw, guard, body });
+      cases.push({ pattern: patternRaw, guard, body, operandIndex });
     }
   }
 
@@ -447,11 +452,15 @@ export function evaluateMatchReference(
         continue;
     }
 
-    const bodyClosure = markCaseClosure(
-      canonicalFunctionLiteralArguments(ce, [
-        vc.body,
-        ...names.map((n) => ce.symbol(n, { canonical: false })),
-      ])
+    const bodyClosure = withNarrowing(
+      matchCaseNarrowing(ce, ops, vc.operandIndex),
+      () =>
+        markCaseClosure(
+          canonicalFunctionLiteralArguments(ce, [
+            vc.body,
+            ...names.map((n) => ce.symbol(n, { canonical: false })),
+          ])
+        )
     );
     if (bodyClosure === undefined) return ce.Nothing;
     return apply(bodyClosure, args, options, 'bind');
@@ -489,11 +498,13 @@ export function buildCaseClosure(
   );
 }
 
-/** Run a compiled case against `subject`; return the body value if the case is
- * selected, or `undefined` to fall through to the next case. */
+/** Run a compiled case of the `Match` operands `ops` against `subject`; return the body value if the case is selected, or `undefined` to
+ * fall through to the next case. The body is built with the narrowing that
+ * the type tests of the cases prove there (`matchCaseNarrowing()`). */
 function runCase(
   ce: ComputeEngine,
   cc: CompiledCase,
+  ops: ReadonlyArray<Expression>,
   subject: Expression,
   options: HandlerOptions
 ): Expression | undefined {
@@ -512,7 +523,10 @@ function runCase(
       return undefined;
   }
 
-  const bodyClosure = buildCaseClosure(ce, cc.body, cc.captureNames);
+  const bodyClosure = withNarrowing(
+    matchCaseNarrowing(ce, ops, cc.operandIndex),
+    () => buildCaseClosure(ce, cc.body, cc.captureNames)
+  );
   if (bodyClosure === undefined) return ce.Nothing;
   const result = apply(bodyClosure, args, options, 'bind');
   if (!isFunction(result, 'Error')) return result;
