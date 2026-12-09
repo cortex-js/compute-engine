@@ -3522,4 +3522,24 @@ describe('Quotients in several unknowns', () => {
     const e = ce.parse('\\frac{1}{x^{500000}+1}+\\frac{1}{x^{500000}+2}');
     expect(e.simplify().isSame(e)).toBe(true);
   });
+
+  // CE-2630 (GitHub #705): simplify splits the quotient into a sum of three
+  // quotients, whose common denominator has degree 6 in `x`. Its common
+  // factor `x²(x + 3)²` comes from the multivariate GCD, in milliseconds; the
+  // Euclidean GCD in `x`, with `y` in its coefficients, took about 30 s and
+  // found only `x²`, which left a denominator of degree 4 in `Together`.
+  test.each([
+    ['\\frac{3xy^2+6+2x}{9x+3x^2}', '\\frac{3xy^2+2x+6}{3(x^2+3x)}'],
+    ['\\frac{2xy^2+x+4}{4x+2x^2}', '\\frac{2xy^2+x+4}{2(x^2+2x)}'],
+  ])('a quotient in two unknowns is kept: %s', (input, expected) => {
+    expect(ce.parse(input).simplify().isSame(ce.parse(expected))).toBe(true);
+  });
+
+  test('Together cancels the whole common factor in two unknowns', () => {
+    const sum = ce.parse(
+      '\\frac{xy^2}{x^2+3x}+\\frac{2x}{3(x^2+3x)}+\\frac{2}{x^2+3x}'
+    );
+    const result = ce.box(['Together', sum]).evaluate();
+    expect(result.isSame(ce.parse('\\frac{3xy^2+2x+6}{3(x^2+3x)}'))).toBe(true);
+  });
 });

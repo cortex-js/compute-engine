@@ -225,7 +225,14 @@ function mgcdScaledModP(
   const points: bigint[] = [];
   const images: MPoly[] = [];
 
-  for (let a = 0n; a < p && points.length <= dLast; a++) {
+  // The scaled gcd has lc `Γ` in x0, so its degree in the last variable can
+  // exceed `dLast` by the degree of `Γ` in it: past that many points, a
+  // candidate that still does not divide comes from images that are wrong at
+  // the same degree, and the GCD is deferred.
+  const maxPoints = dLast + Γ.degreeIn(lastInRest) + 3;
+  let failedPoints = 0;
+
+  for (let a = 0n; a < p; a++) {
     // Skip points where the leading-coefficient image vanishes.
     const Γa = evalVarModP(Γ, lastInRest, a, p);
     if (Γa.isZero()) continue;
@@ -234,8 +241,16 @@ function mgcdScaledModP(
     if (Aa.degreeIn(0) < A.degreeIn(0) || Ba.degreeIn(0) < B.degreeIn(0))
       continue; // evaluation dropped the main degree → unlucky point
 
+    // An image with no answer is an unlucky point too: at it, `Aa` and `Ba`
+    // can share a factor whose leading coefficient does not divide `Γa`, so
+    // no candidate with that leading coefficient divides them. A failure
+    // that repeats costs up to `maxPoints` nested searches at each level;
+    // `spend()` bounds the total, which is shared by all the primes.
     const ga = mgcdScaledModP(Aa, Ba, restVars, p, Γa);
-    if (!ga) return null;
+    if (!ga) {
+      if (++failedPoints >= maxPoints) return null;
+      continue;
+    }
     const deg0 = ga.degreeIn(0);
 
     if (expectDeg0 < 0 || deg0 < expectDeg0) {
@@ -248,16 +263,39 @@ function mgcdScaledModP(
     }
     points.push(a);
     images.push(ga);
+    if (points.length <= dLast) continue;
+
+    // An unlucky point can give an image of too high a degree in x0 that no
+    // other point has shown yet: with `dLast = 0` it is the only point. At
+    // `y = 0`, `gcd((3xy² + 2x + 6)·x², x³·(x + 3))` has the image
+    // `x²·(x + 3)`. A candidate is kept only when its primitive part divides
+    // both operands; otherwise more points are taken, and a point with a
+    // lower degree discards the unlucky ones.
+    const H = newtonInterpolateModP(points, images, lastIdx, vars, p);
+    if (dividesBothModP(H, A, B, vars, p)) return H;
+    if (points.length >= maxPoints) return null;
   }
 
-  if (points.length < dLast + 1) {
-    // Not enough good points to interpolate a degree-`dLast` result; but the
-    // true gcd degree in the last var may be < dLast, so what we have can still
-    // be exact. Interpolation below uses exactly the points collected.
-    if (points.length === 0) return null;
-  }
+  return null;
+}
 
-  return newtonInterpolateModP(points, images, lastIdx, vars, p);
+/**
+ * Whether the primitive part of `H` in x0 (`vars[0]`) divides `A` and `B`
+ * over ℤ_p.
+ */
+function dividesBothModP(
+  H: MPoly,
+  A: MPoly,
+  B: MPoly,
+  vars: string[],
+  p: bigint
+): boolean {
+  if (H.isZero()) return false;
+  const content = foldGcdModP(H.coeffsInVar(0), vars.slice(1), p);
+  if (!content) return false;
+  const pp = divCoeffsByModP(H, content, p);
+  if (!pp) return false;
+  return divExactModP(A, pp, p) !== null && divExactModP(B, pp, p) !== null;
 }
 
 /** Fold a list of polynomials (over `vars`) into their GCD mod p. */

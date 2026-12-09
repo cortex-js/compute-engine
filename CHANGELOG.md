@@ -209,6 +209,15 @@
   its sum with `+∞` stays `−∞·(x + 1) + ∞`. A finite factor is still
   distributed: `2·(x + 1)` from `mul()` is `2x + 2`.
 
+- **`simplify()` of a quotient in two unknowns is fast again**
+  ([#705](https://github.com/cortex-js/compute-engine/issues/705), CE-2630).
+  Since 0.212.0, `\frac{3xy^2+6+2x}{9x+3x^2}` took about 30 s to simplify
+  (50 ms in 0.211.0); it now takes under 100 ms, with the same result
+  `\frac{3xy^2+2x+6}{3(x^2+3x)}`. `Together` of
+  `\frac{xy^2}{x^2+3x}+\frac{2x}{3(x^2+3x)}+\frac{2}{x^2+3x}` now cancels
+  the whole common factor: its result is `\frac{3xy^2+2x+6}{3(x^2+3x)}`, not
+  a quotient with a denominator of degree 4.
+
 - **`Histogram` and `BinCounts` with a number of bins count the largest value**
   (CE-2616). The last bin edge was a rounded sum that could fall below the
   largest value, so that value was in no bin. Now `BinCounts` of 20 values

@@ -76,12 +76,30 @@ describe("Brown's modular multivariate GCD", () => {
     ['(x y+z)(x+y+z)', '(x y+z)(x-z)', ['x', 'y', 'z'], 'x y+z'],
     ['(2x+y+z)(x-z)', '(2x+y+z)(y+2z)', ['x', 'y', 'z'], '2x+y+z'],
     ['(w+x+y+z)(w-x)', '(w+x+y+z)(y-z)', ['w', 'x', 'y', 'z'], 'w+x+y+z'],
+    // CE-2630: the second operand has degree 0 in `y`, so one point of `y`
+    // is enough, and at `y = 0` the image of the GCD has an extra `x + 3`.
+    ['(3x y^2+2x+6)x^2', 'x^3(x+3)', ['x', 'y'], 'x^2'],
+    ['(3x y^2+2x+6)x^2(x+3)^2', '3x^3(x+3)^3', ['x', 'y'], 'x^2(x+3)^2'],
+    ['(3x y^2+2x+6)x^2(x+3)^2', '3x^3(x+3)^3', ['y', 'x'], 'x^2(x+3)^2'],
   ])('gcd(%s, %s)', (a, b, vars, want) => {
     const g = gcd(a, b, vars as string[]);
     expect(g).not.toBeNull();
     expect(same(g!, want as string)).toBe(true);
     expect(divides(g!, a, vars as string[])).toBe(true);
     expect(divides(g!, b, vars as string[])).toBe(true);
+  });
+
+  // At `z = 0` the images share `y x + 1`, whose leading coefficient `y` does
+  // not divide the leading coefficient of the GCD: the point is skipped, not
+  // the whole GCD (CE-2630).
+  test('an evaluation point with no image GCD is skipped', () => {
+    const g = gcd(
+      '((y x+1)(x+1)+z x^2)(x+y+z)',
+      '((y x+1)(x+2)+2z x^2)(x+y+z)',
+      ['x', 'y', 'z']
+    );
+    expect(g).not.toBeNull();
+    expect(same(g!, 'x+y+z')).toBe(true);
   });
 
   test('coprime inputs yield a constant (trivial) gcd', () => {

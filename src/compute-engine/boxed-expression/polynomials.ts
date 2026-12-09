@@ -5,7 +5,6 @@ import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
 import { multivariateGCD } from './multivariate-gcd.js';
-import { totalDegree } from './polynomial-degree.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 
 // Re-export degree functions from leaf module (no circular deps)
@@ -883,7 +882,7 @@ export function cancelCommonFactors(
 
   // Compute GCD. The univariate Euclidean path treats every other variable as
   // an opaque coefficient. This misses a genuinely multivariate common factor
-  // in two ways, both requiring a fall back to Brown's multivariate algorithm:
+  // in two ways, both found by Brown's multivariate algorithm:
   //   1. It reports a *trivial* (constant-in-`variable`) GCD for a genuinely
   //      multivariate pair — `gcd(-3y·x² + 2x, x³)` → 1, real factor `x`.
   //   2. It returns a *nonconstant-but-incomplete* monic factor that keeps
@@ -891,69 +890,57 @@ export function cancelCommonFactors(
   //      variable — e.g. `y·(x+1) / (y·(x+1)²)` gives univariate gcd `x+1`,
   //      missing the shared `y`. Cancelling with it yields `y / (y·(x+1))`,
   //      which is value-correct but NOT lowest terms.
-  // Ordered univariate-first so the common (cheap) single-unknown path is
-  // unaffected; only pay for the multivariate pass when there are ≥2 unknowns
-  // (`multivariateBinaryGCD` expands both operands before running).
-  let gcd = polynomialGCD(numerator, denominator, variable);
-  // The univariate Euclidean GCD divides both operands exactly by construction.
-  // A multivariate `mgcd` (Brown's algorithm) may be a strictly better factor
-  // but need not divide exactly under `polynomialDivide`'s symbolic coefficient
-  // division, so keep the univariate result as a fallback: preferring `mgcd`
-  // must never REGRESS a valid univariate cancellation to no reduction.
-  const univariateGcd = gcd;
+  // With ≥2 unknowns, the multivariate GCD comes first, and a factor of it
+  // that divides both operands is the answer: the univariate Euclid computes
+  // with the other unknowns in its coefficients, and its cost grows fast with
+  // the degree (29 s for two polynomials of degree 6 in `x` with `y` in the
+  // coefficients, CE-2630). It is the fallback when the multivariate GCD
+  // gives no factor or its factor does not divide under `polynomialDivide`.
   const unknowns = new Set([...numerator.unknowns, ...denominator.unknowns]);
-  if (unknowns.size >= 2) {
-    if (polynomialDegree(gcd, variable) <= 0) {
-      // Case 1: univariate GCD is trivial in `variable`.
-      gcd = multivariateBinaryGCD(numerator, denominator) ?? gcd;
-    } else {
-      // Case 2: univariate GCD is nonconstant but may be incomplete. Prefer
-      // the multivariate GCD only when it captures a factor the univariate
-      // result missed: strictly more unknowns, or the same unknowns at a
-      // higher total degree. The exact-remainder guard below rejects any
-      // over-eager `mgcd` that doesn't actually divide, so this is value-safe.
-      const mgcd = multivariateBinaryGCD(numerator, denominator);
-      if (mgcd) {
-        const mUnknowns = mgcd.unknowns.length;
-        const uUnknowns = gcd.unknowns.length;
-        if (
-          mUnknowns > uUnknowns ||
-          (mUnknowns === uUnknowns && totalDegree(mgcd) > totalDegree(gcd))
-        )
-          gcd = mgcd;
-      }
-    }
+  const mgcd =
+    unknowns.size >= 2
+      ? multivariateBinaryGCD(numerator, denominator)
+      : undefined;
+  if (mgcd) {
+    const cancelled = cancelWith(numerator, denominator, mgcd, variable);
+    if (cancelled) return cancelled;
   }
 
-  // Attempt cancellation with a candidate GCD. Returns the reduced expression,
-  // or `null` when the candidate is trivial (constant) or does not divide both
-  // operands exactly — a wrong GCD, cancelling with which would silently change
-  // the value of the expression.
-  const tryCancel = (g: Expression): Expression | null => {
-    // A multivariate GCD need not involve `variable` (it may be a factor in
-    // another unknown), so "trivial" is "constant", not "degree 0 in `variable`".
-    if (g.unknowns.length === 0) return null;
+  // The univariate Euclidean GCD divides both operands exactly by
+  // construction, so a valid univariate cancellation is kept when `mgcd` does
+  // not divide under `polynomialDivide`'s symbolic coefficient division.
+  const gcd = polynomialGCD(numerator, denominator, variable);
+  return cancelWith(numerator, denominator, gcd, variable) ?? expr;
+}
 
-    const numDivResult = polynomialDivide(numerator, g, variable);
-    const denDivResult = polynomialDivide(denominator, g, variable);
-    if (!numDivResult || !denDivResult) return null;
+/**
+ * Cancel the candidate GCD `g` from `numerator / denominator` in `variable`.
+ * Returns the reduced expression, or `null` when the candidate is trivial
+ * (constant) or does not divide both operands exactly: a wrong GCD, cancelling
+ * with which would silently change the value of the expression.
+ */
+function cancelWith(
+  numerator: Expression,
+  denominator: Expression,
+  g: Expression,
+  variable: string
+): Expression | null {
+  // A multivariate GCD need not involve `variable` (it may be a factor in
+  // another unknown), so "trivial" is "constant", not "degree 0 in `variable`".
+  if (g.unknowns.length === 0) return null;
 
-    const [newNumerator, numRemainder] = numDivResult;
-    const [newDenominator, denRemainder] = denDivResult;
-    if (!numRemainder.isSame(0) || !denRemainder.isSame(0)) return null;
+  const numDivResult = polynomialDivide(numerator, g, variable);
+  const denDivResult = polynomialDivide(denominator, g, variable);
+  if (!numDivResult || !denDivResult) return null;
 
-    // Check if denominator became 1
-    const denCoeffs = getPolynomialCoefficients(newDenominator, variable);
-    if (denCoeffs && denCoeffs.length === 1 && denCoeffs[0].isSame(1))
-      return newNumerator;
+  const [newNumerator, numRemainder] = numDivResult;
+  const [newDenominator, denRemainder] = denDivResult;
+  if (!numRemainder.isSame(0) || !denRemainder.isSame(0)) return null;
 
-    return newNumerator.div(newDenominator);
-  };
+  // Check if denominator became 1
+  const denCoeffs = getPolynomialCoefficients(newDenominator, variable);
+  if (denCoeffs && denCoeffs.length === 1 && denCoeffs[0].isSame(1))
+    return newNumerator;
 
-  // Prefer the chosen (possibly multivariate) GCD, but if it does not divide
-  // exactly, fall back to the univariate GCD rather than returning `expr`
-  // unreduced — otherwise preferring `mgcd` could regress a valid cancellation.
-  const cancelled =
-    tryCancel(gcd) ?? (gcd !== univariateGcd ? tryCancel(univariateGcd) : null);
-  return cancelled ?? expr;
+  return newNumerator.div(newDenominator);
 }
