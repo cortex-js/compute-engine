@@ -157,12 +157,15 @@ describe('a walk that misses elements', () => {
 // With a source of more elements than `maxCollectionSize`, the walk of
 // `FlatMap` does not start: the materialization that follows applies the
 // callback only to the elements that it reads, once each.
+// The head of one element reads the second element, to know that the view
+// goes on, as the synchronous route does. The walk of the view awaits the
+// callback for it too (CE-111.4, stage 3).
 test('a source larger than the cap applies the callback once for each element read', async () => {
   const { ce, calls } = engine();
   ce.maxCollectionSize = 2;
   const json: Json = ['FlatMap', ['Range', 1, 3], 'slowF'];
   await ce.box(json).evaluateAsync({ materialization: 1 });
-  expect(calls).toEqual([1]);
+  expect(calls).toEqual([1, 2]);
 });
 
 test('an abort while the callback runs cancels the evaluation', async () => {

@@ -511,3 +511,379 @@ describe('THE RESULT OF A FUNCTION CALL IS MATERIALIZED AS ASKED', () => {
     ).toBe('[16,17]');
   });
 });
+
+// CE-111.4, stage 3: `Scan`, `TakeWhile`, `DropWhile`, `FlatMap`, `ChunkBy`
+// and `Iterate` give their elements from the same walk as `Map`, with their
+// callback awaited. Each callback is applied at the positions that the
+// synchronous route reads, and at no other (rule 2 of the spec).
+
+describe('THE REDUCER OF A SCAN IS AWAITED', () => {
+  const sum = ['Function', ['Add', 'a', ['AsyncOnly', 'b']], 'a', 'b'];
+
+  test('the final result', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box(['Scan', ['List', 1, 2, 3], sum] as never)
+      .evaluateAsync();
+    expect(result.operator).toBe('List');
+    expect(result.toString()).toBe('[1,8,16]');
+    expect(counter.calls).toBe(2);
+  });
+
+  test('a reducer that uses the awaited value', async () => {
+    expect(
+      await materialized([
+        'Scan',
+        ['List', 1, 2, 3],
+        ['Function', ['String', ['AsyncOnly', 'b']], 'a', 'b'],
+      ])
+    ).toBe('[1,"7","8"]');
+  });
+
+  test('an initial value', async () => {
+    expect(await materialized(['Scan', ['List', 1, 2, 3], sum, 0])).toBe(
+      '[6,13,21]'
+    );
+  });
+
+  // The head is read from the walk; each element of the tail folds the
+  // source from the start, as `at` does on the synchronous route: 1 call for
+  // the head, then 998 and 999.
+  test('a head and a tail read by position', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(['Scan', ['Range', 1, 1000], sum], [2, 2], counter)
+    ).toBe('[1,8,...,504490,505495]');
+    expect(counter.calls).toBe(1 + 998 + 999);
+  });
+
+  // `Take` has no asynchronous walk until stage 4.
+  test('a scan of a view with no asynchronous walk stays a view', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box([
+        'Scan',
+        ['Take', ['Map', asString, ['Range', 1, 100]], 2],
+        ['Function', 'b', 'a', 'b'],
+      ] as never)
+      .evaluateAsync();
+    expect(result.operator).toBe('Scan');
+    expect(counter.calls).toBe(0);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    expect(
+      ce
+        .box(['Scan', ['List', 1, 2, 3], sum] as never)
+        .evaluate({ materialization: true })
+        .toString()
+    ).toBe('[1,1 + AsyncOnly(2),1 + AsyncOnly(2) + AsyncOnly(3)]');
+  });
+});
+
+describe('THE PREDICATE OF A TAKEWHILE OR A DROPWHILE IS AWAITED', () => {
+  const below = (n: number) => [
+    'Function',
+    ['Less', ['AsyncOnly', 'y'], n],
+    'y',
+  ];
+
+  test('a takewhile, as the final result', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box(['TakeWhile', ['List', 1, 2, 3, 1], below(8)] as never)
+      .evaluateAsync();
+    expect(result.operator).toBe('List');
+    expect(result.toString()).toBe('[1,2]');
+    expect(counter.calls).toBe(3);
+  });
+
+  // The walk stops at the first element for which the predicate is not
+  // `True`: the predicate is not applied to the later elements.
+  test('a takewhile of an infinite range', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        ['TakeWhile', ['Range', 1, 'PositiveInfinity'], below(10)],
+        true,
+        counter
+      )
+    ).toBe('[1,2,3,4]');
+    expect(counter.calls).toBe(5);
+  });
+
+  test('a takewhile of a map', async () => {
+    expect(
+      await materialized([
+        'TakeWhile',
+        ['Map', 'AsyncOnly', ['List', 1, 2, 3]],
+        ['Function', ['Less', 'y', 8], 'y'],
+      ])
+    ).toBe('[6,7]');
+  });
+
+  // The predicate is not applied past the first element for which it is not
+  // `True`: 2 calls, not 4.
+  test('a dropwhile', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box(['DropWhile', ['List', 1, 2, 3, 1], below(7)] as never)
+      .evaluateAsync();
+    expect(result.toString()).toBe('[2,3,1]');
+    expect(counter.calls).toBe(2);
+  });
+
+  test('a head and a tail of a dropwhile', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        ['DropWhile', ['Range', 1, 100], below(60)],
+        [2, 2],
+        counter
+      )
+    ).toBe('[55,56,...,99,100]');
+    expect(counter.calls).toBe(55);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    expect(
+      ce
+        .box(['TakeWhile', ['List', 1, 2, 3, 1], below(8)] as never)
+        .evaluate({ materialization: true })
+        .toString()
+    ).toBe('TakeWhile([1,2,3,1], (y) => AsyncOnly(y) < 8)');
+    expect(
+      ce
+        .box(['DropWhile', ['List', 1, 2, 3, 1], below(7)] as never)
+        .evaluate({ materialization: true })
+        .toString()
+    ).toBe('DropWhile([1,2,3,1], (y) => AsyncOnly(y) < 7)');
+  });
+});
+
+describe('THE CALLBACK OF A FLATMAP IS AWAITED', () => {
+  const listOf = (body: unknown) => ['Function', ['List', body], 'y'];
+
+  // The source is infinite: the view is read with its walk. The display
+  // head of 3 elements reads a fourth, as on the synchronous route.
+  test('a flatmap of an infinite range', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        [
+          'FlatMap',
+          ['Range', 1, 'PositiveInfinity'],
+          listOf(['String', ['AsyncOnly', 'y']]),
+        ],
+        3,
+        counter
+      )
+    ).toBe('["6","7","8",...]');
+    expect(counter.calls).toBe(4);
+  });
+
+  // The listing of the `evaluateAsync` handler reads the source with its
+  // walk.
+  test('a flatmap of a map', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        [
+          'FlatMap',
+          ['Map', 'AsyncOnly', ['List', 1, 2]],
+          listOf(['String', 'y']),
+        ],
+        true,
+        counter
+      )
+    ).toBe('["6","7"]');
+    expect(counter.calls).toBe(2);
+  });
+
+  test('an inner result that is a map', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        [
+          'FlatMap',
+          ['List', 1, 2],
+          [
+            'Function',
+            [
+              'Map',
+              ['Function', ['String', ['AsyncOnly', 'z']], 'z'],
+              ['Range', 1, 'y'],
+            ],
+            'y',
+          ],
+        ],
+        true,
+        counter
+      )
+    ).toBe('["6","6","7"]');
+    expect(counter.calls).toBe(3);
+  });
+
+  // `Sum` lists the view with the `evaluateAsync` handler of `FlatMap`:
+  // `[6] ++ [6, 7]`.
+  test('the sum of a flatmap whose inner result is a map', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const json = [
+      'Sum',
+      [
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['Map', 'AsyncOnly', ['Range', 1, 'x']], 'x'],
+      ],
+    ];
+    expect(ce.box(json as never).evaluate().operator).toBe('Sum');
+    expect((await ce.box(json as never).evaluateAsync()).toString()).toBe('19');
+    expect(counter.calls).toBe(3);
+  });
+
+  // `Take` has no asynchronous walk until stage 4: its elements would be
+  // the synchronous ones (`"AsyncOnly(1)"`).
+  test('an inner result with no asynchronous walk keeps the view', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box([
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['Take', ['Map', asString, ['Range', 1, 10]], 'y'], 'y'],
+      ] as never)
+      .evaluateAsync({ materialization: true });
+    expect(result.operator).toBe('FlatMap');
+    expect(counter.calls).toBe(0);
+  });
+
+  // The count of a `Filter` source applies its predicate: the listing does
+  // not read it, and each predicate is applied once.
+  test('a flatmap of a filter', async () => {
+    const ce = engine();
+    const counter: Counter = { calls: 0 };
+    declareCounted(ce, counter);
+    const result = await ce
+      .box([
+        'FlatMap',
+        [
+          'Filter',
+          ['List', 1, 2, 3],
+          ['Function', ['Greater', ['Counted', 'y'], ['AsyncOnly', 'y']], 'y'],
+        ],
+        ['Function', ['List', 'y', 'y'], 'y'],
+      ] as never)
+      .evaluateAsync({ materialization: true });
+    expect(result.toString()).toBe('[1,1,2,2,3,3]');
+    expect(counter.calls).toBe(3);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    expect(
+      ce
+        .box([
+          'FlatMap',
+          ['List', 1, 2],
+          listOf(['String', ['AsyncOnly', 'y']]),
+        ] as never)
+        .evaluate({ materialization: true })
+        .toString()
+    ).toBe('["AsyncOnly(1)","AsyncOnly(2)"]');
+  });
+});
+
+describe('THE KEY OF A CHUNKBY VIEW IS AWAITED', () => {
+  const key = (n: number) => [
+    'Function',
+    ['Floor', ['Divide', ['AsyncOnly', 'y'], n]],
+    'y',
+  ];
+
+  // A source of more than 100 elements: `ChunkBy` stays a view, read with
+  // its walk.
+  test('a large source', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box(['ChunkBy', ['Range', 1, 200], key(50)] as never)
+      .evaluateAsync({ materialization: true });
+    expect(result.nops).toBe(5);
+    expect(result.ops![0].nops).toBe(44);
+    expect(result.ops![4].toString()).toBe('[195,196,197,198,199,200]');
+    expect(counter.calls).toBe(200);
+  });
+
+  // The count of the `Filter` is not known without its predicate, so the
+  // eager branch of `ChunkBy` keeps the view, and T1 lists it from the walk:
+  // 50 predicates and 50 keys, each applied once.
+  test('a view over a filter, as the final result', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    const result = await ce
+      .box([
+        'ChunkBy',
+        ['Filter', ['Range', 1, 50], above(0)],
+        key(20),
+      ] as never)
+      .evaluateAsync();
+    expect(result.operator).toBe('List');
+    expect(result.ops!.map((run) => run.nops)).toEqual([14, 20, 16]);
+    expect(counter.calls).toBe(100);
+  });
+
+  // The display head of 3 runs reads the fourth run whole, and the first
+  // element after it: 13 keys, as on the synchronous route.
+  test('an infinite source', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(
+      await materialized(
+        ['ChunkBy', ['Range', 1, 'PositiveInfinity'], key(3)],
+        3,
+        counter
+      )
+    ).toBe('[[1,2,3],[4,5,6],[7,8,9],...]');
+    expect(counter.calls).toBe(13);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    expect(
+      ce
+        .box(['ChunkBy', ['Range', 1, 200], key(50)] as never)
+        .evaluate({ materialization: 2 })
+        .toString()
+    ).toBe('[[1],...,[200]]');
+  });
+});
+
+describe('THE FUNCTION OF AN ITERATE IS AWAITED', () => {
+  const iterate = ['Iterate', ['Function', ['AsyncOnly', 'x'], 'x'], 0];
+
+  // The display head of 3 elements reads a fourth, as on the synchronous
+  // route. Each element is computed once, from the awaited previous one.
+  test('a head', async () => {
+    const counter: Counter = { calls: 0 };
+    expect(await materialized(iterate, 3, counter)).toBe('[5,10,15,...]');
+    expect(counter.calls).toBe(4);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = engine();
+    expect(
+      ce
+        .box(iterate as never)
+        .evaluate({ materialization: 3 })
+        .toString()
+    ).toBe(
+      '[AsyncOnly(0),AsyncOnly(AsyncOnly(0)),AsyncOnly(AsyncOnly(AsyncOnly(0))),...]'
+    );
+  });
+});

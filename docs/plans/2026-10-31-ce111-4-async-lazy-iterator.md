@@ -569,7 +569,67 @@ not change.
    112.4 ms (−0.4%).
 3. **The other kind-C views**, one kind at a time (`Scan`, `TakeWhile`,
    `DropWhile`, `FlatMap` with its eager branch, `Fill`, `ChunkBy`,
-   `Iterate`, `FixedPoint`, the comprehension).
+   `Iterate`, `FixedPoint`, the comprehension). As implemented:
+   `scanCells` and `scanAtSteps`, `takeWhileCells`, `dropWhileCells`,
+   `flatMapCells`, `chunkByCells`, `iterateCells` and `iterateAtSteps`
+   (`library/collections.ts`) give the synchronous iterator and `at`
+   (route `undefined`) and the walk; `scanStep` and `iterateStep` apply
+   the callback with `applyCallback()`. `TakeWhile`, `DropWhile` and
+   `ChunkBy` keep their synchronous `at` (it reads the iterator), and get
+   no `atSteps`, so a `Map` over one of them read with a head and a tail
+   stays a view, as over a `Filter` (an asynchronous read by position of
+   these views is part of stage 5). Each `walkSteps` handler is gated by
+   `appliesAsyncOnlyOperator()`, as in stage 2, and `givesAsyncWalk()`
+   (`boxed-function.ts`) mirrors the gates: `Scan`, `TakeWhile`,
+   `DropWhile` and `ChunkBy` (`ORDERED_CALLBACK_VIEWS`) give a walk for a
+   source with positions only, as `refusingUnindexedSource()` now also
+   refuses their `walkSteps` and `atSteps`; `FlatMap` and `Iterate` always.
+   The walk of `FlatMap` reads the source and each inner result with
+   `eachSteps()`; an inner result that applies such an operator and has no
+   walk that awaits it (`awaitsAsyncOnlyOperators()`) ends the walk with
+   `noteIncompleteWalk()`, so its reader keeps the view. The `evaluateAsync`
+   form of the listing of `FlatMap` (`flatMapListingWalk()`) reads the same
+   walks, and declines only for a source or an inner result whose
+   operators are not awaited; the incomplete-walk count is read around each
+   synchronous step of a pull (rule 8). The count facet of `FlatMap` does
+   not walk, so `materializationLoop()` walks the count only for the other
+   views of `CALLBACK_FACET_VIEWS` (rule 2: `FlatMap(Range(1, 3), slowF)`
+   with a head of one element applies `slowF` for 1 and 2, the second to
+   know that the view goes on, as the synchronous route does). The
+   `ChunkBy` walk limits a run to `maxCollectionSize` elements for a source
+   whose count would apply such a callback (a `Filter`), whose count it
+   does not read. Not converted: `Fill` is an eager constant tensor and
+   `FixedPoint` gives a scalar, so neither is a view; the eager branch of
+   `ChunkBy` (at most 100 elements, `chunkByWalk()`) reads its source with
+   `each()`, a stage 5 reader; the comprehension, whose stream installs the
+   index values in the scope of the comprehension
+   (`ComprehensionIndexFrame.install()`) and pushes an evaluation context
+   around each step: an awaited body would need both across the `await`,
+   against rule 9. It needs a design that gives the index values to the
+   body without the scope. Stage 3 changed 12 tests in 4 files, each a
+   pinned limitation that the walk of `FlatMap` removes (a `FlatMap` whose
+   inner result is a `Map`, a `Filter` or a `Tabulate` that applies an
+   asynchronous-only operator is now listed under `evaluateAsync()`, and
+   the head of one element of `FlatMap(Range(1, 3), slowF)` applies `slowF`
+   twice), and no snapshot. Measured for stage 3 at base
+   `fbb7690cc1009f31d6fca4956bfb143804ea26a4` against the change, same
+   machine, six alternating process pairs of nine repetitions (median of
+   the per-process medians, `iterationLimit` raised to 10^6): a drain of
+   `Map(x ↦ x^2 + 1, Range(1, 10^5))` (control) 70.1 against 70.3 ms
+   (+0.2%); a drain of `Scan(Range(1, 10^4), (a, b) ↦ a + b)` 118.1
+   against 127.0 ms (+7.5%); 50 `at(5k)` reads on new `Scan` views 76.2
+   against 76.0 ms (−0.2%); a drain of `TakeWhile(Range(1, 10^5), x ↦ x <
+   5·10^4)` 400.2 against 407.0 ms (+1.7%); the same `DropWhile` 385.4
+   against 418.9 ms (+8.7%); a drain of `FlatMap(Range(1, 10^4), x ↦ [x, x
+   + 1])` 168.6 against 170.2 ms (+1.0%); a drain of `ChunkBy(Range(1,
+   10^4), x ↦ ⌊x/10⌋)` 129.3 against 130.7 ms (+1.1%); 10^4 elements of
+   `Iterate(x ↦ x + 1, 0)` 73.4 against 73.5 ms (0.0%). A second run of
+   the three drains with the largest differences, eight pairs of fifteen
+   repetitions: `Scan` 114.3 against 116.7 ms (+2.0%), `TakeWhile` 381.4
+   against 396.1 ms (+3.8%), `DropWhile` 384.2 against 391.6 ms (+1.9%).
+   The old iterators were objects with a `next()` method; the shared
+   generators cost a little more for each element where the work of an
+   element is small.
 4. **The kind-P views** (section 3), through the shared code first.
 5. **The walk, positional and other readers** (section 4, items 4 to 6),
    and the public handlers of T2 for host collections (section 5).

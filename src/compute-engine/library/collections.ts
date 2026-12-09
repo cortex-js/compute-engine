@@ -204,7 +204,9 @@ import {
 } from '../boxed-expression/error-value.js';
 import {
   atSteps,
+  awaitsAsyncOnlyOperators,
   eachSteps,
+  facetsApplyAsyncOnlyOperator,
   refusedLiteralArgumentError,
 } from '../boxed-expression/boxed-function.js';
 import {
@@ -1655,10 +1657,18 @@ function refusingUnindexedSource(
 ): CollectionHandlers {
   const { iterator, count, isEmpty, isFinite, isEnumerable, at, indexWhere } =
     handlers;
-  const { contains, subsetOf } = handlers;
+  const { contains, subsetOf, walkSteps, atSteps } = handlers;
   return {
     ...handlers,
     iterator: (expr) => (hasSource(expr) ? undefined : iterator(expr)),
+    ...(walkSteps && {
+      walkSteps: (expr, route) =>
+        hasSource(expr) ? undefined : walkSteps(expr, route),
+    }),
+    ...(atSteps && {
+      atSteps: (expr, index, route) =>
+        hasSource(expr) ? undefined : atSteps(expr, index, route),
+    }),
     count: (expr) => (hasSource(expr) ? undefined : count(expr)),
     ...(isEmpty && {
       isEmpty: (expr) => (hasSource(expr) ? undefined : isEmpty(expr)),
@@ -4136,19 +4146,68 @@ function iterateArgs(
  * `{Iterate, 1}`; `Iterate((k: integer) ↦ k, 2.5)` starts with the error
  * with the frame `{Iterate, 2}`.
  */
-function iterateStep(
+function* iterateStep(
   expr: Expression,
-  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  f: (
+    xs: ReadonlyArray<Expression>,
+    options?: ApplyOptions
+  ) => Expression | undefined,
   n: number,
-  acc: Expression
-): Expression {
+  acc: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
   if (!isFunction(expr)) return acc;
   const args = iterateArgs(expr.engine, expr.op1, n, acc);
   return (
-    callbackValue(f(args), args, 'Iterate', (k) =>
+    callbackValue(yield* applyCallback(f, args, route), args, 'Iterate', (k) =>
       k === args.length && n === 1 && expr.nops >= 2 ? 2 : 1
     ) ?? absenceMarker(expr.engine, expr)
   );
+}
+
+/**
+ * The elements of the `Iterate` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the function is awaited by the driver of the walk (see
+ * `iterateStep`).
+ */
+function iterateCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op1);
+  if (!f) return noSteps();
+  return (function* () {
+    let acc = expr.op2 ?? expr.engine.Nothing;
+    for (let n = 1; ; n++) {
+      acc = yield* iterateStep(expr, f, n, acc, route);
+      yield acc;
+    }
+  })();
+}
+
+/**
+ * The element of the `Iterate` `expr` at the 1-based position `index`, on
+ * `route` (see `CallbackRoute`): the `at` handler on the synchronous route,
+ * and the `atSteps` handler on the asynchronous route, where the function
+ * is awaited by the driver.
+ */
+function* iterateAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const f = applicable(expr.op1);
+  if (!f) return undefined;
+  // Element k is `f(k, element(k-1))`, with `element(0)` the initial
+  // value — the contract the head comment and the iterator state. The
+  // loop used to stop one step early, so `at(1)` handed back the INITIAL
+  // value and every `at`-served route (`Take`, indexing,
+  // materialization) was shifted one element against `each()`.
+  let acc = expr.op2 ?? expr.engine.Nothing;
+  for (let i = 1; i <= index; i++)
+    acc = yield* iterateStep(expr, f, i, acc, route);
+  return acc;
 }
 
 /**
@@ -16976,39 +17035,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
       isFinite: (expr) =>
         isFunction(expr) ? finitenessOfSource(expr.op1) : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        let acc: Expression | undefined = undefined;
-        return {
-          next: () => {
-            const { value, done } = source.next();
-            if (done) return { value: undefined, done: true };
-            acc = scanStep(expr, f, acc, value);
-            return { value: acc, done: false };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`scanCells`).
+      iterator: (expr) =>
+        scanCells(expr, undefined) as Iterator<Expression, undefined>,
       // The k-th cumulative element requires folding the first k source
       // elements; O(k) per call, so this stays cheap for the small indices
       // `Take` requests. Mirrors `Iterate`'s fold-from-the-start `at`.
-      at: (expr, index) => {
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const f = applicable(expr.op2);
-        if (!f) return undefined;
-        let i = 0;
-        let acc: Expression | undefined = undefined;
-        for (const item of expr.op1.each()) {
-          i += 1;
-          acc = scanStep(expr, f, acc, item);
-          if (i === index) return acc;
-        }
-        return undefined;
-      },
+      at: (expr, index) => runUnyielding(scanAtSteps(expr, index, undefined)),
+      // On the asynchronous route, a `Scan` whose reducer or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the reducer awaited. Any other `Scan` is read
+      // with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? scanCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? scanAtSteps(expr, index, route)
+          : undefined,
     }),
   },
 
@@ -17250,67 +17297,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return undefined;
         return true;
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is judged and emitted by its value
-        // (`selectedElementValue`).
-        const source = walkedSource(expr.op1).each();
-        let stopped = false;
-        let count = 0;
-        const limit = expr.engine.iterationLimit;
-        return {
-          next: () => {
-            if (stopped) return { value: undefined, done: true };
-            const next = source.next();
-            if (next.done) {
-              stopped = true;
-              return { value: undefined, done: true };
-            }
-            const value = selectedElementValue(next.value);
-            count += 1;
-            if (count > limit) {
-              throw new CancellationError({
-                cause: 'iteration-limit-exceeded',
-                message: `Iteration limit of ${limit} exceeded while evaluating TakeWhile()`,
-              });
-            }
-            const pred = f([value]);
-            // A predicate that cannot be applied at all is a broken predicate:
-            // throw, as Filter does. Otherwise take while the result is exactly
-            // True, and stop at the first result that is not True.
-            if (pred === undefined) {
-              throw new Error(
-                `Invalid TakeWhile predicate. ${spellCheckMessage(expr.op2)}`
-              );
-            }
-            if (sym(pred) === 'True') return { value, done: false };
-            stopped = true;
-            // The predicate failed on this ELEMENT (e.g. its `Typed` parameter
-            // annotation rejected it): whether the element belongs to the
-            // prefix is UNDECIDED, and silently stopping would be
-            // indistinguishable from a legitimate `False`. Emit that `Error`
-            // value in the element's place — as `Filter`/`Map` do — then
-            // terminate: no later element can be in the prefix either.
-            const err = predicateErrorValue(pred);
-            if (err) return { value: err, done: false };
-            // An undecided verdict (`0 < z` for a `z` with no value, or a call
-            // that only `evaluateAsync()` can run; see `isUndecidedVerdict`)
-            // does not say whether the prefix ends here. The walk ends, and
-            // records that it missed an element (`noteIncompleteWalk()`), so
-            // that every reader of the walk (the evaluation of the
-            // `TakeWhile`, its count, its elements) stays unevaluated, as for
-            // `Filter`. A stop would claim that the prefix ends here:
-            // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`.
-            if (isUndecidedVerdict(pred)) noteIncompleteWalk();
-            return { value: undefined, done: true };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`takeWhileCells`).
+      iterator: (expr) =>
+        takeWhileCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `TakeWhile` whose predicate or source
+      // can apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the predicate awaited (`takeWhileCells`). Any other
+      // `TakeWhile` is read with the iterator: its elements are the same on
+      // both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? takeWhileCells(expr, route)
+          : undefined,
       // The k-th taken element: iterate the guarded TakeWhile iterator (which
       // applies the predicate, stops at the first non-True, and caps the walk
       // at `ce.iterationLimit`) until the k-th element is reached or the prefix
@@ -17422,53 +17421,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         isFunction(expr) && finitenessOfSource(expr.op1) === true
           ? true
           : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is emitted by its value (`selectedElementValue`) — the
-        // elements of the dropped run are judged by that value, and the
-        // elements after it are values too, as the materialized result has.
-        const source = walkedSource(expr.op1).each();
-        let dropping = true;
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              const value = selectedElementValue(next.value);
-              if (dropping) {
-                const pred = f([value]);
-                if (sym(pred) === 'True') continue;
-                dropping = false;
-                // Mirror of `TakeWhile`: an element-valued predicate failure
-                // (see `predicateErrorValue`) leaves it UNDECIDED whether this
-                // element is still part of the dropped run, so including it
-                // silently as a value would be indistinguishable from a
-                // legitimate `False`. Emit the `Error` in the element's place;
-                // the rest of the source is not predicate-dependent (the
-                // predicate is never applied past the first non-True element)
-                // and passes through unchanged.
-                const err = predicateErrorValue(pred);
-                if (err) return { value: err, done: false };
-                // An undecided verdict (see `isUndecidedVerdict`) does not say
-                // whether the dropped run ends here, so no element after it is
-                // known to be in the result. The walk ends, and records that
-                // it missed an element (`noteIncompleteWalk()`), as the walk
-                // of `TakeWhile` does.
-                if (pred !== undefined && isUndecidedVerdict(pred)) {
-                  noteIncompleteWalk();
-                  return { value: undefined, done: true };
-                }
-              }
-              return { value, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`dropWhileCells`).
+      iterator: (expr) =>
+        dropWhileCells(expr, undefined) as Iterator<Expression, undefined>,
+      // As `TakeWhile`: the walk with the predicate awaited, for a
+      // `DropWhile` that can apply an operator that has only an
+      // `evaluateAsync` handler.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? dropWhileCells(expr, route)
+          : undefined,
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -17766,45 +17728,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (dims !== null && dims.every((d) => d >= 0)) return true;
         return emptySource(expr.op1);
       },
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        let inner: Iterator<Expression> | null = null;
-        return {
-          next: () => {
-            while (true) {
-              if (inner) {
-                const r = inner.next();
-                if (!r.done) return { value: r.value, done: false };
-                inner = null;
-              }
-              const { value, done } = source.next();
-              if (done) return { value: undefined, done: true };
-              const mapped =
-                callbackValue(f([value]), [value], 'FlatMap', () => 1) ??
-                absenceMarker(expr.engine, expr);
-              // An inner result that cannot be walked now is spliced as
-              // before (it yields nothing, or a symbol is one element), but
-              // the walk is then not a complete listing of the collection.
-              // The iterator cannot tell its consumer, so it records the
-              // event (`noteIncompleteWalk()`): a consumer that lists the
-              // whole collection then stays unevaluated.
-              if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
-              // A STRING result is a single element, not a collection to
-              // splice: strings are atomic under every deep-descent walk
-              // (`docs/STRING_ROADMAP.md`, design constraint 6), so a
-              // `(T) -> string` callback contributes one string per source
-              // element rather than exploding into its characters.
-              if (mapped.isCollection && !isString(mapped))
-                inner = mapped.each();
-              else return { value: mapped, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`flatMapCells`).
+      iterator: (expr) =>
+        flatMapCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `FlatMap` whose callback or source can
+      // apply an operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements from the walk of
+      // its iterator with the callback awaited, and each inner result read
+      // with its own walk (`flatMapCells`). Any other `FlatMap` is read with
+      // the iterator: its elements are the same on both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? flatMapCells(expr, route)
+          : undefined,
       // Nested access requires walking the flattened stream up to `index`
       // (O(index)); FlatMap is `list`-typed, so an `at` handler is required.
       at: (expr, index) => {
@@ -23613,102 +23549,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Empty iff the source is empty (a non-empty source has ≥ 1 run).
       isEmpty: (expr) =>
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op2);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const ce = expr.engine;
-        // Resolved ONCE per iterator: the raw operand may be a symbol holding a
-        // string or a string-valued application, which `innerRun`'s literal
-        // test would miss (see `resolveTextSource`).
-        const src = resolveTextSource(expr.op1);
-        const source = src.each();
-        // The first element of the next run, read ahead (and its key), so a run
-        // boundary can be detected before the run is emitted.
-        let pending: Expression | undefined = undefined;
-        let pendingKey: Expression | undefined = undefined;
-        // The error of the element read after the last run, when the key
-        // function refused it (`chunkKey`): the next element of the result.
-        let pendingError: Expression | undefined = undefined;
-        let done = false;
-        // A run is read whole before it is given, so a run of the whole
-        // source (a key that never changes) is a pull that reads every
-        // element: `ChunkBy(Permutations(Range(1, 25)), x ↦ 1)` did not end.
-        // When the count of the source is a `bigint` (more than 2^53
-        // elements), a run longer than `ce.maxCollectionSize` elements ends
-        // the walk, and the walk is recorded as a walk that missed elements
-        // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
-        // other source a run of any length is read, as before
-        // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
-        const runLimit =
-          typeof expr.op1.count === 'bigint' ? ce.maxCollectionSize : Infinity;
-        let tooLong = false;
-        return {
-          next: () => {
-            if (pendingError !== undefined) {
-              const error = pendingError;
-              pendingError = undefined;
-              return { value: error, done: false };
-            }
-            if (tooLong || (done && pending === undefined))
-              return { value: undefined, done: true };
-            // Seed the run with the pending element, or read the first one.
-            let run: Expression[];
-            let key: Expression;
-            if (pending !== undefined) {
-              run = [pending];
-              key = pendingKey!;
-              pending = undefined;
-              pendingKey = undefined;
-            } else {
-              const first = source.next();
-              if (first.done) {
-                done = true;
-                return { value: undefined, done: true };
-              }
-              const firstKey = chunkKey(ce, f([first.value]), first.value);
-              if (firstKey.refused)
-                return { value: firstKey.value, done: false };
-              run = [first.value];
-              key = firstKey.value;
-            }
-            // Extend the run while the key (compared with `.isSame()`, matching
-            // the eager path) stays constant; hold the first differing element.
-            for (;;) {
-              const { value, done: d } = source.next();
-              if (d) {
-                done = true;
-                break;
-              }
-              const next = chunkKey(ce, f([value]), value);
-              if (next.refused) {
-                pendingError = next.value;
-                break;
-              }
-              const k = next.value;
-              if (key.isSame(k)) {
-                if (run.length >= runLimit) {
-                  tooLong = true;
-                  noteIncompleteWalk();
-                  return { value: undefined, done: true };
-                }
-                run.push(value);
-              } else {
-                pending = value;
-                pendingKey = k;
-                break;
-              }
-            }
-            // `innerRun` makes the run a STRING when the source is a string,
-            // matching the leading string arm in the signature. Rejoining
-            // grapheme clusters re-runs segmentation and two adjacent clusters
-            // can merge, but only when the source itself contained a lone
-            // combining mark (`docs/STRING_ROADMAP.md`, design constraint 3).
-            return { value: innerRun(ce, src, run), done: false };
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`chunkByCells`).
+      iterator: (expr) =>
+        chunkByCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `ChunkBy` view whose key function or
+      // source can apply an operator that has only an `evaluateAsync`
+      // handler (`appliesAsyncOnlyOperator()`) gives its runs from the walk
+      // of its iterator with the key function awaited (`chunkByCells`). Any
+      // other `ChunkBy` view is read with the iterator: its runs are the
+      // same on both routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? chunkByCells(expr, route)
+          : undefined,
       // The k-th run: walk our own run iterator.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
@@ -24021,36 +23874,26 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       callsCallbackOnRead: true,
       elementMemo: true,
       count: () => Infinity,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const f = applicable(expr.op1);
-        if (!f) return { next: () => ({ value: undefined, done: true }) };
-        let acc = expr.op2 ?? expr.engine.Nothing;
-        let n = 0;
-        return {
-          next: () => {
-            n += 1;
-            acc = iterateStep(expr, f, n, acc);
-            return { value: acc, done: false };
-          },
-        };
-      },
-      at: (expr, index) => {
-        // @todo: use cache
-        if (typeof index !== 'number' || index < 1) return undefined;
-        if (!isFunction(expr)) return undefined;
-        const f = applicable(expr.op1);
-        if (!f) return undefined;
-        // Element k is `f(k, element(k-1))`, with `element(0)` the initial
-        // value — the contract the head comment and the iterator state. The
-        // loop used to stop one step early, so `at(1)` handed back the INITIAL
-        // value and every `at`-served route (`Take`, indexing,
-        // materialization) was shifted one element against `each()`.
-        let acc = expr.op2 ?? expr.engine.Nothing;
-        for (let i = 1; i <= index; i++) acc = iterateStep(expr, f, i, acc);
-        return acc;
-      },
+      // The walk is shared with the asynchronous route (`iterateCells`).
+      iterator: (expr) =>
+        iterateCells(expr, undefined) as Iterator<Expression, undefined>,
+      // @todo: use cache
+      at: (expr, index) =>
+        runUnyielding(iterateAtSteps(expr, index, undefined)),
+      // On the asynchronous route, an `Iterate` whose function can apply an
+      // operator that has only an `evaluateAsync` handler
+      // (`appliesAsyncOnlyOperator()`) gives its elements, and its element
+      // at a position, with the function awaited. Any other `Iterate` is
+      // read with the iterator and `at`: its elements are the same on both
+      // routes.
+      walkSteps: (expr, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? iterateCells(expr, route)
+          : undefined,
+      atSteps: (expr, index, route) =>
+        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+          ? iterateAtSteps(expr, index, route)
+          : undefined,
     },
   },
 
@@ -25856,12 +25699,15 @@ function* applyCallback(
  * The view itself is unchanged: a read of a prefix (`At(…, 3)`, `First`)
  * walks the first inner collection lazily and stays valid.
  *
- * Only the callback is awaited. The elements of the source and of each
- * inner result are read with the synchronous `each()`. So, on the
- * asynchronous route, the view stays lazy when the source, or an awaited
- * inner result, still applies an operator that has only an `evaluateAsync`
- * handler (`appliesAsyncOnlyOperator()`): the synchronous read would give
- * its unevaluated calls as elements.
+ * On the asynchronous route, the source and each inner result are read
+ * with their own walk when they have one (`eachSteps`), so that the
+ * elements of a view that applies an operator with only an `evaluateAsync`
+ * handler are awaited (`Map(slowF, [1, 2])` as the source, or
+ * `x ↦ Map(slowF, Range(1, x))` as the callback). The view stays lazy when
+ * the source, or an awaited inner result, applies such an operator that its
+ * walk does not await (`awaitsAsyncOnlyOperators()`: a held call, or a view
+ * with no asynchronous walk): the synchronous read would give its
+ * unevaluated calls as elements.
  *
  * The count of incomplete walks (`incompleteWalkCount()`) is read around
  * each synchronous step of the walk, never across an `await`, because
@@ -25878,11 +25724,16 @@ function* flatMapListingWalk(
   if (!materialization) return undefined;
   const expr = engine._fn('FlatMap', ops);
   if (!isWalkableFiniteCollection(ops[0])) return undefined;
-  // On the asynchronous route the elements of the source are still read
-  // synchronously: a source such as `Map(slowF, [1, 2])` would give the
-  // callback `slowF(1)` unevaluated, and `x ↦ String(x)` would make the
-  // string "slowF(1)" of it.
-  if (route !== undefined && appliesAsyncOnlyOperator(ops[0])) return undefined;
+  // On the asynchronous route a source with no walk that awaits its
+  // operators is read synchronously: a source such as `Take(Map(slowF,
+  // [1, 2]), 1)` would give the callback `slowF(1)` unevaluated, and
+  // `x ↦ String(x)` would make the string "slowF(1)" of it.
+  if (
+    route !== undefined &&
+    appliesAsyncOnlyOperator(ops[0]) &&
+    !awaitsAsyncOnlyOperators(ops[0])
+  )
+    return undefined;
   const f = applicable(ops[1]);
   const cap = engine.maxCollectionSize;
   // On the asynchronous route, a source with more elements than the cap,
@@ -25893,8 +25744,11 @@ function* flatMapListingWalk(
   // reads, so a host operator with effects would run twice for them. A
   // source within the cap whose inner results go past it still has that
   // limit.
+  // The count of a source whose count applies such an operator (a
+  // `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would apply
+  // its callback synchronously.
   if (route !== undefined) {
-    const n = ops[0].count;
+    const n = facetsApplyAsyncOnlyOperator(ops[0]) ? undefined : ops[0].count;
     if (n !== undefined && n > cap && appliesAsyncOnlyOperator(expr))
       return undefined;
   }
@@ -25904,98 +25758,168 @@ function* flatMapListingWalk(
   // can be walked: `FlatMap([1], x ↦ FlatMap([x], y ↦ Join([y], v)))` with a
   // valueless `v` listed `[1]`. Such a walk records an incomplete walk
   // (`noteIncompleteWalk()`), and the view then stays lazy. `mark` is the
-  // count at the start of the current synchronous step.
+  // count at the start of the current synchronous step. On the asynchronous
+  // route, a pull from the walk of the source or of an inner result can
+  // await: each of its steps is measured on its own (`measured`), and
+  // `missed` records that one of them missed elements.
   let mark = incompleteWalkCount();
-  for (const value of ops[0].each()) {
-    // On the asynchronous route, a pull that missed elements stops the walk
-    // before the callback starts. A callback that started an asynchronous
-    // application is always awaited, so that it does not run on after the
-    // evaluation ended, and a rejection of it is handled. The synchronous
-    // route reads the count after the application, as it always did.
-    if (route !== undefined && incompleteWalkCount() !== mark) return undefined;
-    let applied = f([value], route);
-    if (isThenable(applied)) {
-      const missedElements = incompleteWalkCount() !== mark;
-      applied = (yield applied) as Expression | undefined;
-      if (missedElements) return undefined;
-      mark = incompleteWalkCount();
+  let missed = false;
+  const measured = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) missed = true;
     }
-    const mapped =
-      callbackValue(
-        applied as Expression | undefined,
-        [value],
-        'FlatMap',
-        () => 1
-      ) ?? absenceMarker(engine, expr);
-    // An inner result that cannot be walked now (`Join([x], v)` with a
-    // valueless `v`, or a symbol of a list type with no value) has elements
-    // that are not known: the view stays lazy. Before, the splice read it as
-    // empty, or kept the symbol as one element, and the list had the wrong
-    // elements.
-    if (innerCollectionCannotBeWalked(mapped)) return undefined;
-    // A result that holds an operator with only an `evaluateAsync` handler
-    // was not evaluated by it: on the synchronous route, or on the
-    // asynchronous route when the application did not await (a free symbol
-    // in an argument, a recursive callback), or when the result is a view
-    // whose elements are computed when they are read
-    // (`x ↦ Map(slowF, Range(1, x))`). Its elements are then not known, and
-    // the view stays lazy. Before, the unevaluated call was one element, and
-    // `FlatMap([1, 2], x ↦ slowRange(x))` listed
-    // `[slowRange(1), slowRange(2)]`.
-    // A symbol at the callback parameter of an operator in the result
-    // (`x ↦ Map(slowF, Range(1, x))`) is applied too
-    // (`appliesAsyncOnlyOperator`). A symbol in the result as data
-    // (`x ↦ (x, slowF)`) is not applied, and is one element.
-    if (appliesAsyncOnlyOperator(mapped)) return undefined;
-    // A `Filter` over a provably infinite source can be finite
-    // (`Filter(Range(1, ∞), y ↦ y < 3)`), but its walk never ends: it stops
-    // only at `maxCollectionSize` or at the iteration limit of `Filter`, and
-    // then the view stays lazy. The view stays lazy at once, so that the
-    // walk is not done on every evaluation. (A `FlatMap` over an infinite
-    // source is infinite by its `isFinite` handler, and is the error below.)
-    if (isFunction(mapped, 'Filter') && mapped.op1.isFiniteCollection === false)
-      return undefined;
-    if (!mapped.isCollection || isString(mapped)) {
-      xs.push(mapped);
-    } else {
-      if (mapped.isFiniteCollection === false) {
-        if (materialization !== true) return undefined;
-        // The error is recorded (`markInfiniteListing`), so that a consumer
-        // that lists the view (`listedFlatMapView`) can tell it from another
-        // error: it proves that the view is infinite.
-        return markInfiniteListing(
-          withErrorFrames(
-            engine.error([
-              'out-of-range',
-              'a finite collection',
-              mapped.toString(),
-            ]),
-            [{ operator: 'FlatMap', index: 2 }]
-          )
-        );
-      }
-      // The walk of an inner `Filter` with a long run of rejected elements
-      // stops with the `iteration-limit-exceeded` cancellation
-      // (`Filter(Filter(Range(1, ∞), y ↦ y > 0), y ↦ y < 0)`): the view then
-      // stays lazy, as the `Filter` itself does. The cancellation escaped to
-      // the caller of `evaluate()`.
-      try {
-        for (const x of mapped.each()) {
-          if (xs.length >= cap) return undefined;
-          xs.push(x);
-        }
-      } catch (e) {
-        if (
-          e instanceof CancellationError &&
-          e.cause === 'iteration-limit-exceeded'
-        )
-          return undefined;
-        throw e;
-      }
-    }
-    if (xs.length > cap) return undefined;
+  };
+  // A pull from `walk`, on `route`: on the asynchronous route, the step
+  // before the pull is closed, and the step after it starts.
+  function* pull(
+    walk: ElementSteps
+  ): Generator<
+    PromiseLike<unknown>,
+    IteratorResult<Expression, undefined>,
+    unknown
+  > {
+    if (route === undefined)
+      return walk.next() as IteratorResult<Expression, undefined>;
+    if (incompleteWalkCount() !== mark) missed = true;
+    const r = yield* pullElement(walk, measured);
+    mark = incompleteWalkCount();
+    return r;
   }
-  if (incompleteWalkCount() !== mark) return undefined;
+  const source: ElementSteps =
+    route === undefined ? ops[0].each() : eachSteps(ops[0], route);
+  // Each walk is closed when the loop that reads it stops before its end,
+  // as `for … of` does. On the asynchronous route a pull can stop at an
+  // awaited callback, and the driver then closes this walk (an abort, a
+  // rejected callback): the walk being pulled is closed too, so the walks it
+  // opened are closed (spec rule 6). Closing a finished walk does nothing.
+  let sourceOpen = false;
+  try {
+    for (;;) {
+      sourceOpen = route !== undefined;
+      const pulled = yield* pull(source);
+      if (pulled.done) break;
+      sourceOpen = true;
+      const value = pulled.value;
+      // On the asynchronous route, a pull that missed elements stops the walk
+      // before the callback starts. A callback that started an asynchronous
+      // application is always awaited, so that it does not run on after the
+      // evaluation ended, and a rejection of it is handled. The synchronous
+      // route reads the count after the application, as it always did.
+      if (route !== undefined && (missed || incompleteWalkCount() !== mark))
+        return undefined;
+      let applied = f([value], route);
+      if (isThenable(applied)) {
+        const missedElements = incompleteWalkCount() !== mark;
+        applied = (yield applied) as Expression | undefined;
+        if (missedElements) return undefined;
+        mark = incompleteWalkCount();
+      }
+      const mapped =
+        callbackValue(
+          applied as Expression | undefined,
+          [value],
+          'FlatMap',
+          () => 1
+        ) ?? absenceMarker(engine, expr);
+      // An inner result that cannot be walked now (`Join([x], v)` with a
+      // valueless `v`, or a symbol of a list type with no value) has elements
+      // that are not known: the view stays lazy. Before, the splice read it as
+      // empty, or kept the symbol as one element, and the list had the wrong
+      // elements.
+      if (innerCollectionCannotBeWalked(mapped)) return undefined;
+      // A result that holds an operator with only an `evaluateAsync` handler
+      // was not evaluated by it: on the synchronous route, or on the
+      // asynchronous route when the application did not await (a free symbol
+      // in an argument, a recursive callback), or when the result is a view
+      // whose elements are computed when they are read
+      // (`x ↦ Map(slowF, Range(1, x))`). Its elements are then not known, and
+      // the view stays lazy. Before, the unevaluated call was one element, and
+      // `FlatMap([1, 2], x ↦ slowRange(x))` listed
+      // `[slowRange(1), slowRange(2)]`.
+      // A symbol at the callback parameter of an operator in the result
+      // (`x ↦ Map(slowF, Range(1, x))`) is applied too
+      // (`appliesAsyncOnlyOperator`). A symbol in the result as data
+      // (`x ↦ (x, slowF)`) is not applied, and is one element.
+      // On the asynchronous route, an inner collection whose walk awaits each
+      // such operator (`awaitsAsyncOnlyOperators()`) is spliced from that
+      // walk.
+      if (
+        appliesAsyncOnlyOperator(mapped) &&
+        !(
+          route !== undefined &&
+          mapped.isCollection &&
+          !isString(mapped) &&
+          awaitsAsyncOnlyOperators(mapped)
+        )
+      )
+        return undefined;
+      // A `Filter` over a provably infinite source can be finite
+      // (`Filter(Range(1, ∞), y ↦ y < 3)`), but its walk never ends: it stops
+      // only at `maxCollectionSize` or at the iteration limit of `Filter`, and
+      // then the view stays lazy. The view stays lazy at once, so that the
+      // walk is not done on every evaluation. (A `FlatMap` over an infinite
+      // source is infinite by its `isFinite` handler, and is the error below.)
+      if (
+        isFunction(mapped, 'Filter') &&
+        mapped.op1.isFiniteCollection === false
+      )
+        return undefined;
+      if (!mapped.isCollection || isString(mapped)) {
+        xs.push(mapped);
+      } else {
+        if (mapped.isFiniteCollection === false) {
+          if (materialization !== true) return undefined;
+          // The error is recorded (`markInfiniteListing`), so that a consumer
+          // that lists the view (`listedFlatMapView`) can tell it from another
+          // error: it proves that the view is infinite.
+          return markInfiniteListing(
+            withErrorFrames(
+              engine.error([
+                'out-of-range',
+                'a finite collection',
+                mapped.toString(),
+              ]),
+              [{ operator: 'FlatMap', index: 2 }]
+            )
+          );
+        }
+        // The walk of an inner `Filter` with a long run of rejected elements
+        // stops with the `iteration-limit-exceeded` cancellation
+        // (`Filter(Filter(Range(1, ∞), y ↦ y > 0), y ↦ y < 0)`): the view then
+        // stays lazy, as the `Filter` itself does. The cancellation escaped to
+        // the caller of `evaluate()`.
+        const inner: ElementSteps =
+          route === undefined ? mapped.each() : eachSteps(mapped, route);
+        let innerOpen = false;
+        try {
+          for (;;) {
+            innerOpen = route !== undefined;
+            const r = yield* pull(inner);
+            if (r.done) break;
+            innerOpen = true;
+            if (xs.length >= cap) return undefined;
+            xs.push(r.value);
+          }
+        } catch (e) {
+          if (
+            e instanceof CancellationError &&
+            e.cause === 'iteration-limit-exceeded'
+          )
+            return undefined;
+          throw e;
+        } finally {
+          if (innerOpen) inner.return?.(undefined);
+        }
+      }
+      if (xs.length > cap) return undefined;
+    }
+  } finally {
+    if (sourceOpen) source.return?.(undefined);
+  }
+  if (missed || incompleteWalkCount() !== mark) return undefined;
   return engine._fn('List', xs);
 }
 
@@ -28480,22 +28404,338 @@ function callbackValue(
  * `Scan` and the position of the operand that supplied it: 3 for the initial
  * value, 1 (the source) for an element and for an earlier cumulative element.
  */
-function scanStep(
+function* scanStep(
   expr: Expression,
-  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  f: (
+    xs: ReadonlyArray<Expression>,
+    options?: ApplyOptions
+  ) => Expression | undefined,
   acc: Expression | undefined,
-  item: Expression
-): Expression {
+  item: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
   if (!isFunction(expr)) return item;
   const ce = expr.engine;
   let value: Expression | undefined;
   if (acc !== undefined) {
-    value = callbackValue(f([acc, item]), [acc, item], 'Scan', () => 1);
+    const args = [acc, item];
+    value = callbackValue(
+      yield* applyCallback(f, args, route),
+      args,
+      'Scan',
+      () => 1
+    );
   } else if (expr.nops >= 3) {
     const args = [expr.op3, item];
-    value = callbackValue(f(args), args, 'Scan', (k) => (k === 1 ? 3 : 1));
+    value = callbackValue(
+      yield* applyCallback(f, args, route),
+      args,
+      'Scan',
+      (k) => (k === 1 ? 3 : 1)
+    );
   } else value = item;
   return settledAccumulator(ce, value ?? absenceMarker(ce, expr.op1), false);
+}
+
+/**
+ * The elements of the `Scan` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the reducer is awaited by the driver of the walk (see
+ * `scanStep`). On the asynchronous route the source is read with its own
+ * walk when it has one (`eachSteps`), and closed when the walk ends.
+ */
+function scanCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    let acc: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        acc = yield* scanStep(expr, f, acc, next.value, route);
+        yield acc;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The element of the `Scan` `expr` at the 1-based position `index`, on
+ * `route` (see `CallbackRoute`): the first `index` elements of the source
+ * folded from the start, as the `at` handler on the synchronous route, and
+ * as the `atSteps` handler on the asynchronous route, where the reducer is
+ * awaited and the source is read with its own walk (`eachSteps`). The
+ * source is closed when the position is reached before its end.
+ */
+function* scanAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || index < 1) return undefined;
+  if (!isFunction(expr)) return undefined;
+  const f = applicable(expr.op2);
+  if (!f) return undefined;
+  let i = 0;
+  let acc: Expression | undefined = undefined;
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  let ended = false;
+  try {
+    for (;;) {
+      const next =
+        route === undefined
+          ? (source.next() as IteratorResult<Expression, undefined>)
+          : yield* pullElement(source);
+      if (next.done) {
+        ended = true;
+        return undefined;
+      }
+      i += 1;
+      acc = yield* scanStep(expr, f, acc, next.value, route);
+      if (i === index) return acc;
+    }
+  } finally {
+    if (!ended) source.return?.(undefined);
+  }
+}
+
+/**
+ * The elements of the `TakeWhile` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the predicate is awaited by the driver of the walk. On
+ * the asynchronous route the source is read with its own walk when it has
+ * one (`eachSteps`), and closed when the walk ends.
+ *
+ * As `Filter`: an impure literal, or one with an element that may evaluate
+ * to `Nothing`, is walked by its value (`walkedSource`), and each element
+ * is judged and emitted by its value (`selectedElementValue`).
+ */
+function takeWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  const limit = expr.engine.iterationLimit;
+  return (function* () {
+    let count = 0;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        count += 1;
+        if (count > limit) {
+          throw new CancellationError({
+            cause: 'iteration-limit-exceeded',
+            message: `Iteration limit of ${limit} exceeded while evaluating TakeWhile()`,
+          });
+        }
+        const pred = yield* applyCallback(f, [value], route);
+        // A predicate that cannot be applied at all is a broken predicate:
+        // throw, as Filter does. Otherwise take while the result is exactly
+        // True, and stop at the first result that is not True.
+        if (pred === undefined) {
+          throw new Error(
+            `Invalid TakeWhile predicate. ${spellCheckMessage(expr.op2)}`
+          );
+        }
+        if (sym(pred) === 'True') {
+          yield value;
+          continue;
+        }
+        // The predicate failed on this ELEMENT (e.g. its `Typed` parameter
+        // annotation rejected it): whether the element belongs to the
+        // prefix is UNDECIDED, and silently stopping would be
+        // indistinguishable from a legitimate `False`. Emit that `Error`
+        // value in the element's place — as `Filter`/`Map` do — then
+        // terminate: no later element can be in the prefix either.
+        const err = predicateErrorValue(pred);
+        if (err) {
+          yield err;
+          return undefined;
+        }
+        // An undecided verdict (`0 < z` for a `z` with no value, or a call
+        // that only `evaluateAsync()` can run; see `isUndecidedVerdict`)
+        // does not say whether the prefix ends here. The walk ends, and
+        // records that it missed an element (`noteIncompleteWalk()`), so
+        // that every reader of the walk (the evaluation of the
+        // `TakeWhile`, its count, its elements) stays unevaluated, as for
+        // `Filter`. A stop would claim that the prefix ends here:
+        // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`.
+        if (isUndecidedVerdict(pred)) noteIncompleteWalk();
+        return undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The elements of the `DropWhile` `expr` on `route` (see `CallbackRoute`),
+ * as `takeWhileCells`: the predicate is applied to the leading elements
+ * only, until the first element for which it is not `True`, and awaited by
+ * the driver on the asynchronous route.
+ *
+ * As `Filter`: an impure literal, or one with an element that may evaluate
+ * to `Nothing`, is walked by its value (`walkedSource`), and each element
+ * is emitted by its value (`selectedElementValue`) — the elements of the
+ * dropped run are judged by that value, and the elements after it are
+ * values too, as the materialized result has.
+ */
+function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : eachSteps(walkedSource(expr.op1), route);
+  return (function* () {
+    let dropping = true;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        if (dropping) {
+          const pred = yield* applyCallback(f, [value], route);
+          if (sym(pred) === 'True') continue;
+          dropping = false;
+          // Mirror of `TakeWhile`: an element-valued predicate failure (see
+          // `predicateErrorValue`) leaves it UNDECIDED whether this element
+          // is still part of the dropped run, so including it silently as a
+          // value would be indistinguishable from a legitimate `False`. Emit
+          // the `Error` in the element's place; the rest of the source is
+          // not predicate-dependent (the predicate is never applied past the
+          // first non-True element) and passes through unchanged.
+          const err = predicateErrorValue(pred);
+          if (err) {
+            yield err;
+            continue;
+          }
+          // An undecided verdict (see `isUndecidedVerdict`) does not say
+          // whether the dropped run ends here, so no element after it is
+          // known to be in the result. The walk ends, and records that it
+          // missed an element (`noteIncompleteWalk()`), as the walk of
+          // `TakeWhile` does.
+          if (pred !== undefined && isUndecidedVerdict(pred)) {
+            noteIncompleteWalk();
+            return undefined;
+          }
+        }
+        yield value;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
+}
+
+/**
+ * The elements of the `FlatMap` `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the callback is awaited by the driver of the walk. On the
+ * asynchronous route the source and each inner result are read with their
+ * own walk when they have one (`eachSteps`), and closed when the walk ends.
+ *
+ * On the asynchronous route, an inner result that applies an operator with
+ * only an `evaluateAsync` handler that its walk does not await
+ * (`awaitsAsyncOnlyOperators()`: a held call, when the application did not
+ * await, or a view with no asynchronous walk) has elements that are not
+ * known: the walk ends there and records that it missed elements
+ * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
+ * listing of `flatMapListingWalk` does.
+ */
+function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    let inner: ElementSteps | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = next.value;
+        const mapped =
+          callbackValue(
+            yield* applyCallback(f, [value], route),
+            [value],
+            'FlatMap',
+            () => 1
+          ) ?? absenceMarker(expr.engine, expr);
+        // An inner result that cannot be walked now is spliced as before (it
+        // yields nothing, or a symbol is one element), but the walk is then
+        // not a complete listing of the collection. The iterator cannot tell
+        // its consumer, so it records the event (`noteIncompleteWalk()`): a
+        // consumer that lists the whole collection then stays unevaluated.
+        if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
+        // A STRING result is a single element, not a collection to splice:
+        // strings are atomic under every deep-descent walk
+        // (`docs/STRING_ROADMAP.md`, design constraint 6), so a
+        // `(T) -> string` callback contributes one string per source element
+        // rather than exploding into its characters.
+        const splices = mapped.isCollection && !isString(mapped);
+        if (
+          route !== undefined &&
+          appliesAsyncOnlyOperator(mapped) &&
+          !(splices && awaitsAsyncOnlyOperators(mapped))
+        ) {
+          noteIncompleteWalk();
+          return undefined;
+        }
+        if (!splices) {
+          yield mapped;
+          continue;
+        }
+        inner = route === undefined ? mapped.each() : eachSteps(mapped, route);
+        for (;;) {
+          const r =
+            route === undefined
+              ? (inner.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(inner);
+          if (r.done) break;
+          yield r.value;
+        }
+        inner = undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source or an inner
+      // result.
+      if (route !== undefined) {
+        inner?.return?.(undefined);
+        source.return?.(undefined);
+      }
+    }
+  })();
 }
 
 /**
@@ -30288,6 +30528,134 @@ function chunkKey(
   return refused !== undefined
     ? { value: refused, refused: true }
     : { value: key, refused: false };
+}
+
+/**
+ * The runs of the `ChunkBy` view `expr` on `route` (see `CallbackRoute`):
+ * the synchronous iterator, and the asynchronous walk (the `walkSteps`
+ * handler), where the key function is awaited by the driver of the walk. On
+ * the asynchronous route the source is read with its own walk when it has
+ * one (`eachSteps`), and closed when the walk ends.
+ *
+ * The first element of the next run is read ahead (with its key), so that a
+ * run boundary is detected before the run is given. The error of an element
+ * whose key a function literal refused (`chunkKey`) is the element after
+ * the run before it.
+ */
+function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const f = applicable(expr.op2);
+  if (!f) return noSteps();
+  const ce = expr.engine;
+  // Resolved ONCE per iterator: the raw operand may be a symbol holding a
+  // string or a string-valued application, which `innerRun`'s literal
+  // test would miss (see `resolveTextSource`).
+  const src = resolveTextSource(expr.op1);
+  const source: ElementSteps =
+    route === undefined ? src.each() : eachSteps(src, route);
+  // A run is read whole before it is given, so a run of the whole
+  // source (a key that never changes) is a pull that reads every
+  // element: `ChunkBy(Permutations(Range(1, 25)), x ↦ 1)` did not end.
+  // When the count of the source is a `bigint` (more than 2^53
+  // elements), a run longer than `ce.maxCollectionSize` elements ends
+  // the walk, and the walk is recorded as a walk that missed elements
+  // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
+  // other source a run of any length is read, as before
+  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
+  // On the asynchronous route, the count of a source whose count applies a
+  // callback that applies an operator with only an `evaluateAsync` handler
+  // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
+  // apply that callback synchronously. A run of such a source is limited to
+  // `ce.maxCollectionSize` elements.
+  const runLimit =
+    route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
+      ? ce.maxCollectionSize
+      : typeof expr.op1.count === 'bigint'
+        ? ce.maxCollectionSize
+        : Infinity;
+  return (function* () {
+    // The first element of the next run, read ahead, and its key.
+    let pending: Expression | undefined = undefined;
+    let pendingKey: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        // Seed the run with the pending element, or read the first one.
+        let run: Expression[];
+        let key: Expression;
+        if (pending !== undefined) {
+          run = [pending];
+          key = pendingKey!;
+          pending = undefined;
+          pendingKey = undefined;
+        } else {
+          const first =
+            route === undefined
+              ? (source.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (first.done) return undefined;
+          const firstKey = chunkKey(
+            ce,
+            yield* applyCallback(f, [first.value], route),
+            first.value
+          );
+          if (firstKey.refused) {
+            yield firstKey.value;
+            continue;
+          }
+          run = [first.value];
+          key = firstKey.value;
+        }
+        // Extend the run while the key (compared with `.isSame()`, matching
+        // the eager path) stays constant; hold the first differing element.
+        // The error of the element read after the run, when the key
+        // function refused it, is the element after the run.
+        let pendingError: Expression | undefined = undefined;
+        let ended = false;
+        for (;;) {
+          const next =
+            route === undefined
+              ? (source.next() as IteratorResult<Expression, undefined>)
+              : yield* pullElement(source);
+          if (next.done) {
+            ended = true;
+            break;
+          }
+          const value = next.value;
+          const k = chunkKey(
+            ce,
+            yield* applyCallback(f, [value], route),
+            value
+          );
+          if (k.refused) {
+            pendingError = k.value;
+            break;
+          }
+          if (key.isSame(k.value)) {
+            if (run.length >= runLimit) {
+              noteIncompleteWalk();
+              return undefined;
+            }
+            run.push(value);
+          } else {
+            pending = value;
+            pendingKey = k.value;
+            break;
+          }
+        }
+        // `innerRun` makes the run a STRING when the source is a string,
+        // matching the leading string arm in the signature. Rejoining
+        // grapheme clusters re-runs segmentation and two adjacent clusters
+        // can merge, but only when the source itself contained a lone
+        // combining mark (`docs/STRING_ROADMAP.md`, design constraint 3).
+        yield innerRun(ce, src, run);
+        if (pendingError !== undefined) yield pendingError;
+        if (ended) return undefined;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
 }
 
 /**

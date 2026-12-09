@@ -25186,7 +25186,7 @@ function* finalResultSteps(
  * with its synchronous iterator: `Map(s ↦ s, Take(Map(y ↦
  * String(AsyncOnly(y)), …), 2))` would list `"AsyncOnly(1)"`.
  */
-function awaitsAsyncOnlyOperators(x: Expression): boolean {
+export function awaitsAsyncOnlyOperators(x: Expression): boolean {
   if (!(x instanceof BoxedFunction) || !givesAsyncWalk(x)) return false;
   return x.ops.every(
     (op) =>
@@ -25202,10 +25202,11 @@ function awaitsAsyncOnlyOperators(x: Expression): boolean {
  * Whether the view `x`, which applies an operator that has only an
  * `evaluateAsync` handler, gives an asynchronous walk
  * (`BoxedFunction._eachSteps()`), decided from the tests of the `walkSteps`
- * handlers of `Map`, `Filter` and `Tabulate` (`library/collections.ts`),
- * without calling them: a handler reads the walked source at once, and a
- * host function in a literal source would be called one more time. Any
- * other view answers `false`, and stays a view.
+ * handlers of `Map`, `Filter`, `Tabulate`, `FlatMap`, `Iterate` and the
+ * views of `ORDERED_CALLBACK_VIEWS` (`library/collections.ts`), without
+ * calling them: a handler reads the walked source at once, and a host
+ * function in a literal source would be called one more time. Any other
+ * view answers `false`, and stays a view.
  */
 function givesAsyncWalk(x: BoxedFunction): boolean {
   const handlers = x.operatorDefinition?.collection;
@@ -25216,8 +25217,29 @@ function givesAsyncWalk(x: BoxedFunction): boolean {
   // The handler of `Filter` gives no walk for a function-literal predicate
   // in a type computation (`predicateUnboundInView()`).
   if (x.operator === 'Filter') return !staticViewDiverges(x.engine);
-  return x.operator === 'Tabulate';
+  // The handlers of these views give no walk for a source without
+  // positions (`refusingUnindexedSource()`): only a source that is not a
+  // collection now, or one with positions, is read as giving a walk.
+  if (ORDERED_CALLBACK_VIEWS.has(x.operator))
+    return !x.op1.isCollection || x.op1.isIndexedCollection === true;
+  // The walk of a `FlatMap` ends with a missed element at an inner result
+  // whose elements it cannot await (`flatMapCells`): its reader keeps the
+  // view.
+  return (
+    x.operator === 'Tabulate' ||
+    x.operator === 'FlatMap' ||
+    x.operator === 'Iterate'
+  );
 }
+
+/** The views of `givesAsyncWalk()` that refuse a source without
+ * positions. */
+const ORDERED_CALLBACK_VIEWS: ReadonlySet<string> = new Set([
+  'Scan',
+  'TakeWhile',
+  'DropWhile',
+  'ChunkBy',
+]);
 
 /** The views that apply a callback when they are read: kind C of section 3
  * of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`. */
@@ -25763,7 +25785,7 @@ const CALLBACK_FACET_VIEWS: ReadonlySet<string> = new Set([
  * these facets: the count of `Map(AsyncOnly, [1, 2])` is the count of its
  * source.
  */
-function facetsApplyAsyncOnlyOperator(x: Expression): boolean {
+export function facetsApplyAsyncOnlyOperator(x: Expression): boolean {
   if (!x.engine._hasAsyncOnlyOperator || !isFunction(x)) return false;
   if (CALLBACK_FACET_VIEWS.has(x.operator)) return appliesAsyncOnlyOperator(x);
   if (x.operator === 'Tabulate') return false;
@@ -26360,10 +26382,14 @@ function* materializationLoop(
   // The count that the facet of a view such as `Filter` gives by walking
   // the view, on the buffered walk: `undefined` past `iterationLimit`
   // elements, as the facet answers. Only for such a view at the top: a view
-  // over one (above) is read in full, with its count `undefined`.
+  // over one (above) is read in full, with its count `undefined`. The count
+  // facet of a `FlatMap` does not walk (it is `undefined` for a source that
+  // is not empty): a walk here would apply the callback at positions that
+  // the synchronous route does not read.
   if (
     callbackFacets &&
     CALLBACK_FACET_VIEWS.has(expr.operator) &&
+    expr.operator !== 'FlatMap' &&
     isIndexed &&
     isFinite &&
     isEmpty() === false

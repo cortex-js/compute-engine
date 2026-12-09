@@ -193,7 +193,10 @@ describe('IsEmpty of a FlatMap whose callback result maps an asynchronous-only f
     expect(show(await box(json).evaluateAsync())).toBe('"False"');
   });
 
-  test('an asynchronous-only predicate of a Filter still stops the walk', async () => {
+  // The synchronous walk cannot run `slowP`: it stops. Under
+  // `evaluateAsync()`, the inner `Filter` is read with its walk, which
+  // awaits `slowP` (CE-111.4, stage 3): every inner result is empty.
+  test('an asynchronous-only predicate of a Filter stops the synchronous walk', async () => {
     const local = new ComputeEngine();
     local.declare('slowP', {
       signature: '(integer) -> boolean',
@@ -204,7 +207,7 @@ describe('IsEmpty of a FlatMap whose callback result maps an asynchronous-only f
       ['FlatMap', ['List', 1, 2], fn(['Filter', ['Range', 1, 'x'], 'slowP'])],
     ] as Json;
     expect(local.box(json).evaluate().operator).toBe('IsEmpty');
-    expect((await local.box(json).evaluateAsync()).operator).toBe('IsEmpty');
+    expect(show(await local.box(json).evaluateAsync())).toBe('"True"');
   });
 });
 
@@ -243,9 +246,11 @@ describe('an abort signal during the listing of the view', () => {
   });
 });
 
-// The walk of the view would apply `slowF`, which has only an
-// `evaluateAsync` handler, synchronously: the view is not listed, and the
-// operator stays unevaluated on both routes.
+// The synchronous walk of the view would apply `slowF`, which has only an
+// `evaluateAsync` handler: the view is not listed, and the operator stays
+// unevaluated. Under `evaluateAsync()`, each inner `Map` is read with its
+// walk, which awaits `slowF` (CE-111.4, stage 3): the view is
+// `[10, 10, 20]`.
 describe('a FlatMap whose walk applies an asynchronous-only function', () => {
   const ASYNC_ONLY = [
     'FlatMap',
@@ -253,15 +258,18 @@ describe('a FlatMap whose walk applies an asynchronous-only function', () => {
     fn(['Map', 'slowF', ['Range', 1, 'x']]),
   ];
   test.each([
-    ['MaxBy', ['MaxBy', ASYNC_ONLY, fn('x')]],
-    ['ArgMin', ['ArgMin', ASYNC_ONLY]],
-    ['Sort', ['Sort', ASYNC_ONLY]],
-    ['Mean', ['Mean', ASYNC_ONLY]],
-  ])('%s stays unevaluated', async (_, json) => {
-    const op = (json as unknown[])[0];
-    expect(evaluateLimited(json).operator).toBe(op);
-    expect((await box(json).evaluateAsync()).operator).toBe(op);
-  });
+    ['MaxBy', ['MaxBy', ASYNC_ONLY, fn('x')], '20'],
+    ['ArgMin', ['ArgMin', ASYNC_ONLY], '1'],
+    ['Sort', ['Sort', ASYNC_ONLY], '[10,10,20]'],
+    ['Mean', ['Mean', ASYNC_ONLY], '40/3'],
+  ])(
+    '%s stays unevaluated, and is listed under evaluateAsync',
+    async (_, json, expected) => {
+      const op = (json as unknown[])[0];
+      expect(evaluateLimited(json).operator).toBe(op);
+      expect((await box(json).evaluateAsync()).toString()).toBe(expected);
+    }
+  );
 });
 
 // A handler can list a `FlatMap` and then decline. The second call of the

@@ -57,7 +57,8 @@
   elements computed on the asynchronous route. This applies to a view that
   applies no operator that has only an `evaluateAsync` handler, and to a
   view that computes its elements with such an operator awaited (in this
-  release, a `Map`, a `Filter` or a `Tabulate`). With `AsyncOnly` an
+  release, a `Map`, a `Filter`, a `Tabulate`, a `Scan`, a `TakeWhile`, a
+  `DropWhile` or a `ChunkBy` view). With `AsyncOnly` an
   operator that has only an `evaluateAsync` handler and returns `x + 5`,
   `Map(AsyncOnly, [1, 2]).evaluateAsync()` gave the view, which printed
   `[AsyncOnly(1), AsyncOnly(2)]`; it now gives the list `[6, 7]`. A view that
@@ -193,10 +194,43 @@
   view read through another view (`Take`, `Reverse`, …), so
   `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)), Range(1, 100000)), 2)`
   still gives `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization`
-  option (with no option, it stays a view); the other views that apply
-  a function (`Scan`, `FlatMap`, …); a `Map` that gives a set; a `Filter` over
-  a string; and the elements that `Sum`, `Length`, `At` and the other readers
-  read.
+  option (with no option, it stays a view); a comprehension (the next
+  entry covers the other views that apply a function); a `Map` that gives
+  a set; a `Filter` over a string; and the elements that `Sum`, `Length`,
+  `At` and the other readers read.
+- **`evaluateAsync()` awaits the function of a `Scan`, a `TakeWhile`, a
+  `DropWhile`, a `FlatMap`, an `Iterate` and a `ChunkBy` view** (CE-111.4,
+  stage 3), when it applies an operator that has only an `evaluateAsync`
+  handler. With `AsyncOnly` as above,
+  `Scan([1, 2, 3], (a, b) ↦ a + AsyncOnly(b)).evaluateAsync()` gave the view,
+  which printed `[1, 1 + AsyncOnly(2), 1 + AsyncOnly(2) + AsyncOnly(3)]`; it
+  now gives `[1, 8, 16]`. `TakeWhile([1, 2, 3, 1], y ↦ AsyncOnly(y) < 8)`
+  stayed unevaluated; it now gives `[1, 2]`, and
+  `DropWhile([1, 2, 3, 1], y ↦ AsyncOnly(y) < 7)` gives `[2, 3, 1]`.
+  `Iterate(x ↦ AsyncOnly(x), 0)` with `materialization: 3` gave
+  `[5, 10, 15, ...]` by evaluating the nested held calls again (six calls);
+  each element is now computed once from the awaited one before it (four
+  calls). A `ChunkBy` over more than 100 elements, which stays a view, gives
+  its runs with the key function awaited. Each function is applied at the
+  positions that `evaluate()` reads, and at no other: `TakeWhile` stops at
+  the first element for which the predicate is not `True`, and `DropWhile`
+  does not apply its predicate after it (2 calls for the example above). The
+  walk of `FlatMap` reads its source and each inner result with their own
+  walk, and so does the listing of its `evaluateAsync` handler: a `FlatMap`
+  whose source or inner result is such a view is listed, where it stayed a
+  view. `Sum(FlatMap([1, 2], x ↦ Map(AsyncOnly, Range(1, x))))` stayed
+  unevaluated; it is now `19`, and `Count`, `Mean`, `MaxBy`, `ArgMin`,
+  `Sort`, `ListFrom` and `IsEmpty` of such a view give their value too. An
+  inner result whose elements would still be computed synchronously (a
+  `Take`, whose elements are still computed synchronously) keeps the view. The display head of a `FlatMap`
+  reads one element after the head, to know that the view goes on, as
+  `evaluate()` does; that element is now computed with the function
+  awaited: `FlatMap(Range(1, 3), slowF)` with `materialization: 1` and
+  `maxCollectionSize` 2 calls `slowF` for 1 and 2, where it called it for 1.
+  Still computed synchronously: a comprehension, whose index values are
+  written in its scope, which an awaited body would need across the
+  `await`; and the elements of the source of a `ChunkBy` of at most 100
+  elements, which it reads with `each()` (its key function is awaited).
 
 ## 0.215.0 _2026-12-08_
 

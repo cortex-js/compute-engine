@@ -262,7 +262,9 @@ collection through `runAsync`) already yield and honour an abort signal.
 - **CE-111.4** Under `evaluateAsync()`, the elements of a lazy collection
   are computed synchronously when they are read, except for the views that
   share one generator with the asynchronous walk (`Map`, `Filter`,
-  `Tabulate`, read directly, or as the final result; the CHANGELOG entries of
+  `Tabulate`, `Scan`, `TakeWhile`, `DropWhile`, `FlatMap`, `Iterate`, and a
+  `ChunkBy` that stays a view, read directly, or as the final result; the
+  CHANGELOG entries of
   CE-111.4 list the exceptions), so an operator that has only an
   `evaluateAsync` handler stays unevaluated in each element. With `AsyncOnly`
   declared `(number) -> number` with only an `evaluateAsync` handler that
@@ -273,17 +275,19 @@ collection through `runAsync`) already yield and honour an abort signal.
   design: each iterator is one generator shared by the synchronous and the
   asynchronous route, the walk of the asynchronous route awaits each callback
   (spec `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`, revision 4).
-  The remaining stages, in the order of its section 9: (3) the other views
-  that apply a callback, one kind at a time (`Scan`, `TakeWhile`,
-  `DropWhile`, `FlatMap` with the `evaluateAsync` form of its listing, which
-  still reads the source and each inner result with `each()`, `Fill`,
-  `ChunkBy`, `Iterate`, `FixedPoint`, the comprehension); (4) the views over
+  The remaining stages, in the order of its section 9: (3) the
+  comprehension, which stage 3 left synchronous (its index values are
+  written in its scope, and an awaited body would need them across the
+  `await`, against rule 9 of the spec: it needs a design that passes the
+  index values to the body without that scope); (4) the views over
   sources (`Take`, `Reverse`, `Join`, …), and a `Map` that gives a set;
   (5) the walk, positional and other readers (`Sum`, `Mean`, `At`,
   `Length`, …), the asynchronous form of
   `evaluateStringPreservingCollection()` (a `Filter` over a string), an
-  asynchronous read by position of a `Filter`, so that a `Map` over it read
-  with a head and a tail is listed, and the public handlers for host
+  asynchronous read by position of a `Filter`, a `TakeWhile`, a `DropWhile`
+  and a `ChunkBy`, so that a `Map` over one read with a head and a tail is
+  listed, the eager branch of `ChunkBy` (a source
+  of at most 100 elements, read with `each()`), and the public handlers for host
   collections; (6) the element memo of the asynchronous walk.
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare
