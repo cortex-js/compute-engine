@@ -1526,6 +1526,10 @@ The unknown may be omitted: it defaults to the equation's single free variable, 
 
 Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each solution is a tuple of values in the order of the variable list, e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].
 
+An equation that is a polynomial in `u = x^a`, for a symbol or an exact constant `a` other than zero, is solved for `u`, then `x = u^(1/a)`:
+
+`solve(x^(2a) + 2x^a + 1 == 0, x)` → `[(-1)^(1/a)]`. For a symbolic `a` this is the principal value of the power: the other roots of `x^a = u` are not given.
+
 ```epsil
 solve(x^2 - 1 == 0, x)
 // ➔ [1,-1]
@@ -1534,6 +1538,11 @@ solve(x^2 - 1 == 0, x)
 ```epsil
 solve([x + y == 3, x - y == 1], [x, y])
 // ➔ [(2, 1)]
+```
+
+```epsil
+solve(x^(2a) + 2x^a + 1 == 0, x)
+// ➔ [(-1)^(1 / a)]
 ```
 
 ### Spread

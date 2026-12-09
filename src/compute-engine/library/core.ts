@@ -11028,6 +11028,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each',
         'solution is a tuple of values in the order of the variable list,',
         'e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].',
+        'An equation that is a polynomial in `u = x^a`, for a symbol or an exact',
+        'constant `a` other than zero, is solved for `u`, then `x = u^(1/a)`:',
+        '`Solve(x^(2a) + 2x^a + 1 == 0, x)` → `[(-1)^(1/a)]`. For a symbolic `a`',
+        'this is the principal value of the power: the other roots of `x^a = u`',
+        'are not given.',
       ],
       keywords: ['roots', 'zeros', 'equation', 'solve equation'],
       // Hold the arguments: the equation must NOT be pre-evaluated, or an
@@ -11053,6 +11058,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       examples: [
         'Solve(x^2 - 1 == 0, x)',
         'Solve([x + y == 3, x - y == 1], [x, y])',
+        'Solve(x^(2a) + 2x^a + 1 == 0, x)',
       ],
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
       evaluate: (ops, { engine: ce }) => evaluateSolve(ce, ops),

@@ -2419,6 +2419,232 @@ function solveByRationalPowerSubstitution(
   return xRoots;
 }
 
+/** A term `coef · x^exp` of an equation, `coef` and `exp` free of `x`. */
+type PowerTerm = { coef: Expression; exp: Expression };
+
+/**
+ * The terms `c · x^e` of `expr` (a sum), with `c` and `e` free of the unknown
+ * `x`; terms with the same exponent are added. `null` when `x` occurs in any
+ * other way (`sin(x)`, `x^a · ln(x)`, a power whose base is not `x`).
+ */
+function powerTerms(expr: Expression, x: string): PowerTerm[] | null {
+  const ce = expr.engine;
+  const terms: PowerTerm[] = [];
+  const add = (coef: Expression, exp: Expression): void => {
+    const same = terms.find((t) => t.exp.isSame(exp));
+    if (same) same.coef = same.coef.add(coef);
+    else terms.push({ coef, exp });
+  };
+  const power = (node: Expression): Expression | null => {
+    if (isSymbol(node, x)) return ce.One;
+    if (isFunction(node, 'Sqrt') && isSymbol(node.op1, x))
+      return ce.number([1, 2]);
+    if (isFunction(node, 'Root') && isSymbol(node.op1, x) && !node.op2.has(x))
+      return ce.One.div(node.op2);
+    if (isFunction(node, 'Power') && isSymbol(node.op1, x) && !node.op2.has(x))
+      return node.op2;
+    return null;
+  };
+  const term = (node: Expression, sign: Expression): boolean => {
+    if (!node.has(x)) {
+      add(sign.mul(node), ce.Zero);
+      return true;
+    }
+    if (isFunction(node, 'Negate')) return term(node.op1, sign.neg());
+    const exp = power(node);
+    if (exp !== null) {
+      add(sign, exp);
+      return true;
+    }
+    if (!isFunction(node, 'Multiply')) return false;
+    const withX = node.ops.filter((o) => o.has(x));
+    if (withX.length !== 1) return false;
+    const e = power(withX[0]);
+    if (e === null) return false;
+    add(
+      sign.mul(
+        ce.function(
+          'Multiply',
+          node.ops.filter((o) => !o.has(x))
+        )
+      ),
+      e
+    );
+    return true;
+  };
+  const addends = isFunction(expr, 'Add') ? expr.ops : [expr];
+  for (const a of addends) if (!term(a, ce.One)) return null;
+  return terms;
+}
+
+/**
+ * Solve an equation that is a polynomial in `u = x^s`, with an exponent `s`
+ * that is not a rational number: a symbol (`x^{2a} + 2x^a + 1 = 0`) or an
+ * exact constant (`x^{2π} = x^π + 1`). Every exponent of `x` must be a
+ * rational multiple of one exponent `e`; with `D` the common denominator of
+ * the multiples and `g` the gcd of their numerators, `s = e·g/D`, and the
+ * equation is a polynomial in `u`. Its roots `u` give `x = u^{1/s}`, the
+ * principal value of the power: for a symbolic `s`, the other roots of
+ * `x^s = u` (`x·e^{2πik/s}`) are not given.
+ *
+ * Declines (`null`) when an exponent is not a rational multiple of the
+ * others, when the constant term is missing and every exponent is positive
+ * (`x = 0` can be a root), when no check value of the parameters gives
+ * `|s| ≥ 1`, or when a root does not satisfy the equation at the check
+ * values. The check is needed because the principal value of `(u^{1/s})^s`
+ * is `u` only when `|Arg u| / |s| ≤ π`: with `s = 1/2` and `u = -1`,
+ * `x = (-1)^2 = 1` is not a root of `x^{1/2} + 1`.
+ *
+ * Exponents that are all rational are solved by the other strategies.
+ */
+function solveByPowerSubstitution(
+  expr: Expression,
+  x: string,
+  trace?: RuleSteps,
+  stats?: RootStats
+): ReadonlyArray<Expression> | null {
+  const ce = expr.engine;
+  const terms = powerTerms(expr, x);
+  if (terms === null) return null;
+
+  // The exponent that is the reference of the others
+  const reference = terms.find((t) => rationalExponent(t.exp) === null);
+  if (reference === undefined) return null;
+  const e0 = reference.exp;
+
+  // Each exponent as a rational multiple p/q of the reference
+  const ratios: [number, number][] = [];
+  let d = 1;
+  for (const t of terms) {
+    if (t.exp.isSame(0)) {
+      ratios.push([0, 1]);
+      continue;
+    }
+    const r = rationalExponent(t.exp.div(e0).simplify());
+    if (r === null) return null;
+    ratios.push(r);
+    d = lcm2(d, r[1]);
+  }
+  const multiples = ratios.map(([p, q]) => (p * d) / q);
+  let g = 0;
+  for (const k of multiples) g = gcd2(g, k);
+  if (g === 0) return null;
+  const degrees = multiples.map((k) => k / g);
+
+  const hasConstant = terms.some((t) => t.exp.isSame(0));
+  const lowest = Math.min(...degrees);
+  if (!hasConstant && lowest > 0) return null;
+  const shift = Math.min(0, lowest);
+  const top = Math.max(...degrees) - shift;
+  if (top > MAX_POWER_DEGREE) return null;
+
+  // The exponent of x in u: `u = x^s`
+  const s = e0.mul(ce.number([g, d])).simplify();
+
+  const uName = temporaryUnknownName(expr, x);
+  if (uName === undefined) return null;
+  const coefficients: Expression[] = [];
+  for (let i = 0; i <= top; i++) coefficients.push(ce.Zero);
+  terms.forEach((t, i) => {
+    const k = degrees[i] - shift;
+    coefficients[k] = coefficients[k].add(t.coef);
+  });
+
+  const child = childStats();
+  let uRoots: ReadonlyArray<Expression>;
+  let uExpr: Expression;
+  ce.pushScope();
+  try {
+    ce.declare(uName, 'unknown');
+    uExpr = fromCoefficients(coefficients, uName);
+    uRoots = stepUnivariateRoots(uExpr, uName, 0, undefined, child);
+  } finally {
+    ce.popScope();
+  }
+  if (uRoots.length === 0) return null;
+
+  // For an unknown that is not complex, a root `u` decided not real gives an
+  // `x` that is not real
+  const realOnly = !isComplexUnknown(ce, x);
+  const inverse = ce.One.div(s);
+  const xRoots: Expression[] = [];
+  for (const ur of uRoots) {
+    if (restrictionParts(ur) !== undefined) return null;
+    const root = ur.pow(inverse);
+    if (realOnly && isRealRoot(root) === false) continue;
+    xRoots.push(root);
+  }
+  if (xRoots.length === 0) return null;
+
+  const parameters = [...expr.unknowns].filter((n) => n !== x);
+  if (!powerRootsHold(terms, s, xRoots, parameters)) return null;
+
+  if (trace) {
+    traceStep(
+      trace,
+      'solve.substitute',
+      ce.function('Equal', [ce.symbol(uName), ce.symbol(x).pow(s)])
+    );
+    traceStep(trace, 'solve.substituted-equation', asEquation(uExpr, uName));
+    traceStep(trace, 'solve.back-substitute', rootsAsEquations(ce, x, xRoots));
+  }
+  adoptChildStats(stats, child);
+  return xRoots;
+}
+
+/**
+ * Check, numerically, that each root `x` of `solveByPowerSubstitution()`
+ * gives a residual of 0 in `Σ coef·x^exp`, at values of the parameters (the
+ * free symbols of the equation). The exponent `s` must have `|s| ≥ 1` at the
+ * values, where the principal value of `(u^{1/s})^s` is `u`; values with
+ * `|s| < 1` are skipped, and `false` is returned when no value is left.
+ */
+function powerRootsHold(
+  terms: ReadonlyArray<PowerTerm>,
+  s: Expression,
+  roots: ReadonlyArray<Expression>,
+  parameters: ReadonlyArray<string>
+): boolean {
+  if (terms.length === 0) return false;
+  const ce = terms[0].coef.engine;
+  // The symbols of the exponent take the first value, the others the
+  // values after it, so that different symbols have different values
+  const trials = [
+    [2, 3, 5, 7, 11, 13],
+    [3, 2, 7, 5, 13, 11],
+  ];
+  let checked = 0;
+  for (const values of trials) {
+    const sub: Record<string, Expression> = {};
+    parameters.forEach((name, i) => {
+      sub[name] = ce.number(
+        s.has(name) ? values[0] : values[1 + (i % (values.length - 1))]
+      );
+    });
+    const sValue = s.subs(sub).N();
+    if (!isNumber(sValue) || !Number.isFinite(sValue.re)) continue;
+    if (Math.hypot(sValue.re, sValue.im) < 1) continue;
+    checked++;
+    for (const root of roots) {
+      let sum = ce.Zero;
+      let scale = 0;
+      for (const t of terms) {
+        const value = t.coef.subs(sub).mul(root.subs(sub).pow(t.exp.subs(sub)));
+        const n = value.N();
+        if (!isNumber(n) || !Number.isFinite(n.re) || !Number.isFinite(n.im))
+          return false;
+        scale += Math.hypot(n.re, n.im);
+        sum = sum.add(n);
+      }
+      const total = sum.N();
+      if (!isNumber(total)) return false;
+      if (Math.hypot(total.re, total.im) > ce.tolerance * Math.max(scale, 1))
+        return false;
+    }
+  }
+  return checked > 0;
+}
+
 /**
  * Exact reduction of a "sparse" polynomial whose x-exponents share a common
  * factor g > 1 — e.g. a biquadratic `x⁴ + bx² + c` (g = 2) — via the
@@ -5492,6 +5718,26 @@ function univariateRoots(
       if (substRoots) {
         trace?.push(...subTrace!);
         result = [...substRoots];
+      }
+    }
+
+    // A polynomial in `x^s` for an exponent `s` that is not rational
+    // (`x^{2a} + 2x^a + 1`): u = x^s, solve, `x = u^{1/s}`.
+    if (result.length === 0) {
+      const subTrace: RuleSteps | undefined = trace ? [] : undefined;
+      const powerRoots = solveByPowerSubstitution(
+        originalExpr,
+        x,
+        subTrace,
+        stats
+      );
+      if (powerRoots) {
+        trace?.push(...subTrace!);
+        result = [...powerRoots];
+        // Checked at values of the parameters (`powerRootsHold()`): the
+        // substitution back with a symbolic exponent is not decided
+        // (`((-1)^{1/a})^a` is not simplified to `-1`).
+        formulaRoots = true;
       }
     }
 

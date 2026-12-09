@@ -48,6 +48,22 @@
   mode, the check counts the arrays of compiled code with no conversion,
   and does not make the run slower as an `onStatement` hook does.
 
+- **`Solve` solves a polynomial in `u = x^a` for a symbolic or irrational
+  exponent `a`** (#684, contributed by
+  [enumeratio](https://github.com/enumeratio)). `x^{2a} + 2x^a + 1 = 0` was
+  unevaluated; it is now `[(-1)^(1/a)]` (`u = x^a`, `(u + 1)² = 0`,
+  `x = u^(1/a)`), `x^{2a} - 3x^a + 2 = 0` gives `[2^(1/a), 1]`, and
+  `x^{2π} - x^π - 1 = 0` gives `[(1/2 + √5/2)^(1/π)]`. A symbolic coefficient
+  is kept: `x^{2a} + b·x^a + 1 = 0` gives the two roots of the quadratic in
+  `u`, each to the power `1/a`. For a symbolic `a`, the roots are the
+  principal values of `u^(1/a)`: the other roots of `x^a = u` are not given.
+  `Solve` declines, as before, when the exponents are not rational multiples
+  of one exponent (`x^a + x`, `x^a + x^{a+1}`), when `x = 0` can be a root
+  (`x^{2a} - x^a`), or when a root does not satisfy the equation at values
+  of the parameters where the principal value holds (`|a| ≥ 1`).
+  `evaluate()` and `.N()` give the same roots. Rational exponents (`x^{1/3}`)
+  and the substitution `u = e^x` are as before.
+
 ### Behavior Changes
 
 - **`\vec{AB}` is the vector from `A` to `B`, `["OverVector", "A", "B"]`**
