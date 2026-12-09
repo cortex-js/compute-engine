@@ -11,11 +11,16 @@ written, and propose a change to a rule rather than skip it.
 Choose the main tree or a worktree as the shared protocol §1 says: the main
 tree by default, a worktree when it helps (a subagent writes the change, the
 tree stays broken for a while, or a peer's unfinished edits keep the main tree
-from type-checking). When you make a worktree, link its dependencies to the
-main checkout:
+from type-checking). In this repo, make the worktree under `.claude/worktrees/`
+of the main checkout, not under `/tmp` as the shared protocol's example does:
+Claude Code loads the `AGENTS.md` files (the root one and those of the areas)
+in a worktree inside the repo, and none in a worktree under `/tmp`. `.gitignore`
+ignores `.claude/`, and Jest in the main checkout does not collect tests there.
+Link the worktree's dependencies to the main checkout:
 
 ```sh
-ln -s /Users/arno/dev/compute-engine/node_modules /tmp/wt-<session-name>/node_modules
+git worktree add --detach /Users/arno/dev/compute-engine/.claude/worktrees/wt-<session-name> HEAD
+ln -s /Users/arno/dev/compute-engine/node_modules /Users/arno/dev/compute-engine/.claude/worktrees/wt-<session-name>/node_modules
 ```
 
 No other Git-ignored files are required for normal development.

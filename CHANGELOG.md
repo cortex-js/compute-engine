@@ -10159,6 +10159,17 @@ not available for this run, so there is no comparison with it.
   // ➔ cell-1 k + 1
   ```
 
+- **The fixit of an unclosed Epsil string can close it at the caret** (CE-1520).
+  A `Fixit` has an optional fourth element, a caret range `[start, end]` (both
+  ends included). The fixit of `string-literal-closing-delimiter-expected` for a
+  single-line string or a LaTeX island has one: the text after the opening
+  delimiter and after the last `\(…)` hole. An editor whose caret is in that
+  range inserts the delimiter at the caret: with the caret after `Buzz` in
+  `{ "Buzz| }`, the fix gives `{ "Buzz" }`, and with the caret at the end of
+  `{ "Buzz }|` it gives `{ "Buzz }"`. Outside the range, or in a host without a
+  caret, the fixit inserts at its range as before. A multiline string has no
+  caret range.
+
 ### Improvements
 
 - **Each signature that `epsilSignatureHelp()` returns has its own
@@ -10205,6 +10216,17 @@ not available for this run, so there is no comparison with it.
   with a function (`Min(Map(f, L))`), for a result of more than 10,000 nodes,
   and where `ArgMin`, `ArgMax` or `At` has a user definition.
 
+### Behavior Changes
+
+- **Epsil completion offers only what the grammar admits there**.
+  `epsilCompletions()` reads the tokens before the offset: a name being declared
+  (`let ▮`, `for ▮`) and the place after a declared name or a type (`let a ▮`,
+  `let a: integer ▮`) get no items; `for i ▮` gets `in`, `if x { 1 } ▮` gets
+  `else`, and a complete expression on its line (`f(1) ▮`) gets `if`, `in` and
+  `is`, not the names and the statement keywords. `x is ▮` gets the types,
+  `type T is ▮` and `protocol P extends ▮` get the protocols, and a case pattern
+  of `match` gets no keyword other than `true` and `false`.
+
 ### Resolved Issues
 
 - **An expression that reads a seeded random list whose length is a variable
@@ -10242,7 +10264,7 @@ not available for this run, so there is no comparison with it.
   ce.declare('P', 'tuple<real, real>');
   ce.declare('Q', 'tuple<real, real>');
   const same = compile(ce.box(['Equal', 'P', 'Q']));
-  same.success; // ➔ true (0.195.2: false)
+  same.success; // ➔ true (0.195.1: false)
   same.run({ P: [1, 2], Q: [1, 2] }); // ➔ true
   same.run({ P: [1, 2], Q: [1, 3] }); // ➔ false
   ```
@@ -10271,7 +10293,7 @@ not available for this run, so there is no comparison with it.
   ce.declare('x', 'real');
   const curves = ['If', ['LessEqual', 0, 'x', 6], ['Add', 'x', ['List', 0, 4, 2]]];
   const f = compile(ce.box(['At', curves, 1]));
-  f.success;          // ➔ true (0.195.2: false)
+  f.success;          // ➔ true (0.195.1: false)
   f.run({ x: 1.5 });  // ➔ 1.5
   f.run({ x: 7 });    // ➔ NaN
   compile(ce.box(['Length', curves])).success; // ➔ false
@@ -10288,11 +10310,11 @@ not available for this run, so there is no comparison with it.
   ```js
   ce.assign('y', ce.parse('(x+1)^2'));
   ce.assign('f', ce.parse('x \\mapsto \\mathrm{Expand}(y)'));
-  ce.parse('f(2)').evaluate(); // ➔ x^2 + 2x + 1 (0.195.2: 9)
+  ce.parse('f(2)').evaluate(); // ➔ x^2 + 2x + 1 (0.195.1: 9)
 
   ce.assign('a', ce.parse('n + 1'));
   ce.parse('\\sum_{n=1}^{3} \\mathrm{Expand}(n a)').evaluate();
-  // ➔ 6n + 6, as without Expand (0.195.2: 20)
+  // ➔ 6n + 6, as without Expand (0.195.1: 20)
   ```
 
   A parameter, a local or an index that the operand itself names is still
@@ -10317,8 +10339,8 @@ not available for this run, so there is no comparison with it.
 
   ```ts
   const { value } = executeEpsil(ce, 'map(u => u + 1, [5, 6])');
-  value.json;  // ➔ ["List", 6, 7] (0.195.2: ["Map", ["Function", …], ["List", 5, 6]])
-  value.latex; // ➔ \bigl\lbrack6, 7\bigr\rbrack (0.195.2: \mathrm{Map}(u\mapsto u+1, …))
+  value.json;  // ➔ ["List", 6, 7] (0.195.1: ["Map", ["Function", …], ["List", 5, 6]])
+  value.latex; // ➔ \bigl\lbrack6, 7\bigr\rbrack (0.195.1: \mathrm{Map}(u\mapsto u+1, …))
   ```
 
   A range (`1..4`), a collection with no last element (`map(f, 1..oo)`) and a
@@ -10345,7 +10367,7 @@ not available for this run, so there is no comparison with it.
   ce.declare('x', 'real');
   ce.declare('y', 'real');
   compile(ce.box(['GCD', 'x', 'y']), { to: 'glsl' }).code;
-  // ➔ "_gpu_ir_rgcd(x, y)" (0.195.2: declined)
+  // ➔ "_gpu_ir_rgcd(x, y)" (0.195.1: declined)
   ```
 
   For operands with no such divisor (`GCD(3.14159, 2.71828)`), `evaluate()`
@@ -10500,32 +10522,6 @@ not available for this run, so there is no comparison with it.
   takes about 7% less time, and boxing `x ↦ x^2 + 1` about 5% less. The values
   are the same: a function made in an iteration still keeps the value of the
   index in that iteration.
-
-## 0.195.2 _2026-11-20_
-
-### New Features
-
-- **The fixit of an unclosed Epsil string can close it at the caret** (CE-1520).
-  A `Fixit` has an optional fourth element, a caret range `[start, end]` (both
-  ends included). The fixit of `string-literal-closing-delimiter-expected` for a
-  single-line string or a LaTeX island has one: the text after the opening
-  delimiter and after the last `\(…)` hole. An editor whose caret is in that
-  range inserts the delimiter at the caret: with the caret after `Buzz` in
-  `{ "Buzz| }`, the fix gives `{ "Buzz" }`, and with the caret at the end of
-  `{ "Buzz }|` it gives `{ "Buzz }"`. Outside the range, or in a host without a
-  caret, the fixit inserts at its range as before. A multiline string has no
-  caret range.
-
-### Behavior Changes
-
-- **Epsil completion offers only what the grammar admits there**.
-  `epsilCompletions()` reads the tokens before the offset: a name being declared
-  (`let ▮`, `for ▮`) and the place after a declared name or a type (`let a ▮`,
-  `let a: integer ▮`) get no items; `for i ▮` gets `in`, `if x { 1 } ▮` gets
-  `else`, and a complete expression on its line (`f(1) ▮`) gets `if`, `in` and
-  `is`, not the names and the statement keywords. `x is ▮` gets the types,
-  `type T is ▮` and `protocol P extends ▮` get the protocols, and a case pattern
-  of `match` gets no keyword other than `true` and `false`.
 
 ## 0.195.1 _2026-11-20_
 
