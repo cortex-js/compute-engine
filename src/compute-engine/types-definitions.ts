@@ -1838,6 +1838,46 @@ export interface BaseCollectionHandlers {
   ) =>
     Iterator<Expression | PromiseLike<unknown>, undefined, unknown> | undefined;
 
+  /**
+   * Return an asynchronous iterator over the elements of the collection, or
+   * `undefined` to have the collection read with `iterator`.
+   *
+   * It is used by `evaluateAsync()`: an operator that reads the elements of
+   * the collection (`Sum`, `Map` with the `materialization` option, `Take`,
+   * `Any`, …) reads them with this iterator, and awaits each element.
+   * `evaluate()` always reads the collection with `iterator`. A collection
+   * without this handler is read with `iterator` on both routes. The
+   * handler is read from the `collection` of an operator definition; a
+   * symbol declared with collection handlers is read with `iterator` on
+   * both routes.
+   *
+   * The contract of the handler:
+   *
+   * - **Values.** The iterator gives the same elements as `iterator`, in the
+   *   same order. Each element is an `Expression`.
+   * - **Demand.** The engine calls `next()` only after the promise of the
+   *   previous `next()` has settled, and only while the reader needs
+   *   another element: `First(xs)` calls `next()` once. When the reader
+   *   stops before the end (a short-circuit of `Any`, the end of a `Take`,
+   *   an error, an abort), the engine calls `return()`, without awaiting
+   *   it. When a `next()` rejects, the error is the error of the reader,
+   *   and `return()` is not called.
+   * - **Context.** The handler, and each call of `next()` and `return()`,
+   *   starts in the evaluation context of the reader. Code after an
+   *   `await` in the host runs outside it: read engine state before the
+   *   first `await`. `options.signal` is the abort signal of the
+   *   evaluation. The engine checks it when each promise settles; a long
+   *   wait in the host should observe it.
+   *
+   * Each call of the handler, and of a method of the iterator, is a call of
+   * a collection handler for the memos (see `OperatorDefinition.pure`),
+   * from its start to the end of its promise.
+   */
+  asyncIterator?: (
+    collection: Expression,
+    options: EvaluateHandlerOptions
+  ) => AsyncIterator<Expression, undefined> | undefined;
+
   /** Return the number of elements in the collection.
    *
    * An empty collection has a count of 0. An infinite collection has a count
@@ -1950,6 +1990,28 @@ export interface BaseCollectionHandlers {
   ) => boolean | undefined;
 
   /**
+   * The asynchronous form of `contains`, used by `Contains` under
+   * `evaluateAsync()`. The promise gives `true` if `target` is in the
+   * collection, `false` if it is not, and `undefined` when the membership
+   * cannot be determined (`Contains` then stays unevaluated).
+   *
+   * A finite collection without this handler that has an `asyncIterator`
+   * is searched with that iterator, up to the first element that is the
+   * same as `target` (the `isSame()` comparison); so is the search of
+   * `IndexOf`. A collection that has a `contains` handler (for `Contains`),
+   * an `indexOf` handler (for `IndexOf`) or an `indexWhere` handler (for
+   * both) is searched with that handler instead, as by `evaluate()`. A
+   * collection that is not known to be finite is not searched with the
+   * iterator. The contract of `asyncIterator` (values, demand, context)
+   * applies to this handler too: the answer is the one `contains` gives.
+   */
+  containsAsync?: (
+    collection: Expression,
+    target: Expression,
+    options: EvaluateHandlerOptions
+  ) => Promise<boolean | undefined>;
+
+  /**
    * Return the number of elements of the collection that are structurally
    * the same as `target` (the `isSame()` comparison), without a walk of the
    * collection. `Count(xs, v)` reads it.
@@ -2039,6 +2101,29 @@ export interface IndexedCollectionHandlers {
   ) =>
     | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
     | undefined;
+
+  /**
+   * The asynchronous form of `at`, used under `evaluateAsync()` by the
+   * readers of one element (`First`, `At`, `Last`, …) and by the views that
+   * read an element by position (`Take`, `Reverse`, `Map`). A collection
+   * with this handler must also have an `at` handler. The engine
+   * calls it with a 1-based position that is a positive integer; a
+   * position from the end is converted with `count` first. The promise
+   * gives the element, or `undefined` when the position is outside the
+   * collection.
+   *
+   * A collection without this handler that has an `asyncIterator` is read
+   * with that iterator, from the first element up to the position, for
+   * each position that is read: a view that reads the collection by
+   * position (`Reverse`) walks it once for each element. The contract of
+   * `asyncIterator` (values, demand, context) applies to this handler too:
+   * the element is the one `at` gives.
+   */
+  atAsync?: (
+    collection: Expression,
+    index: number | string,
+    options: EvaluateHandlerOptions
+  ) => Promise<Expression | undefined>;
 
   /**
    * Return the index of the first element that matches the predicate.

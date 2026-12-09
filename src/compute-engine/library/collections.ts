@@ -5,6 +5,7 @@ import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
   hasAsyncOnlyApplication,
+  walksAsynchronously,
 } from '../boxed-expression/async-only-descendants.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
 import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
@@ -16652,7 +16653,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // set-kind `Map` deduplicates its cells, which the asynchronous walk
       // does not do yet: it is read with the iterator too.
       walkSteps: (expr, route) =>
-        isFunction(expr) && !producesSet(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
           ? mapAsyncWalk(expr, route)
           : undefined,
       at: (expr: Expression, index: number | string) =>
@@ -16660,7 +16661,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // The cell at one position on the asynchronous route, with the same
       // test as `walkSteps`.
       atSteps: (expr, index, route) =>
-        isFunction(expr) && !producesSet(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
           ? mapAtSteps(expr, index, route)
           : undefined,
     },
@@ -16878,7 +16879,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       walkSteps: (expr, route) =>
         isFunction(expr) &&
         !predicateUnboundInView(expr) &&
-        appliesAsyncOnlyOperator(expr)
+        walksAsynchronously(expr)
           ? filterCells(expr, route)
           : undefined,
       /**
@@ -17336,11 +17337,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // with the iterator and `at`: its elements are the same on both
       // routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? scanCells(expr, route)
           : undefined,
       atSteps: (expr, index, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? scanAtSteps(expr, index, route)
           : undefined,
     }),
@@ -17577,7 +17578,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `TakeWhile` is read with the iterator: its elements are the same on
       // both routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? takeWhileCells(expr, route)
           : undefined,
       // The k-th taken element: iterate the guarded TakeWhile iterator (which
@@ -17698,7 +17699,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `DropWhile` that can apply an operator that has only an
       // `evaluateAsync` handler.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? dropWhileCells(expr, route)
           : undefined,
       at: (expr, index) => {
@@ -18008,7 +18009,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // with its own walk (`flatMapCells`). Any other `FlatMap` is read with
       // the iterator: its elements are the same on both routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? flatMapCells(expr, route)
           : undefined,
       // Nested access requires walking the flattened stream up to `index`
@@ -22699,11 +22700,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // read with the iterator and `at`: its elements are the same on both
       // routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? tabulateCells(expr, route)
           : undefined,
       atSteps: (expr, index, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? tabulateAtSteps(expr, index, route)
           : undefined,
     },
@@ -23530,7 +23531,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // other `ChunkBy` view is read with the iterator: its runs are the
       // same on both routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? chunkByCells(expr, route)
           : undefined,
       // The k-th run: walk our own run iterator.
@@ -23843,11 +23844,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // read with the iterator and `at`: its elements are the same on both
       // routes.
       walkSteps: (expr, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? iterateCells(expr, route)
           : undefined,
       atSteps: (expr, index, route) =>
-        isFunction(expr) && appliesAsyncOnlyOperator(expr)
+        isFunction(expr) && walksAsynchronously(expr)
           ? iterateAtSteps(expr, index, route)
           : undefined,
     },

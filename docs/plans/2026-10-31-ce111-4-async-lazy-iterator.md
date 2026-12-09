@@ -328,7 +328,12 @@ names it lists).
 
 A collection with no walk is read with its synchronous `each()` on the
 asynchronous route, as today; a collection with no `atSteps`/`atAsync` or
-`containsAsync` is read with `eachAsync()` up to the index or the match.
+`containsAsync` is read with `eachAsync()` up to the index or the match. A
+host collection is searched with that walk only when it is known to be finite
+and the host gave no synchronous facet that the handler of the search reads
+(`contains` for `Contains`, `indexOf` for `IndexOf`, `indexWhere` for both);
+otherwise the handler searches it synchronously, as `evaluate()` does. An
+`atAsync` requires an `at`, as an `indexWhere` does.
 
 A host collection handler is wrapped so that the memos do not keep a result
 that depends on host code that does not state its purity
@@ -778,8 +783,9 @@ not change.
    evaluation, so that a view held in a parameter or a local of a `Block`
    is found after an `await`.
 
-   Not done in this stage: the public handlers `asyncIterator`, `atAsync`
-   and `containsAsync` for host collections (section 5); the head and the
+   Not done in this part of the stage: the public handlers `asyncIterator`,
+   `atAsync` and `containsAsync` for host collections (section 5, done in
+   the second part below); the head and the
    tail of a view over a `Filter`-like source; `Contains` and `IndexOf`
    read from the walk; `Dedup`, `StringJoin`, `Dot` and `IsSame` of such a
    view (read synchronously); the count and the emptiness of a view over a
@@ -803,6 +809,71 @@ not change.
    that `Map` 42.4 against 40.8 ms (−3.8%); `Sort(Map(x ↦ −x, Range(1,
    2000)))` 2.64 against 2.61 ms (−1.3%); `GroupBy(Range(1, 10^4), x ↦ x
    mod 7)` 94.9 against 97.4 ms (+2.6%).
+
+   As implemented (second part, the public handlers of section 5):
+   `asyncIterator` and `containsAsync` in `BaseCollectionHandlers`,
+   `atAsync` in `IndexedCollectionHandlers` (`types-definitions.ts`, with
+   rules 1, 2 and 5 as the contract of the handler);
+   `defaultCollectionHandlers()` copies them (and refuses an `atAsync`
+   without an `at`, as an `indexWhere` without one), and
+   `withHostCollectionHandlers()` wraps them (`COLLECTION_HANDLER_NAMES`):
+   a call of `atAsync` or `containsAsync`, and of `next()`, `return()` or
+   `throw()` of the iterator of `asyncIterator`, is counted from its start
+   to the end of its promise (an unstated host at both ends, a pure host
+   when the persistent evaluation version moved), and the rule is in
+   `host-handler-changes.ts`. `BoxedFunction._eachSteps()` reads a host
+   collection with no `walkSteps` through `asyncIteratorSteps()`
+   (`element-steps.ts`), which yields the promise of each `next()` and
+   calls `return()` without awaiting it when the walk is closed before the
+   end (rule 6); a `next()` that throws or rejects ends the iterator with no
+   `return()`, as `for await` does. `_atSteps()` reads `atAsync`
+   (`promisedElementSteps()`); with no `atAsync`, `atSteps()` walks to the
+   position (`walkedAtSteps()`), so a view that reads such a collection by
+   position (`Reverse`) walks it once per element. The options of the
+   handler are the route with `engine` and `effects`
+   (`hostHandlerOptions()`). The engine flag `_hasAsyncHostCollection` is
+   set when a host declares a collection with one of the three handlers.
+
+   The gates: a host collection has the same elements on both routes, so
+   it is not an operator that has only an `evaluateAsync` handler for
+   `appliesAsyncOnlyOperator()`, and the synchronous gates do not change.
+   `readsAsyncHostCollection()` (`async-only-descendants.ts`) finds such a
+   collection in the lazy operands of a view, and `walksAsynchronously()`
+   (it or `appliesAsyncOnlyOperator()`) replaces `appliesAsyncOnlyOperator()`
+   in the tests of the `walkSteps` and `atSteps` handlers of the views
+   (`library/collections.ts`) and in `positionalViewWalks()`.
+   `givesAsyncWalk()` answers `true` for a host collection with an
+   `asyncIterator` (the handler can still return `undefined`; the walk is
+   then `each()`, with the same elements). The readers of step 3d read a
+   view through `readsAwaitedElements()`: for a view that applies no
+   asynchronous-only operator, it reads a host collection through the walks
+   of the views between them (`awaitsHostCollection()`); a host collection
+   needs no `isLazy`. A reader of every element whose walk is not given
+   (an `asyncIterator` that returns `undefined`) is left to its handler.
+   `Contains` and `IndexOf` of a host collection (`hostSearchRead()`):
+   `containsAsync` for `Contains` (`undefined` stays unevaluated; `false`
+   is left to the handler when an element can be a failed cell), otherwise
+   the walk of a finite collection to the match, with the answers of the
+   handlers (the first failed cell), when the host gave no `contains` (for
+   `Contains`), `indexOf` (for `IndexOf`) or `indexWhere` (for both); with
+   one of them, or for a collection not known to be finite, the handler
+   searches synchronously. A `next()` that rejects marks the walk ended in
+   the rejection handler of the promise that it yields, so no `return()`
+   follows whether the driver throws the rejection into the walk or awaits
+   it outside and then closes the walk (`runAsync()`). The callback readers (`Any`, `Find`,
+   …) read the host walk through `ReaderWalk` with no change.
+
+   Limits: a symbol declared with collection handlers is read with
+   `iterator` on both routes (`eachSteps()` reads a symbol through
+   `_lazyCollectionValue()`, which is `undefined` for it); `Contains` and
+   `IndexOf` of a view over a host collection (`Contains(Take(S(), 3), v)`)
+   are read by their handlers, synchronously; the facets of a `Filter` over
+   a host collection (its emptiness and its count) are read with `iterator`,
+   as for any source, before the walk. This part changed no test and no
+   snapshot, and the synchronous read path of a collection did not change
+   (the gates differ only when `_hasAsyncHostCollection` is set), so it was
+   not measured. Tests:
+   `test/compute-engine/concurrency/host-async-collection-handlers.test.ts`.
 6. **The element memo** of the asynchronous walk (T4).
 
 ## 10. Definition of done

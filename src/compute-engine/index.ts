@@ -1577,6 +1577,8 @@ export class ComputeEngine implements IComputeEngine {
 
   _hasAsyncOnlyOperator = false;
 
+  _hasAsyncHostCollection = false;
+
   /** When true, a scope being discarded tombstones its value definitions and
    * the symbol resolution sites report a use of a dead binding with both
    * stacks (`boxed-expression/binding-tombstone.ts`). Debugging aid, not a

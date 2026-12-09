@@ -159,6 +159,72 @@ export function emptinessAppliesAsyncOnlyOperator(x: Expression): boolean {
   return containsAsyncOnly(x, false, false, true, true);
 }
 
+/**
+ * Whether `x` is an application of a collection operator of the host with
+ * an asynchronous handler that reads its elements: `asyncIterator` or
+ * `atAsync` (`types-definitions.ts`). The asynchronous route reads such a
+ * collection with these handlers.
+ */
+export function isAsyncHostCollection(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  // The handlers are typed by `types-definitions.ts`; the definition of an
+  // expression has the narrower mirror of `types-expression.ts`.
+  const handlers = x.operatorDefinition?.collection as
+    { asyncIterator?: unknown; atAsync?: unknown } | undefined;
+  return (
+    handlers !== undefined &&
+    (handlers.asyncIterator !== undefined || handlers.atAsync !== undefined)
+  );
+}
+
+/**
+ * Whether `x` is a collection of the host with an asynchronous handler
+ * (`isAsyncHostCollection()`), or a lazy view that reads one: an operand of
+ * the view, or of a lazy view that is an operand, is such a collection, or
+ * a symbol whose value is a lazy view that reads one. The view then gives
+ * an asynchronous walk, and its element at a position, so that the host
+ * handler is used (rule 3 of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`: a custom
+ * collection decides for itself). Unlike an operator that has only an
+ * `evaluateAsync` handler, such a collection has the same elements on the
+ * synchronous route, read with its `iterator` and `at`. An engine on which
+ * the host has declared no such collection answers `false` with one field
+ * read.
+ */
+export function readsAsyncHostCollection(x: Expression): boolean {
+  if (!x.engine._hasAsyncHostCollection) return false;
+  return readsHostCollection(x, new Set());
+}
+
+function readsHostCollection(x: Expression, seen: Set<Expression>): boolean {
+  if (seen.has(x)) return false;
+  seen.add(x);
+  if (isSymbol(x)) {
+    // A symbol whose value is a lazy view is read with the walk of that
+    // value (`eachSteps()`, `boxed-function.ts`).
+    const view = (
+      x as { _lazyCollectionValue?: () => Expression | undefined }
+    )._lazyCollectionValue?.();
+    return view !== undefined && readsHostCollection(view, seen);
+  }
+  if (!isFunction(x)) return false;
+  if (isAsyncHostCollection(x)) return true;
+  if (!x.isLazyCollection) return false;
+  return x.ops.some((op) => readsHostCollection(op, seen));
+}
+
+/**
+ * Whether the view `x` gives an asynchronous walk when its operator has a
+ * `walkSteps` handler: it applies an operator that has only an
+ * `evaluateAsync` handler (`appliesAsyncOnlyOperator()`), or reads a
+ * collection of the host with an asynchronous handler
+ * (`readsAsyncHostCollection()`). Any other view has the same elements on
+ * both routes and is read with its synchronous iterator.
+ */
+export function walksAsynchronously(x: Expression): boolean {
+  return appliesAsyncOnlyOperator(x) || readsAsyncHostCollection(x);
+}
+
 /** The operators whose operands keep the position of the operator: an
  * operand at a data position is data. */
 const DATA_CONSTRUCTORS = new Set(['List', 'Tuple', 'Set']);

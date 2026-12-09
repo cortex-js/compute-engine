@@ -7097,6 +7097,12 @@ export function defaultCollectionHandlers(
     );
   }
 
+  if (def.atAsync && def.at === undefined) {
+    throw new Error(
+      'A collection with an `atAsync` handler must also have an `at` handler'
+    );
+  }
+
   const result: CollectionHandlers = {
     iterator: def.iterator,
     count: def.count,
@@ -7124,6 +7130,8 @@ export function defaultCollectionHandlers(
   if (def.callsCallbackOnRead)
     result.callsCallbackOnRead = def.callsCallbackOnRead;
   if (def.walkSteps) result.walkSteps = def.walkSteps;
+  if (def.asyncIterator) result.asyncIterator = def.asyncIterator;
+  if (def.containsAsync) result.containsAsync = def.containsAsync;
   if (def.eltsgn) result.eltsgn = def.eltsgn;
   if (def.elttype) result.elttype = def.elttype;
   if (def.countOf) result.countOf = def.countOf;
@@ -7133,6 +7141,7 @@ export function defaultCollectionHandlers(
     if (def.atBigint) result.atBigint = def.atBigint;
     if (def.indexOf) result.indexOf = def.indexOf;
     if (def.atSteps) result.atSteps = def.atSteps;
+    if (def.atAsync) result.atAsync = def.atAsync;
   }
   return result;
 }

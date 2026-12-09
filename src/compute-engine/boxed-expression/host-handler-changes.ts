@@ -19,9 +19,11 @@
  * - at each call of a collection handler of such an operator, and of a
  *   symbol that the host declares with collection handlers, including each
  *   step of an iterator (`withHostCollectionHandlers()`,
- *   `shared-evaluation-memo.ts`). The handlers that describe the collection
- *   (`isCollection`, `isLazy`, `isEnumerable`, `eltsgn`, `elttype`) compute
- *   no value and are not counted;
+ *   `shared-evaluation-memo.ts`). A call of `atAsync` or `containsAsync`,
+ *   and of a method of the iterator of `asyncIterator`, moves it at its
+ *   start and again when its promise settles. The handlers that describe
+ *   the collection (`isCollection`, `isLazy`, `isEnumerable`, `eltsgn`,
+ *   `elttype`) compute no value and are not counted;
  * - at each call of a host callback of a protocol implementation
  *   (`ce.declareProtocolImplementation()` with `{ host: f }`: a function, a
  *   getter or a setter; `invokeImplementation`, `engine-protocols.ts`);
@@ -32,7 +34,9 @@
  * - at each call of a handler of a host operator that states its purity
  *   (`evaluate`, `evaluateAsync`, or a collection handler) during which the
  *   persistent evaluation version of the engine moved: the handler changed
- *   state (`withHostHandlerCall()`, `shared-evaluation-memo.ts`).
+ *   state (`withHostHandlerCall()`, `shared-evaluation-memo.ts`). For a
+ *   handler that returns a promise, the call lasts until the promise
+ *   settles.
  *
  * Every memo that keeps an evaluated result begins a store guard before a
  * computation (`beginStoreGuard()`, `store-guard.ts`), which samples this

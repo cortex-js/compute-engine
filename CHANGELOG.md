@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### New Features
+
+- **New collection handlers `asyncIterator`, `atAsync` and
+  `containsAsync`**: a collection operator that the host declares with
+  `ce.declare()` can give its elements asynchronously, and `evaluateAsync()`
+  reads it with them. With `S` declared with an `asyncIterator` that fetches
+  each element, `Sum(S())` awaits the fetches, and `First(S())` calls
+  `next()` once and then `return()`. A symbol declared with collection
+  handlers is read synchronously; without `atAsync`, a read by position walks
+  the iterator from the start.
+
 ### Improvements
 
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`

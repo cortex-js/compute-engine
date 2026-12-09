@@ -134,6 +134,7 @@ import { latestDeclaredEffectsSite } from './effects-provenance.js';
 import { isLocalBinding } from './declared-local.js';
 import { isInstallingStandardLibrary } from './host-handler-changes.js';
 import {
+  hasAsyncCollectionHandler,
   noteHostCollectionSource,
   withHostCollectionHandlers,
 } from './shared-evaluation-memo.js';
@@ -2662,8 +2663,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
               () => !this._purityStated
             )
       );
-      if (!this._standardLibrary)
+      if (!this._standardLibrary) {
         noteHostCollectionSource(this.collection, def.collection);
+        if (hasAsyncCollectionHandler(this.collection))
+          this.engine._hasAsyncHostCollection = true;
+      }
     }
 
     // An `isCollection` handler declares that collection-ness is decided

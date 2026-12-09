@@ -67,6 +67,9 @@ import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
   hasAsyncOnlyApplication,
+  isAsyncHostCollection,
+  readsAsyncHostCollection,
+  walksAsynchronously,
 } from './async-only-descendants.js';
 import { callbackSlots } from './callback-slots.js';
 import { equivalentChains, scopeActivation } from './ambient-chain.js';
@@ -102,6 +105,7 @@ import type {
   BoxedSubstitution,
   CanonicalOptions,
   EvaluateOptions,
+  EvaluateHandlerOptions,
   IComputeEngine as ComputeEngine,
   Metadata,
   Rule,
@@ -196,6 +200,7 @@ import {
   isTupleOrTupleUnionShapedType,
   isBroadcastableCollection,
   isWalkableFiniteCollection,
+  holdsConditionalValue,
   isBroadcastCollectionType,
   isDrawFreeBroadcast,
   isFiniteIndexedCollection,
@@ -505,6 +510,7 @@ import {
   errorWhere,
   failedCellError,
   failedCellsAreIterable,
+  mayHoldFailedElement,
   isCollectionHead,
   isErrorFramedByNode,
   isInvalidNonCollection,
@@ -562,6 +568,7 @@ import {
   memoizableEvaluateOptions,
   rememberedEvaluation,
   sharedEvaluationMemo,
+  hostCollectionSource,
   type SharedEvaluationMemo,
 } from './shared-evaluation-memo.js';
 import { containsObject } from './object-walk.js';
@@ -665,6 +672,8 @@ import {
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import type { ApplyOptions } from '../function-utils.js';
 import {
+  asyncIteratorSteps,
+  promisedElementSteps,
   pullElement,
   steppedCall,
   steppedWalk,
@@ -8433,11 +8442,23 @@ export class BoxedFunction
    * reads nor fills the element memo: its elements can differ from those
    * of the synchronous walk (`AsyncOnly(1)` against `6`).
    *
+   * A collection of the host has no `walkSteps` handler: its walk is the
+   * walk of the iterator that its `asyncIterator` handler returns
+   * (`asyncIteratorSteps()`), or `undefined` when the handler returns
+   * `undefined`.
+   *
    * @internal
    */
   _eachSteps(route: ApplyOptions): ElementSteps | undefined {
-    const handler = this.operatorDefinition?.collection?.walkSteps;
-    if (handler === undefined || this._optedOutOfCollection) return undefined;
+    const handlers = this.operatorDefinition?.collection;
+    const handler = handlers?.walkSteps;
+    const asyncIterator =
+      handler === undefined ? handlers?.asyncIterator : undefined;
+    if (
+      (handler === undefined && asyncIterator === undefined) ||
+      this._optedOutOfCollection
+    )
+      return undefined;
     if (viewOverDrawnSource(this, rebuildWithSameBinding) !== undefined)
       return undefined;
     const ce = this.engine;
@@ -8457,7 +8478,13 @@ export class BoxedFunction
     );
     const viewRoute =
       stack === undefined ? route : { ...route, _contextStack: stack };
-    const inner = step(() => handler(this, viewRoute));
+    const inner = step(() => {
+      if (handler !== undefined) return handler(this, viewRoute);
+      const iterator = asyncIterator!(this, hostHandlerOptions(ce, viewRoute));
+      return iterator === undefined || iterator === null
+        ? undefined
+        : asyncIteratorSteps(iterator);
+    });
     if (inner === undefined) return undefined;
     let i = 0;
     return steppedWalk(inner, step, (element) => {
@@ -8619,6 +8646,9 @@ export class BoxedFunction
    * of such walks is read around each synchronous step only. The element
    * memo is not read or filled (see `_eachSteps`).
    *
+   * A collection of the host has no `atSteps` handler: its element is read
+   * with its `atAsync` handler, when it has one.
+   *
    * @internal
    */
   _atSteps(
@@ -8627,8 +8657,14 @@ export class BoxedFunction
   ):
     | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
     | undefined {
-    const handler = this.operatorDefinition?.collection?.atSteps;
-    if (handler === undefined || this._optedOutOfCollection) return undefined;
+    const handlers = this.operatorDefinition?.collection;
+    const handler = handlers?.atSteps;
+    const atAsync = handler === undefined ? handlers?.atAsync : undefined;
+    if (
+      (handler === undefined && atAsync === undefined) ||
+      this._optedOutOfCollection
+    )
+      return undefined;
     if (!Number.isInteger(index) || index < 1) return undefined;
     const ce = this.engine;
     const opens = ce._opensOperation(false);
@@ -8649,7 +8685,13 @@ export class BoxedFunction
     );
     const viewRoute =
       stack === undefined ? route : { ...route, _contextStack: stack };
-    const inner = step(() => handler(this, index, viewRoute));
+    const inner = step(() =>
+      handler !== undefined
+        ? handler(this, index, viewRoute)
+        : promisedElementSteps(() =>
+            atAsync!(this, index, hostHandlerOptions(ce, viewRoute))
+          )
+    );
     if (inner === undefined) return undefined;
     return (function* () {
       const value = yield* steppedCall(inner, step);
@@ -12291,7 +12333,10 @@ export class BoxedFunction
       // The view is found, and its facets are read, in the context of this
       // evaluation, which holds its locals (a parameter, a local of a
       // `Block`): this step runs after an `await`.
-      if (this.engine._hasAsyncOnlyOperator) {
+      if (
+        this.engine._hasAsyncOnlyOperator ||
+        this.engine._hasAsyncHostCollection
+      ) {
         const held = tail;
         const [read, listing] = this.engine.withEvaluationContext(
           options,
@@ -25357,10 +25402,19 @@ function operandAwaitsAsyncOnlyOperators(op: Expression): boolean {
  * calling them: a handler reads the walked source at once, and a host
  * function in a literal source would be called one more time. Any other
  * view answers `false`, and stays a view.
+ *
+ * A collection of the host gives a walk when it has an `asyncIterator`
+ * handler (`_eachSteps()`). The handler is not called here: it can still
+ * return `undefined`, and the collection is then read with its
+ * synchronous iterator, with the same elements.
  */
 function givesAsyncWalk(x: BoxedFunction): boolean {
   const handlers = x.operatorDefinition?.collection;
-  if (handlers?.walkSteps === undefined) return false;
+  if (handlers?.walkSteps === undefined)
+    return (
+      handlers?.asyncIterator !== undefined &&
+      handlers.isCollection?.(x) !== false
+    );
   if (handlers.isCollection?.(x) === false || !isLibraryOperator(x))
     return false;
   if (x.operator === 'Map') return !producesSet(x);
@@ -25463,8 +25517,7 @@ function isPositiveIntegerLiteral(x: Expression): boolean {
  * 2^53 elements reads it with `atBigint`).
  */
 export function positionalViewWalks(x: Expression): boolean {
-  if (!isFunction(x) || x.nops === 0 || !appliesAsyncOnlyOperator(x))
-    return false;
+  if (!isFunction(x) || x.nops === 0 || !walksAsynchronously(x)) return false;
   const op = x.operator;
   if (op === 'Join' || op === 'ListJoin') {
     if (producesSet(x) || producesKeyed(x)) return false;
@@ -25842,6 +25895,21 @@ function* walkedAtSteps(
 }
 
 /**
+ * The options given to an asynchronous collection handler of the host
+ * (`asyncIterator`, `atAsync`, `containsAsync`), from the options `route`
+ * of the asynchronous walk that reads the collection: the abort signal, and
+ * the registry, the context stack and the precision window, which the
+ * handler passes on when it evaluates an expression with
+ * `evaluateAsync()`, as an `evaluateAsync` handler does.
+ */
+function hostHandlerOptions(
+  ce: ComputeEngine,
+  route: ApplyOptions
+): EvaluateHandlerOptions {
+  return { ...route, engine: ce, effects: route._effects ?? ce.effects };
+}
+
+/**
  * The options with which an asynchronous walk applies a callback, from the
  * options of the asynchronous evaluation that reads it: the abort signal,
  * the registry, the context stack and the precision window, and
@@ -26113,6 +26181,182 @@ export function facetsApplyAsyncOnlyOperator(x: Expression): boolean {
   return sources.some(facetsApplyAsyncOnlyOperator);
 }
 
+/**
+ * Whether a reader on the asynchronous route reads the elements of the view
+ * `x` that it needs from its asynchronous walk, or by position on that
+ * route (`awaitedViewRead()`, `listedReaderOperands()`): `x` applies an
+ * operator that has only an `evaluateAsync` handler and awaits it
+ * (`awaitsAsyncOnlyOperators()`), or `x` applies no such operator and reads
+ * a collection of the host with an asynchronous handler with the walks of
+ * the views between them (`awaitsHostCollection()`).
+ */
+function readsAwaitedElements(x: Expression): boolean {
+  if (appliesAsyncOnlyOperator(x)) return awaitsAsyncOnlyOperators(x);
+  return readsAsyncHostCollection(x) && awaitsHostCollection(x);
+}
+
+/**
+ * Whether `x` is a collection of the host with an asynchronous handler
+ * (`isAsyncHostCollection()`), or a view that gives an asynchronous walk
+ * (`givesAsyncWalk()`) and reads each operand that reads such a collection
+ * (`readsAsyncHostCollection()`) with its walk: the operand also satisfies
+ * this test. A symbol operand is read with the walk of its value
+ * (`eachSteps()`).
+ */
+function awaitsHostCollection(x: Expression): boolean {
+  const view = lazyCollectionValue(x);
+  if (!(view instanceof BoxedFunction)) return false;
+  if (isAsyncHostCollection(view)) return true;
+  if (!givesAsyncWalk(view)) return false;
+  return view.ops.every(
+    (op) => !readsAsyncHostCollection(op) || awaitsHostCollection(op)
+  );
+}
+
+/**
+ * The search of `Contains` or `IndexOf` (`operator`) in `view`, a
+ * collection of the host with an asynchronous handler, on the asynchronous
+ * route: `Contains` with the `containsAsync` handler of the collection,
+ * and otherwise, as `IndexOf`, with its asynchronous walk, up to the first
+ * element that is the same as the searched value (`isSame()`), for a
+ * finite collection whose elements can be walked. `undefined` when the
+ * search is left to the handler: `view` is not such a collection, the
+ * searched value holds a condition (the search is undecided), the
+ * collection is not finite, or the host gave a synchronous facet that the
+ * handler searches with (`contains` for `Contains`, `indexOf` for
+ * `IndexOf`, `indexWhere` for both): the walk would answer differently
+ * from that facet, and costs one awaited `next()` per element. See
+ * `hostSearchSteps()` for the answers.
+ */
+function hostSearchRead(
+  operator: string,
+  view: Expression | undefined,
+  ops: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): Promise<Expression | null | undefined> | undefined {
+  if (!(view instanceof BoxedFunction) || ops.length !== 2) return undefined;
+  if (!view.engine._hasAsyncHostCollection) return undefined;
+  const handlers = view.operatorDefinition?.collection;
+  if (handlers === undefined || isLibraryOperator(view)) return undefined;
+  const target = ops[1];
+  if (holdsConditionalValue(target)) return undefined;
+  const containsAsync =
+    operator === 'Contains' ? handlers.containsAsync : undefined;
+  if (containsAsync === undefined) {
+    if (handlers.asyncIterator === undefined) return undefined;
+    // The installed handlers always have a `contains` (`collectionContains`
+    // by default): the facets that the host gave are read on its source.
+    const source = hostCollectionSource(handlers) as
+      | { contains?: unknown; indexOf?: unknown; indexWhere?: unknown }
+      | undefined;
+    if (source === undefined || source.indexWhere !== undefined)
+      return undefined;
+    if (operator === 'Contains' && source.contains !== undefined)
+      return undefined;
+    if (operator === 'IndexOf' && source.indexOf !== undefined)
+      return undefined;
+    if (!isWalkableFiniteCollection(view)) return undefined;
+    if (operator === 'IndexOf' && view.isIndexedCollection !== true)
+      return undefined;
+  }
+  return runMaterializationAsync(
+    view.engine,
+    hostSearchSteps(
+      operator,
+      view,
+      target,
+      asyncWalkRoute(options),
+      containsAsync
+    ),
+    options
+  );
+}
+
+/**
+ * The steps of `hostSearchRead()`. With `containsAsync`: `True` for
+ * `true`; `False` for `false`, or `undefined` (the handler of `Contains`
+ * decides) when an element of the collection can be a failed cell
+ * (`mayHoldFailedElement()`, a collection with the `elementMemo` flag),
+ * since the handler then looks for one; `null` (stays unevaluated) for
+ * `undefined`. With the walk, as the handlers answer after their walk:
+ * `Contains` gives `True` at the first element that is the same as
+ * `target`, and at the end the error of the first failed cell when an
+ * element can be one, otherwise `False`; `IndexOf` gives the position of
+ * the first element that is the same as `target` or is a failed cell (its
+ * error then), and `0` at the end. `null` when the walk missed elements or
+ * reached `iterationLimit`.
+ */
+function* hostSearchSteps(
+  operator: string,
+  view: BoxedFunction,
+  target: Expression,
+  route: ApplyOptions,
+  containsAsync:
+    | ((
+        collection: Expression,
+        target: Expression,
+        options: EvaluateHandlerOptions
+      ) => Promise<boolean | undefined>)
+    | undefined
+): MaterializationSteps<Expression | null | undefined> {
+  const ce = view.engine;
+  if (containsAsync !== undefined) {
+    const found = (yield containsAsync(
+      view,
+      target,
+      hostHandlerOptions(ce, route)
+    )) as unknown as boolean | undefined;
+    if (found === true) return ce.True;
+    if (found === false)
+      return mayHoldFailedElement(view) ? undefined : ce.False;
+    return null;
+  }
+  const walk = view._eachSteps(route);
+  if (walk === undefined) return undefined;
+  let missed = false;
+  const step = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) missed = true;
+    }
+  };
+  let ended = false;
+  let failed: Expression | undefined;
+  try {
+    for (let i = 1; ; i++) {
+      const r = yield* pullElement(walk, step);
+      if (missed) return null;
+      if (r.done) {
+        ended = true;
+        break;
+      }
+      const x = r.value;
+      const failure = failedCellError(x);
+      if (operator === 'IndexOf') {
+        if (failure !== undefined) return failure;
+        if (x.isSame(target)) return ce.number(i);
+      } else {
+        if (x.isSame(target)) return ce.True;
+        failed ??= failure;
+      }
+    }
+  } catch (e) {
+    ended = true;
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return null;
+    throw e;
+  } finally {
+    if (!ended) step(() => walk.return?.(undefined));
+  }
+  if (operator === 'IndexOf') return ce.Zero;
+  return failed !== undefined && mayHoldFailedElement(view) ? failed : ce.False;
+}
+
 /** The searches of an element, which are not read on the asynchronous
  * route (`awaitedViewRead()`). */
 const SEARCH_READERS: ReadonlySet<string> = new Set(['Contains', 'IndexOf']);
@@ -26164,16 +26408,20 @@ function awaitedViewRead(
   expr: BoxedFunction,
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined
-): Promise<Expression | null | typeof NO_ELEMENT> | undefined {
+): Promise<Expression | null | undefined | typeof NO_ELEMENT> | undefined {
   const operator = expr.operator;
   if (ops.length === 0) return undefined;
   if (SEARCH_READERS.has(operator)) {
+    if (!isLibraryOperator(expr)) return undefined;
+    const view = lazyCollectionValue(ops[0]);
+    // A collection of the host is searched with its `containsAsync` handler,
+    // or with its asynchronous walk (`hostSearchRead()`).
+    const hostSearch = hostSearchRead(operator, view, ops, options);
+    if (hostSearch !== undefined) return hostSearch;
     // The search of a view compares its elements as computed by the
     // synchronous route, where the call of such an operator stays
     // unevaluated: `Contains(Map(AsyncOnly, [1, 2]), 7)` would be `False`.
     // The application stays unevaluated.
-    if (!isLibraryOperator(expr)) return undefined;
-    const view = lazyCollectionValue(ops[0]);
     return view instanceof BoxedFunction &&
       view.isLazyCollection &&
       appliesAsyncOnlyOperator(view) &&
@@ -26190,9 +26438,8 @@ function awaitedViewRead(
   const view = lazyCollectionValue(ops[0]);
   if (
     !(view instanceof BoxedFunction) ||
-    !view.isLazyCollection ||
-    !appliesAsyncOnlyOperator(view) ||
-    !awaitsAsyncOnlyOperators(view)
+    !(view.isLazyCollection || isAsyncHostCollection(view)) ||
+    !readsAwaitedElements(view)
   )
     return undefined;
   const route = asyncWalkRoute(options);
@@ -26557,7 +26804,7 @@ function listedReaderOperands(
   expr: BoxedFunction,
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined
-): Promise<ReadonlyArray<Expression> | null> | undefined {
+): Promise<ReadonlyArray<Expression> | null | undefined> | undefined {
   const readsAll = ALL_ELEMENT_READERS.has(expr.operator);
   const stops = ALL_ELEMENT_READERS.get(expr.operator);
   const windowed =
@@ -26570,11 +26817,15 @@ function listedReaderOperands(
   const view = lazyCollectionValue(ops[0]);
   if (
     !(view instanceof BoxedFunction) ||
-    !view.isLazyCollection ||
-    !appliesAsyncOnlyOperator(view) ||
-    !awaitsAsyncOnlyOperators(view) ||
+    !(view.isLazyCollection || isAsyncHostCollection(view)) ||
+    !readsAwaitedElements(view) ||
     view.isFiniteCollection !== true
   )
+    return undefined;
+  // A view that reads a collection of the host and gives no asynchronous
+  // walk (a host collection with an `atAsync` handler only) is read by the
+  // handler, with the synchronous iterator: its elements are the same.
+  if (!appliesAsyncOnlyOperator(view) && !givesAsyncWalk(view))
     return undefined;
   if (windowed) {
     if (facetsApplyAsyncOnlyOperator(view) || view.type.matches('string'))
@@ -26596,20 +26847,25 @@ function listedReaderOperands(
     expr.engine,
     awaitedListSteps(view, asyncWalkRoute(options), stops),
     options
-  ).then((list) => (list === null ? null : [list, ...ops.slice(1)]));
+  ).then((list) =>
+    list === null || list === undefined ? list : [list, ...ops.slice(1)]
+  );
 }
 
 /** The steps of the `List` of the elements of the walk of `view`, up to
  * the first element that `stopAfter` accepts, or `null` when the walk
  * missed elements or reached `iterationLimit`, or when `stopAfter` cannot
- * decide. */
+ * decide. `undefined` when `view` reads a collection of the host whose
+ * `asyncIterator` handler gave no iterator: the reader reads the view with
+ * its handler, as on the synchronous route. */
 function* awaitedListSteps(
   view: BoxedFunction,
   route: ApplyOptions,
   stopAfter: ElementStop | undefined
-): MaterializationSteps<Expression | null> {
+): MaterializationSteps<Expression | null | undefined> {
   const walk = BufferedSteps.of(view, route);
-  if (walk === undefined) return null;
+  if (walk === undefined)
+    return appliesAsyncOnlyOperator(view) ? null : undefined;
   const xs: Expression[] = [];
   try {
     for (let i = 0; ; i++) {

@@ -57,6 +57,7 @@ import { isSubtype } from '../../common/type/subtype.js';
 import { defaultCollectionHandlers } from '../collection-utils.js';
 import { isInstallingStandardLibrary } from './host-handler-changes.js';
 import {
+  hasAsyncCollectionHandler,
   noteHostCollectionSource,
   withHostCollectionHandlers,
 } from './shared-evaluation-memo.js';
@@ -706,6 +707,8 @@ export class _BoxedValueDefinition
           withHostCollectionHandlers(ce, def.collection, () => true)
         );
         noteHostCollectionSource(this.collection, def.collection);
+        if (hasAsyncCollectionHandler(this.collection))
+          ce._hasAsyncHostCollection = true;
       }
     }
 

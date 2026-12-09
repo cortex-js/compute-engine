@@ -1709,6 +1709,13 @@ export interface IComputeEngine {
    * @internal */
   _hasAsyncOnlyOperator: boolean;
 
+  /** Set once the host has declared a collection with an asynchronous
+   * handler (`asyncIterator`, `atAsync` or `containsAsync`). Until then the
+   * asynchronous route does not look for such a collection in the tree of
+   * a view (`readsAsyncHostCollection()`, `async-only-descendants.ts`).
+   * @internal */
+  _hasAsyncHostCollection: boolean;
+
   /** Per-engine state for construction-local boxing repairs.
    * @internal */
   readonly _boxingState: EngineBoxingState<Scope>;

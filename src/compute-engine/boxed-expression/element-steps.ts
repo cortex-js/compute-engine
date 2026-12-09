@@ -110,3 +110,70 @@ export function* steppedCall<R>(
   }
   return r.value;
 }
+
+/**
+ * The walk of `iterator`, the asynchronous iterator that the
+ * `asyncIterator` handler of a host collection returned
+ * (`types-definitions.ts`): each step yields the promise of one `next()`,
+ * whose settled result gives the element that the walk yields next. When
+ * the walk is closed before the iterator ended (a reader that stops early,
+ * an abort or an error thrown into the walk), it calls `return()` on the
+ * iterator, and does not await it (rule 6 of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`). A `next()` that
+ * throws or rejects ends the iterator: the error goes to the reader, and
+ * `return()` is not called, as `for await` does.
+ */
+export function* asyncIteratorSteps(
+  iterator: AsyncIterator<Expression, undefined>
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
+  let open = true;
+  try {
+    for (;;) {
+      let pending: PromiseLike<IteratorResult<Expression, undefined>>;
+      try {
+        // The rejection marks the iterator ended before any driver sees
+        // it: a driver that throws it into the walk, and one that awaits it
+        // outside the walk and then closes the walk (`runAsync()`).
+        pending = Promise.resolve(iterator.next()).then(undefined, (e) => {
+          open = false;
+          throw e;
+        });
+      } catch (e) {
+        open = false;
+        throw e;
+      }
+      const r = (yield pending) as IteratorResult<Expression, undefined>;
+      if (r.done) {
+        open = false;
+        return undefined;
+      }
+      yield r.value;
+    }
+  } finally {
+    if (open) closeAsyncIterator(iterator);
+  }
+}
+
+/** Call `return()` on `iterator`, if it has one, without awaiting it. An
+ * error of `return()` is dropped: the walk is closed because the reader
+ * stopped, and an error of the reader is the one that it reports. */
+function closeAsyncIterator(iterator: AsyncIterator<Expression, undefined>) {
+  try {
+    const closing = iterator.return?.(undefined);
+    if (isThenable(closing)) closing.then(undefined, () => {});
+  } catch {
+    // See above.
+  }
+}
+
+/**
+ * The element at a position, read with the `atAsync` handler of a host
+ * collection (`types-definitions.ts`), as a computation that yields the
+ * promise of the handler: `read` calls the handler. On the asynchronous
+ * route the driver awaits the promise and hands back its settled value.
+ */
+export function* promisedElementSteps(
+  read: () => PromiseLike<Expression | undefined>
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  return (yield read()) as Expression | undefined;
+}

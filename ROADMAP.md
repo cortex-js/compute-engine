@@ -292,8 +292,10 @@ collection through `runAsync`) already yield and honour an abort signal.
   over a source that draws when it is evaluated; and, over a `Filter`-like
   source, every view other than a `Take` or a `Drop` of a non-negative
   integer literal and a `Join`), and a `Map` that gives a set; (5) the
-  readers that stage 5 left synchronous: `Contains` and `IndexOf` (they
-  stay unevaluated), `Dedup`, `StringJoin`, `Dot`, `IsSame`, `Loop` and
+  readers that stage 5 left synchronous: `Contains` and `IndexOf` of a
+  view (over an operator that has only an `evaluateAsync` handler they stay
+  unevaluated; over a host collection, `Contains(Take(S(), 3), v)`, they are
+  read synchronously), `Dedup`, `StringJoin`, `Dot`, `IsSame`, `Loop` and
   the eager branch of `Apply` (these two not yet examined: they may read
   such a view synchronously), a reader of every element (`Sum`, `Mean`,
   `Max`, …) over a view of more than `maxCollectionSize` elements (read
@@ -316,8 +318,11 @@ collection through `runAsync`) already yield and honour an abort signal.
   `materializationLoop()`: its count would come from its walk, which
   applies `f` at positions that the synchronous route does not read; the
   read by position of such a source is a walk to the position,
-  `walkedAtSteps()`), and the public handlers for host
-  collections; (6) the element memo of the asynchronous walk.
+  `walkedAtSteps()`), the facets of a `Filter` over a host collection (its
+  count and its emptiness are read with `iterator` before the walk), and
+  the asynchronous handlers of a symbol that the host declares with
+  collection handlers (it is read with `iterator`); (6)
+  the element memo of the asynchronous walk.
 
 ### CE-123. A validation phase before canonicalization, so that a probe does not declare
 
