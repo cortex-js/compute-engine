@@ -168,6 +168,13 @@
 
 ### Resolved Issues
 
+- **An infinite multiple of a sum is kept whole** (CE-2602). The product of
+  `−∞` and `x + 1` was distributed to `−∞·x − ∞`, so adding `+∞` gave `NaN`,
+  although the value is `+∞` for each `x < −1`. Now
+  `ce.expr(['Add', 'x', 1]).mul(ce.NegativeInfinity)` is `−∞·(x + 1)`, and
+  its sum with `+∞` stays `−∞·(x + 1) + ∞`. A finite factor is still
+  distributed: `2·(x + 1)` from `mul()` is `2x + 2`.
+
 - **`Histogram` and `BinCounts` with a number of bins count the largest value**
   (CE-2616). The last bin edge was a rounded sum that could fall below the
   largest value, so that value was in no bin. Now `BinCounts` of 20 values

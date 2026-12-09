@@ -1464,7 +1464,17 @@ export class Terms {
       return;
     }
 
-    if (isFunction(term, 'Add')) {
+    // A sum with a coefficient that is not finite is kept whole:
+    // `−∞·(x + 1)` is `+∞` at `x = −2`, where `−∞·x − ∞` is `∞ − ∞`.
+    if (
+      isFunction(term, 'Add') &&
+      !(
+        coef.isPositiveInfinity ||
+        coef.isNegativeInfinity ||
+        coef.isComplexInfinity ||
+        coef.isNaN
+      )
+    ) {
       for (const x of term.ops) {
         const [c, t] = exactSplit(this.engine, x);
         this._add(coef.mul(c, this.engine.precision), t);

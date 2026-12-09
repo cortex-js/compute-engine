@@ -3128,13 +3128,15 @@ function expandProduct(
   // effect, see `isMergeable()`) is one value, and its copies would be
   // independent values, so it is not distributed: `r(t)·(x + 1)` stays as
   // it is, and `(r(t) + 1)·(x + 1)` is `r(t)·(x + 1) + x + 1`.
-  if (isFunction(lhs, 'Add') && isMergeable(rhs)) {
+  // A factor that is not finite is not distributed either (see
+  // `hasNonFiniteFactor()`).
+  if (isFunction(lhs, 'Add') && isMergeable(rhs) && !hasNonFiniteFactor(rhs)) {
     const terms: Expression[] = lhs.ops.map((x) =>
       expandProduct(x, rhs, matrixContext)
     );
     return addArray(terms);
   }
-  if (isFunction(rhs, 'Add') && isMergeable(lhs)) {
+  if (isFunction(rhs, 'Add') && isMergeable(lhs) && !hasNonFiniteFactor(lhs)) {
     const terms: Expression[] = rhs.ops.map((x) =>
       expandProduct(lhs, x, matrixContext)
     );
@@ -3151,6 +3153,17 @@ function expandProduct(
     );
 
   return new Product(ce, [lhs, rhs], { matrixContext }).asExpression();
+}
+
+/**
+ * Is `x` a number literal that is not finite (`±∞`, `~∞`, `NaN`), or a
+ * product with such a factor? `k·(a + b) = k·a + k·b` holds only for a
+ * finite `k`: with `k = -∞`, `a = x`, `b = 1` and `x = -2`, the left side is
+ * `+∞` and the right side is `∞ - ∞`. So `-∞·(x + 1)` is kept whole.
+ */
+function hasNonFiniteFactor(x: Expression): boolean {
+  if (isNumber(x)) return x.isFinite === false || x.isNaN === true;
+  return isFunction(x, 'Multiply') && x.ops.some((t) => hasNonFiniteFactor(t));
 }
 
 /**
