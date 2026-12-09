@@ -2938,6 +2938,234 @@ function solveByGeneratorSubstitution(
 }
 
 /**
+ * The value of `e` when it has no free symbol and its numeric value is a
+ * finite real number, else `undefined`.
+ */
+function realConstant(e: Expression): number | undefined {
+  if (e.unknowns.length > 0) return undefined;
+  const v = e.N();
+  if (!isNumber(v) || !Number.isFinite(v.re) || !Number.isFinite(v.im))
+    return undefined;
+  if (Math.abs(v.im) > 1e-12 * Math.max(1, Math.abs(v.re))) return undefined;
+  return v.re;
+}
+
+/**
+ * The Lambert form of `expr = 0`: `α·x^m · b^(γ·x^n + δ) = c` (`b > 0`,
+ * `b ≠ 1`, `n ≥ 1`, `m ≥ 1` and `m` a divisor of `n`), or
+ * `(α·x + β) · b^(γ·x + δ) = c`, with `α`, `β`, `γ`, `δ`, `c` and `b` free of
+ * the unknown `x`. With `j = n/m`, `s = β/α` for a linear `p` (else 0),
+ * `B = ln b` and `r = c·b^(γs − δ)/α`, the equation is `t^m·e^(Bγ·t^n) = r`
+ * for `t = x + s`. Raised to the power `j`, with `w = t^n`, it is
+ * `w·e^(jBγ·w) = r^j`, thus `w = W_k(z)/scale`, with `z = jBγ·r^j` and
+ * `scale = jBγ`, and `x = w^(1/n) − s`.
+ *
+ * `null` when the equation has another form: a second exponential, a
+ * polynomial `p` that is not a monomial (but for a linear `q`), a `q` with a
+ * middle term, `c = 0`, or a coefficient that is not a real number when it
+ * has no free symbol. `symbolic` is `true` when a coefficient has a free
+ * symbol.
+ */
+export function lambertWForm(
+  expr: Expression,
+  x: string
+): {
+  z: Expression;
+  scale: Expression;
+  shift: Expression;
+  n: number;
+  j: number;
+  symbolic: boolean;
+} | null {
+  const ce = expr.engine;
+
+  // Exactly one term holds the unknown: `T + R = 0`, `T = -R`
+  const terms = isFunction(expr, 'Add') ? expr.ops : [expr];
+  const withX = terms.filter((t) => t.has(x));
+  if (withX.length !== 1) return null;
+  const others = terms.filter((t) => !t.has(x));
+  const rest = others.length === 0 ? ce.Zero : ce.function('Add', others);
+  let term = withX[0];
+  let c = ce.function('Negate', [rest]);
+  if (isFunction(term, 'Negate')) {
+    term = term.op1;
+    c = rest;
+  }
+
+  // `term` = constant · polynomial · b^q, with one exponential
+  const factors = isFunction(term, 'Multiply') ? term.ops : [term];
+  const constants: Expression[] = [];
+  const polynomial: Expression[] = [];
+  let base: Expression | undefined;
+  let exponent: Expression | undefined;
+  for (const f of factors) {
+    if (!f.has(x)) constants.push(f);
+    else if (isFunction(f, 'Power') && !f.op1.has(x) && f.op2.has(x)) {
+      if (base !== undefined) return null;
+      base = f.op1;
+      exponent = f.op2;
+    } else if (isFunction(f, 'Exp') && f.op1.has(x)) {
+      if (base !== undefined) return null;
+      base = ce.E;
+      exponent = f.op1;
+    } else polynomial.push(f);
+  }
+  if (base === undefined || exponent === undefined || polynomial.length === 0)
+    return null;
+
+  const bValue = base.unknowns.length > 0 ? 2 : realConstant(base);
+  if (bValue === undefined || bValue <= 0 || base.isSame(1)) return null;
+  const logBase = base.isSame(ce.E) ? ce.One : ce.function('Ln', [base]);
+
+  // q = γ·x^n + δ
+  const q = getPolynomialCoefficients(exponent, x);
+  if (q === null) return null;
+  const n = q.length - 1;
+  if (n < 1 || n > MAX_POWER_DEGREE) return null;
+  if (!q.slice(1, n).every((k) => k.isSame(0))) return null;
+  const gamma = q[n];
+  const delta = q[0];
+
+  // p = α·x^m, or α·x + β for a linear q
+  const p = getPolynomialCoefficients(
+    polynomial.length === 1
+      ? polynomial[0]
+      : ce.function('Multiply', polynomial),
+    x
+  );
+  if (p === null) return null;
+  const m = p.length - 1;
+  if (m < 1) return null;
+  const alpha = p[m];
+  let shift: Expression = ce.Zero;
+  if (n === 1 && m === 1) shift = ce.function('Divide', [p[0], p[1]]);
+  else if (n % m !== 0 || !p.slice(0, m).every((k) => k.isSame(0))) return null;
+  const j = n / m;
+
+  const cOverK = ce.function('Divide', [c, ce.function('Multiply', constants)]);
+  if (cOverK.isSame(0)) return null;
+
+  const symbolic = [alpha, gamma, delta, shift, cOverK, base].some(
+    (e) => e.unknowns.length > 0
+  );
+  if (
+    !symbolic &&
+    [alpha, gamma, delta, shift, cOverK].some(
+      (e) => realConstant(e) === undefined
+    )
+  )
+    return null;
+  if (alpha.isSame(0) || gamma.isSame(0)) return null;
+
+  const scale = ce.function('Multiply', [ce.number(j), logBase, gamma]);
+  const r = ce.function('Divide', [
+    ce.function('Multiply', [
+      cOverK,
+      ce.function('Power', [
+        base,
+        ce.function('Subtract', [
+          ce.function('Multiply', [gamma, shift]),
+          delta,
+        ]),
+      ]),
+    ]),
+    alpha,
+  ]);
+  const z = ce.function('Multiply', [
+    scale,
+    ce.function('Power', [r, ce.number(j)]),
+  ]);
+  // A float in the equation gives float coefficients
+  if (!isExactTree(expr))
+    return {
+      z: z.N(),
+      scale: scale.N(),
+      shift: shift.N(),
+      n,
+      j,
+      symbolic,
+    };
+  return { z, scale, shift, n, j, symbolic };
+}
+
+/**
+ * Within this distance of the branch point `-1/e` of `LambertW`, the number
+ * of real branches (one or two) is not decided from the float value of `z`.
+ */
+const LAMBERT_BRANCH_MARGIN = 1e-9;
+
+/**
+ * The real roots of a Lambert form (`lambertWForm()`): `x e^x = 2` is
+ * `W₀(2)`, and `5 = x·2^{x²}` is `√(W₀(50 ln 2)/(2 ln 2))`. The real
+ * branches of `W` are `W₀` for `z ≥ -1/e` and `W₋₁` for `-1/e ≤ z < 0`: they
+ * give the two real values of `w` when `-1/e < z < 0`, and no real value when
+ * `z < -1/e` (the list is then empty). For `n > 1`, the real roots of
+ * `x^n = w` follow. Raising to the power `j > 1` can add roots of
+ * `p·b^q = -c`, so the caller checks the roots against the equation
+ * (`checked`).
+ *
+ * Declines (`null`) when the unknown is complex (the other branches `W_k` give
+ * roots that are not real: `lambertWFamily()`), when the equation has another
+ * form, when a parameter is in it (the number of real roots depends on its
+ * value), or when `z` is too close to `-1/e` to tell the number of real
+ * branches.
+ */
+function solveByLambertW(
+  expr: Expression,
+  x: string,
+  trace?: RuleSteps
+): { roots: Expression[]; checked: boolean } | null {
+  const ce = expr.engine;
+  if (isComplexUnknown(ce, x)) return null;
+  const form = lambertWForm(expr, x);
+  if (form === null || form.symbolic) return null;
+  const { z, scale, shift, n, j } = form;
+
+  const zValue = realConstant(z);
+  if (zValue === undefined || zValue === 0) return null;
+  let branches = [0];
+  if (!ce.function('Multiply', [z, ce.E]).simplify().isSame(-1)) {
+    const d = zValue * Math.E + 1;
+    if (Math.abs(d) < LAMBERT_BRANCH_MARGIN) return null;
+    if (d < 0) return { roots: [], checked: true };
+    if (zValue < 0) branches = [0, -1];
+  }
+
+  const roots: Expression[] = [];
+  for (const k of branches) {
+    const w = ce.function('Divide', [
+      k === 0
+        ? ce.function('LambertW', [z])
+        : ce.function('LambertW', [z, ce.number(k)]),
+      scale,
+    ]);
+    if (n === 1) {
+      roots.push(ce.function('Subtract', [w, shift]));
+      continue;
+    }
+    // The real roots of x^n = w
+    const wValue = realConstant(w);
+    if (wValue === undefined || wValue === 0) return null;
+    const odd = n % 2 === 1;
+    const inverse = ce.number([1, n]);
+    if (wValue > 0) {
+      const root = ce.function('Power', [w, inverse]);
+      roots.push(root);
+      if (!odd) roots.push(ce.function('Negate', [root]));
+    } else if (odd) {
+      roots.push(
+        ce.function('Negate', [
+          ce.function('Power', [ce.function('Negate', [w]), inverse]),
+        ])
+      );
+    }
+  }
+
+  traceStep(trace, 'solve.lambert-w', rootsAsEquations(ce, x, roots));
+  return { roots, checked: j > 1 };
+}
+
+/**
  * Zero-product solving: the real roots of a product are the union of the roots
  * of its factors (a product is zero iff one factor is). Handles equations that
  * factor into several x-containing factors — e.g. `ln(x)·(x − 1) = 0` or the
@@ -3752,6 +3980,16 @@ function isRealConstant(expr: Expression): boolean {
       if (ops[1].isInteger === true) return isRealConstant(ops[0]);
       const base = value(ops[0]);
       return base > margin(base);
+    }
+    case 'LambertW': {
+      // `W₀` is real from `-1/e`, and `W₋₁` from `-1/e` to 0 (the margin
+      // leaves out the branch point, where the real kernels give `NaN`)
+      const k = ops.length === 2 ? asSmallInteger(ops[1]) : 0;
+      if (ops.length < 1 || ops.length > 2 || (k !== 0 && k !== -1))
+        return false;
+      const v = value(ops[0]);
+      if (!(v + 1 / Math.E > margin(v))) return false;
+      return k === 0 || v < -margin(v);
     }
   }
   return false;
@@ -5590,6 +5828,18 @@ function univariateRoots(
       if (genRoots) {
         trace?.push(...subTrace!);
         result = [...genRoots];
+      }
+    }
+
+    // The Lambert forms `p(x)·b^q(x) = c`: `x·e^x = 2`, `x·2^{x²} = 5`.
+    if (result.length === 0 && !noRoot) {
+      const subTrace: RuleSteps | undefined = trace ? [] : undefined;
+      const lambert = solveByLambertW(originalExpr, x, subTrace);
+      if (lambert) {
+        trace?.push(...subTrace!);
+        if (lambert.roots.length === 0) noRoot = true;
+        result = [...lambert.roots];
+        formulaRoots = !lambert.checked;
       }
     }
 

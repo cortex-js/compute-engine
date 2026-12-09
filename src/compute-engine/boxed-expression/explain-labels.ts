@@ -253,6 +253,7 @@ registerStepLabels({
   'solve.substituted-equation':
     'Rewrite the equation in the substituted variable',
   'solve.back-substitute': 'Substitute back to the original variable',
+  'solve.lambert-w': 'Solve w·e^w = z with the Lambert W function',
   'solve.factor-zero-product':
     'A product is zero exactly when one of its factors is zero',
   'solve.harmonize': 'Rewrite the equation in an equivalent form',

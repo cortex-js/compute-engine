@@ -27,6 +27,27 @@
 
 ### Improvements
 
+- **`Solve` solves the Lambert forms `p(x)·b^q(x) = c` with `LambertW`**
+  (#684, contributed by [enumeratio](https://github.com/enumeratio)).
+  `x·e^x = 2` was unevaluated; for an unknown declared `real` it is now
+  `[LambertW(2)]`, `x·e^{3x} = 1` gives `[LambertW(3)/3]` and
+  `(x + 1)·e^{2x + 2} = 3` gives `[LambertW(6)/2 − 1]`. When the argument `z`
+  of `W` is in `(-1/e, 0)` there are two real roots, the principal branch and
+  `W₋₁`: `x·e^x = -1/5` gives `[LambertW(-1/5), LambertW(-1/5, -1)]`, and
+  `-0.2` in its place gives the two floats `-0.259…` and `-2.543…`. At
+  `z = -1/e` the one root is `-1`, and below it the list is empty. `p` can be
+  `a·x^m` with `q = g·x^n + d` and `m` a divisor of `n`: `5 = x·2^{x²}` gives
+  `[√(LambertW(50 ln 2)/(2 ln 2))]`, the one real root, and `x²·e^{x²} = 1`
+  gives `±√LambertW(1)`. For an unknown with no type, the roots are complex
+  and a linear `q` gives the whole family: `x·e^x = 2` is
+  `[LambertW(2, k)]` for an integer `k`, also for a symbolic right side
+  (`LambertW(a, k)`); the forms with `x^n`, `n > 1`, are not given there. For
+  a real unknown, `Solve` declines when a parameter is in the equation, as
+  the number of real roots depends on its value, and when the equation has
+  another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An exact right side gives
+  exact `LambertW` roots, a float gives floats, and `evaluate()` and `.N()`
+  give the same roots.
+
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
   function are now a documented contract.** In
   `hold function plot(...args) { Draw(args) }`, a `Draw` declared
