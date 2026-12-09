@@ -289,6 +289,13 @@
 
 ### Resolved Issues
 
+- **A dot product of an operand that holds `Nothing` gives an
+  `incompatible-type` error** (CE-1101). `Dot([1, Nothing], [1, 2])` stayed
+  unevaluated as `MatrixMultiply([1, Nothing], [1, 2])`. Now it gives the
+  error of `Add(1, Nothing)`, `incompatible-type` with the expected type
+  `number` and the actual type `nothing`, as do a point `(1, Nothing)`, a
+  matrix or a list of points with a `Nothing` cell, and `MatrixMultiply`.
+
 - **A function called before the `let` of a variable that it reads gives
   the error `read-before-initialization`** (CE-1007). In
   `let a = String(g()); let c = 2; function g() { c^2 }`, `a` was the

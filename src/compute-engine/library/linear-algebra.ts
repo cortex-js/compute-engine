@@ -2516,6 +2516,32 @@ function hasAbsentCell(op: Expression): boolean {
   return isFunction(op, 'List') && op.ops.some((x) => isAbsentSymbol(x));
 }
 
+/**
+ * The first `Nothing` cell of a written list or tuple `op`, at any depth of
+ * nested lists and tuples, or `undefined`. Each cell of an operand of a
+ * product is a factor, and `Nothing` is not a number, so the product is the
+ * `incompatible-type` error that `Add(1, Nothing)` gives
+ * (`docs/ERROR-MODEL.md`, "One static error, one dynamic non-value per
+ * domain", item 3). The type of `[1, Nothing]` is `list<integer>` without
+ * dimensions, so the signature admits it and the tensor kernels decline it.
+ * A `Nothing` in the place of a row of a matrix or of a point of a list of
+ * points is found too, and gives the same error with the expected type
+ * `number`, the type of the cells it stands for: `Dot([[1, 2], Nothing],
+ * [1, 2])`.
+ */
+function nothingCell(op: Expression): Expression | undefined {
+  if (!isFunction(op, 'List') && !isFunction(op, 'Tuple')) return undefined;
+  // A list backed by a store of numbers holds no `Nothing`; reading its
+  // `ops` would box every element.
+  if (op._numericStore !== undefined) return undefined;
+  for (const x of op.ops) {
+    if (isSymbol(x, 'Nothing')) return x;
+    const cell = nothingCell(x);
+    if (cell !== undefined) return cell;
+  }
+  return undefined;
+}
+
 function hasRestrictedCell(ops: ReadonlyArray<Expression>): boolean {
   return ops.some(
     (op) => isFunction(op, 'List') && op.ops.some((x) => isRestriction(x))
@@ -4394,6 +4420,13 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const A = ops[0];
         const B = ops[1];
 
+        // A `Nothing` cell is not a number (`nothingCell()`).
+        for (const op of ops) {
+          const cell = nothingCell(op);
+          if (cell !== undefined)
+            return ce.typeError('number', cell.type, cell);
+        }
+
         // Both operands must be tensors
         if (!isTensorValue(A) || !isTensorValue(B)) return undefined;
 
@@ -4722,6 +4755,15 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // kept for a route that reaches the handler directly.
         if (ops.some((op) => isAbsentSymbol(op)))
           return absentScalarMarker(ce, expression);
+        // A `Nothing` cell or coordinate is not a number (`nothingCell()`):
+        // `Dot([1, Nothing], [1, 2])` and `Dot((1, Nothing), (1, 2))` are an
+        // `incompatible-type` error. The error wins over an absent cell, as
+        // it does for `Norm`.
+        for (const op of ops) {
+          const cell = nothingCell(op);
+          if (cell !== undefined)
+            return ce.typeError('number', cell.type, cell);
+        }
         // A list of points that holds restricted or absent points
         // (`pointCellsDotProduct`).
         const cellwise = pointCellsDotProduct(ce, ops, numericApproximation);
