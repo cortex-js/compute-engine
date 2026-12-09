@@ -289,6 +289,14 @@
 
 ### Resolved Issues
 
+- **A lazy collection that reads another lazy collection is computed again
+  after a store to an object field that the inner collection read**
+  (CE-2624). With `w` the value of
+  `Map(x ↦ x + k, Map(u ↦ Random() + u + Who(u).age, [1, 2]))`, where the
+  pure host function `Who` returns the object `p`, `Sum(w)` kept the old
+  ages after `p.age` changed, when `k` had changed after the inner
+  collection was walked. Now the sum uses the new ages.
+
 - **A dot product of an operand that holds `Nothing` gives an
   `incompatible-type` error** (CE-1101). `Dot([1, Nothing], [1, 2])` stayed
   unevaluated as `MatrixMultiply([1, Nothing], [1, 2])`. Now it gives the

@@ -1321,6 +1321,17 @@ export function validElementMemo(
   return entry;
 }
 
+/** The still-valid entry for this instance, as `validElementMemo()` gives
+ * it, but without handing its object stamps to the enclosing collectors: a
+ * caller decides with it to serve a walk, and the walk calls
+ * `validElementMemo()` at its first step, where the collectors of the
+ * reader are open. */
+export function peekElementMemo(
+  expr: Expression
+): { elements: ReadonlyArray<Expression>; complete: boolean } | undefined {
+  return validEntryOf(expr);
+}
+
 /**
  * True when no entry is served or stored (see the store sites):
  * - inside a transient precision window (`_withTransientPrecision`, the

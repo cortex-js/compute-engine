@@ -270,6 +270,7 @@ import { isRelationalOperator } from '../latex-syntax/utils.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
 import {
   validElementMemo,
+  peekElementMemo,
   validAsyncElementMemo,
   asyncElementMemoCount,
   asyncElementMemoRecordingWalk,
@@ -8580,7 +8581,9 @@ export class BoxedFunction
     const memoized = this.operatorDefinition?.collection?.elementMemo === true;
     const memoEngine = this.engine;
     if (memoized) {
-      const cached = validElementMemo(this);
+      // The stamps of the entry go to the collectors at the first step of
+      // the served walk, below.
+      const cached = peekElementMemo(this);
       // Serve only a COMPLETE cache — a partial prefix (fill-to-n path)
       // covers `at()` reads, not a whole-collection walk.
       if (cached?.complete) {
@@ -8621,16 +8624,26 @@ export class BoxedFunction
             exitParanoidCheck();
           }
         }
-        const elements = cached.elements;
-        return (function* () {
+        // The entry is read again at the first step of the reader, where its
+        // object stamps go to the collectors of the reader: an outer view
+        // that records its walk (`elementMemoRecordingStream()`) makes the
+        // iterators of its sources before it opens its collector. An entry
+        // that is no longer valid then is replaced by the walk of the view,
+        // made at that step.
+        return (function* (view: BoxedFunction) {
+          const kept = validElementMemo(view);
+          if (!kept?.complete) {
+            yield* view._eachInReadingContext();
+            return;
+          }
           let i = 0;
-          for (const el of elements) {
+          for (const el of kept.elements) {
             // Match the live path's deadline cadence — a capped cache can
             // still hold 100k elements.
             if ((++i & 0xff) === 0) checkDeadline(memoEngine._deadlineFrame);
             yield el;
           }
-        })();
+        })(this);
       }
     }
 

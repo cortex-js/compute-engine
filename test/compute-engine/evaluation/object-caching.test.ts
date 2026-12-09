@@ -414,6 +414,43 @@ describe('CACHE FAMILY — the collection element memo', () => {
     expect(xs.at(1)?.toString()).toBe('1');
   });
 
+  test('a view nested in a view and served from its memo hands its object stamps to the outer memo (CE-2624)', () => {
+    // A host function that states its purity and returns `p`: the views
+    // reach no object in their tree, so the memo keeps both walks.
+    const p = person(40);
+    ce.declare('Who', {
+      signature: '(number) -> Person',
+      pure: true,
+      evaluate: () => p,
+    });
+    const age = ['Field', ['Who', 'u'], { str: 'age' }];
+    ce.assign('k', 1);
+    ce.assign(
+      'w',
+      ce.box([
+        'Map',
+        ['Function', ['Add', 'x', 'k'], 'x'],
+        [
+          'Map',
+          ['Function', ['Add', ['Random'], 'u', age], 'u'],
+          ['List', 1, 2],
+        ],
+      ])
+    );
+    const sum = () => ce.box(['Sum', 'w']).N().re;
+    // Each element is a draw in [0, 1) plus `u + age + k`.
+    const first = sum();
+    expect(first >= 85 && first < 87).toBe(true);
+    // The outer view is walked again, and the inner view is served.
+    ce.assign('k', 2);
+    expect(sum()).toBeCloseTo(first + 2, 10);
+    // A store to the field that the inner view read: the outer view walks
+    // the inner view again, with the new age.
+    p._store('age', ce.number(50));
+    const after = sum();
+    expect(after >= 107 && after < 109).toBe(true);
+  });
+
   test('an element that IS an object is never memoized', () => {
     const friend = person(7);
     const n = obj('Node', { label: ce.string('a'), next: friend });
