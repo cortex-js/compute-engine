@@ -266,6 +266,10 @@ describe('the entry point has no engine in it', () => {
       // stack made for a part of the same evaluation: a leaf module that
       // imports one type and no engine code.
       /^src\/compute-engine\/boxed-expression\/held-argument-reads\.ts$/,
+      // The state of an Epsil run that `effects-registry.ts` puts in place
+      // for each part of an asynchronous evaluation (CE-314.1): a leaf
+      // module that imports one type and no engine code.
+      /^src\/compute-engine\/epsil-run-fields\.ts$/,
       /^src\/compute-engine\/numerics\/[\w-]+\.ts$/,
       /^src\/big-decimal\/[\w-]+\.ts$/,
       // `broadcast.ts` is the batch loop of `loadBroadcast()`: it imports

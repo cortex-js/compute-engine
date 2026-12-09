@@ -327,22 +327,25 @@ describe('A time limit still bounds running time', () => {
     const otherReached = new Promise<void>((r) => (reachOther = r));
     let first = true;
     const run = runWithin(ce, 300, ENDLESS, {
-      beforeStatement: (at) => {
+      beforeStatement: () => {
         if (first) {
           first = false;
           reachRun();
           return gate;
         }
-        // The hooks are on the engine: a statement of the other evaluation
-        // calls them too, and stays paused.
-        if (String(at.statement) === 'b + 1') {
-          reachOther();
-          return new Promise<void>(() => {});
-        }
       },
     });
     await runReached;
-    void executeEpsilAsync(ce, other);
+    // Another debug run on the engine, which stays paused at `b + 1`.
+    void executeEpsilAsync(ce, other, {
+      debug: {
+        beforeStatement: (at) => {
+          if (String(at.statement) !== 'b + 1') return;
+          reachOther();
+          return new Promise<void>(() => {});
+        },
+      },
+    });
     await otherReached;
     step = 1;
     resumeRun();

@@ -463,12 +463,16 @@ ce.withTimeLimit({ ms: 2000, label: "epsil-cell" }, () => {
 const result = await pending;
 ```
 
-The program runs in the current scope of `ce`, as with `executeEpsil`. Until
-the promise settles, run no other evaluation, declaration or program on the
-same engine: that work would run in the scope of the program and would be
-taken as part of it (a declaration counted as a statement of the program, an
-error reported in its diagnostics). Use another engine for work that must
-run at the same time.
+The program runs in the current scope of `ce`, as with `executeEpsil`. While
+the run waits (for the evaluation of a statement, or for a debugger during a
+pause), other work can run on the same engine: an evaluation, a declaration,
+another program. That work is not part of the run: a declaration that it
+makes is not a statement of the program, an error that it gives is not in
+the diagnostics of the run, its statements do not call the run's debug
+hooks, and the seals of `containWrites` do not apply to it. It shares two
+things with the run: the scope, so it sees a name as soon as the program
+defines it, and the `allocationLimit` of the run, which also counts the
+collections that work makes when it has no allocation limit of its own.
 
 ### Debugging
 
@@ -480,7 +484,10 @@ body (`for`, `while` and `parallel for`), of a branch of `if` or of a `do`
 block. The interpreter runs the passes of a `parallel for` in order, on the
 calling thread, debugger or not. When a hook returns a promise,
 the run waits until the promise settles. This is how a debugger pauses, in a
-browser as well as in Node, with no worker and no shared memory.
+browser as well as in Node, with no worker and no shared memory. Work that a
+hook starts before its first `await` is part of the run; after that `await`,
+the hook runs outside the run, and `at.inScope(fn)` puts the run back in place
+for `fn`.
 
 `at.range` is the `[start, end]` offsets of the statement in the source in
 which it was written, `at.sourceContent` is the text of that source (so

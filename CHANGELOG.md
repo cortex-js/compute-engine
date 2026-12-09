@@ -47,6 +47,22 @@
 
 ### Improvements
 
+- **Other work can run on an engine while `executeEpsilAsync()` waits**
+  (CE-314.1). A run waits for the evaluation of its statements, and for its
+  debugger during a pause. The state of the run (its batch, the hooks that
+  report its statements, its debug hooks, its import resolver, the seals of
+  `containWrites`) stayed on the engine during the wait, so the
+  documentation said to run nothing else until the promise settled: a
+  program run during a pause called the debug hooks of the paused run, and a
+  write made by other work during the wait of a contained run was refused.
+  Now the engine holds that state only while a part of the run executes, and
+  an evaluation, a declaration or a second program that runs during the wait
+  does not see it. The same holds for `applyEpsilAsync()`. The program still
+  runs in the engine's current scope, so other work sees a name as soon as
+  the program defines it, and an `allocationLimit` of the run also counts
+  the collections made during the wait by work that has no allocation limit
+  of its own.
+
 - **More integer and string operators compile to JavaScript.**
   `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
   `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `StringSplit`

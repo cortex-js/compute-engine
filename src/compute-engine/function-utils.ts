@@ -68,6 +68,7 @@ import type {
 } from './global-types.js';
 import type { EffectHandlers } from './types-effects.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
+import { withEpsilRun } from './epsil-run-fields.js';
 import { containedWriteErrorValue } from './contained-writes.js';
 import {
   isStackOverflow,
@@ -220,6 +221,7 @@ import { readsOtherBindings } from './boxed-expression/names-read.js';
 import { isOperatorDef } from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
 import {
+  asyncEvaluationOf,
   beginAsyncStatement,
   beginTopLevelEvaluation,
   copyContextStack,
@@ -4785,17 +4787,25 @@ export async function evaluateStatementsAsync(
         : contextStack;
     if (debugStatementHook !== undefined && op.sourceOffsets !== undefined)
       invokeDebugHook(() => debugStatementHook!(op));
+    // The fields of the Epsil run in which the evaluation of the list
+    // started (`AsyncEvaluation.epsilRun`). After an `await`, the engine
+    // holds the fields outside the run: each part of this loop that reads
+    // or writes them runs in `inRun()`, which puts them in place.
+    const epsilRun = asyncEvaluationOf(stack)?.epsilRun;
+    const inRun = <T>(fn: () => T): T => withEpsilRun(ce, epsilRun, fn);
     // The hooks of a debugger that follows a run of `executeEpsilAsync()`
     // (`ExecuteEpsilAsyncOptions.debug`): the run waits while a debugger
-    // pauses.
-    const debugHooks = ce._epsilDebugHooks;
+    // pauses. Each hook is called with the state of the run in place, at
+    // every statement: work that it starts before its first `await` is a
+    // part of the run, and work after that `await` is not.
+    const debugHooks = inRun(() => ce._epsilDebugHooks);
     if (
       debugHooks?.beforeStatement !== undefined &&
       op.sourceOffsets !== undefined
     ) {
       const at = debugStatementOf(ce, op, stack, effects, precisionWindow);
       await invokeDebugHookAsync(
-        () => debugHooks.beforeStatement!(at),
+        () => inRun(() => debugHooks.beforeStatement!(at)),
         debugClockOf(ce, stack)
       );
     }
@@ -4807,15 +4817,18 @@ export async function evaluateStatementsAsync(
     let failure: unknown;
     let overLimit = false;
     let reportingFrame = ce._deadlineFrame;
-    const savedRoute = ce._epsilDeclarationRoute;
-    if (program)
-      ce._epsilDeclarationRoute = [
-        'DeclareType',
-        'DeclareSumType',
-        'DeclareProtocol',
-        'DeclareConformance',
-        'DefineFunction',
-      ].includes(op.operator);
+    const savedRoute = inRun(() => {
+      const saved = ce._epsilDeclarationRoute;
+      if (program)
+        ce._epsilDeclarationRoute = [
+          'DeclareType',
+          'DeclareSumType',
+          'DeclareProtocol',
+          'DeclareConformance',
+          'DefineFunction',
+        ].includes(op.operator);
+      return saved;
+    });
     // In a debug run, the deadline check and the statement span are made
     // on the frame of the statement, which is on the pause clock of the run.
     // After an `await`, the frame on the engine is the frame outside the run,
@@ -4855,7 +4868,9 @@ export async function evaluateStatementsAsync(
       // statement time limit), as `runWithEvaluationEffects()` merges them.
       // An evaluation that the runner starts after a wait reads the same
       // frame, as `evaluateOp()` reads it when it starts.
-      const runner = program ? ce._epsilStatementRunner : undefined;
+      const runner = program
+        ? inRun(() => ce._epsilStatementRunner)
+        : undefined;
       const evaluate =
         runner === undefined
           ? evaluateOp
@@ -4877,22 +4892,24 @@ export async function evaluateStatementsAsync(
                 runner.runAsync(op, i, () => inFrame(evaluateOp), signal)
               );
             };
-      result = await inOwnFrame(() =>
-        program && ce._epsilStatementTimeLimitMs !== undefined
-          ? (() => {
-              let pending!: Promise<Expression>;
-              ce.withTimeLimit(
-                {
-                  ms: ce._epsilStatementTimeLimitMs!,
-                  label: 'epsil:statement',
-                },
-                () => {
-                  pending = evaluate();
-                }
-              );
-              return pending;
-            })()
-          : evaluate()
+      result = await inRun(() =>
+        inOwnFrame(() =>
+          program && ce._epsilStatementTimeLimitMs !== undefined
+            ? (() => {
+                let pending!: Promise<Expression>;
+                ce.withTimeLimit(
+                  {
+                    ms: ce._epsilStatementTimeLimitMs!,
+                    label: 'epsil:statement',
+                  },
+                  () => {
+                    pending = evaluate();
+                  }
+                );
+                return pending;
+              })()
+            : evaluate()
+        )
       );
       // As on the synchronous route: the statement gets the error of a
       // collection that it made over the allocation limit as its last act.
@@ -4902,7 +4919,7 @@ export async function evaluateStatementsAsync(
       // As on the synchronous route.
       const value = result;
       const refused = program
-        ? inOwnFrame(() => statementCheckValue(ce, op, i, value))
+        ? inRun(() => inOwnFrame(() => statementCheckValue(ce, op, i, value)))
         : undefined;
       if (refused !== undefined) {
         result = refused;
@@ -4912,32 +4929,37 @@ export async function evaluateStatementsAsync(
       if (!program || signal?.aborted || isDebugHookFailure(error)) throw error;
       failure = error;
       reportingFrame = ce._deadlineFrame;
-      result = programFailureValue(ce, error);
+      result = inRun(() => programFailureValue(ce, error));
     } finally {
-      ce._epsilDeclarationRoute = savedRoute;
+      inRun(() => {
+        ce._epsilDeclarationRoute = savedRoute;
+      });
     }
-    // As on the synchronous route.
-    if (program) result = strayLoopControl(ce, result, 'program');
     try {
-      // Before the hooks, as on the synchronous route.
-      if (result.operator !== 'Error')
-        result = afterFunctionAssignment(ce, run, op) ?? result;
-      if (
-        debugStatementResultHook !== undefined &&
-        op.sourceOffsets !== undefined
-      )
-        invokeDebugHook(() => debugStatementResultHook!(op, result));
-      if (
-        ce._epsilStatementResultHook !== undefined &&
-        (program || op.sourceOffsets !== undefined)
-      )
-        ce._epsilStatementResultHook(
-          op,
-          result,
-          program ? i : undefined,
-          failure
-        );
-      const debugHooks = ce._epsilDebugHooks;
+      // The report of the statement, with the fields of the run in place.
+      inRun(() => {
+        // As on the synchronous route.
+        if (program) result = strayLoopControl(ce, result, 'program');
+        // Before the hooks, as on the synchronous route.
+        if (result.operator !== 'Error')
+          result = afterFunctionAssignment(ce, run, op) ?? result;
+        if (
+          debugStatementResultHook !== undefined &&
+          op.sourceOffsets !== undefined
+        )
+          invokeDebugHook(() => debugStatementResultHook!(op, result));
+        if (
+          ce._epsilStatementResultHook !== undefined &&
+          (program || op.sourceOffsets !== undefined)
+        )
+          ce._epsilStatementResultHook(
+            op,
+            result,
+            program ? i : undefined,
+            failure
+          );
+      });
+      const debugHooks = inRun(() => ce._epsilDebugHooks);
       if (
         debugHooks?.afterStatement !== undefined &&
         op.sourceOffsets !== undefined
@@ -4945,7 +4967,7 @@ export async function evaluateStatementsAsync(
         const at = debugStatementOf(ce, op, stack, effects, precisionWindow);
         const value = result;
         await invokeDebugHookAsync(
-          () => debugHooks.afterStatement!(at, value),
+          () => inRun(() => debugHooks.afterStatement!(at, value)),
           debugClockOf(ce, stack)
         );
       }
@@ -4960,7 +4982,7 @@ export async function evaluateStatementsAsync(
       h === 'Continue' ||
       (!program && h === 'Error') ||
       (program && isTimeoutCancellation(failure)) ||
-      (program && ce._epsilStatementRunner?.stopped === true) ||
+      (program && inRun(() => ce._epsilStatementRunner?.stopped === true)) ||
       overLimit
     )
       break;
@@ -5033,15 +5055,20 @@ function statementFrameOf(
 }
 
 /** The pause clock to which the pauses of the debug hooks at a statement
- * go (`PauseClock`): the clock of the debug run on the engine, when the
- * frame of the statement is on it, and none otherwise. A statement of
- * another evaluation that runs on the engine during a pause calls the same
- * hooks, but its pauses do not stop the clock of the run. */
+ * go (`PauseClock`): the clock of the debug run of the statement's Epsil
+ * run (`AsyncEvaluation.epsilRun`), when the frame of the statement is on
+ * it, and none otherwise. */
 function debugClockOf(
   ce: ComputeEngine,
   stack: EvaluateOptions['_contextStack'] | undefined
 ): PauseClock | undefined {
-  const clock = ce._epsilDebugRun?.clock;
+  // The debug run of the Epsil run of the statement: after an `await`, the
+  // engine holds the fields outside the run.
+  const clock = withEpsilRun(
+    ce,
+    asyncEvaluationOf(stack)?.epsilRun,
+    () => ce._epsilDebugRun?.clock
+  );
   return clock !== undefined && statementFrameOf(ce, stack)?.paused === clock
     ? clock
     : undefined;

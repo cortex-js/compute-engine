@@ -376,6 +376,11 @@ import type { CompilationResult } from './compilation/types.js';
 import { BUILT_IN_TARGETS } from './compilation/targets.js';
 import { compile as _compile } from './compilation/compile-expression.js';
 import { fu as _fu } from './symbolic/fu.js';
+import {
+  containmentState,
+  setContainmentState,
+  type ContainmentState,
+} from './contained-writes.js';
 
 /** True if `x`, a part of a complex value given as a double or a big
  * decimal, is zero. `undefined` (a part that is not given) is zero. */
@@ -755,6 +760,20 @@ export class ComputeEngine implements IComputeEngine {
 
   /** See `IComputeEngine._epsilDebugRun`. @internal */
   _epsilDebugRun: EpsilDebugRun | undefined = undefined;
+
+  /** See `IComputeEngine._epsilRunToken`. @internal */
+  _epsilRunToken: { ended: boolean } | undefined = undefined;
+
+  /** See `IComputeEngine._containmentState()`. @internal */
+  _containmentState(): readonly object[] {
+    return containmentState(this);
+  }
+
+  /** See `IComputeEngine._setContainmentState()`. @internal */
+  _setContainmentState(state: readonly object[]): void {
+    // A value of `_containmentState()`.
+    setContainmentState(this, state as ContainmentState);
+  }
 
   /** See `IComputeEngine._epsilStatementSources`. @internal */
   readonly _epsilStatementSources: StatementSources = new WeakMap();

@@ -12,6 +12,7 @@ import {
   mergeDeadlineFrames,
 } from './boxed-expression/evaluation-epoch.js';
 import type { UnitEnvironment } from './binding-unit.js';
+import { withEpsilRun } from './epsil-run-fields.js';
 
 // The host capability registry — the value behind `ce.effects`
 // (`docs/EFFECTS-MODEL.md`, "Host capabilities"). This module holds the
@@ -190,7 +191,7 @@ export function runWithEvaluationEffects<T, C>(
       withOperation<R>(env: UnitEnvironment, fn: () => R): R;
       asProgramStatement<R>(fn: () => R): R;
     };
-  },
+  } & Parameters<typeof withEpsilRun>[0],
   effects: EffectHandlers,
   fn: () => T,
   contextStack?: C[],
@@ -200,18 +201,21 @@ export function runWithEvaluationEffects<T, C>(
   // `contextStack` (`AsyncEvaluation.operation`) is put in place for the
   // slice, and the previous one is put back when it returns or throws (rule
   // 8 of `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): it is never
-  // in place across an `await`.
+  // in place across an `await`. So is the state of the Epsil run in which
+  // the evaluation started (`AsyncEvaluation.epsilRun`).
   const evaluation = asyncEvaluationOf(contextStack);
   const operation = evaluation?.operation;
   const state = engine._boxingState;
-  if (operation === undefined || state === undefined)
-    return runSlice(engine, effects, fn, contextStack, precisionWindow);
   const slice = () =>
     runSlice(engine, effects, fn, contextStack, precisionWindow);
-  return state.withOperation(operation, () =>
-    evaluation!.programStatement === true
-      ? state.asProgramStatement(slice)
-      : slice()
+  return withEpsilRun(engine, evaluation?.epsilRun, () =>
+    operation === undefined || state === undefined
+      ? slice()
+      : state.withOperation(operation, () =>
+          evaluation!.programStatement === true
+            ? state.asProgramStatement(slice)
+            : slice()
+        )
   );
 }
 
@@ -276,7 +280,7 @@ export function* withEvaluationEffects<T, R, N, C>(
     _evalContextStack: C[];
     _requestedPrecision?: number | undefined;
     _withTransientPrecision?: <Q>(digits: number, fn: () => Q) => Q;
-  },
+  } & Parameters<typeof withEpsilRun>[0],
   effects: EffectHandlers,
   gen: Generator<T, R, N>,
   contextStack?: C[],

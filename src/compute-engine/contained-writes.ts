@@ -128,6 +128,39 @@ export function enterContainedRun(
   };
 }
 
+/** The contained runs in progress on an engine, as a value that
+ * `setContainmentState()` puts back (`epsil-run-fields.ts`). */
+export type ContainmentState = readonly Containment[];
+
+const NO_CONTAINMENT: ContainmentState = [];
+
+/** The contained runs in progress on `ce` now. */
+export function containmentState(ce: object): ContainmentState {
+  if (!anyContainment) return NO_CONTAINMENT;
+  const runs = CONTAINMENTS.get(ce);
+  return runs === undefined || runs.length === 0 ? NO_CONTAINMENT : [...runs];
+}
+
+/**
+ * Make `state` the contained runs in progress on `ce`: an asynchronous run
+ * that waits takes its seals off the engine, so that other work on the
+ * engine meanwhile is not refused, and puts them back when it resumes. The
+ * activations made while a run is off the engine are not marked as made in
+ * it (`beginActivationRun()`).
+ */
+export function setContainmentState(ce: object, state: ContainmentState): void {
+  const current = CONTAINMENTS.get(ce);
+  if (state.length === 0 && (current === undefined || current.length === 0))
+    return;
+  const before = current ?? [];
+  for (const run of before)
+    if (!state.includes(run)) endActivationRun(run.token);
+  for (const run of state)
+    if (!before.includes(run)) beginActivationRun(run.token);
+  CONTAINMENTS.set(ce, [...state]);
+  if (state.length > 0) anyContainment = true;
+}
+
 /** True when a contained run is active on `ce`. */
 export function isContainedRun(ce: IComputeEngine): boolean {
   return containmentsOf(ce).length > 0;

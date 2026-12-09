@@ -1169,6 +1169,28 @@ export interface IComputeEngine {
    * @internal */
   _epsilDebugRun: EpsilDebugRun | undefined;
 
+  /** The token of the asynchronous Epsil run in progress on this engine
+   * (`executeEpsilAsync()`, `applyEpsilAsync()`), or `undefined`: a new
+   * object for each run, which identifies the run and records its end
+   * (`epsil-run-fields.ts`). Like the other fields of a run, it is on the
+   * engine only while a part of the run executes.
+   * @internal */
+  _epsilRunToken: { ended: boolean } | undefined;
+
+  /** The contained runs in progress on this engine (`containWrites`), as a
+   * value that `_setContainmentState()` puts back: the seals that an
+   * asynchronous Epsil run takes off the engine while it waits
+   * (`epsil-run-fields.ts`, `contained-writes.ts`). A method of the engine
+   * so that `epsil-run-fields.ts`, which the compiled-code runtime bundles,
+   * imports no engine code.
+   * @internal */
+  _containmentState(): readonly object[];
+
+  /** Make `state`, a value of `_containmentState()`, the contained runs in
+   * progress on this engine.
+   * @internal */
+  _setContainmentState(state: readonly object[]): void;
+
   /** The source in which each statement of an Epsil program parsed for this
    * engine was written, keyed by its `sourceOffsets` array. Written by
    * `executeEpsil` and `executeEpsilAsync` after the parse, read for

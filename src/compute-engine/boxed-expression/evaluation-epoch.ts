@@ -32,6 +32,11 @@ import {
 import type { UnitEnvironment } from '../binding-unit.js';
 import { inheritSuspendedFrames } from './held-argument-reads.js';
 import type { PrecisionWindow } from '../types-kernel-evaluation.js';
+import {
+  captureEpsilRun,
+  isEpsilRunOn,
+  type EpsilRunFields,
+} from '../epsil-run-fields.js';
 
 /**
  * The precision window in force on `engine` when an asynchronous evaluation
@@ -100,6 +105,18 @@ export type AsyncEvaluation = {
    * evaluations nested in it then write in the environment of the program
    * (rule 10). */
   programStatement?: boolean;
+  /**
+   * The state of the Epsil run in which the evaluation started
+   * (`epsil-run-fields.ts`), captured when it starts, or `undefined` when
+   * it started outside a run. Each synchronous part of the evaluation puts
+   * it in place (`runWithEvaluationEffects()`), and puts back the state
+   * outside when it ends: while the run waits for the evaluation, other
+   * work on the engine does not see the fields of the run. One object,
+   * shared by the evaluations nested in this one, so that a change that a
+   * part makes (the declaration-route marker of a statement) is seen by
+   * the next part.
+   */
+  epsilRun?: EpsilRunFields;
 };
 
 /** The asynchronous evaluation of each evaluation-context stack that one
@@ -252,7 +269,7 @@ export function beginAsyncEvaluation<T>(
     _evalContextStack: T[];
     _evaluationDepth: number;
     _deadlineFrame?: DeadlineFrame | undefined;
-  },
+  } & Parameters<typeof captureEpsilRun>[0],
   stack: T[] | undefined
 ): { stack: T[]; evaluation: AsyncEvaluation } {
   const source = stack ?? engine._evalContextStack;
@@ -282,6 +299,18 @@ export function beginAsyncEvaluation<T>(
     delegated: 0,
   };
   if (deadlineFrame !== undefined) evaluation.deadlineFrame = deadlineFrame;
+  // The Epsil run of the evaluation whose stack this copies, when the
+  // caller gave that stack (a part of the evaluation) or when that run is
+  // the one on the engine; or else the run in progress on the engine, if
+  // any: a run that a host handler started in a part of another run has
+  // its own state.
+  const enclosing = asyncEvaluations.get(source);
+  const epsilRun =
+    enclosing !== undefined &&
+    (stack !== undefined || isEpsilRunOn(enclosing.epsilRun, engine))
+      ? enclosing.epsilRun
+      : captureEpsilRun(engine);
+  if (epsilRun !== undefined) evaluation.epsilRun = epsilRun;
   asyncEvaluations.set(own, evaluation);
   return { stack: own, evaluation };
 }
@@ -311,6 +340,9 @@ export function beginAsyncStatement<T>(stack: ReadonlyArray<T>): T[] {
     evaluation.operation = enclosing.operation;
     if (enclosing.programStatement) evaluation.programStatement = true;
   }
+  // And the Epsil run of the program.
+  if (enclosing?.epsilRun !== undefined)
+    evaluation.epsilRun = enclosing.epsilRun;
   asyncEvaluations.set(own, evaluation);
   return own;
 }

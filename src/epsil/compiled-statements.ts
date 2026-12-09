@@ -16,6 +16,10 @@ import {
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import { isBindingStatement } from '../compute-engine/function-utils.js';
 import { forgetConstantDeclaration } from '../compute-engine/boxed-expression/parameter-defaults.js';
+import {
+  readEpsilRun,
+  withEpsilRun,
+} from '../compute-engine/epsil-run-fields.js';
 
 /**
  * The `compile` and `compile-only` modes of `executeEpsil()` and
@@ -570,20 +574,24 @@ export class CompiledStatementRunner implements EpsilStatementRunner {
     signal: AbortSignal | undefined
   ): Promise<Expression> {
     if (!this.isStatement(statement, i)) return evaluate();
-    // The deadline frame of the statement, which the caller put on the
-    // engine. After a wait, the frame on the engine is the frame outside the
-    // run: each synchronous part after a wait (the compilation, the run of
-    // the code, which reads the deadline when it starts) runs with this one.
+    // The deadline frame of the statement and the state of the run, which
+    // the caller put on the engine. After a wait, the engine holds the
+    // frame and the state outside the run (`epsil-run-fields.ts`): each
+    // synchronous part after a wait (the compilation, the run of the code,
+    // which reads the deadline when it starts, the binding of the values)
+    // runs with these.
     const frame = this.ce._deadlineFrame;
-    const inFrame = <T>(fn: () => T): T => {
-      const outside = this.ce._deadlineFrame;
-      this.ce._deadlineFrame = frame;
-      try {
-        return fn();
-      } finally {
-        this.ce._deadlineFrame = outside;
-      }
-    };
+    const run = readEpsilRun(this.ce);
+    const inFrame = <T>(fn: () => T): T =>
+      withEpsilRun(this.ce, run, () => {
+        const outside = this.ce._deadlineFrame;
+        this.ce._deadlineFrame = frame;
+        try {
+          return fn();
+        } finally {
+          this.ce._deadlineFrame = outside;
+        }
+      });
     const steps = this.statementSteps(statement, i);
     let step = steps.next();
     while (!step.done) {

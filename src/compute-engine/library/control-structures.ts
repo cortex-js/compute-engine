@@ -499,8 +499,12 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
         true
       );
     } finally {
-      ce._epsilBatchId = saved;
+      // After the `await`, in the context of this evaluation: when it is
+      // the evaluation of an Epsil run, its batch id is a field of the run
+      // (`AsyncEvaluation.epsilRun`), which other work on the engine does
+      // not see.
       ce.withEvaluationContext(options, () => {
+        ce._epsilBatchId = saved;
         ce._deadlineFrame = frame;
         settleImportViews(ce.context.lexicalScope);
       });

@@ -410,17 +410,21 @@ describe('the option resolveImport', () => {
     expect(ce.importResolver).toBe(outer);
   });
 
-  test('a debug run of executeEpsilAsync keeps the resolver while it pauses', async () => {
+  test('a debug run of executeEpsilAsync keeps the resolver in the context of a paused statement', async () => {
     ce.importResolver = outer;
     const resolveImport = resolverOf(CELL_A, cellA);
     const seen: unknown[] = [];
+    const outside: unknown[] = [];
     const result = await ce._inScope(cell(), () =>
       executeEpsilAsync(ce, 'import scale\nlet y = scale(2)\ny + 1', {
         resolveImport,
         debug: {
-          beforeStatement: async () => {
+          beforeStatement: async (at) => {
             await Promise.resolve();
-            seen.push(ce.importResolver);
+            // During the pause, the engine holds the resolver outside the
+            // run; the context of the statement has the run's resolver.
+            outside.push(ce.importResolver);
+            seen.push(at.inScope(() => ce.importResolver));
           },
         },
       })
@@ -428,6 +432,7 @@ describe('the option resolveImport', () => {
     expect(result.value.json).toEqual(5);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((r) => r === resolveImport)).toBe(true);
+    expect(outside.every((r) => r === outer)).toBe(true);
     expect(ce.importResolver).toBe(outer);
   });
 

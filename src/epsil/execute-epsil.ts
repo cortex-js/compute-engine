@@ -50,6 +50,12 @@ import {
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
 import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
 import { enterContainedRun } from '../compute-engine/contained-writes.js';
+import {
+  endEpsilRun,
+  readEpsilRun,
+  writeEpsilRun,
+  newEpsilRunToken,
+} from '../compute-engine/epsil-run-fields.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
 import { protocolExtendsConflicts } from '../compute-engine/engine-protocols.js';
@@ -192,9 +198,9 @@ export interface ExecuteEpsilOptions {
    * runtime error. A name that the run declares (`let x = 1`) is a binding
    * of the scope of the run: it shadows a name of an outer scope, and the
    * run writes it. An array or an object that the run makes is writable.
-   * As for every run of `executeEpsilAsync()`, run no other evaluation on
-   * the engine until the run ends: a write of the host while the run waits
-   * is refused too.
+   * The seals are on the engine only while a part of the run executes: on
+   * `executeEpsilAsync()`, a write that other work makes while the run waits
+   * is not refused.
    *
    * Only the `interpret` mode keeps the writes: the option with the
    * `compile` or `compile-only` mode throws an `Error`, because compiled
@@ -707,22 +713,24 @@ export function executeEpsil(
  * this function returns its promise: the deadline frame is read when the
  * call starts and put back in place for each part of the run.
  *
- * Between two statements, the run waits for the statement's evaluation. The
- * engine fields that the run sets (the batch id, the nested-statement hook,
- * the declaration-route marker) stay in place while it waits, because the
- * asynchronous parts of the statement read them after their own waits (a
- * nested statement of a block reports its error through the hook). The
- * deadline frame is the exception: the frame of the host's span is put back
- * only for the parts of the run, since other work on the engine during the
- * wait must not see a span that has closed (the evaluation of the statement
- * keeps the frame it read when it started).
+ * Between two statements, the run waits for the statement's evaluation,
+ * and other work can run on the engine meanwhile: an evaluation, a
+ * declaration, a second program. The state of the run (the batch, the
+ * hooks of its statements, the debug hooks, the import resolver, the seals
+ * of `containWrites`, the deadline frame) is on the engine only during the
+ * parts of the run: while it waits, the engine holds the state outside the
+ * run, and the evaluation of the statement puts the state of the run back
+ * in place for each of its own parts (`AsyncEvaluation.epsilRun`,
+ * `compute-engine/epsil-run-fields.ts`). So a declaration made by other
+ * work is not a statement of this program, an error of that work is not
+ * reported in its diagnostics, and a statement of that work does not call
+ * its debug hooks.
  *
- * So, until the promise settles, run no other evaluation or declaration on
- * this engine, and no second program: that work would see the fields of
- * this run (a declaration would be stamped as a statement of this program,
- * the error of a nested statement would be reported in its diagnostics),
- * and it would share the engine's current scope, in which the program runs
- * as on the synchronous route.
+ * Two things are shared with that work. The program runs in the engine's
+ * current scope, as on the synchronous route: a name that it defines is
+ * seen by that work as soon as it is defined. And the allocation budget of
+ * the run (`allocationLimit`) also counts the collections that work makes
+ * when it has no allocation budget of its own (`_asyncAllocationFrames`).
  */
 export async function executeEpsilAsync(
   ce: ComputeEngine,
@@ -776,10 +784,15 @@ export async function executeEpsilAsync(
   );
   const inProgram = <T>(fn: () => T): T =>
     ce._boxingState.withOperation(program, fn);
-  // The debug hooks are installed for the whole run, waits included, and the
-  // hooks of an enclosing run are put back when it ends.
-  const enclosingDebugHooks = ce._epsilDebugHooks;
-  const enclosingDebugRun = ce._epsilDebugRun;
+  // The state of the engine outside the run (`epsil-run-fields.ts`): when
+  // the call starts, then when the run resumes after each wait. The fields
+  // that the run sets (its debug hooks, and those that `executeEpsilRun()`
+  // sets) are on the engine during the parts of the run only.
+  let outsideRun = readEpsilRun(ce);
+  // The token of the run, which the evaluations it starts carry: it is
+  // marked as ended when the run ends (`endEpsilRun()`).
+  const token = newEpsilRunToken();
+  ce._epsilRunToken = token;
   if (options?.debug !== undefined) {
     ce._epsilDebugHooks = options.debug;
     ce._epsilDebugRun = debugRun;
@@ -821,6 +834,8 @@ export async function executeEpsilAsync(
         continue;
       }
       ce._deadlineFrame = outsideFrame;
+      const runFields = readEpsilRun(ce);
+      writeEpsilRun(ce, outsideRun);
       let value: Expression | undefined;
       let failure: { error: unknown } | undefined;
       try {
@@ -830,6 +845,8 @@ export async function executeEpsilAsync(
       }
       outsideFrame = ce._deadlineFrame;
       ce._deadlineFrame = runFrame;
+      outsideRun = readEpsilRun(ce);
+      writeEpsilRun(ce, runFields);
       if (signal?.aborted) {
         // The `finally` blocks of the run restore what it changed.
         inProgram(() => steps.return(undefined as never));
@@ -851,8 +868,11 @@ export async function executeEpsilAsync(
       if (at >= 0) frames.splice(at, 1);
     }
     ce._deadlineFrame = outsideFrame;
-    ce._epsilDebugHooks = enclosingDebugHooks;
-    ce._epsilDebugRun = enclosingDebugRun;
+    // The run has ended (`executeEpsilRun()` has restored what it set): the
+    // state outside the run is put back, with the changes that other work
+    // made during the waits.
+    writeEpsilRun(ce, outsideRun);
+    endEpsilRun(token);
   }
 }
 
@@ -906,9 +926,9 @@ export interface ApplyEpsilAsyncOptions {
  * The promise rejects when the `signal` is aborted (a `CancellationError`),
  * and when a debug hook throws (its error).
  *
- * Until the promise settles, run no other evaluation on this engine: a
- * statement of that evaluation calls the debug hooks too
- * (`EpsilDebugHooks`).
+ * Other work can run on the engine while the application waits, as during
+ * a wait of `executeEpsilAsync()`: a statement of that work does not call
+ * the debug hooks.
  */
 export async function applyEpsilAsync(
   ce: ComputeEngine,
@@ -937,8 +957,11 @@ export async function applyEpsilAsync(
           };
         })();
   const runFrame = debugRun?.frame ?? hostFrame;
-  const enclosingDebugHooks = ce._epsilDebugHooks;
-  const enclosingDebugRun = ce._epsilDebugRun;
+  // The state outside the application, as in `executeEpsilAsync()`: the
+  // debug hooks are on the engine during the parts of the application only.
+  let outsideRun = readEpsilRun(ce);
+  const token = newEpsilRunToken();
+  ce._epsilRunToken = token;
   if (options?.debug !== undefined) {
     ce._epsilDebugHooks = options.debug;
     ce._epsilDebugRun = debugRun;
@@ -963,6 +986,8 @@ export async function applyEpsilAsync(
       failure = { error: e };
     }
     ce._deadlineFrame = outsideFrame;
+    const runFields = readEpsilRun(ce);
+    writeEpsilRun(ce, outsideRun);
     let value: Expression | undefined;
     if (pending !== undefined) {
       try {
@@ -972,6 +997,8 @@ export async function applyEpsilAsync(
       }
     }
     outsideFrame = ce._deadlineFrame;
+    outsideRun = readEpsilRun(ce);
+    writeEpsilRun(ce, runFields);
     if (signal?.aborted)
       throw failure?.error instanceof CancellationError
         ? failure.error
@@ -990,8 +1017,8 @@ export async function applyEpsilAsync(
     };
   } finally {
     ce._deadlineFrame = outsideFrame;
-    ce._epsilDebugHooks = enclosingDebugHooks;
-    ce._epsilDebugRun = enclosingDebugRun;
+    writeEpsilRun(ce, outsideRun);
+    endEpsilRun(token);
   }
 }
 
