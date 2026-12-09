@@ -82,7 +82,7 @@
  *
  * Output, in `--out <dir>`: for each item, `<id>.jsonl` (the session's
  * stream-json output), `<id>.err`, and `<id>.report.md` (the session's last
- * message), where a run of the full suite has the id `suite-<n>`; and
+ * message that has a `Result:` line, else its last message), where a run of the full suite has the id `suite-<n>`; and
  * `summary.md`, one line per item and per run of the suite, written as they
  * end.
  *
@@ -594,17 +594,24 @@ function writeStatus(finished = null) {
   }
 }
 
-/** The session's last message and its cost, from the stream-json output. */
+/** The session's last result event (its cost and error state), from the
+ *  stream-json output, with `report`: the text of the last result that has
+ *  a `Result:` line. A session can print a later result after its report (a
+ *  scheduled wake-up that finds nothing to do), and that text is not the
+ *  report. */
 function finalResult(jsonlFile) {
   let result;
+  let report;
   for (const line of readFileSync(jsonlFile, 'utf8').split('\n')) {
     if (!line.startsWith('{')) continue;
     try {
       const event = JSON.parse(line);
-      if (event.type === 'result') result = event;
+      if (event.type !== 'result') continue;
+      result = event;
+      if (/^Result:/m.test(String(event.result ?? ''))) report = event.result;
     } catch {}
   }
-  return result;
+  return result && { ...result, report };
 }
 
 /** The text of a usage limit when the session ended on one ("You've hit
@@ -710,7 +717,7 @@ function launch(entry) {
     try {
       result = finalResult(jsonl);
     } catch {}
-    const text = result?.result ?? '(no result message)';
+    const text = result?.report ?? result?.result ?? '(no result message)';
     writeFileSync(join(values.out, `${item.id}.report.md`), text + '\n');
     const limit = usageLimit(result);
     if (limit !== undefined && limitReached === undefined) {
