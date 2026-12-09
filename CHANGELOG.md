@@ -272,6 +272,13 @@
 
 ### Resolved Issues
 
+- **`evaluate({ materialization: true })` lists the lazy result of a call to
+  a user function with a declared signature** (CE-2618). With `g` declared
+  `(integer) -> list<number>` and assigned `k ↦ Map([1, 2], y ↦ y + k)`,
+  `g(10)` gave the `Map` view, while the same call of an undeclared function,
+  and `evaluateAsync({ materialization: true })`, gave the list `[11, 12]`.
+  Now the call gives the list `[11, 12]` on each route.
+
 - **`simplify()` of a divergent geometric series with no limit stays as it
   is** (CE-142). `\sum_{k=0}^{\infty} (-2)^k` simplified to `ComplexInfinity`
   and `\sum_{k=1}^{\infty} (-1)^k` to `NaN`, although the partial sums are

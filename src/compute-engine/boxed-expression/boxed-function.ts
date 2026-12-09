@@ -19684,13 +19684,18 @@ function applyFunctionLiteral(
   const value = calleeValue(expr, def);
   // The common case applies the literal directly: a recursion adds no stack
   // frame for the check.
-  if (!capturedCheckApplies(def, value))
-    return applyFunctionLiteralWith(expr, def, options, value) as Expression;
-  return checkedLiteralCall(
-    expr,
-    value!,
-    () => applyFunctionLiteralWith(expr, def, options, value) as Expression
-  );
+  const result = !capturedCheckApplies(def, value)
+    ? (applyFunctionLiteralWith(expr, def, options, value) as Expression)
+    : checkedLiteralCall(
+        expr,
+        value!,
+        () => applyFunctionLiteralWith(expr, def, options, value) as Expression
+      );
+  // The body runs its statements with no `materialization` option, so a
+  // lazy collection that the call answers is materialized as asked here, as
+  // the result of a handler is (step 6b of `evaluate`) and as
+  // `applyFunctionLiteralAsync` does.
+  return materializeLazyResult(result, options);
 }
 
 /** True when a call of the function literal `value`, held by the value
