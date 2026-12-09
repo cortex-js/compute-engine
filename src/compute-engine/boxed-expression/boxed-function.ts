@@ -1,4 +1,5 @@
 import { typeWithFacts } from './constraint-subject.js';
+import { valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
@@ -19761,7 +19762,8 @@ function applyFunctionLiteralWith(
   if (
     value === undefined &&
     def._requiresInitialization &&
-    def.storedValue === undefined
+    def.storedValue === undefined &&
+    !valueIsHidden(def)
   ) {
     const binding = callableBindingInContext(expr.engine, expr.operator, {
       value: def,

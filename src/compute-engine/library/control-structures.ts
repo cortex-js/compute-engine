@@ -5708,9 +5708,7 @@ function canonicalSequence(
       const declared =
         declaration === undefined ? undefined : typedStatement(declaration);
       hoisted.value._requiresInitialization =
-        isFunction(declared, 'Declare') &&
-        !declareHasValue(declared.ops) &&
-        !functions.has(name);
+        isFunction(declared, 'Declare') && !functions.has(name);
       markDeclaredLocal(hoisted.value);
       if (singleFunctionLocals.has(name) && !declaredConstants.has(name))
         markSingleFunctionLocal(hoisted.value);

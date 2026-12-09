@@ -146,11 +146,7 @@ describe('bindImport(): a view of a definition of another scope', () => {
 
   test.each([
     ['DefineFunction', ['DefineFunction', 'scale', fn(0, 'x')], 'scale'],
-    [
-      'DefineFunction of a variable',
-      ['DefineFunction', 'v', fn(0, 'x')],
-      'v',
-    ],
+    ['DefineFunction of a variable', ['DefineFunction', 'v', fn(0, 'x')], 'v'],
     ['Declare', ['Declare', 'threshold', variable(9)], 'threshold'],
   ])(
     'a declaration (%s) through a view is refused outside a Program, and replaces the view at the top level of a Program',
@@ -224,7 +220,10 @@ describe('bindImport(): a view of a definition of another scope', () => {
     ce.bindImport('v', { scope: owner }, importer);
     ce.bindImport('scale', { scope: owner }, importer);
     run(owner, ['Program', ['Assign', 'v', 8]]);
-    run(owner, ['Program', ['DefineFunction', 'scale', fn(['Add', 'x', 1], 'x')]]);
+    run(owner, [
+      'Program',
+      ['DefineFunction', 'scale', fn(['Add', 'x', 1], 'x')],
+    ]);
     expect(run(importer, ['List', 'v', ['scale', 3]])).toEqual(['List', 8, 4]);
   });
 
@@ -422,9 +421,7 @@ describe('Program: Import', () => {
     expect(requests).toEqual([
       { specifier: 'logo', name: 'default', whole: true },
     ]);
-    expect(importer.bindings.get('logo')).toBe(
-      owner.bindings.get('threshold')
-    );
+    expect(importer.bindings.get('logo')).toBe(owner.bindings.get('threshold'));
     // An unresolved whole-source import adds the marker `whole`.
     ce.importResolver = () => undefined;
     expect(
@@ -439,18 +436,14 @@ describe('Program: Import', () => {
         'Program',
         ['Import', "'logo'", ['Tuple', 'other', 'logo', 'Whole']],
       ])
-    ).toEqual(
-      error('unexpected-argument', '("other", "logo", "Whole")')
-    );
+    ).toEqual(error('unexpected-argument', '("other", "logo", "Whole")'));
     // The item needs a specifier, and is not an export item.
     expect(
       run(ce.createScope({}), [
         'Program',
         ['Import', 'Nothing', ['Tuple', 'default', 'logo', 'Whole']],
       ])
-    ).toEqual(
-      error('unexpected-argument', '("default", "logo", "Whole")')
-    );
+    ).toEqual(error('unexpected-argument', '("default", "logo", "Whole")'));
   });
 
   test('a resolver answer that names another source name', () => {
@@ -499,11 +492,7 @@ describe('Program: Import', () => {
     expect(importer.bindings.has('threshold')).toBe(false);
     // A later program in the scope declares these names freely.
     expect(
-      run(importer, [
-        'Program',
-        ['Declare', 'v', constant(3)],
-        ['Add', 'v', 1],
-      ])
+      run(importer, ['Program', ['Declare', 'v', constant(3)], ['Add', 'v', 1]])
     ).toEqual(4);
   });
 
@@ -587,7 +576,11 @@ describe('Program: Import', () => {
     ce.importResolver = () => ({ scope: owner });
     const importer = ce.createScope({});
     expect(
-      run(importer, ['Program', ['Import', 'Nothing', 'threshold'], 'threshold'])
+      run(importer, [
+        'Program',
+        ['Import', 'Nothing', 'threshold'],
+        'threshold',
+      ])
     ).toEqual(5);
     expect(
       run(importer, [
@@ -986,7 +979,8 @@ describe('Program: Export', () => {
         ['Assign', 'v', 2],
       ])
     ).toEqual(error('invalid-export', 'v'));
-    expect(run(scope, 'v')).toEqual('v');
+    // The declaration did not run: `v` has no value.
+    expect(run(scope, 'v')).toEqual(error('read-before-initialization', 'v'));
   });
 
   test('an export of an unknown name is invalid', () => {

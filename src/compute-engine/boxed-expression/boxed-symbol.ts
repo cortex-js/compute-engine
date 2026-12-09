@@ -1,6 +1,7 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
+import { valueIsHidden } from './hidden-values.js';
 import { isBeingDefined } from './declared-parameter-result.js';
 import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -2884,6 +2885,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   private _uninitializedRead(): Expression | undefined {
     const def = this.valueDefinition;
     if (!def?._requiresInitialization) return undefined;
+    // A value shield (`HoldValues`) hides the value: the read is a symbol.
+    if (valueIsHidden(def)) return undefined;
     const binding = this._contextBinding();
     if (
       !binding ||

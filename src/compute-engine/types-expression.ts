@@ -236,8 +236,7 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
   /** See `types-definitions.ts`. @internal */
   _widenedDictionaryContract?: boolean;
 
-  /** The source declaration reserves a slot without an initial value.
-   * @internal */
+  /** See `types-definitions.ts`. @internal */
   _requiresInitialization?: boolean;
   /** See `types-definitions.ts`. @internal */
   _mappedNumberInitializer?: Expression;

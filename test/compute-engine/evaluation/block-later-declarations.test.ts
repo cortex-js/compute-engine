@@ -83,9 +83,16 @@ describe('A PROGRAM READ AS ONE BLOCK: A LIBRARY CONSTANT DECLARED LATER', () =>
     const source = 'let a = i^2\nlet i = 2\n[a, i^2]';
     const result = bothRoutes(source);
     expect(JSON.stringify(result.block)).toContain('read-before-declaration');
-    expect(result.epsil).toEqual(['List', 'a', 4]);
+    // The refused declaration gives `a` no value.
+    expect(result.epsil).toEqual([
+      'List',
+      ['Error', ['ErrorCode', "'read-before-initialization'", "'a'"]],
+      4,
+    ]);
     expect(executeEpsil(new ComputeEngine(), source).diagnostics).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'read-before-declaration' })])
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'read-before-declaration' }),
+      ])
     );
   });
 

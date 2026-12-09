@@ -324,6 +324,10 @@ Program and Block declarations may reserve uninitialized slots (accepted
 uses an initializer or a unique later straight-line initialization before any use.
 It does not search branches, loops or calls. Reading an uninitialized slot gives
 `read-before-initialization` at runtime; there is no symbolic read of that slot.
+A slot declared with an initializer is uninitialized until its `Declare` runs,
+so a function called before it that reads the slot gives the same error
+(`Block(Declare(a, "unknown", g()), Declare(c, "unknown", 2))` with `g` reading
+`c`).
 Compilation conservatively declines source declarations without an initializer,
 except signatures paired with their function definitions. Standalone `Declare`
 outside these sequences retains `declaration-without-value`.

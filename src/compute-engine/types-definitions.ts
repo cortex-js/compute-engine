@@ -2734,7 +2734,9 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * @internal */
   _widenedDictionaryContract?: boolean;
 
-  /** The source declaration reserves a slot without an initial value.
+  /** A `Declare` statement of a block or a program declares this local: a
+   * read before a value is stored (before the `Declare` runs, or before
+   * the first assignment when it has no value) is an error.
    * @internal */
   _requiresInitialization?: boolean;
 

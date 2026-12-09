@@ -457,6 +457,7 @@ import {
 import { splitGraphemeClusters } from '../../common/grapheme-splitter.js';
 import { splitByPattern, replaceByPattern } from './regexp.js';
 import {
+  _BoxedValueDefinition,
   inferTypeFromValue,
   initializeLocalContract,
   widenLocalType,
@@ -878,17 +879,28 @@ function readsListParameter(ce: ComputeEngine, x: Expression): boolean {
   return false;
 }
 
+/** Whether the symbol `name` is in `expr` outside every `Function`
+ * literal of `expr`. */
+function readsOutsideFunctionLiterals(expr: Expression, name: string): boolean {
+  if (sym(expr) === name) return true;
+  if (!isFunction(expr) || expr.operator === 'Function') return false;
+  if (expr.operator === name) return true;
+  return expr.ops.some((op) => readsOutsideFunctionLiterals(op, name));
+}
+
 /**
  * `build()` run in a scope that binds each name that the `Declare` target
  * `target` declares to its binding in the scopes that enclose the current
  * one, when the current scope holds a local of that name (the local that the
  * block hoisted for the declaration, `canonicalBlock()`,
- * `library/control-structures.ts`). The initial value of a declaration is
- * boxed with it, so that it reads the name of the enclosing scope.
+ * `library/control-structures.ts`). The initial value of a declaration,
+ * `initializer`, is boxed with it, so that it reads the name of the
+ * enclosing scope.
  */
 function withOuterNames<T>(
   ce: ComputeEngine,
   target: Expression,
+  initializer: Expression,
   build: () => T
 ): T {
   const scope = ce.context.lexicalScope;
@@ -925,6 +937,21 @@ function withOuterNames<T>(
     }
     const outerDef = found ?? parameter?.def;
     if (outerDef !== undefined) outer.set(name, outerDef);
+    // With no binding of the name around the declaration, an initializer
+    // that names it outside its function literals reads a new binding with
+    // no value, not the local: the local has no value until the declaration
+    // runs (`_requiresInitialization`), and `do { let t = t + 1; t }` gives
+    // `t + 1`. When the name is only in a function literal
+    // (`let fs = [(n) => fs[1](n)]`), there is no frame, and the literal
+    // reads the local when it is called. A literal called by the
+    // initializer itself then reads a local with no value.
+    else if (readsOutsideFunctionLiterals(initializer, name))
+      outer.set(name, {
+        value: new _BoxedValueDefinition(ce, name, {
+          type: 'unknown',
+          inferred: true,
+        }),
+      });
   }
   if (outer.size === 0) return build();
   // The names are shadowed in the block (`canonicalBlock()`): a frame of the
@@ -9404,7 +9431,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isFunction(args.length >= 3 ? args[2] : undefined, 'Function') ||
           isFunction(rawDeclaredValue(args), 'Function')
             ? value.canonical
-            : withOuterNames(ce, symbolExpr, () => value.canonical);
+            : withOuterNames(ce, symbolExpr, value, () => value.canonical);
 
         if (args.length === 2) {
           // The second operand is either a type (kept raw, so that a

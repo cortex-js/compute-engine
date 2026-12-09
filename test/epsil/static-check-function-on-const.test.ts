@@ -11,8 +11,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 //
 
 // The description names the redeclared name: its wording is not the subject.
-const DESCRIPTION = (name: string) =>
-  expect.stringContaining(`\`${name}\``);
+const DESCRIPTION = (name: string) => expect.stringContaining(`\`${name}\``);
 
 function check(source: string) {
   return checkSource(source).diagnostics.map((d) => ({
@@ -37,9 +36,7 @@ describe('EPSIL CHECK: A FUNCTION STATEMENT ON A CONST BINDING', () => {
           'variable-redeclaration',
         ],
         at: 'function c(x) { x }',
-        notes: [
-          { message: 'first declared here', at: 'const c = 1' },
-        ],
+        notes: [{ message: 'first declared here', at: 'const c = 1' }],
       },
     ]);
   });
@@ -103,7 +100,11 @@ describe('EPSIL CHECK: A REFUSED FIRST DECLARATION', () => {
     expect(check(source).map((d) => d.message[3])).toEqual(expectedCodes);
     const result = executeEpsil(new ComputeEngine(), source);
     expect(result.diagnostics.map((d) => d.message[3])).toEqual(expectedCodes);
-    // Neither the invalid initializer nor the refused function installs a value.
-    expect(result.value.json).toEqual(['c', 2]);
+    // Neither the invalid initializer nor the refused function installs a
+    // value, so the call reads a variable that has none.
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'read-before-initialization'", "'c'"],
+    ]);
   });
 });

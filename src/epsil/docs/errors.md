@@ -344,6 +344,8 @@ A `let` in a NESTED block is not a re-declaration: `for k in xs { if c { let k =
 
 A variable that a `let` declares without a value was read before an assignment gave it a value. A `let` with no value is valid: `let x: integer` declares `x`, and `x` gets its value when the first assignment to it runs, as in `let x; x = 1; x`. The error comes when the read runs, not before.
 
+A `let` or a `const` with a value gives the variable its value only when its statement runs. A function that reads the variable and is called before that statement gives this error: in `let a = g(); let c = 2; function g() { c^2 }`, the call `g()` reads `c` before `let c = 2` runs. Move the call after the declaration, or the declaration before the call.
+
 An assignment in a branch or in a loop body gives the value only when it runs: `let a: integer; if c { a = 1 }; a` gives `1` when `c` is true, and this error when `c` is false. A function declared by its type has no value either until a `function` statement of the same name defines it, or an assignment gives it a function: `let f: (integer) -> integer; f(2)` is this error, and `let f: (integer) -> integer; f = (x) => x + 1; f(2)` gives `3`.
 
 Give the variable its value in the declaration, `let x: integer = 0`, or by an assignment that runs on every path before the read: `let t = 0; if c { t = 1 }; t`.
@@ -352,7 +354,7 @@ Give the variable its value in the declaration, `let x: integer = 0`, or by an a
 
 A statement of a program or block uses a variable before the statement that declares it. A variable is declared by a `let` or a `const`. This includes a variable initialized with a function: `let a = h(1); let h = (x) => x + 1; a` uses `h` too early. A top-level `function` statement is different: it is prepared before the other statements and can be called above its definition. In `do { let a = k; let k = 2; a }` the first statement reads `k`, which the block declares only in the next statement. In `do { k = 5; let k = 2 }` the first statement assigns it.
 
-The error is found before the program runs. Move the declaration before the first use, or give the local another name. The initializer of a `let` is not such a use: `let t = t * 2` in a nested block reads the OUTER `t`. A use in a function literal is not such a use either, because it runs when the function is called: a function can read a variable that a later statement of the program or block declares.
+The error is found before the program runs. Move the declaration before the first use, or give the local another name. The initializer of a `let` is not such a use: `let t = t * 2` in a nested block reads the OUTER `t`. A use in a function literal is not such a use either, because it runs when the function is called: a function can read a variable that a later statement of the program or block declares. A call of that function before the declaration runs is the run-time error `read-before-initialization`.
 
 ## `declaration-without-value`
 

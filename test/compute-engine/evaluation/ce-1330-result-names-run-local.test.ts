@@ -22,11 +22,6 @@ describe('a local named by the result of a call or a block', () => {
       'If(0 < t, {26}, {0})',
     ],
     [
-      'the branch is read after the condition gets a value',
-      'function f(a) { let k = a^2; if t > 0 { k + 1 } else { 0 } }\nlet r = f(5)\nlet t = 1\nr',
-      '26',
-    ],
-    [
       'a local of a call, in a sum with a free bound',
       'function g(a) { let k = a^2; sum(k * i * t, i, 1, m) }\ng(5)',
       'sum_(i=1)^(m)(25i * t)',
@@ -46,13 +41,29 @@ describe('a local named by the result of a call or a block', () => {
       'do { let k = 25; do { let j = k; if t > 0 { j + k } else { 0 } } }',
       'If(0 < t, {50}, {0})',
     ],
+  ])('%s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The host gives `t` a value after the run: a `let t` after the call would
+  // make the read of `t` in the call `read-before-initialization` (CE-1007).
+  test.each([
+    [
+      'the branch is read after the condition gets a value',
+      'function f(a) { let k = a^2; if t > 0 { k + 1 } else { 0 } }\nf(5)',
+      '26',
+    ],
     [
       'a global of the same name is not read',
-      'let k = 100\nfunction f(a) { let k = a; if t > 0 { k + 1 } else { 0 } }\nlet r = f(2)\nlet t = 1\nr',
+      'let k = 100\nfunction f(a) { let k = a; if t > 0 { k + 1 } else { 0 } }\nf(2)',
       '3',
     ],
   ])('%s', (_, src, expected) => {
-    expect(run(src)).toBe(expected);
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, src);
+    expect(result.diagnostics).toEqual([]);
+    ce.assign('t', 1);
+    expect(result.value.evaluate().toString()).toBe(expected);
   });
 
   test('a function value keeps its local, and applied reads its value', () => {

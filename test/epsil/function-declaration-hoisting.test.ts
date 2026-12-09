@@ -1,8 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
-import {
-  executeEpsil,
-  executeEpsilAsync,
-} from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { operands } from '../../src/math-json/utils';
 import { isString } from '../../src/compute-engine/boxed-expression/type-guards';
@@ -49,7 +46,9 @@ function epsil(source: string): { value: unknown; diagnostics: string[] } {
  * engine. */
 function block(source: string): unknown {
   const ce = new ComputeEngine();
-  return plain(ce.box(['Block', ...operands(parseEpsil(source)[0])] as never).evaluate());
+  return plain(
+    ce.box(['Block', ...operands(parseEpsil(source)[0])] as never).evaluate()
+  );
 }
 
 /** The codes of the static errors of `source` boxed as one block. In a
@@ -58,9 +57,27 @@ function block(source: string): unknown {
  * the same name is a second declaration. */
 function blockErrors(source: string): string[] {
   const json = JSON.stringify(
-    new ComputeEngine().box(['Block', ...operands(parseEpsil(source)[0])] as never).json
+    new ComputeEngine().box([
+      'Block',
+      ...operands(parseEpsil(source)[0]),
+    ] as never).json
   );
   return [...json.matchAll(/"ErrorCode","'([a-z-]+)'"/g)].map((m) => m[1]);
+}
+
+/** The error of a read of `name` before its variable has a value, as
+ * `plain()` gives it. */
+function readBeforeInitialization(name: string, ...frames: string[]): unknown {
+  const error: unknown[] = [
+    'Error',
+    ['ErrorCode', "'read-before-initialization'", `'${name}'`],
+  ];
+  if (frames.length > 0)
+    error.push([
+      'ErrorTrace',
+      ...frames.map((operator) => ['ErrorFrame', `'${operator}'`, 1]),
+    ]);
+  return error;
 }
 
 const SCOPE_ERROR =
@@ -136,12 +153,15 @@ describe('THE DECLARED SIGNATURE IS KEPT', () => {
   });
 
   test('the paired signature applies before executable statements', () => {
-    const src = 'let a = String(g(1.5))\nlet g: (integer) -> integer\nfunction g(k) { 2 * k }\na';
+    const src =
+      'let a = String(g(1.5))\nlet g: (integer) -> integer\nfunction g(k) { 2 * k }\na';
     const result = epsil(src);
     // One diagnostic: the run does not report the error of the static check
     // a second time.
     expect(result.diagnostics).toHaveLength(1);
-    expect(result.diagnostics.every((d) => d.includes('incompatible-type'))).toBe(true);
+    expect(
+      result.diagnostics.every((d) => d.includes('incompatible-type'))
+    ).toBe(true);
     expect(JSON.stringify(result.value)).toContain('incompatible-type');
     expect(blockErrors(src)).toContain('variable-redeclaration');
   });
@@ -222,12 +242,15 @@ describe('THE BINDINGS OF EARLIER STATEMENTS ARE KEPT', () => {
       'function f() { t = 1; t }\nlet b = String(t)\nlet a = String(g())\nlet t = 0\nfunction g() { 5 }\n[f(), t, b]';
     const { diagnostics } = epsil(read);
     expect(diagnostics.some((d) => d.includes(SCOPE_ERROR))).toBe(true);
-    expect(diagnostics.some((d) => d.includes('read-before-declaration'))).toBe(true);
+    expect(diagnostics.some((d) => d.includes('read-before-declaration'))).toBe(
+      true
+    );
     expect(JSON.stringify(block(read))).toContain('read-before-declaration');
   });
 
   test('a scope function can write a declaration textually below it', () => {
-    const src = 'function f() scope { t = 1; t }\nlet a = String(g())\nlet t = 0\nfunction g() { 5 }\n[f(), t]';
+    const src =
+      'function f() scope { t = 1; t }\nlet a = String(g())\nlet t = 0\nfunction g() { 5 }\n[f(), t]';
     expect(epsil(src)).toEqual({ value: [1, 1], diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
     const late = 'function g(k) scope { t = k + 1; t }\nlet t = 0\n[g(1), t]';
@@ -269,9 +292,10 @@ describe('A LIBRARY CONSTANT AND A VARIABLE OF THE SAME NAME', () => {
   });
 
   test('a direct read before the let is a use before the declaration', () => {
+    // The refused declaration gives `a` no value.
     const src = 'let a = i^2\nlet i = 2\nfunction g() { i^2 }\n[a, i^2, g()]';
     const result = epsil(src);
-    expect(result.value).toEqual(['a', 4, 4]);
+    expect(result.value).toEqual([readBeforeInitialization('a'), 4, 4]);
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]).toContain('read-before-declaration');
     expect(JSON.stringify(block(src))).toContain('read-before-declaration');
@@ -287,16 +311,22 @@ describe('A LIBRARY CONSTANT AND A VARIABLE OF THE SAME NAME', () => {
   // the preparation declare `i` for the body and then remove that binding
   // again, so that a statement before the `let` reads the constant.
   test('a function does not restore a library constant hidden by a Program let', () => {
-    const src = 'let a = i^2\nlet i = 2\nlet b = g()\nfunction g() { i^2 }\n[a, b, g()]';
+    const src =
+      'let a = i^2\nlet i = 2\nlet b = g()\nfunction g() { i^2 }\n[a, b, g()]';
     const result = epsil(src);
-    expect(result.value).toEqual(['a', 4, 4]);
+    expect(result.value).toEqual([readBeforeInitialization('a'), 4, 4]);
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]).toContain('read-before-declaration');
   });
 
-  test('a call before the `let` of a constant reads the constant', () => {
+  test('a call before the `let` reads a variable that has no value', () => {
+    // CE-1007. Before: `[4, 4]`, the body read `i` as a symbol and the last
+    // statement read it again after the `let`; with `String(g())`, `"-1"`.
     const src = 'let a = g()\nlet i = 2\nfunction g() { i^2 }\n[a, g()]';
-    expect(epsil(src)).toEqual({ value: [4, 4], diagnostics: [] });
+    const result = epsil(src);
+    expect(result.value).toEqual([readBeforeInitialization('i', 'Power'), 4]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toContain('read-before-initialization');
   });
 });
 
@@ -331,14 +361,14 @@ describe('A HOST BINDING AND A VARIABLE OF THE SAME NAME', () => {
     }
   });
 
-  test('a call before the `let` reads the host binding in the body', () => {
-    // As for a library constant (above), the top level of the runner has no
-    // binding that is declared and not yet initialized.
+  test('a call before the `let` does not read the host binding', () => {
+    // CE-1007. The body reads the variable of the program, which has no
+    // value until its `let` runs. Before: `["c^2", 4]`.
     expect(
       withHostBinding(
         'let a = String(g())\nlet c = 2\nfunction g() { c^2 }\n[a, g()]'
       )
-    ).toEqual(['c^2', 4]);
+    ).toEqual([readBeforeInitialization('c', 'Power', 'String'), 4]);
   });
 });
 
@@ -378,7 +408,7 @@ describe('A FUNCTION USES THE HOISTED PROGRAM DECLARATION CONTRACT', () => {
 
   test('a body that squares the constant `i`', () => {
     // Before: the signature was `() -> integer<0..>`, and the value `-1`.
-    const r = run('let a = g()\nSnap()\nlet i = 2\nfunction g() { i^2 }\na');
+    const r = run('Snap()\nlet i = 2\nfunction g() { i^2 }\ng()');
     expect(r.value.json).toEqual(4);
     expect(r.result).toEqual('() -> number');
     expect(r.matches).toBe(true);
@@ -386,7 +416,7 @@ describe('A FUNCTION USES THE HOISTED PROGRAM DECLARATION CONTRACT', () => {
 
   test('a body that adds 1 to the constant `i`', () => {
     // Before: the signature was `() -> integer`, and the value `1 + i`.
-    const r = run('let a = g()\nSnap()\nlet i = 2\nfunction g() { i + 1 }\na');
+    const r = run('Snap()\nlet i = 2\nfunction g() { i + 1 }\ng()');
     expect(r.value.toString()).toEqual('3');
     expect(r.result).toEqual('() -> number');
     expect(r.matches).toBe(true);
@@ -394,14 +424,11 @@ describe('A FUNCTION USES THE HOISTED PROGRAM DECLARATION CONTRACT', () => {
 
   test('a host binding of another type', () => {
     // Before: the signature was `() -> integer<0..>`, and the value `2.25`.
-    const r = run(
-      'let a = g()\nSnap()\nlet c = 2\nfunction g() { c^2 }\na',
-      (ce) => {
-        ce.declare('c', 'real');
-        ce.assign('c', 1.5);
-        ce.pushScope();
-      }
-    );
+    const r = run('Snap()\nlet c = 2\nfunction g() { c^2 }\ng()', (ce) => {
+      ce.declare('c', 'real');
+      ce.assign('c', 1.5);
+      ce.pushScope();
+    });
     expect(r.value.json).toEqual(4);
     expect(r.matches).toBe(true);
   });
@@ -409,14 +436,11 @@ describe('A FUNCTION USES THE HOISTED PROGRAM DECLARATION CONTRACT', () => {
   test('a host binding that holds `Nothing`', () => {
     // The union keeps the `nothing` arm. Before: the signature was
     // `() -> integer`, and the value `Nothing`.
-    const r = run(
-      'let a = g()\nSnap()\nlet v = 2\nfunction g() { v }\na',
-      (ce) => {
-        ce.declare('v', 'integer | nothing');
-        ce.assign('v', ce.Nothing);
-        ce.pushScope();
-      }
-    );
+    const r = run('Snap()\nlet v = 2\nfunction g() { v }\ng()', (ce) => {
+      ce.declare('v', 'integer | nothing');
+      ce.assign('v', ce.Nothing);
+      ce.pushScope();
+    });
     expect(r.value.json).toEqual(2);
     expect(r.result).toEqual('() -> number');
     expect(r.matches).toBe(true);
@@ -425,21 +449,16 @@ describe('A FUNCTION USES THE HOISTED PROGRAM DECLARATION CONTRACT', () => {
   test('a host binding of type `unknown`', () => {
     // An outer type that is `unknown` makes the binding `unknown`, which
     // admits every value. Before: the signature was `() -> integer`.
-    const r = run(
-      'let a = g()\nSnap()\nlet v = 2\nfunction g() { v }\na',
-      (ce) => {
-        ce.declare('v', 'unknown');
-        ce.pushScope();
-      }
-    );
+    const r = run('Snap()\nlet v = 2\nfunction g() { v }\ng()', (ce) => {
+      ce.declare('v', 'unknown');
+      ce.pushScope();
+    });
     expect(r.result).toEqual('() -> number');
     expect(r.matches).toBe(true);
   });
 
   test('no call before the `let`: the signature keeps the variable type', () => {
-    const r = run(
-      'let i = 2\nlet b = g()\nSnap()\nfunction g() { i^2 }\nb'
-    );
+    const r = run('let i = 2\nlet b = g()\nSnap()\nfunction g() { i^2 }\nb');
     expect(r.value.json).toEqual(4);
     expect(r.result).toEqual('() -> number');
     expect(r.matches).toBe(true);
@@ -475,11 +494,19 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
   });
 
   test('a function statement conflicts with an unpaired value declaration', () => {
-    const { value, diagnostics } = epsil('let a = String(g(2))\nlet g = (k: integer) => 10 * k\nfunction g(k: string) { k }\n[a, String(g(2)), g("s")]');
-    expect(diagnostics.filter((d) => d.includes('variable-redeclaration'))).toHaveLength(1);
-    expect(diagnostics.filter((d) => d.includes('read-before-declaration'))).toHaveLength(1);
+    const { value, diagnostics } = epsil(
+      'let a = String(g(2))\nlet g = (k: integer) => 10 * k\nfunction g(k: string) { k }\n[a, String(g(2)), g("s")]'
+    );
+    expect(
+      diagnostics.filter((d) => d.includes('variable-redeclaration'))
+    ).toHaveLength(1);
+    expect(
+      diagnostics.filter((d) => d.includes('read-before-declaration'))
+    ).toHaveLength(1);
     expect((value as unknown[])[1]).toBe('20');
-    expect(JSON.stringify((value as unknown[])[2])).toContain('incompatible-type');
+    expect(JSON.stringify((value as unknown[])[2])).toContain(
+      'incompatible-type'
+    );
   });
 
   test('a function statement after a type statement', () => {
@@ -534,10 +561,15 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
   });
 
   test('a function body uses the stable data contract despite an incompatible write', () => {
-    const src = 'let c = "old"\nc = 2\nlet a = String(g())\nfunction g() { c^2 }\n[a, g()]';
+    const src =
+      'let c = "old"\nc = 2\nlet a = String(g())\nfunction g() { c^2 }\n[a, g()]';
     const result = epsil(src);
-    expect(result.diagnostics.some((d) => d.includes('assignment-type-mismatch'))).toBe(true);
-    expect(result.diagnostics.some((d) => d.includes('incompatible-type'))).toBe(true);
+    expect(
+      result.diagnostics.some((d) => d.includes('assignment-type-mismatch'))
+    ).toBe(true);
+    expect(
+      result.diagnostics.some((d) => d.includes('incompatible-type'))
+    ).toBe(true);
     expect(result.value).toEqual(['g()', ['g']]);
   });
 
@@ -725,7 +757,10 @@ describe('A PROGRAM RUN AGAIN ON THE SAME ENGINE WITH ANOTHER SIGNATURE', () => 
   test('a later paired declaration replaces the previous Program contract', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let f: (integer) -> integer\nfunction f(n) { 2*n }');
-    const { value, diagnostics } = executeEpsil(ce, 'let a = String(f(2))\nlet f: (integer) -> integer\nfunction f(n) { 3*n }\n[a, f(2)]');
+    const { value, diagnostics } = executeEpsil(
+      ce,
+      'let a = String(f(2))\nlet f: (integer) -> integer\nfunction f(n) { 3*n }\n[a, f(2)]'
+    );
     expect(diagnostics).toEqual([]);
     expect(plain(value)).toEqual(['6', 6]);
   });

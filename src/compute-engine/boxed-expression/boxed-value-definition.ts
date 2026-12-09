@@ -354,7 +354,7 @@ export class _BoxedValueDefinition
    * (`validate.ts`). */
   _widenedDictionaryContract = false;
 
-  /** The source declaration reserves a slot without an initial value. */
+  /** See `types-definitions.ts`. */
   _requiresInitialization = false;
 
   /** See `BoxedValueDefinition._mappedNumberInitializer`. */

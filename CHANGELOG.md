@@ -116,6 +116,23 @@
 
 ### Behavior Changes
 
+- **A variable of a program or a block has no value until its `let` or
+  `const` runs** (CE-1007). These inputs give a different result:
+  - a read of a variable whose declaration was refused or did not run is
+    the error `read-before-initialization`. After `let a = c^2; let c = 2`
+    (the static error `read-before-declaration`), `[a, c]` gave `a` as
+    the symbol `a`;
+  - an element of a pattern declaration that names an earlier target of
+    the same pattern reads the name around the declaration, as the
+    initializer of every declaration does: `let (t, w) = (1, t); w` gave
+    `1`, and gives the symbol `t`;
+  - a function literal that the initializer calls, and that reads the
+    declared name when no scope around the declaration has that name,
+    reads the variable, which has no value yet:
+    `do { let n = Map((v) => v + n, [1, 2]); n }` gave `[n + 1, n + 2]`,
+    and gives `read-before-initialization` for `n`. With an `n` around the
+    block, the literal reads that `n`, as before.
+
 - **`Expand`, `Factor`, `Together` and the other expression transformers
   refuse an absent argument** (CE-70), as the other operators refuse it at
   a `value` parameter. `Expand(At(["a", "b"], 5))` gave `At(["a", "b"], 5)`
@@ -271,6 +288,23 @@
   throws an `Error`; a limit of `Infinity` is accepted in each mode.
 
 ### Resolved Issues
+
+- **A function called before the `let` of a variable that it reads gives
+  the error `read-before-initialization`** (CE-1007). In
+  `let a = String(g()); let c = 2; function g() { c^2 }`, `a` was the
+  string `"c^2"`: the body of `g` read `c` as a symbol with no value. Now
+  the call gives `read-before-initialization` for `c`, in a program, in a
+  `do` block and in a `Block` that the host evaluates, as a read of a
+  `let` with no value already did. A `let` or a `const` with a value gives
+  its variable no value until its statement runs. A read in the statement
+  itself (`let a = c^2; let c = 2`) is still the static error
+  `read-before-declaration`. The initializer of a declaration does not give
+  this error: `do { let t = t + 1; t }` is still `t + 1`, and
+  `let fs = [(n) => n + 1, (n) => fs[1](n)]; fs[2](3)` is still `4`. A value
+  shield applies to a call: in a block that declares
+  `let y: real` and assigns `y = 3`, `HoldValues(g(y), y)` with
+  `g = x ↦ x + 0.5` gave `read-before-initialization` for `y`; it now gives
+  `y + 0.5`.
 
 - **A field read with a dot through a key that is not there has the same
   value as the read with brackets** (CE-1104). With `d` declared
