@@ -39,7 +39,6 @@ export const TEXT = {
   'text.concat': '_SYS.tconcat($0, $1)',
   'text.empty': "''",
   'text.string': '$0',
-  'text.join': '_SYS.tjoin($0, $1)',
   // A list of strings (CE-1548): its elements, each conditioned, joined.
   'text.joinl': "_SYS.tjoinl($0, '')",
   'text.joinl.sep': '_SYS.tjoinl($0, $1)',

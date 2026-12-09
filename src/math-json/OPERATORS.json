@@ -9562,13 +9562,13 @@
       "name": "StringJoin",
       "category": "Core",
       "arity": "optional",
-      "signature": "(collection<string | character>, separator: (string | character)?) -> string",
+      "signature": "(list<string | character>, separator: (string | character)?) -> string",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "StringJoin(xs): join the elements of the finite collection `xs` (strings or characters) into a string.\n\nStringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty collection joins to \"\", a one-element collection to that element. An element that cannot be text, such as a number, is an `incompatible-type` error; an element that may still be text, or a non-finite collection, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.",
+      "description": "StringJoin(xs): join the elements of the finite list `xs` (strings or characters), in order, into a string. A string, a set or a tuple is an `incompatible-type` error: to join the characters of a string `s`, write StringJoin(Characters(s), sep).\n\nStringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty list joins to \"\", a one-element list to that element. An element that cannot be text, such as a number, is an `incompatible-type` error; an element that may still be text, or a non-finite list, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.",
       "examples": [
         "StringJoin([\"a\", \"b\", \"c\"], \"-\")"
       ]

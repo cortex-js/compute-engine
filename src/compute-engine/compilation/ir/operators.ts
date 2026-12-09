@@ -766,11 +766,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('String',       'variadic', [[[S], S, 'text.concat']],     list),
   row('String',       0,          [[[], S, 'text.empty']],       list),
   row('String',       1,          [[[S], S, 'text.string']],     list),
-  // `StringJoin` of a string: its characters, joined; of a list of strings
-  // (CE-1548): its elements, each conditioned, joined. The element of a
-  // list of strings is a string.
-  row('StringJoin',   1,          [[[S], S, 'text.string'], [['list'], 'element', 'text.joinl']], list),
-  row('StringJoin',   2,          [[[S, S], S, 'text.join'], [['list', S], 'element', 'text.joinl.sep']], list),
+  // `StringJoin` of a list of strings (CE-1548): its elements, each
+  // conditioned, joined. The element of a list of strings is a string.
+  row('StringJoin',   1,          [[['list'], 'element', 'text.joinl']], list),
+  row('StringJoin',   2,          [[['list', S], 'element', 'text.joinl.sep']], list),
   // `ColorToString(c, f)` of the three channels and the alpha of a colour
   // of `space`, read from the operation that makes it (`lower.ts`), for
   // each format: the interpreter's string, which throws where its value is

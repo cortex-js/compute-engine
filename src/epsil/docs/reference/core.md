@@ -1593,14 +1593,14 @@ stringFrom([72, 105])
 
 ### stringJoin
 
-MathJSON `StringJoin` · `(collection<character | string>, separator: (character | string)?) -> string`
+MathJSON `StringJoin` · `(list<character | string>, separator: (character | string)?) -> string`
 
-- argument 1 — The finite collection of strings or characters to join; an empty collection gives `""`. Sample: `["a", "b", "c"]`.
+- argument 1 — The finite list of strings or characters to join; an empty list gives `""`. Sample: `["a", "b", "c"]`.
 - `separator` — The text placed between consecutive elements; by default, none. Sample: `"-"`.
 
-StringJoin(xs): join the elements of the finite collection `xs` (strings or characters) into a string.
+StringJoin(xs): join the elements of the finite list `xs` (strings or characters), in order, into a string. A string, a set or a tuple is an `incompatible-type` error: to join the characters of a string `s`, write StringJoin(Characters(s), sep).
 
-StringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty collection joins to "", a one-element collection to that element. An element that cannot be text, such as a number, is an `incompatible-type` error; an element that may still be text, or a non-finite collection, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.
+StringJoin(xs, sep): the same, with `sep` between consecutive elements. The inverse of StringSplit. An empty list joins to "", a one-element list to that element. An element that cannot be text, such as a number, is an `incompatible-type` error; an element that may still be text, or a non-finite list, leaves the expression unevaluated. For variadic concatenation use Join(a, b, …) or string interpolation.
 
 ```epsil
 stringJoin(["a", "b", "c"], "-")

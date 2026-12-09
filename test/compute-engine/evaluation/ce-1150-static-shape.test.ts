@@ -150,9 +150,7 @@ describe('CE-1150: staticShape', () => {
     ce.assign('f', ce.parse('(n) \\mapsto [n, n+1, n+2, \\frac{n}{2}]'));
     // `foo([1, 2])` evaluates to itself, so no broadcast happens: the value
     // is one list of 4 elements.
-    expect(ce.box(['f', ['foo', ['List', 1, 2]]]).staticShape).toBe(
-      undefined
-    );
+    expect(ce.box(['f', ['foo', ['List', 1, 2]]]).staticShape).toBe(undefined);
     expect(ce.box(['AbsArg', ['foo', ['List', 1, 2]]]).staticShape).toBe(
       undefined
     );
@@ -183,9 +181,7 @@ describe('CE-1150: staticShape', () => {
 
   test('a scalar function literal lifted over an undeclared call promises nothing', () => {
     ce.assign('g', ce.parse('(x) \\mapsto x^2+1'));
-    expect(ce.box(['g', ['foo', ['List', 1, 2]]]).staticShape).toBe(
-      undefined
-    );
+    expect(ce.box(['g', ['foo', ['List', 1, 2]]]).staticShape).toBe(undefined);
     ce.assign('L', ce.box(['List', 1, 2, 3]));
     const call = ce.box(['g', 'L']);
     expect(call.staticShape?.count).toBe(3);
@@ -217,7 +213,9 @@ describe('CE-1150: staticShape', () => {
   });
 
   test('a string-typed application promises nothing, a string value is a collection', () => {
-    expect(ce.box(['StringJoin', "'a'", "'b'"]).staticShape).toBe(undefined);
+    expect(ce.box(['StringJoin', ['List', "'a'", "'b'"]]).staticShape).toBe(
+      undefined
+    );
     const shape = ce.box({ str: 'ab' }).staticShape;
     expect(shape?.indexed).toBe(true);
     expect(shape?.count).toBe(2);
@@ -307,9 +305,7 @@ describe('CE-1150: staticShape', () => {
     });
 
     test('a restricted point promises nothing', () => {
-      expect(ce.box(['If', 'c', ['Tuple', 1, 2]]).staticShape).toBe(
-        undefined
-      );
+      expect(ce.box(['If', 'c', ['Tuple', 1, 2]]).staticShape).toBe(undefined);
     });
 
     test('a mask condition answers from the type, which admits NaN cells', () => {

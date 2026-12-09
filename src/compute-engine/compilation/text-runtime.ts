@@ -214,9 +214,6 @@ export const TEXT_HELPERS = {
     x === Infinity ? '+oo' : x === -Infinity ? '-oo' : String(x),
   /** `String(a, b)`: the two texts joined. */
   tconcat: (a: string, b: string): string => condition(a + b),
-  /** `StringJoin(s, sep)` of a string `s`: its characters, `sep` between. */
-  tjoin: (s: string, sep: string): string =>
-    condition(splitGraphemeClusters(s).join(sep)),
   /** `Characters(s)`, `GraphemeClusters(s)`: the clusters of `s`, each
    *  conditioned as a `BoxedCharacter` (CE-1548). */
   tchars: (s: string): string[] => splitGraphemeClusters(s).map(condition),

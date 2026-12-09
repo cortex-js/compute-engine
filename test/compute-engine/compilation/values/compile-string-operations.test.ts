@@ -163,7 +163,6 @@ describe('D8 lock: an operator with NO lowering entry declines on every target',
 // ── StringJoin — the NARROWED signature ─────────────────────────────────────
 
 describe('D2/D8: `StringJoin(xs, sep?)` joins ONE collection', () => {
-
   test.each([
     // Signature errors: the compiler refuses the resulting `Error` node.
     [
@@ -174,7 +173,8 @@ describe('D2/D8: `StringJoin(xs, sep?)` joins ONE collection', () => {
       'the removed VARIADIC form',
       ['StringJoin', { str: 'a' }, { str: 'b' }, { str: 'c' }],
     ],
-    ['a non-string separator', ['StringJoin', { str: 'a' }, 1]],
+    ['a string subject', ['StringJoin', { str: 'abc' }, { str: '-' }]],
+    ['a non-string separator', ['StringJoin', ['List', { str: 'a' }], 1]],
     ['a numeric element', ['StringJoin', ['List', 1, 2]]],
     // The lowering's own gate: a `Set` is a `collection<string>` the
     // interpreter joins, but it does not lower to an indexed JS array.
@@ -209,7 +209,6 @@ describe('D2/D8: `StringJoin(xs, sep?)` joins ONE collection', () => {
 // ── Join — the string-preserving arm ────────────────────────────────────────
 
 describe('D1/D8: `Join` over all-string operands is the variadic concatenation', () => {
-
   test('a MIXED string/list `Join` still fails closed', () => {
     // The interpreter takes the generic arm and answers a
     // `list<character | string>`; a string does not lower to a JS array, so
@@ -229,7 +228,6 @@ describe('D1/D8: `Join` over all-string operands is the variadic concatenation',
 // ── The sequence-search family ──────────────────────────────────────────────
 
 describe('D8: sequence search over strings and lists', () => {
-
   test.each([
     // The error-value cells. A compiled artifact has no representation for an
     // interpreter ERROR value, so these must decline rather than answer.
@@ -281,7 +279,6 @@ describe('D8: sequence search over strings and lists', () => {
 // ── String-specific operations ──────────────────────────────────────────────
 
 describe('D8: StringReplace', () => {
-
   test.each([
     // Error-value cells: an empty target and a `count` below 1.
     [
@@ -297,11 +294,9 @@ describe('D8: StringReplace', () => {
     expect(expr.evaluate().operator).toBe('Error');
     failsClosed(expr);
   });
-
 });
 
 describe('D8: Trim / TrimStart / TrimEnd', () => {
-
   test('a non-text `chars` operand fails closed', () => {
     // The signature is `(string, chars: (string | collection<character>)?)`, so
     // a number is an `incompatible-type` error the compiler refuses.
@@ -328,7 +323,6 @@ describe('D8: Trim / TrimStart / TrimEnd', () => {
 });
 
 describe('D8: StringRepeat and PadStart / PadEnd', () => {
-
   test.each([
     ['a negative repeat count', ['StringRepeat', { str: 'ab' }, -1]],
     // Above the UPPER bound too: the interpreter reads `n` with
@@ -393,7 +387,6 @@ describe('D8: StringRepeat and PadStart / PadEnd', () => {
 // ── A `string | character` operand at the collection operators ─────────────
 
 describe('a `string | character` free variable reads as a string', () => {
-
   test('a `character` value at `Length` fails closed', () => {
     // A character is not a collection: the interpreter answers an
     // `incompatible-type` error, so the compiled `1` would be a wrong value.
@@ -458,7 +451,10 @@ const PHASE_2_OPERATORS: ReadonlyArray<readonly [string, unknown]> = [
   ['CaseFold', ['CaseFold', { str: 'ABC' }]],
   ['StringCompare', ['StringCompare', { str: 'a' }, { str: 'b' }]],
   ['NumberFrom', ['NumberFrom', { str: '12' }]],
-  ['StringJoin', ['StringJoin', { str: 'abc' }, { str: '-' }]],
+  [
+    'StringJoin',
+    ['StringJoin', ['List', { str: 'a' }, { str: 'b' }], { str: '-' }],
+  ],
   ['Join', ['Join', { str: 'ab' }, { str: 'cd' }]],
 ];
 

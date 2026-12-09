@@ -51,7 +51,7 @@ function parsed(latex: string) {
 describe('A collection of possibly absent elements at a collection parameter', () => {
   test.each([
     [
-      'list<missing | string> at collection<character | string>',
+      'list<missing | string> at list<character | string>',
       ['StringJoin', L("'a'", 'Missing', "'b'")],
     ],
     [
@@ -62,17 +62,13 @@ describe('A collection of possibly absent elements at a collection parameter', (
       'list<integer | missing> at collection<number>',
       ['countAll', L(1, 'Missing', 3), "'x'"],
     ],
-    [
-      'set<missing | string> at collection<character | string>',
-      ['StringJoin', ['Set', "'a'", 'Missing']],
-    ],
   ])('box route: %s is admitted', (_label, json) => {
     expect(boxed(json).isValid).toBe(true);
   });
 
   test.each([
     [
-      'list<missing | string> at collection<character | string>',
+      'list<missing | string> at list<character | string>',
       '\\operatorname{StringJoin}([\\text{a}, \\operatorname{Missing}, \\text{b}])',
     ],
     [
@@ -202,7 +198,11 @@ describe('Run time: the operator that reads an absent element answers', () => {
   });
 
   test.each([
-    ['Sum', '\\operatorname{Sum}([1, \\operatorname{Missing}, 3])', '"Missing"'],
+    [
+      'Sum',
+      '\\operatorname{Sum}([1, \\operatorname{Missing}, 3])',
+      '"Missing"',
+    ],
     ['Max', '\\max([1, \\operatorname{Missing}, 3])', '"Missing"'],
     ['Length', '\\operatorname{Length}([1, \\operatorname{Missing}, 3])', '3'],
   ])('parse route: %s', (_label, latex, expected) => {

@@ -615,7 +615,8 @@ later, since widening a trigger is not a breaking change.
   spelling.)
 
 The sharpened contract: **`StringJoin(xs, separator?)`** — join the
-elements of one collection of strings/characters into a string, with the
+elements of one list of strings/characters into a string (a list since
+2026-12-08: a string, a set or a tuple is an error), with the
 separator between consecutive elements, defaulting to `""` (which makes
 the shipped single-collection form a special case of the new signature).
 Precedents: Python's `sep.join(xs)`, Mathematica's `StringRiffle`. It is
@@ -1151,6 +1152,13 @@ count is bounded by the subject length).
      silently changes meaning (`"acdb"`); the CHANGELOG says so loudly and
      gives the migration (`Join(a, b)` / interpolation). A bare `character`
      subject is a type error (not a collection).
+     **Superseded 2026-12-08 (user decision):** the subject is
+     `list<string | character>`, so a string, a set or a tuple subject is
+     an `incompatible-type` error, and `StringJoin("ab", "cd")` is the
+     signature error that the 2026-08-14 ruling asked for. The characters
+     of `s` with a separator are `StringJoin(Characters(s), sep)`. A set
+     was refused for the reason of `docs/COLLECTIONS-MODEL.md`: it has no
+     order.
    - `Slice` gained `range | nothing` arms: `Slice(xs, Nothing)` evaluates
      to `Nothing`, so the law `Slice(xs, RangeOf(xs, needle))` typechecks
      when nested directly and absence propagates. Known imprecision: for a

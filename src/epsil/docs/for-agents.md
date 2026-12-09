@@ -354,9 +354,10 @@ search by concept with `epsil doc <keywords>`.
   `Range(a, b, step)`.
 - **Strings**: `characters`, `stringSplit(s)` (splits on whitespace by
   default), `String(x)`, `join(a, b)` to concatenate strings,
-  `StringJoin(xs, sep?)` to join ONE collection with an optional separator
-  (a string subject means its characters, so `stringJoin("ab", "cd")` is
-  `"acdb"`, not `"abcd"` — use `join` or `"\(a)\(b)"` to concatenate).
+  `StringJoin(xs, sep?)` to join ONE list with an optional separator (a
+  string subject is a type error, so `stringJoin("ab", "cd")` is refused —
+  use `join` or `"\(a)\(b)"` to concatenate, and
+  `stringJoin(characters(s), sep)` for the characters of `s`).
   Substring search is `rangeOf(s, needle)` (a span, or `missing`),
   `containsSequence`, `startsWith`, `endsWith` — `c in s` is *character*
   membership. Also `StringReplace(s, target, replacement, count?)`,

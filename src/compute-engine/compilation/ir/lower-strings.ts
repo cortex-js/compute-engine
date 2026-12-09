@@ -96,11 +96,12 @@ const TEXT_DOMAINS: Readonly<Record<string, [number, number | 'text'][]>> = {
 /** Decline `e` when an operand of its text operator is out of its domain
  *  (`TEXT_DOMAINS`). */
 export function checkTextDomains(e: Fn): void {
-  // Of another collection, the interpreter's `StringJoin` is unevaluated.
+  // A list that may hold a value that is not text (`list<integer |
+  // string>`, admitted by the signature), or a list with no known end:
+  // the interpreter gives an error or leaves the call unevaluated.
   if (
     e.operator === 'StringJoin' &&
     e.nops > 0 &&
-    !isText(e.ops[0]) &&
     !isSubtype(e.ops[0].type.type, 'list<string | character>')
   )
     decline(e, '`StringJoin` of an operand that is not a list of strings');

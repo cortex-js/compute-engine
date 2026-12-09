@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **`StringJoin` joins a list; a string, a set or a tuple is an
+  `incompatible-type` error.** The signature is now `(list<string | character>,
+  separator: (string | character)?) -> string`. A string subject meant its
+  characters, so `StringJoin("ab", "cd")`, the old variadic form, silently gave
+  `"acdb"`; it is now an error. A set has no order, so joining it gave an order
+  that the user did not write (`Set("b", "a", "c")` joined as `"c-b-a"`). To
+  migrate: `StringJoin(Characters(s), sep)` for the characters of `s` with a
+  separator (`StringJoin("abc", "-")` was `"a-b-c"`), `Join(a, b)` or
+  `"\(a)\(b)"` to concatenate, `StringJoin(Sort(ListFrom(s)), sep)` for a
+  set `s` in sorted order, and `StringJoin(ListFrom(t), sep)` for a tuple `t`.
+  A symbol of a wider
+  declared type that holds a string, a set or a tuple gives the error when the
+  call is evaluated.
+
 ### Resolved Issues
 
 - **`StringJoin` of a list that holds a number is an `incompatible-type` error
