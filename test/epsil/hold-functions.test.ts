@@ -579,7 +579,9 @@ describe('hold: a held parameter', () => {
       )
     ).toBe(14);
     expect(
-      value('hold p1(e) = Head(e); function p3(hold x, n) { p1(x) }; p3(a + 1, 2)')
+      value(
+        'hold p1(e) = Head(e); function p3(hold x, n) { p1(x) }; p3(a + 1, 2)'
+      )
     ).toBe('Add');
     expect(
       value('h(hold e, n) = e * n; function g(p) { h(p + 1, p) }; g(2)')
@@ -602,9 +604,9 @@ describe('hold: a held parameter', () => {
     const { messages } = fresh();
     expect(messages('f(hold e, 0) = e')).toContain('hold-literal-parameter');
     expect(messages('f(e, bind i) = e')).toContain('bind-requires-hold');
-    expect(
-      messages('f(hold e, n) commutative -> unknown = n')
-    ).toContain('unexpected-definition-attribute');
+    expect(messages('f(hold e, n) commutative -> unknown = n')).toContain(
+      'unexpected-definition-attribute'
+    );
     expect(
       messages(
         'protocol Q { function g(self: Self, n: integer) -> number }; type string is Q { function g(self: string, hold n) -> number { 1 } }'
@@ -784,9 +786,9 @@ describe('hold: a held parameter', () => {
       ['Function', ['List', ['Head', 'e'], 'n'], 'e', 'n'],
       { dict: { hold: ['e'] } },
     ]).evaluate();
-    expect(ce.box(['g', ['Add', 'a', 1], ['Add', 'a', 1]]).evaluate().json).toEqual(
-      ['List', 'Add', 4]
-    );
+    expect(
+      ce.box(['g', ['Add', 'a', 1], ['Add', 'a', 1]]).evaluate().json
+    ).toEqual(['List', 'Add', 4]);
     expect(ce.lookupDefinition('g')?.operator?.lazy).toBe(false);
     const refused = ce
       .box([
@@ -2261,6 +2263,99 @@ describe('hold: a caller local below a node that is not a read', () => {
     expect(value(`${H}function f(p) { id(id(Sin(p*x))) }; f(2)`)).toEqual([
       'Sin',
       ['Multiply', 2, 'x'],
+    ]);
+  });
+});
+
+//
+// The contract of the `lazy` flag of `OperatorDefinition` for a host
+// operator that a hold function calls with one of its parameters: the
+// handler reads the held argument with `operand.canonical.value`.
+//
+describe('hold: a lazy host operator reads the held arguments', () => {
+  /** An engine with `Seen`, which records what its handler reads: the held
+   * argument as written, and the value of each of its items. */
+  function withSeen(lazy: boolean) {
+    const ce = new ComputeEngine();
+    const seen: { held: unknown; values: unknown[] }[] = [];
+    ce.declare('Seen', {
+      signature: '(any) -> any',
+      lazy,
+      evaluate: ([operand]) => {
+        const held = lazy ? operand.canonical.value : operand;
+        const items = held?.operator === 'Tuple' ? held.ops! : [held!];
+        seen.push({
+          held: held?.json,
+          values: items.map((x) => x.evaluate().json),
+        });
+        return ce.True;
+      },
+    });
+    const run = (source: string) => {
+      seen.length = 0;
+      const result = executeEpsil(ce, source);
+      expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+        []
+      );
+      return seen.map((s) => ({ ...s }));
+    };
+    return run;
+  }
+
+  const ROLLS = 'let rolls = [1, 2, 2, 3]';
+
+  test('a rest parameter is a Tuple of the arguments as written', () => {
+    const run = withSeen(true);
+    expect(
+      run(`hold function plot(...args) { Seen(args) }
+${ROLLS}
+plot(histogram(rolls, 1), 5)`)
+    ).toEqual([
+      {
+        held: ['Tuple', ['Histogram', 'rolls', 1], 5],
+        values: [['List', ['Tuple', 1, 4]], 5],
+      },
+    ]);
+    expect(run(`hold function plot(...args) { Seen(args) }\nplot()`)).toEqual([
+      { held: ['Tuple'], values: [] },
+    ]);
+  });
+
+  test('a parameter that is not a rest parameter is its argument', () => {
+    const run = withSeen(true);
+    expect(run(`hold function f(e) { Seen(e) }\nlet a = 3\nf(a + 1)`)).toEqual([
+      { held: ['Add', 'a', 1], values: [4] },
+    ]);
+    expect(
+      run(`function g(hold e, n) { Seen(e) }\nlet a = 3\ng(a + 1, 2)`)
+    ).toEqual([{ held: ['Add', 'a', 1], values: [4] }]);
+  });
+
+  test('a local of a calling function is replaced by its value', () => {
+    const run = withSeen(true);
+    expect(
+      run(`hold function plot(...args) { Seen(args) }
+function h(p) { let q = [1, 1, 2]; plot(histogram(q, 1), p + 1) }
+h(10)`)
+    ).toEqual([
+      {
+        held: ['Tuple', ['Histogram', ['List', 1, 1, 2], 1], 11],
+        values: [['List', ['Tuple', 1, 3]], 11],
+      },
+    ]);
+  });
+
+  test('an operator that is not lazy receives the evaluated arguments', () => {
+    const run = withSeen(false);
+    expect(
+      run(`hold function plot(...args) { Seen(args) }
+${ROLLS}
+plot(histogram(rolls, 1), 5)`)
+    ).toEqual([
+      {
+        held: ['Tuple', ['List', ['Tuple', 1, 4]], 5],
+        values: [['List', ['Tuple', 1, 4]], 5],
+      },
     ]);
   });
 });

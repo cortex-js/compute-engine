@@ -2884,6 +2884,33 @@ export type OperatorDefinitionFlags = {
    * operator that is not lazy (signature, type, broadcast), give it the
    * `held` role.
    *
+   * **A parameter of a `hold` function as the operand.** In an Epsil hold
+   * function (`hold function plot(...args) { Draw(args) }`, or a parameter
+   * marked `hold`), the parameter is bound to the argument as written. A
+   * lazy operator that the body calls with that parameter receives the
+   * parameter's symbol (`args`), not canonical. The handler reads the
+   * held argument with `operand.canonical.value`: `.canonical` binds the
+   * symbol in the scope of the body, and `.value` is the argument that it
+   * is bound to. These rules are a contract:
+   *
+   * - A rest parameter (`...args`) is bound to a `Tuple` of the arguments
+   *   as written, in order: `plot(histogram(rolls, 1), 5)` gives
+   *   `["Tuple", ["Histogram", "rolls", 1], 5]`, and a call with no
+   *   argument gives `["Tuple"]`. Another parameter is bound to its
+   *   argument: `["Add", "a", 1]` for `f(a + 1)`.
+   * - Each held argument keeps the scope of the caller: its `evaluate()`
+   *   reads the caller's names, so the handler evaluates the items that it
+   *   needs, when it needs them (`["Histogram", "rolls", 1]` evaluates to
+   *   the counts).
+   * - When the caller is a function, each name of a local of that function
+   *   is replaced by its value before the hold function runs: in
+   *   `function h(p) { plot(p + 1) }`, `h(10)` binds `args` to
+   *   `["Tuple", 11]`. A local is not visible to the hold function's
+   *   body, so the held argument cannot keep its name.
+   *
+   * Without `lazy: true`, the operator receives the evaluated value of the
+   * parameter: the counts of the histogram, not the expression.
+   *
    */
   lazy: boolean;
 

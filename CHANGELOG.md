@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### Improvements
+
+- **The arguments that a `lazy` host operator reads from an Epsil `hold`
+  function are now a documented contract.** In
+  `hold function plot(...args) { Draw(args) }`, a `Draw` declared
+  `lazy: true` reads `operand.canonical.value`: for a rest parameter, a
+  `Tuple` of the arguments as written (`plot(histogram(rolls, 1), 5)` gives
+  `["Tuple", ["Histogram", "rolls", 1], 5]`), each item evaluated with the
+  caller's names. The `lazy` flag of `OperatorDefinition`, the "Hold
+  functions" section of the Epsil guide and the card for AI agents describe
+  it. The behavior is unchanged.
+
 ### Behavior Changes
 
 - **`StringJoin` joins a list; a string, a set or a tuple is an
