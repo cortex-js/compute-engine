@@ -21033,6 +21033,71 @@ function overloadSetSlots(
   return plan ?? undefined;
 }
 
+/**
+ * The positions where an arm of the overload set `arms` declares
+ * `broadcastable<T>` but the set binds the argument whole
+ * (`overloadSetSlots()`), each with the first arm that declares it and the
+ * reason. A call that resolves to that arm would give a list whole to a
+ * handler that takes the elements one at a time, so
+ * `ce.declare(…, { extend: true })` refuses an `addSignature` that makes
+ * such a position. Empty when every declared position maps.
+ *
+ * The positions are read up to `through` at least: the last position read
+ * stands for every later one (the variadic parameters). Two sets compared
+ * position by position are read up to the same `through`.
+ * @internal
+ */
+export function unmappedBroadcastPositions(
+  arms: ReadonlyArray<Type>,
+  through = 0
+): Array<{
+  position: number;
+  arm: Type;
+  reason: 'whole' | 'cells' | 'result' | 'not-a-signature';
+}> {
+  const sigs = arms.filter(
+    (a): a is FunctionSignature =>
+      typeof a !== 'string' && a.kind === 'signature'
+  );
+  const plans = sigs.map((s) => broadcastableParamSlots(s));
+  if (plans.every((p) => p === undefined)) return [];
+  const set = overloadSetSlots(arms);
+  const sameResult = sigs.every(
+    (s) => typeToString(s.result) === typeToString(sigs[0].result)
+  );
+  // Past the longest list of fixed parameters, each plan reads its variadic
+  // parameter: the position `last` stands for every later one.
+  const last = Math.max(
+    through,
+    ...sigs.map((s) => (s.args?.length ?? 0) + (s.optArgs?.length ?? 0))
+  );
+  const result: ReturnType<typeof unmappedBroadcastPositions> = [];
+  for (let i = 0; i <= last; i++) {
+    if (set?.at(i).declared === true) continue;
+    const k = plans.findIndex((p) => p?.at(i).declared === true);
+    if (k < 0) continue;
+    const cells = new Set(
+      plans
+        .map((p) => p?.at(i))
+        .filter((s) => s?.declared === true)
+        .map((s) => typeToString(s!.elements ?? 'any'))
+    );
+    result.push({
+      position: i,
+      arm: sigs[k],
+      reason:
+        sigs.length !== arms.length
+          ? 'not-a-signature'
+          : !sameResult
+            ? 'result'
+            : cells.size > 1
+              ? 'cells'
+              : 'whole',
+    });
+  }
+  return result;
+}
+
 /** Whether the type `t` is a list with an element, at some depth, that
  * can be `Missing` or a list: an absent row. */
 function hasAbsentRow(t: Type, depth: number): boolean {

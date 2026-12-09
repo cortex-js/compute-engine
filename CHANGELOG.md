@@ -50,6 +50,16 @@
 
 ### Behavior Changes
 
+- **`ce.declare(…, { extend: true })` refuses an `addSignature` that takes a
+  list whole where an overload declares `broadcastable<T>`** (CE-2596). With
+  `H` declared `(list<number>) -> number`, the extension
+  `{ addSignature: '(broadcastable<number>, string) -> number' }` was
+  accepted, and `H([5, 7], 'a')` gave the list whole to the handler instead
+  of `[H(5, 'a'), H(7, 'a')]`. Such an extension now throws, and the old
+  definition stays. The same holds when two overloads declare different
+  element types at that position, and when the overloads have different
+  result types.
+
 - **`PlusMinus(p, q)` is written `p\pm q`** (CE-2402). It was written
   `\operatorname{PlusMinus}(p, q)`. The default parse reads `p\pm q` as
   `["Measurement", p, q]`: parse it with the option `plusMinus: 'branches'`

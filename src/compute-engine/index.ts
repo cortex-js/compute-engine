@@ -4017,7 +4017,11 @@ export class ComputeEngine implements IComputeEngine {
    * - `signature` replaces the signature. `addSignature` adds an overload: the
    *   new signature is `old & addSignature`. The new signature must be a
    *   subtype of the old one, so that every call that was valid stays valid.
-   *   Otherwise the call throws and nothing is installed.
+   *   Otherwise the call throws and nothing is installed. An `addSignature`
+   *   also throws when an overload declares a position `broadcastable<T>`
+   *   and the new overload set takes a list whole there (another overload
+   *   takes a list at that position, two overloads declare different element
+   *   types there, or the overloads have different result types).
    * - Extending a name that is already declared in the target scope replaces
    *   that binding. Without `extend`, this throws as before.
    * - It is an error to extend a name that has no visible operator

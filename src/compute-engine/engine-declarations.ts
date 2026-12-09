@@ -131,6 +131,7 @@ import type {
   OperatorCompileHandler,
 } from './global-types.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
+import { unmappedBroadcastPositions } from './boxed-expression/boxed-function.js';
 
 import {
   _BoxedValueDefinition,
@@ -2742,6 +2743,49 @@ function extendedOperatorDefinition(
       throw new Error(
         `Cannot extend \`${id}\`: the signature \`${newType}\` is not a subtype of the current signature \`${typeToString(oldSignature)}\`, so some calls that are valid now would become invalid`
       );
+    // An added overload must not make a position that an arm declares
+    // `broadcastable<T>` bind whole: a call that resolves to that arm would
+    // give a list whole to a handler that takes its elements one at a time.
+    // A position that the old overload set already binds whole is left as
+    // it is. An inferred old signature (`(any*) -> unknown`) takes every
+    // call first, so no call reaches an added arm.
+    if (
+      addSignature !== undefined &&
+      typeof signature === 'object' &&
+      old.inferredSignature !== true
+    ) {
+      // Both sets are read up to the same position: the last one read stands
+      // for the variadic parameters.
+      const through = Math.max(
+        0,
+        ...armsOf(signature).map((a) =>
+          typeof a === 'object' && a.kind === 'signature'
+            ? (a.args?.length ?? 0) + (a.optArgs?.length ?? 0)
+            : 0
+        )
+      );
+      const before = new Set(
+        unmappedBroadcastPositions(armsOf(oldSignature), through).map(
+          (u) => u.position
+        )
+      );
+      const unmapped = unmappedBroadcastPositions(
+        armsOf(signature),
+        through
+      ).find((u) => !before.has(u.position));
+      if (unmapped !== undefined) {
+        const why = {
+          'whole': 'another overload takes a list whole at that position',
+          'cells':
+            'another overload declares a different element type at that position',
+          'result': 'the overloads have different result types',
+          'not-a-signature': 'an overload is not a function signature',
+        }[unmapped.reason];
+        throw new Error(
+          `Cannot extend \`${id}\`: the overload \`${typeToString(unmapped.arm)}\` declares the parameter at position ${unmapped.position + 1} as \`broadcastable\`, but ${why}, so a list there would reach the handler whole instead of element by element. Give the overloads the same result type and element type at that position, or replace the signature with \`signature\``
+        );
+      }
+    }
     def.signature = newType;
     def.inferredSignature = false;
     def._derivedSignature = false;

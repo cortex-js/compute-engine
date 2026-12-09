@@ -647,7 +647,11 @@ export type InferResult = {
  * - `signature` replaces the signature.
  * - `addSignature` adds an overload: the new signature is the intersection
  *   `old & addSignature`. A call that matches both arms resolves to the old
- *   arm first.
+ *   arm first. The extension throws when an arm declares a position
+ *   `broadcastable<T>` and the new overload set takes a list whole there
+ *   (another arm takes a list at that position, two arms declare different
+ *   element types there, or the arms have different result types): a call
+ *   that resolves to that arm would give the list whole to the handler.
  *
  * In both cases the new signature must be a subtype of the old one, so that
  * every call that was valid stays valid. For example `(value, value*) -> set`
