@@ -2126,9 +2126,10 @@ export interface Expression {
    * indicated.
    *
    * The occurrences replaced are exactly those that `freeVariables` reports
-   * as free. A name bound by a binder is not replaced where the binder binds
-   * it: the index of a `Sum`, `Product` or `Comprehension`, the parameter of
-   * a `Function` literal, the variable of a definite `Integrate`, a local of
+   * as free, except the target of an `Assign` (see below). A name bound by
+   * a binder is not replaced where the binder binds it: the index of a
+   * `Sum`, `Product` or `Comprehension`, the parameter of a `Function`
+   * literal, the variable of a definite `Integrate`, a local of
    * a `Block`. So `["Sum", "j", ["Limits", "j", 1, 3]]` is unchanged by
    * `subs({j: 5})`, and in `["Add", "j", ["Sum", "j", ["Limits", "j", 1, 3]]]`
    * only the first `j` is replaced. The bounds of a `Limits` clause of a
@@ -2181,6 +2182,16 @@ export interface Expression {
    * another name that reads such a variable (`x` replaced by `a` with `a`
    * replaced by `3`) is inserted as it is, and reads the value that the
    * first statement assigns.
+   *
+   * The target of an `Assign` is free, but a value in its place is not a
+   * valid target. So an `Assign` keeps its target, and each name of a
+   * destructuring `Tuple` target, unless the replacement is a name:
+   * `["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with `z` replaced
+   * by `7` is `["If", ["Greater", 7, 0], ["Assign", "z", 5], 0]`, and with
+   * `z` replaced by `w` it is `["If", ["Greater", "w", 0], ["Assign", "w",
+   * 5], 0]`. The name of a constant (`Pi`) is not a valid target either,
+   * so it does not replace the target. A wildcard target (`_x`) is always
+   * replaced.
    *
    * The substitution avoids variable capture. When a replacement contains a
    * free name that a binder binds, and the substitution replaces an

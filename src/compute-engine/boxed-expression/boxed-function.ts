@@ -3938,9 +3938,10 @@ export class BoxedFunction
     // `j`. The occurrences replaced are exactly those that the free-variable
     // walk (`getReferences()`, `abstract-boxed-expression.ts`) reports as
     // free, so the variable of `D` or `Series` is replaced, at a point (see
-    // above). The names in scope in each operand follow the
-    // binding-site selectors: an iterator clause's index is not in
-    // scope in an earlier clause (except for the unordered clauses of `Sum`
+    // above). The one exception is the target of an `Assign` (`targetSub`
+    // below). The names in scope in each operand follow the binding-site
+    // selectors: an iterator clause's index is not in scope in an earlier
+    // clause (except for the unordered clauses of `Sum`
     // and `Product`), and the bounds of a `Limits` clause (the
     // collection of an `Element` clause) of a `Sum`, `Product` or
     // `Integrate` read the enclosing binding of the index
@@ -4016,10 +4017,20 @@ export class BoxedFunction
             form: x.isStructural ? 'structural' : 'raw',
           });
     };
+    // An `Assign` keeps each name that it writes (its target, or each leaf
+    // of a destructuring target) unless the replacement is the name of a
+    // variable (`assignTargetSubstitution()`): the
+    // free-variable walk reports the target as free, but a value in its
+    // place is not a valid target. `If(z > 0, Assign(z, 5), 0)` with `z`
+    // replaced by `7` is `If(7 > 0, Assign(z, 5), 0)`, and with `z`
+    // replaced by `w` it is `If(w > 0, Assign(w, 5), 0)`. A wildcard target
+    // (`_x`) is always replaced: a rule fills its replacement with `subs()`.
+    const targetSub =
+      this._operator === 'Assign' ? assignTargetSubstitution(this, sub) : sub;
     let ops =
       binderView === undefined ||
       !binderView.names.some((n) => Object.hasOwn(sub, n))
-        ? this._ops.map((x) => subsAt(x, sub))
+        ? this._ops.map((x, i) => subsAt(x, i === 0 ? targetSub : sub))
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
             const outer = binderView.outerPaths
@@ -27284,6 +27295,33 @@ function withoutNames(
     delete result[n];
   }
   return result ?? sub;
+}
+
+/**
+ * The substitution for the target of the `Assign` node `expr`: `sub` without
+ * the entries of the names that the target writes (`statementDeclaredNames()`)
+ * whose replacement is not a name, or is the name of a constant (`Pi`). A
+ * wildcard name (`_x`) keeps its entry. Returns `sub` itself when no entry is
+ * removed.
+ */
+function assignTargetSubstitution(
+  expr: Expression,
+  sub: Substitution
+): Substitution {
+  const ce = expr.engine;
+  const isWritableName = (x: Expression): boolean => {
+    if (!isSymbol(x)) return false;
+    const def = ce.lookupDefinition(x.symbol);
+    return !(isValueDef(def) && def.value.isConstant);
+  };
+  const kept = statementDeclaredNames(expr).filter(
+    (n) =>
+      !n.startsWith('_') &&
+      Object.hasOwn(sub, n) &&
+      sub[n] !== undefined &&
+      !isWritableName(ce.expr(sub[n]!, { form: 'raw' }))
+  );
+  return withoutNames(sub, kept);
 }
 
 /** Whether `a` and `b` have the same length and the same operand, by

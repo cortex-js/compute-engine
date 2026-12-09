@@ -66,6 +66,14 @@
 
 ### Resolved Issues
 
+- **A substitution keeps the target of an assignment** (CE-1029). `subs()`
+  replaced the target of an `Assign` with its replacement, which is not a
+  valid target: `["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with
+  `z` replaced by `7` gave an `incompatible-type` error in place of the
+  assignment. It now gives `["If", ["Greater", 7, 0], ["Assign", "z", 5],
+  0]`. A replacement that is the name of a variable still renames the target,
+  and a wildcard target (`_x`) of a rule is still replaced.
+
 - **The derivative of a call of `Expand`, `Simplify`, `Factor` or another
   expression transformer is computed** (CE-1640). `D` differentiates the
   transformed expression: `["D", ["Expand", ["Power", ["Add", "x", 1], 2]],
