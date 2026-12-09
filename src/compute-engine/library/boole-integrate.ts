@@ -9,6 +9,7 @@ import {
   type Cell,
   type Condition,
   type Curve,
+  boundValue,
   reduceRegion,
   toBiPoly,
   toCondition,
@@ -42,6 +43,7 @@ import {
   isZeroPoly,
   degree,
   qAdd,
+  underBudget,
 } from '../numerics/region-algebra.js';
 
 // ∫∫ f(x, y)·Boole(condition) dy dx over a box, exactly: boole-region.ts reduces the region to
@@ -66,7 +68,7 @@ const fail = (): never => {
 const isSafe = (v: bigint): boolean => v >= -(2n ** 53n) && v <= 2n ** 53n;
 
 const qJson = (a: Q): Json => {
-  const [n, d] = a;
+  const { numerator: n, denominator: d } = a;
   if (!isSafe(n) || !isSafe(d)) return fail();
   return d === 1n ? Number(n) : ['Rational', Number(n), Number(d)];
 };
@@ -149,7 +151,7 @@ function asinOver(lin: Alg, delta: Q): Json {
     const hit = SINE_SQUARED_TURNS.find(([s]) => qEq(s, ratio));
     if (hit !== undefined) {
       const sign = algValue(lin) < 0 ? -1 : 1;
-      return hit[1][0] === 0n
+      return qIsZero(hit[1])
         ? 0
         : ['Multiply', qJson(qMul(hit[1], q(sign))), 'Pi'];
     }
@@ -340,7 +342,12 @@ function splitBoole(
   };
 }
 
-/** ∫ Boole(condition)·f over a box, as MathJSON of the exact value, or undefined (the caller declines). */
+/** Counted polynomial steps one integral may spend in expansion, decomposition and integration; past it the
+ * integral declines. */
+const WORK_BUDGET = 300_000;
+
+/** ∫ Boole(condition)·f over a box, as MathJSON of the exact value, or undefined (the caller declines).
+ * A reversed range is the negated integral over the swapped one. */
 export function booleIntegralJson(
   body: Json,
   variables: readonly string[],
@@ -353,15 +360,24 @@ export function booleIntegralJson(
     bounds.length !== variables.length
   )
     return undefined;
-  const split = splitBoole(body, x, y);
-  if (split === undefined) return undefined;
-  const reduction = reduceRegion(split.condition, {
-    xLo: bounds[0]![0],
-    xHi: bounds[0]![1],
-    y: y === undefined ? undefined : { lo: bounds[1]![0], hi: bounds[1]![1] },
+  let negate = false;
+  const [xb, yb] = bounds.map(([lo, hi]): readonly [Bound, Bound] => {
+    if (!(boundValue(lo) > boundValue(hi))) return [lo, hi];
+    negate = !negate;
+    return [hi, lo];
   });
-  if (!reduction.ok) return undefined;
-  return integrateReduction(split.f, reduction.cells, y !== undefined);
+  const exact = underBudget(WORK_BUDGET, () => {
+    const split = splitBoole(body, x, y);
+    if (split === undefined) return undefined;
+    const reduction = reduceRegion(split.condition, {
+      xLo: xb![0],
+      xHi: xb![1],
+      y: yb === undefined ? undefined : { lo: yb[0], hi: yb[1] },
+    });
+    if (!reduction.ok) return undefined;
+    return integrateReduction(split.f, reduction.cells, y !== undefined);
+  });
+  return exact === undefined || !negate ? exact : ['Negate', exact];
 }
 
 /** The body of a function literal, without the `Block` of one expression that wraps it. */

@@ -7,6 +7,7 @@
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { integrateBooleRegion } from '../../../../src/compute-engine/library/boole-integrate';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
 
 const ce = new ComputeEngine();
@@ -405,7 +406,7 @@ describe('INTEGRATE OF A BOOLE REGION: WHAT STAYS UNEVALUATED', () => {
       ),
     ],
     [
-      'critical values that are not rational, quadratic or even-quartic roots',
+      'a critical polynomial with an irreducible factor of degree above 2',
       integral2(
         boole([
           'Less',
@@ -429,4 +430,81 @@ describe('INTEGRATE OF A BOOLE REGION: WHAT STAYS UNEVALUATED', () => {
     test(`${name} stays an Integrate under evaluate()`, () => {
       expect(exact(e).operator).toBe('Integrate');
     });
+});
+
+describe('INTEGRATE OF A BOOLE REGION: SHARED CURVES, REVERSED RANGES, WORK', () => {
+  const unit = boole(['Less', ['Add', sq('x'), sq('y')], 1]);
+
+  test('two atoms with a common factor in y: the other curves are cut where they cross, 7/4', () => {
+    // y² − (2x + 1)y + x² + x has the curves y = x and y = x + 1, and y² − x² the curves y = ±x.
+    const a1 = [
+      'Add',
+      sq('y'),
+      ['Negate', ['Multiply', ['Add', ['Multiply', 2, 'x'], 1], 'y']],
+      sq('x'),
+      'x',
+    ];
+    const a2 = ['Subtract', sq('y'), sq('x')];
+    const e = integral2(
+      boole(['And', ['Less', a1, 0], ['Less', a2, 0]]),
+      limits('x', -2, 0),
+      limits('y', -3, 3)
+    );
+    expect(exact(e).json).toEqual(['Rational', 7, 4]);
+    expect(numeric(e).re).toBeCloseTo(1.75, 10);
+  });
+
+  test('a reversed inner range is the negated integral, -π', () => {
+    const e = integral2(unit, limits('x', -2, 2), limits('y', 3, -3));
+    expect(exact(e).json).toEqual(['Negate', 'Pi']);
+    expect(
+      ce
+        .parse(
+          '\\int_{-2}^{2}\\int_{3}^{-3} \\operatorname{Boole}(x^2+y^2<1)\\,dy\\,dx'
+        )
+        .evaluate().json
+    ).toEqual(['Negate', 'Pi']);
+  });
+
+  test('a reversed outer range is the negated integral, and both reversed give π', () => {
+    expect(
+      exact(integral2(unit, limits('x', 2, -2), limits('y', -3, 3))).json
+    ).toEqual(['Negate', 'Pi']);
+    expect(
+      exact(integral2(unit, limits('x', 2, -2), limits('y', 3, -3))).json
+    ).toEqual('Pi');
+  });
+
+  const heavy: [string, unknown][] = [
+    [
+      'nested powers, 12 and 12',
+      ['Power', ['Add', ['Power', ['Add', 'x', 'y'], 12], 1], 12],
+    ],
+    [
+      'nested powers, 4 three times',
+      [
+        'Power',
+        ['Add', ['Power', ['Add', ['Power', ['Add', 'x', 'y'], 4], 1], 4], 1],
+        4,
+      ],
+    ],
+  ];
+  // The generic routes that follow a declined hook take their own time on such an integrand, so the
+  // hook is timed alone, as `evaluate()` and `.N()` both call it.
+  for (const [name, f] of heavy)
+    for (const approximate of [false, true])
+      test(`${name}: the hook declines at once (${approximate ? '.N()' : 'evaluate()'})`, () => {
+        const fn = ce.box([
+          'Function',
+          ['Block', boole(['Less', ['Add', sq('x'), sq('y')], 1], f)],
+          'x',
+          'y',
+        ] as never);
+        const lims = [limits('x', -1, 1), limits('y', -1, 1)].map((l) =>
+          ce.box(l as never)
+        );
+        const start = Date.now();
+        expect(integrateBooleRegion(ce, fn, lims, approximate)).toBeUndefined();
+        expect(Date.now() - start).toBeLessThan(2000);
+      });
 });

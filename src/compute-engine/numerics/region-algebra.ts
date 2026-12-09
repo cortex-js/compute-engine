@@ -1,86 +1,82 @@
-// Exact algebra under the Boole-region reduction (boole-region.ts): rational numbers on
-// bigint, polynomials in x over them, polynomials in y whose coefficients are polynomials in x,
-// squarefree factoring (Yun), the real roots of a polynomial that factors into rational roots,
-// quadratics and even quartics, the resultant in y, and the field Q(√d).
+// Exact algebra under the Boole-region reduction (boole-region.ts): bivariate polynomials (in y
+// with coefficients polynomials in x), the resultant in y and the common y-factor of two such
+// polynomials, the real roots of a polynomial in x that splits into factors of degree at most 2, and
+// the field Q(√d).
+// The rational numbers and the univariate polynomials are `rationalField` and `FieldPolynomials`
+// (polynomial/exact-field.ts), the factorization is `factorRationalPolynomial`; every operation
+// is counted against one `PolynomialWork` budget, installed by `underBudget`.
 // Everything here answers exactly or returns undefined; nothing is a float except `value`s used
 // to order roots.
 
-/** n/d in lowest terms, d > 0. */
-export type Q = readonly [bigint, bigint];
+import {
+  FieldPolynomials,
+  PolynomialBudgetExceeded,
+  PolynomialWork,
+  rationalCoefficient,
+  rationalField,
+  type RationalCoefficient,
+} from '../polynomial/exact-field.js';
+import { factorRationalPolynomial } from '../polynomial/factor-rational.js';
+
+export type Q = RationalCoefficient;
 /** Coefficients from degree 0 up; the zero polynomial is []. */
 export type Poly = readonly Q[];
 /** A polynomial in y whose coefficient of yʲ is a polynomial in x. */
 export type BiPoly = readonly Poly[];
 
-import { gcd as gcdBig } from './numeric-bigint.js';
+/** Largest trial divisor the square-part extraction tries; past it the caller declines. */
+const MAX_SQUARE_TRIAL = 100_000n;
 
-/** Largest magnitude the factoring routines accept; past it the caller declines. */
-const BIG = 10n ** 40n;
+// ── The work budget ────────────────────────────────────────────────────────────────────────────
 
-/** Largest degree of the gcd chain and of the squarefree (Yun) loop. A
- * polynomial of degree at most `MAX_FACTOR_DEGREE` finishes well before it. */
-const MAX_FACTOR_STEPS = 64;
+let active: FieldPolynomials<Q> | undefined;
+const P = (): FieldPolynomials<Q> =>
+  active ?? new FieldPolynomials(rationalField);
 
-/** Largest trial divisor the rational-root search tries for the constant and
- * leading coefficients; past it the search declines. */
-const MAX_DIVISOR_TRIAL = 2_000_000n;
+/** Run `fn` with every polynomial operation inside it counted against one budget of `limit` steps;
+ * undefined when the budget runs out (the reduction then declines). */
+export function underBudget<T>(limit: number, fn: () => T): T | undefined {
+  const saved = active;
+  active = new FieldPolynomials(rationalField, new PolynomialWork(limit));
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof PolynomialBudgetExceeded) return undefined;
+    throw error;
+  } finally {
+    active = saved;
+  }
+}
 
-/** Largest number of (numerator, denominator) candidates of the rational-root
- * search; past it the search declines. */
-const MAX_ROOT_CANDIDATES = 4_000_000;
+// ── Rationals ──────────────────────────────────────────────────────────────────────────────────────
 
-/** Largest number of rational roots peeled off before the remaining factor
- * must be a quadratic or an even quartic. */
-const MAX_PEELED_ROOTS = 8;
+export const q = (n: bigint | number, d: bigint | number = 1n): Q =>
+  rationalCoefficient(BigInt(n), BigInt(d));
+export const Q0: Q = rationalField.zero;
+export const Q1: Q = rationalField.one;
+export const qAdd = rationalField.add;
+export const qMul = rationalField.mul;
+export const qNeg = rationalField.neg;
+export const qSub = (a: Q, b: Q): Q => qAdd(a, qNeg(b));
+export const qDiv = (a: Q, b: Q): Q => qMul(a, rationalField.inv(b));
+export const qIsZero = rationalField.isZero;
+export const qSign = (a: Q): number =>
+  a.numerator > 0n ? 1 : a.numerator < 0n ? -1 : 0;
+export const qEq = (a: Q, b: Q): boolean =>
+  a.numerator === b.numerator && a.denominator === b.denominator;
+export const qToNumber = (a: Q): number =>
+  Number(a.numerator) / Number(a.denominator);
 
-export const q = (n: bigint | number, d: bigint | number = 1n): Q => {
-  let [a, b] = [BigInt(n), BigInt(d)];
-  if (b < 0n) [a, b] = [-a, -b];
-  const g = gcdBig(a, b);
-  return g <= 1n ? [a, b] : [a / g, b / g];
-};
-export const Q0: Q = [0n, 1n];
-export const Q1: Q = [1n, 1n];
-export const qAdd = (a: Q, b: Q): Q =>
-  q(a[0] * b[1] + b[0] * a[1], a[1] * b[1]);
-export const qSub = (a: Q, b: Q): Q =>
-  q(a[0] * b[1] - b[0] * a[1], a[1] * b[1]);
-export const qMul = (a: Q, b: Q): Q => q(a[0] * b[0], a[1] * b[1]);
-export const qDiv = (a: Q, b: Q): Q => q(a[0] * b[1], a[1] * b[0]);
-export const qNeg = (a: Q): Q => [-a[0], a[1]];
-export const qIsZero = (a: Q): boolean => a[0] === 0n;
-export const qSign = (a: Q): number => (a[0] > 0n ? 1 : a[0] < 0n ? -1 : 0);
-export const qEq = (a: Q, b: Q): boolean => a[0] === b[0] && a[1] === b[1];
-export const qToNumber = (a: Q): number => Number(a[0]) / Number(a[1]);
-export const qBig = (a: Q): boolean =>
-  (a[0] < 0n ? -a[0] : a[0]) > BIG || a[1] > BIG;
+// ── Polynomials in one variable ────────────────────────────────────────────────────────────────
 
-// ── Polynomials in one variable ────────────────────────────────────────────────
-
-export const trim = (p: Poly): Poly => {
-  let n = p.length;
-  while (n > 0 && qIsZero(p[n - 1]!)) n--;
-  return n === p.length ? p : p.slice(0, n);
-};
+export const trim = (p: Poly): Poly => P().trim(p);
 export const degree = (p: Poly): number => trim(p).length - 1;
 export const isZeroPoly = (p: Poly): boolean => trim(p).length === 0;
 export const constPoly = (c: Q): Poly => trim([c]);
-export const pAdd = (a: Poly, b: Poly): Poly => {
-  const out: Q[] = [];
-  for (let i = 0; i < Math.max(a.length, b.length); i++)
-    out.push(qAdd(a[i] ?? Q0, b[i] ?? Q0));
-  return trim(out);
-};
-export const pScale = (a: Poly, c: Q): Poly => trim(a.map((t) => qMul(t, c)));
-export const pSub = (a: Poly, b: Poly): Poly => pAdd(a, pScale(b, [-1n, 1n]));
-export const pMul = (a: Poly, b: Poly): Poly => {
-  if (a.length === 0 || b.length === 0) return [];
-  const out: Q[] = Array.from({ length: a.length + b.length - 1 }, () => Q0);
-  for (let i = 0; i < a.length; i++)
-    for (let j = 0; j < b.length; j++)
-      out[i + j] = qAdd(out[i + j]!, qMul(a[i]!, b[j]!));
-  return trim(out);
-};
+export const pAdd = (a: Poly, b: Poly): Poly => P().add(a, b);
+export const pSub = (a: Poly, b: Poly): Poly => P().sub(a, b);
+export const pScale = (a: Poly, c: Q): Poly => P().scale(a, c);
+export const pMul = (a: Poly, b: Poly): Poly => P().mul(a, b);
 export const pPow = (a: Poly, n: number): Poly => {
   let out: Poly = [Q1];
   for (let i = 0; i < n; i++) out = pMul(out, a);
@@ -90,78 +86,29 @@ export const pEval = (p: Poly, x: Q): Q =>
   p.reduceRight((acc, c) => qAdd(qMul(acc, x), c), Q0);
 export const pEvalNumber = (p: Poly, x: number): number =>
   p.reduceRight((acc, c) => acc * x + qToNumber(c), 0);
-export const pDeriv = (p: Poly): Poly =>
-  trim(p.slice(1).map((c, i) => qMul(c, q(i + 1))));
 export const pIntegral = (p: Poly): Poly => [
   Q0,
   ...p.map((c, i) => qDiv(c, q(i + 1))),
 ];
-export const pSame = (a: Poly, b: Poly): boolean => {
-  const [s, t] = [trim(a), trim(b)];
-  return s.length === t.length && s.every((c, i) => qEq(c, t[i]!));
-};
-const pKey = (p: Poly): string =>
+export const pKey = (p: Poly): string =>
   trim(p)
-    .map((c) => `${c[0]}/${c[1]}`)
+    .map((c) => `${c.numerator}/${c.denominator}`)
     .join(',');
-export { pKey };
 
-/** a = quotient·b + remainder. */
-export function pDivMod(a: Poly, b: Poly): [Poly, Poly] {
-  const bb = trim(b);
-  if (bb.length === 0) throw new Error('division by the zero polynomial');
-  let r: Poly = trim(a);
-  const quotient: Q[] = Array.from(
-    { length: Math.max(r.length - bb.length + 1, 0) },
-    () => Q0
-  );
-  const lead = bb[bb.length - 1]!;
-  while (r.length >= bb.length) {
-    const k = r.length - bb.length;
-    const c = qDiv(r[r.length - 1]!, lead);
-    quotient[k] = c;
-    r = pSub(r, pMul(Array.from({ length: k }, () => Q0).concat([c]), bb));
-  }
-  return [trim(quotient), r];
-}
-
-const monic = (p: Poly): Poly =>
-  p.length === 0 ? p : pScale(p, qDiv(Q1, p[p.length - 1]!));
-
-/** Monic gcd; undefined when the coefficients grow past BIG. */
-export function pGcd(a: Poly, b: Poly): Poly | undefined {
-  let [s, t] = [trim(a), trim(b)];
-  for (let i = 0; i < MAX_FACTOR_STEPS && t.length > 0; i++) {
-    [s, t] = [t, pDivMod(s, t)[1]];
-    if (t.some(qBig)) return undefined;
-  }
-  return t.length > 0 ? undefined : monic(s);
-}
-
-/** Squarefree factorization (Yun): [factor, multiplicity] with monic squarefree factors, and the
- * leading constant. Undefined past the coefficient cap. */
-export function squarefreeFactors(
-  p: Poly
-): { lead: Q; factors: Array<[Poly, number]> } | undefined {
+/** Squarefree factorization of a nonzero p: its leading coefficient, and [monic squarefree factor,
+ * multiplicity] for each part of positive degree. */
+export function squarefreeFactors(p: Poly): {
+  lead: Q;
+  factors: Array<[Poly, number]>;
+} {
   const f = trim(p);
-  if (f.length === 0) return undefined;
-  const lead = f[f.length - 1]!;
-  if (f.length === 1) return { lead, factors: [] };
-  const fm = monic(f);
-  const g0 = pGcd(fm, pDeriv(fm));
-  if (g0 === undefined) return undefined;
-  let g = g0;
-  let w = pDivMod(fm, g)[0];
-  const factors: Array<[Poly, number]> = [];
-  for (let i = 1; i < MAX_FACTOR_STEPS && degree(w) > 0; i++) {
-    const y = pGcd(w, g);
-    if (y === undefined) return undefined;
-    const z = pDivMod(w, y)[0];
-    if (degree(z) > 0) factors.push([monic(z), i]);
-    w = y;
-    g = pDivMod(g, y)[0];
-  }
-  return { lead, factors };
+  const lead = f[f.length - 1] ?? Q1;
+  return {
+    lead,
+    factors: P()
+      .squareFree(f)
+      .map(({ polynomial, multiplicity }) => [polynomial, multiplicity]),
+  };
 }
 
 // ── Q(√d) ─────────────────────────────────────────────────────────────────────────
@@ -193,11 +140,6 @@ export const algMul = (x: Alg, y: Alg): Alg | undefined => {
     d,
   };
 };
-export const algScale = (x: Alg, c: Q): Alg => ({
-  a: qMul(x.a, c),
-  b: qMul(x.b, c),
-  d: x.d,
-});
 export const algEvalPoly = (p: Poly, x: Alg): Alg | undefined => {
   let acc = algRational(Q0);
   for (let i = p.length - 1; i >= 0; i--) {
@@ -214,7 +156,7 @@ export const algEvalPoly = (p: Poly, x: Alg): Alg | undefined => {
 function squareSplit(v: bigint): [bigint, bigint] | undefined {
   let [m, n] = [1n, v];
   for (let p = 2n; p * p <= n; p++) {
-    if (p > MAX_DIVISOR_TRIAL) return undefined;
+    if (p > MAX_SQUARE_TRIAL) return undefined;
     while (n % (p * p) === 0n) {
       n /= p * p;
       m *= p;
@@ -226,55 +168,13 @@ function squareSplit(v: bigint): [bigint, bigint] | undefined {
 /** √r for a positive rational as m·√n, with m rational and n a squarefree integer. */
 export function sqrtRational(r: Q): { m: Q; n: bigint } | undefined {
   // √(num/den) = √(num·den)/den.
-  const split = squareSplit(r[0] * r[1]);
+  const split = squareSplit(r.numerator * r.denominator);
   return split === undefined
     ? undefined
-    : { m: q(split[0], r[1]), n: split[1] };
+    : { m: q(split[0], r.denominator), n: split[1] };
 }
 
 // ── Real roots ──────────────────────────────────────────────────────────────────
-
-const divisors = (v: bigint): bigint[] | undefined => {
-  v = v < 0n ? -v : v;
-  const out: bigint[] = [];
-  for (let p = 1n; p * p <= v; p++) {
-    if (p > MAX_DIVISOR_TRIAL) return undefined;
-    if (v % p === 0n) {
-      out.push(p);
-      if (p * p !== v) out.push(v / p);
-    }
-  }
-  return out;
-};
-
-/** Clear denominators: an integer-coefficient multiple of p. */
-function integerCoefficients(p: Poly): bigint[] {
-  let den = 1n;
-  for (const c of p) den = (den * c[1]) / gcdBig(den, c[1]);
-  return p.map((c) => (c[0] * den) / c[1]);
-}
-
-/** A rational root of p by the rational-root theorem, or undefined when none exists (or the
- * coefficients are too large to search). */
-function rationalRoot(p: Poly): { root: Q | undefined; tooBig: boolean } {
-  const ic = integerCoefficients(p);
-  const [lo, hi] = [ic[0]!, ic[ic.length - 1]!];
-  if (lo === 0n) return { root: Q0, tooBig: false };
-  const [ps, qs] = [divisors(lo), divisors(hi)];
-  if (
-    ps === undefined ||
-    qs === undefined ||
-    ps.length * qs.length > MAX_ROOT_CANDIDATES
-  )
-    return { root: undefined, tooBig: true };
-  for (const n of ps)
-    for (const d of qs)
-      for (const s of [1n, -1n]) {
-        const c = q(s * n, d);
-        if (qIsZero(pEval(p, c))) return { root: c, tooBig: false };
-      }
-  return { root: undefined, tooBig: false };
-}
 
 const quadraticRoots = (a: Q, b: Q, c: Q): Alg[] | undefined => {
   const disc = qSub(qMul(b, b), qMul(q(4), qMul(a, c)));
@@ -295,61 +195,27 @@ const quadraticRoots = (a: Q, b: Q, c: Q): Alg[] | undefined => {
   ];
 };
 
-/** The distinct real roots of a squarefree p when p is rational roots times a quadratic or an even quartic
- * whose roots stay in one Q(√d); undefined otherwise. */
-function squarefreeRoots(p: Poly): Alg[] | undefined {
-  let rest = trim(p);
-  const roots: Alg[] = [];
-  for (let i = 0; i < MAX_PEELED_ROOTS; i++) {
-    const deg = degree(rest);
-    if (deg <= 0) return roots;
-    if (deg === 1) {
-      roots.push(algRational(qNeg(qDiv(rest[0]!, rest[1]!))));
-      return roots;
-    }
-    if (deg === 2) {
-      const r = quadraticRoots(rest[2]!, rest[1]!, rest[0]!);
-      return r === undefined ? undefined : roots.concat(r);
-    }
-    const { root, tooBig } = rationalRoot(rest);
-    if (tooBig) return undefined;
-    if (root === undefined) {
-      // Even quartic a·x⁴ + c·x² + e: u = x² solves a quadratic, and both signs of √u share a field.
-      if (deg === 4 && qIsZero(rest[1]!) && qIsZero(rest[3]!)) {
-        const us = quadraticRoots(rest[4]!, rest[2]!, rest[0]!);
-        if (us === undefined || us.some((u) => !qIsZero(u.b))) return undefined;
-        for (const u of us) {
-          if (qSign(u.a) <= 0) continue;
-          const s = sqrtRational(u.a);
-          if (s === undefined) return undefined;
-          const root =
-            s.n === 1n
-              ? [algRational(s.m), algRational(qNeg(s.m))]
-              : [
-                  { a: Q0, b: s.m, d: s.n },
-                  { a: Q0, b: qNeg(s.m), d: s.n },
-                ];
-          roots.push(...root);
-        }
-        return roots;
-      }
-      return undefined;
-    }
-    roots.push(algRational(root));
-    rest = pDivMod(rest, [qNeg(root), Q1])[0];
-  }
-  return undefined;
-}
+/** Largest degree handed to the factorization; past it the caller declines. */
+const MAX_ROOT_DEGREE = 32;
 
-/** Every distinct real root of p (the zero polynomial has none to report), exactly, or undefined. */
+/** Every distinct real root of p (the zero polynomial has none to report), exactly, or undefined
+ * when p has an irreducible factor of degree above 2 or the factoring runs out of budget. */
 export function realRoots(p: Poly): Alg[] | undefined {
-  const sf = squarefreeFactors(p);
-  if (sf === undefined) return undefined;
+  const work = P().work;
+  const factored = factorRationalPolynomial(p, {
+    maxOperations: Math.max(work.limit - work.operations, 0),
+    maxDegree: MAX_ROOT_DEGREE,
+    check: () => work.tick(),
+  });
+  if (factored.status === 'incomplete') return undefined;
   const out: Alg[] = [];
-  for (const [factor] of sf.factors) {
-    const r = squarefreeRoots(factor);
-    if (r === undefined) return undefined;
-    out.push(...r);
+  for (const { coefficients: c } of factored.factors) {
+    if (c.length === 2) out.push(algRational(q(-c[0]!, c[1]!)));
+    else if (c.length === 3) {
+      const r = quadraticRoots(q(c[2]!), q(c[1]!), q(c[0]!));
+      if (r === undefined) return undefined;
+      out.push(...r);
+    } else return undefined;
   }
   return out;
 }
@@ -417,3 +283,56 @@ export const biAtY = (p: BiPoly, y0: Q): Poly => {
 export const biEval = (p: BiPoly, x: number, y: number): number =>
   p.reduceRight((acc, c) => acc * y + pEvalNumber(c, x), 0);
 export const biDegY = (p: BiPoly): number => biTrim(p).length - 1;
+
+/** Largest total degree (in x and y) a polynomial built from an expression may reach. */
+export const MAX_TOTAL_DEGREE = 48;
+/** Total degree of a bivariate polynomial. */
+export const biDegree = (p: BiPoly): number =>
+  p.reduce((m, c, j) => (isZeroPoly(c) ? m : Math.max(m, j + degree(c))), 0);
+
+/** (f − f mod g)/g and f mod g for g monic in y. */
+function biDivMonic(f: BiPoly, g: BiPoly): [BiPoly, BiPoly] {
+  const dg = g.length - 1;
+  const r: Poly[] = f.map((c) => c);
+  const quotient: Poly[] = [];
+  for (let d = r.length - 1; d >= dg; d--) {
+    const c = r[d] ?? [];
+    quotient[d - dg] = c;
+    if (isZeroPoly(c)) continue;
+    for (let i = 0; i <= dg; i++)
+      r[d - dg + i] = pSub(r[d - dg + i] ?? [], pMul(c, g[i]!));
+  }
+  return [biTrim(quotient.map((c) => c ?? [])), biTrim(r.slice(0, dg))];
+}
+
+/** The monic (in y) common factor of two polynomials with constant leading coefficient in y, and
+ * what is left of each: a = lead·g·ha, b = lead·g·hb. Undefined when they have none of positive
+ * degree. A common factor of two such polynomials has polynomial coefficients (Gauss), so the
+ * quotients are exact. */
+export function commonFactorY(
+  a: BiPoly,
+  b: BiPoly
+): { g: BiPoly; ha: BiPoly; hb: BiPoly } | undefined {
+  const monicOf = (p: BiPoly): BiPoly | undefined => {
+    const t = biTrim(p);
+    const lead = t[t.length - 1];
+    return t.length < 2 || lead === undefined || lead.length !== 1
+      ? undefined
+      : biScale(t, qDiv(Q1, lead[0]!));
+  };
+  const [ma, mb] = [monicOf(a), monicOf(b)];
+  if (ma === undefined || mb === undefined) return undefined;
+  const [s, t] = ma.length >= mb.length ? [ma, mb] : [mb, ma];
+  const r = biDivMonic(s, t)[1];
+  let g: BiPoly | undefined = t;
+  if (r.length > 0) {
+    // g divides r = r₁y + r₀ and is monic of degree 1: y + r₀/r₁.
+    if (r.length !== 2) return undefined;
+    const [c, rem] = P().divrem(r[0]!, r[1]!);
+    if (rem.length > 0) return undefined;
+    g = [c, [Q1]];
+    if (biDivMonic(t, g)[1].length > 0 || biDivMonic(s, g)[1].length > 0)
+      return undefined;
+  }
+  return { g, ha: biDivMonic(ma, g)[0], hb: biDivMonic(mb, g)[0] };
+}

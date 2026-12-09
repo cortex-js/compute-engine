@@ -9,9 +9,12 @@ import {
   biMul,
   biScale,
   type BiPoly,
+  biDegree,
   biTrim,
+  commonFactorY,
   degree,
   isZeroPoly,
+  MAX_TOTAL_DEGREE,
   type Poly,
   pEvalNumber,
   pMul,
@@ -45,7 +48,7 @@ import {
 //
 // Anything outside that class declines (`reason`), never a partial answer: an inner degree above 2,
 // an inner leading coefficient that depends on x, an atom that is not a polynomial, equalities,
-// critical polynomials whose roots are not rational, quadratic or even-quartic, a radicand of degree
+// critical polynomials with an irreducible factor of degree above 2, a radicand of degree
 // above 2, a satisfying region that reaches infinity.
 
 /** One end of an x-cell: a finite algebraic number, or infinity. */
@@ -129,10 +132,18 @@ export function toBiPoly(
       return k.length === 2 ? biAdd(k[0]!, biScale(k[1]!, q(-1))) : undefined;
     case 'Negate':
       return k.length === 1 ? biScale(k[0]!, q(-1)) : undefined;
-    case 'Multiply':
-      return k.reduce((acc, t) => biMul(acc, t), one(Q1));
+    case 'Multiply': {
+      let out = one(Q1);
+      for (const t of k) {
+        if (biDegree(out) + biDegree(t) > MAX_TOTAL_DEGREE) return undefined;
+        out = biMul(out, t);
+      }
+      return out;
+    }
     case 'Square':
-      return k.length === 1 ? biMul(k[0]!, k[0]!) : undefined;
+      return k.length === 1 && 2 * biDegree(k[0]!) <= MAX_TOTAL_DEGREE
+        ? biMul(k[0]!, k[0]!)
+        : undefined;
     case 'Rational': {
       const [n, d] = args;
       return Number.isInteger(n) && Number.isInteger(d) && d !== 0
@@ -158,6 +169,8 @@ export function toBiPoly(
         (e as number) > MAX_POWER
       )
         return undefined;
+      // Powers multiply degrees: past the cap the expansion is not tried.
+      if (biDegree(k[0]!) * (e as number) > MAX_TOTAL_DEGREE) return undefined;
       let out = one(Q1);
       for (let i = 0; i < (e as number); i++) out = biMul(out, k[0]!);
       return out;
@@ -258,7 +271,6 @@ function atomCurves(p: BiPoly, x0: number): RootCurve[] | string {
   if (dx <= 0) return [];
   // D = lead·g²·hh with hh squarefree: √D = sign(g)·g·√H on the cell, H = lead·hh > 0 there.
   const sf = squarefreeFactors(D);
-  if (sf === undefined) return 'discriminant factoring too large';
   let g: Poly = [Q1];
   let radicand: Poly = [sf.lead];
   for (const [f, m] of sf.factors) {
@@ -286,7 +298,7 @@ const SAME_RELATIVE = 1e-13;
 /** Absolute agreement at which two y-curves count as the same curve on a cell. */
 const SAME_CURVE = 1e-12;
 
-function boundValue(b: Bound): number {
+export function boundValue(b: Bound): number {
   return 'infinite' in b ? b.infinite * Infinity : qToNumber(b.value);
 }
 
@@ -327,8 +339,29 @@ export function reduceRegion(
         if (bnd !== undefined && !('infinite' in bnd))
           critical.push(biAtY(a.p, bnd.value));
     }
-    for (let j = i + 1; j < atoms.length; j++)
-      if (deg > 0 && degs[j]! > 0) critical.push(resultantY(a.p, atoms[j]!.p));
+    for (let j = i + 1; j < atoms.length; j++) {
+      if (deg === 0 || degs[j]! === 0) continue;
+      const b = atoms[j]!.p;
+      const res = resultantY(a.p, b);
+      if (!isZeroPoly(res)) {
+        critical.push(res);
+        continue;
+      }
+      // A resultant of 0 means a common factor g in y: the curves of g are shared, and the
+      // other curves cross each other and the shared ones where these resultants vanish.
+      const common = commonFactorY(a.p, b);
+      if (common === undefined) return decline('atoms with a common factor');
+      const { g, ha, hb } = common;
+      const pairs: Array<readonly [BiPoly, BiPoly]> = [];
+      for (const h of [ha, hb]) if (biDegY(h) > 0) pairs.push([h, g]);
+      if (biDegY(ha) > 0 && biDegY(hb) > 0) pairs.push([ha, hb]);
+      for (const [u, v] of pairs) {
+        const r = resultantY(u, v);
+        if (isZeroPoly(r))
+          return decline('atoms with a repeated common factor');
+        critical.push(r);
+      }
+    }
   }
   const cuts: Array<{ alg: Alg; value: number }> = [];
   const addCut = (alg: Alg): void =>
@@ -338,7 +371,7 @@ export function reduceRegion(
     const roots = realRoots(poly);
     if (roots === undefined)
       return decline(
-        'critical polynomial roots are not rational, quadratic or even-quartic'
+        'a critical polynomial has an irreducible factor of degree above 2'
       );
     roots.forEach(addCut);
   }
