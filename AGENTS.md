@@ -15,6 +15,11 @@ rule as written, and propose a change to a rule rather than skip it.
 | File, answer or pick an issue         | [docs/ISSUE_TRACKING.md](docs/ISSUE_TRACKING.md)                                                                    |
 | Coordinate work on the shared machine | [docs/COMPUTE-ENGINE-BOX-SPECIFICS.md](docs/COMPUTE-ENGINE-BOX-SPECIFICS.md) and `~/.claude/SHARED-BOX-PROTOCOL.md` |
 
+`src/epsil/`, `src/compute-engine/latex-syntax/`,
+`src/compute-engine/compilation/` and `vscode-epsil/` each have an `AGENTS.md`
+that names the documents and tests of that area. Those files hold pointers only:
+a rule goes in this file or in the document it names.
+
 Read the shared-machine rules before editing shared files, running tests,
 reviewing, or staging. They own worktrees, worker limits, locks, review
 requirements, staging, and handoffs. If a session-start notice reports a failed

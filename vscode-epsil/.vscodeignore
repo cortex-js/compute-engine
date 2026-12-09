@@ -12,4 +12,5 @@ test/**
 package-lock.json
 VSCODE_EPSIL_ROADMAP.md
 DEVELOPMENT.md
+AGENTS.md
 examples/**
