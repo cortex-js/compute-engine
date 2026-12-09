@@ -346,6 +346,36 @@ CE-1251 (commit `05cdc84ca6c13ddbb8e4c2847c41e50e126ea3eb`) and of the list in
 `docs/plans/2026-11-11-bound-once-evidence/step1-state.md` (answers wrong before
 and after step 1).
 
+### CE-2614. Stored function bodies as units, and the deletions they unblock
+
+**Status:** waits for user (design); design, L. Recorded by the user
+2026-12-08. The binding workstream was paused by the user on 2026-11-15
+(`docs/plans/2026-11-15-binding-workstream-post-mortem.md`). **Witness:**
+plausible; `docs/scratch/2026-11-14-binding-part2-handoff.md`, part 2, item
+4, and the probe of 2026-11-15 in `~/dev/compute-engine-recovery/stored-bodies/`
+(outside the repository).
+
+A stored function body is boxed once, and its free names are bound once, as
+the bound-once spec (`docs/plans/2026-11-11-bound-once-spec.md`) does for
+other expressions. Today a free-head call is noted in the provisional registry
+(`provisional-application.ts`, 593 lines) so that its function can be derived
+again when the head gets a definition. The probe of 2026-11-15 measured that
+derivation is rare: 450 of 54,432 stored definitions in the suite, of which
+20 change the body, 154 the signature and 117 the effects. The design it
+sketched nets about −515 lines, but still makes events at a read and changes
+the identity of the free names of a re-bound body. `deriveCallerSignatures`
+is still needed: with `q` and `h` already defined,
+`Block(Assign(q, a ↦ h(a)), Assign(h, t ↦ Count(t)), q([1, 2]))` gives `2`
+with it and a list of two errors without it, and no test covers that program.
+The post-mortem counts 2,711 lines of Tycho that wait for this work.
+
+- **CE-2614.1** A spec: the rule for a stored body whose free head later gets
+  a definition, what replaces the provisional registry, and the lines removed
+  in CE and in Tycho. The test above is added first.
+- **CE-2614.2** After the spec: remove the provisional registry and the
+  re-derivation, and the remaining items of the handoff's part 2 that the spec
+  unblocks.
+
 ## Symbolic computation
 
 ### CE-148. A complex-valued function whose parts cannot be separated has no symbolic limit
@@ -1363,6 +1393,36 @@ remain, each with a design document first.
   program of CE-2188, which ships with it.
 
 ## Performance
+
+### CE-2612. Boxing and repeated evaluation of small Programs as fast as 0.186.0
+
+**Status:** waits for user (approval); performance, M. Recorded by the user
+2026-12-08. CE-1210 (closed, "gap accepted") decided that the gap is not a
+defect; this entry is the work to close it anyway. **Witness:** corpus;
+`docs/scratch/2026-11-20-binding-performance-review.md`, measured at 0.196 on
+Node 26.13.0, six paired runs against 0.186.0 (the source comparator is
+`c4856e003557e367d4a2272d37d1567e9dd7a9b3`, `benchmarks/README.md`).
+
+Measured on 2026-11-20 (positive is slower than 0.186.0): boxing the
+polynomial `x² + 1` +22%, boxing the function `x ↦ x² + 1` +32%, `N()` of a
+Program with a 100-iteration accumulator +12% (+15% after the fix of
+`672b22cfa`, which gives each loop iteration its own activation again). Saved
+`Apply` is 67 to 72% faster and must stay so. The note's profiles point at
+unit-dependent type reads and the copies made when a function is boxed, and at
+activation creation and scope-chain work per iteration (1,608 `Map`
+constructions per 100 iterations against 1,311 on 0.186.0). The trials it
+lists (no copy of empty parameter requirement maps; one compact value record
+for a single index) each gained less than the variation between controls.
+
+- **CE-2612.1** Measure again at the current head with the stable-batch
+  harness (`benchmarks/stable-batch.mjs`), with 0.186.0 and the current head
+  as arms, and the three cases above plus saved `Apply`. The numbers of
+  2026-11-20 predate the Document API and every release since 0.196.
+- **CE-2612.2** For the cases still slower, profile and remove the work
+  that the prepared route no longer needs: prepared expressions read the
+  finalized binding contracts directly, and an iteration whose scope cannot
+  escape reuses its record while a closure that captures the index keeps its
+  own.
 
 ### CE-2042. Organize the tests by topic, and test the numeric kernels apart from the engine
 
