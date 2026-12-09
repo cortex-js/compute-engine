@@ -610,6 +610,33 @@ describe('a symbol whose subscript is read by a dictionary entry', () => {
           '\\mathbb{N}_0^2',
           '["VectorSpace","NonNegativeIntegers",2]',
         ],
+        // White space before a `^`, between a script and its `{`, or in the
+        // braces of a script, does not stop a dictionary entry either
+        // (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R} ^{>0}` were a
+        // `Subscript` or a `Power` of `RealNumbers` with an error.
+        // `\mathbb{C} ^+` already read as the set, and stays so.
+        ['\\mathbb{R}_{> 0}', '\\mathbb{R}_{>0}', '"PositiveNumbers"'],
+        ['\\R_{ \\leq 0 }', '\\R_{\\leq0}', '"NonPositiveNumbers"'],
+        ['\\mathbb{R} ^{>0}', '\\mathbb{R}^{>0}', '"PositiveNumbers"'],
+        ['\\mathbb{Z} _{< 0}', '\\mathbb{Z}_{<0}', '"NegativeIntegers"'],
+        ['\\mathbb{R}_ {>0}', '\\mathbb{R}_{>0}', '"PositiveNumbers"'],
+        ['\\mathbb{R} ^ {> 0}', '\\mathbb{R}^{>0}', '"PositiveNumbers"'],
+        [
+          '\\mathbb{N} ^{\\geq 1}',
+          '\\mathbb{N}^{\\geq1}',
+          '"PositiveIntegers"',
+        ],
+        ['\\mathbb{C} ^+', '\\mathbb{C}^+', '"UpperHalfPlane"'],
+        [
+          '\\mathbb{R}_{> 0}^2',
+          '\\mathbb{R}_{>0}^2',
+          '["VectorSpace","PositiveNumbers",2]',
+        ],
+        [
+          '\\mathbb{R}^2 _ {> 0}',
+          '\\mathbb{R}_{>0}^2',
+          '["VectorSpace","PositiveNumbers",2]',
+        ],
       ]);
     });
   }

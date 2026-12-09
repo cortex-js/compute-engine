@@ -193,6 +193,16 @@
 
 ### Resolved Issues
 
+- **A white space in the script of a signed number set does not stop it**
+  (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R}^{> 0}` gave an
+  `expected-closing-delimiter` error, and `\mathbb{R} ^{>0}` too, although
+  `\mathbb{R}_{>0}` and `\mathbb{R} _{>0}` are `PositiveNumbers`. A white
+  space before a `^`, between a `_` or a `^` and its `{`, or inside its
+  braces now does not change which LaTeX dictionary entry matches, as a
+  white space before a `_` already did: `\mathbb{R}_{> 0}` and
+  `\mathbb{R} ^ {> 0}` are `PositiveNumbers` and `\mathbb{N} ^{\geq 1}` is
+  `PositiveIntegers`, as without the spaces.
+
 - **A method that takes a function accepts a function literal with no
   parameter type and a library function** (CE-1965). With a protocol member
   `function eased(self: Self, ease: (real) -> real) -> Self`,

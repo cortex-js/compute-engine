@@ -803,6 +803,49 @@ const LOOKAHEAD_TOKEN_TO_STRING: Record<string, string> = {
   '<}>': '}',
 };
 
+/**
+ * The tokens of `tokens` from `start` that are matched against the
+ * triggers of the dictionary, at most `max` of them, each with the count of
+ * the tokens from `start` to it, included.
+ *
+ * A white space is left out, except as the first token, when it is before
+ * a `_` or a `^`, between a `_` or a `^` and its `{`, or inside the braced
+ * argument of a `_` or a `^`: LaTeX ignores it, and no trigger has one. So
+ * `\mathbb{R} ^ {> 0}` matches the trigger `\mathbb{R}^{>0}`. Another white
+ * space after a `_` or a `^` is kept, so that `x^ -y` keeps its reading and
+ * does not match the trigger `^-` (`Superminus`).
+ */
+function triggerTokens(
+  tokens: readonly LatexToken[],
+  start: number,
+  max: number
+): [token: LatexToken, count: number][] {
+  const result: [LatexToken, number][] = [];
+  // The brace depth inside the braced argument of a `_` or a `^`, or 0
+  // outside of one
+  let scriptDepth = 0;
+  let previous = '';
+  for (let i = start; result.length < max && i < tokens.length; i++) {
+    const token = tokens[i];
+    if (
+      i > start &&
+      token === '<space>' &&
+      (scriptDepth > 0 ||
+        tokens[i + 1] === '_' ||
+        tokens[i + 1] === '^' ||
+        ((previous === '_' || previous === '^') && tokens[i + 1] === '<{>'))
+    )
+      continue;
+    if (token === '<{>') {
+      if (scriptDepth > 0) scriptDepth += 1;
+      else if (previous === '_' || previous === '^') scriptDepth = 1;
+    } else if (token === '<}>' && scriptDepth > 0) scriptDepth -= 1;
+    previous = token;
+    result.push([token, i - start + 1]);
+  }
+  return result;
+}
+
 /** Commands that can be used with a middle delimiter */
 // const MIDDLE_DELIMITER_PREFIX = [
 //   '\\middle',
@@ -2273,10 +2316,11 @@ export class _Parser implements Parser {
    *
    * `[empty, '\\sqrt', '\\sqrt{', '\\sqrt{2', '\\sqrt{2}']`
    *
-   * A white-space token directly before a `_` adds nothing to the strings,
-   * and no entry ends at it: LaTeX ignores that space, so `\mathbb{R} _{>0}`
-   * matches the trigger `\mathbb{R}_{>0}` as `\mathbb{R}_{>0}` does. The
-   * count of an entry includes the skipped space.
+   * A white-space token around a script, as `triggerTokens()` says, adds
+   * nothing to the strings, and no entry ends at it: LaTeX ignores that
+   * space, so `\mathbb{R} _{> 0}` matches the trigger `\mathbb{R}_{>0}` as
+   * `\mathbb{R}_{>0}` does. The count of an entry includes the skipped
+   * space.
    *
    */
   lookAhead(): [count: number, tokens: string][] {
@@ -2301,21 +2345,11 @@ export class _Parser implements Parser {
     // the token slice from scratch for each length.
     let s = '';
     let sep = '';
-    // `matched` counts the tokens that add to the strings: at most `maxN`
-    let matched = 0;
-    for (
-      let i = 0;
-      matched < maxN && this.index + i < this._tokens.length;
-      i++
-    ) {
-      const token = this._tokens[this.index + i];
-      // Skip a white space before a `_` (not the first token)
-      if (
-        i > 0 &&
-        token === '<space>' &&
-        this._tokens[this.index + i + 1] === '_'
-      )
-        continue;
+    for (const [token, count] of triggerTokens(
+      this._tokens,
+      this.index,
+      maxN
+    )) {
       const segment = LOOKAHEAD_TOKEN_TO_STRING[token] ?? token;
       // If the segment begins with a char that *could* be in a command
       // name, insert the pending separator (see `joinLatex()`)
@@ -2323,8 +2357,7 @@ export class _Parser implements Parser {
       // If the segment ends in a command, add a space before the next one
       sep = /\\[a-zA-Z]+\*?$/.test(segment) ? ' ' : '';
       s += segment;
-      matched += 1;
-      result.push([i + 1, s]);
+      result.push([count, s]);
     }
     // Entries are ordered by decreasing token count
     result.reverse();
@@ -5242,20 +5275,21 @@ export class _Parser implements Parser {
   ): MathJsonExpression | null {
     const start = this.index;
     if (base.length === 0) return null;
-    const max = Math.min(
-      (this._dictionary.triggerStartMax.get(base[0]) ?? 0) - base.length,
-      this._tokens.length - start
+    const ahead = triggerTokens(
+      this._tokens,
+      start,
+      (this._dictionary.triggerStartMax.get(base[0]) ?? 0) - base.length
     );
-    for (let n = max; n >= 1; n--) {
+    for (let n = ahead.length; n >= 1; n--) {
       const trigger = tokensToString([
         ...base,
-        ...this._tokens.slice(start, start + n),
+        ...ahead.slice(0, n).map(([token]) => token),
       ]);
       for (const def of [
         ...(this._dictionary.symbolByTrigger.get(trigger) ?? []),
         ...(this._dictionary.expressionByTrigger.get(trigger) ?? []),
       ]) {
-        this.index = start + n;
+        this.index = start + ahead[n - 1][1];
         const result =
           typeof def.parse === 'function'
             ? def.parse(this, undefined)
