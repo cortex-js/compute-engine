@@ -8,6 +8,7 @@ import {
   pointNormType,
 } from './utils.js';
 import {
+  absentTransformerOperandError,
   bignumPreferred,
   boxBignumResult,
   reduceTransformerOperand,
@@ -332,10 +333,13 @@ function trigRewriteType(
   if (t === 'never') return undefined;
   if (isSubtype(t, 'number')) return 'number';
   if (booleans && isSubtype(t, 'boolean')) return 'boolean';
-  // An operand that may not be a value (an absent value, a symbol with no
-  // type, a `Nothing`) is given back unchanged when the rewrite does not
-  // apply to it, so the result has the type of the operand. The declared
-  // result `value` does not contain `missing` or `unknown`.
+  // An absent operand is refused (`absentTransformerOperandError()`): the
+  // result is an error, not the operand, and the declared result stands.
+  if (t === 'missing') return undefined;
+  // An operand that may not be a value (a symbol with no type, a `Nothing`)
+  // is given back unchanged when the rewrite does not apply to it, so the
+  // result has the type of the operand. The declared result `value` does
+  // not contain `unknown`.
   if (!isSubtype(t, 'value')) return t;
   return undefined;
 }
@@ -2194,7 +2198,11 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
         ),
       evaluate: ([x], { numericApproximation }) => {
         if (!x) return x;
-        const r = trigExpand(reduceTransformerOperand(x.canonical));
+        const target = reduceTransformerOperand(x.canonical);
+        // An absent operand is refused, as `Expand` refuses it.
+        const refused = absentTransformerOperandError('TrigExpand', 1, target);
+        if (refused) return refused;
+        const r = trigExpand(target);
         return numericApproximation ? r.N() : r;
       },
     },
@@ -2231,7 +2239,11 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
         ),
       evaluate: ([x], { numericApproximation }) => {
         if (!x) return x;
-        const r = trigToExp(reduceTransformerOperand(x.canonical));
+        const target = reduceTransformerOperand(x.canonical);
+        // An absent operand is refused, as `Expand` refuses it.
+        const refused = absentTransformerOperandError('TrigToExp', 1, target);
+        if (refused) return refused;
+        const r = trigToExp(target);
         return numericApproximation ? r.N() : r;
       },
     },
@@ -2269,7 +2281,11 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
         ),
       evaluate: ([x], { numericApproximation }) => {
         if (!x) return x;
-        const r = trigReduce(reduceTransformerOperand(x.canonical));
+        const target = reduceTransformerOperand(x.canonical);
+        // An absent operand is refused, as `Expand` refuses it.
+        const refused = absentTransformerOperandError('TrigReduce', 1, target);
+        if (refused) return refused;
+        const r = trigReduce(target);
         return numericApproximation ? r.N() : r;
       },
     },

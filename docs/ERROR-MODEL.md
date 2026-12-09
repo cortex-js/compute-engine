@@ -1922,7 +1922,15 @@ and is read as data (not a number, a collection, a function, `expression`,
 parameter, the answer a user function gives for the same argument. A
 declared `handle`, a resolved `propagate`, an operator that holds its
 operands (`lazy`, a hold class other than `evaluate`) and a function literal
-are exempt. The Epsil static check reports a possibly absent argument at
+are exempt. An expression transformer (`Expand`, `ExpandAll`,
+`PiecewiseExpand`, `Factor`, `Together`, `Distribute`, `Cancel`,
+`PartialFraction`, `Apart`, `TrigExpand`, `TrigToExp`, `TrigReduce`) holds
+its operand but gives the same error itself when the operand it reduced
+(`reduceTransformerOperand`) has the static type `missing`
+(`absentTransformerOperandError`, `boxed-expression/utils.ts`; CE-70):
+`Expand(At(["a", "b"], 5))` is refused. The operand is not evaluated, so an
+operand absent only by its value is given back. The Epsil static check
+reports a possibly absent argument at
 such a parameter, as it does at a `function`'s annotated parameter
 (decision P3), and narrows a symbol an `isMissing` guard proves present
 (`presence-narrowing.ts`). The presence assertion `x?!` (`AssertPresent`,

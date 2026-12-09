@@ -197,19 +197,26 @@ describe('TRIGREDUCE RESULT TYPE', () => {
 });
 
 describe('TRIG REWRITES OF AN OPERAND THAT MAY NOT BE A VALUE', () => {
-  // An operand whose type is not below `value` (`Missing`, a symbol with no
-  // type) gives its own type: the declared result `value` does not hold such
-  // a value. A tuple keeps the declared `value`. A symbol cannot be declared
-  // possibly absent: a declared type cannot name `missing`
-  // (`docs/ERROR-MODEL.md`, "`Missing` is a result only").
+  // An operand whose type is not below `value` (a symbol with no type) gives
+  // its own type: the declared result `value` does not hold such a value. A
+  // tuple keeps the declared `value`. A symbol cannot be declared possibly
+  // absent: a declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
+  // "`Missing` is a result only").
   test('a symbol declared with missing is a static error', () => {
     expect(() =>
       new ComputeEngine().declare('M', 'number | missing')
     ).toThrow();
   });
 
+  test('an absent operand is refused, and the declared type stands', () => {
+    // `TrigExpand(Missing)` is not `Missing` (CE-70): it is an error, so the
+    // static type is the declared `value`, not the type of the operand.
+    const expr = ce.box(['TrigExpand', 'Missing']);
+    expect(expr.type.toString()).toBe('value');
+    expect(expr.evaluate().operator).toBe('Error');
+  });
+
   test.each<[string, unknown, string, string]>([
-    ['Missing', ['TrigExpand', 'Missing'], 'missing', 'missing'],
     ['symbol with no type', ['TrigToExp', 'zz'], 'unknown', 'unknown'],
     [
       'tuple under TrigReduce',

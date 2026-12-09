@@ -116,6 +116,19 @@
 
 ### Behavior Changes
 
+- **`Expand`, `Factor`, `Together` and the other expression transformers
+  refuse an absent argument** (CE-70), as the other operators refuse it at
+  a `value` parameter. `Expand(At(["a", "b"], 5))` gave `At(["a", "b"], 5)`
+  and `TrigExpand(Missing)` gave `Missing`; each is now the error
+  `incompatible-type` that names the operator and the position of the
+  argument. The same applies to `ExpandAll`, `PiecewiseExpand`,
+  `Distribute`, `Cancel`, `PartialFraction`, `Apart`, `TrigToExp` and
+  `TrigReduce`, and to both expression arguments of `Factor`. An argument
+  is absent when its type is `missing` after the values of its symbols are
+  read; the argument is not evaluated for this test. An element out of
+  range of a list of numbers is not refused: its value is `NaN`, which is
+  data, and `Expand(At([1, 2], 5))` still gives `At([1, 2], 5)`.
+
 - **`\vec{AB}` is the vector from `A` to `B`, `["OverVector", "A", "B"]`**
   (CE-305). It was `["OverVector", ["Multiply", "A", "B"]]`, a vector over
   the product of `A` and `B`. A run of symbols in the argument of `\vec`,

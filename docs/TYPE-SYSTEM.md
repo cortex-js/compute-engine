@@ -196,7 +196,10 @@ operand at a parameter typed as data (`string`, `boolean`, `value`, …) with
 `incompatible-type` (decision P2, `refusesAbsentOperandAt()`,
 `boxed-operator-definition.ts`). Numeric, collection, function,
 `expression`, `symbol`, `any` and `unknown` parameters are exempt, and so
-are lazy and held operators. The discharges are `x ?? fallback`, an
+are lazy and held operators, except the expression transformers (`Expand`,
+`Factor`, `Together`, …), which refuse an operand whose static type is
+`missing` once its symbols are read (`docs/ERROR-MODEL.md`). The discharges
+are `x ?? fallback`, an
 `isMissing` guard (narrowed for the static check by
 `src/epsil/presence-narrowing.ts`), and `x?!`. The type of `x?!` is
 `presentType()` of the operand (`common/type/coalesce.ts`): the type without

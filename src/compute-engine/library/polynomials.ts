@@ -34,6 +34,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import { isTensorValue } from '../boxed-expression/tensor-view.js';
 import {
+  absentTransformerOperandError,
   defaultUnknown,
   reduceTransformerOperand,
   resolveToList,
@@ -207,6 +208,28 @@ function evaluateTensorProduct(x: Expression): Expression {
   return isClosedTensorExpression(x) ? x.evaluate() : x;
 }
 
+/**
+ * The value of `PartialFraction(expr, variable)` and of its alias `Apart`
+ * (`operator`). An absent `expr` is refused, as `Expand` refuses it
+ * (`absentTransformerOperandError()`). `undefined` (the call stays
+ * unevaluated) when no variable can be found.
+ */
+function evaluatePartialFraction(
+  operator: string,
+  expr: Expression | undefined,
+  varExpr: Expression | undefined
+): Expression | undefined {
+  if (!expr) return undefined;
+  const resolved = polynomialOperands(varExpr, expr);
+  const target = resolved
+    ? resolved.targets[0]
+    : reduceTransformerOperand(expr.canonical);
+  const refused = absentTransformerOperandError(operator, 1, target);
+  if (refused) return refused;
+  if (!resolved) return undefined;
+  return partialFraction(target, resolved.variable);
+}
+
 export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
   {
     Expand: {
@@ -228,8 +251,16 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       // throw, result is the (still invalid) rewritten expression.
       inspectsErrors: true,
       signature: '(value)-> value',
-      evaluate: ([x]) =>
-        evaluateTensorProduct(expand(reduceTransformerOperand(x.canonical))),
+      // An absent operand is refused, as the driver refuses it at a `value`
+      // parameter of an operator that evaluates its operands
+      // (`absentTransformerOperandError()`).
+      evaluate: ([x]) => {
+        const target = reduceTransformerOperand(x.canonical);
+        return (
+          absentTransformerOperandError('Expand', 1, target) ??
+          evaluateTensorProduct(expand(target))
+        );
+      },
     },
 
     ExpandAll: {
@@ -246,8 +277,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value)-> value',
-      evaluate: ([x]) =>
-        evaluateTensorProduct(expandAll(reduceTransformerOperand(x.canonical))),
+      evaluate: ([x]) => {
+        const target = reduceTransformerOperand(x.canonical);
+        return (
+          absentTransformerOperandError('ExpandAll', 1, target) ??
+          evaluateTensorProduct(expandAll(target))
+        );
+      },
     },
 
     PiecewiseExpand: {
@@ -267,7 +303,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value) -> value',
-      evaluate: ([x]) => piecewiseExpand(reduceTransformerOperand(x.canonical)),
+      evaluate: ([x]) => {
+        const target = reduceTransformerOperand(x.canonical);
+        return (
+          absentTransformerOperandError('PiecewiseExpand', 1, target) ??
+          piecewiseExpand(target)
+        );
+      },
     },
 
     AlgebraicGenerator: {
@@ -357,12 +399,14 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           const variable = sym(varExpr.canonical);
           if (!variable) return unevaluated();
           const protect = new Set([variable]);
+          const target = reduceTransformerOperand(x.canonical, protect);
+          const field = reduceTransformerOperand(generator.canonical, protect);
+          // An absent operand is refused (see `Expand`).
           return (
-            factorNumberFieldExpression(
-              reduceTransformerOperand(x.canonical, protect),
-              variable,
-              reduceTransformerOperand(generator.canonical, protect)
-            ) ?? unevaluated()
+            absentTransformerOperandError('Factor', 1, target) ??
+            absentTransformerOperandError('Factor', 3, field) ??
+            factorNumberFieldExpression(target, variable, field) ??
+            unevaluated()
           );
         }
 
@@ -372,13 +416,18 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // `evaluate()` of `Add` does (`collectLikeTerms()`).
         if (varExpr) {
           const variable = sym(varExpr.canonical);
-          if (!variable) return reduceTransformerOperand(x.canonical);
-          return evaluateTensorProduct(
-            factorPolynomial(
-              collectLikeTerms(
-                reduceTransformerOperand(x.canonical, new Set([variable]))
-              ),
-              variable
+          if (!variable) {
+            const target = reduceTransformerOperand(x.canonical);
+            return absentTransformerOperandError('Factor', 1, target) ?? target;
+          }
+          const target = reduceTransformerOperand(
+            x.canonical,
+            new Set([variable])
+          );
+          return (
+            absentTransformerOperandError('Factor', 1, target) ??
+            evaluateTensorProduct(
+              factorPolynomial(collectLikeTerms(target), variable)
             )
           );
         }
@@ -386,8 +435,10 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // Otherwise, factor with no specific variable: the like terms are
         // collected, and a non-polynomial subexpression (`sin(t)`) can be
         // a variable (`factorExpression()`).
-        return evaluateTensorProduct(
-          factorExpression(reduceTransformerOperand(x.canonical))
+        const target = reduceTransformerOperand(x.canonical);
+        return (
+          absentTransformerOperandError('Factor', 1, target) ??
+          evaluateTensorProduct(factorExpression(target))
         );
       },
     },
@@ -413,6 +464,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // `1 / Error("missing")`, dropping the real error. Stay inert, like
         // the sibling transformers.
         if (!target.isValid) return target;
+        // An absent operand is refused (see `Expand`).
+        const refused = absentTransformerOperandError('Together', 1, target);
+        if (refused) return refused;
         // The canonical form of `Add` does not collect like terms, so a sum
         // with nothing to combine (`a + a`) is collected here, as
         // `evaluate()` of `Add` does: `Together(a + a)` is `2a`.
@@ -435,12 +489,15 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value)-> value',
-      evaluate: ([x]) =>
-        !x
-          ? x
-          : evaluateTensorProduct(
-              distribute(reduceTransformerOperand(x.canonical))
-            ),
+      evaluate: ([x]) => {
+        if (!x) return x;
+        const target = reduceTransformerOperand(x.canonical);
+        // An absent operand is refused (see `Expand`).
+        return (
+          absentTransformerOperandError('Distribute', 1, target) ??
+          evaluateTensorProduct(distribute(target))
+        );
+      },
     },
 
     PolynomialDegree: {
@@ -771,12 +828,18 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // (`Cancel((a+b)(c+d) + (a+b)(c+d))`), there is no common factor to
         // look for, but the like terms of the operand are still collected,
         // as `Together` and `Factor` do.
-        if (!resolved)
-          return varExpr === undefined
-            ? collectLikeTerms(reduceTransformerOperand(expr.canonical))
-            : undefined;
+        // An absent operand is refused (see `Expand`).
+        if (!resolved) {
+          const target = reduceTransformerOperand(expr.canonical);
+          return (
+            absentTransformerOperandError('Cancel', 1, target) ??
+            (varExpr === undefined ? collectLikeTerms(target) : undefined)
+          );
+        }
         const [target] = resolved.targets;
         const { variable } = resolved;
+        const refused = absentTransformerOperandError('Cancel', 1, target);
+        if (refused) return refused;
         // The like terms of the result are collected, as `evaluate()` of
         // `Add` does (see `Together`): `Cancel(1/a + 1/a)` is `2/a`.
         // The variable keeps no value during the computation: the GCD steps
@@ -809,14 +872,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(expr: value, variable: symbol?) -> value',
-      evaluate: ([expr, varExpr]) => {
-        if (!expr) return undefined;
-        const resolved = polynomialOperands(varExpr, expr);
-        if (!resolved) return undefined;
-        const [target] = resolved.targets;
-        const { variable } = resolved;
-        return partialFraction(target, variable);
-      },
+      evaluate: ([expr, varExpr]) =>
+        evaluatePartialFraction('PartialFraction', expr, varExpr),
     },
 
     Apart: {
@@ -836,14 +893,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(expr: value, variable: symbol?) -> value',
-      evaluate: ([expr, varExpr]) => {
-        if (!expr) return undefined;
-        const resolved = polynomialOperands(varExpr, expr);
-        if (!resolved) return undefined;
-        const [target] = resolved.targets;
-        const { variable } = resolved;
-        return partialFraction(target, variable);
-      },
+      evaluate: ([expr, varExpr]) =>
+        evaluatePartialFraction('Apart', expr, varExpr),
     },
 
     PolynomialRoots: {

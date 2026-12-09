@@ -10,7 +10,8 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 // `handle`, a resolved `propagate` (numeric and collection operators answer
 // the marker of their result), an operator that holds its operands, and a
 // parameter read as a form (`expression`, `symbol`) or admitting anything
-// (`any`, `unknown`).
+// (`any`, `unknown`). An expression transformer holds its operand but refuses
+// it when the operand it reduced is absent (CE-70).
 //
 // The Epsil static check does not report a possibly absent argument at such
 // a parameter: `Missing` is a result only (user decision of 2026-11-02), and
@@ -115,6 +116,125 @@ describe('the evaluation default', () => {
     expect(v.toString()).toBe(
       'Error(ErrorCode("incompatible-type", "character | string", "missing"), "Missing")'
     );
+  });
+});
+
+describe('an expression transformer (CE-70)', () => {
+  // The transformers hold their operand, so the evaluation driver does not
+  // see its value. Each refuses the operand it reduced when its static type
+  // is `missing`, with the error the driver gives at a `value` parameter.
+  const OUT_OF_RANGE = ['At', ['List', "'a'", "'b'"], 5];
+
+  test.each([
+    ['Expand'],
+    ['ExpandAll'],
+    ['PiecewiseExpand'],
+    ['Factor'],
+    ['Together'],
+    ['Distribute'],
+    ['Cancel'],
+    ['PartialFraction'],
+    ['Apart'],
+    ['TrigExpand'],
+    ['TrigToExp'],
+    ['TrigReduce'],
+  ])('%s refuses an accessor out of range', (op) => {
+    const v = ce.box([op, OUT_OF_RANGE] as any).evaluate();
+    expect(v.operator).toBe('Error');
+    expect(v.json).toEqual([
+      'Error',
+      ['ErrorCode', "'incompatible-type'", "'value'", "'missing'"],
+      expect.anything(),
+      ['ErrorTrace', ['ErrorFrame', `'${op}'`, 1]],
+    ]);
+  });
+
+  test('a symbol that holds the absent value is refused', () => {
+    expect(ce.box(['Expand', 'om']).evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "value", "missing"), "Missing")'
+    );
+  });
+
+  test('an index read from a symbol is resolved first', () => {
+    ce.assign('k', 5);
+    ce.assign('S', ce.expr(['List', "'a'", "'b'"]));
+    const v = ce.box(['Factor', ['At', 'S', 'k']]).evaluate();
+    expect(v.json).toEqual([
+      'Error',
+      ['ErrorCode', "'incompatible-type'", "'value'", "'missing'"],
+      ['At', ['List', "'a'", "'b'"], 5],
+      ['ErrorTrace', ['ErrorFrame', "'Factor'", 1]],
+    ]);
+  });
+
+  test('each operand of Factor and each route of a variable', () => {
+    const at = (json: unknown) =>
+      (ce.box(json as any).evaluate().json as any[])[3];
+    expect(at(['Factor', OUT_OF_RANGE, 'x'])).toEqual([
+      'ErrorTrace',
+      ['ErrorFrame', "'Factor'", 1],
+    ]);
+    expect(at(['Factor', OUT_OF_RANGE, 'x', ['Sqrt', 2]])).toEqual([
+      'ErrorTrace',
+      ['ErrorFrame', "'Factor'", 1],
+    ]);
+    expect(
+      at(['Factor', ['Subtract', ['Power', 'x', 2], 2], 'x', OUT_OF_RANGE])
+    ).toEqual(['ErrorTrace', ['ErrorFrame', "'Factor'", 3]]);
+    expect(at(['Cancel', OUT_OF_RANGE, 'x'])).toEqual([
+      'ErrorTrace',
+      ['ErrorFrame', "'Cancel'", 1],
+    ]);
+    expect(at(['Apart', OUT_OF_RANGE, 'x'])).toEqual([
+      'ErrorTrace',
+      ['ErrorFrame', "'Apart'", 1],
+    ]);
+  });
+
+  test('the asynchronous route answers the same', async () => {
+    const v = await ce.box(['Expand', OUT_OF_RANGE] as any).evaluateAsync();
+    expect(v.operator).toBe('Error');
+  });
+
+  test('a present operand is transformed as before', () => {
+    const value = (json: unknown) =>
+      ce
+        .box(json as any)
+        .evaluate()
+        .toString();
+    expect(value(['Expand', ['Power', ['Add', 'x', 1], 2]])).toBe(
+      'x^2 + 2x + 1'
+    );
+    expect(value(['Factor', ['Subtract', ['Power', 'x', 2], 1]])).toBe(
+      '(x - 1) * (x + 1)'
+    );
+  });
+
+  test('NaN, the absent value of a number, is data', () => {
+    // An element out of range of a list of numbers is `NaN`, which a `value`
+    // parameter reads as data: it is not refused, the transformer gives the
+    // operand back, and its value is `NaN`.
+    const v = ce.box(['Expand', ['At', ['List', 1, 2], 5]]).evaluate();
+    expect(v.toString()).toBe('At([1,2], 5)');
+    expect(v.evaluate().isNaN).toBe(true);
+  });
+
+  test('an index that the reduction folds is read', () => {
+    ce.assign('n', 4);
+    const v = ce
+      .box(['Expand', ['At', ['List', "'a'", "'b'"], ['Add', 'n', 1]]])
+      .evaluate();
+    expect(v.operator).toBe('Error');
+  });
+
+  test('an operand absent only by its value is not refused', () => {
+    // The operand is not evaluated, and its static type does not show the
+    // absence: the transformer gives it back.
+    const L = ['List', "'a'", "'b'"];
+    const v = ce
+      .box(['Expand', ['At', L, ['Add', ['Length', L], 3]]])
+      .evaluate();
+    expect(v.operator).toBe('At');
   });
 });
 

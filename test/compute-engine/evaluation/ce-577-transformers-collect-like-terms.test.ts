@@ -248,13 +248,19 @@ describe('CE-577: Cancel with no single unknown, and an absent term', () => {
     expect(run('Cancel', 'a+b').latex).toBe('a+b');
   });
 
-  test('an absent term gives Missing, as evaluating the sum does', () => {
+  test('an absent term makes the operand absent, and it is refused', () => {
+    // The sum is absent, as evaluating it shows, and a transformer refuses an
+    // absent operand as a `value` parameter does (CE-70).
     expect(ce.expr(['Add', 'Missing', 1]).evaluate().symbol).toBe('Missing');
-    expect(
-      ce.expr(['Factor', ['Add', 'Missing', 1]]).evaluate().symbol
-    ).toBe('Missing');
-    expect(
-      ce.expr(['Together', ['Add', 'Missing', 'a', 'a']]).evaluate().symbol
-    ).toBe('Missing');
+    for (const [op, operand] of [
+      ['Factor', ['Add', 'Missing', 1]],
+      ['Together', ['Add', 'Missing', 'a', 'a']],
+    ] as const) {
+      const v = ce.expr([op, operand]).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.toString()).toMatch(
+        /^Error\(ErrorCode\("incompatible-type", "value", "missing"\)/
+      );
+    }
   });
 });

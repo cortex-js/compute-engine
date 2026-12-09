@@ -31,6 +31,7 @@ import {
   recordEffectsTransition,
 } from './effects-provenance.js';
 import { withSeedFrame } from '../numerics/random.js';
+import { withErrorFrames } from './error-value.js';
 import { containsSignatureArm } from '../../common/type/utils.js';
 import { DICTIONARY_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { NumericValue } from '../numeric-value/types.js';
@@ -1213,6 +1214,38 @@ export function reduceTransformerOperand(
 }
 
 const EMPTY_NAME_SET: ReadonlySet<string> = new Set<string>();
+
+/**
+ * The refusal of an absent operand of an expression transformer (`Expand`,
+ * `Factor`, `Together`, …), or `undefined` when the operand is present.
+ *
+ * The evaluation driver refuses an absent operand at a parameter declared
+ * `value` (`refusesAbsentOperandAt`, `boxed-operator-definition.ts`), but a
+ * transformer holds its operand, so the driver never sees its value. The
+ * transformer calls this function on the operand it reduced
+ * (`reduceTransformerOperand()`). The operand is absent when its static
+ * type is `missing`: `Missing`, or an accessor out of range such as
+ * `At(["a", "b"], 5)`. The answer is the error that the driver gives for
+ * the same operand: `incompatible-type`, with the operator and the 1-based
+ * position `index` of the operand in its trace.
+ *
+ * The operand is not evaluated. An operand that is absent only by its value,
+ * not by its static type (`At(["a", "b"], Length(["a", "b"]) + 3)`), is not
+ * refused, and the transformer returns it unchanged. A `NaN` from a list of
+ * numbers is the numeric absence marker, which a `value` parameter reads as
+ * data, and is not refused either.
+ */
+export function absentTransformerOperandError(
+  operator: string,
+  index: number,
+  operand: Expression
+): Expression | undefined {
+  if (!operand.type.is('missing')) return undefined;
+  return withErrorFrames(
+    operand.engine.typeError('value', operand.type, operand),
+    [{ operator, index }]
+  );
+}
 
 /**
  * Resolve `expr` to a `List` if it denotes one — inlining a function

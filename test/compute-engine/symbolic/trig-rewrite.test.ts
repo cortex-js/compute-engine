@@ -270,9 +270,10 @@ describe('TrigReduce: collections, relations and absence', () => {
     const r = ce.box(['TrigReduce', ['Equal', ['Multiply', ['Sin', 'x'], ['Cos', 'x']], 3]]).evaluate();
     expect(r.toString()).toBe('1/2 * sin(2x) == 3');
   });
-  test('Missing stays Missing, as under TrigExpand', () => {
-    expect(ce.box(['TrigReduce', 'Missing']).evaluate().toString()).toBe('"Missing"');
-    expect(ce.box(['TrigExpand', 'Missing']).evaluate().toString()).toBe('"Missing"');
+  test('an absent operand is refused, as under TrigExpand', () => {
+    const refused = 'Error(ErrorCode("incompatible-type", "value", "missing"), "Missing")';
+    expect(ce.box(['TrigReduce', 'Missing']).evaluate().toString()).toBe(refused);
+    expect(ce.box(['TrigExpand', 'Missing']).evaluate().toString()).toBe(refused);
   });
   test('Nothing gives the same answer under both verbs', () => {
     expect(ce.box(['TrigReduce', 'Nothing']).evaluate().toString()).toBe(
