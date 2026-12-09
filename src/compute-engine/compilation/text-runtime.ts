@@ -32,6 +32,10 @@ function condition(s: string): string {
 const WHITESPACE =
   /^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
 
+/** A run of the same set, the separator of `StringSplit(s)`
+ *  (`UNICODE_WHITESPACE` of `library/core.ts`). */
+const WHITESPACE_RUN = new RegExp(WHITESPACE.source.slice(1, -1));
+
 /** A count that the interpreter reads with `asSmallInteger()`: an integer
  *  from `min` to `SMALL_INTEGER`, else its error value (a throw here). */
 function domi(n: number, min: number, message: string): number {
@@ -217,6 +221,33 @@ export const TEXT_HELPERS = {
   /** `Characters(s)`, `GraphemeClusters(s)`: the clusters of `s`, each
    *  conditioned as a `BoxedCharacter` (CE-1548). */
   tchars: (s: string): string[] => splitGraphemeClusters(s).map(condition),
+  /** `StringSplit(s)` (CE-233): the parts of `s` between runs of Unicode
+   *  White_Space, the empty ones dropped. */
+  tsplit: (s: string): string[] =>
+    s
+      .split(WHITESPACE_RUN)
+      .filter((p) => p.length > 0)
+      .map(condition),
+  /** `StringSplit(s, sep)`: the parts of `s` between the occurrences of
+   *  `sep`, the empty ones kept; the clusters of `s` when `sep` is empty. */
+  tsplitsep: (s: string, sep: string): string[] =>
+    (sep === '' ? splitGraphemeClusters(s) : s.split(sep)).map(condition),
+  /** `UnicodeScalars(s)`: the code points of `s`, which is conditioned (no
+   *  lone surrogate). */
+  tscalars: (s: string): number[] => Array.from(s, (c) => c.codePointAt(0)!),
+  /** `IntegerString(n, base)` of a safe integer `n` and a base from 2 to
+   *  36: the digits of `n` in `base`, with its sign. Another operand is an
+   *  error value of the interpreter, or (beyond the safe integer range) the
+   *  text of a double that need not be the integer it stands for. */
+  tintstr: (n: number, base: number): string => {
+    if (!Number.isSafeInteger(n))
+      throw new RangeError(
+        `\`IntegerString\`: ${String(n)} is not an integer of the safe range of compiled code`
+      );
+    if (!Number.isInteger(base) || base < 2 || base > 36)
+      throw new RangeError('`IntegerString`: a base from 2 to 36');
+    return n.toString(base);
+  },
   /** `StringJoin(l, sep)` of a list of strings: each element conditioned
    *  as the engine boxes it, then joined. An input list is read here only,
    *  so its elements are conditioned here and not at the entry. */

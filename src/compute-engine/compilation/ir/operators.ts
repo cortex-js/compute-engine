@@ -392,6 +392,19 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Totient',      1,          [[[R], I, 'totient']],         { fold: F.totient, effect: 'may-fail' }),
   row('PrimePi',      1,          [[[R], I, 'primepi']],         { fold: F.primepi, effect: 'may-fail' }),
   row('NthPrime',     1,          [[[R], I, 'nthprime']],        { fold: F.nthprime, effect: 'may-fail' }),
+  // The integer functions of CE-233, of the double of each operand, which
+  // must be a safe integer (an operand beyond that range throws): `IsOdd`
+  // and `IsEven` of a number (false for one that is not an integer),
+  // `DigitSum` of a real (NaN for one that is not an integer, an error of
+  // the interpreter), and `PowerMod` of integers, computed on `bigint`
+  // values (of a real base or exponent the interpreter reads a rational).
+  // No fold: a constant call is the interpreter's value (`closedValue()`).
+  row('Sigma0',       1,          [[[R], I, 'sigma0']],          { effect: 'may-fail' }),
+  row('IsOdd',        1,          [[[R], B, 'isodd']],           { effect: 'may-fail' }),
+  row('IsEven',       1,          [[[R], B, 'iseven']],          { effect: 'may-fail' }),
+  row('DigitSum',     1,          [[[R], I, 'digitsum10']],      { effect: 'may-fail' }),
+  row('DigitSum',     2,          [[[R, R], I, 'digitsum']],     { effect: 'may-fail' }),
+  row('PowerMod',     3,          [[[I, I, I], I, 'powermod']],  { effect: 'may-fail' }),
   // `Max` of a list is its largest element: a reduction, not threaded.
   row('Max',          'variadic', arith('max', 1),               { fold: Math.max, ...list }),
   row('Min',          'variadic', arith('min', 1),               { fold: Math.min, ...list }),
@@ -566,6 +579,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[['list'], I, 'text.ordering']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering.cp']], list),
   row(undefined,      1,          [[['list'], 'real-element', 'median']], list),
+  // `FromDigits(l, b)` of a list of reals and a real base (CE-233).
+  row(undefined,      2,          [[['list', R], 'real-element', 'fromdigits']], list),
   // The other statistics of one list of real numbers and of two, the
   // interpreter's kernels of `numerics/statistics.ts` (`README.md`,
   // "Lists"): the mode, the lower and the upper quartile (`Quartiles`,
@@ -758,6 +773,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
+  // `IntegerString(n, base)` (CE-233): an operand that the interpreter
+  // answers with an error value throws (`text-runtime.ts`).
+  row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
+  row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of
@@ -912,6 +931,34 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
           ]
         : undefined,
   },
+  // The lists of run-time length that a runtime helper makes (CE-233): the
+  // digits of an integer in a base (`IntegerDigits`), its divisors
+  // (`Divisors`), its distinct prime factors (`PrimeFactors`), the code
+  // points of a string (`UnicodeScalars`), and the parts of a string
+  // (`StringSplit`, on whitespace or on a separator). Their bodies are
+  // empty; the results are the count and the list.
+  ...(
+    [
+      ['int.digits', [R, R], I],
+      ['int.divisors', [R], I],
+      ['int.primefactors', [R], I],
+      ['text.scalars', [S], I],
+      ['text.split', [S], S],
+      ['text.split.sep', [S, S], S],
+    ] as const
+  ).map(([op, args, lane]): RegionRow => ({
+    op,
+    effect: op.startsWith('int.') ? 'may-fail' : 'pure',
+    args,
+    params: [],
+    results: (_, ys, [count]) =>
+      ys.length === 0
+        ? [
+            { lane: I, shape: [] },
+            { lane, shape: [{ v: count }] },
+          ]
+        : undefined,
+  })),
   // A list of lists of run-time length (CE-1736): the build (`rows.build`)
   // and the filter (`rows.filter`) whose element is a flat list of reals or
   // integers of any length, a value of the lane `rows` (`README.md`, "The

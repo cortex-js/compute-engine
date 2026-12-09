@@ -85,7 +85,7 @@ import {
   type RegionSpelling,
   type Syntax,
 } from './print.js';
-import { SUMS, TEXT, TEXT_REGIONS } from './print-js-text.js';
+import { helperList, SUMS, TEXT, TEXT_REGIONS } from './print-js-text.js';
 import { arrayEntryCheck } from './lower-arrays.js';
 import { staleArrays } from '../../boxed-expression/boxed-array.js';
 
@@ -429,6 +429,7 @@ export const JS: Syntax = deepFreeze({
     'sort': { text: '_sort($0)', helpers: ['_sort'] },
     'ordering': { text: '_ordering($0)', helpers: ['_ordering'] },
     'median': { text: '_median($0)', helpers: ['_median'] },
+    'fromdigits': { text: '_fromdigits($0, $1)', helpers: ['_fromdigits'] },
     // The interpreter's statistics (`javascript-runtime.ts`).
     'mode': '_SYS.mode($0)',
     'quartile1': '_SYS.quartile($0, 0)',
@@ -551,6 +552,10 @@ export const JS: Syntax = deepFreeze({
   regions: {
     ...builds(NUMBERS, (out) => `${out}.length`),
     ...TEXT_REGIONS,
+    // The integer lists of CE-233 (`javascript-runtime.ts`).
+    'int.digits': helperList('idigits'),
+    'int.divisors': helperList('idivisors'),
+    'int.primefactors': helperList('iprimefactors'),
     'integrate': ({ outs: [out], args: [a, b], params: [t] }) => ({
       open: [`const ${out} = _SYS.irIntegrate((${t}) => {`],
       close: ([y]) => [`  return ${y};`, `}, ${a}, ${b});`],
@@ -669,6 +674,10 @@ export const JS: Syntax = deepFreeze({
     // element is NaN, and of no element.
     _median:
       'const _median = (l) => { if (l.some(Number.isNaN)) return NaN; const s = [...l].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m]; };',
+    // `FromDigits(l, b)` (CE-233): the Horner sum of the digits, most
+    // significant first; 0 of no digit.
+    _fromdigits:
+      'const _fromdigits = (l, b) => { let r = 0; for (const d of l) r = r * b + d; return r; };',
     // `AssertPresent`: the interpreter's value is the error
     // `expected-present`.
     _present:

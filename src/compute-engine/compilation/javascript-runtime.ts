@@ -747,6 +747,11 @@ export const SYS_HELPERS = {
   // (`numerics/range-count.ts`), so the compiled length agrees with the
   // interpreter's `count`.
   rangeCount,
+  // The lists of integers of `IntegerDigits`, `Divisors` and
+  // `PrimeFactors` (CE-233).
+  idigits: integerDigits,
+  idivisors: (n: number): number[] => divisorsOf('Divisors', n, false),
+  iprimefactors: (n: number): number[] => divisorsOf('PrimeFactors', n, true),
   cdivedge: (ar: number, ai: number, br: number, bi: number): ComplexResult => {
     if (ar !== ar || ai !== ai || br !== br || bi !== bi)
       return { re: NaN, im: NaN };
@@ -1764,7 +1769,124 @@ export const REAL_FUNCTIONS = Object.freeze({
   },
   primepi: (x: number): number => primePi(x),
   nthprime: (n: number): number => nthPrime(n),
+  // `Sigma0(n)`, the number of the divisors of `n` (CE-233): NaN below 1,
+  // where the interpreter leaves the call unevaluated.
+  sigma0: (n: number): number =>
+    n < 1
+      ? NaN
+      : (primeFactorExponents('Sigma0', n)?.reduce((a, k) => a * (k + 1), 1) ??
+        NaN),
+  // `IsOdd` and `IsEven` (CE-233): a number that is not an integer is
+  // neither. An operand beyond the safe integer range throws: every such
+  // double is even, and the exact integer it stands for need not be.
+  isodd: (n: number): boolean =>
+    Number.isInteger(integerOperand('IsOdd', n)) && Math.abs(n % 2) === 1,
+  iseven: (n: number): boolean =>
+    Number.isInteger(integerOperand('IsEven', n)) && n % 2 === 0,
+  // `DigitSum(n)` and `DigitSum(n, base)` (`digitSum()`).
+  digitsum: (n: number, base: number): number => digitSum(n, base),
+  digitsum10: (n: number): number => digitSum(n, 10),
+  // `PowerMod(a, b, m)` of integers, in [0, m), computed on `bigint`
+  // values: NaN for a modulus below 1, and for a negative `b` when `a` has
+  // no inverse modulo `m`, where the interpreter leaves the call
+  // unevaluated.
+  powermod: (a: number, b: number, m: number): number => {
+    const [x, k, n] = [a, b, m].map((v) => integerOperand('PowerMod', v));
+    if (![x, k, n].every(Number.isInteger) || n < 1) return NaN;
+    const mod = BigInt(n);
+    let base = ((BigInt(x) % mod) + mod) % mod;
+    let e = BigInt(k);
+    if (e < 0n) {
+      const inv = bigintModularInverse(base, mod);
+      if (inv === undefined) return NaN;
+      base = inv;
+      e = -e;
+    }
+    let r = 1n % mod;
+    while (e > 0n) {
+      if (e & 1n) r = (r * base) % mod;
+      base = (base * base) % mod;
+      e >>= 1n;
+    }
+    return Number(r);
+  },
 });
+
+/** The sum of the digits of the integer `|n|` in `base` (`DigitSum`):
+ *  NaN for an `n` that is not an integer (an error of the interpreter) and
+ *  a base below 2 (the interpreter leaves the call unevaluated). */
+function digitSum(n: number, base: number): number {
+  const b = integerOperand('DigitSum', base);
+  let m = Math.abs(integerOperand('DigitSum', n));
+  if (!Number.isInteger(b) || b < 2 || !Number.isInteger(m)) return NaN;
+  let s = 0;
+  while (m > 0) {
+    s += m % b;
+    m = Math.floor(m / b);
+  }
+  return s;
+}
+
+/** The inverse of `a` modulo `m > 0`, in [0, m), or `undefined` when `a`
+ *  and `m` are not coprime. */
+function bigintModularInverse(a: bigint, m: bigint): bigint | undefined {
+  let [r0, r1] = [a, m];
+  let [s0, s1] = [1n, 0n];
+  while (r1 !== 0n) {
+    const q = r0 / r1;
+    [r0, r1] = [r1, r0 - q * r1];
+    [s0, s1] = [s1, s0 - q * s1];
+  }
+  if (r0 !== 1n) return m === 1n ? 0n : undefined;
+  return ((s0 % m) + m) % m;
+}
+
+/** The digits of the integer `|n|` in `base`, most significant first, as
+ *  `IntegerDigits(n, base)` (CE-233): `[0]` for 0. A base that is not an
+ *  integer of at least 2, and an `n` that is not an integer, throw: the
+ *  interpreter leaves the call unevaluated. */
+function integerDigits(n: number, base: number): number[] {
+  const b = integerOperand('IntegerDigits', base);
+  let m = Math.abs(integerOperand('IntegerDigits', n));
+  if (!Number.isInteger(b) || b < 2 || !Number.isInteger(m))
+    throw new RangeError(
+      `\`IntegerDigits\`: ${String(n)} in the base ${String(base)} has no digits`
+    );
+  const digits: number[] = [];
+  do {
+    digits.push(m % b);
+    m = Math.floor(m / b);
+  } while (m > 0);
+  return digits.reverse();
+}
+
+/** The positive divisors of the integer `n` (its sign ignored) in
+ *  increasing order, as `Divisors(n)` (CE-233); `PrimeFactors(n)` with
+ *  `primes`, its distinct prime factors. 0 and a value that is not an
+ *  integer throw: the interpreter leaves the call unevaluated. */
+function divisorsOf(operator: string, n: number, primes: boolean): number[] {
+  const m = Math.abs(integerOperand(operator, n));
+  if (!Number.isInteger(m) || m === 0)
+    throw new RangeError(
+      `\`${operator}\`: ${String(n)} is not a non-zero integer`
+    );
+  const ps = primeFactorsOf(m);
+  if (primes) return ps;
+  // The products of the powers of the prime factors.
+  let divisors = [1];
+  let rest = m;
+  for (const p of ps) {
+    const next: number[] = [];
+    let q = 1;
+    while (rest % p === 0) {
+      rest /= p;
+      q *= p;
+      for (const d of divisors) next.push(d * q);
+    }
+    divisors = divisors.concat(next);
+  }
+  return divisors.sort((a, b) => a - b);
+}
 
 /**
  * The exponents of the prime factors of the integer `n`, its sign ignored:

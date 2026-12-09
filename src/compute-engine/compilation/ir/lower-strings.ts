@@ -54,10 +54,13 @@ export function textOrder(
 }
 
 /** The regions that make a list of strings besides a `list` instruction:
- *  `Characters` and the builds and filters of the list operators, whose
- *  elements are reads of `TEXT_LIST_READS` or present strings (CE-1556). */
+ *  `Characters`, `StringSplit` and the builds and filters of the list
+ *  operators, whose elements are reads of `TEXT_LIST_READS` or present
+ *  strings (CE-1556). */
 export const TEXT_LIST_MAKERS: readonly string[] = Object.freeze([
   'text.chars',
+  'text.split',
+  'text.split.sep',
   'build',
   'filter',
 ]);
@@ -203,6 +206,26 @@ export function characters(e: Fn, cx: Lowering): V {
   if (cx.type(s).lane !== 'string')
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
   return cx.region('text.chars', [s], [], () => [], e)[1];
+}
+
+/** `UnicodeScalars(s)` and `StringSplit(s)`, `StringSplit(s, sep)` of
+ *  strings `s` and `sep` (CE-233): the regions `text.scalars`, `text.split`
+ *  and `text.split.sep`, whose list result has its count as its length. A
+ *  pattern separator (`RegExp`) declines. */
+export function textList(e: Fn, cx: Lowering): V {
+  const n = e.operator === 'StringSplit' ? 2 : 1;
+  if (e.nops < 1 || e.nops > n || !e.ops.every(isText))
+    decline(e, `\`${e.operator}\` of an operand that is not a string`);
+  const args = e.ops.map((x) => cx.scalar(x));
+  if (args.some((v) => cx.type(v).lane !== 'string'))
+    decline(e, `\`${e.operator}\` of an operand that is not a string`);
+  const op =
+    e.operator === 'UnicodeScalars'
+      ? 'text.scalars'
+      : e.nops === 2
+        ? 'text.split.sep'
+        : 'text.split';
+  return cx.region(op, args, [], () => [], e)[1];
 }
 
 /** `ColorToString(c, f)` of a format `f` that is absent (`hex`) or a

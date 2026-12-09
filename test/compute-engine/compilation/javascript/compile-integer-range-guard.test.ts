@@ -66,9 +66,12 @@ describe('constant fold of an operand beyond the safe integer range', () => {
     expect(folded(json).value).toBe(expected);
   });
 
-  it('a digit operator with no JavaScript lowering declines', () => {
-    expect(() =>
-      compile(ce.box(['DigitSum', ['Power', 'x', 1000]]), { fallback: false })
-    ).toThrow(/DigitSum/);
+  it('a digit operator throws for an operand beyond the range (CE-233)', () => {
+    // `DigitSum` reads every digit: of the double 2^1000 it would sum the
+    // digits of a number that the rounding may have made.
+    expect(() => runWith(['DigitSum', ['Power', 'x', 1000]], { x: 2 })).toThrow(
+      /safe integer range/
+    );
+    expect(runWith(['DigitSum', ['Power', 'x', 10]], { x: 2 })).toBe(7);
   });
 });

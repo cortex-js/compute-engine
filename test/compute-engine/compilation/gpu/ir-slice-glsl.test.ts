@@ -56,6 +56,8 @@ describe('IR slice: GLSL text', () => {
     // prettier-ignore
     const jsOnly = new Set(['draw', 'shuffle', 'rangecount', 'colormap', 'atu', 'atp', 'atrow',
       'sort', 'sort.int', 'ordering', 'median',
+      // `FromDigits` of a list (CE-233).
+      'fromdigits',
       'mode', 'quartile1', 'quartile3', 'skewness', 'kurtosis', 'covariance', 'pcovariance', 'correlation',
       'rbinomial', 'fibonacci.int',
       // The write and the read of a variable of the engine around a call of

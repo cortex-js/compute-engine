@@ -986,27 +986,6 @@ type, and the capture of bindings (question Q11 of
   tuple type restores compilation. A better proof here does not need a change to
   the slot policy, and must not treat omission as missing data.
 
-### CE-233. Integer and string operators that the JavaScript target does not lower (Epsil corpus)
-
-**Status:** ready; capability. Approved 2026-11-01. **Witness:** corpus; Epsil
-corpus report counts declines from missing integer and string lowerings
-(`IntegerDigits` 7, ..); a corpus decline. State is proposed.
-
-In the Epsil corpus report (`npm run epsil:corpus-report`, run of 2026-10-06),
-46 of the 59 compile declines come from a missing lowering. Operators the corpus
-uses that the JavaScript target does not lower, by number of programs blocked:
-`IntegerDigits` 7, `StringSplit` 3, `Set` 3, `Simplify` 3, `Divisors` 2,
-`UnicodeScalars` 2, `NumberFrom` 2, `N` 2, `DigitSum` 2, and one each of
-`Iterate`, `IntegerString`, `Permutations`, `LinearSolve`, `FactorInteger`,
-`PolynomialQuotient`, `Factor`, `Solve`. The symbolic ones are expected; the
-integer and string ones are candidates for a lowering.
-
-The other declines are typing refusals: `At` on a value not provably an indexed
-collection, 4; `String`/`Characters` on a value not provably text, 5; a `Loop`
-or `Sum` bound that is not a finite number, 4; multi-index `At`, 2; a `Find`
-over an infinite range; a `Sort` of characters; a mixed-string ordering; a
-`Filter` over a value that may be text.
-
 ### CE-568. CSE: share a pure call across the statements of a `Block`
 
 **Status:** ready; performance. Approved 2026-11-01. **Witness:** corpus;

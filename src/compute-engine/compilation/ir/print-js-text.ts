@@ -36,6 +36,9 @@ export const TEXT = {
   'text.endswith': '_SYS.seqat($0, $1, true)',
   'text.compare': '_SYS.cmpc($0, $1)',
   'text.num': '_SYS.tnum($0)',
+  // `IntegerString` (CE-233).
+  'text.intstr10': '_SYS.tintstr($0, 10)',
+  'text.intstr': '_SYS.tintstr($0, $1)',
   'text.concat': '_SYS.tconcat($0, $1)',
   'text.empty': "''",
   'text.string': '$0',
@@ -76,11 +79,24 @@ export const SUMS = {
   'sum.rest': '$0',
 };
 
-/** The region rows of the string lane: `Characters(s)`, its grapheme
- *  clusters, each conditioned, and their count. */
-export const TEXT_REGIONS: Record<string, RegionSpelling> = {
-  'text.chars': ({ outs: [c, out], args: [s] }) => ({
-    open: [`const ${out} = _SYS.tchars(${s});`, `const ${c} = ${out}.length;`],
+/** A region of an empty body whose list is the array that the runtime
+ *  helper `f` returns for the operands, and whose count is its length. */
+export const helperList =
+  (f: string): RegionSpelling =>
+  ({ outs: [c, out], args }) => ({
+    open: [
+      `const ${out} = _SYS.${f}(${args.join(', ')});`,
+      `const ${c} = ${out}.length;`,
+    ],
     close: () => [],
-  }),
+  });
+
+/** The region rows of the string lane: `Characters(s)`, its grapheme
+ *  clusters, each conditioned, and their count; `UnicodeScalars(s)` and
+ *  `StringSplit(s, sep)` (CE-233). */
+export const TEXT_REGIONS: Record<string, RegionSpelling> = {
+  'text.chars': helperList('tchars'),
+  'text.scalars': helperList('tscalars'),
+  'text.split': helperList('tsplit'),
+  'text.split.sep': helperList('tsplitsep'),
 };

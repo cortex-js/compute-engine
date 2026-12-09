@@ -188,6 +188,9 @@ import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js'
 import {
   listLowering,
   literalList,
+  checkIntegerDomains,
+  fromDigits,
+  integerList,
   operatorLiteral,
   parameterName,
 } from './lower-lists.js';
@@ -199,6 +202,7 @@ import {
   isTextRow,
   patternReplace,
   stringOf,
+  textList,
   textOrder,
 } from './lower-strings.js';
 import {
@@ -3132,6 +3136,7 @@ function lowerOnce(
     if (interval && isEnclosureCollection(e.type.type)) decline(e, COLLECTION);
     if (interval && isEnclosureNode(e)) return enclosures(e);
     checkTextDomains(e);
+    checkIntegerDomains(e);
     const closed = closedValue(e);
     if (closed !== undefined) return closed;
     if (COLOR_HEADS.has(e.operator)) return colors.operator(e);
@@ -3653,6 +3658,15 @@ function lowerOnce(
       case 'Characters':
       case 'GraphemeClusters':
         return characters(e, cx);
+      case 'UnicodeScalars':
+      case 'StringSplit':
+        return textList(e, cx);
+      case 'IntegerDigits':
+      case 'Divisors':
+      case 'PrimeFactors':
+        return integerList(e, cx);
+      case 'FromDigits':
+        return fromDigits(e, cx);
       case 'String': {
         // The text of each operand (`lower-strings.ts`), joined by the
         // rows of `String`.

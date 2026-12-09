@@ -2735,13 +2735,19 @@ calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
 
-`IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega` and `Totient` read the
-factors of their operand, so they throw a `RangeError` for an operand
-beyond that range instead of answering for the double. `PrimePi` and
+`IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`, `Sigma0`,
+`Divisors` and `PrimeFactors` read the factors of their operand, and
+`IsOdd`, `IsEven`, `DigitSum`, `IntegerDigits`, `IntegerString` and
+`PowerMod` read its digits, so they throw a `RangeError` for an operand
+beyond that range instead of answering for the double: compiled
+`IntegerDigits(2^1000)` throws, where the interpreter lists the 302 digits
+(CE-233). `PowerMod` computes on `bigint` values, so only its operands, not
+its intermediate products, must be safe integers. `PrimePi` and
 `NthPrime` throw past 20,000,768, where the interpreter gives an error (it
 scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
-leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`), the compiled
-value is `NaN`. The `bigint` mode does not spell these operators.
+leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
+`PowerMod(2, -1, 4)`), the compiled value is `NaN`; `Divisors(0)` and
+`PrimeFactors(0)`, whose value would be a list, throw. The `bigint` mode does not spell these operators.
 
 The `bigint` mode of the JavaScript target (`compile(expr, { mode:
 'bigint' })`, "Compile modes") is exact beyond this range. It computes every
