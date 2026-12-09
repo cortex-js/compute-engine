@@ -803,13 +803,17 @@ export async function executeEpsilAsync(
     let step = inProgram(() => steps.next());
     while (!step.done) {
       // The evaluation starts here, with the fields of the run in place: it
-      // reads the deadline frame when it starts.
+      // reads the deadline frame when it starts. With `materialization:
+      // false`, `evaluateAsync()` does not list a final lazy view
+      // (`materializeFinalResultAsync()`): the run lists the value of the
+      // last statement in `listedFinalValue()`, with the time limit of a
+      // statement, and a canceled walk gives an error value.
       let pending: Promise<Expression>;
       try {
         const stmt = step.value;
         pending = inProgram(() =>
           ce._boxingState.asProgramStatement(() =>
-            stmt.evaluateAsync({ signal })
+            stmt.evaluateAsync({ signal, materialization: false })
           )
         );
       } catch (e) {
@@ -952,7 +956,9 @@ export async function applyEpsilAsync(
       // The library's `Apply`, not a definition of the name `Apply` in the
       // current scope.
       const call = ce._libraryCall('Apply', [fn, ...args])!;
-      pending = call.evaluateAsync({ signal });
+      // The value is listed in `listedFinalValue()`, as in
+      // `executeEpsilAsync()`.
+      pending = call.evaluateAsync({ signal, materialization: false });
     } catch (e) {
       failure = { error: e };
     }
