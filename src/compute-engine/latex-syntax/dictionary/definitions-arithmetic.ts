@@ -5871,14 +5871,18 @@ function parseExp(
  * holds one clause:
  * - an integer range, `i=1` with the superscript `n`, or `i=1..n`: the set
  *   is `["Range", 1, "n", 1]`;
+ * - an inequality `1 \le i \le n` whose index is named `i`, `j`, `k`, `m` or
+ *   `n`: the same integer range;
  * - `x \in S`, with conditions after it, `x \in S, x > 1`: the set is `S`,
  *   or `["Filter", S, ["Function", condition, "x"]]` with the conditions.
  *
  * Without a subscript, return `null`: the next entry reads `\max(a, b)`.
  * Another subscript or superscript (a variable alone `\max_x`, an
- * inequality `0 \le x \le 1`, a range with one bound or a step, two
- * variables, a range with a condition, a superscript after `x \in S`) is an
- * `expected-set-membership` error (`extremumDomain()`).
+ * inequality with another index name `0 \le x \le 1` or written with `\ge`
+ * (`3 \ge i \ge 1`), a range with one bound
+ * or a step, two variables, a range with a condition, a superscript after
+ * `x \in S` or after an inequality) is an `expected-set-membership` error
+ * (`extremumDomain()`).
  */
 function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
   return (parser: Parser): MathJsonExpression | null => {
@@ -5946,6 +5950,14 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
 }
 
 /**
+ * The index names that are integers by convention. In the subscript of an
+ * extremum, an inequality `a \le i \le b` with one of these names is the
+ * integer range from `a` to `b` (`extremumDomain()`); with another name it
+ * is an error.
+ */
+const INTEGER_INDEX_NAMES = new Set(['i', 'j', 'k', 'm', 'n']);
+
+/**
  * The variable, the set and the condition of the subscript of an extremum
  * (`parseExtremumOverSet()`), or `null` when the subscript and the
  * superscript `sup` are not one integer range with both bounds or one clause
@@ -5985,15 +5997,35 @@ function extremumDomain(
     if (set === null) return null;
     return { variable, set, condition: operand(clause.element, 3) };
   }
-  // Only the forms whose index is an integer by convention are a range:
-  // `i=a` with the superscript `b`, and `i=a..b`. An inequality is not:
-  // `\sup_{0 \le x \le 1}` is usually over the real interval, and the
-  // integers 0 and 1 would give a wrong value. `i \le b` also gets the lower
-  // bound 1 from `getIndexAssignment()`, which the text does not give. A
-  // stepped range `i=1..3..9` would lose its step. The upper bound comes
-  // from one place: `getIndexes()` drops a superscript that it does not use
-  // (`\max_{i=1..3}^{5}`, `\max_{i=1}^{3, 4}`).
   const item = items[0];
+  // An inequality `a \le i \le b` is an integer range only when the index
+  // has a name of an integer by convention (`INTEGER_INDEX_NAMES`):
+  // `\sup_{0 \le x \le 1}` is usually over the real interval, and the
+  // integers 0 and 1 would give a wrong value. `i \le b` is not a range: it
+  // gets the lower bound 1 from `getIndexAssignment()`, which the text does
+  // not give. A superscript after the inequality is not used by
+  // `getIndexes()`, so it is an error.
+  if (operator(item) === 'LessEqual') {
+    if (
+      items.length !== 1 ||
+      nops(item) !== 3 ||
+      sup !== null ||
+      !INTEGER_INDEX_NAMES.has(variable) ||
+      clause.lower === undefined ||
+      clause.upper === undefined
+    )
+      return null;
+    return {
+      variable,
+      set: ['Range', clause.lower, clause.upper, 1],
+      condition: null,
+    };
+  }
+  // The other forms of a range are `i=a` with the superscript `b`, and
+  // `i=a..b`, whose index is an integer by the notation. A stepped range
+  // `i=1..3..9` would lose its step. The upper bound comes from one place:
+  // `getIndexes()` drops a superscript that it does not use
+  // (`\max_{i=1..3}^{5}`, `\max_{i=1}^{3, 4}`).
   const rhs = operand(item, 2);
   const ownUpper = operator(rhs) === 'Range';
   if (

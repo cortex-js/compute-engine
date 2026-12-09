@@ -34,6 +34,18 @@
   the writes over a range of integers go into one `Join` of ranges and of
   lists: each write lists the 64 elements of the range around its position.
 
+- **`\max_{1 \le i \le n} a_i` is the largest of `a_1` to `a_n`** (CE-2126).
+  In the subscript of `\max`, `\min`, `\sup` and `\inf`, an inequality
+  `a \le i \le b` gave an `expected-set-membership` error. It is now the
+  integer range from `a` to `b`, as `i=a` with the superscript `b` is, when the
+  index is named `i`, `j`, `k`, `m` or `n`: `\max_{1 \le i \le 3} i` is
+  `Max(Map(i ↦ i, Range(1, 3, 1)))` and evaluates to `3`. With another index
+  name it is still an error, because `\sup_{0 \le x \le 1} x(1-x)` is usually
+  over the real interval, and the integers 0 and 1 would give a wrong value.
+  The index name alone decides: `\sup_{0 \le n \le 1} n(1-n)` is over the
+  integers 0 and 1, and is `0`. An inequality with one bound
+  (`\min_{i \le n}`) is still an error.
+
 - **`EllipticPi(n, φ, m)` with a complex `n` and `φ` for which `1 − n·sin²φ` is
   a negative real number no longer jumps between the two sides of a branch cut**
   (CE-2396). The computed imaginary part of `1 − n·sin²φ` was rounding noise,
