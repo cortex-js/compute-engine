@@ -548,7 +548,8 @@ not change.
    decided from the tests of the `walkSteps` handlers, without calling
    them), and not to a view whose value is a string (stage 5 form of
    `evaluateStringPreservingCollection()`). Any other view that applies an
-   asynchronous-only operator stays a view until stage 4:
+   asynchronous-only operator stays a view until stage 4 (stage 4 lists the
+   following three):
    `Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2)`, a view over it
    (`Map(s ↦ s, Take(…))`, whose walk reads the `Take` with its synchronous
    iterator), the row of `Take(Apply(…))` in the table of section 1, and the
@@ -630,7 +631,78 @@ not change.
    The old iterators were objects with a `next()` method; the shared
    generators cost a little more for each element where the work of an
    element is small.
-4. **The kind-P views** (section 3), through the shared code first.
+4. **The kind-P views** (section 3), through the shared code first. As
+   implemented: `takeCells` and `takeAtSteps`, `dropCells` and
+   `dropAtSteps`, `restCells`, `mostCells`, `sliceCells`, `reverseCells`,
+   `rotationCells` (`RotateLeft`, `RotateRight`), `joinCells` and
+   `joinAtSteps` (`Join`, `ListJoin`), `windowedCells` and
+   `windowedAtSteps` (`Partition`, `SlidingWindow`), `differencesCells`,
+   `cycleCells` and `zipCells`, each with its `…AtSteps`
+   (`library/collections.ts`), give the synchronous iterator and `at`
+   (route `undefined`) and the walk. `windowedCollectionOps()`
+   (`collection-utils.ts`) keeps the facets, and the `at` and `iterator`
+   handlers moved to the shared generators. On the synchronous route each
+   generator reads its source with `next()` or `at()` directly, not with a
+   nested generator, and opens it when it is made, as before; on the
+   asynchronous route it opens each source at its first step and closes it
+   when it is closed (rule 6). Each `walkSteps` and `atSteps` handler is
+   gated by `positionalViewWalks()` (`boxed-function.ts`), and
+   `givesAsyncWalk()` mirrors it, with the source-without-positions refusal
+   of `refusingUnindexedSource()` (for every source of `Zip`; not for
+   `Join`, `ListJoin`, `SlidingWindow` and `Cycle`, which do not refuse such
+   a source) and the drawn-source refusal of `_eachSteps`
+   (`mayReadDrawnSource()`, a structural form of `viewOverDrawnSource()`
+   that does not evaluate). `positionalViewWalks()` gives a walk when the
+   view applies an asynchronous-only operator, except: a `Join` that gives
+   a set or a dictionary (it deduplicates or merges, from its synchronous
+   iterator); a `Partition` or a `SlidingWindow` whose size or step is not
+   a positive integer literal (a predicate); a source whose count is a
+   `bigint` or that is listed first (`viewCanListSource()`); and a source
+   whose facets apply such an operator (`facetsApplyAsyncOnlyOperator()`, a
+   `Filter`, …), except for a `Take` or a `Drop` of a literal count and for
+   a `Join`, which read that source in order with its walk and do not read
+   its count. For these three, `atSteps` is not given, so `atSteps()` reads
+   the element by walking to it. `atSteps()` now does this for every view
+   that gives a walk and no read by position on the route
+   (`walkedAtSteps()`), where it read `expr.at()`, which applied the
+   callback synchronously. Fewer callbacks than the synchronous route: the
+   synchronous `Take` of a `Filter` reads the count of the `Filter`, which
+   applies the predicate to every element, and the walk does not; rule 2
+   allows this (no position that the synchronous route does not read).
+   `awaitsAsyncOnlyOperators()` now refuses a symbol operand whose value is
+   a view that applies such an operator: its walk reads the value with
+   `each()`, so `Map(s ↦ s, v)` with `v := Map(y ↦ String(AsyncOnly(y)),
+   [1, 2, 3])` listed held strings before this stage, and stays a view now.
+   Not converted: `Insert`, `Append`, `DeleteAt`, `ReplaceAt`, `Repeat`
+   (its elements are its operand), `Dedup`, `DictionaryFrom`, the
+   restriction view of `When`, the set operations, `CartesianProduct`,
+   `PowerSet`, `Permutations`, `Combinations`, and a `Map` that gives a
+   set; the eager listing of a `Partition` and a `SlidingWindow` of at most
+   100 elements by their `evaluate` handlers, with `each()` (a stage 5
+   reader). Stage 4 changed 7 tests in 3 files (4 pinned limitations that
+   now give a list: a `Take` of a lazy `Apply`, a `Take` inner result of
+   `FlatMap`, the `ListJoin` of a spread and the `Take(Iterate(…))` inner
+   result of a `FlatMap`; and 3 tests whose expression was a `Take` of
+   such a view and now is a `Reverse` of a `Filter`, to keep the case of a
+   view with no asynchronous walk), and no snapshot.
+
+   Measured for stage 4 at base
+   `c087ec14e8501f44651ac069f3061a8b91b483e0` against the change, same
+   machine, five alternating process pairs of nine repetitions (median of
+   the per-process medians, `iterationLimit` raised to 10^6): a drain of
+   `Take(Range(1, 10^5), 5·10^4)` 18.75 against 19.17 ms (+2.3%); the same
+   `Take` of `Map(x ↦ x + 1, Range(1, 10^5))` 170.1 against 171.6 ms
+   (+0.8%); a drain of `Reverse(Range(1, 10^5))` 60.7 against 60.8 ms
+   (+0.2%); a drain of `Join(Range(1, 5·10^4), Range(1, 5·10^4))` 14.91
+   against 14.94 ms (+0.2%); a drain of `Partition(Range(1, 10^5), 2)` 49.5
+   against 50.5 ms (+2.0%); 3,000 `at(37k)` reads on a `Take`, a `Reverse`
+   and a `Join` of `Range(1, 10^5)` 3.84 against 4.05 ms (+5.4%, about
+   70 ns a read: the shared `at` runs a generator under `runUnyielding()`
+   where the old `at` was a direct call); the eight cases of stages 1 to 3
+   between −1.5% and +1.2%. A first run, with the windows and `Cycle`
+   reading the source through a nested generator for each element on the
+   synchronous route, gave +7.9% for the `Partition` drain and +6.9% for
+   the `at` reads; the synchronous route now reads the source directly.
 5. **The walk, positional and other readers** (section 4, items 4 to 6),
    and the public handlers of T2 for host collections (section 5).
 6. **The element memo** of the asynchronous walk (T4).

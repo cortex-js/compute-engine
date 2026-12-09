@@ -232,6 +232,8 @@ import {
   collectionSourceOperands,
   viewOverListedSource,
   viewOverDrawnSource,
+  mayReadDrawnSource,
+  viewCanListSource,
   operandsWithListedFlatMaps,
   operandsWithListedFlatMapsAsync,
   pushListingMemo,
@@ -25153,7 +25155,7 @@ function* finalResultSteps(
   // A view whose tree applies an operator that has only an `evaluateAsync`
   // handler is listed only when it awaits that operator
   // (`awaitsAsyncOnlyOperators()`): a view with no asynchronous walk
-  // (`Take` until stage 4) is read with its synchronous iterator, and its
+  // (a `Reverse` of a `Filter`) is read with its synchronous iterator, and its
   // elements would hold the synchronous values (`String(AsyncOnly(1))` is
   // `"AsyncOnly(1)"`). It stays a view.
   if (appliesAsyncOnlyOperator(result) && !awaitsAsyncOnlyOperators(result)) {
@@ -25182,20 +25184,28 @@ function* finalResultSteps(
  * only an `evaluateAsync` handler awaited: `x` gives an asynchronous walk
  * (`givesAsyncWalk()`), and so does each lazy operand of `x` that applies
  * such an operator (`appliesAsyncOnlyOperator()`), down to that operator.
- * The walk of a `Map` reads a source with no walk of its own (a `Take`)
- * with its synchronous iterator: `Map(s ↦ s, Take(Map(y ↦
- * String(AsyncOnly(y)), …), 2))` would list `"AsyncOnly(1)"`.
+ * The walk of a view reads a source with no walk of its own (a `Map`
+ * that gives a set) with its synchronous iterator: `Map(s ↦ s, …)` over
+ * such a source would list `"AsyncOnly(1)"`. A source that is a symbol
+ * whose value is such a view is read with its synchronous iterator too
+ * (`eachSteps()` reads a symbol with `each()`): with `v := Map(y ↦
+ * String(AsyncOnly(y)), [1, 2])`, `Map(s ↦ s, v)` and `Map(s ↦ s, Take(v,
+ * 2))` would list `"AsyncOnly(1)"`.
  */
 export function awaitsAsyncOnlyOperators(x: Expression): boolean {
   if (!(x instanceof BoxedFunction) || !givesAsyncWalk(x)) return false;
-  return x.ops.every(
-    (op) =>
-      !(
-        isFunction(op) &&
-        op.isLazyCollection &&
-        appliesAsyncOnlyOperator(op)
-      ) || awaitsAsyncOnlyOperators(op)
-  );
+  return x.ops.every((op) => {
+    if (isFunction(op))
+      return (
+        !(op.isLazyCollection && appliesAsyncOnlyOperator(op)) ||
+        awaitsAsyncOnlyOperators(op)
+      );
+    return !(
+      isSymbol(op) &&
+      op.isCollection === true &&
+      appliesAsyncOnlyOperator(op)
+    );
+  });
 }
 
 /**
@@ -25222,6 +25232,22 @@ function givesAsyncWalk(x: BoxedFunction): boolean {
   // collection now, or one with positions, is read as giving a walk.
   if (ORDERED_CALLBACK_VIEWS.has(x.operator))
     return !x.op1.isCollection || x.op1.isIndexedCollection === true;
+  // A view of kind P gives a walk on the test of its handlers
+  // (`positionalViewWalks()`). Most of them refuse a source without
+  // positions (`refusingUnindexedSource()`), and `_eachSteps()` refuses a
+  // view over a source that draws (`viewOverDrawnSource()`): both are read
+  // here without a call, as giving no walk.
+  if (POSITIONAL_VIEWS.has(x.operator)) {
+    if (!positionalViewWalks(x)) return false;
+    // `Zip` refuses a source without positions at any operand.
+    const sources = x.operator === 'Zip' ? x.ops : [x.op1];
+    if (
+      !UNORDERED_SOURCE_VIEWS.has(x.operator) &&
+      sources.some((s) => s.isCollection && s.isIndexedCollection !== true)
+    )
+      return false;
+    return !mayReadDrawnSource(x);
+  }
   // The walk of a `FlatMap` ends with a missed element at an inner result
   // whose elements it cannot await (`flatMapCells`): its reader keeps the
   // view.
@@ -25240,6 +25266,85 @@ const ORDERED_CALLBACK_VIEWS: ReadonlySet<string> = new Set([
   'DropWhile',
   'ChunkBy',
 ]);
+
+/** The views of kind P (section 3 of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`) whose `walkSteps`
+ * and `atSteps` handlers read `positionalViewWalks()`. */
+const POSITIONAL_VIEWS: ReadonlySet<string> = new Set([
+  'Take',
+  'Drop',
+  'Rest',
+  'Most',
+  'Slice',
+  'Reverse',
+  'RotateLeft',
+  'RotateRight',
+  'Join',
+  'ListJoin',
+  'Partition',
+  'SlidingWindow',
+  'Differences',
+  'Cycle',
+  'Zip',
+]);
+
+/** The views of `POSITIONAL_VIEWS` whose handlers are not wrapped by
+ * `refusingUnindexedSource()`. */
+const UNORDERED_SOURCE_VIEWS: ReadonlySet<string> = new Set([
+  'Join',
+  'ListJoin',
+  'SlidingWindow',
+  'Cycle',
+]);
+
+/** Whether `x` is a literal integer that is positive and safe. */
+function isPositiveIntegerLiteral(x: Expression): boolean {
+  return isNumber(x) && x.im === 0 && Number.isSafeInteger(x.re) && x.re > 0;
+}
+
+/**
+ * Whether the view of kind P `x` (`POSITIONAL_VIEWS`) gives an asynchronous
+ * walk, and its element at a position on that route: the test of its
+ * `walkSteps` and `atSteps` handlers (`library/collections.ts`), which
+ * `givesAsyncWalk()` reads too. The view must apply an operator that has
+ * only an `evaluateAsync` handler (`appliesAsyncOnlyOperator()`): any other
+ * view has the same elements on both routes.
+ *
+ * The walk of such a view reads the count, the emptiness and the
+ * finiteness of its sources, as its synchronous iterator does. When one of
+ * these facets applies such an operator (`facetsApplyAsyncOnlyOperator()`,
+ * a `Filter` source), it would apply it synchronously: then only a view
+ * that reads its sources in order, with no facet, gives a walk (a `Take` or
+ * a `Drop` of a count that is a literal, a `Join` that does not deduplicate
+ * or merge keys). A view whose source is listed first
+ * (`viewCanListSource()`, a `Reverse` of a source with no count) gives none,
+ * and neither does a `Join` that deduplicates or merges keys, or a view
+ * whose source has a count that is not a `number` (`Reverse` of more than
+ * 2^53 elements reads it with `atBigint`).
+ */
+export function positionalViewWalks(x: Expression): boolean {
+  if (!isFunction(x) || x.nops === 0 || !appliesAsyncOnlyOperator(x))
+    return false;
+  const op = x.operator;
+  if (op === 'Join' || op === 'ListJoin') {
+    if (producesSet(x) || producesKeyed(x)) return false;
+    return true;
+  }
+  // A window view is read with a size and a step that are literal integers
+  // only (`Partition` with a predicate has no view).
+  if (
+    (op === 'Partition' || op === 'SlidingWindow') &&
+    !x.ops.slice(1).every(isPositiveIntegerLiteral)
+  )
+    return false;
+  if (facetsApplyAsyncOnlyOperator(x)) {
+    if (op !== 'Take' && op !== 'Drop') return false;
+    const n = x.op2;
+    return isNumber(n) && Number.isSafeInteger(n.re) && n.re >= 0 && n.im === 0;
+  }
+  if (viewCanListSource(x)) return false;
+  return typeof x.op1.count !== 'bigint';
+}
 
 /** The views that apply a callback when they are read: kind C of section 3
  * of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`. */
@@ -25519,12 +25624,63 @@ export function* atSteps(
   index: number,
   route: ApplyOptions | undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  const steps =
-    route !== undefined && expr instanceof BoxedFunction
-      ? expr._atSteps(index, route)
-      : undefined;
-  if (steps === undefined) return expr.at(index);
-  return yield* steps;
+  if (route === undefined || !(expr instanceof BoxedFunction))
+    return expr.at(index);
+  const steps = expr._atSteps(index, route);
+  if (steps !== undefined) return yield* steps;
+  // A view with a walk and no read by position on this route (a `Filter`,
+  // a `FlatMap`, a `Take` of a `Filter`) gives the element of its walk at
+  // `index`: its `at()` would apply its callback synchronously. Its
+  // synchronous `at()` walks the view from the start too.
+  if (Number.isInteger(index) && index >= 1) {
+    const walk = expr._eachSteps(route);
+    if (walk !== undefined) return yield* walkedAtSteps(walk, index);
+  }
+  return expr.at(index);
+}
+
+/**
+ * The element at the 1-based position `index` of the walk `walk`, as a step
+ * of a walk that reads it, or `undefined` when the walk ends before it,
+ * gives up (`iteration-limit-exceeded`), or misses elements, as the `at`
+ * of a view that walks to the position answers (`Filter`). The walk is
+ * closed when the position is reached. The count of incomplete walks is
+ * read around each synchronous step only (rule 8 of the spec).
+ */
+function* walkedAtSteps(
+  walk: ElementSteps,
+  index: number
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  let missed = false;
+  const step = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    try {
+      return fn();
+    } finally {
+      if (incompleteWalkCount() !== before) missed = true;
+    }
+  };
+  let ended = false;
+  try {
+    for (let i = 1; ; i++) {
+      const r = yield* pullElement(walk, step);
+      if (r.done) {
+        ended = true;
+        return undefined;
+      }
+      if (i === index) return missed ? undefined : r.value;
+    }
+  } catch (e) {
+    ended = true;
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return undefined;
+    throw e;
+  } finally {
+    if (!ended) step(() => walk.return?.(undefined));
+  }
 }
 
 /**

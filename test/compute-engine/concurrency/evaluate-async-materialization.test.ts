@@ -117,7 +117,7 @@ describe('evaluateAsync({ materialization: true }) awaits the elements of a view
 // and the literal was `[[0, AsyncOnly(1), AsyncOnly(2)]]` on both routes.
 // The final result of `evaluateAsync()` lists such a view with its elements
 // awaited (CE-111.4, T1), when the view has an asynchronous walk: the
-// `ListJoin` of a spread has none until stage 4, and stays a view.
+// `ListJoin` of a spread reads the walk of the `Map`.
 describe('a view whose callback is a multi-clause function stays lazy in a literal', () => {
   test('in a list literal', async () => {
     const ce = engine();
@@ -130,7 +130,7 @@ describe('a view whose callback is a multi-clause function stays lazy in a liter
     const ce = engine();
     const literal = ce.box(['List', ['Spread', BY_CLAUSES], 3]);
     expect(literal.evaluate().operator).toBe('ListJoin');
-    expect((await literal.evaluateAsync()).operator).toBe('ListJoin');
+    expect((await literal.evaluateAsync()).toString()).toBe('[0,10,20,3]');
   });
 });
 

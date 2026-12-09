@@ -195,20 +195,25 @@ describe('a symbol at an operand position that can apply it', () => {
     expect(show(await ce.box(json).evaluateAsync())).toBe('40');
   });
 
-  // `Take` has no asynchronous walk until stage 4 of CE-111.4, and `Map`
-  // over a set has none.
-  test.each([
-    [
-      'the function of Iterate',
+  // The inner result `Take(Iterate(slowF, x), 2)` is read with the walk of
+  // the `Take`, which reads the `Iterate` with its walk.
+  test('the function of Iterate', async () => {
+    const json: Json = [
+      'ListFrom',
       [
-        'ListFrom',
-        [
-          'FlatMap',
-          ['List', 1, 2],
-          ['Function', ['Take', ['Iterate', 'slowF', 'x'], 2], 'x'],
-        ],
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['Take', ['Iterate', 'slowF', 'x'], 2], 'x'],
       ],
-    ],
+    ];
+    expect(ce.box(json).evaluate().operator).toBe('ListFrom');
+    expect(show(await ce.box(json).evaluateAsync())).toBe(
+      '["List",10,100,20,200]'
+    );
+  });
+
+  // `Map` over a set has no asynchronous walk.
+  test.each([
     [
       'an alias at the callback of Map in the source',
       [
