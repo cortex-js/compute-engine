@@ -168,6 +168,15 @@
 
 ### Resolved Issues
 
+- **A method that takes a function accepts a function literal with no
+  parameter type and a library function** (CE-1965). With a protocol member
+  `function eased(self: Self, ease: (real) -> real) -> Self`,
+  `u.eased((t) => t + 1)` and `u.eased(cos)` gave the error ``expected
+  `(real) -> real`, got `(t: unknown) -> number` ``. The arguments of a member
+  call are now checked as the arguments of a function call: a function is
+  accepted when it is compatible with the parameter type, and a function with
+  too many parameters gets the `callback-arity` error.
+
 - **An infinite multiple of a sum is kept whole** (CE-2602). The product of
   `−∞` and `x + 1` was distributed to `−∞·x − ∞`, so adding `+∞` gave `NaN`,
   although the value is `+∞` for each `x < −1`. Now

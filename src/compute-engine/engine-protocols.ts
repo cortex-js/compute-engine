@@ -113,7 +113,11 @@ import {
   PROTOCOL_DISPATCHER_MARK,
   PROTOCOL_LIBRARY_TWIN_MARK,
 } from './boxed-expression/definition-guards.js';
-import { checkArity, checkType } from './boxed-expression/validate.js';
+import {
+  checkArgumentType,
+  checkArity,
+  checkType,
+} from './boxed-expression/validate.js';
 import { flatten } from './boxed-expression/flatten.js';
 import {
   boxParameterDefault,
@@ -6138,7 +6142,7 @@ function checkMemberArguments(
     // A position beyond some candidate's arity is not one they agree on (their
     // arities differed, so `checkArity` let the call through): unchecked.
     if (declared.some((t) => t === undefined)) continue;
-    xs[i] = checkType(ce, xs[i], joinOf(declared as Type[]));
+    xs[i] = checkArgumentType(ce, xs[i], joinOf(declared as Type[]), member);
   }
 
   return xs;
@@ -6529,7 +6533,8 @@ function dispatchMember(
   const mismatch = argumentTypeError(
     ce,
     requirementAt(ce, selected.record, member, selected.target),
-    ops
+    ops,
+    member
   );
   if (mismatch !== null) return mismatch;
 
@@ -6614,7 +6619,8 @@ function writtenExactSources(
 function argumentTypeError(
   ce: IComputeEngine,
   requirement: FunctionSignature | null,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  member: string
 ): Expression | null {
   if (requirement === null) return null;
   const expected = requirementParameters(requirement);
@@ -6623,7 +6629,7 @@ function argumentTypeError(
     const type = expected[i]?.type;
     if (arg === undefined || type === undefined || !arg.isValid) continue;
     if (!isDecidedReceiverType(arg.type.type)) continue;
-    const checked = checkType(ce, arg, type);
+    const checked = checkArgumentType(ce, arg, type, member);
     if (!checked.isValid) return checked;
   }
   return null;

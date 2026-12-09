@@ -3984,6 +3984,35 @@ export function checkType(
   return ce.typeError(type, arg.type, arg);
 }
 
+/**
+ * `checkType()` for an argument of a call whose arguments the signature
+ * check of a function (`validateArguments`) does not see: a call of a
+ * protocol member. At a parameter with a function type, the argument is
+ * checked as `validateArguments` checks it: first its arity
+ * (`arrowSlotArityRejection`, worded with `operatorName`), then its
+ * compatibility with the parameter type (`arrowSlotAdmission`). So a
+ * function literal with no parameter type, `(t) => t + 1`, and a library
+ * function, `cos`, are admitted at `(real) -> real`, as at the same
+ * parameter of a function.
+ */
+export function checkArgumentType(
+  ce: ComputeEngine,
+  arg: Expression,
+  type: Type,
+  operatorName: string
+): Expression {
+  arg = arg.canonical;
+  if (!arg.isValid) return arg;
+  const arityError = arrowSlotArityRejection(arg, type, operatorName);
+  if (arityError !== undefined) return arityError;
+  if (!arg.type.matches(type)) {
+    const verdict = arrowSlotAdmission(ce, arg, type, undefined);
+    if (verdict === 'admit') return arg;
+    if (verdict !== undefined) return verdict;
+  }
+  return checkType(ce, arg, type);
+}
+
 /** The signature-kind arms a parameter type offers a function-typed operand:
  * the type itself when it is a signature, the signature members of a union.
  * Used by the placeholder-slot reconciliation below. */
