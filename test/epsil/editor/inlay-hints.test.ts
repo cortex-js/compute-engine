@@ -97,6 +97,31 @@ describe('EPSIL INLAY HINTS (CE-1664.10)', () => {
     ).toEqual([]);
   });
 
+  test('a callee declared later in an enclosing scope shadows the library', () => {
+    // The body reads the `length` declared after it, not the library's.
+    expect(
+      hints(
+        'function g() { const n = length([1, 2]); n }\nlet length = (xs) => "two"\ng()'
+      )
+    ).toEqual(['length: function']);
+  });
+
+  test('a parenthesized callee keeps the binding visible at the statement', () => {
+    // The call starts at `(`: the parameter `length` is the callee.
+    expect(
+      hints('function g(length) { const n = (length)([1, 2]); n }')
+    ).toEqual([]);
+  });
+
+  test('a declaration that shadows its callee does not take its type', () => {
+    // The inner `f` is the string that the outer `f` returns.
+    expect(
+      hints(
+        'let f: (integer) -> string = (x) => "a"\nfunction g() { const f = f(1); f }'
+      )
+    ).toEqual([]);
+  });
+
   test('a local of a function body has a hint', () => {
     expect(hints('function f(x) {\n  let inner = "a"\n  inner\n}')).toEqual([
       'inner: string',

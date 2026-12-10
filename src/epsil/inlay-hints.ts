@@ -64,6 +64,15 @@ function isConstant(node: MathJsonExpression): boolean {
   );
 }
 
+/** The value of a `Declare` node: the `value` attribute. */
+function valueOf(node: MathJsonExpression): MathJsonExpression | null {
+  const kv = operands(operand(node, 2)).find(
+    (kv) =>
+      operator(kv) === 'KeyValuePair' && symbol(operand(kv, 1)) === 'value'
+  );
+  return kv === undefined ? null : operand(kv, 2);
+}
+
 /** The types that say nothing about a value. */
 const UNINFORMATIVE: ReadonlySet<string> = new Set([
   'any',
@@ -193,6 +202,24 @@ export function epsilInlayHints(
     if (group === undefined) return;
     const visible = visibleBindings(groups, '', statement[0]);
     visible.set(name, group);
+    // The callee is the binding that the walk resolved at its name, which
+    // may be a declaration of an enclosing scope written after a function
+    // body (`let length = …` after `function g() { const n = length(xs) }`).
+    // A callee that the walk left free is the library's. A callee whose
+    // name the call does not start with (`(length)(xs)`) keeps the binding
+    // visible at the statement. A declaration that shadows its callee
+    // (`const f = f(1)`) keeps its own binding: the callee then resolves to
+    // a binding of the source, and the declaration has no hint.
+    if (declaration.kind === 'call' && declaration.callee !== name) {
+      const at = spanOf(valueOf(node))?.[0];
+      const callee = groups.find(
+        (g) =>
+          g.name === declaration.callee &&
+          g.occurrences.some((o) => o.start === at)
+      );
+      if (callee?.kind === 'free') visible.delete(declaration.callee);
+      else if (callee !== undefined) visible.set(declaration.callee, callee);
+    }
     const context: Context = {
       ce,
       nodes: [],
