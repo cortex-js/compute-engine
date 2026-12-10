@@ -8538,8 +8538,7 @@ export class BoxedFunction
     // pull (`openingWalks()`).
     let owned: ElementSteps[] | undefined;
     if (memoized && step(() => asyncElementMemoCount(this)) !== undefined) {
-      const view = this;
-      walk = (function* () {
+      walk = (function* (view: BoxedFunction) {
         const kept = validAsyncElementMemo(view);
         if (kept !== undefined) {
           yield* kept;
@@ -8560,7 +8559,7 @@ export class BoxedFunction
         }
         const walk = made;
         return yield* { [Symbol.iterator]: () => walk };
-      })();
+      })(this);
     } else {
       [walk, owned] = openingWalks(() => makeWalk(step));
       if (walk === undefined) {
@@ -8808,12 +8807,9 @@ export class BoxedFunction
     if (handlers?.elementMemo === true) {
       const count = step(() => asyncElementMemoCount(this));
       if (count !== undefined && index <= count) {
-        const view = this;
-        const served = (function* (): Generator<
-          PromiseLike<unknown>,
-          Expression | undefined,
-          unknown
-        > {
+        const served = (function* (
+          view: BoxedFunction
+        ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
           const kept = validAsyncElementMemo(view);
           if (kept !== undefined && index <= kept.length)
             return kept[index - 1];
@@ -8823,7 +8819,7 @@ export class BoxedFunction
             return undefined;
           }
           return yield* inner;
-        })();
+        })(this);
         return (function* () {
           const value = yield* steppedCall(served, step);
           return missed ? undefined : value;
