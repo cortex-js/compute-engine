@@ -2558,14 +2558,17 @@ function lowerOnce(
     const admitted = !isSymbol(e) && rowsRead === e;
     if (!isSymbol(e)) rowsRead = undefined;
     rowsNode = admitted ? e : undefined;
-    // The root `Tuple` is lowered where it is (`rootParts`).
+    // The root `Tuple` is lowered where it is (`rootParts`), and a literal
+    // at a parameter of the lane `rows` (`rowsArgument()`) is of that lane
+    // there only: its value is not shared with an equal node elsewhere.
     const shared =
       want &&
       !entryResult &&
       isFunction(e) &&
       e !== rootTuple &&
       facts(e).writes.size === 0 &&
-      !emptyLanes.has(e);
+      !emptyLanes.has(e) &&
+      !lists.isRowsArgument(e);
     const id = shared ? idOf(e) : 0;
     const seededChoice =
       shared &&
@@ -4420,16 +4423,16 @@ function lowerOnce(
           // run-time length whole, as a parameter of a user function does:
           // of lists of integers, one of lists of integers only.
           if (d?.lane === 'rows') {
-            // `List()` at a parameter of a type other than a matrix type
-            // is the list of no row, of the lane of the declared elements
-            // (CE-2571).
+            // A `List` literal at a parameter of a type other than a matrix
+            // type: `List()` and rows of different lengths are of the lane
+            // `rows` (`rowsArgument()`, CE-2571, CE-2610).
             const element = isFreeMatrix(d.t)
               ? undefined
               : rowsElementLane(d.t, cx.wide);
             let raw =
-              element !== undefined && isEmptyList(a) && isLibrary(a as Fn)
-                ? lists.rowsList(a as Fn, [], element)
-                : wholeRows(a);
+              element === undefined
+                ? wholeRows(a)
+                : lists.rowsArgument(a, element);
             // A list of rank 2 binds as its rows (`matrixRows()`), whose
             // rows have its stated length: at a parameter of a matrix
             // type, and at one of type `list<list<integer>>` (#638).

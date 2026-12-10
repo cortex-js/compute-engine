@@ -758,6 +758,15 @@
   list of no row: the first gives `0`. At a parameter of a matrix type the
   interpreter gives an error, and the compilation still declines.
 
+- **A function with a parameter declared as a list of lists compiles on
+  JavaScript when it is called with a written list whose rows have different
+  lengths** (CE-2610). `Apply((d: list<list<integer>>) ↦ Length(d), [[1, 2],
+  [3]])` declined ("not a list of lists of run-time length") and ran in the
+  interpreter; so did `function g(d: list<list<integer>>) -> integer {
+  Length(d) }` called as `g([[1, 2], [3]])`. The first now gives `2`. At a
+  parameter of a matrix type the interpreter gives an error, and the
+  compilation still declines.
+
 - **A conditional that gives an empty list in one case and a list of lists in
   the other compiles on JavaScript** (CE-2569, #638). With `n: integer`,
   `If(n < 0, [], [[1], [2]])` declined ("arms of two types") and ran in the

@@ -2405,22 +2405,17 @@ export function functionLowering(
     holds = false
   ): V => {
     if (lane === 'rows') {
-      // `[]` at a parameter declared a list of lists of two lengths not
-      // stated (`list<list<integer>>`; not a matrix type, whose rows must
-      // have a length): the list of no row, of the lane of the declared
-      // elements (#638, CE-2571).
+      // A `List` literal at a parameter declared a list of lists of two
+      // lengths not stated (`list<list<integer>>`; not a matrix type, whose
+      // rows must have one length): `[]` and rows of different lengths are
+      // of the lane `rows` (`rowsArgument()`, CE-2571, CE-2610).
       const element =
         declared === undefined || isFreeMatrix(declared)
           ? undefined
           : rowsElementLane(declared, cx.wide);
-      if (
-        element !== undefined &&
-        isFunction(op, 'List') &&
-        op.nops === 0 &&
-        cx.isLibrary(op)
-      )
-        return lists.rowsList(op, [], element);
-      return cx.wholeRows(op);
+      return element === undefined
+        ? cx.wholeRows(op)
+        : lists.rowsArgument(op, element);
     }
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field

@@ -1439,26 +1439,57 @@ export function listLowering(cx: Lowering) {
     return out;
   };
 
+  /** The `List` literals that `rowsArgument()` lowers at a parameter of
+   *  the lane `rows`. */
+  const rowsArguments = new Set<Expression>();
+
   /** The `List` literal `e` of the values `elements` when it is a list of
    *  lists of run-time length: every element a flat list (not a point), one
-   *  of them of a length that is not a constant. `undefined` otherwise: a
-   *  literal of rows of constant lengths keeps its list of rank 2 or its
-   *  record of lists. */
+   *  of them of a length that is not a constant, or, at a parameter of the
+   *  lane `rows` (`rowsArgument()`), two of them of different lengths.
+   *  `undefined` otherwise: a literal of rows of one constant length keeps
+   *  its list of rank 2, and elsewhere a literal of rows of constant
+   *  lengths keeps its record of lists. */
   const rowsLiteral = (e: Fn, elements: V[]): V | undefined => {
     if (
       elements.length === 0 ||
       !elements.every((v) => type(v).shape.length === 1 && !cx.tuples.has(v))
     )
       return undefined;
-    if (
-      elements.every((v) => {
-        const n = type(v).shape[0];
-        return typeof n === 'number' || cx.constant(n.v) !== undefined;
-      })
-    )
-      return undefined;
+    const lengths = elements.map((v) => {
+      const n = type(v).shape[0];
+      return typeof n === 'number' ? n : cx.constant(n.v);
+    });
+    if (lengths.every((n) => n !== undefined)) {
+      if (!rowsArguments.has(e) || lengths.every((n) => n === lengths[0]))
+        return undefined;
+    }
     return rowsList(e, elements);
   };
+
+  /** The argument `op` at a parameter of the lane `rows` whose rows are
+   *  of the lane `element` (`list<list<integer>>`, not a matrix type):
+   *  `List()` is the list of no row of that lane (#638, CE-2571), and a
+   *  `List` literal of flat lists is a value of the lane `rows` whatever
+   *  the lengths of its rows (CE-2610); a literal of rows of one constant
+   *  length stays a list of rank 2, which the caller binds as its rows
+   *  (`matrixRows()`). Another argument is its value, read whole
+   *  (`Lowering.wholeRows()`). */
+  const rowsArgument = (op: Expression, element: 'integer' | 'real'): V => {
+    if (!isFunction(op, 'List') || !cx.isLibrary(op)) return cx.wholeRows(op);
+    if (op.nops === 0) return rowsList(op, [], element);
+    rowsArguments.add(op);
+    try {
+      return cx.wholeRows(op);
+    } finally {
+      rowsArguments.delete(op);
+    }
+  };
+
+  /** Whether `e` is the literal that `rowsArgument()` lowers: its value
+   *  depends on its parameter, so `value()` does not share it with an
+   *  equal node. */
+  const isRowsArgument = (e: Expression): boolean => rowsArguments.has(e);
 
   /** The value `v` as a value of the lane `rows`: itself, or the rows of a
    *  list of rank 2 of reals or integers (a build of its rows); `undefined`
@@ -4403,6 +4434,8 @@ export function listLowering(cx: Lowering) {
     join,
     rowsLiteral,
     rowsList,
+    rowsArgument,
+    isRowsArgument,
     asRows,
     matrixRows,
     joinLists,
