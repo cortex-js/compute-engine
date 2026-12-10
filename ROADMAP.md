@@ -123,31 +123,6 @@ that compute an index from the count (`Last`, a negative index, `Take`/`Drop`
 with a negative count, `Most`, the rotations) accept a `bigint` index, so that
 these give their value.
 
-### CE-1983. A tuple is a value, not a collection
-
-**Status:** ready after phase 2 of the parameter-binding model is on `main`;
-design, L. The user approved the design and its five decisions on 2026-11-29:
-`docs/plans/2026-11-29-tuple-as-value.md`. `dictionary` and `record` stay
-collections (section 7 of that document).
-**Witness:** corpus; two Tycho workarounds that exist only because a tuple
-counts as a collection (`computed-collections.ts:2800-2808`,
-`classify-formula.ts:2522-2531`), and Desmos, where `length((3,4))` is `1`.
-
-`tuple<…>` is a subtype of `indexed_collection` today, and the engine takes
-the tuple back out of most collection paths one at a time: `(1,2) + (3,4)` is
-a point and `Join((1,2), [3])` keeps the tuple whole, while `Sum((1,2))` is
-`3` and `Reverse((1,2))` is a list. The proposal: `tuple` sits under `value`
-beside `object`; `At`, `First`, `Last` and the member reads accept a tuple by
-name; an element-wise function maps over its components by the rule of the
-binding model; the collection operators refuse a bare tuple, and
-`ListFrom` converts one.
-
-Measured: the type change alone, with nothing adapted, fails 1,836 tests in
-303 files. Most of the failures that print an error are a tuple refused at a
-numeric position, not an accessor. The first stage of the plan is a
-measurement with the accessors and that admission adapted, which classifies
-the failures before the change goes on.
-
 ### CE-1742. A list type refined by a predicate on its value
 
 **Status:** waits for user (design); capability, L. GitHub #531. The type

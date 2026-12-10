@@ -1,8 +1,9 @@
 # A tuple is a value, not a collection
 
 **Status: APPROVED by the user on 2026-11-29, with the recommended option of
-each decision in section 6.** ROADMAP entry CE-1983. The work starts after phase 2 of the parameter-binding
-model (`2026-11-28-binding-model-phase2-implementation.md`) is on `main`.
+each decision in section 6.** CE-1983. Phase 2 of the parameter-binding
+model, which this work needed first, is on `main` (0.209.0). Stage 1 (section
+5) has started; the ROADMAP entry is removed and this document holds the work.
 
 ## 1. The problem
 
