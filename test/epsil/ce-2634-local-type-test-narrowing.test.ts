@@ -137,6 +137,19 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
     ).toEqual(['expected `dictionary`, got `dictionary | number` at `r`']);
   });
 
+  test('a test in a function literal of the block is not narrowed', () => {
+    // `make()` runs the test before `let r`, then the arm reads the new `r`.
+    expect(
+      run(
+        [
+          SHAPE,
+          'function f(x: real | dictionary) -> real { function make() { if r is real { () => 0 } else { () => shape(1, r) } }\n let k = make()\n let r: real | dictionary = x\n k() }',
+        ],
+        'f(2)'
+      ).messages
+    ).toEqual(['expected `dictionary`, got `dictionary | real` at `r`']);
+  });
+
   test('a `let` at the top level of a program is not narrowed', () => {
     expect(
       run(

@@ -115,6 +115,12 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `radius`']);
   });
+
+  test('a nested call of a user `And` is not spliced into `std::And`', () => {
+    expect(
+      run(['function And(a, b) { true }'], 'std::And(And(false, false), true)')
+    ).toEqual({ messages: [], value: 'True' });
+  });
 });
 
 describe('CE-2632: narrowing in the cases of match', () => {
@@ -194,6 +200,30 @@ describe('CE-2632: narrowing in the cases of match', () => {
         "'dictionary | real'",
       ],
     ]);
+  });
+
+  test('a case body keeps the narrowing of an enclosing case', () => {
+    expect(
+      run(
+        [
+          SHAPE,
+          'function f(radius: real | dictionary) -> real { match radius {\n d: dictionary => match 0 {\n _ => shape(1, radius)\n }\n _ => 0\n } }',
+        ],
+        'f({->}) + f(2)'
+      )
+    ).toEqual({ messages: [], value: 1 });
+  });
+
+  test('a case body keeps the narrowing of an enclosing arm', () => {
+    expect(
+      run(
+        [
+          SHAPE,
+          'function f(radius: real | dictionary) -> real { if radius is dictionary { match 0 {\n _ => shape(1, radius)\n } } else { 0 } }',
+        ],
+        'f({->}) + f(2)'
+      )
+    ).toEqual({ messages: [], value: 1 });
   });
 
   test('a parameter that the body assigns is not narrowed', () => {

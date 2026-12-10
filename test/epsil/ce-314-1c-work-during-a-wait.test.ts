@@ -250,4 +250,25 @@ describe('CE-314.1 (c): work on the engine while a run waits', () => {
     ]);
     expect(executeEpsil(ce, 'x').value.json).toBe(5);
   });
+
+  test('an array that other work makes during the wait of a contained run is outside the run', async () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let L = arrayFrom([1, 2, 3], "integer")');
+    ce.pushScope();
+    const { result } = await withWorkDuringPause(
+      ce,
+      'let p = 1\nL[1] = 9',
+      'L[1] = 9',
+      () => {
+        executeEpsil(ce, 'L = arrayFrom([4, 5, 6], "integer")');
+      },
+      { containWrites: true }
+    );
+    ce.popScope();
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', `'write-outside-run'`, `'array'`],
+    ]);
+    expect(executeEpsil(ce, 'L[1]').value.json).toBe(4);
+  });
 });

@@ -868,7 +868,8 @@ A contained run (`executeEpsil()` with `containWrites: true`,
 `src/compute-engine/contained-writes.ts`) reads the scopes around its scope
 and does not write them. While it runs, the parent of the current scope and
 each scope above it are sealed, and so is each array and object whose
-construction serial is less than the next serial when the run started. The
+construction serial is less than the next serial when the run started, or
+was taken by other work while an asynchronous run waited. The
 run owns its scope and the scopes under it, the activations made during the
 run (`beginActivationRun()`, `boxed-expression/ambient-chain.ts`), and the
 arrays and objects it constructs. A write to anything else throws a

@@ -51,6 +51,13 @@ type Containment = {
   /** The construction serial of the first array or object of the run: an
    * array or an object with a smaller serial existed before the run. */
   firstSerial: number;
+  /** The construction serials, `[from, to)`, of the arrays and objects
+   * that other work made while the run waited
+   * (`setContainmentState()`): they are outside the run. */
+  outside: [from: number, to: number][];
+  /** The next construction serial when the run last took its seals off
+   * the engine, while it waits; `undefined` while it is on the engine. */
+  offAt: number | undefined;
 };
 
 /** The contained runs in progress on each engine, in the order they
@@ -116,7 +123,14 @@ export function enterContainedRun(
   if (runs === undefined) CONTAINMENTS.set(ce, (runs = []));
   const sealed = new Set<Scope>();
   for (let s = scope.parent; s; s = s.parent) sealed.add(s);
-  const run: Containment = { token: {}, scope, sealed, firstSerial };
+  const run: Containment = {
+    token: {},
+    scope,
+    sealed,
+    firstSerial,
+    outside: [],
+    offAt: undefined,
+  };
   runs.push(run);
   beginActivationRun(run.token);
   anyContainment = true;
@@ -146,17 +160,32 @@ export function containmentState(ce: object): ContainmentState {
  * that waits takes its seals off the engine, so that other work on the
  * engine meanwhile is not refused, and puts them back when it resumes. The
  * activations made while a run is off the engine are not marked as made in
- * it (`beginActivationRun()`).
+ * it (`beginActivationRun()`), and the arrays and objects made meanwhile,
+ * from `nextSerial` (the next construction serial of `ce` now) at the time
+ * the run went off to `nextSerial` at the time it came back, are outside
+ * it.
  */
-export function setContainmentState(ce: object, state: ContainmentState): void {
+export function setContainmentState(
+  ce: object,
+  state: ContainmentState,
+  nextSerial: number
+): void {
   const current = CONTAINMENTS.get(ce);
   if (state.length === 0 && (current === undefined || current.length === 0))
     return;
   const before = current ?? [];
-  for (const run of before)
-    if (!state.includes(run)) endActivationRun(run.token);
-  for (const run of state)
-    if (!before.includes(run)) beginActivationRun(run.token);
+  for (const run of before) {
+    if (state.includes(run)) continue;
+    endActivationRun(run.token);
+    run.offAt = nextSerial;
+  }
+  for (const run of state) {
+    if (before.includes(run)) continue;
+    beginActivationRun(run.token);
+    if (run.offAt !== undefined && run.offAt < nextSerial)
+      run.outside.push([run.offAt, nextSerial]);
+    run.offAt = undefined;
+  }
   CONTAINMENTS.set(ce, [...state]);
   if (state.length > 0) anyContainment = true;
 }
@@ -269,13 +298,20 @@ export function assertRegistryWriteContained(
 /**
  * Throw a `ContainedWriteError` when a contained run is active on `ce` and
  * the array or object of construction serial `serial` existed before a
- * run in progress started. `kind` names the value in the message.
+ * run in progress started, or was made by other work while that run
+ * waited. `kind` names the value in the message.
  */
 export function assertStoreContained(
   ce: IComputeEngine,
   serial: number,
   kind: 'array' | 'object'
 ): void {
-  if (containmentsOf(ce).some((run) => serial < run.firstSerial))
+  if (
+    containmentsOf(ce).some(
+      (run) =>
+        serial < run.firstSerial ||
+        run.outside.some(([from, to]) => serial >= from && serial < to)
+    )
+  )
     throw new ContainedWriteError(kind);
 }

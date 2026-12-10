@@ -10,6 +10,7 @@ import { reduceType } from '../../common/type/reduce.js';
 import { isPolymorphicType } from '../../common/type/instantiate.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
 import { withSeparateCanonicalReads } from './transient-canonical.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
  * Narrowing after a type test (CE-2604).
@@ -44,16 +45,13 @@ import { withSeparateCanonicalReads } from './transient-canonical.js';
  *   at any depth, and that the block declares once: a `const`, or a `let`
  *   of a block that is not a program (`narrowableLocals()`). A `let` at the
  *   top level of a program is left out: the host can write it between the
- *   test and the read.
+ *   test and the read. A test in a function literal of the block narrows no
+ *   local of the block (`_narrowableType()`): a call of the literal before
+ *   the declaration can run the test on the value before it, and an arm can
+ *   keep that value (a function literal that it makes and returns) after the
+ *   declaration replaces it.
  *
  * Any other test, subject or type gives no narrowing.
- *
- * A known limitation of the version for locals: a local function statement
- * of the block, called before the `let`, can run the test on the value
- * before the declaration, make a function literal in the arm and return it;
- * a call of that literal after the `let` reads the new value with the type
- * of the arm. A read of the local before its statement in the block itself
- * is a static error.
  *
  * The narrowed type is a property of each occurrence of `v` boxed while the
  * arm is canonicalized (`BoxedSymbol._narrowedType`): the binding of `v` and
@@ -63,32 +61,41 @@ import { withSeparateCanonicalReads } from './transient-canonical.js';
 /** The narrowed type of a binding, while an arm that narrows it is
  * canonicalized. Keyed by the binding, so a parameter of another literal with
  * the same name is not narrowed. */
-const NARROWED = new Map<BoxedDefinition, Type>();
+const NARROWED = new Map<BoxedDefinition, { name: string; type: Type }>();
 
 /** The narrowed type of a read of the binding `def`, when it is read in an arm
  * that narrows it. */
 export function narrowedTypeOf(def: BoxedDefinition): Type | undefined {
-  return NARROWED.size === 0 ? undefined : NARROWED.get(def);
+  return NARROWED.size === 0 ? undefined : NARROWED.get(def)?.type;
 }
 
-/** A narrowing for one arm: the binding and its type in the arm. */
-export type ArmNarrowing = { def: BoxedDefinition; type: Type };
+/** A narrowing for one arm: the binding, its name and its type in the arm. */
+export type ArmNarrowing = { def: BoxedDefinition; name: string; type: Type };
 
-/** Run `f` (the canonicalization of an arm) with the narrowing `n`. The arm
+/** Run `f` (the canonicalization of an arm) with the narrowings `n`. The arm
  * is canonicalized with a canonical-read memo of its own
  * (`withSeparateCanonicalReads()`): the memo is keyed by the lexical scope
  * only, so a raw node shared between the arms, or between an arm and the
  * code after the `If`, would otherwise take the narrowed form outside the
  * arm. */
-export function withNarrowing<T>(n: ArmNarrowing | undefined, f: () => T): T {
+export function withNarrowing<T>(
+  n: ArmNarrowing | ReadonlyArray<ArmNarrowing> | undefined,
+  f: () => T
+): T {
   if (n === undefined) return f();
-  const before = NARROWED.get(n.def);
-  NARROWED.set(n.def, n.type);
+  const ns: ReadonlyArray<ArmNarrowing> = Array.isArray(n)
+    ? n
+    : [n as ArmNarrowing];
+  if (ns.length === 0) return f();
+  const before = ns.map((x) => NARROWED.get(x.def));
+  for (const x of ns) NARROWED.set(x.def, { name: x.name, type: x.type });
   try {
     return withSeparateCanonicalReads(f);
   } finally {
-    if (before === undefined) NARROWED.delete(n.def);
-    else NARROWED.set(n.def, before);
+    for (let i = ns.length - 1; i >= 0; i--) {
+      if (before[i] === undefined) NARROWED.delete(ns[i].def);
+      else NARROWED.set(ns[i].def, before[i]!);
+    }
   }
 }
 
@@ -121,11 +128,11 @@ export function typeTestNarrowings(
   if (def === undefined) return {};
   const declared = ce._narrowableType(name);
   if (declared === undefined) return {};
-  const current = NARROWED.get(def) ?? declared;
+  const current = NARROWED.get(def)?.type ?? declared;
   const yes = typeWhenTrue(current, tested);
   const no = typeWhenFalse(current, tested);
-  const whenTrue = yes === undefined ? undefined : { def, type: yes };
-  const whenFalse = no === undefined ? undefined : { def, type: no };
+  const whenTrue = yes === undefined ? undefined : { def, name, type: yes };
+  const whenFalse = no === undefined ? undefined : { def, name, type: no };
   return negated
     ? { then: whenFalse, else: whenTrue }
     : { then: whenTrue, else: whenFalse };
@@ -139,7 +146,9 @@ export function typeTestNarrowings(
  * it gives that arm: in `v is dictionary && shape(1, v)`, `v` is a
  * `dictionary` in the call. A raw nested operand of the same operator is
  * spliced first (`And(And(a, b), c)` is `And(a, b, c)`, as `flatten()` makes
- * it), so that a test in it narrows the operands after it.
+ * it), so that a test in it narrows the operands after it. As in `flatten()`,
+ * only a call of the library operator is spliced: in a scope with a user
+ * `And`, the operand `And(a, b)` of `std::And(…)` calls the user function.
  */
 export function canonicalOperandsAfterTests(
   ce: ComputeEngine,
@@ -150,7 +159,12 @@ export function canonicalOperandsAfterTests(
   const ops: Expression[] = [];
   const splice = (xs: ReadonlyArray<Expression>): void => {
     for (const x of xs)
-      if (!x.isCanonical && isFunction(x, operator)) splice(x.ops);
+      if (
+        !x.isCanonical &&
+        isFunction(x, operator) &&
+        isLibraryOperator(x, operator, { customLibrary: false })
+      )
+        splice(x.ops);
       else ops.push(x);
   };
   splice(operands);
@@ -172,36 +186,43 @@ export function canonicalOperandsAfterTests(
 }
 
 /** The narrowings of the case bodies of a `Match`, keyed by its canonical
- * operands, by operand index (`noteMatchCaseNarrowings()`): the name of the
- * subject and its type in the body. The key is the operands, not a
- * `MatchCase`: a canonical case shared by two `Match` expressions can follow
- * different cases in each. */
+ * operands, by operand index (`noteMatchCaseNarrowings()`): the names and
+ * their types in the body. The key is the operands, not a `MatchCase`: a
+ * canonical case shared by two `Match` expressions can follow different cases
+ * in each. */
 const CASE_NARROWINGS = new WeakMap<
   ReadonlyArray<Expression>,
-  Map<number, { name: string; type: Type }>
+  Map<number, ReadonlyArray<{ name: string; type: Type }>>
 >();
 
-/** The narrowing of the body of the case at index `index` of the canonical
+/** The narrowings of the body of the case at index `index` of the canonical
  * `Match` operands `ops`, if any. The
  * body is canonicalized when the case runs, in the scope of the `Match`
- * (`match-dispatch.ts`), where the name of the subject has the binding of the
+ * (`match-dispatch.ts`), where a narrowed name has the binding of the
  * call frame, not the one of the canonical pass: the binding is found by
  * name. */
 export function matchCaseNarrowing(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   index: number
-): ArmNarrowing | undefined {
-  const n = CASE_NARROWINGS.get(ops)?.get(index);
-  if (n === undefined) return undefined;
-  const def = ce.lookupDefinition(n.name);
-  return def === undefined ? undefined : { def, type: n.type };
+): ArmNarrowing[] | undefined {
+  const ns = CASE_NARROWINGS.get(ops)?.get(index);
+  if (ns === undefined) return undefined;
+  const result: ArmNarrowing[] = [];
+  for (const n of ns) {
+    const def = ce.lookupDefinition(n.name);
+    if (def !== undefined) result.push({ def, name: n.name, type: n.type });
+  }
+  return result;
 }
 
 /**
- * Record the narrowing of the body of each case of the canonical `Match`
- * operands `ops` (CE-2632), when the subject is a symbol that a type test
- * can narrow (`typeTestNarrowings()`).
+ * Record the narrowings of the body of each case of the canonical `Match`
+ * operands `ops` (CE-2632): the narrowings active where the `Match` is
+ * canonicalized (an arm of an `If`, or the body of a case of an enclosing
+ * `Match`), and the narrowing of the subject, when it is a symbol that a type
+ * test can narrow (`typeTestNarrowings()`). The case bodies stay raw until
+ * the case runs, outside the arm being canonicalized now.
  *
  * A case whose pattern is a single wildcard (`_` or `_x`) with the guard
  * `MatchesType(x, T)` or `MatchesType(v, T)`, where `x` is its capture and
@@ -216,12 +237,22 @@ export function noteMatchCaseNarrowings(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
 ): void {
+  // The active narrowings of a binding that the name still denotes here: a
+  // parameter of an enclosing literal with the same name hides it.
+  const ambient: { name: string; type: Type }[] = [];
+  for (const [def, n] of NARROWED)
+    if (
+      (ce._shadowedParameterDef(n.name) ?? ce.lookupDefinition(n.name)) === def
+    )
+      ambient.push(n);
   const subject = ops[0];
-  if (!isSymbol(subject)) return;
-  const name = subject.symbol;
+  const name = isSymbol(subject) ? subject.symbol : undefined;
   // The narrowing that the cases tried before the current one prove.
   let before: ArmNarrowing | undefined;
-  const narrowings = new Map<number, { name: string; type: Type }>();
+  const narrowings = new Map<
+    number,
+    ReadonlyArray<{ name: string; type: Type }>
+  >();
   for (const [index, c] of ops.entries()) {
     if (index === 0) continue;
     if (!isFunction(c, 'MatchCase') || c.nops < 2) continue;
@@ -232,7 +263,7 @@ export function noteMatchCaseNarrowings(
         : undefined;
     const guard = c.nops >= 3 ? c.ops[1] : undefined;
     const test =
-      capture === undefined || guard === undefined
+      name === undefined || capture === undefined || guard === undefined
         ? undefined
         : subjectTest(ce, guard, name, capture);
     const n =
@@ -240,7 +271,12 @@ export function noteMatchCaseNarrowings(
         ? {}
         : withNarrowing(before, () => typeTestNarrowings(ce, test));
     const body = n.then ?? before;
-    if (body !== undefined) narrowings.set(index, { name, type: body.type });
+    // The narrowing of the subject comes last: it refines its ambient one.
+    const all =
+      body === undefined
+        ? ambient
+        : [...ambient, { name: body.name, type: body.type }];
+    if (all.length > 0) narrowings.set(index, all);
     if (n.else !== undefined) before = n.else;
   }
   if (narrowings.size > 0) CASE_NARROWINGS.set(ops, narrowings);

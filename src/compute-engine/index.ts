@@ -172,7 +172,10 @@ import {
   isSingleGraphemeCluster,
 } from './boxed-expression/boxed-character.js';
 import { BoxedFunction } from './boxed-expression/boxed-function.js';
-import { makeObject } from './boxed-expression/boxed-object.js';
+import {
+  makeObject,
+  peekNextSerial,
+} from './boxed-expression/boxed-object.js';
 import {
   hostArray,
   makeArray,
@@ -772,7 +775,7 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._setContainmentState()`. @internal */
   _setContainmentState(state: readonly object[]): void {
     // A value of `_containmentState()`.
-    setContainmentState(this, state as ContainmentState);
+    setContainmentState(this, state as ContainmentState, peekNextSerial(this));
   }
 
   /** See `IComputeEngine._epsilStatementSources`. @internal */
@@ -3832,7 +3835,13 @@ export class ComputeEngine implements IComputeEngine {
     const frame = this._shadowFrame(name);
     if (frame === undefined) return undefined;
     // A local of a block: the type of its binding, while the test is read.
+    // Not in a function literal of the block: a call of it can run the test
+    // before the declaration of the local, and an arm then holds a value
+    // that the declaration replaces.
     if (!frame.functionLiteral) {
+      const stack = this._shadowedParameterStack;
+      for (let i = stack.length - 1; stack[i] !== frame; i--)
+        if (stack[i].functionLiteral && !stack[i].liftedBody) return undefined;
       if (typeof frame.narrowableLocals === 'function')
         frame.narrowableLocals = frame.narrowableLocals();
       if (frame.narrowableLocals?.has(name) !== true) return undefined;
