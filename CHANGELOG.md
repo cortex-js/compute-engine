@@ -249,6 +249,16 @@
 
 ### Behavior Changes
 
+- **`Solve` of one power `x^n = k` with an exponent that is not a number
+  gives `k^(1/n)` only when it is a root** (CE-2678). The principal value
+  `k^(1/n)` is a root for every real `n` when `k` is positive, and for any
+  `k` when `|n| ≥ 1`; otherwise `Solve` stays unevaluated, as for a
+  polynomial in `x^a`. With `b ≥ 1` and `c ≤ -1` assumed,
+  `x^{b+c} + 1 = 0` gave `[(-1)^(1/(b + c))]`, which at `b = 2`,
+  `c = -3/2` is `x = 1`, not a root; it now stays unevaluated.
+  `x^{b+c} - 2 = 0` still gives `[2^(1/(b + c))]`, `x^π + 1 = 0` gives
+  `[(-1)^(1/π)]`, and `x^{1/π} + 1 = 0` stays unevaluated.
+
 - **`Factor` factors a polynomial in several unknowns into irreducible
   factors** (CE-2054). The polynomial is split into the factors common to
   its coefficients in each unknown and into its repeated factors, and each

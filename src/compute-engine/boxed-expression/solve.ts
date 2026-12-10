@@ -93,6 +93,26 @@ function filter(sub: BoxedSubstitution): boolean {
 }
 
 /**
+ * For the condition of the template `a·x^n + b = 0 → (-b/a)^(1/n)`: `true`
+ * when the principal value `k^(1/n)`, with `k = -b/a`, is a root of
+ * `x^n = k`. A number literal `n` is left to the template and to the check of
+ * the roots, which substitutes them. For another `n` (a parameter, or a
+ * constant such as `π`), `(k^(1/n))^n = k` holds for every real `n` when `k`
+ * is positive, and for any `k` when `|n| ≥ 1`: the root is kept when `n` is
+ * real and one of these is proved, the rule that `solveByPowerSubstitution()`
+ * applies. At `n = 1/2`, `k = -1` would give `x = 1`, which is not a root.
+ */
+function principalRootHolds(sub: BoxedSubstitution): boolean {
+  const n = sub._n;
+  if (isNumber(n)) return true;
+  if (isRealForSolve(n) !== true) return false;
+  if (isAbsAtLeastOne(n)) return true;
+  const ce = n.engine;
+  const k = ce.function('Divide', [ce.function('Negate', [sub.__b]), sub._a]);
+  return k.isPositive === true;
+}
+
+/**
  * For the condition of a root template: `true` when the unknown `_x` takes
  * only real values, that is, its declared type does not admit a value that
  * is not real (see `isComplexUnknown()`).
@@ -300,7 +320,8 @@ export const UNIVARIATE_ROOTS: Rule[] = [
     ],
     id: 'solve.power',
     useVariations: true,
-    condition: (sub) => filter(sub) && !sub._n.isSame(0),
+    condition: (sub) =>
+      filter(sub) && !sub._n.isSame(0) && principalRootHolds(sub),
   },
 
   {

@@ -176,3 +176,34 @@ describe('the rational and exponential substitutions are unchanged (#684)', () =
     expect(r.nops).toBe(2);
   });
 });
+
+// One power `x^n = k` with an exponent that is not a number: the principal
+// value `k^{1/n}` is kept when `k` is positive or `|n| ≥ 1` is proved, the
+// rule of the substitution above (CE-2678).
+describe('Solve of one power x^n = k with a symbolic exponent (CE-2678)', () => {
+  const ceBC = new ComputeEngine();
+  ceBC.declare('b', 'real');
+  ceBC.declare('c', 'real');
+  ceBC.assume(ceBC.parse('b \\ge 1'));
+  ceBC.assume(ceBC.parse('c \\le -1'));
+
+  test('|b + c| ≥ 1 is not known: x^{b+c} + 1 = 0 stays unevaluated', () => {
+    // At b = 2, c = -3/2 the root (-1)^{1/(b+c)} would be 1, and
+    // 1^{1/2} + 1 = 2.
+    expect(roots('x^{b+c} + 1 = 0', ceBC)).toBeNull();
+  });
+
+  test('a positive k gives the root for every real exponent', () => {
+    expect(roots('x^{b+c} - 2 = 0', ceBC)).toEqual(['2^(1 / (b + c))']);
+    expect(roots('x^a - 2 = 0')).toEqual(['2^(1 / a)']);
+  });
+
+  test('|2b| ≥ 1 is known: x^{2b} + 1 = 0 is solved', () => {
+    expect(roots('x^{2b} + 1 = 0', ceBC)).toEqual(['(-1)^(1 / (2b))']);
+  });
+
+  test('a constant exponent: x^π + 1 = 0 is solved, x^{1/π} + 1 = 0 is not', () => {
+    expect(roots('x^{\\pi} + 1 = 0')).toEqual(['(-1)^(1 / pi)']);
+    expect(roots('x^{1/\\pi} + 1 = 0')).toBeNull();
+  });
+});
