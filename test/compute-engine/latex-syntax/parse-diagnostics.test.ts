@@ -308,9 +308,9 @@ describe('bound variables do not fire undeclared-symbol (A1)', () => {
     expect(
       undeclaredNames('\\int_1^2 y-2\\int_3^4 \\frac{dx\\,dy}{xy} - d')
     ).toEqual(['d']);
-    expect(undeclaredNames('\\int_1^2 x+\\int_3^4 \\frac{dx\\,dy}{xy}')).toEqual(
-      ['x']
-    );
+    expect(
+      undeclaredNames('\\int_1^2 x+\\int_3^4 \\frac{dx\\,dy}{xy}')
+    ).toEqual(['x']);
   });
 
   test('the d of a differential inside a fraction does not fire (CE-291)', () => {
@@ -383,8 +383,9 @@ describe('bound variables do not fire undeclared-symbol (A1)', () => {
     // The variable is the body, the symbol of a body membership, or the
     // symbol of a membership of the condition that the body reads. These are
     // the names that `freeVariables` does not report.
-    expect(undeclaredNames('B = \\{x \\mid -x \\in A, 2 - x^2 \\notin A\\}'))
-      .toEqual(['B', 'A', 'A']);
+    expect(
+      undeclaredNames('B = \\{x \\mid -x \\in A, 2 - x^2 \\notin A\\}')
+    ).toEqual(['B', 'A', 'A']);
     expect(undeclaredNames('\\{x : x > y\\}')).toEqual(['y']);
     expect(undeclaredNames('\\{x \\in \\R \\mid x > 0\\}')).toEqual([]);
     expect(undeclaredNames('\\{2k \\mid k \\in \\Z, k > m\\}')).toEqual(['m']);
@@ -408,20 +409,43 @@ describe('bound variables do not fire undeclared-symbol (A1)', () => {
     const ds = byCode(diags(outside), 'undeclared-symbol');
     expect(ds.map((d) => [d.detail?.name, d.start])).toEqual([['x', 0]]);
     expect(undeclaredNames('\\{(x, \\{x \\mid x > 0\\})\\}')).toEqual(['x']);
-    // A domain reads the enclosing scope: the last `x` is free, and the
-    // diagnostics have no span that tells it from the bound uses, so the
-    // name keeps all its diagnostics.
-    expect(undeclaredNames('\\{x \\mid x \\in [0, x]\\}')).toEqual([
-      'x',
-      'x',
-      'x',
-    ]);
+  });
+
+  test('a use of the variable in the domain of a set-builder fires, and only it (CE-1074)', () => {
+    // The name and the start of each `undeclared-symbol` diagnostic of
+    // `latex`. A start is an offset in the normalized LaTeX, which has
+    // fewer spaces than the source.
+    const starts = (latex: string): [unknown, number][] =>
+      byCode(diags(latex), 'undeclared-symbol').map((d) => [
+        d.detail?.name,
+        d.start,
+      ]);
+    // A domain reads the enclosing scope: the last `x` is free.
+    expect(starts('\\{x \\mid x \\in [0, x]\\}')).toEqual([['x', 18]]);
     // A domain that reads the name as the head of a function also counts.
-    expect(undeclaredNames('\\{S \\mid S \\in S(t)\\}')).toEqual([
-      'S',
-      'S',
-      'S',
-      't',
+    expect(starts('\\{S \\mid S \\in S(t)\\}')).toEqual([
+      ['S', 15],
+      ['t', 17],
+    ]);
+    // The domain of a body membership, and of a membership after a
+    // condition.
+    expect(starts('\\{x \\in [0, x] \\mid x > 0\\}')).toEqual([['x', 11]]);
+    expect(starts('\\{x \\mid x > 0, x \\in [0, x]\\}')).toEqual([['x', 25]]);
+    expect(starts('\\{2k \\mid k \\in [0, k], k > 1\\}')).toEqual([['k', 19]]);
+    // In a membership that the body does not read, the variable is bound:
+    // the `x` of `[x, 1]` does not fire.
+    expect(starts('\\{x \\mid x \\in [0, x], y \\in [x, 1]\\}')).toEqual([
+      ['x', 18],
+      ['y', 22],
+    ]);
+    // The domain of the inner set-builder reads the scope of the outer
+    // domain, which reads the enclosing scope: its `x` is free.
+    expect(starts('\\{x \\mid x \\in \\{x \\mid x \\in [0, x]\\}\\}')).toEqual([
+      ['x', 32],
+    ]);
+    // A variable spelled with a subscript.
+    expect(starts('\\{n_{0} \\mid n_{0} \\in [0, n_{0}]\\}')).toEqual([
+      ['n_0', 26],
     ]);
   });
 
@@ -784,8 +808,9 @@ describe('bound-variable post-filter + assert (follow-up item 2)', () => {
         '\\int_x^1 x \\, dx',
         '\\lim_{x \\to y} x',
         // A domain of a set-builder reads the name of its variable: the
-        // diagnostics are kept, and the name is bound-only in the canonical
-        // result when the domain reads it as the head of a function.
+        // diagnostic of that use is kept, and the name is bound-only in the
+        // canonical result when the domain reads it as the head of a
+        // function.
         '\\{x \\mid x \\in [0, x]\\}',
         '\\{S \\mid S \\in S(t)\\}',
       ]) {

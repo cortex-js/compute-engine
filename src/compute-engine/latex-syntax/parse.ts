@@ -1311,6 +1311,11 @@ export class _Parser implements Parser {
   readonly diagnostics: CollectedDiagnostic[] | null;
   private _diagnosticSeq = 0;
 
+  // With diagnostics on, the tokens of the domain `S` of each membership
+  // `v \in S` that the parser read, keyed by the elements of the `Element`
+  // call (see `_membershipDomainSpan()`).
+  private readonly _membershipDomains: WeakMap<object, [number, number]> | null;
+
   // True when the diagnostics are collected only to apply
   // `onAmbiguity: 'error'` (the lenient grammar with `diagnostics` off). Then
   // only the `ambiguous-*` codes are kept, and the symbol lookups of the
@@ -1503,14 +1508,20 @@ export class _Parser implements Parser {
    * checkpoint — correct for binders whose bound names have no competing free
    * occurrence (`\mapsto`/`:=` parameters, quantified variables).
    *
-   * `bodyStart` / `declSpans` are given as **token** indices and mapped to char
-   * offsets here. Diagnostics-only — never affects parse output.
+   * A reference inside one of the `keepSpans` stays flagged even when it is
+   * in the body: the domain `[0, x]` of the set-builder
+   * `\{x \mid x \in [0, x]\}` reads the enclosing scope.
+   *
+   * `bodyStart` / `declSpans` / `keepSpans` are given as **token** indices and
+   * mapped to char offsets here. Diagnostics-only — never affects parse
+   * output.
    */
   _pruneUndeclared(
     names: Iterable<string>,
     checkpoint: number,
     bodyStartToken?: number,
-    declSpanTokens?: readonly [number, number][]
+    declSpanTokens?: readonly [number, number][],
+    keepSpanTokens?: readonly [number, number][]
   ): void {
     if (this.diagnostics === null) return;
     const set = names instanceof Set ? names : new Set(names);
@@ -1533,6 +1544,9 @@ export class _Parser implements Parser {
     const declSpans = (declSpanTokens ?? []).map(
       ([a, b]) => [toOffset(a), toOffset(b)] as const
     );
+    const keepSpans = (keepSpanTokens ?? []).map(
+      ([a, b]) => [toOffset(a), toOffset(b)] as const
+    );
 
     const d = this.diagnostics;
     let w = 0;
@@ -1547,11 +1561,29 @@ export class _Parser implements Parser {
       if (isBoundName) {
         const inBody = e.start >= bodyStart;
         const inDecl = declSpans.some(([a, b]) => e.start >= a && e.start < b);
-        if (inBody || inDecl) continue; // drop bound reference
+        const kept = keepSpans.some(([a, b]) => e.start >= a && e.start < b);
+        if ((inBody || inDecl) && !kept) continue; // drop bound reference
       }
       d[w++] = e;
     }
     d.length = w;
+  }
+
+  _recordMembershipDomain(
+    membership: MathJsonExpression,
+    startToken: number,
+    endToken: number
+  ): void {
+    if (this._membershipDomains === null) return;
+    const fn = functionElements(membership);
+    if (fn !== null) this._membershipDomains.set(fn, [startToken, endToken]);
+  }
+
+  _membershipDomainSpan(
+    membership: MathJsonExpression
+  ): [number, number] | undefined {
+    const fn = functionElements(membership);
+    return fn === null ? undefined : this._membershipDomains?.get(fn);
   }
 
   /**
@@ -1986,6 +2018,7 @@ export class _Parser implements Parser {
       options.strict === false && options.onAmbiguity === 'error';
     this._ambiguityOnly = ambiguityErrors && !options.diagnostics;
     this.diagnostics = options.diagnostics || ambiguityErrors ? [] : null;
+    this._membershipDomains = options.diagnostics ? new WeakMap() : null;
     this._exprSpans = ambiguityErrors ? new WeakMap() : null;
     this._primitiveSpans = ambiguityErrors ? [] : null;
     this._exprLatex = options.preserveLatex ? new WeakMap() : null;
@@ -5145,6 +5178,8 @@ export class _Parser implements Parser {
       continuationRanges.add(out as object);
     const span = this._exprSpans?.get(fn);
     if (span !== undefined) this._exprSpans!.set(copy, span);
+    const domain = this._membershipDomains?.get(fn);
+    if (domain !== undefined) this._membershipDomains!.set(copy, domain);
     this._latexCopied(e, out);
     return out;
   }
@@ -5238,6 +5273,8 @@ export class _Parser implements Parser {
         continuationRanges.add(out as object);
       const span = this._exprSpans?.get(fn);
       if (span !== undefined) this._exprSpans!.set(copy, span);
+      const domain = this._membershipDomains?.get(fn);
+      if (domain !== undefined) this._membershipDomains!.set(copy, domain);
       this._latexCopied(e, out);
       return out;
     };

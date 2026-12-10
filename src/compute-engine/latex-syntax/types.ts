@@ -1429,14 +1429,40 @@ export interface Parser {
    * `bodyStartToken` is given, pruning is span-aware: only references within
    * the body (`>= bodyStartToken`) or an explicit declaration span
    * (`declSpanTokens`, token ranges) are removed, leaving same-named free
-   * references in limit/bound sub-expressions flagged. Token indices.
+   * references in limit/bound sub-expressions flagged. A reference inside
+   * one of the `keepSpanTokens` stays flagged (the domain `[0, x]` of
+   * `\{x \mid x \in [0, x]\}`). Token indices.
    */
   _pruneUndeclared(
     names: Iterable<string>,
     checkpoint: number,
     bodyStartToken?: number,
-    declSpanTokens?: readonly [number, number][]
+    declSpanTokens?: readonly [number, number][],
+    keepSpanTokens?: readonly [number, number][]
   ): void;
+
+  /**
+   * @internal
+   * Diagnostics: record that the domain `S` of the membership `v \in S`,
+   * the call `membership`, is the tokens `[startToken, endToken)`. No-op
+   * unless diagnostics are enabled. A rebuilt copy of the call
+   * (`rebindSubscripts()`) keeps the record.
+   */
+  _recordMembershipDomain(
+    membership: MathJsonExpression,
+    startToken: number,
+    endToken: number
+  ): void;
+
+  /**
+   * @internal
+   * Diagnostics: the tokens of the domain of the membership `membership`,
+   * recorded by {@link _recordMembershipDomain}, or `undefined` when none
+   * was recorded.
+   */
+  _membershipDomainSpan(
+    membership: MathJsonExpression
+  ): [number, number] | undefined;
 
   /**
    * @internal

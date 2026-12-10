@@ -301,6 +301,12 @@
 
 ### Resolved Issues
 
+- **With `diagnostics: true`, only the use of a set-builder variable in its
+  domain is reported as undeclared** (CE-1074). In `\{x \mid x \in [0, x]\}`,
+  the domain `[0, x]` reads the enclosing scope, so its `x` is free, and the
+  other two are the variable. The three `x` were reported as
+  `undeclared-symbol`; now only the last one is.
+
 - **The elements of `PlusMinus(p, q)` have the types of `p - q` and
   `p + q`** (CE-2628). The type of `PlusMinus(3, 0.5)` was
   `tuple<integer, real>`, the types of the operands, so

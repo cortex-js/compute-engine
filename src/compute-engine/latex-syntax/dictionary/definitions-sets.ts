@@ -473,6 +473,7 @@ function parseSetOperator(
     parser.skipVisualSpace();
     const openIndex = ambiguousOpenDelimiterIndex(parser);
     const ambiguousRhs = openIndex >= 0;
+    const rhsStart = parser.index;
     const rawRhs = missingIfEmpty(
       parser.parseExpression({
         ...until,
@@ -493,7 +494,12 @@ function parseSetOperator(
           : [name, newLhs, rhs];
       return parser._appendAssociativeOperand(name, newLhs, rhs);
     }
-    return [name, newLhs, rhs];
+    const result: MathJsonExpression = [name, newLhs, rhs];
+    // The domain of a set-builder variable reads the enclosing scope
+    // (`pruneSetBuilderVariables()`).
+    if (name === 'Element')
+      parser._recordMembershipDomain(result, rhsStart, parser.index);
+    return result;
   };
 }
 
@@ -629,11 +635,12 @@ function setBuilder(
  *
  * A variable is bound in the whole enclosure except in the domains `S` of
  * these memberships, which read the enclosing scope: the last `x` of
- * `\{x \mid x \in [0, x]\}` is free. The diagnostics have no span that
- * tells such a use from a bound one, so a variable that a domain reads
- * keeps all its diagnostics. A use of the name outside the braces, as the
- * first `x` of `x + \{x \mid x > 0\}`, is not in the enclosure and stays
- * reported.
+ * `\{x \mid x \in [0, x]\}` is free. The `\in` and `\ni` parselets record
+ * the tokens of each domain (`Parser._recordMembershipDomain()`), and the
+ * diagnostics in these tokens are kept. When a domain has no record, a
+ * variable that it reads keeps all its diagnostics. A use of the name
+ * outside the braces, as the first `x` of `x + \{x \mid x > 0\}`, is not in
+ * the enclosure and stays reported.
  *
  * The rule of the boxed `Set` is `setBuilderVariables()` in
  * `boxed-expression/binding-sites.ts`.
@@ -663,38 +670,53 @@ function pruneSetBuilderVariables(
       operands(e).some((op) => reads(op, name)));
 
   const names = new Set<string>();
-  const domains: MathJsonExpression[] = [];
+  // The memberships whose domain reads the enclosing scope.
+  const memberships: MathJsonExpression[] = [];
   const bodyVariable =
     operator(body) === 'Element' ? variable(operand(body, 1)) : null;
   if (bodyVariable !== null) {
     names.add(bodyVariable);
-    const domain = operand(body, 2);
-    if (domain !== null) domains.push(domain);
+    memberships.push(body);
   } else {
     const name = variable(body);
     if (name !== null) names.add(name);
-    const memberships = (c: MathJsonExpression): void => {
+    const visit = (c: MathJsonExpression): void => {
       if (operator(c) === 'Element') {
         const v = variable(operand(c, 1));
         if (v === null || !reads(body, v)) return;
         names.add(v);
-        const domain = operand(c, 2);
-        if (domain !== null) domains.push(domain);
-      } else if (operator(c) === 'And')
-        for (const op of operands(c)) memberships(op);
+        memberships.push(c);
+      } else if (operator(c) === 'And') for (const op of operands(c)) visit(op);
     };
-    memberships(condition);
+    visit(condition);
   }
-  for (const name of names) {
-    if (!domains.some((domain) => reads(domain, name))) continue;
-    names.delete(name);
-    // The diagnostics of this name are kept on purpose. `freeVariables` does
-    // not list the head of a function, so the canonical result of
-    // `\{S \mid S \in S(t)\}` has `S` only as a bound symbol: tell the
-    // bound-only check of `ce.parse()` that the name was processed.
-    parser.options.onBoundVariable?.(name);
+  const keepSpans: [number, number][] = [];
+  for (const membership of memberships) {
+    const domain = operand(membership, 2);
+    const span = parser._membershipDomainSpan(membership);
+    if (span !== undefined) {
+      keepSpans.push(span);
+      continue;
+    }
+    // A domain with no recorded tokens: keep every diagnostic of a name
+    // that it reads.
+    for (const name of names) {
+      if (!reads(domain, name)) continue;
+      names.delete(name);
+      // `freeVariables` does not list the head of a function, so the
+      // canonical result of `\{S \mid S \in S(t)\}` has `S` only as a bound
+      // symbol: tell the bound-only check of `ce.parse()` that the name was
+      // processed.
+      parser.options.onBoundVariable?.(name);
+    }
   }
-  parser._pruneUndeclared(names, parser.matchfixBodyDiagnosticCheckpoint);
+  parser._pruneUndeclared(
+    names,
+    parser.matchfixBodyDiagnosticCheckpoint,
+    undefined,
+    undefined,
+    keepSpans
+  );
 }
 
 /**
@@ -1661,9 +1683,17 @@ export const DEFINITIONS_SETS: LatexDictionary = [
       // The collection side is the lhs, so probe its spelling before parsing
       // the rhs moves the parser index.
       const collection = parsedIntervalLhs(parser, lhs);
+      // The tokens of the collection, up to the `\ni`.
+      const collectionTokens: [number, number] = [
+        parser.operandStartIndex,
+        parser.index,
+      ];
       const rhs = parser.parseExpression(terminator);
       // Reversed membership: the COLLECTION is the lhs (`[1,5] \ni x`)
-      return rhs === null ? null : ['Element', rhs, collection];
+      if (rhs === null) return null;
+      const result: MathJsonExpression = ['Element', rhs, collection];
+      parser._recordMembershipDomain(result, ...collectionTokens);
+      return result;
     },
   },
   {
