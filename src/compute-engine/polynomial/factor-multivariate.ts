@@ -26,6 +26,8 @@ export interface SparseRationalFactorization {
   coefficient: RationalCoefficient;
   factors: { polynomial: SparseRationalPolynomial; multiplicity: number }[];
   reason?: string;
+  /** The arithmetic steps spent, counted as `maxOperations` counts them. */
+  operations: number;
 }
 
 function divide(a: MPoly, b: MPoly, work: PolynomialWork): MPoly | null {
@@ -46,6 +48,26 @@ function divide(a: MPoly, b: MPoly, work: PolynomialWork): MPoly | null {
   return quotient;
 }
 
+/**
+ * The quotient of `a` (integer coefficients, ascending in degree) by
+ * t − `root`, or `null` when t − `root` does not divide `a`.
+ */
+function divideByLinear(
+  a: readonly bigint[],
+  root: bigint,
+  work: PolynomialWork
+): bigint[] | null {
+  if (a.length < 2) return null;
+  work.tick(a.length);
+  const quotient = Array<bigint>(a.length - 1);
+  let carry = 0n;
+  for (let i = a.length - 1; i >= 1; i--) {
+    carry = a[i] + carry * root;
+    quotient[i - 1] = carry;
+  }
+  return a[0] + carry * root === 0n ? quotient : null;
+}
+
 function* selections(
   counts: number[],
   size: number,
@@ -64,6 +86,10 @@ function* selections(
  * Certified Kronecker substitution and exhaustive divisor recombination.
  * This general bounded algorithm prioritizes completeness over sparse scaling;
  * high-dimensional inputs explicitly decline before dense encoding allocation.
+ *
+ * `options.maxIntegerGcdDegree` defaults to 128 here, not to no limit as in
+ * `factorRationalPolynomial()`: an image of degree over 128 that no small
+ * prime certifies square-free gives up. `Infinity` removes the limit.
  */
 export function factorSparseRationalPolynomial(
   input: SparseRationalPolynomial,
@@ -83,6 +109,7 @@ export function factorSparseRationalPolynomial(
     status: 'complete',
     coefficient: Q.one,
     factors: [],
+    operations: 0,
   };
   try {
     const terms = new Map<string, RationalCoefficient>();
@@ -111,7 +138,12 @@ export function factorSparseRationalPolynomial(
       if (c.numerator)
         polynomial.terms.set(key, c.numerator * (denominator / c.denominator));
     if (polynomial.isZero())
-      return { ...result, status: 'zero', coefficient: Q.zero };
+      return {
+        ...result,
+        status: 'zero',
+        coefficient: Q.zero,
+        operations: work.operations,
+      };
     let content = polynomial.contentInteger();
     if (polynomial.leadingLex()!.c < 0n) content = -content;
     result.coefficient = q(content, denominator);
@@ -129,13 +161,43 @@ export function factorSparseRationalPolynomial(
     for (const [key, c] of remaining.terms)
       coefficients[MPoly.exp(key).reduce((s, e, i) => s + e * strides[i], 0)] =
         c;
+    // The image often has a repeated factor t, t − 1 or t + 1: from a
+    // polynomial with no constant term, or from two factors that vanish at
+    // (1, …, 1) or at the point that t = −1 gives. A repeated factor sends
+    // the univariate square-free step to an integer GCD whose cost grows
+    // with the size of its coefficients and is not counted. Divide these
+    // factors out, factor the quotient, and add them back with their
+    // multiplicity.
+    const linear: { coefficients: bigint[]; multiplicity: number }[] = [];
+    let degree = coefficients.length - 1;
+    while (coefficients[degree] === 0n) degree--;
+    let image = coefficients.slice(0, degree + 1);
+    for (const root of [0n, 1n, -1n]) {
+      let multiplicity = 0;
+      for (;;) {
+        const quotient = divideByLinear(image, root, work);
+        if (quotient === null) break;
+        image = quotient;
+        multiplicity++;
+      }
+      if (multiplicity > 0)
+        linear.push({ coefficients: [-root, 1n], multiplicity });
+    }
+    // Above the degree that the univariate factoring accepts by default, an
+    // image that is not certified square-free at a small prime would need
+    // that uncounted integer GCD: give up instead.
     const encoded = factorRationalPolynomial(
-      coefficients.map((c) => q(c)),
-      { ...options, maxOperations: work.limit - work.operations }
+      image.map((c) => q(c)),
+      {
+        ...options,
+        maxIntegerGcdDegree: options.maxIntegerGcdDegree ?? 128,
+        maxOperations: work.limit - work.operations,
+      }
     );
     work.tick(encoded.statistics.operations);
     if (encoded.status === 'incomplete')
       throw new PolynomialBudgetExceeded(encoded.reason!);
+    encoded.factors.unshift(...linear);
     const counts = encoded.factors.map((f) => f.multiplicity);
     const P = new FieldPolynomials(Q, work);
     const decode = (a: readonly RationalCoefficient[]): MPoly => {
@@ -222,7 +284,8 @@ export function factorSparseRationalPolynomial(
       coefficient: Q.one,
       factors: [],
       reason: e.reason,
+      operations: work.operations,
     };
   }
-  return result;
+  return { ...result, operations: work.operations };
 }

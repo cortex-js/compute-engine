@@ -233,3 +233,35 @@ describe('Finite-field factors and independent backend checks', () => {
     expect(() => verifyModularFactors(f, [f], 2)).toThrow('Reducible');
   });
 });
+
+describe('maxIntegerGcdDegree', () => {
+  // 2310t^130 + t + 1: 2310 = 2·3·5·7·11 divides the leading coefficient, so
+  // no small prime of the square-free step keeps the degree, and the step
+  // needs the integer GCD.
+  const f = Array<number>(131).fill(0);
+  f[0] = 1;
+  f[1] = 1;
+  f[130] = 2310;
+  test('above the limit, gives up instead of running the integer GCD', () => {
+    const r = factor(poly(f), { maxDegree: 512, maxIntegerGcdDegree: 128 });
+    expect(r.status).toBe('incomplete');
+    expect(r.reason).toBe('square-free-degree-limit');
+  });
+  test('at or below the limit, the square-free step runs as before', () => {
+    const r = factor(poly(f), {
+      maxDegree: 512,
+      maxIntegerGcdDegree: 130,
+      maxOperations: 40_000_000,
+    });
+    expect(r.status).toBe('complete');
+  });
+  test('rejects a limit that is not a nonnegative safe integer or Infinity', () => {
+    for (const maxIntegerGcdDegree of [NaN, -1, 1.5])
+      expect(() => factor(poly(f), { maxIntegerGcdDegree })).toThrow(
+        'Invalid polynomial size limit'
+      );
+    expect(
+      factor(poly([1, 0, -1]), { maxIntegerGcdDegree: Infinity }).status
+    ).toBe('complete');
+  });
+});

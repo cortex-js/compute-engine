@@ -3,6 +3,26 @@ import {
   type SparseRationalPolynomial,
 } from '../../../../src/compute-engine/polynomial/factor-multivariate';
 import { rationalCoefficient as q } from '../../../../src/compute-engine/polynomial/exact-field';
+import { MPoly } from '../../../../src/compute-engine/boxed-expression/multivariate-poly';
+
+/** The product of polynomials given as [exponents, coefficient] terms. */
+const product = (
+  variables: string[],
+  ...factors: [number[], bigint][][]
+): SparseRationalPolynomial => {
+  let p = MPoly.constant(variables, 1n);
+  for (const f of factors)
+    p = p.mul(
+      new MPoly(variables, new Map(f.map(([e, c]) => [MPoly.key(e), c])))
+    );
+  return {
+    variables,
+    terms: [...p.terms].map(([key, c]) => ({
+      exponents: MPoly.exp(key),
+      coefficient: q(c),
+    })),
+  };
+};
 
 const poly = (terms: [number[], bigint][]): SparseRationalPolynomial => ({
   variables: ['x', 'y'],
@@ -62,5 +82,76 @@ describe('Certified bounded multivariate rational factoring', () => {
     expect(factor(poly([])).status).toBe('zero');
     expect(factor(poly([[[0, 0], 5n]])).coefficient).toEqual(q(5n));
     expect(() => factor(poly([[[-1, 0], 1n]]))).toThrow('exponents');
+  });
+  test('factors an image with repeated factors t − 1 and t (degree 239)', () => {
+    // (x⁷y⁶ − x + y − 1)(x⁷y⁷ − y³ + x − 1)(x − y): each factor vanishes at
+    // (1, 1), and the image of the product has the factor (t − 1)³
+    const r = factor(
+      product(
+        ['x', 'y'],
+        [
+          [[7, 6], 1n],
+          [[1, 0], -1n],
+          [[0, 1], 1n],
+          [[0, 0], -1n],
+        ],
+        [
+          [[7, 7], 1n],
+          [[0, 3], -1n],
+          [[1, 0], 1n],
+          [[0, 0], -1n],
+        ],
+        [
+          [[1, 0], 1n],
+          [[0, 1], -1n],
+        ]
+      ),
+      { maxDegree: 512, maxOperations: 40_000_000 }
+    );
+    expect(r.status).toBe('complete');
+    expect(r.factors.map((f) => f.polynomial.terms.length).sort()).toEqual([
+      2, 4, 4,
+    ]);
+  });
+  test('gives up on an image of degree over 128 that is not certified square-free at a small prime', () => {
+    const r = factor(
+      product(
+        ['x', 'y', 'z'],
+        [
+          [[3, 3, 2], 1n],
+          [[2, 0, 0], -1n],
+          [[0, 1, 0], 1n],
+          [[0, 0, 1], -1n],
+        ],
+        [
+          [[3, 4, 3], 1n],
+          [[3, 0, 0], -1n],
+          [[0, 2, 0], 1n],
+          [[0, 0, 1], -1n],
+          [[0, 0, 0], 3n],
+        ],
+        [
+          [[1, 0, 0], 1n],
+          [[0, 1, 0], -1n],
+        ]
+      ),
+      { maxDegree: 512, maxOperations: 40_000_000 }
+    );
+    expect(r.status).toBe('incomplete');
+    expect(r.reason).toBe('square-free-degree-limit');
+  });
+  test('gives up on an image that only a prime over 11 certifies square-free', () => {
+    // 2310x²y⁴³ + x + 1 maps to 2310t^131 + t + 1: each of 2, 3, 5, 7 and 11
+    // divides the leading coefficient
+    const r = factor(
+      poly([
+        [[2, 43], 2310n],
+        [[1, 0], 1n],
+        [[0, 0], 1n],
+      ]),
+      { maxDegree: 512, maxOperations: 40_000_000 }
+    );
+    expect(r.status).toBe('incomplete');
+    expect(r.reason).toBe('square-free-degree-limit');
   });
 });

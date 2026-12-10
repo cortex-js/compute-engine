@@ -177,17 +177,25 @@
 
 ### Behavior Changes
 
-- **`Factor` splits a polynomial in several unknowns into its square-free
+- **`Factor` factors a polynomial in several unknowns into irreducible
   factors** (CE-2054). The polynomial is split into the factors common to
   its coefficients in each unknown and into its repeated factors, and each
-  factor in one unknown is then factored completely.
-  `Factor(x^2 y + 2 x y + x + 2)` gave the input; it now gives
-  `(x + 2)(x y + 1)`. `Factor` of the expanded form of
-  `(2x^2 + y)(x^3 + y)^2(1 + x)` now gives that product. A factor in two or
-  more unknowns that occurs once is not split further, except by the
-  structural methods (a difference of squares):
-  `x^2 + 2xy + y^2 + 3x + 3y + 2`, which is `(x + y + 1)(x + y + 2)`, stays
-  as it is.
+  of these factors is then split into factors irreducible over the
+  rationals by a Kronecker substitution, each candidate factor checked by an
+  exact division. `Factor(x^2 y + 2 x y + x + 2)` gave the input; it now
+  gives `(x + 2)(x y + 1)`. `Factor` of the expanded form of
+  `(2x^2 + y)(x^3 + y)^2(1 + x)` now gives that product, and
+  `Factor(x^2 + 2xy + y^2 + 3x + 3y + 2)` gives `(x + y + 1)(x + y + 2)`.
+  The substitution makes a polynomial in one unknown of degree
+  `(d_1 + 1)(d_2 + 1)...(d_n + 1) - 1`, where `d_i` is the degree of the
+  factor in its i-th unknown. A factor is kept as it is when its
+  substitution has a degree over 512, when the factoring needs more than 40
+  million arithmetic steps in all, or when its substitution has a degree over 128 and,
+  once the factors t, t - 1 and t + 1 are taken out, is not square-free
+  modulo a small prime. The expanded form of
+  `(x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3)` (degree 1330) stays expanded,
+  and the expanded form of `(x^4y^3z^2 + x + y + z)(x^3 + y^4z^3 + 2)`
+  (degree 383) is factored.
 
 - **A subscripted name such as `x_1 := 5` or `m_e := 9.11 \times 10^{-31}`
   now defines that name** (CE-2640). These assignments gave `Nothing` and

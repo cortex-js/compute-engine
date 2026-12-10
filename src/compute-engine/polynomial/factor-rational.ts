@@ -27,6 +27,15 @@ export interface RationalFactorOptions {
   maxDegree?: number;
   /** Positive safe-integer bit limit for each input numerator/denominator; default 4096. */
   maxCoefficientBits?: number;
+  /**
+   * Above this degree, an input that is not certified square-free at a small
+   * prime gives up (reason `square-free-degree-limit`) instead of running the
+   * integer GCD of the square-free step, whose cost grows with the size of
+   * the coefficients and is not counted in `maxOperations`. A nonnegative
+   * safe integer or `Infinity`. Default: no limit, except in
+   * `factorSparseRationalPolynomial()`, where it is 128.
+   */
+  maxIntegerGcdDegree?: number;
   /** Called on counted work; thrown exceptions propagate to the caller. */
   check?: () => void;
   /** Optional modular implementation; its factorization is independently verified. */
@@ -173,7 +182,8 @@ function integerPolynomialGcd(
 
 function integerSquareFree(
   f: bigint[],
-  work: PolynomialWork
+  work: PolynomialWork,
+  maxIntegerGcdDegree = Infinity
 ): { polynomial: bigint[]; multiplicity: number }[] {
   if (f.length <= 1) return [];
   const derivative = f.slice(1).map((c, i) => c * BigInt(i + 1));
@@ -185,6 +195,8 @@ function integerSquareFree(
     if (R.gcd(R.fromIntegers(f), R.fromIntegers(derivative)).length === 1)
       return [{ polynomial: f, multiplicity: 1 }];
   }
+  if (f.length - 1 > maxIntegerGcdDegree)
+    throw new PolynomialBudgetExceeded('square-free-degree-limit');
   let c = integerPolynomialGcd(f, derivative, work);
   let w = integerQuotient(f, c, work)!;
   const parts: { polynomial: bigint[]; multiplicity: number }[] = [];
@@ -624,12 +636,15 @@ export function factorRationalPolynomial(
   }
   try {
     const maxDegree = options.maxDegree ?? 128,
-      maxBits = options.maxCoefficientBits ?? 4096;
+      maxBits = options.maxCoefficientBits ?? 4096,
+      maxGcdDegree = options.maxIntegerGcdDegree ?? Infinity;
     if (
       !Number.isSafeInteger(maxDegree) ||
       maxDegree < 0 ||
       !Number.isSafeInteger(maxBits) ||
-      maxBits < 1
+      maxBits < 1 ||
+      !(Number.isSafeInteger(maxGcdDegree) || maxGcdDegree === Infinity) ||
+      maxGcdDegree < 0
     )
       throw new RangeError('Invalid polynomial size limit');
     if (coefficients.length - 1 > maxDegree)
@@ -646,7 +661,7 @@ export function factorRationalPolynomial(
     const normalized = primitive(coefficients);
     if (normalized.some((c) => abs(c).toString(2).length > maxBits * 4))
       throw new PolynomialBudgetExceeded('normalized-coefficient-limit');
-    for (const part of integerSquareFree(normalized, work)) {
+    for (const part of integerSquareFree(normalized, work, maxGcdDegree)) {
       const integers = part.polynomial,
         n = integers.length - 1,
         a = integers[n];

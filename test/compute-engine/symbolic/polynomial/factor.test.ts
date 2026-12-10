@@ -339,8 +339,9 @@ describe('Full factorization: monomial content and pre-factored products', () =>
 });
 
 // CE-2054: an expanded polynomial in several unknowns is split into its
-// content in each unknown and its square-free factors. A square-free factor
-// in several unknowns is not split further.
+// content in each unknown and its square-free factors, and each square-free
+// factor in several unknowns into its irreducible factors (Kronecker
+// substitution).
 describe('Square-free factoring in several unknowns', () => {
   const expanded = (s: string) => ce.box(['Expand', parse(s)]).evaluate();
   const factorOf = (s: string, variable?: string) =>
@@ -372,10 +373,51 @@ describe('Square-free factoring in several unknowns', () => {
     );
   });
 
-  test('a square-free factor in two unknowns stays expanded', () => {
-    // (x + y + 1)(x + y + 2): square-free, and its content in x and in y is 1
-    const input = expanded('(x+y+1)(x+y+2)');
+  // Square-free factors in two or more unknowns are split into irreducible
+  // factors: (x + y + 1)(x + y + 2) is square-free, and its content in x and
+  // in y is 1.
+  test.each([
+    ['(x+y+1)(x+y+2)', '(x+y+1)(x+y+2)'],
+    ['(x^2+y^2+z^2)(x+y+z)(xy+yz+1)', '(x+y+z)(xy+yz+1)(x^2+y^2+z^2)'],
+    [
+      '(\\frac12 x+\\frac13 y+1)(x-y+\\frac25)',
+      '\\frac{1}{30}(3x+2y+6)(5x-5y+2)',
+    ],
+    ['(x+y+1)^2(xy-z)(x-2)', '(x-2)(xy-z)(x+y+1)^2'],
+    ['(x^2+xy+1)^3(x-y)(x+y+3)', '(x-y)(x+y+3)(x^2+xy+1)^3'],
+  ])('Factor(Expand(%s)) → %s', (input, expected) => {
+    const f = factorOf(input);
+    expect(f.isSame(parse(expected))).toBe(true);
+    expect(ce.box(['Expand', f]).evaluate().isSame(expanded(input))).toBe(
+      true
+    );
+  });
+
+  test('an irreducible polynomial in three unknowns stays as it is', () => {
+    const input = parse('x^3+y^3+z^3-3xyz+1');
     expect(ce.box(['Factor', input]).evaluate().isSame(input)).toBe(true);
+  });
+
+  test('a substitution of degree 383 is factored', () => {
+    expect(
+      factorOf('(x^4y^3z^2+x+y+z)(x^3+y^4z^3+2)').isSame(
+        parse('(x^4y^3z^2+x+y+z)(x^3+y^4z^3+2)')
+      )
+    ).toBe(true);
+  });
+
+  test('a factor whose substitution has degree 1330 is not split', () => {
+    // Over the degree limit of the substitution, the factoring gives up before
+    // any work and keeps the square-free factors: the product stays expanded,
+    // and with its first factor squared, the square-free step separates the
+    // two factors.
+    const input = expanded('(x^6+y^6+z^6+xyz)(x^4y^4-z^4+3)');
+    expect(ce.box(['Factor', input]).evaluate().isSame(input)).toBe(true);
+    expect(
+      factorOf('(x^6+y^6+z^6+xyz)^2(x^4y^4-z^4+3)').isSame(
+        parse('(x^4y^4-z^4+3)(x^6+y^6+z^6+xyz)^2')
+      )
+    ).toBe(true);
   });
 });
 
