@@ -1384,7 +1384,7 @@ numeratorDenominator(3/4)
 
 ### PlusMinus
 
-`(T, U) -> tuple<T, U> where T: value, U: value`
+`(value, value) -> tuple<value, value>`
 
 Plus or Minus
 

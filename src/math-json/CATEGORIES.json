@@ -193,6 +193,7 @@
       "ListFrom",
       "ListJoin",
       "Map",
+      "MatrixSpace",
       "MaxBy",
       "MemberCall",
       "MinBy",
@@ -249,6 +250,7 @@
       "Union",
       "Unique",
       "Values",
+      "VectorSpace",
       "Zip"
     ],
     "constants": [

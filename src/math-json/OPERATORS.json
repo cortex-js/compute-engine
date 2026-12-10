@@ -50,7 +50,7 @@
       "name": "Add",
       "category": "Arithmetic",
       "arity": "variadic",
-      "signature": "(value+) -> value",
+      "signature": "(broadcastable<value>+) -> value",
       "associative": true,
       "commutative": true,
       "idempotent": true,
@@ -1461,7 +1461,7 @@
       "name": "Chop",
       "category": "Arithmetic",
       "arity": "optional",
-      "signature": "(x: T, tolerance: real<0..>?) -> T where T: number",
+      "signature": "(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number",
       "associative": false,
       "commutative": false,
       "idempotent": true,
@@ -1922,7 +1922,7 @@
       "name": "Conjugate",
       "category": "Arithmetic",
       "arity": "1",
-      "signature": "(T) -> T where T: number",
+      "signature": "(broadcastable<T>) -> T where T: number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -3107,7 +3107,7 @@
       "name": "Equal",
       "category": "Relational Operators",
       "arity": "2",
-      "signature": "(any, any) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -3282,7 +3282,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Evaluate an expression.",
+      "description": "Evaluate an expression.\n\nAs an operand of `IsSame`, which compares its operands as written, the expression is evaluated before the comparison: `IsSame(Evaluate(1 + 1), 2)` is True.",
       "examples": [
         "Evaluate(x + x)"
       ]
@@ -3467,7 +3467,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Factor a polynomial expression into a product of irreducible factors. Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. An optional third argument selects the generator of an exact number field.",
+      "description": "Factor a polynomial expression into a product of irreducible factors. Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. A rational polynomial in several unknowns is split into its content in each unknown and its square-free factors, and each square-free factor into irreducible factors by a Kronecker substitution: x^2y + 2xy + x + 2 gives (x + 2)(xy + 1), and x^2 + 2xy + y^2 + 3x + 3y + 2 gives (x + y + 1)(x + y + 2). A square-free factor whose substitution has a degree over 512, or needs more than the work limit, is kept as it is: the expanded form of (x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3) stays expanded. Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. An optional third argument selects the generator of an exact number field.",
       "examples": [
         "Factor(x^2 + 5x + 6)",
         "Factor(x^4 - 1, x)",
@@ -3997,7 +3997,7 @@
       "name": "Greater",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -4009,7 +4009,7 @@
       "name": "GreaterEqual",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -5103,11 +5103,12 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Compare two expressions for structural equality\n\nThe operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To test the value, write `IsTrue(a == b)`.",
+      "description": "Compare two expressions for structural equality\n\nThe operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To compare the value of an operand, wrap it in `Evaluate` (or `ReleaseHold`): `IsSame(Evaluate(1 + 1), 2)` is True. To test mathematical equality, write `IsTrue(a == b)`.",
       "examples": [
         "IsSame(x + 1, x + 1)",
         "IsSame(x + 1, 1 + x)",
-        "IsSame(1 + 1, 2)"
+        "IsSame(1 + 1, 2)",
+        "IsSame(Evaluate(1 + 1), 2)"
       ]
     },
     {
@@ -5584,7 +5585,7 @@
       "name": "Less",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -5596,7 +5597,7 @@
       "name": "LessEqual",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -6054,6 +6055,22 @@
       "description": "Rank of a matrix (number of linearly independent rows/columns).",
       "examples": [
         "MatrixRank([[1, 2], [2, 4]])"
+      ]
+    },
+    {
+      "name": "MatrixSpace",
+      "category": "Collections",
+      "arity": "3",
+      "signature": "(set<number>, integer<1..>, integer<1..>) -> set",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "The set of the matrices with `m` rows and `n` columns whose entries are elements of a number set.\n\n`MatrixSpace(RealNumbers, m, n)` is ℝ^{m×n}, written `\\mathbb{R}^{m\\times n}`.\n\nA dimension is a positive integer or a symbol. `Element(A, MatrixSpace(F, m, n))` is `True` for a matrix of that shape whose entries are in `F`, and `False` for a matrix of another shape, or with an entry that is not in `F`. A symbol is decided from its type when the type settles the answer.",
+      "examples": [
+        "MatrixSpace(RealNumbers, 2, 3)",
+        "Element([[1, 2], [3, 4]], MatrixSpace(RealNumbers, 2, 2))"
       ]
     },
     {
@@ -6687,7 +6704,7 @@
       "name": "NotEqual",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -7450,7 +7467,7 @@
       "name": "PlusMinus",
       "category": "Arithmetic",
       "arity": "2",
-      "signature": "(T, U) -> tuple<T, U> where T: value, U: value",
+      "signature": "(value, value) -> tuple<value, value>",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -8593,7 +8610,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Release an expression held by `Hold`",
+      "description": "Release an expression held by `Hold`\n\nAs an operand of `IsSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `Evaluate`.",
       "examples": [
         "ReleaseHold(Hold(1 + 2))"
       ]
@@ -8602,7 +8619,7 @@
       "name": "Remainder",
       "category": "Arithmetic",
       "arity": "2",
-      "signature": "(T, T) -> T where T: number",
+      "signature": "(broadcastable<T>, broadcastable<T>) -> T where T: number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -8638,7 +8655,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nA rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;\n\nin Epsil `->` builds a dictionary entry, which is not a rule). Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.\n\nA rule whose left side is a sum or a product, with no term or factor\n\nthat is a wildcard, also replaces some of the terms of a longer sum,\n\nor some of the factors of a longer product, and keeps the others, so\n\n`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one\n\ngroup of terms or factors of a sum or product. A product that has a\n\nmatrix factor keeps the order of its factors, so it is replaced whole\n\nonly.",
+      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nA rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;\n\nin Epsil `->` builds a dictionary entry, which is not a rule). Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.\n\nA rule whose left side is a sum or a product, with no term or factor\n\nthat is a wildcard, also replaces some of the terms of a longer sum,\n\nor some of the factors of a longer product, and keeps the others, so\n\n`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one\n\ngroup of terms or factors of a sum or product. A product that has a\n\nmatrix factor keeps the order of its factors, so it is replaced whole\n\nonly.\n\n\n\nAn argument that is a variable with a value is read as its value: after\n\n`let e = x + f(x)`, `ReplaceAll(e, Rule(x, 5))` is `5 + f(5)`, and a\n\nvariable can hold a rule or a list of rules. A symbol with no value,\n\na mathematical constant such as `Pi` and the name of a function stay\n\nthe symbol.",
       "examples": [
         "ReplaceAll(x^2 + x, Rule(x, 3))",
         "ReplaceAll(a*b*c, Rule(a*b, z))"
@@ -9349,10 +9366,12 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].",
+      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nThe Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or\n\n`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with\n\n`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown\n\ndeclared `real`, the roots are the principal branch `W₀` and, when\n\n`-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second\n\nreal root; there is none for `z < -1/e`. For an unknown with no type, a\n\nlinear `q` gives the family `LambertW(z, k)` for an integer `k`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].\n\nAn equation that is a polynomial in `u = x^a`, for a real symbol or an\n\nexact constant `a` other than zero, is solved for `u`, then\n\n`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.\n\nThis substitution gives a root `u` that is not positive only when\n\n`|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise\n\nit does not apply. For an exponent that is not rational (a symbol, or a\n\nconstant such as `π`), the roots are the principal values\n\n`u^(1/a)`: the other complex roots of `x^a = u` are not given.",
       "examples": [
         "Solve(x^2 - 1 == 0, x)",
-        "Solve([x + y == 3, x - y == 1], [x, y])"
+        "Solve(x * e^x == 2, x)",
+        "Solve([x + y == 3, x - y == 1], [x, y])",
+        "Solve(x^(2a) - 3x^a + 2 == 0, x)"
       ]
     },
     {
@@ -9532,7 +9551,7 @@
       "name": "String",
       "category": "Core",
       "arity": "variadic",
-      "signature": "(any*) -> string",
+      "signature": "(broadcastable<any>*) -> string",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -9881,8 +9900,8 @@
     {
       "name": "Symbol",
       "category": "Core",
-      "arity": "unknown",
-      "signature": "function",
+      "arity": "variadic",
+      "signature": "(broadcastable<any>*) -> unknown",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -10694,6 +10713,22 @@
       "description": "Return the column vector of the arguments: an n×1 matrix with one argument in each row.",
       "examples": [
         "Vector(1, 2, 3)"
+      ]
+    },
+    {
+      "name": "VectorSpace",
+      "category": "Collections",
+      "arity": "2",
+      "signature": "(set<number>, integer<1..>) -> set",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "The set of the vectors with `n` entries that are elements of a number set.\n\n`VectorSpace(RealNumbers, n)` is ℝ^n, written `\\mathbb{R}^n`.\n\nThe dimension is a positive integer or a symbol. `Element(v, VectorSpace(F, n))` is `True` for a list or a tuple of `n` entries in `F`: the point `(1, 2)` is an element of ℝ^2. It is `False` for another length, a matrix, or an entry that is not in `F`. A symbol is decided from its type when the type settles the answer.",
+      "examples": [
+        "VectorSpace(RealNumbers, 3)",
+        "Element([1, 2, 3], VectorSpace(RealNumbers, 3))"
       ]
     },
     {

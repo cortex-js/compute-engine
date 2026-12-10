@@ -35,6 +35,7 @@ import {
 import {
   findUnivariateRoots,
   hasHostSolveRules,
+  lambertWForm,
   realRootGuard,
   temporaryUnknownName,
   unknownType,
@@ -4664,6 +4665,26 @@ export function exponentialRootFamilies(
   for (const [fact, records] of contextAssumptions(ce).entries())
     if (isFactTrue(records) && fact.unknowns.includes(unknown))
       return undefined;
+  // A Lambert form `(a·x + b)·e^(c·x + d) = r`: every root is a value of a
+  // branch of `LambertW`, `W_t(z)/scale − shift` for an integer `t`
+  // (`lambertWForm()`). The forms with `x^n`, `n > 1`, have `n` roots for each
+  // branch and are not given.
+  const lambert = lambertWForm(predBody, unknown);
+  if (lambert !== null && lambert.n === 1) {
+    const t = arbitraryIntegers(ce, equation, 1)[0];
+    return {
+      periodic: true,
+      roots: [
+        ce.function('Subtract', [
+          ce.function('Divide', [
+            ce.function('LambertW', [lambert.z, t]),
+            lambert.scale,
+          ]),
+          lambert.shift,
+        ]),
+      ],
+    };
+  }
   const body = withExponentials(ce, predBody, unknown);
   const factors = isFunction(body, 'Multiply') ? body.ops : [body];
   const withUnknown = factors.filter((f) => f.has(unknown));

@@ -1269,6 +1269,26 @@ Pipe([3, 1, 2], sort)
 // ➔ 4
 ```
 
+### prescript
+
+MathJSON `Prescript` · `(T, any, any) -> T where T`
+
+- argument 1 — The base. Sample: `C`.
+- argument 2 — The script on the lower left, or `Nothing`. Sample: `6`.
+- argument 3 — The script on the upper left, or `Nothing`. Sample: `14`.
+
+Scripts on the left of a base (`{}_{n}C_k`, `{}^{14}_{6}C`) — opaque typed head; not evaluated.
+
+```epsil
+prescript(C, 6, 14)
+// ➔ Prescript(C, 6, 14)
+```
+
+```epsil
+prescript(x, p, nothing)
+// ➔ Prescript(x, p, nothing)
+```
+
 ### prime
 
 MathJSON `Prime` · `(T, integer?) -> T where T`
@@ -1524,7 +1544,13 @@ Solve(equation, unknown): the list of solutions of an equation for the unknown. 
 
 The unknown may be omitted: it defaults to the equation's single free variable, or to `x` when there are several and one of them is `x`.
 
+The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or `p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with `lambertW`: `solve(x·e^x == 2, x)` → `[lambertW(2)]`. For an unknown declared `real`, the roots are the principal branch `W₀` and, when `-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second real root; there is none for `z < -1/e`. For an unknown with no type, a linear `q` gives the family `lambertW(z, k)` for an integer `k`.
+
 Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each solution is a tuple of values in the order of the variable list, e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].
+
+An equation that is a polynomial in `u = x^a`, for a real symbol or an exact constant `a` other than zero, is solved for `u`, then `x = u^(1/a)`: `solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.
+
+This substitution gives a root `u` that is not positive only when `|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise it does not apply. For an exponent that is not rational (a symbol, or a constant such as `π`), the roots are the principal values `u^(1/a)`: the other complex roots of `x^a = u` are not given.
 
 ```epsil
 solve(x^2 - 1 == 0, x)
@@ -1532,8 +1558,18 @@ solve(x^2 - 1 == 0, x)
 ```
 
 ```epsil
+solve(x * e^x == 2, x)
+// ➔ [LambertW(2, ArbitraryInteger(1))]
+```
+
+```epsil
 solve([x + y == 3, x - y == 1], [x, y])
 // ➔ [(2, 1)]
+```
+
+```epsil
+solve(x^(2a) - 3x^a + 2 == 0, x)
+// ➔ [2^(1 / a),1]
 ```
 
 ### Spread

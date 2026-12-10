@@ -54,7 +54,7 @@
   y)` over the plane, is `π - 1`, and their union is `1 + 2π`; the annulus
   `∫∫ x^2 Boole(1 < x^2 + y^2 < 2)` is `3π/4`; the length of `x^2 < 2` is
   `2√2`. They were left unevaluated, and `.N()` gave a quadrature estimate
-  with an error bar. A radicand of degree 2 gives `π` and `asin`, and a
+  with an error bar. A radicand of degree 2 gives `π` and `arcsin`, and a
   hyperbola gives a logarithm. The nested form that `\int\int` parses to is
   the same integral, and a decimal literal in the integrand or a bound gives a
   float. A reversed range is the negated integral over the swapped one, and
@@ -198,11 +198,11 @@
   symbolic coefficient that divides the roots must be known to be nonzero:
   `x·e^{ax} = 2` gives `[LambertW(2a, k)/a]` with `a` declared `real<1..>`
   or an assumption `a ≠ 0`, and stays unevaluated otherwise (at `a = 0` it
-  is `x = 2`). For a real unknown, `Solve` declines when a parameter is in the equation, as
-  the number of real roots depends on its value, and when the equation has
-  another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An exact right side gives
-  exact `LambertW` roots, a float gives floats, and `evaluate()` and `.N()`
-  give the same roots.
+  is `x = 2`). For a real unknown, `Solve` declines when a parameter is in
+  the equation, as the number of real roots depends on its value, and when
+  the equation has another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An
+  exact right side gives exact `LambertW` roots, a float gives floats, and
+  `evaluate()` and `.N()` give the same roots.
 
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
   function are now a documented contract.** In

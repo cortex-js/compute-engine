@@ -1,4 +1,5 @@
 import { describeType } from '../boxed-expression/operand-descriptor.js';
+import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
 import { heldDenotedType } from './held-operand-type.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
@@ -9591,6 +9592,26 @@ volumes
             expression,
             numericApproximation
           );
+        }
+
+        // `Boole(condition)` times a polynomial over a box: the region is
+        // reduced to iterated bounds and integrated in closed form
+        // (`integrateBooleRegion`). A region outside that class declines, and
+        // the routes below go on as for any other integrand.
+        if (shadowedCalls === 'none' && statements === undefined) {
+          const region = integrateBooleRegion(
+            ce,
+            ops[0],
+            ops.slice(1),
+            numericApproximation
+          );
+          if (region !== undefined)
+            return rebindIntegralResult(
+              ce,
+              region,
+              expression,
+              numericApproximation
+            );
         }
 
         // Use the exact residue result for both `evaluate()` and `.N()`, after
