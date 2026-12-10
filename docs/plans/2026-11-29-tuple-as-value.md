@@ -187,6 +187,22 @@ recommended answer of each on 2026-12-10:
   `Join((1,2), (3,4))` is `[(1, 2), (3, 4)]`. It is the one exception to
   item 7; Tycho's path functions join points.
 
+Stages 2 and 3 found two more, which follow from D7. The user decided them on
+2026-12-10:
+
+- **D10. `Spread` splices a finite `List` in an argument list**, as it splices
+  a `Tuple`, so a rest parameter forwards: Epsil `(...args) => g(...args)` and
+  `Apply(g, Spread(rest))`. A list that may be infinite stays an error.
+- **D11. `Count` and `Length` of a rest parameter are typed `integer`:** their
+  type handlers recognize the rest parameter, whose length is finite. The
+  type `list` alone does not say that a list is finite, and `list<any^?>` does
+  not hold a rest list whose arguments are lists.
+
+Known limitation: a parameter read at an index that is not a literal (`p[j]`)
+and passed at a position declared `tuple<number, number>` makes the function
+invalid. The witness is crafted; a call before the read could narrow the
+tuple, which is a separate task.
+
 Two causes that stage 1 listed as gaps follow from the plan and are defects of
 the change: `Join` of dictionaries reads a `tuple<string, V>` as an entry
 (item 8), and `B_2` of a tuple-valued `B` parses as `At` (item 3).

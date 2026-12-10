@@ -1260,7 +1260,8 @@ option that replaces what the engine gives.
 **Status:** waits for user (design); capability, L. The feature and its stages
 were approved 2026-11-30. Spec:
 `docs/plans/2026-11-30-epsil-import-export.md` (stage 1, names supplied by the
-host, is on main). **Witness:** plausible; a program split over several
+host, is on main). Design note of CE-2178.1, for approval:
+`docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`. **Witness:** plausible; a program split over several
 `.epsil` files, and a library of functions that several programs share.
 
 `import` and `export` exist for names that a host supplies. Two stages
