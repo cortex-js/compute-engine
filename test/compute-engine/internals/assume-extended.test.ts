@@ -521,16 +521,8 @@ describe('contradiction detection', () => {
 //
 
 describe('unsupported predicate shapes', () => {
-  it('Or(...) returns not-a-predicate instead of throwing', () => {
-    const ce = freshEngine();
-    expect(
-      ce.assume(
-        ce.expr(['Or', ['Greater', 'x', 0], ['Less', 'x', 0]], {
-          canonical: false,
-        })
-      )
-    ).toBe('not-a-predicate');
-  });
+  // `Or(...)` is stored as one fact (CE-131): see
+  // `test/compute-engine/assumptions/disjunction-assumptions.test.ts`.
 
   it('Not(...) returns not-a-predicate', () => {
     const ce = freshEngine();

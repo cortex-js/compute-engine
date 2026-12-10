@@ -577,10 +577,11 @@ function assumeDispatch(proposition: Expression): AssumeResult {
   if (op === 'Equal') return assumeEquality(proposition);
   if (op === 'NotEqual') return assumeNotEqual(proposition);
   if (op === 'And') return assumeConjunction(proposition);
+  if (op === 'Or') return assumeDisjunction(proposition);
   if (isInequalityOperator(op)) return assumeInequality(proposition);
 
   // Well-formed predicate shapes that the assumptions layer cannot
-  // represent (disjunctions, quantifiers...): return 'not-a-predicate'
+  // represent (negations, quantifiers...): return 'not-a-predicate'
   // instead of throwing, so callers (e.g. the Fungrim loader) can probe
   // guard dischargeability in bulk (design §4.1, §9).
   if (UNSUPPORTED_PREDICATE_OPERATORS.has(op)) return 'not-a-predicate';
@@ -601,18 +602,15 @@ function assumeDispatch(proposition: Expression): AssumeResult {
  * structural-predicate layer cannot represent (docs/fungrim/FUNGRIM-PLAN-3-ASSUMPTIONS.md
  * §7 non-goals). `assume()` reports these as `'not-a-predicate'`.
  */
+const QUANTIFIERS = ['ForAll', 'Exists', 'ExistsUnique', 'ForElement'];
 const UNSUPPORTED_PREDICATE_OPERATORS = new Set<string>([
-  'Or',
   'Not',
   'Implies',
   'Equivalent',
   'Xor',
   'Nand',
   'Nor',
-  'ForAll',
-  'Exists',
-  'ExistsUnique',
-  'ForElement',
+  ...QUANTIFIERS,
 ]);
 
 /**
@@ -645,6 +643,69 @@ function assumeConjunction(proposition: Expression): AssumeResult {
   }
   if (sawNotAPredicate) return 'not-a-predicate';
   return sawOk ? 'ok' : 'tautology';
+}
+
+/**
+ * Assume a disjunction `Or(p1, …, pn)`: it is stored whole, as one fact.
+ *
+ * A disjunct is not assumed on its own, and the facts the disjunction implies
+ * are not derived here: no bound, sign or type comes from a stored
+ * disjunction. `verify()` reads it instead (`provedByDisjunction`,
+ * `engine-assumptions.ts`): a query is proved when each disjunct of the fact
+ * is a disjunct of the query or is false under the other assumptions.
+ *
+ * The disjunction is stored with all its disjuncts, also the ones that the
+ * assumptions in force refute: `forget()` of the symbol of a refuting fact
+ * would otherwise leave a fact stronger than the one asserted.
+ *
+ * Result: `'tautology'` if a disjunct evaluates to `True`, or the same
+ * disjunction is already stored; `'contradiction'` if every disjunct
+ * evaluates to `False`; `'ok'` otherwise.
+ */
+function assumeDisjunction(proposition: Expression): AssumeResult {
+  console.assert(proposition.operator === 'Or');
+  if (!isFunction(proposition) || proposition.nops === 0)
+    return 'not-a-predicate';
+  // A quantifier is refused, as at the top level: the fact would record its
+  // bound variable as a subject and bind that name in the scope.
+  if (hasQuantifier(proposition)) return 'not-a-predicate';
+  const ce = proposition.engine;
+
+  let undecided = false;
+  for (const disjunct of proposition.ops) {
+    const value = disjunct.evaluate();
+    if (isSymbol(value, 'True')) return 'tautology';
+    if (!isSymbol(value, 'False')) undecided = true;
+  }
+  if (!undecided) return 'contradiction';
+
+  if (isAsserted(ce, proposition)) return 'tautology';
+  return recordFact(ce, proposition, true);
+}
+
+/** True if `expr` has a quantifier at any depth. */
+function hasQuantifier(expr: Expression): boolean {
+  if (QUANTIFIERS.includes(expr.operator)) return true;
+  return isFunction(expr) && expr.ops.some(hasQuantifier);
+}
+
+/**
+ * True if `fact` is stored as true, with the same subjects: the definitions
+ * its symbols are bound to now, and the same parts of them.
+ */
+function isAsserted(ce: ComputeEngine, fact: Expression): boolean {
+  const subjects = factSubjects(ce, fact);
+  const existing = ce.context.assumptions.get(fact);
+  return (
+    existing?.some(
+      (record) =>
+        record.truth === true &&
+        record.subjects.length === subjects.length &&
+        record.subjects.every(
+          (s, i) => s.def === subjects[i].def && s.part === subjects[i].part
+        )
+    ) ?? false
+  );
 }
 
 /**
@@ -1470,19 +1531,7 @@ function storeEquality(
   // tautology and stores nothing: appending a second record for it would grow
   // the store on every repetition and make `forget()` more expensive for no
   // added knowledge.
-  const subjects = factSubjects(ce, fact);
-  const existing = ce.context.assumptions.get(fact);
-  if (
-    existing?.some(
-      (record) =>
-        record.truth === true &&
-        record.subjects.length === subjects.length &&
-        record.subjects.every(
-          (s, i) => s.def === subjects[i].def && s.part === subjects[i].part
-        )
-    )
-  )
-    return 'tautology';
+  if (isAsserted(ce, fact)) return 'tautology';
 
   const stored = recordFact(ce, fact, true);
   if (stored !== 'ok') return stored;

@@ -118,7 +118,7 @@ This kills the destructive `s := real` retype (`assume.ts:402-414`) — see §4.
 | `NotElement(x, S)` | store exclusion fact |
 | `And(p1, …, pn)` | assume each conjunct; result is `'contradiction'` if any conjunct contradicts, else `'ok'`/`'tautology'` |
 
-`assume()`'s final fallback changes from `throw` to returning `'not-a-predicate'` for shapes the layer cannot represent (e.g. quantified guards, `Or`). Rationale: the Fungrim loader must be able to probe guard dischargeability in bulk; exceptions as control flow are hostile to that, and `AssumeResult` (`types-kernel-evaluation.ts:49`) already has the right vocabulary. *(Compat note in §9 — this is an observable API change.)*
+`assume()`'s final fallback changes from `throw` to returning `'not-a-predicate'` for shapes the layer cannot represent (e.g. quantified guards, `Not`; `Or` is stored since CE-131, §7.5). Rationale: the Fungrim loader must be able to probe guard dischargeability in bulk; exceptions as control flow are hostile to that, and `AssumeResult` (`types-kernel-evaluation.ts:49`) already has the right vocabulary. *(Compat note in §9 — this is an observable API change.)*
 
 ### 4.2 Fixing the inequality side-effect
 
@@ -206,6 +206,7 @@ Invariant stated for the whole layer: **a predicate evaluation may return `True`
    - membership in image sets / set comprehensions; lattice/`SL2Z` membership beyond verbatim facts;
    - `Argument`-range constraints used to pick branches when combined with arithmetic (`-π < Arg(z) ≤ π` stores fine; consequences like `Re(z) > 0 ⇒ Arg(z) ∈ (-π/2, π/2)` are not derived);
    - anything requiring the analytic-property metadata store (Feature E).
+5. **Disjunctions are stored opaque, with no case splitting** (CE-131). `assume(Or(p1, …, pn))` stores the disjunction as one fact; it is `'tautology'` when a disjunct evaluates to `True` and `'contradiction'` when every disjunct evaluates to `False`. `verify()` proves a query from it when each disjunct is a disjunct of the query (`isSame`) or is false under the other facts. No bound, sign or type is derived from it, and a disjunct that implies a disjunct of the query without being one (`x > 1` for `x > 0`) leaves the query undecided. `Not` stays refused.
 
 ---
 

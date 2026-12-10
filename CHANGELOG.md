@@ -47,6 +47,16 @@
 
 ### Improvements
 
+- **`ce.assume()` accepts a disjunction, and `ce.verify()` reads it**
+  (CE-131). `ce.assume(["Or", ["NotEqual", "x", 0], ["NotEqual", "y", 0]])`
+  returned `"not-a-predicate"`; it now returns `"ok"`, and
+  `ce.verify(...)` of the same disjunction, or of one with more
+  disjuncts, gives `true`. A disjunct that the other assumptions make false
+  is left out: after `ce.assume("a > 0")` and
+  `ce.assume("a < 0 \\lor b > 0")`, `ce.verify("b > 0")` gives `true`. A
+  disjunction gives no bound, sign or type to its symbols. 80 more guards of
+  the Fungrim identities are now proven from their assumptions.
+
 - **More integer and string operators compile to JavaScript.**
   `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
   `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`,

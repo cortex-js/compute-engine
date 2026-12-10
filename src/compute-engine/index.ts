@@ -5608,7 +5608,12 @@ export class ComputeEngine implements IComputeEngine {
    * ones.
    * - `tautology` if the new assumption is redundant with previous ones.
    * - `ok` if the assumption was successfully added to the assumption set.
+   * - `not-a-predicate` if the assumption has a shape that cannot be
+   * represented (`Not`, a quantifier).
    *
+   * A disjunction (`Or`) is stored whole: `verify()` proves a query from it
+   * when each of its disjuncts is a disjunct of the query or is false under
+   * the other assumptions. It gives no bound, sign or type to its symbols.
    *
    */
   assume(predicate: Expression | string): AssumeResult {

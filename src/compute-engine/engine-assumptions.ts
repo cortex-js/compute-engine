@@ -13,6 +13,7 @@ import {
   contextAssumptions,
   factsAreAbout,
   factsAreAboutSymbolsOf,
+  hasAssumptions,
   isFactTrue,
   subjectOf,
   typeWithFacts,
@@ -465,7 +466,10 @@ function verifyInner(
       if (r === false) return false;
       if (r === undefined) hasUnknown = true;
     }
-    return hasUnknown ? undefined : true;
+    if (!hasUnknown) return true;
+    return provedByDisjunction(ce, boxed, [expr, boxed.canonical])
+      ? true
+      : undefined;
   }
 
   if (op === 'Or' && isFunction(expr)) {
@@ -479,7 +483,11 @@ function verifyInner(
       if (r === true) return true;
       if (r === undefined) hasUnknown = true;
     }
-    return hasUnknown ? undefined : false;
+    if (!hasUnknown) return false;
+    const queryDisjuncts = [...expr.ops];
+    if (isFunction(boxed, 'Or'))
+      for (const x of boxed.ops) queryDisjuncts.push(x.canonical);
+    return provedByDisjunction(ce, boxed, queryDisjuncts) ? true : undefined;
   }
 
   // A chain `a < b < c` (or `a = b = c`) means `a < b ∧ b < c`. The facts
@@ -519,7 +527,63 @@ function verifyInner(
     if (matches.some((m) => Object.keys(m).length === 0)) return true;
   }
 
+  if (provedByDisjunction(ce, boxed, [expr, boxed.canonical])) return true;
+
   return undefined;
+}
+
+/** Set while `provedByDisjunction()` decides the other disjuncts of a fact:
+ * a disjunct is then refuted by the evaluator and the other facts, never by a
+ * second disjunction, which bounds the search to one fact at a time. */
+let _inDisjunctionProof = false;
+
+/**
+ * True if a stored disjunction proves the query whose disjuncts are
+ * `queryDisjuncts`. A query that is not a disjunction (an atom, a
+ * conjunction) is a disjunction of one; `queryDisjuncts` then holds its
+ * evaluated and its canonical form.
+ *
+ * `Or(a1, …, am)` proves the query when each `ai` is one of the disjuncts of
+ * the query (`isSame`), or is false under the assumptions in force: the case
+ * in which a refuted `ai` holds cannot occur, and every other case is a case
+ * of the query. So `Or(x ≠ 0, y ≠ 0)` proves itself and `Or(x ≠ 0, y ≠ 0, z
+ * ≠ 0)`, and, with `x > 0`, `Or(x < 0, y > 0)` proves `y > 0`.
+ *
+ * No case is assumed in a scope of its own (no case splitting): a disjunct of
+ * the fact that implies a disjunct of the query without being one (`x > 1`
+ * for `x > 0`) leaves the query undecided.
+ */
+function provedByDisjunction(
+  ce: IComputeEngine,
+  query: Expression,
+  queryDisjuncts: ReadonlyArray<Expression>
+): boolean {
+  if (_inDisjunctionProof || !hasAssumptions(ce)) return false;
+  const disjunctions: Expression[] = [];
+  for (const [fact, records] of contextAssumptions(ce))
+    if (isFactTrue(records) && isFunction(fact, 'Or')) disjunctions.push(fact);
+  if (disjunctions.length === 0) return false;
+  // The stored facts are about the definitions their names were bound to;
+  // a query whose symbols read other definitions (a bound variable named
+  // like an assumed symbol) is not about them.
+  if (!factsAreAboutSymbolsOf(query)) return false;
+  _inDisjunctionProof = true;
+  try {
+    for (const fact of disjunctions) {
+      if (!isFunction(fact)) continue;
+      if (
+        fact.ops.every(
+          (d) =>
+            queryDisjuncts.some((q) => q.isSame(d)) ||
+            verifyInner(ce, d) === false
+        )
+      )
+        return true;
+    }
+    return false;
+  } finally {
+    _inDisjunctionProof = false;
+  }
 }
 
 /** True if `expr` contains a wildcard (a symbol/operator starting with `_`). */
