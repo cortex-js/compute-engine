@@ -301,6 +301,16 @@
 
 ### Resolved Issues
 
+- **In Epsil and in a `Program`, after a `let` refused for the type of its
+  value, the program reads the local, not the library constant of that
+  name** (CE-2636). With `let e: integer = "a"`, a later `e + 1` of the same
+  program read Euler's number and gave `1 + e`, and `e.point.x` after a
+  refused `let e: record{…}` reported a field read on Euler's number. Now
+  `e` is the local, which has no value: the read is the error
+  `read-before-initialization`, as for a name that is not a library
+  constant. The same applies to `i`. After the program, the refused `let`
+  binds nothing, as before: a later run reads `e` as Euler's number.
+
 - **With `diagnostics: true`, only the use of a set-builder variable in its
   domain is reported as undeclared** (CE-1074). In `\{x \mid x \in [0, x]\}`,
   the domain `[0, x]` reads the enclosing scope, so its `x` is free, and the

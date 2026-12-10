@@ -276,6 +276,7 @@ import { wildcardName } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   evaluateInOwnBindings,
+  markRefusedDeclaration,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
@@ -16837,8 +16838,16 @@ function* declareSteps(
     )
       return;
     for (const [name, binding] of previous) {
-      if (binding === undefined) ce.context.lexicalScope.bindings.delete(name);
-      else ce.context.lexicalScope.bindings.set(name, binding);
+      if (binding === undefined) {
+        // The scope gets no binding of the name, but the reads of the
+        // program stay bound to the local that it hoisted, with no value:
+        // they do not read a binding of an outer scope that the local hid
+        // (`markRefusedDeclaration()`). Otherwise `let e: integer = "a"`
+        // then `e + 1` read Euler's number (CE-2636).
+        const hoisted = ce.context.lexicalScope.bindings.get(name);
+        if (hoisted !== undefined) markRefusedDeclaration(hoisted);
+        ce.context.lexicalScope.bindings.delete(name);
+      } else ce.context.lexicalScope.bindings.set(name, binding);
       forgetConstantDeclaration(ce, name, ce.context.lexicalScope);
     }
   };

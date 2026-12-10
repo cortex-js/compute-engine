@@ -173,6 +173,19 @@ export function markCallableHome(def: BoxedDefinition, scope: Scope): void {
   beforeDefinitionWrite(half);
   callableHomes.set(half, scope);
 }
+
+// The binding records of the declarations of a program that were refused,
+// and that the scope of the program no longer holds. A read of the program
+// bound to such a record reads it (`homeChainBinding()`).
+const refusedDeclarations = new WeakSet<BoxedDefinition>();
+registerDefinitionSideTable(refusedDeclarations as WeakSet<object>);
+/** Mark `def`, the binding record that a refused declaration hoisted in the
+ * scope that `markCallableHome()` recorded, before its removal from that
+ * scope. */
+export function markRefusedDeclaration(def: BoxedDefinition): void {
+  beforeDefinitionWrite(def);
+  refusedDeclarations.add(def);
+}
 /**
  * Whether `scope` is `home`, or stands for it: a call frame of a function
  * body (`callFrameBodyOf`), an activation of a scoped node
@@ -569,6 +582,10 @@ export function readsActivationHalf(def: BoxedBaseDefinition): boolean {
  * The result holds the scope of the definition found, `undefined` for
  * `own` when no scope holds it.
  *
+ * The walk for a refused declaration (`markRefusedDeclaration()`) ends at
+ * the scope that held `own`: a binding of an ancestor of that scope is one
+ * that `own` hid, not one that replaced it, so the answer is then `own`.
+ *
  * Only a declaration changes the answer, and a declaration moves the type
  * version of the engine, so a caller can keep the answer under that version.
  */
@@ -578,7 +595,12 @@ export function homeChainBinding(
   home: Scope
 ): { def: BoxedDefinition; scope: Scope | undefined } {
   let first: { def: BoxedDefinition; scope: Scope } | undefined;
+  // The scope of a refused declaration: the walk stops after it.
+  const refusedIn = refusedDeclarations.has(own)
+    ? callableHomes.get('value' in own ? own.value : own.operator)
+    : undefined;
   for (let s: Scope | null | undefined = home; s; s = s.parent) {
+    if (s === refusedIn?.parent) return first ?? { def: own, scope: undefined };
     const found = s.bindings.get(name);
     if (found === undefined) continue;
     if (found === own) return first ?? { def: own, scope: s };
