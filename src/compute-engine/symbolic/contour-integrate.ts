@@ -17,6 +17,7 @@ import {
 import {
   getPolynomialCoefficients,
   polynomialDegree,
+  polynomialResultant,
 } from '../boxed-expression/polynomials.js';
 import {
   checkDeadline,
@@ -27,6 +28,7 @@ import { differentiate } from './derivative.js';
 import { polynomialExponentialSingularity } from './essential-residue.js';
 import {
   parseContour,
+  type ParsedContour,
   exactComplexParts,
   exactlyEqual,
   exactSign,
@@ -629,6 +631,10 @@ function contourIntegrateUnbounded(
         reason:
           'Unresolved parameters prevent unconditional pole classification.',
       };
+    if (!exact && !parsed.inexact) {
+      const binomial = binomialDenominatorIntegral(body, v, parsed, report);
+      if (binomial) return binomial;
+    }
     const candidates = poleCandidates(body, v, parsed.realBounds);
     if (!candidates)
       return {
@@ -767,6 +773,142 @@ function realOrImaginaryForm(e: Expression): Expression {
   if (y.isSame(0)) return x;
   if (x.isSame(0)) return e.engine.function('Multiply', [y, e.engine.I]);
   return e;
+}
+
+/** The integral of h(z)/(a·zⁿ + b) on a circle, for a polynomial h and
+ * n ≥ 3, when the circle encloses all the poles or none of them. The poles
+ * are the n simple roots of zⁿ = c, with c = −b/a. They all have the modulus
+ * |c|^(1/n), so one exact comparison with the center and the radius places
+ * all of them. The residue at a pole p is h(p)/(n·a·pⁿ⁻¹) = h(p)·p/(n·a·c).
+ * The sum of all the residues is minus the residue at infinity: it is the
+ * coefficient of zⁿ⁻¹ in the remainder of h modulo the denominator, divided
+ * by a. Since zⁿ ≡ c, that is Σₘ h₍ₙ₋₁₊ₘₙ₎·cᵐ / a. No sign test and no
+ * series expansion is done at a point that contains cos(2π/n).
+ *
+ * `undefined` when the integrand does not have this form, when a pole may be
+ * a zero of h (the resultant of h and the denominator is not proved nonzero),
+ * or when the circle may separate the poles or pass through them. The
+ * general driver then handles the integrand. */
+function binomialDenominatorIntegral(
+  body: Expression,
+  variable: string,
+  parsed: Extract<ParsedContour, { contour: unknown }>,
+  report: ContourIntegralResult
+): ContourIntegralResult | undefined {
+  const contour = parsed.contour;
+  if (contour.kind !== 'circle') return undefined;
+  const ce = body.engine;
+  // The poles are built from `Arg(c)`, which is in the angular unit.
+  if (ce.angularUnit !== 'rad') return undefined;
+  const [h, q] = body.numeratorDenominator;
+  const degree = polynomialDegree(q, variable);
+  const hDegree = polynomialDegree(h, variable);
+  if (degree < 3 || degree > MAX_DEGREE || hDegree < 0 || hDegree > MAX_DEGREE)
+    return undefined;
+  const exactCoefficients = (p: Expression) =>
+    polynomialCoefficients(p, variable)?.map((c) => c.simplify().evaluate());
+  const qs = exactCoefficients(q);
+  const hs = exactCoefficients(h);
+  if (!qs || !hs || qs.length < 4) return undefined;
+  const n = qs.length - 1;
+  const a = qs[n];
+  const b = qs[0];
+  if (
+    !qs.slice(1, n).every((c) => c.isSame(0)) ||
+    !nonzero(a) ||
+    !nonzero(b) ||
+    !exactComplexParts(a) ||
+    !exactComplexParts(b) ||
+    !hs.every((c) => exactComplexParts(c))
+  )
+    return undefined;
+  // A common root of h and the denominator is a removable singularity, not
+  // a pole: the resultant is zero exactly when there is one.
+  const resultant = polynomialResultant(h, q, variable)?.simplify().evaluate();
+  if (!resultant || !nonzero(resultant)) return undefined;
+
+  const c = ce.function('Divide', [ce.function('Negate', [b]), a]).simplify();
+  const cParts = exactComplexParts(c);
+  const centerParts = exactComplexParts(contour.center);
+  if (!cParts || !centerParts) return undefined;
+  const modulus = (p: { x: Expression; y: Expression }) =>
+    ce.function('Sqrt', [
+      ce.function('Add', [
+        ce.function('Power', [p.x, 2]),
+        ce.function('Power', [p.y, 2]),
+      ]),
+    ]);
+  const r = ce.function('Root', [modulus(cParts), n]).evaluate();
+  const d = modulus(centerParts).evaluate();
+  const R = contour.radius;
+  // Every pole p has |p| = r. If d + r < R, then |p − center| ≤ r + d < R.
+  // If r − d > R or d − r > R, then |p − center| ≥ |r − d| > R.
+  const positive = (terms: Expression[]) =>
+    exactSign(ce.function('Add', terms).evaluate()) === 1;
+  let location: 'inside' | 'outside';
+  if (positive([R, ce.function('Negate', [d]), ce.function('Negate', [r])]))
+    location = 'inside';
+  else if (
+    positive([r, ce.function('Negate', [d]), ce.function('Negate', [R])]) ||
+    positive([d, ce.function('Negate', [r]), ce.function('Negate', [R])])
+  )
+    location = 'outside';
+  else return undefined;
+
+  const arg = ce.function('Arg', [c]).evaluate();
+  if (!(isNumber(arg) && arg.isExact) && !isExactConstantExpression(arg))
+    return undefined;
+  const scale = ce.function('Multiply', [n, a, c]);
+  const poles: ContourPole[] = [];
+  for (let k = 0; k < n; k++) {
+    checkDeadline(ce._deadlineFrame);
+    const theta = ce.function('Divide', [
+      ce.function('Add', [arg, ce.function('Multiply', [2 * k, ce.Pi])]),
+      n,
+    ]);
+    const point = ce
+      .function('Multiply', [
+        r,
+        ce.function('Exp', [ce.function('Multiply', [ce.I, theta])]),
+      ])
+      .simplify();
+    const residue = ce
+      .function('Divide', [
+        ce.function('Multiply', [h.subs({ [variable]: point }), point]),
+        scale,
+      ])
+      .simplify();
+    poles.push({
+      point,
+      location,
+      enclosed: location === 'inside',
+      kind: 'pole',
+      order: 1,
+      residue,
+      leadingCoefficient: residue,
+    });
+  }
+  const terms: Expression[] = [];
+  for (let j = n - 1, m = 0; j < hs.length; j += n, m++)
+    terms.push(ce.function('Multiply', [hs[j], ce.function('Power', [c, m])]));
+  const sum =
+    location === 'outside' || terms.length === 0
+      ? ce.Zero
+      : realOrImaginaryForm(
+          ce.function('Divide', [ce.function('Add', terms), a]).simplify()
+        );
+  const direction = contour.orientation === 'clockwise' ? -2 : 2;
+  return {
+    ...report,
+    status: 'success',
+    polesComplete: true,
+    poleScope: 'global',
+    poles,
+    residueSum: sum,
+    value: ce
+      .function('Multiply', [ce.number(direction), ce.Pi, ce.I, sum])
+      .simplify(),
+  };
 }
 
 type PoleData = Pick<

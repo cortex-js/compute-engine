@@ -46,6 +46,74 @@ describe('LIMIT OF A COMPLEX-VALUED FUNCTION AT INFINITY', () => {
     );
   });
 
+  test('a factor that grows slower than Gamma decays (CE-148)', () => {
+    // |Γ(σ + i·y)| is about √(2π)·|y|^(σ − 1/2)·e^(−π|y|/2), so
+    // `t·Γ(2 + i·t)` → 0.
+    const g = (s: number, y: unknown = 't') => [
+      'Gamma',
+      ['Add', s, ['Multiply', I, y]],
+    ];
+    expect(lim(['Multiply', 't', g(2)]).evaluate().json).toBe(0);
+    expect(
+      lim(['Multiply', 't', g(2)], 'NegativeInfinity').evaluate().json
+    ).toBe(0);
+    expect(lim(['Divide', g(2), 't']).evaluate().json).toBe(0);
+    expect(lim(['Multiply', ['Power', 't', 50], g(-3)]).evaluate().json).toBe(
+      0
+    );
+    expect(lim(['Multiply', I, 't', g(2)]).evaluate().json).toBe(0);
+    expect(
+      lim(['Multiply', 't', g(2, ['Power', 't', 2])]).evaluate().json
+    ).toBe(0);
+    expect(lim(['Add', ['Multiply', 't', g(2)], I]).evaluate().json).toEqual([
+      'Complex',
+      0,
+      1,
+    ]);
+    // `e^{3t/2}` grows slower than `e^{πt/2}`, and `e^{8t/5}` faster.
+    expect(
+      lim(['Multiply', ['Exp', ['Multiply', ['Rational', 3, 2], 't']], g(0)])
+        .evaluate().json
+    ).toBe(0);
+    expect(
+      isUnevaluated(
+        lim([
+          'Multiply',
+          ['Exp', ['Multiply', ['Rational', 8, 5], 't']],
+          g(0),
+        ]).evaluate()
+      )
+    ).toBe(true);
+    // The numeric value agrees: |40·Γ(2 + 40i)| is about 1e-23, and
+    // |e^{64}·Γ(40i)| is about 1e+0.
+    expect(
+      ce.box(['Abs', ['Multiply', 40, ['Gamma', ['Complex', 2, 40]]]]).N().re
+    ).toBeLessThan(1e-20);
+    expect(
+      ce.box(['Abs', ['Multiply', ['Exp', 64], ['Gamma', ['Complex', 0, 40]]]])
+        .N().re
+    ).toBeGreaterThan(0.1);
+  });
+
+  test('a product that the Gamma bound does not cover is not answered', () => {
+    const g = ['Gamma', ['Add', 2, ['Multiply', I, 't']]];
+    // A real part that is not a number: the bound is not used.
+    expect(
+      isUnevaluated(
+        lim([
+          'Multiply',
+          't',
+          ['Gamma', ['Add', 'a', ['Multiply', I, 't']]],
+        ]).evaluate()
+      )
+    ).toBe(true);
+    // `√(−t)` is not real for `t > 0`, so it is not read as a real factor.
+    // The limit is 0 (the modulus is `√t·|Γ(2 + i·t)|`), and it is declined.
+    expect(
+      isUnevaluated(lim(['Multiply', ['Sqrt', ['Negate', 't']], g]).evaluate())
+    ).toBe(true);
+  });
+
   test('a rational function with complex coefficients', () => {
     expect(
       lim(['Divide', ['Add', 1, ['Multiply', I, 't']], 't']).evaluate().json

@@ -39,6 +39,7 @@ import {
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import {
   type UnitEnvironment,
   sameUnitEnvironmentStamp,
@@ -2234,6 +2235,7 @@ function complexLimitAtPosInf(
   // These heads are continuous: they carry a finite limit of their operand.
   if (
     (e.operator === 'Abs' ||
+      e.operator === 'Negate' ||
       e.operator === 'Real' ||
       e.operator === 'Imaginary' ||
       e.operator === 'Conjugate') &&
@@ -2251,6 +2253,11 @@ function complexLimitAtPosInf(
     if (limits.every(finite)) return ce.function(e.operator, limits).evaluate();
   }
 
+  if (e.operator === 'Multiply' || e.operator === 'Divide') {
+    const l = gammaDominatedLimit(e, x, ce, realLimit);
+    if (l) return l;
+  }
+
   const parts = realAndImaginaryParts(e, x, ce, 0);
   if (!parts) return undefined;
   const re = realLimit(parts[0]);
@@ -2260,6 +2267,91 @@ function complexLimitAtPosInf(
   return ce
     .function('Add', [re, ce.function('Multiply', [ce.I, im])])
     .evaluate();
+}
+
+/**
+ * `0` when `e` is a product `Γ(σ + i·y)·R` (or a quotient with such a
+ * numerator) whose modulus goes to 0 as `x → +∞`, otherwise `undefined`.
+ *
+ * For a constant real `σ` and a real `y → ±∞`, `|Γ(σ + i·y)|` is asymptotic
+ * to `√(2π)·|y|^(σ − 1/2)·e^(−π|y|/2)` (DLMF 5.11.9), so it is less than
+ * twice that bound for large `x`. When the real part and the imaginary part
+ * of `R`, each multiplied by `|y|^(σ − 1/2)·e^(−π|y|/2)`, go to 0 by the
+ * real strategies, the modulus of `e` goes to 0, and so does `e`. A factor
+ * `R` that grows faster than the bound decays, or that cannot be separated
+ * into its parts, gives `undefined`.
+ */
+function gammaDominatedLimit(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine,
+  realLimit: (part: Expression) => Expression | undefined
+): Expression | undefined {
+  // A factor `−f` has the modulus of `f`.
+  const unsigned = (f: Expression): Expression =>
+    f.operator === 'Negate' ? unsigned(o1(f)) : f;
+  let factors: Expression[];
+  if (e.operator === 'Multiply') factors = oo(e).map(unsigned);
+  else {
+    const num = unsigned(o1(e));
+    factors = num.operator === 'Multiply' ? oo(num).map(unsigned) : [num];
+    factors.push(ce.function('Divide', [ce.One, o2(e)]));
+  }
+  const k = factors.findIndex(
+    (f) =>
+      f.operator === 'Gamma' &&
+      isLibraryOperator(f) &&
+      oo(f).length === 1 &&
+      f.has(x)
+  );
+  if (k < 0) return undefined;
+  const gamma = factors[k];
+  const rest = factors.filter((_, i) => i !== k);
+  const r =
+    rest.length === 0
+      ? ce.One
+      : rest.length === 1
+        ? rest[0]
+        : ce.function('Multiply', rest);
+
+  const arg = realAndImaginaryParts(o1(gamma), x, ce, 0);
+  if (!arg) return undefined;
+  const [sigma, y] = arg;
+  if (sigma.has(x)) return undefined;
+  const sn = sigma.N();
+  if (!isNumber(sn) || sn.im !== 0 || !Number.isFinite(sn.re)) return undefined;
+  if (!isRealValuedAtProbe(y, x, ce)) return undefined;
+  const yLimit = realLimit(y);
+  if (yLimit?.isInfinity !== true) return undefined;
+  const absY =
+    yLimit.isPositive === true
+      ? y
+      : yLimit.isNegative === true
+        ? ce.function('Negate', [y])
+        : undefined;
+  if (!absY) return undefined;
+  const bound = ce.function('Multiply', [
+    ce.function('Power', [
+      absY,
+      ce.function('Subtract', [sigma, ce.number([1, 2])]),
+    ]),
+    ce.function('Exp', [
+      ce.function('Multiply', [
+        ce.function('Divide', [ce.Pi, ce.number(-2)]),
+        absY,
+      ]),
+    ]),
+  ]);
+
+  const rParts = realAndImaginaryParts(r, x, ce, 0);
+  if (!rParts) return undefined;
+  for (const part of rParts) {
+    if (part.isSame(0)) continue;
+    if (part.has(x) && !isRealValuedAtProbe(part, x, ce)) return undefined;
+    const l = realLimit(ce.function('Multiply', [part, bound]));
+    if (l === undefined || !l.isSame(0)) return undefined;
+  }
+  return ce.Zero;
 }
 
 /**

@@ -1015,3 +1015,199 @@ function lobesDecaying(lobes: number[], centers: number[]): boolean {
   }
   return decaying(n >> 2, n >> 1, n);
 }
+
+/**
+ * A sum of cosines of linear arguments, `Σ c·cos(ω·t + φ + q·π/2)`: a product
+ * of sines and cosines written as a sum (`multiplyTrigSums`). A sine is the
+ * term with `q = 3`, because `sin θ = cos(θ − π/2)`. The quarter turns `q`
+ * (an integer from 0 to 3) are kept apart from the phase `φ`, so that the
+ * constant term of `sin t·cos t` is `cos(−π/2) = 0` exactly: with `φ = −π/2`
+ * it was `6e-17`, a term without oscillation whose integral `∫ 6e-17/t dt`
+ * diverges.
+ */
+export type TrigSum = ReadonlyArray<{
+  c: number;
+  omega: number;
+  phi: number;
+  q: number;
+}>;
+
+/** The largest number of terms of a `TrigSum` that `multiplyTrigSums` builds:
+ * a product of `n` sines and cosines has `2^(n−1)` terms. */
+const MAX_TRIG_TERMS = 64;
+
+/**
+ * The product of two sums of cosines, written as a sum of cosines:
+ * `cos A·cos B = ½·(cos(A + B) + cos(A − B))`, and `c·cos B` when `A` is the
+ * constant `c`. Returns `null` when the product has more than
+ * `MAX_TRIG_TERMS` terms.
+ */
+export function multiplyTrigSums(x: TrigSum, y: TrigSum): TrigSum | null {
+  const constant = (u: TrigSum[number]) =>
+    u.omega === 0 && u.phi === 0 && u.q === 0;
+  const result: { c: number; omega: number; phi: number; q: number }[] = [];
+  for (const u of x)
+    for (const v of y) {
+      if (result.length + 2 > MAX_TRIG_TERMS) return null;
+      if (constant(u) || constant(v)) {
+        const w = constant(u) ? v : u;
+        result.push({ ...w, c: u.c * v.c });
+        continue;
+      }
+      const c = 0.5 * u.c * v.c;
+      result.push({
+        c,
+        omega: u.omega + v.omega,
+        phi: u.phi + v.phi,
+        q: (u.q + v.q) & 3,
+      });
+      result.push({
+        c,
+        omega: u.omega - v.omega,
+        phi: u.phi - v.phi,
+        q: (u.q - v.q) & 3,
+      });
+    }
+  return result;
+}
+
+/**
+ * `∫ₐ^∞ f(t) dt` when `f(t) = P(t)·g(t)`, with `P` a sum of cosines of linear
+ * arguments (a product of sines and cosines, `TrigSum`) and `g` the
+ * `envelope`. The lobes of an integrand with two frequencies whose ratio is
+ * not rational have no period, and `integrateSemiInfiniteOscillatory` does not
+ * find its integral (`∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `NaN`). Here the
+ * terms of `P` with the same frequency `ω` are added into
+ * `A·cos ωt + B·sin ωt`, and the integral of each frequency, which has one
+ * frequency, is found by `integrateSemiInfiniteOscillatory`.
+ *
+ * The integral of `f` from `a` to `b = a + π/ω_max` (half the period of the
+ * highest frequency) is found by the adaptive Gauss–Kronrod quadrature, and
+ * the integrals of the frequencies are taken from `b`: a term of `P·g` can
+ * have no integral next to `a` when `f` has one (the terms of
+ * `sin t·sin(√2·t)/t²` are `cos(ωt)/(2t²)`, which diverge at 0, and `f` is
+ * about `√2` there). The term of frequency 0 does not oscillate, and its
+ * integral is found by the adaptive Gauss–Kronrod quadrature.
+ *
+ * The result is the sum of the integrals, and its error is the sum of their
+ * errors and of the rounding of the sum. Returns `null` when the sum of
+ * cosines has fewer than two frequencies (the lobes of `f` have a period,
+ * and this method adds nothing), when a frequency is not 0 but is smaller
+ * than `10⁻¹⁰` times the highest frequency (it can be a frequency 0 with a
+ * rounding error), or when one of the integrals has no value.
+ */
+export function integrateTrigProduct(
+  f: (x: number) => number,
+  trig: TrigSum,
+  envelope: (x: number) => number,
+  a: number,
+  deadline?: number | DeadlineFrame,
+  options?: { maxIntervals?: number }
+): { estimate: number; error: number } | null {
+  deadline ??= getAmbientDeadline();
+  // The terms by frequency: `cos(ωt + φ + qπ/2)` with `ω ≥ 0` is
+  // `C·cos ωt − S·sin ωt`, where `C` and `S` are the cosine and the sine of
+  // `φ + qπ/2`.
+  const terms = new Map<number, { A: number; B: number }>();
+  for (const term of trig) {
+    let { omega, phi, q } = term;
+    if (omega < 0) {
+      omega = -omega;
+      phi = -phi;
+      q = -q & 3;
+    }
+    const [cosPhi, sinPhi] = [Math.cos(phi), Math.sin(phi)];
+    const [C, S] =
+      q === 0
+        ? [cosPhi, sinPhi]
+        : q === 1
+          ? [-sinPhi, cosPhi]
+          : q === 2
+            ? [-cosPhi, -sinPhi]
+            : [sinPhi, -cosPhi];
+    const sum = terms.get(omega) ?? { A: 0, B: 0 };
+    sum.A += term.c * C;
+    sum.B -= term.c * S;
+    terms.set(omega, sum);
+  }
+  for (const [omega, { A, B }] of terms)
+    if (A === 0 && (B === 0 || omega === 0)) terms.delete(omega);
+  if (terms.size < 2) return null;
+  const highest = Math.max(...terms.keys());
+  if (!(highest > 0) || !Number.isFinite(highest)) return null;
+  for (const omega of terms.keys())
+    if (omega !== 0 && omega <= 1e-10 * highest) return null;
+
+  const budget =
+    options?.maxIntervals !== undefined
+      ? { maxIntervals: options.maxIntervals }
+      : {};
+  const b = a + Math.PI / highest;
+  if (!(b > a)) return null;
+  const head = adaptiveQuadrature(f, a, b, {
+    singularEndpoints: true,
+    deadline,
+    ...budget,
+  });
+  if (
+    head.divergent ||
+    !(head.converged || head.extrapolated === true) ||
+    !Number.isFinite(head.estimate) ||
+    !Number.isFinite(head.error)
+  )
+    return null;
+  let estimate = head.estimate;
+  let error = head.error;
+  let magnitude = Math.abs(head.estimate);
+  for (const [omega, { A, B }] of terms) {
+    checkDeadline(deadline);
+    let r: { estimate: number; error: number } | null;
+    if (omega === 0) {
+      const q = adaptiveQuadrature(
+        (t) => A * envelope(t),
+        b,
+        Number.POSITIVE_INFINITY,
+        { singularEndpoints: true, deadline, ...budget }
+      );
+      r =
+        !q.divergent && (q.converged || q.extrapolated === true)
+          ? { estimate: q.estimate, error: q.error }
+          : null;
+    } else {
+      // The lobes of the frequency start at the first zero `z ≥ b` of
+      // `A·cos ωt + B·sin ωt = R·cos(ωt − ψ)`, and its integral from `b` to
+      // `z` is found by the adaptive Gauss–Kronrod quadrature. From `b`, the
+      // first lobe can be short, and `integrateSemiInfiniteOscillatory`
+      // finds no zero after it when the next lobe is more than 6 times
+      // wider: `∫₁^∞ sin(t − 1.5)/t dt` is `null`.
+      const term = (t: number) =>
+        (A * Math.cos(omega * t) + B * Math.sin(omega * t)) * envelope(t);
+      const half = Math.PI / omega;
+      const first = (Math.atan2(B, A) + Math.PI / 2) / omega;
+      const z = Math.max(b, first + Math.ceil((b - first) / half) * half);
+      let gap = { estimate: 0, error: 0 };
+      if (z > b) {
+        const q = adaptiveQuadrature(term, b, z, {
+          singularEndpoints: true,
+          deadline,
+          ...budget,
+        });
+        if (q.divergent || !(q.converged || q.extrapolated === true))
+          return null;
+        gap = q;
+      }
+      r = integrateSemiInfiniteOscillatory(term, z, deadline, options);
+      if (r !== null)
+        r = { estimate: gap.estimate + r.estimate, error: gap.error + r.error };
+    }
+    if (r === null || !Number.isFinite(r.estimate) || !Number.isFinite(r.error))
+      return null;
+    estimate += r.estimate;
+    error += r.error;
+    magnitude += Math.abs(r.estimate);
+  }
+  return {
+    estimate,
+    error: error + LOBE_ROUNDOFF_ULPS * Number.EPSILON * magnitude,
+  };
+}

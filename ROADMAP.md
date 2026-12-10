@@ -401,53 +401,6 @@ The post-mortem counts 2,711 lines of Tycho that wait for this work.
 
 ## Symbolic computation
 
-### CE-148. A complex-valued function whose parts cannot be separated has no symbolic limit
-
-**Status:** ready; capability, small. Issue #396. Approved 2026-11-01.
-**Witness:** corpus; Proposed capability with issue #396.
-
-`complexLimitAtPosInf` (`symbolic/limit.ts`) separates the real and imaginary
-parts of a complex-valued function only for sums, products, quotients, integer
-powers and the exponential. So `Limit(t ↦ t·Gamma(2 + i·t), ∞)` stays
-unevaluated, although its limit is `0`; `.N()` gives a value near `0` for it.
-
-### CE-153. Contour integration does not certify the complex roots of most polynomials of degree 3 or more
-
-**Status:** ready; capability, small. PR #410. Approved 2026-11-01. **Witness:**
-corpus; Proposed capability with PR #410.
-
-`ce.contourIntegrate()` needs every root of a denominator in exact form. For a
-polynomial of degree 3 or more that is not even, it uses `solve()`, which
-returns only the real roots. The pole set is then not certified and the status
-is `unsupported`: `1/(z³ − 2)` and `z/(z⁷ − 1)` on `|z| = 2` stay unevaluated.
-An attempt that wrote the roots of `zⁿ − c` as `|c|^(1/n)(cos θ + i sin θ)` gave
-correct values, but took 1.2 s to 1.5 s for `n = 3` and reached the 5 s time
-limit for `n = 5` and `n = 7`. Most of the time goes to the exact sign tests and
-the Laurent expansions at points that contain `cos(2π/n)`. A fix needs a cheaper
-residue at a simple pole of `h(z)/(zⁿ − c)`, which is `h(p)·p/(n·c)`, computed
-before the Laurent kernel runs, and a measurement of where the remaining time
-goes.
-
-### CE-158. Definite integrals of `Abs` and `Sign`: undecided sign changes
-
-**Status:** ready; capability, small. Issue #352. Approved 2026-11-01.
-**Witness:** corpus; Proposed capability with issue #352.
-
-A definite integral whose integrand has `Abs(u)` or `Sign(u)`, with `u` linear
-or quadratic in the integration variable, is split at the points where `u`
-changes sign, and each piece is integrated with `Abs(u)` replaced by `±u` and
-`Sign(u)` by `±1` (`integrateAcrossKinks`, `library/calculus.ts`).
-
-- **CE-158.2** When the position of a sign change relative to the bounds cannot
-  be decided, the integral is not split. An antiderivative with a `Sign(u)` term
-  that depends on the variable then leaves the integral unevaluated, because
-  `F(b) − F(a)` includes the jump of that term if the sign change is between the
-  bounds. Examples: `\int_2^a |x|\cos x\,dx` (it gave
-  `\sin(a)|a| + \cos(a)\operatorname{sgn}(a) - 2\sin 2 - \cos 2`, correct for
-  `a > 0` and wrong for `a < 0`) and `\int_0^1 |x - c|\cos x\,dx`. A conditional
-  value (a `When` over the sign of `a`, or of `c`), or a use of the assumptions
-  on `a`, would give these a value again.
-
 ### CE-168. Wester problems with no CE API: periodic decimals, real QE, matrix functions, tests
 
 **Status:** waits for user (design); capability. Decision 2026-07-05: do not
@@ -860,49 +813,6 @@ the two on each form. `ImaginaryNumbers` stays out: the engine says 0 is not
 a member, which is a convention to settle first.
 
 ## Numeric evaluation and special functions
-
-### CE-186. Oscillatory integrals whose lobe sums have no period or converge slowly are `NaN`
-
-**Status:** ready; capability, small. User decision 2026-10-04: until a method
-gives a value, the result stays `NaN`; do not let these integrals fall back to
-Monte Carlo. Issue #405. Approved 2026-11-01. **Witness:** corpus; Proposed
-capability with issue #405; result is an honest `NaN` by user decision.
-
-Both cases are in `integrateSemiInfiniteOscillatory`
-(`numerics/oscillatory-quadrature.ts`). Monte Carlo gave wrong values with small
-errors for them (`-0.033 ± 0.027` for `∫_{100}^∞ sin t·cos 3t/t dt`, true value
-`-0.0019`; `0.072 ± 0.018` for `∫₀^∞ sin t·cos(√2·t)/t dt`, true value 0).
-
-- **CE-186.1** Two frequencies whose ratio is not rational:
-  `∫₀^∞ sin t·cos(√2·t)/t dt = 0` and `∫₀^∞ sin t·cos(√3·t)/√t dt` are `NaN`.
-  The lobes of such an integrand have no period, so their sums are not
-  accelerated by the ε-algorithm (the values move irregularly) or by the Levin
-  u-transform of the sums of one period of lobes (there is no period). After
-  2000 lobes, the routine returns `NaN` rather than a value with an error that
-  is too small. `(sin t + sin(√2·t))/t` has a value after 2000 lobes, with an
-  error of `6.8e-6`.
-- **CE-186.2** A lower bound far from 0 with lobes that repeat a pattern: from
-  0, `∫ sin t·cos 3t/t dt`, `∫ sin t·(2 + cos t)/t dt` and
-  `∫ (sin t + sin 2t)/t dt` have a value. From `a = 100`, `1000` or `10⁴` they
-  are `NaN`. The sums of their lobes converge as `1/k`, so the ε-algorithm does
-  not find the integral, and they need the Levin u-transform of the block sums
-  (`blockLevin`). Far from 0, the block sums decrease slowly in the index `j` of
-  the block (as `(a/W + j)^(−2)`, with `W` the width of a block), the estimate
-  of the exponent of the decrease is less than `LEVIN_MIN_BLOCK_DECAY`, and no
-  Levin value is returned. `∫ₐ^∞ sin(t/2)·cos 2t/t dt` has a value from these
-  bounds, because its ε values converge. A Levin u-transform with the index
-  shifted by `a/W` was tried and not kept: for `sin t·(2 + cos t)/t` from `10⁴`
-  its value was `1.8e-4` from the integral, with a range of its values of only
-  `7e-8`.
-
-A method that does not depend on the lobes is necessary. Possible methods:
-
-- write the integral as `∫ₐ^X f + ∫_X^∞ f` and find the tail from an asymptotic
-  expansion of `f`;
-- accelerate the partial integrals `∫ₐ^X f` as a function of `X` (Sidi's mW
-  transformation with a period of each frequency);
-- when the integrand is a known product of sines and cosines, write the integral
-  as the sum of the integrals of each frequency.
 
 ## Compilation
 

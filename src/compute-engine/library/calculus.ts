@@ -149,7 +149,12 @@ import {
   insideReplay,
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
-import { integrateSemiInfiniteOscillatory } from '../numerics/oscillatory-quadrature.js';
+import {
+  integrateSemiInfiniteOscillatory,
+  integrateTrigProduct,
+  multiplyTrigSums,
+  type TrigSum,
+} from '../numerics/oscillatory-quadrature.js';
 import {
   centeredDiffHigherOrder,
   centeredDiffHigherOrderVector,
@@ -1779,6 +1784,134 @@ function hasVariableSign(expr: Expression, variable: string): boolean {
   return expr.ops.some((op) => hasVariableSign(op, variable));
 }
 
+/**
+ * An antiderivative equal to `F` up to a constant on each side of the points
+ * where its `Sign(u)` terms jump, and continuous at those points, or
+ * `undefined` when one cannot be built.
+ *
+ * `F` is the antiderivative of an integrand with `Abs(u)` or `Sign(u)` whose
+ * sign change could not be placed relative to the bounds
+ * (`integrateAcrossKinks` declines): `∫ |x| cos x dx = sin(x)|x| + cos(x)·sgn(x)`
+ * jumps by 2 at `x = 0`, so `F(a) − F(2)` is wrong for `a < 0`. For each point
+ * `r` where a `Sign(u)` term of `F` changes sign, `F_L` and `F_R` are `F`
+ * with each such `Sign(u)` replaced by its value left and right of `r`, `J`
+ * is the jump `F_R(r) − F_L(r)`, and the result is
+ * `F_L(x) + ½(1 + sgn(x − r))·(F_R(x) − F_L(x) − J)`. It is `F_L` left of `r`,
+ * `F_R − J` right of `r`, and continuous at `r`, so its difference at the
+ * bounds is the integral wherever `r` is: `∫_2^a |x| cos x dx` is
+ * `sin(a)|a| + cos(a)·sgn(a) − sgn(a) + 1 − 2 sin 2 − cos 2`. The value of
+ * `sgn(x − r)` at a bound is read from the assumptions, as any `Sign` is.
+ *
+ * Only a `u` linear in `variable`, with a coefficient of `variable` of known
+ * sign, is handled; two such points must be proven distinct (a `Sign(u)`
+ * evaluated at the point of another one must not be `0`), and each jump must
+ * be finite.
+ */
+function continuousAcrossSigns(
+  ce: ComputeEngine,
+  F: Expression,
+  variable: string
+): Expression | undefined {
+  // The point where `Sign(u)` changes sign and the sign it takes right of
+  // the point, or `undefined` when `u` is not linear in `variable` with a
+  // coefficient of known sign.
+  const signChange = (
+    e: Expression
+  ): { root: Expression; slope: number } | undefined => {
+    if (!isFunction(e) || e.nops !== 1) return undefined;
+    if (polynomialDegree(e.op1, variable) !== 1) return undefined;
+    const coefs = getPolynomialCoefficients(e.op1, variable);
+    if (!coefs || coefs.length !== 2) return undefined;
+    const [c0, c1] = coefs.map((c) => c.evaluate());
+    const slope = decidedSign(c1);
+    if (slope === undefined || slope === 0) return undefined;
+    const root = ce
+      .function('Divide', [ce.function('Negate', [c0]), c1])
+      .evaluate();
+    return { root, slope };
+  };
+  const order = (a: Expression, b: Expression) =>
+    decidedSign(ce.function('Subtract', [a, b]));
+
+  // The points where a `Sign(u)` of `F` changes sign, proven distinct.
+  const points: Expression[] = [];
+  const collect = (e: Expression): boolean => {
+    if (!isFunction(e)) return true;
+    if (e.operator === 'Sign' && e.has(variable)) {
+      if (!isLibraryOperator(e)) return false;
+      const change = signChange(e);
+      if (change === undefined) return false;
+      for (const point of points) {
+        const o = order(change.root, point);
+        if (o === undefined) return false;
+        if (o === 0) return true;
+      }
+      points.push(change.root);
+      return true;
+    }
+    return e.ops.every(collect);
+  };
+  if (!collect(F) || points.length === 0) return undefined;
+
+  let G = F;
+  const steps: Expression[] = [];
+  for (const root of points) {
+    // `G` with each `Sign(u)` that changes sign at `root` replaced by its
+    // value right of `root` (`dir = 1`) or left of it (`dir = −1`). A term
+    // is found by its point, not by its form: the evaluation below can
+    // rewrite it (`Sign(2x − 2)` as `Sign(x − 1)`).
+    const side = (dir: number) => {
+      const replace = (e: Expression): Expression => {
+        if (!isFunction(e)) return e;
+        if (e.operator === 'Sign' && e.has(variable)) {
+          const change = signChange(e);
+          if (change !== undefined && order(change.root, root) === 0)
+            return ce.number(dir * change.slope);
+        }
+        const ops = e.ops.map(replace);
+        if (ops.every((op, n) => op === e.ops[n])) return e;
+        return ce.function(e.operator, ops);
+      };
+      return replace(G);
+    };
+    const left = side(-1);
+    const change = ce.function('Subtract', [side(1), left]).evaluate();
+    const jump = change.subs({ [variable]: root }).evaluate();
+    if (
+      !jump.isValid ||
+      jump.isNaN === true ||
+      jump.isFinite === false ||
+      jump.has(variable)
+    )
+      return undefined;
+    const sign = ce.function('Sign', [
+      ce.function('Subtract', [ce.symbol(variable), root]),
+    ]);
+    steps.push(sign);
+    const step = ce.function('Multiply', [
+      ce.Half,
+      ce.function('Add', [ce.One, sign]),
+    ]);
+    G = ce.function('Add', [
+      left,
+      ce.function('Multiply', [
+        step,
+        ce.function('Subtract', [change, jump]),
+      ]),
+    ]);
+  }
+  // The result is kept only when each `Sign` that depends on `variable` is a
+  // step made above: the evaluation of `F_R − F_L` could make a `Sign` that
+  // the replacement does not read.
+  const onlySteps = (e: Expression): boolean => {
+    if (!isFunction(e)) return true;
+    if (e.operator === 'Sign' && e.has(variable))
+      return steps.some((s) => s.isSame(e));
+    return e.ops.every(onlySteps);
+  };
+  return onlySteps(G) ? G : undefined;
+}
+
 /** A numeric integrand split into its real and imaginary parts.
  *
  * The compiled runner and the interpreted `applicable` both answer a complex
@@ -3177,6 +3310,155 @@ function integrateEndpointHalves(
   return undefined;
 }
 
+/** One part (real or imaginary) of an integrand `P(t)·g(t)`, with `P` a sum
+ * of cosines of linear arguments and `g` the envelope (see
+ * `trigProductParts`). */
+type TrigProductPart = {
+  trig: TrigSum;
+  envelope: (t: number) => number;
+};
+
+/**
+ * The integrand as `P(t)·g(t)`, where `P` is a product of sums of sines and
+ * cosines of linear arguments with real coefficients (`sin t·cos(√2·t)`,
+ * `sin t·(2 + cos t)`, `sin²(t)`), written as a sum of cosines
+ * (`multiplyTrigSums`), and `g` is the product of the other factors, the
+ * envelope. `integrateRealPart` integrates each frequency of `P` on its own
+ * (`integrateTrigProduct`) when the lobes of the integrand do not give its
+ * integral: the lobes of an integrand with two frequencies whose ratio is not
+ * rational have no period.
+ *
+ * The envelope is built and compiled only when the function is called. It is
+ * `undefined` when `fn` is not a function literal of one parameter, when it
+ * is not transitively pure or its body binds a variable, when its body has
+ * no such factor, when a coefficient or a frequency is not a real number,
+ * when `P` has more than 64 terms, and when the envelope does not compile
+ * (each frequency evaluates it at each of its own points).
+ */
+function trigProductParts(
+  ce: ComputeEngine,
+  fn: Expression,
+  shield: <T>(run: () => T) => T
+): (part: 're' | 'im') => TrigProductPart | undefined {
+  let built: { trig: TrigSum; envelope: IntegrandParts } | null | undefined;
+  const build = () => {
+    if (!isFunction(fn, 'Function') || fn.nops !== 2) return null;
+    const variable = functionLiteralParameterName(fn.ops[1]);
+    if (variable === undefined || variable === 'Nothing') return null;
+    const body =
+      isFunction(fn.op1, 'Block') && fn.op1.nops === 1 ? fn.op1.op1 : fn.op1;
+    if (!isTransitivelyPure(fn) || holdsBinder(body)) return null;
+    // The frequencies are read in radians; the compiled integrand follows
+    // the angular unit.
+    if (fn.engine.angularUnit !== 'rad') return null;
+    const real = (x: Expression): number | undefined => {
+      const v = shield(() => x.N());
+      return isNumber(v) && v.im === 0 && Number.isFinite(v.re)
+        ? v.re
+        : undefined;
+    };
+    const constant = (c: number): TrigSum => [{ c, omega: 0, phi: 0, q: 0 }];
+    const scale = (x: TrigSum | null, k: number): TrigSum | null =>
+      x === null ? null : x.map((t) => ({ ...t, c: k * t.c }));
+    // `x` as a sum of cosines, or `null` when it is not a sum of products of
+    // sines and cosines of linear arguments and real constants.
+    const trigSum = (x: Expression): TrigSum | null => {
+      if (!x.has(variable)) {
+        const v = real(x);
+        return v === undefined ? null : constant(v);
+      }
+      // A user function that shadows a library name is not rewritten.
+      if (!isFunction(x) || !isLibraryOperator(x)) return null;
+      const op = x.operator;
+      if ((op === 'Sin' || op === 'Cos') && x.nops === 1) {
+        if (polynomialDegree(x.op1, variable) !== 1) return null;
+        const coefficients = getPolynomialCoefficients(x.op1, variable);
+        if (coefficients === null || coefficients.length !== 2) return null;
+        const omega = real(coefficients[1]);
+        const phi = real(coefficients[0]);
+        if (omega === undefined || phi === undefined) return null;
+        // `sin θ = cos(θ − π/2)`: three quarter turns
+        return [{ c: 1, omega, phi, q: op === 'Sin' ? 3 : 0 }];
+      }
+      if (op === 'Negate') return scale(trigSum(x.op1), -1);
+      if (op === 'Subtract' && x.nops === 2) {
+        const [y, z] = [trigSum(x.op1), scale(trigSum(x.op2), -1)];
+        return y === null || z === null ? null : [...y, ...z];
+      }
+      if (op === 'Divide' && !x.op2.has(variable)) {
+        const d = real(x.op2);
+        return d === undefined || d === 0 ? null : scale(trigSum(x.op1), 1 / d);
+      }
+      if (op === 'Add' || op === 'Multiply' || op === 'Power') {
+        const n = op === 'Power' ? real(x.op2) : undefined;
+        if (op === 'Power' && (n === undefined || !(n >= 1 && n <= 6)))
+          return null;
+        if (op === 'Power' && !Number.isInteger(n)) return null;
+        const operands =
+          op === 'Power' ? Array<Expression>(n!).fill(x.op1) : x.ops;
+        let result: TrigSum | null = op === 'Add' ? [] : constant(1);
+        for (const y of operands) {
+          const term = trigSum(y);
+          if (term === null) return null;
+          result =
+            op === 'Add' ? [...result, ...term] : multiplyTrigSums(result, term);
+          if (result === null) return null;
+        }
+        return result;
+      }
+      return null;
+    };
+    // The factors of the body: a factor that is a sum of cosines is
+    // multiplied into `trig`, and the other factors are the envelope.
+    let trig: TrigSum = constant(1);
+    const envelope: Expression[] = [];
+    const factor = (x: Expression): boolean => {
+      // A user function with the name of an operator is an envelope factor.
+      if (isFunction(x) && !isLibraryOperator(x)) {
+        envelope.push(x);
+        return true;
+      }
+      if (isFunction(x, 'Multiply')) return x.ops.every(factor);
+      if (isFunction(x, 'Negate')) {
+        envelope.push(ce.NegativeOne);
+        return factor(x.op1);
+      }
+      if (isFunction(x, 'Divide')) {
+        envelope.push(ce.function('Divide', [ce.One, x.op2]));
+        return factor(x.op1);
+      }
+      const s = x.has(variable) ? trigSum(x) : null;
+      if (s === null) {
+        envelope.push(x);
+        return true;
+      }
+      const product = multiplyTrigSums(trig, s);
+      if (product === null) return false;
+      trig = product;
+      return true;
+    };
+    if (!factor(body) || !trig.some((t) => t.omega !== 0)) return null;
+    const g =
+      envelope.length === 0
+        ? ce.One
+        : envelope.length === 1
+          ? envelope[0]
+          : ce.function('Multiply', envelope);
+    const parts = integrandPartsOf(
+      ce,
+      ce.expr(['Function', g, variable]),
+      shield
+    );
+    if (!parts.compiled) return null;
+    return { trig, envelope: parts.integrand };
+  };
+  return (part) => {
+    if (built === undefined) built = build();
+    if (built === null) return undefined;
+    return { trig: built.trig, envelope: built.envelope[part] };
+  };
+}
+
 /**
  * Integrate ONE real-valued part (`re` or `im`) of a one-limit integrand over
  * `[lower, upper]`. `Integrate(…).N()` and `NIntegrate` both call this
@@ -3237,6 +3519,12 @@ function integrateRealPart(
      * could not resolve (`singularCorner`). It returns `undefined` when the
      * integrand cannot be written in this form. */
     halves?: () => EndpointHalvesPart | undefined;
+    /** The same part of the integrand as a sum of cosines times an envelope
+     * (see `trigProductParts`). On a semi-infinite interval, the quadrature
+     * integrates each frequency on its own when the lobes of the integrand
+     * give no value. It returns `undefined` when the integrand does not have
+     * this form. */
+    trigProduct?: () => TrigProductPart | undefined;
   }
 ): {
   estimate: number;
@@ -3282,6 +3570,37 @@ function integrateRealPart(
           ce._deadlineFrame,
           oscOptions
         );
+    // The routine found no value: the lobes have one that it did not find
+    // (`NaN`), or it did not find the lobes (`null`). When the integrand is
+    // a product of sines and cosines of linear arguments and an envelope,
+    // each of its frequencies is integrated on its own:
+    // `∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `NaN`, because its lobes have no
+    // period, and `∫₁^∞ sin²t·cos(√2·t)/t dt` was a Monte-Carlo value. On
+    // `(−∞, hi]`, `t ↦ f(−t)` negates each frequency.
+    if (osc === null || Number.isNaN(osc.estimate)) {
+      const product = options.trigProduct?.();
+      const r =
+        product === undefined
+          ? null
+          : !isFinite(hi)
+            ? integrateTrigProduct(
+                jsf,
+                product.trig,
+                product.envelope,
+                lo,
+                ce._deadlineFrame,
+                oscOptions
+              )
+            : integrateTrigProduct(
+                (t) => jsf(-t),
+                product.trig.map((x) => ({ ...x, omega: -x.omega })),
+                (t) => product.envelope(-t),
+                -hi,
+                ce._deadlineFrame,
+                oscOptions
+              );
+      if (r !== null) return { estimate: sign * r.estimate, error: r.error };
+    }
     if (osc) return { estimate: sign * osc.estimate, error: osc.error };
   }
 
@@ -9683,6 +10002,7 @@ volumes
             { compiled },
             shield
           );
+          const trigProduct = trigProductParts(ce, fnExpr, shield);
 
           // ONE sub-stream for both passes: the imaginary pass continues where
           // the real pass stopped. Re-deriving the stream per pass would give
@@ -9707,6 +10027,7 @@ volumes
               draw,
               nested,
               halves: () => halves(part),
+              trigProduct: () => trigProduct(part),
             });
 
           const re = integrateReal('re');
@@ -10233,6 +10554,23 @@ volumes
             if (!antideriv || antideriv.has('Integrate'))
               antideriv = antiderivative(integrand, variable);
 
+            // An antiderivative with a `Sign(u)` term that jumps at a point
+            // whose position relative to the bounds is not known (the split
+            // of `integrateAcrossKinks` declined) is replaced by one that is
+            // continuous there (see `continuousAcrossSigns`).
+            let continuous: Expression | undefined;
+            if (
+              isDefinite &&
+              !antideriv.has('Integrate') &&
+              hasVariableSign(antideriv, variable)
+            ) {
+              continuous = continuousAcrossSigns(ce, antideriv, variable);
+              if (continuous !== undefined) {
+                antideriv = continuous;
+                providerEndpoint = undefined;
+              }
+            }
+
             if (sym(lower) === 'Nothing' && sym(upper) === 'Nothing') {
               // Indefinite integral: keep the antiderivative, whether it was
               // resolved (a closed form) or left inert (an `Integrate` node, or
@@ -10241,7 +10579,7 @@ volumes
               expr = antideriv;
             } else if (
               antideriv.has('Integrate') ||
-              hasVariableSign(antideriv, variable)
+              (continuous === undefined && hasVariableSign(antideriv, variable))
             ) {
               // The antiderivative could NOT be fully found — the result is
               // either an inert `Integrate` (e.g. an unknown integrand, or
@@ -10255,11 +10593,11 @@ volumes
               // See CORRECTNESS_FINDINGS P0-1.
               //
               // The same applies when the antiderivative has a `Sign(u)` term
-              // with `u` depending on the variable, and the integral could not
-              // be split where `u` changes sign (the bounds are symbolic, as
-              // in `∫_{−a}^{a} |x| cos x dx`). That term jumps where `u`
-              // changes sign, and if that point is between the bounds,
-              // `F(b) − F(a)` includes the jump and is wrong.
+              // with `u` depending on the variable that the integral could
+              // not be split at and `continuousAcrossSigns` could not make
+              // continuous (`u` is not linear in the variable). That term
+              // jumps where `u` changes sign, and if that point is between
+              // the bounds, `F(b) − F(a)` includes the jump and is wrong.
               isIndefinite = false;
               expr =
                 definiteFallback() ??
@@ -10682,6 +11020,7 @@ volumes
           { compiled },
           shield
         );
+        const trigProduct = trigProductParts(engine, fn, shield);
         // One stream for both passes (see the `Integrate` numeric path).
         const draw = engine._substream(mixTags(f.hash, a.hash, b.hash));
 
@@ -10702,6 +11041,7 @@ volumes
             draw,
             nested,
             halves: () => halves(part),
+            trigProduct: () => trigProduct(part),
           });
 
         const re = integrate('re');

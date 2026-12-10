@@ -47,6 +47,42 @@
 
 ### Improvements
 
+- **The limit of a product with a factor `Gamma(σ + i·y)`** (CE-148, #396).
+  `Limit` at `±∞` of such a product is `0` when `σ` is a real constant, `y`
+  goes to `±∞`, and the other factors grow more slowly than `e^(π|y|/2)`:
+  `|Γ(σ + i·y)|` is about `√(2π)·|y|^(σ−1/2)·e^(−π|y|/2)` (DLMF 5.11.9).
+  `Limit(t ↦ t·Gamma(2 + i·t), ∞)` was unevaluated and is now `0`. A limit
+  that this bound does not decide stays unevaluated.
+
+- **Contour integrals of `h(z)/(a·zⁿ + b)` on a circle** (CE-153, #410).
+  `ce.contourIntegrate()` integrates such an integrand, with `h` a
+  polynomial, on a circle that encloses all the roots of the denominator or
+  none of them. The sum of the residues comes from the coefficients of `h`,
+  so no root is computed for the value. `z/(z⁷ − 1)` on `|z| = 2` gave
+  `unsupported` after about 4 s and is now `0`; `z⁴/(z⁵ + 3)` is `2πi`; and
+  `1/(z³ − 2)` is `0`, where it was a sum of radicals equal to `0`. The poles
+  are listed in the form `|c|^(1/n)·e^(iθ)`. A circle through the roots, or
+  one that may separate them, uses the general method as before.
+
+- **Definite integrals of `Abs(u)` and `Sign(u)` with a symbolic bound or
+  parameter** (CE-158, #352). With `u` linear in the variable, the integral
+  has a value when the bounds do not tell where `u` changes sign:
+  `\int_2^a |x|\cos x\,dx` is
+  `\sin(a)|a| + \cos(a)\operatorname{sgn}(a) - \operatorname{sgn}(a) + 1 - 2\sin 2 - \cos 2`,
+  the value for every real `a`, and `\int_0^1 |x-c|\cos x\,dx` has a value
+  for every real `c`. With `ce.assume(a > 0)` the first is
+  `a\sin a + \cos a - 2\sin 2 - \cos 2`. These integrals stayed unevaluated.
+
+- **Integrals to infinity of a product of sines and cosines with several
+  frequencies** (CE-186, #405). The integrand is written as a sum of terms of
+  one frequency, each integrated on its own. `∫₀^∞ sin t·cos(√2·t)/t dt` was
+  `NaN` and is now `0 ± 2.4e-12`; `∫₀^∞ sin t·cos(√3·t)/√t dt` is
+  `-0.3532908070104 ± 2.8e-12`. From a lower bound far from 0,
+  `∫_{1000}^∞ sin t·cos 3t/t dt`, `∫_{100}^∞ sin t·(2 + cos t)/t dt` and
+  `∫_{1000}^∞ (sin t + sin 2t)/t dt` were `NaN` and have a value. An integral
+  that no method finds stays `NaN`; it is never estimated by sampling.
+  Compiled code still gives `NaN` for these integrals (CE-2670).
+
 - **Epsil hover and inlay hints: the type of a variable computed from other
   values** (CE-2656). `epsilHover()` gave the type of a `let` or `const`
   with no type annotation only when its value was a literal (`let q = 5` is

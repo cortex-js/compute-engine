@@ -218,10 +218,90 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
     expect(v.N().re).toBeCloseTo(2 * (Math.sin(1) - Math.cos(1)), 12);
   });
 
-  test('symbolic bounds with a Sign in the antiderivative stay inert', () => {
-    // The antiderivative `sin(x)|x| + cos(x)·sgn(x)` jumps at 0, and whether
-    // 0 is between −a and a cannot be decided.
-    expect(ev('\\int_{-a}^{a} |x|\\cos x\\,dx').operator).toBe('Integrate');
+  // The antiderivative `sin(x)|x| + cos(x)·sgn(x)` jumps at 0, and whether 0
+  // is between the bounds cannot be decided: the value is the difference of
+  // an antiderivative made continuous at 0, correct for every value of the
+  // symbol (CE-158.2).
+  const at = (v: ReturnType<typeof ev>, name: string, x: number) =>
+    v.subs({ [name]: x }).N().re;
+
+  test('undecided kink: ∫_2^a |x| cos x dx for a of each sign', () => {
+    const v = ev('\\int_2^a |x|\\cos x\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    const k = 2 - 2 * Math.sin(2) - Math.cos(2);
+    // a ≥ 0: ∫_2^a x cos x dx. a < 0: the pieces [2, 0] and [0, a].
+    for (const a of [0.7, 2, 5])
+      expect(at(v, 'a', a)).toBeCloseTo(
+        a * Math.sin(a) + Math.cos(a) - 2 * Math.sin(2) - Math.cos(2),
+        12
+      );
+    expect(at(v, 'a', 0)).toBeCloseTo(1 - 2 * Math.sin(2) - Math.cos(2), 12);
+    for (const a of [-3, -0.5])
+      expect(at(v, 'a', a)).toBeCloseTo(-a * Math.sin(a) - Math.cos(a) + k, 12);
+  });
+
+  test('undecided kink: ∫_0^1 |x − c| cos x dx for c on each side', () => {
+    const v = ev('\\int_0^1 |x-c|\\cos x\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    // ∫ (x − c) cos x dx = (x − c) sin x + cos x.
+    const g = (c: number, x: number) => (x - c) * Math.sin(x) + Math.cos(x);
+    for (const c of [-2, 0])
+      expect(at(v, 'c', c)).toBeCloseTo(g(c, 1) - g(c, 0), 12);
+    for (const c of [1, 1.7])
+      expect(at(v, 'c', c)).toBeCloseTo(g(c, 0) - g(c, 1), 12);
+    for (const c of [0.3, 0.5])
+      expect(at(v, 'c', c)).toBeCloseTo(
+        g(c, 0) - 2 * g(c, c) + g(c, 1),
+        12
+      );
+  });
+
+  test('undecided kink: ∫_{−a}^{a} |x| cos x dx = 2·sgn(a)·(a sin a + cos a − 1)', () => {
+    const v = ev('\\int_{-a}^{a} |x|\\cos x\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    for (const a of [-2, 0, 1.5])
+      expect(at(v, 'a', a)).toBeCloseTo(
+        2 * Math.sign(a) * (a * Math.sin(a) + Math.cos(a) - 1),
+        12
+      );
+  });
+
+  test('undecided kink: ∫_c^5 |x| e^{−x} dx for c of each sign', () => {
+    const v = ev('\\int_c^5 |x| e^{-x}\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    // ∫ x e^{−x} dx = −(x + 1) e^{−x}, and ∫ −x e^{−x} dx is its negative.
+    const g = (x: number) => -(x + 1) * Math.exp(-x);
+    for (const c of [0.5, 3]) expect(at(v, 'c', c)).toBeCloseTo(g(5) - g(c), 12);
+    for (const c of [-2, -0.5])
+      expect(at(v, 'c', c)).toBeCloseTo(g(5) - 2 * g(0) + g(c), 12);
+  });
+
+  test('two undecided kinks: ∫_{−2}^{b} (|x| + |x − 1|) cos x dx', () => {
+    const v = ev('\\int_{-2}^b (|x| + |x-1|)\\cos x\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    // The reference splits at the kinks 0 and 1, which are known for a
+    // numeric `b`.
+    for (const b of [-3, -0.5, 0, 0.4, 1, 2, 4])
+      expect(at(v, 'b', b)).toBeCloseTo(
+        ev(`\\int_{-2}^{${b}} (|x| + |x-1|)\\cos x\\,dx`).N().re,
+        8
+      );
+  });
+
+  test('kinks whose order is not known stay inert', () => {
+    // The kinks 0 and c + 1 coincide for c = −1.
+    expect(ev('\\int_{c}^{3} (|x| + |x-c-1|)\\cos x\\,dx').operator).toBe(
+      'Integrate'
+    );
+  });
+
+  test('undecided kink decided by an assumption: a > 0', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assume(ce2.parse('a > 0'));
+    const v = ce2.parse('\\int_2^a |x|\\cos x\\,dx').evaluate();
+    expect(v.has('Sign')).toBe(false);
+    expect(v.has('Abs')).toBe(false);
+    expect(v.toString()).toBe('a * sin(a) + cos(a) - 2sin(2) - cos(2)');
   });
 
   test('equal bounds give 0', () => {
@@ -270,9 +350,9 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
   });
 
   test('nested integral with the same variable name: inner |x| is not replaced', () => {
-    // The inner integral stays unevaluated (symbolic bounds). The outer
-    // split must not replace its `|x|` by `x`: that gave
-    // `∫_{−a}^{a} x cos x dx = 0`.
+    // The outer split must not replace the `|x|` of the inner integral by
+    // `x`: that gave `∫_{−a}^{a} x cos x dx = 0`. The inner integral is
+    // `2·sgn(a)·(a sin a + cos a − 1)` (see the undecided-kink tests above).
     const v = ce
       .box([
         'Integrate',
@@ -284,8 +364,12 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
         ['Limits', 'x', 0, 1],
       ])
       .evaluate();
-    expect(v.has('Integrate')).toBe(true);
-    expect(v.has('Abs')).toBe(true);
+    expect(v.has('Integrate')).toBe(false);
+    for (const a of [-2, 1.5])
+      expect(v.subs({ a }).N().re).toBeCloseTo(
+        2 * Math.sign(a) * (a * Math.sin(a) + Math.cos(a) - 1),
+        12
+      );
   });
 
   test('nested integral with a different inner name still splits', () => {

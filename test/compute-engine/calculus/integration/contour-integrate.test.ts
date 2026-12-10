@@ -68,6 +68,93 @@ describe('Symbolic contour integration', () => {
     expect(r.value?.N().im).toBeCloseTo(0, 11);
   });
 
+  test('in degrees a binomial denominator lists only roots as poles', () => {
+    // The fast path builds the poles from Arg(c), which is in the angular
+    // unit: it is not used in degrees.
+    const deg = new ComputeEngine();
+    deg.angularUnit = 'deg';
+    const r = deg.contourIntegrate(
+      deg.parse('\\frac{z^2}{z^5+1}').json,
+      'z',
+      circle()
+    );
+    for (const p of r.poles) {
+      const z = p.point.N();
+      const [re, im] = [z.re, z.im];
+      // |z⁵ + 1| from the modulus and the argument of z.
+      const m = Math.hypot(re, im) ** 5;
+      const t = 5 * Math.atan2(im, re);
+      expect(Math.hypot(m * Math.cos(t) + 1, m * Math.sin(t))).toBeLessThan(
+        1e-9
+      );
+    }
+  });
+
+  test('a binomial denominator a·zⁿ + b gives every pole (CE-153)', () => {
+    const latex = (s: string) => ce.parse(s).json;
+    for (const [f, n] of [
+      ['\\frac{1}{z^3-2}', 3],
+      ['\\frac{z}{z^7-1}', 7],
+    ] as const) {
+      const r = result(latex(f));
+      expect(r.status).toBe('success');
+      expect(r.value?.isSame(0)).toBe(true);
+      expect(r.poles).toHaveLength(n);
+      expect(
+        r.poles.every(
+          (p) => p.kind === 'pole' && p.order === 1 && p.location === 'inside'
+        )
+      ).toBe(true);
+    }
+    // The sum of the residues is the coefficient of z⁴ in the numerator.
+    expect(
+      result(latex('\\frac{z^4}{z^5+3}')).value?.isSame(ce.parse('2\\pi i'))
+    ).toBe(true);
+    expect(
+      result(latex('\\frac{z^4}{z^5+3}'), {
+        kind: 'circle',
+        center: 0,
+        radius: 2,
+        orientation: 'clockwise',
+      }).value?.isSame(ce.parse('-2\\pi i'))
+    ).toBe(true);
+    // z⁵ ≡ (1 + i)/3, so the remainder of z⁹ has the term (1 + i)/3·z⁴.
+    const r = result(latex('\\frac{z^9}{3z^5-(1+i)}'), {
+      kind: 'circle',
+      center: ['Complex', 0, 1],
+      radius: 3,
+    });
+    expect(r.status).toBe('success');
+    expect(r.value?.N().re).toBeCloseTo((-2 * Math.PI) / 9, 12);
+    expect(r.value?.N().im).toBeCloseTo((2 * Math.PI) / 9, 12);
+    // Each residue is h(p)/q'(p) = p⁹/(15p⁴) = p⁵/15 = (1 + i)/45.
+    for (const p of r.poles) {
+      expect(p.residue?.N().re).toBeCloseTo(1 / 45, 12);
+      expect(p.residue?.N().im).toBeCloseTo(1 / 45, 12);
+    }
+  });
+
+  test('a circle outside the roots of a binomial gives 0, a circle through them is not a success', () => {
+    const f = ce.parse('\\frac{z^2}{z^3+8}').json;
+    for (const contour of [
+      circle(1),
+      { kind: 'circle', center: 10, radius: 3 } as ContourInput,
+    ]) {
+      const r = result(f, contour);
+      expect(r.status).toBe('success');
+      expect(r.value?.isSame(0)).toBe(true);
+      expect(r.poles.every((p) => p.location === 'outside')).toBe(true);
+    }
+    // |p| = 2 for every root p of z³ + 8.
+    expect(result(f, circle(2)).status).toBe('pole-on-contour');
+    // A zero of the numerator at a root is removable: the general driver
+    // finds it.
+    const r = result(ce.parse('\\frac{z-\\sqrt[3]{2}}{z^3-2}').json);
+    expect(r.status).toBe('success');
+    expect(r.value?.isSame(0)).toBe(true);
+    expect(r.poles.filter((p) => p.kind === 'removable')).toHaveLength(1);
+  });
+
   test('unresolved parameters and nonexact contour coordinates remain explicit', () => {
     expect(result(['Divide', 1, ['Subtract', 'z', 'a']]).status).toBe(
       'unsupported'
