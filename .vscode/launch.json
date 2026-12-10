@@ -94,6 +94,7 @@
       "program": "${workspaceFolder}/node_modules/.bin/jest",
       "args": [
         "${relativeFile}",
+        "--runInBand",
         "--no-cache",
         "--config",
         "./config/jest.config.cjs"
@@ -109,6 +110,7 @@
       "args": [
         "${relativeFile}",
         "-u",
+        "--runInBand",
         "--no-cache",
         "--config",
         "./config/jest.config.cjs"

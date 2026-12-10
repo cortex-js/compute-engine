@@ -32,12 +32,13 @@ module.exports = {
   // time of the file alone, which failed tests with a time limit. Measured on
   // the full suite, two runs each: 292–332 s with 30–40 such stalls without
   // the limit, 197–199 s with none with it (about 40 worker replacements).
-  // The limit applies to a run of the whole suite only (`CI`, or
-  // `CE_FULL_SUITE`, see `testTimeout` below): with a limit, Jest never runs
-  // a test file in its own process, so a run of one file would start a
-  // worker and a `debugger` statement would not stop without `-i`.
-  workerIdleMemoryLimit:
-    process.env.CI || process.env.CE_FULL_SUITE ? '1500MB' : undefined,
+  // The limit applies to every run, however it is started (`npm test`,
+  // `npx jest`, `npx jest --ci`): this file cannot tell how many test files
+  // a run selects, and a run without the limit can exhaust the memory of the
+  // machine. With a limit, Jest runs even one test file in a worker, so a
+  // `debugger` statement stops only under `-i` (`--runInBand`), which runs
+  // the files in the main process whatever this limit says.
+  workerIdleMemoryLimit: '1500MB',
   // The time limit of an asynchronous test that does not name its own. Jest's
   // default is 5 s. The full suite takes 88 s on the development machine and
   // 1,700 to 2,600 s on a CI runner, so an asynchronous test that takes a
