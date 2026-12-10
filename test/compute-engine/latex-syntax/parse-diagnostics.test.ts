@@ -575,6 +575,17 @@ describe('structural auto-prune on backtrack (follow-up item 1)', () => {
     expect(undeclaredNames(']a, b[')).toEqual(['a', 'b']);
   });
 
+  test('a set operator keeps the diagnostics of its left operand (CE-2660)', () => {
+    // The set operators look back at the first token of the left operand
+    // (is it a bracket pair, to read as an interval?); the look does not
+    // drop what the operand reported.
+    expect(undeclaredNames('y \\subset x')).toEqual(['y', 'x']);
+    expect(undeclaredNames('y + 1 \\ni x')).toEqual(['y', 'x']);
+    expect(undeclaredNames('[0, y] \\ni x')).toEqual(['y', 'x']);
+    expect(undeclaredNames('[0, y] \\cup A')).toEqual(['y', 'A']);
+    expect(undeclaredNames('\\{x \\mid y + 1 \\ni x\\}')).toEqual(['y']);
+  });
+
   test('_rollbackDiagnostics/_pruneUndeclared clamp when a checkpoint exceeds the (auto-pruned) length', () => {
     // A binder captures a checkpoint, then an inner backtrack auto-prunes below
     // it; the later _pruneUndeclared must not extend the array with holes. If

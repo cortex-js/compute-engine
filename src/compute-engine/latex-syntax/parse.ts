@@ -1198,6 +1198,20 @@ export class _Parser implements Parser {
     this._peekCounter = 0;
   }
 
+  _readAt<T>(index: number, read: () => T): T {
+    const start = this._index;
+    this._index = index;
+    this._lastPeek = '';
+    this._peekCounter = 0;
+    try {
+      return read();
+    } finally {
+      this._index = start;
+      this._lastPeek = '';
+      this._peekCounter = 0;
+    }
+  }
+
   private _tokens: LatexToken[];
 
   private _positiveInfinityTokens: LatexToken[];

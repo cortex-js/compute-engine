@@ -1570,6 +1570,13 @@ export interface Parser {
   /** The index of the current token */
   index: number;
 
+  /** @internal Run `read` with the current token at `index`, then put the
+   * index back. Unlike an assignment to `index`, moving back to an earlier
+   * token does not remove the diagnostics recorded for the tokens after it:
+   * `read` looks at tokens that are already parsed (the start of the left
+   * operand of an infix operator) and does not parse them again. */
+  _readAt<T>(index: number, read: () => T): T;
+
   /** True if the last token has been reached.
    * Consider also `atTerminator()`.
    */

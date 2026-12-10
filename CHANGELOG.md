@@ -425,6 +425,15 @@
 
 ### Resolved Issues
 
+- **With `diagnostics: true`, an undeclared name on the left of a set
+  operator is reported** (CE-2660). `ce.parse("y \\subset x",
+  { diagnostics: true })` reported the `undeclared-symbol` diagnostic of `x`
+  only; it now reports `y` too. The set operators that check whether their
+  left operand is a bracket pair to read as an interval (`\subset`, `\ni`,
+  `\cup`, …) lost the diagnostics of that operand: `y + 1 \ni x`,
+  `[0, y] \ni x` and `[0, y] \cup A` now report `y`. The parsed
+  expressions do not change.
+
 - **An assumption on the modulus of a complex expression no longer makes its
   unknown real** (CE-2662). After `ce.assume()` of `|z + 1| < 1`, the engine
   read `z` as a real number: `Im(z) < 0` evaluated to `False`, although

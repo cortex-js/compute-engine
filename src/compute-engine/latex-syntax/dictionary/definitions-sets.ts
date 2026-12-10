@@ -166,18 +166,17 @@ function atAmbiguousOpenDelimiter(parser: Parser, at?: number): boolean {
  * Does not consume anything: the parser index is restored before returning.
  */
 function ambiguousOpenDelimiterIndex(parser: Parser, at?: number): number {
-  const start = parser.index;
-  if (at !== undefined) parser.index = at;
-  parser.skipVisualSpace();
-  while (DELIMITER_SIZE_PREFIXES.includes(parser.peek)) {
-    parser.nextToken();
+  // The probe reads with `_readAt()`: a move back to the start of a left
+  // operand that is already parsed keeps the diagnostics of that operand
+  // (an undeclared name in `y \subset x`, CE-2660).
+  return parser._readAt(at ?? parser.index, () => {
     parser.skipVisualSpace();
-  }
-  const result = AMBIGUOUS_OPEN_DELIMITERS.includes(parser.peek)
-    ? parser.index
-    : -1;
-  parser.index = start;
-  return result;
+    while (DELIMITER_SIZE_PREFIXES.includes(parser.peek)) {
+      parser.nextToken();
+      parser.skipVisualSpace();
+    }
+    return AMBIGUOUS_OPEN_DELIMITERS.includes(parser.peek) ? parser.index : -1;
+  });
 }
 
 /**
