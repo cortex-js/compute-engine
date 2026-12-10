@@ -88,6 +88,7 @@ import {
   addMultiIndexRecurrence,
   containsSelfReference,
   extractIndexVariable,
+  _hasPendingRecurrence,
 } from '../sequence.js';
 
 import {
@@ -11937,12 +11938,38 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (isRingConstant(op1))
           return ce._fn('QuotientRing', [op1, op2.canonical]);
 
+        const op1Name = sym(op1);
+
+        // A name with a value wins over a list or a sequence base:
+        // `m_1 := 5` in a block defines the name `m_1` even when an enclosing
+        // scope has a list `m` (`subscriptBaseKind()`), and a later `m_1`
+        // reads that name. A name that is only declared does not take the
+        // subscript of a sequence (`ce.declare('S_5', 'unknown')`). An index
+        // that is the variable of an enclosing binder is not a name.
+        if (
+          op1Name !== undefined &&
+          (op1.isIndexedCollection ||
+            collectionElementType(op1.type.type) !== undefined ||
+            hasSubscriptEvaluate(ce, op1Name))
+        ) {
+          const index = isFunction(op2, 'Delimiter') ? op2.op1 : op2;
+          const indexName = sym(index);
+          const joined =
+            indexName !== undefined && isEnclosingBinderVariable(ce, indexName)
+              ? undefined
+              : subscriptedName(writtenBaseName(op1) ?? op1Name, index);
+          if (joined !== undefined) {
+            const joinedDef = ce.lookupDefinition(joined);
+            if (isValueDef(joinedDef) && joinedDef.value.value !== undefined)
+              return ce.symbol(joined);
+          }
+        }
+
         // Is it a collection expression (like a list literal)?
         if (op1.isIndexedCollection) return ce._fn('At', [op1, op2.canonical]);
 
         // Is it a symbol declared as a collection type?
         // If so, convert to At() for indexing
-        const op1Name = sym(op1);
         if (op1Name && collectionElementType(op1.type.type)) {
           // For multi-index subscripts (Sequence/Tuple), pass each index as separate arg
           if (
@@ -11955,11 +11982,26 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         // If the base symbol has a subscriptEvaluate handler, keep as Subscript
         // so the evaluate handler can call it (don't create compound symbol)
-        if (op1Name) {
-          const symbolDef = ce.lookupDefinition(op1Name);
-          if (isValueDef(symbolDef) && symbolDef.value.subscriptEvaluate) {
-            return ce._fn('Subscript', [op1, op2.canonical]);
-          }
+        if (op1Name && hasSubscriptEvaluate(ce, op1Name))
+          return ce._fn('Subscript', [op1, op2.canonical]);
+
+        // A function of the current scope: `f_3` is `f(3)`, as an assignment
+        // `f_n := 2n + 1` defines it. A name `f_3` that the host or the
+        // program declared or assigned wins over the base, and a function of
+        // an enclosing scope or of the library does not count
+        // (`subscriptBaseKind()`). A text subscript is always a name.
+        if (
+          op1Name !== undefined &&
+          !isString(op2) &&
+          subscriptBaseKind(ce, op1Name) === 'function'
+        ) {
+          const index = isFunction(op2, 'Delimiter') ? op2.op1 : op2;
+          const joined = subscriptedName(
+            writtenBaseName(op1) ?? op1Name,
+            index
+          );
+          if (joined === undefined || !isHostDefinedName(ce, joined))
+            return ce.function(op1Name, [index.canonical]);
         }
 
         // Is it a compound symbol `x_\operatorname{max}`, `\mu_0`
@@ -16055,6 +16097,107 @@ async function evaluateNAsync(
   return slice(() => followEnginePrecision(ce, result));
 }
 
+/** Whether the symbol `name` is a sequence: it has a subscript evaluator. */
+function hasSubscriptEvaluate(ce: ComputeEngine, name: string): boolean {
+  const def = ce.lookupDefinition(name);
+  return isValueDef(def) && def.value.subscriptEvaluate !== undefined;
+}
+
+/**
+ * The name that the subscripted target `base_subscript` spells, as a read of
+ * `base_subscript` makes it (the `canonical` handler of `Subscript`): `x_1`
+ * for an integer subscript that is not negative, `m_e` for a symbol (with its
+ * written name), `E_max` for a string or a juxtaposition of symbols and
+ * digits (`A_{CD}`). `undefined` for any other subscript: `x_{-1}` and
+ * `T_{1/2}` make no valid name.
+ */
+function subscriptedName(
+  base: string,
+  subscript: Expression
+): string | undefined {
+  const part = (x: Expression): string | undefined => {
+    if (isString(x)) return x.string;
+    const name = writtenSymbolName(x);
+    if (name !== undefined) return name;
+    return isNumber(x) ? compoundIndexDigits(asSmallInteger(x)) : undefined;
+  };
+  const name = part(subscript);
+  if (name !== undefined && name !== '') return `${base}_${name}`;
+  if (isFunction(subscript, 'InvisibleOperator')) {
+    const parts = subscript.ops.map(part);
+    if (parts.every((p) => p !== undefined && p !== ''))
+      return `${base}_${parts.join('')}`;
+  }
+  return undefined;
+}
+
+/**
+ * What the base `b` of an assignment `b_s := v` is, when `b` is bound in the
+ * current scope: a `sequence` (a subscript evaluator, or a recurrence that
+ * waits for its base cases in this scope), a `function` (one with a
+ * definition: `f(x) := x^2`, not only a declared type) or a `list` (an
+ * indexed collection, by its value or its declared type). Otherwise
+ * `undefined`: the base does not count, and `b_s` is a name or defines a new
+ * `b` (`assignSteps()`).
+ *
+ * A binding of an enclosing scope and the names of the library do not
+ * count: `x_1 := 5` in a block defines the name `x_1` even when the program
+ * has a list `x`, and `N_0 := 100` defines `N_0`. A base bound to another
+ * value (a number) does not count either. The `canonical` handler of
+ * `Subscript` reads `f_3` as `f(3)` by the same test.
+ *
+ * The scope of a binder (`Sum`, `Product`, a loop: a scope with
+ * `binderNames`) is not a scope of the program: the test reads the first
+ * scope above it that is not one, unless the binder binds `name`. So
+ * `\sum_{n=1}^{3} f_n` reads `f(n)`, as `f_1 + f_2 + f_3` does.
+ */
+function subscriptBaseKind(
+  ce: ComputeEngine,
+  name: string
+): 'sequence' | 'function' | 'list' | undefined {
+  let scope = ce.context.lexicalScope;
+  while (
+    !scope.bindings.has(name) &&
+    (scope.binderNames !== undefined || scope.noAutoDeclare === true) &&
+    scope.parent
+  )
+    scope = scope.parent;
+  if (_hasPendingRecurrence(ce, name, scope)) return 'sequence';
+  const def = scope.bindings.get(name);
+  if (def === undefined) return undefined;
+  if (isOperatorDef(def)) return 'function';
+  if (!isValueDef(def)) return undefined;
+  const binding = def.value;
+  if (binding.macro !== undefined) return undefined;
+  if (binding.subscriptEvaluate !== undefined) return 'sequence';
+  const value = binding.value;
+  if (isFunction(value, 'Function')) return 'function';
+  if (
+    value?.isIndexedCollection === true ||
+    (value === undefined &&
+      collectionElementType(binding.type.type) !== undefined)
+  )
+    return 'list';
+  return undefined;
+}
+
+/**
+ * Declare `name` in the current scope when an enclosing scope (not the
+ * system scope) binds it, so that a definition of `name` here does not
+ * change the binding of the enclosing scope.
+ */
+function shadowEnclosingBinding(ce: ComputeEngine, name: string): void {
+  const scope = ce.context.lexicalScope;
+  if (scope.bindings.has(name)) return;
+  const system = ce.contextStack[0]?.lexicalScope;
+  for (let s = scope.parent; s && s !== system; s = s.parent) {
+    if (s.bindings.has(name)) {
+      ce.declare(name, 'unknown');
+      return;
+    }
+  }
+}
+
 /**
  * The evaluation of `Assign(target, value)`, as a generator that yields the
  * held value operand each time it needs it evaluated (`OperandSteps`). The
@@ -16080,36 +16223,29 @@ function* assignSteps(
     if (refused !== undefined) return refused;
   }
   //
-  // Check for Subscript LHS (sequence definition)
-  // e.g., Subscript(L, 0) := 1  OR  Subscript(a, n) := a_{n-1} + 1
-  // Also handles multi-index: Subscript(P, Sequence(n, k)) := ...
+  // A subscripted target, `b_s := v` (`Subscript(b, s)`). What it means
+  // depends on the base `b` (`subscriptBaseKind()`):
+  // - an existing name `b_s` takes the assignment;
+  // - a base bound in the current scope to a sequence (or with a pending
+  //   recurrence there) gets a base case or a recurrence, to a list or to a
+  //   function it is an error;
+  // - otherwise, when the subscript is a symbol that the value uses
+  //   (`f_n := 2n + 1`, `F_n := F_{n-1} + F_{n-2}`), the assignment defines
+  //   the function or the sequence `b`, and when it is not, `b_s` is a name:
+  //   `x_1 := 5` and `m_e := 9.11 \times 10^{-31}` define `x_1` and `m_e`.
+  // Multi-index targets (`P_{n,k}`) define sequences.
   //
   if (isFunction(op1, 'Subscript') && sym(op1.op1)) {
     const seqName = sym(op1.op1)!;
     const subscript = op1.op2;
 
-    // Declared-name precedence governs the Assign LHS too (user ruling
-    // 2026-08-15, second half of the subscripted-assignment round): a
-    // subscripted LHS whose JOINED name is declared assigns to THAT
-    // symbol — `declare('l_P')` then `l_{P} := P²+1` binds `l_P`, and
-    // must NOT define a family on the base letter `l` (documents use
-    // `f` and `f_x` as unrelated names; the Desmos importer measured a
-    // real base-letter clobber from the family reading). This mirrors
-    // the expression-position rule pinned in
-    // `subscript-declared-name-precedence.test.ts`: declaration
-    // presence is the disambiguator. It also resolves the
-    // lambda-assignment ambiguity handled below — with a declaration
-    // present the author's intent is stated, so a function-literal RHS
-    // binds the declared symbol here instead of erroring. Sequence
-    // recurrences are unaffected: defining `a_1 := 1` or
-    // `a_n := a_{n-1}+1` registers NO `a_1`/`a_n` symbol definitions
-    // (verified), so re-running those rows never trips this branch.
-    const joinedName = isSymbol(subscript)
-      ? `${seqName}_${subscript.symbol}`
-      : isNumber(subscript) && Number.isInteger(subscript.re)
-        ? `${seqName}_${subscript.re}`
-        : undefined;
-    if (joinedName !== undefined && ce.lookupDefinition(joinedName) != null) {
+    // A name wins over its base: an existing name `b_s` that the host or
+    // the program declared or assigned takes the assignment, also when `b`
+    // is defined later. Documents use `f` and `f_x` as unrelated names. A
+    // name that the engine only inferred from an earlier read does not
+    // count (`isHostDefinedName()`).
+    const joinedName = subscriptedName(seqName, subscript);
+    if (joinedName !== undefined && isHostDefinedName(ce, joinedName)) {
       // The value is prepared as on the symbol route below
       // (`assignedValue`): a lazy collection of the value reads the locals
       // of the loops and blocks that `joinedName` outlives with their
@@ -16126,38 +16262,6 @@ function* assignSteps(
         throw e;
       }
       return val;
-    }
-
-    // A FUNCTION LITERAL on the right of a subscripted-name assignment
-    // is refused outright (user ruling 2026-08-15, option (d) of the
-    // subscripted-lambda entry in ROADMAP.md; the declared-name check
-    // above already took the unambiguous cases, so this is the
-    // UNDECLARED joined name only). The notation is
-    // genuinely ambiguous — `l_P := P ↦ body` reads either as defining
-    // a function NAMED `l_P` (Desmos treats the subscript as pure
-    // spelling, and documents routinely use `f` and `f_x` as unrelated
-    // names) or as defining a FAMILY `l` whose P-th member is the
-    // lambda (`T_n := x ↦ cos(n·arccos x)`) — and before this check
-    // every reading fell into the sequence-definition machinery below,
-    // which defined nothing usable and reported nothing: the
-    // assignment silently vanished. Field-verified corpus-safe: the
-    // Desmos importer only ever emits head-application assignments
-    // (`l_P(P) := …`), never this spelling. The error names both
-    // working spellings so the author can say which they meant.
-    if (isFunction(op2, 'Function')) {
-      return ce.error(
-        [
-          'ambiguous-assignment',
-          `Assigning a function literal to the subscripted name ` +
-            `\`${seqName}_${subscript.toString()}\` is ambiguous. To ` +
-            `define a function named \`${seqName}_${subscript.toString()}\`, ` +
-            `write \`${seqName}_${subscript.toString()}(…) := ⟨body⟩\`. To ` +
-            `define a family of functions indexed by ` +
-            `\`${subscript.toString()}\`, assign an expression in ` +
-            `\`${subscript.toString()}\` instead of a function literal.`,
-        ],
-        op2.toString()
-      );
     }
 
     //
@@ -16232,7 +16336,56 @@ function* assignSteps(
       // Fallback for multi-index: if we couldn't handle it, continue
     }
 
-    // Case 1: Numeric subscript → base case
+    // A symbol subscript that the value uses defines a function or a
+    // sequence `b` (`f_n := 2n + 1`). The value is read as it is written, so
+    // `e` and `i` in it are the constants, not the subscript: `m_e := e^2`
+    // defines the name `m_e`.
+    const indexName = isSymbol(subscript)
+      ? writtenSymbolName(subscript)
+      : undefined;
+    const isFamily =
+      indexName !== undefined && op2.references.includes(indexName);
+
+    const kind = subscriptBaseKind(ce, seqName);
+    if (kind === 'list')
+      return ce.error(['assignment-to-list-element', 'ReplaceAt']);
+    // A function of the scope: a family definition replaces it (`f_n := 3n`
+    // after `f_n := 2n + 1`), and any other target is its value at one point.
+    if (kind === 'function' && !isFamily)
+      return ce.error([
+        'assignment-to-function-value',
+        `\`${seqName}\` is a function, and \`${op1.latex}\` is its value at ` +
+          `\`${subscript.latex}\`, which an assignment cannot change. ` +
+          `Use another name`,
+      ]);
+
+    // The base does not count: the target is the name `b_s`, or a family
+    // definition of a new function or sequence `b` in the current scope.
+    const local = kind === undefined || kind === 'function';
+    if (kind === undefined) {
+      if (!isFamily && joinedName !== undefined)
+        return yield* assignSteps(
+          ce,
+          ce.symbol(joinedName),
+          op2,
+          numericApproximation
+        );
+      // A subscript that makes no name: not a symbol, not a non-negative
+      // integer and not an expression of an index variable (a shifted index
+      // such as `a_{n+1}`, below). A symbol name admits only identifier
+      // characters, so `T_{1/2}` and `x_{-1}` have none.
+      if (
+        indexName === undefined &&
+        (isNumber(subscript) || extractIndexVariable(subscript) === undefined)
+      )
+        return ce.error([
+          'invalid-subscripted-name',
+          `The subscript of \`${op1.latex}\` makes no valid name. ` +
+            `Write the subscript as text, as in \`${seqName}_{\\text{a}}\``,
+        ]);
+    }
+
+    // Case 1: Numeric subscript of a sequence → base case
     // e.g., L_0 := 1, F_1 := 1
     if (isNumber(subscript) && Number.isInteger(subscript.re)) {
       const index = subscript.re;
@@ -16248,12 +16401,13 @@ function* assignSteps(
 
       if (containsSelfReference(op2, seqName)) {
         // Sequence recurrence definition
-        addSequenceRecurrence(ce, seqName, indexVar, op2);
+        addSequenceRecurrence(ce, seqName, indexVar, op2, local);
         return ce.Nothing;
       } else {
         // Function definition (no self-reference)
         // Convert to: f(n) := expr
         const fnDef = ce.function('Function', [op2, ce.symbol(indexVar)]);
+        if (local) shadowEnclosingBinding(ce, seqName);
         ce.assign(seqName, fnDef);
         return ce.Nothing;
       }
@@ -16264,7 +16418,7 @@ function* assignSteps(
     if (containsSelfReference(op2, seqName)) {
       const indexVar = extractIndexVariable(subscript!);
       if (indexVar) {
-        addSequenceRecurrence(ce, seqName, indexVar, op2);
+        addSequenceRecurrence(ce, seqName, indexVar, op2, local);
         return ce.Nothing;
       }
     }

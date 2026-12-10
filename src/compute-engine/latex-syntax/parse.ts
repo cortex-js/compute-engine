@@ -1787,7 +1787,12 @@ export class _Parser implements Parser {
     id: MathJsonSymbol,
     purpose?: 'indexed-base'
   ):
-    | { type: BoxedType; subscriptEvaluate?: boolean; inferred?: boolean }
+    | {
+        type: BoxedType;
+        subscriptEvaluate?: boolean;
+        inferred?: boolean;
+        definedFunction?: boolean;
+      }
     | undefined {
     // Parser-local bindings shadow the ambient environment
     let table: SymbolTable | null = this.symbolTable;

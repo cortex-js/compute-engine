@@ -7076,16 +7076,35 @@ function parseAssignmentToLibraryFunction(
 }
 
 /**
+ * The name `f_1` that `Subscript(f, 1)` spells: a symbol base, with a
+ * subscript that is a symbol, a string or an integer that is not negative.
+ * `null` for any other expression.
+ */
+function joinedSubscriptName(expr: MathJsonExpression | null): string | null {
+  if (operator(expr) !== 'Subscript' || nops(expr) !== 2) return null;
+  const base = symbol(operand(expr, 1));
+  if (base === null) return null;
+  const sub = operand(expr, 2);
+  const value = machineValue(sub);
+  const part =
+    symbol(sub) ??
+    stringValue(sub) ??
+    (value !== null && Number.isInteger(value) && value >= 0
+      ? String(value)
+      : null);
+  return part === null || part === '' ? null : `${base}_${part}`;
+}
+
+/**
  * True when `sub`, the subscript of an assignment target, is the index of one
- * term of a sequence: an integer literal (`N_0 \coloneq 1`), or a list of
- * integer literals (`N_{0,0} \coloneq 1`). The evaluation of such an
- * assignment records the term, and the name `N` gets a definition only when a
- * recurrence is recorded too (`tryFinalizeSequence()` in `sequence.ts`). So a
- * term alone does not replace a library function `N`, and the recurrence is
- * the assignment that `parseAssignStatement()` refuses.
+ * term: an integer literal (`N_0 \coloneq 1`), or a list of integer literals
+ * (`N_{0,0} \coloneq 1`). The evaluation of such an assignment defines the
+ * name `N_0`, or records a term of a sequence `N` of the scope or of a
+ * multi-index sequence (`assignSteps()` in `library/core.ts`). Neither
+ * replaces a library function `N`; a recurrence is the assignment that
+ * `parseAssignStatement()` refuses.
  *
- * A negative index (`N_{-1}`) is read as `Negate(1)`, which is not a literal:
- * the evaluation of `Assign` does not record it as a term either.
+ * A negative index (`N_{-1}`) is read as `Negate(1)`, which is not a literal.
  */
 function isSequenceTermIndex(sub: MathJsonExpression | null): boolean {
   const isInteger = (x: MathJsonExpression | null): boolean => {
@@ -7422,6 +7441,15 @@ function parseAssignStatement(
   // would give `[5, 5, 5]`, with no error when the index is a symbol.
   if (operator(lhs) === 'At')
     return parseAssignmentToListElement(parser, lhs, lhsStart, until);
+
+  // A call whose head is a subscripted name that the symbol parser did not
+  // join, because its base is a function (`f_1(x) := 3x` after `f(x) :=
+  // x^2`, `absorbSymbolSubscripts()`), defines the function of the joined
+  // name `f_1`: a definition names a function, and does not call `f`.
+  if (operator(lhs) === 'Apply') {
+    const name = joinedSubscriptName(operand(lhs, 1));
+    if (name !== null) lhs = [name, ...operands(lhs).slice(1)];
+  }
 
   // If this is a previously defined function, the lhs might be a
   // function application, i.e. `f(x) := ...`

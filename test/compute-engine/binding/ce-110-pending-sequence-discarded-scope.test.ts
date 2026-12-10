@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { _pendingSequenceCount } from '../../../src/compute-engine/sequence';
 
 /**
- * CE-110. Pending sequence definitions (a base case `F_0 := 5` with no
+ * CE-110. Pending sequence definitions (a base case `F_{0,0} := 5` with no
  * recurrence yet) are kept by (scope, name), and the discard of a scope
  * removes the entries of that scope. A function closure can still reach a
  * scope whose evaluation context was already discarded, through its `parent`
@@ -28,7 +28,9 @@ describe('CE-110: a base case assigned under a discarded scope', () => {
 
     for (let i = 0; i < 3; i++) {
       ce.pushScope({ parent: closure, bindings: new Map() });
-      ce.parse('F_0 := 5').evaluate();
+      // A multi-index term is a base case even with no sequence `F`: a
+      // single-index term `F_0` is a name (CE-2640).
+      ce.parse('F_{0,0} := 5').evaluate();
       // The base case is pending while the call runs.
       expect(pendingCount(ce)).toBe(1);
       ce.popScope();

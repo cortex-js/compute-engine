@@ -1316,13 +1316,20 @@ export interface Parser {
    * Returns `undefined` if `id` is undeclared. A declared symbol always gets
    * a record — declaration *presence* is the `!== undefined` check, distinct
    * from type knowledge: a symbol declared with an `unknown` type still
-   * resolves (with `type.isUnknown` true).
+   * resolves (with `type.isUnknown` true). `definedFunction` is true for a
+   * function that has a definition (`f(x) := x^2`), not only a declared
+   * type.
    */
   resolveSymbol(
     id: MathJsonSymbol,
     purpose?: 'indexed-base'
   ):
-    | { type: BoxedType; subscriptEvaluate?: boolean; inferred?: boolean }
+    | {
+        type: BoxedType;
+        subscriptEvaluate?: boolean;
+        inferred?: boolean;
+        definedFunction?: boolean;
+      }
     | undefined;
 
   /**

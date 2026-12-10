@@ -387,15 +387,15 @@ describe('undeclare: a sequence', () => {
     expect(json(ce.parse('F_{10}').evaluate())).toBe('"F_10"');
   });
 
-  // `F_0 := 10` without a recurrence is a pending sequence definition. It
-  // is removed with the binding, so a later declaration of `F` that gives
-  // only the recurrence does not complete a sequence with the base case of
-  // the removed declaration.
-  test('a pending base case is removed', () => {
+  // `F_n := F_{n-1} + 1` without a base case is a pending sequence
+  // definition. It is removed with the binding, so after a later declaration
+  // of `F`, a term `F_0 := 10` does not complete a sequence with the
+  // recurrence of the removed declaration: it is the name `F_0` (CE-2640).
+  test('a pending recurrence is removed', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('F', 'unknown');
-    ce.parse('F_0 := 10').evaluate();
+    ce.parse('F_n := F_{n-1} + 1').evaluate();
     expect(ce.getSequenceStatus('F').status).toBe('pending');
 
     ce.undeclare('F');
@@ -403,23 +403,21 @@ describe('undeclare: a sequence', () => {
     expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
 
     ce.declare('F', 'unknown');
-    ce.parse('F_n := F_{n-1} + 1').evaluate();
-    const status = ce.getSequenceStatus('F');
-    expect(status.status).toBe('pending');
-    expect(status.hasBase).toBe(false);
+    expect(ce.parse('F_0 := 10').evaluate().json).toBe(10);
+    expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
     expect(ce.isSequence('F')).toBe(false);
     expect(json(ce.parse('F_{3}').evaluate())).toBe('"F_3"');
   });
 
   // The pending definitions are kept by name, but each one belongs to the
   // binding of the scope where it was made. Undeclaring a declaration of
-  // `F` in a child scope does not remove the pending base case of the `F`
+  // `F` in a child scope does not remove the pending recurrence of the `F`
   // of the enclosing scope.
-  test('a shadowing declaration does not remove the pending base case of the enclosing scope', () => {
+  test('a shadowing declaration does not remove the pending recurrence of the enclosing scope', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('F', 'unknown');
-    ce.parse('F_0 := 10').evaluate();
+    ce.parse('F_n := F_{n-1} + 1').evaluate();
 
     ce.pushScope();
     ce.declare('F', 'unknown');
@@ -428,8 +426,8 @@ describe('undeclare: a sequence', () => {
 
     const status = ce.getSequenceStatus('F');
     expect(status.status).toBe('pending');
-    expect(status.baseIndices).toEqual([0]);
-    ce.parse('F_n := F_{n-1} + 1').evaluate();
+    expect(status.hasRecurrence).toBe(true);
+    ce.parse('F_0 := 10').evaluate();
     expect(ce.isSequence('F')).toBe(true);
     expect(ce.parse('F_{3}').evaluate().json).toBe(13);
   });
@@ -464,8 +462,8 @@ describe('undeclare: a constant', () => {
     expect(configurationListenerCount(ce)).toBe(before);
   });
 
-  // A sequence definition for the name of a constant (`F_0 := …` then
-  // `F_n := …`) is refused, with the error that `ce.assign()` gives. The
+  // A recurrence for the name of a constant (`F_n := …`) is refused, with
+  // the error that `ce.assign()` gives. The
   // binding keeps its value definition, so the constant keeps listening and
   // its value still follows the precision.
   test('a refused sequence definition leaves the constant listening', () => {
@@ -479,9 +477,8 @@ describe('undeclare: a constant', () => {
     });
     expect(configurationListenerCount(ce)).toBe(before + 1);
 
-    expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant `F`'
-    );
+    // A constant is not a sequence: `F_0` is a name (CE-2640)
+    expect(ce.parse('F_0 := 1').evaluate().json).toBe(1);
     expect(() => ce.parse('F_n := F_{n-1} + 1').evaluate()).toThrow(
       'Cannot assign a value to the constant `F`'
     );
@@ -490,7 +487,6 @@ describe('undeclare: a constant', () => {
     ce.precision = precision + 10;
     expect(ce.parse('F').evaluate().json).toBe(precision + 10);
   });
-
 });
 
 describe('undeclare: assumptions', () => {

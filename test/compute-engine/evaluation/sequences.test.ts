@@ -329,14 +329,13 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
       expect(status.baseIndices).toEqual([]);
     });
 
-    test('Pending with base only', () => {
+    // CE-2640: with no sequence `G`, `G_0 := 0` defines the name `G_0`
+    test('A term with no sequence is a name, not a pending base case', () => {
       const ce = new ComputeEngine();
-      ce.parse('G_0 := 0').evaluate();
+      expect(ce.parse('G_0 := 0').evaluate().json).toBe(0);
       const status = ce.getSequenceStatus('G');
-      expect(status.status).toBe('pending');
-      expect(status.hasBase).toBe(true);
-      expect(status.hasRecurrence).toBe(false);
-      expect(status.baseIndices).toEqual([0]);
+      expect(status.status).toBe('not-a-sequence');
+      expect(ce.parse('G_0 + 1').evaluate().json).toBe(1);
     });
 
     test('Pending with recurrence only', () => {
@@ -349,14 +348,17 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
       expect(status.variable).toBe('n');
     });
 
-    test('Pending with multiple base cases', () => {
+    // CE-2640: a recurrence makes the names `I_0` and `I_1` its base cases
+    test('A recurrence takes the names of its terms as base cases', () => {
       const ce = new ComputeEngine();
       ce.parse('I_0 := 0').evaluate();
       ce.parse('I_1 := 1').evaluate();
+      expect(ce.getSequenceStatus('I').status).toBe('not-a-sequence');
+      ce.parse('I_n := I_{n-1} + I_{n-2}').evaluate();
       const status = ce.getSequenceStatus('I');
-      expect(status.status).toBe('pending');
-      expect(status.hasBase).toBe(true);
+      expect(status.status).toBe('complete');
       expect(status.baseIndices).toEqual([0, 1]);
+      expect(ce.parse('I_{10}').evaluate().json).toBe(55);
     });
 
     test('Complete sequence via LaTeX', () => {
@@ -520,7 +522,9 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
       });
       const terms = ce.getSequenceTerms('F', 0, 10);
       expect(terms).toBeDefined();
-      expect(terms!.map((t) => t.re)).toEqual([0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55]);
+      expect(terms!.map((t) => t.re)).toEqual([
+        0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55,
+      ]);
     });
 
     test('getSequenceTerms with arithmetic sequence', () => {
@@ -583,9 +587,11 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
         base: { 0: 1 },
         recurrence: 'x c_{n-1} + 1',
       });
-      expect(ce.getSequenceTerms('c', 0, 2)?.map((t) => t.toString())).toEqual(
-        ['1', 'x + 1', 'x * (x + 1) + 1']
-      );
+      expect(ce.getSequenceTerms('c', 0, 2)?.map((t) => t.toString())).toEqual([
+        '1',
+        'x + 1',
+        'x * (x + 1) + 1',
+      ]);
     });
 
     test('getSequenceTerms is undefined when a term in the range has no value', () => {
@@ -615,8 +621,7 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
       ]);
       ce.declareSequence('fib', {
         base: { 0: 0, 1: 1 },
-        recurrence:
-          '\\operatorname{fib}_{n-1} + \\operatorname{fib}_{n-2}',
+        recurrence: '\\operatorname{fib}_{n-1} + \\operatorname{fib}_{n-2}',
       });
       expect(ce.getSequenceTerms('fib', 0, 6)?.map((t) => t.re)).toEqual([
         0, 1, 1, 2, 3, 5, 8,
@@ -1107,9 +1112,12 @@ describe('SEQUENCE MEMO: numeric terms are remembered for one precision', () => 
 
   test('N(B_10) then N(B_10, 50)', () => {
     const ce = engine();
-    expect(ce.box(['N', term(ce)]).evaluate().toString()).toBe(
-      '0.0258068913900140600126'
-    );
+    expect(
+      ce
+        .box(['N', term(ce)])
+        .evaluate()
+        .toString()
+    ).toBe('0.0258068913900140600126');
     expect(ce.box(['N', term(ce), 50]).evaluate().json).toEqual({
       num: B_10_50,
     });
@@ -1122,9 +1130,7 @@ describe('SEQUENCE MEMO: numeric terms are remembered for one precision', () => 
     });
     // The term at the precision of the engine (21 digits), not the
     // 50-digit term.
-    expect(ce.parse('B_{10}').N().toString()).toBe(
-      '0.0258068913900140600126'
-    );
+    expect(ce.parse('B_{10}').N().toString()).toBe('0.0258068913900140600126');
   });
 
   test('an exact evaluation after .N() is not a float', () => {
@@ -1233,9 +1239,7 @@ describe('SEQUENCE EXACT TERMS: evaluate() returns an exact term', () => {
     // `c_63` has 251 nodes: it stays unevaluated, and so does every term
     // above it, because it contains `c_63`.
     expect(ce.parse('c_{63}').evaluate().toString()).toBe('Subscript(c, 63)');
-    expect(ce.parse('c_{100}').evaluate().toString()).toBe(
-      'Subscript(c, 100)'
-    );
+    expect(ce.parse('c_{100}').evaluate().toString()).toBe('Subscript(c, 100)');
   });
 
   test('a term over a free symbol is memoized until the symbol changes', () => {
@@ -1250,9 +1254,9 @@ describe('SEQUENCE EXACT TERMS: evaluate() returns an exact term', () => {
   test('a large index: each term is computed one time', () => {
     const ce = engine();
     const b100 = ce.parse('B_{100}').evaluate();
-    expect(
-      b100.isSame(ce.parse('\\frac{\\pi^{100}}{100!}').evaluate())
-    ).toBe(true);
+    expect(b100.isSame(ce.parse('\\frac{\\pi^{100}}{100!}').evaluate())).toBe(
+      true
+    );
     // One memo entry for each of B_1 … B_100 (a base case is not memoized).
     expect(ce.getSequenceCache('B')!.size).toBe(100);
     // A second read is a memo hit: the same term, and no new entry.
@@ -1460,7 +1464,8 @@ describe('SEQUENCE TERMS: computed on demand', () => {
     });
     ce.declareSequence('A', {
       base: { 0: 0 },
-      recurrence: '\\operatorname{If}(n = 1000, 7, A_{n-1} + \\operatorname{draw}(n))',
+      recurrence:
+        '\\operatorname{If}(n = 1000, 7, A_{n-1} + \\operatorname{draw}(n))',
     });
     // Before, A_1 … A_999 were computed: 999 draws.
     expect(ce.parse('A_{1000}').evaluate().json).toBe(7);
@@ -1484,7 +1489,11 @@ describe('SEQUENCE TERMS: computed on demand', () => {
       .box(['WithRandomSeed', 1, ['Tuple', ...Array(6).fill(['Random'])]])
       .evaluate();
     const r = ce
-      .box(['WithRandomSeed', 1, ['Tuple', ['Subscript', 'R', 1000], ['Random']]])
+      .box([
+        'WithRandomSeed',
+        1,
+        ['Tuple', ['Subscript', 'R', 1000], ['Random']],
+      ])
       .evaluate();
     expect(r.op1.json).toBe(7);
     expect(r.op2.re).toBe(stream.ops[0].re);
@@ -1569,9 +1578,12 @@ describe('SEQUENCE TERMS: computed on demand', () => {
     });
     ce.declare('g', 'function');
     ce.assign('g', ce.box(['Function', ['Subscript', 'h', 'k'], 'k']));
-    expect(ce.box(['N', ['g', 3], 50]).evaluate().toString()).toBe(
-      '1.4242640687119285146405066172629094235709015626131'
-    );
+    expect(
+      ce
+        .box(['N', ['g', 3], 50])
+        .evaluate()
+        .toString()
+    ).toBe('1.4242640687119285146405066172629094235709015626131');
     // Not the 55-digit term computed for `N(g(3), 50)`
     expect(ce.parse('h_{3}').evaluate().toString()).toBe(
       '1.42426406871192851464'
@@ -2141,14 +2153,14 @@ describe('SEQUENCE SCOPE: a sequence is a binding of the scope that declares it'
     expect(ce.getSequenceCache('F')?.size).toBe(0);
     expect(ce.listSequences()).toEqual(['F']);
   });
-
 });
 
 describe('SEQUENCE SCOPE: a pending definition belongs to one binding', () => {
-  // `F_0 := 10` without a recurrence is a pending sequence definition. Each
-  // binding of a name has its own pending definition, so a declaration of
-  // `F` in a child scope does not share the base cases of the `F` of the
-  // enclosing scope.
+  // A recurrence with no base case (`F_n := F_{n-1} + 1`) is a pending
+  // sequence definition of the current scope. A term `F_0 := 10` with no
+  // sequence `F` in the current scope is the name `F_0` (CE-2640), and a
+  // recurrence takes the names of its own scope as its base cases, not those
+  // of an enclosing scope.
 
   /** The number of pending definitions that the engine keeps, in all
    * scopes. */
@@ -2156,33 +2168,26 @@ describe('SEQUENCE SCOPE: a pending definition belongs to one binding', () => {
     return _pendingSequenceCount(ce);
   }
 
-  test('a shadowing declaration completes with its own base cases only', () => {
+  test('a recurrence takes the names of its own scope only', () => {
     const ce = new ComputeEngine();
     ce.parse('F_0 := 10').evaluate();
 
     ce.pushScope();
-    ce.declare('F', 'unknown');
     ce.parse('F_1 := 5').evaluate();
-    let status = ce.getSequenceStatus('F');
-    expect(status.status).toBe('pending');
-    expect(status.baseIndices).toEqual([1]);
+    expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
 
     ce.parse('F_n := F_{n-1} + 1').evaluate();
-    status = ce.getSequenceStatus('F');
+    let status = ce.getSequenceStatus('F');
     expect(status.status).toBe('complete');
     expect(status.baseIndices).toEqual([1]);
     expect(ce.listSequences()).toEqual(['F']);
     expect(ce.parse('F_3').evaluate().json).toBe(7);
-    // The base case of the enclosing `F` is not a base case of this one
-    expect(ce.parse('F_0').evaluate().json).not.toBe(10);
 
     ce.popScope();
 
-    status = ce.getSequenceStatus('F');
-    expect(status.status).toBe('pending');
-    expect(status.hasRecurrence).toBe(false);
-    expect(status.baseIndices).toEqual([0]);
+    expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
     expect(ce.listSequences()).toEqual([]);
+    expect(ce.parse('F_0').evaluate().json).toBe(10);
 
     ce.parse('F_n := 2F_{n-1}').evaluate();
     status = ce.getSequenceStatus('F');
@@ -2192,43 +2197,42 @@ describe('SEQUENCE SCOPE: a pending definition belongs to one binding', () => {
     expect(ce.parse('F_3').evaluate().json).toBe(80);
   });
 
-  // A child scope that does not declare `F` uses the `F` of the enclosing
-  // scope: the recurrence completes the pending definition of that `F`, and
-  // the sequence is declared in the enclosing scope.
-  test('a recurrence in a child scope completes the sequence of the enclosing scope', () => {
+  test('a recurrence in a child scope defines a sequence of the child scope', () => {
     const ce = new ComputeEngine();
     ce.parse('F_0 := 10').evaluate();
 
     ce.pushScope();
     ce.parse('F_n := F_{n-1} + 1').evaluate();
+    expect(ce.getSequenceStatus('F').status).toBe('pending');
+    // A base case of the pending sequence of this scope
+    expect(ce.parse('F_1 := 1').evaluate().json).toBe('Nothing');
     expect(ce.getSequenceStatus('F').status).toBe('complete');
-    expect(ce.parse('F_3').evaluate().json).toBe(13);
+    expect(ce.parse('F_3').evaluate().json).toBe(3);
+    // An existing name wins over the base: `F_0` is the variable of the
+    // enclosing scope, and the assignment changes it
+    expect(ce.parse('F_0 := 2').evaluate().json).toBe(2);
     ce.popScope();
 
-    const status = ce.getSequenceStatus('F');
-    expect(status.status).toBe('complete');
-    expect(status.baseIndices).toEqual([0]);
-    expect(ce.parse('F_3').evaluate().json).toBe(13);
+    expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
+    expect(ce.parse('F_0').evaluate().json).toBe(2);
   });
 
   test('popping a scope removes its pending definitions', () => {
     const ce = new ComputeEngine();
-    ce.parse('G_0 := 1').evaluate();
+    ce.parse('G_n := G_{n-1} + 1').evaluate();
     expect(pendingCount(ce)).toBe(1);
 
     ce.pushScope();
-    ce.parse('F_0 := 10').evaluate();
-    ce.declare('G', 'unknown');
-    ce.parse('G_0 := 2').evaluate();
+    ce.parse('F_n := F_{n-1} + 1').evaluate();
+    ce.parse('G_n := 2G_{n-1}').evaluate();
     expect(pendingCount(ce)).toBe(3);
     ce.popScope();
 
     expect(pendingCount(ce)).toBe(1);
     expect(ce.getSequenceStatus('F').status).toBe('not-a-sequence');
-    expect(ce.getSequenceStatus('G').baseIndices).toEqual([0]);
-    ce.parse('F_n := F_{n-1} + 1').evaluate();
-    const status = ce.getSequenceStatus('F');
+    const status = ce.getSequenceStatus('G');
     expect(status.status).toBe('pending');
+    expect(status.hasRecurrence).toBe(true);
     expect(status.hasBase).toBe(false);
   });
 
@@ -2279,11 +2283,11 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     );
   });
 
-  test('a base case is refused on the parse route', () => {
+  // CE-2640: a constant is not a sequence, so `F_0` is a name
+  test('a term is a name, and the constant is kept', () => {
     const ce = constantF();
-    expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant `F`'
-    );
+    expect(ce.parse('F_0 := 1').evaluate().json).toBe(1);
+    expect(ce.parse('F_0').evaluate().json).toBe(1);
     expectConstantKept(ce);
   });
 
@@ -2292,17 +2296,15 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     expect(() => ce.parse('F_n := F_{n-1} + 1').evaluate()).toThrow(
       'Cannot assign a value to the constant `F`'
     );
-    expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant `F`'
-    );
+    expect(ce.parse('F_0 := 1').evaluate().json).toBe(1);
     expectConstantKept(ce);
   });
 
-  test('a base case and a recurrence are refused on the box route', () => {
+  test('a recurrence is refused on the box route', () => {
     const ce = constantF();
-    expect(() =>
-      ce.box(['Assign', ['Subscript', 'F', 0], 1]).evaluate()
-    ).toThrow('Cannot assign a value to the constant `F`');
+    expect(ce.box(['Assign', ['Subscript', 'F', 0], 1]).evaluate().json).toBe(
+      1
+    );
     expect(() =>
       ce
         .box([
@@ -2326,12 +2328,14 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     expectConstantKept(ce);
   });
 
-  test('a base case in a child scope is refused on a constant of the enclosing scope', () => {
+  // A binding of an enclosing scope does not count (CE-2640): the
+  // recurrence defines a sequence `F` of the child scope.
+  test('a recurrence in a child scope keeps the constant of the enclosing scope', () => {
     const ce = constantF();
     ce.pushScope();
-    expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant `F`'
-    );
+    ce.parse('F_0 := 1').evaluate();
+    ce.parse('F_n := F_{n-1} + 1').evaluate();
+    expect(ce.parse('F_3').evaluate().json).toBe(4);
     ce.popScope();
     expectConstantKept(ce);
   });
@@ -2343,5 +2347,142 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     ce.parse('F_n := F_{n-1} + 1').evaluate();
     expect(ce.isSequence('F')).toBe(true);
     expect(ce.parse('F_3').evaluate().json).toBe(4);
+  });
+});
+
+// CE-2640: what `b_s := v` means depends on the base `b`, bound or not in
+// the scope of the assignment.
+describe('SUBSCRIPTED ASSIGNMENT: the base decides', () => {
+  /** The value of each line, evaluated in order in a new engine. */
+  function run(...lines: string[]): unknown[] {
+    const ce = new ComputeEngine();
+    return lines.map((line) => ce.parse(line).evaluate().json);
+  }
+
+  test('a base that is not bound: the target is a name', () => {
+    expect(run('x_1 := 5', 'x_1 + 1')).toEqual([5, 6]);
+    expect(run('m_e := 9.11 \\times 10^{-31}', 'm_e', 'm')).toEqual([
+      9.11e-31,
+      9.11e-31,
+      'm',
+    ]);
+    expect(run('E_{10} := 3', 'E_{10} + 1')).toEqual([3, 4]);
+    expect(run('N_0 := 100', 'N_0')).toEqual([100, 100]);
+    // A base with a value that is not a list, a function or a sequence
+    expect(run('x := 3', 'x_1 := 5', 'x_1', 'x')).toEqual([3, 5, 5, 3]);
+  });
+
+  test('`e` and `i` in the value are the constants (CE-2646)', () => {
+    expect(run('x_i := 3', 'x_i')).toEqual([3, 3]);
+    expect(run('k_i := i^2', 'k_i')).toEqual([-1, -1]);
+    expect(run('m_e := e^2', 'm_e')[1]).toEqual(['Power', 'ExponentialE', 2]);
+  });
+
+  test('a subscript that the value uses defines a function', () => {
+    expect(run('f_n := 2n + 1', 'f(3)', 'f_3')).toEqual(['Nothing', 7, 7]);
+  });
+
+  test('a function of the scope: a read is a call, an assignment an error', () => {
+    const ce = new ComputeEngine();
+    ce.parse('f(x) := x^2').evaluate();
+    expect(ce.parse('f_3').evaluate().json).toBe(9);
+    const r = ce.parse('f_3 := 7').evaluate();
+    expect(r.operator).toBe('Error');
+    expect(JSON.stringify(r.json)).toContain('assignment-to-function-value');
+    expect(ce.parse('f(3)').evaluate().json).toBe(9);
+  });
+
+  test('a family definition replaces a function of the scope', () => {
+    expect(run('f_n := 2n + 1', 'f_n := 3n', 'f_2')).toEqual([
+      'Nothing',
+      'Nothing',
+      6,
+    ]);
+    expect(run('g(x) := x^2', 'g_n := 2n', 'g_3')[2]).toBe(6);
+  });
+
+  test('a function literal held as a value is a function base', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', '(real) -> real');
+    ce.assign('h', ce.parse('x \\mapsto x^2'));
+    expect(ce.parse('h_3').evaluate().json).toBe(9);
+    expect(JSON.stringify(ce.parse('h_3 := 7').evaluate().json)).toContain(
+      'assignment-to-function-value'
+    );
+  });
+
+  test('the variable of a binder reads a function of the scope', () => {
+    expect(
+      run('f(x) := x^2', '\\sum_{n=1}^{3} f_n', 'f_1 + f_2 + f_3').slice(1)
+    ).toEqual([14, 14]);
+  });
+
+  test('a name of a block wins over a list or a sequence of an outer scope', () => {
+    const ce = new ComputeEngine();
+    ce.assign('m', ce.box(['List', 10, 20, 30]));
+    ce.parse('F_n := F_{n-1} + F_{n-2}').evaluate();
+    ce.parse('F_0 := 0').evaluate();
+    ce.parse('F_1 := 1').evaluate();
+    ce.pushScope();
+    expect(ce.box(['Assign', ['Subscript', 'm', 1], 5]).evaluate().json).toBe(
+      5
+    );
+    expect(ce.box(['Add', ['Subscript', 'm', 1], 1]).evaluate().json).toBe(6);
+    expect(ce.parse('F_2 := 9').evaluate().json).toBe(9);
+    expect(ce.parse('F_2').evaluate().json).toBe(9);
+    ce.popScope();
+    expect(ce.box(['Subscript', 'm', 1]).evaluate().json).toBe(10);
+    expect(ce.parse('F_2').evaluate().json).toBe(1);
+  });
+
+  test('a definition `f_1(x) := …` after a function `f` defines `f_1`', () => {
+    const ce = new ComputeEngine();
+    ce.parse('f(x) := x^2').evaluate();
+    ce.parse('f_1(x) := 3x').evaluate();
+    expect(ce.parse('f_1(2)').evaluate().json).toBe(6);
+    expect(ce.parse('f(2)').evaluate().json).toBe(4);
+    expect(ce.parse('f_2').evaluate().json).toBe(4);
+  });
+
+  test('a declared name wins over a function base', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f_3', 'integer');
+    ce.parse('f(x) := x^2').evaluate();
+    expect(ce.parse('f_3 := 7').evaluate().json).toBe(7);
+    expect(ce.parse('f_3').evaluate().json).toBe(7);
+  });
+
+  test('a subscript that makes no valid name is an error', () => {
+    for (const latex of ['T_{1/2} := 3', 'x_{-1} := 3']) {
+      const r = new ComputeEngine().parse(latex).evaluate();
+      expect(r.operator).toBe('Error');
+      expect(JSON.stringify(r.json)).toContain('invalid-subscripted-name');
+    }
+  });
+
+  test('a library function name as a subscript is its text', () => {
+    expect(run('v_{\\max} := 3', 'v_{\\max} + 1', 'v_{\\text{max}}')).toEqual([
+      3, 4, 3,
+    ]);
+    expect(new ComputeEngine().parse('T_{\\min}').json).toBe('T_min');
+  });
+
+  test('both orders of a recurrence and its base cases', () => {
+    const fib = 'F_n := F_{n-1} + F_{n-2}';
+    expect(run('F_0 := 0', 'F_1 := 1', fib, 'F_{10}')[3]).toBe(55);
+    expect(run(fib, 'F_0 := 0', 'F_1 := 1', 'F_{10}')[3]).toBe(55);
+  });
+
+  test('a base case of a complete sequence changes its terms', () => {
+    expect(
+      run(
+        'F_0 := 0',
+        'F_1 := 1',
+        'F_n := F_{n-1} + F_{n-2}',
+        'F_5',
+        'F_1 := 2',
+        'F_5'
+      )
+    ).toEqual([0, 1, 'Nothing', 5, 'Nothing', 10]);
   });
 });

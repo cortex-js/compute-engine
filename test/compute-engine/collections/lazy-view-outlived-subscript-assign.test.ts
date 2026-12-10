@@ -5,9 +5,11 @@
 //
 // - a subscripted name whose joined name is declared (`h_1` declared, then
 //   `h_1 := v`), which stores the value in `h_1`;
-// - a base case of a sequence (`L_0 := v`, `P_{0,0} := v`), which stores the
+// - a base case of a multi-index sequence (`P_{0,0} := v`), which stores the
 //   value in the definition of the sequence, in the scope where the sequence
-//   is declared (`sequenceDefinitionScope`, `sequence.ts`).
+//   is declared (`sequenceDefinitionScope`, `sequence.ts`). A single-index
+//   term in the loop (`L_0 := v`) is a name of the loop body: a sequence of
+//   an enclosing scope is not its base.
 //
 // With `for d in [3, 6] { if d == 3 { L_0 := Map(x => x + d, R) } }`, the
 // view read after the loop read the `d` of the last iteration (`7, 8`, and
@@ -52,23 +54,16 @@ describe('A LAZY VIEW ASSIGNED TO A SUBSCRIPTED NAME OUT OF A LOOP ITERATION', (
       expect(firstTwo(ce, 'h_1')).toEqual(['List', 4, 5]);
     });
 
-    test(`a base case of a sequence${suffix}`, () => {
+    // A sequence of an enclosing scope is not the base of a term assigned in
+    // the loop (CE-2640): `L_0` there is a name of the loop body, and the
+    // sequence `L` gets no base case.
+    test(`a term in a loop is not a base case of a sequence of the enclosing scope${suffix}`, () => {
       const ce = new ComputeEngine();
       ce._debugBindings = debug;
       ce.parse('L_n := L_{n-1}').evaluate();
       ce.box(assignInLoop(['Subscript', 'L', 0])).evaluate();
-      expect(firstTwo(ce, 'L_{0}')).toEqual(['List', 4, 5]);
-    });
-
-    test(`a base case of a sequence that has only a pending definition${suffix}`, () => {
-      // `L_0 := 1` makes a pending definition of `L` in the global scope,
-      // and no binding of `L`: the base case of the loop goes there too.
-      const ce = new ComputeEngine();
-      ce._debugBindings = debug;
-      ce.parse('L_0 := 1').evaluate();
-      ce.box(assignInLoop(['Subscript', 'L', 1])).evaluate();
-      ce.parse('L_n := L_{n-1}').evaluate();
-      expect(firstTwo(ce, 'L_{1}')).toEqual(['List', 4, 5]);
+      expect(ce.getSequenceStatus('L').status).toBe('pending');
+      expect(ce.getSequenceStatus('L').hasBase).toBe(false);
     });
 
     test(`a base case of a multi-index sequence${suffix}`, () => {

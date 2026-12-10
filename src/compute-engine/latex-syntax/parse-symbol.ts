@@ -458,7 +458,9 @@ export function absorbSubscripts(
         break;
       }
 
-      const sub = parseSymbolBody(parser);
+      const subStart = parser.index;
+      const body = parseSymbolBody(parser);
+      const sub = body ? body : (libraryFunctionText(parser, subStart) ?? body);
       // An empty braced subscript (`x_{}`) is meaningless decoration:
       // consume and drop it rather than folding it into the symbol name
       // (which would produce a spurious `x_` symbol).
@@ -562,10 +564,45 @@ export function absorbSubscripts(
   return id;
 }
 
+/**
+ * The text of a braced subscript that is only the command of a library
+ * function, with no argument: `max` for the `\max` of `v_{\max}`, which then
+ * reads as the name `v_max`, as `v_{\text{max}}` does. The subscript starts
+ * at `start`, after the `{`. Gives `null`, with the parser at `start`, for
+ * any other subscript.
+ */
+function libraryFunctionText(parser: Parser, start: number): string | null {
+  parser.index = start;
+  const command = parser.peek;
+  if (!/^\\[a-zA-Z]+$/.test(command)) return null;
+  parser.nextToken();
+  const alone = parser.peek === '<}>';
+  parser.index = start;
+  if (!alone) return null;
+  // The group is read as the subscript parser reads it: `{\max}` is `Max`.
+  parser.index = start - 1;
+  const expr = parser.parseGroup();
+  const isName =
+    typeof expr === 'string' &&
+    parser.index === start + 2 &&
+    parser.isLibraryFunction(expr);
+  // The caller reads the closing `}`.
+  parser.index = isName ? start + 1 : start;
+  return isName ? command.slice(1) : null;
+}
+
 /** Resolve exact joined names before asking a draft for the base's kind. */
 export function absorbSymbolSubscripts(parser: Parser, id: string): string {
   const info = parser.resolveSymbol(id);
   if (info?.subscriptEvaluate) return id;
+  // A function with a definition keeps its subscript, unless the joined name
+  // is declared: `f_3` is `Subscript(f, 3)`, which the canonical form reads
+  // as `f(3)` when `f` is a function of the current scope. A function of the
+  // library does not count (`N_0` is a name), and neither does a function
+  // that is only declared (`ce.declare('f', 'function')`): `f_n'` is the
+  // derivative of the function `f_n`.
+  if (info?.definedFunction === true && !parser.isLibraryFunction(id))
+    return absorbSubscripts(parser, id, true);
   const isCollection =
     info?.type.matches(INDEXED_COLLECTION_SHAPE_TYPE) ?? false;
   const prepare = (parser.options as { _prepareIndexedBase?: unknown })

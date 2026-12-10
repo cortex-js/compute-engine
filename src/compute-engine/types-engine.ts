@@ -1306,10 +1306,13 @@ export interface IComputeEngine {
 
   /** Resolve a symbol for the LaTeX parser in the current lexical scope.
    * @internal */
-  _resolveSymbolFromScope(
-    id: MathJsonSymbol
-  ):
-    | { type: BoxedType; subscriptEvaluate?: boolean; inferred?: boolean }
+  _resolveSymbolFromScope(id: MathJsonSymbol):
+    | {
+        type: BoxedType;
+        subscriptEvaluate?: boolean;
+        inferred?: boolean;
+        definedFunction?: boolean;
+      }
     | undefined;
 
   /** Whether a definition of `id` (a LaTeX assignment `\sin(x) \coloneq 5`, an

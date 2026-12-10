@@ -116,6 +116,39 @@
 
 ### Behavior Changes
 
+- **A subscripted name such as `x_1 := 5` or `m_e := 9.11 \times 10^{-31}`
+  now defines that name** (CE-2640). These assignments gave `Nothing` and
+  defined nothing, so `x_1 + 1` stayed `x_1 + 1`; `x_i := 3` threw an
+  exception (CE-2646). What `b_s := v` means now depends on the base `b` in
+  the scope of the assignment:
+  - When `b` is not a list, a function or a sequence of that scope (an
+    enclosing scope and the library do not count), `b_s` is a name: the
+    assignment gives its value, `x_1 + 1` gives `6`, `m_e := 5` leaves `m`
+    unchanged, and `N_0 := 100` defines `N_0`. When the subscript is a
+    symbol that the value uses, the assignment defines a function or a
+    sequence, as before: `f_n := 2n + 1`, `F_n := F_{n-1} + F_{n-2}`. The
+    constants `e` and `i` in the value do not count: `m_e := e^2` defines
+    `m_e`.
+  - A recurrence makes the names `F_0`, `F_1`, … of its scope its base
+    cases, so `F_0 := 0`, `F_1 := 1`, `F_n := F_{n-1} + F_{n-2}` gives
+    `F_{10} = 55`, in this order or with the recurrence first. A base case
+    assigned to a complete sequence now changes its terms.
+  - When `f` is a function of the scope that has a definition
+    (`f(x) := x^2`, not only `ce.declare('f', 'function')`), `f_3` reads
+    `f(3)` (it was the symbol `f_3`), also in `\sum_{n=1}^{3} f_n`, and
+    `f_3 := 7` is the new error `assignment-to-function-value`;
+    `f_n := 3n` still redefines `f`. A name `f_3` that is already declared
+    or assigned keeps its meaning, and `f_1(x) := 3x` still defines the
+    function `f_1`. In the same way, a name `m_1` assigned in a block wins
+    over a list or a sequence `m` of an enclosing scope.
+  - A function literal on the right follows the same rules:
+    `l_P := (P) \mapsto P^2` defines the function `l_P`, where it was the
+    error `ambiguous-assignment`.
+  - A subscript that makes no valid name, `T_{1/2} := 3`, is the new error
+    `invalid-subscripted-name`; write a text subscript, `T_{\text{half}}`.
+  - A library function command as a subscript is its text: `v_{\max}` is
+    the name `v_max`, as `v_{\text{max}}` is (it was `v_Max`).
+
 - **A field read on a tuple whose elements have no names is an
   `unknown-field` error** (CE-2638). `["Field", ["Tuple", 3, 4], "'x'"]`,
   in Epsil `let p = (3, 4); p.x`, gave the error `incompatible-type` with

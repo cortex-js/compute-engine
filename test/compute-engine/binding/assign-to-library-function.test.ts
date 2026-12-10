@@ -40,7 +40,7 @@ describe('an assignment to a library function is a parse error', () => {
     // An undeclared `x` is not a list, so `\\bar{x}` is its conjugate (CE-2512).
     ['a conjugate', '\\bar{x}\\coloneq 5', 'Conjugate'],
     ['a time derivative', '\\dot{x}\\coloneq 5', 'D'],
-    ["a derivative head", "f'(x)\\coloneq 5", 'Apply'],
+    ['a derivative head', "f'(x)\\coloneq 5", 'Apply'],
     // A library name in the source.
     ['a command', '\\sin(x)\\coloneq 5', 'Sin'],
     ['a lowercase operatorname', '\\operatorname{sin}(x)\\coloneq 5', 'Sin'],
@@ -53,12 +53,24 @@ describe('an assignment to a library function is a parse error', () => {
     ['a bare letter of three parameters', 'D(x, y, k)\\coloneq x', 'D'],
     ['a Greek letter', '\\Gamma(t)\\coloneq 5', 'Gamma'],
     // A symbol target with a value that is a function.
-    ['a symbol and a literal', '\\operatorname{First}\\coloneq x\\mapsto 5', 'First'],
+    [
+      'a symbol and a literal',
+      '\\operatorname{First}\\coloneq x\\mapsto 5',
+      'First',
+    ],
     ['a symbol and a function name', '\\operatorname{Add}\\coloneq g', 'Add'],
     ['a letter and a literal', 'N\\coloneq x\\mapsto x+1', 'N'],
-    ['a literal in parentheses', '\\operatorname{First}\\coloneq(x\\mapsto 5)', 'First'],
+    [
+      'a literal in parentheses',
+      '\\operatorname{First}\\coloneq(x\\mapsto 5)',
+      'First',
+    ],
     ['a literal in two pairs', 'N\\coloneq((x\\mapsto x+1))', 'N'],
-    ['a function name in parentheses', '\\operatorname{Add}\\coloneq(g)', 'Add'],
+    [
+      'a function name in parentheses',
+      '\\operatorname{Add}\\coloneq(g)',
+      'Add',
+    ],
     // Every statement form, in which a local is declared.
     ['first of a block', 'a+b\\coloneq 5; 1+2', 'Add'],
     ['last of a block', 'y\\coloneq 1; a+b\\coloneq 5', 'Add'],
@@ -69,20 +81,36 @@ describe('an assignment to a library function is a parse error', () => {
       '\\operatorname{First}\\coloneq x\\mapsto 5; 1',
       'First',
     ],
-    ['a row of a cases block', '\\begin{cases} a+b\\coloneq 5 \\\\ 2\\end{cases}', 'Add'],
+    [
+      'a row of a cases block',
+      '\\begin{cases} a+b\\coloneq 5 \\\\ 2\\end{cases}',
+      'Add',
+    ],
     ['the row of a cases', '\\begin{cases} a+b\\coloneq 5\\end{cases}', 'Add'],
     ['a let statement', '\\operatorname{let} \\sin(x)\\coloneq 5', 'Sin'],
     ['a let in a block', '\\operatorname{let} a+b\\coloneq 5; 1+2', 'Add'],
     ['a where item', 'x+1 \\text{ where } a+b\\coloneq 5', 'Add'],
-    ['a second where item', 'x+y \\text{ where } y\\coloneq 1, \\sin(z)\\coloneq 5', 'Sin'],
-    ['a let item of a where', 'x+1 \\text{ where } \\operatorname{let} a+b\\coloneq 5', 'Add'],
+    [
+      'a second where item',
+      'x+y \\text{ where } y\\coloneq 1, \\sin(z)\\coloneq 5',
+      'Sin',
+    ],
+    [
+      'a let item of a where',
+      'x+1 \\text{ where } \\operatorname{let} a+b\\coloneq 5',
+      'Add',
+    ],
     ['the body of a function', 'x\\mapsto(\\sin(y)\\coloneq 5)', 'Sin'],
     // A subscript on a library name: the definition of a function or of a
     // sequence with that name.
     ['a symbol subscript', 'N_n\\coloneq n+1', 'N'],
     ['a symbol subscript, spelled :=', 'N_n:=n+1', 'N'],
     ['a symbol subscript in braces', 'N_{n}\\coloneq n+1', 'N'],
-    ['a subscript on an operatorname', '\\operatorname{Add}_n\\coloneq n', 'Add'],
+    [
+      'a subscript on an operatorname',
+      '\\operatorname{Add}_n\\coloneq n',
+      'Add',
+    ],
     ['a subscript on a Greek letter', '\\Gamma_n\\coloneq n', 'Gamma'],
     ['a recurrence', 'N_n\\coloneq N_{n-1}+1', 'N'],
     ['a recurrence on another letter', 'D_n := n \\cdot D_{n-1}', 'D'],
@@ -91,14 +119,22 @@ describe('an assignment to a library function is a parse error', () => {
     ['a term of two indices with a symbol', 'N_{n,0}\\coloneq 1', 'N'],
     ['a function literal on a subscript', 'N_n\\coloneq x\\mapsto x', 'N'],
     ['a subscript in parentheses', '(N_n\\coloneq n+1)', 'N'],
-    ['a subscript, the row of a cases', '\\begin{cases} N_n\\coloneq n+1\\end{cases}', 'N'],
+    [
+      'a subscript, the row of a cases',
+      '\\begin{cases} N_n\\coloneq n+1\\end{cases}',
+      'N',
+    ],
     [
       'a subscript, a row with a condition',
       '\\begin{cases} N_n\\coloneq n+1 & x>0 \\\\ 0 & \\text{otherwise}\\end{cases}',
       'N',
     ],
     ['an offset index, first of a block', 'N_{n+1}\\coloneq 5; 2', 'N'],
-    ['an offset index, last of a block', 'y\\coloneq 1; N_{n+1}\\coloneq 5', 'N'],
+    [
+      'an offset index, last of a block',
+      'y\\coloneq 1; N_{n+1}\\coloneq 5',
+      'N',
+    ],
   ])('%s', (_name, latex, head) => {
     const ce = tableEngine;
     ce.pushScope();
@@ -184,7 +220,11 @@ describe('an assignment to a library function is a parse error', () => {
 
   test('a function extended from the library is still refused', () => {
     const ce = new ComputeEngine();
-    ce.declare('Add', { description: 'the sum' } as any, { extend: true } as any);
+    ce.declare(
+      'Add',
+      { description: 'the sum' } as any,
+      { extend: true } as any
+    );
     const expr = ce.parse('a+b\\coloneq 5');
     expect(expr.isValid).toBe(false);
     expect(JSON.stringify(expr.json)).toContain(CODE);
@@ -312,21 +352,28 @@ describe('a subscript on a library name', () => {
   });
 
   test.each([
-    ['an integer', 'N_0\\coloneq 1', ['Subscript', 'N', 0]],
-    ['an integer in braces', 'N_{0}\\coloneq 1', ['Subscript', 'N', 0]],
-    ['an integer of two digits', 'N_{10}\\coloneq 1', ['Subscript', 'N', 10]],
+    ['an integer', 'N_0\\coloneq 1', ['Subscript', 'N', 0], 1],
+    ['an integer in braces', 'N_{0}\\coloneq 1', ['Subscript', 'N', 0], 1],
+    [
+      'an integer of two digits',
+      'N_{10}\\coloneq 1',
+      ['Subscript', 'N', 10],
+      1,
+    ],
     [
       'two integers',
       'N_{0,0}\\coloneq 1',
       ['Subscript', 'N', ['Delimiter', ['Sequence', 0, 0], "','"]],
+      'Nothing',
     ],
-  ])('a term with %s as its index is valid', (_name, latex, target) => {
-    // A term alone gives `N` no definition, so the function stays.
+  ])('a term with %s as its index is valid', (_name, latex, target, value) => {
+    // A term alone gives `N` no definition, so the function stays. A library
+    // name is not a base (CE-2640): `N_0 := 1` defines the name `N_0`.
     const ce = new ComputeEngine();
     const expr = ce.parse(latex);
     expect(expr.isValid).toBe(true);
     expect(expr.json).toEqual(['Assign', target, 1]);
-    expect(expr.evaluate().json).toBe('Nothing');
+    expect(expr.evaluate().json).toBe(value);
     expectLibraryUnchanged(ce);
   });
 
@@ -346,14 +393,20 @@ describe('a subscript on a library name', () => {
     ['the first statement, in braces', 'N_{n}\\coloneq 5; N_{n}+1'],
     ['the first statement, a space before ;', 'N_n\\coloneq 5 ; N_n+1'],
     ['a later statement of a block', 'x\\coloneq 1; N_n\\coloneq 5; N_n+x'],
-    ['the first row of a cases block', '\\begin{cases}N_n\\coloneq 5\\\\ N_n+1\\end{cases}'],
+    [
+      'the first row of a cases block',
+      '\\begin{cases}N_n\\coloneq 5\\\\ N_n+1\\end{cases}',
+    ],
     [
       'a middle row of a cases block',
       '\\begin{cases}x\\coloneq 1\\\\N_n\\coloneq 5\\\\ N_n+x\\end{cases}',
     ],
     ['a where item', 'N_n+1 \\text{ where } N_n\\coloneq 5'],
     ['a let statement', '\\text{let } N_n\\coloneq 5; N_n+1'],
-    ['an operatorname', '\\operatorname{Add}_n\\coloneq 5; \\operatorname{Add}_n+1'],
+    [
+      'an operatorname',
+      '\\operatorname{Add}_n\\coloneq 5; \\operatorname{Add}_n+1',
+    ],
   ])('%s declares the local `N_n`', (_name, latex) => {
     const ce = new ComputeEngine();
     const expr = ce.parse(latex);
@@ -444,7 +497,10 @@ describe('a subscript on a library name', () => {
 
   test('a symbol subscript after a space is the error', () => {
     const ce = new ComputeEngine();
-    for (const latex of ['N _n\\coloneq n+1', 'N _{\\mathrm{max}}\\coloneq 5']) {
+    for (const latex of [
+      'N _n\\coloneq n+1',
+      'N _{\\mathrm{max}}\\coloneq 5',
+    ]) {
       const expr = ce.parse(latex);
       expect(expr.isValid).toBe(false);
       expect(JSON.stringify(expr.json)).toContain(CODE);

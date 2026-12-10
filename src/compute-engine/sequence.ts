@@ -99,6 +99,8 @@ interface SequenceMetadata {
     | Record<string, { min?: number; max?: number }>;
   /** Constraint expression for multi-index sequences */
   constraints?: Expression;
+  /** The definition that made the sequence (`setBaseCaseOfSequence()`) */
+  definition: SequenceDefinition;
 }
 
 /**
@@ -445,6 +447,7 @@ export function createSequenceHandler(
     declined,
     domain,
     constraints: constraintsExpr ?? undefined,
+    definition: def,
   };
 
   // Register sequence for introspection (SUB-7)
@@ -1579,12 +1582,22 @@ function visiblePending(
   return pendingSequences.get(ce)?.get(pendingScopeOf(ce, name))?.get(name);
 }
 
-function getOrCreatePending(ce: ComputeEngine, name: string): PendingSequence {
+/**
+ * The pending definition of `name` visible from the current scope, made when
+ * there is none. With `local`, the pending definition belongs to the current
+ * scope, even when an enclosing scope binds `name`: the definition makes a
+ * new `name` (`addSequenceRecurrence()`).
+ */
+function getOrCreatePending(
+  ce: ComputeEngine,
+  name: string,
+  local = false
+): PendingSequence {
   if (!pendingSequences.has(ce)) {
     pendingSequences.set(ce, new Map());
   }
   const map = pendingSequences.get(ce)!;
-  const scope = pendingScopeOf(ce, name);
+  const scope = local ? ce.context.lexicalScope : pendingScopeOf(ce, name);
   let byName = map.get(scope);
   if (byName === undefined) {
     byName = new Map();
@@ -1659,8 +1672,13 @@ export function _discardPendingSequencesOfScope(
  * definition for a library name declares a new binding that shadows the
  * library definition, so a library constant does not block it.
  */
-function assertNotConstant(ce: ComputeEngine, name: string): void {
-  const def = pendingScopeOf(ce, name).bindings.get(name);
+function assertNotConstant(
+  ce: ComputeEngine,
+  name: string,
+  local = false
+): void {
+  const scope = local ? ce.context.lexicalScope : pendingScopeOf(ce, name);
+  const def = scope.bindings.get(name);
   if (def !== undefined && isValueDef(def) && def.value.isConstant)
     throw new ConstantAssignmentError(name);
 }
@@ -1676,9 +1694,45 @@ export function addSequenceBaseCase(
   value: Expression
 ): void {
   assertNotConstant(ce, name);
+  if (setBaseCaseOfSequence(ce, name, index, value)) return;
   const pending = getOrCreatePending(ce, name);
   pending.base.set(index, value);
   tryFinalizeSequence(ce, name);
+}
+
+/**
+ * Set the base case `index` of the complete single-index sequence that the
+ * current scope binds to `name`, and give true. The sequence is made again
+ * with the new base case, so the terms computed before are not kept:
+ * `F_n := F_{n-1} + F_{n-2}`, `F_0 := 0`, then `F_1 := 1` gives the
+ * Fibonacci sequence. Gives false when the current scope binds no such
+ * sequence.
+ */
+function setBaseCaseOfSequence(
+  ce: ComputeEngine,
+  name: string,
+  index: number,
+  value: Expression
+): boolean {
+  const binding = ce.context.lexicalScope.bindings.get(name);
+  if (binding === undefined || !isValueDef(binding)) return false;
+  const handler = binding.value.subscriptEvaluate;
+  const sequence =
+    handler === undefined ? undefined : sequenceOfHandler.get(handler);
+  if (sequence === undefined || sequence.isMultiIndex) return false;
+  const def: SequenceDefinition = {
+    ...sequence.definition,
+    base: { ...sequence.definition.base, [index]: value },
+  };
+  updateDef(ce, name, binding, {
+    subscriptEvaluate: createSequenceHandler(ce, name, def),
+  });
+  ce._noteStateEvent({
+    kind: 'redefine',
+    callableBefore: true,
+    callableAfter: true,
+  });
+  return true;
 }
 
 /**
@@ -1713,13 +1767,69 @@ export function addSequenceRecurrence(
   ce: ComputeEngine,
   name: string,
   variable: string,
-  expr: Expression
+  expr: Expression,
+  local = false
 ): void {
-  assertNotConstant(ce, name);
-  const pending = getOrCreatePending(ce, name);
+  assertNotConstant(ce, name, local);
+  const pending = getOrCreatePending(ce, name, local);
   // Convert to LaTeX for deferred parsing
   pending.recurrence = { variable, latex: serializeLatex(expr.json) };
-  tryFinalizeSequence(ce, name);
+  const adopted = baseCaseNames(ce, name, pending);
+  for (const [index, value] of adopted)
+    if (!pending.base.has(index)) pending.base.set(index, value);
+  if (!tryFinalizeSequence(ce, name, pending)) return;
+  // The names are now terms of the sequence: `F_0` reads the sequence, and
+  // `F_0 := 5` sets its base case.
+  for (const [index] of adopted) {
+    try {
+      ce._inScope(pending.scope, () => ce.undeclare(`${name}_${index}`));
+    } catch {
+      // A name that cannot be removed keeps its value, which is the value
+      // of the base case.
+    }
+  }
+}
+
+/**
+ * The names `name_0`, `name_1`, … that hold a value in the scope of the
+ * pending definition `pending`, by index. A recurrence makes them its base
+ * cases: `F_0 := 0` and `F_1 := 1` define the names `F_0` and `F_1` while `F`
+ * is not a sequence, and `F_n := F_{n-1} + F_{n-2}` then defines the
+ * sequence with these base cases.
+ */
+function baseCaseNames(
+  ce: ComputeEngine,
+  name: string,
+  pending: PendingSequence
+): Map<number, Expression> {
+  const result = new Map<number, Expression>();
+  if (pending.isMultiIndex) return result;
+  const prefix = `${name}_`;
+  for (const [key, def] of pending.scope.bindings) {
+    if (!key.startsWith(prefix)) continue;
+    const digits = key.slice(prefix.length);
+    // The digits of a name that a subscript makes: no leading zero.
+    if (!/^(0|[1-9][0-9]*)$/.test(digits)) continue;
+    if (!isValueDef(def)) continue;
+    const value = def.value.value;
+    if (value !== undefined) result.set(Number(digits), value);
+  }
+  return result;
+}
+
+/**
+ * True when the current scope has a pending recurrence for the sequence
+ * `name` (`F_n := F_{n-1} + F_{n-2}` before any base case): `F_0 := 0` there
+ * is then a base case of that sequence, not the name `F_0`.
+ * @internal
+ */
+export function _hasPendingRecurrence(
+  ce: ComputeEngine,
+  name: string,
+  scope: Scope = ce.context.lexicalScope
+): boolean {
+  const pending = pendingSequences.get(ce)?.get(scope)?.get(name);
+  return pending?.recurrence !== undefined && !pending.isMultiIndex;
 }
 
 /**
@@ -1744,12 +1854,15 @@ export function addMultiIndexRecurrence(
 /**
  * Try to finalize a sequence definition.
  * A sequence is finalized when both base case(s) and recurrence are present.
+ * Gives true when the sequence is declared.
  */
-function tryFinalizeSequence(ce: ComputeEngine, name: string): void {
-  const pending = getOrCreatePending(ce, name);
-
+function tryFinalizeSequence(
+  ce: ComputeEngine,
+  name: string,
+  pending: PendingSequence = getOrCreatePending(ce, name)
+): boolean {
   // Need both base case(s) and recurrence to finalize
-  if (pending.base.size === 0 || !pending.recurrence) return;
+  if (pending.base.size === 0 || !pending.recurrence) return false;
 
   // Convert to SequenceDefinition format
   const base: Record<number | string, Expression> = {};
@@ -1819,6 +1932,7 @@ function tryFinalizeSequence(ce: ComputeEngine, name: string): void {
 
   // Clear pending
   deletePending(ce, scope, name);
+  return true;
 }
 
 /**

@@ -5047,21 +5047,32 @@ export class ComputeEngine implements IComputeEngine {
    * an `unknown` type still resolves.
    */
   /** @internal */
-  _resolveSymbolFromScope(
-    id: MathJsonSymbol
-  ):
-    | { type: BoxedType; subscriptEvaluate?: boolean; inferred?: boolean }
+  _resolveSymbolFromScope(id: MathJsonSymbol):
+    | {
+        type: BoxedType;
+        subscriptEvaluate?: boolean;
+        inferred?: boolean;
+        definedFunction?: boolean;
+      }
     | undefined {
     return this._scopeResolution(this.lookupDefinition(id));
   }
 
-  private _scopeResolution(
-    def: BoxedDefinition | undefined
-  ):
-    | { type: BoxedType; subscriptEvaluate?: boolean; inferred?: boolean }
+  private _scopeResolution(def: BoxedDefinition | undefined):
+    | {
+        type: BoxedType;
+        subscriptEvaluate?: boolean;
+        inferred?: boolean;
+        definedFunction?: boolean;
+      }
     | undefined {
     if (!def) return undefined;
-    if (isOperatorDef(def)) return { type: def.operator.signature };
+    // A function with a definition: a subscript on it is an argument
+    // (`f_3` is `f(3)`, `absorbSymbolSubscripts()`). A function literal held
+    // by a value definition counts too, as in `subscriptBaseKind()`
+    // (`library/core.ts`).
+    if (isOperatorDef(def))
+      return { type: def.operator.signature, definedFunction: true };
     // A macro is not a function for the parser (`macro.ts`): its body has a
     // type only where it is boxed, and the answer `any`, which is neither
     // `unknown` nor a function, makes `A(x+1)` a product.
@@ -5071,6 +5082,9 @@ export class ComputeEngine implements IComputeEngine {
         type: def.value.type,
         subscriptEvaluate: !!def.value.subscriptEvaluate,
         inferred: isInferredDefinition(def),
+        ...(def.value.value?.operator === 'Function'
+          ? { definedFunction: true }
+          : {}),
       };
     // A definition of neither kind is still a declaration.
     return { type: BoxedType.unknown };
