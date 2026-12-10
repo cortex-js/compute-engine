@@ -33,52 +33,129 @@ export function multivariateGCD(
 ): Expression | null {
   const A0 = mpolyFromBoxed(ce, a, vars);
   const B0 = mpolyFromBoxed(ce, b, vars);
-  if (!A0 || !B0 || A0.isZero() || B0.isZero()) return null;
-  budget = MAX_OPS; // bound total work so a hard input can't churn (→ null)
+  if (!A0 || !B0) return null;
+  const g = mpolyGCD(A0, B0);
+  return g === null ? null : mpolyToBoxed(ce, g);
+}
 
-  // Work with integer-primitive parts; the integer content GCD is folded back.
-  const cA = A0.contentInteger();
-  const cB = B0.contentInteger();
-  const intContent = igcd(cA, cB);
-  const A = A0.divExactInteger(cA);
-  const B = B0.divExactInteger(cB);
+/**
+ * The GCD of two nonzero polynomials over the same `vars`, as
+ * {@link multivariateGCD} computes it: primitive (its integer content is 1)
+ * and with a positive lexicographic leading coefficient. `null` when either
+ * is zero, or when the work budget or the primes run out: never a
+ * polynomial that does not divide both.
+ *
+ * Without `work`, the call has its own work budget. With it, the call
+ * spends from `work.remaining` and leaves there what is left, so that a
+ * caller that makes several calls bounds their total work.
+ */
+export function mpolyGCD(
+  A: MPoly,
+  B: MPoly,
+  work?: { remaining: number }
+): MPoly | null {
+  if (A.isZero() || B.isZero()) return null;
+  // Bound total work so that a hard input can't churn (→ null)
+  budget = work ? work.remaining : MAX_OPS;
+  try {
+    return gcdOverIntegers(A, B);
+  } catch {
+    return null; // the work budget ran out
+  } finally {
+    if (work) work.remaining = Math.max(budget, 0);
+  }
+}
 
-  // Integer content of the main-variable leading coefficients. Brown normalizes
-  // each interpolation image so its leading coefficient in x0 equals Γ (the gcd
-  // of the leading coefficients); over the field that gcd is monic and drops any
-  // constant integer factor (e.g. gcd(2,2) → 1), so we restore it here. For a
-  // unit-content leading coefficient this is 1 (no effect).
-  const lcContent = igcd(
-    leadingCoeffInMainVar(A).contentInteger(),
-    leadingCoeffInMainVar(B).contentInteger()
-  );
+/**
+ * The primitive GCD of the nonzero `A` and `B` over ℤ[vars], with a positive
+ * lexicographic leading coefficient. It is the product of the GCD of their
+ * contents in x0 (`vars[0]`), computed over the other variables by
+ * recursion, and the GCD of their primitive parts in x0, computed by
+ * `primitiveGCD()`.
+ */
+function gcdOverIntegers(A: MPoly, B: MPoly): MPoly | null {
+  const vars = A.vars;
+  if (vars.length === 0) return MPoly.constant(vars, 1n);
+  const contentA = contentInMainVar(A);
+  const contentB = contentInMainVar(B);
+  if (contentA === null || contentB === null) return null;
+  const content = gcdOverIntegers(contentA, contentB);
+  if (content === null) return null;
+  const ppA = MPoly.tryDivide(A, liftToVars(contentA, 0, vars));
+  const ppB = MPoly.tryDivide(B, liftToVars(contentB, 0, vars));
+  if (ppA === null || ppB === null) return null;
+  // A primitive part of degree 0 in x0 is an integer.
+  const g =
+    ppA.degreeIn(0) === 0 || ppB.degreeIn(0) === 0
+      ? MPoly.constant(vars, 1n)
+      : primitiveGCD(ppA, ppB);
+  if (g === null) return null;
+  return liftToVars(content, 0, vars).mul(g).primitivePartInteger();
+}
+
+/**
+ * The content of the nonzero `P` in x0 (`vars[0]`): the primitive GCD of
+ * its coefficients in x0, as a polynomial over `vars[1..]`.
+ */
+function contentInMainVar(P: MPoly): MPoly | null {
+  let g: MPoly | null = null;
+  for (const coefficient of P.coeffsInVar(0)) {
+    if (coefficient.isZero()) continue;
+    g =
+      g === null
+        ? coefficient.primitivePartInteger()
+        : gcdOverIntegers(g, coefficient);
+    if (g === null || g.asConstant() !== undefined) return g;
+  }
+  return g;
+}
+
+/**
+ * The primitive GCD of `A0` and `B0`, which have the content 1 in x0
+ * (`vars[0]`) and a positive degree in it, by Brown's algorithm modulo a
+ * prime.
+ *
+ * Brown's interpolation gives the GCD scaled so that its leading
+ * coefficient in x0 is Γ, the GCD over ℤ of the leading coefficients of
+ * `A0` and `B0` in x0, which the leading coefficient of the GCD divides. Γ
+ * is computed over ℤ, so the image is the image of a polynomial over ℤ, and
+ * its symmetric representative is that polynomial when the prime is larger
+ * than twice its coefficients. Its primitive part in x0 over ℤ is the GCD.
+ */
+function primitiveGCD(A0: MPoly, B0: MPoly): MPoly | null {
+  const vars = A0.vars;
+  const A = A0.primitivePartInteger();
+  const B = B0.primitivePartInteger();
+  const lcA = leadingCoeffInMainVar(A);
+  const lcB = leadingCoeffInMainVar(B);
+  const lcGcd = gcdOverIntegers(lcA, lcB);
+  if (lcGcd === null) return null;
+  // `gcdOverIntegers()` drops the integer content: restore it.
+  const Γ = lcGcd.scaleInt(igcd(lcA.contentInteger(), lcB.contentInteger()));
 
   for (const p of PRIMES) {
-    // The prime must not collapse the leading coefficients (degree must be
-    // preserved). Cheap check: leading integer coefficients survive mod p.
-    if (A.maxNorm() % p === 0n || B.maxNorm() % p === 0n) continue;
+    // The prime must not lower the degree in x0 of an operand.
+    const Γp = Γ.modP(p);
+    if (Γp.isZero() || lcA.modP(p).isZero() || lcB.modP(p).isZero()) continue;
 
-    let g: MPoly | null;
+    let H: MPoly | null;
     try {
-      g = mgcdModP(A.modP(p), B.modP(p), vars, p, lcContent);
-    } catch {
-      g = null;
+      H = mgcdScaledModP(A.modP(p), B.modP(p), vars, p, Γp);
+    } catch (e) {
+      if (budget < 0) throw e;
+      H = null;
     }
-    if (!g || g.isZero()) continue;
+    if (H === null || H.isZero()) continue;
 
-    // Lift: primitive part over ℤ (symmetric representatives already in range).
-    const G = g.primitivePartInteger();
+    const content = contentInMainVar(H);
+    if (content === null) continue;
+    const quotient = MPoly.tryDivide(H, liftToVars(content, 0, vars));
+    if (quotient === null) continue;
+    const G = quotient.primitivePartInteger();
 
     // Verify: G must divide both inputs exactly over ℤ.
-    if (MPoly.tryDivide(A, G) === null || MPoly.tryDivide(B, G) === null)
-      continue;
-
-    // Fold the integer content back in (so gcd(2x+2y, 4x) keeps the 2).
-    const result = G.scaleInt(intContent).primitivePartInteger();
-    const finalG = intContent === 1n ? G : result;
-    if (MPoly.tryDivide(A0, finalG) && MPoly.tryDivide(B0, finalG))
-      return mpolyToBoxed(ce, finalG);
-    return mpolyToBoxed(ce, G);
+    if (MPoly.tryDivide(A, G) !== null && MPoly.tryDivide(B, G) !== null)
+      return G;
   }
   return null;
 }
@@ -97,7 +174,8 @@ const PRIMES: bigint[] = [
 
 // Total-work budget: Brown's recursion is decremented per multiply; exceeding
 // the budget throws, the driver catches it and returns null (a safe defer).
-const MAX_OPS = 4_000_000;
+// It is the budget of one call of `mpolyGCD()` without `work`.
+export const MAX_OPS = 4_000_000;
 let budget = MAX_OPS;
 function spend(n: number): void {
   budget -= n;
@@ -135,18 +213,10 @@ function leadingCoeffInMainVar(P: MPoly): MPoly {
 }
 
 /**
- * GCD of A, B in ℤ_p[vars]; both nonzero, reduced mod p. Returns a poly mod p.
- * `lcContent` is the integer content of the main-variable leading coefficients
- * (1 except at the top level — see {@link multivariateGCD}); it scales Γ to
- * recover a constant integer factor the field-monic gcd would otherwise drop.
+ * GCD of A, B in ℤ_p[vars]; both nonzero, reduced mod p. Returns a poly mod
+ * p, defined up to a nonzero factor of ℤ_p.
  */
-function mgcdModP(
-  A: MPoly,
-  B: MPoly,
-  vars: string[],
-  p: bigint,
-  lcContent = 1n
-): MPoly | null {
+function mgcdModP(A: MPoly, B: MPoly, vars: string[], p: bigint): MPoly | null {
   spend(A.nbTerms + B.nbTerms + 1);
   if (vars.length === 0) return MPoly.constant([], 1n); // both nonzero constants
   if (vars.length === 1) return univariateGcdModP(A, B, p);
@@ -166,29 +236,37 @@ function mgcdModP(
   const ppB = divCoeffsByModP(B, cB, p);
   if (!ppA || !ppB) return null;
 
-  const ppG = brownPrimitiveModP(ppA, ppB, vars, p, lcContent);
-  if (!ppG) return null;
+  // A primitive part of degree 0 in x0 is a constant.
+  let ppG: MPoly | null = MPoly.constant(vars, 1n);
+  if (ppA.degreeIn(0) > 0 && ppB.degreeIn(0) > 0) {
+    // Brown's interpolation gives the GCD times a factor over vars[1..]
+    // (its leading coefficient in x0 is Γ): remove that factor.
+    const H = brownPrimitiveModP(ppA, ppB, vars, p);
+    ppG = H && primitivePartModP(H, vars, p);
+    if (!ppG) return null;
+  }
 
   // gcd = contentGcd · primitivePartGcd
   return mulModP(liftToVars(cG, 0, vars), ppG, p).modP(p);
 }
 
-/** GCD of two primitive-in-x0 polynomials via evaluation/interpolation in the last var. */
+/**
+ * GCD of two primitive-in-x0 polynomials via evaluation/interpolation in the
+ * last var, scaled so that its leading coefficient in x0 is the GCD of
+ * theirs.
+ */
 function brownPrimitiveModP(
   A: MPoly,
   B: MPoly,
   vars: string[],
-  p: bigint,
-  lcContent: bigint
+  p: bigint
 ): MPoly | null {
   const rest = vars.slice(1);
   // Γ = gcd of leading coefficients in x0 — fixes the interpolation lc problem.
-  // Scaled by the integer content (`lcContent`) the field-monic gcd drops.
   const lcA = A.coeffsInVar(0).at(-1)!;
   const lcB = B.coeffsInVar(0).at(-1)!;
-  const ΓPoly = mgcdModP(lcA, lcB, rest, p);
-  if (!ΓPoly) return null;
-  const Γ = lcContent === 1n ? ΓPoly : scaleByScalarModP(ΓPoly, lcContent, p);
+  const Γ = mgcdModP(lcA, lcB, rest, p);
+  if (!Γ) return null;
   return mgcdScaledModP(A, B, vars, p, Γ);
 }
 
@@ -291,11 +369,15 @@ function dividesBothModP(
   p: bigint
 ): boolean {
   if (H.isZero()) return false;
-  const content = foldGcdModP(H.coeffsInVar(0), vars.slice(1), p);
-  if (!content) return false;
-  const pp = divCoeffsByModP(H, content, p);
+  const pp = primitivePartModP(H, vars, p);
   if (!pp) return false;
   return divExactModP(A, pp, p) !== null && divExactModP(B, pp, p) !== null;
+}
+
+/** The primitive part of the nonzero `H` in x0 (`vars[0]`) over ℤ_p. */
+function primitivePartModP(H: MPoly, vars: string[], p: bigint): MPoly | null {
+  const content = foldGcdModP(H.coeffsInVar(0), vars.slice(1), p);
+  return content && divCoeffsByModP(H, content, p);
 }
 
 /** Fold a list of polynomials (over `vars`) into their GCD mod p. */

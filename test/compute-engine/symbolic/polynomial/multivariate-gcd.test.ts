@@ -81,6 +81,19 @@ describe("Brown's modular multivariate GCD", () => {
     ['(3x y^2+2x+6)x^2', 'x^3(x+3)', ['x', 'y'], 'x^2'],
     ['(3x y^2+2x+6)x^2(x+3)^2', '3x^3(x+3)^3', ['x', 'y'], 'x^2(x+3)^2'],
     ['(3x y^2+2x+6)x^2(x+3)^2', '3x^3(x+3)^3', ['y', 'x'], 'x^2(x+3)^2'],
+    // CE-2054: the leading coefficient in x of the GCD (1) is a proper
+    // divisor of the GCD of the leading coefficients (y), so the
+    // interpolated image is y·(x + y) and its primitive part is the GCD.
+    ['(x+y)^2(x y+1)', '(x+y)(x y+3)', ['x', 'y'], 'x+y'],
+    ['(x+y)^2(x y+1)', '3x^2 y+y^3+4x y^2+2x+2y', ['x', 'y'], 'x+y'],
+    // CE-2054: the GCD is a content in x, whose leading coefficient is not 1
+    ['(2y+1)(x+1)', '(2y+1)(x+2)', ['x', 'y'], '2y+1'],
+    [
+      '(2y+1)(3z-1)(x+y)',
+      '(2y+1)(3z-1)(x-y z)',
+      ['x', 'y', 'z'],
+      '(2y+1)(3z-1)',
+    ],
   ])('gcd(%s, %s)', (a, b, vars, want) => {
     const g = gcd(a, b, vars as string[]);
     expect(g).not.toBeNull();

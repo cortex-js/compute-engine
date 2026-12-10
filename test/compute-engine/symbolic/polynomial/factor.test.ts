@@ -338,6 +338,47 @@ describe('Full factorization: monomial content and pre-factored products', () =>
   });
 });
 
+// CE-2054: an expanded polynomial in several unknowns is split into its
+// content in each unknown and its square-free factors. A square-free factor
+// in several unknowns is not split further.
+describe('Square-free factoring in several unknowns', () => {
+  const expanded = (s: string) => ce.box(['Expand', parse(s)]).evaluate();
+  const factorOf = (s: string, variable?: string) =>
+    ce
+      .box(
+        variable ? ['Factor', expanded(s), variable] : ['Factor', expanded(s)]
+      )
+      .evaluate();
+
+  test.each([
+    ['(xy+1)(x+2)', '(x+2)(xy+1)'],
+    ['(2x^2+y)(x^3+y)^2(1+x)', '(x+1)(2x^2+y)(x^3+y)^2'],
+    ['(x+y)^2(xy+1)', '(xy+1)(x+y)^2'],
+    ['(x^2-y^2)^2(xy+1)', '(xy+1)(x+y)^2(x-y)^2'],
+    ['(xyz+1)^2(x+z)(y-1)', '(x+z)(y-1)(xyz+1)^2'],
+    ['-(xy+1)^2(y+3)', '-(y+3)(xy+1)^2'],
+    ['(\\frac12 xy+\\frac13)(x+2)', '\\frac16(x+2)(3xy+2)'],
+  ])('Factor(Expand(%s)) → %s', (input, expected) => {
+    const f = factorOf(input);
+    expect(f.isSame(parse(expected))).toBe(true);
+    expect(ce.box(['Expand', f]).evaluate().isSame(expanded(input))).toBe(
+      true
+    );
+  });
+
+  test('with a variable: Factor(Expand((xy+1)(x+2)), x) → (x+2)(xy+1)', () => {
+    expect(factorOf('(xy+1)(x+2)', 'x').isSame(parse('(x+2)(xy+1)'))).toBe(
+      true
+    );
+  });
+
+  test('a square-free factor in two unknowns stays expanded', () => {
+    // (x + y + 1)(x + y + 2): square-free, and its content in x and in y is 1
+    const input = expanded('(x+y+1)(x+y+2)');
+    expect(ce.box(['Factor', input]).evaluate().isSame(input)).toBe(true);
+  });
+});
+
 describe('Issue #309: infer variable when none specified', () => {
   // `Factor(x^2 + 5x + 6)` with no variable argument should still factor
   // the univariate polynomial by inferring the single unknown, instead of

@@ -126,6 +126,18 @@
 
 ### Behavior Changes
 
+- **`Factor` splits a polynomial in several unknowns into its square-free
+  factors** (CE-2054). The polynomial is split into the factors common to
+  its coefficients in each unknown and into its repeated factors, and each
+  factor in one unknown is then factored completely.
+  `Factor(x^2 y + 2 x y + x + 2)` gave the input; it now gives
+  `(x + 2)(x y + 1)`. `Factor` of the expanded form of
+  `(2x^2 + y)(x^3 + y)^2(1 + x)` now gives that product. A factor in two or
+  more unknowns that occurs once is not split further, except by the
+  structural methods (a difference of squares):
+  `x^2 + 2xy + y^2 + 3x + 3y + 2`, which is `(x + y + 1)(x + y + 2)`, stays
+  as it is.
+
 - **A subscripted name such as `x_1 := 5` or `m_e := 9.11 \times 10^{-31}`
   now defines that name** (CE-2640). These assignments gave `Nothing` and
   defined nothing, so `x_1 + 1` stayed `x_1 + 1`; `x_i := 3` threw an
@@ -353,6 +365,12 @@
   throws an `Error`; a limit of `Infinity` is accepted in each mode.
 
 ### Resolved Issues
+
+- **`GCD` and `PolynomialGCD` find more common factors of polynomials in
+  several unknowns** (CE-2054). `PolynomialGCD` of the expanded forms of
+  `(x + y)^2(x y + 1)` and `(x + y)(x y + 3)` gave `1`; it now gives
+  `x + y`. `GCD` of the expanded forms of `(2y + 1)(x + 1)` and
+  `(2y + 1)(x + 2)` stayed unevaluated; it now gives `2y + 1`.
 
 - **A recurrence with a shifted index on the left, such as
   `x_{n+1} := 2 x_n`, defines the sequence** (CE-2658). The left side

@@ -26,6 +26,11 @@ import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
 import { factorRationalExpression } from '../polynomial/boxed-factor.js';
 import { isMergeable } from './effects-of.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  mpolyAndDenominatorFromExpanded,
+  mpolyToBoxed,
+} from './multivariate-poly.js';
+import { squareFreeFactorization } from './multivariate-square-free.js';
 
 function hasNonTrivialRadical(value: unknown): boolean {
   return (
@@ -737,12 +742,15 @@ export function factorPolynomial(
 /**
  * The body of `factorPolynomial()`. When `useRationalRoots` is `false`, the
  * rational-root step is skipped: `factorByRationalRoots()` uses this for a
- * quotient that it knows has no rational root left.
+ * quotient that it knows has no rational root left. When `useSquareFree` is
+ * `false`, the square-free step is skipped: `factorBySquareFree()` uses this
+ * for a factor that it knows is square-free.
  */
 function factorPolynomialWith(
   expr: Expression,
   variable: string | undefined,
-  useRationalRoots: boolean
+  useRationalRoots: boolean,
+  useSquareFree = true
 ): Expression {
   // If no variable was specified, try to infer it. Most factoring
   // strategies (content extraction, quadratic, rational roots) require a
@@ -820,8 +828,50 @@ function factorPolynomialWith(
     }
   }
 
+  if (useSquareFree) {
+    const squareFree = factorBySquareFree(expr);
+    if (squareFree !== null) return squareFree;
+  }
+
   // Fall back to existing factor function (GCD-based)
   return factor(expr);
+}
+
+/**
+ * Factor a sum that is a polynomial with rational coefficients in two or
+ * more unknowns by its square-free factorization
+ * (`squareFreeFactorization()`), then factor each square-free factor with
+ * `factorPolynomial()`: x²y + 2xy + x + 2 → (x + 2)(xy + 1). A factor in one
+ * unknown is then factored fully, and a factor in several unknowns only by
+ * the structural steps of `factorPolynomial()` (a difference of squares).
+ * `null` when `expr` is not such a polynomial or is square-free with a
+ * content of 1 in each unknown. Each factor is factored without this step,
+ * because it is square-free and its content in each unknown is 1.
+ */
+function factorBySquareFree(expr: Expression): Expression | null {
+  if (!isFunction(expr, 'Add')) return null;
+  const vars = [...expr.unknowns].sort();
+  if (vars.length < 2) return null;
+  const read = mpolyAndDenominatorFromExpanded(expand(expr), vars);
+  if (read === null) return null;
+  const result = squareFreeFactorization(read.poly);
+  if (result === null) return null;
+  if (result.factors.length === 1 && result.factors[0][1] === 1) return null;
+
+  const ce = expr.engine;
+  const factors: Expression[] = [ce.number([result.unit, read.denominator])];
+  for (const [f, k] of result.factors) {
+    const factored = factorPolynomialWith(
+      mpolyToBoxed(ce, f),
+      undefined,
+      true,
+      false
+    );
+    const parts = isFunction(factored, 'Multiply') ? factored.ops : [factored];
+    for (const part of parts)
+      factors.push(k === 1 ? part : ce.function('Power', [part, ce.number(k)]));
+  }
+  return mergeEqualFactors(ce, factors);
 }
 
 /**

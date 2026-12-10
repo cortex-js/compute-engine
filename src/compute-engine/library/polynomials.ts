@@ -353,6 +353,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       description:
         'Factor a polynomial expression into a product of irreducible factors. ' +
         'Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. ' +
+        'A rational polynomial in several unknowns is split into its content in each unknown and its square-free factors, and a factor in one unknown is factored completely: x^2y + 2xy + x + 2 gives (x + 2)(xy + 1). A factor in several unknowns that occurs once is not split further, except by the structural methods: x^2 + 2xy + y^2 + 3x + 3y + 2 stays as it is. ' +
         'Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. ' +
         'An optional third argument selects the generator of an exact number field.',
       examples: [
