@@ -379,7 +379,10 @@ type LibraryEntry = {
 /** The search terms of a library name, lowercase: the words of the
  * keywords of its definition, and the words of the first paragraph of its
  * description that are in at most `MAX_TERM_DESCRIPTIONS` descriptions. */
-type SearchTerms = { keywords: readonly string[]; description: readonly string[] };
+type SearchTerms = {
+  keywords: readonly string[];
+  description: readonly string[];
+};
 
 /** A word of a description is a search term only when at most this many
  * descriptions of the library have it: a word in more (`return`, `value`,
@@ -1204,7 +1207,9 @@ const STRUCTURAL_LATEX_COMMANDS = ['\\begin', '\\end', '\\mathrm', '\\right'];
 /** The LaTeX commands that the parser of the engine reads, with the names
  * of the operators and symbols that they stand for. Not cached: an entry
  * added with `ce.latexSyntax.addEntries()` adds its command. */
-function latexCommands(ce: ComputeEngine): ReadonlyMap<string, readonly string[]> {
+function latexCommands(
+  ce: ComputeEngine
+): ReadonlyMap<string, readonly string[]> {
   const commands = new Map<string, string[]>();
   for (const { name, triggers } of ce.latexSyntax?.getNamedTriggers?.() ?? [])
     for (const trigger of triggers) {
@@ -1250,7 +1255,10 @@ function latexCommandsAt(
   if (source[start - 1] !== '\\') return undefined;
   start -= 1;
   let slashes = 0;
-  while (start - 1 - slashes > island.start && source[start - 1 - slashes] === '\\')
+  while (
+    start - 1 - slashes > island.start &&
+    source[start - 1 - slashes] === '\\'
+  )
     slashes += 1;
   if (slashes % 2 === 1) return undefined;
   let end = offset;
@@ -2312,19 +2320,17 @@ function matchVariantItems(
   const patterns = missing.map((v) => variantPattern(context, v));
   // Before a `(` (`re▮()`), the name only.
   const called = /^[ \t]*\(/.test(source.slice(end));
-  const items: Candidate[] = missing.map(
-    (variant, i) => {
-      const insert = called ? escapeSymbol(variant.name) : patterns[i];
-      return {
-        label: variant.name,
-        kind: 'function',
-        rank: 2,
-        tier: i,
-        ...(insert === variant.name ? {} : { insertText: insert }),
-        detail: variant.sum,
-      };
-    }
-  );
+  const items: Candidate[] = missing.map((variant, i) => {
+    const insert = called ? escapeSymbol(variant.name) : patterns[i];
+    return {
+      label: variant.name,
+      kind: 'function',
+      rank: 2,
+      tier: i,
+      ...(insert === variant.name ? {} : { insertText: insert }),
+      detail: variant.sum,
+    };
+  });
   // With a catch-all, the `match` is exhaustive: no fix-it.
   const edit = catchAll
     ? undefined
@@ -6201,7 +6207,10 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
   const entries: LibraryEntry[] = [];
   // The words of the keywords and of the first paragraph of the
   // description of each entry, then how many descriptions have each word.
-  const words = new Map<LibraryEntry, { keywords: string[]; summary: string[] }>();
+  const words = new Map<
+    LibraryEntry,
+    { keywords: string[]; summary: string[] }
+  >();
   const descriptions = new Map<string, number>();
   for (const [spelling, name] of epsilLibraryNames()) {
     const entry = describeName(ce, name);
@@ -6237,10 +6246,11 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
         : {}),
     });
     const label = spelling.toLowerCase();
-    const summary = [
-      ...new Set(wordsOf(entry.description?.[0] ?? '')),
-    ].filter((w) => w !== label);
-    for (const w of summary) descriptions.set(w, (descriptions.get(w) ?? 0) + 1);
+    const summary = [...new Set(wordsOf(entry.description?.[0] ?? ''))].filter(
+      (w) => w !== label
+    );
+    for (const w of summary)
+      descriptions.set(w, (descriptions.get(w) ?? 0) + 1);
     words.set(entries[entries.length - 1], {
       keywords: [...new Set((entry.keywords ?? []).flatMap(wordsOf))].filter(
         (w) => w !== label

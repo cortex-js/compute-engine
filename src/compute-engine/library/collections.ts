@@ -4458,10 +4458,7 @@ function walkedByValue(xs: Expression): boolean {
  * `[String(AsyncOnly(1))]` is walked as `["6"]`, not as the string of the
  * unevaluated call.
  */
-function walkedSourceSteps(
-  xs: Expression,
-  route: ApplyOptions
-): ElementSteps {
+function walkedSourceSteps(xs: Expression, route: ApplyOptions): ElementSteps {
   if (isFunction(xs, 'If') || !walkedByValue(xs))
     return eachSteps(walkedSource(xs), route);
   return (function* () {

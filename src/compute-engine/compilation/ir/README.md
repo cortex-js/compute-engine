@@ -923,17 +923,17 @@ A list of strings (CE-1548, CE-1556) is checked by `stringListRefusal()` of
 by a region of `TEXT_LIST_MAKERS` of `lower-strings.ts` (`text.chars`,
 `text.split`, `text.split.sep`, `build`, `filter`: `Characters`, `StringSplit`,
 `Map`, `Filter`, `Reverse`, `Take` and the other list operators that move
-elements), or it is a parameter of the entry; and it is read
-only as the list operand of `TEXT_LIST_READS` (`StringJoin`, `text.elem`,
-`text.at`, `text.ordering`), or, when it is not a parameter, it is a result of
-the entry. `Characters(s)` and `GraphemeClusters(s)` are the region `text.chars`
+elements), or it is a parameter of the entry; and it is read only as the list
+operand of `TEXT_LIST_READS` (`StringJoin`, `text.elem`, `text.at`,
+`text.ordering`), or, when it is not a parameter, it is a result of the entry.
+`Characters(s)` and `GraphemeClusters(s)` are the region `text.chars`
 (`_SYS.tchars`: the grapheme clusters of `s`, each conditioned), whose results
 are the count of the clusters and the list of that length, so
 `Length(Characters(s))` reads the count. `StringSplit(s)` and
 `StringSplit(s, sep)` of strings are the regions `text.split` and
 `text.split.sep` (`_SYS.tsplit`, `_SYS.tsplitsep`), and `UnicodeScalars(s)` the
-region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form;
-a `RegExp` separator declines. `IntegerDigits(n)`, `IntegerDigits(n, base)`,
+region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form; a
+`RegExp` separator declines. `IntegerDigits(n)`, `IntegerDigits(n, base)`,
 `Divisors(n)` and `PrimeFactors(n)` of reals are the regions `int.digits`,
 `int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233);
 the helper throws for an operand that is not a safe integer. `StringJoin(L)` and

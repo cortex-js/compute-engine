@@ -2638,7 +2638,8 @@ function isAbsAtLeastOne(s: Expression): boolean {
   const bound = ce.One.div(ce.number(c.abs()));
   if (rest.isSame(1)) return bound.isLessEqual(1) === true;
   return (
-    rest.isGreaterEqual(bound) === true || rest.isLessEqual(bound.neg()) === true
+    rest.isGreaterEqual(bound) === true ||
+    rest.isLessEqual(bound.neg()) === true
   );
 }
 

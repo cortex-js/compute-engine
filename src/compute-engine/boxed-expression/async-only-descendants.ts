@@ -230,8 +230,7 @@ function callbackResultReadsHostCollection(
   f: Expression,
   seen: Set<Expression>
 ): boolean {
-  if (isFunction(f, 'Function'))
-    return resultReadsHostCollection(f.op1, seen);
+  if (isFunction(f, 'Function')) return resultReadsHostCollection(f.op1, seen);
   if (!isSymbol(f)) return false;
   const def = f.operatorDefinition;
   const literal = def?._lambdaLiteral;

@@ -1077,8 +1077,7 @@ function binomialPoleLocations(
     const S = Math.max(...values.map(Math.abs));
     // Below 10⁻²⁹⁰ the rounding of a double, which is at least 2⁻¹⁰⁷⁴ and
     // not relative there, is no longer negligible against S.
-    if (!values.every((v) => Number.isFinite(v)) || !(S >= 1e-290))
-      return null;
+    if (!values.every((v) => Number.isFinite(v)) || !(S >= 1e-290)) return null;
     const width =
       Math.max(...enclosures.map(([lo, hi]) => hi.sub(lo).toNumber())) / S;
     if (!Number.isFinite(width)) return null;

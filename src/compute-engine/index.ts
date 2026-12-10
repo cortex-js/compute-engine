@@ -172,10 +172,7 @@ import {
   isSingleGraphemeCluster,
 } from './boxed-expression/boxed-character.js';
 import { BoxedFunction } from './boxed-expression/boxed-function.js';
-import {
-  makeObject,
-  peekNextSerial,
-} from './boxed-expression/boxed-object.js';
+import { makeObject, peekNextSerial } from './boxed-expression/boxed-object.js';
 import {
   hostArray,
   makeArray,

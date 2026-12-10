@@ -1895,10 +1895,7 @@ function continuousAcrossSigns(
     ]);
     G = ce.function('Add', [
       left,
-      ce.function('Multiply', [
-        step,
-        ce.function('Subtract', [change, jump]),
-      ]),
+      ce.function('Multiply', [step, ce.function('Subtract', [change, jump])]),
     ]);
   }
   // The result is kept only when each `Sign` that depends on `variable` is a
@@ -3402,7 +3399,9 @@ function trigProductParts(
           const term = trigSum(y);
           if (term === null) return null;
           result =
-            op === 'Add' ? [...result, ...term] : multiplyTrigSums(result, term);
+            op === 'Add'
+              ? [...result, ...term]
+              : multiplyTrigSums(result, term);
           if (result === null) return null;
         }
         return result;

@@ -26785,8 +26785,7 @@ function* elementReadSteps(
 ): MaterializationSteps<Expression | null | typeof NO_ELEMENT> {
   if (marked && isAsyncHostCollection(view)) {
     const handlers = view.operatorDefinition?.collection as
-      | { atAsync?: unknown }
-      | undefined;
+      { atAsync?: unknown } | undefined;
     if (handlers?.atAsync !== undefined)
       return (yield* atSteps(view, index, route)) ?? NO_ELEMENT;
     // The walk is read up to the position, with no element kept.

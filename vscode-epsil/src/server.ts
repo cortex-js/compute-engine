@@ -323,7 +323,10 @@ connection.languages.inlayHint.on(({ textDocument, range }): InlayHint[] => {
         label: `: ${hint.type}`,
         kind: InlayHintKind.Type,
         textEdits: [
-          { range: { start: position, end: position }, newText: `: ${hint.type}` },
+          {
+            range: { start: position, end: position },
+            newText: `: ${hint.type}`,
+          },
         ],
       };
     });

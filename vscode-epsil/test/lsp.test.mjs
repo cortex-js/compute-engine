@@ -1414,10 +1414,12 @@ await scenario('rename on a broken parse', undefined, async (c) => {
 // ── Completion ──────────────────────────────────────────────────────────
 await scenario('completion', undefined, async (c) => {
   await c.open(URI, 'let count: integer = 1\nlet a: integer = co');
-  const items = (await c.request('textDocument/completion', {
-    textDocument: { uri: URI },
-    position: { line: 1, character: 19 },
-  })).items;
+  const items = (
+    await c.request('textDocument/completion', {
+      textDocument: { uri: URI },
+      position: { line: 1, character: 19 },
+    })
+  ).items;
   const labels = items.map((item) => item.label);
   check(
     'the items match the word typed, the source name first',
@@ -1454,10 +1456,12 @@ await scenario('completion of a fix-it', undefined, async (c) => {
   const source =
     'type Color = red | green\nfunction f(c: Color) -> integer {\n  match c {\n    red() => 1\n    \n  }\n}';
   await c.open(URI, source);
-  const items = (await c.request('textDocument/completion', {
-    textDocument: { uri: URI },
-    position: { line: 4, character: 4 },
-  })).items;
+  const items = (
+    await c.request('textDocument/completion', {
+      textDocument: { uri: URI },
+      position: { line: 4, character: 4 },
+    })
+  ).items;
   const fixit = items.find((item) => item.label === 'add the missing cases');
   check(
     'a fix-it item inserts its edit, not its label',
@@ -1481,10 +1485,12 @@ await scenario(
   async (c) => {
     // The cursor inside a word: `l▮e`
     await c.open(URI, 'le');
-    const items = (await c.request('textDocument/completion', {
-      textDocument: { uri: URI },
-      position: { line: 0, character: 1 },
-    })).items;
+    const items = (
+      await c.request('textDocument/completion', {
+        textDocument: { uri: URI },
+        position: { line: 0, character: 1 },
+      })
+    ).items;
     const edit = items.find((item) => item.label === 'let')?.textEdit;
     check(
       'an item inserts over the word before the cursor and replaces the whole word',
@@ -1641,25 +1647,29 @@ await scenario('idiom action', undefined, async (c) => {
 });
 
 // ── Completion by a term, and inlay hints (CE-1664) ─────────────────────
-await scenario('completion of a library name by a term', undefined, async (c) => {
-  await c.open(URI, 'let a = adjoint');
-  const list = await c.request('textDocument/completion', {
-    textDocument: { uri: URI },
-    position: { line: 0, character: 15 },
-  });
-  check(
-    'the list is incomplete: the client asks again as the word grows',
-    list.isIncomplete === true,
-    JSON.stringify(list.isIncomplete)
-  );
-  const items = list.items;
-  const transpose = items.find((item) => item.label === 'conjugateTranspose');
-  check(
-    'a name found by a word of its description is filtered by that word',
-    transpose?.filterText === 'adjoint',
-    JSON.stringify(transpose)
-  );
-});
+await scenario(
+  'completion of a library name by a term',
+  undefined,
+  async (c) => {
+    await c.open(URI, 'let a = adjoint');
+    const list = await c.request('textDocument/completion', {
+      textDocument: { uri: URI },
+      position: { line: 0, character: 15 },
+    });
+    check(
+      'the list is incomplete: the client asks again as the word grows',
+      list.isIncomplete === true,
+      JSON.stringify(list.isIncomplete)
+    );
+    const items = list.items;
+    const transpose = items.find((item) => item.label === 'conjugateTranspose');
+    check(
+      'a name found by a word of its description is filtered by that word',
+      transpose?.filterText === 'adjoint',
+      JSON.stringify(transpose)
+    );
+  }
+);
 
 await scenario('inlay hints', undefined, async (c) => {
   await c.open(URI, 'let s = "ab"\nlet k: real = 1\nconst n = 5');
@@ -1680,7 +1690,10 @@ await scenario('inlay hints', undefined, async (c) => {
   );
   const firstLine = await c.request('textDocument/inlayHint', {
     textDocument: { uri: URI },
-    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 12 } },
+    range: {
+      start: { line: 0, character: 0 },
+      end: { line: 0, character: 12 },
+    },
   });
   check(
     'only the hints of the range',
