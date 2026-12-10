@@ -172,6 +172,25 @@ The user approved option (a) of each decision on 2026-11-29.
   Recommended: (a): two changes of meaning in one release are harder for a
   host to tell apart when a document changes.
 
+The measurement of stage 1 found four more questions. The user approved the
+recommended answer of each on 2026-12-10:
+
+- **D6. An index read in an inferred parameter type.** `p[1]` in a body
+  requires `indexed_collection<T> | tuple`, so `h := p => p[1] + p[2]` gives
+  `3` at `(1,2)`. This follows item 3.
+- **D7. A rest parameter** binds its arguments as a `List`, not a `Tuple`
+  (`function-utils.ts`): its count is data, the property of a collection
+  (section 7). `f(...xs) := Count(xs); f(1,2,3)` is `3`.
+- **D8. `Equal` compares whole values.** `Equal([1,2], (1,2))` is `False`: a
+  tuple beside a list is not lifted there.
+- **D9. `Join` keeps a bare tuple as one element**, as before:
+  `Join((1,2), (3,4))` is `[(1, 2), (3, 4)]`. It is the one exception to
+  item 7; Tycho's path functions join points.
+
+Two causes that stage 1 listed as gaps follow from the plan and are defects of
+the change: `Join` of dictionaries reads a `tuple<string, V>` as an entry
+(item 8), and `B_2` of a tuple-valued `B` parses as `At` (item 3).
+
 ## 7. Dictionary and record stay collections
 
 Question of the user, 2026-11-29: should `dictionary` and `record` move under
