@@ -1480,12 +1480,15 @@ export function partBoundSubject(lhs: Expression): Subject | undefined {
   return subject;
 }
 
-/** True if `expr` contains a part term (`Real/Imaginary/Abs/Argument` of a
- * bare symbol) anywhere. */
+/** True if `expr` contains a part term anywhere: `Real`, `Imaginary`, `Abs`
+ * or `Argument` of a symbol (`Abs(z)`) or of any other expression
+ * (`Abs(z + 1)`). An inequality with a part term holds for a complex value of
+ * its unknown (`|z + 1| < 1` at `z = -1 - i/2`), so it does not prove that
+ * the unknown is real (CE-2662). */
 export function containsPartTerm(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
-  const s = subjectOf(expr);
-  if (s !== undefined && s.part !== 'self') return true;
+  if (PART_OPERATORS[expr.operator] !== undefined && expr.ops.length === 1)
+    return true;
   return expr.ops.some(containsPartTerm);
 }
 

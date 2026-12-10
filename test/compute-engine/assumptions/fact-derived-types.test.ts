@@ -78,6 +78,24 @@ describe('what a fact contributes to a proof', () => {
     expect(s.type.matches('real')).toBe(false);
   });
 
+  test('a part-bound of a compound expression never proves its unknown is real (CE-2662)', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce.assume(
+        ce.expr(['Less', ['Abs', ['Add', 'z', 1]], 1], { canonical: false })
+      )
+    ).toBe('ok');
+    expect(typeWithFacts(ce.box('z')).matches('real')).toBe(false);
+    // `z = -1 - i/2` satisfies the fact and has a negative imaginary part.
+    expect(
+      ce.expr(['Less', ['Imaginary', 'z'], 0]).evaluate().toString()
+    ).toBe('Imaginary(z) < 0');
+    expect(
+      ce.expr(['GreaterEqual', ['Imaginary', 'z'], 0]).evaluate().toString()
+    ).toBe('0 <= Imaginary(z)');
+    expect(ce.expr(['Real', 'z']).evaluate().toString()).toBe('Real(z)');
+  });
+
   test('a finite modulus bound proves the whole value is finite', () => {
     const ce = new ComputeEngine();
     expect(ce.assume(ce.parse('|q| < 1'))).toBe('ok');

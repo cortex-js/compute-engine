@@ -425,6 +425,16 @@
 
 ### Resolved Issues
 
+- **An assumption on the modulus of a complex expression no longer makes its
+  unknown real** (CE-2662). After `ce.assume()` of `|z + 1| < 1`, the engine
+  read `z` as a real number: `Im(z) < 0` evaluated to `False`, although
+  `z = -1 - i/2` satisfies the assumption, and `Re(z)` was reduced to `z`.
+  An inequality with `Abs`, `Real`, `Imaginary` or `Argument` of an
+  expression that is not a symbol now proves nothing about the type of its
+  unknown, as one of a symbol already did: `Im(z) < 0` stays unevaluated.
+  One more guard of the Fungrim identities (`lambertw/99ff4c`) is now
+  proven from its assumptions.
+
 - **`GCD` and `PolynomialGCD` find more common factors of polynomials in
   several unknowns** (CE-2054). `PolynomialGCD` of the expanded forms of
   `(x + y)^2(x y + 1)` and `(x + y)(x y + 3)` gave `1`; it now gives

@@ -1075,9 +1075,10 @@ function assumeInequality(proposition: Expression): AssumeResult {
   // number, and a simple comparison against a finite literal implies a
   // range. The fact index derives both for proof queries.
   //
-  // A part term (Real/Imaginary/Abs/Argument of a symbol) is excluded here
-  // as it was before: `Re(s) + Im(s) < 0` does not imply `s: real` (design
-  // §4.2, case 4 — this was the `Re(s) > 1` destructive-retype bug).
+  // A part term (Real/Imaginary/Abs/Argument of a symbol or of a compound
+  // expression) is excluded here: `Re(s) + Im(s) < 0` does not imply
+  // `s: real` (design §4.2, case 4 — this was the `Re(s) > 1`
+  // destructive-retype bug), nor does `|z + 1| < 1` (CE-2662).
   //
   // All this path still owes the fact is a definition to be recorded
   // against, so that the contribution has a subject.

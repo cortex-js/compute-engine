@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-10T03:17:38.280Z",
-  "elapsedMs": 984,
+  "generated": "2026-12-10T16:29:34.736Z",
+  "elapsedMs": 1017,
   "timeGuardMs": 2000,
   "entriesWithAssumptions": 1870,
   "totalEntries": 2551,
@@ -32,10 +32,10 @@
     "complex-domain": {
       "entries": 1281,
       "assumable": 1273,
-      "dischargeable": 1233,
-      "failed": 48,
+      "dischargeable": 1234,
+      "failed": 47,
       "reasons": {
-        "verify-undefined": 40,
+        "verify-undefined": 39,
         "not-a-predicate": 8
       },
       "examples": {
@@ -85,8 +85,8 @@
   "totals": {
     "entries": 1870,
     "assumable": 1848,
-    "dischargeable": 1790,
-    "failed": 80,
+    "dischargeable": 1791,
+    "failed": 79,
     "reasons": {},
     "examples": {}
   },
@@ -114,7 +114,7 @@
     "jacobi_theta/0096a8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/00c02a": {
       "guardLevel": "real-simple",
@@ -139,12 +139,12 @@
     "atan/00e608": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/012eba": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/01422b": {
       "guardLevel": "complex-domain",
@@ -159,17 +159,17 @@
     "const_gamma/014c4e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 1
     },
     "coulomb_wave/01af55": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 7
+      "ms": 9
     },
     "airy/01bbb6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "weierstrass_elliptic/0207dc": {
       "guardLevel": "complex-domain",
@@ -224,7 +224,7 @@
     "jacobi_theta/0373dc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/037a6e": {
       "guardLevel": "real-simple",
@@ -234,7 +234,7 @@
     "digamma_function/039051": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/03ad5a": {
       "guardLevel": "complex-domain",
@@ -244,12 +244,12 @@
     "digamma_function/03e2a6": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bernoulli_numbers/03ee0b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 0
     },
     "sine/03f713": {
       "guardLevel": "real-simple",
@@ -274,12 +274,12 @@
     "totient/0477b3": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "modular_lambda/04d3a6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bell_numbers/050c46": {
       "guardLevel": "real-simple",
@@ -289,7 +289,7 @@
     "bell_numbers/050ee1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/050fdb": {
       "guardLevel": "real-simple",
@@ -299,7 +299,7 @@
     "bernoulli_numbers/05202b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/05209f": {
       "guardLevel": "complex-domain",
@@ -309,7 +309,7 @@
     "jacobi_theta/055b0a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 2
     },
     "totient/05e9ae": {
       "guardLevel": "real-simple",
@@ -319,12 +319,12 @@
     "chebyshev/05fe07": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/06223c": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "gcd/062423": {
       "guardLevel": "real-simple",
@@ -354,12 +354,12 @@
     "jacobi_theta/06633e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "confluent_hypergeometric/06f229": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "stirling_numbers/071a94": {
       "guardLevel": "real-simple",
@@ -389,7 +389,7 @@
     "jacobi_theta/077394": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "coulomb_wave/07a654": {
       "guardLevel": "complex-domain",
@@ -404,7 +404,7 @@
     "modular_lambda/07bf27": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "factorials/081188": {
       "guardLevel": "complex-domain",
@@ -414,12 +414,12 @@
     "totient/081abd": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "complex_parts/08268d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "beta_function/082a69": {
       "guardLevel": "real-simple",
@@ -454,12 +454,12 @@
     "legendre_elliptic/087a7c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/08822c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sqrt/08bd37": {
       "guardLevel": "complex-domain",
@@ -469,7 +469,7 @@
     "totient/08fb81": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "totient/08ff0b": {
       "guardLevel": "real-simple",
@@ -484,7 +484,7 @@
     "carlson_elliptic/092716": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "barnes_g/092cee": {
       "guardLevel": "complex-domain",
@@ -509,7 +509,7 @@
     "log/099b19": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/09a494": {
       "guardLevel": "complex-domain",
@@ -519,7 +519,7 @@
     "sine/09cd0b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "confluent_hypergeometric/0a0aec": {
       "guardLevel": "complex-domain",
@@ -549,7 +549,7 @@
     "carlson_elliptic/0aa9ac": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "powers/0aac97": {
       "guardLevel": "complex-domain",
@@ -564,12 +564,12 @@
     "chebyshev/0b3fd6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/0b5b04": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "atan/0b829e": {
       "guardLevel": "complex-domain",
@@ -579,22 +579,22 @@
     "legendre_elliptic/0b8fd6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/0ba30f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 6
+      "ms": 5
     },
     "dirichlet/0ba38f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "log/0ba9b2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/0bb73e": {
       "guardLevel": "real-simple",
@@ -604,7 +604,7 @@
     "hurwitz_zeta/0bd6aa": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "bessel/0c09cc": {
       "guardLevel": "complex-domain",
@@ -614,7 +614,7 @@
     "chebyshev/0cbe75": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/0cc11f": {
       "guardLevel": "complex-domain",
@@ -629,12 +629,12 @@
     "golden_ratio/0cd1a4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/0cf60d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "carlson_elliptic/0d3186": {
       "guardLevel": "complex-domain",
@@ -644,7 +644,7 @@
     "carlson_elliptic/0d8639": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "sqrt/0d8e03": {
       "guardLevel": "complex-domain",
@@ -689,7 +689,7 @@
     "lambertw/0eb699": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/0ed026": {
       "guardLevel": "complex-domain",
@@ -704,12 +704,12 @@
     "atan/0ee626": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bernoulli_numbers/0f02a5": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/0f26cc": {
       "guardLevel": "real-simple",
@@ -719,7 +719,7 @@
     "dirichlet/0f96c3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 6
     },
     "sine/0fbd15": {
       "guardLevel": "complex-domain",
@@ -754,7 +754,7 @@
     "jacobi_theta/103bfb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/108daa": {
       "guardLevel": "real-simple",
@@ -764,12 +764,12 @@
     "jacobi_theta/10ca40": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/10cdf4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/10f3b2": {
       "guardLevel": "complex-domain",
@@ -784,7 +784,7 @@
     "sine/11687b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/11a56b": {
       "guardLevel": "real-simple",
@@ -804,7 +804,7 @@
     "bessel/121b21": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/122e3d": {
       "guardLevel": "complex-domain",
@@ -814,12 +814,12 @@
     "sqrt/1232f7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/124339": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/125606": {
       "guardLevel": "real-simple",
@@ -834,22 +834,22 @@
     "atan/12765e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/1277f6": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "modular_transformations/127a52": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/127f05": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "weierstrass_elliptic/12a9e8": {
       "guardLevel": "complex-domain",
@@ -869,12 +869,12 @@
     "chebyshev/12ce84": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "log/13895b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/13a092": {
       "guardLevel": "complex-domain",
@@ -909,7 +909,7 @@
     "barnes_g/147db6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/14af98": {
       "guardLevel": "complex-domain",
@@ -929,7 +929,7 @@
     "bernoulli_numbers/14ecc4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/14f8c2": {
       "guardLevel": "complex-domain",
@@ -939,7 +939,7 @@
     "legendre_polynomial/155343": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 1
     },
     "exp/1568e1": {
       "guardLevel": "complex-domain",
@@ -959,17 +959,17 @@
     "sinc/1596d2": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/15ac84": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/15b347": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/15bbb1": {
       "guardLevel": "complex-domain",
@@ -979,12 +979,12 @@
     "digamma_function/15d56a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/15dd69": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "imaginary_unit/15f92d": {
       "guardLevel": "complex-domain",
@@ -1009,12 +1009,12 @@
     "hurwitz_zeta/1699a9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "integrals/16a1f4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/16d2e1": {
       "guardLevel": "complex-domain",
@@ -1024,7 +1024,7 @@
     "eisenstein/171724": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/1721bf": {
       "guardLevel": "complex-domain",
@@ -1044,12 +1044,12 @@
     "jacobi_theta/1842d9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/1848f1": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 3
+      "ms": 4
     },
     "sqrt/185efc": {
       "guardLevel": "real-simple",
@@ -1099,27 +1099,27 @@
     "coulomb_wave/192a3e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "gamma/1976db": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "coulomb_wave/1976e1": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "carlson_elliptic/197a91": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/19acd8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/19d7d9": {
       "guardLevel": "complex-domain",
@@ -1129,7 +1129,7 @@
     "digamma_function/19e67f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "chebyshev/1a0d11": {
       "guardLevel": "complex-domain",
@@ -1149,7 +1149,7 @@
     "general_functions/1b1ec5": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 3
+      "ms": 4
     },
     "exp/1b3014": {
       "guardLevel": "complex-domain",
@@ -1169,7 +1169,7 @@
     "legendre_polynomial/1ba9a5": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "dedekind_eta/1bae52": {
       "guardLevel": "complex-domain",
@@ -1179,7 +1179,7 @@
     "gcd/1bbdaf": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/1c22f1": {
       "guardLevel": "complex-domain",
@@ -1194,12 +1194,12 @@
     "sinc/1c3766": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/1c3957": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/1c67c8": {
       "guardLevel": "complex-domain",
@@ -1219,7 +1219,7 @@
     "jacobi_theta/1cdd7b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/1cde02": {
       "guardLevel": "real-simple",
@@ -1229,7 +1229,7 @@
     "jacobi_theta/1cec67": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/1d1653": {
       "guardLevel": "real-simple",
@@ -1244,7 +1244,7 @@
     "bernoulli_numbers/1d2f4a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/1d3fd7": {
       "guardLevel": "complex-domain",
@@ -1254,7 +1254,7 @@
     "barnes_g/1d4638": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "riemann_zeta/1d46d4": {
       "guardLevel": "complex-domain",
@@ -1264,22 +1264,22 @@
     "factorials/1d5e92": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/1d730a": {
       "guardLevel": "complex-domain",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 2
     },
     "totient/1d731f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dedekind_eta/1dc520": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/1dce21": {
       "guardLevel": "complex-domain",
@@ -1314,7 +1314,7 @@
     "digamma_function/1e47db": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/1e8061": {
       "guardLevel": "complex-domain",
@@ -1324,7 +1324,7 @@
     "fibonacci/1eb5e7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/1ee920": {
       "guardLevel": "complex-domain",
@@ -1354,7 +1354,7 @@
     "carlson_elliptic/1faf7a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/1fbc09": {
       "guardLevel": "complex-domain",
@@ -1379,12 +1379,12 @@
     "powers/2090c3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "factorials/209fc8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/20bf69": {
       "guardLevel": "complex-domain",
@@ -1394,7 +1394,7 @@
     "jacobi_theta/20d581": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "airy/20e530": {
       "guardLevel": "complex-domain",
@@ -1404,7 +1404,7 @@
     "sinc/20f069": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "stirling_numbers/21241f": {
       "guardLevel": "complex-domain",
@@ -1434,7 +1434,7 @@
     "jacobi_theta/21851b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/21c2f7": {
       "guardLevel": "complex-domain",
@@ -1464,12 +1464,12 @@
     "digamma_function/21f4f9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 2
     },
     "fibonacci/223ce1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/2245df": {
       "guardLevel": "real-simple",
@@ -1494,7 +1494,7 @@
     "fibonacci/22dc6e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sqrt/22e0be": {
       "guardLevel": "complex-domain",
@@ -1504,7 +1504,7 @@
     "factorials/22ee07": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/22fb4a": {
       "guardLevel": "real-simple",
@@ -1529,7 +1529,7 @@
     "dirichlet/23256b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/233814": {
       "guardLevel": "real-simple",
@@ -1544,32 +1544,32 @@
     "factorials/2362af": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/2392f5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dedekind_eta/23961e": {
       "guardLevel": "real-simple",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "gamma/2398a1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/23a5e0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "weierstrass_elliptic/23beb5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/23e0a7": {
       "guardLevel": "real-simple",
@@ -1609,12 +1609,12 @@
     "carlson_elliptic/2499cd": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/24a793": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/24c17b": {
       "guardLevel": "complex-domain",
@@ -1629,7 +1629,7 @@
     "digamma_function/24d810": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/250a45": {
       "guardLevel": "real-simple",
@@ -1639,12 +1639,12 @@
     "carlson_elliptic/255142": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "stirling_numbers/255576": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/255d81": {
       "guardLevel": "complex-domain",
@@ -1659,12 +1659,12 @@
     "gcd/25986e": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 0
     },
     "factorials/25b7bd": {
       "guardLevel": "real-simple",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 3
     },
     "complex_parts/26565c": {
       "guardLevel": "complex-domain",
@@ -1679,12 +1679,12 @@
     "atan/268c9e": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 3
+      "ms": 2
     },
     "agm/26fd1b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/271b73": {
       "guardLevel": "complex-domain",
@@ -1699,7 +1699,7 @@
     "chebyshev/2760e7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_polynomial/27688e": {
       "guardLevel": "complex-domain",
@@ -1719,12 +1719,12 @@
     "jacobi_theta/27b169": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/27b2bb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "modular_lambda/27b2c7": {
       "guardLevel": "complex-domain",
@@ -1749,12 +1749,12 @@
     "dirichlet/288207": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/28b4c3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/290f36": {
       "guardLevel": "complex-domain",
@@ -1764,7 +1764,7 @@
     "dirichlet/291569": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "bernoulli_numbers/292d70": {
       "guardLevel": "real-simple",
@@ -1774,7 +1774,7 @@
     "exp/296627": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/297b3c": {
       "guardLevel": "complex-domain",
@@ -1784,7 +1784,7 @@
     "eisenstein/298bb1": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/299209": {
       "guardLevel": "real-simple",
@@ -1794,12 +1794,12 @@
     "dedekind_eta/29d9ab": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sqrt/2a11ab": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/2a2a38": {
       "guardLevel": "complex-domain",
@@ -1894,12 +1894,12 @@
     "fibonacci/2ca869": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/2cdd2f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 0
     },
     "jacobi_theta/2d2dde": {
       "guardLevel": "complex-domain",
@@ -1909,17 +1909,17 @@
     "confluent_hypergeometric/2df3e3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "powers/2e0d99": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/2e40b8": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/2e4da0": {
       "guardLevel": "complex-domain",
@@ -1929,12 +1929,12 @@
     "bell_numbers/2e576e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dedekind_eta/2e7fdb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "exp/2ea614": {
       "guardLevel": "real-simple",
@@ -1969,12 +1969,12 @@
     "eisenstein/2f6805": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/2f97f5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/2faeb9": {
       "guardLevel": "complex-domain",
@@ -1984,12 +1984,12 @@
     "chebyshev/2fc479": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "coulomb_wave/2fec14": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 4
     },
     "legendre_elliptic/2ff7e7": {
       "guardLevel": "complex-domain",
@@ -1999,7 +1999,7 @@
     "fibonacci/301081": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/303204": {
       "guardLevel": "complex-domain",
@@ -2009,7 +2009,7 @@
     "coulomb_wave/304559": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 5
+      "ms": 6
     },
     "chebyshev/305a29": {
       "guardLevel": "complex-domain",
@@ -2034,7 +2034,7 @@
     "lambertw/30bd5b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "powers/310f36": {
       "guardLevel": "complex-domain",
@@ -2059,12 +2059,12 @@
     "carlson_elliptic/31a3ba": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bell_numbers/320dc9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/321538": {
       "guardLevel": "complex-domain",
@@ -2074,7 +2074,7 @@
     "confluent_hypergeometric/325a0e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/32e162": {
       "guardLevel": "complex-domain",
@@ -2084,12 +2084,12 @@
     "factorials/332721": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/33e034": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/33ee4a": {
       "guardLevel": "complex-domain",
@@ -2104,7 +2104,7 @@
     "sqrt/34136c": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 2
     },
     "atan/3478af": {
       "guardLevel": "real-simple",
@@ -2139,12 +2139,12 @@
     "atan/34ff28": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/351d87": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "weierstrass_elliptic/35403b": {
       "guardLevel": "complex-domain",
@@ -2159,7 +2159,7 @@
     "factorials/355c22": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/35956b": {
       "guardLevel": "real-simple",
@@ -2169,12 +2169,12 @@
     "chebyshev/35e13b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/3605cc": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/36171f": {
       "guardLevel": "complex-domain",
@@ -2219,27 +2219,27 @@
     "prime_numbers/375afe": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/378949": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/37a95a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/37e644": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/37ffb7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/380076": {
       "guardLevel": "complex-domain",
@@ -2264,7 +2264,7 @@
     "carlson_elliptic/38fa65": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/393b62": {
       "guardLevel": "complex-domain",
@@ -2274,7 +2274,7 @@
     "carlson_elliptic/398bb7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/39b699": {
       "guardLevel": "complex-domain",
@@ -2284,7 +2284,7 @@
     "bernoulli_numbers/3a1316": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/3a428f": {
       "guardLevel": "complex-domain",
@@ -2294,7 +2294,7 @@
     "riemann_zeta/3a5eb6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 4
     },
     "jacobi_theta/3a77e0": {
       "guardLevel": "complex-domain",
@@ -2364,7 +2364,7 @@
     "bessel/3bffa9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "exp/3c4480": {
       "guardLevel": "complex-domain",
@@ -2379,17 +2379,17 @@
     "jacobi_theta/3c56c7": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/3c662e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/3c87b9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/3c88a7": {
       "guardLevel": "complex-domain",
@@ -2399,7 +2399,7 @@
     "jacobi_theta/3cac28": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sqrt/3cc884": {
       "guardLevel": "real-simple",
@@ -2439,7 +2439,7 @@
     "legendre_polynomial/3df748": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/3e05c6": {
       "guardLevel": "complex-domain",
@@ -2464,7 +2464,7 @@
     "sqrt/3e71f4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/3e84e3": {
       "guardLevel": "undischargeable",
@@ -2484,7 +2484,7 @@
     "digamma_function/3f15eb": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/3f5711": {
       "guardLevel": "real-simple",
@@ -2504,7 +2504,7 @@
     "sinc/3fe2b0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/3fe47b": {
       "guardLevel": "real-simple",
@@ -2514,7 +2514,7 @@
     "digamma_function/3fe553": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "sine/4039ec": {
       "guardLevel": "real-simple",
@@ -2524,22 +2524,22 @@
     "carlson_elliptic/4091ad": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/409873": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/4099d2": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/40aeb6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "complex_plane/40baa9": {
       "guardLevel": "real-simple",
@@ -2549,7 +2549,7 @@
     "hurwitz_zeta/40c3e2": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 1
     },
     "riemann_zeta/411f3b": {
       "guardLevel": "complex-domain",
@@ -2559,22 +2559,22 @@
     "fibonacci/412334": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_polynomial/415911": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/415ff0": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 3
     },
     "jacobi_theta/41631f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "agm/417619": {
       "guardLevel": "real-simple",
@@ -2704,7 +2704,7 @@
     "exp/4491b8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "modular_lambda/44a529": {
       "guardLevel": "complex-domain",
@@ -2784,7 +2784,7 @@
     "factorials/471485": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/47331d": {
       "guardLevel": "real-simple",
@@ -2794,7 +2794,7 @@
     "chebyshev/473c36": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/474c51": {
       "guardLevel": "complex-domain",
@@ -2804,12 +2804,12 @@
     "jacobi_theta/476642": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gaussian_quadrature/47b181": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/47cf5d": {
       "guardLevel": "complex-domain",
@@ -2834,12 +2834,12 @@
     "jacobi_theta/47f4ba": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/47f6dd": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/48333c": {
       "guardLevel": "complex-domain",
@@ -2849,7 +2849,7 @@
     "totient/485ab6": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/48765b": {
       "guardLevel": "complex-domain",
@@ -2859,7 +2859,7 @@
     "dirichlet/4877d1": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "beta_function/48910b": {
       "guardLevel": "complex-domain",
@@ -2899,12 +2899,12 @@
     "log/4986ed": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/499cfc": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/49d754": {
       "guardLevel": "complex-domain",
@@ -2914,7 +2914,7 @@
     "gamma/4a2ac8": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/4a3612": {
       "guardLevel": "real-simple",
@@ -2929,12 +2929,12 @@
     "bernoulli_numbers/4aab8a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/4b3947": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "totient/4b5b44": {
       "guardLevel": "real-simple",
@@ -2944,12 +2944,12 @@
     "bell_numbers/4b65d0": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/4b6ccb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/4b83c6": {
       "guardLevel": "complex-domain",
@@ -2974,7 +2974,7 @@
     "dirichlet/4c3678": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 1
     },
     "confluent_hypergeometric/4c41ad": {
       "guardLevel": "complex-domain",
@@ -2984,7 +2984,7 @@
     "jacobi_theta/4c462b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/4c7aeb": {
       "guardLevel": "complex-domain",
@@ -2999,7 +2999,7 @@
     "confluent_hypergeometric/4cf1e9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/4cf228": {
       "guardLevel": "complex-domain",
@@ -3009,12 +3009,12 @@
     "dirichlet/4cf4e4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 4
     },
     "legendre_polynomial/4cfeac": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "factorials/4d1365": {
       "guardLevel": "complex-domain",
@@ -3024,7 +3024,7 @@
     "hurwitz_zeta/4d1f6b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/4d2168": {
       "guardLevel": "real-simple",
@@ -3044,7 +3044,7 @@
     "gcd/4d3127": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/4d3f04": {
       "guardLevel": "real-simple",
@@ -3054,7 +3054,7 @@
     "powers/4d6416": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "airy/4d65e5": {
       "guardLevel": "complex-domain",
@@ -3064,7 +3064,7 @@
     "jacobi_theta/4d8b0f": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/4da2cd": {
       "guardLevel": "complex-domain",
@@ -3079,7 +3079,7 @@
     "carlson_elliptic/4e21c7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/4e3853": {
       "guardLevel": "complex-domain",
@@ -3109,17 +3109,17 @@
     "chebyshev/4e914f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/4eac3f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/4ec333": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sqrt/4ed6a8": {
       "guardLevel": "complex-domain",
@@ -3129,7 +3129,7 @@
     "complex_parts/4f0049": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/4f1441": {
       "guardLevel": "real-simple",
@@ -3144,12 +3144,12 @@
     "chebyshev/4f3e30": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/4f5575": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/4f939e": {
       "guardLevel": "complex-domain",
@@ -3164,12 +3164,12 @@
     "integer_sequences/4fa169": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/4fb391": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/4fdf65": {
       "guardLevel": "real-simple",
@@ -3179,7 +3179,7 @@
     "atan/500c0a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/503d4d": {
       "guardLevel": "complex-domain",
@@ -3189,7 +3189,7 @@
     "gauss_hypergeometric/504717": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/506d0c": {
       "guardLevel": "real-simple",
@@ -3204,12 +3204,12 @@
     "dirichlet/50adea": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/50cb6b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "factorials/50f57e": {
       "guardLevel": "complex-domain",
@@ -3229,7 +3229,7 @@
     "bell_numbers/512beb": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/513a30": {
       "guardLevel": "complex-domain",
@@ -3289,12 +3289,12 @@
     "hurwitz_zeta/532f31": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/538c8c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gamma/53a2a1": {
       "guardLevel": "complex-domain",
@@ -3309,12 +3309,12 @@
     "jacobi_theta/53fef4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/540931": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/541e2e": {
       "guardLevel": "real-simple",
@@ -3334,17 +3334,17 @@
     "gaussian_quadrature/545987": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 2
     },
     "digamma_function/547fcd": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/54bce2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/54be3e": {
       "guardLevel": "complex-domain",
@@ -3364,7 +3364,7 @@
     "sine/54f420": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/5540a1": {
       "guardLevel": "complex-domain",
@@ -3379,7 +3379,7 @@
     "bernoulli_numbers/555e10": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/557b19": {
       "guardLevel": "complex-domain",
@@ -3394,12 +3394,12 @@
     "jacobi_theta/561d75": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "modular_transformations/5636db": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/563d18": {
       "guardLevel": "complex-domain",
@@ -3409,7 +3409,7 @@
     "bessel/5679f2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/56acd6": {
       "guardLevel": "real-simple",
@@ -3444,12 +3444,12 @@
     "gcd/5781de": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sqrt/57af50": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "dirichlet/57d31a": {
       "guardLevel": "complex-domain",
@@ -3459,12 +3459,12 @@
     "jacobi_theta/580ba0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/583c27": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 5
+      "ms": 4
     },
     "carlson_elliptic/584a61": {
       "guardLevel": "real-simple",
@@ -3529,12 +3529,12 @@
     "barnes_g/5a11eb": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/5a3c4a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/5a3ebf": {
       "guardLevel": "complex-domain",
@@ -3549,27 +3549,27 @@
     "gcd/5aad5c": {
       "guardLevel": "real-simple",
       "outcome": "verify-undefined",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/5ab6bf": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/5aceb9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/5ada5f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "partitions/5adbc3": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "factorials/5b414d": {
       "guardLevel": "complex-domain",
@@ -3594,7 +3594,7 @@
     "chebyshev/5bd0ec": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "hurwitz_zeta/5bdba2": {
       "guardLevel": "complex-domain",
@@ -3609,7 +3609,7 @@
     "dirichlet/5c4552": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/5c6f10": {
       "guardLevel": "complex-domain",
@@ -3629,7 +3629,7 @@
     "digamma_function/5ce30b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/5d03d2": {
       "guardLevel": "real-simple",
@@ -3644,7 +3644,7 @@
     "sinc/5d16e5": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/5d41b1": {
       "guardLevel": "complex-domain",
@@ -3674,7 +3674,7 @@
     "digamma_function/5db5f2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "modular_lambda/5dd24a": {
       "guardLevel": "complex-domain",
@@ -3689,17 +3689,17 @@
     "legendre_elliptic/5e869b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/5eb446": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "beta_function/5ec9c0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "chebyshev/5f09f4": {
       "guardLevel": "complex-domain",
@@ -3714,7 +3714,7 @@
     "legendre_elliptic/5f84d9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/5f9e54": {
       "guardLevel": "complex-domain",
@@ -3734,7 +3734,7 @@
     "error_functions/603a49": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/604c7c": {
       "guardLevel": "complex-domain",
@@ -3794,12 +3794,12 @@
     "sqrt/616bcb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "stirling_numbers/6189b9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/618a9f": {
       "guardLevel": "complex-domain",
@@ -3839,12 +3839,12 @@
     "dirichlet/629f70": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/62b81d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "factorials/62c6c9": {
       "guardLevel": "real-simple",
@@ -3894,7 +3894,7 @@
     "carlson_elliptic/63d11e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/64081c": {
       "guardLevel": "complex-domain",
@@ -3914,7 +3914,7 @@
     "barnes_g/645c98": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/646745": {
       "guardLevel": "real-simple",
@@ -3939,22 +3939,22 @@
     "jacobi_theta/64c188": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "carlson_elliptic/64d87a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/64f0a5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/651a4a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/6520e7": {
       "guardLevel": "complex-domain",
@@ -3974,12 +3974,12 @@
     "bessel/65647f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/65693e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/6572c5": {
       "guardLevel": "real-simple",
@@ -3989,12 +3989,12 @@
     "chebyshev/6582c4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/659ce8": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 3
     },
     "factorials/65c610": {
       "guardLevel": "complex-domain",
@@ -4039,7 +4039,7 @@
     "jacobi_theta/66efb8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/674afa": {
       "guardLevel": "real-simple",
@@ -4054,7 +4054,7 @@
     "atan/67c0be": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/685126": {
       "guardLevel": "complex-domain",
@@ -4064,7 +4064,7 @@
     "bessel/685892": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/685d1a": {
       "guardLevel": "complex-domain",
@@ -4129,7 +4129,7 @@
     "bernoulli_numbers/69ca86": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "coulomb_wave/69e5fb": {
       "guardLevel": "complex-domain",
@@ -4139,7 +4139,7 @@
     "prime_numbers/69fd4b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "golden_ratio/6a11ce": {
       "guardLevel": "real-simple",
@@ -4154,7 +4154,7 @@
     "bessel/6a6a09": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/6a7704": {
       "guardLevel": "complex-domain",
@@ -4179,7 +4179,7 @@
     "sine/6b13be": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/6b2078": {
       "guardLevel": "complex-domain",
@@ -4189,17 +4189,17 @@
     "factorials/6b3af0": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/6b8963": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "beta_function/6bcfa6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/6c28fa": {
       "guardLevel": "complex-domain",
@@ -4209,7 +4209,7 @@
     "powers/6c2b31": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "hurwitz_zeta/6c3523": {
       "guardLevel": "complex-domain",
@@ -4224,7 +4224,7 @@
     "dirichlet/6c3fff": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/6c6d3e": {
       "guardLevel": "complex-domain",
@@ -4234,7 +4234,7 @@
     "digamma_function/6cabb7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/6cd4a1": {
       "guardLevel": "complex-domain",
@@ -4244,12 +4244,12 @@
     "gcd/6cefd7": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "confluent_hypergeometric/6cf802": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/6d0a95": {
       "guardLevel": "complex-domain",
@@ -4274,7 +4274,7 @@
     "lambertw/6d936e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "fibonacci/6db705": {
       "guardLevel": "real-simple",
@@ -4284,17 +4284,17 @@
     "digamma_function/6db9fc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/6dda7a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sqrt/6ddbf4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 4
+      "ms": 3
     },
     "lambertw/6e05c9": {
       "guardLevel": "complex-domain",
@@ -4309,17 +4309,17 @@
     "sinc/6e4f58": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "hurwitz_zeta/6e69fc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "prime_numbers/6f3cf7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/6f3fec": {
       "guardLevel": "real-simple",
@@ -4449,7 +4449,7 @@
     "atan/7272a8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/729215": {
       "guardLevel": "complex-domain",
@@ -4459,7 +4459,7 @@
     "sine/729b70": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/729c78": {
       "guardLevel": "complex-domain",
@@ -4479,12 +4479,12 @@
     "riemann_zeta/72ccda": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "beta_function/72db94": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "weierstrass_elliptic/72eb69": {
       "guardLevel": "complex-domain",
@@ -4504,12 +4504,12 @@
     "carlson_elliptic/7348e3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/7377c8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dedekind_eta/737805": {
       "guardLevel": "complex-domain",
@@ -4524,7 +4524,7 @@
     "sqrt/73b76c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "carlson_elliptic/73cf98": {
       "guardLevel": "complex-domain",
@@ -4554,7 +4554,7 @@
     "dirichlet/75231e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/752619": {
       "guardLevel": "complex-domain",
@@ -4574,7 +4574,7 @@
     "jacobi_theta/75cb8c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/75e141": {
       "guardLevel": "complex-domain",
@@ -4584,17 +4584,17 @@
     "chebyshev/75eacb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/7609c8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/7638c5": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/768c77": {
       "guardLevel": "complex-domain",
@@ -4624,17 +4624,17 @@
     "jacobi_theta/775637": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/775e10": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "log/77aa12": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/77aed2": {
       "guardLevel": "complex-domain",
@@ -4644,17 +4644,17 @@
     "exp/77d6bf": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "hurwitz_zeta/77e507": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/77e519": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "coulomb_wave/781eae": {
       "guardLevel": "complex-domain",
@@ -4664,17 +4664,17 @@
     "jacobi_theta/785668": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/789ca4": {
       "guardLevel": "undischargeable",
       "outcome": "verify-undefined",
-      "ms": 0
+      "ms": 1
     },
     "general_functions/78bb08": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 2
+      "ms": 1
     },
     "digamma_function/78c19c": {
       "guardLevel": "real-simple",
@@ -4699,7 +4699,7 @@
     "carlson_elliptic/791c44": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 5
+      "ms": 6
     },
     "log/792c76": {
       "guardLevel": "complex-domain",
@@ -4719,17 +4719,17 @@
     "atan/7954ad": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/799894": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 24
+      "ms": 23
     },
     "carlson_elliptic/7a168a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/7a1799": {
       "guardLevel": "real-simple",
@@ -4739,12 +4739,12 @@
     "barnes_g/7a36e5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/7a85b7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/7a9dad": {
       "guardLevel": "real-simple",
@@ -4759,17 +4759,17 @@
     "bernoulli_numbers/7adfd6": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/7ae3ed": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gamma/7af1b9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/7b0abf": {
       "guardLevel": "real-simple",
@@ -4779,7 +4779,7 @@
     "gcd/7b27cd": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/7b2c26": {
       "guardLevel": "complex-domain",
@@ -4824,12 +4824,12 @@
     "carlson_elliptic/7c50d1": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/7c78ea": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/7c86d5": {
       "guardLevel": "complex-domain",
@@ -4889,12 +4889,12 @@
     "carlson_elliptic/7ded8f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/7df1c4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/7e0002": {
       "guardLevel": "complex-domain",
@@ -4934,12 +4934,12 @@
     "eisenstein/7f4c85": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/7f5468": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/7fbbe8": {
       "guardLevel": "complex-domain",
@@ -4989,7 +4989,7 @@
     "jacobi_theta/816057": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/81eec6": {
       "guardLevel": "complex-domain",
@@ -5019,7 +5019,7 @@
     "fibonacci/82373a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bernoulli_numbers/829185": {
       "guardLevel": "real-simple",
@@ -5054,12 +5054,12 @@
     "sqrt/83abff": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/8415c7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "hurwitz_zeta/84196a": {
       "guardLevel": "complex-domain",
@@ -5074,17 +5074,17 @@
     "bessel/8472cc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/848d97": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/849751": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "agm/84b888": {
       "guardLevel": "complex-domain",
@@ -5094,7 +5094,7 @@
     "gauss_hypergeometric/853a62": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "coulomb_wave/8547ab": {
       "guardLevel": "complex-domain",
@@ -5104,12 +5104,12 @@
     "factorials/858c8f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_polynomial/859445": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/85b2ff": {
       "guardLevel": "complex-domain",
@@ -5129,12 +5129,12 @@
     "lambertw/8654a3": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/8671a4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "barnes_g/86b3ec": {
       "guardLevel": "complex-domain",
@@ -5154,12 +5154,12 @@
     "confluent_hypergeometric/876844": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "landau_function/87d19b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/88168b": {
       "guardLevel": "complex-domain",
@@ -5179,7 +5179,7 @@
     "digamma_function/88e89f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "partitions/89260d": {
       "guardLevel": "real-simple",
@@ -5199,7 +5199,7 @@
     "jacobi_theta/89e79d": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/8a316c": {
       "guardLevel": "complex-domain",
@@ -5219,7 +5219,7 @@
     "chebyshev/8a785a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/8a857c": {
       "guardLevel": "complex-domain",
@@ -5234,7 +5234,7 @@
     "bessel/8b6264": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/8b825c": {
       "guardLevel": "complex-domain",
@@ -5244,7 +5244,7 @@
     "hurwitz_zeta/8bbb6f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sqrt/8c1ee5": {
       "guardLevel": "complex-domain",
@@ -5264,12 +5264,12 @@
     "prime_numbers/8c52de": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/8c96a5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/8c9ba1": {
       "guardLevel": "complex-domain",
@@ -5279,7 +5279,7 @@
     "complex_parts/8cac46": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/8d0629": {
       "guardLevel": "complex-domain",
@@ -5289,7 +5289,7 @@
     "carlson_elliptic/8d304b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "lambertw/8d486c": {
       "guardLevel": "complex-domain",
@@ -5314,22 +5314,22 @@
     "gcd/8dc1c9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/8e06be": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 2
     },
     "legendre_elliptic/8e5c81": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/8e6189": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "complex_parts/8e6867": {
       "guardLevel": "real-simple",
@@ -5349,7 +5349,7 @@
     "integer_sequences/8eed2c": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/8ef3d7": {
       "guardLevel": "complex-domain",
@@ -5379,12 +5379,12 @@
     "legendre_elliptic/8f4e31": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "totient/8f51dd": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/8f5d76": {
       "guardLevel": "complex-domain",
@@ -5409,12 +5409,12 @@
     "atan/8fbf69": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/8ff1ff": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "eisenstein/8ffe07": {
       "guardLevel": "undischargeable",
@@ -5459,12 +5459,12 @@
     "atan/90a864": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/90ac58": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/90b26f": {
       "guardLevel": "real-simple",
@@ -5474,7 +5474,7 @@
     "totient/90bb4a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/90c290": {
       "guardLevel": "real-simple",
@@ -5484,7 +5484,7 @@
     "sinc/90c66a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/9136b9": {
       "guardLevel": "complex-domain",
@@ -5534,12 +5534,12 @@
     "carlson_elliptic/9357b9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 3
+      "ms": 4
     },
     "exp/935b2f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/936694": {
       "guardLevel": "complex-domain",
@@ -5549,12 +5549,12 @@
     "jacobi_theta/9376ec": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_polynomial/9395fc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/93a877": {
       "guardLevel": "real-simple",
@@ -5584,12 +5584,12 @@
     "bell_numbers/948167": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/94a81f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "error_functions/94db18": {
       "guardLevel": "complex-domain",
@@ -5624,12 +5624,12 @@
     "gcd/959a25": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "hurwitz_zeta/95e270": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "jacobi_theta/95e508": {
       "guardLevel": "complex-domain",
@@ -5644,12 +5644,12 @@
     "barnes_g/95f771": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/96289e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "fibonacci/9638c1": {
       "guardLevel": "real-simple",
@@ -5674,7 +5674,7 @@
     "factorials/973b2c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/978287": {
       "guardLevel": "real-simple",
@@ -5694,17 +5694,17 @@
     "exp/97ba8d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/97fe89": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/982e3b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/984d9c": {
       "guardLevel": "complex-domain",
@@ -5719,7 +5719,7 @@
     "bessel/98703d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "exp/987e3c": {
       "guardLevel": "complex-domain",
@@ -5744,12 +5744,12 @@
     "jacobi_theta/9973ef": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/99a9c6": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/99aa38": {
       "guardLevel": "complex-domain",
@@ -5773,8 +5773,8 @@
     },
     "lambertw/99ff4c": {
       "guardLevel": "complex-domain",
-      "outcome": "verify-undefined",
-      "ms": 2
+      "outcome": "dischargeable",
+      "ms": 4
     },
     "integrals/9a06fb": {
       "guardLevel": "real-simple",
@@ -5834,7 +5834,7 @@
     "jacobi_theta/9bda2f": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_polynomial/9bdf22": {
       "guardLevel": "complex-domain",
@@ -5844,7 +5844,7 @@
     "lambertw/9be916": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/9bf0ad": {
       "guardLevel": "undischargeable",
@@ -5864,7 +5864,7 @@
     "fibonacci/9c53d7": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/9cc0f2": {
       "guardLevel": "complex-domain",
@@ -5884,17 +5884,17 @@
     "confluent_hypergeometric/9d3147": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bell_numbers/9d666f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/9d66de": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "chebyshev/9d7c61": {
       "guardLevel": "complex-domain",
@@ -5909,12 +5909,12 @@
     "bessel/9d98f8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/9dec3e": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/9e1f83": {
       "guardLevel": "complex-domain",
@@ -5949,27 +5949,27 @@
     "fibonacci/a0206a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/a020e9": {
       "guardLevel": "complex-domain",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 0
     },
     "barnes_g/a044e1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "confluent_hypergeometric/a047eb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/a05466": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/a0552b": {
       "guardLevel": "complex-domain",
@@ -5984,7 +5984,7 @@
     "totient/a08583": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/a0955b": {
       "guardLevel": "complex-domain",
@@ -5994,7 +5994,7 @@
     "jacobi_theta/a0a1ee": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/a0ba58": {
       "guardLevel": "complex-domain",
@@ -6014,7 +6014,7 @@
     "exp/a0d93c": {
       "guardLevel": "complex-domain",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/a0dff6": {
       "guardLevel": "complex-domain",
@@ -6024,7 +6024,7 @@
     "bessel/a0ff0b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/a104b0": {
       "guardLevel": "real-simple",
@@ -6054,12 +6054,12 @@
     "jacobi_theta/a19141": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "beta_function/a1941b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "dedekind_eta/a1a3d4": {
       "guardLevel": "complex-domain",
@@ -6079,12 +6079,12 @@
     "carlson_elliptic/a203e9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/a222ed": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "powers/a249f6": {
       "guardLevel": "complex-domain",
@@ -6099,12 +6099,12 @@
     "digamma_function/a2675b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gamma/a26ac7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/a2a294": {
       "guardLevel": "complex-domain",
@@ -6119,17 +6119,17 @@
     "atan/a2af66": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/a2e9dd": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/a34260": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "log/a3a253": {
       "guardLevel": "complex-domain",
@@ -6139,7 +6139,7 @@
     "riemann_zeta/a41c92": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/a42212": {
       "guardLevel": "real-simple",
@@ -6149,7 +6149,7 @@
     "chebyshev/a46d91": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/a46f94": {
       "guardLevel": "complex-domain",
@@ -6164,7 +6164,7 @@
     "digamma_function/a4cc3b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "agm/a4cc5a": {
       "guardLevel": "complex-domain",
@@ -6174,7 +6174,7 @@
     "bell_numbers/a4d6fc": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "carlson_elliptic/a4e47f": {
       "guardLevel": "real-simple",
@@ -6184,12 +6184,12 @@
     "dirichlet/a4e947": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/a4eb86": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/a4eecf": {
       "guardLevel": "complex-domain",
@@ -6214,7 +6214,7 @@
     "jacobi_theta/a5c258": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/a5e568": {
       "guardLevel": "complex-domain",
@@ -6224,7 +6224,7 @@
     "confluent_hypergeometric/a61f01": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "digamma_function/a62320": {
       "guardLevel": "real-simple",
@@ -6239,22 +6239,22 @@
     "atan/a6776b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "totient/a68214": {
       "guardLevel": "real-simple",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "lambertw/a68e0e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/a68f0e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/a6bdf5": {
       "guardLevel": "complex-domain",
@@ -6274,12 +6274,12 @@
     "bell_numbers/a747a4": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gamma/a787eb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/a7ac51": {
       "guardLevel": "real-simple",
@@ -6299,7 +6299,7 @@
     "carlson_elliptic/a839d5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gauss_hypergeometric/a85994": {
       "guardLevel": "complex-domain",
@@ -6309,7 +6309,7 @@
     "jacobi_theta/a891da": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/a8ea67": {
       "guardLevel": "complex-domain",
@@ -6329,7 +6329,7 @@
     "eisenstein/a92c1a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/a9337b": {
       "guardLevel": "complex-domain",
@@ -6349,7 +6349,7 @@
     "weierstrass_elliptic/a95b7e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bernoulli_numbers/a98234": {
       "guardLevel": "real-simple",
@@ -6364,7 +6364,7 @@
     "totient/a9a405": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "stirling_numbers/a9a610": {
       "guardLevel": "complex-domain",
@@ -6389,7 +6389,7 @@
     "sinc/aa15f0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/aa1b8e": {
       "guardLevel": "complex-domain",
@@ -6424,7 +6424,7 @@
     "gcd/aaef97": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/ab1c77": {
       "guardLevel": "complex-domain",
@@ -6454,7 +6454,7 @@
     "jacobi_theta/abbe42": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/abc1e7": {
       "guardLevel": "complex-domain",
@@ -6474,7 +6474,7 @@
     "totient/acb28a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "complex_parts/acda23": {
       "guardLevel": "real-simple",
@@ -6504,12 +6504,12 @@
     "sine/ad6c1c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/ad8db2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "coulomb_wave/ad8df6": {
       "guardLevel": "complex-domain",
@@ -6549,7 +6549,7 @@
     "digamma_function/adf5e2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "lambertw/adf83a": {
       "guardLevel": "real-simple",
@@ -6559,7 +6559,7 @@
     "error_functions/ae3110": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/ae76a3": {
       "guardLevel": "real-simple",
@@ -6574,7 +6574,7 @@
     "weierstrass_elliptic/af0dfc": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "hurwitz_zeta/af23f7": {
       "guardLevel": "complex-domain",
@@ -6584,12 +6584,12 @@
     "general_functions/af2d4b": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/af2ea9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "barnes_g/af31ae": {
       "guardLevel": "complex-domain",
@@ -6604,7 +6604,7 @@
     "sinc/af8328": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/afabeb": {
       "guardLevel": "complex-domain",
@@ -6639,17 +6639,17 @@
     "eisenstein/b07750": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/b0a4e9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/b0c84b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/b0eb37": {
       "guardLevel": "complex-domain",
@@ -6664,7 +6664,7 @@
     "digamma_function/b16177": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "barnes_g/b16d00": {
       "guardLevel": "complex-domain",
@@ -6679,7 +6679,7 @@
     "eisenstein/b1a5e4": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/b1d07b": {
       "guardLevel": "complex-domain",
@@ -6694,7 +6694,7 @@
     "gauss_hypergeometric/b25089": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bell_numbers/b29b24": {
       "guardLevel": "real-simple",
@@ -6724,7 +6724,7 @@
     "jacobi_theta/b2f31a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/b2fdfe": {
       "guardLevel": "complex-domain",
@@ -6734,7 +6734,7 @@
     "gcd/b36dba": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/b3c440": {
       "guardLevel": "complex-domain",
@@ -6744,7 +6744,7 @@
     "lambertw/b3d435": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/b3fc6d": {
       "guardLevel": "complex-domain",
@@ -6759,7 +6759,7 @@
     "bell_numbers/b41c49": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/b41d08": {
       "guardLevel": "complex-domain",
@@ -6839,17 +6839,17 @@
     "general_functions/b6582a": {
       "guardLevel": "undischargeable",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "atan/b65d19": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/b66d1e": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "riemann_zeta/b6808d": {
       "guardLevel": "complex-domain",
@@ -6864,12 +6864,12 @@
     "bessel/b6d600": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "modular_lambda/b7174d": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "hurwitz_zeta/b721b4": {
       "guardLevel": "complex-domain",
@@ -6889,12 +6889,12 @@
     "dirichlet/b788a1": {
       "guardLevel": "complex-domain",
       "outcome": "not-a-predicate",
-      "ms": 3
+      "ms": 2
     },
     "dirichlet/b78a50": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gamma/b7a578": {
       "guardLevel": "complex-domain",
@@ -6914,7 +6914,7 @@
     "bell_numbers/b7e899": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/b7f13b": {
       "guardLevel": "complex-domain",
@@ -6929,12 +6929,12 @@
     "totient/b81b45": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "stirling_numbers/b823b0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/b83f63": {
       "guardLevel": "complex-domain",
@@ -6944,12 +6944,12 @@
     "sine/b8ab9c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/b8ca70": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 5
+      "ms": 4
     },
     "fibonacci/b8ed8f": {
       "guardLevel": "real-simple",
@@ -6969,7 +6969,7 @@
     "atan/b971fe": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/b978f0": {
       "guardLevel": "complex-domain",
@@ -6979,12 +6979,12 @@
     "totient/b9c36d": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/b9c50f": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/b9c650": {
       "guardLevel": "complex-domain",
@@ -6999,7 +6999,7 @@
     "beta_function/ba7baf": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "hurwitz_zeta/ba7f85": {
       "guardLevel": "complex-domain",
@@ -7059,22 +7059,22 @@
     "modular_lambda/bbfb6c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/bc2f88": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "powers/bc4d0a": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 0
+      "ms": 1
     },
     "complex_parts/bcd22f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "coulomb_wave/bcdfc6": {
       "guardLevel": "complex-domain",
@@ -7099,17 +7099,17 @@
     "beta_function/bdea17": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/bdf58d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "confluent_hypergeometric/be533c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/be5652": {
       "guardLevel": "complex-domain",
@@ -7124,12 +7124,12 @@
     "hurwitz_zeta/bed7ee": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "digamma_function/bf533f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/bf747b": {
       "guardLevel": "complex-domain",
@@ -7144,12 +7144,12 @@
     "prime_numbers/bfa464": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/bfc13f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "error_functions/bfc86e": {
       "guardLevel": "complex-domain",
@@ -7164,12 +7164,12 @@
     "carlson_elliptic/c03f78": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "agm/c0dea0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "totient/c0e088": {
       "guardLevel": "real-simple",
@@ -7179,7 +7179,7 @@
     "legendre_elliptic/c10014": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "imaginary_unit/c12a41": {
       "guardLevel": "real-simple",
@@ -7194,7 +7194,7 @@
     "totient/c19cd6": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/c24323": {
       "guardLevel": "real-simple",
@@ -7204,12 +7204,12 @@
     "dirichlet/c2750a": {
       "guardLevel": "undischargeable",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/c28288": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/c29d6f": {
       "guardLevel": "complex-domain",
@@ -7219,7 +7219,7 @@
     "bernoulli_numbers/c2dcfa": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dedekind_eta/c2e919": {
       "guardLevel": "real-simple",
@@ -7229,17 +7229,17 @@
     "dirichlet/c31c10": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bernoulli_numbers/c33e2b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/c362e8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/c3d8c2": {
       "guardLevel": "complex-domain",
@@ -7254,7 +7254,7 @@
     "log/c43533": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/c47a86": {
       "guardLevel": "real-simple",
@@ -7314,7 +7314,7 @@
     "sine/c62afa": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "factorials/c640bf": {
       "guardLevel": "complex-domain",
@@ -7384,7 +7384,7 @@
     "gamma/c7b921": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/c7c483": {
       "guardLevel": "complex-domain",
@@ -7399,7 +7399,7 @@
     "agm/c7f885": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 4
+      "ms": 3
     },
     "fibonacci/c84407": {
       "guardLevel": "real-simple",
@@ -7414,7 +7414,7 @@
     "digamma_function/c86ca1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/c891a1": {
       "guardLevel": "complex-domain",
@@ -7469,17 +7469,17 @@
     "bessel/cac83e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "exp/caf706": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "powers/caf8cf": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "totient/cb410e": {
       "guardLevel": "real-simple",
@@ -7494,12 +7494,12 @@
     "gamma/cb5071": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "error_functions/cb93ea": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/cb9f61": {
       "guardLevel": "real-simple",
@@ -7519,17 +7519,17 @@
     "beta_function/cc2ebb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "barnes_g/cc3a51": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/cc4572": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "eisenstein/cc579c": {
       "guardLevel": "complex-domain",
@@ -7539,7 +7539,7 @@
     "jacobi_theta/cc59e4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/cc6d21": {
       "guardLevel": "complex-domain",
@@ -7564,7 +7564,7 @@
     "jacobi_theta/cd5f45": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/cdb587": {
       "guardLevel": "complex-domain",
@@ -7574,7 +7574,7 @@
     "jacobi_theta/cdbdc7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/cdd7e7": {
       "guardLevel": "real-simple",
@@ -7594,17 +7594,17 @@
     "agm/ce2395": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/ce4df4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/ce5e03": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/ce6dd0": {
       "guardLevel": "real-simple",
@@ -7679,7 +7679,7 @@
     "sqrt/d0a331": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "totient/d0b5a7": {
       "guardLevel": "real-simple",
@@ -7709,12 +7709,12 @@
     "bernoulli_numbers/d10873": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/d11b7f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "integer_sequences/d12aa0": {
       "guardLevel": "real-simple",
@@ -7739,12 +7739,12 @@
     "confluent_hypergeometric/d1b3b5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "complex_plane/d1cf0c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "totient/d1ea57": {
       "guardLevel": "real-simple",
@@ -7764,17 +7764,17 @@
     "bell_numbers/d1f218": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "bessel/d1f5c5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "hurwitz_zeta/d25d10": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 5
+      "ms": 4
     },
     "coulomb_wave/d280c5": {
       "guardLevel": "complex-domain",
@@ -7789,7 +7789,7 @@
     "dirichlet/d29554": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "legendre_elliptic/d2adb6": {
       "guardLevel": "complex-domain",
@@ -7799,12 +7799,12 @@
     "jacobi_theta/d2f183": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "riemann_zeta/d31b04": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 3
     },
     "barnes_g/d35c54": {
       "guardLevel": "real-simple",
@@ -7814,7 +7814,7 @@
     "jacobi_theta/d36e97": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/d37d0f": {
       "guardLevel": "real-simple",
@@ -7824,7 +7824,7 @@
     "sine/d38739": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/d38a03": {
       "guardLevel": "complex-domain",
@@ -7834,7 +7834,7 @@
     "bessel/d39c46": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/d3b39c": {
       "guardLevel": "complex-domain",
@@ -7849,12 +7849,12 @@
     "sqrt/d40229": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/d41a95": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/d454a3": {
       "guardLevel": "real-simple",
@@ -7879,12 +7879,12 @@
     "carlson_elliptic/d4b12e": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/d4bdf8": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/d4e418": {
       "guardLevel": "complex-domain",
@@ -7929,12 +7929,12 @@
     "modular_j/d5f569": {
       "guardLevel": "undischargeable",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "agm/d60119": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "jacobi_theta/d637c5": {
       "guardLevel": "complex-domain",
@@ -7944,17 +7944,17 @@
     "factorials/d651d1": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/d69b41": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 2
+      "ms": 4
     },
     "jacobi_theta/d6a799": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/d6c29e": {
       "guardLevel": "complex-domain",
@@ -7969,7 +7969,7 @@
     "digamma_function/d6fbc8": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/d70b12": {
       "guardLevel": "real-simple",
@@ -7984,12 +7984,12 @@
     "golden_ratio/d774fe": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/d77f0a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/d7c89c": {
       "guardLevel": "real-simple",
@@ -8014,12 +8014,12 @@
     "carlson_elliptic/d829be": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_polynomial/d84519": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sqrt/d8791e": {
       "guardLevel": "complex-domain",
@@ -8034,12 +8034,12 @@
     "prime_numbers/d898b9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "dirichlet/d8c6d1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sinc/d8d286": {
       "guardLevel": "real-simple",
@@ -8064,7 +8064,7 @@
     "carlson_elliptic/d9765b": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/d989cd": {
       "guardLevel": "complex-domain",
@@ -8079,7 +8079,7 @@
     "dirichlet/d9a187": {
       "guardLevel": "real-simple",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 2
     },
     "barnes_g/d9a7a3": {
       "guardLevel": "complex-domain",
@@ -8089,12 +8089,12 @@
     "digamma_function/d9c818": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "lambertw/da0f15": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 19
+      "ms": 20
     },
     "carlson_elliptic/da16db": {
       "guardLevel": "complex-domain",
@@ -8124,7 +8124,7 @@
     "carlson_elliptic/dab889": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/dac0aa": {
       "guardLevel": "complex-domain",
@@ -8149,12 +8149,12 @@
     "totient/db4763": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/db4e29": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "eisenstein/dbf388": {
       "guardLevel": "complex-domain",
@@ -8194,12 +8194,12 @@
     "gamma/dd5e3a": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 2
     },
     "jacobi_theta/dd5f43": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/dd67fb": {
       "guardLevel": "complex-domain",
@@ -8219,7 +8219,7 @@
     "carlson_elliptic/de0638": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/de0968": {
       "guardLevel": "complex-domain",
@@ -8239,7 +8239,7 @@
     "confluent_hypergeometric/dec042": {
       "guardLevel": "complex-domain",
       "outcome": "not-a-predicate",
-      "ms": 1
+      "ms": 0
     },
     "partitions/df3c07": {
       "guardLevel": "real-simple",
@@ -8254,7 +8254,7 @@
     "atan/df52fc": {
       "guardLevel": "real-simple",
       "outcome": "not-a-predicate",
-      "ms": 0
+      "ms": 1
     },
     "dedekind_eta/df5f38": {
       "guardLevel": "complex-domain",
@@ -8269,7 +8269,7 @@
     "digamma_function/dfb55b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/dfbddd": {
       "guardLevel": "complex-domain",
@@ -8289,7 +8289,7 @@
     "barnes_g/e05807": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/e08bb4": {
       "guardLevel": "complex-domain",
@@ -8304,7 +8304,7 @@
     "exp/e103e7": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/e13fe9": {
       "guardLevel": "complex-domain",
@@ -8319,7 +8319,7 @@
     "chebyshev/e1797b": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/e19e40": {
       "guardLevel": "real-simple",
@@ -8334,12 +8334,12 @@
     "carlson_elliptic/e1a3fb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "digamma_function/e1e71f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "partitions/e1f15b": {
       "guardLevel": "real-simple",
@@ -8354,12 +8354,12 @@
     "eisenstein/e20db0": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/e2288d": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "bessel/e233b0": {
       "guardLevel": "complex-domain",
@@ -8389,12 +8389,12 @@
     "sinc/e2c10d": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "coulomb_wave/e2efbf": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "exp/e2fac7": {
       "guardLevel": "complex-domain",
@@ -8419,7 +8419,7 @@
     "legendre_polynomial/e36542": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "riemann_zeta/e37535": {
       "guardLevel": "complex-domain",
@@ -8434,12 +8434,12 @@
     "sine/e3f8a4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/e44796": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/e4e707": {
       "guardLevel": "complex-domain",
@@ -8454,7 +8454,7 @@
     "lambertw/e50532": {
       "guardLevel": "complex-domain",
       "outcome": "verify-undefined",
-      "ms": 1
+      "ms": 2
     },
     "exp/e51ec3": {
       "guardLevel": "complex-domain",
@@ -8464,7 +8464,7 @@
     "carlson_elliptic/e54e61": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/e56f77": {
       "guardLevel": "complex-domain",
@@ -8484,7 +8484,7 @@
     "digamma_function/e63fe8": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "gcd/e65763": {
       "guardLevel": "real-simple",
@@ -8504,7 +8504,7 @@
     "jacobi_theta/e6b579": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/e6d333": {
       "guardLevel": "complex-domain",
@@ -8519,7 +8519,7 @@
     "dirichlet/e6deb7": {
       "guardLevel": "undischargeable",
       "outcome": "verify-undefined",
-      "ms": 0
+      "ms": 1
     },
     "riemann_zeta/e6ff64": {
       "guardLevel": "undischargeable",
@@ -8539,7 +8539,7 @@
     "gcd/e74d86": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "factorials/e78084": {
       "guardLevel": "complex-domain",
@@ -8549,7 +8549,7 @@
     "factorials/e78989": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/e7a9b1": {
       "guardLevel": "real-simple",
@@ -8744,12 +8744,12 @@
     "chebyshev/ed5222": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/ed65c8": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "lambertw/ed7dac": {
       "guardLevel": "real-simple",
@@ -8799,12 +8799,12 @@
     "legendre_elliptic/efc7a4": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/efd378": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/efebb8": {
       "guardLevel": "real-simple",
@@ -8819,12 +8819,12 @@
     "coulomb_wave/f0414a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 3
     },
     "legendre_polynomial/f0569a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "totient/f0639c": {
       "guardLevel": "real-simple",
@@ -8839,7 +8839,7 @@
     "legendre_elliptic/f0bcb5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "stirling_numbers/f0d72c": {
       "guardLevel": "real-simple",
@@ -8854,7 +8854,7 @@
     "jacobi_theta/f12569": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "jacobi_theta/f14471": {
       "guardLevel": "complex-domain",
@@ -8864,7 +8864,7 @@
     "sine/f1691f": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "lambertw/f171a6": {
       "guardLevel": "real-simple",
@@ -8934,7 +8934,7 @@
     "sine/f340cb": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "legendre_elliptic/f35a37": {
       "guardLevel": "complex-domain",
@@ -8944,7 +8944,7 @@
     "lambertw/f372e9": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/f3a901": {
       "guardLevel": "real-simple",
@@ -8969,12 +8969,12 @@
     "jacobi_theta/f3e75c": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "digamma_function/f42042": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/f42652": {
       "guardLevel": "complex-domain",
@@ -8999,12 +8999,12 @@
     "legendre_elliptic/f48f54": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 2
+      "ms": 1
     },
     "chebyshev/f4b3fa": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dirichlet/f4de66": {
       "guardLevel": "real-simple",
@@ -9044,7 +9044,7 @@
     "legendre_polynomial/f55f0a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/f5887b": {
       "guardLevel": "real-simple",
@@ -9054,17 +9054,17 @@
     "jacobi_theta/f5a15a": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 2
     },
     "dirichlet/f5c3c5": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/f5d28c": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/f5f706": {
       "guardLevel": "real-simple",
@@ -9079,7 +9079,7 @@
     "chebyshev/f61927": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sinc/f64eef": {
       "guardLevel": "complex-domain",
@@ -9089,7 +9089,7 @@
     "log/f67fa2": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "carlson_elliptic/f68409": {
       "guardLevel": "real-simple",
@@ -9114,12 +9114,12 @@
     "jacobi_theta/f71675": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "partitions/f7407a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sine/f77752": {
       "guardLevel": "real-simple",
@@ -9134,7 +9134,7 @@
     "dirichlet/f7a866": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "sine/f7ab32": {
       "guardLevel": "complex-domain",
@@ -9199,12 +9199,12 @@
     "factorials/f9efd0": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "sqrt/f9f31d": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "atan/fa30c7": {
       "guardLevel": "real-simple",
@@ -9234,12 +9234,12 @@
     "sinc/fa9283": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "atan/fa9b71": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "coulomb_wave/faa118": {
       "guardLevel": "complex-domain",
@@ -9254,12 +9254,12 @@
     "error_functions/fae9d3": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/faeed9": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "jacobi_theta/fb4b1b": {
       "guardLevel": "complex-domain",
@@ -9309,12 +9309,12 @@
     "dirichlet/fc4f6a": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "fibonacci/fc4fd1": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "chebyshev/fc5d42": {
       "guardLevel": "real-simple",
@@ -9364,12 +9364,12 @@
     "chebyshev/fda800": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gcd/fdae67": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "chebyshev/fdf80d": {
       "guardLevel": "complex-domain",
@@ -9379,7 +9379,7 @@
     "jacobi_theta/fe1b96": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "gauss_hypergeometric/fe6e74": {
       "guardLevel": "complex-domain",
@@ -9404,7 +9404,7 @@
     "bernoulli_numbers/ff190c": {
       "guardLevel": "real-simple",
       "outcome": "dischargeable",
-      "ms": 0
+      "ms": 1
     },
     "dedekind_eta/ff587a": {
       "guardLevel": "complex-domain",
@@ -9419,7 +9419,7 @@
     "sinc/ff5e82": {
       "guardLevel": "complex-domain",
       "outcome": "dischargeable",
-      "ms": 1
+      "ms": 0
     },
     "beta_function/ff613a": {
       "guardLevel": "complex-domain",
