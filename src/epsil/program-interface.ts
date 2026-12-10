@@ -91,6 +91,19 @@ export function programInterface(source: string): ProgramInterface {
     };
   }
 
+  return programInterfaceOf(program, diagnostics);
+}
+
+/**
+ * The interface of the parsed program `program`, as `programInterface()`
+ * gives it for its source; `diagnostics` are the diagnostics of the parse.
+ * For a caller that also reads the statements of the program (the loader of
+ * file modules, `modules.ts`), so that the source is parsed once.
+ */
+export function programInterfaceOf(
+  program: MathJsonExpression,
+  diagnostics: ParsingDiagnostic[]
+): ProgramInterface {
   const imports: ProgramImport[] = [];
   const exports: ProgramExport[] = [];
   const statements = operator(program) === 'Program' ? operands(program) : [];

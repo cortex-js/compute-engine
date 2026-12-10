@@ -1,5 +1,30 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil: import from a file** (CE-2178.1). The new function
+  `createEpsilModuleSession(ce, host)` loads the modules of
+  `from "./geometry.epsil" import area`: the host resolves each specifier
+  and reads each source, and `prepare(source, { url })` (or `prepareAsync()`)
+  checks the modules and runs each one once per session, in a scope of its
+  own, before the program runs with the resolver it returns. A function of a
+  module reads the names of its module, never those of the importer, and a
+  name that a module uses without declaring it stays the module's own: after
+  `export const p = x + 1` in a module, a program that declares
+  `let x = 10` reads `p` as `x + 1`. A module keeps only constants and
+  functions (a top-level `let` is `module-mutable-state`), cannot declare a
+  type or a protocol yet, and runs with no console and no unseeded random
+  numbers. Cycles, missing files and names that a module does not export
+  are reported before any module runs, at the `import` of the program. The
+  command line and the VS Code extension do not load files yet.
+
+- **`from "…" import all`** is served by a resolver that answers the new
+  request `{ specifier, name: '*', all: true }` with `{ names }` (the type
+  `ImportNames`); the engine then requests each name. A resolver that does
+  not answer it keeps the error `unsupported-import-all`. The result type of
+  `ImportResolver` is now `ImportSource | ImportNames | undefined`: code
+  that calls `ce.importResolver` itself must test for `scope` in the answer.
+
 ### Performance
 
 - **`Gamma` and `GammaLn` at high precision take 10 to 22 % less time.** `Gamma`

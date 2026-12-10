@@ -5051,7 +5051,8 @@ function topLevelDeclaredNames(ce: ComputeEngine, op: Expression): string[] {
  * specifier; its arguments are the requested name, then the specifier when
  * there is one, then `whole` for a whole-source item), `import-conflict` (two imports of one local name, a top-level
  * declaration of the program with that name, or a binding of the scope that
- * is not a view), `unsupported-import-all` (the item `All`),
+ * is not a view), `unsupported-import-all` (the item `All` with no
+ * specifier, or a resolver that does not answer a request with `all`),
  * `unsupported-specifier` (a specifier when no resolver is set, with the
  * specifier as its argument, or a source that is neither a string nor
  * `Nothing`).
@@ -5099,46 +5100,64 @@ function bindProgramImports(
           ? moduleError(ce, op, 'unsupported-specifier', specifier)
           : undefined;
     const views: View[] = [];
+    // Resolve the item `name as local`; an error, or `undefined` when the
+    // view is added to `views`.
+    const resolveItem = (
+      name: string,
+      local: string,
+      whole: boolean
+    ): Expression | undefined => {
+      const taken =
+        locals.has(local) ||
+        declared.has(local) ||
+        (scope.bindings.has(local) && !isImportView(scope, local));
+      locals.add(local);
+      if (taken) return moduleError(ce, op, 'import-conflict', local);
+      const found = resolver?.({
+        ...(specifier !== undefined ? { specifier } : {}),
+        name,
+        ...(whole ? { whole: true as const } : {}),
+      });
+      // The name in the source scope is the requested name, not the local
+      // name, unless the resolver names it.
+      const source =
+        found !== undefined && 'scope' in found ? found : undefined;
+      const sourceName = source?.name ?? name;
+      if (source === undefined || !source.scope.bindings.has(sourceName))
+        return unresolved(op, name, specifier, whole);
+      views.push({
+        local,
+        scope: source.scope,
+        name: sourceName,
+        requested: name,
+      });
+      return undefined;
+    };
     for (const item of items) {
       if (error !== undefined) break;
       if (sym(item) === 'All') {
-        error = moduleError(ce, op, 'unsupported-import-all');
-        break;
+        // `import all`: the resolver lists the exported names, and each one
+        // is imported under its own name, as from an explicit list.
+        const found =
+          specifier === undefined
+            ? undefined
+            : resolver?.({ specifier, name: '*', all: true });
+        if (found === undefined || !('names' in found)) {
+          error = moduleError(ce, op, 'unsupported-import-all');
+          break;
+        }
+        for (const name of found.names) {
+          error = resolveItem(name, name, false);
+          if (error !== undefined) break;
+        }
+        continue;
       }
       const names = moduleItem(item, specifier !== undefined);
       if (names === undefined) {
         error = moduleError(ce, op, 'unexpected-argument', item.toString());
         break;
       }
-      const [name, local] = names;
-      if (
-        locals.has(local) ||
-        declared.has(local) ||
-        (scope.bindings.has(local) && !isImportView(scope, local))
-      ) {
-        locals.add(local);
-        error = moduleError(ce, op, 'import-conflict', local);
-        break;
-      }
-      locals.add(local);
-      const found = resolver?.({
-        ...(specifier !== undefined ? { specifier } : {}),
-        name,
-        ...(isWholeSourceItem(item) ? { whole: true as const } : {}),
-      });
-      // The name in the source scope is the requested name, not the local
-      // name, unless the resolver names it.
-      const sourceName = found?.name ?? name;
-      if (found === undefined || !found.scope.bindings.has(sourceName)) {
-        error = unresolved(op, name, specifier, isWholeSourceItem(item));
-        break;
-      }
-      views.push({
-        local,
-        scope: found.scope,
-        name: sourceName,
-        requested: name,
-      });
+      error = resolveItem(names[0], names[1], isWholeSourceItem(item));
     }
     if (error !== undefined) results.set(op, error);
     else pending.set(op, views);

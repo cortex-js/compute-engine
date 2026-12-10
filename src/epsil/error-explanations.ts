@@ -374,8 +374,25 @@ Check the spelling of the name, and that the program that defines it exports it 
 
 Rename the import with \`as\`: \`import scale as scaleOf\`. A \`let\` in a block or a function body can shadow an imported name: it makes a new local.`,
 
-  'unsupported-specifier': `The source of this \`import\` is not supported. The string after \`from\` goes to the host that runs the program (a notebook, an application), which decides what it names. This program runs with no such host, and a file cannot be imported yet: \`from "./shapes.epsil" import area\` is reserved for a later version.`,
-  'unsupported-import-all': `\`from "…" import all\`, which imports every exported name of a source, is reserved for a later version: name each name that the program imports, \`from "./shapes.epsil" import area, perimeter\`.`,
+  'unsupported-specifier': `The source of this \`import\` is not supported. The string after \`from\` goes to the host that runs the program, which decides what it names. A host that loads files (the command line, the VS Code extension) reads a path relative to the file that holds the \`import\`, which starts with \`./\` or \`../\` and ends with \`.epsil\`: \`from "./shapes.epsil" import area\`. A notebook or an application may read other strings. A host that loads no file refuses every string.`,
+
+  'unsupported-import-all': `\`from "…" import all\` imports every exported name of a source, and the host that runs the program does not list the names of this source. A file module lists them; a source that the host supplies may not. Name each name that the program imports, \`from "./shapes.epsil" import area, perimeter\`.`,
+
+  'missing-import-base': `A program imports a file by a path relative to its own file (\`from "./shapes.epsil" import area\`), and this program has no file: it was typed in the REPL, given with \`--eval\` or read from the standard input, and the host gave no folder to start from. Save the program in a file, or run it from the folder of the modules.`,
+
+  'module-not-found': `The file that an \`import\` names does not exist, or the host cannot read it. The path is relative to the file that holds the \`import\`, and it ends with \`.epsil\`: \`from "./shapes.epsil" import area\` reads \`shapes.epsil\` in the same folder. Nothing runs.`,
+
+  'import-cycle': `Two modules import each other, directly or through other modules: \`a.epsil\` imports \`b.epsil\`, which imports \`a.epsil\`. Each module runs before the modules that import it, so a cycle has no order. Nothing runs. Move the names that both modules need to a third module that imports neither.`,
+
+  'import-not-exported': `An \`import\` names a name that the module does not export. A module exports a name with \`export\` (\`export const tau = 2 * pi\`, \`export area\`); every other name of the module is private to it. Nothing runs. Export the name in the module, or import a name that it exports.`,
+
+  'unsupported-namespace-import': `\`import "./shapes.epsil" as shapes\` takes a file module as a whole, which is not supported yet. Name each name that the program imports: \`from "./shapes.epsil" import area, perimeter\`.`,
+
+  'module-mutable-state': `A module keeps a value that can change, or a function that is not written as a function literal at its top level. A module runs once, and the programs that import it share it, so such a value would be state that each of them can change for the others. The loader refuses a variable declared with \`let\` at the top level, and a constant whose value holds an array, an object, or a function value: a closure made by a call (\`const counter = makeCounter()\`), a function made in a block, a list of functions, a function literal bound by a pattern (\`const (f, g) = (…)\`), a lazy collection such as \`map(f, 1..5)\`, also a finite one. A function written as a literal (\`export const area = (r) => pi * r^2\`) and a \`function\` statement are allowed: they read only the constants of the module. Build a table as a list, \`export const squares = [k^2 for k in 1..10]\` or \`[...map(f, 1..10)]\`; export each function under its own name, \`export area, perimeter\`; export the function that makes a closure, \`export function makeCounter() { … }\`, and let each program call it. A \`do\` block may use its own \`let\` variables to compute a constant: \`export const total = do { let s = 0; for k in 1..100 { s = s + k }; s }\`.`,
+
+  'unsupported-module-declaration': `A module declares a \`type\`, a \`protocol\` or a conformance. These declarations are engine-wide today, so the declaration of a module would be seen by every program, not only by the programs that import it. A module cannot declare them yet. Declare the type in the program that runs.`,
+
+  'module-failed': `A module that the program imports could not be loaded: it does not parse, or one of its statements gave an error when it ran. A module runs once, with no access to the console or to random numbers, and without changing any name outside the module. The message gives the first error, and its note the place in the module. Nothing in the program runs.`,
 
   'invalid-export': `An \`export\` names a name that the program cannot export. An export names a \`const\` or a function declared at the top level of the program (before or after the \`export\`), or a name that the program imports (a re-export). A \`let\` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
 

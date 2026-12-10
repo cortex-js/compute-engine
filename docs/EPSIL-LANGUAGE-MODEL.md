@@ -221,7 +221,9 @@ held, of type `nothing` and value `Nothing`
 The engine side (`Import` and `Export` in
 `src/compute-engine/library/control-structures.ts`): the canonical form of a
 `Program` handles its `Import` statements before every other statement,
-calling `ce.importResolver` with `{specifier?, name, whole?}` for each item, then
+calling `ce.importResolver` with `{specifier?, name, whole?}` for each item
+(for the item `All`, first `{specifier, name: '*', all: true}`, whose answer
+`{names}` lists the names to request, each under its own local name), then
 `ce.bindImport()` for each item when every item of the program has resolved:
 a failed import binds nothing. Each `Export` item must name, in the scope of the program, a
 constant or a function that the program declares at its top level (before or
@@ -233,7 +235,8 @@ with no specifier; its arguments are the requested name, then the specifier
 when there is one, then `'whole'` for `import "…" as x`), `import-conflict`
 (two imports of one local name, a top-level declaration of the program with that name, or a binding of the
 scope that is not a view), `unsupported-specifier` (a specifier when no
-resolver is set), `unsupported-import-all` (the item `All`),
+resolver is set), `unsupported-import-all` (the item `All` with no specifier,
+or a resolver that does not answer `{names}`),
 `invalid-export`, `duplicate-export`. The static check of an Epsil program
 (`src/epsil/static-diagnostics.ts`) reports these at the item, and reports an
 assignment to an imported name as `read-only-import` at the assignment. Outside a `Program`, or below
@@ -241,6 +244,36 @@ its top level, the statements are `misplaced-import` and `misplaced-export`.
 A `Program` with an `Import` or an `Export` does not compile; it falls back
 to the interpreter. The views themselves are in `docs/SCOPING-MODEL.md`,
 "Import views".
+
+### File modules
+
+`createEpsilModuleSession(ce, host)` (`src/epsil/modules.ts`) loads the
+files that a program imports. The host resolves a specifier, written in a
+module or in the program, to a canonical identity, and reads the source of
+an identity; the loader reads no file. `prepare(source, {url})` (or
+`prepareAsync()`, with `host.readAsync()`) does, in order:
+
+1. read each module that the program reaches, once per session;
+2. check, with no Epsil code run: the parse of each module, a cycle
+   (`import-cycle`), a specifier that the host refuses
+   (`unsupported-specifier`, `missing-import-base`, `module-not-found`), a
+   requested name that the module does not export (`import-not-exported`),
+   `import "…" as x` (`unsupported-namespace-import`), and in a module a
+   top-level `let` (`module-mutable-state`, rule M1) or a `type`, a
+   `protocol` or a conformance (`unsupported-module-declaration`, M2);
+3. run each module that the session has not run, its dependencies first,
+   with `executeEpsil()` in a new scope whose parent is the system scope, as
+   a contained run (M3), with every host capability denied (M4) and no host
+   pragma. A statement that gives an error fails the module
+   (`module-failed`, M6).
+
+A problem is a diagnostic at the import item of the program that leads to
+it, with a note for each module on the way. A failed module stays failed for
+the session. `resolveImport` of the preparation answers the imports of the
+program from the scopes of the modules, and passes an import with no
+specifier to the host's resolver. The design and the work that remains (rule
+M5, the MathJSON of a free name of a module, the hosts) are in
+`docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`.
 
 ## Open language work
 

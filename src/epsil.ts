@@ -45,6 +45,15 @@ export type {
   ProgramImport,
   ProgramInterface,
 } from './epsil/program-interface.js';
+export { createEpsilModuleSession } from './epsil/modules.js';
+export type {
+  EpsilModuleHost,
+  EpsilModulePreparation,
+  EpsilModulePrepareOptions,
+  EpsilModuleResolution,
+  EpsilModuleSession,
+  EpsilModuleSessionOptions,
+} from './epsil/modules.js';
 export type {
   EpsilNameSite,
   EpsilProgramSites,

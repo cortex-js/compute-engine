@@ -1,0 +1,750 @@
+import type { ComputeEngine, Expression } from '../compute-engine.js';
+import type {
+  ImportRequest,
+  ImportResolver,
+  Scope,
+} from '../compute-engine/global-types.js';
+import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isObjectOrArray,
+} from '../compute-engine/boxed-expression/type-guards.js';
+import {
+  isLazyCallbackView,
+  lazyViewActivationOf,
+} from '../compute-engine/boxed-expression/lazy-view-context.js';
+import { isImportView } from '../compute-engine/import-views.js';
+import type { MathJsonExpression } from '../math-json/types.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import {
+  FatalParsingError,
+  type DiagnosticMessage,
+  type DiagnosticNote,
+  type ParsingDiagnostic,
+} from './diagnostics.js';
+import { epsilDiagnosticMessage } from './diagnostic-message.js';
+import { executeEpsil, type ExecuteEpsilOptions } from './execute-epsil.js';
+import { islandParser } from './latex-islands.js';
+import { parseEpsil } from './parse-epsil.js';
+import { describeError } from './static-diagnostics.js';
+import {
+  programInterfaceOf,
+  type ProgramImport,
+  type ProgramInterface,
+} from './program-interface.js';
+
+//
+// The loader of Epsil file modules: `from "./geometry.epsil" import area`.
+// It finds the modules that a program imports, checks them, and runs each
+// one once per session, in a scope of its own; the program then imports
+// from those scopes through the resolver of the stage 1 `Import` operator.
+// The design is `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`.
+//
+// The loader reads no file: the host resolves a specifier to an identity
+// and reads the source of an identity (`EpsilModuleHost`).
+//
+
+/** The answer of `EpsilModuleHost.resolve()`: the canonical identity of a
+ * module, or the reason why the specifier names none. */
+export type EpsilModuleResolution =
+  | { id: string }
+  | {
+      error:
+        'unsupported-specifier' | 'missing-import-base' | 'module-not-found';
+    };
+
+/**
+ * What a host gives the loader: the identity of the module that a
+ * specifier names, and the source of a module.
+ */
+export interface EpsilModuleHost {
+  /** The canonical identity of the module that `specifier`, written in the
+   * module `referrer`, names. `referrer` is the identity of the importing
+   * module, or the `url` of the program that the host runs, or `undefined`
+   * for a program with no location. Two specifiers that name one module
+   * give one identity. */
+  resolve(
+    specifier: string,
+    referrer: string | undefined
+  ): EpsilModuleResolution;
+  /** The source of the module `id`, or `undefined` when it has none. Needed
+   * by `prepare()`. */
+  read?(id: string): string | undefined;
+  /** The source of the module `id`, or `undefined` when it has none. Needed
+   * by `prepareAsync()`; `read()` serves it when it is absent. */
+  readAsync?(id: string): Promise<string | undefined>;
+}
+
+/** The options of the runs of the modules of a session. */
+export type EpsilModuleSessionOptions = Pick<
+  ExecuteEpsilOptions,
+  'parseLatex' | 'statementTimeLimitMs' | 'allocationLimit'
+>;
+
+/** The options of `prepare()` and `prepareAsync()`. */
+export type EpsilModulePrepareOptions = {
+  /** The location of the program, the referrer of its specifiers. */
+  url?: string;
+  /** The resolver of the imports of the program that name no source (the
+   * names that the host supplies). */
+  resolveImport?: ImportResolver;
+};
+
+/** The result of `prepare()`. */
+export type EpsilModulePreparation = {
+  /** The problems of the modules that the program imports, each at the
+   * import item of the program that leads to it. Empty when every module
+   * is ready. The diagnostics of the program itself are not here: the run
+   * of the program reports them. */
+  diagnostics: ParsingDiagnostic[];
+  /** The resolver to give the run of the program (`executeEpsil()`,
+   * `resolveImport`). */
+  resolveImport: ImportResolver;
+};
+
+/** A session of modules: each module runs once, and stays as it is for the
+ * life of the session. */
+export interface EpsilModuleSession {
+  /** Load, check and run each module that the program `source` imports,
+   * and the modules that they import. */
+  prepare(
+    source: string,
+    options?: EpsilModulePrepareOptions
+  ): EpsilModulePreparation;
+  /** `prepare()`, with the sources read by `host.readAsync()`. */
+  prepareAsync(
+    source: string,
+    options?: EpsilModulePrepareOptions & { signal?: AbortSignal }
+  ): Promise<EpsilModulePreparation>;
+}
+
+/** A problem of a module, reported at the import item that leads to it. */
+type Problem = { message: DiagnosticMessage; notes: DiagnosticNote[] };
+
+/** A module of a session. */
+type ModuleRecord = {
+  id: string;
+  /** `undefined` when the host has no source for the identity. */
+  source: string | undefined;
+  program: MathJsonExpression | undefined;
+  interface: ProgramInterface | undefined;
+  /** The resolution of each specifier that the module writes. */
+  resolutions: Map<string, EpsilModuleResolution>;
+  /** `checking` while the check visits the module: a second visit is a
+   * cycle. */
+  status: 'loaded' | 'checking' | 'checked' | 'ready' | 'failed';
+  failure?: Problem;
+  /** The scope of the module, once it ran. */
+  scope?: Scope;
+};
+
+/** The declarations that write an engine-wide registry: refused in a module
+ * until types and protocols have the scope of their program (rule M2,
+ * CE-2188). */
+const REGISTRY_DECLARATIONS: ReadonlyMap<string, string> = new Map([
+  ['DeclareType', 'type'],
+  ['DeclareSumType', 'type'],
+  ['DeclareProtocol', 'protocol'],
+  ['DeclareConformance', 'conformance'],
+]);
+
+/**
+ * A session of Epsil file modules on the engine `ce`: each module that a
+ * program imports runs once, in a scope of its own whose parent is the
+ * system scope, under the restrictions of a module (no host capability, no
+ * write outside the module, no variable at its top level).
+ *
+ * ```ts
+ * const session = createEpsilModuleSession(ce, host);
+ * const prep = session.prepare(source, { url });
+ * if (prep.diagnostics.length === 0)
+ *   executeEpsil(ce, source, { url, resolveImport: prep.resolveImport });
+ * ```
+ */
+export function createEpsilModuleSession(
+  ce: ComputeEngine,
+  host: EpsilModuleHost,
+  options?: EpsilModuleSessionOptions
+): EpsilModuleSession {
+  const modules = new Map<string, ModuleRecord>();
+
+  // The resolutions of `specifier` written in `referrer`, memoized by the
+  // record of the referrer (the entry program has a map of its own).
+  const resolve = (
+    resolutions: Map<string, EpsilModuleResolution>,
+    specifier: string,
+    referrer: string | undefined
+  ): EpsilModuleResolution => {
+    let found = resolutions.get(specifier);
+    if (found === undefined) {
+      found = host.resolve(specifier, referrer);
+      resolutions.set(specifier, found);
+    }
+    return found;
+  };
+
+  /**
+   * Read each module that the program reaches and that the session does not
+   * hold yet. A generator, so that the synchronous and the asynchronous
+   * routes share it: it yields an identity and receives its source.
+   *
+   * The walk visits every module that the program reaches, also the modules
+   * that the session holds: a preparation that stopped (an abort, a read
+   * that threw) can leave a module whose imports were not read, and the
+   * next preparation reads them.
+   */
+  function* discover(
+    entry: ProgramInterface,
+    entryResolutions: Map<string, EpsilModuleResolution>,
+    url: string | undefined
+  ): Generator<string, void, string | undefined> {
+    const queue: Array<
+      [ProgramInterface, Map<string, EpsilModuleResolution>, string | undefined]
+    > = [[entry, entryResolutions, url]];
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+      const [iface, resolutions, referrer] = queue.shift()!;
+      for (const item of iface.imports) {
+        if (item.specifier === undefined || item.whole) continue;
+        const found = resolve(resolutions, item.specifier, referrer);
+        if (!('id' in found) || visited.has(found.id)) continue;
+        visited.add(found.id);
+        let record = modules.get(found.id);
+        if (record === undefined) {
+          const source = yield found.id;
+          // Another preparation of the session may have read the module
+          // while this one waited for the source: its record stays.
+          record = modules.get(found.id);
+          if (record === undefined) {
+            record = loadRecord(found.id, source);
+            modules.set(found.id, record);
+          }
+        }
+        if (record.interface !== undefined)
+          queue.push([record.interface, record.resolutions, record.id]);
+      }
+    }
+  }
+
+  /** The record of the module `id` with the source `source`, parsed. */
+  const loadRecord = (id: string, source: string | undefined): ModuleRecord => {
+    const record: ModuleRecord = {
+      id,
+      source,
+      program: undefined,
+      interface: undefined,
+      resolutions: new Map(),
+      status: 'loaded',
+    };
+    if (source === undefined) {
+      record.status = 'failed';
+      record.failure = { message: ['module-not-found', id], notes: [] };
+      return record;
+    }
+    try {
+      const [program, diagnostics] = parseEpsil(source, id, {
+        parseLatex: islandParser(ce, options?.parseLatex),
+      });
+      record.program = program;
+      record.interface = programInterfaceOf(program, diagnostics);
+    } catch (e) {
+      // A `#error` pragma throws while the source parses.
+      if (!(e instanceof FatalParsingError)) throw e;
+      record.status = 'failed';
+      record.failure = {
+        message: ['module-failed', id, e.message],
+        notes: [],
+      };
+    }
+    return record;
+  };
+
+  /**
+   * Check the module `id` and the modules that it imports, with no Epsil
+   * code run: the parse, rules M1 and M2, the specifiers, the cycles, and
+   * the names that each import requests. `stack` holds the identities of
+   * the modules being checked, outermost first.
+   */
+  const check = (id: string, stack: string[]): Problem | undefined => {
+    const record = modules.get(id);
+    if (record === undefined)
+      return { message: ['module-not-found', id], notes: [] };
+    if (record.status === 'failed') return record.failure;
+    if (record.status === 'checked' || record.status === 'ready')
+      return undefined;
+    if (record.status === 'checking') {
+      const cycle = [...stack.slice(stack.indexOf(id)), id];
+      return { message: ['import-cycle', cycle.join(' → ')], notes: [] };
+    }
+    record.status = 'checking';
+    stack.push(id);
+    let problem: Problem | undefined;
+    try {
+      problem = checkRecord(record, stack);
+    } catch (e) {
+      // A host whose `resolve()` throws: a later preparation checks the
+      // module again, and does not see a cycle.
+      record.status = 'loaded';
+      throw e;
+    } finally {
+      stack.pop();
+    }
+    if (problem === undefined) record.status = 'checked';
+    else {
+      record.status = 'failed';
+      record.failure = problem;
+    }
+    return problem;
+  };
+
+  const checkRecord = (
+    record: ModuleRecord,
+    stack: string[]
+  ): Problem | undefined => {
+    const source = record.source!;
+    const iface = record.interface!;
+    const at = (range: readonly [number, number, number?] | undefined) =>
+      noteAt(record.id, source, range);
+    const parseError = iface.diagnostics.find((d) => d.severity === 'error');
+    if (parseError !== undefined)
+      return {
+        message: [
+          'module-failed',
+          record.id,
+          epsilDiagnosticMessage(parseError),
+        ],
+        notes: [at(parseError.range)],
+      };
+    for (const statement of operands(record.program!)) {
+      const problem = moduleStatementProblem(record.id, statement);
+      if (problem !== undefined)
+        return {
+          message: problem,
+          notes: [at(offsetsOf(statement))],
+        };
+    }
+    for (const item of iface.imports) {
+      if (item.specifier === undefined) continue;
+      const problem = checkImport(
+        item,
+        resolve(record.resolutions, item.specifier, record.id),
+        stack
+      );
+      if (problem !== undefined) {
+        problem.notes.push(at(item.range));
+        return problem;
+      }
+    }
+    return undefined;
+  };
+
+  /** The problem of the import item `item`, whose specifier resolved to
+   * `found`, or `undefined`. An item with no specifier is not checked
+   * here: a module has no host, and its run reports `unresolved-import`. */
+  const checkImport = (
+    item: ProgramImport,
+    found: EpsilModuleResolution,
+    stack: string[]
+  ): Problem | undefined => {
+    if (item.specifier === undefined) return undefined;
+    if (item.whole)
+      return {
+        message: ['unsupported-namespace-import', item.specifier],
+        notes: [],
+      };
+    if (!('id' in found))
+      return { message: [found.error, item.specifier], notes: [] };
+    const problem = check(found.id, stack);
+    if (problem !== undefined)
+      return { message: problem.message, notes: [...problem.notes] };
+    if (item.name === '*') return undefined;
+    const exporter = modules.get(found.id)!;
+    if (!exporter.interface!.exports.some((e) => e.name === item.name))
+      return {
+        message: ['import-not-exported', item.name, item.specifier],
+        notes: [],
+      };
+    return undefined;
+  };
+
+  /**
+   * Run the module `id` and, first, the modules that it imports, each in
+   * source order. A module that the session ran is not run again.
+   */
+  const initialize = (id: string): Problem | undefined => {
+    const record = modules.get(id)!;
+    if (record.status === 'ready') return undefined;
+    if (record.status === 'failed') return record.failure;
+    for (const item of record.interface!.imports) {
+      if (item.specifier === undefined) continue;
+      const found = record.resolutions.get(item.specifier);
+      if (found === undefined || !('id' in found)) continue;
+      const problem = initialize(found.id);
+      if (problem !== undefined) {
+        record.status = 'failed';
+        record.failure = {
+          message: problem.message,
+          notes: [
+            ...problem.notes,
+            noteAt(record.id, record.source!, item.range),
+          ],
+        };
+        return record.failure;
+      }
+    }
+    const problem = run(record);
+    if (problem === undefined) record.status = 'ready';
+    else {
+      record.status = 'failed';
+      record.failure = problem;
+    }
+    return problem;
+  };
+
+  /** Run the module of `record` in a new scope, under rules M3, M4 and M6:
+   * a contained run, every host capability denied, no host pragma, and an
+   * error value in any statement fails the module. */
+  const run = (record: ModuleRecord): Problem | undefined => {
+    const scope = ce.createScope({}, systemScope(ce));
+    const deny = Object.fromEntries(
+      Object.keys(ce.effects).map((key) => [key, null])
+    );
+    ce.pushScope(scope);
+    let result;
+    try {
+      result = ce.withEffects(deny, () =>
+        executeEpsil(ce, record.source!, {
+          ...options,
+          url: record.id,
+          resolveImport: (request) => answer(record.resolutions, request),
+          containWrites: true,
+          allowHostPragmas: false,
+          // Rule M6: the first statement whose value is an error stops the
+          // run. The run puts the state of the engine back as it unwinds.
+          onStatement: ({ value, range }) => {
+            if (!value.isValid) throw new ModuleStatementFailure(value, range);
+          },
+        })
+      );
+    } catch (e) {
+      if (!(e instanceof ModuleStatementFailure)) throw e;
+      const error = e.value.errors[0] ?? e.value;
+      return {
+        message: ['module-failed', record.id, describeError(error.json)],
+        notes: [noteAt(record.id, record.source!, e.range)],
+      };
+    } finally {
+      ce.popScope();
+    }
+    const failed = result.diagnostics.find((d) => d.severity === 'error');
+    if (failed !== undefined)
+      return {
+        message: ['module-failed', record.id, epsilDiagnosticMessage(failed)],
+        notes: [noteAt(record.id, record.source!, failed.range)],
+      };
+    if (!result.value.isValid)
+      return {
+        message: ['module-failed', record.id, result.value.toString()],
+        notes: [noteAt(record.id, record.source!, result.valueRange)],
+      };
+    const retained = retainedMutableState(record, scope);
+    if (retained !== undefined) return retained;
+    record.scope = scope;
+    return undefined;
+  };
+
+  /**
+   * Rule M5: the problem of the first top-level binding of the module of
+   * `record`, which ran in `scope`, that can keep state that changes. A
+   * binding whose initializer is written as a function literal
+   * (`const area = (r) => pi * r^2`) is allowed: the literal captures the
+   * scope of the module, which rule M1 keeps immutable. Any other value is
+   * refused when it holds, at any depth, a function value (a closure made
+   * by a call or a block, a partial application, a function of another
+   * module), an array or an object, or a lazy collection that calls a
+   * function when it is read (`map(step, 1..oo)`). This is the simple,
+   * sound version of the rule (design note, D3): it refuses some values
+   * that a finer analysis would accept: `const g = double` where `double`
+   * is a `const` function (`export double as g` passes; the name of a
+   * `function` statement is a symbol, and passes), a list of functions, a
+   * finite `map` (`[k^2 for k in 1..5]` passes), and a function literal
+   * bound by a pattern (`const (f, g) = (…)`).
+   */
+  const retainedMutableState = (
+    record: ModuleRecord,
+    scope: Scope
+  ): Problem | undefined => {
+    // The nodes already read, for all the bindings: a value can share a
+    // node many times (`a1 = (a0, a0)`), and each one is read once.
+    const seen = new Set<Expression>();
+    const isMutable = (value: Expression): boolean => {
+      const pending = [value];
+      while (pending.length > 0) {
+        const item = pending.pop()!;
+        if (seen.has(item)) continue;
+        seen.add(item);
+        if (
+          isObjectOrArray(item) ||
+          isFunction(item, 'Function') ||
+          isLazyCallbackView(item) ||
+          lazyViewActivationOf(item) !== undefined
+        )
+          return true;
+        if (isDictionary(item)) pending.push(...item.values);
+        else if (isFunction(item)) pending.push(...item.ops);
+      }
+      return false;
+    };
+    // The names whose initializer is written as a function literal.
+    const literals = new Set<string>();
+    for (const statement of operands(record.program!)) {
+      if (operator(statement) !== 'Declare') continue;
+      const name = symbol(operand(statement, 1));
+      if (name !== null && operator(initializerOf(statement)) === 'Function')
+        literals.add(name);
+    }
+    for (const [name, def] of scope.bindings) {
+      if (!isValueDef(def) || isImportView(scope, name)) continue;
+      if (literals.has(name)) continue;
+      const value = def.value.value;
+      if (value === undefined || !isMutable(value)) continue;
+      const declaration = operands(record.program!).find(
+        (statement) =>
+          operator(statement) === 'Declare' &&
+          declaredNames(operand(statement, 1)).split(', ').includes(name)
+      );
+      return {
+        message: ['module-mutable-state', name, record.id],
+        notes:
+          declaration === undefined
+            ? []
+            : [noteAt(record.id, record.source!, offsetsOf(declaration))],
+      };
+    }
+    return undefined;
+  };
+
+  /** The answer to `request` of a program whose specifiers resolved to
+   * `resolutions`: the scope of the module and the local name of the
+   * export, or the names of the module for `all`. */
+  const answer = (
+    resolutions: Map<string, EpsilModuleResolution>,
+    request: ImportRequest
+  ) => {
+    if (request.specifier === undefined || request.whole) return undefined;
+    const found = resolutions.get(request.specifier);
+    if (found === undefined || !('id' in found)) return undefined;
+    const record = modules.get(found.id);
+    if (record?.status !== 'ready') return undefined;
+    const exports = record.interface!.exports;
+    if (request.all) return { names: exports.map((e) => e.name) };
+    const local = exports.find((e) => e.name === request.name)?.local;
+    return local === undefined
+      ? undefined
+      : { scope: record.scope!, name: local };
+  };
+
+  /** The diagnostics of the program `entry` and its resolver, once every
+   * module that it reaches is in the session. */
+  const finish = (
+    entry: ProgramInterface,
+    resolutions: Map<string, EpsilModuleResolution>,
+    hostResolver: ImportResolver | undefined
+  ): EpsilModulePreparation => {
+    const diagnostics: ParsingDiagnostic[] = [];
+    const report = (item: ProgramImport, problem: Problem) =>
+      diagnostics.push({
+        severity: 'error',
+        message: problem.message,
+        range: [item.range[0], item.range[1]],
+        ...(problem.notes.length > 0 ? { notes: problem.notes } : {}),
+      });
+    const fileItems = entry.imports.filter(
+      (item) => item.specifier !== undefined
+    );
+    for (const item of fileItems) {
+      const found = resolutions.get(item.specifier!) ?? {
+        error: 'module-not-found' as const,
+      };
+      const problem = checkImport(item, found, []);
+      if (problem !== undefined) report(item, problem);
+    }
+    if (diagnostics.length === 0)
+      for (const item of fileItems) {
+        const found = resolutions.get(item.specifier!)!;
+        if (!('id' in found)) continue;
+        const problem = initialize(found.id);
+        if (problem !== undefined) report(item, problem);
+      }
+    return {
+      diagnostics,
+      resolveImport: (request) =>
+        request.specifier === undefined
+          ? hostResolver?.(request)
+          : answer(resolutions, request),
+    };
+  };
+
+  /** The interface of the program `source`; a program whose parse throws
+   * imports nothing, and its run reports the error. */
+  const entryInterface = (source: string): ProgramInterface => {
+    try {
+      const [program, diagnostics] = parseEpsil(source, undefined, {
+        parseLatex: islandParser(ce, options?.parseLatex),
+      });
+      return programInterfaceOf(program, diagnostics);
+    } catch (e) {
+      if (!(e instanceof FatalParsingError)) throw e;
+      return { imports: [], exports: [], diagnostics: [] };
+    }
+  };
+
+  return {
+    prepare(source, prepareOptions) {
+      if (host.read === undefined)
+        throw new Error(
+          'prepare: the host of the module session has no `read()`'
+        );
+      const entry = entryInterface(source);
+      const resolutions = new Map<string, EpsilModuleResolution>();
+      const steps = discover(entry, resolutions, prepareOptions?.url);
+      for (let step = steps.next(); !step.done;)
+        step = steps.next(host.read(step.value));
+      return finish(entry, resolutions, prepareOptions?.resolveImport);
+    },
+
+    async prepareAsync(source, prepareOptions) {
+      const read =
+        host.readAsync !== undefined
+          ? (id: string) => host.readAsync!(id)
+          : host.read === undefined
+            ? undefined
+            : async (id: string) => host.read!(id);
+      if (read === undefined)
+        throw new Error(
+          'prepareAsync: the host of the module session has no `readAsync()` or `read()`'
+        );
+      const entry = entryInterface(source);
+      const resolutions = new Map<string, EpsilModuleResolution>();
+      const steps = discover(entry, resolutions, prepareOptions?.url);
+      for (let step = steps.next(); !step.done;) {
+        prepareOptions?.signal?.throwIfAborted();
+        step = steps.next(await read(step.value));
+      }
+      prepareOptions?.signal?.throwIfAborted();
+      return finish(entry, resolutions, prepareOptions?.resolveImport);
+    },
+  };
+}
+
+/**
+ * The problem of the top-level statement `statement` of the module `id`
+ * under rules M1 and M2, or `undefined`: a variable (`let`) is
+ * `module-mutable-state`, a type, a protocol or a conformance is
+ * `unsupported-module-declaration`.
+ */
+function moduleStatementProblem(
+  id: string,
+  statement: MathJsonExpression
+): DiagnosticMessage | undefined {
+  const head = operator(statement);
+  const kind = head === null ? undefined : REGISTRY_DECLARATIONS.get(head);
+  if (kind !== undefined)
+    return [
+      'unsupported-module-declaration',
+      kind,
+      // The target of a conformance is a type, written as a string.
+      symbol(operand(statement, 1)) ?? stringValue(operand(statement, 1)) ?? '',
+      id,
+    ];
+  if (head !== 'Declare' || isConstantDeclaration(statement)) return undefined;
+  return ['module-mutable-state', declaredNames(operand(statement, 1)), id];
+}
+
+/** Whether the `Declare` statement `statement` declares a constant: its
+ * attributes hold `constant: True`. The attributes follow the name, and the
+ * type when there is one (`["Declare", name, type?, attributes?]`). */
+function isConstantDeclaration(statement: MathJsonExpression): boolean {
+  const attributes = operands(statement)
+    .slice(1)
+    .find((op) => operator(op) === 'Dictionary');
+  if (attributes === undefined) return false;
+  return operands(attributes).some(
+    (pair) =>
+      symbol(operand(pair, 1)) === 'constant' &&
+      symbol(operand(pair, 2)) === 'True'
+  );
+}
+
+/** The initializer of the `Declare` statement `statement`: the `value`
+ * entry of its attributes, or `null`. */
+function initializerOf(
+  statement: MathJsonExpression
+): MathJsonExpression | null {
+  for (const attributes of operands(statement).slice(1)) {
+    if (operator(attributes) !== 'Dictionary') continue;
+    for (const pair of operands(attributes))
+      if (symbol(operand(pair, 1)) === 'value') return operand(pair, 2);
+  }
+  return null;
+}
+
+/** The names that the target of a `Declare` binds, as text: `x`, or the
+ * names of a pattern (`a, b`). */
+function declaredNames(target: MathJsonExpression | null): string {
+  const name = symbol(target);
+  if (name !== null) return name;
+  return operands(target)
+    .map((op) => declaredNames(op))
+    .filter((names) => names !== '' && names !== '_')
+    .join(', ');
+}
+
+/** Thrown by the run of a module at its first statement whose value is an
+ * error (rule M6), and caught by the loader. */
+class ModuleStatementFailure {
+  constructor(
+    readonly value: Expression,
+    readonly range: [number, number]
+  ) {}
+}
+
+/** The system scope of `ce`: the root of its scope chain, which holds the
+ * standard library. The parent of the scope of a module. */
+function systemScope(ce: ComputeEngine): Scope {
+  let scope: Scope = ce.context.lexicalScope;
+  while (scope.parent) scope = scope.parent;
+  return scope;
+}
+
+/** A note that names the line and the column of `range` in the module
+ * `id`. */
+function noteAt(
+  id: string,
+  source: string,
+  range: readonly [number, number, number?] | undefined
+): DiagnosticNote {
+  if (range === undefined) return { message: `in \`${id}\`` };
+  const before = source.slice(0, range[0]);
+  const line = before.split('\n').length;
+  const column = range[0] - before.lastIndexOf('\n');
+  return { message: `in \`${id}\`, line ${line}, column ${column}` };
+}
+
+/** The `sourceOffsets` of a raw node, when it has them. */
+function offsetsOf(
+  node: MathJsonExpression | null
+): [number, number] | undefined {
+  if (typeof node === 'object' && node !== null && 'sourceOffsets' in node) {
+    const offsets = node.sourceOffsets;
+    if (offsets !== undefined) return [offsets[0], offsets[1]];
+  }
+  return undefined;
+}

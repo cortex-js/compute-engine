@@ -215,7 +215,8 @@ export function importedDefinition(
   if (resolveImport === undefined) return undefined;
   try {
     const found = resolveImport(request);
-    return found?.scope.bindings.get(found.name ?? request.name);
+    if (found === undefined || !('scope' in found)) return undefined;
+    return found.scope.bindings.get(found.name ?? request.name);
   } catch {
     return undefined;
   }

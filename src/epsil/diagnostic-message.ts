@@ -117,6 +117,24 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `Expected a name or a declaration after \`export\``;
     case 'unsupported-export':
       return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported yet. Remove \`export\`: for now, every program can use it without an import`;
+    case 'unsupported-specifier':
+      return `\`${args[0]}\` cannot be imported: a file is imported as \`./name.epsil\` or \`../name.epsil\``;
+    case 'missing-import-base':
+      return `\`${args[0]}\` is a path relative to the program, and the program has no location`;
+    case 'module-not-found':
+      return `There is no file \`${args[0]}\``;
+    case 'import-cycle':
+      return `These modules import each other: ${args[0]}. Move what they share to a module that none of them imports`;
+    case 'import-not-exported':
+      return `\`${args[1]}\` does not export \`${args[0]}\`. A module exports a name with \`export\``;
+    case 'unsupported-namespace-import':
+      return `A file cannot be imported as a whole yet. Name each imported name: \`from "${args[0]}" import a, b\``;
+    case 'module-mutable-state':
+      return `\`${args[0]}\` of the module \`${args[1]}\` keeps a value that can change, or a function that is not written as a function literal at the top level: a variable, an array, an object, a closure, a list of functions, a lazy collection such as \`map(…)\`. A module keeps only constants, functions, and lists of values`;
+    case 'unsupported-module-declaration':
+      return `The module \`${args[2]}\` declares the ${args[0]} \`${args[1]}\`. A module cannot declare a type, a protocol or a conformance yet`;
+    case 'module-failed':
+      return `The module \`${args[0]}\` cannot be loaded: ${args[1]}`;
     case 'control-outside-loop':
       return `\`${args[0]}\` is valid only in the body of a \`while\` or \`for\` loop, and not in a function inside that body`;
     case 'chained-assignment':

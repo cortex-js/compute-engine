@@ -53,6 +53,15 @@ export type DiagnosticCode =
   | 'invalid-import-specifier' // %0 = `multiline` or `interpolated` — the specifier of `from "…" import` is a single-line string with no `\(…)` interpolation
   | 'empty-import-list' // an `import` statement that names nothing (`import`, `import ()`)
   | 'empty-export-list' // an `export` statement that names nothing
+  | 'unsupported-specifier' // %0 = specifier — the host of the file modules does not accept this specifier: a file is `./name.epsil` or `../name.epsil` (`modules.ts`)
+  | 'missing-import-base' // %0 = specifier — a relative specifier in a program that has no location, and the host gave none (`modules.ts`)
+  | 'module-not-found' // %0 = specifier or identity — the host has no source for the module (`modules.ts`)
+  | 'import-cycle' // %0 = the cycle, the identities joined with ` → ` — modules that import each other, directly or not (`modules.ts`)
+  | 'import-not-exported' // %0 = name, %1 = specifier — the module does not export the name: it is private, or absent (`modules.ts`)
+  | 'unsupported-namespace-import' // %0 = specifier — `import "./g.epsil" as g`, which takes a file module as a whole, is not supported yet (`modules.ts`)
+  | 'module-mutable-state' // %0 = names, %1 = identity of the module — a top-level binding of a module that can change: a `let` (rule M1), or a value that holds an array, an object, a lazy collection that calls a function, or a function value not written as a function literal at the top level (rule M5); a module keeps only constants and functions (`modules.ts`)
+  | 'unsupported-module-declaration' // %0 = `type`, `protocol` or `conformance`, %1 = name, %2 = identity of the module — a declaration that writes an engine-wide registry, refused in a module (rule M2, `modules.ts`)
+  | 'module-failed' // %0 = identity of the module, %1 = the text of its first error — the module did not parse, or a statement of its run gave an error (`modules.ts`)
   | 'unsupported-export' // %0 = `type` or `protocol` — types and protocols are engine-wide, so a program sees them without an import; only a `const` and a function are exported
   | 'host-pragma-disabled' // %0 = pragma name (host-state pragmas gated off)
   | 'error-directive' // %0 = message from a `#error` pragma

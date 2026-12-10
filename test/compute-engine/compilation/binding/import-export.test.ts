@@ -509,12 +509,63 @@ describe('Program: Import', () => {
     );
   });
 
-  test('All is not supported in stage 1', () => {
+  test('All with a resolver that does not list names is unsupported', () => {
     const owner = exporter();
     ce.importResolver = () => ({ scope: owner });
     expect(
       run(ce.createScope({}), ['Program', ['Import', "'lib'", 'All']])
     ).toEqual(['Error', "'unsupported-import-all'"]);
+  });
+
+  test('All imports each name that the resolver lists, and no other', () => {
+    const owner = exporter();
+    const requests: unknown[] = [];
+    ce.importResolver = (request) => {
+      requests.push(request);
+      return request.all ? { names: ['threshold', 'scale'] } : { scope: owner };
+    };
+    const importer = ce.createScope({});
+    expect(
+      run(importer, [
+        'Program',
+        ['Import', "'lib'", 'All'],
+        ['List', 'threshold', ['scale', 3]],
+      ])
+    ).toEqual(['List', 5, 6]);
+    // The list, then one request for each name of the list.
+    expect(requests).toEqual([
+      { specifier: 'lib', name: '*', all: true },
+      { specifier: 'lib', name: 'threshold' },
+      { specifier: 'lib', name: 'scale' },
+    ]);
+    // `k` and `v` are bindings of the owner that it did not list.
+    expect(importer.bindings.has('k')).toBe(false);
+    expect(importer.bindings.has('v')).toBe(false);
+  });
+
+  test('a name of All that the program declares is a conflict', () => {
+    const owner = exporter();
+    ce.importResolver = (request) =>
+      request.all ? { names: ['threshold'] } : { scope: owner };
+    const importer = ce.createScope({});
+    expect(
+      run(importer, [
+        'Program',
+        ['Import', "'lib'", 'All'],
+        ['Declare', 'threshold', constant(1)],
+      ])
+    ).toEqual(error('import-conflict', 'threshold'));
+    // The owner's constant is unchanged.
+    expect(run(owner, 'threshold')).toEqual(5);
+  });
+
+  test('a listed name with no binding in the scope is unresolved', () => {
+    const owner = exporter();
+    ce.importResolver = (request) =>
+      request.all ? { names: ['missing'] } : { scope: owner };
+    expect(
+      run(ce.createScope({}), ['Program', ['Import', "'lib'", 'All']])
+    ).toEqual(error('unresolved-import', 'missing', 'lib'));
   });
 
   test('two imports of one local name conflict', () => {

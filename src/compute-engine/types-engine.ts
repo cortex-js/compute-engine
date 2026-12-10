@@ -142,11 +142,18 @@ export type EpsilStatementRunner = {
  * export `default` serves both `import "…" as x` and
  * `from "…" import default as x`.
  *
+ * `all` is `true` for `from "…" import all`: its `name` is `"*"`, and the
+ * answer is an `ImportNames`, the names that the source exports. The engine
+ * then requests each of these names, as for an explicit list. A resolver
+ * that does not serve `all` answers `undefined`, and the import is the
+ * error `unsupported-import-all`.
+ *
  * @category Definitions */
 export type ImportRequest = {
   specifier?: string;
   name: string;
   whole?: true;
+  all?: true;
 };
 
 /** The answer of `ce.importResolver`: the scope that holds the definition,
@@ -156,13 +163,19 @@ export type ImportRequest = {
  * @category Definitions */
 export type ImportSource = { scope: Scope; name?: string };
 
+/** The answer of `ce.importResolver` to a request with `all`: the names
+ * that the source exports. Each one is imported under its own name.
+ *
+ * @category Definitions */
+export type ImportNames = { names: ReadonlyArray<string> };
+
 /** A function that finds the scope of an imported name, or `undefined` when
  * the name does not resolve. See `ce.importResolver`.
  *
  * @category Definitions */
 export type ImportResolver = (
   request: ImportRequest
-) => ImportSource | undefined;
+) => ImportSource | ImportNames | undefined;
 type NarrowingSink = KernelNarrowingSink<BoxedDefinition>;
 type EvalContext = KernelEvalContext<
   Expression,

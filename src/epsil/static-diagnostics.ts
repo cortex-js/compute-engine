@@ -2945,9 +2945,10 @@ function offsetsOf(
  * The source range of the item of the raw `Import` or `Export` statement
  * `statement` that the error `code` with the name `name` is about:
  *
- * - `unresolved-import`: the item that requests `name`;
+ * - `unresolved-import`: the item that requests `name`, or else the item
+ *   `all`, which requested it;
  * - `import-conflict`: the last item whose local name is `name` (the second
- *   of two imports of one name in one statement);
+ *   of two imports of one name in one statement), or else the item `all`;
  * - `unsupported-import-all`: the item `all`;
  * - `unsupported-specifier`: the source;
  * - `invalid-export`: the item that exports the local name `name`;
@@ -2966,9 +2967,15 @@ function moduleItemRange(
     items.filter(test).pop()?.range;
   switch (code) {
     case 'unresolved-import':
-      return items.find((item) => !item.all && item.first === name)?.range;
+      return (
+        items.find((item) => !item.all && item.first === name)?.range ??
+        items.find((item) => item.all)?.range
+      );
     case 'import-conflict':
-      return last((item) => !item.all && item.second === name);
+      return (
+        last((item) => !item.all && item.second === name) ??
+        items.find((item) => item.all)?.range
+      );
     case 'unsupported-import-all':
       return items.find((item) => item.all)?.range;
     case 'unsupported-specifier':
@@ -5039,7 +5046,8 @@ export function describeError(error: MathJsonExpression): string {
           : `\`${payload[0]}\` is imported, and the program imports or declares it a second time: give the import another name, \`import ${payload[0]} as other\``;
       break;
     case 'unsupported-import-all':
-      detail = '`import all` is not supported yet: name each imported name';
+      detail =
+        'this source does not list its names for `import all`: name each imported name';
       break;
     case 'unsupported-specifier':
       // Payload: [specifier] when no host resolves the sources of imports

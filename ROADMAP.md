@@ -1260,25 +1260,14 @@ option that replaces what the engine gives.
 **Status:** waits for user (design); capability, L. The feature and its stages
 were approved 2026-11-30. Spec:
 `docs/plans/2026-11-30-epsil-import-export.md` (stage 1, names supplied by the
-host, is on main). Design note of CE-2178.1, for approval:
-`docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`. **Witness:** plausible; a program split over several
-`.epsil` files, and a library of functions that several programs share.
+host, is on main) and `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`
+(CE-2178.1, file modules). **Witness:** plausible; a program split over
+several `.epsil` files, and a library of functions that several programs
+share.
 
-`import` and `export` exist for names that a host supplies. Two stages
-remain, each with a design document first.
+`import` and `export` exist for names that a host supplies. One stage remains,
+with a design document first.
 
-- **CE-2178.1** File modules: `from "./geometry.epsil" import area`. The
-  accepted decisions are in `docs/plans/2026-09-05-epsil-import-system.md`
-  (explicit exports, immutable exports, one instance of a module per session,
-  restricted initialization, cycles refused, explicit `.epsil` paths), with the
-  three changes of section 7 of the spec. The loader resolves a path to a
-  scope and binds each import with `ce.bindImport()`, as a host does. That
-  draft lists what is still open: how a free symbol of a module keeps its
-  identity when it is printed and serialized, the checks of initialization
-  (no external effect, no persistent mutable state), an asynchronous
-  preparation step for a host that fetches sources, and `import all`
-  (`unsupported-import-all` today). The CLI and the VS Code extension supply
-  the resolver; today a specifier with no host is `unsupported-specifier`.
 - **CE-2178.2** Types and protocols (`export type` is `unsupported-export`
   today), namespace imports (`geometry::area`) and dynamic import. Types and
   protocols are engine-wide today; their export needs the identity owned by a

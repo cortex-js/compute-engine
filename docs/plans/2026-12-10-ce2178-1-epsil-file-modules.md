@@ -1,7 +1,11 @@
 # Epsil file modules (CE-2178.1)
 
-**Status:** PROPOSAL, for the approval of the user. Nothing is implemented.
-ROADMAP CE-2178.1.
+**Status:** APPROVED by the user on 2026-12-10, with the recommended option
+of each decision of section 10. Done: work item 1, the `all` request of
+item 3, and M3, M4 and M6 of item 2 (`src/epsil/modules.ts`,
+`test/epsil/modules.test.ts`). CE-2188 (types and
+protocols owned by a program) is being implemented in another session; M2
+stays until CE-2178.2, which needs it.
 
 **Scope:** `from "./x.epsil" import …`: the loader that finds, checks and
 initializes the modules of a program, the identity of a free name of a
@@ -98,8 +102,8 @@ if (prep.diagnostics.length === 0)
    modules, their imports and their exports.
 2. **Link.** With no Epsil code run: a cycle is `import-cycle`, with the
    whole chain of paths; an imported name that the exporter's
-   `programInterface().exports` does not list is `unresolved-import` at the
-   item, as today; `import all` expands to the export list (section 5). A
+   `programInterface().exports` does not list is `import-not-exported` at
+   the item; `import all` expands to the export list (section 5). A
    failure of a module anywhere in the graph is a diagnostic at the import
    item of the entry program that leads to it, with a note for each step of
    the chain. Nothing runs when this step fails.
@@ -164,7 +168,8 @@ What remains is the representation outside the session.
   The second operand of `Module` is reserved for this use and is an error
   today (CE-1099). Reading `["Module", name, id]` back binds the name of
   that module when the engine has a session that holds the module, and is
-  the error `unknown-module` otherwise.
+  the error `module-not-loaded` otherwise. (`unknown-module` is the parse
+  diagnostic of `m::x` with a module `m` other than `std`.)
 - **Epsil and LaTeX.** The name prints as its plain spelling. Two names
   `x` of two modules in one expression print alike; this is a known
   limitation of the printed form, and the MathJSON keeps them apart.
@@ -213,15 +218,24 @@ statement of the module.
   capability added later is denied with no change to the loader. Host
   pragmas (`#env`, `#navigator`) are off (`allowHostPragmas: false`).
 - **M5. No retained mutable state.** After the last statement, the loader
-  reads the value of each top-level binding of the module, at every depth:
-  - a function that captured the activation of a call (a closure that a
-    call returned, `const counter = makeCounter()`) is
-    `module-mutable-state`, even when the activation holds no variable;
-  - an array or an object (a mutable container) is `module-mutable-state`.
-    A `List` or a tuple is the way to keep a table.
+  reads the value of each top-level binding of the module. A binding whose
+  initializer is written as a function literal
+  (`export const area = (r) => pi * r^2`) passes: the literal captures only
+  the module scope, which M1 makes immutable; a `function` statement is not
+  a value binding and passes too. Every other value is
+  `module-mutable-state` when it holds, at any depth:
+  - a function value: a closure that a call returned
+    (`const counter = makeCounter()`), a function made in a `do` block, a
+    partial application (whose residual holds its evaluated arguments), a
+    function of another module stored in a value;
+  - an array or an object (a mutable container); a `List` or a tuple is the
+    way to keep a table;
+  - a lazy collection that calls a function when it is read
+    (`map(step, 1..oo)`), which keeps that function and its activation.
 
-  A function defined at the top level captures only the module scope, which
-  M1 makes immutable, so it passes.
+  A precise version, which accepted a function value whose captured scope is
+  a module scope, was built and refused in review: a partial application and
+  a lazy collection keep state that the captured scope does not show.
 - **M6. An error value fails the module.** A top-level statement whose value
   is an error (the file draft, section 6) stops the initialization; the
   module publishes nothing and keeps the failure for the session.
@@ -234,6 +248,15 @@ What M5 refuses that a finer analysis would accept, with the remedy:
 ```epsil
 const scaled = makeScaler(2)        // refused: a closure made by a call
 export function scaled(x) { 2 * x } // accepted
+
+const fs = [area, perimeter]        // refused: a list of functions
+export area, perimeter              // accepted
+
+const twice = double                // refused when double is a const function
+export double as twice              // accepted
+
+const sq = map((k) => k^2, 1..5)    // refused: a lazy collection
+export const sq = [k^2 for k in 1..5] // accepted
 ```
 
 ## 5. `import all`
@@ -244,10 +267,12 @@ step, from `programInterface().exports`. The expansion follows the rules of
 an explicit list: a name that the importer declares or imports twice is
 `import-conflict`, with the location of both.
 
-The engine side needs one change: today the operator `Import` refuses the
-item `All` with `unsupported-import-all`. It asks the resolver instead, with
-`{ specifier, name: '*', all: true }`, and the resolver answers
-`{ scope, names }`. A resolver that does not answer an `all` request (a host
+The engine side has one change: the operator `Import` asks the resolver for
+the item `All`, with `{ specifier, name: '*', all: true }`, and the resolver
+answers `{ names }` (the type `ImportNames`), the public names of the module.
+The engine then requests each name, as for an explicit list: the answer
+gives the scope and the local name, which differs from the public name for
+`export a as b`. A resolver that does not answer an `all` request (a host
 resolver of stage 1) keeps the error `unsupported-import-all`.
 
 `import all` with no `from` stays the parse diagnostic
@@ -309,10 +334,15 @@ note for each module on the chain:
 | `module-mutable-state` | M1 or M5 |
 | `unsupported-module-declaration` | M2 |
 | `unsupported-namespace-import` | `import "./g.epsil" as g` |
-| `unknown-module` | MathJSON `["Module", name, id]` read with no such module |
+| `import-not-exported` | the module does not export the requested name |
+| `module-not-loaded` | MathJSON `["Module", name, id]` read with no such module |
 
-`unresolved-import`, `unsupported-specifier`, `import-conflict` and
-`unsupported-import-all` keep their stage 1 meaning. Each code gets a message
+`unsupported-specifier` is also the answer of a host that refuses a
+specifier. `unresolved-import`, `import-conflict` and
+`unsupported-import-all` keep their stage 1 meaning. A problem in a module
+is reported with its own code when the loader finds it (the codes above),
+and as `module-failed`, with the text of the error, when the parse or the
+run of the module finds it. Each code gets a message
 and an explanation (`src/epsil/error-explanations.ts`).
 
 ## 10. Decisions
@@ -366,7 +396,7 @@ the hosts.
    M5 refuses every function value that is not a top-level definition of the
    module, which is coarser and still sound.
 3. **Engine**: the `all` request of the operator `Import`; `["Module", name,
-   id]` in the serializer and the reader; `unknown-module`.
+   id]` in the serializer and the reader; `module-not-loaded`.
 4. **CLI, REPL, MCP**: the Node file host, `realpath` identities, the base of
    an entry with no file. `test/consumer/epsil-cli-smoke.mjs` runs a program
    of two files.
