@@ -139,8 +139,11 @@
     `f_3 := 7` is the new error `assignment-to-function-value`;
     `f_n := 3n` still redefines `f`. A name `f_3` that is already declared
     or assigned keeps its meaning, and `f_1(x) := 3x` still defines the
-    function `f_1`. In the same way, a name `m_1` assigned in a block wins
-    over a list or a sequence `m` of an enclosing scope.
+    function `f_1`. In a binder position (a parameter, as in
+    `(a, f_0) \mapsto f_0 + a` or `g(f_0) := f_0 + 1`, a sum or integral
+    index, a set-builder or quantifier variable), `f_0` is the name `f_0`,
+    not the call `f(0)`. In the same way, a name `m_1` assigned in a block
+    wins over a list or a sequence `m` of an enclosing scope.
   - A function literal on the right follows the same rules:
     `l_P := (P) \mapsto P^2` defines the function `l_P`, where it was the
     error `ambiguous-assignment`.

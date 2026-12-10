@@ -2392,6 +2392,23 @@ describe('SUBSCRIPTED ASSIGNMENT: the base decides', () => {
     expect(ce.parse('f(3)').evaluate().json).toBe(9);
   });
 
+  test('a function of the scope: a binder spelled f_0 is the name f_0', () => {
+    const ce = new ComputeEngine();
+    ce.parse('f(x) := x^2').evaluate();
+    // A parameter of a function literal or of a definition, and a sum index
+    expect(ce.parse('(a, f_0) \\mapsto f_0 + a').json).toEqual([
+      'Function',
+      ['Block', ['Add', 'a', 'f_0']],
+      'a',
+      'f_0',
+    ]);
+    ce.parse('g(a, f_{0}) := a - f_{0}').evaluate();
+    expect(ce.parse('g(5, 2)').evaluate().json).toBe(3);
+    expect(ce.parse('\\sum_{f_0=1}^{3} f_0').evaluate().json).toBe(6);
+    // Outside a binder, `f_0` is still the call `f(0)`
+    expect(ce.parse('f_3').evaluate().json).toBe(9);
+  });
+
   test('a family definition replaces a function of the scope', () => {
     expect(run('f_n := 2n + 1', 'f_n := 3n', 'f_2')).toEqual([
       'Nothing',

@@ -83,13 +83,23 @@ describe('ENGINE: THE REFUSAL CARRIES A STABLE CODE', () => {
     ce.declare('F', { value: 5, isConstant: true });
     let thrown: unknown;
     try {
-      ce.parse('F_0 := 1').evaluate();
+      ce.parse('F_n := 2n').evaluate();
     } catch (e) {
       thrown = e;
     }
     const e = thrown as Error & { code?: string };
     expect(e.message).toBe('Cannot assign a value to the constant `F`');
     expect(e.code).toBe('constant-assignment');
+  });
+
+  test('a term index on a constant defines the subscripted name', () => {
+    // `F` is not a list, a function or a sequence, so `F_0` is a name of
+    // its own (CE-2640), and the constant `F` keeps its value.
+    const ce = new ComputeEngine();
+    ce.declare('F', { value: 5, isConstant: true });
+    ce.parse('F_0 := 1').evaluate();
+    expect(String(ce.parse('F_0').evaluate())).toBe('1');
+    expect(String(ce.parse('F').evaluate())).toBe('5');
   });
 
   test('`epsil doc constant-assignment` has an entry', () => {

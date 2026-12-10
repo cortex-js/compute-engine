@@ -3374,7 +3374,18 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // multi-letter symbol bases that reach the generic parselet.)
       if (rhs !== null && symbol(rhs) === 'Nothing') return lhs;
 
-      return ['Subscript', lhs, rhs];
+      const subscript = ['Subscript', lhs, rhs] as MathJsonExpression;
+      // A subscript on a function with a definition (`r_0` after `r(V) :=
+      // ...`) is also a joined name in a binder position: a parameter
+      // `(r_0) \mapsto r_0` is the name `r_0`, not the call `r(0)`.
+      if (sym && parser.resolveSymbol(sym)?.definedFunction === true)
+        parser._recordSubscriptAt?.(
+          subscript,
+          sym,
+          scriptStart - 1,
+          parser.index
+        );
+      return subscript;
     },
   } as PostfixEntry,
   {
@@ -7252,13 +7263,16 @@ function parseAssignStatement(
   // Otherwise the target is not converted: at the top level,
   // `Assign(Subscript(n, 0), 3)` is a term of a sequence definition on the
   // list `n`, which evaluates to `Nothing` and does not change `n`. A target
-  // that is not a symbol has a binder name only when it is an `At`
-  // (`Parser.binderSymbol()`), so the top-level reading of such a target is
-  // always the error `assignment-to-list-element`, and the user sees that
-  // nothing was assigned: the subscript spelling is the name of a local, and
-  // it does not change the list `n` (`elementTarget()`). The bracket spelling
-  // `n[1] \coloneq 3` changes it. The local reading has already read the
-  // right side.
+  // that is not a symbol is read here only when it is an `At`. A subscript
+  // on a function (`f_3`) has a binder name too (`Parser.binderSymbol()`),
+  // but it keeps its `Subscript` target: at the top level, the evaluation
+  // gives the error `assignment-to-function-value` (`library/core.ts`), and
+  // in a block, step 0 below makes the local `f_3`. The top-level reading
+  // of an `At` is always the error `assignment-to-list-element`, and the
+  // user sees that nothing was assigned: the subscript spelling is the name
+  // of a local, and it does not change the list `n` (`elementTarget()`). The
+  // bracket spelling `n[1] \coloneq 3` changes it. The local reading has
+  // already read the right side.
   //
   // A row of a `cases` environment (`dcases`, `rcases` too) is read before
   // the parser knows whether the environment is a block: two or more
@@ -7269,7 +7283,7 @@ function parseAssignStatement(
   // local reading in, for the first row, a middle row and the last row
   // alike, and a `Which` keeps the top-level one.
   const binderTarget =
-    symbol(lhs) === null ? (parser.binderSymbol(lhs) ?? null) : null;
+    operator(lhs) === 'At' ? (parser.binderSymbol(lhs) ?? null) : null;
   if (binderTarget !== null) {
     if (isLocalBindingContext) lhs = binderTarget;
     else {
