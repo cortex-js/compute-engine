@@ -6012,6 +6012,52 @@ different order.
 
 <MemberCard>
 
+##### BaseCollectionHandlers.asyncIterator? {#asynciterator}
+
+```ts
+asyncIterator?: (collection, options) => 
+  | AsyncIterator<Expression, undefined, any>
+  | undefined;
+```
+
+Return an asynchronous iterator over the elements of the collection, or
+`undefined` to have the collection read with `iterator`.
+
+It is used by `evaluateAsync()`: an operator that reads the elements of
+the collection (`Sum`, `Map` with the `materialization` option, `Take`,
+`Any`, …) reads them with this iterator, and awaits each element.
+`evaluate()` always reads the collection with `iterator`. A collection
+without this handler is read with `iterator` on both routes. The
+handler is read from the `collection` of an operator definition; a
+symbol declared with collection handlers is read with `iterator` on
+both routes.
+
+The contract of the handler:
+
+- **Values.** The iterator gives the same elements as `iterator`, in the
+  same order. Each element is an `Expression`.
+- **Demand.** The engine calls `next()` only after the promise of the
+  previous `next()` has settled, and only while the reader needs
+  another element: `First(xs)` calls `next()` once. When the reader
+  stops before the end (a short-circuit of `Any`, the end of a `Take`,
+  an error, an abort), the engine calls `return()`, without awaiting
+  it. When a `next()` rejects, the error is the error of the reader,
+  and `return()` is not called.
+- **Context.** The handler, and each call of `next()` and `return()`,
+  starts in the evaluation context of the reader. Code after an
+  `await` in the host runs outside it: read engine state before the
+  first `await`. `options.signal` is the abort signal of the
+  evaluation. The engine checks it when each promise settles; a long
+  wait in the host should observe it.
+
+Each call of the handler, and of a method of the iterator, is a call of
+a collection handler for the memos (see `OperatorDefinition.pure`),
+from its start to the end of its promise.
+
+</MemberCard>
+
+<MemberCard>
+
 ##### BaseCollectionHandlers.count {#count}
 
 ```ts
@@ -6189,6 +6235,31 @@ Return `undefined` if the membership cannot be determined.
 
 <MemberCard>
 
+##### BaseCollectionHandlers.containsAsync? {#containsasync}
+
+```ts
+containsAsync?: (collection, target, options) => Promise<boolean | undefined>;
+```
+
+The asynchronous form of `contains`, used by `Contains` under
+`evaluateAsync()`. The promise gives `true` if `target` is in the
+collection, `false` if it is not, and `undefined` when the membership
+cannot be determined (`Contains` then stays unevaluated).
+
+A finite collection without this handler that has an `asyncIterator`
+is searched with that iterator, up to the first element that is the
+same as `target` (the `isSame()` comparison); so is the search of
+`IndexOf`. A collection that has a `contains` handler (for `Contains`),
+an `indexOf` handler (for `IndexOf`) or an `indexWhere` handler (for
+both) is searched with that handler instead, as by `evaluate()`. A
+collection that is not known to be finite is not searched with the
+iterator. The contract of `asyncIterator` (values, demand, context)
+applies to this handler too: the answer is the one `contains` gives.
+
+</MemberCard>
+
+<MemberCard>
+
 ##### BaseCollectionHandlers.countOf? {#countof}
 
 ```ts
@@ -6284,6 +6355,32 @@ them decides which ones it recognizes, and returns `undefined` for the
 rest.
 
 If the index is invalid, return `undefined`.
+
+</MemberCard>
+
+<MemberCard>
+
+##### IndexedCollectionHandlers.atAsync? {#atasync}
+
+```ts
+atAsync?: (collection, index, options) => Promise<Expression | undefined>;
+```
+
+The asynchronous form of `at`, used under `evaluateAsync()` by the
+readers of one element (`First`, `At`, `Last`, …) and by the views that
+read an element by position (`Take`, `Reverse`, `Map`). A collection
+with this handler must also have an `at` handler. The engine
+calls it with a 1-based position that is a positive integer; a
+position from the end is converted with `count` first. The promise
+gives the element, or `undefined` when the position is outside the
+collection.
+
+A collection without this handler that has an `asyncIterator` is read
+with that iterator, from the first element up to the position, for
+each position that is read: a view that reads the collection by
+position (`Reverse`) walks it once for each element. The contract of
+`asyncIterator` (values, demand, context) applies to this handler too:
+the element is the one `at` gives.
 
 </MemberCard>
 
@@ -8153,7 +8250,11 @@ changed, so an expression boxed before the extension keeps using it.
 - `signature` replaces the signature.
 - `addSignature` adds an overload: the new signature is the intersection
   `old & addSignature`. A call that matches both arms resolves to the old
-  arm first.
+  arm first. The extension throws when an arm declares a position
+  `broadcastable<T>` and the new overload set takes a list whole there
+  (another arm takes a list at that position, two arms declare different
+  element types there, or the arms have different result types): a call
+  that resolves to that arm would give the list whole to the handler.
 
 In both cases the new signature must be a subtype of the old one, so that
 every call that was valid stays valid. For example `(value, value*) -> set`
@@ -9052,6 +9153,7 @@ type ParseLatexOptions = NumberFormat & {
   quantifierScope: "tight" | "loose";
   timeDerivativeVariable: string;
   bareLogBase: 10 | "e";
+  plusMinus: "measurement" | "branches";
   tolerance: number;
 };
 ```
@@ -9305,6 +9407,43 @@ written `\log_{10}(x)`, which reads back as `["Log", "x"]`.
 
 **Default:** `10`
 
+#### ParseLatexOptions.plusMinus?
+
+```ts
+plusMinus?: "measurement" | "branches";
+```
+
+How `p \pm q` and `p \mp q` are read (also spelled `±`, `\plusmn`, `∓`,
+and, in the lenient grammar, `+-` and `-+`).
+
+- `"measurement"`: `p \pm q` is `["Measurement", p, q]`, a value with an
+  uncertainty (`3 \pm 0.1`), and `p \mp q` is `["MinusPlus", p, q]`.
+- `"branches"`: `p \pm q` is `["PlusMinus", p, q]`, the two values
+  `p - q` and `p + q`, as in the quadratic formula:
+  `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` is
+  `["Equal", "x", ["Divide", ["PlusMinus", ["Negate", "b"], ["Sqrt", …]], 2]]`.
+  `p \mp q` is `["Negate", ["PlusMinus", ["Negate", p], q]]`, the values
+  `p + q` and `p - q`.
+  The right operand ends where the right operand of `-` ends, and a term
+  added or subtracted after it goes to the left operand: `a \pm b + c`
+  is `["PlusMinus", ["Add", "a", "c"], "b"]`, the values of `a ± b + c`.
+  A sign with no left operand has a left operand of 0: `\pm 2` is
+  `["PlusMinus", 0, 2]`, and the lenient grammar does not report it as
+  `ambiguous-sign`.
+
+A `PlusMinus` evaluates to the tuple `(p - q, p + q)`, and the `∓` form
+to `(p + q, p - q)`. An operation on two such tuples pairs their
+elements, so the upper signs of `±` and `∓` in one formula go together:
+`\cos(a \pm b) - (\cos a \cos b \mp \sin a \sin b)` is `(0, 0)`. A
+product, a quotient or a power of a tuple is a tuple too, but a sum is
+not: `2 \cdot \pm 3 + 1`, `(a \pm b) + c` and `a \pm b \pm c` have no
+value (an `incompatible-type` error) when the operands are numbers.
+
+`PlusMinus` is written `p\pm q`, so a host that stores the written LaTeX
+passes `"branches"` again when it parses that LaTeX.
+
+**Default:** `"measurement"`
+
 #### ParseLatexOptions.tolerance
 
 ```ts
@@ -9519,6 +9658,7 @@ resolveSymbol(id, purpose?):
   type: BoxedType;
   subscriptEvaluate: boolean;
   inferred: boolean;
+  definedFunction: boolean;
  }
   | undefined
 ```
@@ -9533,7 +9673,9 @@ to consult explicit engine declarations before external handlers).
 Returns `undefined` if `id` is undeclared. A declared symbol always gets
 a record — declaration *presence* is the `!== undefined` check, distinct
 from type knowledge: a symbol declared with an `unknown` type still
-resolves (with `type.isUnknown` true).
+resolves (with `type.isUnknown` true). `definedFunction` is true for a
+function that has a definition (`f(x) := x^2`), not only a declared
+type.
 
 ####### id
 
@@ -11221,7 +11363,10 @@ them never changes the parse output.
   no left operand, read as `MinusPlus(0, …)` (`x = ∓1` and `-+x` are
   read as `MinusPlus(0, 1)` and `MinusPlus(0, x)`), or two signs in a row
   (`--x`, `x - -y`, `a + -b`, and `a -+ b`, which is read as
-  `MinusPlus(a, b)`).
+  `MinusPlus(a, b)`). With the parse option `plusMinus: 'branches'`, a
+  prefix `±` or `∓` is read as the two values (`±1` is `PlusMinus(0, 1)`)
+  and is not reported; `a -+ b` is read as the two values of `a ∓ b` and
+  is still reported, because the two signs are often a typing error.
   `detail: { signs }`, the signs as written with no white space. The span
   covers the signs. `a +- b` with no white space is read as
   `Measurement(a, b)` and is not reported.
@@ -18520,9 +18665,10 @@ Replace all the FREE occurrences of the symbols in the expression as
 indicated.
 
 The occurrences replaced are exactly those that `freeVariables` reports
-as free. A name bound by a binder is not replaced where the binder binds
-it: the index of a `Sum`, `Product` or `Comprehension`, the parameter of
-a `Function` literal, the variable of a definite `Integrate`, a local of
+as free, except the target of an `Assign` (see below). A name bound by
+a binder is not replaced where the binder binds it: the index of a
+`Sum`, `Product` or `Comprehension`, the parameter of a `Function`
+literal, the variable of a definite `Integrate`, a local of
 a `Block`. So `["Sum", "j", ["Limits", "j", 1, 3]]` is unchanged by
 `subs({j: 5})`, and in `["Add", "j", ["Sum", "j", ["Limits", "j", 1, 3]]]`
 only the first `j` is replaced. The bounds of a `Limits` clause of a
@@ -18575,6 +18721,16 @@ at the same time: `["Assign", ["Tuple", "a", "b"], ["Tuple", "b",
 another name that reads such a variable (`x` replaced by `a` with `a`
 replaced by `3`) is inserted as it is, and reads the value that the
 first statement assigns.
+
+The target of an `Assign` is free, but a value in its place is not a
+valid target. So an `Assign` keeps its target, and each name of a
+destructuring `Tuple` target, unless the replacement is a name:
+`["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with `z` replaced
+by `7` is `["If", ["Greater", 7, 0], ["Assign", "z", 5], 0]`, and with
+`z` replaced by `w` it is `["If", ["Greater", "w", 0], ["Assign", "w",
+5], 0]`. The name of a constant (`Pi`) is not a valid target either,
+so it does not replace the target. A wildcard target (`_x`) is always
+replaced.
 
 The substitution avoids variable capture. When a replacement contains a
 free name that a binder binds, and the substitution replaces an
@@ -20153,6 +20309,18 @@ expand-and-simplify proof. A `true` obtained from sampling alone is
 therefore a very strong indication, but not a formal proof
 ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
 makes a complete decision procedure impossible).
+
+When each free variable is known to be non-negative, by an assumption
+(`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
+identity is on that domain: two expressions that differ at a sample
+point are sampled again at non-negative points that are in the type of
+each variable and at which each assumption about the variables is
+`True`. With `x > 0`, `√(x²)` and `x` are `true`, and `ln((x−1)³)` and
+`3 ln(x−1)`, which differ at `x = 1/2`, are `undefined`. Another domain
+(`x ≠ 0`, `x > −1`, `x > y`) is not used. A `true` needs agreement at
+20 or more points of the domain, and the random points are in
+[0, 1000]: a domain that holds few of them (`real<0..2>`, `0 < x < 1`,
+`x > 2000`) gives `undefined`.
 
 This is the API counterpart of the `IdenticallyEqual` operator (`\equiv`
 in LaTeX).
