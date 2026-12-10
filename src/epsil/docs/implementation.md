@@ -998,18 +998,30 @@ result.items[0]; // ➔ { label: "\\frac", kind: "latex-command", rank: 0, detai
 declarations that write none, for an editor that shows them in the text. A
 hint has the declared `name`, its `type`, the `offset` after the name, where
 a type annotation goes, and the `end` of the statement, for an editor that
-shows the type at the end of the line. The type is the one that completion
-gives the name, widened for a `let` as the engine widens the value of a
-variable, so that the hint written as an annotation admits what the
-program may assign: the type of a literal value (`let a = 5` is `number`,
-`const a = 5` is `integer`); the type of a value made by the constructor of
-a nominal type of the source; and the declared result type of a function
-that the engine defines (`let r = sin(1)` is `number`, `const m =
-length(xs)` is `infinity | integer`). A call of a function that maps over
-a list, with a list argument, has no hint, nor does a value of another form
-(`let z = f(2)` with `f` a function of the source), a declaration that
-writes a type, and a type that says nothing (`any`, `unknown`, `expression`,
-`value`, `error`). The options are those of `epsilCompletions()`.
+shows the type at the end of the line. A type is widened for a `let` as
+the engine widens the value of a variable, so that the hint written as an
+annotation admits what the program may assign.
+
+A top-level declaration has the type that the static check of
+`checkEpsil()` infers from its value, as in `epsilHover()`: with
+`const t = 54`, `let q = t + 1` is `number`, `const c = t + 1` is
+`integer`, `let w = sin([1, 2])` is `list<number>`, and `let z = f(2)` has
+the type of the call of the function `f` of the source. A `const` has the
+tier of its value (`integer`, not `integer<55..55>`).
+
+A declaration in a function body or a block, and a top-level declaration
+that the check gives no type, has the type that completion gives the name:
+the type of a literal value (`let a = 5` is `number`, `const a = 5` is
+`integer`); the type of a value made by the constructor of a nominal type of
+the source; and the declared result type of a function that the engine
+defines (`let r = sin(1)` is `number`, `const m = length(xs)` is
+`infinity | integer`). There, a call of a function that maps over a list,
+with a list argument, has no hint, nor does a value of another form
+(`let z = f(2)` with `f` a function of the source).
+
+A declaration that writes a type has no hint, nor does a type that says
+nothing (`any`, `unknown`, `expression`, `value`, `error`). The options are
+those of `epsilCompletions()`.
 
 ```ts
 const source = 'const another = 5\nlet s = "ab"\nlet k: real = 1';

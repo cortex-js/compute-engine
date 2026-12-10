@@ -1,7 +1,15 @@
 import type { ComputeEngine } from '../compute-engine.js';
 import type { ImportResolver } from '../compute-engine/global-types.js';
 import type { MathJsonExpression } from '../math-json/types.js';
-import { operand, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import { CancellationError } from '../common/interruptible.js';
+import type { Type } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
 import { widenLocalType } from '../compute-engine/boxed-expression/boxed-value-definition.js';
 
@@ -13,6 +21,7 @@ import {
   visibleBindings,
   type Context,
 } from './completion.js';
+import { inferredDeclarationTypes } from './check-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { documentBindings } from './occurrences.js';
 import { parseEpsil } from './parse-epsil.js';
@@ -21,10 +30,11 @@ import { definedOutsideProgram } from './resolve-library-names.js';
 //
 // The types of the `let` and `const` declarations that write no type, for
 // an editor that shows them in the text (`const another = 5  : integer`).
-// The type is the one that completion gives the name (CE-1661): the type of
-// a literal value, widened as the engine widens it, and the result type of
-// the callee of a call. A declaration whose type is not known that way has
-// no hint.
+// A top-level declaration has the type that the static check infers, as in
+// the hover (CE-2656). A declaration in a body has the type that completion
+// gives the name (CE-1661): the type of a literal value, widened as the
+// engine widens it, and the result type of the callee of a call. A
+// declaration whose type is not known either way has no hint.
 //
 
 /** The type of a declaration that writes none. */
@@ -67,10 +77,14 @@ const UNINFORMATIVE: ReadonlySet<string> = new Set([
  * The types of the `let` and `const` declarations of `source` that write
  * no type, in the order of the source.
  *
- * The type of a declaration is the type that `epsilCompletions()` gives the
- * name, widened for a `let` as the engine widens the value of a variable,
- * so that the hint written as an annotation admits what the program may
- * assign: the type of a literal value (`const a = 5` is `integer`,
+ * The type of a top-level declaration is the type that the static check of
+ * `checkEpsil()` infers from its value (`inferredDeclarationTypes()`):
+ * with `const t = 54`, `let q = t + 1` is `number` and `const c = t + 1` is
+ * `integer`. The type of a declaration in a body, and of a top-level one
+ * that the check gives no type, is the type that `epsilCompletions()`
+ * gives the name, widened for a `let` as the engine widens the value of a
+ * variable, so that the hint written as an annotation admits what the
+ * program may assign: the type of a literal value (`const a = 5` is `integer`,
  * `let a = 5` is `number`, `let s = "ab"` is `string`); the type of a value
  * made by the constructor of a nominal type of the source
  * (`let c = Circle(1)`); and the declared result type of a function that
@@ -82,8 +96,9 @@ const UNINFORMATIVE: ReadonlySet<string> = new Set([
  * type (`let a: real = 5`), a declaration with no value (`let a`) and a
  * function have no hint.
  *
- * The source is parsed and not evaluated. The options are those of
- * `epsilCompletions()`.
+ * The source is parsed and not evaluated; for the types of the top-level
+ * declarations, it is checked as `checkEpsil()` checks it, which changes
+ * nothing on `ce`. The options are those of `epsilCompletions()`.
  */
 export function epsilInlayHints(
   ce: ComputeEngine,
@@ -127,6 +142,16 @@ export function epsilInlayHints(
     ),
   ]);
 
+  // The types that the static check infers for the top-level declarations,
+  // computed once, when a top-level statement is a `Declare` that writes no
+  // type.
+  const topLevel = new Set(operator(ast) === 'Program' ? operands(ast) : [ast]);
+  let inferred: Map<number, Type> | undefined;
+  const inferredType = (start: number): Type | undefined => {
+    inferred ??= inferTypes(ce, source, options);
+    return inferred.get(start);
+  };
+
   const hints: EpsilInlayHint[] = [];
   const visit = (node: MathJsonExpression) => {
     if (operator(node) === 'Declare') hint(node);
@@ -139,9 +164,23 @@ export function epsilInlayHints(
     const statement = spanOf(node);
     if (name === null || nameSpan === undefined || statement === undefined)
       return;
+    // A top-level declaration that writes no type has the type that the
+    // static check infers (`let q = t + 1` is a `number`), as in the hover.
+    if (topLevel.has(node) && stringValue(operand(node, 2)) === null) {
+      const type = inferredType(nameSpan[0]);
+      const text = type === undefined ? undefined : typeToString(type);
+      if (text !== undefined && !UNINFORMATIVE.has(text)) {
+        hints.push({
+          offset: nameSpan[1],
+          end: statement[1],
+          name,
+          type: text,
+        });
+        return;
+      }
+    }
     const declaration = declarations.get(nameSpan[0]);
-    if (declaration?.kind !== 'literal' && declaration?.kind !== 'call')
-      return;
+    if (declaration?.kind !== 'literal' && declaration?.kind !== 'call') return;
     // The binding that the statement declares, and the names visible at
     // the statement, where the callee of its value is resolved.
     const group = groups.find(
@@ -186,4 +225,27 @@ export function epsilInlayHints(
   };
   visit(ast);
   return hints;
+}
+
+/** The types of `inferredDeclarationTypes()`, or none when the check fails.
+ * An expired time limit of `ce` is thrown. */
+function inferTypes(
+  ce: ComputeEngine,
+  source: string,
+  options:
+    | {
+        parseLatex?: (latex: string) => MathJsonExpression;
+        resolveImport?: ImportResolver;
+      }
+    | undefined
+): Map<number, Type> {
+  try {
+    return inferredDeclarationTypes(ce, source, {
+      parseLatex: options?.parseLatex,
+      resolveImport: options?.resolveImport,
+    });
+  } catch (error) {
+    if (error instanceof CancellationError) throw error;
+    return new Map();
+  }
 }

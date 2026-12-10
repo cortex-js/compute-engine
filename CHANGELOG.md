@@ -47,14 +47,20 @@
 
 ### Improvements
 
-- **Epsil hover: the type of a variable computed from other values**
-  (CE-2656). `epsilHover()` gave the type of a `let` or `const` with no
-  type annotation only when its value was a literal (`let q = 5` is a
-  `number`). A top-level declaration with any other value now has the type
+- **Epsil hover and inlay hints: the type of a variable computed from other
+  values** (CE-2656). `epsilHover()` gave the type of a `let` or `const`
+  with no type annotation only when its value was a literal (`let q = 5` is
+  a `number`). A top-level declaration with any other value now has the type
   that the static check infers: with `const t = 54`, `let q = t + 1` is a
   `number` and `const r = t + 1` an `integer`, at the declaration and at
   each use. A variable declared in a function body still has no type unless
-  its declaration writes one or a literal value.
+  its declaration writes one or a literal value. `epsilInlayHints()` gives
+  the same type for a top-level declaration, so more declarations have a
+  hint (`let q = t + 1`, `let z = f(2)` with `f` a function of the source,
+  `let w = sin([1, 2])` as `list<number>`), and a `const` whose value is a
+  call has the type of the call, not the declared result type of the
+  function (`const m = length([1, 2])` is `integer`, not
+  `infinity | integer`).
 
 - **`ce.assume()` accepts a disjunction, and `ce.verify()` reads it**
   (CE-131). `ce.assume(["Or", ["NotEqual", "x", 0], ["NotEqual", "y", 0]])`
