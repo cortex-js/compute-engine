@@ -210,7 +210,55 @@ function readsHostCollection(x: Expression, seen: Set<Expression>): boolean {
   if (!isFunction(x)) return false;
   if (isAsyncHostCollection(x)) return true;
   if (!x.isLazyCollection) return false;
+  // The walk of a `FlatMap` walks each result of its callback
+  // (`First(FlatMap([1], x ↦ S()))`).
+  if (
+    x.operator === 'FlatMap' &&
+    x.nops === 2 &&
+    callbackResultReadsHostCollection(x.op2, seen)
+  )
+    return true;
   return x.ops.some((op) => readsHostCollection(op, seen));
+}
+
+/** Whether the result of the callback `f` of a `FlatMap` reads a collection
+ * of the host (`readsHostCollection()`): the body of a function literal, or
+ * of the function that a symbol names (its definition or its value). A
+ * result position of the body (the last statement of a `Block`, a branch of
+ * an `If`) is followed. */
+function callbackResultReadsHostCollection(
+  f: Expression,
+  seen: Set<Expression>
+): boolean {
+  if (isFunction(f, 'Function'))
+    return resultReadsHostCollection(f.op1, seen);
+  if (!isSymbol(f)) return false;
+  const def = f.operatorDefinition;
+  const literal = def?._lambdaLiteral;
+  if (literal !== undefined && literal !== f)
+    return callbackResultReadsHostCollection(literal, seen);
+  if (def?.lambda?.body !== undefined)
+    return resultReadsHostCollection(def.lambda.body, seen);
+  const value = f.valueDefinition?.value;
+  return (
+    value !== undefined &&
+    isFunction(value, 'Function') &&
+    callbackResultReadsHostCollection(value, seen)
+  );
+}
+
+/** See `callbackResultReadsHostCollection()`. */
+function resultReadsHostCollection(
+  x: Expression,
+  seen: Set<Expression>
+): boolean {
+  if (isFunction(x, 'Block') && x.nops > 0)
+    return resultReadsHostCollection(x.ops[x.nops - 1], seen);
+  if (isFunction(x, 'If'))
+    return x.ops
+      .slice(1)
+      .some((branch) => resultReadsHostCollection(branch, seen));
+  return readsHostCollection(x, seen);
 }
 
 /**

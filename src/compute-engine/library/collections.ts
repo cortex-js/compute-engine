@@ -4438,10 +4438,48 @@ function* iterateAtSteps(
  */
 function walkedSource(xs: Expression): Expression {
   if (isFunction(xs, 'If')) return mapSource(xs);
-  if (!isFunction(xs, 'List') && !isFunction(xs, 'Tuple')) return xs;
-  if (xs._numericStore !== undefined) return xs;
-  if (isTransitivelyPure(xs)) return xs;
+  if (!walkedByValue(xs)) return xs;
   return xs.evaluate();
+}
+
+/** Whether `xs` is a `List` or `Tuple` literal that is walked by its value
+ * (`walkedSource()`). */
+function walkedByValue(xs: Expression): boolean {
+  if (!isFunction(xs, 'List') && !isFunction(xs, 'Tuple')) return false;
+  if (xs._numericStore !== undefined) return false;
+  return !isTransitivelyPure(xs);
+}
+
+/**
+ * The walk of the source `xs` of a view on the asynchronous route `route`
+ * (`eachSteps(walkedSource(xs), route)`). A literal that is walked by its
+ * value is evaluated with `evaluateAsync()` and the options of `route`, at
+ * the first pull, and its promise is yielded to the driver of the walk:
+ * `[String(AsyncOnly(1))]` is walked as `["6"]`, not as the string of the
+ * unevaluated call.
+ */
+function walkedSourceSteps(
+  xs: Expression,
+  route: ApplyOptions
+): ElementSteps {
+  if (isFunction(xs, 'If') || !walkedByValue(xs))
+    return eachSteps(walkedSource(xs), route);
+  return (function* () {
+    const walk = eachSteps(yield* walkedSourceValue(xs, route), route);
+    return yield* { [Symbol.iterator]: () => walk };
+  })();
+}
+
+/** The source that the asynchronous walk of a view reads for its operand
+ * `xs` (`walkedSource()`), as a step of the walk: a literal that is walked
+ * by its value is evaluated with `evaluateAsync()` and the options of
+ * `route`, and its promise is yielded to the driver. */
+function* walkedSourceValue(
+  xs: Expression,
+  route: ApplyOptions
+): Generator<PromiseLike<unknown>, Expression, unknown> {
+  if (isFunction(xs, 'If') || !walkedByValue(xs)) return walkedSource(xs);
+  return (yield xs.evaluateAsync(route)) as Expression;
 }
 
 /**
@@ -13141,11 +13179,15 @@ function joinCells(expr: Expression, route: CallbackRoute): ElementSteps {
     const ones = ops.map((op) =>
       isAtomicJoinOperand(op) ? op : settledScalarJoinOperand(op)
     );
-    const sources = ops.map((op, i) =>
-      ones[i] === undefined ? eachSteps(op, route) : undefined
-    );
+    // The walks opened so far: an error while a later one is opened closes
+    // them.
+    const sources: (ElementSteps | undefined)[] = [];
     const ended = new Set<ElementSteps>();
     try {
+      for (let i = 0; i < ops.length; i++)
+        sources.push(
+          ones[i] === undefined ? eachSteps(ops[i], route) : undefined
+        );
       for (let i = 0; i < ops.length; i++) {
         const source = sources[i];
         if (source === undefined) {
@@ -28681,7 +28723,7 @@ function takeWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const source: ElementSteps =
     route === undefined
       ? walkedSource(expr.op1).each()
-      : eachSteps(walkedSource(expr.op1), route);
+      : walkedSourceSteps(expr.op1, route);
   const limit = expr.engine.iterationLimit;
   return (function* () {
     let count = 0;
@@ -28761,7 +28803,7 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const source: ElementSteps =
     route === undefined
       ? walkedSource(expr.op1).each()
-      : eachSteps(walkedSource(expr.op1), route);
+      : walkedSourceSteps(expr.op1, route);
   return (function* () {
     let dropping = true;
     try {
@@ -29274,11 +29316,14 @@ function mapCellsAsync(
   if (!isFunction(expr)) return noSteps();
   const ce = expr.engine;
   const f = applicable(expr.op1);
-  const sources = expr.ops
-    .slice(1)
-    .map((c) => eachSteps(walkedSource(c), route));
   return (function* () {
+    // The sources are prepared in order at the first step: a literal that
+    // is walked by its value is evaluated and awaited before the next
+    // source is opened, as on the synchronous route.
+    const sources: ElementSteps[] = [];
     try {
+      for (const c of expr.ops.slice(1))
+        sources.push(eachSteps(yield* walkedSourceValue(c, route), route));
       for (;;) {
         const items: Expression[] = [];
         for (const source of sources) {
@@ -29331,7 +29376,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const source: ElementSteps =
     route === undefined
       ? walkedSource(expr.op1).each()
-      : eachSteps(walkedSource(expr.op1), route);
+      : walkedSourceSteps(expr.op1, route);
   // Pulls since the last element was EMITTED, not pulls in total. The
   // cap exists to turn a walk that can never finish into an error
   // instead of a hang — a predicate that never matches over an infinite
@@ -31427,14 +31472,13 @@ function* extremumBy(
   let bestKey: Expression | undefined = undefined;
   let index = 0;
   // On the asynchronous route a view is read with its asynchronous walk
-  // (`eachSteps()`), and the walk is closed when the read stops early.
-  const walk = eachSteps(xs, route);
+  // (`eachSteps()`), and the walk is closed when the read stops early. A
+  // walk that missed elements (a `Filter` whose predicate is undecided on
+  // one) gives no extremum (`ReaderWalk`).
+  const walk = new ReaderWalk(xs, route);
   try {
     for (;;) {
-      const pulled =
-        route === undefined
-          ? (walk.next() as IteratorResult<Expression, undefined>)
-          : yield* pullElement(walk);
+      const pulled = route === undefined ? walk.nextSync() : yield* walk.next();
       if (pulled.done) break;
       const item = pulled.value;
       index += 1;
@@ -31468,8 +31512,9 @@ function* extremumBy(
       yield undefined;
     }
   } finally {
-    walk.return?.(undefined);
+    walk.close();
   }
+  if (!walk.complete) return undefined;
   return best;
 }
 

@@ -678,6 +678,8 @@ import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import type { ApplyOptions } from '../function-utils.js';
 import {
   asyncIteratorSteps,
+  noteOpenedWalk,
+  openingWalks,
   promisedElementSteps,
   pullElement,
   steppedCall,
@@ -8509,6 +8511,10 @@ export class BoxedFunction
       });
       if (inner === undefined || !memoized) return inner;
       if (run(() => this.isFiniteCollection) === false) return inner;
+      // The walk that records `inner` does not close it when it is closed
+      // before its first pull: `inner` is closed with the walks that the
+      // view opened (`openingWalks()`).
+      noteOpenedWalk(inner);
       return run(() =>
         asyncElementMemoRecordingWalk(this, inner, walkBaseline)
       );
@@ -8527,6 +8533,10 @@ export class BoxedFunction
     // them only at its steps); an entry that is no longer valid then is
     // replaced by the walk of the view, made at that step.
     let walk: ElementSteps | undefined;
+    // The walks of the sources that the handler opened when it made the
+    // walk: the walk closes them when it is closed, also before its first
+    // pull (`openingWalks()`).
+    let owned: ElementSteps[] | undefined;
     if (memoized && step(() => asyncElementMemoCount(this)) !== undefined) {
       const view = this;
       walk = (function* () {
@@ -8552,16 +8562,26 @@ export class BoxedFunction
         return yield* { [Symbol.iterator]: () => walk };
       })();
     } else {
-      walk = makeWalk(step);
-      if (walk === undefined) return undefined;
+      [walk, owned] = openingWalks(() => makeWalk(step));
+      if (walk === undefined) {
+        for (const source of owned) source.return?.(undefined);
+        return undefined;
+      }
     }
     let i = 0;
-    return steppedWalk(walk, step, (element) => {
-      // An enumeration can be unbounded: respect the deadline of the
-      // evaluation, as `each()` does.
-      if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
-      return element;
-    });
+    const stepped = steppedWalk(
+      walk,
+      step,
+      (element) => {
+        // An enumeration can be unbounded: respect the deadline of the
+        // evaluation, as `each()` does.
+        if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+        return element;
+      },
+      owned
+    );
+    noteOpenedWalk(stepped);
+    return stepped;
   }
 
   private _eachInReadingContext(): Generator<Expression> {
@@ -25820,10 +25840,19 @@ function countBound(x: Expression): number | undefined {
   return undefined;
 }
 
-/** Whether a view in `x` walks to give its count (`WALKED_COUNT_VIEWS`). */
+/** Whether a view in `x` walks to give its count (`WALKED_COUNT_VIEWS`), or
+ * is a view whose count deduplicates (a set-kind or keyed `Map` or `Join`)
+ * over a view that applies a callback: that count walks the view, and
+ * applies the callback (`Map(f, Set(1, 2))`). */
 function holdsWalkedCount(x: Expression): boolean {
   if (!isFunction(x)) return false;
   if (WALKED_COUNT_VIEWS.has(x.operator)) return true;
+  if (
+    x.isLazyCollection &&
+    (producesSet(x) || producesKeyed(x)) &&
+    readsCallbackView(x)
+  )
+    return true;
   return x.ops.some(
     (op) => isFunction(op) && op.isLazyCollection && holdsWalkedCount(op)
   );
@@ -26046,11 +26075,14 @@ export function* atSteps(
  * gives up (`iteration-limit-exceeded`), or misses elements, as the `at`
  * of a view that walks to the position answers (`Filter`). The walk is
  * closed when the position is reached. The count of incomplete walks is
- * read around each synchronous step only (rule 8 of the spec).
+ * read around each synchronous step only (rule 8 of the spec). `end`, when
+ * given, records a walk that ended before the position with no missed
+ * element: the position is then outside the collection.
  */
 function* walkedAtSteps(
   walk: ElementSteps,
-  index: number
+  index: number,
+  end?: { reached: boolean }
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   let missed = false;
   const step = <T>(fn: () => T): T => {
@@ -26067,6 +26099,7 @@ function* walkedAtSteps(
       const r = yield* pullElement(walk, step);
       if (r.done) {
         ended = true;
+        if (end !== undefined) end.reached = !missed;
         return undefined;
       }
       if (i === index) return missed ? undefined : r.value;
@@ -26677,14 +26710,14 @@ function awaitedViewRead(
       steps =
         facetsApplyAsyncOnlyOperator(view) && walkReadsFacetPositions(view)
           ? walkedElementSteps(view, index, route, marked)
-          : elementReadSteps(view, index, route);
+          : elementReadSteps(view, index, route, marked);
     else if (!facetsApplyAsyncOnlyOperator(view)) {
       // The count of the view applies no such operator: the position from
       // the end is read as `at()` reads it.
       const n = view.count;
       if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
       if (n + 1 + index < 1) return undefined;
-      steps = elementReadSteps(view, n + 1 + index, route);
+      steps = elementReadSteps(view, n + 1 + index, route, marked);
     } else if (
       view.isFiniteCollection === true &&
       walkReadsFacetPositions(view)
@@ -26744,12 +26777,34 @@ function markersAreNaN(expr: BoxedFunction, x: BoxedFunction): boolean {
 }
 
 /** The steps of the element of `view` at the position `index` (1-based),
- * or `null` when it is not found. */
+ * or `null` when it is not found. A collection of the host proves that the
+ * position is outside it when its `atAsync` handler gives `undefined`, or
+ * when its walk ends before the position with no missed element: that read
+ * gives `NO_ELEMENT` when `marked` is true. */
 function* elementReadSteps(
   view: BoxedFunction,
   index: number,
-  route: ApplyOptions
-): MaterializationSteps<Expression | null> {
+  route: ApplyOptions,
+  marked: boolean
+): MaterializationSteps<Expression | null | typeof NO_ELEMENT> {
+  if (marked && isAsyncHostCollection(view)) {
+    const handlers = view.operatorDefinition?.collection as
+      | { atAsync?: unknown }
+      | undefined;
+    if (handlers?.atAsync !== undefined)
+      return (yield* atSteps(view, index, route)) ?? NO_ELEMENT;
+    // The walk is read up to the position, with no element kept.
+    const before = incompleteWalkCount();
+    const walk = view._eachSteps(route);
+    if (walk === undefined) return view.at(index) ?? NO_ELEMENT;
+    if (incompleteWalkCount() !== before) {
+      walk.return?.(undefined);
+      return null;
+    }
+    const end = { reached: false };
+    const value = yield* walkedAtSteps(walk, index, end);
+    return value ?? (end.reached ? NO_ELEMENT : null);
+  }
   const value = yield* atSteps(view, index, route);
   return value ?? null;
 }

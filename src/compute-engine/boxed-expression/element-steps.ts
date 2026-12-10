@@ -60,25 +60,91 @@ export function* pullElement(
 }
 
 /**
+ * `walk`, a generator whose body begins with `yield* opened()`, run to that
+ * `yield`: its `try` is entered, so a `return()` before the first pull runs
+ * its `finally`. A `return()` on a generator that never ran skips its body,
+ * and a walk that holds the walk of a source, or an iterator of the host,
+ * would leave it open (rule 6 of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`).
+ */
+function started<G extends Generator<unknown, unknown, unknown>>(walk: G): G {
+  walk.next();
+  return walk;
+}
+
+/** The step at which `started()` stops a walk. */
+function* opened(): Generator<never, void, unknown> {
+  yield undefined as never;
+}
+
+/**
+ * The walks made by `fn` (`noteOpenedWalk()`), and its result. When `fn`
+ * throws, these walks are closed. A walk of a view keeps the walks that its
+ * handler opened when it made it, and closes them when it is closed
+ * (`steppedWalk()`), also when it is closed before its first pull: the
+ * handler opened them, and its own walk, which would close them, never ran.
+ */
+export function openingWalks<T>(fn: () => T): [T, ElementSteps[]] {
+  const outer = openingFrame;
+  const opened: ElementSteps[] = [];
+  openingFrame = opened;
+  let result: T;
+  try {
+    result = fn();
+  } catch (e) {
+    openingFrame = outer;
+    closeWalks(opened);
+    throw e;
+  }
+  openingFrame = outer;
+  return [result, opened];
+}
+
+/** The walks made in the current call of `openingWalks()`. */
+let openingFrame: ElementSteps[] | undefined;
+
+/** Record `walk` in the current call of `openingWalks()`, if any. */
+export function noteOpenedWalk(walk: ElementSteps): void {
+  openingFrame?.push(walk);
+}
+
+/** Close each walk of `walks`. Closing a finished walk does nothing. */
+function closeWalks(walks: ReadonlyArray<ElementSteps>): void {
+  for (const walk of walks) walk.return?.(undefined);
+}
+
+/**
  * A walk that gives the elements of `inner`, with each call of
  * `inner.next()`, `inner.throw()` and `inner.return()` run by `step`, and
  * each element passed through `finish` after its step. A promise that
- * `inner` yields is yielded as it is, outside `step`.
+ * `inner` yields is yielded as it is, outside `step`. When the walk is
+ * closed, also before its first pull, it closes `inner`, then the walks of
+ * `owned` (`openingWalks()`).
  */
-export function* steppedWalk(
+export function steppedWalk(
   inner: ElementSteps,
   step: <T>(fn: () => T) => T,
-  finish?: (element: Expression) => Expression
+  finish?: (element: Expression) => Expression,
+  owned?: ReadonlyArray<ElementSteps>
 ): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
-  try {
-    for (;;) {
-      const r = yield* pullElement(inner, step);
-      if (r.done) return undefined;
-      yield finish === undefined ? r.value : finish(r.value);
-    }
-  } finally {
-    step(() => inner.return?.(undefined));
-  }
+  return started(
+    (function* () {
+      try {
+        yield* opened();
+        for (;;) {
+          const r = yield* pullElement(inner, step);
+          if (r.done) return undefined;
+          yield finish === undefined ? r.value : finish(r.value);
+        }
+      } finally {
+        try {
+          step(() => inner.return?.(undefined));
+        } finally {
+          if (owned !== undefined) closeWalks(owned);
+        }
+      }
+    })()
+  );
 }
 
 /**
@@ -123,11 +189,19 @@ export function* steppedCall<R>(
  * throws or rejects ends the iterator: the error goes to the reader, and
  * `return()` is not called, as `for await` does.
  */
-export function* asyncIteratorSteps(
+export function asyncIteratorSteps(
+  iterator: AsyncIterator<Expression, undefined>
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
+  return started(iteratorSteps(iterator));
+}
+
+/** The body of `asyncIteratorSteps()`. */
+function* iteratorSteps(
   iterator: AsyncIterator<Expression, undefined>
 ): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
   let open = true;
   try {
+    yield* opened();
     for (;;) {
       let pending: PromiseLike<IteratorResult<Expression, undefined>>;
       try {
