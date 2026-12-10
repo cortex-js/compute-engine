@@ -180,10 +180,31 @@ describe('EPSIL HOVER: NAMES OF THE SOURCE', () => {
     });
   });
 
-  test('a variable with no declared type has no detail', () => {
+  test('a top-level variable with no declared type has the type the check infers (CE-2656)', () => {
     expect(hover(F.replace('let y', 'let ▮y'))).toEqual({
       range: [67, 68],
       name: 'y',
+      kind: 'variable',
+      detail: 'number',
+    });
+    // A `let` is widened as the engine widens a variable, at the
+    // declaration and at a use.
+    expect(hover('const t = 54\nlet ▮q = t + 1')?.detail).toBe('number');
+    expect(hover('const t = 54\nlet q = t + 1\n▮q * 2')?.detail).toBe(
+      'number'
+    );
+    expect(hover('const t = 54\nlet ▮q = t')?.detail).toBe('number');
+    expect(hover('let ▮q = 5 + 1')?.detail).toBe('number');
+    expect(hover('let ▮q = sin(1)')?.detail).toBe('number');
+    expect(hover('let ▮q = [1, 2]')?.detail).toBe('list<number>');
+    // A `const` has the tier of its value, as a literal value has.
+    expect(hover('const t = 54\nconst ▮q = t + 1')?.detail).toBe('integer');
+  });
+
+  test('a variable in a body or with no inferred type has no detail', () => {
+    expect(hover('function g() {\n  let ▮q = 2 + 1\n  q\n}')).toEqual({
+      range: [21, 22],
+      name: 'q',
       kind: 'variable',
     });
   });
@@ -199,6 +220,7 @@ describe('EPSIL HOVER: NAMES OF THE SOURCE', () => {
       range: [54, 55],
       name: 'f',
       kind: 'variable',
+      detail: 'function',
     });
     expect(definition(source)?.name).toBe('f');
     expect(definition(source)?.header).toMatch(/^let f = if true/);
@@ -373,6 +395,19 @@ describe('EPSIL HOVER: THE ENGINE', () => {
       header: [0, 9],
     });
     for (const name of ['a', 'b', 'h'])
+      expect(engine.lookupDefinition(name)).toBeUndefined();
+  });
+
+  test('a variable computed from a name of an earlier program has its type (CE-2656)', () => {
+    const engine = new ComputeEngine();
+    executeEpsil(engine, 'const t = 54');
+    const source = 'let q = t + 1\nconst r = t / 2';
+    expect(epsilHover(engine, source, 4)?.detail).toBe('number');
+    expect(epsilHover(engine, source, source.indexOf('r'))?.detail).toBe(
+      'rational'
+    );
+    // The check that infers the types declares nothing in the engine.
+    for (const name of ['q', 'r'])
       expect(engine.lookupDefinition(name)).toBeUndefined();
   });
 });

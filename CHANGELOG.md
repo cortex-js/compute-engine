@@ -47,6 +47,15 @@
 
 ### Improvements
 
+- **Epsil hover: the type of a variable computed from other values**
+  (CE-2656). `epsilHover()` gave the type of a `let` or `const` with no
+  type annotation only when its value was a literal (`let q = 5` is a
+  `number`). A top-level declaration with any other value now has the type
+  that the static check infers: with `const t = 54`, `let q = t + 1` is a
+  `number` and `const r = t + 1` an `integer`, at the declaration and at
+  each use. A variable declared in a function body still has no type unless
+  its declaration writes one or a literal value.
+
 - **`ce.assume()` accepts a disjunction, and `ce.verify()` reads it**
   (CE-131). `ce.assume(["Or", ["NotEqual", "x", 0], ["NotEqual", "y", 0]])`
   returned `"not-a-predicate"`; it now returns `"ok"`, and

@@ -1,4 +1,5 @@
 import type { ComputeEngine } from '../compute-engine.js';
+import type { Type } from '../common/type/types.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
 import { FatalParsingError, type ParsingDiagnostic } from './diagnostics.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
@@ -43,6 +44,41 @@ export function checkEpsil(
   source: string,
   options?: ExecuteEpsilOptions
 ): CheckEpsilResult {
+  return { diagnostics: checkProgram(ce, source, options) };
+}
+
+/**
+ * The types of the variables that the top-level `let` and `const`
+ * declarations of `source` declare with no type annotation, keyed by the
+ * offset of the name in its declaration: the type that the static pass of
+ * `checkEpsil()` infers from the value, widened for a `let` as the engine
+ * widens a variable (`let q = t + 1` is a `number`), and with the literal
+ * types of the value widened for a `const` (`const q = t + 1` is an
+ * `integer`).
+ *
+ * A declaration in a function body or a block, one whose value is a function
+ * literal, and one in a statement that the static pass does not check (after
+ * a parse error) has no entry. The check changes nothing on `ce`, as
+ * `checkEpsil()`.
+ */
+export function inferredDeclarationTypes(
+  ce: ComputeEngine,
+  source: string,
+  options?: ExecuteEpsilOptions
+): Map<number, Type> {
+  const types = new Map<number, Type>();
+  checkProgram(ce, source, options, types);
+  return types;
+}
+
+/** The diagnostics of `checkEpsil()`. With `declarationTypes`, the static
+ * pass records in it the types of `inferredDeclarationTypes()`. */
+function checkProgram(
+  ce: ComputeEngine,
+  source: string,
+  options: ExecuteEpsilOptions | undefined,
+  declarationTypes?: Map<number, Type>
+): ParsingDiagnostic[] {
   const diagnostics: ParsingDiagnostic[] = [];
   let ast;
   try {
@@ -66,7 +102,7 @@ export function checkEpsil(
         message: ['error-directive', e.message],
         range: [0, source.length],
       });
-      return { diagnostics };
+      return diagnostics;
     }
     throw e;
   }
@@ -86,12 +122,14 @@ export function checkEpsil(
     if (options?.resolveImport !== undefined)
       ce.importResolver = options.resolveImport;
     try {
-      staticDiagnostics(ce, checkable, source, diagnostics);
+      staticDiagnostics(ce, checkable, source, diagnostics, {
+        declarationTypes,
+      });
     } finally {
       ce._epsilBatchId = enclosingBatch;
       ce._epsilLibraryName = enclosingLibraryName;
       ce.importResolver = enclosingResolver;
     }
   }
-  return { diagnostics };
+  return diagnostics;
 }

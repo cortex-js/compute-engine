@@ -1157,6 +1157,9 @@ epsilHover(ce, source, source.indexOf("f(1)"));
 // ➔ { range: [71, 72], name: "f", kind: "function",
 //     detail: "(real) -> real", description: ["Twice the sine."] }
 
+epsilHover(ce, source, source.indexOf("y ="));
+// ➔ { range: [67, 68], name: "y", kind: "variable", detail: "number" }
+
 epsilHover(ce, source, source.indexOf("sin(x)"));
 // ➔ { range: [54, 57], name: "sin", kind: "library-function",
 //     detail: "(complex | quantity) -> number",
@@ -1179,7 +1182,12 @@ shadows a library name: the `kind` is `function`, `variable` or `type`, the
 `detail` is the detail of its completion item (a signature, a declared type,
 the body of a `type`), and the `description` is the doc comment of a
 `function`, one element per paragraph, its tag lines left out, with its
-`@example` tags as `examples`. The variable of a library call (the `k` of `sum(k^2, k, 1, 3)`)
+`@example` tags as `examples`. A variable of a top-level `let` or `const`
+that writes no type has the type that the static check of `checkEpsil()`
+infers from its value: `let q = t + 1` is a `number`, widened as the engine
+widens a variable, and `const q = t + 1` is an `integer`. A variable declared
+in a function body or a block has no `detail` unless its declaration writes
+a type or a literal value. The variable of a library call (the `k` of `sum(k^2, k, 1, 3)`)
 is a `variable` of that call. Any other name is the definition of the engine
 under the written name (a name that an earlier program declared), a function
 member of a `protocol` of the source, a variant of a sum type, or the

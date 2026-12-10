@@ -13,6 +13,11 @@ import type {
 } from '../compute-engine/global-types.js';
 
 import { libraryTwinOf } from '../compute-engine/engine-protocols.js';
+import { CancellationError } from '../common/interruptible.js';
+import type { Type } from '../common/type/types.js';
+import { typeToString } from '../common/type/serialize.js';
+
+import { inferredDeclarationTypes } from './check-epsil.js';
 
 import {
   bareMemberCall,
@@ -172,6 +177,9 @@ type NameAt = {
  * the `k` of `sum(k^2, k, 1, 3)`) is described from its declaration, also
  * when it shadows a library name: its `detail` is the detail of its
  * completion item, and its `description` is the doc comment of a `function`.
+ * A variable of a top-level `let` or `const` whose completion item has no
+ * detail has the type that the static check infers from its value
+ * (`inferredDeclarationTypes()`): `let q = t + 1` is a `number`.
  * Any other name is read as the program reads it when it runs: the definition
  * of the engine under the written name (a name that an earlier program
  * declared), a function member of a `protocol` of the source, or the
@@ -199,8 +207,9 @@ type NameAt = {
  * the parameter. A name in a statement that the parser drops gives `null`
  * too.
  *
- * The source is parsed and not evaluated. The options are those of
- * `epsilCompletions()`.
+ * The source is parsed and not evaluated; for the type of a variable, it is
+ * checked as `checkEpsil()` checks it, which changes nothing on `ce`. The
+ * options are those of `epsilCompletions()`.
  */
 export function epsilHover(
   ce: ComputeEngine,
@@ -216,13 +225,17 @@ export function epsilHover(
 
   if (group !== undefined && group.kind !== 'free') {
     const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
-    const { detail } = declarationDetail(
-      ce,
-      declarationOf(group, collectDeclarations(ast, options?.resolveImport)),
-      source,
-      new Set([...(options?.typeNames ?? []), ...sourceTypes.keys()])
-    );
     const definition = group.occurrences.find((o) => o.role === 'definition');
+    const detail =
+      declarationDetail(
+        ce,
+        declarationOf(group, collectDeclarations(ast, options?.resolveImport)),
+        source,
+        new Set([...(options?.typeNames ?? []), ...sourceTypes.keys()])
+      ).detail ??
+      (group.kind === 'variable' && definition !== undefined
+        ? inferredTypeAt(ce, source, definition.start, options)
+        : undefined);
     const protocol =
       group.kind === 'type' ? protocolStatement(ast, at.name) : undefined;
     const description =
@@ -694,6 +707,41 @@ function docOf(
     ...(examples.length === 0 ? {} : { examples }),
   };
 }
+
+/** The type that the static check infers for the variable that a top-level
+ * `let` or `const` with no type annotation declares at `start`
+ * (`inferredDeclarationTypes()`), or `undefined`. A check that fails gives
+ * no type; an expired time limit of `ce` is thrown. */
+function inferredTypeAt(
+  ce: ComputeEngine,
+  source: string,
+  start: number,
+  options: SourceOptions | undefined
+): string | undefined {
+  let type: Type | undefined;
+  try {
+    type = inferredDeclarationTypes(ce, source, {
+      parseLatex: options?.parseLatex,
+      resolveImport: options?.resolveImport,
+    }).get(start);
+  } catch (error) {
+    if (error instanceof CancellationError) throw error;
+    return undefined;
+  }
+  if (type === undefined) return undefined;
+  const text = typeToString(type);
+  return UNINFORMATIVE_TYPES.has(text) ? undefined : text;
+}
+
+/** The types that say nothing about a value: a hover shows no type rather
+ * than one of these. */
+const UNINFORMATIVE_TYPES: ReadonlySet<string> = new Set([
+  'any',
+  'unknown',
+  'expression',
+  'value',
+  'error',
+]);
 
 /** The `DeclareProtocol` statement of the protocol `name` in `ast`. */
 function protocolStatement(

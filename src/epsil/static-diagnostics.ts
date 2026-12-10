@@ -1,6 +1,8 @@
 import { clauseRedefinitionMessage } from '../compute-engine/declaration-origin.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
+import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
   machineValue,
@@ -26,6 +28,7 @@ import {
   signatureEffects,
   resolveTypeAlias,
   stripMissingFromType,
+  stripNumericRanges,
   typeContainsMissing,
 } from '../common/type/utils.js';
 import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
@@ -339,6 +342,41 @@ function recordEffectSummary(
     };
 }
 
+/**
+ * Record in `into` the type of the variable that a top-level `let` or
+ * `const` with no type annotation declares (`let q = t + 1`), keyed by the
+ * offset of the name: the type of the definition that the pass installed,
+ * which the engine inferred from the value and widened for a `let`. A
+ * declaration whose value is a function literal, and one that writes a
+ * type, record nothing.
+ */
+function recordDeclarationType(
+  ce: ComputeEngine,
+  statement: MathJsonExpression,
+  into: Map<number, Type>
+): void {
+  if (operator(statement) !== 'Declare') return;
+  if (stringValue(operand(statement, 2)) !== null) return;
+  const value = declaredValue(statement);
+  if (value === null || operator(value) === 'Function') return;
+  const nameNode = operand(statement, 1);
+  const name = symbol(nameNode);
+  const range = sourceRangeOf(nameNode);
+  if (name === null || range === undefined) return;
+  const definition = ce.lookupDefinition(name);
+  if (!isValueDef(definition)) return;
+  // A constant has the type of its value, with the values and the ranges
+  // that the value carries widened to their tier (`const q = t + 1` is an
+  // `integer`, not `integer<55..55>`), as the type of a literal value is.
+  const type = definition.value.type.type;
+  into.set(
+    range[0],
+    isConstantDeclaration(statement)
+      ? stripNumericRanges(widenValueTypes(type))
+      : type
+  );
+}
+
 /** The arrow type the pass installed for `name` — by a `function` statement,
  * or by an annotated `let`/`const` — read back by name. `undefined` when no
  * definition is installed, or the installed one is not an arrow. */
@@ -630,7 +668,10 @@ export function staticDiagnostics(
   ast: MathJsonExpression,
   source: string,
   into: ParsingDiagnostic[] = [],
-  options?: { effects?: EffectSummary[] }
+  options?: {
+    effects?: EffectSummary[];
+    declarationTypes?: Map<number, Type>;
+  }
 ): ParsingDiagnostic[] {
   // The frame NAME is load-bearing: the engine's `DeclareType` handler treats
   // 'epsil:static-check' as a top-level surrogate (types are engine-global,
@@ -704,7 +745,14 @@ export function staticDiagnostics(
     // is boxed in it, so a later statement reads what an earlier one
     // required. The environment is discarded when the check ends.
     return ce._withProgramEnvironment(() =>
-      canonicalizationDiagnostics(ce, ast, source, into, options?.effects)
+      canonicalizationDiagnostics(
+        ce,
+        ast,
+        source,
+        into,
+        options?.effects,
+        options?.declarationTypes
+      )
     );
   } catch (error) {
     bodyFailed = true;
@@ -761,7 +809,8 @@ function canonicalizationDiagnostics(
   ast: MathJsonExpression,
   source: string,
   diagnostics: ParsingDiagnostic[],
-  effects?: EffectSummary[]
+  effects?: EffectSummary[],
+  declarationTypes?: Map<number, Type>
 ): ParsingDiagnostic[] {
   // The parser wraps a multi-statement program in `Block` (see
   // `executeEpsil()`); a single statement is not wrapped.
@@ -1013,6 +1062,8 @@ function canonicalizationDiagnostics(
         clauseRedefinition === undefined
       )
         recordEffectSummary(ce, statement, boxed, effects);
+      if (declarationTypes !== undefined && redefinition === undefined)
+        recordDeclarationType(ce, statement, declarationTypes);
 
       // The rules of the parallel loops and comprehensions of the statement
       // (`parallel-checks.ts`). Read after the statement is boxed, so the
