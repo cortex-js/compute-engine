@@ -1346,6 +1346,38 @@ less per line than the rest of `src/` (2026-10-29 to 11-29).
   case, and keep one or two values per function in the engine tests (the
   wiring). Slowest topics first.
 
+### CE-2682. Γ and ln Γ from a cached Taylor expansion up to about 1,500 digits
+
+**Status:** waits for user (design); performance, M. **Witness:** corpus; mpmath
+benchmark.
+
+`Gamma(3.37)` takes about 3 times as long as mpmath: 0.017 ms against 0.005 ms
+at 50 digits, 1.03 ms against 0.32 ms at 1000 digits. `GammaLn` costs the same.
+The kernel (`gammalnCore` in `src/compute-engine/numerics/special-functions.ts`)
+shifts the argument up to w ≈ p, multiplies the shift product, sums about 0.4·p
+terms of the Stirling series and takes two logarithms on every call. Below 5,000
+bits mpmath instead evaluates a Taylor expansion of Γ around an integer, with
+coefficients computed once for each working precision and kept
+(`gamma_fixed_taylor` in `mpmath/libmp/gammazeta.py`); a call is then one
+polynomial evaluation and a short shift. The design note states the memory of
+the cached coefficients for each precision, the cost of building them against
+the number of calls that repays it, the precision range where it wins, and how
+the cache is bounded.
+
+### CE-2684. A faster big-integer backend for the bignum kernels
+
+**Status:** waits for user (design); performance, L. **Witness:** corpus; mpmath
+benchmark.
+
+At 3,400 bits (1000 digits) one multiplication and shift costs about 1.1 µs with
+V8 `BigInt` and about 0.65 µs with gmpy (GMP), including Python's call overhead.
+Every high-precision kernel (`exp`, `ln`, `Γ`, zeta, polygamma) pays this
+factor. A WASM build of GMP, or another library, behind the fixed-point helpers
+of `src/big-decimal/utils.ts` could remove it. The design note measures the cost
+of a call into WASM and of copying operands across it, the size the library adds
+to the bundle, and the precision from which it wins, and lists the kernels that
+would use it.
+
 ### CE-1916. Lower the cost of the soundness layers of the interval runtime
 
 **Status:** waits for user (approval); performance, M. **Witness:** corpus;
