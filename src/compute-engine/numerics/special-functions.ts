@@ -1204,7 +1204,43 @@ export function bigGammaln(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
 export type GammaContext = Pick<ComputeEngine, '_deadline' | '_deadlineFrame'>;
 
 function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
-  if (!z.isFinite()) return BigDecimal.NAN;
+  const parts = gammalnParts(ce, z, prec);
+  if (parts.shift === undefined) return parts.value;
+  const { value, restFp, shift, bits } = parts;
+  return value.add(
+    fromFixedPoint(restFp - fpln(shift, bits), bits, prec),
+    prec
+  );
+}
+
+/**
+ * `ln Γ(z)`, in parts when the general branch shifted `z` upward:
+ * `ln Γ(z) = value + restFp / 2^bits − ln(shift / 2^bits)`, where
+ * `shift / 2^bits` is in [1, 2). `restFp` holds the Stirling series minus the
+ * logarithm of the power of two of the shift product. `Γ` divides by
+ * `shift / 2^bits` and skips its logarithm.
+ */
+type GammalnParts =
+  | { value: BigNum; shift?: undefined }
+  | { value: BigNum; restFp: bigint; shift: bigint; bits: number };
+
+/** `ln(2π)/2` for the latest precision. */
+let lnSqrtTwoPiCache: { prec: number; value: BigNum } | undefined;
+
+function lnSqrtTwoPi(prec: number): BigNum {
+  if (lnSqrtTwoPiCache?.prec !== prec) {
+    const value = BigDecimal.pi(prec)
+      .mul(BigDecimal.TWO)
+      .ln(prec)
+      .div(BigDecimal.TWO, prec);
+    lnSqrtTwoPiCache = { prec, value };
+  }
+  return lnSqrtTwoPiCache.value;
+}
+
+function gammalnParts(ce: GammaContext, z: BigNum, prec: number): GammalnParts {
+  const done = (value: BigNum): GammalnParts => ({ value });
+  if (!z.isFinite()) return done(BigDecimal.NAN);
 
   // Reflection: ln(Gamma(z)) = ln(pi) - ln(|sin(pi*z)|) - ln(Gamma(1-z))
   if (z.lt(BigDecimal.HALF)) {
@@ -1213,11 +1249,13 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
     // negative integer.
     const pi = BigDecimal.pi(prec);
     const sinPiZ = bigSinPi(z, prec).abs();
-    if (sinPiZ.isZero()) return BigDecimal.NAN;
-    return pi
-      .ln(prec)
-      .sub(sinPiZ.ln(prec), prec)
-      .sub(gammalnCore(ce, BigDecimal.ONE.sub(z, prec), prec), prec);
+    if (sinPiZ.isZero()) return done(BigDecimal.NAN);
+    return done(
+      pi
+        .ln(prec)
+        .sub(sinPiZ.ln(prec), prec)
+        .sub(gammalnCore(ce, BigDecimal.ONE.sub(z, prec), prec), prec)
+    );
   }
 
   // Exact: positive integer z -> ln((z-1)!). Beyond MAX_EXACT_FACTORIAL_N,
@@ -1225,7 +1263,7 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // path below (checkDeadline is a backstop under the threshold).
   if (z.isInteger() && z.isPositive()) {
     const n = z.toNumber();
-    if (n <= 1) return BigDecimal.ZERO;
+    if (n <= 1) return done(BigDecimal.ZERO);
     if (n <= MAX_EXACT_FACTORIAL_N) {
       let fact = 1n;
       let steps = 0;
@@ -1233,7 +1271,7 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
         if ((++steps & 0xfff) === 0) checkDeadline(ce._deadlineFrame);
         fact *= BigInt(i);
       }
-      return new BigDecimal(fact.toString()).ln(prec);
+      return done(new BigDecimal(fact.toString()).ln(prec));
     }
   }
 
@@ -1243,7 +1281,7 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
     const n = zMinusHalf.toNumber();
     if (n === 0) {
       // Gamma(1/2) = sqrt(pi), so ln(Gamma(1/2)) = ln(sqrt(pi)) = ln(pi)/2
-      return BigDecimal.pi(prec).ln(prec).div(BigDecimal.TWO, prec);
+      return done(BigDecimal.pi(prec).ln(prec).div(BigDecimal.TWO, prec));
     }
     if (n <= MAX_EXACT_FACTORIAL_N) {
       let steps = 0;
@@ -1258,11 +1296,13 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
         factN *= BigInt(i);
       }
       const fourN = 4n ** BigInt(n);
-      return new BigDecimal(fact2n.toString())
-        .ln(prec)
-        .add(BigDecimal.pi(prec).ln(prec).div(BigDecimal.TWO, prec), prec)
-        .sub(new BigDecimal(fourN.toString()).ln(prec), prec)
-        .sub(new BigDecimal(factN.toString()).ln(prec), prec);
+      return done(
+        new BigDecimal(fact2n.toString())
+          .ln(prec)
+          .add(BigDecimal.pi(prec).ln(prec).div(BigDecimal.TWO, prec), prec)
+          .sub(new BigDecimal(fourN.toString()).ln(prec), prec)
+          .sub(new BigDecimal(factN.toString()).ln(prec), prec)
+      );
     }
   }
 
@@ -1287,22 +1327,15 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
     .sub(BigDecimal.HALF, prec)
     .mul(w.ln(prec))
     .sub(w, prec)
-    .add(
-      BigDecimal.pi(prec)
-        .mul(BigDecimal.TWO)
-        .ln(prec)
-        .div(BigDecimal.TWO, prec),
-      prec
-    );
+    .add(lnSqrtTwoPi(prec), prec);
 
   // For w ≥ 10^((p + guard)/2 + 1) (then m = 0), the terms after the first,
   // 1/(12w), are below 10^−(p+guard) of the result, which exceeds w. The
   // grid below would hold w as an integer of about log2(w) bits, so such a
   // w stays in decimal.
   if (z.exponent + z._digitCount() - 1 > Math.ceil((p + guard) / 2)) {
-    return leading.add(
-      BigDecimal.ONE.div(w.mul(new BigDecimal(12)), prec),
-      prec
+    return done(
+      leading.add(BigDecimal.ONE.div(w.mul(new BigDecimal(12)), prec), prec)
     );
   }
 
@@ -1378,19 +1411,19 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
     }
   }
   wFp += BigInt(m) << B;
+  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'gammaln');
+  if (m === 0)
+    return done(leading.add(fromFixedPoint(seriesFp, bits, prec), prec));
   // ln(mant · 2^exp) = ln(mant / 2^(len−1)) + (exp + len − 1)·ln 2, with
   // mant / 2^(len−1) in [1, 2).
-  let logProductFp = 0n;
-  if (m > 0) {
-    const len = bitLength(mant);
-    const top = len - 1 - bits;
-    const normalized = top >= 0 ? mant >> BigInt(top) : mant << BigInt(-top);
-    logProductFp =
-      fpln(normalized, bits) + BigInt(exp + len - 1) * lnTwoFixed(bits);
-  }
-
-  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'gammaln');
-  return leading.add(fromFixedPoint(seriesFp - logProductFp, bits, prec), prec);
+  const len = bitLength(mant);
+  const top = len - 1 - bits;
+  return {
+    value: leading,
+    restFp: seriesFp - BigInt(exp + len - 1) * lnTwoFixed(bits),
+    shift: top >= 0 ? mant >> BigInt(top) : mant << BigInt(-top),
+    bits,
+  };
 }
 
 /** Stirling correction for positive w ≥ p, with w and the result scaled by 2^bits.
@@ -1848,7 +1881,18 @@ function gammaCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // General case. `exp()` saturates to ±Infinity past the BigDecimal exponent
   // range (a decimal exponent beyond 2^53), but Γ(z) is finite there: decline
   // with NaN instead of returning a value a caller could use.
-  const value = gammalnCore(ce, z, prec).exp(prec);
+  // Γ(z) = exp(ln Γ(z + m) − k·ln 2) / (∏(z+i) / 2^k): a division by the
+  // shift product, not the subtraction of its logarithm.
+  const parts = gammalnParts(ce, z, prec);
+  let value: BigNum;
+  if (parts.shift === undefined) value = parts.value.exp(prec);
+  else {
+    const { restFp, shift, bits } = parts;
+    value = parts.value
+      .add(fromFixedPoint(restFp, bits, prec), prec)
+      .exp(prec)
+      .div(fromFixedPoint(shift, bits, prec), prec);
+  }
   return value.isFinite() ? value : BigDecimal.NAN;
 }
 

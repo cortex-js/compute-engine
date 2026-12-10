@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Performance
+
+- **`Gamma` and `GammaLn` at high precision take 10 to 22 % less time.** `Gamma`
+  divides by the product of its upward shift instead of subtracting its
+  logarithm, and `ln(2π)/2` is kept for the current precision. `Gamma(3.37)` at
+  200 digits: 0.062 ms before, 0.048 ms now; at 1000 digits: 1.19 ms before,
+  1.03 ms now.
+
 ## 0.216.0 _2026-12-10_
 
 ### New Features

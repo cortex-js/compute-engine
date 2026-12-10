@@ -1346,27 +1346,6 @@ less per line than the rest of `src/` (2026-10-29 to 11-29).
   case, and keep one or two values per function in the engine tests (the
   wiring). Slowest topics first.
 
-### CE-350. Bignum kernels: remaining speed-ups against mpmath
-
-**Status:** ready; performance, low priority. Approved 2026-11-01. **Witness:**
-corpus; mpmath benchmark.
-
-At 1000 digits, `ln`, `exp`, `kˣ`, `sqrt` and `Γ` are as fast as mpmath or
-within a factor of 2. The general branch of `gammalnCore` (and so `Γ`, `ln Γ`
-and `β`) runs on the base-2 grid: about 1.5 times mpmath at 1000 digits, 3 times
-at 200 and 5 times at 50, where the engine's own cost of a call dominates.
-
-- **CE-350.1** r-step / rectangular splitting in `fpexp`. The kernel gets about
-  3× faster, but it is less than 10 % of `exp(.N())` time, so users see little
-  change. Lowest priority.
-- **CE-350.2** Base-2 kernels for the other special functions. Real log-gamma,
-  digamma, trigamma and higher-order polygamma now share a binary Stirling
-  series. Zeta at small positive odd
-  integers sums integer weights. Real noninteger zeta uses the Hurwitz
-  Euler–Maclaurin kernel within its precision limit. In the original
-  comparison, zeta took 6 times as long as mpmath at 50 digits and 1.4 times
-  as long at 1,000 digits.
-
 ### CE-1916. Lower the cost of the soundness layers of the interval runtime
 
 **Status:** waits for user (approval); performance, M. **Witness:** corpus;
