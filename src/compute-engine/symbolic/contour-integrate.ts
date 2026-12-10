@@ -7,6 +7,7 @@ import type {
   ContourInput,
   ContourIntegralResult,
   ContourPole,
+  NormalizedContour,
 } from '../types-contour.js';
 import {
   isFunction,
@@ -775,20 +776,29 @@ function realOrImaginaryForm(e: Expression): Expression {
   return e;
 }
 
-/** The integral of h(z)/(a·zⁿ + b) on a circle, for a polynomial h and
- * n ≥ 3, when the circle encloses all the poles or none of them. The poles
- * are the n simple roots of zⁿ = c, with c = −b/a. They all have the modulus
- * |c|^(1/n), so one exact comparison with the center and the radius places
- * all of them. The residue at a pole p is h(p)/(n·a·pⁿ⁻¹) = h(p)·p/(n·a·c).
- * The sum of all the residues is minus the residue at infinity: it is the
- * coefficient of zⁿ⁻¹ in the remainder of h modulo the denominator, divided
- * by a. Since zⁿ ≡ c, that is Σₘ h₍ₙ₋₁₊ₘₙ₎·cᵐ / a. No sign test and no
- * series expansion is done at a point that contains cos(2π/n).
+/** The integral of h(z)/(a·zⁿ + b) on a circle or a polygon, for a
+ * polynomial h and n ≥ 3. The poles are the n simple roots of zⁿ = c, with
+ * c = −b/a. The residue at a pole p is h(p)/(n·a·pⁿ⁻¹) = h(p)·p/(n·a·c).
+ *
+ * The poles all have the modulus |c|^(1/n). On a circle, one exact
+ * comparison with the center and the radius places all of them when the
+ * circle encloses all of them or none. The sum of all the residues is minus
+ * the residue at infinity: it is the coefficient of zⁿ⁻¹ in the remainder of
+ * h modulo the denominator, divided by a. Since zⁿ ≡ c, that is
+ * Σₘ h₍ₙ₋₁₊ₘₙ₎·cᵐ / a.
+ *
+ * Otherwise (a circle that separates the poles, or a polygon) each pole is
+ * placed by `binomialPoleLocations()`, from certified enclosures of the
+ * coordinates, and the value is the sum of the residues at the poles inside.
+ * No exact sign test and no series expansion is done at a point that
+ * contains cos(2π/n), except for a pole that is too near the contour to be
+ * placed from the enclosures: the exact test of the contour places it, and
+ * the status is `pole-on-contour` when it is on the contour.
  *
  * `undefined` when the integrand does not have this form, when a pole may be
  * a zero of h (the resultant of h and the denominator is not proved nonzero),
- * or when the circle may separate the poles or pass through them. The
- * general driver then handles the integrand. */
+ * or when the location of a pole is not decided. The general driver then
+ * handles the integrand. */
 function binomialDenominatorIntegral(
   body: Expression,
   variable: string,
@@ -796,7 +806,7 @@ function binomialDenominatorIntegral(
   report: ContourIntegralResult
 ): ContourIntegralResult | undefined {
   const contour = parsed.contour;
-  if (contour.kind !== 'circle') return undefined;
+  if (contour.kind !== 'circle' && contour.kind !== 'polygon') return undefined;
   const ce = body.engine;
   // The poles are built from `Arg(c)`, which is in the angular unit.
   if (ce.angularUnit !== 'rad') return undefined;
@@ -829,8 +839,7 @@ function binomialDenominatorIntegral(
 
   const c = ce.function('Divide', [ce.function('Negate', [b]), a]).simplify();
   const cParts = exactComplexParts(c);
-  const centerParts = exactComplexParts(contour.center);
-  if (!cParts || !centerParts) return undefined;
+  if (!cParts) return undefined;
   const modulus = (p: { x: Expression; y: Expression }) =>
     ce.function('Sqrt', [
       ce.function('Add', [
@@ -839,76 +848,305 @@ function binomialDenominatorIntegral(
       ]),
     ]);
   const r = ce.function('Root', [modulus(cParts), n]).evaluate();
-  const d = modulus(centerParts).evaluate();
-  const R = contour.radius;
-  // Every pole p has |p| = r. If d + r < R, then |p − center| ≤ r + d < R.
-  // If r − d > R or d − r > R, then |p − center| ≥ |r − d| > R.
-  const positive = (terms: Expression[]) =>
-    exactSign(ce.function('Add', terms).evaluate()) === 1;
-  let location: 'inside' | 'outside';
-  if (positive([R, ce.function('Negate', [d]), ce.function('Negate', [r])]))
-    location = 'inside';
-  else if (
-    positive([r, ce.function('Negate', [d]), ce.function('Negate', [R])]) ||
-    positive([d, ce.function('Negate', [r]), ce.function('Negate', [R])])
-  )
-    location = 'outside';
-  else return undefined;
+  // The location of all the poles, when one exact comparison decides it.
+  let location: 'inside' | 'outside' | undefined;
+  if (contour.kind === 'circle') {
+    const centerParts = exactComplexParts(contour.center);
+    if (!centerParts) return undefined;
+    const d = modulus(centerParts).evaluate();
+    const R = contour.radius;
+    // Every pole p has |p| = r. If d + r < R, then |p − center| ≤ r + d < R.
+    // If r − d > R or d − r > R, then |p − center| ≥ |r − d| > R.
+    const positive = (terms: Expression[]) =>
+      exactSign(ce.function('Add', terms).evaluate()) === 1;
+    if (positive([R, ce.function('Negate', [d]), ce.function('Negate', [r])]))
+      location = 'inside';
+    else if (
+      positive([r, ce.function('Negate', [d]), ce.function('Negate', [R])]) ||
+      positive([d, ce.function('Negate', [r]), ce.function('Negate', [R])])
+    )
+      location = 'outside';
+  }
 
   const arg = ce.function('Arg', [c]).evaluate();
   if (!(isNumber(arg) && arg.isExact) && !isExactConstantExpression(arg))
     return undefined;
+  const thetas: Expression[] = [];
+  for (let k = 0; k < n; k++)
+    thetas.push(
+      ce.function('Divide', [
+        ce.function('Add', [arg, ce.function('Multiply', [2 * k, ce.Pi])]),
+        n,
+      ])
+    );
+  const placed =
+    location !== undefined
+      ? thetas.map(() => location)
+      : binomialPoleLocations(
+          contour,
+          // r = exp(ln(x² + y²)/2n), with c = x + iy. The error bound of
+          // `Root` in `refineExactConstants()` is the n-th root of the
+          // error of its operand: the enclosure of ¹⁴√(1/2) is 2·10⁻⁸ wide
+          // at 122 digits. The bounds of `Exp` and `Ln` are narrow.
+          ce.function('Exp', [
+            ce.function('Divide', [
+              ce.function('Ln', [
+                ce
+                  .function('Add', [
+                    ce.function('Power', [cParts.x, 2]),
+                    ce.function('Power', [cParts.y, 2]),
+                  ])
+                  .evaluate(),
+              ]),
+              2 * n,
+            ]),
+          ]),
+          thetas
+        );
+  if (!placed) return undefined;
+
+  // pᵐ = c^⌊m/n⌋·rˢ·e^(isθ) with s = m mod n, and sθ is reduced modulo 2π.
+  // `simplify()` does not combine the factors of a product such as p·p.
+  const power = (k: number, m: number): Expression => {
+    const s = m % n;
+    const angle = ce
+      .function('Add', [
+        ce.function('Divide', [ce.function('Multiply', [s, arg]), n]),
+        ce.function('Multiply', [ce.number([2 * ((s * k) % n), n]), ce.Pi]),
+      ])
+      .simplify();
+    return ce.function('Multiply', [
+      ce.function('Power', [c, Math.floor(m / n)]),
+      ce.function('Power', [r, s]),
+      ce.function('Exp', [ce.function('Multiply', [ce.I, angle])]),
+    ]);
+  };
+  // h(p) = h̃(p) for h̃ = h mod (zⁿ − c), whose coefficient of zᵗ is
+  // Σₘ h₍ₜ₊ₘₙ₎·cᵐ. The residue at p is Σₜ coefficients[t]·pᵗ⁺¹, with
+  // coefficients[t] = h̃ₜ/(n·a·c). It has at most n terms when h has a
+  // higher degree.
   const scale = ce.function('Multiply', [n, a, c]);
+  const coefficients: (Expression | undefined)[] = [];
+  for (let t = 0; t < n; t++) {
+    const terms: Expression[] = [];
+    for (let j = t, m = 0; j < hs.length; j += n, m++)
+      if (!hs[j].isSame(0))
+        terms.push(
+          ce.function('Multiply', [hs[j], ce.function('Power', [c, m])])
+        );
+    coefficients.push(
+      terms.length === 0
+        ? undefined
+        : ce.function('Divide', [ce.function('Add', terms), scale]).simplify()
+    );
+  }
+  // The terms of the residue at each pole, built once: the residue and the
+  // sum over the poles inside (one flat Add, simplified as a whole) use them.
+  const residueTerms: Expression[][] = [];
   const poles: ContourPole[] = [];
   for (let k = 0; k < n; k++) {
     checkDeadline(ce._deadlineFrame);
-    const theta = ce.function('Divide', [
-      ce.function('Add', [arg, ce.function('Multiply', [2 * k, ce.Pi])]),
-      n,
-    ]);
-    const point = ce
-      .function('Multiply', [
-        r,
-        ce.function('Exp', [ce.function('Multiply', [ce.I, theta])]),
-      ])
-      .simplify();
-    const residue = ce
-      .function('Divide', [
-        ce.function('Multiply', [h.subs({ [variable]: point }), point]),
-        scale,
-      ])
-      .simplify();
+    const point = power(k, 1).simplify();
+    // A pole that is too near the contour to be placed numerically is placed
+    // exactly. Such a pole is often at a simple angle (on an axis or a
+    // diagonal), where the exact test is fast.
+    const location = placed[k] ?? parsed.classify(point);
+    if (location === 'undetermined') return undefined;
+    residueTerms[k] = coefficients.flatMap((ht, t) =>
+      ht ? [ce.function('Multiply', [ht, power(k, t + 1)])] : []
+    );
+    const residue = ce.function('Add', residueTerms[k]).simplify();
     poles.push({
       point,
       location,
-      enclosed: location === 'inside',
+      enclosed:
+        location === 'inside'
+          ? true
+          : location === 'outside'
+            ? false
+            : undefined,
       kind: 'pole',
       order: 1,
       residue,
       leadingCoefficient: residue,
     });
   }
-  const terms: Expression[] = [];
-  for (let j = n - 1, m = 0; j < hs.length; j += n, m++)
-    terms.push(ce.function('Multiply', [hs[j], ce.function('Power', [c, m])]));
-  const sum =
-    location === 'outside' || terms.length === 0
-      ? ce.Zero
-      : realOrImaginaryForm(
-          ce.function('Divide', [ce.function('Add', terms), a]).simplify()
-        );
+  const result = {
+    ...report,
+    polesComplete: true,
+    poleScope: 'global' as const,
+    poles,
+  };
+  if (poles.some((p) => p.location === 'boundary'))
+    return {
+      ...result,
+      status: 'pole-on-contour',
+      reason:
+        'An isolated singularity lies on the contour. The ordinary residue theorem does not define this integral.',
+    };
+  let sum: Expression;
+  if (poles.every((p) => p.location === 'outside')) sum = ce.Zero;
+  else if (poles.every((p) => p.location === 'inside')) {
+    const terms: Expression[] = [];
+    for (let j = n - 1, m = 0; j < hs.length; j += n, m++)
+      terms.push(
+        ce.function('Multiply', [hs[j], ce.function('Power', [c, m])])
+      );
+    sum =
+      terms.length === 0
+        ? ce.Zero
+        : realOrImaginaryForm(
+            ce.function('Divide', [ce.function('Add', terms), a]).simplify()
+          );
+  } else
+    sum = realOrImaginaryForm(
+      ce
+        .function(
+          'Add',
+          poles.flatMap((p, k) => (p.enclosed ? residueTerms[k] : []))
+        )
+        .simplify()
+    );
   const direction = contour.orientation === 'clockwise' ? -2 : 2;
   return {
-    ...report,
+    ...result,
     status: 'success',
-    polesComplete: true,
-    poleScope: 'global',
-    poles,
     residueSum: sum,
     value: ce
       .function('Multiply', [ce.number(direction), ce.Pi, ce.I, sum])
       .simplify(),
   };
+}
+
+/** The margin, relative to the largest coordinate, below which
+ * `binomialPoleLocations()` does not place a pole numerically. */
+const TAU = 1e-9;
+
+/** The location of each pole r·e^(iθ) of a binomial denominator, for the
+ * angles `thetas`, relative to a circle or a polygon with exact coordinates.
+ * The location of a pole that is too near the contour to be placed is
+ * `undefined`. The result is `undefined` when a coordinate has no certified
+ * enclosure.
+ *
+ * Let S be the largest absolute value of a coordinate. The coordinates of
+ * the poles and of the contour are enclosed by `refineExactConstants()`, at
+ * a precision that makes them narrower than 10⁻⁷·τ, rounded to doubles and
+ * divided by S, so that no product overflows; E bounds the error of each
+ * scaled double. A pole is placed only when its scaled distance to the
+ * contour (to the circle, or to each edge of the polygon) is more than
+ * τ = 10⁻⁹, and E is less than 10⁻⁵·τ (a guard for a change of these
+ * constants: with them, E is below 2·10⁻¹⁵). A distance or an angle that is
+ * not finite leaves the pole unplaced:
+ * - on a circle, |p − center| − radius is computed with an error of a few E
+ *   and a few rounding units of S, far below τ;
+ * - in a polygon, the winding number is the sum of the angles that the
+ *   edges subtend at p, divided by 2π. Each angle is in (−π, π) and stays
+ *   at least d/S from ±π, where d ≥ τ is the distance from p to the edge;
+ *   its error is at most about E/d plus a few rounding units. The sum is
+ *   therefore within 10⁻³ of a multiple of 2π (at most 128 edges), and the
+ *   rounded winding number is exact.
+ *
+ * Exact sign tests at points that contain cos(2π/n) were the slow part of
+ * the general driver, which this replaces for these poles. */
+function binomialPoleLocations(
+  contour: Extract<NormalizedContour, { kind: 'circle' | 'polygon' }>,
+  r: Expression,
+  thetas: readonly Expression[]
+): ('inside' | 'outside' | undefined)[] | undefined {
+  const ce = r.engine;
+  const coordinates: Expression[] = [];
+  for (const theta of thetas)
+    coordinates.push(
+      ce.function('Multiply', [r, ce.function('Cos', [theta])]),
+      ce.function('Multiply', [r, ce.function('Sin', [theta])])
+    );
+  const contourPoints =
+    contour.kind === 'circle' ? [contour.center] : contour.vertices;
+  for (const z of contourPoints) {
+    const parts = exactComplexParts(z);
+    if (!parts) return undefined;
+    coordinates.push(parts.x, parts.y);
+  }
+  if (contour.kind === 'circle') coordinates.push(contour.radius);
+  // The first enclosures can be wide (2·10⁻⁵ for the 5th root of √2/3):
+  // ask for a higher precision until they are narrow enough.
+  const data = refineExactConstants(coordinates, (enclosures) => {
+    const values = enclosures.map(
+      ([lo, hi]) => (lo.toNumber() + hi.toNumber()) / 2
+    );
+    const S = Math.max(...values.map(Math.abs));
+    // Below 10⁻²⁹⁰ the rounding of a double, which is at least 2⁻¹⁰⁷⁴ and
+    // not relative there, is no longer negligible against S.
+    if (!values.every((v) => Number.isFinite(v)) || !(S >= 1e-290))
+      return null;
+    const width =
+      Math.max(...enclosures.map(([lo, hi]) => hi.sub(lo).toNumber())) / S;
+    if (!Number.isFinite(width)) return null;
+    return width <= 1e-7 * TAU
+      ? { values: values.map((v) => v / S), width }
+      : undefined;
+  });
+  if (!data) return undefined;
+  const { values } = data;
+  const E = data.width + 8 * Number.EPSILON;
+  const tau = TAU;
+  if (!(E < 1e-5 * tau)) return undefined;
+
+  const m = thetas.length;
+  const poles = Array.from({ length: m }, (_, k) => ({
+    x: values[2 * k],
+    y: values[2 * k + 1],
+  }));
+  const rest = values.slice(2 * m);
+  const result: ('inside' | 'outside' | undefined)[] = [];
+  if (contour.kind === 'circle') {
+    const [cx, cy, radius] = rest;
+    for (const p of poles) {
+      const g = Math.hypot(p.x - cx, p.y - cy) - radius;
+      result.push(
+        !Number.isFinite(g) || Math.abs(g) <= tau
+          ? undefined
+          : g < 0
+            ? 'inside'
+            : 'outside'
+      );
+    }
+    return result;
+  }
+  const vertices: { x: number; y: number }[] = [];
+  for (let i = 0; i < rest.length; i += 2)
+    vertices.push({ x: rest[i], y: rest[i + 1] });
+  for (const p of poles) {
+    checkDeadline(ce._deadlineFrame);
+    let angle = 0;
+    let near = false;
+    for (let i = 0; i < vertices.length && !near; i++) {
+      const u = { x: vertices[i].x - p.x, y: vertices[i].y - p.y };
+      const w = vertices[(i + 1) % vertices.length];
+      const v = { x: w.x - p.x, y: w.y - p.y };
+      // The distance from p to the segment from u to v (relative to p).
+      const ex = v.x - u.x;
+      const ey = v.y - u.y;
+      const t = Math.min(
+        1,
+        Math.max(0, -(u.x * ex + u.y * ey) / (ex * ex + ey * ey))
+      );
+      // A distance that is not finite (an edge too short for a double)
+      // counts as near.
+      const d = Math.hypot(u.x + t * ex, u.y + t * ey);
+      near = !(d > tau);
+      angle += Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+    }
+    const winding = Math.round(angle / (2 * Math.PI));
+    if (
+      near ||
+      !Number.isFinite(angle) ||
+      Math.abs(angle - 2 * Math.PI * winding) > 0.1
+    )
+      result.push(undefined);
+    else result.push(winding === 0 ? 'outside' : 'inside');
+  }
+  return result;
 }
 
 type PoleData = Pick<

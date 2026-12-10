@@ -45,6 +45,27 @@
   the expression has a value: `y = \pm\sqrt{x} + 1` is
   `["Equal", "y", ["PlusMinus", 1, ["Sqrt", "x"]]]`.
 
+- **`Integrate` of `Boole(condition)` times a polynomial over a box is exact**
+  (#703, contributed by [enumeratio](https://github.com/enumeratio)). The region
+  is reduced to iterated bounds by a cylindrical decomposition of polynomial
+  inequalities of degree at most 2 in the inner variable, joined by `And`,
+  `Or` and `Not`, and each piece is integrated in closed form. The area of two
+  overlapping discs, `Integrate(Boole(x^2 + y^2 < 1 && (x - 1)^2 + y^2 < 2), x,
+  y)` over the plane, is `π - 1`, and their union is `1 + 2π`; the annulus
+  `∫∫ x^2 Boole(1 < x^2 + y^2 < 2)` is `3π/4`; the length of `x^2 < 2` is
+  `2√2`. They were left unevaluated, and `.N()` gave a quadrature estimate
+  with an error bar. A radicand of degree 2 gives `π` and `asin`, and a
+  hyperbola gives a logarithm. The nested form that `\int\int` parses to is
+  the same integral, and a decimal literal in the integrand or a bound gives a
+  float. A reversed range is the negated integral over the swapped one, and
+  two curves that share a factor in `y` are cut where their other curves
+  cross. A region outside the class stays unevaluated, and no part of it is
+  answered alone: an inner degree above 2, an inner coefficient that depends
+  on `x`, an equality, a condition that is not a polynomial, a critical
+  polynomial with an irreducible factor of degree above 2, a region that
+  reaches infinity, an integrand whose expansion exceeds the work budget.
+  Compiled code is as before: an integral of a `Boole` does not compile.
+
 ### Improvements
 
 - **The limit of a product with a factor `Gamma(σ + i·y)`** (CE-148, #396).
@@ -54,15 +75,20 @@
   `Limit(t ↦ t·Gamma(2 + i·t), ∞)` was unevaluated and is now `0`. A limit
   that this bound does not decide stays unevaluated.
 
-- **Contour integrals of `h(z)/(a·zⁿ + b)` on a circle** (CE-153, #410).
+- **Contour integrals of `h(z)/(a·zⁿ + b)`** (CE-153, #410).
   `ce.contourIntegrate()` integrates such an integrand, with `h` a
-  polynomial, on a circle that encloses all the roots of the denominator or
-  none of them. The sum of the residues comes from the coefficients of `h`,
-  so no root is computed for the value. `z/(z⁷ − 1)` on `|z| = 2` gave
+  polynomial, on a circle, a polygon or a rectangle. On a circle that
+  encloses all the roots of the denominator or none of them, the sum of the
+  residues comes from the coefficients of `h`: `z/(z⁷ − 1)` on `|z| = 2` gave
   `unsupported` after about 4 s and is now `0`; `z⁴/(z⁵ + 3)` is `2πi`; and
-  `1/(z³ − 2)` is `0`, where it was a sum of radicals equal to `0`. The poles
-  are listed in the form `|c|^(1/n)·e^(iθ)`. A circle through the roots, or
-  one that may separate them, uses the general method as before.
+  `1/(z³ − 2)` is `0`, where it was a sum of radicals equal to `0`. On any
+  other of these contours, each pole is placed inside or outside from
+  certified numeric enclosures, and the value is the sum of the residues at
+  the poles inside: `z/(z⁷ − 1)` on `|z − 1/2| = 1` is
+  `2πi(1/7 + e^(4iπ/7)/7 + e^(10iπ/7)/7)`, in under 0.2 s, where it was
+  `unsupported` after about 4 s. A pole on the contour gives
+  `pole-on-contour`, also for `n = 20`, which reached the 30 s limit before.
+  The poles are listed in the form `|c|^(1/n)·e^(iθ)`.
 
 - **Definite integrals of `Abs(u)` and `Sign(u)` with a symbolic bound or
   parameter** (CE-158, #352). With `u` linear in the variable, the integral
@@ -154,6 +180,30 @@
   stays `undefined` too. With `x > 0`, `\ln((x-1)^3)` against `3\ln(x-1)`
   stays `undefined`: the two differ at `x = 1/2`.
 
+- **`Solve` solves the Lambert forms `p(x)·b^q(x) = c` with `LambertW`**
+  (#684, contributed by [enumeratio](https://github.com/enumeratio)).
+  `x·e^x = 2` was unevaluated; for an unknown declared `real` it is now
+  `[LambertW(2)]`, `x·e^{3x} = 1` gives `[LambertW(3)/3]` and
+  `(x + 1)·e^{2x + 2} = 3` gives `[LambertW(6)/2 − 1]`. When the argument `z`
+  of `W` is in `(-1/e, 0)` there are two real roots, the principal branch and
+  `W₋₁`: `x·e^x = -1/5` gives `[LambertW(-1/5), LambertW(-1/5, -1)]`, and
+  `-0.2` in its place gives the two floats `-0.259…` and `-2.543…`. At
+  `z = -1/e` the one root is `-1`, and below it the list is empty. `p` can be
+  `a·x^m` with `q = g·x^n + d` and `m` a divisor of `n`: `5 = x·2^{x²}` gives
+  `[√(LambertW(50 ln 2)/(2 ln 2))]`, the one real root, and `x²·e^{x²} = 1`
+  gives `±√LambertW(1)`. For an unknown with no type, the roots are complex
+  and a linear `q` gives the whole family: `x·e^x = 2` is
+  `[LambertW(2, k)]` for an integer `k`, also for a symbolic right side
+  (`LambertW(a, k)`); the forms with `x^n`, `n > 1`, are not given there. A
+  symbolic coefficient that divides the roots must be known to be nonzero:
+  `x·e^{ax} = 2` gives `[LambertW(2a, k)/a]` with `a` declared `real<1..>`
+  or an assumption `a ≠ 0`, and stays unevaluated otherwise (at `a = 0` it
+  is `x = 2`). For a real unknown, `Solve` declines when a parameter is in the equation, as
+  the number of real roots depends on its value, and when the equation has
+  another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An exact right side gives
+  exact `LambertW` roots, a float gives floats, and `evaluate()` and `.N()`
+  give the same roots.
+
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
   function are now a documented contract.** In
   `hold function plot(...args) { Draw(args) }`, a `Draw` declared
@@ -174,6 +224,28 @@
   a host that checked only the final values let it pass. In the `compile`
   mode, the check counts the arrays of compiled code with no conversion,
   and does not make the run slower as an `onStatement` hook does.
+
+- **`Solve` solves a polynomial in `u = x^a` for a symbolic or irrational
+  exponent `a`** (#684, contributed by
+  [enumeratio](https://github.com/enumeratio)). `x^{2a} - 3x^a + 2 = 0` was
+  unevaluated; it is now `[2^(1/a), 1]` (`u = x^a`, `(u - 1)(u - 2) = 0`,
+  `x = u^(1/a)`), and `x^{2π} - x^π - 1 = 0` gives `[(1/2 + √5/2)^(1/π)]`.
+  The exponent must be real (a symbol with no declared type is real). A root
+  `u` that is not positive is given only when `|a| ≥ 1` is known from the
+  type or the assumptions of `a`, because `(u^(1/a))^a = u` can fail for
+  `|a| < 1` (at `a = 1/2`, `u = -1` gives `x = 1`, which is not a root):
+  with `a` declared `real<1..>`, `x^{2a} + 2x^a + 1 = 0` gives `[(-1)^(1/a)]`,
+  and with no type it stays unevaluated. A symbolic coefficient is kept:
+  with `a` declared `real<1..>`, `x^{2a} + b·x^a + 1 = 0` gives the two roots
+  of the quadratic in `u`, each to the power `1/a`. For an exponent that is
+  not rational (a symbol, or a constant such as `π`), the roots are the
+  principal values of `u^(1/a)`: the other complex roots of `x^a = u` are
+  not given. `Solve` declines, as before, when the exponents are not
+  rational multiples of one exponent (`x^a + x`, `x^a + x^{a+1}`), when
+  `x = 0` can be a root (`x^{2a} - x^a`), or when a root does not satisfy
+  the equation at values of the parameters with `|a| ≥ 1`.
+  `evaluate()` and `.N()` give the same roots. Rational exponents (`x^{1/3}`)
+  and the substitution `u = e^x` are as before.
 
 ### Behavior Changes
 

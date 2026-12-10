@@ -68,6 +68,36 @@ describe('Symbolic contour integration', () => {
     expect(r.value?.N().im).toBeCloseTo(0, 11);
   });
 
+  test('a polygon with coordinates near 10²⁰⁰ places the poles without overflow', () => {
+    // The square from L + iL to 2L + 2iL, L = 10²⁰⁰, encloses no root of
+    // z³ − 1: the products of unscaled coordinates overflow to NaN.
+    const L = ['Power', 10, 200] as MathJsonExpression;
+    const v = (x: number, y: number): MathJsonExpression => [
+      'Complex',
+      ['Multiply', x, L],
+      ['Multiply', y, L],
+    ];
+    const r = result(ce.parse('\\frac{z^2}{z^3-1}').json, {
+      kind: 'polygon',
+      vertices: [v(1, 1), v(2, 1), v(2, 2), v(1, 2)],
+    } as ContourInput);
+    expect(r.status).toBe('success');
+    expect(r.value?.isSame(0)).toBe(true);
+  });
+
+  test('coordinates near the smallest doubles are not placed numerically', () => {
+    // r = 10⁻³²³: the circle centered at r of radius 1.73·r encloses only
+    // the pole r of z³ − r³ (1.73 < √3), so the value is 2πi/3 or the
+    // general driver's answer, never 2πi.
+    const rr = ['Power', 10, -323] as MathJsonExpression;
+    const r = result(
+      ['Divide', ['Power', 'z', 2], ['Subtract', ['Power', 'z', 3], ['Power', rr, 3]]],
+      { kind: 'circle', center: rr, radius: ['Multiply', ['Rational', 173, 100], rr] } as ContourInput
+    );
+    if (r.status === 'success')
+      expect(r.value?.N().im).toBeCloseTo((2 * Math.PI) / 3, 10);
+  });
+
   test('in degrees a binomial denominator lists only roots as poles', () => {
     // The fast path builds the poles from Arg(c), which is in the angular
     // unit: it is not used in degrees.
@@ -153,6 +183,146 @@ describe('Symbolic contour integration', () => {
     expect(r.status).toBe('success');
     expect(r.value?.isSame(0)).toBe(true);
     expect(r.poles.filter((p) => p.kind === 'removable')).toHaveLength(1);
+  });
+
+  test('a binomial denominator on a circle that separates the poles, or on a polygon (CE-153)', () => {
+    const latex = (s: string) => ce.parse(s).json;
+    const half = ['Rational', 1, 2] as MathJsonExpression;
+    // The expected values are from a quadrature along the contour
+    // (trapezoid rule on a circle, Gauss–Legendre on each edge).
+    for (const [f, contour, re, im, inside] of [
+      [
+        '\\frac{z}{z^7-1}',
+        { kind: 'circle', center: half, radius: 1 },
+        0,
+        0.4981292545187473,
+        3,
+      ],
+      [
+        '\\frac{z}{z^7-1}',
+        {
+          kind: 'rectangle',
+          lowerLeft: ['Complex', 0, ['Rational', -1, 2]],
+          upperRight: ['Complex', 2, 2],
+        },
+        -0.8750932476257275,
+        0.6978635777721974,
+        2,
+      ],
+      [
+        '\\frac{z^2}{3z^5-(1+i)}',
+        {
+          kind: 'polygon',
+          vertices: [0, 2, ['Complex', 0, 2]],
+          orientation: 'clockwise',
+        },
+        -0.3497385231558143,
+        0,
+        2,
+      ],
+      [
+        '\\frac{z+2}{z^{10}-2}',
+        { kind: 'circle', center: ['Complex', 1, 1], radius: ['Sqrt', 2] },
+        -2.0199469596018003,
+        1.1067031391408992,
+        4,
+      ],
+      [
+        '\\frac{z^2+1}{z^{20}-2}',
+        { kind: 'circle', center: half, radius: 1 },
+        0,
+        0.8661755770494476,
+        7,
+      ],
+      [
+        '\\frac{1}{z^5-3-4i}',
+        { kind: 'polygon', vertices: [0, 3, ['Complex', 0, 3]] },
+        0.06355529360006906,
+        0.5574645504369737,
+        2,
+      ],
+    ] as [string, ContourInput, number, number, number][]) {
+      const r = result(latex(f), contour);
+      expect(r.status).toBe('success');
+      expect(r.value?.N().re).toBeCloseTo(re, 10);
+      expect(r.value?.N().im).toBeCloseTo(im, 10);
+      expect(r.poles.filter((p) => p.location === 'inside')).toHaveLength(
+        inside
+      );
+      expect(r.poles.every((p) => p.kind === 'pole' && p.order === 1)).toBe(
+        true
+      );
+    }
+    // The sum of the residues at e^(2πik/7), k = 0, 1, 6, of z/(z⁷ − 1).
+    expect(
+      result(latex('\\frac{z}{z^7-1}'), {
+        kind: 'circle',
+        center: half,
+        radius: 1,
+      }).residueSum?.isSame(
+        ce.parse(
+          '\\frac{1}{7} + \\frac{1}{7}e^{4\\pi i/7} + \\frac{1}{7}e^{10\\pi i/7}'
+        )
+      )
+    ).toBe(true);
+    // The pole at -2 of 1/(z³ + 8): its residue is 1/12.
+    expect(
+      result(latex('\\frac{1}{z^3+8}'), {
+        kind: 'circle',
+        center: -2,
+        radius: 1,
+      }).value?.isSame(ce.parse('\\frac{\\pi i}{6}'))
+    ).toBe(true);
+    // The pole 1 is 10⁻⁹ from the left edge: too near for the enclosures,
+    // and placed by the exact test. Its residue is 1/7.
+    const near = result(latex('\\frac{z}{z^7-1}'), {
+      kind: 'rectangle',
+      lowerLeft: [
+        'Complex',
+        ['Rational', 999999999, 1000000000],
+        ['Rational', -1, 2],
+      ],
+      upperRight: ['Complex', 2, ['Rational', 1, 2]],
+    });
+    expect(near.status).toBe('success');
+    expect(near.value?.isSame(ce.parse('\\frac{2\\pi i}{7}'))).toBe(true);
+  });
+
+  test('a pole of a binomial denominator on a separating circle or on an edge is a pole on the contour (CE-153)', () => {
+    const latex = (s: string) => ce.parse(s).json;
+    for (const [f, contour] of [
+      // The circle |z − 1/2| = 1/2 passes through the pole 1.
+      [
+        '\\frac{z}{z^7-1}',
+        {
+          kind: 'circle',
+          center: ['Rational', 1, 2],
+          radius: ['Rational', 1, 2],
+        },
+      ],
+      // The left edge passes through the pole 1.
+      [
+        '\\frac{z}{z^7-1}',
+        {
+          kind: 'rectangle',
+          lowerLeft: ['Complex', 1, ['Rational', -1, 2]],
+          upperRight: ['Complex', 2, ['Rational', 1, 2]],
+        },
+      ],
+      // The left edge passes through the pole i·2^(1/20).
+      [
+        '\\frac{z^2+1}{z^{20}-2}',
+        {
+          kind: 'rectangle',
+          lowerLeft: ['Complex', 0, ['Rational', -1, 3]],
+          upperRight: ['Complex', 2, 2],
+        },
+      ],
+    ] as [string, ContourInput][]) {
+      const r = result(latex(f), contour);
+      expect(r.status).toBe('pole-on-contour');
+      expect(r.poles.filter((p) => p.location === 'boundary')).toHaveLength(1);
+    }
   });
 
   test('unresolved parameters and nonexact contour coordinates remain explicit', () => {
