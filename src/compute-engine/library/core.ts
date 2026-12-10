@@ -16132,6 +16132,68 @@ function subscriptedName(
 }
 
 /**
+ * The index variable `n` and the integer `k` of a subscript `n + k`, `k + n`
+ * or `n - k` (`a_{n+1}`, `a_{n-2}`), or `undefined` for any other subscript.
+ * The subscript of an assignment target is held as it is written: `n - 2` is
+ * `Subtract(n, 2)`, not `Add(n, -2)`.
+ */
+function shiftedIndex(
+  subscript: Expression
+): { variable: string; shift: number } | undefined {
+  const isAdd = isFunction(subscript, 'Add');
+  if (!isAdd && !isFunction(subscript, 'Subtract')) return undefined;
+  if (subscript.nops !== 2) return undefined;
+  const [a, b] = subscript.ops;
+  const [n, k] = isAdd && !isSymbol(a) ? [b, a] : [a, b];
+  const variable = isSymbol(n) ? writtenSymbolName(n) : undefined;
+  if (variable === undefined || !isNumber(k)) return undefined;
+  const shift = asSmallInteger(k);
+  if (shift === null) return undefined;
+  return { variable, shift: isAdd ? shift : -shift };
+}
+
+/**
+ * The value of a definition `b_{n+k} := v` (`shiftedIndex()`) written for the
+ * index `n`: `v` with `n - k` for `n`. In `v`, the name `b_n` (`x_n` in
+ * `x_{n+1} := 2 x_n`) is the term `b_{n-k}` of the sequence, unless the host
+ * or the program defined that name.
+ */
+function shiftedValue(
+  ce: ComputeEngine,
+  base: string,
+  { variable, shift }: { variable: string; shift: number },
+  value: Expression
+): Expression {
+  const index = ce.function('Add', [ce.symbol(variable), ce.number(-shift)]);
+  const rules: Record<string, Expression> = { [variable]: index };
+  const term = `${base}_${variable}`;
+  if (!isHostDefinedName(ce, term))
+    rules[term] = ce.function('Subscript', [ce.symbol(base), index]);
+  return value.subs(rules);
+}
+
+/**
+ * The error of a target `b_s := v` whose subscript `s` is an expression of
+ * the index variable `n` that defines no sequence (`b_{2n}`, or `b_{n+1}`
+ * when `v` does not use `n`).
+ */
+function invalidSequenceSubscript(
+  ce: ComputeEngine,
+  target: Expression,
+  base: string,
+  variable: string
+): Expression {
+  const bare = ce.box(['Subscript', base, variable], { form: 'raw' }).latex;
+  return ce.error([
+    'invalid-sequence-subscript',
+    `The subscript of \`${target.latex}\` is neither an index variable nor ` +
+      `an index variable plus or minus an integer that the value uses. ` +
+      `Define the sequence for the index \`${variable}\`, as in ` +
+      `\`${bare} := \\ldots\``,
+  ]);
+}
+
+/**
  * What the base `b` of an assignment `b_s := v` is, when `b` is bound in the
  * current scope: a `sequence` (a subscript evaluator, or a recurrence that
  * waits for its base cases in this scope), a `function` (one with a
@@ -16233,6 +16295,9 @@ function* assignSteps(
   //   (`f_n := 2n + 1`, `F_n := F_{n-1} + F_{n-2}`), the assignment defines
   //   the function or the sequence `b`, and when it is not, `b_s` is a name:
   //   `x_1 := 5` and `m_e := 9.11 \times 10^{-31}` define `x_1` and `m_e`.
+  //   A subscript `n + k` (`k` an integer) is the index `n`, with `n - k`
+  //   for `n` in the value (`x_{n+1} := 2 x_n` is `x_n := 2 x_{n-1}`); any
+  //   other expression of an index variable (`x_{2n}`) is an error.
   // Multi-index targets (`P_{n,k}`) define sequences.
   //
   if (isFunction(op1, 'Subscript') && sym(op1.op1)) {
@@ -16336,19 +16401,28 @@ function* assignSteps(
       // Fallback for multi-index: if we couldn't handle it, continue
     }
 
+    // A shifted index `n + k` (`k` an integer) is read as the index `n`, with
+    // `n - k` for `n` in the value: `a_{n+1} := a_{n-1} + 10` is
+    // `a_n := a_{n-2} + 10`, and `x_{n+1} := 2 x_n` is `x_n := 2 x_{n-1}`.
+    const shift = shiftedIndex(subscript);
+    const index = shift ? ce.symbol(shift.variable) : subscript;
+    const value = shift ? shiftedValue(ce, seqName, shift, op2) : op2;
+
     // A symbol subscript that the value uses defines a function or a
     // sequence `b` (`f_n := 2n + 1`). The value is read as it is written, so
     // `e` and `i` in it are the constants, not the subscript: `m_e := e^2`
     // defines the name `m_e`.
-    const indexName = isSymbol(subscript)
-      ? writtenSymbolName(subscript)
-      : undefined;
+    const indexName = isSymbol(index) ? writtenSymbolName(index) : undefined;
     const isFamily =
-      indexName !== undefined && op2.references.includes(indexName);
+      indexName !== undefined && value.references.includes(indexName);
 
     const kind = subscriptBaseKind(ce, seqName);
     if (kind === 'list')
       return ce.error(['assignment-to-list-element', 'ReplaceAt']);
+    // A shifted index that the value does not use (`g_{n+1} := 5`) makes no
+    // name, and defines no function or sequence.
+    if (shift && !isFamily)
+      return invalidSequenceSubscript(ce, op1, seqName, shift.variable);
     // A function of the scope: a family definition replaces it (`f_n := 3n`
     // after `f_n := 2n + 1`), and any other target is its value at one point.
     if (kind === 'function' && !isFamily)
@@ -16371,8 +16445,8 @@ function* assignSteps(
           numericApproximation
         );
       // A subscript that makes no name: not a symbol, not a non-negative
-      // integer and not an expression of an index variable (a shifted index
-      // such as `a_{n+1}`, below). A symbol name admits only identifier
+      // integer and not an expression of an index variable (`a_{2n}`, an
+      // error below). A symbol name admits only identifier
       // characters, so `T_{1/2}` and `x_{-1}` have none.
       if (
         indexName === undefined &&
@@ -16396,32 +16470,31 @@ function* assignSteps(
 
     // Case 2: Symbol subscript → check for self-reference
     // e.g., a_n := a_{n-1} + 1  vs  f_n := 2*n + 1
-    if (isSymbol(subscript)) {
-      const indexVar = subscript.symbol;
+    if (isSymbol(index)) {
+      const indexVar = index.symbol;
 
-      if (containsSelfReference(op2, seqName)) {
+      if (containsSelfReference(value, seqName)) {
         // Sequence recurrence definition
-        addSequenceRecurrence(ce, seqName, indexVar, op2, local);
+        addSequenceRecurrence(ce, seqName, indexVar, value, local);
         return ce.Nothing;
       } else {
         // Function definition (no self-reference)
         // Convert to: f(n) := expr
-        const fnDef = ce.function('Function', [op2, ce.symbol(indexVar)]);
+        const fnDef = ce.function('Function', [value, ce.symbol(indexVar)]);
         if (local) shadowEnclosingBinding(ce, seqName);
         ce.assign(seqName, fnDef);
         return ce.Nothing;
       }
     }
 
-    // Case 3: Complex subscript → check for self-reference
-    // e.g., a_{n+1} := a_n + 1
-    if (containsSelfReference(op2, seqName)) {
-      const indexVar = extractIndexVariable(subscript!);
-      if (indexVar) {
-        addSequenceRecurrence(ce, seqName, indexVar, op2, local);
-        return ce.Nothing;
-      }
-    }
+    // Any other expression of an index variable (`c_{2n}`, `c_{n/2}`) does
+    // not define a sequence: the terms that it gives are not all the terms
+    // of the sequence.
+    const indexVar = isFunction(subscript)
+      ? extractIndexVariable(subscript)
+      : undefined;
+    if (indexVar !== undefined)
+      return invalidSequenceSubscript(ce, op1, seqName, indexVar);
 
     // Fallback: treat as regular assignment to compound symbol
     // This shouldn't normally happen with well-formed input

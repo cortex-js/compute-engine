@@ -149,6 +149,13 @@
   - A library function command as a subscript is its text: `v_{\max}` is
     the name `v_max`, as `v_{\text{max}}` is (it was `v_Max`).
 
+- **An assignment to `a_{2n}` when `a` is a sequence is an error**
+  (CE-2658). With `a_0 := 0` and `a_n := a_{n-1} + 1`, the assignment
+  `a_{2n} := 5` gave `5` and defined no term. It is now the new error
+  `invalid-sequence-subscript`, for every expression of the index on the
+  left other than `n + k` or `n - k` with `k` an integer: define the
+  sequence for the index, as in `a_n := …`.
+
 - **A field read on a tuple whose elements have no names is an
   `unknown-field` error** (CE-2638). `["Field", ["Tuple", 3, 4], "'x'"]`,
   in Epsil `let p = (3, 4); p.x`, gave the error `incompatible-type` with
@@ -333,6 +340,18 @@
   throws an `Error`; a limit of `Infinity` is accepted in each mode.
 
 ### Resolved Issues
+
+- **A recurrence with a shifted index on the left, such as
+  `x_{n+1} := 2 x_n`, defines the sequence** (CE-2658). The left side
+  `a_{n+k}` (`k` an integer) is read as `a_n`, with `n - k` for `n` in the
+  value: `a_{n+1} := a_{n-1} + 10` is `a_n := a_{n-2} + 10`, so with
+  `a_0 := 0` and `a_1 := 1`, `a_2` is `10` and `a_3` is `11` (they were
+  `11` and `21`). `x_{n+1} := 2 x_n` defined nothing and gave no error,
+  because the name `x_n` in the value was not read as a term of `x`; now
+  with `x_0 := 1`, `x_3` is `8`. `F_{n+2} := F_{n+1} + F_n` gave no
+  terms; now it defines the Fibonacci sequence. A shifted index that the
+  value does not use, `g_{n+1} := 5`, is the new error
+  `invalid-sequence-subscript`.
 
 - **In Epsil and in a `Program`, after a `let` refused for the type of its
   value, the program reads the local, not the library constant of that

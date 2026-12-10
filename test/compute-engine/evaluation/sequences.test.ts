@@ -2486,3 +2486,64 @@ describe('SUBSCRIPTED ASSIGNMENT: the base decides', () => {
     ).toEqual([0, 1, 'Nothing', 5, 'Nothing', 10]);
   });
 });
+
+describe('SUBSCRIPTED ASSIGNMENT: a shifted index n + k (CE-2658)', () => {
+  /** The value of each line, evaluated in order in a new engine. */
+  function run(...lines: string[]): unknown[] {
+    const ce = new ComputeEngine();
+    return lines.map((line) => ce.parse(line).evaluate().json);
+  }
+
+  test('the value is read with n - k for n', () => {
+    expect(
+      run('a_0 := 0', 'a_1 := 1', 'a_{n+1} := a_{n-1} + 10', 'a_2', 'a_3')
+    ).toEqual([0, 1, 'Nothing', 10, 11]);
+    expect(
+      run('F_0 := 0', 'F_1 := 1', 'F_{n+2} := F_{n+1} + F_n', 'F_{10}')[3]
+    ).toBe(55);
+    expect(run('b_1 := 2', 'b_{n-1} := 3 b_{n-2}', 'b_4')[2]).toBe(54);
+    expect(run('a_0 := 0', 'a_{1+n} := a_n + n', 'a_4')[2]).toBe(6);
+  });
+
+  test('the name x_n in the value is the term x_{n-k}', () => {
+    expect(run('x_0 := 1', 'x_{n+1} := 2 x_n', 'x_1', 'x_3')).toEqual([
+      1,
+      'Nothing',
+      2,
+      8,
+    ]);
+    // The base case after the recurrence
+    expect(run('a_{n+1} := a_n + 1', 'a_0 := 1', 'a_3')).toEqual([
+      'Nothing',
+      'Nothing',
+      4,
+    ]);
+    // A name that the program defined keeps its value: the value does not
+    // use `n`, so the shifted target is an error
+    const [, r, x] = run('x_n := 7', 'x_{n+1} := 2 x_n', 'x_n');
+    expect(JSON.stringify(r)).toContain('invalid-sequence-subscript');
+    expect(x).toBe(7);
+  });
+
+  test('a variable of a binder in the value is not shifted', () => {
+    expect(
+      run('a_0 := 0', 'a_{n+1} := a_n + \\sum_{n=1}^{3} n', 'a_2')[2]
+    ).toBe(12);
+  });
+
+  test('without a self-reference, the target defines a function', () => {
+    expect(run('g_{n+1} := n^2', 'g_3')[1]).toBe(4);
+  });
+
+  test('another expression of an index variable is an error', () => {
+    for (const lines of [
+      ['a_0 := 0', 'a_n := a_{n-1} + 1', 'a_{2n} := 5'],
+      ['a_0 := 0', 'a_{n+1/2} := a_n + 1'],
+      // A shifted index that the value does not use
+      ['g_{n+1} := 5'],
+    ]) {
+      const r = run(...lines).at(-1);
+      expect(JSON.stringify(r)).toContain('invalid-sequence-subscript');
+    }
+  });
+});
