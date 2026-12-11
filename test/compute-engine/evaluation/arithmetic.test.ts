@@ -3097,10 +3097,15 @@ describe('Binomial/Choose value table (WP-2.15 / EX-06)', () => {
         expect(ce.expr([op, 5, -1]).N().toString()).toBe('0');
       });
 
-      it(`${op}(1/2, 2) stays symbolic under evaluate(), ≈ -0.125 under .N()`, () => {
+      it(`${op}(1/2, 2) = -1/8 under evaluate(), ≈ -0.125 under .N()`, () => {
         const expr = ce.expr([op, ['Rational', 1, 2], 2]);
-        expect(expr.evaluate().operator).toBe(op);
+        expect(expr.evaluate().toString()).toBe('-1/8');
         expect(expr.N().re).toBeCloseTo(-0.125, 10);
+      });
+
+      it(`${op}(1/2, 1/3) stays symbolic under evaluate()`, () => {
+        const expr = ce.expr([op, ['Rational', 1, 2], ['Rational', 1, 3]]);
+        expect(expr.evaluate().operator).toBe(op);
       });
 
       it(`${op}(Pi, 2) never throws`, () => {

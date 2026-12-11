@@ -109,6 +109,13 @@
 
 ### Resolved Issues
 
+- **A binomial coefficient with a fraction or a square root on top is
+  computed exactly** (CE-1855). `Binomial(1/2, 2)` stayed unevaluated and
+  now gives `-1/8`, as `Pochhammer(-1/2, 2)/2!` does. `Binomial(√2, 2)` now
+  gives `√2(√2 - 1)/2`. `Choose` is the same. A fraction on top takes an
+  integer `k ≥ 0` at the bottom (`Binomial(1/3, 5) = 22/729`) up to the size
+  limit of an exact integer `Binomial`, about a million digits; a square
+  root takes `k` up to 20.
 - **The hypotenuse of a point written with `PointList` is a real number**
   (CE-1780). `Hypot(PointList(3, 4), 12)` was typed `number`; it is now
   `real`, as for `Hypot(Tuple(3, 4), 12)`. Both give 13.

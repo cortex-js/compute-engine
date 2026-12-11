@@ -37,6 +37,58 @@ describe('Binomial symbolic expansion (Wester B13)', () => {
     expect(ce.expr(['Binomial', 8, 3]).evaluate().json).toEqual(56);
   });
 
+  // CE-1855: a rational `n` gives an exact rational, as the Pochhammer
+  // symbol that defines it does.
+  it('gives an exact rational for a rational n', () => {
+    const ev = (n: unknown, k: number) =>
+      ce.box(['Binomial', n, k] as any).evaluate().json;
+    expect(ev(['Rational', 1, 2], 2)).toEqual(['Rational', -1, 8]);
+    expect(ev(['Rational', -3, 2], 3)).toEqual(['Rational', -35, 16]);
+    expect(ev(['Rational', 1, 3], 5)).toEqual(['Rational', 22, 729]);
+    expect(ev(['Rational', 1, 2], 0)).toEqual(1);
+    expect(ev(['Rational', 1, 2], -3)).toEqual(0);
+    expect(ce.box(['Choose', ['Rational', 1, 2], 2]).evaluate().json).toEqual([
+      'Rational',
+      -1,
+      8,
+    ]);
+  });
+
+  it('agrees with the falling factorial past the expansion cap', () => {
+    // n(n-1)…(n-29)/30! with n = 7/3, as the product of the 30 factors.
+    const factors = Array.from({ length: 30 }, (_, i) => [
+      'Rational',
+      7 - 3 * i,
+      3,
+    ]);
+    const p = ce
+      .box(['Divide', ['Multiply', ...factors], ['Factorial', 30]] as any)
+      .evaluate();
+    const b = ce.box(['Binomial', ['Rational', 7, 3], 30]).evaluate();
+    expect(b.operator).toBe('Rational');
+    expect(b.isSame(p)).toBe(true);
+    expect(b.N().re).toBeCloseTo(
+      ce.box(['Binomial', ['Rational', 7, 3], 30]).N().re,
+      12
+    );
+  });
+
+  it('stays unevaluated for a rational n when the result is too large', () => {
+    expect(
+      ce.box(['Binomial', ['Rational', 1, 2], 100_000_000]).evaluate().operator
+    ).toBe('Binomial');
+  });
+
+  it('gives an exact value for a radical n', () => {
+    const b = ce.box(['Binomial', ['Sqrt', 2], 2]).evaluate();
+    expect(b.json).toEqual([
+      'Multiply',
+      ['Divide', ['Sqrt', 2], 2],
+      ['Add', -1, ['Sqrt', 2]],
+    ]);
+    expect(b.N().re).toBeCloseTo((2 - Math.SQRT2) / 2, 14);
+  });
+
   it('agrees numerically with the expansion at n = 7', () => {
     // Binomial(7, 3) = 35; substitute into the expanded form. The expanded
     // form is returned non-canonically (to preserve the factored structure),

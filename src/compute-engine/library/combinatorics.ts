@@ -1,9 +1,11 @@
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
+  asRational,
   toBigint,
   toInteger,
   toIntegerOperand,
 } from '../boxed-expression/numerics.js';
+import { gcd } from '../numerics/numeric-bigint.js';
 import {
   floatIfFloatOperand,
   floatResultIfFloatOperand,
@@ -151,6 +153,47 @@ function binomialBigint(
     result = (result * (n - kk + i)) / i;
   }
   return result;
+}
+
+/**
+ * Exact binomial coefficient for a rational `n = p/q` (`q > 1`, in lowest
+ * terms) and an integer `k ≥ 0`: the falling factorial
+ * `n(n−1)…(n−k+1)/k!` = `∏(p − i·q) / (q^k·k!)`, for `i` from 0 to `k − 1`.
+ * `Binomial(1/2, 2) = −1/8`.
+ *
+ * No gcd of the two large products: write each `i` as `j·s`, with `s` the
+ * part made of the primes of `q`. For a prime `ℓ` not in `q`, `t`
+ * consecutive terms `p, p − q, …` of a progression whose step is prime to
+ * `ℓ` hold at least `⌊t/ℓ^e⌋` multiples of `ℓ^e`, so after `t` steps the
+ * product is divisible by the product of the `j`: each step divides exactly.
+ * Each factor `p − i·q` is prime to `q`, so the numerator is prime to the
+ * denominator `q^k·∏s`, and the result is in lowest terms. Each step costs
+ * one product and one division by a small integer, as in `binomialBigint`.
+ *
+ * Returns `undefined` (stay symbolic) when the result could have more than
+ * MAX_EXACT_COMBINATORICS_DIGITS decimal digits. The bound reads the size of
+ * each factor: `|p − i·q| < |p| + k·q`, and `q^k·k! ≤ (q·k)^k`.
+ */
+function rationalBinomialBigint(
+  p: bigint,
+  q: bigint,
+  k: bigint,
+  deadline?: number
+): [bigint, bigint] | undefined {
+  const digits = (x: bigint) => (x < 0n ? -x : x).toString().length;
+  const perFactor = Math.max(digits(p), digits(q) + digits(k)) + 1;
+  if (Number(k) * perFactor > MAX_EXACT_COMBINATORICS_DIGITS) return undefined;
+  let num = 1n;
+  let den = 1n;
+  for (let i = 1n; i <= k; i++) {
+    if ((i & 0x3ffn) === 0n) checkDeadline(deadline);
+    // `i = j·s`, with `s` made of the primes of `q` only.
+    let j = i;
+    for (let g = gcd(j, q); g > 1n; g = gcd(j, q)) j /= g;
+    num = (num * (p - (i - 1n) * q)) / j;
+    den *= q * (i / j);
+  }
+  return [num, den];
 }
 
 /**
@@ -385,8 +428,12 @@ function bellPolynomial(
  *
  * - Exact integers (any sign of n): exact bigint result (see
  *   `binomialBigint`), regardless of `numericApproximation`.
- * - Exact non-integers (rationals, radicals, symbolic constants like π):
- *   no closed form, so stay symbolic under plain `evaluate()`; under `.N()`
+ * - An exact non-integer `n` with an integer `k ≥ 0`: the falling factorial
+ *   `n(n−1)…(n−k+1)/k!`, exact (`Binomial(1/2, 2) = −1/8`). A rational `n`
+ *   takes any such `k` (see `rationalBinomialBigint`); a radical or a symbol
+ *   takes `k ≤ SYMBOLIC_EXPANSION_CAP`.
+ * - Other exact non-integers (a non-integer `k`, a larger `k`): no closed
+ *   form, so stay symbolic under plain `evaluate()`; under `.N()`
  *   numericize via the Gamma form Γ(n+1)/(Γ(k+1)·Γ(n−k+1)).
  * - Inexact (float) operands numericize under both `evaluate()` and `.N()`,
  *   per the exactness contract (an inexact argument always numericizes).
@@ -498,6 +545,29 @@ function evaluateBinomial(
   const pole = binomialPoleValue(exact?.[0] ?? nExpr, exact?.[1] ?? kExpr, ce);
   if (pole !== undefined) return pole;
 
+  // An exact rational `n` that is not an integer, with an integer `k ≥ 0`:
+  // the falling factorial, as an exact rational (`Binomial(1/2, 2) = −1/8`).
+  // Under `.N()` the operands are floats, so the kernel below answers.
+  if (
+    isNumber(nExpr) &&
+    nExpr.isExact &&
+    isNumber(kExpr) &&
+    kExpr.isExact &&
+    kExpr.isInteger
+  ) {
+    const r = asRational(nExpr);
+    const k = toBigint(kExpr);
+    if (r !== undefined && k !== null && k >= 0n) {
+      const v = rationalBinomialBigint(
+        BigInt(r[0]),
+        BigInt(r[1]),
+        k,
+        ce._deadline
+      );
+      return v === undefined ? undefined : ce.number(v);
+    }
+  }
+
   // A symbolic `n` with `k` equal to `n` or to `n - 1`, decided by value:
   // `Binomial(n, n) = 1` and `Binomial(n, n - 1) = n`. Both hold on every
   // route, so they are answered before the numeric kernel too.
@@ -565,7 +635,7 @@ function evaluateBinomial(
   // the 1/k! into a leading rational coefficient and, on evaluation, distribute
   // into an expanded polynomial.
   if (
-    !isNumber(nExpr) &&
+    (!isNumber(nExpr) || nExpr.isExact) &&
     isNumber(kExpr) &&
     !kExpr.isComplex &&
     kExpr.isInteger
@@ -579,21 +649,21 @@ function evaluateBinomial(
       // function with the `random` effect), each copy would be an
       // independent value, so `Binomial(r(t), 2)` stays as it is.
       if (!isMergeable(nExpr)) return undefined;
+      // An exact number `n` (a radical: the rationals are answered above)
+      // gets the canonical product, evaluated, as `Pochhammer` does.
+      const numeric = isNumber(nExpr);
+      const form = numeric ? undefined : ({ form: 'structural' } as const);
       const factors: Expression[] = [nExpr];
       for (let i = 1; i < kn; i++)
-        factors.push(
-          ce.function('Subtract', [nExpr, ce.number(i)], { form: 'structural' })
-        );
+        factors.push(ce.function('Subtract', [nExpr, ce.number(i)], form));
       let fact = 1n;
       for (let i = 2n; i <= k; i++) fact *= i;
-      return ce.function(
+      const result = ce.function(
         'Divide',
-        [
-          ce.function('Multiply', factors, { form: 'structural' }),
-          ce.number(fact),
-        ],
-        { form: 'structural' }
+        [ce.function('Multiply', factors, form), ce.number(fact)],
+        form
       );
+      return numeric ? result.evaluate() : result;
     }
   }
 

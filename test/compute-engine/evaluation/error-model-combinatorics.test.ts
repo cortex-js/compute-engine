@@ -292,11 +292,16 @@ describe('Binomial at a Γ pole of a finite point', () => {
     expect(ce.box(['Binomial', -5, 2]).evaluate().isSame(15)).toBe(true);
     expect(ce.box(['Binomial', 5, -2]).evaluate().isSame(0)).toBe(true);
     expect(ce.box(['Binomial', 5.5, 2]).evaluate().re).toBeCloseTo(12.375, 12);
-    // An exact non-integer operand has no closed form: symbolic on
+    // A rational `n` with an integer `k ≥ 0` is the exact falling factorial
+    // (CE-1855). A non-integer `k` has no closed form: symbolic on
     // evaluate(), numeric under .N() (the exactness contract).
-    expect(ce.box(['Binomial', ['Rational', 1, 2], 2]).evaluate().operator).toBe(
-      'Binomial'
-    );
+    expect(
+      ce.box(['Binomial', ['Rational', 1, 2], 2]).evaluate().json
+    ).toEqual(['Rational', -1, 8]);
+    expect(
+      ce.box(['Binomial', ['Rational', 1, 2], ['Rational', 1, 3]]).evaluate()
+        .operator
+    ).toBe('Binomial');
     expect(ce.box(['Binomial', ['Rational', 1, 2], 2]).N().re).toBeCloseTo(
       -0.125,
       12
