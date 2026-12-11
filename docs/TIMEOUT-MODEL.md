@@ -197,7 +197,16 @@ the step as an opaque unit — deterministic, not a measure of cost):
 
 - A step is one call of `checkDeadline` with the engine frame. The frame
   holds the step budgets of the active spans (`DeadlineFrame.budgets`), and
-  each call counts one step against each of them.
+  each call counts one step against each of them. A loop whose unit of work
+  costs more as its data grows counts that cost too, with
+  `chargeSteps(frame, n)`: each term of a `Sum` or `Product` fold is one
+  step (a list of machine numbers that a sum adds as a whole is not
+  folded term by term), plus `w²/128` steps when the running value is an exact fraction of
+  `w` 64-bit words (its reduction is a GCD), `w/64` for an exact integer,
+  and `n/8` for a `Multiply` of `n` factors (`countFoldTerm` in
+  `library/arithmetic.ts`). So a budget bounds the terms, and the memory, of
+  a sum whose terms do not combine, and the time of a product whose running
+  fraction grows.
 - A spent budget throws a `CancellationError` with `cause: 'step-budget'`
   (since 2026-09-28; it was `'timeout'`), the span's label as its attribution
   and the message "Step budget exhausted". `isTimeoutCancellation` answers

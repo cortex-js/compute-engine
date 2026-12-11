@@ -1854,6 +1854,11 @@ export interface IComputeEngine {
    * an opaque unit, deterministic for one computation on one engine state,
    * but not a measure of cost and not comparable across engine versions;
    * tune the budget empirically and keep a `withTimeLimit` span outside it.
+   * Each term that a `Sum` or a `Product` evaluates one by one is at least
+   * one step, so a budget bounds the number of such terms; a term whose
+   * cost grows with the running value (an exact fraction of thousands of
+   * digits) counts more steps. A sum of a list of machine numbers that is
+   * added as a whole counts fewer steps than its elements.
    * A spent budget throws a `CancellationError` with `cause: 'step-budget'`
    * and the span's `label` as its `attribution`.
    *

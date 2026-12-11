@@ -19,6 +19,19 @@
 
 ### Resolved Issues
 
+- **A step budget now stops a long exact sum or product.** Inside
+  `ce.withStepBudget({ steps: 20000 }, …)`,
+  `\prod_{k=1}^{10000} (1+\frac{1}{k^2})` counted about 30 steps and ran
+  until a time limit stopped it, and `\sum_{k=1}^{100000} \sin(k)` counted
+  585 steps and kept 100,000 terms in memory. Each term that a `Sum` or a
+  `Product` evaluates is now at least one step, and a term counts more
+  steps when its cost grows with the running value (an exact fraction with
+  thousands of digits, or a product of thousands of factors that do not
+  combine). Both
+  computations now throw the `step-budget` cancellation after 20,000 steps.
+  A sum or a product of many terms counts more steps than before: measure
+  your step budgets again.
+
 - **A function that calls a function taken from a list, or returned by a
   call, now has the effects of that call.** With
   `let fs = [() => print(1)]`, `function g() { fs[1]() }` was reported

@@ -505,8 +505,10 @@ import {
   runAsync,
   CancellationError,
   checkDeadline,
+  chargeSteps,
   frameNow,
 } from '../../common/interruptible.js';
+import { bitLength } from '../../big-decimal/utils.js';
 import {
   EventLoopPacer,
   runStepsAsync,
@@ -18441,11 +18443,86 @@ function productAccumulate(
   numericApproximation: boolean | undefined
 ): Expression {
   const err = reducerElementError(acc, term);
-  if (err) return err;
-  if (numericApproximation) return roundedToWorkingPrecision(acc.mul(term));
-  if (isFunction(acc, 'Add') || isFunction(term, 'Add'))
-    return acc.engine.function('Multiply', [acc, term]);
-  return roundedToWorkingPrecision(acc.mul(term));
+  if (err) {
+    // The fold goes on with the error: the term still counts its one step.
+    countFoldTerm(acc.engine, undefined);
+    return err;
+  }
+  let product: Expression;
+  if (numericApproximation) product = roundedToWorkingPrecision(acc.mul(term));
+  else if (isFunction(acc, 'Add') || isFunction(term, 'Add'))
+    product = acc.engine.function('Multiply', [acc, term]);
+  else product = roundedToWorkingPrecision(acc.mul(term));
+  countFoldTerm(acc.engine, product);
+  return product;
+}
+
+/**
+ * Count the steps of one term of a `Sum` or `Product` fold against the step
+ * budgets of the engine (`ce.withStepBudget`), and check its time limit.
+ * `running` is the running value after the term: the product, or the number
+ * that a sum keeps (`SumTerms.literal`), or `undefined` when the term did not
+ * change that number.
+ *
+ * A term is one step, so a budget bounds the number of terms, and with it the
+ * memory of an exact sum whose terms do not combine (`Sum(sin(k))` keeps one
+ * operand per term). The cost of a term can also grow with the running
+ * value, and that cost is counted too (`foldValueSteps`): without it, a
+ * product of 10,000 terms counts 10,000 steps however long it takes.
+ */
+function countFoldTerm(ce: ComputeEngine, running: Expression | undefined) {
+  const frame = ce._deadlineFrame;
+  if (frame === undefined) return;
+  checkDeadline(frame);
+  if (running !== undefined) chargeSteps(frame, foldValueSteps(running));
+}
+
+/**
+ * The steps, beyond the one step of the term, that the next term of a fold
+ * costs because of the size of the running value `value`. A step is about the
+ * cost of one term of a sum of small terms.
+ *
+ * - An exact rational whose numerator or denominator has `w` 64-bit words:
+ *   the product or the sum with the next term reduces the fraction with a
+ *   greatest common divisor, which costs about `w²` word operations, so it
+ *   counts `w² / 128` steps. An exact integer needs no reduction: an addition
+ *   or a product with a small integer costs about `w` word operations, so it
+ *   counts `w / 64` steps.
+ * - A `Multiply` of `n` factors: the product with the next term builds and
+ *   sorts a new `Multiply` of `n + 1` factors, so it counts `n / 8` steps.
+ *   Its numeric factor counts as above.
+ *
+ * Any other value counts 0.
+ */
+function foldValueSteps(value: Expression): number {
+  if (!isFunction(value, 'Multiply')) return exactNumberSteps(value);
+  return Math.floor(value.nops / 8) + exactNumberSteps(value.ops[0]);
+}
+
+/** The part of `foldValueSteps()` for a number literal: 0 for any other
+ * expression. */
+function exactNumberSteps(value: Expression): number {
+  if (!isNumber(value)) return 0;
+  const nv = value.numericValue;
+  if (!(nv instanceof ExactNumericValue)) return 0;
+  const words = Math.max(
+    rationalWords(nv.rational[0], nv.rational[1]),
+    rationalWords(nv.imRational[0], nv.imRational[1])
+  );
+  if (words === 0) return 0;
+  // A denominator is a `number` or a `bigint`: `1n` is an integer too.
+  const fraction =
+    Number(nv.rational[1]) !== 1 || Number(nv.imRational[1]) !== 1;
+  return Math.floor(fraction ? (words * words) / 128 : words / 64);
+}
+
+/** The 64-bit words of the larger of `num` and `den`, or 0 when both are
+ * machine integers. */
+function rationalWords(num: number | bigint, den: number | bigint): number {
+  if (typeof num !== 'bigint' && typeof den !== 'bigint') return 0;
+  return Math.ceil(
+    Math.max(bitLength(BigInt(num)), bitLength(BigInt(den))) / 64
+  );
 }
 
 /**
@@ -18588,7 +18665,22 @@ class SumTerms {
   compensation: Expression | undefined = undefined;
 }
 
+/** Add `term` to the running sum `acc` (`addTermToSum`), and count the term
+ * against the step budgets of the engine (`countFoldTerm`). */
 function addSumTerm(
+  acc: SumTerms,
+  term: Expression,
+  numericApproximation: boolean | undefined
+): SumTerms {
+  const before = acc.literal;
+  const sum = addTermToSum(acc, term, numericApproximation);
+  // A term that leaves the running number alone (a symbolic term, an
+  // error) does no arithmetic on it, and counts its one step only.
+  countFoldTerm(term.engine, sum.literal !== before ? sum.literal : undefined);
+  return sum;
+}
+
+function addTermToSum(
   acc: SumTerms,
   term: Expression,
   numericApproximation: boolean | undefined

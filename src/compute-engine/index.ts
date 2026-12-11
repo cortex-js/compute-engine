@@ -2193,6 +2193,12 @@ export class ComputeEngine implements IComputeEngine {
    * empirically against the computations it must admit, and keep a
    * `withTimeLimit` span outside it as the guard of last resort.
    *
+   * Each term that a `Sum` or a `Product` evaluates one by one is at least
+   * one step, so a budget bounds the number of such terms; a term whose
+   * cost grows with the running value (an exact fraction of thousands of
+   * digits) counts more steps. A sum of a list of machine numbers that is
+   * added as a whole counts fewer steps than its elements.
+   *
    * A spent budget throws a `CancellationError` with `cause: 'step-budget'`
    * (a time expiry has `cause: 'timeout'`), the span's `label` as its
    * `attribution`, and the active span labels in `spans`. Spans nest: a step

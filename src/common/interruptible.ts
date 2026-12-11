@@ -502,12 +502,45 @@ export function checkDeadline(
   if (typeof deadline === 'number') return;
   if (deadline.allocation !== undefined) checkAllocation(deadline);
   if (deadline.budgets === undefined) return;
-  // One step against every active budget. When more than one is spent, the
-  // outermost one owns the error, as the earliest deadline does for time.
+  // One step against every active budget.
+  spendSteps(deadline.budgets, deadline.spans, 1, ruleStep);
+}
+
+/**
+ * Count `steps` steps against every step budget of `frame`, and throw the
+ * `step-budget` cancellation when one is spent, as `checkDeadline` does for
+ * one step. It reads no clock.
+ *
+ * A loop calls it after a unit of work whose cost grows with the size of the
+ * data it works on, where one step per unit would make the count of a long
+ * loop grow much slower than its time: one term of an exact `Sum` or
+ * `Product` whose running value is a rational of thousands of digits, or a
+ * `Multiply` of thousands of factors. `steps` is then a measure of that
+ * cost. A `steps` of 0 or less counts nothing.
+ */
+export function chargeSteps(
+  frame: DeadlineFrame | undefined,
+  steps: number
+): void {
+  if (frame?.budgets === undefined || !(steps > 0)) return;
+  spendSteps(frame.budgets, frame.spans, steps, false);
+}
+
+/** Count `steps` steps against `budgets`, the budgets of a frame whose
+ * active spans are `spans` (with `ruleStep`, only against the budgets that
+ * count rule steps), and throw when one is spent. When more than one is
+ * spent, the outermost one owns the error, as the earliest deadline does for
+ * time. */
+function spendSteps(
+  budgets: readonly StepBudget[],
+  spans: string[],
+  steps: number,
+  ruleStep: boolean
+): void {
   let spent: StepBudget | undefined;
-  for (const b of deadline.budgets) {
+  for (const b of budgets) {
     if (ruleStep && b.ruleSteps !== true) continue;
-    b.left -= 1;
+    b.left -= steps;
     if (b.left < 0 && spent === undefined) spent = b;
   }
   if (spent !== undefined)
@@ -516,7 +549,7 @@ export function checkDeadline(
       message: 'Step budget exhausted',
       attribution: spent.owner,
       // All the spans active now, as for an expired time.
-      spans: deadline.spans,
+      spans,
     });
 }
 
