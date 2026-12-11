@@ -29,6 +29,14 @@
 
 ### Behavior Changes
 
+- **In Epsil, a `const` with no value is an error.** No assignment can give
+  a constant a value, so `const c` could never be read: `epsil check`
+  accepted `const c` and `const c: integer`, and a read of `c` was a
+  run-time error. The declaration is now the static error
+  `declaration-without-value`: write `const c = …`, or `let c` when a later
+  statement assigns it. A MathJSON `Declare` with the attribute
+  `constant: True` and no value is the same error in a `Block`, with the
+  payload `["c", "constant"]`. A `let` with no value stays valid.
 - **The `solve()` method of an expression reads the value of a symbol whose
   value holds an unknown** (CE-2788), as the `Solve` operator does. With
   `P := x^2 - 4`, `(P = 0).solve("x")` gave `null` and now gives `[2, -2]`,

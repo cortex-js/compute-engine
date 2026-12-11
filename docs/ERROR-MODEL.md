@@ -330,7 +330,10 @@ so a function called before it that reads the slot gives the same error
 `c`).
 Compilation conservatively declines source declarations without an initializer,
 except signatures paired with their function definitions. Standalone `Declare`
-outside these sequences retains `declaration-without-value`.
+outside these sequences retains `declaration-without-value`. A constant
+declaration (`constant: True`, the Epsil `const`) without a value is
+`declaration-without-value` in a sequence too, with the payload
+`[name, "constant"]`: no assignment can give a constant a value.
 
 The other declaration-placement, name and assignment errors below remain static
 errors in the canonical form. A fixed contract uses the same store admission

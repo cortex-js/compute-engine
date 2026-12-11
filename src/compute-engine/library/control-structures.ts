@@ -4598,21 +4598,39 @@ function arrayInitializerType(
  * runner (`executeEpsil()`) declares the names of the statements before a
  * `function` statement before it installs the function.
  */
-/** True when the `Declare` statement `op` declares a constant: its
- * attributes dictionary has `constant: True`. Read structurally, without
- * canonicalizing the dictionary. */
+/** True when the `Declare` statement `op` declares a constant with a value:
+ * its attributes dictionary has `constant: True`, and the declaration gives
+ * a value. A constant with no value is the error `declaration-without-value`
+ * (the `Declare` canonical handler), so its name is not a constant of the
+ * block: a later statement that defines or assigns the name reports no
+ * second error. Read structurally, without canonicalizing the dictionary. */
 function isConstantDeclare(op: Expression): boolean {
-  if (!isFunction(op, 'Declare')) return false;
-  const attributes = op.ops[op.ops.length - 1];
+  return (
+    isFunction(op, 'Declare') &&
+    declareIsConstant(op.ops) &&
+    declareHasValue(op.ops)
+  );
+}
+
+/** True when the operands `args` of a `Declare` (not canonical) declare a
+ * constant: the last operand is an attributes dictionary with
+ * `constant: True`. The value `True` is the symbol, or the string that the
+ * `{dict: …}` shorthand boxes from `'True'`. Read structurally, without
+ * canonicalizing the dictionary. */
+export function declareIsConstant(args: ReadonlyArray<Expression>): boolean {
+  if (args.length < 2) return false;
+  const isTrue = (flag: Expression | undefined): boolean =>
+    flag !== undefined && (isString(flag) ? flag.string : sym(flag)) === 'True';
+  const attributes = args[args.length - 1];
   return isDictionary(attributes)
-    ? isSymbol(attributes.get('constant'), 'True')
+    ? isTrue(attributes.get('constant'))
     : isFunction(attributes, 'Dictionary') &&
         attributes.ops.some(
           (pair) =>
             isFunction(pair, 'KeyValuePair') &&
             (isString(pair.op1) ? pair.op1.string : sym(pair.op1)) ===
               'constant' &&
-            isSymbol(pair.op2, 'True')
+            isTrue(pair.op2)
         );
 }
 

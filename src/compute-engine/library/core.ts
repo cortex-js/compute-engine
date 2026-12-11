@@ -231,6 +231,7 @@ import {
   IMPORT_DEFINITION,
   EXPORT_DEFINITION,
   declareHasValue,
+  declareIsConstant,
   programStatementWrites,
   elementRebindingFailure,
   isDeclaredForAssignment,
@@ -9921,6 +9922,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const invalidAttribute = invalidDeclareAttribute(args);
         if (invalidAttribute !== undefined)
           return ce.error(['invalid-declaration-attribute', invalidAttribute]);
+
+        // A constant is never assigned, so a constant declared with no value
+        // can never get one, in a block as well (`const c` in Epsil).
+        if (!declareHasValue(args) && declareIsConstant(args))
+          return ce.error([
+            'declaration-without-value',
+            (isFunction(symbolExpr, 'Tuple')
+              ? tuplePatternNames(symbolExpr)[0]
+              : sym(symbolExpr)) ?? 'Nothing',
+            'constant',
+          ]);
 
         // Sequence declarations reserve a slot; execution initializes it only
         // when its initializer or a later assignment runs.

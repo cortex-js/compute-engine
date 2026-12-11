@@ -362,6 +362,8 @@ A `Declare` expression with no value is not a statement of a program or of a blo
 
 In Epsil every `let` is a statement of a program or of a block, so a `let` with no value is valid: `let x: integer`. A read of the variable before an assignment gives it a value is the error `read-before-initialization` (see `epsil doc read-before-initialization`).
 
+A `const` with no value is this error in every position: `const c` or `const c: integer`. No assignment can give a constant a value, so the constant could never be read. Give the value in the declaration, `const c = 6.28`, or declare a variable with `let c` when a later statement assigns it.
+
 ## `invalid-declaration-attribute`
 
 The last operand of a `Declare` expression is a dictionary with a key that is not an attribute of a declaration. A dictionary in that position is the attributes of the declaration, with the keys `type`, `value`, `constant` and `holdUntil`, and not the initial value: `["Declare", "d", "'unknown'", {"dict": {"a": 3}}]` is this error for the key `a`. To give a dictionary as the initial value, make it the `value` attribute, `["Declare", "d", {"dict": {"value": {"dict": {"a": 3}}}}]`, or add an attributes dictionary after it: `["Declare", "d", "'unknown'", {"dict": {"a": 3}}, {"dict": {}}]`.

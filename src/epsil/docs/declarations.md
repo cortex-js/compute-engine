@@ -412,8 +412,12 @@ block starts: an assignment in the function writes the constant when the
 call comes after the `const`. An assignment to a `let` or a parameter that shadows
 the constant is not reported.
 
-A declaration without an initializer is an error, except for the paired
-top-level function signature described above. For a mutable variable
+A `const` without an initializer is the error `declaration-without-value`:
+no assignment can give the constant a value, so `epsil check` reports
+`const c` and `const c: integer`. A `let` without an initializer is valid:
+`let x: integer` declares `x`, and a later assignment gives it a value. A read
+of `x` before that assignment is the error `read-before-initialization`. For a
+mutable variable
 without an annotation, the initializer determines a widened binding type:
 `let x = 5` declares `x` as `number`, allowing later numeric assignments.
 

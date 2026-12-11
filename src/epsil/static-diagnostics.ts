@@ -4945,15 +4945,19 @@ export function describeError(error: MathJsonExpression): string {
           : `\`${payload[0]}\` is already declared in this scope. Choose another name. To change the value of a variable, write \`${payload[0]} = …\``;
       break;
     case 'declaration-without-value':
-      // Payload: [name] or [name, "function"]. A `let` or `Declare` with
-      // no value. With "function", the declared type is a function type
-      // and no `function` statement of the same name is in the same block.
+      // Payload: [name], [name, "function"] or [name, "constant"]. A `let`
+      // or `Declare` with no value. With "function", the declared type is a
+      // function type and no `function` statement of the same name is in
+      // the same block. With "constant", the declaration is a `const`,
+      // which no later assignment can give a value.
       detail =
         payload.length === 0
           ? 'a declaration must give a value'
           : payload[1] === 'function'
             ? `\`${payload[0]}\` is declared without a value: define \`${payload[0]}\` with a function statement in the same block, or give the declaration a value`
-            : `\`${payload[0]}\` is declared without a value: write \`let ${payload[0]} = …\``;
+            : payload[1] === 'constant'
+              ? `The constant \`${payload[0]}\` is declared without a value, and no assignment can give it one: write \`const ${payload[0]} = …\`, or declare a variable with \`let ${payload[0]}\``
+              : `\`${payload[0]}\` is declared without a value: write \`let ${payload[0]} = …\``;
       break;
     case 'invalid-declaration-attribute':
       // Payload: [key]. A key of the attributes dictionary of a `Declare`
