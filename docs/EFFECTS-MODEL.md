@@ -1614,6 +1614,23 @@ surface):
   when that definition changes. So `f() := g()` before `g` exists:
   unannotated → `{any}`, then the effects of `g` once `g` is defined;
   annotated → author-stated, trusted, and kept.
+- **A computed callee** (CE-1106). The callee of an `Apply` that is an
+  expression, neither a name nor a `Function` literal (`fs[1]()`,
+  `pick()()`), contributes its own effects, as any operand. An index read
+  of a name whose type is declared (an annotated parameter, or a binding
+  whose type is not inferred: `fs[1]`, `fs[i][j]`) then contributes the
+  effects that the arrow of its type states, on every arm of a union
+  (`fs: list<() random -> number>` gives `random`). Every other callee, and
+  an index read whose type states no effects, is an unresolved head:
+  `{any}`, and an explicit annotation installs as trusted, as for a block
+  local whose literal the walk does not know
+  (`function h() { let f = fs[1]; f() }`). An inferred type is not a
+  contract: with `us: unknown`, the type of `[gs[1], us[1]]` is the type
+  of `gs[1]` alone, and so is the type inferred for a name that holds that
+  list. Ruling (c) does not apply: the callee is not a parameter. The `parallel for` check boxes its body raw, so an index
+  read in the body has the type `unknown` and is `{any}`; the check types
+  a loop variable from the type of its list, so
+  `parallel for g in gs { g() }` gives `g` the element type.
 - **The declared-but-unassigned window stays optimistic** *(ruled
   2026-08-01)*. Between `ce.declare('fib', { type: '(number) -> number'
   })` and the first body assignment there is no body to walk, so the

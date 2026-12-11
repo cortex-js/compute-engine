@@ -2,6 +2,19 @@
 
 ### Resolved Issues
 
+- **A function that calls a function taken from a list, or returned by a
+  call, now has the effects of that call.** With
+  `let fs = [() => print(1)]`, `function g() { fs[1]() }` was reported
+  `pure`, and a `parallel for` whose body calls `fs[1]()` was accepted. A
+  call of an element of a list now has the effects that the declared type
+  of the list states for its elements (`random` for
+  `xs: list<() random -> number>`), and every other such call has the
+  effects `any`, as `let f = fs[1]; f()` in a function body had. The
+  `parallel for` is now refused. In the body of a `parallel for`, a call
+  such as `gs[i]()` has the effects `any` also when the type of `gs` states
+  them, so the loop is refused: loop over the functions instead
+  (`parallel for g in gs { g() }`).
+
 - **A function whose result is declared `tuple` or another type with no
   element types now compiles with the type of its body.** With
   `function f(t: real) -> tuple { (t, 2 * t, 3 * t) }`, a compiled function

@@ -21,6 +21,8 @@ import {
   stripMissingFromType,
   stripNumericRanges,
   typeContainsMissing,
+  unfoldAliasOnDescent,
+  type AliasDescent,
 } from '../../common/type/utils.js';
 import {
   defaultedSlotsAsRequired,
@@ -3021,7 +3023,11 @@ class Walker {
               this.expanding
             );
           }
-        } else this.applyNamed(sym(callee));
+        } else {
+          const name = sym(callee);
+          if (name !== undefined) this.applyNamed(name);
+          else this.applyComputed(callee, ctx);
+        }
       }
       // The callee is handled above; the remaining operands are ordinary
       // invoking positions (`Apply(hof, callback)`).
@@ -3563,6 +3569,49 @@ class Walker {
     return t !== undefined && isCallableType(t);
   }
 
+  /**
+   * Contribution of applying a callee that is an expression, neither a name
+   * nor a `Function` literal: `fs[1]()`, `make()()`. The callee is evaluated
+   * first, so its own effects count. The walk does not know which function
+   * it gives. For an index read of a name whose type is DECLARED (`fs[1]`,
+   * `fs[i][j]`, with an annotated parameter `fs` or a binding whose type is
+   * not inferred), the type of the callee is the element type of that
+   * declaration, and the effects that its arrow states are the contract,
+   * as for an annotated parameter. Every other callee, and an index read
+   * whose type states no effects, is unresolved, as a block local with no
+   * known literal (`valueSignatureOf`). An inferred type is not a contract:
+   * the type of `[gs[1], us[1]]` with `us: unknown` is the type of `gs[1]`
+   * only, and so is the type inferred for a name that holds that list.
+   * Ruling (c) does not apply: the callee is not a parameter.
+   *
+   * A node that is not canonical (the body that the `parallel for` check
+   * boxes raw) has the type `unknown`, so its call is unresolved too.
+   */
+  private applyComputed(callee: Expression, ctx: WalkContext): void {
+    this.visit(callee, ctx);
+    const root = indexReadRoot(callee);
+    const stated =
+      root !== undefined && this.hasDeclaredType(root)
+        ? statedEffectsOfEveryArm(callee.type.type)
+        : undefined;
+    if (stated !== undefined) {
+      this.noteContributorEffects(stated);
+      return;
+    }
+    this.state.effects = 'any';
+    this.state.unresolvedHead = true;
+  }
+
+  /** Whether the type of the name `name` is declared: an annotated
+   * parameter of the literal, or a value binding whose type is not
+   * inferred. An unannotated parameter can have an inferred type too
+   * (`inferredCollectionParameterType`). */
+  private hasDeclaredType(name: string): boolean {
+    if (this.params.has(name)) return this.params.get(name) !== null;
+    const def = definitionOf(this.ce, name);
+    return def !== undefined && 'value' in def && !def.value.inferredType;
+  }
+
   /** Contribution of applying the named head `name`. */
   private applyNamed(name: string | undefined): void {
     if (name === undefined) return;
@@ -3937,6 +3986,41 @@ class Walker {
     if (Array.isArray(set) && set.includes('scope'))
       this.state.escapingWrite = true;
   }
+}
+
+/** The name `fs` when `expr` is an index read of it, `At(fs, i)` or
+ * `At(At(fs, i), j)`, otherwise `undefined`. */
+function indexReadRoot(expr: Expression): string | undefined {
+  if (!isFunction(expr, 'At')) return undefined;
+  return isSymbol(expr.op1) ? expr.op1.symbol : indexReadRoot(expr.op1);
+}
+
+/**
+ * The effects that every arm of the type `t` of a callee states: the union
+ * of the stated sets when `t` is an arrow that states its effects, or a
+ * union or an intersection whose every member is such an arrow; otherwise
+ * `undefined`. `signatureEffects()` drops an arm that states nothing, so
+ * the callee `if c { pure } else { unstated }` would read as `pure`.
+ */
+function statedEffectsOfEveryArm(
+  t: Readonly<Type>,
+  seen?: AliasDescent
+): EffectSet | undefined {
+  // A self-referential alias (`F = F & (() pure -> number)`) stops at its
+  // first repeat: that arm states nothing.
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return undefined;
+  const type = unfolded.type;
+  if (typeof type === 'string') return undefined;
+  if (type.kind === 'signature') return signatureEffects(type);
+  if (type.kind !== 'union' && type.kind !== 'intersection') return undefined;
+  let effects: EffectSet | undefined = [];
+  for (const member of type.types) {
+    const stated = statedEffectsOfEveryArm(member, unfolded.seen);
+    if (stated === undefined) return undefined;
+    effects = unionEffectSets(effects, stated);
+  }
+  return effects;
 }
 
 /**

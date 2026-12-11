@@ -1890,3 +1890,44 @@ describe('The `effectsDeclared` provenance bit', () => {
     expect(def.effectsDeclared).toBe(false);
   });
 });
+
+describe('A callee that is an expression (CE-1106)', () => {
+  it('reads the effects of an element of a list whose type is declared', () => {
+    const ce = new ComputeEngine();
+    ce.declare('gs', 'list<() random -> number>');
+    ce.assign('gs', ce.box(['List', ['Function', ['Random']]]));
+    ce.box([
+      'Assign',
+      'k',
+      ['Function', ['Apply', ['At', 'gs', 1]]],
+    ]).evaluate();
+    expect(ce.lookupDefinition('k')!['operator'].effects).toEqual(['random']);
+  });
+
+  it('gives `any` for an element of a list whose type is inferred', () => {
+    // The type inferred for `mixed` keeps only the stated arm of `gs[1]`
+    // for that element, so it is not a contract for the call.
+    const ce = new ComputeEngine();
+    ce.declare('gs', 'list<() pure -> number>');
+    ce.assign('gs', ce.box(['List', ['Function', 1]]));
+    ce.box([
+      'Assign',
+      'mixed',
+      ['List', ['At', 'gs', 1], ['Function', ['Print', 1]]],
+    ]).evaluate();
+    ce.box([
+      'Assign',
+      'b',
+      ['Function', ['Apply', ['At', 'mixed', 2]]],
+    ]).evaluate();
+    expect(ce.lookupDefinition('b')!['operator'].effects).toBe('any');
+  });
+
+  it('gives `any` for the result of a call, and keeps the effects of the call', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'pick', ['Function', ['Random']]]).evaluate();
+    ce.box(['Assign', 'h', ['Function', ['Apply', ['pick']]]]).evaluate();
+    expect(ce.lookupDefinition('h')!['operator'].effects).toBe('any');
+    expect(ce.lookupDefinition('h')!['operator'].drawsRandom).toBe(true);
+  });
+});

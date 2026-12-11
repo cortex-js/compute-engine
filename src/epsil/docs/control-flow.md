@@ -1380,11 +1380,17 @@ these rules. `epsil check` reports each one with its own code:
   `parallel for f in [() => print(1)] { f() }` is `parallel-effect`. A call
   of `parse` is `parallel-effect` too: its effects are `any`, because the
   parsed expression can read and write any variable. One case
-  is not seen: a call of a function value whose type is not known, such as a
-  function that an unannotated parameter holds, is inferred `pure`, whatever
-  function it holds. So `function run(fs) { parallel for f in fs { f() } }`
-  is accepted. Annotate the parameter with the effects that it admits
+  is not seen: a call, by its name, of a loop variable, a parameter or a
+  variable whose type is not known is inferred `pure`, whatever function it
+  holds. So `function run(fs) { parallel for f in fs { f() } }` is
+  accepted. Annotate the parameter with the effects that it admits
   (`function run(fs: list<() any -> any>) { … }`) to have the loop refused.
+  A call of a function that an expression gives in the body (`fs[i]()`)
+  has the effects `any`, so
+  `function run(fs) { parallel for i in 1..2 { fs[i]() } }` is refused,
+  also when the type of `fs` states the effects of its functions. Loop
+  over the functions instead: with `fs: list<() pure -> number>`,
+  `parallel for f in fs { f() }` is accepted.
   A top-level `function` statement is prepared before the loop, even when
   its definition is written after it, so its effects are checked too.
 - No `break`, `continue` or `return` leaves the loop (`parallel-exit`). An

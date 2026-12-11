@@ -479,6 +479,125 @@ describe('Epsil CLI check --effects', () => {
     expect(stdout()).toBe('u (line 1): any\n');
   });
 
+  test('a call of a function taken from a list has the effects its type states, or `any` (CE-1106)', async () => {
+    const { io, stdout } = makeIo();
+    const program = [
+      'let fs = [() => print(1)]',
+      'let gs: list<() pure -> number> = [() => 1]',
+      'let hs: list<() random -> number> = [() => random()]',
+      'function g() { fs[1]() }',
+      'function h() { let f = fs[1]; f() }',
+      'function k() { gs[1]() }',
+      'function m() { hs[1]() }',
+    ].join('\n');
+    expect(await main(['check', '--effects', '-e', program], io)).toBe(0);
+    expect(stdout()).toBe(
+      [
+        'g (line 4): any',
+        'h (line 5): any',
+        'k (line 6): pure',
+        'm (line 7): random',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a `parallel for` that calls a function taken from a list is refused (CE-1106)', async () => {
+    const { io, stderr } = makeIo();
+    const program = [
+      'let fs = [() => print(1)]',
+      'parallel for i in 1..3 { fs[1]() }',
+    ].join('\n');
+    expect(await main(['check', '-e', program], io)).toBe(1);
+    expect(stderr()).toContain(
+      'The body of a parallel loop can have only the `random` effect'
+    );
+  });
+
+  test('in a `parallel for`, a parameter called by its name stays `pure`, an element of it is `any` (CE-1106)', async () => {
+    const byName = makeIo();
+    expect(
+      await main(
+        ['check', '-e', 'function run(fs) { parallel for f in fs { f() } }'],
+        byName.io
+      )
+    ).toBe(0);
+    const element = makeIo();
+    expect(
+      await main(
+        [
+          'check',
+          '-e',
+          'function run(fs) { parallel for i in 1..2 { fs[i]() } }',
+        ],
+        element.io
+      )
+    ).toBe(1);
+    expect(element.stderr()).toContain('and this body has: any');
+  });
+
+  test('the effects of the expression that gives the callee count (CE-1106)', async () => {
+    const { io, stdout } = makeIo();
+    const program = [
+      'let gs: list<() pure -> number> = [() => 1]',
+      'function pick() { print(0); 1 }',
+      'function g() { gs[pick()]() }',
+      'function h() { pick()() }',
+    ].join('\n');
+    expect(await main(['check', '--effects', '-e', program], io)).toBe(0);
+    expect(stdout()).toBe(
+      [
+        'pick (line 2): console',
+        'g (line 3): console',
+        'h (line 4): any',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('only the declared type of an index read of a name states the effects of a callee (CE-1106)', async () => {
+    // The type of `[gs[1], fs[1]]` and of the `if` is the type of `gs[1]`
+    // alone, so it is not a contract for the function that the call runs.
+    const { io, stdout } = makeIo();
+    const program = [
+      'let gs: list<() pure -> number> = [() => 1]',
+      'let ms: list<list<() random -> number>> = [[() => random()]]',
+      'let fs = [() => print(1)]',
+      'function a(c: boolean) { (if c { gs[1] } else { fs[1] })() }',
+      'function b() { [gs[1], fs[1]][2]() }',
+      'function d() { ms[1][1]() }',
+      'function p(xs: list<() random -> number>) { xs[1]() }',
+    ].join('\n');
+    expect(await main(['check', '--effects', '-e', program], io)).toBe(0);
+    expect(stdout()).toBe(
+      [
+        'a (line 4): any',
+        'b (line 5): any',
+        'd (line 6): random',
+        'p (line 7): random',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('in a `parallel for`, a loop variable over a list takes the effects of its element type (CE-1106)', async () => {
+    // `gs[i]()` in the body is `any`: the check reads the body before its
+    // names have types. A loop variable over the list has the element type.
+    for (const [program, code] of [
+      [
+        'function run(gs: list<() pure -> number>) { parallel for g in gs { g() } }',
+        0,
+      ],
+      [
+        'function run(gs: list<() pure -> number>) { parallel for i in 1..2 { gs[i]() } }',
+        1,
+      ],
+    ] as const) {
+      const { io } = makeIo();
+      expect(await main(['check', '-e', program], io)).toBe(code);
+    }
+  });
+
   test('a parse error skips the report: `null` in JSON, nothing in text', async () => {
     const { io, stdout } = makeIo();
     expect(
