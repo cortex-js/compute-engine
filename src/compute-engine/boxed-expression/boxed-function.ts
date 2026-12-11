@@ -22943,6 +22943,11 @@ function isPartialLambdaCall(
 ): boolean {
   if (!isFunction(literal, 'Function')) return false;
   if (ops.some((x) => x.operator === 'Spread')) return false;
+  // A call with an argument for each parameter that is not a rest parameter
+  // is not partial. This test reads the parameters and not the type of the
+  // literal, which is computed from its body, as in `partialLiteralCallType`.
+  const fixed = literal.ops.slice(1).filter((p) => !isRestParameter(p)).length;
+  if (ops.length >= fixed) return false;
   return isPartialLiteralApplication(literal.type.type, ops.length);
 }
 
