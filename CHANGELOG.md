@@ -109,6 +109,15 @@
 
 ### Resolved Issues
 
+- **The derivative of a sum of calls of a user function no longer depends on
+  the order of the definitions** (CE-2776). With `gk := a ↦ a·k·x` defined
+  before `k := 2`, the sum `Σ_{k=1}^{3} gk(k)` is `12x`, but its derivative
+  in `x` gave `14`, because the index `k` took the place of the `k` of the
+  body of `gk`. It now gives `12`, as when `k` had its value first, and `6k`
+  when `k` has no value. An index named like the variable of the derivative
+  is handled too: with `g := a ↦ a·x²`, the derivative in `x` of
+  `Σ_{x=1}^{2} g(x)`, which is `3x²`, gave `0` and now gives `6x`. The same
+  is true for a `Product`.
 - **`Solve` with no unknown written solves for the variable of a formula
   that a symbol holds** (CE-2740). In Epsil, after
   `let p = 3x^2 - 2x - 4`, `solve(p)` gave `[0]` and now gives

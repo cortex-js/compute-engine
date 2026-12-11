@@ -434,3 +434,135 @@ describe('a sum index with the name of a symbol that a called function reads', (
     ).toBe('30');
   });
 });
+
+// CE-2776: the symbol `k` of the body of a function made before `k` had a
+// definition has no definition, and the test of a capture after the
+// derivative took it for the index: with `gk := a ↦ a·k·x` made first, the
+// derivative of `Σ_{k=1}^{3} gk(k)` was `1 + 4 + 9 = 14`, not `2·6 = 12`.
+// An index whose name a called body reads is now renamed before the
+// derivative.
+describe('an index read by a function made before the index had a value', () => {
+  const sum = ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 3]];
+
+  function engine(order: 'k first' | 'gk first' | 'k free'): ComputeEngine {
+    const ce = new ComputeEngine();
+    if (order === 'k first') ce.assign('k', 2);
+    ce.assign('gk', ce.parse('a \\mapsto a k x'));
+    if (order === 'gk first') ce.assign('k', 2);
+    return ce;
+  }
+
+  test.each([
+    ['k first', '12x', '12'],
+    ['gk first', '12x', '12'],
+    ['k free', '6k * x', '6k'],
+  ] as const)('%s', (order, value, derivative) => {
+    const ce = engine(order);
+    expect(d(ce, sum)).toBe(value);
+    expect(d(ce, ['D', sum, 'x'])).toBe(derivative);
+    expect(d(ce, ['JacobianMatrix', ['List', sum], ['List', 'x']])).toBe(
+      `[[${derivative}]]`
+    );
+  });
+
+  test('a symbolic bound, and nested sums with the same index', () => {
+    const ce = engine('k free');
+    expect(
+      d(ce, ['D', ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 'n']], 'x'])
+    ).toBe('sum_(k_1=1)^(n)(k * "k_1")');
+    // Σ_{k=1}^{3} Σ_{k=1}^{2} k·k_global·x = 9·k·x
+    expect(
+      d(ce, [
+        'D',
+        [
+          'Sum',
+          ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 2]],
+          ['Limits', 'k', 1, 3],
+        ],
+        'x',
+      ])
+    ).toBe('9k');
+    // Σ_{k=1}^{2} Σ_{j=1}^{3} k·j·k_global·x = 18·k·x
+    expect(
+      d(ce, [
+        'D',
+        [
+          'Sum',
+          ['Multiply', 'k', ['gk', 'j']],
+          ['Limits', 'k', 1, 2],
+          ['Limits', 'j', 1, 3],
+        ],
+        'x',
+      ])
+    ).toBe('18k');
+  });
+
+  // The fresh index is not a name that the called body reads: with `k_1` in
+  // the body of `gk`, the index is renamed to `k_2`.
+  test.each([true, false])(
+    'the fresh index is not a name of the called body (valued: %s)',
+    (valued) => {
+      const ce = new ComputeEngine();
+      if (valued) ce.assign('k', 2);
+      ce.assign('gk', ce.parse('a \\mapsto a k k_1 x'));
+      if (valued) ce.assign('k_1', 5);
+      expect(d(ce, ['D', sum, 'x'])).toBe(valued ? '60' : '6k * "k_1"');
+      expect(
+        d(ce, ['D', ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 'n']], 'x'])
+      ).toBe('sum_(k_2=1)^(n)(k * "k_1" * "k_2")');
+    }
+  );
+
+  // A function that is not pure is not followed. The renaming before the
+  // derivative does not apply to it, and the derivative is computed as
+  // before: Σ_{k=1}^{3} (k·x + Random()) has the derivative 6.
+  test('a called function that is not pure', () => {
+    const ce = new ComputeEngine();
+    ce.assign('r', ce.parse('a \\mapsto a x + \\operatorname{Random}()'));
+    ce.assign('h', ce.parse('a \\mapsto a x'));
+    expect(d(ce, ['D', ['Sum', ['r', 'k'], ['Limits', 'k', 1, 3]], 'x'])).toBe(
+      '6'
+    );
+    expect(
+      d(ce, [
+        'D',
+        ['Sum', ['Add', ['h', 'k'], ['r', 1]], ['Limits', 'k', 1, 3]],
+        'x',
+      ])
+    ).toBe('9');
+    // Every index is renamed first: Σ_{k=1}^{3} (gk(k) + r(1)) with `k := 2`
+    // is 12x + 3x + a random number, and Σ_{x=1}^{2} (x² + r(x)) is a
+    // number plus 3x for the global `x`.
+    ce.assign('gk', ce.parse('a \\mapsto a k x'));
+    ce.assign('k', 2);
+    expect(
+      d(ce, [
+        'D',
+        ['Sum', ['Add', ['gk', 'k'], ['r', 1]], ['Limits', 'k', 1, 3]],
+        'x',
+      ])
+    ).toBe('15');
+    expect(
+      d(ce, [
+        'D',
+        ['Sum', ['Add', ['Power', 'x', 2], ['r', 'x']], ['Limits', 'x', 1, 2]],
+        'x',
+      ])
+    ).toBe('3');
+  });
+
+  // The index has the name of the variable of the derivative, and the called
+  // body reads the global `x`: Σ_{x=1}^{2} g(x) = 1·x² + 2·x² = 3x², so the
+  // derivative is 6x, not 0.
+  test('an index named like the variable of the derivative', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('a \\mapsto a x^2'));
+    const s = ['Sum', ['g', 'x'], ['Limits', 'x', 1, 2]];
+    expect(d(ce, s)).toBe('3x^2');
+    expect(d(ce, ['D', s, 'x'])).toBe('6x');
+    // ∏_{x=1}^{2} g(x) = x²·2x² = 2x⁴
+    const p = ['Product', ['g', 'x'], ['Limits', 'x', 1, 2]];
+    expect(d(ce, p)).toBe('2x^4');
+    expect(d(ce, ['D', p, 'x'])).toBe('8x^3');
+  });
+});

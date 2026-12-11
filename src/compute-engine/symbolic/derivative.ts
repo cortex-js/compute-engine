@@ -5157,6 +5157,40 @@ function differentiateBigOp(
     indexes.push(index.symbol);
   }
 
+  // The body of a user function that the body of the sum calls can read a
+  // free symbol with the name of an index: with `g := a ↦ a·k·x`, the `k`
+  // of `Σ_k g(k)` is the index, and the `k` of the body of `g` is the
+  // global. The derivative expands that body into the term, where the two
+  // have the same name, and the symbol of the body has no definition when
+  // `g` was made before `k` had one, so `renameCapturedIndexes()` cannot
+  // tell it from the index. Such an index is renamed first, and the renamed
+  // sum is differentiated. This applies also to an index named `v`: with
+  // `g := a ↦ a·x²`, `Σ_{x=1}^{2} g(x)` is `3x²`, not a constant in `x`.
+  // A called function that is not pure is not followed, and is taken to read
+  // every name (`callsOpaqueFunction()`): every index is then renamed first.
+  const opaque = callsOpaqueFunction(body);
+  const read = new Set(
+    indexes.filter(
+      (index) =>
+        !isRenamedIndex(expr, index) &&
+        (opaque || dependsOnVariable(body, index, true))
+    )
+  );
+  if (read.size > 0) {
+    const renamed = renameIndexes(expr, read, v);
+    if (renamed === null) return undefined;
+    const mark = trace?.length ?? 0;
+    recordD(trace, expr, v, 'derivative.rewrite', () =>
+      dPlaceholder(renamed, v)
+    );
+    const d = differentiate(renamed, v, depth + 1, trace);
+    if (d === undefined || !d.isValid) {
+      if (trace) trace.length = mark;
+      return undefined;
+    }
+    return d;
+  }
+
   if (indexes.includes(v) || !dependsOnVariable(body, v)) {
     recordD(trace, expr, v, 'derivative.zero', () => ce.Zero);
     return ce.Zero;
@@ -5344,7 +5378,6 @@ function renameCapturedIndexes(
   indexes: ReadonlyArray<string>,
   v: string
 ): Expression | null | undefined {
-  const ce = expr.engine;
   const bindings = boundVariableBindings(expr);
   if (bindings === undefined) return undefined;
   const captured = new Set<string>();
@@ -5359,15 +5392,44 @@ function renameCapturedIndexes(
     return s;
   });
   if (captured.size === 0) return undefined;
+  return renameIndexes(expr, captured, v, dBody);
+}
+
+/**
+ * Whether `name` is an index that `renameIndexes()` made for the sum or
+ * product `expr`.
+ */
+function isRenamedIndex(expr: Expression, name: string): boolean {
   const madeHere = expr.localScope && RENAMED_INDEXES.get(expr.localScope);
-  if (madeHere && [...captured].some((name) => madeHere.has(name))) return null;
+  return madeHere?.has(name) === true;
+}
+
+/**
+ * The sum or product `expr` with each index in `names` renamed to a fresh
+ * name (see `renameCapturedIndexes()`), or `null` when an index of `names`
+ * is one that this function made, or when an index cannot be renamed.
+ *
+ * The fresh name is not a name of `expr` or of `other` (the derivative of the
+ * body, when it is known), it is not a name that the body of a function
+ * called in `expr` reads, and it is not the differentiation variable `v`.
+ */
+function renameIndexes(
+  expr: Expression & FunctionInterface,
+  names: ReadonlySet<string>,
+  v: string,
+  other?: Expression
+): Expression | null {
+  const ce = expr.engine;
+  const bindings = boundVariableBindings(expr);
+  if (bindings === undefined) return null;
+  if ([...names].some((name) => isRenamedIndex(expr, name))) return null;
 
   const used = new Set<string>([
     v,
     ...expr.symbols,
-    ...dBody.symbols,
+    ...(other?.symbols ?? []),
     ...collectBinderNames(expr),
-    ...collectBinderNames(dBody),
+    ...(other ? collectBinderNames(other) : []),
   ]);
   // The scope of the renamed sum has the parent of the scope of `expr`, so
   // the names that `expr` reads from enclosing binders resolve as they did.
@@ -5380,9 +5442,18 @@ function renameCapturedIndexes(
   };
   const fresh = new Map<string, Expression>();
   const freshNames = new Set<string>();
-  for (const name of captured) {
+  const opaque = callsOpaqueFunction(expr);
+  for (const name of names) {
+    // A name that the body of a called function reads is not free either:
+    // the index would capture it when the body is expanded. A function that
+    // is not pure is taken to read every name, so it is not asked: this is
+    // the test of the names of `other` only.
     let i = 1;
-    while (used.has(`${name}_${i}`)) i += 1;
+    while (
+      used.has(`${name}_${i}`) ||
+      (!opaque && dependsOnVariable(expr, `${name}_${i}`, true))
+    )
+      i += 1;
     const id = `${name}_${i}`;
     used.add(id);
     freshNames.add(id);
@@ -5432,6 +5503,15 @@ function renameCapturedIndexes(
  * second time.
  */
 const RENAMED_INDEXES = new WeakMap<Scope, ReadonlySet<string>>();
+
+/**
+ * Whether `expr` calls a function that `dependsOnVariable()` does not follow
+ * (a function that is not pure), so that it answers `true` for every name.
+ * The test asks about a name that no expression holds.
+ */
+function callsOpaqueFunction(expr: Expression): boolean {
+  return dependsOnVariable(expr, '\u0000no-such-name', true);
+}
 
 /**
  * The derivative of an `Integrate` with respect to `v`.
