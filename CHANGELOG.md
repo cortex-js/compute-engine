@@ -104,6 +104,14 @@
 
 ### Resolved Issues
 
+- **A `Join` of point lists over a symbol with no value gives the points
+  again** (CE-2754). Since 0.217.0, with `p` not declared,
+  `ListJoin(P, P)` with `P = PointList(PointX(p), -5, PointY(p))` became
+  `List(P, P)` when it was boxed, and once `p` held `[(1, 2), (3, 4)]` its
+  value was a list of two lists of points. The join is now kept, and its
+  value is the list of the four points, as in 0.215.0. `Join` is the same.
+  The signatures of `Join` and `ListJoin` now state that they admit a
+  tuple operand: `((collection<any> | tuple)*) -> collection`.
 - **A method call on a parameter with no type is pure again** (CE-2746).
   Since 0.217.1, `c => c.matches(ink, 0.02)` had the type
   `(c: unknown) any -> unknown`, and a host that accepts only a pure

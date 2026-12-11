@@ -7945,6 +7945,18 @@ function isAtomicJoinOperandD(d: OperandDescriptor): boolean {
 }
 
 /**
+ * Descriptor twin of {@link mayBeListOfPointsJoinOperand}. A descriptor with
+ * no structure (one made from a type alone) is not read as such an operand.
+ */
+function mayBeListOfPointsJoinOperandD(d: OperandDescriptor): boolean {
+  const s = d.structureOf?.();
+  if (s === undefined || s.kind === 'symbol' || s.kind === 'tuple')
+    return false;
+  if (s.kind === 'application' && s.head === 'Tuple') return false;
+  return hasUnsettledTupleCoordinate(d.type);
+}
+
+/**
  * The element type of the list a list literal with a spread produces
  * (`ListJoin`), or `undefined` when an operand's type does not say what its
  * elements are. A tuple operand is one element (it does not splice), and any
@@ -8099,7 +8111,8 @@ function joinResultTypeD(ops: ReadonlyArray<OperandDescriptor>): Type {
  * type states it: 1 for a tuple (`isAtomicJoinOperandD`), and the length of
  * a list of one axis with a known length. `undefined` otherwise. */
 function joinOperandCountD(op: OperandDescriptor): number | undefined {
-  if (isAtomicJoinOperandD(op)) return 1;
+  if (isAtomicJoinOperandD(op))
+    return mayBeListOfPointsJoinOperandD(op) ? undefined : 1;
   const t = resolveTypeAlias(op.type);
   if (typeof t === 'string' || t.kind !== 'list') return undefined;
   const dims = t.dimensions;
@@ -18214,6 +18227,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     description: [
       'Join the elements of some collections into a flat collection.',
       'A tuple operand is appended as a single element, not spliced.',
+      'An operand typed as a tuple only because a coordinate is not known yet, such as `PointList(PointX(p), 0, PointY(p))` with `p` not declared, is read by its value: a list of points is spliced.',
       'A scalar operand is appended as a single element too: `Join([1, 2], 3)` is `[1, 2, 3]`.',
       'When every operand is a string, the result is their concatenation as a string: `Join` is the variadic string concatenation.',
     ],
@@ -18253,8 +18267,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // A tuple operand is admitted: the canonical form wraps it in a
+    // one-element `List`, except an operand typed as a tuple whose value
+    // may be a list of points (`mayBeListOfPointsJoinOperand`), which is
+    // kept, and which this signature must admit. An absent operand makes
+    // the join absent (`propagate`), as for every operator whose
+    // parameters are all collections; the `tuple` arm makes the signature
+    // say otherwise, so the behavior is declared.
     signature:
-      '((T+) -> T where T: string) & ((collection<any>*) -> collection)',
+      '((T+) -> T where T: string) & (((collection<any> | tuple)*) -> collection)',
+    missingBehavior: 'propagate',
     parameters: [
       {
         description:
@@ -18306,7 +18328,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     ],
     complexity: 8200,
     threadsConditionals: true,
-    signature: '(collection<any>*) -> list',
+    // A tuple operand is admitted, and an absent operand makes the list
+    // absent, as for `Join`.
+    signature: '((collection<any> | tuple)*) -> list',
+    missingBehavior: 'propagate',
     canonical: (ops, { engine: ce }) => canonicalJoin(ce, 'ListJoin', ops),
     // A list literal is a value: evaluating it lists the elements of each
     // finite spread operand, also when that operand is a lazy collection
@@ -27928,13 +27953,56 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
   if (
     op.isValid &&
     isTupleOrTupleUnionShapedType(op.type.type) &&
-    !(isSymbol(op) && op.valueDefinition?.inferredType === true)
+    !(isSymbol(op) && op.valueDefinition?.inferredType === true) &&
+    !mayBeListOfPointsJoinOperand(op)
   )
     return ce.function('List', [op]);
   // The same holds for an operand that may be an absent collection
   // (`Sort(Missing)` has the type `missing`, which reads as a scalar).
   if (mayBeAbsentCollectionOperand(op)) return op;
   return isProvablyScalarJoinOperand(op) ? ce.function('List', [op]) : op;
+}
+
+/**
+ * True when the `Join` operand `op` is typed as a tuple, but its value may be
+ * a list of points: `op` is computed (not a `Tuple` literal and not a
+ * symbol), and a coordinate of a tuple arm of its type is `unknown` or of
+ * the open form of an operator that maps over an operand of type `unknown`
+ * (`openDepthScalarArms`).
+ *
+ * A `PointList` reads such a coordinate as one number, so
+ * `PointList(PointX(p), -5, PointY(p))` with `p` not declared is typed
+ * `tuple<unknown, integer, unknown>` (`pointListComponentRole`). But when `p`
+ * holds a list of points, `PointX(p)` is a list and the value is a list of
+ * points, whose points `Join` splices. Such an operand is not wrapped by the
+ * canonical form: the evaluation, which builds the join again from the
+ * values of its operands, keeps a tuple value as one element and splices a
+ * list.
+ *
+ * A `Tuple` literal is a tuple whatever its operands are, and a symbol is
+ * typed by its declaration, so neither is read here.
+ */
+function mayBeListOfPointsJoinOperand(op: Expression): boolean {
+  if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
+  return hasUnsettledTupleCoordinate(op.type.type);
+}
+
+/**
+ * True when a tuple arm of the type `t` has a coordinate of type `unknown`,
+ * or of the open form of an operator that maps over an operand of type
+ * `unknown` (`openDepthScalarArms`): a coordinate that `PointList` reads as
+ * one number, but that can hold a list (`pointListComponentRole`).
+ */
+function hasUnsettledTupleCoordinate(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string') return false;
+  if (r.kind === 'union') return r.types.some(hasUnsettledTupleCoordinate);
+  return (
+    r.kind === 'tuple' &&
+    r.elements.some(
+      (x) => x.type === 'unknown' || openDepthScalarArms(x.type) !== undefined
+    )
+  );
 }
 
 /**
@@ -28136,8 +28204,11 @@ function canonicalJoin(
   // An absent operand is admitted (strip-before-validate), as the generic
   // boxing route admits it: `Join` and `ListJoin` propagate absence, and the
   // evaluation answers `Missing` (`wrapScalarJoinOperand`).
-  const args =
-    validateArguments(ce, ops, JOIN_SIGNATURE, false, false, () => true) ?? ops;
+  // An operand typed as a tuple whose value may be a list of points
+  // (`mayBeListOfPointsJoinOperand`) is not wrapped, and the signature, which
+  // admits only collections, would refuse it: it is kept as it is, and the
+  // evaluation reads its value.
+  const args = validateJoinOperands(ce, ops);
   // An invalid operand is kept in place: it is an error operand (a failed
   // validation, a failed computation), or a collection literal that keeps a
   // failed cell (`docs/ERROR-MODEL.md` §3). The splice of a same-head
@@ -28216,6 +28287,32 @@ function canonicalJoin(
   const view = ce._fn(head, joined);
   chargeJoinView(ce, view);
   return view;
+}
+
+/**
+ * The operands `ops` of a `Join` or a `ListJoin`, validated against
+ * `JOIN_SIGNATURE`, except each operand that `mayBeListOfPointsJoinOperand`
+ * accepts: it keeps its position and is not validated. The signature is a
+ * sequence of one parameter type, so the validation of the other operands
+ * does not depend on their positions.
+ */
+function validateJoinOperands(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  const kept = ops.map(
+    (op) =>
+      op.isValid &&
+      isTupleOrTupleUnionShapedType(op.type.type) &&
+      mayBeListOfPointsJoinOperand(op)
+  );
+  const checked = ops.filter((_, i) => !kept[i]);
+  const validated =
+    validateArguments(ce, checked, JOIN_SIGNATURE, false, false, () => true) ??
+    checked;
+  if (!kept.includes(true)) return validated;
+  let next = 0;
+  return ops.map((op, i) => (kept[i] ? op : validated[next++]));
 }
 
 /**
