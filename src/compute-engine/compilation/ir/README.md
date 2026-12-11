@@ -4377,27 +4377,30 @@ tuple, the discharges of `absent()`.
 - **User functions.** A function whose result type is not a scalar (a named
   tuple type, `list<real | string>`) returns the record of its body; a body that
   is not a record declines as before ("the result of f is not a scalar"), and a
-  result type with field names requires a record of those names. A parameter of
-  no stated type, of type `any` or of a nominal tuple type holds the type of a
-  record argument (`held()` of `lower-functions.ts`; CE-1652, step 3), and one
-  of no stated type or `any` also the type of a string (JavaScript only) or a
-  colour, and one of type `any` the lane of a boolean (JavaScript only;
-  CE-1969): the parameter has the IR type of the argument, with its fields, and
-  the lane key (`laneKey()`) holds that type (`typeToString()`: the nominal
-  type, the field names, and the IR type and the tuple mark of each field), so
-  two calls of records of one IR type call one function and two calls of records
-  of two types two. A flat list of numbers at a parameter of type `any` whose
-  static type proves more than its lane (`[5, 4]`, `list<finite_integer>`; or
-  the field of a dictionary literal that holds it) is held too: its IR type
-  carries that type (`IRType.proven`), the lane key holds it, and
-  `x is list<real>` and a field declared `list<real> | nothing` read it
-  (CE-1923). So is a point (a `Tuple` literal of numbers, tuple mark 0) whose
-  static type proves a tuple of numbers of its length (`(t, 1)`,
-  `tuple<real, integer>`): `b is tuple<real, real>` reads it (CE-1968), and a
-  point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the point
-  parameter of `define()`, where the test declines. So is a record of no names
-  made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
-  proves a tuple of that structure:
+  result type with field names requires a record of those names. A declared
+  result that settles no IR type and is not nominal (`-> tuple`,
+  `-> collection`) is replaced by the static type of the body when that type is
+  narrower (`bodyResult()`; CE-2716): `-> tuple` over the body `(t, 2 * t)` is
+  the point `tuple<real, real>`. A parameter of no stated type, of type `any` or
+  of a nominal tuple type holds the type of a record argument (`held()` of
+  `lower-functions.ts`; CE-1652, step 3), and one of no stated type or `any`
+  also the type of a string (JavaScript only) or a colour, and one of type `any`
+  the lane of a boolean (JavaScript only; CE-1969): the parameter has the IR
+  type of the argument, with its fields, and the lane key (`laneKey()`) holds
+  that type (`typeToString()`: the nominal type, the field names, and the IR
+  type and the tuple mark of each field), so two calls of records of one IR type
+  call one function and two calls of records of two types two. A flat list of
+  numbers at a parameter of type `any` whose static type proves more than its
+  lane (`[5, 4]`, `list<finite_integer>`; or the field of a dictionary literal
+  that holds it) is held too: its IR type carries that type (`IRType.proven`),
+  the lane key holds it, and `x is list<real>` and a field declared
+  `list<real> | nothing` read it (CE-1923). So is a point (a `Tuple` literal of
+  numbers, tuple mark 0) whose static type proves a tuple of numbers of its
+  length (`(t, 1)`, `tuple<real, integer>`): `b is tuple<real, real>` reads it
+  (CE-1968), and a point whose static type does not prove it
+  (`(t, sqrt(t - 5))`) keeps the point parameter of `define()`, where the test
+  declines. So is a record of no names made of numbers and points (the box
+  `((0, 0), (t, 1))`) whose static type proves a tuple of that structure:
   `b is tuple<tuple<real, real>, tuple<real, real>>` and `b is list` read it
   (`pointsOf()`; CE-2044), also where the record has the head `Tuple`, in code
   that gives a value to a function of the host (CE-2098). Such a parameter's

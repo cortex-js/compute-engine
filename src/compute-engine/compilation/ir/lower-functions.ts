@@ -569,6 +569,53 @@ function openList(t: Type): { length?: number; point?: number } | undefined {
   return { length: d[0] > 0 ? d[0] : undefined, point };
 }
 
+/** The result type of the function literal `literal` of the declared
+ *  result `r`: the static type of its body when that type is narrower than
+ *  `r` and `r` settles no IR type (`-> tuple` over a body of type
+ *  `tuple<real, real, real>`, `-> collection` over a body of type
+ *  `list<real>`), as with no declared result (CE-2716).
+ *  Otherwise `r`: a declared result that settles an IR type (`-> real`,
+ *  `-> list<real>`) keeps its lane, and a nominal type (`-> Point`) keeps
+ *  its name. */
+function bodyResult(
+  literal: Fn,
+  r: Type | undefined,
+  wide: 'real' | 'complex'
+): Type | undefined {
+  if (r === undefined || !settlesNoResultType(r, wide)) return r;
+  const body = literal.ops[0];
+  const last = isFunction(body, 'Block') ? body.ops.at(-1) : body;
+  if (!isFunction(last, 'Typed')) return r;
+  const s = last.ops[0].type.type;
+  return !isUntyped(s) && isSubtype(s, r) && !isSubtype(r, s) ? s : r;
+}
+
+/** The declared result `r` settles no IR type, and the body does not decide
+ *  it either (the `record` case of `signatureTypes()`): not a scalar, not a
+ *  list or a tuple of numbers, not an open type, and not a nominal type. */
+function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
+  if (typeof r === 'object' && r.kind === 'reference' && !r.alias) return false;
+  if (
+    r === 'nothing' ||
+    r === 'color' ||
+    r === 'number' ||
+    r === 'any' ||
+    r === 'value' ||
+    loose(r) ||
+    isScalarSum(r)
+  )
+    return false;
+  return (
+    tupleOrInputType(r) === undefined &&
+    inputType(r, 'real', true) === undefined &&
+    tupleAxis(r) === undefined &&
+    pointLength(r) === undefined &&
+    openList(r) === undefined &&
+    rowsElementLane(r, wide) === undefined &&
+    rowsElement(r) === undefined
+  );
+}
+
 /** The parameter names of a function literal, and its signature's types.
  *  `wide` is `cx.wide`: in `'real'` (`mode: 'strict'`), a result written
  *  `unknown` that the engine refined to a complex scalar is open.
@@ -760,11 +807,15 @@ function signatureTypes(
     isFunction(literal.ops[0], 'Typed') ||
     (isFunction(literal.ops[0], 'Block') &&
       isFunction(literal.ops[0].ops.at(-1), 'Typed'));
-  const r = implementation
-    ? typedBody && typeof own === 'object' && own.kind === 'signature'
-      ? present(own.result)
-      : undefined
-    : signature?.result && present(signature.result);
+  const r = bodyResult(
+    literal,
+    implementation
+      ? typedBody && typeof own === 'object' && own.kind === 'signature'
+        ? present(own.result)
+        : undefined
+      : signature?.result && present(signature.result),
+    wide
+  );
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no

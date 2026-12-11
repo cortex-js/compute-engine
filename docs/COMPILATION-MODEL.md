@@ -3489,6 +3489,14 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
 
+A declared result type that states no element types (`-> tuple`,
+`-> collection`) gives the compiled function no shape. When the static type of
+the body is narrower, the compiled function has the type of the body, as with
+no declared result: `function f(t: real) -> tuple { (t, 2 * t) }` returns a
+point of two reals. A declared result that states a numeric type (`-> real`,
+`-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
+its type.
+
 ### A string at a collection parameter
 
 A string is a collection of its characters, so a parameter that the body

@@ -1,3 +1,16 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **A function whose result is declared `tuple` or another type with no
+  element types now compiles with the type of its body.** With
+  `function f(t: real) -> tuple { (t, 2 * t, 3 * t) }`, a compiled function
+  that calls `f` and reads its three components fell back to the interpreter
+  ("the result of `f` is not a scalar (`tuple`)"); it now compiles, as it did
+  with `-> tuple<real, real, real>` or with no declared result. A declared
+  result that states a numeric type (`-> real`, `-> list<real>`) still sets
+  the type of the compiled result.
+
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes
