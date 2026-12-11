@@ -459,6 +459,7 @@ describe('Collection Type Parser', () => {
     // the round trip.
     for (const s of [
       'record{`直径`: string, x: integer}',
+      'record{`true`: integer, `NaN`: real, `oo`: string}',
       'object{`my field`: integer}',
       'tuple<`my x`: integer>',
     ]) {

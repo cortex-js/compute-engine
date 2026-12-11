@@ -49,29 +49,6 @@ import {
   releaseKeptEagerSourceValues,
 } from './eager-source-values.js';
 
-/** Keys a `record{…}` type can carry unescaped: what the type lexer reads back
- * as an `IDENTIFIER` (`lexer.ts`), minus the words it lexes as keywords.
- *
- * The list must track the keyword table in `lexer.ts` exactly. It is the
- * CAPITALIZED `NaN`, `Indeterminate` and `Infinity` that are keywords,
- * together with `oo`; the lowercase `nan` and `infinity` name the two numeric
- * primitive types and lex
- * as ordinary identifiers, so they are legal keys like `real` and `number`. A
- * key wrongly listed here only costs precision (the type falls back to
- * `dictionary<T>`, a supertype), but a keyword wrongly MISSING produces a
- * record type that cannot be read back. */
-const TYPE_KEYWORD_KEYS = new Set([
-  'true',
-  'false',
-  'NaN',
-  'Indeterminate',
-  'Infinity',
-  'oo',
-]);
-export function isRecordKey(key: string): boolean {
-  return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) && !TYPE_KEYWORD_KEYS.has(key);
-}
-
 /** The type a dictionary CELL contributes to the synthesized (stored)
  * record/dictionary type. A number literal contributes its tier, read off
  * its value (`numberLiteralTierType`) — its value type, singleton range,
@@ -411,14 +388,14 @@ export class BoxedDictionary
     // A dictionary literal always knows its keys, so synthesize the narrower
     // `record{k: T, …}` — the shape a `record`-bodied type can accept. It is a
     // subtype of the `dictionary<T>` this used to report, so any consumer
-    // expecting `dictionary<T>` still matches. Fall back to `dictionary<T>`
-    // when a key is not a bare identifier: `typeToString` does not backtick-
-    // escape record keys, so such a record type would not round-trip.
-    if (keys.length > 0 && keys.every(isRecordKey)) {
-      // Prototype-free for the same reason as `_keyValues`: `isRecordKey`
-      // admits `__proto__` and `toString` (both match its identifier
-      // pattern), and an ordinary object would drop the first and inherit a
-      // bogus type for the second.
+    // expecting `dictionary<T>` still matches. Any string is a record key:
+    // `typeToString` backticks a key that is not a plain name
+    // (`` record{`first-name`: integer} ``), and the type parser reads it
+    // back.
+    if (keys.length > 0) {
+      // Prototype-free for the same reason as `_keyValues`: a key can be
+      // `__proto__` or `toString`, and an ordinary object would drop the
+      // first and inherit a bogus type for the second.
       const elements: Record<string, Type> = Object.create(null);
       // The synthesized record is a STORED type (memoized on `_type`), so a
       // literal cell projects to its tier — `{x: 1}` types

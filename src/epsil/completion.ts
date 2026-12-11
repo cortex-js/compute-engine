@@ -9,7 +9,6 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
-import { isValidSymbol } from '../math-json/symbols.js';
 import type {
   EffectSet,
   FunctionSignature,
@@ -5131,14 +5130,12 @@ function valuesOfType(context: Context, type: Type, depth: number): string[] {
   }
   if (type.kind === 'record') {
     // A key that needs backticks is written as a string, as the serializer
-    // writes it (`{"while" -> 0}`). A key that is not a valid symbol name
-    // has no spelling that gives a record: `` {`first-name` -> 0} `` does not
-    // parse, and `{"first-name" -> 0}` is a `dictionary<integer>`.
+    // writes it (`{"while" -> 0}`, `{"first-name" -> 0}`). The empty key has
+    // no spelling: a dictionary refuses it.
     const fields = Object.entries(type.elements).map(([key, t]) => {
       const value = valuesOfType(context, t, depth + 1)[0];
-      if (value === undefined) return undefined;
+      if (value === undefined || key === '') return undefined;
       if (escapeSymbol(key) === key) return `${key} -> ${value}`;
-      if (!isValidSymbol(key)) return undefined;
       return `${serializeEpsil({ str: key })} -> ${value}`;
     });
     return fields.every((f) => f !== undefined)

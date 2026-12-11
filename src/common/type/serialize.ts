@@ -312,9 +312,9 @@ export function typeToString(type: Type, precedence = 0): string {
 
     case 'record':
       // Serialize record types. A key that is not a plain identifier is
-      // wrapped in backticks by `symbolName()`: the type lexer reads only
-      // `[a-zA-Z_][a-zA-Z0-9_]*` bare, so an unquoted exotic key would not
-      // parse back.
+      // wrapped in backticks by `fieldName()`: the type lexer reads only
+      // `[a-zA-Z_][a-zA-Z0-9_]*` bare, and reads `true` or `NaN` as a value
+      // token, so such a key unquoted would not parse back.
       // An optional field is written with a `?` after its type
       // (`b: string?`), the marker of an optional function argument. The
       // parser reads the field type with `parseUnionType()` before it looks
@@ -324,8 +324,8 @@ export function typeToString(type: Type, precedence = 0): string {
       const elements = Object.entries(type.elements)
         .map(([key, value]) =>
           isOptionalField(type, key)
-            ? `${symbolName(key)}: ${typeToString(value, ARGUMENT_MODIFIER_PRECEDENCE)}?`
-            : `${symbolName(key)}: ${typeToString(value)}`
+            ? `${fieldName(key)}: ${typeToString(value, ARGUMENT_MODIFIER_PRECEDENCE)}?`
+            : `${fieldName(key)}: ${typeToString(value)}`
         )
         .join(', ');
       result = `record{${elements}}`;
@@ -475,13 +475,16 @@ function namedElement(el: NamedElement, precedence = 0): string {
   // so `tuple<my x: integer>` would not parse back.
   // A label that the lexer reads as a keyword or a value token (`true`,
   // `NaN`) is backticked too: it would not parse back as a name.
-  if (el.name) {
-    const name = KEYWORD_NAMES.has(el.name)
-      ? `\`${el.name}\``
-      : symbolName(el.name);
-    return `${name}: ${typeToString(el.type, precedence)}`;
-  }
+  if (el.name)
+    return `${fieldName(el.name)}: ${typeToString(el.type, precedence)}`;
   return typeToString(el.type, precedence);
+}
+
+/** A record key or an element label, backticked when the type lexer would
+ * not read it back as a name: a name that is not a plain identifier, or one
+ * that the lexer reads as a keyword or a value token (`true`, `NaN`). */
+function fieldName(name: string): string {
+  return KEYWORD_NAMES.has(name) ? `\`${name}\`` : symbolName(name);
 }
 
 /** The names that the type lexer reads as a keyword or a value token, not

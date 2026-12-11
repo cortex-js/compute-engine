@@ -29,6 +29,13 @@
 
 ### Behavior Changes
 
+- **The type of a dictionary literal is the record of its keys for every
+  key.** A key that is not a plain name, or that the type syntax reads as a
+  value, gave `dictionary<T>`: `ce.box({ dict: { 'a b': 1 } }).type` was
+  `dictionary<integer>`, and is now ``record{`a b`: integer}``. The record
+  type is a subtype of `dictionary<T>`, so a value that matched
+  `dictionary<integer>` still matches it. `typeToString` writes a record key
+  `true`, `false`, `NaN`, `Infinity`, `oo` or `Indeterminate` in backticks.
 - **In Epsil, a `const` with no value is an error.** No assignment can give
   a constant a value, so `const c` could never be read: `epsil check`
   accepted `const c` and `const c: integer`, and a read of `c` was a
@@ -135,6 +142,15 @@
   protocol, such as `map(g => g |> tint(2))`. In MathJSON, the function
   `x ↦ Hold(1 + 2)` given to `Map` now gives `Hold(1 + 2)` for each
   element, as its direct application does, and no longer `Hold(3)`.
+- **A record whose field name is not a plain name can be given a literal
+  value** (CE-1528). In Epsil,
+  ``let a: record{`first-name`: integer} = {"first-name" -> 0}`` was refused
+  with `incompatible-type`, because the type of `{"first-name" -> 0}` was
+  `dictionary<integer>`. The type of a dictionary literal is now the record
+  of its keys for every key, ``record{`first-name`: integer}``, and the
+  declaration is accepted. A record key that the type lexer reads as a
+  value, such as `true` or `NaN`, is now written in backticks
+  (``record{`true`: integer}``), so the type parses back.
 - **`PseudoInverse` of a matrix that is not of full rank has a value**
   (CE-1388). `PseudoInverse([[1, 2], [2, 4]])` stayed unevaluated, also
   under `N()`, and now gives `[[1/25, 2/25], [2/25, 4/25]]`. The rank is

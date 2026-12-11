@@ -3692,23 +3692,23 @@ describe('DICTIONARY LITERAL TYPE SYNTHESIS', () => {
     expect(t.matches('record{x: number, y: number}')).toBe(true);
   });
 
-  test('a non-identifier key falls back to `dictionary<T>`', () => {
-    // `typeToString` does not backtick-escape record keys, so a record type
-    // built from such a key would not round-trip through `parseType`.
+  test('a key that is not a plain name is a backticked record key', () => {
     const ce = new ComputeEngine();
     expect(ce.box({ dict: { 'a b': 1 } }).type.toString()).toBe(
-      'dictionary<integer>'
+      'record{`a b`: integer}'
     );
     // A word the type lexer reads as a keyword, not an identifier.
     expect(ce.box({ dict: { true: 1 } }).type.toString()).toBe(
-      'dictionary<integer>'
+      'record{`true`: integer}'
     );
   });
 
   test('every synthesized record type round-trips through parseType', () => {
     const ce = new ComputeEngine();
-    const s = ce.box({ dict: { x: 1, y: 2 } }).type.toString();
-    expect(ce.type(s).toString()).toBe(s);
+    for (const dict of [{ x: 1, y: 2 }, { 'a b': 1, true: 2, 'a-b': 3 }]) {
+      const s = ce.box({ dict }).type.toString();
+      expect(ce.type(s).toString()).toBe(s);
+    }
   });
 
   test('an empty dictionary keeps its `dictionary<never>` typing', () => {

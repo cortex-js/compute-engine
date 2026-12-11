@@ -511,8 +511,16 @@ describe('EPSIL COMPLETION: SPELLING', () => {
         source.replace('▮', '{"while" -> 0, y -> 0}')
       ).diagnostics
     ).toEqual([]);
-    // `{"first-name" -> 0}` is a dictionary, not a record: no likely value
-    expect(values('let a: record{`first-name`: integer} = ▮')).toEqual([]);
+    const hyphen = 'let a: record{`first-name`: integer} = ▮';
+    expect(values(hyphen)).toEqual(['{"first-name" -> 0}']);
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        hyphen.replace('▮', '{"first-name" -> 0}')
+      ).diagnostics
+    ).toEqual([]);
+    // A dictionary refuses the empty key: no likely value
+    expect(values('let a: record{``: integer} = ▮')).toEqual([]);
   });
 
   test('the likely values of the spelling tests parse', () => {

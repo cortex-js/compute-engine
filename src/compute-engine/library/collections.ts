@@ -388,7 +388,6 @@ import {
 } from '../boxed-expression/type-guards.js';
 import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
-import { isRecordKey } from '../boxed-expression/boxed-dictionary.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
 import { recordObjectRead } from '../boxed-expression/object-deps.js';
 import { widenLocalType } from '../boxed-expression/boxed-value-definition.js';
@@ -24874,8 +24873,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
  *   fields, or `V` when the type of `x` is `dictionary<V>`.
  * - A run `List((k, v), …)` of literal pairs has one field per pair, typed
  *   as the cell of a dictionary literal (`storedCellType` in
- *   `boxed-dictionary.ts`). A key that a record type cannot hold
- *   (`isRecordKey`) leaves the fields unknown.
+ *   `boxed-dictionary.ts`). A key that is not a string literal leaves the
+ *   fields unknown.
  *
  * A merge with a spread of a value of a declared record type, whose
  * segments all have known fields, gets the record type. A later field
@@ -24923,7 +24922,7 @@ function mergedDictionaryType(
           vs?.kind === 'number' ? vs.tier : widenValueTypes(value.type);
         values.push(valueType);
         const ks = key.structureOf?.();
-        if (ks?.kind !== 'string' || !isRecordKey(ks.text)) {
+        if (ks?.kind !== 'string') {
           fieldsKnown = false;
           continue;
         }
