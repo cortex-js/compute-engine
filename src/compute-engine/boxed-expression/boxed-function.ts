@@ -17172,7 +17172,7 @@ function numberOrTupleArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
  *   `numberOrTupleArms`. With `y: number | tuple<real, real>`, the cells of
  *   `[y, y]` have the arms `number` and `tuple<real, real>`.
  * - Another union with a tuple arm and no arm that is an indexed
- *   collection other than a tuple or a string (`string | tuple<real,
+ *   collection other than a string (`string | tuple<real,
  *   real>`, `missing | tuple<real, real>`): `'open'`, and the caller
  *   answers `any`. The broadcast does not descend into a tuple or a
  *   string.
@@ -17203,7 +17203,6 @@ function mappedCellTupleArms(
     flat.some((arm) => isTupleArgumentType(arm)) &&
     !flat.some(
       (arm) =>
-        !isTupleArgumentType(arm) &&
         !isSubtype(arm, 'string') &&
         isSubtype(arm, INDEXED_COLLECTION_SHAPE_TYPE)
     )
@@ -20644,8 +20643,7 @@ export function declaredScalarTupleType(
     (t, i) =>
       mapsListAt(i) &&
       !(isScalarParam(i) && hasTuple(t)) &&
-      isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE) &&
-      !isTupleShapedType(resolve(t))
+      isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE)
   );
   if (lists.length === 0) return result;
   return tuplesBesideListsType(shapes, lists, result) ?? 'any';
@@ -21256,7 +21254,7 @@ function pointListOperandOfDescriptor(d: OperandDescriptor): PointListOperand {
  * Whether the map enters operand `x` at slot `i` of `plan`, read from the
  * type of the operand alone: the slot maps, `x` is not a tuple, and its type
  * says that the map enters it. At a scalar slot, that is a type that is surely a
- * list (not a tuple, not a string). At a point slot, that is a list of
+ * list (not a string; a tuple is not a list). At a point slot, that is a list of
  * points or a tensor of points.
  */
 function mapsAsPointListByType(
@@ -21269,13 +21267,11 @@ function mapsAsPointListByType(
   if (x.tuple) return false;
   const t = x.type;
   // A scalar slot maps any list. The type alone
-  // must say that the operand is surely a list: not a tuple and not a
-  // string. A string is not mapped.
+  // must say that the operand is surely a list (a tuple is not one), and
+  // not a string. A string is not mapped.
   if (!isPointParameterType(slot.elements))
     return (
-      !isSubtype(t, 'string') &&
-      isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
-      !isTupleShapedType(t)
+      !isSubtype(t, 'string') && isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)
     );
   return (
     isPointListArgumentType(t, slot.elements) ||
@@ -21671,9 +21667,7 @@ function operandMapShapeOrCut(
       'tensor',
     ]);
   const surelyList =
-    isSubtype(r, INDEXED_COLLECTION_SHAPE_TYPE) &&
-    !isTupleShapedType(r) &&
-    !isSubtype(r, 'string');
+    isSubtype(r, INDEXED_COLLECTION_SHAPE_TYPE) && !isSubtype(r, 'string');
   if (!surelyList)
     return depth > 0 && !cannotHoldAList(r)
       ? mapShapeUnion(['cell', 'list'])
@@ -21696,8 +21690,8 @@ function operandMapShapeOrCut(
 /**
  * Whether every value of `t` is a list (not a tuple, not a string), read
  * arm by arm. A union is surely a list only when each of its arms is: the
- * declaration `type B = list<B> | tuple<number, number>` is a subtype of
- * `indexed_collection`, but its point arm is one cell of the map. An arm
+ * declaration `type B = list<B> | tuple<number, number>` has a point arm,
+ * which is one cell of the map. An arm
  * that is a reference is unfolded under the descent guard `seen`, so that
  * an alias of a union of tuples (`type C = tuple<integer, real> |
  * tuple<real, integer>`, in `type B = list<B> | C`) is read too. An arm
@@ -21712,11 +21706,7 @@ function isSurelyListType(t: Type, seen: AliasDescent): boolean {
   }
   if (typeof t === 'object' && t.kind === 'union')
     return t.types.every((x) => isSurelyListType(x, seen));
-  return (
-    isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
-    !isTupleShapedType(t) &&
-    !isSubtype(t, 'string')
-  );
+  return isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) && !isSubtype(t, 'string');
 }
 
 /** The shape `s` cut after its first list level: the shape of a map that
@@ -21892,8 +21882,7 @@ function someMappableCollection(
 ): boolean {
   return ops.some(
     (x, i) =>
-      plan.at(i).mappable &&
-      ((isCollection(x) && !isTuple(x)) || mapsTupleAt(plan, i, x))
+      plan.at(i).mappable && (isCollection(x) || mapsTupleAt(plan, i, x))
   );
 }
 

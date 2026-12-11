@@ -952,14 +952,10 @@ export function withThreadedAbsence(t: Type): Type {
   return widen('missing', t);
 }
 
-/** Whether `t` is a collection that is not a tuple and not a string: an
- * operand beside which an absent scalar broadcasts cell by cell. */
+/** Whether `t` is a collection that is not a string: an operand beside
+ * which an absent scalar broadcasts cell by cell. */
 function isCellCollectionType(t: Type): boolean {
-  return (
-    isSubtype(t, COLLECTION_SHAPE_TYPE) &&
-    !isSubtype(t, 'string') &&
-    !isTupleShapedType(t)
-  );
+  return isSubtype(t, COLLECTION_SHAPE_TYPE) && !isSubtype(t, 'string');
 }
 
 /**

@@ -927,6 +927,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   declines ("Chunk of a list of other than numbers or booleans"); the
   interpreter gives the rows of points. Of a list of complex numbers or of
   colours it declines too (crafted).
+- `plausible?` — `javascript`, `x: real`: `ListFrom` of a tuple,
+  `Reverse(ListFrom((x, 2)))`, declines ("`ListFrom` of other than one
+  list"); the interpreter gives `[2, 3]` at `x = 3`. `Sum` and `Max` of
+  `ListFrom((x, 2))` decline the same way. `Length((x, 2))` compiles.
 - `plausible?` — `javascript`, a prepared Document revision with the row
   `g = Q + 1` or the function row `f(x) = x + Q`, and no declaration of `Q`:
   the interpreter fallback of a declined compilation substitutes a run
@@ -3072,7 +3076,7 @@ value (decided by the user, 2026-10-18):
   that the types state (`[1, 2, 3] + [1, 2]`) decline, and so does a
   conditional whose undecided arms are a number and a list
   (`unsettled-shape`).
-- A collection value (a list, a range, a tuple, a point) is an array of these
+- A collection value (a list, a range) or a tuple (a point) is an array of these
   values, nested as the collection is. Each element is wrapped in the same
   way: `[x, 3]` over `x = [−1, 1]` gives
   `[{ kind: 'interval', value: { lo: −1, hi: 1 } }, { kind: 'interval', value: { lo: 3, hi: 3 } }]`.
@@ -3973,8 +3977,8 @@ In such a function these decline:
 
 A function whose one parameter is a rest parameter
 (`function draw(...args) -> nothing { figureDraw(listFrom(args)) }`)
-compiles on JavaScript (CE-1652): `args` is the `Tuple` of the arguments of
-each call, whose number and types are known there, and the function is
+compiles on JavaScript (CE-1652): `args` is the `List` of the arguments of
+each call, as in the interpreter, whose number and types are known there, and the function is
 compiled once for each list of argument types. `listFrom(args)`,
 `length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
 constant `k` read it; another reader
@@ -4447,6 +4451,16 @@ Compiled broadcasting preserves the interpreter's strict lifted regime.
 Compiled pairing preserves shortest-input semantics. `PointList`, elementwise
 selection, Map lowering/fusion, exact-map proof, and collection callbacks must
 retain evaluation-once and effect ordering.
+
+A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
+code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
+`Last` and the member reads read a component, an element-wise function maps
+over the components (`Sin((x, 2))`), and `Length((x, 2))` is `2`. The
+reductions (`Sum`, `Product`, `Max`, `Min`, `Mean`, …) and the list heads
+that read a source (`Reverse`, `Sort`, `Take`, `Count`, …) decline a tuple
+operand ("a tuple where a list is read", or a sub-expression of the static
+type `error`): the interpreter's value is an `incompatible-type` error. The
+arguments of a rest parameter are a `List` ("Functions of the host").
 
 A `PointList` with list components compiles on the JavaScript target to a
 map over the shortest component, scalar components repeated in each point.

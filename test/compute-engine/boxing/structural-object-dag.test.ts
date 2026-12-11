@@ -19,7 +19,9 @@
  *
  * The fixture is the same balanced tower `Max(e, e)` that suite uses — `Max`
  * because its type stays the flat `number` where a tuple tower's type nests
- * once per level — over a leaf `(o, y)` holding the object.
+ * once per level — over a leaf `[o, y]` holding the object. The leaf is a
+ * list, not a tuple: `Max` refuses a tuple, which is a value and not a
+ * collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression, ObjectInterface } from '../../../src/compute-engine';
@@ -48,7 +50,7 @@ function sharedTower(depth: number, leaf: Expression): Expression {
 
 /** A tower over a leaf that holds a mutable object. */
 function objectTower(depth: number, o: Expression): Expression {
-  return sharedTower(depth, ce.function('Tuple', [o, ce.symbol('y')]));
+  return sharedTower(depth, ce.function('List', [o, ce.symbol('y')]));
 }
 
 /** Both operands of every `Max` level are ONE node, all the way down. */
@@ -74,21 +76,21 @@ describe('the structural form of an object-holding shared tree', () => {
     expect(s.operator).toBe('Max');
     // The rebuild reproduces the tree, object included.
     expect(s.toString()).toBe(
-      'max(max(max((Probe(n: 1), y), (Probe(n: 1), y)), max((Probe(n: 1), y), (Probe(n: 1), y))), max(max((Probe(n: 1), y), (Probe(n: 1), y)), max((Probe(n: 1), y), (Probe(n: 1), y))))'
+      'max(max(max([Probe(n: 1),y], [Probe(n: 1),y]), max([Probe(n: 1),y], [Probe(n: 1),y])), max(max([Probe(n: 1),y], [Probe(n: 1),y]), max([Probe(n: 1),y], [Probe(n: 1),y])))'
     );
     // The two mentions of a shared operand resolve to the SAME rebuilt node,
     // and the object itself is carried by reference rather than copied.
     assertShared(s, 3);
     let leaf: Expression = s;
     while (isFunction(leaf, 'Max')) leaf = leaf.ops[0];
-    expect(isFunction(leaf, 'Tuple')).toBe(true);
+    expect(isFunction(leaf, 'List')).toBe(true);
     expect((leaf as Expression).op1).toBe(o);
   });
 
   test('costs one rebuild per distinct node, not one per path', () => {
     // Unmemoized, a depth-`d` tower costs `2 ** d` rebuilds — at depth 30 the
     // read does not finish at all. The law pinned here is exact: `d` `Max`
-    // nodes plus the one `Tuple` leaf (the object is a leaf whose structural
+    // nodes plus the one `List` leaf (the object is a leaf whose structural
     // form is itself, and costs no rebuild).
     const o = probe(1);
     for (const depth of [4, 8, 16, 30]) {

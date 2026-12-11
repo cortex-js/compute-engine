@@ -46,6 +46,13 @@ statement.
   signatures with effect labels, numeric subtypes. Subtyping is lattice-based;
   `collection`/`indexed_collection` membership is conformance-by-handlers
   (engine-internal, closed to user types).
+- **A tuple is a value, not a collection** (CE-1983,
+  `docs/plans/2026-11-29-tuple-as-value.md`): `tuple<…>` is a subtype of
+  `value`, beside `object`, and of no type under `collection`. `First`,
+  `Second`, `Third` and `Last` take `indexed_collection | tuple`, and `At`
+  and the member reads accept a tuple; the collection operators refuse a bare
+  tuple, and `ListFrom` converts one. `dictionary` and `record` stay
+  collections.
 - **Nominal types** (`type point = …`) with minted constructors, opacity,
   `.` field access, `match` constructor patterns, smart-constructor
   functions (nominal-types design, D1–D10).

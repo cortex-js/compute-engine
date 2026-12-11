@@ -50,7 +50,7 @@ function isFixedUnknownSymbol(x: Expression): boolean {
  */
 export function mayBeTensorProductOperand(x: Expression): boolean {
   const facts = x.type.facts;
-  if (facts.collection === false || facts.tupleShaped) return false;
+  if (facts.collection === false) return false;
   return !(isSymbol(x) && x.type.type === 'unknown') || isFixedUnknownSymbol(x);
 }
 

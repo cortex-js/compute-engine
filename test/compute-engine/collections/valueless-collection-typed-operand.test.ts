@@ -1325,6 +1325,104 @@ describe('a big op over a union with a non-broadcast enumerable branch', () => {
     }
   });
 
+  // `Max((1, 2))` was valid and typed `number`, and `GCD((4, 6))` stayed
+  // unevaluated: a tuple operand with a literal or declared type is refused
+  // at boxing, as `Sum` refuses it (item 7 of
+  // `docs/plans/2026-11-29-tuple-as-value.md`).
+  it('refuses a bare tuple in Max, Min, GCD and LCM at boxing', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', 'tuple<number, number>');
+    for (const operator of ['Max', 'Min', 'GCD', 'LCM'])
+      for (const operand of [['Tuple', 4, 6], 'w']) {
+        const e = ce.box([operator, operand] as never);
+        expect(e.isValid).toBe(false);
+        expect(e.type.toString()).toBe('error');
+        expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+        expect((await e.evaluateAsync()).toString()).toMatch(
+          /incompatible-type/
+        );
+      }
+    // A tuple beside other operands is refused too.
+    expect(ce.box(['GCD', ['Tuple', 4, 6], 8]).isValid).toBe(false);
+    // A spread tuple supplies the operands.
+    expect(ce.box(['GCD', ['Spread', ['Tuple', 8, 10]]]).evaluate().re).toBe(2);
+    expect(ce.box(['LCM', ['Spread', ['Tuple', 4, 6]]]).evaluate().re).toBe(12);
+    expect(ce.box(['Max', ['Spread', ['Tuple', 8, 10]]]).evaluate().re).toBe(
+      10
+    );
+  });
+
+  // A transparent alias of a tuple type, and a union whose every arm is a
+  // tuple, are tuple types; a union with a scalar arm is not refused.
+  it('refuses a tuple through an alias or a union of tuples', () => {
+    const ce = new ComputeEngine();
+    ce.declareType('Point', 'tuple<real, real>', { alias: true });
+    ce.declare('w', 'Point');
+    ce.declare('u', 'tuple<real, real> | tuple<real, real, real>');
+    ce.declare('v', 'tuple<real, real> | real');
+    for (const operator of ['Max', 'Min', 'GCD', 'LCM', 'Sum', 'Product']) {
+      expect(ce.box([operator, 'w']).isValid).toBe(false);
+      expect(ce.box([operator, 'u']).isValid).toBe(false);
+      expect(ce.box([operator, 'v']).isValid).toBe(true);
+    }
+  });
+
+  // Only a call of the library `Tuple` is a tuple literal.
+  it('reads a user operator named Tuple by its type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Tuple', {
+      signature: '() -> integer',
+      evaluate: () => ce.number(6),
+    });
+    const e = ce.box(['Max', ['Tuple'], 2]);
+    expect(e.isValid).toBe(true);
+    expect(e.evaluate().toString()).toBe('6');
+  });
+
+  // The `canonical` handler of these operators keeps the canonical form of
+  // a call with no tuple operand: a free operand is not narrowed, a
+  // `Missing` operand is refused in strict mode only, and a sequence is
+  // spliced, as before the handler.
+  it('keeps the canonical form of a call with no tuple operand', () => {
+    for (const strict of [true, false]) {
+      const ce = new ComputeEngine();
+      ce.strict = strict;
+      for (const operator of ['Max', 'Min', 'GCD', 'LCM']) {
+        const e = ce.box([operator, 'x', 1]);
+        expect(e.json).toEqual([operator, 'x', 1]);
+        expect(e.isValid).toBe(true);
+        expect(e.type.toString()).toBe('number');
+        expect(ce.box('x').type.toString()).toBe('unknown');
+        expect(ce.box([operator, ['Missing'], 2]).isValid).toBe(!strict);
+        expect(ce.box([operator, ['Sequence', 3, 4], 2]).json).toEqual([
+          operator,
+          3,
+          4,
+          2,
+        ]);
+      }
+    }
+  });
+
+  // The type of `p` is inferred from its value: the refusal waits for the
+  // evaluation, and the list assigned later is reduced.
+  it('refuses a tuple held by an inferred symbol in Max and GCD only while it holds one', () => {
+    for (const [operator, value] of [
+      ['Max', '6'],
+      ['Min', '4'],
+      ['GCD', '2'],
+      ['LCM', '12'],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.assign('p', ce.box(['Tuple', 4, 6]));
+      const e = ce.box([operator, 'p']);
+      expect(e.isValid).toBe(true);
+      expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+      ce.assign('p', ce.box(['List', 4, 6]));
+      expect(e.evaluate().toString()).toBe(value);
+    }
+  });
+
   it('declines a string branch, which enumerates as characters', () => {
     const ce = new ComputeEngine();
     ce.declare('t', 'number | string');

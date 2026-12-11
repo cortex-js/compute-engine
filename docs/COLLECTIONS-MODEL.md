@@ -471,10 +471,15 @@ evaluated once in operand order.
 A tuple is one value in a collection operation. `Join` appends a tuple operand
 as one element, as `Append` does: `Join([1, 2], (3, 4))` is `[1, 2, (3, 4)]`,
 and `Join((1, 2), (3, 4))` is `[(1, 2), (3, 4)]`. The rule reads the static
-type, so a symbol typed as a tuple is appended whole too. `Map` over a tuple
-source gives an ordered list, in value and in type, for every form of the
-callback: with `f` assigned `x ↦ 2x`, `Map(f, (1, 2, 1))` is `[2, 4, 2]` of type `list<…>`, not a tuple and
-not a set without the repeated element (user decision 2026-09-14).
+type, so a symbol typed as a tuple is appended whole too. A tuple is a
+value, not a collection (`docs/TYPE-SYSTEM.md`): `Map`, `Filter`, `Reduce`,
+`Sum`, `Max`, `Sort`, `Take`, `Element` and the other collection operators
+refuse a bare tuple with `incompatible-type`, as they refuse a number, and
+`ListFrom` is the conversion: with `f` assigned `x ↦ 2x`, `Map(f, (1, 2, 1))`
+is an error and `Map(f, ListFrom((1, 2, 1)))` is `[2, 4, 2]`. `At`, `First`,
+`Second`, `Third`, `Last` and `Length` read a tuple (`Length((1, 2))` is
+`2`), and `Join` is the one collection operator that takes a bare tuple, as
+one element.
 
 A coordinate is a number or a list of numbers, so a component that is a
 point is refused. A component whose type is a tuple (the bare `tuple`,

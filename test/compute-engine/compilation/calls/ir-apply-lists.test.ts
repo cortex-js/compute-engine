@@ -147,9 +147,9 @@ describe('IR profile, batch G18: Min and Max of one operand', () => {
     check(['Min', 'L'], POINTS);
     check(['Max', ['List', 1, 'x']], POINTS);
     // A tuple is not a collection, and the interpreter refuses it
-    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7) at boxing.
     expect(failure(() => js(['Max', ['Tuple', 'x', 2]]))).toMatch(
-      /a tuple where a list is read/
+      /static type error/
     );
   });
 

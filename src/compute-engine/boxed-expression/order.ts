@@ -27,14 +27,15 @@ export { isTensorProductOperand, mayBeTensorProductOperand };
 export { DEFAULT_COMPLEXITY };
 
 /**
- * Is the type of this operand a collection (a list, a matrix, a set) that
- * is not a tuple? This gives the same answer as `isCollectionShaped()` in
- * `collection-utils.ts`, but it reads the facts that the type keeps in a
- * cache, and does not match the type again at each call.
+ * Is the type of this operand a collection (a list, a matrix, a set)? A
+ * tuple is not a collection. This gives the same answer as
+ * `isCollectionShaped()` in `collection-utils.ts`, but it reads the facts
+ * that the type keeps in a cache, and does not match the type again at each
+ * call.
  */
 export function hasCollectionShape(x: Expression): boolean {
   const facts = x.type.facts;
-  return facts.collection === true && !facts.tupleShaped;
+  return facts.collection === true;
 }
 
 /**

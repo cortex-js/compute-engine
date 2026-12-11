@@ -97,10 +97,11 @@ g(x) + f(2)
   assigned in place (`a.balance = a.balance + 5`, not `+=`); every name that
   holds the object sees the change, and `==` is identity. A field of a
   record cannot be assigned (`immutable-value-assignment`).
-- **Spread**: in a call argument list, `...t` splices a **tuple**'s elements
-  in as positional arguments (`f(...p)`, `max(...t)`, `g(1, ...p, ...q)`).
-  Tuples only — spreading a list is an `incompatible-type` error — and `...`
-  is valid nowhere else.
+- **Spread**: in a call argument list, `...t` splices the elements of a
+  **tuple** or of a finite **list** in as positional arguments (`f(...p)`,
+  `max(...t)`, `g(1, ...p, ...q)`, `(...args) => g(...args)`); another
+  value is an `incompatible-type` error. In a list literal, `...xs` splices
+  a collection; a tuple is a `spread-tuple` error there.
 - **Destructuring**: `let (q, r) = divmod(17, 5)` binds a tuple's components
   (`const` makes them constants; `_` skips a position; patterns nest). Tuples
   only, ≥ 2 elements, initializer required; a shape mismatch is an Error

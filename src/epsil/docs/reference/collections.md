@@ -856,7 +856,7 @@ find([1, 4, 9, 16], x => x > 5)
 
 ### first
 
-MathJSON `First` · `(xs: indexed_collection<any>, default: any?) -> any`
+MathJSON `First` · `(xs: indexed_collection<any> | tuple, default: any?) -> any`
 
 - `xs` — The list or string. Sample: `[7, 8, 9]`.
 - `default` — The result for an empty collection; without it, an empty collection gives the absent value of its elements, `NaN` for numbers and `Missing` otherwise. Sample: `0`.
@@ -1092,7 +1092,7 @@ keys({"a" -> 1, "b" -> 2})
 
 ### last
 
-MathJSON `Last` · `(xs: indexed_collection<any>, default: any?) -> any`
+MathJSON `Last` · `(xs: indexed_collection<any> | tuple, default: any?) -> any`
 
 - `xs` — The collection or string. Sample: `[7, 8, 9]`.
 - `default` — The value returned when the collection is empty; without it, an empty collection gives the absent value of its elements, `NaN` for numbers and `Missing` otherwise. Sample: `0`.
@@ -1817,7 +1817,7 @@ scan([1, 2, 3, 4], (a, b) => a + b)
 
 ### second
 
-MathJSON `Second` · `(xs: indexed_collection<any>) -> any`
+MathJSON `Second` · `(xs: indexed_collection<any> | tuple) -> any`
 
 - `xs` — The collection; one with fewer than two elements gives `Missing`, or `NaN` when its elements are numbers. Sample: `[7, 8, 9]`.
 
@@ -2101,7 +2101,7 @@ tally(["a", "b", "a", "c", "a"])
 
 ### third
 
-MathJSON `Third` · `(xs: indexed_collection<any>) -> any`
+MathJSON `Third` · `(xs: indexed_collection<any> | tuple) -> any`
 
 - `xs` — The collection; one with fewer than three elements gives `Missing`, or `NaN` when its elements are numbers. Sample: `[7, 8, 9]`.
 

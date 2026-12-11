@@ -421,21 +421,21 @@ f(2)   // ➔ 2, as id(Numerator(p / x))
 ```
 
 A hold function can have a [rest parameter](#function-literals):
-it is bound to a tuple of the remaining arguments, each one as written.
+it is bound to a list of the remaining arguments, each one as written.
 
 ```epsil
 let a = 3
 hold function shapes(first, ...rest) { [head(first), head(rest), Length(rest)] }
 shapes(a + 1, 5, a)
-// ➔ [Add, Tuple, 2]
+// ➔ [Add, List, 2]
 ```
 
 A function of the host (an operator that the host declares, with a handler
 in JavaScript) receives the argument as written only when the host declares
 it `lazy`: in `hold function plot(...args) { Draw(args) }`, a `lazy`
-operator `Draw` reads the tuple `(histogram(rolls, 1), 5)` and evaluates
+operator `Draw` reads the list `[histogram(rolls, 1), 5]` and evaluates
 each item itself; an operator that is not `lazy` receives the evaluated
-tuple, with the counts of the histogram. The handler reads the argument
+list, with the counts of the histogram. The handler reads the argument
 with `operand.canonical.value`, and each item keeps the names of the
 caller. The `lazy` flag of `OperatorDefinition` in the API reference states
 this contract.
@@ -623,16 +623,17 @@ arrow:
 ```
 
 The last parameter can be a **rest parameter**, written `...name`. It has no
-position of its own: it binds one name to a tuple of every argument after the
-parameters before it, and that tuple is empty when the call supplies none. So a
+position of its own: it binds one name to a list of every argument after the
+parameters before it, and that list is empty when the call supplies none. So a
 function literal with a rest parameter accepts any number of arguments:
 
 ```epsil
 (a, ...rest) => (a, rest)
 ```
 
-Applied to `(1, 2, 3)` this yields `(1, (2, 3))`; applied to `(1)` it yields
-`(1, ())`. Spreading the tuple back into a call — the `...` of a call argument
+Applied to `(1, 2, 3)` this yields `(1, [2, 3])`; applied to `(1)` it yields
+`(1, [])`. The list is a collection: `sum(rest)`, `map(…, rest)` and
+`Length(rest)` read it. Spreading the list back into a call — the `...` of a call argument
 list — passes the collected arguments on unchanged, which is what a wrapper
 needs:
 
@@ -658,9 +659,11 @@ name it declares reports the arity it really accepts — `h` above has the type
 `(a: unknown, any*) -> integer`, "one argument or more".
 
 Only the last parameter may be a rest parameter, and it carries no type
-annotation. A rest parameter is an interpreted-only feature: `compile()`
-refuses a function that has one, because no compile target collects the
-trailing arguments.
+annotation. `compile()` compiles a function whose one parameter is a rest
+parameter on the JavaScript target, where it reads the list by `Length`, by
+an index that is a constant and through `listFrom`; a rest parameter beside
+other parameters, and every other target, decline and run on the
+interpreter.
 
 Writing `->` where a function was meant — `(x, y) -> x + y`,
 `(n: integer) -> n^2` — is a diagnosed typo: the parser suggests `=>` with a

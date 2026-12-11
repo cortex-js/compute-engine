@@ -2,8 +2,10 @@
 
 **Status: APPROVED by the user on 2026-11-29, with the recommended option of
 each decision in section 6.** CE-1983. Phase 2 of the parameter-binding
-model, which this work needed first, is on `main` (0.209.0). Stage 1 (section
-5) has started; the ROADMAP entry is removed and this document holds the work.
+model, which this work needed first, is on `main` (0.209.0). Stages 1 to 4
+(section 5) are on `main` (`b8a5b8a7d33fd52179c19baaa915cd2a2ea6bd1e`),
+and stages 5 (cleanup) and 6 (documents) follow it. The work is done; it
+ships in a release of its own (D5).
 
 ## 1. The problem
 
@@ -150,8 +152,9 @@ suite runs at the end of each stage.
    predicates). The count of removed lines is in the commit message.
 6. **Documents.** `docs/BROADCAST-MODEL.md`, `docs/TYPE_SYSTEM_ROADMAP.md`,
    `CHANGELOG.md` (breaking change and migration note), the cortexjs.io pages
-   on types and collections, the regenerated `OPERATORS.json`, and an issue
-   file with `source: tycho` for Tycho's adoption.
+   on types and collections, and the regenerated `OPERATORS.json`. Tycho
+   adopts the change from the breaking changes of the CHANGELOG; the call
+   sites it must check are in section 4.
 
 ## 6. Decisions
 
@@ -192,7 +195,8 @@ Stages 2 and 3 found two more, which follow from D7. The user decided them on
 
 - **D10. `Spread` splices a finite `List` in an argument list**, as it splices
   a `Tuple`, so a rest parameter forwards: Epsil `(...args) => g(...args)` and
-  `Apply(g, Spread(rest))`. A list that may be infinite stays an error.
+  `Apply(g, Spread(rest))`. A list that may be infinite is not spliced: the call
+  stays unevaluated.
 - **D11. `Count` and `Length` of a rest parameter are typed `integer`:** their
   type handlers recognize the rest parameter, whose length is finite. The
   type `list` alone does not say that a list is finite, and `list<any^?>` does

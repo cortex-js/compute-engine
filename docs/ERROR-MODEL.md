@@ -1200,7 +1200,7 @@ first three in `_invalidValue()`,
     before or after the failed cell: `[1, err] = [1, err]` is the error,
     `[1, err] = [2, err]` is `False`. The facts that decide the equality of
     two valid collections come first, with no walk: a set and a sequence,
-    a string and another collection, or a `Tuple` and another collection
+    a string and another collection, or a `Tuple` and a collection
     are never equal, and neither are two collections whose counts are
     known and differ, an infinite count included (`[1, err] =
     Range(1, 10^12)`, `[1, err] = Range(1, +oo)` and `{1, err} = [1, 2]`
@@ -1667,8 +1667,8 @@ operator checks the value at run time: with `xs = ["a", "b"]`,
 `ToUpperCase(xs[3])` is accepted when the call is boxed, and evaluates to the
 error "expected `character | string`, got `missing`". A collection of such
 values is now admitted in the same way. At a parameter whose type is a
-collection kind (list, set, collection, indexed collection, tuple, dictionary,
-record), an operand whose element types, tuple components, dictionary values or
+collection kind (list, set, collection, indexed collection, dictionary,
+record) or a tuple, an operand whose element types, tuple components, dictionary values or
 record fields have a `missing` member is admitted when the operand, with every
 `missing` member removed, fits the parameter. "Fits" is the test for any other
 collection operand: a subtype of the parameter, or not refuted by the deferred
@@ -3297,7 +3297,7 @@ document's history):
   free variable), a relation with free variables, a `missing`-admitting
   type, and a collection whose cells could be condition values (a list of
   booleans selects element-wise; a bare or `unknown`-element collection
-  may) stay inert. A collection that can never select — a tuple, which
+  may) stay inert. A value that can never select — a tuple, which
   binds whole; a set, a dictionary or a record; a string; an indexed
   collection with provably non-boolean cells such as `list<number>` or
   `range` — is refused like a scalar; an empty collection (`list<never>`)

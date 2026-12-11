@@ -106,7 +106,6 @@ import {
   isUnresolvedCollectionOperand,
   isTuple,
   isTupleShapedType,
-  isTupleOrTupleUnionShapedType,
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
   comprehensionClausesAreImpure,
@@ -702,7 +701,6 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
           shape &&
           ifFalse === undefined &&
           isSubtype(ifTrue.type, COLLECTION_SHAPE_TYPE) &&
-          !isTupleShapedType(ifTrue.type) &&
           !isSubtype(ifTrue.type, 'string')
         )
           return restrictionType([ifTrue, cond], context);
@@ -1857,7 +1855,6 @@ function restrictionType(
     // value the `evaluate` handler builds is a `List`.
     const zippable =
       isSubtype(expr.type, COLLECTION_SHAPE_TYPE) &&
-      !isTupleShapedType(expr.type) &&
       !isSubtype(expr.type, 'string');
     const element = zippable
       ? (collectionElementType(expr.type) ?? 'unknown')
@@ -2783,11 +2780,8 @@ function selectionArmKind(
   let cell: Type = t;
   // A point is a tuple, or a union of tuples
   // (`tuple<nan, nan, integer> | tuple<real, real, real>`, the type of a
-  // point whose coordinates can be `NaN`), not a list arm.
-  if (
-    isSubtype(t, COLLECTION_SHAPE_TYPE) &&
-    !isTupleOrTupleUnionShapedType(t)
-  ) {
+  // point whose coordinates can be `NaN`), not a collection.
+  if (isSubtype(t, COLLECTION_SHAPE_TYPE)) {
     if (isSubtype(t, 'string')) return refuse();
     // An ordered collection is a list arm (`list<number>`, the
     // `indexed_collection<number>` of a carrier); a set or a dictionary has
@@ -2795,11 +2789,7 @@ function selectionArmKind(
     if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return refuse();
     const element = collectionElementType(t);
     if (element === undefined) return undefined;
-    if (
-      isSubtype(element, COLLECTION_SHAPE_TYPE) &&
-      !isTupleOrTupleUnionShapedType(element)
-    )
-      return refuse();
+    if (isSubtype(element, COLLECTION_SHAPE_TYPE)) return refuse();
     cell = element;
   }
   const present = stripMissingFromType(cell);
@@ -2821,17 +2811,13 @@ function selectionArmKind(
 function selectionArmTypeRefused(t: Readonly<Type>): boolean {
   if (t === 'unknown' || t === 'any' || t === 'never' || t === 'error')
     return false;
-  if (!isSubtype(t, COLLECTION_SHAPE_TYPE) || isTupleOrTupleUnionShapedType(t))
+  if (!isSubtype(t, COLLECTION_SHAPE_TYPE))
     return isSubtype(t, 'character') && t !== 'nothing';
   if (isSubtype(t, 'string')) return true;
   if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return true;
   const element = collectionElementType(t as Type);
   if (element === undefined) return false;
-  if (
-    isSubtype(element, COLLECTION_SHAPE_TYPE) &&
-    !isTupleOrTupleUnionShapedType(element)
-  )
-    return true;
+  if (isSubtype(element, COLLECTION_SHAPE_TYPE)) return true;
   const present = stripMissingFromType(element);
   return (
     present !== 'never' &&
@@ -4071,7 +4057,6 @@ function evaluateRestriction(
 
   if (
     expr.type.matches('collection<any>') &&
-    !isTupleShapedType(expr.type.type) &&
     !expr.type.matches('string') &&
     !isUnresolvedCollectionOperand(c)
   ) {

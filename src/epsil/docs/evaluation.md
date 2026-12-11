@@ -87,8 +87,9 @@ position past the end, zero or not an integer is the error `out-of-range`
 (`xs[5] = 9` when `xs` has three elements); the length of a string is its
 number of characters. A target with no value is the error
 `assignment-to-list-element`, and a target that is a number is the error
-`incompatible-type` that `replaceAt` gives. A string and
-a tuple are written as `replaceAt` writes them, and give a list: with
+`incompatible-type` that `replaceAt` gives, and so is a target that is a
+tuple: a tuple is a value, not a collection (`p[1] = 5` with `p = (1, 2)`).
+A string is written as `replaceAt` writes it, and gives a list: with
 `s = "abc"`, `s[1] = "z"` gives the list of characters `["z", "b", "c"]`. A
 string position on a list (`xs["a"] = 9`) is the error `incompatible-type`,
 because `replaceAt` takes only an integer position in a list. A
@@ -253,8 +254,8 @@ it once into a `let` when that matters. See
 
 ## Collections: literals are values, pipelines are generators
 
-A collection **literal** — a list `[…]`, set `set(…)`, tuple `(…)`, or
-dictionary — evaluates its elements when the statement executes. Assigning
+A collection **literal** — a list `[…]`, set `set(…)` or dictionary — and a
+tuple `(…)` evaluate their elements when the statement executes. Assigning
 one to a variable stores a snapshot of the element *values*:
 
 ```epsil

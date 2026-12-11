@@ -6090,7 +6090,6 @@ function broadcastingCallbackElementTypeD(
     element.types.every(
       (arm) =>
         isSubtype(arm, INDEXED_COLLECTION_SHAPE_TYPE) &&
-        !isTupleShapedType(arm) &&
         !isSubtype(arm, 'string')
     )
   ) {
@@ -6354,7 +6353,6 @@ function declaredOrCallElementTypeD(
           const arms = element.types.filter((arm) => arm !== 'missing');
           const mapsAt = (arm: Type): boolean =>
             isSubtype(arm, INDEXED_COLLECTION_SHAPE_TYPE) &&
-            !isTupleShapedType(arm) &&
             !isSubtype(arm, 'string');
           if (arms.some(mapsAt))
             return widen(
@@ -14352,21 +14350,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         isAbsentablePointListSourceType(op.type) ? presentArmOf(op) : op
       );
       // A list component (for typing): an indexed-collection type that is not
-      // itself a tuple. Mirrors the `evaluate` predicate, but type-based.
+      // a string. Mirrors the `evaluate` predicate, but type-based.
       const isListType = (op: OperandDescriptor): boolean => {
         const t = op.type;
-        // Every spelling of a point is a tuple, not a list: the bare `tuple`
-        // as well as `tuple<…>` and a union of tuples. The bare `tuple` is a
-        // subtype of `indexed_collection`, so without this test `PointList(k,
-        // P)` with `P: tuple` was typed as a list of points.
-        const isTupleKind = isPointElementType(t);
         // A string is an indexed collection of characters, but it is ATOMIC
-        // here for the same reason a tuple is: `PointList("ab", …)` must treat
-        // the string as one component, not zip over its grapheme clusters.
-        // The `evaluate` predicate (`isFiniteBroadcastParticipant`) excludes
-        // strings too, so type and value stay in agreement.
+        // here: `PointList("ab", …)` must treat the string as one component,
+        // not zip over its grapheme clusters. The `evaluate` predicate
+        // (`isFiniteBroadcastParticipant`) excludes strings too, so type and
+        // value stay in agreement. A tuple is not an indexed collection.
         if (t === 'string') return false;
-        return !isTupleKind && isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE);
+        return isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE);
       };
       if (ops.some(isListType)) {
         // Every point has one coordinate per component, so the point ARITY is
@@ -14513,8 +14506,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (
         ops.some(
           (op) =>
-            (!isTuple(op) &&
-              !isTextAtom(op) &&
+            (!isTextAtom(op) &&
               op.isCollection &&
               !isListComponent(op) &&
               !isLazyComponent(op)) ||

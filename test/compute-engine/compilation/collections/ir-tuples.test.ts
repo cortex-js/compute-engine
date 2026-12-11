@@ -287,8 +287,10 @@ describe('the tuple-consumption rule', () => {
     ).toMatch(/static type error/);
     expect(declined(['Sum', ['Tuple', 'x', 7]])).toMatch(/static type error/);
     expect(declined(['Max', ['Tuple', 'x', 7], 3])).toMatch(
-      /a tuple where a list is read/
+      /static type error/
     );
+    expect(declined(['Min', ['Tuple', 'x', 7]])).toMatch(/static type error/);
+    expect(declined(['GCD', ['Tuple', 'x', 7]])).toMatch(/static type error/);
     // A tuple typed as a list reaches the check of a call.
     expect(
       declined(['sumsq', ['Typed', ['Tuple', 'x', 1], "'list<real>'"]])

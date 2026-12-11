@@ -1571,7 +1571,7 @@ export function enumerableFromAllSources(
 
 /**
  * A broadcast-eligible indexed-collection operand: an indexed collection that
- * is not a tuple (tuples carry point/vector semantics and stay atomic). Unlike
+ * is not text (a tuple is not a collection). Unlike
  * `isFiniteIndexedCollection`, this covers finite, unknown-length AND infinite
  * indexed collections — the element-wise operators (`Add`/`Multiply`, `Sin`, a
  * lambda with a `broadcastable<T>` parameter) broadcast over all of them; the
@@ -1586,7 +1586,7 @@ export function enumerableFromAllSources(
  * un-evaluated eager collection operand costs nothing here.
  */
 export function isBroadcastableCollection(x: Expression): boolean {
-  return x.isIndexedCollection === true && !isTuple(x) && !isTextAtom(x);
+  return x.isIndexedCollection === true && !isTextAtom(x);
 }
 
 /**
@@ -1623,16 +1623,16 @@ export function isTextAtom(expr: Expression): boolean {
  * A broadcast participant of KNOWN-FINITE length: the operands an eager,
  * element-wise broadcast zips over.
  *
- * This is `isFiniteIndexedCollection` narrowed by the same two atomicity
- * exclusions {@link isBroadcastableCollection} applies — tuples carry
- * point/vector semantics, and strings are atomic under broadcast (an
- * element-wise operator applied to a string must receive the WHOLE
- * string, never one grapheme cluster at a time; `docs/STRING_ROADMAP.md`
+ * This is `isFiniteIndexedCollection` narrowed by the same atomicity
+ * exclusion {@link isBroadcastableCollection} applies — strings are atomic
+ * under broadcast (an element-wise operator applied to a string must
+ * receive the WHOLE string, never one grapheme cluster at a time;
+ * `docs/STRING_ROADMAP.md`
  * design constraint 5). It exists so that rule lives in ONE place instead of
  * being re-spelled at every eager broadcast site.
  */
 export function isFiniteBroadcastParticipant(x: Expression): boolean {
-  return isFiniteIndexedCollection(x) && !isTuple(x) && !isTextAtom(x);
+  return isFiniteIndexedCollection(x) && !isTextAtom(x);
 }
 
 /**
@@ -3794,10 +3794,7 @@ function collectionBranchArms(b: Type, element: Type): UnionArm[] | undefined {
   if (
     cells.length > 1 &&
     cells.some(
-      (m) =>
-        !isTupleShapedType(m) &&
-        !isSubtype(m, 'string') &&
-        isSubtype(m, COLLECTION_SHAPE_TYPE)
+      (m) => !isSubtype(m, 'string') && isSubtype(m, COLLECTION_SHAPE_TYPE)
     )
   )
     return undefined;
@@ -3899,11 +3896,7 @@ function unionArms(t: Readonly<Type>): UnionArm[] | undefined {
     // is one arm per arm of its element, each shaped back as the list.
     const element = dimensionlessIndexedElement(resolved);
     if (element !== undefined) return collectionBranchArms(resolved, element);
-    if (
-      !isTupleShapedType(resolved) &&
-      isSubtype(resolved, COLLECTION_SHAPE_TYPE)
-    )
-      return undefined;
+    if (isSubtype(resolved, COLLECTION_SHAPE_TYPE)) return undefined;
     return [{ cell: resolved, rewrap: undefined }];
   }
   const collectionOnly = isCollectionOnlyUnion(resolved);
@@ -4693,10 +4686,10 @@ export function provenShapeMismatch(
  * TYPE rather than its value — so the answer is known before the operand is
  * evaluated, and a `list<boolean>`-typed call, a symbol bound to a list, and a
  * literal list all answer the same way (as does a declared but still
- * valueless `list<T>` symbol). A tuple is atomic (a point, a pair), never
- * mapped over — the same exclusion the driver's broadcast makes with
- * `isTuple`. An `unknown`/`any`-typed operand (an undeclared function call)
- * is NOT collection-shaped: `unknown` does not match `collection`.
+ * valueless `list<T>` symbol). A tuple is not a collection, so it is not
+ * collection-shaped. An `unknown`/`any`-typed operand (an undeclared
+ * function call) is NOT collection-shaped: `unknown` does not match
+ * `collection`.
  *
  * Used by the short-circuit operators (`And`/`Or`/`Nand`/`Nor`/`Implies` in
  * `library/logic.ts`, the relational chains in
@@ -4706,9 +4699,7 @@ export function provenShapeMismatch(
  * evaluation stops at the first deciding operand.
  */
 export function isCollectionShaped(x: Expression): boolean {
-  return (
-    x.type.matches(COLLECTION_SHAPE_TYPE) && !isTupleShapedType(x.type.type)
-  );
+  return x.type.matches(COLLECTION_SHAPE_TYPE);
 }
 
 /**

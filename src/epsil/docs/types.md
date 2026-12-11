@@ -1193,7 +1193,7 @@ The `value` branch:
 
 ```mermaid
 flowchart LR
-  value --> color & regexp & residue & measurement & quantity & type & object & array & scalar & collection
+  value --> color & regexp & residue & measurement & quantity & type & object & tuple & array & scalar & collection
 ```
 
 The `scalar` branch:
@@ -1212,7 +1212,7 @@ The `collection` branch:
 flowchart TD
   collection --> set & dictionary & indexed_collection
   dictionary --> record
-  indexed_collection --> tuple & string & list
+  indexed_collection --> string & list
   list --> range & vector & matrix
 ```
 

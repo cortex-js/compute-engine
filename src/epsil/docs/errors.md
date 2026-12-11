@@ -21,7 +21,7 @@ diagnostic's code opens its section on this page.
 
 A spread (`...x`) in a list literal or in `set(…)` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.
 
-To use a tuple's elements as list elements, convert explicitly: `ListFrom(t)` is the list of t's elements, so `[...ListFrom(t), 3]` splices them. (In a CALL argument list the rule is reversed: argument lists are tuple-shaped, so there `f(...t)` spreads exactly tuples.)
+To use a tuple's elements as list elements, convert explicitly: `ListFrom(t)` is the list of t's elements, so `[...ListFrom(t), 3]` splices them. (In a CALL argument list the rule is reversed: `f(...t)` spreads the elements of a tuple as arguments, and so does `f(...xs)` for a finite list `xs`.)
 
 ## `incompatible-type`
 
@@ -390,7 +390,7 @@ An assignment to a list element, `xs[i] = v`, gives `xs` a new list with the ele
 
 The target is a name with no value (`ys[1] = 9` with `ys` not declared). A string key is in a target with more than one position (`d["a"][1] = 1`): `replaceAt` writes the entry of a key in one dictionary only, and `epsil check` reports this before anything runs. An entry of a dictionary, `d["k"] = v`, is not this error: it gives `d` a copy with the entry `k -> v`, as `d = replaceAt(d, "k", v)` does. A key with no value when the write runs (`d[k] = v` with `k` not declared) is this error.
 
-A string and a tuple are written as `replaceAt` writes them, and give a list: with `s = "abc"`, `s[1] = "z"` gives the list of characters `["z", "b", "c"]`. A position past the end, zero or not an integer is the error `out-of-range`; the length of a string is its number of characters. A target that is a number, or a position that selects a number (`xs[1, 1] = 5` when `xs` is a flat list), is the error `incompatible-type` of `replaceAt`.
+A string is written as `replaceAt` writes it, and gives a list: with `let s: any = "abc"`, `s[1] = "z"` gives the list of characters `["z", "b", "c"]`; a variable of type `string` (`let s = "abc"`) cannot hold that list, and the write is the error `assignment-type-mismatch`. A tuple is a value, not a collection: `p[1] = 5` with `let p = (1, 2)` is the error `incompatible-type`. Write the new tuple instead: `p = (5, p[2])`. A position past the end, zero or not an integer is the error `out-of-range`; the length of a string is its number of characters. A target that is a number, or a position that selects a number (`xs[1, 1] = 5` when `xs` is a flat list), is the error `incompatible-type` of `replaceAt`.
 
 ## `add-to-target`
 

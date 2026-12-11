@@ -107,9 +107,10 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     );
     ce.declare('y', OPEN_NUMBER);
     const point = ce.box(['S', 1, ['Tuple', 2, 3]]);
-    expect(point.type.toString()).toBe('number');
     // `Max` refuses a tuple, which is not a collection
-    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D2).
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D2): the call is
+    // typed `error`, as its value is.
+    expect(point.type.toString()).toBe('error');
     expect(point.evaluate().toString()).toMatch(/incompatible-type/);
     // Over the open form, the call has the open form.
     expect(ce.box(['S', 1, 'y']).type.toString()).toBe(OPEN_NUMBER);
@@ -140,9 +141,13 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     expect(ce.box(['S', 1, 'z']).type.toString()).toBe(
       ce.box(['Max', 1, 'z']).type.toString()
     );
-    // A tuple of numbers and lists of numbers is still read as numbers.
+    // A tuple of numbers and lists of numbers is refused too (decision D2
+    // of `docs/plans/2026-11-29-tuple-as-value.md`).
     ce.declare('w', 'tuple<number, list<number>>');
-    expect(ce.box(['S', 1, 'w']).type.toString()).toBe('number');
+    expect(ce.box(['S', 1, 'w']).type.toString()).toBe('error');
+    expect(ce.box(['S', 1, 'w']).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
   });
 
   test('a body that is not Max or Min is an error over a bare tuple', () => {

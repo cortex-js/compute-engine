@@ -291,8 +291,10 @@ forces a per-operator signature audit anyway, so Phase 0 fixes them.
 signature `(T, …) -> T where T: indexed_collection` is a promise about
 EVERY kind the bound admits, and the runtime must deliver each one. The
 first draft of this section assumed the promise held for most operators;
-it does not. The lattice's indexed kinds are `list`, `tuple`, `range`
-(new — see "The `range` type"), and `string` (after Phase 1); there is no
+it does not. The lattice's indexed kinds were `list`, `tuple`, `range`
+(new — see "The `range` type"), and `string` (after Phase 1; a tuple is no
+longer a collection since CE-1983, so `Reverse((1, "a"))` is now an
+`incompatible-type` error); there is no
 `linspace` type (a `Linspace` value types as `indexed_collection<number>`).
 Checking each kind against each operation:
 

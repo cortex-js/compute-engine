@@ -355,9 +355,9 @@ f(x, y)
 f()
 ```
 
-An argument may be prefixed with `...` to spread a tuple's elements into the
-call's arguments (`...` is also valid in list and dictionary literals and in
-`set(…)`, where it splices non-tuple collections — see
+An argument may be prefixed with `...` to spread the elements of a tuple or
+of a finite list into the call's arguments (`...` is also valid in list and
+dictionary literals and in `set(…)`, where it splices non-tuple collections — see
 [Spread](/epsil/operators/#spread)):
 
 ```epsil
@@ -623,8 +623,8 @@ comprehension** (`[f(k) parallel for k in 1..n]`, lowered to
 `ParallelComprehension`): its passes can run in any order. See
 [Parallel loops](/epsil/control-flow/#parallel-loops).
 
-Trailing commas are allowed in every collection form (lists, sets, tuples,
-dictionaries, and call/index argument lists) — friendly to notebook editing
+Trailing commas are allowed in lists, sets, tuples, dictionaries, and
+call/index argument lists — friendly to notebook editing
 and diffs:
 
 ```epsil

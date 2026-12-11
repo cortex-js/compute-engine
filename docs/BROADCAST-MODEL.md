@@ -155,8 +155,10 @@ wrote**, not by the operand shapes:
 Corollary rules for the strict regime:
 
 - A **scalar** operand is a LIFT, not a participant — it never mismatches.
-- A **tuple never zips with a list.** When at least one collection operand
-  that supplies cells is a list (a `List`, a tensor, a `Range`, a lazy
+- A **tuple never zips with a list.** A tuple is a value, not a collection
+  (`docs/TYPE-SYSTEM.md`): `tuple<…>` is not a subtype of `collection`, and
+  `isCollection` is false for a `Tuple`. When at least one operand that
+  supplies cells is a list (a `List`, a tensor, a `Range`, a lazy
   collection), every tuple operand is a LIFT: it is repeated whole in each
   cell, and its length is never compared with the length of a list. Each cell
   is then evaluated by the same operator, which treats the tuple as it does
@@ -172,8 +174,8 @@ Corollary rules for the strict regime:
   A list of points beside a deeper collection of numbers pairs each point
   with a row, so `[(1, 2)]^[[1, 2]]` is `[[(1, 2), (1, 4)]]`. The rule is
   `liftsTuples` (`collection-utils.ts`), which `zip` applies.
-- When the only collection operands are **tuples**, the tuples supply the
-  cells: `Sin((1, 2))` is `(sin 1, sin 2)`, `Power((1, 2), (3, 4))` is
+- When no operand is a list and at least one is a **tuple**, the tuples
+  supply the cells: `Sin((1, 2))` is `(sin 1, sin 2)`, `Power((1, 2), (3, 4))` is
   `(1, 16)`, and two tuples of different lengths are
   `incompatible-dimensions` (`zipLengthMismatch`).
 - A **broadcast operand is evaluated ONCE** (broadcasting is an operation on

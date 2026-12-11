@@ -336,8 +336,11 @@ collection must allow for these facts:
   parameter often types `indexed_collection<…>`. `list<integer>` matches
   `indexed_collection<integer>`, but not the reverse, so a test written
   against `list<…>` misses those operands.
-- `tuple` is a subtype of `indexed_collection`. To leave tuples out, test the
-  tuple kind explicitly.
+- `tuple` is not a collection: it is a subtype of `value`, beside `object`,
+  and of no type under `collection`. `type.matches('collection')` and
+  `.isCollection` are false for a tuple. A site that reads a list or a tuple
+  by position tests both (`indexed_collection | tuple`, the parameter type of
+  `First`, `Second`, `Third` and `Last`).
 - `.isCollection` is false for a computed list whose operands are symbols
   (`L^2` or `|L - 1|` with `L` assigned a list), although its type is a list
   type. Use the type for such a node. `.staticShape` gives the shape that the

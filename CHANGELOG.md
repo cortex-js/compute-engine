@@ -1,5 +1,53 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **A tuple is a value, not a collection** (CE-1983). The type
+  `tuple<…>` is a subtype of `value`, beside `object`, and no longer a
+  subtype of `collection` or `indexed_collection`. A tuple is a point, a pair
+  of results or a row of data: a fixed number of components, each with its
+  own meaning. What a tuple still does:
+  - `At`, `First`, `Second`, `Third`, `Last`, `Length` and the LaTeX member
+    reads `P.x`, `P.y`, `P.z` read its components: `Length((1, 2))` is `2`.
+  - Point arithmetic and element-wise functions are unchanged:
+    `(1, 2) + (3, 4)` is `(4, 6)`, `Sin((1, 2))` is `(sin(1), sin(2))`, and
+    beside a list a tuple is repeated whole in each element:
+    `Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`.
+  - `Join` keeps a tuple as one element: `Join((1, 2), (3, 4))` is
+    `[(1, 2), (3, 4)]`. `Equal([1, 2], (1, 2))` is `False`.
+
+  Migration:
+  - `expr.isCollection`, `expr.isIndexedCollection` and
+    `expr.type.matches('collection')` are `false` for a tuple; they were
+    `true` for a `Tuple` literal. A host that reads a list or a tuple by
+    position tests both: `type.matches('indexed_collection | tuple')`.
+  - The collection operators refuse a bare tuple with an `incompatible-type`
+    error, as they refuse a number: `Sum`, `Product`, `Mean`, `Median`,
+    `Max`, `Min`, `Count`, `Sort`, `Reverse`, `Take`, `Drop`, `Map`,
+    `Filter`, `Reduce`, `Tally`, `Element` and the others. `Sum((1, 2))` was
+    `3` and is an error; `Max((1, 2))` was `2`; `Reverse((1, 2))` was
+    `[2, 1]`; `Element(1, (1, 2))` was `True`. Convert with `ListFrom`:
+    `Sum(ListFrom((1, 2)))` is `3`. `StringFrom((65, 66), "unicode-scalars")`
+    was `"AB"` and is an error; `StringFrom(ListFrom((65, 66)))` is `"AB"`.
+    `GCD` and `LCM` refuse a tuple too: `GCD((4, 6))` was `2` and is an
+    `incompatible-type` error; write `GCD(4, 6)`.
+  - A rest parameter binds its arguments as a `List`, not a `Tuple`: with
+    `f` assigned `["Function", "xs", ["Spread", "xs"]]`, `f(1, 2, 3)` was
+    `(1, 2, 3)` and is `[1, 2, 3]` (in Epsil, `f(...xs) = xs`). `Sum`,
+    `Map` and the other collection operators read it.
+  - `Spread` splices a finite list into an argument list, as it splices a
+    tuple, so a rest parameter forwards its arguments
+    (`(...args) => g(...args)` in Epsil). `Max(Spread([4, 9, 2]))` was an
+    `incompatible-type` error and is `9`.
+  - A brace group with commas in a set position parses as a `Set`:
+    `x \in {3, 4, 5}` was `Element(x, Tuple(3, 4, 5))` and is
+    `Element(x, Set(3, 4, 5))`, and `[0, 1) \cup {3, 4} \cup (5, +\infty)`
+    is a `Union` with `Set(3, 4)`. Elsewhere `{3, 4}` is still the tuple
+    `(3, 4)`.
+  - Compiled code follows: `Sum((x, 2))` compiled before, and now declines,
+    since its static type is an error. `Length((x, 2))` still compiles. The
+    arguments of a rest parameter are a `List` in compiled code too.
+
 ### New Features
 
 - **Epsil: import from a file** (CE-2178.1). The new function

@@ -576,6 +576,7 @@ import {
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
   pointScaledByCollectionsTypes,
+  isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
 import { complexParts } from './complex-parts.js';
@@ -592,7 +593,11 @@ import {
   evaluateGammaBetween,
   evaluateIncompleteBeta,
 } from './generalized-special-forms.js';
-import { isShadowedSymbol, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  isShadowedSymbol,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import {
   MeasuredWalk,
   failedWalkErrorSince,
@@ -2991,11 +2996,10 @@ function pointListOverMatrixQuotientType(
  * cells, which the collection kernels (`addTensors`, `mulTensors`, the
  * packing demotion) own; the whole-point absence arm in the `Add` and
  * `Multiply` handlers stands aside for it. A tuple is atomic under both
- * operators, so it is excluded here. Read as the type, not only as the
+ * operators, and it is not a collection. Read as the type, not only as the
  * `isCollection` capability, for the reason `hasAbsentScalarOperand` gives.
  */
-function isNonTupleCollectionOperand(x: Expression): boolean {
-  if (isTuple(x)) return false;
+function isCollectionOperand(x: Expression): boolean {
   return x.isCollection || x.type.matches('collection<any>');
 }
 
@@ -8921,15 +8925,91 @@ function bareTupleReduction(
 ): Expression | undefined {
   if (bounds.length !== 0) return undefined;
   const canon = body.canonical;
-  if (!canon.isValid) return undefined;
-  if (!isFunction(canon, 'Tuple')) {
-    const t = canon.type.type;
-    if (t !== 'tuple' && !(typeof t === 'object' && t.kind === 'tuple'))
-      return undefined;
-    if (holdsInferredType(canon)) return undefined;
-  }
+  if (!isBareTupleOperand(canon)) return undefined;
   const ce = canon.engine;
   return ce._fn(operator, [ce.typeError('collection', canon.type, canon)]);
+}
+
+/** True when the canonical operand `x` is a bare tuple that a collection
+ * operator refuses at boxing: a valid call of the library `Tuple`, or an
+ * expression whose type is a tuple and depends on no inferred type (see
+ * `bareTupleReduction`). A transparent alias of a tuple type and a union
+ * whose every arm is a tuple are tuple types: every value of such a type is
+ * a tuple (`isTupleOrTupleUnionShapedType()`). */
+function isBareTupleOperand(x: Expression): boolean {
+  if (!x.isValid) return false;
+  if (isLibraryOperator(x, 'Tuple')) return true;
+  if (!isTupleOrTupleUnionShapedType(x.type.type)) return false;
+  return !holdsInferredType(x);
+}
+
+/** The type that `Min`, `Max`, `GCD` and `LCM` expect of an operand when
+ * they refuse a tuple. */
+const NUMBER_OR_COLLECTION: Type = {
+  kind: 'union',
+  types: ['number', 'collection'],
+};
+
+/**
+ * The canonical form of a call of `Min`, `Max`, `GCD` or `LCM`: a tuple is a
+ * value, not a collection, and these operators refuse a bare tuple operand
+ * with `incompatible-type` (item 7 and decision D2 of
+ * `docs/plans/2026-11-29-tuple-as-value.md`; `Max(ListFrom((1, 2)))` is `2`).
+ * The refusal is made here, at boxing, for an operand that
+ * `isBareTupleOperand()` accepts; an operand whose tuple type was inferred is
+ * refused when the call is evaluated (`tupleOperandRefusal()`). Other calls
+ * keep their operands, with the sequences spliced, as the canonical form of
+ * an operator without a `canonical` handler does.
+ */
+function canonicalRefusingTuples(
+  ce: ComputeEngine,
+  operator: 'Min' | 'Max' | 'GCD' | 'LCM',
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const xs = flatten(ops);
+  if (!xs.some(isBareTupleOperand)) return ce._fn(operator, xs);
+  // One refusal per distinct operand: a shared operand (`Max(t, t)`) stays
+  // one node.
+  const refusals = new Map<Expression, Expression>();
+  return ce._fn(
+    operator,
+    xs.map((x) => {
+      if (!isBareTupleOperand(x)) return x;
+      let refusal = refusals.get(x);
+      if (refusal === undefined) {
+        refusal = ce.typeError(NUMBER_OR_COLLECTION, x.type, x);
+        refusals.set(x, refusal);
+      }
+      return refusal;
+    })
+  );
+}
+
+/** The type of a call of `Min`, `Max`, `GCD` or `LCM` with an operand whose
+ * type is a tuple (`isTupleOrTupleUnionShapedType()`): `error`, since the
+ * call evaluates to the refusal of that operand. Read by the call of a
+ * function literal whose body is such a call (`S := (a, b) ↦ Max(a, b)`,
+ * `S(1, z)` with `z: tuple<string, number>`), and by a call whose operand
+ * has an inferred tuple type, which the canonical form does not refuse.
+ * `undefined` for other operands. */
+function tupleOperandType(
+  ops: ReadonlyArray<OperandDescriptor>
+): Type | undefined {
+  return ops.some((d) => isTupleOrTupleUnionShapedType(d.type))
+    ? 'error'
+    : undefined;
+}
+
+/** The refusal of a `Tuple` operand of `Min`, `Max`, `GCD` or `LCM` when the
+ * call is evaluated (see `canonicalRefusingTuples()`), or `undefined` when no
+ * operand is a `Tuple`. */
+function tupleOperandRefusal(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  const tuple = ops.find((x) => isLibraryOperator(x, 'Tuple'));
+  if (tuple === undefined) return undefined;
+  return ce.typeError(NUMBER_OR_COLLECTION, tuple.type, tuple);
 }
 
 /** True when `expr` is, or has as an operand at any depth, a symbol whose
@@ -16161,7 +16241,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // (monic) polynomial whose type and sign aren't known statically.
       type: (ops, context) =>
         BoxedType.forResult(
-          ops.every((x) => factsOf(x.type).integer) ? 'integer' : 'number',
+          tupleOperandType(ops) ??
+            (ops.every((x) => factsOf(x.type).integer) ? 'integer' : 'number'),
           context.engine._typeResolver
         ),
       // gcd ≥ 0, and positive iff some argument is nonzero (gcd(0,…,0) = 0).
@@ -16176,7 +16257,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           return 'positive';
         return 'non-negative';
       },
+      // A bare tuple operand is refused at boxing (`canonicalRefusingTuples`),
+      // an operand whose tuple type was inferred when the call is evaluated.
+      canonical: (ops, { engine }) =>
+        canonicalRefusingTuples(engine, 'GCD', ops),
       evaluate: (xs, { engine, numericApproximation, expression }) => {
+        const tupleRefusal = tupleOperandRefusal(engine, xs);
+        if (tupleRefusal !== undefined) return tupleRefusal;
         // Under `.N()`, an exact integer operand is read exactly
         // (`exactIntegerOriginals()`): the float of `2^100` has no unit digit.
         // A `Sort` that could not order its elements is read as its source
@@ -16210,7 +16297,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       ],
       type: (ops, context) =>
         BoxedType.forResult(
-          ops.every((x) => factsOf(x.type).integer) ? 'integer' : 'number',
+          tupleOperandType(ops) ??
+            (ops.every((x) => factsOf(x.type).integer) ? 'integer' : 'number'),
           context.engine._typeResolver
         ),
       // lcm ≥ 0; zero as soon as ANY argument is zero (lcm(0, n) = 0), and
@@ -16227,7 +16315,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.some((x) => x.isSame(0))) return 'zero';
         return 'non-negative';
       },
+      // A bare tuple operand is refused as for `GCD`.
+      canonical: (ops, { engine }) =>
+        canonicalRefusingTuples(engine, 'LCM', ops),
       evaluate: (xs, { engine, numericApproximation, expression }) =>
+        tupleOperandRefusal(engine, xs) ??
         evaluateGcdLcm(
           engine,
           gcdLcmOperands(xs, expression, numericApproximation),
@@ -16467,7 +16559,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         BoxedType.forResult(
           // A residue class has no order: the call is an error
           // (`residueExtremumError`).
-          residueExtremumError(ops, context.engine) ??
+          tupleOperandType(ops) ??
+            residueExtremumError(ops, context.engine) ??
             kindExtremumType(
               ops,
               context.engine,
@@ -16499,6 +16592,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           return 'not-zero';
         return undefined;
       },
+      // A bare tuple operand is refused at boxing (`canonicalRefusingTuples`).
+      canonical: (ops, { engine }) =>
+        canonicalRefusingTuples(engine, 'Max', ops),
       evaluate: (xs, { engine }) => evaluateMinMax(engine, xs, 'Max'),
       evaluateAsync: (xs, options) => evaluateMinMaxAsync(xs, options, 'Max'),
     },
@@ -16519,7 +16615,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       missingBehavior: 'handle',
       type: (ops, context) =>
         BoxedType.forResult(
-          residueExtremumError(ops, context.engine) ??
+          tupleOperandType(ops) ??
+            residueExtremumError(ops, context.engine) ??
             kindExtremumType(
               ops,
               context.engine,
@@ -16541,6 +16638,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.every((x) => x.isPositive)) return 'positive';
         return undefined;
       },
+      // A bare tuple operand is refused at boxing (`canonicalRefusingTuples`).
+      canonical: (ops, { engine }) =>
+        canonicalRefusingTuples(engine, 'Min', ops),
       evaluate: (xs, { engine }) => evaluateMinMax(engine, xs, 'Min'),
       evaluateAsync: (xs, options) => evaluateMinMaxAsync(xs, options, 'Min'),
     },
@@ -19964,13 +20064,8 @@ function* minMaxSteps(
   // A tuple is a value, not a collection: an extremum refuses it with
   // `incompatible-type` (`Max((1, 2))`; `Max(ListFrom((1, 2)))` is `2`,
   // decision D2 of `docs/plans/2026-11-29-tuple-as-value.md`).
-  const tuple = ops.find((x) => isFunction(x, 'Tuple'));
-  if (tuple !== undefined)
-    return ce.typeError(
-      { kind: 'union', types: ['number', 'collection'] },
-      tuple.type,
-      tuple
-    );
+  const tupleRefusal = tupleOperandRefusal(ce, ops);
+  if (tupleRefusal !== undefined) return tupleRefusal;
 
   let result: Expression | undefined = undefined;
   const rest: Expression[] = [];
@@ -20949,7 +21044,7 @@ function addEvaluatedOperands(
           (x.isNaN === true && isAbsentArithmeticOperand(ops[i]))
       ) &&
       evaluated.some((x) => isTuple(x)) &&
-      !evaluated.some((x) => isNonTupleCollectionOperand(x))
+      !evaluated.some((x) => isCollectionOperand(x))
     )
       return engine!.Missing;
     if (hasAbsentScalarOperand(evaluated))
@@ -21170,7 +21265,7 @@ function mulEvaluatedOperands(
     if (
       evaluated.some(isAbsentScalarSymbol) &&
       evaluated.filter((x) => isTuple(x)).length === 1 &&
-      !evaluated.some((x) => isNonTupleCollectionOperand(x))
+      !evaluated.some((x) => isCollectionOperand(x))
     )
       return engine!.Missing;
     if (hasAbsentScalarOperand(evaluated))

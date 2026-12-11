@@ -580,8 +580,8 @@ literal** — and the three-dot token is distinct from the range operator
 `..`; anywhere else `...` is a diagnostic. (In a `match` pattern, `...rest`
 is the same idea in reverse: it *collects* the remaining elements.)
 
-In a **call argument list**, `...` spreads a tuple into the call's
-arguments: the tuple's elements become ordinary positional arguments.
+In a **call argument list**, `...` spreads a tuple or a finite list into
+the call's arguments: its elements become ordinary positional arguments.
 
 ```epsil
 f(...t)          // t's elements become f's arguments
@@ -590,9 +590,10 @@ g(...p, ...q)    // several spreads splice in order
 max(...t)        // variadic built-ins accept spreads
 ```
 
-In a call, only **tuples** spread — argument lists are tuple-shaped, so a
-`List` (or any other value) is an `incompatible-type` error. A literal tuple
-splices immediately; a symbolic argument is spliced when the call evaluates,
+In a call, a **tuple** or a finite **list** spreads, so a rest parameter,
+which holds a list, forwards its arguments: `(...args) => g(...args)`.
+Another value (a number, a string) is an `incompatible-type` error. A
+literal tuple splices immediately; a symbolic argument is spliced when the call evaluates,
 and until then the call stays symbolic (the spread never binds positionally
 to a single parameter).
 
@@ -626,8 +627,7 @@ splicing it would quietly discard that; spreading one is a `spread-tuple`
 error. To use a tuple's elements, convert explicitly:
 `[...ListFrom(t), 3]`. A scalar operand is one element (`[...5]` is
 `[5]`), and a string operand contributes its characters (`[..."ab", 1]` is
-`["a", "b", 1]`). Note the mirror-image rule in calls: argument lists are
-tuple-shaped, so there exactly tuples spread.
+`["a", "b", 1]`). In a call, a tuple spreads: see above.
 
 In a **dictionary literal**, `...` merges the entries of a dictionary.
 Entries combine left to right and a **later entry wins** on a key

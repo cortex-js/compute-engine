@@ -1775,9 +1775,7 @@ function appliedCalleeMapType(
   const mappedArgs = args.slice(0, mappedArgumentCount(signature));
   const isTupleLike = (t: Type): boolean => isTupleShapedType(t);
   const mapsOver = (t: Type): boolean =>
-    isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
-    !isSubtype(t, 'string') &&
-    !isTupleLike(t);
+    isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) && !isSubtype(t, 'string');
   const members = (t: Type): Type[] => {
     const r = resolveTypeAlias(t);
     return typeof r === 'object' && r.kind === 'union' ? r.types : [r];

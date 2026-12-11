@@ -210,12 +210,7 @@ function shapeOfOperand(
   if (seen.has(xs)) return undefined;
   const next = new Set(seen).add(xs);
   const shape = xs.shape;
-  if (
-    shape.length === 0 &&
-    isValuelessCollectionTyped(xs) &&
-    !isTupleShapedType(xs.type.type)
-  )
-    return undefined;
+  if (shape.length === 0 && isValuelessCollectionTyped(xs)) return undefined;
   // A symbol with no value whose type is not decided (a free `q`, typed
   // `unknown` or `value`) may hold a collection, so its shape is not known
   // either: `()` would claim it is a scalar. (CE-117.3)
@@ -2336,7 +2331,7 @@ function pointListDotProduct(
   // delivers (decided 2026-09-22). Two empty lists are NOT decided here: they
   // may be two empty point lists (`[]`) or two empty vectors (the number 0),
   // and nothing in the values tells which, so that product stays symbolic.
-  const isEmptyList = ops.map((op) => !isTuple(op) && isEmptyIndexedList(op));
+  const isEmptyList = ops.map((op) => isEmptyIndexedList(op));
   if (isEmptyList[0] !== isEmptyList[1]) {
     const other = isEmptyList[0] ? ops[1] : ops[0];
     if (isTuple(other) && pointComponents(other) !== undefined)
@@ -6411,8 +6406,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // an empty one has norm 0 and takes the folds below.
           for (const el of elements)
             if (
-              isCollectionComponent(el) &&
-              !isTuple(el) &&
+              el.isCollection &&
               el.isFiniteCollection === true &&
               el.count === 0
             )
