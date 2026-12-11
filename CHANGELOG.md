@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+### New Features
+
+- **Eleven more common units convert.** `psi` and `mmHg` (pressure), `kcal`
+  (energy), `hp` (mechanical horsepower), `acre` (area), `tsp` and `tbsp`
+  (US volume), `nmi` (nautical mile), `kn` (knot), `yr` (the Julian year,
+  365.25 days) and `ly` (light-year) are now units.
+  `UnitConvert(Quantity(30, "psi"), "kPa")` gave an `incompatible-type`
+  error and now gives `206.84271879505084 kPa`.
+
+### Behavior Changes
+
+- **A number before `\mathrm{psi}`, `\mathrm{hp}`, `\mathrm{yr}` or another
+  of the new unit names is now a quantity.** `30\,\mathrm{psi}` was the
+  product of `30` and the Greek letter `psi`, and is now
+  `["Quantity", 30, "psi"]`. The same holds for `mmHg`, `kcal`, `acre`,
+  `tsp`, `tbsp`, `nmi`, `kn` and `ly`. `30\psi` is still a product.
+
 ### Resolved Issues
 
 - **A function that calls a function taken from a list, or returned by a

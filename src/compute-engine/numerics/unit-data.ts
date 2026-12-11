@@ -50,11 +50,16 @@ interface UnitEntry {
   /**
    * The exact values of `scale` and `offset`, as fractions
    * `[numerator, denominator]`, for a unit whose `scale` or `offset` is not
-   * exact as a machine number (`5/9`, `459.67`). `convertUnit()` combines
-   * these fractions exactly into the affine map of a conversion, and rounds
-   * only at the end: `20 degC` is `68 degF`, not `67.99999999999994 degF`.
+   * exact as a machine number (`5/9`, `459.67`, the `1852/3600` of `kn`).
+   * `convertUnit()` combines these fractions exactly into the affine map of
+   * a conversion, and rounds only at the end: `20 degC` is `68 degF`, not
+   * `67.99999999999994 degF`. A `bigint` holds an integer that is not a
+   * safe machine integer (the numerator of `hp`).
    */
-  exact?: { scale: [number, number]; offset: [number, number] };
+  exact?: {
+    scale: [number | bigint, number | bigint];
+    offset: [number | bigint, number | bigint];
+  };
   /**
    * For a unit whose scale is a rational multiple of an integer power of π
    * (the angle units): the fraction `[numerator, denominator]` and the
@@ -278,6 +283,44 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
   'bar': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 1e5 },
   'cal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4.184 },
   'kWh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3.6e6 },
+  // The scale of each unit from `psi` to `ly` is its exact definition, from
+  // the international yard and pound (`ft`, `lb`), the standard gravity
+  // 9.80665 m/s², the US gallon (`gal`), the Julian year and the speed of
+  // light. A scale that is not a decimal number has an `exact` field.
+  // Pound-force per square inch: lb · 9.80665 m/s² / in².
+  'psi': {
+    dimension: [-1, 1, -2, 0, 0, 0, 0, 0],
+    scale: 44482216152605 / 6451600000,
+    exact: { scale: [44482216152605, 6451600000], offset: [0, 1] },
+  },
+  // Conventional millimetre of mercury: 13595.1 kg/m³ · 9.80665 m/s² · 1 mm.
+  'mmHg': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 133.322387415 },
+  // Kilocalorie (thermochemical): an SI prefix applies to `cal` only here.
+  'kcal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4184 },
+  // Mechanical horsepower: 550 ft · lbf/s = 745.69987158227022 W.
+  'hp': {
+    dimension: [2, 1, -3, 0, 0, 0, 0, 0],
+    scale: 745.6998715822702,
+    exact: { scale: [74569987158227022n, 10n ** 14n], offset: [0, 1] },
+  },
+  // International acre: 43560 ft².
+  'acre': { dimension: [2, 0, 0, 0, 0, 0, 0, 0], scale: 4046.8564224 },
+  // US teaspoon (gal/768) and tablespoon (gal/256).
+  'tsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.92892159375e-6 },
+  'tbsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 1.478676478125e-5 },
+  // Nautical mile, and the knot: one nautical mile per hour.
+  'nmi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1852 },
+  'kn': {
+    dimension: [1, 0, -1, 0, 0, 0, 0, 0],
+    scale: 1852 / 3600,
+    exact: { scale: [463, 900], offset: [0, 1] },
+  },
+  // No `mph` entry: in LaTeX, `\mathrm{mph}` is the unit `mi/h`
+  // (`UNIT_ALIASES` in `definitions-units.ts`), so a unit `mph` would not
+  // survive a round trip through LaTeX. In MathJSON, write `mi/h`.
+  // Julian year (365.25 d), and the light-year: c · 1 Julian year.
+  'yr': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 31557600 },
+  'ly': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 9460730472580800 },
   '\u00C5': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1e-10 }, // Å
 
   // ---- Currency (8th dimension) ----
@@ -605,8 +648,9 @@ export function unitConversionCoefficients(
  * Every other scale of the table is written as an exact decimal number that
  * defines the unit (`in` is `0.0254 m`, `eV` is `1.602176634e-19 J`, and
  * `Da`, a measured value whose decimal number is its definition here), or
- * is given by an `exact` field (`degF`). A unit added to the table with a
- * scale that is computed must be added here.
+ * is given by an `exact` field (`degF`, `psi`, `kn`). A unit added to the
+ * table with a scale that is computed must have an `exact` field or be
+ * added here.
  */
 const INEXACT_SCALE_UNITS: ReadonlySet<UnitEntry> = new Set(
   ['deg', 'grad', 'turn', 'arcmin', 'arcsec', 'dB'].map((u) => UNIT_TABLE[u])

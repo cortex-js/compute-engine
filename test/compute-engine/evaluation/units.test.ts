@@ -333,6 +333,73 @@ describe('UNIT CONVERT', () => {
   });
 });
 
+// CE-2692: common units of pressure, energy, power, area, volume, speed,
+// time and length, with the value of each in coherent SI.
+describe('COMMON NON-SI UNITS', () => {
+  const convert = (mag: number, from: string, to: string) =>
+    engine
+      .box(['UnitConvert', ['Quantity', mag, { str: from }], { str: to }])
+      .evaluate();
+
+  test.each([
+    [1, 'psi', 'Pa', 6894.757293168362],
+    [1, 'mmHg', 'Pa', 133.322387415],
+    [1, 'kcal', 'J', 4184],
+    [1, 'hp', 'W', 745.6998715822702],
+    [1, 'acre', 'm^2', 4046.8564224],
+    [1, 'tsp', 'mL', 4.92892159375],
+    [1, 'tbsp', 'mL', 14.78676478125],
+    [1, 'nmi', 'm', 1852],
+    [1, 'kn', 'm/s', 1852 / 3600],
+    [1, 'yr', 's', 31557600],
+    [1, 'ly', 'm', 9460730472580800],
+    [30, 'psi', 'kPa', 206.84271879505084],
+    [2, 'tbsp', 'mL', 29.5735295625],
+    [1, 'kcal', 'cal', 1000],
+    [1, 'kn', 'km/h', 1.852],
+    [1, 'yr', 'd', 365.25],
+  ])('%p %s is %p %s', (mag, from, to, expected) => {
+    const r = convert(mag, from, to);
+    expect(r.operator).toBe('Quantity');
+    expect(r.op1.re).toBe(expected);
+  });
+
+  test('a unit written in LaTeX', () => {
+    expect(engine.parse('30\\,\\mathrm{psi}').json).toEqual([
+      'Quantity',
+      30,
+      'psi',
+    ]);
+    expect(engine.parse('5\\,\\mathrm{kn}').json).toEqual([
+      'Quantity',
+      5,
+      'kn',
+    ]);
+    // The Greek letter is not the unit.
+    expect(engine.parse('30\\psi').json).toEqual(['Multiply', 30, 'psi']);
+  });
+
+  test('the exact comparison reads the exact scale', () => {
+    const eq = (latex: string) => engine.parse(latex).evaluate().symbol;
+    expect(
+      eq(
+        '1\\,\\mathrm{psi} = \\frac{44482216152605}{6451600000}\\,\\mathrm{Pa}'
+      )
+    ).toBe('True');
+    expect(eq('1\\,\\mathrm{kn} = \\frac{1852}{3600}\\,\\mathrm{m/s}')).toBe(
+      'True'
+    );
+    // 1 hp is 745.69987158227022 W; the machine number of its scale is
+    // 745.6998715822702.
+    expect(eq('1\\,\\mathrm{hp} = 745.69987158227022\\,\\mathrm{W}')).toBe(
+      'True'
+    );
+    expect(eq('1\\,\\mathrm{hp} = 745.6998715822702\\,\\mathrm{W}')).toBe(
+      'False'
+    );
+  });
+});
+
 // The scales of most units are exact decimal numbers (`in` is 0.0254 m, `ft`
 // is 0.3048 m). A conversion between two such units uses the exact factor
 // and rounds once: the machine scales give 12·0.0254/0.3048 =
