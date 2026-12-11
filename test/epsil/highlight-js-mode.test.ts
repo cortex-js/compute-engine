@@ -135,6 +135,60 @@ const SAMPLES = [
   '#simplify²',
 ];
 
+/**
+ * Where a highlighter ends the LaTeX island that opens at offset 0 of `src`:
+ * the offset after the closing `$`, the length of `src` when the island is not
+ * closed, or `-1` when an `illegal` pattern matches first (highlight.js then
+ * leaves the mode). At each position the escape is tried first, then the end,
+ * then each illegal pattern.
+ */
+function islandEnd(
+  src: string,
+  end: RegExp,
+  escape: RegExp,
+  illegal: (RegExp | undefined)[]
+): number {
+  const sticky = (re: RegExp) =>
+    new RegExp(re.source, re.flags.replace('g', '') + 'y');
+  const [endAt, escapeAt] = [sticky(end), sticky(escape)];
+  const illegalAt = illegal.filter((re) => re !== undefined).map(sticky);
+  let i = 1;
+  while (i < src.length) {
+    escapeAt.lastIndex = i;
+    const e = escapeAt.exec(src);
+    if (e !== null && e[0].length > 0) {
+      i += e[0].length;
+      continue;
+    }
+    endAt.lastIndex = i;
+    const m = endAt.exec(src);
+    if (m !== null) return i + m[0].length;
+    for (const re of illegalAt) {
+      re.lastIndex = i;
+      if (re.test(src)) return -1;
+    }
+    i += 1;
+  }
+  return src.length;
+}
+
+/** Where the lexer ends the LaTeX island that opens at offset 0 of `src`. */
+function lexerIslandEnd(src: string): number {
+  const token = tokenize(src)[0];
+  expect(token.type).toBe('LATEX_ISLAND');
+  return token.end;
+}
+
+// LaTeX islands that both highlighters must end where the lexer ends them: a
+// matrix and an aligned formula over two lines, an escaped `$` before a line
+// break, and an island with no closing `$`.
+const ISLAND_SAMPLES = [
+  '$\\begin{pmatrix} 1 & 2 \\\\\n3 & 4 \\end{pmatrix}$ + 1',
+  '$\\begin{aligned} a &= 1 \\\\\n  b &= 2 \\end{aligned}$\nx = $y$',
+  '$a \\$ b\nc$ + d',
+  '$x + 1\ny = 2',
+];
+
 describe('EPSIL HIGHLIGHT.JS MODE', () => {
   const source = readFileSync(
     join(__dirname, '../../src/epsil/highlight-js-mode.js'),
@@ -275,6 +329,21 @@ describe('EPSIL HIGHLIGHT.JS MODE', () => {
     // at the `2` of `x2`.
     expect('x2'.match(re)).toBeNull();
   });
+
+  test('a LaTeX island ends where the lexer ends it, across lines', () => {
+    const m = source.match(/const LATEX_ISLAND = (\{[\s\S]*?\n\});/);
+    expect(m).not.toBeNull();
+    // eslint-disable-next-line no-eval
+    const island = eval(`(${m![1]})`);
+    for (const sample of ISLAND_SAMPLES) {
+      expect({
+        sample,
+        end: islandEnd(sample, island.end, island.contains[0].match, [
+          island.illegal,
+        ]),
+      }).toEqual({ sample, end: lexerIslandEnd(sample) });
+    }
+  });
 });
 
 describe('EPSIL TEXTMATE GRAMMAR', () => {
@@ -343,6 +412,20 @@ describe('EPSIL TEXTMATE GRAMMAR', () => {
           identifier,
         ]),
       }).toEqual({ sample, names: lexerNames(sample) });
+    }
+  });
+
+  test('a LaTeX island ends where the lexer ends it, across lines', () => {
+    // In Oniguruma `$` is the end of a line, which is the `m` flag of a
+    // JavaScript regular expression.
+    const island = repo['latex-island'];
+    const end = new RegExp(island.end, 'mu');
+    const escape = new RegExp(island.patterns[0].match, 'mu');
+    for (const sample of ISLAND_SAMPLES) {
+      expect({ sample, end: islandEnd(sample, end, escape, []) }).toEqual({
+        sample,
+        end: lexerIslandEnd(sample),
+      });
     }
   });
 });

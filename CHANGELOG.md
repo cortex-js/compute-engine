@@ -16,6 +16,12 @@
   was `["Integers"]` and is now `[]`, and
   `ce.box(['Add', 'Integers', 'x'], { form: 'raw' }).unknowns` is `["x"]`.
 
+- **Epsil: a LaTeX formula that spans several lines keeps its color.** In
+  VS Code and in the highlight.js mode, a `$…$` formula ended at the end of
+  its first line, so the next lines were colored as code and the closing `$`
+  opened a new formula. The formula now ends at its closing `$`, as in the
+  Epsil parser.
+
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes
