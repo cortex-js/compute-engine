@@ -177,6 +177,12 @@
   opened a new formula. The formula now ends at its closing `$`, as in the
   Epsil parser.
 
+- **Epsil: in the highlight.js mode, `\$` is the only escape in a LaTeX
+  formula.** The first letter of each LaTeX command, such as the `\f` of
+  `$\frac{1}{2}$`, was colored as an escape, and `$a \\$ + 1` ended at the
+  `$` after `\\`. The command now has the color of the formula, and the
+  formula ends where the Epsil parser ends it, as in VS Code.
+
 - **An oscillating integral to infinity whose first zero is close to the
   lower bound gets an accurate value.** `\int_1^\infty \frac{\sin(t-1.5)}{t}dt`
   was a Monte Carlo estimate such as `0.515 ± 0.058`, outside its error bar,

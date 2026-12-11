@@ -331,13 +331,15 @@ const STRING = {
 };
 
 // A LaTeX island `$…$`. `\$` escapes a literal `$` inside the island so it does
-// not close it. An island can span several lines (`scanLatexIsland` in
-// `lexer.ts` does not stop at a line break), so the mode has no `illegal: /\n/`.
+// not close it, and it is the only escape: `scanLatexIsland` in `lexer.ts` reads
+// `\\$` as `\` then `\$`, and `\frac` is plain LaTeX. An island can span several
+// lines (`scanLatexIsland` does not stop at a line break), so the mode has no
+// `illegal: /\n/`.
 const LATEX_ISLAND = {
   className: 'string',
   begin: /\$/,
   end: /\$/,
-  contains: [{ className: 'char.escape', match: /\\./ }],
+  contains: [{ className: 'char.escape', match: /\\\$/ }],
   relevance: 10,
 };
 

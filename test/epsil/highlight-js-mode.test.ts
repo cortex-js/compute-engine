@@ -181,12 +181,14 @@ function lexerIslandEnd(src: string): number {
 
 // LaTeX islands that both highlighters must end where the lexer ends them: a
 // matrix and an aligned formula over two lines, an escaped `$` before a line
-// break, and an island with no closing `$`.
+// break, an island with no closing `$`, and a `\\` before the closing `$` (the
+// lexer escapes only `\$`, so the `$` after `\\` does not end the island).
 const ISLAND_SAMPLES = [
   '$\\begin{pmatrix} 1 & 2 \\\\\n3 & 4 \\end{pmatrix}$ + 1',
   '$\\begin{aligned} a &= 1 \\\\\n  b &= 2 \\end{aligned}$\nx = $y$',
   '$a \\$ b\nc$ + d',
   '$x + 1\ny = 2',
+  '$a \\\\$ + 1',
 ];
 
 describe('EPSIL HIGHLIGHT.JS MODE', () => {
