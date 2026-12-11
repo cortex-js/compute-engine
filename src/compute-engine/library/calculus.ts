@@ -50,6 +50,7 @@ import {
   awaitedOperandOptions,
   reduceParseHeads,
   reduceKeyedRead,
+  reduceHostCalls,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -11599,11 +11600,14 @@ volumes
         // A call of a parameter that holds a function is a call of its
         // value (`callOfFunctionParameter`). A symbol that holds a formula
         // in the expansion variable is read: with `G := sin(x)`,
-        // `Series(G, x)` expands `sin(x)` (`withFormulaValues`).
+        // `Series(G, x)` expands `sin(x)` (`withFormulaValues`). A call of a
+        // host operator stands for its value (`reduceHostCalls()`), computed
+        // while the variable keeps no value: with `x := 5`, the handler of
+        // `Out(2)` would evaluate `3x² − 2x − 4` to `61`.
         const replaced = new Set<string>();
         const operand = withFormulaValues(
           ce,
-          f,
+          withValueShield(ce, [x], () => reduceHostCalls(f)),
           [x],
           undefined,
           (app, appOps, shadowed) =>

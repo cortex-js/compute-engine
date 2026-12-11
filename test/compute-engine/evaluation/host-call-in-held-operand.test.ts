@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine, factorDetailed } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 import type { OperatorDefinition } from '../../../src/compute-engine/global-types';
 
@@ -77,7 +77,11 @@ describe('a call of a host operator with no symbol in its operands', () => {
         ['Multiply', -4, 'x'],
       ],
     ],
-    ['a definite Integrate', ['Integrate', ['Out', 2], ['Limits', 'x', 0, 1]], -4],
+    [
+      'a definite Integrate',
+      ['Integrate', ['Out', 2], ['Limits', 'x', 0, 1]],
+      -4,
+    ],
     ['Limit', ['Limit', ['Out', 2], 'x', 1], -3],
   ])('%s', (_, expr, expected) => {
     const { ce } = engine();
@@ -145,10 +149,12 @@ describe('a call of a host operator with a symbol in its operands stays as it is
     const ce = numericEngine();
     const solve = ['Solve', ['Equal', ['Halve', 'x'], 1], 'x'];
     expect(ce.box(solve as never).evaluate().json).toEqual(solve);
-    expect(
-      ce.box(['Integrate', ['Halve', 'x'], 'x']).evaluate().operator
-    ).toBe('Integrate');
-    expect(ce.box(['Limit', ['Halve', 'x'], 'x', 4]).evaluate().json).toEqual(2);
+    expect(ce.box(['Integrate', ['Halve', 'x'], 'x']).evaluate().operator).toBe(
+      'Integrate'
+    );
+    expect(ce.box(['Limit', ['Halve', 'x'], 'x', 4]).evaluate().json).toEqual(
+      2
+    );
   });
 
   test('a handler that accepts a symbol', () => {
@@ -233,19 +239,6 @@ describe('a call of a host operator that stays as it is for another reason', () 
     ]);
   });
 
-  // `Expand`, `Factor` and the polynomial operators do not read the value
-  // of the call (CE-2758): under `Expand`, the call reaches `Solve` as it is.
-  test('a call in the operand of Expand', () => {
-    const { ce, calls } = engine();
-    const product = ['Multiply', 'x', ['Out', 2]];
-    expect(ce.box(['Expand', product] as never).evaluate().json).toEqual(
-      product
-    );
-    expect(calls.n).toBe(0);
-    const solve = ['Solve', ['Expand', ['Out', 2]], 'x'];
-    expect(ce.box(solve as never).evaluate().json).toEqual(solve);
-  });
-
   // A call of a member of a protocol with no symbol in its operands is read
   // as its value, and the `k` of the body is the unknown
   // (`docs/SCOPING-MODEL.md`, "The variable of a formula"): `4k = 1`.
@@ -260,5 +253,224 @@ type Circle = tuple<radius: number> is Area {
 solve(area(Circle(2)) == 1, k)`
     );
     expect(result.value.json).toEqual(['List', ['Rational', 1, 4]]);
+  });
+});
+
+// CE-2758. `Expand`, `Factor`, `Together`, the polynomial operators and
+// `Series` read the value of the call too (`reduceTransformerOperand()` and
+// `reduceHostCalls()` in boxed-expression/utils.ts). The handler runs once.
+describe('a call of a host operator in the operand of a transformer', () => {
+  const CUBIC = [
+    'Add',
+    ['Multiply', 3, ['Power', 'x', 3]],
+    ['Multiply', -2, ['Power', 'x', 2]],
+    ['Multiply', -4, 'x'],
+  ];
+  test.each([
+    ['PolynomialDegree', ['PolynomialDegree', ['Out', 2], 'x'], 2],
+    ['PolynomialDegree, no variable', ['PolynomialDegree', ['Out', 2]], 2],
+    [
+      'CoefficientList',
+      ['CoefficientList', ['Out', 2], 'x'],
+      ['List', 3, -2, -4],
+    ],
+    ['Expand', ['Expand', ['Multiply', 'x', ['Out', 2]]], CUBIC],
+    [
+      'Factor',
+      ['Factor', ['Add', ['Out', 2], 5]],
+      ['Add', ['Multiply', 3, ['Power', 'x', 2]], ['Multiply', -2, 'x'], 1],
+    ],
+    [
+      'Factor with a variable',
+      ['Factor', ['Subtract', ['Out', 2], 1], 'x'],
+      ['Multiply', 3, ['Add', 'x', 1], ['Add', 'x', ['Rational', -5, 3]]],
+    ],
+    [
+      'Together',
+      ['Together', ['Add', ['Divide', ['Out', 2], 'x'], 1]],
+      [
+        'Divide',
+        ['Add', ['Multiply', 3, ['Power', 'x', 2]], ['Negate', 'x'], -4],
+        'x',
+      ],
+    ],
+    [
+      'Series',
+      ['Series', ['Out', 2], 'x', 0, 3],
+      ['Add', ['Multiply', 3, ['Power', 'x', 2]], ['Multiply', -2, 'x'], -4],
+    ],
+    ['Solve of Expand', ['Solve', ['Expand', ['Out', 2]], 'x'], ROOTS],
+  ])('%s', (_, expr, expected) => {
+    const { ce, calls } = engine();
+    expect(ce.box(expr as never).evaluate().json).toEqual(expected);
+    expect(calls.n).toBe(1);
+  });
+
+  // The variable that is written keeps no value while the call is
+  // evaluated. A variable that is not written is read with its value, as in
+  // the rest of the operand.
+  test.each([
+    [
+      'Factor with a variable',
+      ['Factor', ['Subtract', ['Out', 2], 1], 'x'],
+      ['Multiply', 3, ['Add', 'x', 1], ['Add', 'x', ['Rational', -5, 3]]],
+    ],
+    ['PolynomialDegree', ['PolynomialDegree', ['Out', 2], 'x'], 2],
+    [
+      'Expand, the variable is not written',
+      ['Expand', ['Multiply', 'x', ['Out', 2]]],
+      305,
+    ],
+  ])('%s with a variable that has a value', (_, expr, expected) => {
+    const { ce } = engine();
+    ce.assign('x', 5);
+    expect(ce.box(expr as never).evaluate().json).toEqual(expected);
+  });
+
+  test('a call of an operator that is not pure stays as it is', () => {
+    const { ce, calls } = engine({ pure: false });
+    const product = ['Multiply', 'x', ['Out', 2]];
+    expect(ce.box(['Expand', product] as never).evaluate().json).toEqual(
+      product
+    );
+    expect(calls.n).toBe(0);
+  });
+});
+
+describe('factorDetailed() of a host call', () => {
+  // (x + 1)(3x − 5)
+  const FACTORS = [
+    'Multiply',
+    ['Add', 'x', 1],
+    ['Add', ['Multiply', 3, 'x'], -5],
+  ];
+
+  test('with no variable, the handler runs once', () => {
+    const { ce, calls } = engine();
+    const result = factorDetailed(ce.box(['Subtract', ['Out', 2], 1] as never));
+    expect(result.expression.json).toEqual(FACTORS);
+    expect(calls.n).toBe(1);
+  });
+
+  test('the variable keeps no value', () => {
+    const { ce } = engine();
+    ce.assign('x', 5);
+    const result = factorDetailed(
+      ce.box(['Subtract', ['Out', 2], 1] as never),
+      { variable: 'x' }
+    );
+    expect(result.expression.json).toEqual(FACTORS);
+  });
+});
+
+// CE-2764. A transformer in the operand of `Factor` with a variable is
+// evaluated while the variable keeps no value.
+describe('a transformer in the operand of Factor with a variable that has a value', () => {
+  const square = ['Expand', ['Power', ['Add', 'x', 1], 2]];
+  test.each([
+    ['Factor', ['Factor', square, 'x']],
+    ['Factor with a generator', ['Factor', square, 'x', ['Sqrt', 2]]],
+  ])('%s', (_, expr) => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    expect(ce.box(expr as never).evaluate().json).toEqual([
+      'Power',
+      ['Add', 'x', 1],
+      2,
+    ]);
+  });
+});
+
+describe('review fixes of CE-2758', () => {
+  // The variable of `Series` keeps no value while the call is evaluated.
+  test('Series with a variable that has a value', () => {
+    const { ce, calls } = engine();
+    ce.assign('x', 5);
+    expect(
+      ce.box(['Series', ['Out', 2], 'x', 0, 3] as never).evaluate().json
+    ).toEqual([
+      'Add',
+      ['Multiply', 3, ['Power', 'x', 2]],
+      ['Multiply', -2, 'x'],
+      -4,
+    ]);
+    expect(calls.n).toBe(1);
+  });
+
+  // The index `x` of the sum would capture the `x` of the value `x²`: the
+  // call stays as it is, and the sum is `3x²`, not `14`. So does a
+  // transformer whose value reads `x` from a value (`p := x²`).
+  test.each([
+    ['Expand', ['Expand', ['Sum', ['Out', 2], ['Limits', 'x', 1, 3]]]],
+    ['Series', ['Series', ['Sum', ['Out', 2], ['Limits', 'x', 1, 3]], 'y']],
+    [
+      'Expand of Expand',
+      ['Expand', ['Sum', ['Expand', ['Out', 2]], ['Limits', 'x', 1, 3]]],
+    ],
+    [
+      'Expand of Expand of a symbol',
+      ['Expand', ['Sum', ['Expand', 'p'], ['Limits', 'x', 1, 3]]],
+    ],
+  ])(
+    '%s of a sum whose index has the name of a symbol of the value',
+    (_, expr) => {
+      const ce = new ComputeEngine();
+      const value = ce.parse('x^2');
+      ce.declare('Out', {
+        signature: '(integer) -> any',
+        evaluate: () => value,
+      });
+      ce.assign('p', ce.parse('x^2'));
+      expect(
+        ce
+          .box(expr as never)
+          .evaluate()
+          .N().json
+      ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    }
+  );
+
+  // The summand reads the index `x` and the value `x²` of the call, whose
+  // `x` is not the index: Σ (x + x²) over the index alone would be `20`.
+  test('a transformer whose operand reads the index and a host call', () => {
+    const ce = new ComputeEngine();
+    const value = ce.parse('x^2');
+    ce.declare('Out', { signature: '(integer) -> any', evaluate: () => value });
+    const sum = [
+      'Sum',
+      ['Expand', ['Add', 'x', ['Out', 2]]],
+      ['Limits', 'x', 1, 3],
+    ];
+    expect(
+      ce
+        .box(['Expand', sum] as never)
+        .evaluate()
+        .N()
+        .toString()
+    ).toBe('3x^2 + 6');
+  });
+
+  test('Cancel with no variable that can be found runs the handler once', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Two', {
+      signature: '() -> any',
+      evaluate: (_ops, { engine }) => {
+        calls += 1;
+        return engine.number(2);
+      },
+    });
+    expect(ce.box(['Cancel', ['Add', ['Two'], 1]]).evaluate().json).toBe(3);
+    expect(calls).toBe(1);
+  });
+
+  test('Expand, from LaTeX', () => {
+    const { ce } = engine();
+    expect(
+      ce
+        .parse('\\operatorname{Expand}(x\\operatorname{Out}(2))')
+        .evaluate()
+        .toString()
+    ).toBe('3x^3 - 2x^2 - 4x');
   });
 });

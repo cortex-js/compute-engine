@@ -20,6 +20,7 @@ import { factorNumberFieldExpressionDetailed } from './polynomial/boxed-number-f
 import { factorRationalExpressionDetailed } from './polynomial/boxed-factor.js';
 import {
   defaultUnknown,
+  hasShieldableValue,
   reduceTransformerOperand,
 } from './boxed-expression/utils.js';
 import type { FactorOptions, FactorizationResult } from './factoring-types.js';
@@ -230,12 +231,22 @@ export function factorDetailed(
 ): FactorizationResult {
   validateFactorOptions(options);
   const input = toExpression(expr, options);
+  // Without a variable, the operand is reduced to find one. That reduction
+  // is kept when the variable has no value, so the handler of a host call in
+  // the operand runs once (`reduceTransformerOperand()`).
+  const reduced =
+    options.variable === undefined
+      ? reduceTransformerOperand(input.canonical)
+      : undefined;
   const variable =
     options.variable ??
-    defaultUnknown(reduceTransformerOperand(input.canonical)) ??
+    (reduced === undefined ? undefined : defaultUnknown(reduced)) ??
     'x';
   const protect = new Set([variable]);
-  const target = reduceTransformerOperand(input.canonical, protect);
+  const target =
+    reduced !== undefined && !hasShieldableValue(input.engine, protect)
+      ? reduced
+      : reduceTransformerOperand(input.canonical, protect);
   if (options.generator !== undefined) {
     const generator = reduceTransformerOperand(
       factorGenerator(input, options).canonical,

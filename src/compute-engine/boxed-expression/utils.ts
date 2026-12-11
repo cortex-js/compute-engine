@@ -434,7 +434,8 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
 
 /**
  * The value of `expr` when it is a call that the algorithms of `Solve`,
- * `Integrate` and `Limit` cannot read and that stands for an expression: a
+ * `Integrate`, `Limit`, `Series` and the transformers (`Expand`, `Factor`,
+ * the polynomial operators) cannot read and that stands for an expression: a
  * call of an operator declared with a JavaScript `evaluate` handler outside
  * the standard library (`ce.declare('Out', { evaluate })`, an operator of a
  * library that the host loads, a member of a protocol), with no symbol in
@@ -478,6 +479,67 @@ function reduceHostCall(expr: Expression): Expression | undefined {
   if (value.operator === expr.operator || !value.isValid || value.isNaN)
     return undefined;
   return value;
+}
+
+/**
+ * The value of the host call `expr` (`reduceHostCall()`), when no free
+ * symbol of the value has the name of a variable of an enclosing binder
+ * (`binderNames`); `undefined` otherwise. The value would be made canonical
+ * again in the scope of that binder (`rebuildCall()`), and the symbol would
+ * become the variable: with `Out(2)` whose handler gives `x²`,
+ * `Expand(Sum(Out(2), Limits(x, 1, 3)))` would be `14`, not `3x²`.
+ * `resolveBoundSymbols()` makes the same test.
+ */
+function hostCallValueUnder(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  const value = reduceHostCall(expr);
+  if (value === undefined || capturedUnder(value, binderNames))
+    return undefined;
+  return value;
+}
+
+/**
+ * Whether `value`, put in the place of `expr` under the binders whose
+ * variables are `binderNames`, can have a free symbol that one of these
+ * variables would capture: a free name of `value` that is the name of such
+ * a variable. The value is made canonical again in the scope of the binder
+ * (`rebuildCall()`), which binds every symbol with that name to the
+ * variable, also a symbol that the value read from a value of the host or
+ * of a symbol. The test reads names, not bindings, so it is true also when
+ * the symbol is the variable itself (`Expand((x + 1)^2)` in a sum over
+ * `x`): the caller then keeps `expr`, which has the same value.
+ */
+function capturedUnder(
+  value: Expression,
+  binderNames: ReadonlySet<string>
+): boolean {
+  if (binderNames.size === 0) return false;
+  for (const free of freeSymbolNames(value))
+    if (binderNames.has(free)) return true;
+  return false;
+}
+
+/**
+ * `expr` with each call of a host operator replaced by its value
+ * (`hostCallValueUnder()`). Every other node is left as it is. `Series`
+ * reads its operand this way: with `Out(2)` whose handler gives
+ * `3x² − 2x − 4`, `Series(Out(2), x)` expands the polynomial.
+ */
+export function reduceHostCalls(
+  expr: Expression,
+  /** The variables of the binders of the original `expr` that enclose
+   * `expr`, as in `resolveBoundSymbols()`. */
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression {
+  const value = hostCallValueUnder(expr, binderNames);
+  if (value !== undefined) return value;
+  if (!isFunction(expr)) return expr;
+  const ops = expr.ops;
+  const reduced = mapOperandsUnderBinders(expr, binderNames, reduceHostCalls);
+  if (reduced.every((op, i) => op === ops[i])) return expr;
+  return rebuildCall(expr, reduced);
 }
 
 /**
@@ -1769,6 +1831,15 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * This does **not** make `simplify()` itself value-substituting: `.simplify()`
  * on an expression is still value-blind (`(a + 2).simplify()` is `a + 2` even
  * when `a := 5`). Only the operand handed to the operator is resolved.
+ *
+ * A call of a host operator with no symbol in its operands is replaced by its
+ * value (`reduceHostCall()`), as a symbol bound to a value is: with `Out(2)`
+ * whose handler gives `3x² − 2x − 4`, `Expand(x·Out(2))` expands
+ * `x·(3x² − 2x − 4)`.
+ *
+ * The names of `protect` keep no value while the producers and the host calls
+ * are evaluated (`withValueShield()`): with `x := 5`,
+ * `Factor(Expand((x + 1)^2), x)` is `(x + 1)^2`, not `36`.
  */
 export function reduceTransformerOperand(
   expr: Expression,
@@ -1777,14 +1848,30 @@ export function reduceTransformerOperand(
    * with `x := 5` is a question about `x`, not about `5`). */
   protect: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
-  return reduceProducerHeads(
-    reduceStructuralIndex(
-      resolveBoundSymbols(
-        inlineLambdaApplications(reduceParseHeads(expr)),
-        protect
-      )
+  const resolved = reduceStructuralIndex(
+    resolveBoundSymbols(
+      inlineLambdaApplications(reduceParseHeads(expr)),
+      protect
     )
   );
+  if (protect.size === 0) return reduceProducerHeads(resolved, protect);
+  return withValueShield(expr.engine, protect, () =>
+    reduceProducerHeads(resolved, protect)
+  );
+}
+
+/**
+ * Whether one of the `names` has a value that `withValueShield()` hides: a
+ * value assigned by the user to a symbol that is not a constant, outside the
+ * binders that enclose the current scope.
+ */
+export function hasShieldableValue(
+  ce: ComputeEngine,
+  names: Iterable<string>
+): boolean {
+  for (const name of names)
+    if (assignedBindingOutsideBinders(ce, name) !== undefined) return true;
+  return false;
 }
 
 const EMPTY_NAME_SET: ReadonlySet<string> = new Set<string>();
@@ -1848,14 +1935,42 @@ export function resolveToList(expr: Expression): Expression {
   return inlined;
 }
 
-function reduceProducerHeads(expr: Expression): Expression {
-  if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) return expr.evaluate();
+/**
+ * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
+ * closed-form call (`reduceClosedFormCall()`) and each host call
+ * (`reduceHostCall()`). The symbols of the value of a host call are resolved
+ * as those of the operand are (`resolveBoundSymbols()`), except the names of
+ * `protect`: with `x := 5`, `Expand(x·Out(2))` reads the `x` of the value
+ * `3x² − 2x − 4` as `5` too. A host call under a binder whose variable
+ * would capture a symbol of its value stays as it is
+ * (`hostCallValueUnder()`).
+ */
+function reduceProducerHeads(
+  expr: Expression,
+  protect: ReadonlySet<string>,
+  /** The variables of the binders of the original `expr` that enclose
+   * `expr`, as in `resolveBoundSymbols()`. */
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression {
+  // The value of a producer can hold a symbol that it read from a value
+  // (`Expand(p)` with `p := x²`): under a binder of `x`, the producer stays
+  // as it is (`capturedUnder()`).
+  if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) {
+    const value = expr.evaluate();
+    return capturedUnder(value, binderNames) ? expr : value;
+  }
   const closedForm = reduceClosedFormCall(expr);
-  if (closedForm !== undefined) return closedForm;
+  if (closedForm !== undefined)
+    return capturedUnder(closedForm, binderNames) ? expr : closedForm;
+  const hostValue = hostCallValueUnder(expr, binderNames);
+  if (hostValue !== undefined)
+    return resolveBoundSymbols(hostValue, protect, new Set(), binderNames);
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
-  const reduced = ops.map(reduceProducerHeads);
+  const reduced = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
+    reduceProducerHeads(op, protect, names)
+  );
   if (reduced.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, reduced);
 }

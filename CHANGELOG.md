@@ -195,6 +195,20 @@
   `pure: false`. A call with a symbol in its arguments, such as `Out(n)`,
   stays as it is, as does a call whose handler returns `undefined`, `NaN`
   or an error.
+- **`Expand`, `Factor`, `Together`, `Series` and the polynomial operators
+  now read the value of a call of a host function too** (CE-2758). With
+  `Out` declared as above, `["PolynomialDegree", ["Out", 2], "x"]` gave `0`
+  and now gives `2`, and `["Expand", ["Multiply", "x", ["Out", 2]]]` gave
+  `x * Out(2)` and now gives `3x^3 - 2x^2 - 4x`. The variable that is
+  written keeps no value while the call or a transformer in the operand is
+  evaluated: with `x := 5`, `Factor(Expand((x + 1)^2), x)` gave `36` and
+  now gives `(x + 1)^2`. A transformer under a sum whose index has the name
+  of a symbol of its value is no longer applied there: with `p := x^2`,
+  `Expand(Sum(Expand(p), Limits(x, 1, 3)))` gave `14` and now gives `3x^2`.
+  A polynomial operator now stays unevaluated when the operand calls a
+  function that it cannot expand and whose body reads the variable: in
+  Epsil, with `function h(a) { let b = a + 1; b*x - 2 }`,
+  `PolynomialDegree(h(1) * x, x)` gave `1` and now stays unevaluated.
 - **The check of an Epsil program reports a pipe into a function that does
   not accept the piped value.** With `function g(n: integer) { n > 2 }`, the
   check reported the call `g(["a", "b"])` and reported nothing for

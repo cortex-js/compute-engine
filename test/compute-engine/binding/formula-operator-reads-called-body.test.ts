@@ -174,6 +174,24 @@ describe('a call that is not inlined and reads the variable', () => {
     expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
   });
 
+  // CE-2758. As a constant in `x`, the call would give the degree `1` and
+  // the coefficients `[h(1), 0]`. In `y`, the call is a constant.
+  test.each([
+    ['PolynomialDegree(h(1) * x, x)', 'PolynomialDegree'],
+    ['PolynomialDegree(h(1) * x)', 'PolynomialDegree'],
+    ['CoefficientList(h(1) * x, x)', 'CoefficientList'],
+  ])('%s stays unevaluated', (call, operator) => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
+  });
+
+  test('a polynomial operator in another variable', () => {
+    const ce = new ComputeEngine();
+    expect(
+      executeEpsil(ce, H + 'PolynomialDegree(h(1) * y, y)').value.json
+    ).toBe(1);
+  });
+
   test('the numeric value of the definite integral', () => {
     const ce = new ComputeEngine();
     const result = executeEpsil(ce, H + 'integrate(h(1), x, 0, 1)');

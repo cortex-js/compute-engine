@@ -36,6 +36,8 @@ import { isTensorValue } from '../boxed-expression/tensor-view.js';
 import {
   absentTransformerOperandError,
   defaultUnknown,
+  hasShieldableValue,
+  namesReadByCalledFunctions,
   reduceTransformerOperand,
   resolveToList,
   withValueShield,
@@ -76,32 +78,62 @@ import { CancellationError } from '../../common/interruptible.js';
  * instead (`p := x^2 - 1` names `x`), and the operands are resolved with that
  * name protected.
  *
- * `undefined` when a variable is given but is not a symbol, or when no
- * variable can be found.
+ * A call of a host operator with no symbol in its operands stands for its
+ * value (`reduceTransformerOperand()`): with `Out(2)` whose handler gives
+ * `3x² − 2x − 4`, `PolynomialDegree(Out(2), x)` is `2`.
+ *
+ * `undefined` when a variable is given but is not a symbol, when no variable
+ * can be found, or when an operand calls a user function that is not inlined
+ * and whose body reads the variable (`namesReadByCalledFunctions()`): the
+ * algorithms would take the call for a constant in the variable. With
+ * `h := a ↦ {b := a + 1; b·x − 2}`, `PolynomialDegree(h(1)·x, x)` would be
+ * `1`, not `2`.
  */
 function polynomialOperands(
   varExpr: Expression | undefined,
   ...ops: Expression[]
 ): { targets: Expression[]; variable: string } | undefined {
+  return resolvePolynomialOperands(varExpr, ops).resolved;
+}
+
+/**
+ * The result of `polynomialOperands()` as `resolved`, and the operands as
+ * the resolution reduced them (`reduceTransformerOperand()`) as `reduced`.
+ * When `resolved` is `undefined`, a caller that reads the operands anyway
+ * (`Cancel`, `PartialFraction`) uses `reduced`, so the handler of a host call
+ * in an operand does not run again. `reduced` is `undefined` when the
+ * resolution reduced nothing (a variable that is not a symbol).
+ */
+function resolvePolynomialOperands(
+  varExpr: Expression | undefined,
+  ops: Expression[]
+): {
+  resolved?: { targets: Expression[]; variable: string };
+  reduced?: Expression[];
+} {
   const canonical = ops.map((op) => op.canonical);
   let variable: string | undefined;
+  let targets: Expression[] | undefined;
   if (varExpr) {
     variable = sym(varExpr.canonical);
-    if (!variable) return undefined;
+    if (!variable) return {};
   } else {
-    variable =
-      defaultUnknown(...canonical.map((op) => reduceTransformerOperand(op))) ??
-      storedValueVariable(canonical);
-    if (!variable) return undefined;
+    const reduced = canonical.map((op) => reduceTransformerOperand(op));
+    variable = defaultUnknown(...reduced) ?? storedValueVariable(canonical);
+    if (!variable) return { reduced };
+    // A variable with no value gives the same reduction when it is
+    // protected: the operands are not reduced again, so the handler of a
+    // host call (`PolynomialDegree(Out(2))`) runs once.
+    if (!hasShieldableValue(canonical[0].engine, [variable])) targets = reduced;
   }
+  // The variable keeps no value while the operands are reduced
+  // (`reduceTransformerOperand()`): a producer inside an operand
+  // (`Expand((x + 1)^2)`) is evaluated, and it would replace `x` by its value.
   const protect = new Set([variable]);
-  // The variable keeps no value while the operands are reduced: a producer
-  // inside an operand (`Expand((x + 1)^2)`) is evaluated, and it would
-  // replace `x` by its value.
-  const targets = withValueShield(canonical[0].engine, protect, () =>
-    canonical.map((op) => reduceTransformerOperand(op, protect))
-  );
-  return { targets, variable };
+  targets ??= canonical.map((op) => reduceTransformerOperand(op, protect));
+  if (targets.some((t) => namesReadByCalledFunctions(t).has(variable)))
+    return { reduced: targets };
+  return { resolved: { targets, variable }, reduced: targets };
 }
 
 /**
@@ -220,10 +252,8 @@ function evaluatePartialFraction(
   varExpr: Expression | undefined
 ): Expression | undefined {
   if (!expr) return undefined;
-  const resolved = polynomialOperands(varExpr, expr);
-  const target = resolved
-    ? resolved.targets[0]
-    : reduceTransformerOperand(expr.canonical);
+  const { resolved, reduced } = resolvePolynomialOperands(varExpr, [expr]);
+  const target = reduced?.[0] ?? reduceTransformerOperand(expr.canonical);
   const refused = absentTransformerOperandError(operator, 1, target);
   if (refused) return refused;
   if (!resolved) return undefined;
@@ -824,14 +854,17 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(expr: value, variable: symbol?) -> value',
       evaluate: ([expr, varExpr]) => {
         if (!expr) return undefined;
-        const resolved = polynomialOperands(varExpr, expr);
+        const { resolved, reduced } = resolvePolynomialOperands(varExpr, [
+          expr,
+        ]);
         // With no variable argument and no single unknown to cancel in
         // (`Cancel((a+b)(c+d) + (a+b)(c+d))`), there is no common factor to
         // look for, but the like terms of the operand are still collected,
         // as `Together` and `Factor` do.
         // An absent operand is refused (see `Expand`).
         if (!resolved) {
-          const target = reduceTransformerOperand(expr.canonical);
+          const target =
+            reduced?.[0] ?? reduceTransformerOperand(expr.canonical);
           return (
             absentTransformerOperandError('Cancel', 1, target) ??
             (varExpr === undefined ? collectLikeTerms(target) : undefined)

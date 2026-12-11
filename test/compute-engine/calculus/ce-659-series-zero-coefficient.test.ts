@@ -39,22 +39,36 @@ describe('CE-659: a Series result does not depend on earlier zero tests', () => 
 });
 
 describe('CE-659: a coefficient that is not pure is not tested', () => {
-  test('a host call with no purity statement runs as often as before', () => {
+  const engine = (flags: { pure?: boolean }) => {
     const ce = new ComputeEngine();
-    let calls = 0;
+    const counter = { calls: 0 };
     ce.declare('h', {
       signature: '(number) -> number',
       evaluate: ([x], { engine }) => {
-        calls += 1;
+        counter.calls += 1;
         return engine.number(x.re + 1);
       },
+      ...flags,
     });
-    const before = calls;
     const s = ce
       .box(['Series', ['Multiply', ['h', 2], 'x'], 'x', 0, 3])
       .evaluate();
-    expect(s.toString()).toContain('h(2)');
-    expect(calls - before).toBe(0);
+    return { s: s.toString(), calls: counter.calls };
+  };
+
+  test('a host call declared with an effect does not run', () => {
+    const { s, calls } = engine({ pure: false });
+    expect(s).toContain('h(2)');
+    expect(calls).toBe(0);
+  });
+
+  // CE-2758: `Series` reads a host call with no symbol in its operands as
+  // its value, once, as `Solve` and `Integrate` do. An operator that states
+  // nothing counts as pure.
+  test('a host call with no purity statement is read as its value', () => {
+    const { s, calls } = engine({});
+    expect(s).toBe('3x');
+    expect(calls).toBe(1);
   });
 });
 
