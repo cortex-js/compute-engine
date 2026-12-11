@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { BigDecimal } from '../../../src/big-decimal';
 
 // GitHub issue #392, the last part: `N(x, p)` with a working precision above
-// the precision of the engine, and a goal `N(x, [p, a])`, ran synchronously
+// the precision of the engine, and a goal `N(x, (p, a))`, ran synchronously
 // under `evaluateAsync`, because the precision of the big decimals is one
 // value for the whole module and was raised for the time of the computation
 // (`_withTransientPrecision`), which could not span an `await`. The working
@@ -49,10 +49,10 @@ describe('N(x, p) above the precision of the engine, and a goal, yield under eva
   };
 
   test('N(Sum, 30)', async () => abortsPromptly(['N', SLOW_SUM, 30]));
-  test('N(Sum, [10, 5])', async () =>
-    abortsPromptly(['N', SLOW_SUM, ['List', 10, 5]]));
-  test('N(Sum, [30, PositiveInfinity])', async () =>
-    abortsPromptly(['N', SLOW_SUM, ['List', 30, 'PositiveInfinity']]));
+  test('N(Sum, (10, 5))', async () =>
+    abortsPromptly(['N', SLOW_SUM, ['Tuple', 10, 5]]));
+  test('N(Sum, (30, PositiveInfinity))', async () =>
+    abortsPromptly(['N', SLOW_SUM, ['Tuple', 30, 'PositiveInfinity']]));
 });
 
 describe('the asynchronous windows give the value of the synchronous handler', () => {
@@ -98,23 +98,23 @@ describe('the asynchronous windows give the value of the synchronous handler', (
   });
 
   test('goals', async () => {
-    expect(await same(['N', 'Pi', ['List', 5, 10]])).toBe('3.1416');
+    expect(await same(['N', 'Pi', ['Tuple', 5, 10]])).toBe('3.1416');
     expect(
       await same([
         'N',
         sum(['Divide', 1, ['Power', 'k', 2]], 200),
-        ['List', 30, 'PositiveInfinity'],
+        ['Tuple', 30, 'PositiveInfinity'],
       ])
     ).toBe('1.63994654601499726794569455283');
     // A value with no float needs no second evaluation.
-    expect(await same(['N', 2, ['List', 'PositiveInfinity', 20]])).toBe('2');
+    expect(await same(['N', 2, ['Tuple', 'PositiveInfinity', 20]])).toBe('2');
     // A cancellation at the first working precisions: the precision is
     // raised until the float is not `0`.
     expect(
       await same([
         'N',
         ['Subtract', ['Exp', ['Power', 10, -100]], 1],
-        ['List', 20, 'PositiveInfinity'],
+        ['Tuple', 20, 'PositiveInfinity'],
       ])
     ).toBe('1e-100');
   });
@@ -181,7 +181,7 @@ describe('windows of different precisions interleave on one engine', () => {
     const goal = [
       'N',
       ['Add', ['Gated', 0], s2],
-      ['List', 30, 'PositiveInfinity'],
+      ['Tuple', 30, 'PositiveInfinity'],
     ];
     const a = ce.box(goal).evaluateAsync();
     const b = ce.box(['N', ['Add', ['Gated', 0], 'Pi'], 50]).evaluateAsync();
@@ -189,7 +189,7 @@ describe('windows of different precisions interleave on one engine', () => {
     const [ra, rb] = await Promise.all([a, b]);
     expect(ra.toString()).toBe(
       ce
-        .box(['N', s2, ['List', 30, 'PositiveInfinity']])
+        .box(['N', s2, ['Tuple', 30, 'PositiveInfinity']])
         .evaluate()
         .toString()
     );
@@ -321,7 +321,7 @@ describe('the asynchronous windows agree with the synchronous route in the cases
           .box([
             'N',
             ['Sin', ['Multiply', 'Pi', ['Subtract', ['AsyncOnly', 2], 6]]],
-            ['List', 10, 'PositiveInfinity'],
+            ['Tuple', 10, 'PositiveInfinity'],
           ])
           .evaluateAsync()
       ).toString()
@@ -366,7 +366,7 @@ describe('the asynchronous windows agree with the synchronous route: second revi
           ['Subtract', ['Exp', ['Divide', 'k', ['Power', 10, 100]]], 1],
           ['Limits', 'k', 1, 50],
         ],
-        ['List', 10, 'PositiveInfinity'],
+        ['Tuple', 10, 'PositiveInfinity'],
       ])
     ).toBe('1.275e-97');
     // The exact value of a long operand is awaited, so the goal still
@@ -382,7 +382,7 @@ describe('the asynchronous windows agree with the synchronous route: second revi
             ['Subtract', ['Exp', ['Divide', 'k', ['Power', 10, 100]]], 1],
             ['Limits', 'k', 1, 400000],
           ],
-          ['List', 10, 'PositiveInfinity'],
+          ['Tuple', 10, 'PositiveInfinity'],
         ])
         .evaluateAsync({ signal: ac.signal })
     ).rejects.toMatchObject({ name: 'CancellationError' });

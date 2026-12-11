@@ -402,8 +402,8 @@ describe('N(x, p) does not change the precision of the engine', () => {
   });
 });
 
-describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
-  // GitHub issue #391. `["N", x, ["List", "PositiveInfinity", a]]` gives a
+describe('N(x, (p, a)): a precision goal and an accuracy goal', () => {
+  // GitHub issue #391. `["N", x, ["Tuple", "PositiveInfinity", a]]` gives a
   // value with an absolute error below `10^-a`.
   const ce = new ComputeEngine();
 
@@ -421,7 +421,7 @@ describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
       ],
     ];
     const precision = ce.precision;
-    const r = ce.box(['N', x, ['List', 'PositiveInfinity', 20]]).evaluate();
+    const r = ce.box(['N', x, ['Tuple', 'PositiveInfinity', 20]]).evaluate();
     // mpmath: 26881171416817295913262989743956305306485588.08379370953675983977…
     expect(r.json).toEqual({
       num: '2.688117141681729591326298974395630530648558808379370953675983977e+43',
@@ -436,16 +436,16 @@ describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
     // 1000π = 3141.592653589…: a precision of 10 digits gives 3141.592654, an
     // accuracy of 3 digits gives 3141.593. The result has the fewer digits.
     const x = ['Multiply', 1000, 'Pi'];
-    expect(ce.box(['N', x, ['List', 10, 3]]).evaluate().json).toBe(3141.593);
-    expect(ce.box(['N', x, ['List', 5, 3]]).evaluate().json).toBe(3141.6);
-    expect(ce.box(['N', x, ['List', 10, 'PositiveInfinity']]).evaluate().json).toBe(
+    expect(ce.box(['N', x, ['Tuple', 10, 3]]).evaluate().json).toBe(3141.593);
+    expect(ce.box(['N', x, ['Tuple', 5, 3]]).evaluate().json).toBe(3141.6);
+    expect(ce.box(['N', x, ['Tuple', 10, 'PositiveInfinity']]).evaluate().json).toBe(
       3141.592654
     );
   });
 
   test('a value below 10^-a is 0', () => {
     const r = ce
-      .box(['N', ['Exp', -100], ['List', 'PositiveInfinity', 20]])
+      .box(['N', ['Exp', -100], ['Tuple', 'PositiveInfinity', 20]])
       .evaluate();
     expect(r.isExact).toBe(false);
     expect(r.re).toBe(0);
@@ -456,7 +456,7 @@ describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
       .box([
         'N',
         ['List', 'Pi', ['Multiply', 1000, 'Pi']],
-        ['List', 'PositiveInfinity', 3],
+        ['Tuple', 'PositiveInfinity', 3],
       ])
       .evaluate();
     expect(r.json).toEqual(['List', 3.142, 3141.593]);
@@ -472,12 +472,12 @@ describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
     // exactly 0, which does not meet an accuracy goal.)
     const zero = ['Subtract', ['Ln', 6], ['Add', ['Ln', 2], ['Ln', 3]]];
     const precision = ce.precision;
-    const r = ce.box(['N', zero, ['List', 30, 'PositiveInfinity']]).evaluate();
+    const r = ce.box(['N', zero, ['Tuple', 30, 'PositiveInfinity']]).evaluate();
     expect(r.operator).toBe('N');
     expect(ce.precision).toBe(precision);
     // With an accuracy goal, the value is 0.
     const a = ce
-      .box(['N', zero, ['List', 'PositiveInfinity', 30]])
+      .box(['N', zero, ['Tuple', 'PositiveInfinity', 30]])
       .evaluate();
     expect(a.isExact).toBe(false);
     expect(a.re).toBe(0);
@@ -485,21 +485,21 @@ describe('N(x, [p, a]): a precision goal and an accuracy goal', () => {
 
   test('a goal that is not valid', () => {
     // Three elements, or an element that is not a number: a type error.
-    expect(ce.box(['N', 'Pi', ['List', 1, 2, 3]]).isValid).toBe(false);
-    expect(ce.box(['N', 'Pi', ['List', "'a'", 2]]).isValid).toBe(false);
+    expect(ce.box(['N', 'Pi', ['Tuple', 1, 2, 3]]).isValid).toBe(false);
+    expect(ce.box(['N', 'Pi', ['Tuple', "'a'", 2]]).isValid).toBe(false);
     // A precision below 1, or no goal: the call stays unevaluated.
     expect(
-      ce.box(['N', 'Pi', ['List', -1, 5]]).evaluate().operator
+      ce.box(['N', 'Pi', ['Tuple', -1, 5]]).evaluate().operator
     ).toBe('N');
     expect(
       ce
-        .box(['N', 'Pi', ['List', 'PositiveInfinity', 'PositiveInfinity']])
+        .box(['N', 'Pi', ['Tuple', 'PositiveInfinity', 'PositiveInfinity']])
         .evaluate().operator
     ).toBe('N');
   });
 });
 
-describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
+describe('N(x, p) and N(x, (p, a)): digits that the value has', () => {
   // GitHub issue #391. The reference digits are from mpmath.
   const ce = new ComputeEngine();
   const digitsOf = (xs: any) => [...xs.each()].map((x: any) => x.toString());
@@ -521,7 +521,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
     expect(digitsOf(ce.box(['N', sqrt, 30]).evaluate())).toEqual(SQRT);
     expect(
       digitsOf(
-        ce.box(['N', sqrt, ['List', 30, 'PositiveInfinity']]).evaluate()
+        ce.box(['N', sqrt, ['Tuple', 30, 'PositiveInfinity']]).evaluate()
       )
     ).toEqual(SQRT);
     expect(
@@ -638,8 +638,8 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
     // extrapolation with machine floats): the value is the same at two
     // precisions, also its digits that are not correct. The call stays
     // unevaluated.
-    const goal = ['List', 30, 'PositiveInfinity'];
-    expect(ce.box(['N', 'w', ['List', 40, 'PositiveInfinity']]).evaluate().operator).toBe('N');
+    const goal = ['Tuple', 30, 'PositiveInfinity'];
+    expect(ce.box(['N', 'w', ['Tuple', 40, 'PositiveInfinity']]).evaluate().operator).toBe('N');
     // A float with fewer digits than a machine float is exact to its
     // digits: the goal is met.
     expect(ce.box(['N', 0.1, goal]).evaluate().toString()).toBe('0.1');
@@ -660,7 +660,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
       ce.box(['N', ['Rational', 1, 2], goal]).evaluate().toString()
     ).toBe('0.5');
     expect(
-      ce.box(['N', ['Power', 2, -80], ['List', 60, 'PositiveInfinity']]).evaluate().toString()
+      ce.box(['N', ['Power', 2, -80], ['Tuple', 60, 'PositiveInfinity']]).evaluate().toString()
     ).toBe('8.2718061255302767487140869206996285356581211090087890625e-25');
     expect(ce.box(['N', 'Pi', goal]).evaluate().toString()).toBe(
       '3.14159265358979323846264338328'
@@ -674,7 +674,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
       '1.64493406684822643647241516665'
     );
     expect(
-      ce.box(['N', sum, ['List', 30, 'PositiveInfinity']]).evaluate().toString()
+      ce.box(['N', sum, ['Tuple', 30, 'PositiveInfinity']]).evaluate().toString()
     ).toBe('1.64493406684822643647241516665');
   });
 
@@ -697,12 +697,12 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
       ['Divide', ['Multiply', 2, 'Pi'], ['Sqrt', 3]],
     ];
     const r = ce
-      .box(['N', zero, ['List', 30, 'PositiveInfinity']])
+      .box(['N', zero, ['Tuple', 30, 'PositiveInfinity']])
       .evaluate();
     expect(r.operator).toBe('N');
     expect(count).toBe(3);
     // With an accuracy goal, the value is 0.
-    const a = ce.box(['N', zero, ['List', 'PositiveInfinity', 30]]).evaluate();
+    const a = ce.box(['N', zero, ['Tuple', 'PositiveInfinity', 30]]).evaluate();
     expect(a.isExact).toBe(false);
     expect(a.re).toBe(0);
   });
@@ -747,7 +747,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
       for (const x of [
         machine.box(['N', ['Divide', 1, 3], 11]).evaluate(),
         machine.box(['N', ['Divide', 1, 3], 10]).evaluate(),
-        machine.box(['N', 'Pi', ['List', 5, 'PositiveInfinity']]).evaluate(),
+        machine.box(['N', 'Pi', ['Tuple', 5, 'PositiveInfinity']]).evaluate(),
       ]) {
         expect(x.isExact).toBe(false);
         expect(x.bignumRe).toBeUndefined();
@@ -756,7 +756,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
         0.33333333333
       );
       expect(
-        machine.box(['N', 'Pi', ['List', 5, 'PositiveInfinity']]).evaluate().re
+        machine.box(['N', 'Pi', ['Tuple', 5, 'PositiveInfinity']]).evaluate().re
       ).toBe(3.1416);
     } finally {
       BigDecimal.precision = saved;
@@ -764,7 +764,7 @@ describe('N(x, p) and N(x, [p, a]): digits that the value has', () => {
   });
 });
 
-describe('N(x, p) and N(x, [p, a]): lazy collections, goals and symbolic results', () => {
+describe('N(x, p) and N(x, (p, a)): lazy collections, goals and symbolic results', () => {
   // GitHub issue #391. The reference digits are from mpmath.
   const ce = new ComputeEngine();
   const digitsOf = (xs: any) => [...xs.each()].map((x: any) => x.toString());
@@ -853,7 +853,7 @@ describe('N(x, p) and N(x, [p, a]): lazy collections, goals and symbolic results
   test('an accuracy goal for an exact number with many digits', () => {
     // Before, the parts were computed at the working precision (21 digits),
     // and the last digits of the integer were lost.
-    const accuracy = ['List', 'PositiveInfinity', 5];
+    const accuracy = ['Tuple', 'PositiveInfinity', 5];
     const int30 = '123456789012345678901234567890';
     const int60 = int30 + int30;
     expect(ce.box(['N', { num: int30 }, accuracy]).evaluate().toString()).toBe(
@@ -877,7 +877,7 @@ describe('N(x, p) and N(x, [p, a]): lazy collections, goals and symbolic results
   });
 
   test('a short value that is the same at two precisions meets the goal', () => {
-    const goal = ['List', 30, 'PositiveInfinity'];
+    const goal = ['Tuple', 30, 'PositiveInfinity'];
     // cosh(ln 2) = 5/4
     expect(ce.box(['N', ['Cosh', ['Ln', 2]], goal]).evaluate().toString()).toBe(
       '1.25'
@@ -916,7 +916,7 @@ describe('N(x, p) and N(x, [p, a]): lazy collections, goals and symbolic results
       const machine = new ComputeEngine();
       machine.precision = 'machine';
       const floatOf = (e: any) => e.ops.find((op: any) => op.isNumberLiteral);
-      for (const goal of [12, ['List', 8, 'PositiveInfinity']]) {
+      for (const goal of [12, ['Tuple', 8, 'PositiveInfinity']]) {
         const r = machine.box(['N', ['Add', 'x', 'Pi'], goal]).evaluate();
         expect(r.operator).toBe('Add');
         expect(floatOf(r).isExact).toBe(false);
@@ -954,6 +954,35 @@ describe('N(x, p) and N(x, [p, a]): lazy collections, goals and symbolic results
     const r = ce.parse('N(\\pi, \\lbrace 30, 5\\rbrace)');
     expect(r.isValid).toBe(false);
     expect(ce.box(['N', 'Pi', ['Set', 30, 5]]).isValid).toBe(false);
+  });
+
+  test('a written list is not a goal', () => {
+    expect(ce.box(['N', 'Pi', ['List', 30, 5]]).isValid).toBe(false);
+    expect(ce.parse('N(\\pi, [30, 5])').isValid).toBe(false);
+    expect(ce.parse('N(\\pi, (30, 5))').evaluate().toString()).toBe('3.14159');
+  });
+
+  test('a collection is not a goal', () => {
+    // `Range(30, 31)` is not the goal `(30, 31)`: the call stays unevaluated.
+    const ce = new ComputeEngine();
+    ce.declare('g', 'list<integer>');
+    ce.assign('g', ce.box(['List', 30, 5]));
+    for (const goal of [['Range', 30, 31], ['Reverse', ['List', 5, 30]], 'g']) {
+      const r = ce.box(['N', 'Pi', goal]).evaluate();
+      expect(r.operator).toBe('N');
+    }
+  });
+
+  test('TupleFrom makes a goal of a collection', () => {
+    expect(
+      ce
+        .box(['N', 'Pi', ['TupleFrom', ['Reverse', ['List', 5, 30]]]])
+        .evaluate()
+        .toString()
+    ).toBe('3.14159');
+    expect(
+      ce.box(['N', 'Pi', ['TupleFrom', ['Range', 30, 31]]]).evaluate().re
+    ).toBeCloseTo(Math.PI, 15);
   });
 });
 
@@ -1081,7 +1110,7 @@ describe('N in the body of a Map, and the `.N()` method of a lazy Map', () => {
   });
 });
 
-describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => {
+describe('N(x, (p, a)): limits of a goal, impure operands, and closures', () => {
   // GitHub issue #391. The reference digits are from mpmath.
   const ce = new ComputeEngine();
   const PI_30 = '3.14159265358979323846264338328';
@@ -1091,8 +1120,8 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     // unevaluated.
     const int30 = { num: '123456789012345678901234567890' };
     for (const goal of [
-      ['List', 1_000_000_000, 'PositiveInfinity'],
-      ['List', 'PositiveInfinity', 1_000_000_000],
+      ['Tuple', 1_000_000_000, 'PositiveInfinity'],
+      ['Tuple', 'PositiveInfinity', 1_000_000_000],
     ])
       expect(ce.box(['N', int30, goal]).evaluate().operator).toBe('N');
     expect(
@@ -1100,14 +1129,14 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
         .box([
           'N',
           ['Rational', 1, 3],
-          ['List', 'PositiveInfinity', 1_000_000_000],
+          ['Tuple', 'PositiveInfinity', 1_000_000_000],
         ])
         .evaluate().operator
     ).toBe('N');
     // A goal below the largest working precision is met.
     expect(
       ce
-        .box(['N', int30, ['List', 995, 'PositiveInfinity']])
+        .box(['N', int30, ['Tuple', 995, 'PositiveInfinity']])
         .evaluate()
         .toString()
     ).toBe('123456789012345678901234567890');
@@ -1120,14 +1149,14 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
       .box([
         'N',
         ['Subtract', ['Exp', ['Power', 10, -100]], 1],
-        ['List', 30, 'PositiveInfinity'],
+        ['Tuple', 30, 'PositiveInfinity'],
       ])
       .evaluate();
     expect(r.isExact).toBe(false);
     expect(r.bignumRe?.eq(ce.bignum('1e-100'))).toBe(true);
     // A float 0 whose exact value is 0 meets the goal.
     const zero = ce
-      .box(['N', { num: '0.0' }, ['List', 30, 'PositiveInfinity']])
+      .box(['N', { num: '0.0' }, ['Tuple', 30, 'PositiveInfinity']])
       .evaluate();
     expect(zero.operator).not.toBe('N');
     expect(zero.re).toBe(0);
@@ -1169,18 +1198,18 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     ce.assign('yFloat', ce.number(Math.PI));
     const twoY = ['Multiply', 2, 'yFloat'];
     expect(
-      ce.box(['N', twoY, ['List', 'PositiveInfinity', 5]]).evaluate().json
+      ce.box(['N', twoY, ['Tuple', 'PositiveInfinity', 5]]).evaluate().json
     ).toBe(6.28319);
     expect(
-      ce.box(['N', twoY, ['List', 16, 'PositiveInfinity']]).evaluate().re
+      ce.box(['N', twoY, ['Tuple', 16, 'PositiveInfinity']]).evaluate().re
     ).toBe(6.283185307179586);
     // The float has 16 digits: a goal of 17 digits is not met.
     expect(
-      ce.box(['N', twoY, ['List', 17, 'PositiveInfinity']]).evaluate().operator
+      ce.box(['N', twoY, ['Tuple', 17, 'PositiveInfinity']]).evaluate().operator
     ).toBe('N');
     expect(
       ce
-        .box(['N', 0.12345678901234567, ['List', 'PositiveInfinity', 3]])
+        .box(['N', 0.12345678901234567, ['Tuple', 'PositiveInfinity', 3]])
         .evaluate().json
     ).toBe(0.123);
   });
@@ -1196,26 +1225,26 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
       },
     });
     const r = ce
-      .box(['N', ['CountedDraw'], ['List', 10, 10]])
+      .box(['N', ['CountedDraw'], ['Tuple', 10, 10]])
       .evaluate();
     expect(draws).toBe(1);
     expect(r.json).toBe(0.123456789);
     expect(
-      ce.box(['N', ['Random'], ['List', 10, 10]]).evaluate().operator
+      ce.box(['N', ['Random'], ['Tuple', 10, 10]]).evaluate().operator
     ).not.toBe('N');
   });
 
   test('a goal at the largest working precision compares two values', () => {
     expect(
       ce
-        .box(['N', 0.5, ['List', 'PositiveInfinity', 995]])
+        .box(['N', 0.5, ['Tuple', 'PositiveInfinity', 995]])
         .evaluate()
         .toString()
     ).toBe('0.5');
     // The value at 500 digits does not agree with the value at 1000 digits
     // to 995 digits: the goal cannot be checked.
     expect(
-      ce.box(['N', 'Pi', ['List', 995, 'PositiveInfinity']]).evaluate().operator
+      ce.box(['N', 'Pi', ['Tuple', 995, 'PositiveInfinity']]).evaluate().operator
     ).toBe('N');
   });
 
@@ -1226,7 +1255,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     try {
       const machine = new ComputeEngine();
       machine.precision = 'machine';
-      const goal = ['List', 5, 'PositiveInfinity'];
+      const goal = ['Tuple', 5, 'PositiveInfinity'];
       expect(
         machine.box(['N', ['Exp', 1000], goal]).evaluate().toString()
       ).toBe('1.9701e+434');
@@ -1238,12 +1267,13 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     }
   });
 
-  test('a lazy collection of two elements is a goal', () => {
+  test('a lazy collection is a goal through TupleFrom', () => {
+    expect(ce.box(['N', 'Pi', ['Range', 4, 5]]).evaluate().operator).toBe('N');
     expect(
-      ce.box(['N', 'Pi', ['Range', 4, 5]]).evaluate().json
+      ce.box(['N', 'Pi', ['TupleFrom', ['Range', 4, 5]]]).evaluate().json
     ).toBe(3.142);
     expect(
-      ce.box(['N', 'Pi', ['Range', 4, 6]]).evaluate().operator
+      ce.box(['N', 'Pi', ['TupleFrom', ['Range', 4, 6]]]).evaluate().operator
     ).toBe('N');
   });
 
@@ -1331,7 +1361,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
           ['Power', 10, 100],
           ['Subtract', ['Exp', ['Power', 10, -100]], 1],
         ],
-        ['List', 'PositiveInfinity', 20],
+        ['Tuple', 'PositiveInfinity', 20],
       ])
       .evaluate();
     expect(r.isExact).toBe(false);
@@ -1339,7 +1369,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     // A value below 10^-20 that is not 0 meets the goal with 0. mpmath:
     // e^-100 is 3.720075976e-44.
     const small = ce
-      .box(['N', ['Exp', -100], ['List', 'PositiveInfinity', 20]])
+      .box(['N', ['Exp', -100], ['Tuple', 'PositiveInfinity', 20]])
       .evaluate();
     expect(small.isExact).toBe(false);
     expect(small.re).toBe(0);
@@ -1350,7 +1380,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
         .box([
           'N',
           ['Add', 'x', ['Sin', 'Pi']],
-          ['List', 'PositiveInfinity', 5],
+          ['Tuple', 'PositiveInfinity', 5],
         ])
         .evaluate()
         .toString()
@@ -1367,7 +1397,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
       ['Exp', ['Multiply', 'Pi', ['Sqrt', 163]]],
       { num: '262537412640768744' },
     ];
-    const goal = ['List', 10, 'PositiveInfinity'];
+    const goal = ['Tuple', 10, 'PositiveInfinity'];
     expect(ce.box(['N', R, goal]).evaluate().toString()).toBe(
       '-7.499274028e-13'
     );
@@ -1380,7 +1410,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
     // Before, the float had the 21 digits of the precision of the engine.
     expect(
       ce
-        .box(['N', ['List', 'Pi', 'x'], ['List', 5, 'PositiveInfinity']])
+        .box(['N', ['List', 'Pi', 'x'], ['Tuple', 5, 'PositiveInfinity']])
         .evaluate()
         .toString()
     ).toBe('[3.1416,x]');
@@ -1391,7 +1421,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
         .box([
           'N',
           ['Multiply', ['Power', 'x', 2], 'Pi'],
-          ['List', 5, 'PositiveInfinity'],
+          ['Tuple', 5, 'PositiveInfinity'],
         ])
         .evaluate()
         .json
@@ -1413,7 +1443,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
       },
     });
     ce.assign('rDraw', ce.box(['CountedDrawB']));
-    const r = ce.box(['N', 'rDraw', ['List', 10, 10]]).evaluate();
+    const r = ce.box(['N', 'rDraw', ['Tuple', 10, 10]]).evaluate();
     expect(draws).toBe(1);
     expect(r.json).toBe(0.123456789);
     // The same for a function whose body draws.
@@ -1423,7 +1453,7 @@ describe('N(x, [p, a]): limits of a goal, impure operands, and closures', () => 
       ['Function', ['Multiply', 'z', ['CountedDrawB']], 'z'],
     ]).evaluate();
     draws = 0;
-    const g = ce.box(['N', ['gDraw', 2], ['List', 10, 10]]).evaluate();
+    const g = ce.box(['N', ['gDraw', 2], ['Tuple', 10, 10]]).evaluate();
     expect(draws).toBe(1);
     expect(g.json).toBe(0.246913578);
   });

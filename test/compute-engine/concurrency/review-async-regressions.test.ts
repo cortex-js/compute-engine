@@ -287,7 +287,7 @@ describe('asynchronous evaluation regression cases', () => {
         return ce.symbol('Pi').N();
       },
     } as never);
-    const goal = ['List', 30, 'PositiveInfinity'];
+    const goal = ['Tuple', 30, 'PositiveInfinity'];
     expect(
       (await ce.box(['N', ['AsyncPi'], goal]).evaluateAsync()).toString()
     ).toBe(ce.box(['N', 'Pi', goal]).evaluate().toString());
@@ -298,7 +298,7 @@ describe('asynchronous evaluation regression cases', () => {
   test.each([
     { request: 10 },
     { request: 30 },
-    { request: ['List', 30, 'PositiveInfinity'] },
+    { request: ['Tuple', 30, 'PositiveInfinity'] },
   ])('N preserves effect order for request $request', async ({ request }) => {
     const ce = new ComputeEngine();
     let counter = 0;

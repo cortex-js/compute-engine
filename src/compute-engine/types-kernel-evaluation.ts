@@ -208,7 +208,7 @@ export type EvaluateOptions = {
    * to, when a call `N(x, p)` encloses it: the working precision `working`
    * (significant digits of the big decimals; set when `p` plus the guard
    * digits is above the precision of the engine, or for a goal
-   * `N(x, [p, a])`), and the digits `requested` by the call, which the
+   * `N(x, (p, a))`), and the digits `requested` by the call, which the
    * handlers receive as `options.precision`. Both are one value for the
    * whole engine (`ce.precision`,
    * `ce._requestedPrecision`), so neither can stay set across an `await`:

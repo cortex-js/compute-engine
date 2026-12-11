@@ -12022,11 +12022,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: [
         'N(expr): numerically evaluate an expression.',
         'N(expr, precision): evaluate to `precision` significant digits.',
-        'N(expr, [precision, accuracy]): evaluate with a precision goal and an accuracy goal.',
+        'N(expr, (precision, accuracy)): evaluate with a precision goal and an accuracy goal.',
       ],
       lazy: true,
-      signature: '(any, (integer | list<number>)?) -> unknown',
-      examples: ['N(Pi)', 'N(1/3, 4)', 'N(Exp(100), [PositiveInfinity, 20])'],
+      // The goal `(p, a)` is a tuple. A collection is not a goal
+      // (`resolveNRequest()`): `TupleFrom(xs)` makes a goal of a computed
+      // collection.
+      signature:
+        '(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) -> unknown',
+      examples: ['N(Pi)', 'N(1/3, 4)', 'N(Exp(100), (PositiveInfinity, 20))'],
       // A precision goal rounds the value, so the value can leave the range of
       // the operand: `N(1/3, 1)` is `0.3`, outside `0.33..0.34`.
       type: ([x, goal], context) =>
@@ -12064,19 +12068,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // outer rounds to `p` — a different result from `N(x, p)`.)
         if (xs.length === 1 && xs[0].operator === 'N') return xs[0];
 
-        // A written goal `[p, a]` (`N(x, [p, a])`) has two elements, and
-        // each element is a number: a list of another length, or an element
-        // of another type (a string), is a type error. A value that is not
-        // a valid goal (`[-1, 5]`) is found when the call is evaluated. A
-        // set is also a type error: the elements of a set have no order,
-        // and `\{30, 5\}` does not tell which one is the precision goal.
-        if (isFunction(xs[1], 'Set'))
+        // A written goal `(p, a)` (`N(x, (p, a))`) is a tuple of two
+        // elements, and each element is a number: a tuple of another length,
+        // or an element of another type (a string), is a type error. A value
+        // that is not a valid goal (`(-1, 5)`) is found when the call is
+        // evaluated. A list or a set is also a type error: `TupleFrom` makes
+        // a goal of a collection.
+        if (isFunction(xs[1], 'List') || isFunction(xs[1], 'Set'))
           xs[1] = ce.typeError(
             parseType('tuple<number, number>')!,
             xs[1].type,
             xs[1]
           );
-        else if (isFunction(xs[1], 'List') || isFunction(xs[1], 'Tuple')) {
+        else if (isFunction(xs[1], 'Tuple')) {
           const goal = xs[1];
           if (goal.nops !== 2)
             xs[1] = ce.typeError(
@@ -14623,7 +14627,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
  * `[0.333…, 0.666…, 1.0, 1.333…]`, not a list of exact thirds. The body is
  * the `N` operator, not the internal marker `NumericApproximation` of the
  * `.N()` method, because the marker keeps an integer exact. `digits` is a
- * number of significant digits, or a goal `[p, a]` (`evaluateToGoal()`). A
+ * number of significant digits, or a goal `(p, a)` (`evaluateToGoal()`). A
  * lazy collection that is not indexed (a lazy set) is returned as it is.
  *
  * When `source` is given, it is the operand of `N` whose numeric value is
@@ -14631,7 +14635,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
  * read from `source`, not from `value`: the elements of `source` are
  * computed with the precision of each read, also the constants in the
  * function of a lazy `Map` (`Map(x ↦ x·Sin(1.5), …)`), which `value` has as
- * floats of the first working precision of `N(x, [p, a])`.
+ * floats of the first working precision of `N(x, (p, a))`.
  *
  * The float follows the working precision of the engine when this function
  * is called: a big decimal above machine precision, else a machine float.
@@ -15180,7 +15184,7 @@ function guardDigits(p: number): number {
 }
 
 /**
- * The goals of `N(x, [p, a])`: the precision goal `p` (a number of
+ * The goals of `N(x, (p, a))`: the precision goal `p` (a number of
  * significant digits) and the accuracy goal `a` (a number of digits after
  * the decimal point). Either one can be `Infinity`, which means that there
  * is no goal of that kind, but not both.
@@ -15188,8 +15192,8 @@ function guardDigits(p: number): number {
 type NumericGoal = { precision: number; accuracy: number };
 
 /**
- * The goals that the list `request` (the second operand of `N`, evaluated)
- * gives, or `undefined` when it is not a valid goal: a list of two real
+ * The goals that the tuple `request` (the second operand of `N`, evaluated)
+ * gives, or `undefined` when it is not a valid goal: a tuple of two real
  * numbers, a precision goal that is `+∞` or a number ≥ 1, an accuracy goal
  * that is `+∞` or a finite number, not both `+∞`. A negative accuracy goal
  * is valid: `a = −2` asks for an error below `100`. A precision goal is
@@ -15214,7 +15218,7 @@ function numericGoal(request: Expression): NumericGoal | undefined {
 }
 
 /** The largest working precision of `evaluateToGoal()`, in digits. Past it,
- * `N(x, [p, a])` stays unevaluated. It is the largest precision of
+ * `N(x, (p, a))` stays unevaluated. It is the largest precision of
  * `N(x, p)`, and the largest precision at which the trigonometric functions
  * are accurate. */
 const GOAL_MAX_PRECISION = 1000;
@@ -15232,7 +15236,7 @@ const ZERO_NOISE_COUNT = 3;
 const GOAL_GUARD_DIGITS = 10;
 
 /**
- * The value of `N(x, [p, a])`: a numeric value of `x` with `p` correct
+ * The value of `N(x, (p, a))`: a numeric value of `x` with `p` correct
  * significant digits or with an absolute error below `10^−a`, whichever
  * comes first, or `undefined` (the call stays unevaluated) when the
  * working precision would have to be more than `GOAL_MAX_PRECISION` digits.
@@ -15257,7 +15261,7 @@ const GOAL_GUARD_DIGITS = 10;
  * down with the precision, the last value thus has about twice as many
  * correct digits as the goal, less the digits lost to cancellation. A part whose
  * magnitude is below `10^−a` has no digit to keep, and it is `0`: with an
- * accuracy goal, `N(Sin(Pi), [PositiveInfinity, 20])` is `0`.
+ * accuracy goal, `N(Sin(Pi), (PositiveInfinity, 20))` is `0`.
  *
  * This estimate is not valid for a value that does not change with the
  * working precision: a stored float that was computed at a lower
@@ -15319,7 +15323,7 @@ const GOAL_GUARD_DIGITS = 10;
  * (`valuesAgree()`): when they never have it, the call stays unevaluated,
  * and no float is returned without a comparison. A result with no float
  * (`x`) is returned after one evaluation. A lazy collection result is a
- * lazy collection whose elements are computed by `N(_, [p, a])`
+ * lazy collection whose elements are computed by `N(_, (p, a))`
  * (`inexactResult()`): each element is computed to the goal when it is
  * read.
  *
@@ -15514,7 +15518,7 @@ function goalStep(
   digits: number
 ): Expression | null | undefined {
   const { x, goal, request } = run;
-  // A value with no float (`N(2, [PositiveInfinity, 20])`, or `y`
+  // A value with no float (`N(2, (PositiveInfinity, 20))`, or `y`
   // for a symbol `y` with no value) needs no second evaluation. The
   // value of an impure operand (`Random()`) is not computed again: a
   // second evaluation gives another value.
@@ -16310,10 +16314,11 @@ function isCodePointCandidate(x: Expression): boolean {
 /**
  * The second operand of `N`, resolved to a request: `plain` for no
  * request, or a request that is not a number of digits of 1 or more (the
- * value at the precision of the engine); `invalid` for a lazy collection
- * with a number of elements other than 2, or a goal that is not valid (the
- * call stays unevaluated); `goal` for a list `[p, a]` of a precision goal
- * and an accuracy goal; `digits` for a number of significant digits, capped
+ * value at the precision of the engine); `invalid` for a goal that is not
+ * valid, or a collection (`[30, 5]`, `Range(30, 31)`, which `TupleFrom`
+ * makes a goal of): the call stays unevaluated; `goal` for a tuple
+ * `(p, a)` of a precision goal and an accuracy goal;
+ * `digits` for a number of significant digits, capped
  * at 1000. The operand is given evaluated numerically (it may be `2 + 3`
  * or a bound symbol), by the caller.
  */
@@ -16323,21 +16328,14 @@ type NRequest =
   | { kind: 'goal'; goal: NumericGoal; request: Expression }
   | { kind: 'digits'; p: number };
 
-function resolveNRequest(ce: ComputeEngine, requested: Expression): NRequest {
-  let request = requested;
-  // A lazy indexed collection (`Range(30, 31)`, or a symbol whose value
-  // is one) is a goal when it has two elements, as a list is: its
-  // elements are read into a list.
-  if (request.isLazyCollection && request.isIndexedCollection) {
-    if (request.count !== 2) return { kind: 'invalid' };
-    request = ce.function('List', [...request.each()]);
-  }
-  if (isFunction(request, 'List') || isFunction(request, 'Tuple')) {
+function resolveNRequest(request: Expression): NRequest {
+  if (isFunction(request, 'Tuple')) {
     const goal = numericGoal(request);
     return goal === undefined
       ? { kind: 'invalid' }
       : { kind: 'goal', goal, request };
   }
+  if (request.isCollection) return { kind: 'invalid' };
   const p = request.re;
   if (!Number.isFinite(p) || p < 1) return { kind: 'plain' };
   return { kind: 'digits', p: Math.min(Math.trunc(p), 1000) };
@@ -16360,9 +16358,7 @@ function evaluateN(
   // `["N", expr]` equivalent to `expr.N()`.
   const source = ops[0].canonical;
   const request: NRequest =
-    ops.length < 2
-      ? { kind: 'plain' }
-      : resolveNRequest(ce, ops[1].canonical.N());
+    ops.length < 2 ? { kind: 'plain' } : resolveNRequest(ops[1].canonical.N());
   return evaluateNResolved(ce, source, request);
 }
 
@@ -16546,7 +16542,7 @@ function asyncWindowNeedsReference(
  *
  * The forms that compute at a precision above the precision of the engine
  * (`N(x, p)` for a `p` whose working precision is above it, and a goal
- * `N(x, [p, a])`) do not keep the precision of the engine raised across an
+ * `N(x, (p, a))`) do not keep the precision of the engine raised across an
  * `await`, where another evaluation would compute at it, and no form keeps
  * `ce._requestedPrecision` set across one, where another evaluation's
  * handlers would read this call's digits: the precision window travels with
@@ -16607,7 +16603,7 @@ async function evaluateNAsync(
   const request: NRequest =
     ops.length < 2
       ? { kind: 'plain' }
-      : resolveNRequest(ce, await ops[1].canonical.evaluateAsync(opts));
+      : resolveNRequest(await ops[1].canonical.evaluateAsync(opts));
   if (request.kind === 'invalid') return undefined;
   const raw = slice(() => ops[0].canonical);
   // The numeric value of `source`, computed inside `window`. It can run

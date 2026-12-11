@@ -1501,7 +1501,7 @@ function cancelledSumAtRaisedPrecision(
 ): Expression | undefined {
   if (!numericApproximation || sum === undefined || ops.length < 2) return sum;
   if (!isNumber(sum) || sum.isComplex || sum.isFinite !== true) return sum;
-  // A step of `N(x, [p, a])` (`evaluateToGoal()`, `library/core.ts`) is the
+  // A step of `N(x, (p, a))` (`evaluateToGoal()`, `library/core.ts`) is the
   // one evaluation whose requested digits equal the working precision
   // (`N(x, p)` adds guard digits). The goal run raises the precision
   // itself and compares the values, which finds a cancellation.

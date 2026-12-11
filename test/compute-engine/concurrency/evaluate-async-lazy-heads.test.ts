@@ -78,9 +78,9 @@ describe('the asynchronous twins give the value of the synchronous handlers', ()
     );
     expect((await same(['N', 'Pi', 10])).toString()).toBe('3.141592654');
     expect((await same(['N', ['Divide', 1, 3], 5])).toString()).toBe('0.33333');
-    // A goal `[p, a]` and a request above the precision of the engine have
+    // A goal `(p, a)` and a request above the precision of the engine have
     // their own asynchronous windows (`evaluate-async-precision-window.test.ts`).
-    await same(['N', 'Pi', ['List', 5, 10]]);
+    await same(['N', 'Pi', ['Tuple', 5, 10]]);
     expect((await same(['N', 'Pi', 30])).toString()).toBe(
       '3.14159265358979323846264338328'
     );
@@ -200,7 +200,7 @@ describe('the asynchronous twins give the value of the synchronous handlers', ()
     expect(
       (
         await engine
-          .box(['N', ['AsyncOnly', 2], ['List', 5, 10]])
+          .box(['N', ['AsyncOnly', 2], ['Tuple', 5, 10]])
           .evaluateAsync()
       ).re
     ).toBe(7);

@@ -61,12 +61,12 @@ describe('options.precision of an evaluate handler', () => {
     expect(ce.precision).toBe(before);
   });
 
-  test('N(x, [p, a]): the working precision of each evaluation', () => {
+  test('N(x, (p, a)): the working precision of each evaluation', () => {
     // The goal is met when two successive values agree. `Rec` has no
     // value, so the result is not a number: the first value is the result.
     const { ce, seen } = engineWithRecorder();
     const before = ce.precision;
-    ce.box(['N', ['Rec', 1], ['List', 'PositiveInfinity', 30]]).evaluate();
+    ce.box(['N', ['Rec', 1], ['Tuple', 'PositiveInfinity', 30]]).evaluate();
     expect(numericPrecisions(seen)).toEqual([40]);
     expect(ce.precision).toBe(before);
   });
