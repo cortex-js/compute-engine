@@ -671,6 +671,19 @@ describe('distribution operators', () => {
       expect(
         ev(['Integrate', ['Multiply', 'x', ['PDF', normal, 'x']], realLine])
       ).toBe('0');
+      // A density with a support is a `Which` (CE-1457).
+      const exponential = ['ExponentialDistribution', 2];
+      expect(ev(['Integrate', ['PDF', exponential, 'x'], realLine])).toBe('1');
+      expect(
+        ev([
+          'Integrate',
+          ['PDF', exponential, 'x'],
+          ['Limits', 'x', 0, 'PositiveInfinity'],
+        ])
+      ).toBe('1');
+      expect(
+        ev(['Integrate', ['PDF', ['UniformDistribution', 0, 2], 'x'], realLine])
+      ).toBe('1');
     });
 
     test('a definite and an indefinite integral of a density', () => {

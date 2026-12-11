@@ -550,6 +550,105 @@ describe('A PIECEWISE INTEGRAND WITH A NOTHING BRANCH', () => {
   });
 });
 
+// With an infinite bound, a cell with an infinite end is an improper integral
+// (CE-1457).
+describe('PIECEWISE INTEGRALS WITH AN INFINITE BOUND', () => {
+  const density: ExpressionInput = [
+    'Which',
+    ['Less', 'x', 0],
+    0,
+    'True',
+    ['Multiply', 2, ['Exp', ['Multiply', -2, 'x']]],
+  ];
+
+  test.each([
+    [density, 0, 'PositiveInfinity', '1'],
+    [density, -1, 'PositiveInfinity', '1'],
+    [density, 'NegativeInfinity', 'PositiveInfinity', '1'],
+    [density, 'PositiveInfinity', 0, '-1'],
+    [density, 'NegativeInfinity', 1, '1 - e^(-2)'],
+    [
+      ['Which', ['Less', 'x', 1], 0, 'True', ['Power', 'x', -2]],
+      0,
+      'PositiveInfinity',
+      '1',
+    ],
+    [['Min', 1, ['Exp', ['Negate', 'x']]], -1, 'PositiveInfinity', '2'],
+    [
+      ['If', ['Less', ['Square', 'x'], 4], 1, 0],
+      'NegativeInfinity',
+      'PositiveInfinity',
+      '4',
+    ],
+    [
+      [
+        'Which',
+        ['Less', 'x', 0],
+        ['Exp', 'x'],
+        'True',
+        ['Exp', ['Negate', 'x']],
+      ],
+      'NegativeInfinity',
+      'PositiveInfinity',
+      '2',
+    ],
+  ] as [ExpressionInput, ExpressionInput, ExpressionInput, string][])(
+    '%j on [%j, %j]',
+    (body, a, b, expected) => {
+      expect(integrate(body, a, b).toString()).toBe(expected);
+    }
+  );
+
+  test('a divergent cell gives an infinite value or NaN', () => {
+    expect(
+      integrate(
+        ['Which', ['Less', 'x', 1], 0, 'True', ['Divide', 1, 'x']],
+        0,
+        'PositiveInfinity'
+      ).json
+    ).toBe('PositiveInfinity');
+    // As the integral of `Sign(x)` on the real line.
+    expect(
+      integrate(
+        ['Which', ['Less', 'x', 0], -1, 'True', 1],
+        'NegativeInfinity',
+        'PositiveInfinity'
+      ).isNaN
+    ).toBe(true);
+  });
+
+  test('a tail cell with a large finite end samples inside the cell', () => {
+    expect(
+      integrate(['If', ['Greater', 'x', 1e20], 1, 0], 1e20, 'PositiveInfinity')
+        .json
+    ).toBe('PositiveInfinity');
+    expect(
+      integrate(['If', ['Less', 'x', -1e20], 1, 0], 'NegativeInfinity', -1e20)
+        .json
+    ).toBe('PositiveInfinity');
+  });
+
+  test('an infinite set of cuts, an unknown cut or a cell with no value stays unevaluated', () => {
+    for (const body of [
+      ['Which', ['Greater', ['Sin', 'x'], 0], 1, 'True', 0],
+      ['Which', ['Less', 'x', 'a'], 0, 'True', ['Exp', ['Negate', 'x']]],
+      ['Which', ['Less', 'x', 0], 0, 'True', ['Sin', 'x']],
+      ['Multiply', ['Floor', 'x'], ['Exp', ['Negate', 'x']]],
+      ['Floor', ['Exp', 'x']],
+    ] as ExpressionInput[])
+      expect(integrate(body, 0, 'PositiveInfinity').has('Integrate')).toBe(
+        true
+      );
+    expect(
+      integrate(
+        ['Which', ['Less', 'x', 0], 0, 'True', 1],
+        0,
+        'ComplexInfinity'
+      ).has('Integrate')
+    ).toBe(true);
+  });
+});
+
 // A condition `a < b < c` is a chain: it holds when `a < b` and `b < c`.
 describe('PIECEWISE INTEGRALS WITH A COMPARISON CHAIN', () => {
   test.each([

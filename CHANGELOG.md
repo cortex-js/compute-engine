@@ -16,6 +16,16 @@
   function `(t) => sc(t / 100 + 1)` fell back to the interpreter, and now
   compiles to JavaScript, as `(t: real) => sc(t / 100 + 1)` did. So does
   `(t) => sc((t / 100 + 1, 2))`.
+- **An integral with an infinite bound of a piecewise function now
+  evaluates.** The integrand is split at the conditions of its `If`,
+  `Which`, `Min` or `Max`, as for finite bounds, and the cells that reach
+  the infinite bound are improper integrals. The integral of the density of
+  an exponential distribution on `[0, ∞)`,
+  `Integrate(PDF(ExponentialDistribution(2), x), (x, 0, oo))`, stayed
+  unevaluated, and is now `1`. So is the integral of the density of a
+  uniform distribution on the real line. An integrand with infinitely many
+  cuts on the interval, such as `If(sin(x) > 0, 1, 0)` on `[0, ∞)`, stays
+  unevaluated.
 
 ### Behavior Changes
 

@@ -55,11 +55,25 @@ function sign(e: Expression): -1 | 0 | 1 | undefined {
   return undefined;
 }
 
+/** `0` for a finite real bound, `-1` for `−∞`, `1` for `+∞`, `undefined`
+ * for any other bound (a complex infinity, NaN, a symbol). */
+function extent(e: Expression): -1 | 0 | 1 | undefined {
+  if (finiteReal(e)) return 0;
+  if (e.isSame(e.engine.PositiveInfinity)) return 1;
+  if (e.isSame(e.engine.NegativeInfinity)) return -1;
+  return undefined;
+}
+
 function binds(e: Expression, index: number, variable: string): boolean {
   return boundVariableNamesInOperand(e, index).includes(variable);
 }
 
-/** Integrate finite real intervals by resolving branches on open cells.
+/** Integrate real intervals by resolving branches on open cells. An infinite
+ * bound is admitted only for an integrand with a piecewise head other than
+ * `Abs` and `Sign`; a cell with an infinite end is an improper integral.
+ * `Floor`, `Ceil` and `Fract` of an affine function have infinitely many cuts
+ * there, and the integral stays unevaluated; of another function, they need
+ * the value of the function at the infinite end and its level crossings.
  * `undefined` means no relevant piecewise expression; `inert` means the complete
  * partition or a cell integral could not be established. Point values at cuts
  * do not affect these ordinary integrals, but poles still reach Integrate's
@@ -107,19 +121,37 @@ export function integratePiecewise(
   if (!integrand.isPure || !lower.isPure || !upper.isPure) return 'inert';
   const a = lower.evaluate();
   const b = upper.evaluate();
+  const ends = [a, b].map(extent);
+  const unbounded = ends.some((end) => end !== 0);
   // With an infinite bound, the methods that follow can integrate `Abs` and
-  // `Sign`, but not the other piecewise heads. An exhausted walk can have
-  // missed one of those heads.
-  if (!finiteReal(a) || !finiteReal(b))
-    return switches || exhausted ? 'inert' : undefined;
-  const direction = sign(b.sub(a));
+  // `Sign`, but not the other piecewise heads, so the partition below takes
+  // an integrand with one of those heads: the density of an exponential
+  // distribution `Which(x < 0, 0, True, 2e^(-2x))` on `[0, ∞)`. An exhausted
+  // walk can have missed one of those heads.
+  if (unbounded && !switches) return exhausted ? 'inert' : undefined;
+  if (ends.includes(undefined)) return 'inert';
+  const [ea, eb] = ends as (-1 | 0 | 1)[];
+  // Two infinite bounds of the same sign give no interval to partition.
+  const direction =
+    ea === 0 && eb === 0
+      ? sign(b.sub(a))
+      : ea === eb
+        ? undefined
+        : ea === -1 || eb === 1
+          ? 1
+          : -1;
   if (direction === undefined) return 'inert';
   if (direction === 0) return ce.Zero;
   const lo = direction > 0 ? a : b;
   const hi = direction > 0 ? b : a;
-  const discrete = integrateDiscrete(ce, integrand, variable, lo, hi);
-  if (discrete !== undefined)
-    return direction > 0 ? discrete : discrete.neg().evaluate();
+  // An infinite end is before or after every cut.
+  const loInfinite = (direction > 0 ? ea : eb) !== 0;
+  const hiInfinite = (direction > 0 ? eb : ea) !== 0;
+  if (!unbounded) {
+    const discrete = integrateDiscrete(ce, integrand, variable, lo, hi);
+    if (discrete !== undefined)
+      return direction > 0 ? discrete : discrete.neg().evaluate();
+  }
   const cuts: Expression[] = [];
   const domainChecks = new Set<Expression>();
   const rootCache = new Map<Expression, readonly Expression[] | undefined>();
@@ -138,8 +170,8 @@ export function integratePiecewise(
   };
 
   const addCut = (cut: Expression): boolean => {
-    const left = sign(cut.sub(lo));
-    const right = sign(hi.sub(cut));
+    const left = loInfinite ? 1 : sign(cut.sub(lo));
+    const right = hiInfinite ? 1 : sign(hi.sub(cut));
     if (left === undefined || right === undefined) return false;
     if (left <= 0 || right <= 0) return true;
     for (let i = 0; i < cuts.length; i++) {
@@ -506,7 +538,28 @@ export function integratePiecewise(
   for (let i = 0; i + 1 < points.length; i++) {
     checkDeadline(ce._deadlineFrame);
     const [left, right] = [points[i], points[i + 1]];
-    const sample = left.add(right).div(2);
+    // A cell with an infinite end takes its sample at a distance `1 + |c|`
+    // from its finite end `c`, so that a float `c` of a large magnitude does
+    // not absorb the offset. With no cut, the cell `(−∞, ∞)` takes 0.
+    const leftInfinite = i === 0 && loInfinite;
+    const rightInfinite = i + 2 === points.length && hiInfinite;
+    const offset = (c: Expression) =>
+      ce.function('Add', [ce.One, ce.function('Abs', [c])]);
+    const sample =
+      leftInfinite && rightInfinite
+        ? ce.Zero
+        : leftInfinite
+          ? ce.function('Subtract', [right, offset(right)]).evaluate()
+          : rightInfinite
+            ? ce.function('Add', [left, offset(left)]).evaluate()
+            : left.add(right).div(2);
+    // The sample must be inside the cell, or the branch it selects is not
+    // the branch of the cell.
+    if (
+      (rightInfinite && !leftInfinite && sign(sample.sub(left)) !== 1) ||
+      (leftInfinite && !rightInfinite && sign(right.sub(sample)) !== 1)
+    )
+      return 'inert';
     if (
       ![...domainChecks].every((e) =>
         finiteReal(e.subs({ [variable]: sample }).evaluate())
