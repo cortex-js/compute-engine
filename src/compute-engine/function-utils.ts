@@ -3265,7 +3265,10 @@ function desugarSignatureString(
         ? paramSymbol(a.name!)
         : ce._fn(
             'Typed',
-            [paramSymbol(a.name!), resolvedTypeOperand(ce, typeToString(a.type), a.type)],
+            [
+              paramSymbol(a.name!),
+              resolvedTypeOperand(ce, typeToString(a.type), a.type),
+            ],
             { canonical: false }
           );
     return a.default === undefined
@@ -3280,9 +3283,13 @@ function desugarSignatureString(
     // variables, so the full signature is ascribed unconditionally — unlike the
     // result-type cases below, a body-slot ascription does not get to win here
     // and silently drop the clause (it stays, as an inner statement ascription).
-    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, typeToString(type), type)], {
-      canonical: false,
-    });
+    newBody = ce._fn(
+      'Typed',
+      [body, resolvedTypeOperand(ce, typeToString(type), type)],
+      {
+        canonical: false,
+      }
+    );
   } else if (isFunction(body, 'Typed')) {
     // The body's own ascription wins over the signature string's result.
   } else if (signatureEffects(type) !== undefined) {
@@ -3290,17 +3297,25 @@ function desugarSignatureString(
     // (`docs/EFFECTS-MODEL.md`, "Epsil surface"), so the FULL signature is
     // ascribed — regardless of `isWide(type.result)`, since the wide-result
     // convention keeps the return inferred downstream.
-    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, typeToString(type), type)], {
-      canonical: false,
-    });
+    newBody = ce._fn(
+      'Typed',
+      [body, resolvedTypeOperand(ce, typeToString(type), type)],
+      {
+        canonical: false,
+      }
+    );
   } else if (!isWide(type.result))
     // `returnTypeText`, not `typeToString`: a result that is itself a signature
     // has to stay GROUPED here, or the marker it builds re-reads as the
     // literal's OWN contract (`functionLiteralDeclaredSignature`) instead of
     // the return type the signature string declared.
-    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, returnTypeText(type.result), type.result)], {
-      canonical: false,
-    });
+    newBody = ce._fn(
+      'Typed',
+      [body, resolvedTypeOperand(ce, returnTypeText(type.result), type.result)],
+      {
+        canonical: false,
+      }
+    );
   return { ops: [newBody, ...params] };
 }
 
@@ -3515,7 +3530,10 @@ function isQualifiedProtocolMember(e: Expression): boolean {
   const member = isString(e.op2) ? e.op2.string : undefined;
   if (base === undefined || member === undefined) return false;
   const ce = e.engine;
-  if (lookupRecord(ce._protocolRegistry, base, ce)?.members[member]?.kind !== 'function')
+  if (
+    lookupRecord(ce._protocolRegistry, base, ce)?.members[member]?.kind !==
+    'function'
+  )
     return false;
   const def = lookup(base, ce.context.lexicalScope);
   if (def !== undefined && 'value' in def && def.value.value !== undefined)

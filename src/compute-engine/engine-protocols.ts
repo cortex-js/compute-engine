@@ -2035,7 +2035,8 @@ function nominalRecordOf(
   ce: IComputeEngine,
   target: Type
 ): TypeReference | undefined {
-  if (typeof target !== 'object' || target.kind !== 'reference') return undefined;
+  if (typeof target !== 'object' || target.kind !== 'reference')
+    return undefined;
   if (target.alias) return undefined;
   return recordOfKey(ce._typeRegistry, target.key ?? target.name);
 }
@@ -2983,7 +2984,9 @@ function seenWherever(
 ): boolean {
   const holder = edgeHolder(other);
   return (
-    holder === undefined || !('members' in holder) || holder === edgeHolder(edge)
+    holder === undefined ||
+    !('members' in holder) ||
+    holder === edgeHolder(edge)
   );
 }
 
@@ -3077,7 +3080,9 @@ export function settleConformancesAfterFill(ce: IComputeEngine): void {
     throw e;
   }
   if (
-    !snapshots.some((s) => s.edge.impl !== s.impl || s.edge.pending !== s.pending)
+    !snapshots.some(
+      (s) => s.edge.impl !== s.impl || s.edge.pending !== s.pending
+    )
   )
     return;
   ce._noteStateEvent({ kind: 'config' });
@@ -6147,7 +6152,11 @@ function dispatchMember(
 
   if (best.length > 1) {
     const where = [
-      ...new Set(best.map((c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`)),
+      ...new Set(
+        best.map(
+          (c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`
+        )
+      ),
     ];
     return ce.error(
       [
@@ -6684,16 +6693,16 @@ export function protocolMemberValue(
       liveRecordScope(record) ?? ce._evalContextStack[1]?.lexicalScope
     ),
     () =>
-    ce.box([
-      'Function',
-      [
-        'ProtocolMember',
-        { str: qualifiedProtocolKey(ce, record) },
-        { str: member },
-        ...params,
-      ] as unknown as Parameters<IComputeEngine['box']>[0],
-      ...declared,
-    ] as unknown as Parameters<IComputeEngine['box']>[0])
+      ce.box([
+        'Function',
+        [
+          'ProtocolMember',
+          { str: qualifiedProtocolKey(ce, record) },
+          { str: member },
+          ...params,
+        ] as unknown as Parameters<IComputeEngine['box']>[0],
+        ...declared,
+      ] as unknown as Parameters<IComputeEngine['box']>[0])
   );
   // The body is a `Block` of one statement, the `ProtocolMember` call.
   const body = isFunction(literal, 'Function') ? literal.op1 : undefined;
@@ -6784,14 +6793,7 @@ export function evaluateProtocolMember(
   // result kept for it would be served to a caller that sees it.
   if (reader !== undefined && hasProtocolHeldEdges(record))
     noteUncachedHostEvaluation(ce);
-  return dispatchMember(
-    ce,
-    parts.member,
-    record,
-    parts.args,
-    options,
-    reader
-  );
+  return dispatchMember(ce, parts.member, record, parts.args, options, reader);
 }
 
 /** The name an operand DESCRIPTOR spells: a string literal's text, or a
@@ -6975,7 +6977,11 @@ function resolveProtocolProperty(
     return {
       status: 'ambiguous',
       through: [
-        ...new Set(best.map((c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`)),
+        ...new Set(
+          best.map(
+            (c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`
+          )
+        ),
       ],
     };
 

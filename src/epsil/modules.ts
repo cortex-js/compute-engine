@@ -24,12 +24,7 @@ import {
   registerModuleScope,
 } from '../compute-engine/module-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
-import {
-  operand,
-  operands,
-  operator,
-  symbol,
-} from '../math-json/utils.js';
+import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import {
   FatalParsingError,
   type DiagnosticMessage,

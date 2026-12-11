@@ -1737,8 +1737,7 @@ function allParamsNumeric(ce: ComputeEngine, signature: Type): boolean {
   // argument of `x / 2` is inferred a number, as before the `residue` arm.
   const kinds = kindTypeNames(ce);
   return (
-    params.length > 0 &&
-    params.every((p) => isNumericParameter(p.type, kinds))
+    params.length > 0 && params.every((p) => isNumericParameter(p.type, kinds))
   );
 }
 

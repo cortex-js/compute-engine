@@ -2797,74 +2797,74 @@ tuples are tuples at their axis.
 The lowering keeps the set of the values that are tuples (`Lowering.tuples`,
 with the axis of the tuple in the shape), and an operator reads a tuple only
 where its value on a tuple is its value on the list of the same elements, as
-probed in the interpreter (`TUPLE_RULES`): `Negate` element by element; `Add`
-of tuples only (a difference is an `Add` of a negated tuple);
-`Multiply` of one tuple and scalars (`2·Tuple(x, 1)`) and `Divide` of a tuple by
-a scalar; `At`; and `Length`, `Sum`, `Max` and `Min`. No function maps over a
-tuple: `Sin(Tuple(1, 2))`, `Power(P, 2)` and `Mod(P, 1)` are refused by the
-interpreter, typed `error`, and decline (`static-type-error`). A product or a quotient of
-two points, and a point plus a scalar or a list of numbers, are errors of the
-canonical form, and decline. `Abs` of a tuple of real or integer numbers is its
-Euclidean norm (`Abs(Tuple(3, 4))` is 5), the square root of the sum of the
-squares of its elements on both targets (`sqrt((u * u) + (v * v))`; no guard
-against the overflow of a square); of a tuple of complex numbers it declines.
-`Distance(a, b)` of two tuples is `Abs(a + -b)`; of tuples of two lengths, or of
-a list of numbers, it declines. A list of points is read point by point, by a
-build over it (on GLSL, by the points written out, below): under `Abs` and
-`PointX`, and under `Add` with a point, which the interpreter adds to each point
-of the list (`P + List(Tuple(1, 2), Tuple(3, 4))`), so `Distance(P, L)` of a
-list `L` of points is the list of the distances, and `Distance(L, M)` of two
-lists of points the list of the distances pair by pair (lists of two lengths
-decline); and under `Multiply` and `Divide` with a list of numbers of its
-length, whose element scales the point of the same index (`(M − P) / D`, as the
-interpreter gives it). A run-time length fits any length, as in `resultType()`
-(`Multiply(D, P)` of two inputs, `Multiply(PointX(P), PointList(1, D))`): two
-different lengths are an error of the interpreter that the static type does not
-show. Two stated lengths that differ decline. A point times a list of numbers
-(or divided by one, as the dividend) is the same build over the list of numbers:
-the list of the points that each element scales (`Multiply(D, Tuple(a, b))`, as
-the interpreter gives it). `PointX`, `PointY` and `PointZ` of a tuple of scalars
-are `At` of index 1, 2 and 3 (`PointZ` of a point of 2 coordinates is an
-`incompatible-dimensions` error of the canonical form, and declines); of a list
-of points, the list of those coordinates, and of a literal `List` of points (the
-library's, as `Max(List(…))` reads one) the list of the coordinate of each
-point, with no list of points (so on GLSL too: `PointX(List(p1, …, p9))` is a
-`float[9]`); of a list of numbers, they decline. GLSL has no list of rank 2
-other than an array of vectors and no build: there `PointList` of list
-components of a constant length of 1 to 64 (`SCALARIZE_LIMIT`) is written out as
-a `Map` is ("Lists"), a tuple per index, and each reader above is a `Map` over
-the points of any list of points of such a length (a `PointList` or a literal
-`List` of points), the list of its values at each one
-(`Abs(PointList(x - List(1/2, 1), y))` is the `vec2` of the two distances, and
-`dce` removes the points); a component of a run-time length and more than 64
-points decline (CE-1474). A list of points that is a value of the shader (the
-result, a local, an arm, a `List` of calls that each give a point) is an array
-of vectors when its length is a constant and its points have 2 to 4 coordinates
-(`Profile.vectorArrays`): `List(R(x, y), R(x + 1, y))` of a function `R` whose
-value is a point is `vec2[2](_fn_ir_u0_R(x, y), …)`, as in 0.193.0 (CE-1538);
-this holds for any list of rank 2 of such lengths, a matrix of 2 to 4 columns
-too (`vec2[3]`). Any other reader declines a tuple operand:
-`Equal(Tuple(1, 2), List(1, 2))` is `False`, a comparison of a tuple stays
-unevaluated, `Map`, `Filter`, `Reduce`, `Loop` and `Comprehension` over a tuple,
-and the arms of a conditional of which one is a tuple and the other a list. The
-positions that hold a value (the root, an element of a `List` or a `Tuple`, the
-result of a `Block`, an arm of `If` or `Which`, a build body, a random frame)
-keep it. The missing arm of an `If` whose arm is a tuple of numbers is the tuple
-of NaN of its length, as the interpreter gives
-(`If(t ≤ W, Tuple(Cos(t), Sin(t)))` at `t > W` is `(NaN, NaN)`); a list arm, a
-boolean tuple and a `Which` with no `True` clause decline, as the interpreter
-gives `Missing` there. The missing arm of an `If` whose arm is a boolean of
-static type `boolean` is `False`, as in the interpreter (`maskedValue()`):
-`If(0 < x, 0 < y)` at `x = -1` is `False`. A tuple result of the root has
-`broadcastOutputs` of its type (`broadcastStrideOfType()`), so a batch with
-`outputs` gives its elements per cell. An input of a tuple type of scalars of
-one lane (`tuple<real, real>`; an integer among reals is a real) is the list of
-its elements, marked a tuple, so the rule above reads it: on JavaScript its
-value is the array of its elements (`P: [1, 2]`), on GLSL a `vecN`; so is a
-parameter of a user function declared such a tuple (see "User functions"). A
-union of tuples of one length is the tuple of the lanes at each position
-(`tuple<integer, real> | tuple<real, integer>` is a point of two reals, a `vec2`
-on GLSL). A tuple of booleans and numbers declines.
+probed in the interpreter (`TUPLE_RULES`): `Negate` element by element; `Add` of
+tuples only (a difference is an `Add` of a negated tuple); `Multiply` of one
+tuple and scalars (`2·Tuple(x, 1)`) and `Divide` of a tuple by a scalar; `At`;
+and `Length`, `Sum`, `Max` and `Min`. No function maps over a tuple:
+`Sin(Tuple(1, 2))`, `Power(P, 2)` and `Mod(P, 1)` are refused by the
+interpreter, typed `error`, and decline (`static-type-error`). A product or a
+quotient of two points, and a point plus a scalar or a list of numbers, are
+errors of the canonical form, and decline. `Abs` of a tuple of real or integer
+numbers is its Euclidean norm (`Abs(Tuple(3, 4))` is 5), the square root of the
+sum of the squares of its elements on both targets (`sqrt((u * u) + (v * v))`;
+no guard against the overflow of a square); of a tuple of complex numbers it
+declines. `Distance(a, b)` of two tuples is `Abs(a + -b)`; of tuples of two
+lengths, or of a list of numbers, it declines. A list of points is read point by
+point, by a build over it (on GLSL, by the points written out, below): under
+`Abs` and `PointX`, and under `Add` with a point, which the interpreter adds to
+each point of the list (`P + List(Tuple(1, 2), Tuple(3, 4))`), so
+`Distance(P, L)` of a list `L` of points is the list of the distances, and
+`Distance(L, M)` of two lists of points the list of the distances pair by pair
+(lists of two lengths decline); and under `Multiply` and `Divide` with a list of
+numbers of its length, whose element scales the point of the same index
+(`(M − P) / D`, as the interpreter gives it). A run-time length fits any length,
+as in `resultType()` (`Multiply(D, P)` of two inputs,
+`Multiply(PointX(P), PointList(1, D))`): two different lengths are an error of
+the interpreter that the static type does not show. Two stated lengths that
+differ decline. A point times a list of numbers (or divided by one, as the
+dividend) is the same build over the list of numbers: the list of the points
+that each element scales (`Multiply(D, Tuple(a, b))`, as the interpreter gives
+it). `PointX`, `PointY` and `PointZ` of a tuple of scalars are `At` of index 1,
+2 and 3 (`PointZ` of a point of 2 coordinates is an `incompatible-dimensions`
+error of the canonical form, and declines); of a list of points, the list of
+those coordinates, and of a literal `List` of points (the library's, as
+`Max(List(…))` reads one) the list of the coordinate of each point, with no list
+of points (so on GLSL too: `PointX(List(p1, …, p9))` is a `float[9]`); of a list
+of numbers, they decline. GLSL has no list of rank 2 other than an array of
+vectors and no build: there `PointList` of list components of a constant length
+of 1 to 64 (`SCALARIZE_LIMIT`) is written out as a `Map` is ("Lists"), a tuple
+per index, and each reader above is a `Map` over the points of any list of
+points of such a length (a `PointList` or a literal `List` of points), the list
+of its values at each one (`Abs(PointList(x - List(1/2, 1), y))` is the `vec2`
+of the two distances, and `dce` removes the points); a component of a run-time
+length and more than 64 points decline (CE-1474). A list of points that is a
+value of the shader (the result, a local, an arm, a `List` of calls that each
+give a point) is an array of vectors when its length is a constant and its
+points have 2 to 4 coordinates (`Profile.vectorArrays`):
+`List(R(x, y), R(x + 1, y))` of a function `R` whose value is a point is
+`vec2[2](_fn_ir_u0_R(x, y), …)`, as in 0.193.0 (CE-1538); this holds for any
+list of rank 2 of such lengths, a matrix of 2 to 4 columns too (`vec2[3]`). Any
+other reader declines a tuple operand: `Equal(Tuple(1, 2), List(1, 2))` is
+`False`, a comparison of a tuple stays unevaluated, `Map`, `Filter`, `Reduce`,
+`Loop` and `Comprehension` over a tuple, and the arms of a conditional of which
+one is a tuple and the other a list. The positions that hold a value (the root,
+an element of a `List` or a `Tuple`, the result of a `Block`, an arm of `If` or
+`Which`, a build body, a random frame) keep it. The missing arm of an `If` whose
+arm is a tuple of numbers is the tuple of NaN of its length, as the interpreter
+gives (`If(t ≤ W, Tuple(Cos(t), Sin(t)))` at `t > W` is `(NaN, NaN)`); a list
+arm, a boolean tuple and a `Which` with no `True` clause decline, as the
+interpreter gives `Missing` there. The missing arm of an `If` whose arm is a
+boolean of static type `boolean` is `False`, as in the interpreter
+(`maskedValue()`): `If(0 < x, 0 < y)` at `x = -1` is `False`. A tuple result of
+the root has `broadcastOutputs` of its type (`broadcastStrideOfType()`), so a
+batch with `outputs` gives its elements per cell. An input of a tuple type of
+scalars of one lane (`tuple<real, real>`; an integer among reals is a real) is
+the list of its elements, marked a tuple, so the rule above reads it: on
+JavaScript its value is the array of its elements (`P: [1, 2]`), on GLSL a
+`vecN`; so is a parameter of a user function declared such a tuple (see "User
+functions"). A union of tuples of one length is the tuple of the lanes at each
+position (`tuple<integer, real> | tuple<real, integer>` is a point of two reals,
+a `vec2` on GLSL). A tuple of booleans and numbers declines.
 
 An input that is a list of such tuples of real or integer numbers (a list of
 points: `list<tuple<real, real>>`, `list<tuple<integer, real, real>^6>`,

@@ -435,7 +435,9 @@ export function typeToString(type: Type, precedence = 0): string {
               // display prints its name.
               return p.protocols?.length
                 ? `${decl} is ${p.protocols
-                    .map((k) => (WRITE_RECORD_KEYS ? k : k.replace(/#\d+$/, '')))
+                    .map((k) =>
+                      WRITE_RECORD_KEYS ? k : k.replace(/#\d+$/, '')
+                    )
                     .join(' & ')}`
                 : decl;
             })

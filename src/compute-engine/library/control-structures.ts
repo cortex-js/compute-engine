@@ -4904,16 +4904,12 @@ export function canonicalProgram(
     // The program keeps a table of the type names it resolves, and the names
     // it declares resolve to its own records
     // (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.3).
-    const result = withProgramTypeNames(
-      ce,
-      batch,
-      declaredTypeNames(ops),
-      () =>
-        canonicalSequence(
-          ops,
-          { ...options, scope: ce.context.lexicalScope },
-          true
-        )
+    const result = withProgramTypeNames(ce, batch, declaredTypeNames(ops), () =>
+      canonicalSequence(
+        ops,
+        { ...options, scope: ce.context.lexicalScope },
+        true
+      )
     );
     if (isFunction(result))
       for (const statement of result.ops) PROGRAM_BATCHES.set(statement, batch);
@@ -6135,7 +6131,9 @@ function localFunctionName(
   if (!isFunction(op) || !isFunctionDeclarationStatement(ce, op))
     return undefined;
   const name = sym(op.ops[0])!;
-  return lookupRecord(ce._typeRegistry, name, ce)?.def === undefined ? name : undefined;
+  return lookupRecord(ce._typeRegistry, name, ce)?.def === undefined
+    ? name
+    : undefined;
 }
 
 /**

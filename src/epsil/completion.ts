@@ -3601,7 +3601,8 @@ function* literalTypeArms(
   }
   if (typeof type === 'object' && type.kind === 'reference') {
     const declared = context.sourceTypes.get(type.name);
-    const registered = lookupRecord(context.ce._typeRegistry, type.name, context.ce) ?? type;
+    const registered =
+      lookupRecord(context.ce._typeRegistry, type.name, context.ce) ?? type;
     const alias =
       declared === undefined ? registered.alias : declared.kind === 'alias';
     if (alias && !seen.has(type.name)) {
@@ -4961,7 +4962,9 @@ function membersOf(context: Context, type: Type): Member[] {
     visited.add(protocol);
     const declared = protocols.get(protocol);
     const record =
-      declared === undefined ? lookupRecord(ce._protocolRegistry, protocol, ce) : undefined;
+      declared === undefined
+        ? lookupRecord(ce._protocolRegistry, protocol, ce)
+        : undefined;
     for (const [name, requirement] of declared?.members ??
       Object.entries(record?.members ?? {}))
       require(protocol, name, requirement);

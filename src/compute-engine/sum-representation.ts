@@ -179,8 +179,7 @@ export function variantOfSum(
   sum: TypeReference,
   name: string
 ): TypeReference | undefined {
-  if (sum._sumVariants?.some((v) => v.name === name) !== true)
-    return undefined;
+  if (sum._sumVariants?.some((v) => v.name === name) !== true) return undefined;
   const def = sum.def;
   if (def === undefined) return undefined;
   const members =

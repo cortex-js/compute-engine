@@ -141,8 +141,7 @@ export function storedTextResolver(
   table: ResolvedNames | undefined
 ): TypeResolver {
   if (table === undefined || table.size === 0) return base;
-  const pinned = (name: string) =>
-    table.get(name) as TypeReference | undefined;
+  const pinned = (name: string) => table.get(name) as TypeReference | undefined;
   return {
     get names() {
       return base.names;
@@ -316,8 +315,7 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
     const registry = host._protocolRegistry;
     if (registry === undefined) return false;
     const record = recordOfKey(registry, protocol) as
-      | ProtocolRecord
-      | undefined;
+      ProtocolRecord | undefined;
     if (record === undefined) return false;
     // A nominal type: the edges that its own record holds first
     // (`conformance-store.ts`), with no scan of the protocol's edges.
@@ -332,15 +330,18 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
     if (inFlight.has(key)) return false;
     inFlight.add(key);
     try {
-      return someProtocolEdge(record, host as Parameters<typeof someProtocolEdge>[1], (edge) =>
-        edge.where === undefined
-          ? isSubtype(type, edge.target)
-          : conditionalTargetInstance(
-              edge.target,
-              edge.where,
-              type,
-              conformsTo
-            ) !== null
+      return someProtocolEdge(
+        record,
+        host as Parameters<typeof someProtocolEdge>[1],
+        (edge) =>
+          edge.where === undefined
+            ? isSubtype(type, edge.target)
+            : conditionalTargetInstance(
+                edge.target,
+                edge.where,
+                type,
+                conformsTo
+              ) !== null
       );
     } finally {
       inFlight.delete(key);

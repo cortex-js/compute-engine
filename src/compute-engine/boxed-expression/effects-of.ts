@@ -28,10 +28,7 @@ import {
   qualifiedProtocolRecord,
   visibleRecords,
 } from '../protocol-member-index.js';
-import {
-  hasProtocolHeldEdges,
-  protocolEdges,
-} from '../conformance-store.js';
+import { hasProtocolHeldEdges, protocolEdges } from '../conformance-store.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
 import type { ProtocolRecord } from '../types-engine.js';

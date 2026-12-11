@@ -209,8 +209,7 @@ export function visibleRecords(
       (r) =>
         ce._protocolRegistry[r.name] === r &&
         recordsOfName(r).length === 1 &&
-        (recordScope(r) === undefined ||
-          recordScope(r) === rootScope(ce))
+        (recordScope(r) === undefined || recordScope(r) === rootScope(ce))
     );
     SEEN_EVERYWHERE.set(records, everywhere);
   }
@@ -233,4 +232,3 @@ export function visibleRecords(
     );
   return records.every(seen) ? records : records.filter(seen);
 }
-

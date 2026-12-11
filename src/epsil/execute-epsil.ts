@@ -1964,9 +1964,7 @@ function* executeEpsilSteps(
 
   // The edges that the scope of the batch sees: a conformance of a type of a
   // popped scope goes with that type.
-  for (const { protocol, edge: conformance } of visiblePendingConformances(
-    ce
-  ))
+  for (const { protocol, edge: conformance } of visiblePendingConformances(ce))
     diagnostics.push({
       severity: 'warning',
       message: [
