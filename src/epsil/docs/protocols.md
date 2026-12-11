@@ -158,6 +158,17 @@ that leaves it pending ends with a `protocol-implementation-pending`
 warning, and dispatching through it produces the ordinary
 `protocol-implementation-missing` error value.
 
+A program in a nested scope can give a type and a protocol declared at the
+root an implementation of its own, through a protocol that it declares and
+that extends the root protocol: with `protocol Size` and
+`type integer is Size { function size(self) -> integer { 1 } }` at the root,
+a program in a scope pushed by the host that runs
+`protocol BigSize extends Size {}` and
+`type integer is BigSize { function size(self) -> integer { 5 } }` makes
+`size(3)` give `5` in that scope and the scopes nested in it. The
+implementation belongs to `BigSize`: the root's conformance is unchanged,
+and `size(3)` is `1` again after the host pops the scope.
+
 An implementation block is checked as it lands: a member the protocol does
 not declare is `protocol-member-unknown` (with a "did you mean"), a missing
 one is `protocol-implementation-missing`, and a signature that does not
@@ -415,6 +426,10 @@ functions in both spellings, and the call dispatches on the argument bound
 to the declared first parameter wherever it is written:
 `tag(prefix: "n", self: 5)` and `Tagged.tag(prefix: "n", self: 5)` both
 dispatch on `5`.
+
+A qualified name chooses among the implementations that the scope of the
+call sees, as the unqualified name does: in the scope of the example above,
+`Size.size(3)` is `5`, and so is `f(3)` after `let f = Size.size`.
 
 ### The dot form: `c.area()` {#dot-call}
 
