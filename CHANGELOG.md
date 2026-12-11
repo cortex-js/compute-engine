@@ -98,6 +98,16 @@
 
 ### Resolved Issues
 
+- **An integral of a limit, a maximum or a minimum written without
+  parentheses reads the differential after the limit or the extremum**
+  (CE-2229). `\int_0^1 \lim_{n\to\infty} \frac{n x}{n+1} \, dx` read `dx` as
+  the factors `d` and `x` of the body of the limit, took `d` as the variable of
+  integration and stayed unevaluated. It is now the integral over `x`, and
+  `.N()` gives `0.5`, as with `\left(\lim_{n\to\infty} \frac{n x}{n+1}\right)`.
+  The same holds for `\max`, `\min`, `\sup` and `\inf` over a set
+  (`\int_0^1 \max_{k\in\{1,2,3\}} k x \, dx` is `1.5`), as it does for `\sum`
+  and `\prod`.
+
 - **`Solve`, `NSolve`, `Integrate` and `Limit` now read the value of a call
   of a host function.** These operators hold their operand, and they left a
   call of a function declared with a JavaScript `evaluate` handler as it

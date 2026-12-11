@@ -42,6 +42,7 @@ import {
 } from './definitions-sets.js';
 import { withoutFunctionArgumentStop } from './definitions-trigonometry.js';
 import { parseBigOperatorBody } from './definitions-calculus.js';
+import { parseSymbol } from '../parse-symbol.js';
 import {
   endsTabularCell,
   endsWithSuperscript,
@@ -4304,12 +4305,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   {
     symbolTrigger: 'max',
     kind: 'function',
-    parse: parseExtremumOverSet('Max'),
+    parse: parseExtremumOverSet('Max', 'max'),
   },
   {
     symbolTrigger: 'min',
     kind: 'function',
-    parse: parseExtremumOverSet('Min'),
+    parse: parseExtremumOverSet('Min', 'min'),
   },
 
   {
@@ -4320,6 +4321,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // Diagnostics: checkpoint before `_{x \to 0}` so the limit variable — in
       // the `\to` clause and in the body — is not flagged as undeclared.
       const diagCp = parser._diagnosticsCheckpoint();
+      // The command `\lim` is the token before the index
+      const operatorStart = parser.index - 1;
       if (!parser.match('_')) return null;
       const declStartToken = parser.index;
       const base = parser.parseGroup();
@@ -4328,12 +4331,18 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // Use parseExpression instead of parseArguments('implicit') so that
       // postfix operators like ^x are included in the limit body.
       // e.g. \lim_{x\to 0}\left(x\right)^x  →  Limit(x^x) not Limit(x)^x
-      // The body stops at the end of a `cases` or matrix cell, as for a big
-      // operator (`endsTabularCell`).
-      const expr = parser.parseExpression({
-        minPrec: MULTIPLICATION_PRECEDENCE,
-        condition: (p) => endsTabularCell(p.peek),
-      });
+      // The body stops at the end of a `cases` or matrix cell, and before
+      // the differential of an integral, as for a big operator
+      // (`endsTabularCell`, `parseBigOperatorBody()`).
+      const expr = parseBigOperatorBody(
+        parser,
+        operatorStart,
+        (atDifferential) =>
+          parser.parseExpression({
+            minPrec: MULTIPLICATION_PRECEDENCE,
+            condition: (p) => endsTabularCell(p.peek) || atDifferential(p),
+          })
+      );
       if (!expr) return null;
       // A variable spelled as a subscript on an indexed collection (`n_{0}`
       // when `n` is a list) is the new name `n_0`, also in the body.
@@ -6009,10 +6018,21 @@ function parseExp(
  * `x \in S` or after an inequality) is an `expected-set-membership` error
  * (`extremumDomain()`).
  */
-function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
+function parseExtremumOverSet(
+  name: 'Max' | 'Min' | 'Supremum' | 'Infimum',
+  trigger?: string
+) {
   return (parser: Parser): MathJsonExpression | null => {
+    const triggerEnd = parser.index;
     parser.skipSpace();
     if (parser.peek !== '_') return null;
+    // The token index where the trigger starts: the token before the
+    // trigger end for a command (`\max`), the start of the spelling of the
+    // name `trigger` for a symbol trigger (`\operatorname{max}`)
+    const operatorStart =
+      trigger === undefined
+        ? triggerEnd - 1
+        : symbolTriggerStart(parser, trigger, triggerEnd);
     const diagCp = parser._diagnosticsCheckpoint();
     // The variable is local to the subscript and the body, as the index of
     // `\sum` is (`parseBigOp`).
@@ -6040,10 +6060,14 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
       condition = indexByValue(condition, variable!);
     }
     const bodyStart = parser.index;
-    let body = parser.parseExpression({
-      minPrec: MULTIPLICATION_PRECEDENCE,
-      condition: (p) => endsTabularCell(p.peek),
-    });
+    // The body stops before the differential of an integral, as the body of
+    // `\sum` does (`parseBigOperatorBody()`)
+    let body = parseBigOperatorBody(parser, operatorStart, (atDifferential) =>
+      parser.parseExpression({
+        minPrec: MULTIPLICATION_PRECEDENCE,
+        condition: (p) => endsTabularCell(p.peek) || atDifferential(p),
+      })
+    );
     if (body !== null) {
       // A restriction in the body covers the body, as in `\sum`.
       body = parser._liftRestrictions(body);
@@ -6072,6 +6096,37 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
       ],
     ];
   };
+}
+
+/**
+ * The token index where the spelling of the name `trigger`
+ * (`\operatorname{max}`, `\mathrm{max}`) starts, when it ends at the token
+ * index `end`, or -1.
+ *
+ * The parser gives an entry with a symbol trigger the index after the
+ * spelling, not the start of the spelling. The search goes back from `end`
+ * one token at a time and stops at the first start that reads the name.
+ * The parser read the name from the start of the spelling to `end` to
+ * choose the entry, so the search stops at that start or after it. Each
+ * read is a lookahead (`_readAt()`), which does not remove the diagnostics
+ * of the tokens before it, and the diagnostics of the reads are discarded.
+ */
+function symbolTriggerStart(
+  parser: Parser,
+  trigger: string,
+  end: number
+): number {
+  const checkpoint = parser._diagnosticsCheckpoint();
+  let result = -1;
+  for (let start = end - 1; start >= 0 && result < 0; start--) {
+    const reads = parser._readAt(
+      start,
+      () => parseSymbol(parser)?.trim() === trigger && parser.index === end
+    );
+    if (reads) result = start;
+  }
+  parser._rollbackDiagnostics(checkpoint);
+  return result;
 }
 
 /**

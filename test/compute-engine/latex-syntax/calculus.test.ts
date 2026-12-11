@@ -1437,6 +1437,111 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ])
     );
   });
+
+  // CE-2229
+  test('the integral of a limit, a maximum or a minimum written without parentheses', () => {
+    const numeric = (latex: string) => engine.parse(latex).N().re.toFixed(6);
+    const limitOfNX = [
+      'Limit',
+      [
+        'Function',
+        ['Divide', ['InvisibleOperator', 'n', 'x'], ['Add', 'n', 1]],
+        'n',
+      ],
+      'PositiveInfinity',
+    ];
+    const limit = '\\int_0^1 \\lim_{n\\to\\infty} \\frac{n x}{n+1} \\, dx';
+    expect(raw(limit)).toEqual(['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]]);
+    expect(numeric(limit)).toBe('0.500000');
+    expect(
+      raw('\\int_0^1 \\left(\\lim_{n\\to\\infty} \\frac{n x}{n+1}\\right) dx')
+    ).toEqual(['Integrate', ['Delimiter', limitOfNX], ['Tuple', 'x', 0, 1]]);
+    expect(raw(`${limit} + 1`)).toEqual([
+      'Add',
+      ['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]],
+      1,
+    ]);
+    expect(
+      numeric('\\int_0^1 2\\lim_{n\\to\\infty} \\frac{n x}{n+1} \\, dx')
+    ).toBe('1.000000');
+    const maxOfKX = (name: string) => [
+      name,
+      [
+        'Map',
+        ['Function', ['InvisibleOperator', 'k', 'x'], 'k'],
+        ['Set', 1, 2, 3],
+      ],
+    ];
+    for (const [latex, name, result] of [
+      ['\\max', 'Max', '1.500000'],
+      ['\\min', 'Min', '0.500000'],
+      ['\\sup', 'Supremum', '1.500000'],
+      ['\\inf', 'Infimum', '0.500000'],
+      ['\\operatorname{max}', 'Max', '1.500000'],
+      ['\\operatorname{min}', 'Min', '0.500000'],
+      ['\\mathrm{max}', 'Max', '1.500000'],
+    ]) {
+      const integral = `\\int_0^1 ${latex}_{k\\in\\{1,2,3\\}} k x \\, dx`;
+      expect(raw(integral)).toEqual([
+        'Integrate',
+        maxOfKX(name),
+        ['Tuple', 'x', 0, 1],
+      ]);
+      expect(numeric(integral)).toBe(result);
+    }
+    // After a factor, the extremum is at the top level of the body
+    expect(
+      raw('\\int_0^1 y\\operatorname{max}_{k\\in\\{1,2,3\\}} k x \\, dx')
+    ).toEqual([
+      'Integrate',
+      ['InvisibleOperator', 'y', maxOfKX('Max')],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    // The search for the start of `\operatorname{max}` keeps the diagnostic
+    // of the factor before it
+    expect(
+      (
+        new ComputeEngine().parse(
+          '\\int_0^1 y\\operatorname{max}_{k\\in\\{1,2,3\\}} k x \\, dx',
+          { diagnostics: true }
+        ).parseDiagnostics ?? []
+      )
+        .filter((d) => d.code === 'undeclared-symbol')
+        .map((d) => d.detail?.name)
+    ).toEqual(['y']);
+    // Outside an integral, the body reads the `d` and the `x`
+    expect(raw('\\lim_{n\\to\\infty} \\frac{n}{n+1} dx')).toEqual([
+      'Limit',
+      [
+        'Function',
+        ['InvisibleOperator', ['Divide', 'n', ['Add', 'n', 1]], 'd', 'x'],
+        'n',
+      ],
+      'PositiveInfinity',
+    ]);
+    expect(raw('\\operatorname{max}_{k\\in\\{1,2,3\\}} k x \\, dx')).toEqual([
+      'Max',
+      [
+        'Map',
+        [
+          'Function',
+          ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], 'd', 'x'],
+          'k',
+        ],
+        ['Set', 1, 2, 3],
+      ],
+    ]);
+    // A differential follows: the first `d` is a coefficient
+    expect(raw('\\int_0^1 \\lim_{n\\to\\infty} d x^n \\, dx')).toEqual([
+      'Integrate',
+      [
+        'Limit',
+        ['Function', ['InvisibleOperator', 'd', ['Power', 'x', 'n']], 'n'],
+        'PositiveInfinity',
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+  });
 });
 
 describe('EXOTIC INTEGRALS', () => {
