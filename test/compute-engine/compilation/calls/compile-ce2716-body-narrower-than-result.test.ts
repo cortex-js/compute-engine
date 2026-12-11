@@ -65,15 +65,16 @@ function g(x: real) -> real { f(x)[2] }`);
     expect(r).toEqual({ compiled: 6, expected: 6 });
   });
 
-  test('a declared `-> real` keeps its declaration', () => {
-    // The body is an integer: a narrower type, but `real` settles the lane.
-    // The `bigint` mode computes no real value, so the call of `f` declines
-    // there; with no declared result, `f` is an integer and compiles.
-    const lane = (result: string) => {
+  test('a declared `-> real` in the bigint mode: the body decides (CE-2726)', () => {
+    // The `bigint` mode computes no real value: a declared `-> real` states
+    // no lane there, and an integer body gives a `bigint`, as with no
+    // declared result. A body that is a block whose local widens to
+    // `number` too.
+    const lane = (result: string, body = 't + 1') => {
       const ce = new ComputeEngine();
       executeEpsil(
         ce,
-        `function f(t: integer)${result} { t + 1 }
+        `function f(t: integer)${result} { ${body} }
 function g(x: integer) -> integer { f(x) }`
       );
       try {
@@ -86,8 +87,17 @@ function g(x: integer) -> integer { f(x) }`
         return (e as Error).message.split('\n')[0];
       }
     };
-    expect(lane(' -> real')).toMatch(/the bigint mode computes integers/);
+    expect(lane(' -> real')).toBe(4n);
     expect(lane('')).toBe(4n);
+    // A constrained result keeps its declaration: the interpreter refuses
+    // a value outside it.
+    expect(lane(' -> real<0..5>')).toMatch(/the bigint mode computes integers/);
+    const block = `
+  let u = t * 2
+  u + 1
+`;
+    expect(lane(' -> real', block)).toBe(7n);
+    expect(lane('', block)).toBe(7n);
   });
 
   test('a body of another type than the declared result still declines', () => {

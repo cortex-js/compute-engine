@@ -574,19 +574,29 @@ function openList(t: Type): { length?: number; point?: number } | undefined {
  *  `r` and `r` settles no IR type (`-> tuple` over a body of type
  *  `tuple<real, real, real>`, `-> collection` over a body of type
  *  `list<real>`), as with no declared result (CE-2716).
+ *  In the `bigint` mode, which computes no real value, a declared result
+ *  `-> real` or `-> complex` over a body of a numeric type is `number`:
+ *  the body decides its lane, as with no declared result (CE-2726), so an
+ *  integer body gives the host a `bigint`.
  *  Otherwise `r`: a declared result that settles an IR type (`-> real`,
  *  `-> list<real>`) keeps its lane, and a nominal type (`-> Point`) keeps
  *  its name. */
 function bodyResult(
   literal: Fn,
   r: Type | undefined,
-  wide: 'real' | 'complex'
+  wide: 'real' | 'complex',
+  bigint: boolean
 ): Type | undefined {
-  if (r === undefined || !settlesNoResultType(r, wide)) return r;
+  if (r === undefined) return r;
+  const lane = bigint && (r === 'real' || r === 'complex');
+  if (!lane && !settlesNoResultType(r, wide)) return r;
   const body = literal.ops[0];
   const last = isFunction(body, 'Block') ? body.ops.at(-1) : body;
   if (!isFunction(last, 'Typed')) return r;
   const s = last.ops[0].type.type;
+  // Only the whole lane type opens: a constraint (`-> real<0..5>`) or a
+  // body that is not a number keeps the declaration, and declines.
+  if (lane) return !isUntyped(s) && isSubtype(s, 'number') ? 'number' : r;
   return !isUntyped(s) && isSubtype(s, r) && !isSubtype(r, s) ? s : r;
 }
 
@@ -622,12 +632,13 @@ function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
  *  `implementation`: `literal` is the implementation of a protocol member
  *  (`lower-protocols.ts`), whose head `e` is the dispatcher: its result is
  *  the one that its body declares (`Typed(body, "boolean")`), in its own
- *  signature. */
+ *  signature. `bigint`: the `bigint` mode (`bodyResult()`). */
 function signatureTypes(
   e: Fn,
   literal: Fn,
   wide: 'real' | 'complex',
-  implementation = false
+  implementation = false,
+  bigint = false
 ) {
   const od = e.operatorDefinition as
     | {
@@ -814,7 +825,8 @@ function signatureTypes(
         ? present(own.result)
         : undefined
       : signature?.result && present(signature.result),
-    wide
+    wide,
+    bigint
   );
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
@@ -2589,7 +2601,13 @@ export function functionLowering(
   ) => {
     let sig = signatures.get(binding.key);
     if (sig === undefined) {
-      sig = signatureTypes(e, binding.literal, cx.wide, binding.implementation);
+      sig = signatureTypes(
+        e,
+        binding.literal,
+        cx.wide,
+        binding.implementation,
+        cx.bigint
+      );
       signatures.set(binding.key, sig);
     }
     return sig;

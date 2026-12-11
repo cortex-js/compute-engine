@@ -1,3 +1,16 @@
+## [Unreleased]
+
+### Improvements
+
+- **A correct type on a local variable no longer stops a function from
+  compiling.** A local declared with a type that its value satisfies and
+  that states no lane, such as `number`, `any`, `tuple` or `collection`,
+  now compiles as the same local with no type. In Epsil,
+  `function g(x: real) -> real { let u: number = x + 1; 2 * u }` fell back
+  to the interpreter, and now compiles and gives `8` at `x = 3`. In the
+  `bigint` compile mode, a function declared `-> real` whose body is an
+  integer now compiles and returns a `bigint`, as with no declared result.
+
 ## 0.217.1 _2026-12-11_
 
 ### New Features

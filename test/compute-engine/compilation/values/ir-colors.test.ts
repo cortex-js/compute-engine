@@ -146,6 +146,8 @@ const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ['Hsl', ['Hsl', 200, 'x', 0.4], [{ x: 0.3 }]],
   ['Hsv', ['Hsv', 200, 'x', 0.4], [{ x: 0.3 }]],
   ['AsOklab as the last operand of a Block', ['Block', ['Declare', 'k', { str: 'unknown' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], [{ x: 0.4 }]],
+  // A stated type that the value satisfies compiles as no stated type (CE-2726).
+  ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], [{ x: 0.4 }]],
   ["Tycho's witness", WITNESS, [{ n: 7, x: 0.5 }, { n: 7, x: 2 }, { n: 1, x: 0.5 }, { n: 3, x: 0.25 }, { n: 0, x: 0.3 }]],
   // A conversion compiles anywhere on GLSL too (CE-1952): read by a colour
   // operator, in a local that is the result, in an arm.
@@ -455,7 +457,6 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], cause: RegExp][] = [
-  ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], ['javascript', 'glsl'], /a local of type `color`/],
   ['a list of colours on GLSL', ['List', ['Oklch', 'x', 0.1, 250], ['Rgb', 'x', 0, 0]], ['glsl'], /a list of colours/],
   ['a constructor of a list on GLSL', ['Rgb', ['List', 1, 2], 0, 0], ['glsl'], /a list of colours/],
   ['a tuple of components with an alpha', ['AsOklab', ['Tuple', 'x', 0.2, 0.3, 0.5]], ['javascript', 'glsl'], /`AsOklab` of a tuple that is not three real numbers/],

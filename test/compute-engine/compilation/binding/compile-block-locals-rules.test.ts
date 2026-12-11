@@ -359,3 +359,68 @@ describe('A WRITE TO A `vars` INPUT DECLINES', () => {
     expect(r.error).toMatch(/a write to a name that is not a local/);
   });
 });
+
+describe('A STATED TYPE THAT THE VALUE SATISFIES (CE-2726)', () => {
+  // A local with a stated type that the value satisfies compiles when the
+  // same program without the type compiles, and gives the same value.
+  const run = (program: string): { value?: unknown; error?: string } => {
+    const ce = new ComputeEngine();
+    const diags = executeEpsil(ce, program).diagnostics.filter(
+      (d) => d.severity === 'error'
+    );
+    if (diags.length > 0)
+      throw new Error(diags.map((d) => d.message).join('; '));
+    const expected = ce.expr(['g', 3]).evaluate().json;
+    const r = compile(ce.box(['Function', ['g', 'x'], 'x']), {
+      to: 'javascript',
+      fallback: false,
+    } as any) as any;
+    expect(r.run(3)).toEqual(expected);
+    return { value: r.run(3) };
+  };
+  const untyped = (program: string) =>
+    program.replace(/(let|const) (\w+): [^=]+=/, '$1 $2 =');
+
+  test.each([
+    ['number', 'let u: number = x + 1\n  2 * u', 8],
+    ['any', 'let u: any = x + 1\n  2 * u', 8],
+    ['value', 'let u: value = x + 1\n  2 * u', 8],
+    ['finite_real', 'let u: finite_real = x\n  u + x', 6],
+    ['string', 'let s: string = "ab"\n  x + 1', 4],
+    ['tuple', 'let u: tuple = (x, 2 * x)\n  let (a, b) = u\n  a + b', 9],
+    ['a constant tuple', 'const u: tuple = (x, 2 * x)\n  u[1] + u[2]', 9],
+    ['collection', 'let u: collection = [x, 2 * x]\n  u[2]', 6],
+    ['indexed_collection', 'let u: indexed_collection = [x, 2 * x]\n  u[2]', 6],
+    ['number, written', 'let u: number = x + 1\n  u = u * 2\n  u', 8],
+    [
+      'collection, written',
+      'let u: collection = [x, 2 * x]\n  u = [1, 5]\n  u[2]',
+      5,
+    ],
+  ])('a local of type %s', (_, body, value) => {
+    const program = `function g(x: real) -> real {\n  ${body}\n}`;
+    expect(run(untyped(program))).toEqual({ value });
+    expect(run(program)).toEqual({ value });
+  });
+
+  test('a written local whose stated type refuses a value of its lane keeps its type', () => {
+    // The interpreter refuses the write of 7 to `u`, and a local of no
+    // stated type would hold it: the stated type stays, and declines.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `function g(x: real) -> real {
+  let u: integer<0..5> = 3
+  u = u + 4
+  u + x
+}`
+    );
+    expect(JSON.stringify(ce.expr(['g', 3]).evaluate().json)).toContain(
+      'incompatible-type'
+    );
+    const r = compile(ce.box(['Function', ['g', 'x'], 'x']), {
+      to: 'javascript',
+    } as any) as any;
+    expect(r.success).toBe(false);
+  });
+});

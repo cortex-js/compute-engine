@@ -4,10 +4,9 @@ import { compile } from '../../../../src/compile';
 /**
  * The interpreter evaluates the whole value of a destructuring `let` before
  * it binds any name of the pattern, so an element that reads a name of the
- * pattern reads the binding from before the statement. The compiled
- * declaration of that name hides the earlier binding in the same scope: the
- * per-leaf form read the value just bound (300 became 6 below). Such a
- * statement is not compiled on any target, and the interpreter evaluates it.
+ * pattern reads the binding from before the statement. The compiled code
+ * must read it too: a per-leaf form that read the value just bound gave 6
+ * in place of 300 below.
  */
 describe('A destructuring let whose value reads a name of the pattern', () => {
   const loop = (body: unknown, hi = 3): unknown => [
@@ -56,11 +55,14 @@ describe('A destructuring let whose value reads a name of the pattern', () => {
   });
 
   test.each(CASES)(
-    '$name: the JavaScript fallback gives the interpreter value',
+    '$name: the compiled JavaScript gives the interpreter value',
     ({ json, expected }) => {
       const ce = new ComputeEngine();
-      const result = compile(ce.box(json as any), { to: 'javascript' });
-      expect(result.success).toBe(false);
+      const result = compile(ce.box(json as any), {
+        to: 'javascript',
+        fallback: false,
+      } as any);
+      expect(result.success).toBe(true);
       expect(result.run!({})).toBe(expected);
     }
   );

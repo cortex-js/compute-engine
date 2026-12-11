@@ -193,6 +193,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   and uses JavaScript for a longer array. Not run: it follows from the
   arithmetic of 32-bit floats.
 
+- `javascript` (crafted): a user function with a constrained declared result
+  is not checked against it. With
+  `function f(t: real) -> real<0..5> { t + 1 }`, `f(x + 7)` at `x = 3` gives
+  `11`; the interpreter gives the error `incompatible-type`.
+
 - `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
   distribution at a symbolic point compiles as `1 - GammaRegularized(α, x/θ)`,
   which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
@@ -2180,9 +2185,19 @@ make a local simple to compile, and compiled code adds three declines:
 | `[1, Block(b ≔ 2)]`                                           | declines: the value of the block is `Nothing`      |
 
 The lane of a local follows its declaration: a local declared `real`,
-`integer` or `boolean`, or with no stated type, holds that lane, and a local
-declared with another type (`number`, `tuple<real, real>`, `function`)
-declines (`compilation/ir/README.md`, "The contracts"). A local declared with
+`integer` or `boolean`, or with no stated type, holds that lane. A stated
+type that the value satisfies never makes a compilation decline that the
+same program without the type does not have (CE-2726): a local declared with
+a type that states no lane (`number`, `any`, `tuple`, `collection`,
+`string`, `color`) is a local of no stated type when the static type of its
+value is a subtype of the stated type, so `let u: number = x + 1` compiles as
+`let u = x + 1`. A local that a later statement writes is one only when the
+stated type also holds every value of the type that a local of no stated
+type takes from the value (`number` for `x + 1`): `let u: integer<0..5> = 3`
+followed by `u = u + 4` declines, because the interpreter refuses the write.
+A list type, a tuple type with element types, a record or dictionary type
+and a union of scalar types keep their own lowering, below
+(`compilation/ir/README.md`, "The contracts"). A local declared with
 a list type that no later statement writes (`let b: list<real> = [1]`,
 `let b: list<string> = []`) is its value, as a local of no stated type, and the
 type of the value must be a subtype of the declared one (CE-1922). A local
@@ -3495,7 +3510,12 @@ the body is narrower, the compiled function has the type of the body, as with
 no declared result: `function f(t: real) -> tuple { (t, 2 * t) }` returns a
 point of two reals. A declared result that states a numeric type (`-> real`,
 `-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
-its type.
+its type, except in the `bigint` mode, which computes no real value: there a
+declared `-> real` (or `-> complex`) over a body of a numeric type states no
+lane, and the body decides (a constrained type such as `-> real<0..5>` keeps
+its declaration), so
+`function f(t: integer) -> real { t + 1 }` returns a `bigint`, as with no
+declared result (CE-2726).
 
 ### A string at a collection parameter
 
@@ -4360,9 +4380,9 @@ takes such a list whole too (P1, R2): with `tag(x) = ("sample", x)`,
 tuple whole. A local declared with no type widens a real
 to `number` (`docs/TYPE-SYSTEM.md`, "Initialization-defined Program and Block
 contracts"), so `let m = fig.matrix` is a `tuple<number, …>`, and a field
-typed `real` given `m[1]` declines (R5). A local declared with a tuple type
-declines too; read the field where it is used (`fig.matrix[1]`), or declare a
-local of each element (`let a: real = fig.matrix[1]`).
+typed `real` given `m[1]` declines (R5). A local declared `tuple` is such a
+local too (CE-2726); read the field where it is used (`fig.matrix[1]`), or
+declare a local of each element (`let a: real = fig.matrix[1]`).
 
 **Protocol methods.** A method of a protocol called on a record
 (`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`) is dispatched when the code

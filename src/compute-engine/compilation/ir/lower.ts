@@ -181,6 +181,7 @@ import {
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
+import { widenLocalType } from '../../boxed-expression/boxed-value-definition.js';
 import {
   isHostFunctionDefinition,
   isValueDef,
@@ -7946,7 +7947,7 @@ function lowerOnce(
             )
           )
             decline(s, 'a declaration with no value, or with attributes');
-          const typeName = isString(declared)
+          let typeName = isString(declared)
             ? declared.string
             : isSymbol(declared)
               ? declared.symbol
@@ -7975,6 +7976,41 @@ function lowerOnce(
           const written = e.ops
             .slice(i + 1)
             .some((x) => facts(x).writes.has(name.symbol));
+          // A stated type that no branch below lowers as such (`number`,
+          // `any`, `tuple`, `collection`), and that the value satisfies,
+          // makes a local of no stated type: a correct type never makes a
+          // compilation decline that the same program without it does not
+          // (CE-2726). A local that a later statement writes keeps its
+          // stated type unless that type holds every value that a local of
+          // no stated type can take (`widenLocalType()`, `number` for
+          // `x + 1`): otherwise a write that the interpreter refuses
+          // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
+          if (
+            typeName !== 'unknown' &&
+            !['real', 'integer', 'boolean', 'complex'].includes(typeName)
+          ) {
+            const stated = ce.type(typeName).type;
+            // The types that a branch below lowers as such: an array, a
+            // tuple with element types, a record or a dictionary, a list,
+            // a union of scalars (`sums`), a list or a point of numbers
+            // (`wholeLocal()`, `listLocal()`). A change to those branches
+            // changes this list too.
+            const lowered =
+              arrayCells(stated) !== undefined ||
+              tupleBody(stated) !== undefined ||
+              isDeclaredRecordType(stated) ||
+              isDictionaryType(stated) ||
+              isSubtype(stated, 'list') ||
+              (sums && scalarSumOf(stated) !== undefined) ||
+              (tupleOrInputType(stated)?.shape.length ?? 0) > 0;
+            if (
+              !lowered &&
+              isSubtype(value.type.type, stated) &&
+              (!written ||
+                isSubtype(widenLocalType(ce, value.type.type), stated))
+            )
+              typeName = 'unknown';
+          }
           const scalarLocal = [
             'real',
             'integer',
