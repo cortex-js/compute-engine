@@ -11,6 +11,47 @@
   `bigint` compile mode, a function declared `-> real` whose body is an
   integer now compiles and returns a `bigint`, as with no declared result.
 
+### Behavior Changes
+
+- **The precision and accuracy goals of `N` are a tuple, `N(x, (p, a))`: a
+  list or another collection is no longer a goal.** `N(Pi, [4, 5])` gave
+  `3.142` and is now a type error; `N(Pi, (4, 5))` is `3.142`.
+  `N(Pi, Range(4, 5))`, or a symbol whose value is the list `[4, 5]`, now
+  stays unevaluated. `TupleFrom` makes a goal of a computed collection:
+  `N(Pi, TupleFrom(Range(4, 5)))` is `3.142`. The signature of `N` now
+  states the goal: `(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) ->
+  unknown`, where it gave `list<number>`.
+
+- **In a pipe, a function of one element is now applied to each element of a
+  list: a function that returns a boolean filters, and any other function
+  maps.** `[1, 2, 3, 4] |> x => x > 2` gave `[False, False, True, True]` and
+  now gives `[3, 4]`. `1..20 |> isPrime` gave twenty booleans and now gives
+  `[2, 3, 5, 7, 11, 13, 17, 19]`. `[1, 2, 3, 4] |> (x: integer) => x^2` gave
+  an `incompatible-type` error and now gives `[1, 4, 9, 16]`. The rule
+  applies to a stage of `Pipe` that is a function literal or the name of a
+  function, when the piped value is a list, a range or another indexed
+  collection whose elements fit the parameter: a parameter declared with the
+  type of an element, a `broadcastable<T>` parameter, or a parameter with no
+  declared type that the body does not use as a collection. A function that
+  takes the list as one value is called with it, as before: `xs |> sum`,
+  `xs |> l => length(l)`, `xs |> (l: list) => (l, l)`. A tuple, a string, a
+  set and a dictionary are always one value.
+
+  A function literal with no declared parameter type is now applied to each
+  element also when its body is not computed element by element:
+  `[1, 2] |> x => (x, x)` gave `([1, 2], [1, 2])` and now gives
+  `[(1, 1), (2, 2)]`, and `[[1, 2], [3, 4]] |> x => x^2` gave the matrix
+  power `[[7, 10], [15, 22]]` and now gives `[[1, 4], [9, 16]]`.
+
+  Nothing is taken away. A stage written as a call always means that call:
+  `xs |> map(f)` applies `f` to each element whatever it returns
+  (`1..5 |> map(isPrime)` is a list of five booleans), `xs |> filter(f)`
+  filters, and `xs |> f(_)` calls `f` with the whole list. A declared
+  parameter type says the same in the function: `(m: matrix) => m^2` takes
+  the matrix whole. Compiled code makes the same choice from the declared
+  types, and a compilation declines when they do not decide it (a piped
+  value typed `list<any>`).
+
 ### Resolved Issues
 
 - **`Solve`, `NSolve`, `Integrate` and `Limit` now read the value of a call
@@ -25,6 +66,14 @@
   `pure: false`. A call with a symbol in its arguments, such as `Out(n)`,
   stays as it is, as does a call whose handler returns `undefined`, `NaN`
   or an error.
+- **The check of an Epsil program reports a pipe into a function that does
+  not accept the piped value.** With `function g(n: integer) { n > 2 }`, the
+  check reported the call `g(["a", "b"])` and reported nothing for
+  `["a", "b"] |> g`, nor for `["a", "b"] |> (x: integer) => x > 2`. Both are
+  now reported as the call is: ``expected `integer`, got `list<string^2>` ``
+  at the piped value. A pipe that the types do not decide, such as
+  `xs |> f` with `xs` of no stated type, is not reported: it is decided when
+  the program runs.
 
 ## 0.217.1 _2026-12-11_
 
