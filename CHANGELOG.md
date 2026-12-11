@@ -115,9 +115,10 @@
   name that a module uses without declaring it stays the module's own: after
   `export const p = x + 1` in a module, a program that declares
   `let x = 10` reads `p` as `x + 1`. A module keeps only constants and
-  functions (a top-level `let` is `module-mutable-state`), cannot declare a
-  type or a protocol yet, and runs with no console and no unseeded random
-  numbers. Cycles, missing files and names that a module does not export
+  functions (a top-level `let` is `module-mutable-state`), declares its own
+  types, protocols and conformances (private to the module, and taken back
+  when the module fails; a conformance adds only to a type or a protocol of
+  the module), and runs with no console and no unseeded random numbers. Cycles, missing files and names that a module does not export
   are reported before any module runs, at the `import` of the program. The
   command line (`epsil main.epsil`, `epsil -e`) and the REPL load the modules
   of a program from the files next to it, or from the working folder for a

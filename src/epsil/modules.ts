@@ -22,7 +22,6 @@ import {
   operand,
   operands,
   operator,
-  stringValue,
   symbol,
 } from '../math-json/utils.js';
 import {
@@ -34,6 +33,7 @@ import {
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { executeEpsil, type ExecuteEpsilOptions } from './execute-epsil.js';
 import { checkedProgramScope } from './check-epsil.js';
+import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
 import { islandParser } from './latex-islands.js';
 import { parseEpsil } from './parse-epsil.js';
 import { describeError } from './static-diagnostics.js';
@@ -167,7 +167,7 @@ export interface EpsilModuleChecker {
   /**
    * Read each module that the program `source` imports, and the modules
    * that they import, and check them with no Epsil code run: the parse,
-   * rules M1 and M2, the specifiers, the cycles and the imported names. The
+   * rule M1, the specifiers, the cycles and the imported names. The
    * resolver of the result answers each import of a module that passed
    * with its interface scope: the definitions of the module with the types
    * that the static check gives them, and no value. Give it to
@@ -235,16 +235,6 @@ type ModuleRecord = {
   /** In a checker: the static pass of the module gave no scope. */
   noInterface?: true;
 };
-
-/** The declarations that write an engine-wide registry: refused in a module
- * until types and protocols have the scope of their program (rule M2,
- * CE-2188). */
-const REGISTRY_DECLARATIONS: ReadonlyMap<string, string> = new Map([
-  ['DeclareType', 'type'],
-  ['DeclareSumType', 'type'],
-  ['DeclareProtocol', 'protocol'],
-  ['DeclareConformance', 'conformance'],
-]);
 
 /**
  * A session of Epsil file modules on the engine `ce`: each module that a
@@ -382,7 +372,7 @@ function createSession(
 
   /**
    * Check the module `id` and the modules that it imports, with no Epsil
-   * code run: the parse, rules M1 and M2, the specifiers, the cycles, and
+   * code run: the parse, rule M1, the specifiers, the cycles, and
    * the names that each import requests. `stack` holds the identities of
    * the modules being checked, outermost first.
    */
@@ -528,10 +518,37 @@ function createSession(
     return problem;
   };
 
+  /**
+   * Run the module of `record` (`runModule()`). A run that fails, or that a
+   * time limit stops, takes back the types, the protocols and the
+   * conformances that the module declared: its scope is dropped, and its
+   * records leave the registries of the engine. The keys that they had are
+   * not given again (`scoped-registry.ts`, `SERIALS`).
+   */
+  const run = (record: ModuleRecord): Problem | undefined => {
+    const rollbacks = [
+      ce._typeRegistryRollbackPoint(),
+      ce._protocolRegistryRollbackPoint(),
+      provisionalRegistryRollbackPoint(ce),
+    ];
+    const rollback = () => {
+      for (const back of rollbacks) back();
+    };
+    let problem: Problem | undefined;
+    try {
+      problem = runModule(record);
+    } catch (e) {
+      rollback();
+      throw e;
+    }
+    if (problem !== undefined) rollback();
+    return problem;
+  };
+
   /** Run the module of `record` in a new scope, under rules M3, M4 and M6:
    * a contained run, every host capability denied, no host pragma, and an
    * error value in any statement fails the module. */
-  const run = (record: ModuleRecord): Problem | undefined => {
+  const runModule = (record: ModuleRecord): Problem | undefined => {
     const scope = ce.createScope({}, systemScope(ce));
     const deny = Object.fromEntries(
       Object.keys(ce.effects).map((key) => [key, null])
@@ -867,25 +884,16 @@ function createSession(
 
 /**
  * The problem of the top-level statement `statement` of the module `id`
- * under rules M1 and M2, or `undefined`: a variable (`let`) is
- * `module-mutable-state`, a type, a protocol or a conformance is
- * `unsupported-module-declaration`.
+ * under rule M1, or `undefined`: a variable (`let`) is
+ * `module-mutable-state`. A type, a protocol and a conformance are allowed:
+ * they belong to the scope of the module (CE-2178.2).
  */
 function moduleStatementProblem(
   id: string,
   statement: MathJsonExpression
 ): DiagnosticMessage | undefined {
-  const head = operator(statement);
-  const kind = head === null ? undefined : REGISTRY_DECLARATIONS.get(head);
-  if (kind !== undefined)
-    return [
-      'unsupported-module-declaration',
-      kind,
-      // The target of a conformance is a type, written as a string.
-      symbol(operand(statement, 1)) ?? stringValue(operand(statement, 1)) ?? '',
-      id,
-    ];
-  if (head !== 'Declare' || isConstantDeclaration(statement)) return undefined;
+  if (operator(statement) !== 'Declare' || isConstantDeclaration(statement))
+    return undefined;
   return ['module-mutable-state', declaredNames(operand(statement, 1)), id];
 }
 

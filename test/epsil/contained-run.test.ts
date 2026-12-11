@@ -118,17 +118,34 @@ describe('CONTAINED RUN — writes outside the run are refused', () => {
     expect(r.after).toBe(1);
   });
 
-  test('a type and a protocol statement', () => {
-    expect(
-      contained('let x = 1', 'type Pt = tuple<x: real>\n1', 'x').codes
-    ).toEqual(['write-outside-run']);
+  test('a conformance whose edge a record of the root would hold', () => {
+    // The run owns neither `Pt` nor `Q`, both of the root (SR4 lets a
+    // program conform them, but the edge is written outside the run).
     expect(
       contained(
-        'let x = 1',
-        'protocol Q { function q(self: Self) -> real }\n1',
-        'x'
+        'protocol Q { function q(self: Self) -> real }\ntype Pt = tuple<x: real>',
+        'type Pt is Q { function q(self: Pt) -> real { self.x } }\n1',
+        'Pt(2)'
       ).codes
     ).toEqual(['write-outside-run']);
+  });
+
+  test('a conformance that the list of a protocol of the root would hold', () => {
+    // `string` is a library type: the edge goes on the own list of `Q`.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'protocol Q { function q(self: Self) -> real }');
+    ce.pushScope();
+    const result = executeEpsil(
+      ce,
+      'type string is Q { function q(self: string) -> real { 1 } }\n1',
+      { containWrites: true }
+    );
+    ce.popScope();
+    expect(result.diagnostics.map((d) => d.message[3])).toEqual([
+      'write-outside-run',
+    ]);
+    // The root is unchanged: `string` does not conform to `Q`.
+    expect(executeEpsil(ce, 'q("a")').value.operator).toBe('Error');
   });
 
   test('the asynchronous route', async () => {
@@ -188,6 +205,75 @@ describe('CONTAINED RUN — writes outside the run are refused', () => {
 });
 
 describe('CONTAINED RUN — what the run may do', () => {
+  test('declare a type, a protocol and a conformance of its scope', () => {
+    // A record of the scope of the run is read by no other scope
+    // (CE-2178.2, section 4.1).
+    const { value, after } = contained(
+      'protocol Q { function q(self: Self) -> real }\ntype Pt = tuple<x: real>',
+      [
+        'type Pt = tuple<x: real, y: real>',
+        'protocol R { function r(self: Self) -> real }',
+        'type Pt is R { function r(self: Pt) -> real { self.y } }',
+        'type Pt is Q { function q(self: Pt) -> real { self.x } }',
+        'r(Pt(1, 2)) + q(Pt(3, 4))',
+      ].join('\n'),
+      'Pt(5)'
+    );
+    expect(value).toBe(5);
+    // The root keeps its own `Pt`.
+    expect(after).toEqual(['Pt', 5]);
+  });
+
+  test('conform a type of the root to a protocol of the run', () => {
+    // The edge is held by the run's protocol (SR4, `conformanceHolders()`).
+    const { value } = contained(
+      'type Pt = tuple<x: real>',
+      [
+        'protocol R { function r(self: Self) -> real }',
+        'type string is R { function r(self: string) -> real { 2 } }',
+        'type Pt is R { function r(self: Pt) -> real { self.x } }',
+        'r("a") + r(Pt(3))',
+      ].join('\n'),
+      'Pt(1)'
+    );
+    expect(value).toBe(5);
+  });
+
+  test('a contained run that declares a type, while other work runs', async () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let reached!: () => void;
+    const paused = new Promise<void>((resolve) => (reached = resolve));
+    const run = executeEpsilAsync(
+      ce,
+      'type Pt = tuple<x: real>\nconst p = Pt(1)\np.x',
+      {
+        containWrites: true,
+        debug: {
+          beforeStatement: (s) => {
+            if (s.sourceContent?.slice(s.range[0], s.range[1]) !== 'p.x')
+              return;
+            reached();
+            return gate;
+          },
+        },
+      }
+    );
+    await paused;
+    // The seals are off while the run waits: the other work declares in
+    // the scope of the run's parent, and is not refused.
+    ce.popScope();
+    const outside = executeEpsil(ce, 'type Pt = tuple<a: string>\nPt("s").a');
+    expect(outside.diagnostics).toEqual([]);
+    expect(outside.value.json).toEqual("'s'");
+    release();
+    const result = await run;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toBe(1);
+  });
+
   test('read the root', () => {
     expect(contained('let x = 1', 'let y = x + 1\ny = y * 10\ny', 'x')).toEqual(
       { value: 20, after: 1, codes: [] }

@@ -259,8 +259,7 @@ an identity; the loader reads no file. `prepare(source, {url})` (or
    (`unsupported-specifier`, `missing-import-base`, `module-not-found`), a
    requested name that the module does not export (`import-not-exported`),
    `import "…" as x` (`unsupported-namespace-import`), and in a module a
-   top-level `let` (`module-mutable-state`, rule M1) or a `type`, a
-   `protocol` or a conformance (`unsupported-module-declaration`, M2);
+   top-level `let` (`module-mutable-state`, rule M1);
 3. run each module that the session has not run, its dependencies first,
    with `executeEpsil()` in a new scope whose parent is the system scope, as
    a contained run (M3), with every host capability denied (M4) and no host

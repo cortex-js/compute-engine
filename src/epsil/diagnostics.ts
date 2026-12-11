@@ -59,7 +59,6 @@ export type DiagnosticCode =
   | 'import-not-exported' // %0 = name, %1 = specifier — the module does not export the name: it is private, or absent (`modules.ts`)
   | 'unsupported-namespace-import' // %0 = specifier — `import "./g.epsil" as g`, which takes a file module as a whole, is not supported yet (`modules.ts`)
   | 'module-mutable-state' // %0 = names, %1 = identity of the module — a top-level binding of a module that can change: a `let` (rule M1), or a value that holds an array, an object, a lazy collection that calls a function, or a function value not written as a function literal at the top level (rule M5); a module keeps only constants and functions (`modules.ts`)
-  | 'unsupported-module-declaration' // %0 = `type`, `protocol` or `conformance`, %1 = name, %2 = identity of the module — a declaration that writes an engine-wide registry, refused in a module (rule M2, `modules.ts`)
   | 'module-failed' // %0 = identity of the module, %1 = the text of its first error — the module did not parse, or a statement of its run gave an error (`modules.ts`)
   | 'unsupported-export' // %0 = `type` or `protocol` — a program sees the types and protocols of its scope and of the enclosing scopes without an import; only a `const` and a function are exported
   | 'host-pragma-disabled' // %0 = pragma name (host-state pragmas gated off)

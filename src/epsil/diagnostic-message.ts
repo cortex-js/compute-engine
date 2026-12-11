@@ -127,8 +127,6 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `A file cannot be imported as a whole yet. Name each imported name: \`from "${args[0]}" import a, b\``;
     case 'module-mutable-state':
       return `\`${args[0]}\` of the module \`${args[1]}\` keeps a value that can change, or a function that is not written as a function literal at the top level: a variable, an array, an object, a closure, a list of functions, a lazy collection such as \`map(…)\`. A module keeps only constants, functions, and lists of values`;
-    case 'unsupported-module-declaration':
-      return `The module \`${args[2]}\` declares the ${args[0]} \`${args[1]}\`. A module cannot declare a type, a protocol or a conformance yet`;
     case 'module-failed':
       return `The module \`${args[0]}\` cannot be loaded: ${args[1]}`;
     case 'control-outside-loop':

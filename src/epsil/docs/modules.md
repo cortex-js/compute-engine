@@ -128,12 +128,16 @@ imports it, so it keeps no state that can change:
   (`module-mutable-state`). A `do` block can still use its own `let`
   variables to compute a constant, and a function written as a literal or
   with `function` is allowed;
-- no type, protocol or conformance declaration, in this version
-  (`unsupported-module-declaration`);
 - no output and no unseeded random number: `print` and `random()` are
   refused while a module runs;
 - the first statement whose value is an error fails the module
   (`module-failed`), and the program does not run.
+
+A module can declare types, protocols and conformances. They belong to the
+module: two modules that both declare `Point` declare two types, and a
+program that imports a function of the module can use the values that it
+returns, of a type that the program cannot name. A conformance adds to a type
+or a protocol that the module declares.
 
 A problem in a module is reported at the `import` of the program that leads
 to it, with a note for each module on the way.

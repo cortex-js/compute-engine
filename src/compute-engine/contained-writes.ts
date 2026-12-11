@@ -27,8 +27,11 @@ import {
  *   around the scope of the run (its parent, the parent of its parent, ...,
  *   the system scope), or by an activation made before the run (the locals
  *   that a closure made before the run keeps);
- * - a declaration of a type, a protocol, a conformance or a value kind,
- *   which writes a registry of the engine;
+ * - a declaration of a type or a protocol whose scope is outside the run
+ *   (a type or a protocol of the scope of the run, or of a scope under it,
+ *   is the run's own: no other scope resolves through it), a conformance
+ *   whose edge would be held by a record that the run does not own, and a
+ *   value kind, which writes a registry of the engine;
  * - a store into a cell of an array or a field of an object that was
  *   constructed before the run started.
  *
@@ -281,18 +284,35 @@ export function assertDeclarationContained(
 }
 
 /**
- * Throw a `ContainedWriteError` when a contained run is active on `ce`: a
- * declaration of the type, protocol, conformance or value kind `name`
- * writes a registry of the engine, which is outside every run. The static
- * pre-pass of a program (`_staticTypeCheckDepth`) rolls its registry writes
- * back, so it may declare.
+ * Throw a `ContainedWriteError` when a contained run is active on `ce` and
+ * the declaration of the type, protocol, conformance or value kind `name`
+ * writes outside it. With `scope`, the scope that the declaration belongs
+ * to (the scope of a type or a protocol, or the scope of the record that
+ * holds the edge of a conformance), the declaration is the run's own when
+ * `scope` is the scope of each run in progress or a scope under it: the
+ * record is read only from that scope, so the bookkeeping that the
+ * declaration writes (the chain of the name in a registry, the keys, the
+ * index of members, the dispatchers of the scope) changes nothing that
+ * another scope reads. The loader of file modules also takes the records
+ * of a module back when the module fails (`modules.ts`, `run()`). Without
+ * `scope` (a value kind, a host call), every declaration is refused. The
+ * static pre-pass of a program (`_staticTypeCheckDepth`) rolls its registry
+ * writes back, so it may declare.
  */
 export function assertRegistryWriteContained(
   ce: IComputeEngine,
-  name: string
+  name: string,
+  scope?: object | null
 ): void {
-  if (isContainedRun(ce) && !(ce._staticTypeCheckDepth > 0))
-    throw new ContainedWriteError(name);
+  const runs = containmentsOf(ce);
+  if (runs.length === 0 || ce._staticTypeCheckDepth > 0) return;
+  if (
+    scope !== undefined &&
+    scope !== null &&
+    runs.every((run) => isUnder(scope as Scope, run.scope))
+  )
+    return;
+  throw new ContainedWriteError(name);
 }
 
 /**

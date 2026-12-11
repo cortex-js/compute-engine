@@ -1,7 +1,10 @@
 # Epsil modules: types, protocols, namespaces (CE-2178.2)
 
-**Status:** PROPOSED, waits for the user: decisions E1 to E7 (section 9).
-Nothing is implemented.
+**Status:** APPROVED by the user on 2026-12-10, with the recommended option
+of each decision of section 9 (E1 to E7). Done: work items 1 and 4. A module
+cannot see a protocol of the host or of the root program (its scope's parent
+is the system scope, CE-2178.1 D2), and the library declares none, so SR4
+in a module is reached only through an imported type (item 3).
 
 **Scope:** the export and import of a `type`, a sum type and a `protocol`,
 for a file module and for a name that a host supplies; the declarations of a
@@ -153,9 +156,12 @@ This changes the documented contract of a contained run
 protocol, a conformance or a value kind" becomes "such a declaration whose
 scope is outside the run". Tests: an asynchronous contained run that
 declares a type, interleaved with other work on the engine; a failed run
-whose declarations are rolled back (the chain, `SERIALS` and `KEY_INDEX` as
-before, and a second module that declares the same name gets the key it
-would have had).
+whose declarations are rolled back. The loader takes the registry rollback
+points before a module runs and applies them when the run fails
+(`modules.ts`, `run()`); they restore the tables and the record in front of
+each name. They do not restore `SERIALS`: a key is never given twice (the
+rule of `scoped-registry.ts`), so a module that declares `Point` after a
+failed one gets the next key.
 
 **4.2 Rule M5 and types.** A module keeps no mutable state (M5). A type, a
 protocol and a conformance are immutable records (C1); the value of an

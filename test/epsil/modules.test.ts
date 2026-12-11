@@ -383,19 +383,46 @@ describe('the restrictions of a module', () => {
     expect(value).toBe('10');
   });
 
-  test('M2: a type, a protocol or a conformance is refused', () => {
-    for (const declaration of [
-      'type point = tuple<real, real>',
-      'protocol Area { function area(self: Self) -> number }',
-    ]) {
-      const { problems } = runProgram(
-        { '/t.epsil': `${declaration}\nexport const k = 1` },
-        'from "./t.epsil" import k\nk'
-      );
-      expect(problems.map((p) => p.code)).toEqual([
-        'unsupported-module-declaration',
-      ]);
-    }
+  test('a module declares a private type, a protocol and a conformance', () => {
+    const { problems, value } = runProgram(
+      {
+        '/shapes.epsil': [
+          'protocol Shape { function area(self: Self) -> real }',
+          'type Square = tuple<side: real>',
+          'type Square is Shape { function area(self: Square) -> real { self.side^2 } }',
+          'export function unitArea() -> real { area(Square(3)) }',
+        ].join('\n'),
+      },
+      'from "./shapes.epsil" import unitArea\nunitArea()'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('9');
+  });
+
+  test('the types of a module are its own', () => {
+    // Two modules declare `Point`; the program declares a third.
+    const { problems, value } = runProgram(
+      {
+        '/a.epsil':
+          'type Point = tuple<x: real>\nexport function a() -> real { Point(1).x }',
+        '/b.epsil':
+          'type Point = tuple<x: real, y: real>\nexport function b() -> real { Point(2, 3).y }',
+      },
+      'from "./a.epsil" import a\nfrom "./b.epsil" import b\ntype Point = tuple<z: real>\n[a(), b(), Point(4).z]'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[1,3,4]');
+  });
+
+  test('a module that fails takes back its declarations', () => {
+    const files = {
+      '/bad.epsil':
+        'type Gone = tuple<x: real>\nprotocol GoneP { function g(self: Self) -> real }\nconst k = "a" + 1\nexport k',
+    };
+    const { problems } = runProgram(files, 'from "./bad.epsil" import k\nk');
+    expect(problems.map((p) => p.code)).toEqual(['module-failed']);
+    expect(ce._typeRegistry['Gone']).toBeUndefined();
+    expect(ce._protocolRegistry['GoneP']).toBeUndefined();
   });
 
   test('M4: the console and an unseeded random number are denied', () => {
@@ -433,17 +460,6 @@ describe('the restrictions of a module', () => {
     );
     expect(problems).toEqual([]);
     expect(value).toBe('2');
-  });
-
-  test('M2: the target of a conformance is named', () => {
-    const { problems } = runProgram(
-      { '/t.epsil': 'type string is Hashable\nexport const k = 1' },
-      'from "./t.epsil" import k\nk'
-    );
-    expect(problems.map((p) => p.code)).toEqual([
-      'unsupported-module-declaration',
-    ]);
-    expect(problems[0].text).toContain('`string`');
   });
 
   test('a call of a function named as a member of `Object` is allowed', () => {

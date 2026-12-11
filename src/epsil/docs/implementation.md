@@ -335,7 +335,7 @@ when the write is in a function of an outer scope that the program calls. With
 `let L = [1, 2, 3]`, `L[1] = 9` is refused the same way. A closure made before
 the run that changes a local it keeps (a counter) is refused when the run calls
 it. A
-`type`, `protocol` or conformance statement is refused too, and so is a store into a cell of an array or a
+conformance that adds to a type or a protocol declared outside the run is refused too (a `type` or `protocol` statement is allowed: it belongs to the scope of the run), and so is a store into a cell of an array or a
 field of an object that existed before the run (the payload is `array` or
 `object`). The program can declare its own names (`let x = 3` shadows the outer
 `x`) and change the arrays and objects that it makes. The option requires the

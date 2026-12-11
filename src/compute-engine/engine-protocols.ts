@@ -24,7 +24,10 @@ import {
   withStoredTypeNames,
   withTypeNames,
 } from './engine-type-resolver.js';
-import { assertRegistryWriteContained } from './contained-writes.js';
+import {
+  assertRegistryWriteContained,
+  isContainedRun,
+} from './contained-writes.js';
 import {
   addEdge,
   hasProtocolHeldEdges,
@@ -594,7 +597,7 @@ export function declareProtocolImpl(
   }
 ): void {
   assertDocumentRegistryWritable(ce);
-  assertRegistryWriteContained(ce, name);
+  assertRegistryWriteContained(ce, name, declarationScope(ce));
   if (!isValidTypeName(name))
     throw Error(`The protocol name \`${name}\` is invalid`);
   if (isReservedProtocolName(name))
@@ -1631,6 +1634,18 @@ function registerConformance(
     statementOf
   );
   if (typeof holderOf !== 'function') return holderOf;
+  // A contained run (a file module) adds an edge only to a record of its
+  // own. A holder `undefined` is the own list of the protocol `record`, of
+  // the root: the run owns it only when the run's scope is the root.
+  if (isContainedRun(ce))
+    for (const record of order) {
+      const holder = holderOf(record);
+      assertRegistryWriteContained(
+        ce,
+        record.name,
+        recordScope((holder ?? record) as ScopedRecord)
+      );
+    }
 
   // The split of the block into one part per protocol of the closure. A key
   // that no protocol of the closure declares stays in the statement
@@ -2109,7 +2124,8 @@ export function declareConformance(
   }
 ): Expression | null {
   assertDocumentRegistryWritable(ce);
-  assertRegistryWriteContained(ce, protocolNames[0] ?? targetSource);
+  // A contained run is checked when the holders of the edges are known
+  // (`registerConformance()`).
   if (protocolNames.length === 0)
     return ce.error([
       'protocol-conformance-target-invalid',

@@ -925,10 +925,20 @@ value `["Error", ["ErrorCode", "write-outside-run", name]]` from it.
   again in the scope of the body. A host function that the program calls and
   that declares in a scope of its choice is host code, which the option does
   not contain.
-- A declaration of a type, a sum type, a protocol, a conformance or a value
-  kind writes a registry of the engine and is refused, except in the static
-  pre-pass (`_staticTypeCheckDepth > 0`), which rolls its registry writes
-  back.
+- A type, a sum type or a protocol declared in the scope of the run, or in
+  a scope under it, is the run's own: its record belongs to that scope, and
+  no other scope resolves through it. The bookkeeping that the declaration
+  writes on the engine (the chain of the name in `_typeRegistry` and
+  `_protocolRegistry`, the keys of `scoped-registry.ts`, the index of
+  protocol members, the dispatchers of the scope) is allowed. A conformance
+  is allowed when the record that holds its edge is the run's own (a type or
+  a protocol that the run declares, `conformanceHolders()`); an edge on a
+  record of a scope around the run, or on the list of a protocol of the
+  root, is refused. A declaration in a scope around the run, and a value
+  kind, are refused. The static pre-pass (`_staticTypeCheckDepth > 0`) rolls
+  its registry writes back, so it may declare anything. A file module that
+  fails takes its declarations back (`modules.ts`, `run()`); a key is not
+  given twice (`SERIALS`).
 - `BoxedArray._store()`, `BoxedArray._swapWith()` and `BoxedObject._store()`
   refuse a value that existed before the run, because a binding of a sealed
   scope can hold it. A value that the run constructs is writable.

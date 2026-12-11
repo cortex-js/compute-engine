@@ -494,7 +494,7 @@ To hold another value, declare another name. To change the value itself, change 
 
 ## `write-outside-run`
 
-A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (`executeEpsil()` with the option `containWrites`): the program reads the names of the scopes around it, and may not change them. So, with `x` and the list `L` declared outside the run, `x = 3`, `x += 1`, `L[1] = 9` and `Evaluate(Parse("x := 3"))` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A `type`, `protocol` or conformance statement is refused too, because it changes the types of the whole engine. A store into a cell of an array or a field of an object that existed before the run (`a[1] = 9`, `p.age = 43`) is refused, because a name outside the run can hold it; the payload is then `array` or `object`.
+A program that runs contained wrote outside its own scope. A host such as a notebook check or an assistant tool runs a program in a scope of its own (`executeEpsil()` with the option `containWrites`): the program reads the names of the scopes around it, and may not change them. So, with `x` and the list `L` declared outside the run, `x = 3`, `x += 1`, `L[1] = 9` and `Evaluate(Parse("x := 3"))` are refused, also in a function of an outer scope that the program calls, and so is a call of a closure made outside the run that changes a local it keeps (a counter). A `type` or `protocol` statement is allowed: its type belongs to the scope of the run. A conformance is refused when it adds to a type or a protocol declared outside the run (`type Pt is Q {…}` where the run declares neither `Pt` nor `Q`), because the types outside the run would change. A store into a cell of an array or a field of an object that existed before the run (`a[1] = 9`, `p.age = 43`) is refused, because a name outside the run can hold it; the payload is then `array` or `object`.
 
 A refused write changes nothing.
 
@@ -553,10 +553,6 @@ An `import` names a name that the module does not export. A module exports a nam
 ## `module-mutable-state`
 
 A module keeps a value that can change, or a function that is not written as a function literal at its top level. A module runs once, and the programs that import it share it, so such a value would be state that each of them can change for the others. The loader refuses a variable declared with `let` at the top level, and a constant whose value holds an array, an object, or a function value: a closure made by a call (`const counter = makeCounter()`), a function made in a block, a list of functions, a function literal bound by a pattern (`const (f, g) = (…)`), a lazy collection such as `map(f, 1..5)`, also a finite one. A function written as a literal (`export const area = (r) => pi * r^2`) and a `function` statement are allowed: they read only the constants of the module. Build a table as a list, `export const squares = [k^2 for k in 1..10]` or `[...map(f, 1..10)]`; export each function under its own name, `export area, perimeter`; export the function that makes a closure, `export function makeCounter() { … }`, and let each program call it. A `do` block may use its own `let` variables to compute a constant: `export const total = do { let s = 0; for k in 1..100 { s = s + k }; s }`.
-
-## `unsupported-module-declaration`
-
-A module declares a `type`, a `protocol` or a conformance. These declarations are engine-wide today, so the declaration of a module would be seen by every program, not only by the programs that import it. A module cannot declare them yet. Declare the type in the program that runs.
 
 ## `module-failed`
 

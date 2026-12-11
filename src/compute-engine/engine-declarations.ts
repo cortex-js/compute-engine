@@ -1165,7 +1165,7 @@ export function declareType(
   } = {}
 ): void {
   assertDocumentRegistryWritable(ce);
-  assertRegistryWriteContained(ce, name);
+  assertRegistryWriteContained(ce, name, declarationScope(ce));
   // `where` is a reserved word in type strings (the quantifier clause), so it
   // cannot also name a type.
   if (isReservedTypeName(name))
@@ -1747,7 +1747,7 @@ export function declareSumType(
   } = {}
 ): void {
   assertDocumentRegistryWritable(ce);
-  assertRegistryWriteContained(ce, name);
+  assertRegistryWriteContained(ce, name, declarationScope(ce));
   if (isReservedTypeName(name))
     throw new TypeVariableError(
       'reserved-type-name',
