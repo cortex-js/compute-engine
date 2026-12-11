@@ -1,7 +1,11 @@
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { withHiddenValues } from './hidden-values.js';
-import { isOperatorDef, isValueDef } from './definition-guards.js';
+import {
+  isOperatorDef,
+  isValueDef,
+  protocolDispatcherMarks,
+} from './definition-guards.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
@@ -427,6 +431,59 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
 }
 
 /**
+ * The value of `expr` when it is a call that the algorithms of `Solve`,
+ * `Integrate` and `Limit` cannot read and that stands for an expression: a
+ * call of an operator declared with a JavaScript `evaluate` handler outside
+ * the standard library (`ce.declare('Out', { evaluate })`, an operator of a
+ * library that the host loads), with no symbol in its operands. `undefined`
+ * for every other expression.
+ *
+ * The expression that such a call stands for is known only to its handler:
+ * with `Out(2)` the polynomial `3x² − 2x − 4` of a notebook cell,
+ * `Solve(Out(2), x)` solves the polynomial. The value of the call is read as
+ * the value of a symbol is (`p := 3x^2 - 2x - 4`, then `Solve(p, x)`).
+ *
+ * These calls stay as they are:
+ * - a call of a library operator: the algorithms have rules for these, and
+ *   the evaluation of an `Equal` gives a boolean;
+ * - a call of a user function defined by a function literal, and a call of
+ *   a member of a protocol, which runs such a function: a symbol of the
+ *   body is never the variable of the caller (`docs/SCOPING-MODEL.md`, the
+ *   lexical reading of a binder), and `inlineLambdaApplications()` inlines
+ *   the body of the first;
+ * - a call with a symbol in its operands (`Twice(x)`, `Twice(k)` under a
+ *   `Sum` over `k`, `Twice(a)` for a local `a` of a `Block`): a handler
+ *   written for numbers can give `NaN` or throw for a symbol, and a symbol
+ *   that a node of the operand binds has no value here. A constant (`Pi`)
+ *   and a name bound inside the operand (the index of a `Sum`) count as
+ *   symbols;
+ * - a call of an operator declared with an effect (`pure: false`): the
+ *   preparation of an operand does not run a declared effect. An operator
+ *   that states nothing counts as pure, and its handler runs here;
+ * - a call whose value, in canonical form, is a call of the same operator,
+ *   is `NaN` or holds an error.
+ *
+ * The handler can evaluate the expression that it returns, which
+ * substitutes the values of its symbols, as the evaluation of a
+ * `TRANSFORMER_HEADS` member does: a caller that must keep a variable
+ * symbolic shields it (`withValueShield()`).
+ */
+function reduceHostCall(expr: Expression): Expression | undefined {
+  if (!isFunction(expr) || !expr.isCanonical) return undefined;
+  const def = expr.operatorDefinition as
+    | (BoxedOperatorDefinition & { _isLambda?: boolean })
+    | undefined;
+  if (def?.evaluate === undefined || def._isLambda) return undefined;
+  if (isLibraryOperator(expr) || protocolDispatcherMarks(def).dispatcher)
+    return undefined;
+  if (expr.symbols.length > 0 || !expr.isPure) return undefined;
+  const value = expr.evaluate().canonical;
+  if (value.operator === expr.operator || !value.isValid || value.isNaN)
+    return undefined;
+  return value;
+}
+
+/**
  * Whether `expr` is a call of a library operator of `TRANSFORMER_HEADS`
  * (`Expand((x + 1)^2)`, `Simplify(…)`). The test does not evaluate anything.
  */
@@ -481,11 +538,16 @@ function rebuildCall(
  * A value-bound `Solve` unknown is shielded upstream (`evaluateSolve` shadow-
  * declares it valueless for the duration of the reduction), so the transformer
  * resolves other bound symbols but leaves the unknown symbolic.
+ *
+ * A call of a host operator with no symbol in its operands is replaced by
+ * its value too (`reduceHostCall()`), under the same shield.
  */
 function reduceTransformerHeads(expr: Expression): Expression {
   if (TRANSFORMER_HEADS.has(expr.operator)) return expr.evaluate();
   const closedForm = reduceClosedFormCall(expr);
   if (closedForm !== undefined) return closedForm;
+  const hostValue = reduceHostCall(expr);
+  if (hostValue !== undefined) return hostValue;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;

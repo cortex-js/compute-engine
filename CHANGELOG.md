@@ -11,6 +11,21 @@
   `bigint` compile mode, a function declared `-> real` whose body is an
   integer now compiles and returns a `bigint`, as with no declared result.
 
+### Resolved Issues
+
+- **`Solve`, `NSolve`, `Integrate` and `Limit` now read the value of a call
+  of a host function.** These operators hold their operand, and they left a
+  call of a function declared with a JavaScript `evaluate` handler as it
+  was. With `Out` declared as
+  `ce.declare('Out', { signature: '(integer) -> any', evaluate: () => ce.parse('3x^2 - 2x - 4') })`,
+  `["Solve", ["Out", 2], "x"]` stayed unevaluated, and now gives
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`. `["Integrate", ["Out", 2], "x"]`
+  gave `x * Out(2)` and now gives `x^3 - x^2 - 4x`. This applies to a call
+  with no symbol in its arguments, of a function that is not declared
+  `pure: false`. A call with a symbol in its arguments, such as `Out(n)`,
+  stays as it is, as does a call whose handler returns `undefined`, `NaN`
+  or an error.
+
 ## 0.217.1 _2026-12-11_
 
 ### New Features
