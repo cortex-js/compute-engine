@@ -853,6 +853,29 @@ directly.
   to the same definition or to another one: a host that runs the exporting
   program again binds the new definition. A `Program` run again in the same
   scope binds its imports again.
+- A name binds every namespace that `source` gives it (CE-2178.2, decision
+  E1): the definition, and the type record or the protocol record that
+  `source` declares under the name, or holds as a view. A record is bound as
+  a RECORD VIEW (`bindRecordView()` in `scoped-registry.ts`): the record
+  resolves in `target` and the scopes under it under `name`, with no new
+  record and no new key, so a value that the source's constructor makes has
+  the type that `target` reads. A view is not a declaration of `target` for
+  rule SR2 and rule SR4: `target` cannot conform an imported type to an
+  imported protocol (`protocol-conformance-not-owned`). A protocol member
+  imported without its protocol reaches the protocols that declare it in
+  `source` for that member only (the reach of a dispatcher), and an imported
+  protocol makes the members of its ancestors reachable, not their names.
+  The registry rollback points restore the views and the reach. A method
+  call that lowers to a qualified protocol form writes the protocol's name
+  when the name reads the record from the lowering scope, and its identity
+  key otherwise (`P#2`, or `P#1` for the first record of a name), which
+  resolves only where the scope reaches that record for that member.
+- A namespace import `import "<file>" as g` binds one view `g::member` per
+  export, in every namespace, and binds `g` to a constant whose value is the
+  error `namespace-as-value`. `["Module", name, "g"]` reads the member of the
+  nearest namespace `g` of the scope chain (a local `g` does not hide it).
+  Binding `g` again, or replacing it by a declaration, removes the views of
+  the old members.
 - `ce.unbindImport(name, scope)` removes a view of `scope` (by default, the
   current lexical scope) and leaves the definition of the owner as it is. It
   returns `false` when `scope` holds no view of that name. `ce.undeclare()`

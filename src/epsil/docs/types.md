@@ -752,6 +752,14 @@ same scope — can annotate with it. A type the host declares on its own
 (`ce.declareType()`) belongs to the host's current scope, and is visible to a
 program the same way, constructor and all.
 
+A type of a [module](/epsil/modules/) belongs to the module.
+`export type Point = …` makes it importable, and
+`from "./geometry.epsil" import Point` gives the type with its constructor:
+a `Point` that the module makes and a `Point` that the program makes are
+values of one type, also when the import renames it (`import Point as P`).
+A type that the module does not export stays private, and a value of it that
+an exported function returns keeps its type.
+
 ## Types with parameters
 
 A type that is the same shape at several element types — a pair of *somethings*,

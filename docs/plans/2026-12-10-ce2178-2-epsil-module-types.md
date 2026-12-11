@@ -1,7 +1,7 @@
 # Epsil modules: types, protocols, namespaces (CE-2178.2)
 
 **Status:** APPROVED by the user on 2026-12-10, with the recommended option
-of each decision of section 9 (E1 to E7). Done: work items 1 and 4. A module
+of each decision of section 9 (E1 to E7). DONE: work items 1 to 7 are on main (items 1 and 4 in `50035027d34e55eebb95ff8c6517588c0f04dbd3`, 2 and 3 in `678ddac0c146e9d957fea8d30d6697a7b251623c`, 5 and 6 in `6db6a470d26fe1647bea9c5fd7f7f8ced49b8f4f`, 7 in the documents). A module
 cannot see a protocol of the host or of the root program (its scope's parent
 is the system scope, CE-2178.1 D2), and the library declares none, so SR4
 in a module is reached only through an imported type (item 3).
