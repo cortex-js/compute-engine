@@ -5,6 +5,7 @@ import { BigDecimal } from '../../big-decimal/index.js';
 import {
   euclideanNormType,
   machineScaledNorm,
+  pointLiteralComponents,
   pointNormBroadcasts,
   pointNormType,
 } from './utils.js';
@@ -682,14 +683,15 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
         // decide the type from the remaining scalar operands alone; a
         // tuple-TYPED operand that is not written out as a point has no
         // components to flatten and stands as itself, where the non-numeric
-        // arm of `euclideanNormType` widens it to `number`.
+        // arm of `euclideanNormType` widens it to `number`. A point is a
+        // `Tuple` literal or a call of the library `PointList`, read by
+        // `pointLiteralComponents` as `Norm` and `Abs` read it.
         const components: OperandDescriptor[] = [];
         for (const o of [x, y]) {
           if (o === undefined) continue;
-          const structure = o.structureOf?.();
-          if (structure?.kind === 'tuple')
-            components.push(...structure.elements);
-          else components.push(o);
+          components.push(
+            ...(pointLiteralComponents(o, context.engine) ?? [o])
+          );
         }
         return BoxedType.forResult(
           euclideanNormType(components),

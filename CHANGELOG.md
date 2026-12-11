@@ -109,6 +109,9 @@
 
 ### Resolved Issues
 
+- **The hypotenuse of a point written with `PointList` is a real number**
+  (CE-1780). `Hypot(PointList(3, 4), 12)` was typed `number`; it is now
+  `real`, as for `Hypot(Tuple(3, 4), 12)`. Both give 13.
 - **`Solve` reads a call of a user function in the value of a symbol**
   (CE-2788). With `g := a ↦ a·x^2` and `G` assigned the call `g(2)`,
   `Solve(G + x = 3, x)` gave `[3 - 2x^2]` and now gives `[1, -3/2]`, and
