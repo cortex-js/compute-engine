@@ -76,6 +76,7 @@ import {
   BoxedFunction,
   broadcastableParamSlots,
   handlerBroadcastPlan,
+  isPartialLiteralApplication,
 } from './boxed-function.js';
 import type { CallbackSlot, Threadable } from './generic-instantiation.js';
 import {
@@ -5941,12 +5942,39 @@ function applyOperatorDefinition(
       args,
       opDef._validationSignature
     );
+  // A positional call with fewer arguments of a function literal whose
+  // signature comes from its own annotations is a partial application, as
+  // the call of a literal that annotates nothing: `makeLambda` curries it
+  // (`F := (x, p: real) ↦ x + p` makes `F(1)` the function `(p) ↦ 1 + p`).
+  // Only the arguments that it supplies are checked, and nothing is reported
+  // missing. A signature declared on the name keeps the full check, as on
+  // the value-definition route (`pinnedValidationSignature`). Only a
+  // function literal with an annotation has a derived signature. The arity
+  // rule is the one of the application (`isPartialLiteralApplication`), so a
+  // literal with a parameter with a default or a rest parameter is curried
+  // too, as when it annotates nothing, and so is a call with no argument. A
+  // generic literal is not: its partial application is an error. Nor is a
+  // literal that holds its arguments (`lazy`): its partial application is
+  // the `missing` error (`docs/EFFECTS-MODEL.md`, currying).
+  const validationSignature =
+    opDef._validationSignature ?? opDef.signature.type;
+  const derived = opDef.signature.type;
+  const partial =
+    opDef._derivedSignature &&
+    !opDef.lazy &&
+    !args.some((x) => x.operator === 'Spread') &&
+    typeof derived === 'object' &&
+    derived.kind === 'signature' &&
+    (derived.typeParams?.length ?? 0) === 0 &&
+    isPartialLiteralApplication(derived, args.length);
   const adjustedArgs = opDef.inferredSignature
     ? null
     : validateArguments(
         ce,
         args,
-        opDef._validationSignature ?? opDef.signature.type,
+        partial
+          ? pinnedValidationSignature(validationSignature, args.length)
+          : validationSignature,
         opDef.lazy,
         // Declared-`broadcastable<T>` slots are threadable by declaration, per
         // position — see the value-definition site above.

@@ -486,11 +486,10 @@ describe('Rest parameter — named definitions', () => {
     expect(ce.box(['f', 1, 2, 3, 4]).evaluate().toString()).toBe('3');
   });
 
-  test('a type-strict definition accepts the variadic tail and refuses a short call', () => {
+  test('a type-strict definition accepts the variadic tail and curries a short call', () => {
     // An annotated fixed parameter turns apply-time validation on. The tail
     // stays unchecked (a rest parameter is `any*`), so extra arguments are
-    // accepted, while the missing FIXED argument is reported as it is for any
-    // other annotated parameter.
+    // accepted.
     const ce = new ComputeEngine();
     ce.assign(
       'g',
@@ -506,7 +505,15 @@ describe('Rest parameter — named definitions', () => {
     );
     expect(ce.box(['g', 1]).evaluate().toString()).toBe('0');
     expect(ce.box(['g', 1, 2, 3]).evaluate().toString()).toBe('2');
-    expect(ce.box(['g']).toString()).toContain('missing');
+    // A call with fewer arguments than the fixed parameters is a partial
+    // application, as for a literal that annotates nothing (CE-1264).
+    expect(ce.box(['g']).type.toString()).toBe('function');
+    expect(
+      ce
+        .box(['Apply', ['g'], 1, 2, 3])
+        .evaluate()
+        .toString()
+    ).toBe('2');
   });
 
   test('a declared signature must be variadic where the literal is', () => {

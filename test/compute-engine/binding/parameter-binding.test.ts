@@ -100,14 +100,10 @@ describe('Argument binding and declared parameter types', () => {
       ['Add', ['Mean', 'L'], [self, 'L', ['Subtract', 'n', 1]]],
     ];
     define(ce, 'f', fn(body('f'), 'L', 'n'));
-    expect(() =>
-      value(ce, ['f', ['List', 1, 2, 6], ['List', 1, 2]])
-    ).toThrow(/Recursion limit/);
-    define(
-      ce,
-      'k',
-      fn(body('k'), 'L', typed('n', 'broadcastable<integer>'))
+    expect(() => value(ce, ['f', ['List', 1, 2, 6], ['List', 1, 2]])).toThrow(
+      /Recursion limit/
     );
+    define(ce, 'k', fn(body('k'), 'L', typed('n', 'broadcastable<integer>')));
     expect(value(ce, ['k', ['List', 1, 2, 6], ['List', 1, 2]]).json).toEqual([
       'List',
       3,
@@ -180,7 +176,11 @@ describe('Parameter admission edge cases', () => {
 
   test('a string at broadcastable<string> binds whole', () => {
     const ce = engine();
-    define(ce, 'h', fn(['Tuple', 's', 's'], typed('s', 'broadcastable<string>')));
+    define(
+      ce,
+      'h',
+      fn(['Tuple', 's', 's'], typed('s', 'broadcastable<string>'))
+    );
     expect(value(ce, ['h', "'abc'"]).json).toEqual(['Tuple', "'abc'", "'abc'"]);
   });
 
@@ -195,14 +195,10 @@ describe('Parameter admission edge cases', () => {
         typed('b', 'number')
       )
     );
-    expect(
-      errorCode(value(ce, ['g', ['List', 1, 2], ['List', 3, 4]]))
-    ).toBe('incompatible-type');
-    expect(value(ce, ['g', ['List', 1, 2], 10]).json).toEqual([
-      'List',
-      11,
-      12,
-    ]);
+    expect(errorCode(value(ce, ['g', ['List', 1, 2], ['List', 3, 4]]))).toBe(
+      'incompatible-type'
+    );
+    expect(value(ce, ['g', ['List', 1, 2], 10]).json).toEqual(['List', 11, 12]);
   });
 
   test('two broadcastable<number> lists of lengths 3 and 2', () => {
@@ -216,9 +212,9 @@ describe('Parameter admission edge cases', () => {
         typed('b', 'broadcastable<number>')
       )
     );
-    expect(
-      errorCode(value(ce, ['g', ['List', 1, 2, 3], ['List', 3, 4]]))
-    ).toBe('incompatible-dimensions');
+    expect(errorCode(value(ce, ['g', ['List', 1, 2, 3], ['List', 3, 4]]))).toBe(
+      'incompatible-dimensions'
+    );
   });
 
   test('a variadic broadcastable<number>+: each argument is a mapped position', () => {
@@ -228,9 +224,11 @@ describe('Parameter admission edge cases', () => {
       evaluate: (ops) =>
         ce.number(ops.reduce((acc, x) => acc + (x.re ?? NaN), 0)),
     });
-    expect(value(ce, ['vv', ['List', 1, 2], ['List', 10, 20]]).json).toEqual(
-      ['List', 11, 22]
-    );
+    expect(value(ce, ['vv', ['List', 1, 2], ['List', 10, 20]]).json).toEqual([
+      'List',
+      11,
+      22,
+    ]);
   });
 
   test('an optional broadcastable<number>? left out: the call is not mapped', () => {
@@ -238,11 +236,11 @@ describe('Parameter admission edge cases', () => {
     define(
       ce,
       'g',
-      fn(
-        ['Add', 'a', 'b'],
-        typed('a', 'number'),
-        ['Optional', typed('b', 'broadcastable<number>'), 1]
-      )
+      fn(['Add', 'a', 'b'], typed('a', 'number'), [
+        'Optional',
+        typed('b', 'broadcastable<number>'),
+        1,
+      ])
     );
     expect(value(ce, ['g', 3]).json).toBe(4);
   });
@@ -371,10 +369,9 @@ describe('Parameter admission edge cases', () => {
         route,
         'incompatible-type',
       ]);
-      expect([
-        route,
-        errorCode(value(ce, ['l', ['Tuple', 1, "'a'"]])),
-      ]).toEqual([route, 'incompatible-type']);
+      expect([route, errorCode(value(ce, ['l', ['Tuple', 1, "'a'"]]))]).toEqual(
+        [route, 'incompatible-type']
+      );
     }
   });
 
@@ -620,7 +617,10 @@ describe('A list at broadcastable<T> maps on every call route', () => {
 
   test('a string at broadcastable<string> binds whole on every route', () => {
     const ce = engine();
-    const literal = fn(['Tuple', 's', 's'], typed('s', 'broadcastable<string>'));
+    const literal = fn(
+      ['Tuple', 's', 's'],
+      typed('s', 'broadcastable<string>')
+    );
     define(ce, 'g', literal);
     for (const json of [
       ['g', "'abc'"],
@@ -688,9 +688,9 @@ describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', 
     ce.declare('xs', 'list<number>');
     define(ce, 'f', literal);
     expect(value(ce, call('f')).operator).toBe('f');
-    expect(
-      (await ce.box(call('f') as never).evaluateAsync()).operator
-    ).toBe('f');
+    expect((await ce.box(call('f') as never).evaluateAsync()).operator).toBe(
+      'f'
+    );
     ce.assign('xs', ce.box(['List', 5, 6] as never));
     expect(value(ce, call('f')).json).toEqual(['List', 9, 11]);
   });
@@ -703,9 +703,9 @@ describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', 
     );
     define(ce, 'k', literal);
     expect(value(ce, call('k')).operator).toBe('k');
-    expect(
-      (await ce.box(call('k') as never).evaluateAsync()).operator
-    ).toBe('k');
+    expect((await ce.box(call('k') as never).evaluateAsync()).operator).toBe(
+      'k'
+    );
   });
 });
 
@@ -917,31 +917,43 @@ describe('A PARTIAL APPLICATION NEVER MAPS', () => {
     await holds(ce, [withRest, xs, 10], ['List', 11, 12]);
   });
 
-  test('the named route: a function with a typed parameter is not curried', async () => {
-    // An arity rule of the named route, not a mapping rule: `g(5)` is the
-    // `missing` error too.
+  test('the named route: one residual, as for the literal (CE-1264)', async () => {
     const ce = engine();
     define(ce, 'g', literal);
+    const xs = ['List', 1, 2];
+    const v = await holds(ce, ['g', xs]);
+    expect(v.operator).toBe('Function');
+    expect(ce.box(['g', xs] as never).type.toString()).toBe('(y: real) -> any');
+    expect(ce.box(['g', 5] as never).type.toString()).toBe('(y: real) -> real');
     for (const json of [
-      ['g', ['List', 1, 2]],
-      ['g', 5],
-    ]) {
-      const x = ce.box(json as never);
-      expect([json, x.type.toString(), errorCode(x.evaluate())]).toEqual([
-        json,
-        'error',
-        'missing',
-      ]);
-      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
-        json,
-        'missing',
-      ]);
+      [['g', xs], 10],
+      ['Apply', ['g', xs], 10],
+      ['g', xs, 10],
+    ])
+      await holds(ce, json, ['List', 11, 12]);
+    await holds(ce, [['g', 5], 10], 15);
+  });
+
+  test('the named route: a parameter with a default or a rest parameter (CE-1264)', async () => {
+    const ce = engine();
+    define(ce, 'gd', withDefault);
+    define(ce, 'gr', withRest);
+    const xs = ['List', 1, 2];
+    for (const name of ['gd', 'gr']) {
+      const v = await holds(ce, [name, xs]);
+      expect(v.operator).toBe('Function');
+      expect(ce.box([name, 5] as never).type.toString()).toBe('function');
     }
-    expect(value(ce, ['g', ['List', 1, 2], 10]).json).toEqual([
-      'List',
-      11,
-      12,
-    ]);
+    await holds(ce, [['gd', xs], 10], ['List', 13, 14]);
+    await holds(ce, ['Apply', ['gd', 5], 10], 17);
+    await holds(ce, [['gr', xs], 10], ['List', 11, 12]);
+    // A function that returns the partial application is typed from it.
+    for (const name of ['gd', 'gr']) {
+      define(ce, `w_${name}`, fn([name, 't'], 't'));
+      expect(ce.box(`w_${name}`).type.toString()).toBe(
+        '(t: unknown) -> function'
+      );
+    }
   });
 });
 
@@ -1190,7 +1202,10 @@ describe('A FUNCTION LITERAL RETURNED BY A CALL', () => {
     define(ce, 'mk', fn(fn(['Add', ['At', 'p', 1], 'n'], 'p'), 'n'));
     for (const json of [
       ['Apply', ['mk', 1], ['List', 3, 4]],
-      [['mk', 1], ['List', 3, 4]],
+      [
+        ['mk', 1],
+        ['List', 3, 4],
+      ],
     ]) {
       const x = ce.box(json as never);
       const v = x.evaluate();
@@ -1202,11 +1217,7 @@ describe('A FUNCTION LITERAL RETURNED BY A CALL', () => {
   });
   test('an annotated parameter type refuses a list', () => {
     const ce = engine();
-    define(
-      ce,
-      'mk2',
-      fn(fn(['Add', 'p', 'n'], typed('p', 'real')), 'n')
-    );
+    define(ce, 'mk2', fn(fn(['Add', 'p', 'n'], typed('p', 'real')), 'n'));
     const x = ce.box(['Apply', ['mk2', 1], ['List', 3, 4]] as never);
     expect(x.type.toString()).toBe('error');
     expect(errorCode(x.evaluate())).toBe('incompatible-type');
@@ -2248,9 +2259,7 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
         held('w'),
       ]);
       const lazy = value(ce, ['G', long('w')]);
-      expect(ce.box(['At', lazy.json, 1] as never).N().json).toEqual(
-        held('w')
-      );
+      expect(ce.box(['At', lazy.json, 1] as never).N().json).toEqual(held('w'));
     });
 
     test('an element at a slot that maps to the cells beside it', () => {
@@ -2268,11 +2277,7 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
       ce.declare('w', 'number | string');
       ce.declare('m', 'number');
       const eager = value(ce, ['H', ['List', 'w', 'w'], ['List', 'm', 'm']]);
-      expect(eager.json).toEqual([
-        'List',
-        ['H', 'w', 'm'],
-        ['H', 'w', 'm'],
-      ]);
+      expect(eager.json).toEqual(['List', ['H', 'w', 'm'], ['H', 'w', 'm']]);
       const lazy = value(ce, ['H', long('w'), long('m')]);
       expect(value(ce, ['At', lazy.json, 1]).json).toEqual([
         'ApplyWhole',

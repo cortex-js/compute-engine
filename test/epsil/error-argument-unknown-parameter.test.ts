@@ -81,8 +81,7 @@ describe('AN ERROR ARGUMENT PASSES THROUGH A TYPED PARAMETER', () => {
 
   test('the error argument is the second argument', () => {
     expect(
-      run(`${PRE}function op(a: number, b: unknown) { b }\nop(1, w)`).value
-        .json
+      run(`${PRE}function op(a: number, b: unknown) { b }\nop(1, w)`).value.json
     ).toEqual(lnErrorThrough(2));
   });
 });
@@ -111,8 +110,9 @@ describe('AN ERROR ARGUMENT AT A FUNCTION WITH TWO CLAUSES SELECTS NO CLAUSE', (
 
   test('a value that fits no clause is still refused', () => {
     expect(
-      run('function op(a: number) { 1 }\nfunction op(a: string) { 2 }\nop(true)')
-        .value.json
+      run(
+        'function op(a: number) { 1 }\nfunction op(a: string) { 2 }\nop(true)'
+      ).value.json
     ).toEqual([
       'Error',
       ['ErrorCode', "'incompatible-type'", "'number | string'", "'boolean'"],
@@ -170,14 +170,15 @@ describe('THE OTHER ARGUMENT CHECKS ARE UNCHANGED', () => {
     ]);
   });
 
-  // The parameter is declared `any`, not `unknown`: a parameter declared
-  // `unknown` is a parameter with no declaration (user decision 2026-10-30,
-  // recorded with GitHub issue #488), and a call of a function with a bare
-  // parameter and no argument is a partial application.
+  // A positional call with fewer arguments is a partial application, also
+  // of a function with annotated parameters (CE-1264). A named call is a
+  // complete call, so it reports the parameter that it leaves out.
   test('a missing argument is the `missing` error', () => {
-    expect(run('function op(a: any) { a }\nop()').value.json).toEqual([
+    expect(
+      run('function op(a: any, b: any) { a }\nop(b: 1)').value.json
+    ).toEqual([
       'Error',
-      "'missing'",
+      ['ErrorCode', "'missing'", "'no value for parameter `a`'"],
       ['ErrorTrace', ['ErrorFrame', "'op'", 1]],
     ]);
   });

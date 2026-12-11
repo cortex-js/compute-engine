@@ -19,6 +19,21 @@
 
 ### Resolved Issues
 
+- **A function with an annotated parameter, called with fewer arguments,
+  now gives the function of the other parameters.** After
+  `ce.assign('F', ce.box(['Function', ['Add', 'x', 'p'], 'x', ['Typed', 'p',
+  "'real'"]]))`, `["Apply", ["F", 1], 2]` gave the error `missing`, and now
+  gives `3`, as for a function with no annotation. This holds also for a
+  call with no argument, and for a function with a parameter with a default
+  or a rest parameter, whose partial call is typed `function`. The arguments
+  of the call are checked against their annotations. A function declared
+  with a signature on its name, or that holds its arguments, still reports
+  the missing argument. In Epsil, a positional call such as
+  `foo("hello")` of `function foo(x: string, n: integer) { x }` is a partial
+  application too; a named call (`foo(x: "hello")`) still reports the
+  missing argument. A list at a `broadcastable<T>` parameter of a partial
+  call is kept whole, and the call maps when its last argument is given.
+
 - **A conditional now gives the value of its branch after a substitution
   that makes the other branch an error.** With `n` declared `integer`,
   `If(n < 0, 1, Floor(Sqrt(n))).subs({n: -1}).evaluate()` stayed

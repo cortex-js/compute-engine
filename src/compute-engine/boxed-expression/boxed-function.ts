@@ -16758,6 +16758,16 @@ function lambdaCallTypeOverDescriptors(
         (h, a) => deriveApplicationType(engine, h, a),
         sig
       );
+    // A partial application that `curriedSignature` does not describe (a
+    // parameter with a default, a rest parameter), as in `type()`. A
+    // function that holds its arguments is not curried: the call is the
+    // `missing` error (`partialApplicationType`).
+    const residual = partialLiteralCallType(
+      lambdaLiteralOf(def),
+      heads,
+      operands
+    );
+    if (residual !== undefined) return def.lazy ? 'error' : residual;
     const pointPlan = pointTypingPlan(
       def,
       operands.map((x) => x.type)
@@ -18313,6 +18323,17 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           (h, a) => deriveApplicationType(expr.engine, h, a),
           base
         );
+      // A partial application that `curriedSignature` does not describe (a
+      // parameter with a default, a rest parameter) is a residual function,
+      // as on the value-definition route (`partialLiteralCallType`). A
+      // function that holds its arguments is not curried: the call is the
+      // `missing` error (`partialApplicationType`).
+      const residual = partialLiteralCallType(
+        def._lambdaLiteral,
+        expr.ops,
+        expr.ops.map((x) => describeOperand(x))
+      );
+      if (residual !== undefined) return def.lazy ? 'error' : residual;
     }
 
     // A list with an absent row at a parameter declared
@@ -20301,8 +20322,12 @@ function valuelessAtMappedSlot(
   def: BoxedOperatorDefinition,
   ops: ReadonlyArray<Expression>
 ): boolean {
-  if (isUserFunctionDef(def))
+  if (isUserFunctionDef(def)) {
+    const literal = lambdaLiteralOf(def);
+    if (literal !== undefined && isPartialLambdaCall(literal, ops))
+      return false;
     return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
+  }
   if (WHOLE_BOUND_CALLS.has(expr)) return false;
   const plan =
     handlerBroadcastPlan(def) ??
@@ -22901,6 +22926,26 @@ function lambdaLiteralOf(
     : undefined;
 }
 
+/**
+ * Whether the call with the arguments `ops` of a name that holds the
+ * function literal `literal` is a partial application
+ * (`isPartialLiteralApplication`). Such a call never maps: the residual
+ * holds each supplied argument whole, a list at a `broadcastable<T>`
+ * parameter included, and the call maps when its last argument arrives
+ * (`docs/EFFECTS-MODEL.md`, currying), as on the value-definition route and
+ * for `Apply`. With `g := (x: broadcastable<real>, y: real) ↦ x + y`,
+ * `g([1, 2])` is one residual and `g([1, 2])(10)` is `[11, 12]`. A `Spread`
+ * argument makes the count unknown, so its call is not partial here.
+ */
+function isPartialLambdaCall(
+  literal: Expression,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  if (!isFunction(literal, 'Function')) return false;
+  if (ops.some((x) => x.operator === 'Spread')) return false;
+  return isPartialLiteralApplication(literal.type.type, ops.length);
+}
+
 /** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS`. */
 const HANDLER_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
 
@@ -22958,7 +23003,8 @@ const WHOLE_BOUND_CALLS = new WeakSet<object>();
  * literal; for an operator with a handler plan (`handlerBroadcastPlan`),
  * that plan and the operator's name, which `ApplyWhole` applies with each
  * argument bound whole (`applyOperatorWhole`). `{}` when there is no map,
- * and for an element application of such a map.
+ * and for an element application of such a map, and for a partial
+ * application of a user function (`isPartialLambdaCall`).
  */
 function declaredMapOf(
   expr: Expression,
@@ -22966,6 +23012,8 @@ function declaredMapOf(
 ): { plan?: BroadcastSlotPlan; literal?: Expression; declared?: Type } {
   const plan = broadcastableParamSlots(def);
   const literal = plan && lambdaLiteralOf(def);
+  if (literal && isFunction(expr) && isPartialLambdaCall(literal, expr.ops))
+    return {};
   if (plan && literal)
     return { plan, literal, declared: declaredOperatorSignature(def) };
   if (WHOLE_BOUND_CALLS.has(expr)) return {};

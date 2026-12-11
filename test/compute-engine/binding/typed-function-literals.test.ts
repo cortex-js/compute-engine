@@ -38,7 +38,11 @@ describe('Typed operator', () => {
 describe('Annotated function literal — typing (§6.1, §6.2)', () => {
   test('acceptance: annotation reaches body inference (named integer signature)', () => {
     const ce = new ComputeEngine();
-    const f = ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]]);
+    const f = ce.box([
+      'Function',
+      ['Add', 'x', 1],
+      ['Typed', 'x', "'integer'"],
+    ]);
     // The parameter is named and typed, and the inferred result is integer —
     // i.e. the annotation reached body inference, not `unknown`.
     expect(f.type.toString()).toBe('(x: integer) -> integer');
@@ -61,7 +65,11 @@ describe('Annotated function literal — typing (§6.1, §6.2)', () => {
     // Pollute the global scope with `x`
     ce.box(['Typed', 'x', 'integer']);
     ce.lookupDefinition('x');
-    const f = ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]]);
+    const f = ce.box([
+      'Function',
+      ['Add', 'x', 1],
+      ['Typed', 'x', "'integer'"],
+    ]);
     expect(f.type.toString()).toBe('(x: integer) -> integer');
   });
 
@@ -77,11 +85,7 @@ describe('Annotated function literal — typing (§6.1, §6.2)', () => {
     const mul = f.ops[0].ops[0].ops[0];
     expect(mul.type.toString()).toBe('integer');
 
-    const untyped = ce.box([
-      'Function',
-      ['Add', ['Multiply', 'x', 2], 1],
-      'x',
-    ]);
+    const untyped = ce.box(['Function', ['Add', ['Multiply', 'x', 2], 1], 'x']);
     const mulUntyped = untyped.ops[0].ops[0].ops[0];
     expect(mulUntyped.type.toString()).toBe('number');
   });
@@ -132,9 +136,9 @@ describe('Annotated function literal — typing (§6.1, §6.2)', () => {
         .type.toString()
     ).toBe('(x: number) -> number');
     // A bare (unannotated) parameter proves nothing and widens as before.
-    expect(
-      ce.box(['Function', ['Divide', 'x', 2], 'x']).type.toString()
-    ).toBe('(x: unknown) -> number');
+    expect(ce.box(['Function', ['Divide', 'x', 2], 'x']).type.toString()).toBe(
+      '(x: unknown) -> number'
+    );
   });
 });
 
@@ -173,7 +177,11 @@ describe('Annotated function literal — application (values only, no enforcemen
   test('Apply of a typed lambda evaluates correctly', () => {
     const ce = new ComputeEngine();
     const r = ce
-      .box(['Apply', ['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]], 5])
+      .box([
+        'Apply',
+        ['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]],
+        5,
+      ])
       .evaluate();
     expect(r.json).toBe(6);
   });
@@ -344,13 +352,74 @@ describe('Currying preserves parameter annotations', () => {
     // ascription is re-attached to the curried literal.
     expect(curried.type.toString()).toBe('(_1: integer) -> real');
   });
+
+  // CE-1264: a call of an ASSIGNED annotated literal with fewer arguments is
+  // a partial application, as for a literal that annotates nothing.
+  test('an assigned literal called with fewer arguments is a function', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'F',
+      ce.box(['Function', ['Add', 'x', 'p'], 'x', ['Typed', 'p', "'real'"]])
+    );
+    const call = ce.box(['F', 1]);
+    expect(call.json).toEqual(['F', 1]);
+    expect(call.isValid).toBe(true);
+    expect(call.type.toString()).toBe('(p: real) -> number');
+    expect(ce.box(['Apply', ['F', 1], 2]).evaluate().json).toBe(3);
+    // A call with no argument is a partial application too.
+    expect(ce.box(['F']).json).toEqual(['F']);
+    expect(ce.box(['Apply', ['F'], 1, 2]).evaluate().json).toBe(3);
+  });
+
+  test('a function that holds its arguments is not curried', () => {
+    const ce = new ComputeEngine();
+    ce.declare('H', {
+      lazy: true,
+      evaluate: ce.box([
+        'Function',
+        ['Add', 'a', 'b', 'k'],
+        'a',
+        'b',
+        ['Optional', 'k', 2],
+      ]),
+    });
+    const call = ce.box(['H', 1]);
+    expect(call.type.toString()).toBe('error');
+    expect(JSON.stringify(call.evaluate().json)).toContain('missing');
+  });
+
+  test('an assigned literal checks only the arguments that a partial call supplies', () => {
+    const ce = new ComputeEngine();
+    ce.assign('H', ce.box(typedAdd));
+    expect(ce.box(['Apply', ['H', 10], 0.5]).evaluate().json).toBe(10.5);
+    expect(JSON.stringify(ce.box(['H', 2.5]).json)).toContain(
+      'incompatible-type'
+    );
+    const r = ce.box(['Apply', ['H', 10], ['String', 'hi']]).evaluate();
+    expect(JSON.stringify(r.json)).toContain('incompatible-type');
+    // A call with too many arguments is still an error.
+    expect(JSON.stringify(ce.box(['H', 1, 2, 3]).json)).toContain(
+      'unexpected-argument'
+    );
+  });
+
+  test('a signature declared on the name keeps the missing-argument check', () => {
+    const ce = new ComputeEngine();
+    ce.declare('D', '(real, real) -> real');
+    ce.assign('D', ce.box(['Function', ['Add', 'x', 'p'], 'x', 'p']));
+    expect(JSON.stringify(ce.box(['D', 1]).json)).toContain('missing');
+  });
 });
 
 describe('Annotated function literal — differentiation', () => {
   test('D of a typed single-param lambda uses the annotated variable', () => {
     const ce = new ComputeEngine();
     const d = ce
-      .box(['D', ['Function', ['Power', 'x', 2], ['Typed', 'x', "'real'"]], 'x'])
+      .box([
+        'D',
+        ['Function', ['Power', 'x', 2], ['Typed', 'x', "'real'"]],
+        'x',
+      ])
       .evaluate();
     expect(d.toString()).toBe('2x');
   });
@@ -363,13 +432,21 @@ describe('Annotated function literal — serialization (§8, revised 2026-09-05)
   // (`typed-lambda-inferred-annotations.test.ts`).
   test('LaTeX \\mapsto keeps a written parameter annotation', () => {
     const ce = new ComputeEngine();
-    const f = ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]]);
+    const f = ce.box([
+      'Function',
+      ['Add', 'x', 1],
+      ['Typed', 'x', "'integer'"],
+    ]);
     expect(f.latex).toBe('(x\\colon integer)\\mapsto x+1');
   });
 
   test('ASCII-math drops the parameter annotation', () => {
     const ce = new ComputeEngine();
-    const f = ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', "'integer'"]]);
+    const f = ce.box([
+      'Function',
+      ['Add', 'x', 1],
+      ['Typed', 'x', "'integer'"],
+    ]);
     expect(f.toString()).toBe('(x) => x + 1');
   });
 });
@@ -577,12 +654,7 @@ describe('Function annotations and declared signatures', () => {
       'f',
       [
         'Error',
-        [
-          'ErrorCode',
-          "'incompatible-type'",
-          "'tuple<number, number>'",
-          "'3'",
-        ],
+        ['ErrorCode', "'incompatible-type'", "'tuple<number, number>'", "'3'"],
         3,
       ],
     ]);
@@ -606,9 +678,7 @@ describe('Function annotations and declared signatures', () => {
   test('an over-arity literal is rejected (`:=` parse path)', () => {
     const ce = new ComputeEngine();
     ce.declare('f', '(number) -> number');
-    expect(() =>
-      ce.parse('f(x, y) \\coloneq x + y').evaluate()
-    ).toThrow();
+    expect(() => ce.parse('f(x, y) \\coloneq x + y').evaluate()).toThrow();
   });
 
   test('an over-arity literal is rejected (declare-with-value path)', () => {
@@ -689,12 +759,7 @@ describe('Function annotations and declared signatures', () => {
       'f',
       [
         'Error',
-        [
-          'ErrorCode',
-          "'incompatible-type'",
-          "'tuple<number, number>'",
-          "'3'",
-        ],
+        ['ErrorCode', "'incompatible-type'", "'tuple<number, number>'", "'3'"],
         3,
       ],
     ]);
@@ -715,12 +780,7 @@ describe('Function annotations and declared signatures', () => {
       'f',
       [
         'Error',
-        [
-          'ErrorCode',
-          "'incompatible-type'",
-          "'tuple<number, number>'",
-          "'3'",
-        ],
+        ['ErrorCode', "'incompatible-type'", "'tuple<number, number>'", "'3'"],
         3,
       ],
     ]);
@@ -790,7 +850,9 @@ describe('Function annotations and declared signatures', () => {
     expect(() =>
       ce.assign('f', ce.box(['Function', ['Add', 'x', 'y'], 'x', 'y']))
     ).not.toThrow();
-    expect(ce.box('f').type.toString()).toBe('(x: unknown, y: unknown) -> number');
+    expect(ce.box('f').type.toString()).toBe(
+      '(x: unknown, y: unknown) -> number'
+    );
     expect(ce.box(['f', 3, 4]).evaluate().json).toBe(7);
   });
 
@@ -830,7 +892,10 @@ describe('BoxedOperatorDefinition.lambda — public function-body accessor', () 
 
   test('surfaces annotated parameter types and multiple parameters', () => {
     const ce = new ComputeEngine();
-    ce.assign('g', ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', 'integer']]));
+    ce.assign(
+      'g',
+      ce.box(['Function', ['Add', 'x', 1], ['Typed', 'x', 'integer']])
+    );
     ce.parse('m := (u, v) \\mapsto u \\cdot v').evaluate();
 
     const g = (ce.lookupDefinition('g') as any).operator.lambda;
@@ -892,7 +957,11 @@ describe('BoxedOperatorDefinition.lambda — public function-body accessor', () 
 describe('Signature-string sugar (§3.2/§10)', () => {
   test('desugars into the structural form', () => {
     const ce = new ComputeEngine();
-    const f = ce.box(['Function', ['Divide', 'x', 2], "'(x: integer) -> real'"]);
+    const f = ce.box([
+      'Function',
+      ['Divide', 'x', 2],
+      "'(x: integer) -> real'",
+    ]);
     // Identical canonical form to the explicit `Typed` spelling: the return
     // ascription moves inside the Block, params get `Typed` wrappers.
     expect(f.json).toEqual([
@@ -904,7 +973,11 @@ describe('Signature-string sugar (§3.2/§10)', () => {
 
   test('an unknown result type stays unannotated', () => {
     const ce = new ComputeEngine();
-    const f = ce.box(['Function', ['Add', 'x', 1], "'(x: integer) -> unknown'"]);
+    const f = ce.box([
+      'Function',
+      ['Add', 'x', 1],
+      "'(x: integer) -> unknown'",
+    ]);
     const body = f.ops[0];
     expect(body.operator).toBe('Block');
     expect(body.ops[body.nops - 1].operator).not.toBe('Typed');

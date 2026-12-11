@@ -368,7 +368,12 @@ describe('Epsil CLI check command', () => {
   test('the message of parallel-accumulator-read', async () => {
     const { io, stdout } = makeIo();
     await main(
-      ['check', '-e', 'let s = 0\nparallel for k in 1..3 { s += s + k }', '--json'],
+      [
+        'check',
+        '-e',
+        'let s = 0\nparallel for k in 1..3 { s += s + k }',
+        '--json',
+      ],
       io
     );
     const envelope = JSON.parse(stdout());
@@ -767,9 +772,7 @@ describe('Epsil CLI check: canonicalization-time type errors', () => {
     // where]`: the `where` operand must not crowd out "expected X, got Y".
     const { io, stderr } = makeIo();
     expect(await main(['check', '-e', '1 |> 2'], io)).toBe(1);
-    expect(stderr()).toContain(
-      'Expected `function`, got `2` at `2`'
-    );
+    expect(stderr()).toContain('Expected `function`, got `2` at `2`');
   });
 
   test('skips the canonicalization pass when parsing failed', async () => {
@@ -1011,13 +1014,22 @@ describe('Epsil CLI runtime error reporting', () => {
 
 describe('Epsil CLI signature error notes', () => {
   const FOO = 'function foo(x: string, n: integer) { x }\n';
+  // A named call is a complete call, so it reports the parameter it leaves
+  // out. A positional call with fewer arguments is a partial application.
+  const SHORT = 'foo(x: "hello")';
   /** A report with its layout flattened away — notes are wrapped at a column,
    * so a sentence-level assertion must not depend on where the break fell. */
   const prose = (report: string) => report.replaceAll(/\s+/g, ' ');
 
+  test('a positional call with fewer arguments is a partial application (CE-1264)', async () => {
+    const { io, stdout } = makeIo();
+    expect(await main(['-e', `${FOO}foo("hello")(3)`], io)).toBe(0);
+    expect(stdout().trim()).toBe('"hello"');
+  });
+
   test('names the signature and the argument that was not supplied', async () => {
     const { io, stderr } = makeIo();
-    expect(await main(['-e', `${FOO}foo("hello")`], io)).toBe(1);
+    expect(await main(['-e', `${FOO}${SHORT}`], io)).toBe(1);
     // The message alone ("a required argument is missing") does not say which
     // argument, or what `foo` takes.
     expect(prose(stderr())).toContain(
@@ -1028,7 +1040,7 @@ describe('Epsil CLI signature error notes', () => {
 
   test('wraps a long note without breaking a quoted type in half', async () => {
     const { io, stderr } = makeIo();
-    expect(await main(['-e', `${FOO}foo("hello")`], io)).toBe(1);
+    expect(await main(['-e', `${FOO}${SHORT}`], io)).toBe(1);
     // Every line stays within the wrap column, and no line ends or starts
     // inside a backtick-quoted span (each line has an even number of them).
     for (const line of stderr().split('\n')) {
@@ -1039,7 +1051,7 @@ describe('Epsil CLI signature error notes', () => {
 
   test('points at the definition with a second annotated block', async () => {
     const { io, stderr } = makeIo();
-    expect(await main(['-e', `${FOO}foo("hello")`], io)).toBe(1);
+    expect(await main(['-e', `${FOO}${SHORT}`], io)).toBe(1);
     expect(stderr()).toContain('note: `foo` is defined here');
     // Its own location line, and an excerpt underlining the NAME.
     expect(stderr()).toContain('--> 1:10');
@@ -1103,7 +1115,7 @@ describe('Epsil CLI signature error notes', () => {
   test('carries the notes, and the definition location, into JSON diagnostics', async () => {
     const { io, stderr } = makeIo();
     expect(
-      await main(['-e', `${FOO}foo("hello")\n42`, '--diagnostics', 'json'], io)
+      await main(['-e', `${FOO}${SHORT}\n42`, '--diagnostics', 'json'], io)
     ).toBe(1);
     // The static check reports the call, and the run does not report it a
     // second time.
@@ -1150,7 +1162,7 @@ describe('Epsil CLI signature error notes', () => {
     // installs its clause when it CANONICALIZES: without that the target
     // keeps the top `function` type, which promises no arity, and the call
     // type-checks vacuously.
-    const source = 'function foo(x: string, n: integer) { x }\nfoo("hello")';
+    const source = `${FOO}${SHORT}`;
     expect(await main(['check', '-e', source, '--json'], io)).toBe(1);
     const [diagnostic] = JSON.parse(stdout()).diagnostics;
     expect(diagnostic.message).toContain('A required argument is missing');
