@@ -16,6 +16,11 @@
   was `["Integers"]` and is now `[]`, and
   `ce.box(['Add', 'Integers', 'x'], { form: 'raw' }).unknowns` is `["x"]`.
 
+- **The integral of a product with a function that has no definition comes
+  back at once.** `\int x^2 g(x)\,dx`, with `g` undefined, took about 1.5 s
+  to come back unevaluated, because integration by parts differentiated
+  `g(x)` again at each level; it now takes a few milliseconds.
+
 - **Epsil: a LaTeX formula that spans several lines keeps its color.** In
   VS Code and in the highlight.js mode, a `$…$` formula ended at the end of
   its first line, so the next lines were colored as code and the closing `$`

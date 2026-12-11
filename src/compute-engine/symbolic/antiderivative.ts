@@ -165,6 +165,13 @@ function tryIntegrationByParts(
     // simpler than ∫ u·dv. Integration by parts then only recurses until the
     // frame cap, with a full rule search at each level.
     if (eachTermHasFactor(du, u)) return null;
+    // If du holds a formal derivative (u = g(x) with g undefined gives
+    // du = g'(x)), differentiation does not simplify u either: each level
+    // gives a derivative of one more order, and a factor of higher degree in
+    // the part that is integrated (∫ g(x)·x² dx goes to ∫ g'(x)·x³/3 dx,
+    // then to ∫ g''(x)·x⁴/12 dx). The recursion ended only when the step
+    // budget was spent.
+    if (du.has('Derivative') || du.has('D')) return null;
 
     // Compute v = antiderivative of dv
     // Use a simple check to avoid infinite recursion

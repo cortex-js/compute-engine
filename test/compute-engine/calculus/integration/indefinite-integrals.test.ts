@@ -1,5 +1,6 @@
 import { engine } from '../../../utils';
 import { ComputeEngine, isFunction } from '../../../../src/compute-engine';
+import { antiderivativeStats } from '../../../../src/compute-engine/symbolic/antiderivative';
 
 function evaluate(expr: string): string {
   return engine.parse(expr).evaluate().toString();
@@ -40,6 +41,28 @@ describe('INDEFINITE INTEGRATION', () => {
   test('product', () =>
     expect(evaluate('\\int f(x) g(x) dx')).toMatchInlineSnapshot(
       `int(g(x) * f(x) dx)`
+    ));
+
+  // CE-1286: integration by parts took `u = g(x)` and differentiated it to
+  // `g'(x)`, `g''(x)`, ... until the step budget of the antiderivative was
+  // spent (about 1.5 s). The step count is checked, not the time.
+  test.each(['x^2 g(x)', 'x^3 g(x)', 'e^x g(x)', "x^2 g'(x)"])(
+    '∫ %s dx stays unevaluated without spending the step budget',
+    (integrand) => {
+      // The statistics are shared: reset them, so that the test fails if the
+      // evaluation does not reach the antiderivative.
+      antiderivativeStats.steps = -1;
+      const F = engine.parse(`\\int ${integrand}\\,dx`).evaluate();
+      expect(F.operator).toBe('Integrate');
+      expect(antiderivativeStats.spent).toBe(false);
+      expect(antiderivativeStats.steps).toBeGreaterThanOrEqual(0);
+      expect(antiderivativeStats.steps).toBeLessThan(1_000);
+    }
+  );
+
+  test('∫ g′(x)·g(x) dx still uses the substitution u = g(x)', () =>
+    expect(evaluate("\\int g'(x) g(x) dx")).toMatchInlineSnapshot(
+      `1/2 * g(x)^2`
     ));
 
   test('product with constants', () =>
