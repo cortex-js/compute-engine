@@ -1052,13 +1052,13 @@ apply(Module(Floor), 2.5)
 
 ### N
 
-`(any, (integer | list<number>)?) -> unknown`
+`(any, (integer | tuple<+oo | integer<1..>, +oo | integer>)?) -> unknown`
 
 N(expr): numerically evaluate an expression.
 
 N(expr, precision): evaluate to `precision` significant digits.
 
-N(expr, [precision, accuracy]): evaluate with a precision goal and an accuracy goal.
+N(expr, (precision, accuracy)): evaluate with a precision goal and an accuracy goal.
 
 ```epsil
 N(pi)
@@ -1071,7 +1071,7 @@ N(1/3, 4)
 ```
 
 ```epsil
-N(exp(100), [positiveInfinity, 20])
+N(exp(100), (positiveInfinity, 20))
 // ➔ 2.688117141816135448412625551580013587361111877374192241519160862e+43
 ```
 
@@ -1257,7 +1257,7 @@ perpendicular(l, m)
 
 `(value, function) -> unknown`
 
-Apply a function to a value: `Pipe(x, f)` evaluates to `f(x)`.
+Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `filter(x, f)` when `f` returns a boolean, `map(f, x)` otherwise.
 
 ```epsil
 Pipe([3, 1, 2], sort)
@@ -1267,6 +1267,11 @@ Pipe([3, 1, 2], sort)
 ```epsil
 16 |> sqrt
 // ➔ 4
+```
+
+```epsil
+1..20 |> isPrime
+// ➔ [2,3,5,7,11,13,17,19]
 ```
 
 ### prescript
