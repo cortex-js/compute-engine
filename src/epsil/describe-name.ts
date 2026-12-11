@@ -12,6 +12,15 @@ import { definitionDocs, type ParameterDoc } from './doc-tags.js';
 import { epsilDescription, epsilExamples } from './example-spelling.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { printedSignatureOf } from '../compute-engine/boxed-expression/callback-broadcast-admission.js';
+import { recordKindOf } from '../compute-engine/import-views.js';
+import type { MathJsonExpression } from '../math-json/types.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
 
 //
 // The description of a standard-library name: its kind, signature or type,
@@ -220,6 +229,47 @@ export function importedDefinition(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The local names of the import items of `ast` whose source is a type or a
+ * protocol (`recordKindOf()`, `import-views.ts`), each with its namespace:
+ * the names that an annotation or a type test of the program reads.
+ */
+export function importedRecordNames(
+  engine: ComputeEngine,
+  ast: MathJsonExpression | null,
+  resolveImport: ImportResolver | undefined
+): Map<string, 'type' | 'protocol'> {
+  const result = new Map<string, 'type' | 'protocol'>();
+  if (resolveImport === undefined) return result;
+  for (const statement of operands(ast)) {
+    if (operator(statement) !== 'Import') continue;
+    const specifier = stringValue(operand(statement, 1)) ?? undefined;
+    for (const item of operands(statement).slice(1)) {
+      if (symbol(item) === 'All') continue;
+      const pair = operator(item) === 'Tuple';
+      const name = symbol(pair ? operand(item, 1) : item);
+      const local = symbol(pair ? operand(item, 2) : item);
+      if (name === null || local === null) continue;
+      try {
+        const found = resolveImport({
+          ...(specifier === undefined ? {} : { specifier }),
+          name,
+        });
+        if (found === undefined || !('scope' in found)) continue;
+        const kind = recordKindOf(
+          engine as unknown as Parameters<typeof recordKindOf>[0],
+          found.scope,
+          found.name ?? name
+        );
+        if (kind !== undefined) result.set(local, kind);
+      } catch {
+        // A resolver that throws gives no name.
+      }
+    }
+  }
+  return result;
 }
 
 /**

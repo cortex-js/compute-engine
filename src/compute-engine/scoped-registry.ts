@@ -674,6 +674,63 @@ export function recordReachedFrom(
   return false;
 }
 
+/** A number that changes when the views or the reach of `table` change
+ * ({@link viewedRecords}). */
+export function recordViewsVersion(table: object): number {
+  return VIEW_STATES.get(table)?.version ?? 0;
+}
+
+/**
+ * The records that the views and the reach of `table` hold, with the
+ * ancestors of each view, each once. A record that a registry rollback
+ * removed from `table` lives on in the view that a scope kept
+ * (`keepScopeRecords()`, `import-views.ts`): the member index reads it
+ * there (`protocol-member-index.ts`).
+ */
+export function viewedRecords(table: object): ScopedRecord[] {
+  const state = VIEW_STATES.get(table);
+  if (state === undefined) return [];
+  const records = new Set<ScopedRecord>();
+  for (const list of state.views.values())
+    for (const v of list) {
+      if (v.scope.deref() === undefined) continue;
+      records.add(v.record);
+      for (const a of v.ancestors ?? []) records.add(a);
+    }
+  for (const list of state.reach.values())
+    for (const e of list)
+      if (e.scope.deref() !== undefined) records.add(e.record);
+  return [...records];
+}
+
+/** The views and the reach that `scope` itself holds in `table`
+ * ({@link bindRecordView}, {@link bindDispatchReach}). */
+export function scopeViewEntries(
+  table: object,
+  scope: ScopeLike
+): {
+  views: Array<{
+    name: string;
+    record: ScopedRecord;
+    ancestors: readonly ScopedRecord[];
+  }>;
+  reach: Array<{ name: string; member: string; records: ScopedRecord[] }>;
+} {
+  const state = VIEW_STATES.get(table);
+  const views: ReturnType<typeof scopeViewEntries>['views'] = [];
+  const reach: ReturnType<typeof scopeViewEntries>['reach'] = [];
+  if (state === undefined) return { views, reach };
+  for (const [name, list] of state.views)
+    for (const v of list)
+      if (v.scope.deref() === scope)
+        views.push({ name, record: v.record, ancestors: v.ancestors ?? [] });
+  for (const name of state.reach.keys()) {
+    const entry = dispatchReachOf(table, scope, name);
+    if (entry !== undefined) reach.push({ name, ...entry });
+  }
+  return { views, reach };
+}
+
 /** The record that `scope` itself sees as the view `name` of `table`, if
  * any: not the view of an outer scope. */
 export function recordViewOf<R extends ScopedRecord>(
@@ -736,6 +793,42 @@ export function recordViewsRollbackPoint(table: object): () => boolean {
   };
 }
 
+/** The definitions that bind a namespace (`bindNamespace()`,
+ * `import-views.ts`). */
+const NAMESPACE_DEFINITIONS = new WeakSet<object>();
+
+/** Record that the definition `def` binds a namespace: a view `g::name` is
+ * seen in a scope only while the scope binds `g` to such a definition
+ * ({@link resolveVisibleRecord}). */
+export function noteNamespaceDefinition(def: object): void {
+  NAMESPACE_DEFINITIONS.add(def);
+}
+
+/** The scopes that stand for their parent: the scope of the Epsil static
+ * pre-pass of a program (`epsil:static-check`). A declaration there
+ * replaces a binding of the parent, as the run of the program does. */
+const STAND_IN_SCOPES = new WeakSet<object>();
+
+/** Record that `scope` stands for its parent ({@link STAND_IN_SCOPES}). */
+export function noteStandInScope(scope: ScopeLike): void {
+  STAND_IN_SCOPES.add(scope);
+}
+
+/** Whether `scope` stands for its parent ({@link noteStandInScope}). */
+export function isStandInScope(scope: ScopeLike): boolean {
+  return STAND_IN_SCOPES.has(scope);
+}
+
+/** Whether `scope` binds `local` to a namespace. */
+function bindsNamespace(scope: ScopeLike, local: string): boolean {
+  const def = (scope as { bindings?: Map<string, unknown> }).bindings?.get(
+    local
+  );
+  return (
+    typeof def === 'object' && def !== null && NAMESPACE_DEFINITIONS.has(def)
+  );
+}
+
 /**
  * The record of `name` in `table` that code in the scope `reading` sees,
  * with the record views ({@link bindRecordView}): at each scope of the
@@ -759,6 +852,12 @@ export function resolveVisibleRecord<R extends ScopedRecord>(
     const owner = ownerOf(head);
     if (owner === reading || owner === undefined) return head;
   }
+  // A qualified name `g::Point` is read in the nearest scope that binds the
+  // namespace `g` (a local `g` that is not a namespace does not count): a
+  // view of an outer namespace `g` is not seen there, and a view of a scope
+  // whose `g` a declaration replaced is not seen.
+  const separator = name.indexOf('::');
+  const namespace = separator < 0 ? undefined : name.slice(0, separator);
   for (
     let s: ScopeLike | null | undefined = reading;
     s !== null && s !== undefined;
@@ -766,7 +865,18 @@ export function resolveVisibleRecord<R extends ScopedRecord>(
   ) {
     const own = recordOfScope(head, s);
     if (own !== undefined) return own;
-    for (const v of list) if (v.scope.deref() === s) return v.record as R;
+    if (namespace === undefined) {
+      for (const v of list) if (v.scope.deref() === s) return v.record as R;
+    } else if (bindsNamespace(s, namespace)) {
+      for (const v of list) if (v.scope.deref() === s) return v.record as R;
+      return undefined;
+    } else if (
+      STAND_IN_SCOPES.has(s) &&
+      (s as { bindings?: Map<string, unknown> }).bindings?.has(namespace)
+    )
+      // A declaration of the program replaces the namespace of an earlier
+      // program, as in the run.
+      return undefined;
   }
   // A record that no scope owns is visible from every scope.
   if (head !== undefined)

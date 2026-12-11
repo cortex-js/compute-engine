@@ -52,6 +52,28 @@ export function registerModuleScope(
   scope: ModuleScope,
   skip: (name: string) => boolean
 ): void {
+  noteModuleScope(id, scope, skip);
+  let modules = ENGINE_MODULES.get(ce);
+  if (modules === undefined) {
+    modules = new Map();
+    ENGINE_MODULES.set(ce, modules);
+  }
+  modules.set(id, new WeakRef(scope));
+}
+
+/**
+ * Record `scope` as a scope of the module `id`, and each of its bindings,
+ * except those for which `skip` is true, as a definition of the module, as
+ * {@link registerModuleScope} does, without registering the scope on the
+ * engine: `["Module", name, id]` does not read it. The interface scope of a
+ * module that an editor checks (`createEpsilModuleChecker()`), whose names
+ * a program reads through a namespace (`g::area`).
+ */
+export function noteModuleScope(
+  id: string,
+  scope: ModuleScope,
+  skip: (name: string) => boolean
+): void {
   SCOPE_MODULES.set(scope, id);
   for (const [name, binding] of scope.bindings.entries()) {
     if (skip(name) || typeof binding !== 'object' || binding === null) continue;
@@ -65,12 +87,6 @@ export function registerModuleScope(
     if (typeof operator === 'object' && operator !== null)
       DEFINITION_SCOPES.set(operator, { scope, name });
   }
-  let modules = ENGINE_MODULES.get(ce);
-  if (modules === undefined) {
-    modules = new Map();
-    ENGINE_MODULES.set(ce, modules);
-  }
-  modules.set(id, new WeakRef(scope));
 }
 
 /** The scope registered under `id` on the engine `ce`, if it lives. */
@@ -79,6 +95,21 @@ export function registeredModuleScope<S extends object>(
   id: string
 ): S | undefined {
   return ENGINE_MODULES.get(ce)?.get(id)?.deref() as S | undefined;
+}
+
+/** The module scope of the value or operator half of `def`: a binding
+ * object made for a definition of a module (a call rebuilt with a borrowed
+ * binding, `withCallableBinding()`) holds the half that the module scope
+ * recorded. */
+function definitionOfHalf(
+  def: unknown
+): { scope: object; name: string } | undefined {
+  const { value, operator } = def as { value?: unknown; operator?: unknown };
+  if (typeof operator === 'object' && operator !== null)
+    return DEFINITION_SCOPES.get(operator);
+  if (typeof value === 'object' && value !== null)
+    return DEFINITION_SCOPES.get(value);
+  return undefined;
 }
 
 /**
@@ -95,7 +126,7 @@ export function moduleOfName(
 ): { scope: object; id: string; name: string } | undefined {
   const owner =
     def !== undefined && def !== null
-      ? DEFINITION_SCOPES.get(def as object)
+      ? (DEFINITION_SCOPES.get(def as object) ?? definitionOfHalf(def))
       : homeScope !== undefined
         ? { scope: homeScope, name }
         : undefined;

@@ -33,6 +33,7 @@ import {
   noteStatementSources,
 } from '../common/debug-hook.js';
 import { isBindingStatement } from '../compute-engine/function-utils.js';
+import { moduleOfName } from '../compute-engine/module-registry.js';
 
 import {
   DiagnosticNote,
@@ -1803,7 +1804,8 @@ function* executeEpsilSteps(
         stmt,
         source,
         undefined,
-        programNames
+        programNames,
+        moduleCallHeads(value)
       )
     );
     if (programNames !== undefined)
@@ -1815,7 +1817,9 @@ function* executeEpsilSteps(
           diagnostics,
           stmt,
           source,
-          programNames
+          programNames,
+          undefined,
+          moduleCallHeads(boxedStmt)
         )
       );
     reportWalkFailure(ce, walkFailure, stmt, source, defSites, diagnostics);
@@ -4067,7 +4071,8 @@ function scanUnknownFunctions(
   stmt: MathJsonExpression,
   source: string,
   bound?: ReadonlySet<string>,
-  literalNames?: ReadonlySet<string>
+  literalNames?: ReadonlySet<string>,
+  moduleHeads?: () => ReadonlySet<string>
 ): void {
   const head = operator(expr);
   if (head === '') return; // Not a function application (number/symbol/string).
@@ -4076,7 +4081,10 @@ function scanUnknownFunctions(
     !reported.has(head) &&
     ce.operatorInfo(head) === undefined &&
     (bound === undefined ||
-      (!bound.has(head) && !bindsACallableNotShell(ce, head)))
+      (!bound.has(head) && !bindsACallableNotShell(ce, head))) &&
+    // A call of a function of a module, which the program reads through a
+    // namespace (`g::Point(1, 2)` is `Point(1, 2)`).
+    moduleHeads?.().has(head) !== true
   ) {
     reported.add(head);
     if (ce._typeResolver.resolve(head) !== undefined) {
@@ -4140,8 +4148,37 @@ function scanUnknownFunctions(
       stmt,
       source,
       bound,
-      literalNames
+      literalNames,
+      moduleHeads
     );
+}
+
+/**
+ * The names of the calls in `expr` that are all bound to a definition of a
+ * file module (`moduleOfName()`): a value of a module, read through a
+ * namespace (`g::Point(1, 2)` is `Point(1, 2)`), is not a call of an unknown
+ * function (`scanUnknownFunctions()`). A name that another call of `expr`
+ * holds with another binding (a bare `puts(2)` beside `io::puts(1)`) is not
+ * one of them. The tree is walked on the first call, when the scan finds a
+ * head that it would report.
+ */
+function moduleCallHeads(expr: Expression): () => ReadonlySet<string> {
+  let heads: Set<string> | undefined;
+  return () => {
+    if (heads !== undefined) return heads;
+    const bound = new Set<string>();
+    const other = new Set<string>();
+    const walk = (x: Expression) => {
+      if (!isFunction(x)) return;
+      if (moduleOfName(x.operator, x.operatorDefinition, undefined))
+        bound.add(x.operator);
+      else other.add(x.operator);
+      for (const op of x.ops) walk(op);
+    };
+    walk(expr);
+    heads = new Set([...bound].filter((name) => !other.has(name)));
+    return heads;
+  };
 }
 
 /**

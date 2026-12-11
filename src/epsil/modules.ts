@@ -14,9 +14,15 @@ import {
   isLazyCallbackView,
   lazyViewActivationOf,
 } from '../compute-engine/boxed-expression/lazy-view-context.js';
-import { isImportView } from '../compute-engine/import-views.js';
+import {
+  dropScopeRecords,
+  isImportView,
+} from '../compute-engine/import-views.js';
 import { checkDeadline, frameExpired } from '../common/interruptible.js';
-import { registerModuleScope } from '../compute-engine/module-registry.js';
+import {
+  noteModuleScope,
+  registerModuleScope,
+} from '../compute-engine/module-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   operand,
@@ -302,7 +308,7 @@ function createSession(
     while (queue.length > 0) {
       const [iface, resolutions, referrer] = queue.shift()!;
       for (const item of iface.imports) {
-        if (item.specifier === undefined || item.whole) continue;
+        if (item.specifier === undefined) continue;
         const found = resolve(resolutions, item.specifier, referrer);
         if (!('id' in found) || visited.has(found.id)) continue;
         visited.add(found.id);
@@ -458,17 +464,13 @@ function createSession(
     stack: string[]
   ): Problem | undefined => {
     if (item.specifier === undefined) return undefined;
-    if (item.whole)
-      return {
-        message: ['unsupported-namespace-import', item.specifier],
-        notes: [],
-      };
     if (!('id' in found))
       return { message: [found.error, item.specifier], notes: [] };
     const problem = check(found.id, stack);
     if (problem !== undefined)
       return { message: problem.message, notes: [...problem.notes] };
-    if (item.name === '*') return undefined;
+    // A namespace (`import "…" as g`) and `import all` name no name.
+    if (item.name === '*' || item.whole) return undefined;
     const exporter = modules.get(found.id)!;
     if (!exporter.interface!.exports.some((e) => e.name === item.name))
       return {
@@ -683,14 +685,17 @@ function createSession(
     scopeOf: (record: ModuleRecord) => Scope | undefined = (record) =>
       record.status === 'ready' ? record.scope : undefined
   ) => {
-    if (request.specifier === undefined || request.whole) return undefined;
+    if (request.specifier === undefined) return undefined;
     const found = resolutions.get(request.specifier);
     if (found === undefined || !('id' in found)) return undefined;
     const record = modules.get(found.id);
     const scope = record === undefined ? undefined : scopeOf(record);
     if (scope === undefined) return undefined;
     const exports = record!.interface!.exports;
-    if (request.all) return { names: exports.map((e) => e.name) };
+    // A namespace (`import "…" as g`) is the list of the names too: each
+    // one is requested, and is a member of the namespace.
+    if (request.all || request.whole)
+      return { names: exports.map((e) => e.name) };
     const local = exports.find((e) => e.name === request.name)?.local;
     return local === undefined ? undefined : { scope, name: local };
   };
@@ -711,7 +716,7 @@ function createSession(
     if (record.scope !== undefined) return record.scope;
     const dependencies: Array<Scope | undefined> = [];
     for (const item of record.interface!.imports) {
-      if (item.specifier === undefined || item.whole) continue;
+      if (item.specifier === undefined) continue;
       const found = record.resolutions.get(item.specifier);
       if (found !== undefined && 'id' in found)
         dependencies.push(interfaceScope(found.id, cache));
@@ -727,6 +732,13 @@ function createSession(
       record.noInterface = cached.scope === undefined || undefined;
       return cached.scope;
     }
+    // The interface that this one replaces no longer holds its types and
+    // protocols (`keepScopeRecords()`, `import-views.ts`).
+    if (cached?.scope !== undefined)
+      dropScopeRecords(
+        ce as unknown as Parameters<typeof dropScopeRecords>[0],
+        cached.scope
+      );
     // The pass runs in a scope whose parent is the system scope, as the
     // run of the module: it sees no name of the program that imports it.
     ce.pushScope(ce.createScope({}, systemScope(ce)));
@@ -742,6 +754,10 @@ function createSession(
     } finally {
       ce.popScope();
     }
+    // A program reads a name of the module through a namespace (`g::area`)
+    // in the scope of the module (`noteModuleScope()`).
+    if (scope !== undefined)
+      noteModuleScope(id, scope, (name) => isImportView(scope, name));
     // A pass that gives no scope is kept too: the module is not checked
     // again on each path that reaches it.
     cache.set(id, { source: record.source!, dependencies, scope });

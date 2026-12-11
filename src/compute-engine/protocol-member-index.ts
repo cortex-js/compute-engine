@@ -8,6 +8,8 @@ import {
   recordsOfName,
   rootScope,
   type ScopeHost,
+  recordViewsVersion,
+  viewedRecords,
 } from './scoped-registry.js';
 
 //
@@ -18,7 +20,9 @@ import {
 // read after a write of the registry: every write of a registry entry or of
 // a record's `members` calls `noteProtocolRegistryWrite()`. The writers are
 // `declareProtocol()` (`engine-protocols.ts`) and the rollback thunk of
-// `_protocolRegistryRollbackPoint()` (`index.ts`).
+// `_protocolRegistryRollbackPoint()` (`index.ts`). It is rebuilt too after a
+// change of the record views of the registry (`recordViewsVersion()`), whose
+// records it holds.
 //
 // This module imports no engine module, so the effects modules, which may not
 // import `engine-protocols.ts`, can read the index too.
@@ -26,6 +30,8 @@ import {
 
 type MemberIndex = {
   version: number;
+  /** The version of the record views that the index read. */
+  viewVersion: number;
   /** The records that declare the name as a FUNCTION requirement. */
   functions: Map<string, readonly ProtocolRecord[]>;
   /** The records that declare the name as a PROPERTY requirement. */
@@ -56,17 +62,29 @@ export function noteProtocolRegistryWrite(registry: object): void {
 
 function indexOf(registry: Readonly<Record<string, object>>): MemberIndex {
   const state = stateOf(registry);
-  if (state.index !== undefined && state.index.version === state.version)
+  const viewVersion = recordViewsVersion(registry);
+  if (
+    state.index !== undefined &&
+    state.index.version === state.version &&
+    state.index.viewVersion === viewVersion
+  )
     return state.index;
   const functions = new Map<string, ProtocolRecord[]>();
   const properties = new Map<string, ProtocolRecord[]>();
   // `Object.values` gives the registration order the readers document. Every
   // record of a name is indexed: a record that a record of another scope
   // shadows in the table is still the record its own scope sees, and the
-  // readers keep the records the reading scope sees.
-  for (const record of (Object.values(registry) as ProtocolRecord[]).flatMap(
-    (head) => recordsOfName(head)
-  )) {
+  // readers keep the records the reading scope sees. A record that a
+  // rollback removed from the table and that a view still holds (the
+  // interface scope of a module that an editor checked) comes last.
+  const records = new Set(
+    (Object.values(registry) as ProtocolRecord[]).flatMap((head) =>
+      recordsOfName(head)
+    )
+  );
+  for (const record of viewedRecords(registry) as ProtocolRecord[])
+    records.add(record);
+  for (const record of records) {
     for (const [name, member] of Object.entries(record.members)) {
       const map = member.kind === 'function' ? functions : properties;
       const list = map.get(name);
@@ -76,7 +94,12 @@ function indexOf(registry: Readonly<Record<string, object>>): MemberIndex {
   }
   for (const list of functions.values()) Object.freeze(list);
   for (const list of properties.values()) Object.freeze(list);
-  state.index = { version: state.version, functions, properties };
+  state.index = {
+    version: state.version,
+    viewVersion,
+    functions,
+    properties,
+  };
   return state.index;
 }
 

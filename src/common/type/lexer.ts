@@ -238,6 +238,17 @@ export class Lexer {
     let value = '';
     while (!this.isEOF() && /[a-zA-Z0-9_]/.test(this.peek())) {
       value += this.advance();
+      // A qualified name `g::Point`: a type that the namespace `g` exports
+      // (`import "./geometry.epsil" as g` in Epsil). The resolver reads the
+      // whole name.
+      if (
+        this.peek() === ':' &&
+        this.peek(1) === ':' &&
+        /[a-zA-Z_]/.test(this.peek(2))
+      ) {
+        value += this.advance();
+        value += this.advance();
+      }
     }
     return value;
   }

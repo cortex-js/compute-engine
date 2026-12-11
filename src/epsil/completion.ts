@@ -64,6 +64,7 @@ import {
   definitionTypeText,
   describeName,
   importedDefinition,
+  importedRecordNames,
 } from './describe-name.js';
 import { epsilExamples } from './example-spelling.js';
 import { LIBRARY_NAME_COUNTS } from './library-name-counts.js';
@@ -530,6 +531,44 @@ export function epsilCompletions(
 
   const items: Candidate[] = [];
 
+  // After `g::`, with `g` a namespace of the program
+  // (`import "./geometry.epsil" as g`): the names that its module exports.
+  const namespace = namespaceBefore(tokens, before);
+  if (namespace !== undefined) {
+    const answer = (() => {
+      try {
+        return options?.resolveImport?.({
+          specifier: namespace,
+          name: 'default',
+          whole: true,
+        });
+      } catch {
+        return undefined;
+      }
+    })();
+    for (const name of answer !== undefined && 'names' in answer
+      ? answer.names
+      : []) {
+      const def = importedDefinition(options?.resolveImport, {
+        specifier: namespace,
+        name,
+      });
+      items.push({
+        label: name,
+        kind:
+          def === undefined
+            ? 'type'
+            : 'operator' in def
+              ? 'function'
+              : 'variable',
+        rank: 2,
+        tier: 0,
+        ...(def === undefined ? {} : { detail: definitionTypeText(def) }),
+      });
+    }
+    return { range, replaceEnd, items: finish(items, prefix) };
+  }
+
   if (isTypePosition(source, before, start)) {
     const seen = new Set<string>();
     const add = (label: string, rank: number, detail?: string) => {
@@ -559,6 +598,13 @@ export function epsilCompletions(
     }
     for (const name of options?.typeNames ?? []) add(name, 2);
     if (typeTest) for (const name of options?.protocolNames ?? []) add(name, 2);
+    // A type or a protocol that the program imports.
+    for (const [name, kind] of importedRecordNames(
+      ce,
+      ast,
+      options?.resolveImport
+    ))
+      if (kind === 'type' || typeTest) add(name, 2);
     for (const name of Object.values(options?.sumVariants ?? {})) add(name, 2);
     // A variant of a sum type of the source is a type (`let a: red = red()`);
     // a variant known only from the options is not.
@@ -1845,6 +1891,40 @@ function beforeMissingBlock(
   return /(?:^\s*|\}\s*else\s+)(?:if|while|(?:parallel\s+)?for\s+[^{}]*?\s+in)\s+[^{}]*$/.test(
     statement
   );
+}
+
+/** The specifier of the namespace `g` when the tokens `before` end with
+ * `g::`, written with no whitespace, and `g` is the local name of a
+ * whole-source import `import "<specifier>" as g` in `tokens`. */
+function namespaceBefore(
+  tokens: readonly Token[],
+  before: readonly Token[]
+): string | undefined {
+  const separator = before[before.length - 1];
+  const name = before[before.length - 2];
+  if (
+    separator?.type !== 'OPERATOR' ||
+    separator.text !== '::' ||
+    separator.precededByWhitespace ||
+    name?.type !== 'SYMBOL'
+  )
+    return undefined;
+  for (let i = 0; i + 3 < tokens.length; i += 1) {
+    const [kw, specifier, as, local] = tokens.slice(i, i + 4);
+    if (
+      kw.type === 'SYMBOL' &&
+      kw.text === 'import' &&
+      specifier.type === 'STRING' &&
+      as.type === 'SYMBOL' &&
+      as.text === 'as' &&
+      local.type === 'SYMBOL' &&
+      local.text === name.text
+    )
+      return (specifier.parts ?? [])
+        .filter((p) => typeof p === 'string')
+        .join('');
+  }
+  return undefined;
 }
 
 /** For a position the parser dropped: whether it starts a statement. */
@@ -5982,7 +6062,9 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
     scope = scope.parent
   )
     for (const name of scope.bindings.keys()) {
-      if (seen.has(name) || name.startsWith('_')) continue;
+      // A member of a namespace (`g::area`) is listed after `g::`.
+      if (seen.has(name) || name.startsWith('_') || name.includes('::'))
+        continue;
       seen.add(name);
       // The dispatcher of a protocol member named as a library function
       // (`fill`) does not hide the entry of that function: a call that no

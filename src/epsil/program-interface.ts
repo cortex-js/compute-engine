@@ -26,8 +26,10 @@ export type ProgramImport = {
   name: string;
   /** The name in the program: the name after `as`, or `name`. */
   local: string;
-  /** `true` for `import "…" as x`, which takes the source as a whole: the
-   * same import as `from "…" import default as x`. */
+  /** `true` for `import "…" as x`, which takes the source as a whole: for
+   * a file module, the namespace `x`, whose members the program reads as
+   * `x::name`; for a source that a host supplies, the same import as
+   * `from "…" import default as x`. */
   whole?: true;
   /** The source range of the item, `name` or `name as local`; for
    * `import "…" as x`, from the string to `x`. */

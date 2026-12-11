@@ -624,6 +624,12 @@ export class Parser {
    * before the module that it imports runs). The engine resolves it. */
   private readonly importedNames = new Set<string>();
 
+  /** The local names of the whole-source imports parsed so far
+   * (`import "./geometry.epsil" as g`): each one can be the module name of a
+   * qualified name `g::area` and of a type `g::Point` (see
+   * {@link parseQualifiedName}). */
+  private readonly namespaceNames: Set<string>;
+
   /** Whether the program has an `import all` from a source: every unknown
    * name of an annotation can then be one of its names, and the engine
    * resolves it (see {@link importedNames}). */
@@ -845,6 +851,9 @@ export class Parser {
       /** Expression-nesting depth already consumed by an enclosing parser
        * whose stack this one runs on (see `expressionNesting`). */
       nestingDepth?: number;
+      /** The namespaces that the imports of the enclosing parser bind
+       * (`namespaceNames`), for a `\(…)` interpolation. */
+      namespaceNames?: ReadonlySet<string>;
       /** The source is a span of an enclosing parser's source (a `\(…)`
        * hole, the ASCII translation of a script run): the end of this source
        * is not the end of the input (see `closingBracketFixit`). */
@@ -866,6 +875,7 @@ export class Parser {
     this.isLibraryFunction = options?.isLibraryFunction;
     this.functionNameScopes = [new Set(options?.functionNames)];
     this.expressionNesting = options?.nestingDepth ?? 0;
+    this.namespaceNames = new Set(options?.namespaceNames);
     this.knownTypeNames = new Set(options?.typeNames ?? []);
     this.protocolNames = new Set(options?.protocolNames ?? []);
     this.sumVariants = { ...options?.sumVariants };
@@ -895,7 +905,8 @@ export class Parser {
         if (
           !names.has(name) &&
           !this.importedNames.has(name) &&
-          !(this.importsAll && !this.askingNamesAType)
+          !(this.importsAll && !this.askingNamesAType) &&
+          !this.namespaceNames.has(name.split('::')[0])
         )
           return undefined;
         // Record a reference to a name the enclosing definition's clause
@@ -1850,6 +1861,8 @@ export class Parser {
       this.recoverAtStatementBoundary();
       return null;
     }
+    const name = symbol(local);
+    if (name !== null) this.namespaceNames.add(name);
     const itemStart = this.localStart(source) ?? kw.start;
     const item = this.wrap(
       ['Tuple', { sym: 'default' }, local, { sym: 'Whole' }],
@@ -8175,13 +8188,15 @@ export class Parser {
     // parenthesized spelling `x is (record{a: integer})` is the layout-record
     // route on this surface — it reaches the compound fallthrough below,
     // where the brace is unambiguous.
+    // `::` continues a qualified name (`x is g::Point`).
     const next = this.peek();
     const continuesType =
       next.type === 'OPERATOR' &&
       (next.text === '|' ||
         next.text === '&' ||
         next.text === '<' ||
-        next.text === '->');
+        next.text === '->' ||
+        next.text === '::');
 
     // A PROTOCOL name: the conformance lowering. Consulted before the type
     // subparser (which would diagnose protocol-in-type-position — correct
@@ -10126,10 +10141,12 @@ export class Parser {
    * as it does for a free `pi`. A call `std::floor(2.5)` is the postfix call
    * clause applied to this node, `["Apply", ["Module", "floor"], 2.5]`.
    *
-   * `std` is the only module name: it is not a reserved word and not a
-   * binding, so `let std = 5` is legal and `std::pi` still names the library
-   * constant in that program. Another name before `::` is the error
-   * `unknown-module`. A qualified name does not nest (`std::a::b`), and
+   * `std` is not a reserved word and not a binding, so `let std = 5` is
+   * legal and `std::pi` still names the library constant in that program.
+   * The other module names are the namespaces of the program
+   * (`import "./geometry.epsil" as g`): `g::area` lowers to
+   * `["Module", "area", "g"]`, which the engine resolves through the import.
+   * Another name before `::` is the error `unknown-module`. A qualified name does not nest (`std::a::b`), and
    * `std::` must be followed by a name. Each of these errors gives an `Error`
    * node, so that the program is never read with another meaning.
    */
@@ -10167,6 +10184,22 @@ export class Parser {
     if (nested)
       return this.wrap(
         ['Error', { str: 'unexpected-symbol' }] as MathJsonExpression[],
+        moduleToken.start,
+        end
+      );
+    // `g::name`, with `g` a namespace of the program: the name in the
+    // module that `g` names, resolved by the engine.
+    if (this.namespaceNames.has(moduleToken.text))
+      return this.wrap(
+        [
+          'Module',
+          this.wrap({ sym: name }, nameToken.start, nameToken.end),
+          this.wrap(
+            { sym: moduleToken.text },
+            moduleToken.start,
+            moduleToken.end
+          ),
+        ] as MathJsonExpression[],
         moduleToken.start,
         end
       );
@@ -10318,6 +10351,7 @@ export class Parser {
       // spans share the single `MAX_EXPRESSION_NESTING` budget instead of
       // each level restarting at zero and overflowing the real stack.
       nestingDepth: this.expressionNesting,
+      namespaceNames: new Set(this.namespaceNames),
     });
     const value = sub.parseProgram();
     for (const d of sub.diagnostics) this.diagnostics.push(d);

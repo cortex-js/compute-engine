@@ -172,6 +172,19 @@
   a `kind` (`'value'`, `'type'` or `'protocol'`). The error
   `unsupported-export` is removed.
 
+- **Epsil: namespace imports** (CE-2178.2). `import "./shapes.epsil" as g`
+  binds the namespace `g`, and `g::name` reads each name that the module
+  exports: a value, a function, a type (`p: g::Point`), a constructor
+  (`g::Point(3, 4)`) or a protocol (`x is g::Shape`). `g::name` parses to
+  `["Module", "name", "g"]`, and canonicalizes to the name of the module. A
+  namespace imports no bare name, and is not a value: `g` alone is the error
+  `namespace-as-value`. The error `unsupported-namespace-import` is
+  removed. `epsil check` and the VS Code extension read the types and the
+  protocols of a module: an imported type in an annotation, a constructor or
+  a member call is checked as a run would check it, completion lists the
+  imported types and protocols and the names after `g::`, and a rename of
+  `g` renames each `g::`.
+
 - **The MathJSON of a name of a module keeps its module** (CE-2178.1). A
   name of a file module that the bare name would not reach where the
   MathJSON is read back is written `["Module", "x", "/poly.epsil"]`, and a

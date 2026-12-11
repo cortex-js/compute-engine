@@ -843,6 +843,25 @@ export function documentBindings(
     return null;
   }
 
+  /** Record a read of the namespace `written` (the `g` of `g::area`): the
+   * nearest import of that name, not a local binding of it. Nothing for a
+   * name that no import binds. */
+  function readNamespace(
+    written: { name: string; span: [number, number] },
+    scope: Scope | undefined
+  ): void {
+    for (let s = scope; s !== undefined; s = s.parent) {
+      const group = s.bindings.get(written.name);
+      if (group?.kind !== 'import') continue;
+      group.occurrences.push({
+        start: written.span[0],
+        end: written.span[1],
+        role: 'read',
+      });
+      return;
+    }
+  }
+
   function walk(node: MathJsonExpression | null, scope: Scope): void {
     if (node === null) return;
     const head = operator(node);
@@ -1127,12 +1146,17 @@ export function documentBindings(
         return;
       }
 
-      case 'Module':
+      case 'Module': {
         // A qualified name (`std::floor`) names a definition of the library,
         // never a binding of the program: the name after `::` is not an
         // occurrence of a user `floor`, and a rename of that binding does
-        // not edit it.
+        // not edit it. The qualifier of `g::area` (`["Module", "area", "g"]`)
+        // is a read of the namespace `g` that the program imports, also
+        // where a local `g` is in scope.
+        const written = writtenSymbol(operand(node, 2));
+        if (written !== undefined) readNamespace(written, scope);
         return;
+      }
 
       case 'KeyValuePair':
       case 'NamedArgument': {
@@ -1554,6 +1578,19 @@ export function documentBindings(
         }
         if (token.type !== 'SYMBOL' && token.type !== 'VERBATIM_SYMBOL') return;
         if (!started) return;
+        // `g::Point`: `g` is a read of the namespace, and `Point` a name of
+        // its module, not a binding of the program.
+        if (tokens[i - 1]?.text === '::') return;
+        if (tokens[i + 1]?.text === '::') {
+          readNamespace(
+            {
+              name: token.value ?? token.text,
+              span: [from + token.start, from + token.end],
+            },
+            region.scope
+          );
+          return;
+        }
         if (variantNext && depth === 0) {
           variantNext = false;
           return;

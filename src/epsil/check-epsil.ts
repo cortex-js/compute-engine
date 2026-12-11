@@ -78,7 +78,9 @@ export function inferredDeclarationTypes(
  * definitions of the program, each with the type that the pass gives it and
  * no value, or `undefined` when the parse throws or the pass fails. The
  * scope is a child of the lexical scope of `ce` when the check starts. The
- * interface of a file module in an editor (`createEpsilModuleChecker()`).
+ * interface of a file module in an editor (`createEpsilModuleChecker()`):
+ * the types and the protocols that the program declares or imports stay
+ * visible in the scope, and in no other (`keepScopeRecords()`).
  */
 export function checkedProgramScope(
   ce: ComputeEngine,
@@ -86,7 +88,7 @@ export function checkedProgramScope(
   options?: ExecuteEpsilOptions
 ): Scope | undefined {
   let scope: Scope | undefined;
-  checkProgram(ce, source, options, undefined, (s) => (scope = s));
+  checkProgram(ce, source, options, undefined, (s) => (scope = s), true);
   return scope;
 }
 
@@ -98,7 +100,8 @@ function checkProgram(
   source: string,
   options: ExecuteEpsilOptions | undefined,
   declarationTypes?: Map<number, Type>,
-  onScope?: (scope: Scope) => void
+  onScope?: (scope: Scope) => void,
+  keepRecords = false
 ): ParsingDiagnostic[] {
   const diagnostics: ParsingDiagnostic[] = [];
   let ast;
@@ -146,6 +149,7 @@ function checkProgram(
       staticDiagnostics(ce, checkable, source, diagnostics, {
         declarationTypes,
         onScope,
+        keepRecords,
       });
     } finally {
       ce._epsilBatchId = enclosingBatch;

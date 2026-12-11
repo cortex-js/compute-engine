@@ -141,7 +141,13 @@ export type EpsilStatementRunner = {
  * specifier. `whole` is `true` for `import "…" as x`, which takes the source
  * as a whole: its `name` is `"default"`, so a resolver that answers the
  * export `default` serves both `import "…" as x` and
- * `from "…" import default as x`.
+ * `from "…" import default as x`. The resolver of the Epsil file modules
+ * (`createEpsilModuleSession()`) answers a `whole` request with an
+ * `ImportNames`, which makes `x` a namespace: the engine requests each
+ * name, binds none of them under its own name, and reads the member `name`
+ * as `["Module", name, x]` (`x::name` in Epsil). `x` alone is then the error
+ * `namespace-as-value`. A member whose scope is not the scope of a module
+ * is the error `module-not-loaded`.
  *
  * `all` is `true` for `from "…" import all`: its `name` is `"*"`, and the
  * answer is an `ImportNames`, the names that the source exports. The engine

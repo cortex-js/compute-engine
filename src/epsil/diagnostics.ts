@@ -57,8 +57,8 @@ export type DiagnosticCode =
   | 'missing-import-base' // %0 = specifier — a relative specifier in a program that has no location, and the host gave none (`modules.ts`)
   | 'module-not-found' // %0 = specifier or identity — the host has no source for the module (`modules.ts`)
   | 'import-cycle' // %0 = the cycle, the identities joined with ` → ` — modules that import each other, directly or not (`modules.ts`)
-  | 'import-not-exported' // %0 = name, %1 = specifier — the module does not export the name: it is private, or absent (`modules.ts`)
-  | 'unsupported-namespace-import' // %0 = specifier — `import "./g.epsil" as g`, which takes a file module as a whole, is not supported yet (`modules.ts`)
+  | 'import-not-exported' // %0 = name, %1 = specifier, or the namespace of a qualified name `g::name` — the module does not export the name: it is private, or absent (`modules.ts`, and the canonical handler of `Module`)
+  | 'namespace-as-value' // %0 = the namespace — `g` of `import "./g.epsil" as g` used as a value: alone, before `.`, or as an argument. Its members are read as `g::name`
   | 'module-mutable-state' // %0 = names, %1 = identity of the module — a top-level binding of a module that can change: a `let` (rule M1), or a value that holds an array, an object, a lazy collection that calls a function, or a function value not written as a function literal at the top level (rule M5); a module keeps only constants and functions (`modules.ts`)
   | 'module-failed' // %0 = identity of the module, %1 = the text of its first error — the module did not parse, or a statement of its run gave an error (`modules.ts`)
   | 'host-pragma-disabled' // %0 = pragma name (host-state pragmas gated off)
@@ -70,7 +70,7 @@ export type DiagnosticCode =
   | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form, which the text of the diagnostic does not show, %2 = engine error code, %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise (a type error the engine detects at canonicalization time, before anything runs)
   | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = description of the error value, as for `runtime-error` (non-final statement hit a cap breach: timeout/iteration/recursion)
   | 'unknown-function' // %0 = called name, %1 = suggested known operator ("did you mean")
-  | 'unknown-module' // %0 = the name before `::` — a qualified name `m::x` whose module is not `std`, the only module name (`std::pi` names the library constant `Pi`). Reported by the parser
+  | 'unknown-module' // %0 = the name before `::` — a qualified name `m::x` whose module is neither `std` (`std::pi` names the library constant `Pi`) nor a namespace of the program (`import "./m.epsil" as m`). Reported by the parser
   | 'not-a-library-name' // %0 = the name after `std::` — a qualified name `std::x` where `x` is not a name of the library, in either spelling (`std::pi` and `std::Pi` are valid). Reported by the static pass, which reads the library of the engine
   | 'print-not-available' // %0 = called name — an unresolved print-like alias (`puts`, `echo`, ...); the function that exists is `print`
   | 'type-not-callable' // %0 = type name — a type name used as a function; types have no constructor yet; annotate instead: `const p: %0 = …`

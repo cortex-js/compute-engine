@@ -33,6 +33,7 @@ import {
 import { definitionSitesByOffset } from './definition-sites.js';
 import {
   describeImportedName,
+  importedRecordNames,
   describeLibraryName,
   definitionExamples,
   describeName,
@@ -473,7 +474,20 @@ function importHover(
     request === undefined
       ? undefined
       : describeImportedName(ce, options?.resolveImport, request, at.name);
-  if (entry === undefined) return { range, name: written, kind: 'variable' };
+  if (entry === undefined) {
+    // A type with no constructor, or a protocol.
+    const kind = importedRecordNames(ce, at.ast, options?.resolveImport).get(
+      at.name
+    );
+    if (kind !== undefined)
+      return {
+        range,
+        name: written,
+        kind: 'type',
+        ...(kind === 'protocol' ? { detail: `protocol ${at.name}` } : {}),
+      };
+    return { range, name: written, kind: 'variable' };
+  }
   const detail = entry.signature ?? entry.type;
   return {
     range,

@@ -1778,6 +1778,47 @@ await scenario('inlay hints', undefined, async (c) => {
       JSON.stringify(diagnostics)
     );
   });
+  writeFileSync(
+    join(folder, 'shapes.epsil'),
+    'export type Point = tuple<x: real, y: real>\nexport protocol Shape { function area(self) -> real }\n'
+  );
+  await scenario('file module types', undefined, async (c) => {
+    const diagnostics = await c.open(
+      main,
+      'from "./shapes.epsil" import Point, Shape\nfunction f(q: Point) -> real { q.x }\nf(Point(1, 2))\ntype C = tuple<r: real>\ntype C is Shape { function area(self: C) -> real { self.r } }\nf(1)\n'
+    );
+    check(
+      'an imported type and protocol are checked',
+      diagnostics.length === 1 && diagnostics[0].range.start.line === 5,
+      JSON.stringify(diagnostics)
+    );
+  });
+  await scenario('file module namespace', undefined, async (c) => {
+    const diagnostics = await c.open(
+      main,
+      'import "./shapes.epsil" as g\nfunction f(q: g::Point) -> real { q.x }\nf(g::Point(1, 2))\nf(1)\n'
+    );
+    check(
+      'a namespace is checked',
+      diagnostics.length === 1 && diagnostics[0].range.start.line === 3,
+      JSON.stringify(diagnostics)
+    );
+    const other = pathToFileURL(join(folder, 'other.epsil')).href;
+    await c.open(other, 'import "./shapes.epsil" as g\ng::\n');
+    const labels = (
+      await c.request('textDocument/completion', {
+        textDocument: { uri: other },
+        position: { line: 1, character: 3 },
+      })
+    ).items.map((item) => item.label);
+    check(
+      'completion after `g::` lists the exports of the module',
+      labels.length === 2 &&
+        labels.includes('Point') &&
+        labels.includes('Shape'),
+      JSON.stringify(labels)
+    );
+  });
   rmSync(folder, { recursive: true, force: true });
 }
 

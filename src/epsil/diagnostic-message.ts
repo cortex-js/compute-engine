@@ -125,8 +125,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `These modules import each other: ${args[0]}. Move what they share to a module that none of them imports`;
     case 'import-not-exported':
       return `\`${args[1]}\` does not export \`${args[0]}\`. A module exports a name with \`export\``;
-    case 'unsupported-namespace-import':
-      return `A file cannot be imported as a whole yet. Name each imported name: \`from "${args[0]}" import a, b\``;
+    case 'namespace-as-value':
+      return `\`${args[0]}\` is a namespace, not a value. Read a name that its module exports as \`${args[0]}::name\``;
     case 'module-mutable-state':
       return `\`${args[0]}\` of the module \`${args[1]}\` keeps a value that can change, or a function that is not written as a function literal at the top level: a variable, an array, an object, a closure, a list of functions, a lazy collection such as \`map(…)\`. A module keeps only constants, functions, and lists of values`;
     case 'module-failed':
@@ -413,7 +413,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         ? `\`${args[0]}\` is not valid here: a member of a protocol has no \`${args[0]}\` parameter`
         : `\`${args[0]}\` is not valid here: it has no meaning on a \`hold\` definition or on a protocol member`;
     case 'unknown-module':
-      return `There is no module \`${args[0]}\`. The only module is \`std\``;
+      return `There is no module \`${args[0]}\`. A module is \`std\`, or a namespace that the program imports: \`import "./${args[0]}.epsil" as ${args[0]}\``;
     default: {
       const description = String(code).replaceAll('-', ' ');
       return args.length === 0

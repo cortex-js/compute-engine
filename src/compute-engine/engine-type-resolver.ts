@@ -393,6 +393,9 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
       // scope) is not this one, and the placeholder is a new record in front
       // of it.
       const existing = lookup(name);
+      // A member of a namespace (`g::Point`) is declared by its module: a
+      // name that the namespace does not export is unknown, not a promise.
+      if (existing === undefined && name.includes('::')) return undefined;
       assertDocumentRegistryWritable(host);
       if (existing !== undefined) return existing;
       const ref: TypeReference = {

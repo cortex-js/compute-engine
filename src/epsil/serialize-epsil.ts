@@ -242,6 +242,16 @@ export function serializeEpsil(
         : name
     )}`;
   };
+  // `["Module", name, g]`, with a symbol `g`: `g::name`, the member of a
+  // namespace (`import "./g.epsil" as g`). `null` for another node.
+  const memberName = (node: MathJsonExpression | null): string | null => {
+    if (operator(node) !== 'Module' || nops(node) !== 2) return null;
+    const name = symbol(operand(node, 1));
+    const namespace = symbol(operand(node, 2));
+    return name === null || namespace === null
+      ? null
+      : `${escapeSymbol(namespace)}::${escapeSymbol(name)}`;
+  };
   // To provide automatic formatting of the result, a Formatter is used.
   // The result of the serialization is a series of `FormattingBlock`
   // representing various layout options. They are then combined and arranged
@@ -1087,20 +1097,23 @@ export function serializeEpsil(
     },
 
     Module: (expr: MathJsonExpression): FormattingBlock => {
+      const member = memberName(expr);
+      if (member !== null) return fmt.text(member);
       const name = nops(expr) === 1 ? symbol(operand(expr, 1)) : null;
       if (name === null) return serializeGenericFunction(expr);
       return fmt.text(qualifiedName(name));
     },
     Apply: (expr: MathJsonExpression): FormattingBlock => {
       const callee = operand(expr, 1);
+      const member = memberName(callee);
       const name =
         operator(callee) === 'Module' && nops(callee) === 1
           ? symbol(operand(callee, 1))
           : null;
-      if (name === null)
+      if (name === null && member === null)
         return serializeOperator(expr) ?? serializeGenericFunction(expr);
       return fmt.line(
-        qualifiedName(name),
+        member ?? qualifiedName(name!),
         fmt.fencedList(
           '(',
           fmt.separator(','),

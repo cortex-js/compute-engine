@@ -181,6 +181,7 @@ import type {
   CollectionHandlers,
   BoxedValueDefinition,
   BoxedDefinition,
+  ImportSource,
 } from '../global-types.js';
 import {
   errorValue,
@@ -260,6 +261,7 @@ import {
 } from '../boxed-expression/declared-local.js';
 import { isProtocolDispatcher } from '../engine-protocols.js';
 import {
+  bindNamespace,
   holdsImportableName,
   holdsRecord,
   isImportView,
@@ -5125,7 +5127,14 @@ function bindProgramImports(
           recordOfScope(ce._protocolRegistry[name], s) !== undefined)
     );
   // The views to bind, by statement, once every statement has resolved.
-  type View = { local: string; scope: Scope; name: string; requested: string };
+  // A namespace (`import "./g.epsil" as g`) has `members`.
+  type View = {
+    local: string;
+    scope: Scope;
+    name: string;
+    requested: string;
+    members?: Map<string, ImportSource>;
+  };
   const pending = new Map<Expression, View[]>();
   // The arguments of `unresolved-import`: the specifier tells the message
   // which source does not have the name.
@@ -5173,6 +5182,24 @@ function bindProgramImports(
         name,
         ...(whole ? { whole: true as const } : {}),
       });
+      // A resolver that answers a whole-source request with the names of
+      // the source (a file module) makes the import a namespace: each name
+      // is requested, and is a member of the namespace.
+      if (whole && found !== undefined && 'names' in found) {
+        const members = new Map<string, ImportSource>();
+        for (const member of found.names) {
+          const answer = resolver?.({ specifier, name: member });
+          if (
+            answer === undefined ||
+            !('scope' in answer) ||
+            !holdsImportableName(ce, answer.scope, answer.name ?? member)
+          )
+            return unresolved(op, member, specifier);
+          members.set(member, answer);
+        }
+        views.push({ local, scope, name, requested: name, members });
+        return undefined;
+      }
       // The name in the source scope is the requested name, not the local
       // name, unless the resolver names it.
       const source =
@@ -5230,6 +5257,10 @@ function bindProgramImports(
     const from = isFunction(op) ? op.ops[0] : undefined;
     for (const view of views) {
       try {
+        if (view.members !== undefined) {
+          bindNamespace(ce, scope, view.local, view.members);
+          continue;
+        }
         ce.bindImport(
           view.local,
           { scope: view.scope, name: view.name },

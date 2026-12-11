@@ -220,7 +220,18 @@ export function isValueForm(ce: IComputeEngine, x: Expression): boolean {
   const rec = lookupRecord(ce._typeRegistry, h, ce);
   if (rec !== undefined && rec.def !== undefined && rec.alias !== true)
     return true;
-  return false;
+  // A value of a nominal type that the current scope does not read by name:
+  // a type of a module, made by a call through a namespace (`g::Point(1, 2)`)
+  // or by a function of the module. Its static type is the reference to the
+  // record, under the name of the head.
+  const type = x.type.type;
+  return (
+    typeof type === 'object' &&
+    type.kind === 'reference' &&
+    type.name === h &&
+    type.def !== undefined &&
+    type.alias !== true
+  );
 }
 
 /**

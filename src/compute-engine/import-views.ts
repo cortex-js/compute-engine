@@ -15,6 +15,11 @@ import {
   bindDispatchReach,
   bindRecordView,
   dispatchReachOf,
+  isStandInScope,
+  noteNamespaceDefinition,
+  recordScope,
+  recordsOfName,
+  scopeViewEntries,
   recordOfScope,
   recordReachedFrom,
   recordViewOf,
@@ -144,6 +149,21 @@ export function holdsRecord(
     scopeRecord(ce._typeRegistry, scope, name) !== undefined ||
     scopeRecord(ce._protocolRegistry, scope, name) !== undefined
   );
+}
+
+/** The namespace of the record `name` that `scope` declared or imported:
+ * `type` or `protocol` (a type first: the record that a name annotates),
+ * or `undefined`. For the editor (`importedRecordNames()`,
+ * `src/epsil/describe-name.ts`). */
+export function recordKindOf(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): 'type' | 'protocol' | undefined {
+  if (scopeRecord(ce._typeRegistry, scope, name) !== undefined) return 'type';
+  if (scopeRecord(ce._protocolRegistry, scope, name) !== undefined)
+    return 'protocol';
+  return undefined;
 }
 
 /**
@@ -300,6 +320,8 @@ function bindValueView(
   replaced: BoxedDefinition | undefined
 ): void {
   const shadowsCallable = defIsCallableShaped(lookup(name, scope));
+  // A namespace that the view replaces goes with its members.
+  if (replaced !== undefined) unbindNamespaceMembers(ce, scope, name, replaced);
   beforeScopeWrite(ce, scope, name);
   scope.bindings.set(name, def);
   let views = VIEWS.get(scope);
@@ -353,6 +375,7 @@ export function removeImportView(
     // One name, every namespace (E1): the views of its type and of its
     // protocol go too.
     unbindRecordViews(ce, scope, name);
+    unbindNamespaceMembers(ce, scope, name, def);
   }
   if (isValueDef(def)) uncountRemovedHolder(ce, scope, def.value);
   noteScopeDeclaration(scope);
@@ -433,6 +456,7 @@ export function settleImportViews(ce: IComputeEngine, scope: Scope): void {
       views.delete(name);
       noteBorrowedBinding(scope, name, false);
       unbindRecordViews(ce, scope, name);
+      unbindNamespaceMembers(ce, scope, name, def);
     }
   const records = RECORD_IMPORTS.get(scope);
   if (records === undefined) return;
@@ -511,4 +535,144 @@ export function replacingImport(
     restore?.();
     throw e;
   }
+}
+
+/**
+ * Keep the types and the protocols of the static pass of an Epsil file
+ * module in an editor in its interface scope `into` (the scope of the
+ * pass): the records that `owners` declare, and the record views and the
+ * reach that they hold (the imports of the module). Called before the
+ * pass puts the registries back; the function that it returns, called
+ * after, binds each of them as a record view of `into`. The registries
+ * then hold none of them: only `into`, and the scopes that import from it,
+ * see them (`docs/plans/2026-12-10-ce2178-2-epsil-module-types.md`,
+ * section 5).
+ */
+export function keepScopeRecords(
+  ce: IComputeEngine,
+  owners: readonly Scope[],
+  into: Scope
+): () => void {
+  const kept: Array<() => void> = [];
+  for (const table of [ce._typeRegistry, ce._protocolRegistry] as Array<
+    Readonly<Record<string, ScopedRecord>>
+  >) {
+    for (const name of Object.keys(table))
+      for (const record of recordsOfName(table[name]))
+        if (owners.includes(recordScope(record) as Scope))
+          kept.push(() =>
+            bindRecordView(table, into, name, record, ancestorRecords(record))
+          );
+    for (const owner of owners) {
+      const { views, reach } = scopeViewEntries(table, owner);
+      for (const v of views)
+        kept.push(() =>
+          bindRecordView(table, into, v.name, v.record, v.ancestors)
+        );
+      for (const r of reach)
+        kept.push(() =>
+          bindDispatchReach(table, into, r.name, r.member, r.records)
+        );
+    }
+  }
+  return () => {
+    for (const keep of kept) keep();
+    if (kept.length > 0) noteRecordViewsChanged(ce, true);
+  };
+}
+
+/** Remove every record view and every reach of `scope`: the interface scope
+ * of a module that an editor checks again ({@link keepScopeRecords}). */
+export function dropScopeRecords(ce: IComputeEngine, scope: Scope): void {
+  let changed = false;
+  for (const table of [ce._typeRegistry, ce._protocolRegistry]) {
+    const { views, reach } = scopeViewEntries(table, scope);
+    for (const v of views)
+      changed = unbindRecordView(table, scope, v.name) || changed;
+    for (const r of reach)
+      changed =
+        bindDispatchReach(table, scope, r.name, r.member, []) || changed;
+  }
+  if (changed) noteRecordViewsChanged(ce, true);
+}
+
+/** The members of each namespace, by the definition that the local name of
+ * the namespace is bound to ({@link bindNamespace}). */
+const NAMESPACES = new WeakMap<object, ReadonlyMap<string, ImportSource>>();
+
+/**
+ * Bind the namespace `local` in `scope`: `import "./geometry.epsil" as g`
+ * (`docs/plans/2026-12-10-ce2178-2-epsil-module-types.md`, section 6).
+ * `members` holds, by name, the source of each name that the module
+ * exports. Each member is a view `g::name` of the scope, in every namespace
+ * of the name (`bindImport()`): the type text `g::Point` reads the record
+ * through it. `local` is a view of a constant whose value is the error
+ * `namespace-as-value`, which replaces the name where it is boxed: a
+ * namespace is not a value. The canonical handler of `Module` reads the
+ * members ({@link namespaceMembers}).
+ */
+export function bindNamespace(
+  ce: IComputeEngine,
+  scope: Scope,
+  local: string,
+  members: ReadonlyMap<string, ImportSource>
+): void {
+  const holder = ce.createScope({});
+  ce._inScope(holder, () =>
+    ce.declare(local, {
+      value: ce.error(['namespace-as-value', local]),
+      isConstant: true,
+      holdUntil: 'never',
+    })
+  );
+  const def = holder.bindings.get(local)!;
+  NAMESPACES.set(def, members);
+  noteNamespaceDefinition(def);
+  // `local` first: a namespace of the same name that an earlier program
+  // bound in `scope` (a REPL, a second run) goes with its members when the
+  // view is replaced (`bindValueView()`), before the new members are bound.
+  bindImport(ce, local, { scope: holder }, scope);
+  // A source with no name is the name of the member in its module, not
+  // `local::name`.
+  for (const [name, source] of members)
+    bindImport(
+      ce,
+      `${local}::${name}`,
+      { ...source, name: source.name ?? name },
+      scope
+    );
+}
+
+/** Remove the views `local::name` of `scope` that the namespace `def`
+ * bound, in every namespace of each name ({@link unbindImport}). Nothing
+ * when `def` is not a namespace. */
+function unbindNamespaceMembers(
+  ce: IComputeEngine,
+  scope: Scope,
+  local: string,
+  def: BoxedDefinition
+): void {
+  const members = NAMESPACES.get(def);
+  if (members === undefined) return;
+  for (const name of members.keys())
+    unbindImport(ce, `${local}::${name}`, scope);
+}
+
+/** The members of the namespace `local` that code in `scope` reads, or
+ * `undefined` when no scope of its chain binds the namespace
+ * ({@link bindNamespace}). The qualifier of `g::name` is a module name, as
+ * `std` is: a local `g` that is not a namespace does not hide it. */
+export function namespaceMembers(
+  scope: Scope | null | undefined,
+  local: string
+): ReadonlyMap<string, ImportSource> | undefined {
+  for (; scope !== null && scope !== undefined; scope = scope.parent) {
+    const def = scope.bindings.get(local);
+    const members = def === undefined ? undefined : NAMESPACES.get(def);
+    if (members !== undefined) return members;
+    // A declaration of a program replaces the namespace of an earlier
+    // program in the static pre-pass too.
+    if (def !== undefined && isStandInScope(scope)) return undefined;
+  }
+  return undefined;
 }

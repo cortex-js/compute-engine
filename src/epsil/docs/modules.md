@@ -142,9 +142,9 @@ or a protocol that the module declares.
 A problem in a module is reported at the `import` of the program that leads
 to it, with a note for each module on the way.
 
-`import "./geometry.epsil" as geometry`, the whole module under one name, is
-not available yet (`unsupported-namespace-import`). The MCP server runs
-self-contained programs and does not read files.
+`import "./geometry.epsil" as geometry` imports the whole module under one
+name, a namespace: see "Importing a file module as a namespace" below. The
+MCP server runs self-contained programs and does not read files.
 
 `epsil check` and the VS Code extension read the modules that a program
 imports and run none of them. A problem of a module is reported at the
@@ -173,8 +173,31 @@ from "primes" import sieve
 `default`, and a host that supplies one spelling supplies both. The rules
 below apply unchanged.
 
-For a file module, this form is not available yet
-(`unsupported-namespace-import`).
+For a file module, this form imports a namespace.
+
+## Importing a file module as a namespace
+
+`import "./shapes.epsil" as g` binds the namespace `g`. The program reads
+each name that the module exports as `g::name`: a value, a function, a
+type in an annotation, the constructor of a type, a protocol in a type
+test.
+
+```epsil
+import "./shapes.epsil" as g
+function f(p: g::Point) -> real { p.x + p.y }
+f(g::Point(3, 4))           // 7
+g::square(3) is g::Shape    // true
+```
+
+A namespace imports no name: `square` alone is a name of the program, not
+of the module. Only the names that the module exports are members:
+`g::tau` for a private value `tau` is the error `import-not-exported`, and
+`g::Square` for a private type or protocol `Square` is an unknown type. A
+namespace is not a value: `g` alone, `g.area` and `g` as an argument are the
+error `namespace-as-value`. The qualifier of `g::` names the namespace that
+the program imports, as `std::` names the standard library: a parameter or a
+local named `g` does not hide it. The editor completes the members after
+`g::`.
 
 ## Exporting a name
 

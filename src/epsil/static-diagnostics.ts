@@ -89,6 +89,8 @@ import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
 import { kindRegistryRollbackPoint } from '../compute-engine/boxed-expression/value-kinds.js';
+import { keepScopeRecords } from '../compute-engine/import-views.js';
+import { noteStandInScope } from '../compute-engine/scoped-registry.js';
 import { serializeEpsil } from './serialize-epsil.js';
 import { definitionSites } from './definition-sites.js';
 import {
@@ -259,6 +261,11 @@ const CANONICALIZATION_ERROR_CODES = new Set([
   'unsupported-import-all',
   'invalid-export',
   'duplicate-export',
+  // A namespace (`import "./g.epsil" as g`) read as a value, and a qualified
+  // name `g::x` that the namespace does not export: the binding of `g` and
+  // the canonical handler of `Module` (`bindNamespace()`, `import-views.ts`).
+  'namespace-as-value',
+  'import-not-exported',
   'incompatible-type',
   'incompatible-dimensions',
   'invalid-axis',
@@ -677,6 +684,11 @@ export function staticDiagnostics(
      * types and no values. The interface of an Epsil file module in an
      * editor (`createEpsilModuleChecker()`). */
     onScope?: (scope: EngineScope) => void;
+    /** With `onScope`: the types and the protocols that the program
+     * declares, and those that it imports, stay visible in the scope of the
+     * pass, and in no other scope (`keepScopeRecords()`,
+     * `import-views.ts`). */
+    keepRecords?: boolean;
   }
 ): ParsingDiagnostic[] {
   // The frame NAME is load-bearing: the engine's `DeclareType` handler treats
@@ -723,6 +735,7 @@ export function staticDiagnostics(
   // the assumptions from every later read on this engine.
   ce.pushScope(undefined, 'epsil:static-check');
   const checkScope = ce.context.lexicalScope;
+  noteStandInScope(checkScope);
   // A statement can redefine or narrow a definition that outlives the check
   // (a definition of an enclosing scope, a parameter of a host function):
   // each writer records the definition before its first write, and the
@@ -778,11 +791,22 @@ export function staticDiagnostics(
       }
     };
     ce._narrowingSink = narrowingSink;
+    const keep =
+      options?.keepRecords === true && !bodyFailed
+        ? keepScopeRecords(
+            ce as unknown as Parameters<typeof keepScopeRecords>[0],
+            [checkScope, checkScope.parent].filter(
+              (s): s is EngineScope => s !== null && s !== undefined
+            ),
+            checkScope
+          )
+        : undefined;
     run(() => ce.popScope());
     ce._factSuppressionDepth -= 1;
     ce._staticTypeCheckDepth -= 1;
     run(rollbackTypes);
     run(rollbackProtocols);
+    if (keep !== undefined) run(keep);
     run(rollbackRegistry);
     run(rollbackKinds);
     const restored = outerDefinitions.recorded;
@@ -5044,6 +5068,19 @@ export function describeError(error: MathJsonExpression): string {
           ? 'two exports have the same name'
           : `two exports have the name \`${payload[0]}\`: rename one with \`export x as other\``;
       break;
+    case 'namespace-as-value':
+      // Payload: [namespace]. `g` of `import "./g.epsil" as g` read as a
+      // value (`bindNamespace()`, `compute-engine/import-views.ts`).
+      return payload.length === 0
+        ? 'a namespace is not a value'
+        : `\`${payload[0]}\` is a namespace, not a value. Read a name that its module exports as \`${payload[0]}::name\``;
+    case 'import-not-exported':
+      // Payload: [name, namespace]. A qualified name `g::name` that the
+      // module of the namespace does not export (the canonical handler of
+      // `Module`).
+      return payload.length < 2
+        ? 'the module does not export this name'
+        : `\`${payload[1]}\` does not export \`${payload[0]}\`. A module exports a name with \`export\``;
     case 'misplaced-import':
       detail =
         'an `import` statement is valid only at the top level of a program';

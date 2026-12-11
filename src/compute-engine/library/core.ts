@@ -219,7 +219,11 @@ import {
   evaluateSolve,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
-import { isImportView, resolvesToImportView } from '../import-views.js';
+import {
+  isImportView,
+  namespaceMembers,
+  resolvesToImportView,
+} from '../import-views.js';
 import { containedWriteErrorValue } from '../contained-writes.js';
 import {
   BLOCK_DEFINITION,
@@ -7808,17 +7812,56 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // name of a module that the bare name would not reach
     // (`moduleQualifier()`, `library-shadowing.ts`). When the engine has no
     // scope for `id` (`module-registry.ts`), it is the error
-    // `module-not-loaded`. Any other second operand is an
+    // `module-not-loaded`.
+    //
+    // `["Module", name, g]`, with a symbol `g`, names the member `name` of
+    // the namespace `g` (`import "./geometry.epsil" as g`, `g::name` in
+    // Epsil, `bindNamespace()`, `import-views.ts`): its canonical form is
+    // the one of `["Module", name, id]` for the module of the member. A name
+    // that the module does not export is the error `import-not-exported`,
+    // and a `g` that no scope binds as a namespace the error
+    // `unknown-module`. The qualifier is a module name, as `std` is: a
+    // local `g` that is not a namespace does not hide the namespace
+    // (`namespaceMembers()`). Any other second operand is an
     // `unexpected-argument` error.
     Module: {
       description:
-        'The definition of a name in the standard library, also where a local definition shadows the name, or in the file module whose identity is the second operand',
+        'The definition of a name in the standard library, also where a local definition shadows the name, in the file module whose identity is the second operand, or in the namespace that the second operand, a symbol, names',
       // The operand is a NAME, not a reference: canonicalizing it would bind
       // it to the local definition, or declare it when it is not defined.
       lazy: true,
       signature: '(symbol, string?) -> unknown',
       examples: ['Module(Pi)', 'Apply(Module(Floor), 2.5)'],
       canonical: (ops, { engine: ce }) => {
+        // `["Module", name, g]`, with a symbol `g`: the member `name` of the
+        // namespace `g` (`import "./geometry.epsil" as g`, `g::name` in
+        // Epsil), the name in the scope of its module.
+        const namespace = ops.length === 2 ? sym(ops[1]) : undefined;
+        if (namespace !== undefined) {
+          const name = sym(ops[0]);
+          const members = namespaceMembers(ce.context.lexicalScope, namespace);
+          if (name === undefined || members === undefined)
+            return ce.function('Error', [
+              ce.string('unknown-module'),
+              ce.string(namespace),
+            ]);
+          const member = members.get(name);
+          if (member === undefined)
+            return ce.error(['import-not-exported', name, namespace]);
+          // The name in the module of the member: the form
+          // `["Module", name, id]`. A namespace whose scopes are not scopes
+          // of a module (`noteModuleScope()`) is not loaded.
+          const local = member.name ?? name;
+          const def = member.scope.bindings.get(local);
+          if (
+            def !== undefined &&
+            moduleOfName(local, def, undefined) === undefined
+          )
+            return ce.error(['module-not-loaded', namespace]);
+          const own = ce._moduleSymbol(local, member.scope);
+          markQualifiedName(own);
+          return own;
+        }
         const module =
           ops.length === 2 && isString(ops[1]) ? ops[1].string : undefined;
         if (module !== undefined) {
@@ -10101,6 +10144,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       signature: '(subject: any, type: string|type) -> boolean',
       examples: ['MatchesType([1, 2], "list<integer>")'],
       canonical: (ops, { engine: ce }) => {
+        // A protocol that a namespace exports (`x is g::Shape` in Epsil): the
+        // parser cannot tell a protocol from a type of a module, so the test
+        // is the conformance test (`Conforms`) when the name reads a
+        // protocol. The type operand is read as written.
+        const written = ops[1];
+        const text =
+          ops.length !== 2
+            ? undefined
+            : isString(written)
+              ? written.string
+              : isFunction(written, 'TypeFrom') && isString(written.op1)
+                ? written.op1.string
+                : undefined;
+        if (
+          text !== undefined &&
+          /^[A-Za-z_]\w*::[A-Za-z_]\w*$/.test(text) &&
+          lookupRecord(ce._protocolRegistry, text, ce) !== undefined
+        )
+          return ce._fn('Conforms', [ops[0], ce.string(text)]);
         const xs = checkArity(ce, ops, 2);
         const err = xs.find((x) => isFunction(x, 'Error'));
         // Arity errors only: a malformed call must surface its own problem.

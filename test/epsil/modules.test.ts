@@ -7,6 +7,8 @@ import { posix } from 'node:path';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
+import { parseEpsil } from '../../src/epsil/parse-epsil';
+import { epsilCompletions, epsilHover } from '../../src/epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import {
@@ -316,14 +318,13 @@ describe('checks before any module runs', () => {
     ]);
   });
 
-  test('a module imported as a whole', () => {
-    const { problems } = runProgram(
+  test('a module imported as a whole is a namespace', () => {
+    const { problems, value } = runProgram(
       { '/g.epsil': 'export const two = 2' },
-      'import "./g.epsil" as g\n1'
+      'import "./g.epsil" as g\ng::two'
     );
-    expect(problems.map((p) => p.code)).toEqual([
-      'unsupported-namespace-import',
-    ]);
+    expect(problems).toEqual([]);
+    expect(value).toBe('2');
   });
 
   test('a module that does not parse', () => {
@@ -1125,8 +1126,8 @@ describe('prepareAsync()', () => {
   });
 
   test('a host whose resolve() throws does not leave a false cycle', () => {
-    // The check resolves the specifier of a namespace import, which the
-    // discovery skips: the first resolution throws.
+    // The discovery resolves the specifier of a namespace import: the first
+    // resolution throws.
     const files = {
       '/a.epsil': 'import "./x.epsil" as x\nexport const a = 1',
       '/x.epsil': 'export const k = 1',
@@ -1151,7 +1152,7 @@ describe('prepareAsync()', () => {
       session
         .prepare(main, { url: '/main.epsil' })
         .diagnostics.map((d) => d.message[0])
-    ).toEqual(['unsupported-namespace-import']);
+    ).toEqual([]);
   });
 
   test('an import with no specifier is not resolved by the host', () => {
@@ -1432,6 +1433,18 @@ describe('THE CHECK OF AN EDITOR', () => {
     '/base.epsil': 'export const unit = 1',
     '/state.epsil': 'let n = 0\nexport n',
     '/noisy.epsil': 'print("hello")\nexport const m = random()',
+    '/shapes.epsil': [
+      'export type Point = tuple<x: real, y: real>',
+      'export protocol Shape { function area(self) -> real }',
+      'type Square = tuple<side: real>',
+      'type Square is Shape {',
+      '  function area(self: Square) -> real { self.side^2 }',
+      '}',
+      'export function unitSquare() -> Square { Square(1) }',
+      'export area',
+    ].join('\n'),
+    '/relay.epsil':
+      'from "./shapes.epsil" import Point as P, Shape\nexport P, Shape',
   };
 
   /** The problems of the checker and of the static check of `main`. */
@@ -1488,6 +1501,85 @@ describe('THE CHECK OF AN EDITOR', () => {
     expect(ce.context.lexicalScope).toBe(before);
   });
 
+  test('an imported type and protocol are checked as a run checks them', () => {
+    for (const source of ['./shapes.epsil', './relay.epsil']) {
+      const point = source === './shapes.epsil' ? 'Point' : 'P';
+      expect(
+        check(
+          [
+            `from "${source}" import ${point}, Shape`,
+            'from "./shapes.epsil" import area, unitSquare',
+            `const p = ${point}(1, 2)`,
+            `function norm(q: ${point}) -> real { q.x + q.y }`,
+            'type Circle = tuple<r: real>',
+            'type Circle is Shape { function area(self: Circle) -> real { self.r } }',
+            '[norm(p), area(unitSquare()), area(Circle(2)), unitSquare().area()]',
+          ].join('\n')
+        )
+      ).toEqual({ modules: [], statics: [] });
+    }
+    // The check gives the diagnostics of the check of a program whose
+    // modules ran: a wrong use of an imported type is reported, and a
+    // conformance of an imported type (SR4) is refused when it runs.
+    for (const main of [
+      'from "./shapes.epsil" import Point\nfunction f(q: Point) -> real { q.x }\nf(1)',
+      'from "./shapes.epsil" import Point, Shape\ntype Point is Shape { function area(self: Point) -> real { 1 } }',
+    ]) {
+      const engine = new ComputeEngine();
+      const prepared = createEpsilModuleSession(
+        engine,
+        memoryHost(files).host
+      ).prepare(main, { url: '/main.epsil' });
+      const expected = checkEpsil(engine, main, {
+        url: '/main.epsil',
+        resolveImport: prepared.resolveImport,
+      }).diagnostics.map((d) => epsilDiagnosticMessage(d));
+      expect(check(main)).toEqual({ modules: [], statics: expected });
+    }
+    expect(
+      check(
+        'from "./shapes.epsil" import Point\nfunction f(q: Point) -> real { q.x }\nf(1)'
+      ).statics
+    ).toHaveLength(1);
+  });
+
+  test('completion of an imported type, hover of an imported protocol', () => {
+    const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+    const head = 'from "./shapes.epsil" import Point as Pt\n';
+    const { resolveImport } = checker.check(`${head}1`, { url: '/main.epsil' });
+    const options = { url: '/main.epsil', resolveImport };
+    const source = `${head}function f(q: P`;
+    const labels = epsilCompletions(
+      ce,
+      source,
+      source.length,
+      options
+    ).items.map((i) => i.label);
+    expect(labels).toContain('Pt');
+    // The item of a protocol is a type.
+    const protocol = 'from "./shapes.epsil" import Shape\n1';
+    const { resolveImport: shapes } = checker.check(protocol, {
+      url: '/main.epsil',
+    });
+    expect(
+      epsilHover(ce, protocol, protocol.indexOf('Shape') + 1, {
+        url: '/main.epsil',
+        resolveImport: shapes,
+      })
+    ).toEqual(
+      expect.objectContaining({ kind: 'type', detail: 'protocol Shape' })
+    );
+  });
+
+  test('the records of an interface stay out of the engine', () => {
+    const names = Object.keys(ce._typeRegistry).length;
+    const protocols = Object.keys(ce._protocolRegistry).length;
+    check('from "./shapes.epsil" import Point\nPoint(1, 2)');
+    expect(Object.keys(ce._typeRegistry).length).toBe(names);
+    expect(Object.keys(ce._protocolRegistry).length).toBe(protocols);
+    expect(ce._typeResolver.resolve('Point')).toBeUndefined();
+  });
+
   test('an interface is kept while its source and its imports are the same', () => {
     const edited = { ...files };
     const { host, reads } = memoryHost(edited);
@@ -1511,5 +1603,317 @@ describe('THE CHECK OF AN EDITOR', () => {
     const third = scopeOf();
     expect(third).toBeDefined();
     expect(third).not.toBe(first);
+  });
+});
+
+describe('NAMESPACE IMPORTS', () => {
+  const files: Record<string, string> = {
+    '/shapes.epsil': [
+      'export type Point = tuple<x: real, y: real>',
+      'export protocol Shape {',
+      '  function area(self) -> real',
+      '  readonly label: string',
+      '}',
+      'type Square = tuple<side: real>',
+      'type Square is Shape {',
+      '  function area(self: Square) -> real { self.side^2 }',
+      '  get label(self: Square) -> string { "square" }',
+      '}',
+      'export function square(side: real) -> Square { Square(side) }',
+      'export area',
+      'const tau = 2 * pi',
+      'export function circleArea(r) { pi * r^2 }',
+    ].join('\n'),
+  };
+  const head = 'import "./shapes.epsil" as g\n';
+
+  /** The value and the diagnostics of the run of `body` after `head`. */
+  function run(body: string) {
+    const result = runProgram(files, head + body);
+    expect(result.problems).toEqual([]);
+    return { value: result.value, diagnostics: result.diagnostics };
+  }
+
+  /** The diagnostics of the check of `body` after `head` in an editor. */
+  function check(body: string): string[] {
+    const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+    const { diagnostics, resolveImport } = checker.check(head + body, {
+      url: '/main.epsil',
+    });
+    expect(diagnostics).toEqual([]);
+    return checkEpsil(ce, head + body, {
+      url: '/main.epsil',
+      resolveImport,
+    }).diagnostics.map((d) => epsilDiagnosticMessage(d));
+  }
+
+  test('`g::name` reads a value, a type, a constructor and a member', () => {
+    expect(run('g::circleArea(2)')).toEqual({
+      value: '4pi',
+      diagnostics: [],
+    });
+    expect(
+      run('function f(p: g::Point) -> real { p.x + p.y }\nf(g::Point(3, 4))')
+    ).toEqual({ value: '7', diagnostics: [] });
+    expect(run('const q: g::Point = g::Point(1, 2)\nq.y').value).toBe('2');
+    expect(run('g::area(g::square(3))').value).toBe('9');
+    expect(run('g::square(3).area()').value).toBe('9');
+    // A value of a type of the module needs no import of the type.
+    expect(run('g::Point(1, 2)')).toEqual({
+      value: 'Point(1, 2)',
+      diagnostics: [],
+    });
+  });
+
+  test('a protocol of a namespace in a type test', () => {
+    // The parser cannot tell a protocol of a module from a type: the engine
+    // reads `MatchesType(x, "g::Shape")` as `Conforms(x, "g::Shape")`.
+    const [value] = parseEpsil(`${head}g::square(1) is g::Shape`);
+    expect(JSON.stringify(value)).toContain('"MatchesType"');
+    expect(
+      run(
+        '[g::square(1) is g::Shape, g::Point(1, 2) is g::Shape, g::Point(1, 2) is g::Point]'
+      ).value
+    ).toBe('["True","False","True"]');
+  });
+
+  test('a value of a type of a module that the program does not name', () => {
+    // `Square` is private to the module: the value has its type all the same.
+    const { problems, value } = runProgram(
+      files,
+      'from "./shapes.epsil" import square, Shape\nconst s = square(2)\ns is Shape'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('"True"');
+  });
+
+  test('a type pattern of a `match` reads a type of the module', () => {
+    const cases = 'p: g::Point => p.x\n  _ => 0';
+    expect(run(`match g::Point(1, 2) {\n  ${cases}\n}`).value).toBe('1');
+    // The same with the type imported by its name, and under an alias.
+    for (const [head, local] of [
+      ['from "./shapes.epsil" import Point', 'Point'],
+      ['from "./shapes.epsil" import Point as P', 'P'],
+    ]) {
+      ce = new ComputeEngine();
+      const { problems, value } = runProgram(
+        files,
+        `${head}\nmatch ${local}(1, 2) {\n  p: ${local} => p.x\n  _ => 0\n}`
+      );
+      expect(problems).toEqual([]);
+      expect(value).toBe('1');
+    }
+  });
+
+  test('a string interpolation reads a namespace', () => {
+    expect(run('"r: \\(g::circleArea(1))"')).toEqual({
+      value: '"r: pi"',
+      diagnostics: [],
+    });
+  });
+
+  test('the check of an editor reads a protocol of the module', () => {
+    // A member and a property of a protocol of the module, through the
+    // namespace and through a plain import: the static type of the call is
+    // the type of the requirement.
+    for (const [h, call] of [
+      [head, 'g::square(2)'],
+      ['from "./shapes.epsil" import square, Shape\n', 'square(2)'],
+    ]) {
+      ce = new ComputeEngine();
+      const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+      const source = `${h}const t: string = ${call}.area()\nconst u: real = ${call}.label`;
+      const { resolveImport } = checker.check(source, { url: '/main.epsil' });
+      const messages = checkEpsil(ce, source, {
+        url: '/main.epsil',
+        resolveImport,
+      }).diagnostics.map((d) => epsilDiagnosticMessage(d));
+      expect(messages).toEqual([
+        expect.stringMatching(
+          /of type `real` is not compatible with the declared type `string`/
+        ),
+        expect.stringMatching(
+          /of type `string` is not compatible with the declared type `real`/
+        ),
+      ]);
+    }
+  });
+
+  test('a call of a name that a namespace exports, without `g::`', () => {
+    const more = { ...files, '/io.epsil': 'export function puts(x) { x }' };
+    // The namespace binds `io::puts` and `g::square`, not `puts` and
+    // `square`: a call of the bare name is a call of an unknown function.
+    expect(
+      runProgram(more, 'import "./io.epsil" as io\nputs(1)').diagnostics
+    ).toEqual(['There is no function `puts`. Did you mean `print`?']);
+    // A call of the module beside a bare call in one statement.
+    expect(
+      runProgram(more, 'import "./io.epsil" as io\n[io::puts(1), puts(2)]')
+        .diagnostics
+    ).toEqual(['There is no function `puts`. Did you mean `print`?']);
+    expect(runProgram(files, `${head}square(2)`).diagnostics).toEqual([
+      'Unknown function `square`. Did you mean `Square`?',
+    ]);
+  });
+
+  test('a later program that binds `g` again replaces the namespace', () => {
+    const more = { ...files, '/other.epsil': 'export const unit = 1' };
+    const session = createEpsilModuleSession(ce, memoryHost(more).host);
+    expect(runProgram(more, `${head}g::Point(1, 2)`, session).value).toBe(
+      'Point(1, 2)'
+    );
+    const other = 'import "./other.epsil" as g\n';
+    // `other.epsil` exports no `Point`: `g::Point` is not the one of the
+    // namespace of the first program, as a type or as a value.
+    expect(
+      runProgram(more, `${other}const q: g::Point = [1, 2]`, session).value
+    ).toContain('Unknown type `g::Point`');
+    expect(runProgram(more, `${other}g::Point(1, 2)`, session)).toEqual({
+      problems: [],
+      value: 'Error(ErrorCode("import-not-exported", "Point", "g"))',
+      diagnostics: [
+        '`g` does not export `Point`. A module exports a name with `export`',
+      ],
+    });
+    expect(runProgram(more, `${other}g::unit`, session).value).toBe('1');
+    // A plain import of a value named `g` replaces the namespace and its
+    // members.
+    runProgram(more, `${head}g::Point(1, 2)`, session);
+    expect(
+      runProgram(
+        more,
+        'from "./other.epsil" import unit as g\nconst q: g::Point = [1, 2]\nq',
+        session
+      ).diagnostics
+    ).toEqual([expect.stringContaining('Unknown type `g::Point`')]);
+    // A declaration of `g` replaces the namespace and its members.
+    runProgram(more, `${head}g::Point(1, 2)`, session);
+    expect(
+      runProgram(more, 'const g = 5\nconst q: g::Point = [1, 2]\nq', session)
+        .diagnostics
+    ).toEqual([expect.stringContaining('Unknown type `g::Point`')]);
+    runProgram(more, `${head}g::Point(1, 2)`, session);
+    expect(
+      runProgram(more, 'const g = 5\ng::circleArea(1)', session).diagnostics
+    ).toEqual([
+      'There is no module `g`. A module is `std`, or a namespace that the program imports: `import "./g.epsil" as g`',
+    ]);
+    expect(
+      runProgram(more, 'const q: g::Point = [1, 2]', session).diagnostics
+    ).toEqual(['Unknown type `g::Point`']);
+    // Completion lists a member of a namespace after `g::` only.
+    const labels = epsilCompletions(ce, 'g', 1).items.map((i) => i.label);
+    expect(labels.filter((l) => l.includes('::'))).toEqual([]);
+  });
+
+  test('a local `g` does not hide the namespace `g`', () => {
+    // The qualifier of `g::` names the namespace that the program imports,
+    // as `std::` names the library.
+    expect(
+      run(
+        'function f(g) {\n  const q: g::Point = g::Point(g, 2)\n  g::circleArea(q.x)\n}\nf(1)'
+      )
+    ).toEqual({ value: 'pi', diagnostics: [] });
+  });
+
+  test('a resolver that answers a member with its scope only', () => {
+    // The name of the member in its module is the requested name.
+    const session = createEpsilModuleSession(ce, memoryHost(files).host);
+    const main = `${head}g::circleArea(1) + g::square(2).side`;
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    expect(prep.diagnostics).toEqual([]);
+    const result = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: (request) => {
+        const answer = prep.resolveImport(request);
+        return answer !== undefined && 'scope' in answer
+          ? { scope: answer.scope }
+          : answer;
+      },
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe('2 + pi');
+  });
+
+  test('a namespace imports no name', () => {
+    expect(run('circleArea(2)').value).toBe('circleArea(2)');
+  });
+
+  test('a namespace is not a value', () => {
+    for (const body of ['g', 'g.circleArea', 'print(g)']) {
+      ce = new ComputeEngine();
+      expect(run(body).diagnostics).toEqual([
+        '`g` is a namespace, not a value. Read a name that its module exports as `g::name`',
+      ]);
+    }
+    // A parameter `g` is a value.
+    ce = new ComputeEngine();
+    expect(run('function f(g) { g + 1 }\nf(2)')).toEqual({
+      value: '3',
+      diagnostics: [],
+    });
+  });
+
+  test('`g::name` reads only an exported name', () => {
+    expect(run('g::tau').diagnostics).toEqual([
+      '`g` does not export `tau`. A module exports a name with `export`',
+    ]);
+    // A type that the module does not export is not a type of the program.
+    ce = new ComputeEngine();
+    expect(run('const q: g::Square = g::square(1)\nq').diagnostics).toEqual([
+      expect.stringContaining('Unknown type `g::Square`'),
+    ]);
+  });
+
+  test('a module name that the program does not import', () => {
+    expect(runProgram(files, `${head}h::x`).diagnostics).toEqual([
+      'There is no module `h`. A module is `std`, or a namespace that the program imports: `import "./h.epsil" as h`',
+    ]);
+  });
+
+  test('a namespace and a declaration of the same name conflict', () => {
+    expect(runProgram(files, `${head}const g = 1\ng`).diagnostics).toEqual([
+      expect.stringContaining('`g` is imported'),
+    ]);
+  });
+
+  test('the check of an editor reads the namespace as a run does', () => {
+    expect(
+      check(
+        [
+          'function f(p: g::Point) -> real { p.x }',
+          'f(g::Point(1, 2)) + g::area(g::square(2)) + g::circleArea(1)',
+        ].join('\n')
+      )
+    ).toEqual([]);
+    expect(check('function f(p: g::Point) -> real { p.x }\nf(1)')).toEqual([
+      expect.stringContaining('Expected `Point`'),
+    ]);
+    expect(check('g::tau')).toEqual([
+      '`g` does not export `tau`. A module exports a name with `export`',
+    ]);
+    expect(check('g + 1')).toEqual([
+      '`g` is a namespace, not a value. Read a name that its module exports as `g::name`',
+    ]);
+  });
+
+  test('completion after `g::` lists the exports of the module', () => {
+    const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+    const source = `${head}g::`;
+    const { resolveImport } = checker.check(source, { url: '/main.epsil' });
+    const items = epsilCompletions(ce, source, source.length, {
+      resolveImport,
+    }).items;
+    expect(items.map((i) => i.label).sort()).toEqual([
+      'Point',
+      'Shape',
+      'area',
+      'circleArea',
+      'square',
+    ]);
+    expect(items.find((i) => i.label === 'square')).toMatchObject({
+      kind: 'function',
+      detail: '(side: real) -> Square',
+    });
   });
 });

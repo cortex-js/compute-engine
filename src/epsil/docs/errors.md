@@ -544,11 +544,11 @@ Two modules import each other, directly or through other modules: `a.epsil` impo
 
 ## `import-not-exported`
 
-An `import` names a name that the module does not export. A module exports a name with `export` (`export const tau = 2 * pi`, `export area`); every other name of the module is private to it. Nothing runs. Export the name in the module, or import a name that it exports.
+An `import` names a name that the module does not export. A module exports a name with `export` (`export const tau = 2 * pi`, `export area`); every other name of the module is private to it. Nothing runs. Export the name in the module, or import a name that it exports. A qualified name `shapes::tau` of a namespace (`import "./shapes.epsil" as shapes`) reads only the names that the module exports too.
 
-## `unsupported-namespace-import`
+## `namespace-as-value`
 
-`import "./shapes.epsil" as shapes` takes a file module as a whole, which is not supported yet. Name each name that the program imports: `from "./shapes.epsil" import area, perimeter`.
+`import "./shapes.epsil" as shapes` binds the namespace `shapes`: the program reads each name that the module exports as `shapes::area`, a type as `shapes::Point`. A namespace is not a value: `shapes` alone, `shapes.area`, and `shapes` as an argument are this error. Write `shapes::area`, or import the names: `from "./shapes.epsil" import area`.
 
 ## `module-mutable-state`
 
@@ -708,7 +708,7 @@ The text of the diagnostic has no label: it says what is wrong, as in "Expected 
 
 ## `unknown-module`
 
-A qualified name `m::x` names a module that does not exist. The only module is `std`, the standard library: `std::pi` is the library constant `Pi`, and `std::floor(2.5)` calls the library function `Floor`, also where the program binds `pi` or `floor` to something else.
+A qualified name `m::x` names a module that does not exist. A module name is `std`, the standard library, or a namespace that the program imports. `std::pi` is the library constant `Pi`, and `std::floor(2.5)` calls the library function `Floor`, also where the program binds `pi` or `floor` to something else. After `import "./shapes.epsil" as shapes`, `shapes::area` is the export `area` of the file `shapes.epsil`.
 
 A qualified name reads a name of a module, and `.` reads a field of a value: to read a field of a variable `m`, write `m.x`.
 

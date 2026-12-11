@@ -1,4 +1,6 @@
 import { parseEpsil } from '../../src/epsil/parse-epsil';
+import { documentBindings } from '../../src/epsil/occurrences';
+import { unusedBindingDiagnostics } from '../../src/epsil/unused-bindings';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { formatEpsil, programInterface } from '../../src/epsil';
 import { isWholeSourceItem } from '../../src/epsil/program-interface';
@@ -817,5 +819,99 @@ describe('programInterface()', () => {
     expect(result.diagnostics.map((d) => d.message[0])).toEqual([
       'error-directive',
     ]);
+  });
+});
+
+describe('NAMESPACE: `g::name`', () => {
+  const head = 'import "./g.epsil" as g\n';
+
+  test('a member of a namespace is `["Module", name, g]`', () => {
+    expect(statements(`${head}g::k`)[1]).toEqual(['Module', 'k', 'g']);
+    expect(statements(`${head}g::area(2)`)[1]).toEqual([
+      'Apply',
+      ['Module', 'area', 'g'],
+      2,
+    ]);
+    // `std` is still the library.
+    expect(statements(`${head}std::pi`)[1]).toEqual(['Module', 'pi']);
+  });
+
+  test('a type of a namespace', () => {
+    expect(statements(`${head}function f(p: g::Point) { p }`)[1]).toEqual([
+      'DefineFunction',
+      'f',
+      ['Function', ['Block', 'p'], ['Typed', 'p', { str: 'g::Point' }]],
+    ]);
+    expect(statements(`${head}1 is g::Shape`)[1]).toEqual([
+      'MatchesType',
+      1,
+      ['TypeFrom', { str: 'g::Shape' }],
+    ]);
+    expect(
+      (
+        statements(
+          `${head}let q: list<g::Point | integer> = []`
+        )[1] as unknown[]
+      )[2]
+    ).toEqual({ str: 'list<g::Point | integer>' });
+  });
+
+  test('a module name that the program does not import', () => {
+    expect(codes(`${head}h::k`)).toEqual([['unknown-module', [24, 25]]]);
+    // A name imported from a source is not a namespace.
+    expect(codes('from "./g.epsil" import g\ng::k')[0][0]).toBe(
+      'unknown-module'
+    );
+  });
+
+  test('the serializer and the formatter write `g::name`', () => {
+    const source = `${head}g::area(2) + g::k\nfunction f(p: g::Point) -> real { p.x }\n`;
+    expect(reserialized(source)).toContain('g::area(2) + g::k');
+    expect(format(source)).toBe(source);
+  });
+
+  test('`g::` is a read of the namespace `g`', () => {
+    // Highlight, references and rename read these occurrences. A local `g`
+    // does not hide the namespace.
+    const source = `${head}g::area(2)\nfunction f(p: g::Point, g) { g::k + g }`;
+    const [ast] = parseEpsil(source);
+    const groups = documentBindings(ast, source).filter((b) => b.name === 'g');
+    expect(
+      groups.map((b) => [b.kind, b.occurrences.map((o) => [o.role, o.start])])
+    ).toEqual([
+      [
+        'import',
+        [
+          ['definition', 22],
+          ['read', 24],
+          ['read', 49],
+          ['read', 64],
+        ],
+      ],
+      [
+        'parameter',
+        [
+          ['definition', 59],
+          ['read', 71],
+        ],
+      ],
+    ]);
+  });
+
+  test('the unused pass and a local `g` beside `g::`', () => {
+    // The read of the namespace `g` in the scope of the local `g` makes the
+    // pass give no warning, as for every name that two bindings share in
+    // one scope.
+    const unused = (body: string) => {
+      const source = `${head}${body}`;
+      const [ast] = parseEpsil(source);
+      return unusedBindingDiagnostics(
+        ast,
+        source,
+        documentBindings(ast, source)
+      ).map((d) => d.message);
+    };
+    expect(unused('function f() {\n  let g = 1\n  g::k\n}')).toEqual([]);
+    expect(unused('function f() {\n  let g = 1\n  g::k + g\n}')).toEqual([]);
   });
 });
