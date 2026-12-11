@@ -271,9 +271,20 @@ A problem is a diagnostic at the import item of the program that leads to
 it, with a note for each module on the way. A failed module stays failed for
 the session. `resolveImport` of the preparation answers the imports of the
 program from the scopes of the modules, and passes an import with no
-specifier to the host's resolver. The design and the work that remains (rule
-M5, the MathJSON of a free name of a module, the hosts) are in
-`docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`.
+specifier to the host's resolver.
+
+A module keeps only constants, functions written as function literals, and
+values with no function, array, object or lazy collection in them
+(`module-mutable-state`, M5).
+
+A name of a module (a binding of its scope, or a free name whose home is its
+scope) is written in MathJSON as `["Module", name, id]` where the bare name
+would read another binding, and a call of a function of a module as
+`["Apply", ["Module", name, id], …]`. Read back on the engine that ran the
+module, the form binds the name in the scope of the module; on another
+engine it is the error `module-not-loaded`. The printed form (Epsil, LaTeX)
+keeps the plain spelling. The design and the work that remains (the hosts)
+are in `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`.
 
 ## Open language work
 

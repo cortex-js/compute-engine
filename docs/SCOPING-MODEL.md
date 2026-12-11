@@ -92,6 +92,34 @@ block local, a binder index or the host binds, so no binding changes what
 a qualified name reads. LaTeX has no spelling of the
 qualifier: a parse of `\pi` in such a scope reads the local.
 
+A name of a file module (a binding of the scope of the module, or a free name
+whose home is that scope) is written `["Module", name, id]`, and a call of an
+operator of the module, or whose head is a free name of the module, `["Apply",
+["Module", name, id], …]`, where `id` is the canonical identity of the module,
+as a string, and `name` is the name in the module: a definition imported under
+another name (`import offset as c`) is written with its name in the module,
+`offset`. The test is the one above, with the module scope in place of the
+system scope: the name is read in the scopes of the serialized nodes and then in
+the current scope chain, and the bare name is written only when the name is the
+name in the module and the first scope that binds it to another definition, or
+that is the module scope, is the module scope (an import view of the name binds
+the definition of the module, so the importer writes the bare name)
+(`moduleQualifier()`, `library-shadowing.ts`). The display (LaTeX) writes the
+plain name. The loader of file modules registers each module scope after its run
+(`src/compute-engine/module-registry.ts`). The canonical form of `["Module",
+name, id]` is the symbol of `name` in the module scope, marked as qualified (a
+copy of it, such as its structural form, is marked too), and is the error
+`module-not-loaded` when the engine has no scope for `id`. A call with such a
+callee, written or boxed before the call, boxes its arguments in the current
+scope. A callee boxed before the call keeps the module scope of its own
+definition, also when another session of the engine has since registered another
+scope under `id`. It is bound to the operator of the module, and the structural
+form of the call keeps that binding (`KEPT_BINDINGS`, `boxed-function.ts`); a
+call of a constant of the module that holds a function stays an `Apply` of the
+qualified symbol; a call of a name the module does not bind has the module scope
+as the home of its free head. The evaluation of a call whose head is free
+rebuilds it in the current scope, which loses that home (CE-2694).
+
 ### Free names
 
 Boxing declares no name (`TYPE-SYSTEM.md`, "The type of a name with no

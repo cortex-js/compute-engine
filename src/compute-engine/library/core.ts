@@ -289,10 +289,12 @@ import {
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
+  isQualifiedName,
   markQualifiedName,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { arityBounds } from '../boxed-expression/overload.js';
+import { moduleOfName, registeredModuleScope } from '../module-registry.js';
 import {
   admissionOf,
   concreteValueOf,
@@ -7796,18 +7798,48 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // `["Apply", ["Module", "Floor"], x]` is the call `Floor(x)` bound to the
     // library operator, also where `Floor` is shadowed: there it is boxed by
     // `ce._libraryCall()`, which boxes the arguments in the current scope
-    // (`shadowsQualifiedName()`, `function-utils.ts`). A second operand, the
-    // name of another module, is reserved; until it is defined it is an
+    // (`shadowsQualifiedName()`, `function-utils.ts`).
+    //
+    // `["Module", name, id]`, with a string `id`, names `name` in the file
+    // module whose canonical identity is `id`: its canonical form is the
+    // symbol bound in the scope of the module, or the free name whose home
+    // is that scope (`ce._moduleSymbol()`). The serializers write it for a
+    // name of a module that the bare name would not reach
+    // (`moduleQualifier()`, `library-shadowing.ts`). When the engine has no
+    // scope for `id` (`module-registry.ts`), it is the error
+    // `module-not-loaded`. Any other second operand is an
     // `unexpected-argument` error.
     Module: {
       description:
-        'The definition of a name in the standard library, also where a local definition shadows the name',
+        'The definition of a name in the standard library, also where a local definition shadows the name, or in the file module whose identity is the second operand',
       // The operand is a NAME, not a reference: canonicalizing it would bind
       // it to the local definition, or declare it when it is not defined.
       lazy: true,
-      signature: '(symbol) -> unknown',
+      signature: '(symbol, string?) -> unknown',
       examples: ['Module(Pi)', 'Apply(Module(Floor), 2.5)'],
       canonical: (ops, { engine: ce }) => {
+        const module =
+          ops.length === 2 && isString(ops[1]) ? ops[1].string : undefined;
+        if (module !== undefined) {
+          const name = sym(ops[0]);
+          if (name === undefined)
+            return ce._fn('Module', [
+              ce.typeError('symbol', ops[0].type, ops[0]),
+              ops[1],
+            ]);
+          const scope = registeredModuleScope<Scope>(ce, module);
+          if (scope === undefined)
+            return ce.function('Error', [
+              ce.string('module-not-loaded'),
+              ce.string(module),
+            ]);
+          const own = ce._moduleSymbol(name, scope);
+          // The repair that points every occurrence of a parameter name in
+          // a body at the parameter (`rebindToBindings()`, `binders.ts`)
+          // keeps a marked node bound to the module.
+          markQualifiedName(own);
+          return own;
+        }
         // Each extra operand is an `unexpected-argument` error, also when
         // `ce.strict` is false: `checkArity()` then keeps the operands as
         // they are, and the node would be a valid `Module` node that names
@@ -7969,6 +8001,28 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               const call = ce._libraryCall(s, args.slice(1));
               if (call !== undefined) return call;
             }
+          }
+          // A qualified callee of a file module (the canonical form of
+          // `["Module", "f", id]`, boxed before the call) keeps its binding:
+          // a call by name would read `f` in the current scope. The call is
+          // made in the module scope of the callee's own definition, or of
+          // its home, not in the scope that the registry now holds for `id`.
+          // A constant that holds a function stays the callee of the
+          // `Apply`.
+          if (isQualifiedName(callee) && isSymbol(callee)) {
+            const module = moduleOfName(
+              s,
+              callee.operatorDefinition ?? callee.valueDefinition,
+              (callee as { _homeScope?: object })._homeScope
+            );
+            if (module !== undefined)
+              return (
+                ce._moduleCall(
+                  module.name,
+                  args.slice(1),
+                  module.scope as Scope
+                ) ?? ce._fn('Apply', args)
+              );
           }
           return ce.function(s, args.slice(1));
         }
@@ -8449,7 +8503,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const symbolName = sym(symbol);
         const ctorScope = ce.context.lexicalScope;
         const ctorType =
-          symbolName !== undefined ? lookupRecord(ce._typeRegistry, symbolName, ce) : undefined;
+          symbolName !== undefined
+            ? lookupRecord(ce._typeRegistry, symbolName, ce)
+            : undefined;
         const isCtorTarget =
           ctorType?.def !== undefined && ctorType.alias !== true;
         const isAliasTarget =
@@ -10208,9 +10264,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The oracle takes the identity key of the protocol that the name
         // names here (`P#2` in a scope that shadows `P`).
         for (const name of names)
-          if (
-            !conformsTo(asked, ce._typeResolver.protocolKey?.(name) ?? name)
-          )
+          if (!conformsTo(asked, ce._typeResolver.protocolKey?.(name) ?? name))
             return ce.False;
         return ce.True;
       },

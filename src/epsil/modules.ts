@@ -15,6 +15,7 @@ import {
   lazyViewActivationOf,
 } from '../compute-engine/boxed-expression/lazy-view-context.js';
 import { isImportView } from '../compute-engine/import-views.js';
+import { registerModuleScope } from '../compute-engine/module-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   operand,
@@ -457,6 +458,12 @@ export function createEpsilModuleSession(
     const retained = retainedMutableState(record, scope);
     if (retained !== undefined) return retained;
     record.scope = scope;
+    // A name of the module read where the bare name would read another
+    // binding is written `["Module", name, id]`, and read back here
+    // (`module-registry.ts`). An import view belongs to its exporter.
+    registerModuleScope(ce, record.id, scope, (name) =>
+      isImportView(scope, name)
+    );
     return undefined;
   };
 

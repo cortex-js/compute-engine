@@ -14,7 +14,13 @@ import type {
   MathJsonSymbol,
 } from '../../math-json/types.js';
 import { isValidSymbol, validateSymbol } from '../../math-json/symbols.js';
-import { hidesLibraryBinding, libraryFn } from '../library-shadowing.js';
+import {
+  hidesLibraryBinding,
+  isQualifiedName,
+  libraryFn,
+  markQualifiedName,
+  moduleQualifier,
+} from '../library-shadowing.js';
 
 import type { Type, TypeString } from '../../common/type/types.js';
 import {
@@ -578,7 +584,32 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // definition when the MathJSON is boxed again in that scope.
     if (hidesLibraryBinding(this.engine, this._id, this._def))
       return ['Module', name];
+    // A name of a file module, where the bare name would read another
+    // binding, is written `["Module", name, id]` (`moduleQualifier()`).
+    const module = this._moduleQualifier();
+    if (module !== undefined)
+      return [
+        'Module',
+        matchesSymbol(module.name) ? module.name : { sym: module.name },
+        `'${module.id}'`,
+      ];
     return name;
+  }
+
+  /**
+   * The identity of the file module whose scope binds this symbol, or is the
+   * home scope of this free name, and the name of the symbol in the module,
+   * when the bare name would read another binding where the MathJSON is
+   * boxed again (`moduleQualifier()`).
+   * @internal
+   */
+  _moduleQualifier(): { id: string; name: string } | undefined {
+    return moduleQualifier(
+      this.engine,
+      this._id,
+      this._def,
+      this._def === undefined ? this._homeScope : undefined
+    );
   }
 
   get hash(): number {
@@ -612,6 +643,10 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (this._structuralForm) result._structuralForm = true;
     if (this._narrowedType !== undefined)
       result._narrowedType = this._narrowedType;
+    // A copy of a qualified name (the canonical form of a `Module` node) is
+    // qualified too: the structural form of a call keeps the binding of its
+    // qualified callee.
+    if (isQualifiedName(this)) markQualifiedName(result);
     return result;
   }
 

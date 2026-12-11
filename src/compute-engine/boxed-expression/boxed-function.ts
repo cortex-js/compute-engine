@@ -30,6 +30,7 @@ import {
   boundToHiddenLibrary,
   hidesLibraryBinding,
   hidesLibraryBindingInContext,
+  moduleQualifier,
   inSerializationScope,
   isLibraryCall,
   isLibraryOperator,
@@ -42,6 +43,8 @@ import {
   shadowsLibraryOperator,
   structuralScope,
 } from '../library-shadowing.js';
+import { matchesSymbol } from '../../math-json/utils.js';
+import { moduleOfName } from '../module-registry.js';
 import { walkInvariantValue } from './walk-invariant-values.js';
 import {
   detachEagerSourceValues,
@@ -977,7 +980,8 @@ let _enteredScopes: readonly Scope[] = [];
 /**
  * The binding of the call that each raw call was rebuilt from, recorded by
  * the raw rebuild of the substitution at a point when the current scope
- * gives the name of the call another definition. A raw node is not bound,
+ * gives the name of the call another definition, and by the structural form
+ * of a call bound to an operator of a file module. A raw node is not bound,
  * and its canonical form reads its name in the current scope, so without
  * the record, `D(Sin(x), x)` (the library `Sin`) with `x` replaced by `1`,
  * in a scope that declares a user function `Sin`, was the derivative of the
@@ -2860,6 +2864,26 @@ export class BoxedFunction
       )
     )
       return ['Apply', ['Module', this._operator], ...jsonOps];
+    // A call of an operator of a file module, or whose head is a free name
+    // of the module, where the bare head would read another binding, is
+    // written `["Apply", ["Module", name, id], …]` (`moduleQualifier()`).
+    const module = moduleQualifier(
+      this.engine,
+      this._operator,
+      this._def,
+      this._def === undefined ? this._freeHeadScope : undefined,
+      isApplicableDef
+    );
+    if (module !== undefined)
+      return [
+        'Apply',
+        [
+          'Module',
+          matchesSymbol(module.name) ? module.name : { sym: module.name },
+          `'${module.id}'`,
+        ],
+        ...jsonOps,
+      ];
     return [this._operator, ...jsonOps];
   }
 
@@ -3197,6 +3221,19 @@ export class BoxedFunction
         // canonical form is bound to the library definition again.
         if (structural !== this && isLibraryCall(this))
           markLibraryCall(structural);
+        // The structural form of a call bound to an operator of a file
+        // module keeps that binding: its canonical form is bound to it again
+        // where the current scope gives the name another definition
+        // (`KEPT_BINDINGS`, `module-registry.ts`).
+        const def = this._def;
+        if (
+          structural !== this &&
+          def &&
+          structural instanceof BoxedFunction &&
+          structural._operator === this._operator &&
+          moduleOfName(this._operator, def, undefined) !== undefined
+        )
+          KEPT_BINDINGS.set(structural, def);
         return structural;
       },
       undefined,
@@ -9173,11 +9210,7 @@ export class BoxedFunction
       if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
         spliced.push(...v.ops);
       else if (isNumber(v) || isString(v))
-        return this.engine.typeError(
-          parseType('tuple | list'),
-          v.type,
-          x.op1
-        );
+        return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
       else if (!v.isValid && this._absorbsEvaluatedOperandError()) {
         // The spread argument evaluated to an error (`f(...g(x))` for a `g`
         // that fails): a demanded operand's error is this node's value

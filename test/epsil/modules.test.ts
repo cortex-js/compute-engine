@@ -7,6 +7,7 @@ import { posix } from 'node:path';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
+import type { MathJsonExpression } from '../../src/math-json/types';
 import {
   createEpsilModuleSession,
   type EpsilModuleHost,
@@ -757,5 +758,226 @@ describe('prepareAsync()', () => {
         signal: controller.signal,
       })
     ).rejects.toThrow();
+  });
+});
+
+describe('THE MATHJSON OF A NAME OF A MODULE', () => {
+  const FILES = {
+    '/poly.epsil': `export const p = x + 1
+const c = 5
+export const f = (t) => t + c
+function g(t) { t * c }
+export g
+const fv = (t) => t + c
+export const h = (t) => fv(t)
+export const q = u(x)`,
+    '/offset.epsil': `export const offset = 5`,
+    '/renamed.epsil': `from "./offset.epsil" import offset as c
+export const k = (t) => t + c`,
+  };
+
+  /** The value of `main`, run at `/main.epsil` in a scope of its own, which
+   * is popped after the run. */
+  function valueOf(main: string) {
+    const session = createEpsilModuleSession(ce, memoryHost(FILES).host);
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    expect(prep.diagnostics).toEqual([]);
+    ce.pushScope();
+    try {
+      return executeEpsil(ce, main, {
+        url: '/main.epsil',
+        resolveImport: prep.resolveImport,
+      }).value;
+    } finally {
+      ce.popScope();
+    }
+  }
+
+  /** Run `read` in a scope that binds `x`, `c`, `fv`, `g` and `u` to values
+   * and functions of its own. */
+  function inReaderScope<T>(read: () => T): T {
+    ce.pushScope();
+    try {
+      ce.declare('x', 'integer');
+      ce.assign('x', 10);
+      ce.declare('c', 'integer');
+      ce.assign('c', 7);
+      for (const name of ['fv', 'g', 'u'])
+        ce.parse(`\\operatorname{${name}}(t) \\coloneq 1000`).evaluate();
+      return read();
+    } finally {
+      ce.popScope();
+    }
+  }
+
+  test('a free name and a constant of the module are written with the module', () => {
+    const value = valueOf('from "./poly.epsil" import p, f\n[p, f]');
+    expect(JSON.stringify(value.json)).toBe(
+      `["List",["Add",["Module","x","'/poly.epsil'"],1],` +
+        `["Function",["Block",["Add","t",["Module","c","'/poly.epsil'"]]],"t"]]`
+    );
+    // The printed forms keep the plain spelling.
+    expect(value.toString()).toBe('[x + 1,(t) => t + c]');
+    expect(value.ops![0].latex).toBe('x+1');
+  });
+
+  test('read back where the names have other bindings, they read the module', () => {
+    const json = valueOf('from "./poly.epsil" import p, f, h\n[p, f, h]')
+      .json as MathJsonExpression[];
+    inReaderScope(() => {
+      // `x` stays the free name of the module, not the `x` of the reader.
+      expect(ce.box(json[1]).evaluate().toString()).toBe('x + 1');
+      // `f` reads the `c` of the module (5), not the `c` of the reader (7).
+      expect(ce.box(['Apply', json[2], 1]).evaluate().toString()).toBe('6');
+      // `h` calls the constant `fv` of the module, not the reader's `fv`.
+      expect(ce.box(['Apply', json[3], 1]).evaluate().toString()).toBe('6');
+    });
+  });
+
+  test('a call of a function of the module is written with the module', () => {
+    const value = valueOf(
+      'from "./poly.epsil" import g\nconst h = (t) => g(t) + 1\nh'
+    );
+    expect(JSON.stringify(value.json)).toBe(
+      `["Function",["Block",["Add",["Apply",["Module","g","'/poly.epsil'"],"t"],1]],"t"]`
+    );
+    inReaderScope(() => {
+      expect(ce.box(['Apply', value.json, 2]).evaluate().toString()).toBe('11');
+      const call = ce.box(['Apply', ['Module', 'g', "'/poly.epsil'"], 'y']);
+      expect(call.subs({ y: 3 }).evaluate().json).toBe(15);
+      // The canonical form of its structural form is bound to the module.
+      expect(call.structural.canonical.subs({ y: 3 }).evaluate().json).toBe(15);
+    });
+  });
+
+  test('a call whose head is a free name of the module is written with the module', () => {
+    const value = valueOf('from "./poly.epsil" import q\nq');
+    expect(JSON.stringify(value.json)).toBe(
+      `["Apply",["Module","u","'/poly.epsil'"],["Module","x","'/poly.epsil'"]]`
+    );
+    inReaderScope(() =>
+      expect(ce.box(value.json).evaluate().toString()).toBe('u(x)')
+    );
+  });
+
+  test('a name imported under another name is written with its name in the module', () => {
+    const value = valueOf('from "./renamed.epsil" import k\nk');
+    expect(JSON.stringify(value.json)).toBe(
+      `["Function",["Block",["Add","t",["Module","offset","'/offset.epsil'"]]],"t"]`
+    );
+    inReaderScope(() =>
+      expect(ce.box(['Apply', value.json, 1]).evaluate().json).toBe(6)
+    );
+  });
+
+  test('an engine with no such module reads the error module-not-loaded', () => {
+    valueOf('from "./poly.epsil" import p\np');
+    const other = new ComputeEngine();
+    expect(other.box(['Module', 'x', "'/poly.epsil'"]).json).toEqual([
+      'Error',
+      "'module-not-loaded'",
+      "'/poly.epsil'",
+    ]);
+    expect(ce.box(['Module', 'x', "'/other.epsil'"]).json).toEqual([
+      'Error',
+      "'module-not-loaded'",
+      "'/other.epsil'",
+    ]);
+  });
+
+  test('a second operand that is not a string is still an error', () => {
+    expect(ce.box(['Module', 'x', 3]).json).toEqual([
+      'Module',
+      'x',
+      ['Error', "'unexpected-argument'", "'3'"],
+    ]);
+  });
+
+  test('a substitution and an assumption read a free name by its name', () => {
+    const p = valueOf('from "./poly.epsil" import p\np');
+    expect(p.subs({ x: 3 }).evaluate().toString()).toBe('4');
+    ce.pushScope();
+    try {
+      ce.assume(ce.parse('x > 0'));
+      expect(p.isPositive).toBe(true);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a qualified callee boxed before the call keeps the module', () => {
+    valueOf('from "./poly.epsil" import p\np');
+    const name = (n: string) => ce.box(['Module', n, "'/poly.epsil'"]);
+    inReaderScope(() => {
+      // An operator of the module.
+      expect(ce.box(['Apply', name('g'), 2]).evaluate().json).toBe(10);
+      // A constant of the module that holds a function.
+      expect(ce.box(['Apply', name('fv'), 1]).evaluate().json).toBe(6);
+      // A free name of the module, not the reader's `u`.
+      expect(
+        ce
+          .box(['Apply', name('u'), 2])
+          .evaluate()
+          .toString()
+      ).toBe('u(2)');
+    });
+  });
+
+  test('the structural form of a call of a module constant keeps the module', () => {
+    valueOf('from "./poly.epsil" import p\np');
+    inReaderScope(() => {
+      const call = ce.box(['Apply', ['Module', 'fv', "'/poly.epsil'"], 'y']);
+      expect(call.structural.canonical.subs({ y: 1 }).evaluate().json).toBe(6);
+    });
+  });
+
+  test('a boxed callee keeps its module when another session loads the file again', () => {
+    const run = (source: string) => {
+      const session = createEpsilModuleSession(
+        ce,
+        memoryHost({ '/m.epsil': source }).host
+      );
+      const main = 'from "./m.epsil" import 函数\n函数(2)';
+      const prep = session.prepare(main, { url: '/main.epsil' });
+      ce.pushScope();
+      try {
+        return executeEpsil(ce, main, {
+          url: '/main.epsil',
+          resolveImport: prep.resolveImport,
+        }).value.json;
+      } finally {
+        ce.popScope();
+      }
+    };
+    const qualified: MathJsonExpression = [
+      'Module',
+      { sym: '函数' },
+      "'/m.epsil'",
+    ];
+    expect(run('function 函数(t) { t * 5 }\nexport 函数')).toBe(10);
+    const callee = ce.box(qualified);
+    expect(ce.box(['Apply', callee, 2]).evaluate().json).toBe(10);
+    // A second session registers its own scope under the same identity.
+    expect(run('function 函数(t) { t * 7 }\nexport 函数')).toBe(14);
+    expect(ce.box(['Apply', callee, 2]).evaluate().json).toBe(10);
+    // MathJSON read now binds the later registration.
+    expect(ce.box(['Apply', qualified, 2]).evaluate().json).toBe(14);
+  });
+
+  test('an imported name is written bare where its import is in scope', () => {
+    const session = createEpsilModuleSession(ce, memoryHost(FILES).host);
+    const main = 'from "./poly.epsil" import f\nf';
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    ce.pushScope();
+    try {
+      executeEpsil(ce, main, {
+        url: '/main.epsil',
+        resolveImport: prep.resolveImport,
+      });
+      // The import view of `f` holds the definition of the module.
+      expect(ce.symbol('f').json).toBe('f');
+    } finally {
+      ce.popScope();
+    }
   });
 });

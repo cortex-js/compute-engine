@@ -442,6 +442,23 @@ export function createBindingSymbolExpression(
 }
 
 /**
+ * The symbol `name` of the module scope `scope` (the canonical form of
+ * `["Module", name, id]`, `module-registry.ts`): bound to the binding of
+ * `name` in `scope`, value or operator, or a free name whose home is `scope`
+ * when the scope does not bind it.
+ */
+export function createModuleSymbolExpression(
+  engine: ComputeEngine,
+  name: MathJsonSymbol,
+  scope: import('./global-types.js').Scope
+): Expression {
+  const binding = scope.bindings.get(name);
+  return binding !== undefined
+    ? new BoxedSymbol(engine, name, { def: binding, defHome: scope })
+    : new BoxedSymbol(engine, name, { homeScope: scope });
+}
+
+/**
  * The symbol `name` bound to its definition in the system scope, where the
  * standard library and the libraries of the constructor's `libraries` option
  * are installed, whatever definition the current scope resolves the name to.

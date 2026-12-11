@@ -2839,6 +2839,26 @@ export interface IComputeEngine {
   _bindingSymbol(name: MathJsonSymbol, scope: Scope): Expression | undefined;
 
   /**
+   * The symbol `name` of the module scope `scope`, the canonical form of
+   * `["Module", name, id]`: bound to the binding of `name` in `scope`, or a
+   * free name whose home is `scope` when the scope does not bind it
+   * (`module-registry.ts`).
+   * @internal */
+  _moduleSymbol(name: MathJsonSymbol, scope: Scope): Expression;
+
+  /**
+   * The call of `name` of the module scope `scope`, with `args` boxed in the
+   * current scope: bound to the operator of the module, or with a free head
+   * whose home is `scope` when the scope does not bind `name`. `undefined`
+   * when the scope binds `name` to a value (`boxModuleCall()`, `box.ts`).
+   * @internal */
+  _moduleCall(
+    name: MathJsonSymbol,
+    args: ReadonlyArray<ExpressionInput>,
+    scope: Scope
+  ): Expression | undefined;
+
+  /**
    * The symbol `name` bound to its definition in the system scope (the
    * standard library and the libraries of the constructor's `libraries`
    * option), whatever definition the current scope resolves the name to: the

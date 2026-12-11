@@ -121,6 +121,18 @@
   are reported before any module runs, at the `import` of the program. The
   command line and the VS Code extension do not load files yet.
 
+- **The MathJSON of a name of a module keeps its module** (CE-2178.1). A
+  name of a file module that the bare name would not reach where the
+  MathJSON is read back is written `["Module", "x", "/poly.epsil"]`, and a
+  call of a function of the module
+  `["Apply", ["Module", "g", "/poly.epsil"], t]`. Read back on the engine
+  that ran the module, the name reads the module again: the `x` of
+  `export const p = x + 1` stays the module's free name, and a function of
+  the module reads the constants of the module, not those of the program.
+  On an engine that has not loaded the module, the form is the error
+  `module-not-loaded`. The second operand of `Module` was reserved, and any
+  other second operand is still `unexpected-argument`.
+
 - **`from "…" import all`** is served by a resolver that answers the new
   request `{ specifier, name: '*', all: true }` with `{ names }` (the type
   `ImportNames`); the engine then requests each name. A resolver that does

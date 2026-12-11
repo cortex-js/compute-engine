@@ -261,6 +261,22 @@ export function moduleQualifiedName(
   return rawSymbolName(ops[0]);
 }
 
+/** The name and the module identity of a raw callee spelled
+ * `Module(⟨symbol⟩, ⟨string⟩)`, the qualified name of a name of a file
+ * module (`module-registry.ts`), in any input spelling. */
+export function moduleQualifiedCallee(
+  x: ExpressionInput | undefined
+): { name: string; module: string } | undefined {
+  if (x === undefined) return undefined;
+  const ops = rawOperands(x, 'Module');
+  if (ops === undefined || ops.length !== 2) return undefined;
+  const name = rawSymbolName(ops[0]);
+  const module = rawStringValue(ops[1]);
+  return name === undefined || module === undefined
+    ? undefined
+    : { name, module };
+}
+
 /** A raw callee without the parentheses around it, in any input spelling:
  * the operand of each call of the library `Delimiter` that wraps it with one
  * operand (`(std::equal)(1, 1)` is the callee `Delimiter(Module(Equal))`),

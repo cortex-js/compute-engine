@@ -1,3 +1,5 @@
+import { moduleOfName } from './module-registry.js';
+
 /**
  * Whether a user binding shadows a standard-library name.
  *
@@ -442,6 +444,74 @@ export function hidesLibraryBindingInContext(
   calculus?: boolean
 ): boolean {
   return hides(ce, name, def, isApplicable, undefined, calculus);
+}
+
+/**
+ * The identity `id` of the file module that a node named `name` belongs to,
+ * and the name of the node in that module, when the node must be written
+ * `["Module", name, id]`; otherwise `undefined`, and the bare name is
+ * written. The name in the module differs from `name` for a definition that
+ * an importer binds under another name (`import offset as c`): the node is
+ * then always qualified, with the name of the module.
+ *
+ * The node belongs to a module when the module scope binds `def`, its
+ * definition, or, for a free name (`def` undefined), when `homeScope` is
+ * the module scope (`moduleOfName()`, `module-registry.ts`). The bare name
+ * is enough when it reads the same binding where the MathJSON is boxed
+ * again: the name is read in the scopes of the serialized nodes, then in
+ * the current scope chain, as {@link hidesLibraryBinding} reads it, and the
+ * first scope that binds the name (that can be applied, for a call, with
+ * `isApplicable`) or that is the module scope gives the answer. A binding
+ * that holds `def` (an import view) reads the same definition, and the bare
+ * name is written. Another binding of the name found before the module
+ * scope is another definition, and a chain
+ * that does not reach the module scope makes the bare name a free name of
+ * another scope: in both cases the qualified form is written.
+ */
+export function moduleQualifier(
+  ce: {
+    readonly _evalContextStack: ReadonlyArray<{
+      readonly lexicalScope: ScopeLike;
+    }>;
+  },
+  name: string,
+  def: unknown,
+  homeScope: object | undefined,
+  isApplicable?: (def: never) => boolean
+): { id: string; name: string } | undefined {
+  const module = moduleOfName(name, def, homeScope);
+  if (module === undefined) return undefined;
+  const qualified = { id: module.id, name: module.name };
+  if (module.name !== name) return qualified;
+  // A binding found before the module scope is another binding, unless it
+  // holds `def` itself: an import view binds the definition of the module.
+  const same = (found: unknown): boolean => {
+    if (def === undefined || def === null || found === null) return false;
+    if (found === def) return true;
+    const { value, operator } = found as {
+      value?: unknown;
+      operator?: unknown;
+    };
+    return value === def || operator === def;
+  };
+  const reads = (found: unknown): boolean =>
+    found !== undefined && (!isApplicable || isApplicable(found as never));
+  for (let f = serializationFrame; f !== undefined; f = f.parent) {
+    if (f.scope === module.scope) return undefined;
+    const found = f.scope.bindings.get(name);
+    if (reads(found)) return same(found) ? undefined : qualified;
+  }
+  const stack = ce._evalContextStack;
+  for (
+    let scope: ScopeLike | null = stack[stack.length - 1]?.lexicalScope ?? null;
+    scope;
+    scope = scope.parent
+  ) {
+    if (scope === module.scope) return undefined;
+    const found = scope.bindings.get(name);
+    if (reads(found)) return same(found) ? undefined : qualified;
+  }
+  return qualified;
 }
 
 function hides(

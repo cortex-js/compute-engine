@@ -55,6 +55,7 @@ import {
   normalizeNamedArguments,
   protocolMemberParts,
   qualifiedFieldParts,
+  moduleQualifiedCallee,
   moduleQualifiedName,
   splitNamedArguments,
   valueCalleeSignature,
@@ -67,6 +68,7 @@ import { resolveFieldCallee } from './field-callee.js';
 import { constantFieldLiteral } from './constant-field.js';
 import { recordCanonicalFailure } from './canonical-failure.js';
 import { multiClauseState } from '../multi-clause.js';
+import { registeredModuleScope } from '../module-registry.js';
 
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import { evidenceAdmissionOf } from './value-membership.js';
@@ -463,6 +465,47 @@ function boxHold(
  * The root repair guard is idempotent, so those nested calls join the existing
  * construction while a direct `ce.function()` call establishes one here.
  */
+/**
+ * The call of `name` of the module scope `moduleScope` with the arguments
+ * `args`, which are boxed in the current scope: bound to the operator of the
+ * module when the scope binds `name` to an operator, or a call whose head is
+ * a free name of the module when the scope does not bind `name`. `undefined`
+ * when the scope binds `name` to a value (a constant that holds a function):
+ * that call is an `Apply` of the qualified symbol. Used by the boxing of
+ * `Apply(Module(name, id), …)` and by the `Apply` canonical handler for a
+ * qualified callee boxed before the call (`module-registry.ts`).
+ */
+export function boxModuleCall(
+  ce: ComputeEngine,
+  name: MathJsonSymbol,
+  args: readonly ExpressionInput[],
+  moduleScope: Scope,
+  options?: { metadata?: Metadata; scope?: Scope }
+): Expression | undefined {
+  const binding = moduleScope.bindings.get(name);
+  if (binding !== undefined)
+    return 'operator' in binding
+      ? boxFunction(ce, name, args, {
+          libraryHead: binding,
+          metadata: options?.metadata,
+          scope: options?.scope,
+        })
+      : undefined;
+  const ops = devolveValueElements(ce, flatten(semiCanonical(ce, args)));
+  // The head is bound in the module scope, where it has no definition, so
+  // the call keeps the module scope as the home of its free head.
+  ce.pushScope(moduleScope);
+  try {
+    return new BoxedFunction(ce, name, ops, {
+      metadata: options?.metadata,
+      canonical: true,
+      freeHead: moduleScope,
+    });
+  } finally {
+    ce.popScope();
+  }
+}
+
 export function boxFunction(
   ce: ComputeEngine,
   name: MathJsonSymbol,
@@ -4220,6 +4263,25 @@ function makeCanonicalFunctionCore(
         )
       );
     });
+    // A callee `Module(g, id)` of a file module (`module-registry.ts`) that
+    // names an operator of the module is the call bound to that operator;
+    // one that the module does not bind is a call whose head is a free name
+    // of the module. The arguments are boxed in the current scope. A callee
+    // that the module binds to a value (a constant that holds a function) is
+    // left to the `Apply` canonical handler, which keeps the qualified
+    // symbol as the callee; an unknown module gives the error of the callee.
+    const moduleCallee = moduleQualifiedCallee(callee);
+    if (moduleCallee !== undefined) {
+      const moduleScope = registeredModuleScope<Scope>(ce, moduleCallee.module);
+      const call =
+        moduleScope === undefined
+          ? undefined
+          : boxModuleCall(ce, moduleCallee.name, ops.slice(1), moduleScope, {
+              metadata,
+              scope,
+            });
+      if (call !== undefined) return call;
+    }
     let qualifiedName = moduleQualifiedName(callee);
     let boxedCallee = false;
     if (

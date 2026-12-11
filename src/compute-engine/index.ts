@@ -159,6 +159,7 @@ import { MachineNumericValue } from './numeric-value/machine-numeric-value.js';
 import {
   box,
   boxFunction,
+  boxModuleCall,
   optionsToInternal,
   rebind,
 } from './boxed-expression/box.js';
@@ -302,6 +303,7 @@ import {
 import {
   type CommonNumberTable,
   createBindingSymbolExpression,
+  createModuleSymbolExpression,
   createLibrarySymbolExpression,
   createNumberExpression,
   createSymbolExpression,
@@ -1127,9 +1129,7 @@ export class ComputeEngine implements IComputeEngine {
     withProgramTypeNames(this, origin.batch, new Set(), () =>
       declareProtocolImpl(this, name, members, {
         origin,
-        ...(options?.extends === undefined
-          ? {}
-          : { extends: options.extends }),
+        ...(options?.extends === undefined ? {} : { extends: options.extends }),
         ...(options?.description === undefined
           ? {}
           : { description: options.description }),
@@ -3621,6 +3621,20 @@ export class ComputeEngine implements IComputeEngine {
   /** @internal */
   _bindingSymbol(name: MathJsonSymbol, scope: Scope): Expression | undefined {
     return createBindingSymbolExpression(this, name, scope);
+  }
+
+  /** @internal */
+  _moduleSymbol(name: MathJsonSymbol, scope: Scope): Expression {
+    return createModuleSymbolExpression(this, name, scope);
+  }
+
+  /** @internal */
+  _moduleCall(
+    name: MathJsonSymbol,
+    args: ReadonlyArray<ExpressionInput>,
+    scope: Scope
+  ): Expression | undefined {
+    return boxModuleCall(this, name, args, scope);
   }
 
   /** @internal */

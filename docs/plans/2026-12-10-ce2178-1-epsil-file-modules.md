@@ -1,11 +1,10 @@
 # Epsil file modules (CE-2178.1)
 
 **Status:** APPROVED by the user on 2026-12-10, with the recommended option
-of each decision of section 10. Done: work item 1, the `all` request of
-item 3, and M3, M4 and M6 of item 2 (`src/epsil/modules.ts`,
-`test/epsil/modules.test.ts`). CE-2188 (types and
-protocols owned by a program) is being implemented in another session; M2
-stays until CE-2178.2, which needs it.
+of each decision of section 10. Done: work items 1 and 3, and M1 and M3 to
+M6 of item 2 (`src/epsil/modules.ts`, `test/epsil/modules.test.ts`). M2
+stays until CE-2178.2: CE-2188 is on main, and a contained run still
+refuses a declaration of a type or a protocol (ROADMAP, CE-2178.2).
 
 **Scope:** `from "./x.epsil" import …`: the loader that finds, checks and
 initializes the modules of a program, the identity of a free name of a
@@ -173,13 +172,22 @@ What remains is the representation outside the session.
 - **Epsil and LaTeX.** The name prints as its plain spelling. Two names
   `x` of two modules in one expression print alike; this is a known
   limitation of the printed form, and the MathJSON keeps them apart.
-- **Substitution.** A substitution matches by binding
-  (`docs/SCOPING-MODEL.md`, "Symbol identity"), so one of `x` written in
-  `main.epsil` does not replace the `x` of `poly.epsil`. To be verified in
-  work item 3 against `subs()` and `ReplaceAll`. A module that wants a
-  caller to choose `x` exports a function (`export function p(x) { x + 1 }`).
-- **Assumptions.** An assumption of the importer about `x` does not reach
-  the module's `x`, for the same reason.
+- **Substitution and assumptions** read a free name by its name
+  (`docs/SCOPING-MODEL.md`: `subs()` replaces the free occurrences of a
+  name, and the assumptions of a name apply to each binding of it). With
+  `p` imported from `poly.epsil`, `p.subs({x: 3})` is `4`, and
+  `ce.assume(x > 0)` makes `p` positive. Measured in work item 3. A module
+  whose formula must not meet the importer's `x` exports a function
+  (`export function p(x) { x + 1 }`).
+
+Done in work item 3. The loader registers the scope of each module after its
+run (`src/compute-engine/module-registry.ts`); the serializers write the
+qualified form (`moduleQualifier()`, `library-shadowing.ts`), also for a
+call of an operator of a module, `["Apply", ["Module", "g", id], t]`; the
+canonical handler of `Module` reads it back, and the boxing of `Apply` binds
+a call of a module operator. Two sessions of one engine that load the same
+file register two scopes under one identity: the later one is the one that
+a reader binds to.
 
 ## 4. Restricted initialization
 

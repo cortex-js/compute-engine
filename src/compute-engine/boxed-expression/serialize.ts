@@ -70,6 +70,7 @@ import {
 import {
   hidesLibraryBinding,
   inSerializationScope,
+  moduleQualifier,
   qualifyHiddenHeads,
   structuralScope,
 } from '../library-shadowing.js';
@@ -1795,6 +1796,29 @@ function serializeJsonExpression(
       hidesLibraryBinding(ce, expr.symbol, expr.baseDefinition)
     )
       return moduleJson(result, options);
+    // A name of a file module, where the bare name would read another
+    // binding, is written `["Module", name, id]` (`moduleQualifier()`). The
+    // display (LaTeX) keeps the plain spelling.
+    if (
+      (options as DisplayJsonSerializationOptions)._display !== true &&
+      (typeof result === 'string' ||
+        (typeof result === 'object' && result !== null && 'sym' in result))
+    ) {
+      const module = (
+        expr as {
+          _moduleQualifier?: () => { id: string; name: string } | undefined;
+        }
+      )._moduleQualifier?.();
+      if (module !== undefined)
+        return moduleJson(
+          serializeJsonSymbol(ce, module.name, options, {
+            latex: expr.verbatimLatex,
+            wikidata,
+          }),
+          options,
+          module.id
+        );
+    }
     return result;
   }
 
@@ -1868,6 +1892,23 @@ function serializeJsonExpression(
         )
       )
         return qualifiedCall(ce, expr.operator, result, options);
+      // A call of an operator of a file module, or whose head is a free name
+      // of the module, where the bare head would read another binding, is
+      // written `["Apply", ["Module", name, id], …]` (`moduleQualifier()`).
+      // The display (LaTeX) keeps the plain spelling.
+      if ((options as DisplayJsonSerializationOptions)._display === true)
+        return result;
+      const module = moduleQualifier(
+        ce,
+        expr.operator,
+        expr.baseDefinition,
+        expr.baseDefinition === undefined
+          ? (expr as { _freeHeadScope?: object })._freeHeadScope
+          : undefined,
+        isApplicableDef
+      );
+      if (module !== undefined)
+        return qualifiedCall(ce, expr.operator, result, options, module);
       return result;
     } finally {
       _verbatim = savedVerbatim;
@@ -1983,21 +2024,27 @@ function operandsToSerialize(
  * also in the `{ fn: … }` form that carries metadata. A form whose head is
  * not `name` is returned unchanged: the options wrote the call as another
  * expression (a `Negate` of a number is the number, an excluded `Sqrt` is a
- * `Power`).
+ * `Power`). With `module`, the callee is `["Module", name, id]`, with the
+ * name of the head in that file module.
  */
 function qualifiedCall(
   ce: ComputeEngine,
   name: string,
   json: MathJsonExpression,
-  options: Readonly<JsonSerializationOptions>
+  options: Readonly<JsonSerializationOptions>,
+  module?: { id: string; name: string }
 ): MathJsonExpression {
   const qualify = (fn: MathJsonExpression): MathJsonExpression | undefined =>
     Array.isArray(fn) && fn[0] === name
       ? ([
           'Apply',
           moduleJson(
-            serializeJsonSymbol(ce, name, { ...options, metadata: [] }),
-            options
+            serializeJsonSymbol(ce, module?.name ?? name, {
+              ...options,
+              metadata: [],
+            }),
+            options,
+            module?.id
           ),
           ...fn.slice(1),
         ] as MathJsonExpression)
@@ -2012,14 +2059,19 @@ function qualifiedCall(
 
 /**
  * The qualified name `["Module", name]`, where `name` is the serialized
- * symbol. It is written in the array shorthand only when `options.shorthands`
- * allows it for a function, as `serializeJsonFunction()` does.
+ * symbol, or `["Module", name, id]` for a name of the file module `id`. It
+ * is written in the array shorthand only when `options.shorthands` allows it
+ * for a function, as `serializeJsonFunction()` does.
  */
 function moduleJson(
   name: MathJsonExpression,
-  options: Readonly<JsonSerializationOptions>
+  options: Readonly<JsonSerializationOptions>,
+  module?: string
 ): MathJsonExpression {
-  const fn: [string, ...MathJsonExpression[]] = ['Module', name];
+  const fn: [string, ...MathJsonExpression[]] =
+    module === undefined
+      ? ['Module', name]
+      : ['Module', name, serializeJsonString(module, options)];
   return options.shorthands.includes('function') ? fn : { fn };
 }
 
