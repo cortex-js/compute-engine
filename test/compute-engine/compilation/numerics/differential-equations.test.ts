@@ -181,7 +181,9 @@ describe('DSolve', () => {
   test('solves y prime equals y', () => {
     const solution = dsolve(['Equal', ['D', ['y', 'x'], 'x'], ['y', 'x']]);
 
-    expect(solution.toString()).toMatchInlineSnapshot(`[y(x) == ArbitraryConstant(1) * e^x]`);
+    expect(solution.toString()).toMatchInlineSnapshot(
+      `[y(x) == ArbitraryConstant(1) * e^x]`
+    );
     expect(verifyFirstOrderSolution(solution, ['y', 'x'])).toBe(true);
   });
 
@@ -1664,7 +1666,9 @@ describe('DSolve', () => {
 
     expect(implicit.operator).toBe('List');
     expect(implicit.toString()).toEqual(explicit.toString());
-    expect(implicit.toString()).toMatchInlineSnapshot(`[y(x) == ArbitraryConstant(1) * e^x]`);
+    expect(implicit.toString()).toMatchInlineSnapshot(
+      `[y(x) == ArbitraryConstant(1) * e^x]`
+    );
   });
 
   //
@@ -1734,7 +1738,9 @@ describe('DSolve LaTeX parsing on a fresh engine', () => {
       .evaluate();
 
     expect(solution.operator).toBe('List');
-    expect(solution.toString()).toMatchInlineSnapshot(`[y(x) == ArbitraryConstant(1) * e^x]`);
+    expect(solution.toString()).toMatchInlineSnapshot(
+      `[y(x) == ArbitraryConstant(1) * e^x]`
+    );
   });
 
   test('solves a second-order IC list entered as LaTeX', () => {
@@ -2244,6 +2250,135 @@ describe('DSOLVE OF AN EQUALITY CHAIN', () => {
     ).toBe('DSolve');
     expect(
       dsolve(['List', ['Equal', ['D', y, 'x'], y], ['Equal', ['y', 0], 1, 2]])
+        .operator
+    ).toBe('DSolve');
+  });
+});
+
+// `DSolve` reads the body of a called user function by name, as `D`,
+// `Integrate`, `Limit` and `Solve` do: a free `x` of the body is the
+// independent variable (`docs/SCOPING-MODEL.md`, "The variable of a
+// formula").
+describe('DSOLVE OF A CALL OF A USER FUNCTION THAT READS THE VARIABLE', () => {
+  const ce = new ComputeEngine();
+  ce.assign('g', ce.parse('a \\mapsto a x^2'));
+  // A body of several statements is not inlined.
+  ce.assign(
+    'h',
+    ce.box([
+      'Function',
+      [
+        'Block',
+        ['Declare', 'b', "'real'"],
+        ['Assign', 'b', ['Add', 'a', 1]],
+        ['Multiply', 'b', 'x'],
+      ],
+      'a',
+    ])
+  );
+  // A function with no parameter.
+  ce.assign('f0', ce.box(['Function', ['Block', ['Multiply', 3, 'x']]]));
+  const yx = ['y', 'x'];
+  const dsolveIn = (equation: unknown) =>
+    ce.box(['DSolve', equation, 'y', 'x']).evaluate();
+
+  test('the call is solved as its body written in place', () => {
+    const called = dsolveIn(['Equal', ['D', yx, 'x'], ['g', 2]]);
+    const inPlace = dsolveIn([
+      'Equal',
+      ['D', yx, 'x'],
+      ['Multiply', 2, ['Power', 'x', 2]],
+    ]);
+    expect(called.toString()).toMatchInlineSnapshot(
+      `[y(x) == 2/3 * x^3 + ArbitraryConstant(1)]`
+    );
+    expect(called.isSame(inPlace)).toBe(true);
+  });
+
+  test('with an initial condition', () => {
+    expect(
+      dsolveIn([
+        'List',
+        ['Equal', ['D', yx, 'x'], ['g', 2]],
+        ['Equal', ['y', 0], 1],
+      ]).toString()
+    ).toMatchInlineSnapshot(`[y(x) == 2/3 * x^3 + 1]`);
+  });
+
+  test('the call is a coefficient of the unknown', () => {
+    expect(
+      dsolveIn(['Equal', ['D', yx, 'x'], ['Multiply', ['g', 3], yx]]).toString()
+    ).toMatchInlineSnapshot(`[y(x) == ArbitraryConstant(1) * e^(x^3)]`);
+  });
+
+  test('a call that is not inlined and reads the variable stays unevaluated', () => {
+    expect(dsolveIn(['Equal', ['D', yx, 'x'], ['h', 1]]).operator).toBe(
+      'DSolve'
+    );
+  });
+
+  test('a call of a function with no parameter', () => {
+    expect(
+      dsolveIn(['Equal', ['D', yx, 'x'], ['f0']]).toString()
+    ).toMatchInlineSnapshot(`[y(x) == 3/2 * x^2 + ArbitraryConstant(1)]`);
+  });
+
+  test('through ce.parse', () => {
+    expect(
+      ce
+        .parse("\\operatorname{DSolve}(y'(x) = g(2), y, x)")
+        .evaluate()
+        .toString()
+    ).toMatchInlineSnapshot(`[y(x) == 2/3 * x^3 + ArbitraryConstant(1)]`);
+  });
+
+  test('an unknown that is also a user function is not inlined', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('g', ce2.parse('a \\mapsto a x^2'));
+    ce2.assign('y', ce2.box(['Function', ['Multiply', 'a', 'x'], 'a']));
+    const solve = (rhs: unknown) =>
+      ce2
+        .box(['DSolve', ['Equal', ['D', yx, 'x'], rhs], 'y', 'x'])
+        .evaluate()
+        .toString();
+    expect(solve(yx)).toMatchInlineSnapshot(
+      `[y(x) == ArbitraryConstant(1) * e^x]`
+    );
+    expect(solve(['g', 2])).toMatchInlineSnapshot(
+      `[y(x) == 2/3 * x^3 + ArbitraryConstant(1)]`
+    );
+  });
+
+  test('a body that reads the unknown as a value stays unevaluated', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('gy', ce2.box(['Function', ['Multiply', 'a', 'y'], 'a']));
+    expect(
+      ce2
+        .box(['DSolve', ['Equal', ['D', yx, 'x'], ['gy', 2]], 'y', 'x'])
+        .evaluate().operator
+    ).toBe('DSolve');
+  });
+
+  // A boxed equation keeps the binding of `y` to the user function, which
+  // the reduction would inline: `DSolve` declines.
+  test('a boxed equation whose unknown is a user function stays unevaluated', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('g', ce2.parse('a \\mapsto a x^2'));
+    ce2.assign('y', ce2.box(['Function', ['Multiply', 'a', 'x'], 'a']));
+    for (const rhs of [yx, ['g', 2]]) {
+      const eq = ce2.box(['Equal', ['D', yx, 'x'], rhs]);
+      expect(
+        ce2
+          .function('DSolve', [eq, ce2.symbol('y'), ce2.symbol('x')])
+          .evaluate().operator
+      ).toBe('DSolve');
+    }
+  });
+
+  test('a system that names an unknown twice stays unevaluated', () => {
+    const eq = ['Equal', ['D', yx, 'x'], yx];
+    expect(
+      ce.box(['DSolve', ['List', eq, eq], ['List', 'y', 'y'], 'x']).evaluate()
         .operator
     ).toBe('DSolve');
   });

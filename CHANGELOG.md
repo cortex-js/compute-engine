@@ -98,6 +98,14 @@
 
 ### Resolved Issues
 
+- **`DSolve` now reads the body of a called user function that uses the
+  independent variable.** With `g := a ↦ a x^2`, `DSolve(y'(x) = g(2), y, x)`
+  gave `[-ln(|2x^2 - y(x)/x|) = ln(x) + C]`, which does not solve
+  `y' = 2x^2`. It now gives `[y(x) = 2/3 x^3 + C]`, the same answer as the
+  equation with the body written in place. When such a call cannot be
+  expanded (for example a function body with several statements), `DSolve`
+  now stays unevaluated.
+
 - **An integral of a limit, a maximum or a minimum written without
   parentheses reads the differential after the limit or the extremum**
   (CE-2229). `\int_0^1 \lim_{n\to\infty} \frac{n x}{n+1} \, dx` read `dx` as

@@ -1,5 +1,5 @@
 import { antiderivative, withIntegrationStepBudget } from './antiderivative.js';
-import type { Expression } from '../global-types.js';
+import type { Expression, Scope } from '../global-types.js';
 import {
   isFunction,
   isNumber,
@@ -7,6 +7,7 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import { sameSyntactic } from '../boxed-expression/compare.js';
+import { inlineCallsReadingNames } from '../boxed-expression/utils.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -3314,11 +3315,121 @@ export function dSolve(
   dependent: Expression,
   independent: Expression
 ): Expression | undefined {
+  const { dependentNames, independentName } = variableNames(
+    dependent,
+    independent
+  );
+  const inlined = inlineCallsReadingVariables(
+    equation,
+    independentName === undefined
+      ? dependentNames
+      : [...dependentNames, independentName],
+    dependentNames
+  );
+  if (inlined === null) return undefined;
   return withIntegrationConstants(
     equation.engine,
-    [equation, dependent, independent],
-    () => dSolveWithConstants(equation, dependent, independent)
+    [inlined, dependent, independent],
+    () => dSolveWithConstants(inlined, dependent, independent)
   );
+}
+
+/**
+ * The names of the unknown functions and of the independent variable of a
+ * `DSolve`: `y` and `x` for `DSolve(…, y, x)`, also when the unknown is
+ * written `y(x)` or is a list of names.
+ */
+function variableNames(
+  dependent: Expression,
+  independent: Expression
+): { dependentNames: string[]; independentName: string | undefined } {
+  const dependentNames: string[] = [];
+  const dependents = isFunction(dependent, 'List')
+    ? dependent.ops
+    : [dependent];
+  for (const op of dependents) {
+    const name = sym(op) ?? functionName(op);
+    if (name !== undefined) dependentNames.push(name);
+  }
+  return { dependentNames, independentName: sym(independent) };
+}
+
+/**
+ * `equation` with the calls of user functions inlined, when the body of a
+ * called function reads a free symbol with one of the `names` (the unknown
+ * functions and the independent variable). `equation` itself when no called
+ * function reads such a symbol, and `null` when a call that is not inlined
+ * (a body of several statements, a recursive function) still reads one, or
+ * when the inlining removes an unknown function or reads its name as a
+ * value.
+ *
+ * The solvers select the independent variable by its name, and do not see
+ * through a call: with `g := a ↦ a·x²`, the equation `y' = g(2)` was
+ * classified with the call `g(2)` as a function of `y` and `x`, and the
+ * answer was a relation that does not solve `y' = 2x²`. `DSolve` reads the
+ * body of a called function by name, as `D`, `Integrate`, `Limit` and
+ * `Solve` do (`docs/SCOPING-MODEL.md`, "The variable of a formula"), so the
+ * answer is that of `y' = 2x²`. A call that stays opaque and reads one of
+ * the names would be taken for a constant in the variable: `DSolve` stays
+ * unevaluated.
+ *
+ * The inlining is that of `Integrate` and `Limit`
+ * (`inlineCallsReadingNames()`), made with each of the `dependentNames`
+ * declared as a function with no definition.
+ */
+function inlineCallsReadingVariables(
+  equation: Expression,
+  names: ReadonlyArray<string>,
+  dependentNames: ReadonlyArray<string>
+): Expression | null {
+  const ce = equation.engine;
+  // An unknown function is not the function that its name has in the scope
+  // of the caller: with `y := a ↦ a·x`, the `y(x)` of `DSolve(y' = y, y, x)`
+  // is the unknown, and inlining it removed the unknown from the equation.
+  // The equation is made canonical in a scope that declares each unknown as
+  // a function with no definition, which the reduction does not inline.
+  // `DSolve` holds its equation as written: the calls are bound, and their
+  // functions known, in the canonical form only.
+  const scope: Scope = {
+    parent: ce.context.lexicalScope,
+    bindings: new Map(),
+    noAutoDeclare: true,
+  };
+  return ce._inScope(scope, () => {
+    // A name given twice (`[y, y]`) is declared once: the system solver
+    // declines it.
+    for (const name of new Set(dependentNames)) ce.declare(name, 'function');
+    const canonical = equation.canonical;
+    const reduced = inlineCallsReadingNames(canonical, names);
+    if (reduced === undefined) return equation;
+    if (reduced === null) return null;
+    // An equation boxed before this scope keeps the bindings of its calls,
+    // and the reduction can inline an unknown that is also a user function:
+    // the unknown is then gone from the equation, and `DSolve` stays
+    // unevaluated.
+    if (callsOf(reduced, dependentNames) < callsOf(canonical, dependentNames))
+      return null;
+    // A body that reads the name of an unknown function as a value
+    // (`a ↦ a·y`) gives an equation that is not a differential equation in
+    // that function.
+    if (!reduced.isValid) return null;
+    const before = new Set(canonical.symbols);
+    if (
+      dependentNames.some(
+        (name) => !before.has(name) && reduced.symbols.includes(name)
+      )
+    )
+      return null;
+    return reduced;
+  });
+}
+
+/** The number of calls in `expr` whose operator is one of `names`. */
+function callsOf(expr: Expression, names: ReadonlyArray<string>): number {
+  if (!isFunction(expr)) return 0;
+  let count = names.includes(expr.operator) ? 1 : 0;
+  for (const op of expr.ops) count += callsOf(op, names);
+  return count;
 }
 
 function dSolveWithConstants(
