@@ -117,7 +117,7 @@ describe('Apply of a function literal with typed parameters', () => {
   test.each<[string, Json, string | undefined, RegExp, string?]>([
     ['a list of no stated length at a list<real^3> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real^3>')], 'L'], '2.5', /not `vector<real\^3>`, the type of its parameter `H`/],
     // The canonical form gives the error, of the static type `error`.
-    ['a point at a list parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real>')], ['Tuple', 'x', 1]], 'Apply((H) => At(H, 1), Error(ErrorCode("incompatible-type", "list<real>", "tuple<real, integer>"), (0.5, 1)))', /static type error/],
+    ['a point at a list parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real>')], ['Tuple', 'x', 1]], 'Error(ErrorCode("incompatible-type", "list<real>", "tuple<real, integer>"), (0.5, 1))', /static type error/],
     // A `broadcastable` parameter read by the condition of an `If` is not
     // point-wise: the map declines.
     ['a list of extended reals mapped at a real parameter', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'broadcastable<real>')], 'E'], undefined, /a list where a scalar is required/],

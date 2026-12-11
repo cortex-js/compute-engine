@@ -442,7 +442,7 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
     // The interpreter refuses `g(L)` (CE-2272); the compiled value is
     // unspecified (see `refused`).
     expect(code.run(inputs)).toBe(14);
-    expect(() => p.want()).toThrow(/incompatible-type/);
+    expect(p.want()).toBe('error');
     // A recursive call of the other lane, which does not call back: 3. The
     // interpreter refuses the recursive call `g([2.5, 1], 1)`.
     refused(

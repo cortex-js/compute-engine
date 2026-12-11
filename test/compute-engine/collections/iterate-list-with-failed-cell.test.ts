@@ -824,10 +824,12 @@ describe('A SUBSTITUTION OF A LIST WITH A FAILED CELL KEEPS THE NODE BOUND', () 
     expect(evaluate(['Pipe', ['List', 1, 2], ['Map', INC, '_']])).toBe('[2,3]');
   });
 
-  test('an operand that is not a collection value still rebuilds raw', () => {
-    // A failed coordinate keeps a `Tuple` frozen.
+  test('an operand that is not a collection value gives the boxed node', () => {
+    // A failed coordinate keeps a `Tuple` frozen. The node is canonical, as
+    // the same tree boxed with the `Tuple` is (CE-1212).
     const tuple = ['Tuple', 1, ['Divide', 1, { str: 'a' }]];
     const result = box(['Map', INC, 'z']).subs({ z: box(tuple) });
-    expect(result.isCanonical).toBe(false);
+    expect(result.isCanonical).toBe(true);
+    expect(result.isSame(box(['Map', INC, tuple]))).toBe(true);
   });
 });

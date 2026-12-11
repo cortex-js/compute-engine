@@ -4215,7 +4215,19 @@ export class BoxedFunction
     // value that canonicalization accepts, so it does not force a raw
     // rebuild: `Map(f, z)` with `z` replaced by `[1, err, 3]` stays a bound
     // `Map` that can be iterated, as `Map(f, [1, err, 3])` is.
-    if (!ops.every((x) => x.isValid || !isInvalidNonCollection(x)))
+    //
+    // A canonical rebuild is made canonical also when an operand is
+    // invalid, as boxing the same tree makes it: the node is then bound to
+    // its handler, and a selecting operator still gives the value of the
+    // branch that it selects. (The order of the operands of an `Add` or a
+    // `Multiply` with an invalid operand can differ from the boxed tree;
+    // the value is the same.) `If(n < 0, 1, ⌊√n⌋)` with `n` replaced by
+    // `-1` evaluates to `1`; a raw rebuild stayed unevaluated, because the
+    // `canonical` getter leaves an invalid raw tree as it is.
+    if (
+      form !== 'canonical' &&
+      !ops.every((x) => x.isValid || !isInvalidNonCollection(x))
+    )
       return this.engine.function(this._operator, ops, { form: 'raw' });
 
     // Nothing in this subtree matched the substitution (every operand came

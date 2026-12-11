@@ -19,6 +19,13 @@
 
 ### Resolved Issues
 
+- **A conditional now gives the value of its branch after a substitution
+  that makes the other branch an error.** With `n` declared `integer`,
+  `If(n < 0, 1, Floor(Sqrt(n))).subs({n: -1}).evaluate()` stayed
+  unevaluated, and now gives `1`, as the same expression written with `-1`
+  does. A substitution that makes an operand invalid now gives a canonical
+  expression, as boxing the tree with the values does, with the same value.
+
 - **An Epsil function that a later program defines again can now have
   another result type.** After `function g(x: integer) -> integer { x }`, a
   later program `function g(x: integer) -> string { "a" }` gave an
