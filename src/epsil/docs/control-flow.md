@@ -1387,7 +1387,9 @@ these rules. `epsil check` reports each one with its own code:
   is not seen: a call, by its name, of a loop variable, a parameter or a
   variable whose type is not known is inferred `pure`, whatever function it
   holds. So `function run(fs) { parallel for f in fs { f() } }` is
-  accepted. Annotate the parameter with the effects that it admits
+  accepted. A method call on a parameter whose type is not known, such as
+  `c.matches(ink, 0.02)` in `c => …`, is inferred `pure` too. Annotate the
+  parameter with the effects that it admits
   (`function run(fs: list<() any -> any>) { … }`) to have the loop refused.
   A call of a function that an expression gives in the body (`fs[i]()`)
   has the effects `any`, so

@@ -2586,7 +2586,8 @@ function walkBody(
     localLiterals,
     selfName,
     depth,
-    expanding
+    expanding,
+    body
   );
   // Parameters seed the confinement frontier: a parameter is bound on every
   // static path at entry, and a write to it is call-local (see "Parameters
@@ -2797,8 +2798,13 @@ class Walker {
     private selfName: string | undefined,
     private depth: number,
     /** See the parameter of the same name on {@link walkLiteral}. */
-    private expanding: Set<string>
+    private expanding: Set<string>,
+    /** The body of the literal. */
+    private body: Expression
   ) {}
+
+  /** The cache of {@link Walker.reboundInBody}. */
+  private rebound: ReadonlySet<string> | undefined;
 
   /**
    * Function nodes already visited, with the context they were visited under.
@@ -3598,13 +3604,37 @@ class Walker {
    * known literal (`valueSignatureOf`). An inferred type is not a contract:
    * the type of `[gs[1], us[1]]` with `us: unknown` is the type of `gs[1]`
    * only, and so is the type inferred for a name that holds that list.
-   * Ruling (c) does not apply: the callee is not a parameter.
+   * Ruling (c) does not apply to these callees: they are not parameters.
+   *
+   * A member call on an unannotated parameter `p` of the literal
+   * (`Apply(Field(p, "name"), …)`, `c => c.matches(ink, 0.02)`) keeps ruling
+   * (c): the walk knows no more of the function that `p` gives than of `p`
+   * itself, and a call of `p` is optimistically pure. The `Field` must be
+   * the library operator of a canonical node, and no node of the body may
+   * bind the name `p` again (`reboundInBody()`): otherwise the receiver is
+   * not known to be the parameter. Unlike a call of `p`, no application
+   * recovers the effects of the method: the operand of `h({m: () =>
+   * print(1)})` is not a function whose latent effects are projected.
    *
    * A node that is not canonical (the body that the `parallel for` check
    * boxes raw) has the type `unknown`, so its call is unresolved too.
    */
   private applyComputed(callee: Expression, ctx: WalkContext): void {
     this.visit(callee, ctx);
+    if (
+      isFunction(callee, 'Field') &&
+      callee.isCanonical &&
+      isLibraryOperator(callee, 'Field') &&
+      isSymbol(callee.op1)
+    ) {
+      const receiver = callee.op1.symbol;
+      if (
+        this.params.has(receiver) &&
+        this.params.get(receiver) === null &&
+        !this.reboundInBody().has(receiver)
+      )
+        return;
+    }
     const root = indexReadRoot(callee);
     const stated =
       root !== undefined && this.hasDeclaredType(root)
@@ -3616,6 +3646,38 @@ class Walker {
     }
     this.state.effects = 'any';
     this.state.unresolvedHead = true;
+  }
+
+  /** The names that a node of the body binds again (`reboundNames()`: a
+   * `let` of a block, the variable of a loop; and every symbol of the
+   * target of a `Declare`, a destructuring one included), outside the
+   * nested `Function` literals, which have walks of their own. Computed on
+   * the first use. */
+  private reboundInBody(): ReadonlySet<string> {
+    if (this.rebound !== undefined) return this.rebound;
+    const names = new Set<string>();
+    const seen = new Set<Expression>();
+    const scan = (node: Expression): void => {
+      if (seen.has(node)) return;
+      seen.add(node);
+      if (isDictionary(node)) {
+        for (const value of node.values) scan(value);
+        return;
+      }
+      if (!isFunction(node) || node.operator === 'Function') return;
+      for (const name of reboundNames(node)) names.add(name);
+      // A destructuring target (`let (c, d) = pair`) binds each of its
+      // leaves, at any depth: every symbol of the target counts.
+      if (
+        (node.operator === 'Declare' || node.operator === 'DefineFunction') &&
+        node.ops[0] !== undefined
+      )
+        for (const name of node.ops[0].symbols) names.add(name);
+      for (const op of node.ops) scan(op);
+    };
+    scan(this.body);
+    this.rebound = names;
+    return names;
   }
 
   /** Whether the type of the name `name` is declared: an annotated

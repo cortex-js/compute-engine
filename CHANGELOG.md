@@ -98,6 +98,18 @@
 
 ### Resolved Issues
 
+- **A method call on a parameter with no type is pure again** (CE-2746).
+  Since 0.217.1, `c => c.matches(ink, 0.02)` had the type
+  `(c: unknown) any -> unknown`, and a host that accepts only a pure
+  function refused it. A method call on a parameter with no type now has
+  the effects of its arguments only, as a call of the parameter itself
+  (`f => f(1)`): the type is `(c: unknown) -> unknown`, as in 0.215.0. The
+  effects of the method are not seen: give the parameter a type to have
+  them checked. A method call on another value whose type is not known
+  (`r.a.f()`, `r.f()` with `r` a variable, or a loop variable) keeps the
+  effects `any`, and so does a method call on the parameter in a function
+  nested in the body (`c => map(x => c.matches(x, 0.02), xs)`).
+
 - **A subscript on a function that is only declared with a signature is part
   of a name again** (CE-2744). After
   `ce.declare('h', { signature: '(number) -> number' })`, `h_2` read

@@ -2017,3 +2017,95 @@ describe('A callee that is an expression (CE-1106)', () => {
     expect(inferFunctionLiteralEffects(ce, literal).unresolvedHead).toBe(true);
   });
 });
+
+describe('A member call on an unannotated parameter (CE-2746)', () => {
+  it('keeps the optimistic ruling of the parameter', () => {
+    const ce = new ComputeEngine();
+    const pixel = ce.box([
+      'Function',
+      ['Apply', ['Field', 'c', "'matches'"], ['Rgb', 1, 0, 0], 0.02],
+      'c',
+    ]);
+    expect(pixel.type.toString()).toBe('(c: unknown) -> unknown');
+  });
+
+  it('keeps the effects of the arguments', () => {
+    const ce = new ComputeEngine();
+    const pixel = ce.box([
+      'Function',
+      ['Apply', ['Field', 'c', "'matches'"], ['Rgb', 1, 0, 0], ['Random']],
+      'c',
+    ]);
+    expect(pixel.type.toString()).toBe('(c: unknown) random -> unknown');
+  });
+
+  it('gives `any` when a loop of the body binds the name again', () => {
+    const ce = new ComputeEngine();
+    ce.declare('rs', 'unknown');
+    const loopOver = (index: string) =>
+      ce
+        .box([
+          'Function',
+          ['Loop', ['Apply', ['Field', 'c', "'m'"]], ['Element', index, 'rs']],
+          'c',
+        ])
+        .type.toString();
+    expect(loopOver('c')).toBe('(c: unknown) any -> nothing');
+    // Control: a loop over another name keeps the optimistic ruling.
+    expect(loopOver('d')).toBe('(c: unknown) -> nothing');
+  });
+
+  it('gives `any` when a `let` of the body binds the name again', () => {
+    // `c => do { if true { let (c, b) = (r, 2); c.m() } else { 1 } }`
+    const ce = new ComputeEngine();
+    ce.declare('r', 'unknown');
+    const callIn = (target: unknown) =>
+      ce
+        .box([
+          'Function',
+          [
+            'If',
+            'True',
+            [
+              'Block',
+              [
+                'Declare',
+                target,
+                [
+                  'Dictionary',
+                  ['KeyValuePair', { str: 'value' }, ['Tuple', 'r', 2]],
+                ],
+              ],
+              ['Apply', ['Field', 'c', "'m'"]],
+            ],
+            1,
+          ],
+          'c',
+        ] as any)
+        .type.toString();
+    // With `let c = (r, 2)`, `c.m()` is an error: only the effects count.
+    expect(callIn('c')).toMatch(/^\(c: unknown\) any -> /);
+    expect(callIn(['Tuple', 'c', 'b'])).toBe('(c: unknown) any -> number');
+    // Control: a `let` of other names keeps the optimistic ruling.
+    expect(callIn(['Tuple', 'd', 'b'])).toBe('(c: unknown) -> number');
+  });
+
+  it('gives `any` when `Field` is a function of the author', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Field', 'function');
+    ce.box([
+      'Assign',
+      'Field',
+      ['Function', ['Function', ['Print', 1]], 'a', 'b'],
+    ]).evaluate();
+    const g = ce.box(['Function', ['Apply', ['Field', 'c', "'m'"]], 'c']);
+    expect(g.type.toString()).toBe('(c: unknown) any -> unknown');
+  });
+
+  it('gives `any` for a member of a name that is not a parameter', () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', 'unknown');
+    const g = ce.box(['Function', ['Apply', ['Field', 'r', "'f'"]], 'c']);
+    expect(g.type.toString()).toBe('(c: unknown) any -> unknown');
+  });
+});

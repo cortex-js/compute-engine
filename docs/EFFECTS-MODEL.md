@@ -1630,7 +1630,21 @@ surface):
   (`function h() { let f = fs[1]; f() }`). An inferred type is not a
   contract: with `us: unknown`, the type of `[gs[1], us[1]]` is the type
   of `gs[1]` alone, and so is the type inferred for a name that holds that
-  list. Ruling (c) does not apply: the callee is not a parameter. The `parallel for` check boxes its body raw, so an index
+  list. Ruling (c) does not apply: the callee is not a parameter. One
+  computed callee keeps ruling (c) (CE-2746): a member of an unannotated
+  parameter of the literal, `Apply(Field(p, "name"), …)`
+  (`c => c.matches(ink, 0.02)`), contributes nothing but its operands, as
+  a call of `p` does. It applies only to the library `Field` of a
+  canonical node, and only when no node of the body binds `p` again (a
+  `let`, a destructuring `let` included, the variable of a loop); otherwise
+  the callee is `{any}`. A write to `p` (`p = r`) is not a binding and is
+  not seen, as for a call of `p`. It applies in the body of the literal of `p` only:
+  in a nested literal (`c => map(x => c.m(x), xs)`), `p` is not a parameter
+  of the literal that the walk reads, and the call is `{any}`. Unlike a
+  call of `p`, no application recovers the effects: with
+  `h = c => c.m()`, `h({m: () => print(1)})` is inferred pure too, because
+  the operand is not a function whose latent effects the application
+  projects. Annotate `p` to close it. The `parallel for` check boxes its body raw, so an index
   read in the body has the type `unknown` and is `{any}`; the check types
   a loop variable from the type of its list, so
   `parallel for g in gs { g() }` gives `g` the element type.

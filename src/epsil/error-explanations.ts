@@ -314,7 +314,7 @@ Read the value after the loop. To use a value of the list from before the loop, 
 
 Move the effect out of the loop: collect the values with a parallel comprehension, then print them after it. A random draw is accepted: inside \`WithRandomSeed\`, each pass draws from its own frame, so the values do not depend on the order of the passes.
 
-A call, by its name, of a loop variable, a parameter or a variable whose type is not known is inferred \`pure\`: in \`function run(fs) { parallel for f in fs { f() } }\`, a \`print\` in a function of \`fs\` is not seen. Annotate the parameter with the effects that it admits (\`fs: list<() any -> any>\`) to have such a loop checked. A call in the body of a function that an expression gives, such as \`fs[i]()\`, has the effects \`any\`: loop over the functions instead (\`parallel for f in fs { f() }\`).`,
+A call, by its name, of a loop variable, a parameter or a variable whose type is not known is inferred \`pure\`: in \`function run(fs) { parallel for f in fs { f() } }\`, a \`print\` in a function of \`fs\` is not seen. A method call on a parameter whose type is not known, such as \`c.matches(ink, 0.02)\` in \`c => …\`, is inferred \`pure\` too. Annotate the parameter with the effects that it admits (\`fs: list<() any -> any>\`) to have such a loop checked. A call in the body of a function that an expression gives, such as \`fs[i]()\`, has the effects \`any\`: loop over the functions instead (\`parallel for f in fs { f() }\`).`,
 
   'parallel-exit': `A \`break\`, \`continue\` or \`return\` in the body of a parallel loop would leave the loop, or skip the rest of a pass, in an order that depends on how the passes run. A parallel loop always runs every pass.
 
