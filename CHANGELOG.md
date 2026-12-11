@@ -22,6 +22,13 @@
   opened a new formula. The formula now ends at its closing `$`, as in the
   Epsil parser.
 
+- **An oscillating integral to infinity whose first zero is close to the
+  lower bound gets an accurate value.** `\int_1^\infty \frac{\sin(t-1.5)}{t}dt`
+  was a Monte Carlo estimate such as `0.515 ± 0.058`, outside its error bar,
+  and is now `0.3807491891587 ± 0.0000000000055`. The same applies to
+  `NIntegrate(t ↦ cos(√2·t)/t, 1, ∞)`, which is now `−Ci(√2)` to about 12
+  digits.
+
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes

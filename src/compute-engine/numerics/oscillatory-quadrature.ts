@@ -213,7 +213,7 @@ function lobeIntegral(
 
   for (let k = 0; k < MAX_LOBES; k++) {
     checkDeadline(deadline);
-    const z = nextSignChange(f, cur, prevWidth, maxWidth, deadline);
+    const z = nextSignChange(f, cur, prevWidth, maxWidth, k === 1, deadline);
     if (z === null) {
       if (lobes.length < 3) return null; // not (reliably) oscillatory
       break;
@@ -370,7 +370,10 @@ function lobeIntegral(
 /**
  * Find the next point > `x` at which `f` changes sign. `hint` is the previous
  * lobe width (used to size the scan); on the first lobe it is bootstrapped.
- * `maxWidth` is the width of the widest lobe so far.
+ * `maxWidth` is the width of the widest lobe so far. `afterFirst` is true
+ * when the previous lobe is the first one, from the lower bound of the
+ * integral, which is in general not a zero of `f`: the width of that lobe
+ * is only a part of a lobe width.
  * Returns the zero (bisected), or `null` if none is found within budget.
  */
 function nextSignChange(
@@ -378,6 +381,7 @@ function nextSignChange(
   x: number,
   hint: number | undefined,
   maxWidth: number,
+  afterFirst: boolean,
   deadline: number | DeadlineFrame | undefined
 ): number | null {
   // Scan in small steps relative to the local oscillation scale. Lobes can
@@ -389,6 +393,14 @@ function nextSignChange(
   let h =
     hint !== undefined ? hint / 16 : Math.max(1e-3, Math.abs(x) * 1e-3, 0.01);
   const maxScan = hint !== undefined ? Math.max(hint, maxWidth) * 6 : Infinity;
+  // After the first lobe, the scan does not stop at `maxScan`: it continues
+  // with a step that grows as in the scan for the first zero, for at most
+  // `MAX_GROWTH_STEPS` steps. The first lobe can be a small part of a lobe:
+  // the first zero of `sin(t − 1.5)/t` from 1 is 1.5, the next one is
+  // `1.5 + π`, and a scan of 6 widths of `[1, 1.5]` did not find it, so the
+  // integral was estimated by Monte Carlo, with a value outside its error.
+  let growthSteps = 0;
+  const MAX_GROWTH_STEPS = 256;
 
   let px = x;
   let pf = f(px);
@@ -414,7 +426,11 @@ function nextSignChange(
     px = nx;
     pf = nf;
     scanned += h;
-    if (scanned > maxScan) return null;
+    if (scanned > maxScan) {
+      if (!afterFirst || growthSteps >= MAX_GROWTH_STEPS) return null;
+      growthSteps += 1;
+      h *= 1.25;
+    }
     if (hint === undefined) h *= 1.25; // bootstrap: grow until first crossing
   }
   return null;
@@ -1176,10 +1192,9 @@ export function integrateTrigProduct(
     } else {
       // The lobes of the frequency start at the first zero `z ≥ b` of
       // `A·cos ωt + B·sin ωt = R·cos(ωt − ψ)`, and its integral from `b` to
-      // `z` is found by the adaptive Gauss–Kronrod quadrature. From `b`, the
-      // first lobe can be short, and `integrateSemiInfiniteOscillatory`
-      // finds no zero after it when the next lobe is more than 6 times
-      // wider: `∫₁^∞ sin(t − 1.5)/t dt` is `null`.
+      // `z` is found by the adaptive Gauss–Kronrod quadrature. From `z`, each
+      // lobe of `integrateSemiInfiniteOscillatory` is a full lobe, and its
+      // scan for each zero is sized from the width of a full lobe.
       const term = (t: number) =>
         (A * Math.cos(omega * t) + B * Math.sin(omega * t)) * envelope(t);
       const half = Math.PI / omega;
