@@ -1271,7 +1271,30 @@ with a design document first.
 - **CE-2178.2** Types and protocols (`export type` is `unsupported-export`
   today), namespace imports (`geometry::area`) and dynamic import. Types and
   protocols are engine-wide today; their export needs the identity owned by a
-  program of CE-2188, which ships with it.
+  program of CE-2188, which ships with it. Starts when CE-2188 is on main.
+  What CE-2188 leaves to this item:
+  - A contained run (`containWrites`, `contained-writes.ts`,
+    `assertRegistryWriteContained`) refuses every declaration of a type, a
+    protocol or a conformance, so a file module cannot declare a private
+    type even with rule M2 lifted. Allow a declaration whose scope is the
+    run's scope or under it, and apply R4 to a conformance. A scoped
+    declaration still writes engine-wide bookkeeping (the chain of a name in
+    `_typeRegistry` and `_protocolRegistry`, `SERIALS` and `KEY_INDEX` of
+    `scoped-registry.ts`, the `member -> protocol records` index, the
+    value-kind registry, the per-scope dispatchers), which no other scope
+    resolves through. This changes the documented contract of a contained
+    run (`docs/SCOPING-MODEL.md`), and needs tests of an asynchronous
+    contained run interleaved with other work, and of the rollback of a
+    failed run (`rollbackTypeHalf` and the registry rollback point must
+    restore `SERIALS` and the chain).
+  - T2: `bindRecordView(scope, record)` and `unbindRecordView(scope, name)`
+    in `scoped-registry.ts`, next to `recordOfScope`, for `ce.bindImport()`
+    of a type or a protocol. The view makes the record resolve in `scope`
+    with no new record and no new key, so that values made by the exporter
+    keep their type (C3); `recordsOfName` and `lookupRecord` see it; it is
+    not a declaration of `scope` for R2, but a later declaration of the name
+    in `scope` is a conflict, as for an import view; the rollback point
+    captures it.
 
 ## Performance
 
