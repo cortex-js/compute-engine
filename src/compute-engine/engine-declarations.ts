@@ -3931,14 +3931,20 @@ function assignNamedValue(
         // cannot meet: after `h := (a: integer) ↦ 1`, the re-assign
         // `h := (a: integer) ↦ "s"` stored `Typed("s", 'integer')`, so `h(0)`
         // was typed `integer`, and the `Typed` evaluate handler refuses the
-        // value `"s"` there. A new literal that states a return type is still
+        // value `"s"` there. A new literal that states a return type is
         // checked against the recorded result (a different stated type is an
-        // error), and a signature declared on the name keeps its result as a
-        // contract.
+        // error), unless the caller replaces the whole definition
+        // (`contract`, an Epsil `function` statement of a later program):
+        // then the stated result replaces the recorded one too. After
+        // `function g(x: integer) -> integer { x }`, a later
+        // `function g(x: integer) -> string { "a" }` installs
+        // `(x: integer) -> string`. A signature declared on the name keeps
+        // its result as a contract.
         const resultIsRecord =
           def.operator._derivedSignature &&
-          functionLiteralReturnType(literal) === undefined &&
-          functionLiteralDeclaredSignature(literal) === undefined &&
+          (contract !== undefined ||
+            (functionLiteralReturnType(literal) === undefined &&
+              functionLiteralDeclaredSignature(literal) === undefined)) &&
           !declaredType.isPolymorphic &&
           typeof declaredType.type === 'object' &&
           declaredType.type.kind === 'signature';

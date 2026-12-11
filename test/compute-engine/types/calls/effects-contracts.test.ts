@@ -1588,14 +1588,17 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
 
   it('a REJECTED redefinition leaves the installed contract untouched', () => {
     // The provenance is rebuilt from the incoming statement, but only once the
-    // install SUCCEEDS. A redefinition that `ce.assign` refuses (a different
-    // result type) must leave the surviving definition exactly as it was, or
-    // the contract check reads a `pure` definition that claims to declare
-    // nothing. A redefinition that states `random`, or states no effects and
-    // draws a random number, is accepted: the incoming statement is the whole
-    // truth about its own effects (replacement semantics, test above), so it
-    // is not refused by the contract it replaces.
-    for (const rejected of ['function h(x: integer) -> string { x }']) {
+    // install SUCCEEDS. A redefinition that `ce.assign` refuses (a `pure`
+    // statement whose body draws a random number) must leave the surviving
+    // definition exactly as it was, or the contract check reads a `pure`
+    // definition that claims to declare nothing. A redefinition that states
+    // `random`, or states no effects and draws a random number, is accepted:
+    // the incoming statement is the whole truth about its own effects
+    // (replacement semantics, test above), so it is not refused by the
+    // contract it replaces. So is one with another result type (next test).
+    for (const rejected of [
+      'function h(x: integer) pure -> integer { x + Random() }',
+    ]) {
       const ce = new ComputeEngine();
       executeEpsil(ce, 'function h(x: integer) pure -> integer { x }');
       expect(String(executeEpsil(ce, rejected).value)).toMatch(/^Error\(/);
@@ -1604,6 +1607,49 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
       expect(def.effectsDeclared).toBe(true);
       expect(def.signature.toString()).toBe('(x: integer) pure -> integer');
     }
+  });
+
+  it('an Epsil REDEFINITION replaces the result type (CE-310)', () => {
+    // The whole contract is replaced, the result type included, also a
+    // stated one. A function that used the old result type is checked again
+    // when it is next evaluated.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function g(x: integer) pure -> integer { x }');
+    executeEpsil(ce, 'function k(x: integer) -> integer { g(x) + 1 }');
+    const redefined = executeEpsil(
+      ce,
+      'function g(x: integer) -> string { "a" }'
+    );
+    expect(redefined.diagnostics).toEqual([]);
+    expect(String(redefined.value)).toBe('"Nothing"');
+    expect(String(executeEpsil(ce, 'Type(g)').value)).toBe(
+      'TypeFrom("(x: integer) -> string")'
+    );
+    expect(String(executeEpsil(ce, 'g(3)').value)).toBe('"a"');
+    expect(String(executeEpsil(ce, 'k(3)').value)).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+  });
+
+  it('a re-assignment that states another result type is still refused', () => {
+    // Only a statement that replaces the whole definition replaces a stated
+    // result: an `Assign` of a literal with another stated result is checked
+    // against the result in force.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function g(x: integer) -> integer { x }');
+    const assigned = ce
+      .box([
+        'Assign',
+        'g',
+        [
+          'Function',
+          ['Typed', ['Block', { str: 'a' }], { str: 'string' }],
+          ['Typed', 'x', { str: 'integer' }],
+        ],
+      ] as never)
+      .evaluate();
+    expect(assigned.operator).toBe('Error');
+    expect(ce.symbol('g').type.toString()).toBe('(x: integer) -> integer');
   });
 
   it('a contract installed over a RESOLVED head is checked again when the head changes', () => {

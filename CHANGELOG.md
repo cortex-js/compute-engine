@@ -19,6 +19,14 @@
 
 ### Resolved Issues
 
+- **An Epsil function that a later program defines again can now have
+  another result type.** After `function g(x: integer) -> integer { x }`, a
+  later program `function g(x: integer) -> string { "a" }` gave an
+  `incompatible-type` error and kept the old definition. It now replaces
+  the definition, its result type included, as it already replaced its
+  effects: `g(3)` is `"a"`. A function that uses the result of `g` as an
+  integer gives an `incompatible-type` error when it runs.
+
 - **A step budget now stops a long exact sum or product.** Inside
   `ce.withStepBudget({ steps: 20000 }, …)`,
   `\prod_{k=1}^{10000} (1+\frac{1}{k^2})` counted about 30 steps and ran
