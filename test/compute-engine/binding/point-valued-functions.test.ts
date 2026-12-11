@@ -75,14 +75,16 @@ describe('value and type of a call', () => {
     expect(x.evaluate().toString()).toBe('[(1, 10),(2, 20)]');
   });
 
-  test('a point argument gives a pair of points, as the `Tuple` did', () => {
-    // A `PointList` with no list component is the plain tuple of its
-    // components.
+  test('a point argument is bound whole, and `t^2` of a point is an error', () => {
+    // No function maps over a tuple: the parameter `t` holds the point
+    // `(1, 2)`, and `t^2` is an `incompatible-type` error. The type of the
+    // call is read from a body whose parameter type is inferred, so the
+    // refusal is decided at evaluation.
     const x = ce.box(['f', ['Tuple', 1, 2]]);
-    expect(x.type.toString()).toBe(
-      'tuple<tuple<integer, integer>, tuple<number, number>>'
-    );
-    expect(x.evaluate().toString()).toBe('((1, 2), (1, 4))');
+    expect(x.type.toString()).toBe('any');
+    const v = x.evaluate();
+    expect(v.operator).toBe('Error');
+    expect(v.op1.op1.string).toBe('incompatible-type');
   });
 
   test('`Q((1, 2))` is a pair of points', () => {

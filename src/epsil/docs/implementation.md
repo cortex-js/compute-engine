@@ -804,8 +804,9 @@ call at the right side of `|>` with no `_`, an argument expects the type of
 the parameter it binds once the piped value fills its slot: in
 `1..10 |> filter(▮)` the predicate, in `[1, 2] |> map(▮)` the mapping
 function. An argument of a function that maps over a list (`abs`, `*`, a function of the
-source) admits a list of the expected type too, and a tuple may fit there,
-since the call maps over its elements (`sin((1, 2))`). A `let` or a `const` with a
+source) admits a list of the expected type too, and a tuple may fit there:
+the point arithmetic takes one (`2 * (1, 2)`), though no function maps over
+a tuple (`sin((1, 2))` is an error). A `let` or a `const` with a
 literal value has the type of the value: `const n = 5` is an `integer`,
 `let x = 5` a `number`.
 

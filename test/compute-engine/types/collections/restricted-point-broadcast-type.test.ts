@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
+import type { Expression } from '../../../../src/compute-engine';
 
 const ce = new ComputeEngine();
 
@@ -31,6 +32,13 @@ afterEach(() => ce.popScope());
  * the point of `NaN` coordinates, not `Missing` (`docs/ERROR-MODEL.md`,
  * "`Missing` is a result only", rule 2), so a broadcast over it gives a
  * point of `NaN` coordinates.
+ *
+ * A tuple is a point: no function maps over its components, so `Sin` and
+ * `Power` of a point, a restricted point or a list of points are an
+ * `incompatible-type` error (`docs/plans/2026-12-10-tuple-is-a-point.md`).
+ * The cases below that name `Sin`, `Power` or `Sqrt` pin that refusal; the
+ * operators that act on a point as a whole (`Negate`, sums, scalar factors)
+ * keep the point and the absence.
  */
 
 const P = String.raw`\operatorname{PointList}(0,1)`;
@@ -39,6 +47,23 @@ const QC = String.raw`\operatorname{PointList}(2,3)\left\{0<t\right\}`;
 const Q = String.raw`\operatorname{PointList}(2,3)`;
 const LC = String.raw`[1,2,3]\left\{0<t\right\}`;
 const WHICH = String.raw`\begin{cases}(1,2) & t>0\\ (3,4) & t<-5\end{cases}`;
+
+/** The code of the error that `v` is, or `undefined` when `v` is not one. */
+function errorCode(v: Expression): string | undefined {
+  return v.operator === 'Error' ? v.op1.op1?.string : undefined;
+}
+
+/** True when every leaf cell of the (nested) list `v` is an
+ * `incompatible-type` error: a function that does not map over a point gives
+ * an error in each cell. */
+function isListOfRefusals(v: Expression): boolean {
+  if (v.operator !== 'List' || v.nops === 0) return false;
+  return v.ops!.every((cell) =>
+    cell.operator === 'List'
+      ? isListOfRefusals(cell)
+      : errorCode(cell) === 'incompatible-type'
+  );
+}
 
 /** The static type, and the value when `t` is 1 (present) and -1 (absent). */
 function probe(latex: string): {
@@ -59,13 +84,6 @@ function probe(latex: string): {
 describe('a broadcast over a restricted point keeps the point and the absence', () => {
   test.each([
     // [label, latex, type, present value]
-    [
-      'Sin',
-      String.raw`\sin(${PC})`,
-      'tuple<number, number>',
-      '(0, sin(1))',
-    ],
-    ['Power', `(${PC})^2`, 'tuple<number, number>', '(0, 1)'],
     ['Negate', `-${PC}`, 'tuple<integer, integer>', '(0, -1)'],
     // `t` has no declared type, so the type is read before `t` has a value,
     // and `t` can be any number: the components are `number`.
@@ -81,12 +99,7 @@ describe('a broadcast over a restricted point keeps the point and the absence', 
       'tuple<number, number>',
       '(0, 1)',
     ],
-    [
-      'a point addend',
-      `${PC}+${Q}`,
-      'tuple<integer, integer>',
-      '(2, 4)',
-    ],
+    ['a point addend', `${PC}+${Q}`, 'tuple<integer, integer>', '(2, 4)'],
   ])('%s', (_label, latex, type, present) => {
     const r = probe(latex);
     expect(r.type).toBe(type);
@@ -97,11 +110,25 @@ describe('a broadcast over a restricted point keeps the point and the absence', 
     expect(r.absent).toBe('(NaN, NaN)');
   });
 
-  test('the unrestricted point is unchanged', () => {
-    expect(ce.parse(String.raw`\sin(${P})`).type.toString()).toBe(
-      'tuple<number, number>'
-    );
-    expect(ce.parse(`(${P})^2`).type.toString()).toBe('tuple<number, number>');
+  // The point is restricted by `If(c, P)`, whose type is only inferred, so
+  // the expression stays valid and its value is the error, whether the
+  // restriction holds or not.
+  test.each([
+    ['Sin', String.raw`\sin(${PC})`],
+    ['Power', `(${PC})^2`],
+  ])(
+    '%s of a restricted point is refused: no function maps over a point',
+    (_label, latex) => {
+      const r = probe(latex);
+      expect(r.type).toBe('error');
+      expect(r.present).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+      expect(r.absent).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    }
+  );
+
+  test('the unrestricted point is unchanged, and Sin and Power refuse it', () => {
+    expect(ce.parse(String.raw`\sin(${P})`).type.toString()).toBe('error');
+    expect(ce.parse(`(${P})^2`).type.toString()).toBe('error');
     expect(ce.parse(`-${P}`).type.toString()).toBe('tuple<integer, integer>');
   });
 
@@ -149,25 +176,28 @@ describe('a broadcast over a restricted list keeps the list and the absence', ()
 });
 
 describe('a broadcast over a default-less Which with point arms', () => {
-  test('Sin keeps the point and the absence', () => {
+  test('Sin is refused: no function maps over a point', () => {
+    // The point arms are visible, so the canonical form is refused.
     const r = probe(String.raw`\sin(${WHICH})`);
-    expect(r.type).toBe('missing | tuple<number, number>');
-    expect(r.present).toBe('(sin(1), sin(2))');
-    expect(r.absent).toBe('"Missing"');
+    expect(r.type).toBe('error');
+    expect(r.present).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    expect(r.absent).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
   });
 
-  test('Power keeps the point and the absence', () => {
+  test('Power gives an error for a point and keeps the absence', () => {
     const r = probe(`(${WHICH})^2`);
-    expect(r.type).toBe('missing | tuple<number, number>');
-    expect(r.present).toBe('(1, 4)');
+    expect(r.type).toBe('missing | number');
+    expect(r.present).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
     expect(r.absent).toBe('"Missing"');
   });
 
-  test('with a default arm, the point is never absent', () => {
+  test('with a default arm, Sin is refused for each arm', () => {
     const r = probe(
       String.raw`\sin(\begin{cases}(1,2) & t>0\\ (3,4) & \text{otherwise}\end{cases})`
     );
-    expect(r.type).toBe('tuple<number, number>');
+    expect(r.type).toBe('error');
+    expect(r.present).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    expect(r.absent).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
   });
 });
 
@@ -214,15 +244,16 @@ describe('a list that holds a restricted point or masked points', () => {
   // `NaN` (`docs/ERROR-MODEL.md`, the section on `Missing` in a numeric
   // slot).
   const PJ = ['If', ['Less', 0, 't'], ['PointList', 0, 1]];
-  const PTS = ['If', ['Greater', ['List', 1, 2], 1], ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]];
+  const PTS = [
+    'If',
+    ['Greater', ['List', 1, 2], 1],
+    ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+  ];
   const NUMS = ['If', ['Greater', ['List', 1, 2, 3], 2], ['List', 10, 20, 30]];
   // A list of points masked by a list of conditions: a position that is not
   // selected is a point whose coordinates are `NaN` (selection rule of
   // 2026-11-02; it was `Missing`), so the cells are points of numbers.
   const MASKED_POINTS = 'list<tuple<number, number>>';
-  // The type of a list literal of two such points: the literal states its
-  // length.
-  const POINT_PAIR = 'list<(missing | tuple<number, number>)^2>';
   // A sum, a difference, a negation or a product by an integer of points
   // with integer coordinates: a coordinate is an integer, or `NaN` when an
   // operand is absent.
@@ -231,11 +262,6 @@ describe('a list that holds a restricted point or masked points', () => {
   const INTEGER_POINT_PAIR = 'list<(missing | tuple<integer, integer>)^2>';
   const MATRIX_OF_INTEGER_POINTS =
     'matrix<(missing | tuple<integer, integer>)^(2x2)>';
-  // The type of a 2×2 matrix of such points. A literal of rank 2 whose cells
-  // are `missing | tuple<…>` was typed as a list of rank 1,
-  // `list<missing | tuple<…>>`, which claimed that its elements are the
-  // points, where they are the rows.
-  const MATRIX_OF_POINTS = 'matrix<(missing | tuple<number, number>)^(2x2)>';
 
   /** The value when `t` is `t`, by `evaluate()` or by `N()`. A present value
    * (`t > 0`) must match the static type. The static type of a restriction has
@@ -267,13 +293,6 @@ describe('a list that holds a restricted point or masked points', () => {
       'list<tuple<number, number>>',
     ],
     [
-      'Sin of a list holding a restricted point',
-      ['Sin', ['List', PJ, ['Tuple', 2, 3]]],
-      '[(0, sin(1)),(sin(2), sin(3))]',
-      '[(NaN, NaN),(sin(2), sin(3))]',
-      'list<tuple<number, number>^2>',
-    ],
-    [
       'a scalar times a list holding a restricted point',
       ['Multiply', 2, ['List', PJ, ['Tuple', 2, 3]]],
       '[(0, 2),(4, 6)]',
@@ -288,13 +307,6 @@ describe('a list that holds a restricted point or masked points', () => {
       'list<tuple<integer, integer>>',
     ],
     [
-      'Sin of masked points',
-      ['Sin', PTS],
-      '[(NaN, NaN),(sin(3), sin(4))]',
-      '[(NaN, NaN),(sin(3), sin(4))]',
-      MASKED_POINTS,
-    ],
-    [
       'a scalar times masked points',
       ['Multiply', 2, PTS],
       '[(NaN, NaN),(6, 8)]',
@@ -307,6 +319,24 @@ describe('a list that holds a restricted point or masked points', () => {
     expect(at(json, -1)).toBe(absent);
     // `N()` marks the same cells.
     expect(missingCount(at(json, -1, true))).toBe(missingCount(absent));
+  });
+
+  test('Sin of a list holding a restricted point gives an error in each cell', () => {
+    // The point type of the cells is only inferred, so the expression stays
+    // valid and each cell of its value is the error.
+    const json = ['Sin', ['List', PJ, ['Tuple', 2, 3]]];
+    for (const t of [1, -1]) {
+      const ce = new ComputeEngine();
+      ce.assign('t', t);
+      expect(isListOfRefusals(ce.box(json).evaluate())).toBe(true);
+    }
+  });
+
+  test('Sin of masked points is refused: no function maps over a point', () => {
+    const e = new ComputeEngine().box(['Sin', PTS]);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+    expect(errorCode(e.evaluate())).toBe('incompatible-type');
   });
 
   test('a MATRIX of points: an absent point cell is Missing at any depth', () => {
@@ -378,9 +408,9 @@ describe('a list that holds a restricted point or masked points', () => {
     const L = String.raw`[${PC}, (2,3)]`;
     // The parsed restriction `If(c, P)` has no `missing` arm, so the cells
     // of the static type do not show the absent point.
+    // `Sin` does not map over a point: each cell is the error.
     const sin = ce.parse(String.raw`\sin(${L})`);
-    expect(sin.type.toString()).toBe('list<tuple<number, number>^2>');
-    expect(sin.evaluate().toString()).toBe('[(NaN, NaN),(sin(2), sin(3))]');
+    expect(isListOfRefusals(sin.evaluate())).toBe(true);
     const scaled = ce.parse(String.raw`2\cdot${L}`);
     expect(scaled.type.toString()).toBe('list<tuple<integer, integer>^2>');
     expect(scaled.evaluate().toString()).toBe('[(NaN, NaN),(4, 6)]');
@@ -395,13 +425,14 @@ describe('a list that holds a restricted point or masked points', () => {
     const ce = new ComputeEngine();
     ce.assign('t', -1);
     expect(
-      ce.parse(String.raw`2\cdot[${PC}, (2,3)]`).evaluate().toString()
+      ce
+        .parse(String.raw`2\cdot[${PC}, (2,3)]`)
+        .evaluate()
+        .toString()
     ).toBe('[(NaN, NaN),(4, 6)]');
     const json = ['Divide', ce.parse(L).json, ['List', 1, 'x']];
     ce.assign('x', NaN);
-    expect(ce.box(json).evaluate().toString()).toBe(
-      '[(NaN, NaN),(NaN, NaN)]'
-    );
+    expect(ce.box(json).evaluate().toString()).toBe('[(NaN, NaN),(NaN, NaN)]');
     const ce2 = new ComputeEngine();
     ce2.assign('t', 1);
     ce2.assign('x', NaN);
@@ -440,7 +471,10 @@ describe('a list that holds a restricted point or masked points', () => {
     // A scalar condition selects the row whole: the quotient is the absent
     // list (selection rule of 2026-11-02; it was `["Missing","Missing"]`).
     expect(
-      ce.box(['Divide', row, ['List', 1, 2]]).evaluate().toString()
+      ce
+        .box(['Divide', row, ['List', 1, 2]])
+        .evaluate()
+        .toString()
     ).toBe('"Missing"');
     expect(calls).toBe(1);
   });
@@ -468,37 +502,25 @@ describe('a list that holds a restricted point or masked points', () => {
     const ROW = ['List', 'Missing', ['Tuple', 3, 4]];
     const restricted = (s: string) => s.replace('"Missing"', '(NaN, NaN)');
     const MATRIX = ['List', ROW, ['List', ['Tuple', 1, 4], ['Tuple', 9, 16]]];
+    // `Sin` and `Sqrt` do not map over a point: they are tested below as
+    // refusals. `Negate` acts on a point as a whole and keeps the absence.
     const cases: [string, string, string][] = [
-      ['Sin', '["Missing",(sin(3), sin(4))]', '\\sin'],
       ['Negate', '["Missing",(-3, -4)]', '-'],
-      ['Sqrt', '["Missing",(sqrt(3), 2)]', '\\sqrt'],
     ];
     const MATRIX_ROW2: Record<string, string> = {
-      Sin: '[(sin(1), sin(4)),(sin(9), sin(16))]',
       Negate: '[(-1, -4),(-9, -16)]',
-      Sqrt: '[(1, 2),(3, 4)]',
     };
     // The types of a symbol whose value holds a point of `NaN` coordinates
     // in place of the restricted point.
     const RESTRICTED_TYPES: Record<string, [string, string]> = {
-      Sin: [
-        'list<tuple<number, number>^2>',
-        'matrix<tuple<number, number>^(2x2)>',
-      ],
       Negate: [
         'list<(tuple<integer, integer> | tuple<nan, nan>)^2>',
         'matrix<(tuple<integer, integer> | tuple<nan, nan>)^(2x2)>',
       ],
-      Sqrt: [
-        'list<tuple<number, number>^2>',
-        'matrix<tuple<number, number>^(2x2)>',
-      ],
     };
-    // `Negate` keeps integer coordinates; `Sin` and `Sqrt` give numbers.
+    // `Negate` keeps integer coordinates.
     const TYPES: Record<string, [string, string]> = {
-      Sin: [POINT_PAIR, MATRIX_OF_POINTS],
       Negate: [INTEGER_POINT_PAIR, MATRIX_OF_INTEGER_POINTS],
-      Sqrt: [POINT_PAIR, MATRIX_OF_POINTS],
     };
 
     test.each(cases)('%s, box route, rank 1', async (op, expected) => {
@@ -565,35 +587,56 @@ describe('a list that holds a restricted point or masked points', () => {
       ce.assign('t', -1);
       // The parsed restriction `If(c, P)` has no `missing` arm, so the
       // static type of a literal list that holds one has none either.
-      const pair = 'list<tuple<number, number>^2>';
-      for (const [src, want, type] of [
-        [
-          String.raw`\sin([(1,2)\{0<t\}, (3,4)])`,
-          restricted(cases[0][1]),
-          pair,
-        ],
-        [
-          String.raw`-[(1,2)\{0<t\}, (3,4)]`,
-          restricted(cases[1][1]),
-          'list<tuple<integer, integer>^2>',
-        ],
-        [
-          String.raw`\sqrt{[(1,2)\{0<t\}, (3,4)]}`,
-          restricted(cases[2][1]),
-          pair,
-        ],
-        [
-          String.raw`\sin([[(1,2)\{0<t\}, (3,4)], [(1,4), (9,16)]])`,
-          `[${restricted(cases[0][1])},${MATRIX_ROW2.Sin}]`,
-          'matrix<tuple<number, number>^(2x2)>',
-        ],
-      ]) {
-        const e = ce.parse(src);
-        expect(e.type.toString()).toBe(type);
-        expect(e.evaluate().toString()).toBe(want);
-        expect(e.N().toString()).toContain('(NaN, NaN)');
-      }
+      const e = ce.parse(String.raw`-[(1,2)\{0<t\}, (3,4)]`);
+      expect(e.type.toString()).toBe('list<tuple<integer, integer>^2>');
+      expect(e.evaluate().toString()).toBe(restricted(cases[0][1]));
+      expect(e.N().toString()).toContain('(NaN, NaN)');
     });
+
+    test.each([
+      ['Sin', String.raw`\sin(L)`, String.raw`\sin(M)`],
+      ['Sqrt', String.raw`\sqrt{L}`, String.raw`\sqrt{M}`],
+    ])(
+      '%s does not map over a point: each cell of the list is an error',
+      (_op, onL, onM) => {
+        const engine = new ComputeEngine();
+        engine.assign('t', -1);
+        engine.assign(
+          'L',
+          engine.parse(String.raw`[(1,2)\{0<t\}, (3,4)]`).evaluate()
+        );
+        engine.assign(
+          'M',
+          engine
+            .parse(String.raw`[[(1,2)\{0<t\}, (3,4)], [(1,4), (9,16)]]`)
+            .evaluate()
+        );
+        for (const src of [onL, onM]) {
+          const e = engine.parse(src);
+          expect(isListOfRefusals(e.evaluate())).toBe(true);
+          expect(isListOfRefusals(e.N())).toBe(true);
+        }
+        // The literal list.
+        const lit = engine.parse(
+          String.raw`${onL.replace('L', '[(1,2)\{0<t\}, (3,4)]')}`
+        );
+        expect(isListOfRefusals(lit.evaluate())).toBe(true);
+      }
+    );
+
+    test.each(['Sin', 'Sqrt'])(
+      '%s of a list with an absent point cell is refused: no function maps over a point',
+      async (op) => {
+        for (const row of [ROW, MATRIX]) {
+          const e = ce.box([op, row]);
+          expect(e.isValid).toBe(false);
+          expect(e.type.toString()).toBe('error');
+          expect(errorCode(e.evaluate())).toBe('incompatible-type');
+          expect(errorCode(e.N())).toBe('incompatible-type');
+          expect(errorCode(await e.evaluateAsync())).toBe('incompatible-type');
+        }
+      }
+    );
 
     test('a numeric list keeps Missing in the absent cell', () => {
       // `Sin(Missing)` is `Missing`.

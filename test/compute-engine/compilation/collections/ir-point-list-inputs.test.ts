@@ -242,7 +242,6 @@ const VALUES: [label: string, json: Json][] = [
   ['a sum of two lists of points', ['Add', 'P', ['Multiply', 2, 'P']]],
   ['a negated list of points', ['Negate', 'P3']],
   ['a list of points divided by a scalar', ['Divide', 'P', 'x']],
-  ['Sin of a list of points', ['Sin', 'P']],
   ['a list of points scaled by its norms', ['Multiply', 'P', ['Abs', 'P']]],
   ['a list of points divided by a list of numbers of its length', ['Divide', ['Subtract', 'M', 'P'], ['Add', 1, ['Power', ['PointX', 'P'], 2]]]],
   // CE-1561: a list of numbers and a list of points of two run-time
@@ -309,6 +308,12 @@ describe('IR profile, batch G14: inputs that are lists of points', () => {
 
   test.each(VALUES)('%s: JavaScript against the interpreter', (_, json) => {
     check(json, POINTS);
+  });
+
+  test('Sin of a list of points is refused: no function maps over a point', () => {
+    expect(() => js(['Sin', 'P'])).toThrow(
+      /a sub-expression of the static type error/
+    );
   });
 
   test('the value is an array of arrays, read in place', () => {

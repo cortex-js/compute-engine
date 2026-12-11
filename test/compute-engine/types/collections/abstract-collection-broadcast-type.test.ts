@@ -312,7 +312,8 @@ describe('ABSTRACT COLLECTION: ONLY THE ELEMENT-WISE SLOTS ARE RETYPED', () => {
     // `integer` when it sees a collection in the second slot, and `string`
     // when it does not. Only the first operand is typed as its element when
     // the handler is called again for the cell. The call maps over the
-    // abstract collection `P`, so its value is a list or a tuple.
+    // abstract collection `P`, as `Sin(P)` does, and is typed as `Sin(P)`
+    // is: `broadcastable<…>` of the cell type.
     ce.declare('P', 'collection<number>');
     ce.declare('S', 'collection<number>');
     ce.declare('h', {
@@ -328,7 +329,7 @@ describe('ABSTRACT COLLECTION: ONLY THE ELEMENT-WISE SLOTS ARE RETYPED', () => {
         engine.number(1),
     } as any);
     expect(ce.box(['h', 'P', 'S']).type.toString()).toBe(
-      'list<integer> | tuple'
+      'broadcastable<integer>'
     );
   });
 });

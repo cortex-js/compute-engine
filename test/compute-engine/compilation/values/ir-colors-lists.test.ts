@@ -380,7 +380,7 @@ describe('IR profile, batch G24: a colour constructor of a list (JavaScript)', (
 
   test('a tuple operand declines', () => {
     expect(failure(() => js(['Hsv', ['Tuple', 1, 2], 0, 0.5]))).toMatch(
-      /`Hsv` of a tuple/
+      /a sub-expression of the static type error/
     );
     // A conversion of a tuple of colours: an `incompatible-type` error of
     // the interpreter.

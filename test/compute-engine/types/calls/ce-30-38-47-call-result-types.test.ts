@@ -190,7 +190,7 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
 
 describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
   const cases: Array<[string, unknown, unknown, string, string]> = [
-    // A body that computes the tuple component by component.
+    // A body that scales the tuple (point arithmetic).
     [
       '2x',
       ['Multiply', 2, 'x'],
@@ -198,19 +198,20 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       'tuple<integer, integer>',
       '(2, 4)',
     ],
+    // No function maps over a tuple: a body that applies one is an error.
     [
       'sin(x)',
       ['Sin', 'x'],
       ['Tuple', 1, 2],
-      'tuple<number, number>',
-      '(sin(1), sin(2))',
+      'error',
+      'Error(ErrorCode("incompatible-type", "complex | quantity", "tuple<integer, integer>"), (1, 2))',
     ],
     [
       'x^2',
       ['Power', 'x', 2],
       ['Tuple', 1, 2],
-      'tuple<number, number>',
-      '(1, 4)',
+      'error',
+      'Error(ErrorCode("incompatible-type", "complex | infinity", "tuple<integer, integer>"), (1, 2))',
     ],
     [
       'x/2 + x',
@@ -223,8 +224,8 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       'sqrt(x)',
       ['Sqrt', 'x'],
       ['Tuple', 1, -4],
-      'tuple<number, number>',
-      '(1, 2i)',
+      'error',
+      'Error(ErrorCode("incompatible-type", "complex | infinity", "tuple<integer, integer>"), (1, -4))',
     ],
     [
       'x/0',

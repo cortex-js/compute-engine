@@ -86,8 +86,8 @@ export function callbackMapsOperatorWide(fn: Expression): boolean {
 
 /**
  * Whether no value of `t` is a tuple: `t` is provably disjoint from every
- * tuple. A `broadcastable<T>` parameter maps a tuple argument component by
- * component only when `T` cannot hold one (section 2b of
+ * tuple. A `broadcastable<T>` parameter refuses a tuple argument when `T`
+ * cannot hold one, since no function maps over a tuple (section 2b of
  * `docs/plans/2026-11-28-parameter-binding-model.md`): a list of points at
  * `broadcastable<tuple<number, number>>` maps one point per call.
  */
@@ -100,9 +100,9 @@ export function cannotHoldATuple(t: Type): boolean {
  * Whether every parameter of the signature `sigType` (argument, optional
  * and variadic) is declared `broadcastable<T>` with a `T` that can hold
  * neither a list nor a tuple (`cannotHoldAList`, `cannotHoldATuple`): such
- * a signature maps every position to the cells, and every tuple component
- * by component, which is what the operator-wide map of a `broadcastable`
- * definition does. `false` for a signature with no parameter.
+ * a signature maps every position to the cells and refuses a tuple, which
+ * is what the operator-wide map of a `broadcastable` definition does.
+ * `false` for a signature with no parameter.
  */
 export function signatureMapsEveryPositionToCells(sigType: Type): boolean {
   if (typeof sigType === 'string' || sigType.kind !== 'signature') return false;

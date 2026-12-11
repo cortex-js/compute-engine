@@ -12,6 +12,8 @@ import {
   typeIsProvablyNonNumericCollection,
   pointArity,
   acceptsAbsentOrNaNValueAt,
+  isTupleOrTupleUnionShapedType,
+  collectionCellsAreTuples,
 } from '../collection-utils.js';
 
 import {
@@ -72,6 +74,8 @@ import {
   functionResult,
 } from '../../common/type/utils.js';
 import { kindTypeNames } from './value-kinds.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { isRelationalOperator } from '../latex-syntax/utils.js';
 import {
   admitsThroughCarrier,
   groupOneCallbackType,
@@ -351,6 +355,109 @@ export function numericOperandTypeRefused(
 }
 
 /**
+ * Whether the operand `op` at the position `idx` is a tuple whose type was
+ * inferred from a value (`p := (1, 2)`) at a threadable parameter. Its type
+ * can change with the next assignment, so the call is decided when it is
+ * evaluated, where a tuple at a parameter that does not admit one is refused
+ * (`evaluatedTupleRefusal` and `wholeBoundRefusal`, `boxed-function.ts`); a
+ * literal or a declared tuple is refused at boxing (`isBareTupleOperand`).
+ * The caller defers the operand (`deferredIdx`), so the final inference
+ * pass does not write a scalar type on the symbol.
+ */
+function inferredTupleDeferred(
+  op: Expression,
+  threadable: Parameters<typeof isThreadableAt>[0],
+  idx: number
+): boolean {
+  return (
+    isThreadableAt(threadable, idx) &&
+    isTupleOrTupleUnionShapedType(op.type.type) &&
+    !isBareTupleOperand(op)
+  );
+}
+
+/**
+ * Whether an operand that is a tuple makes an application of `operator` an
+ * `incompatible-type` error: a tuple is one value at every parameter, and no
+ * head maps over its components
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`). The evaluation refuses a
+ * tuple at a parameter of a head that maps its operands when the parameter
+ * does not admit a tuple (`evaluatedTupleRefusal`, `boxed-function.ts`), and
+ * the canonical form refuses one that a literal or a declared type shows.
+ * This answers the same for the static type, so an operand whose tuple type
+ * was inferred (`p := (1, 2)`, `Sin(p)`) is typed `error` as its value is.
+ *
+ * Not refused: the point arithmetic (the `'tuples'` exemption), the
+ * relational operators, which compare a point whole, a parameter that
+ * admits a tuple (`Abs`, `Hypot`, the color operators, a parameter typed
+ * `value`), and a function whose signature was inferred, which binds a
+ * tuple whole (`(x ↦ 2x)((1, 2))` is `(2, 4)`). An operand is a tuple when
+ * every arm of its type is one (`isTupleOrTupleUnionShapedType`).
+ */
+export function tupleOperandRefused(
+  operator: string,
+  def: BoxedOperatorDefinition,
+  operandTypesOf: () => ReadonlyArray<Type>
+): boolean {
+  if (def.inferredSignature === true) return false;
+  // A head that does not map every operand maps only at its positions
+  // declared `broadcastable<T>` (`(broadcastable<T>, value) -> T`), and
+  // the evaluation refuses a tuple there (`wholeBoundRefusal`,
+  // `boxed-function.ts`).
+  const mapsEvery = def._mapsEveryOperand === true;
+  if (!mapsEvery && !hasBroadcastableParameter(def.signature.type))
+    return false;
+  if (def.broadcastExemptions.includes('tuples')) return false;
+  if (isRelationalOperator(operator)) return false;
+  // The operand types are read only past the tests of the definition.
+  const operandTypes = operandTypesOf();
+  // An operand typed `never` makes the application `never`, as in
+  // `setOperandRefused`.
+  if (operandTypes.some((t) => t === 'never')) return false;
+  if (!operandTypes.some((t) => isTupleOrTupleUnionShapedType(t))) return false;
+  // A type variable is read as its bound (`T where T: number`).
+  const sig = readTypeVariablesAsBounds(def.signature.type);
+  if (typeof sig === 'string' || sig.kind !== 'signature') return false;
+  const args = sig.args ?? [];
+  const optArgs = sig.optArgs ?? [];
+  return operandTypes.some((t, i) => {
+    if (!isTupleOrTupleUnionShapedType(t)) return false;
+    const param =
+      i < args.length
+        ? args[i].type
+        : i < args.length + optArgs.length
+          ? optArgs[i - args.length].type
+          : sig.variadicArg?.type;
+    return (
+      param !== undefined &&
+      (mapsEvery ||
+        (typeof param === 'object' && param.kind === 'broadcastable')) &&
+      !typesOverlap(elementOfBroadcastable(param), 'tuple')
+    );
+  });
+}
+
+/** The answers of {@link hasBroadcastableParameter}, per signature type: a
+ * definition holds its signature for its lifetime, so the walk runs once per
+ * declaration, not at each type derivation. */
+const HAS_BROADCASTABLE_PARAMETER = new WeakMap<object, boolean>();
+
+/** Whether the signature `sig` has a parameter declared `broadcastable<T>`. */
+export function hasBroadcastableParameter(sig: Type): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const cached = HAS_BROADCASTABLE_PARAMETER.get(sig);
+  if (cached !== undefined) return cached;
+  const isBroadcastable = (a: { type: Type }) =>
+    typeof a.type === 'object' && a.type.kind === 'broadcastable';
+  const answer =
+    (sig.args ?? []).some(isBroadcastable) ||
+    (sig.optArgs ?? []).some(isBroadcastable) ||
+    (sig.variadicArg !== undefined && isBroadcastable(sig.variadicArg));
+  HAS_BROADCASTABLE_PARAMETER.set(sig, answer);
+  return answer;
+}
+
+/**
  * True when an application of the operator `def` to operands of the types
  * `operandTypes` always evaluates to an `incompatible-type` error because an
  * operand is a set. The type of such an application is `error`, as its
@@ -461,18 +568,21 @@ function withoutKindCells(t: Type, kinds: KindTypeNames): Type {
  * parameter's carrier is admitted here and fails per cell at evaluation.
  * `Sin(zs)` with `zs: list<+oo | -oo>` boxes as valid where the scalar
  * `Sin(+oo)` is refused, and evaluates to `[Error(incompatible-type)]` once
- * `zs` holds `[+oo]`; a tuple of strings passes too, because tuples thread
- * as points and are skipped on purpose. Comparing the element carrier
- * against the parameter would have to re-apply the scalar path's admission
- * rules — the exceptional-point policy (`nanPolicyAt`), ranged parameters,
- * the tuple lift — on the element side, a change to the admission contract
+ * `zs` holds `[+oo]`. A collection whose cells are tuples is refused
+ * below, at a parameter that does not admit a tuple: no function maps over
+ * a tuple. Comparing the element carrier against the parameter would have
+ * to re-apply the scalar path's admission rules — the exceptional-point
+ * policy (`nanPolicyAt`), ranged parameters — on the element side, a change to the admission contract
  * that no consumer has asked for while the evaluation-time failure is loud.
  */
 function validateThreadableOperand(
   ce: ComputeEngine,
   op: Expression,
   param: Type,
-  displayParam?: Type
+  displayParam: Type | undefined,
+  refusesTupleCells: boolean,
+  def: BoxedOperatorDefinition | undefined,
+  index: number
 ): Expression {
   // The non-absent cells decide: `list<string | missing>` is refused like
   // `list<string>`. Missing cells themselves are owned by the operator's
@@ -492,7 +602,81 @@ function validateThreadableOperand(
     )
   )
     return ce.typeError(displayParam ?? param, op.type, op);
+  // A collection whose cells are tuples gives a tuple to the function in
+  // every cell, and a tuple is not mapped over: the call is refused when the
+  // parameter does not admit a tuple (`Sin([(1, 2), (3, 4)])`), unless the
+  // head takes points itself (`refusesTupleCells` is false for the point
+  // arithmetic) or the type of the operand was inferred from a value, which
+  // the evaluation decides cell by cell (`isBareTupleOperand`).
+  if (
+    refusesTupleCells &&
+    collectionCellsAreTuples(op.type.type) &&
+    !typesOverlap(readParameterAsBound(def, param, index), 'tuple') &&
+    !holdsInferredType(op)
+  )
+    return ce.typeError(
+      tupleRefusalType(def, param, displayParam, index),
+      op.type,
+      op
+    );
   return op;
+}
+
+/** The expected type that the refusal of a tuple cell at `param` names:
+ * the declared parameter, or for a polytype signature the bound that the
+ * cell is checked against (`readParameterAsBound`). */
+function tupleRefusalType(
+  def: BoxedOperatorDefinition | undefined,
+  param: Type,
+  displayParam: Type | undefined,
+  index: number
+): Type {
+  const sig = def?.signature.type;
+  return typeof sig === 'object' &&
+    sig.kind === 'signature' &&
+    (sig.typeParams?.length ?? 0) > 0
+    ? readParameterAsBound(def, param, index)
+    : (displayParam ?? param);
+}
+
+/** The element type that a tuple cell is checked against at the parameter
+ * `param`, the operand at `index`, of the operator `def`. For a polytype
+ * signature (`T where T: number`), the parameter is already instantiated
+ * with the operand types, which can name the tuple itself, so the declared
+ * parameter at `index` is read with its type variables as their bounds:
+ * `Remainder([(5, 7)], 2)` is checked against `number`. */
+export function readParameterAsBound(
+  def: BoxedOperatorDefinition | undefined,
+  param: Type,
+  index: number
+): Type {
+  const sig = def?.signature.type;
+  if (
+    typeof sig !== 'object' ||
+    sig.kind !== 'signature' ||
+    sig.typeParams === undefined ||
+    sig.typeParams.length === 0
+  )
+    return elementOfBroadcastable(param);
+  const g = readTypeVariablesAsBounds(sig);
+  if (typeof g !== 'object' || g.kind !== 'signature')
+    return elementOfBroadcastable(param);
+  const args = g.args ?? [];
+  const optArgs = g.optArgs ?? [];
+  const declared =
+    index < args.length
+      ? args[index].type
+      : index < args.length + optArgs.length
+        ? optArgs[index - args.length].type
+        : g.variadicArg?.type;
+  return declared === undefined
+    ? elementOfBroadcastable(param)
+    : elementOfBroadcastable(declared);
+}
+
+/** The element type `T` of `broadcastable<T>`, or `t` itself. */
+function elementOfBroadcastable(t: Type): Type {
+  return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
 }
 
 /**
@@ -509,10 +693,20 @@ function checkThreadableOperand(
   op: Expression,
   param: Type,
   displayParam: Type | undefined,
-  internals: ValidateArgumentsInternals | undefined
+  internals: ValidateArgumentsInternals | undefined,
+  index: number
 ): Expression {
   if (internals?.checkNumericCollections)
-    return validateThreadableOperand(ce, op, param, displayParam);
+    return validateThreadableOperand(
+      ce,
+      op,
+      param,
+      displayParam,
+      internals.operatorDefinition?.broadcastExemptions.includes('tuples') !==
+        true,
+      internals.operatorDefinition,
+      index
+    );
   // At a parameter declared `broadcastable<T>`, each element must be a `T`
   // (section 2b of `docs/plans/2026-11-28-parameter-binding-model.md`): the
   // operand is compared with `T`. Compared with `broadcastable<T>`, which
@@ -521,6 +715,25 @@ function checkThreadableOperand(
     typeof param === 'object' && param.kind === 'broadcastable'
       ? param.elements
       : param;
+  // A collection of tuples at a library operator that maps its operands
+  // gives a tuple to each cell, and no function maps over a tuple
+  // (`Remainder([(5, 7)], 2)`), as `validateThreadableOperand` refuses it
+  // for a numeric operator.
+  const def = internals?.operatorDefinition;
+  if (
+    !internals?.userFunction &&
+    def?._mapsEveryOperand === true &&
+    !def.broadcastExemptions.includes('tuples') &&
+    !isRelationalOperator(internals?.operatorName) &&
+    collectionCellsAreTuples(op.type.type) &&
+    !typesOverlap(readParameterAsBound(def, param, index), 'tuple') &&
+    !holdsInferredType(op)
+  )
+    return ce.typeError(
+      tupleRefusalType(def, param, displayParam, index),
+      op.type,
+      op
+    );
   if (
     internals?.userFunction &&
     liftedOperandCannotFit(op, elementParam, internals.calleeHasNoBody === true)
@@ -606,6 +819,31 @@ function heldElementsCannotFit(op: Expression, param: Type): boolean {
       return false;
   }
   return !empty;
+}
+
+/** True when the canonical operand `x` is a bare tuple that the canonical
+ * form refuses where a tuple is not admitted: a valid call of the library
+ * `Tuple`, or an expression whose type is a tuple and depends on no
+ * inferred type. A type inferred from a value (`p := (1, 2)`) can change
+ * with the next assignment, so an operand whose type depends on one is
+ * refused when the call is evaluated. A transparent alias of a tuple type
+ * and a union whose every arm is a tuple are tuple types: every value of
+ * such a type is a tuple (`isTupleOrTupleUnionShapedType()`). */
+export function isBareTupleOperand(x: Expression): boolean {
+  if (!x.isValid) return false;
+  if (isLibraryOperator(x, 'Tuple')) return true;
+  if (!isTupleOrTupleUnionShapedType(x.type.type)) return false;
+  return !holdsInferredType(x);
+}
+
+/** True when `expr` is, or has as an operand at any depth, a symbol whose
+ * type was inferred (`hasInferredType()`) or a call whose operator signature
+ * was inferred. */
+export function holdsInferredType(expr: Expression): boolean {
+  if (isSymbol(expr)) return hasInferredType(expr);
+  if (!isFunction(expr)) return false;
+  if (expr.operatorDefinition?.inferredSignature === true) return true;
+  return expr.ops.some(holdsInferredType);
 }
 
 /**
@@ -1815,6 +2053,16 @@ export function checkNumericArgs(
             }
           : undefined;
 
+  // The point arithmetic: the operators that take a point (a tuple) as an
+  // operand (`Add`, `Subtract`, `Multiply`, `Divide`, `Negate`). Every other
+  // operator here refuses one.
+  const admitsPoints =
+    typeof options === 'object' &&
+    (options.kindHook === 'add' ||
+      options.kindHook === 'multiply' ||
+      options.kindHook === 'negate' ||
+      options.kindHook === 'divide');
+
   // Ellipsis fold barrier: when a direct `ContinuationPlaceholder` operand is
   // present (a notational sum/product like `2 · 4 · … · 2n`), do not lift
   // nested associative operands — that would tear a coefficient out of its
@@ -1950,6 +2198,20 @@ export function checkNumericArgs(
       // either route refuses the same collection. Derived from the shared
       // `typeIsProvablyNonNumericCollection` predicate so this stays in
       // lockstep with the `Add`/`Multiply` type handlers.
+      isValid = false;
+      xs.push(ce.typeError('number', op.type, op));
+    } else if (
+      !admitsPoints &&
+      (isBareTupleOperand(op) ||
+        (collectionCellsAreTuples(op.type.type) && !holdsInferredType(op)))
+    ) {
+      // A tuple is one value, a point, and only the point arithmetic takes
+      // one here (`admitsPoints`): `Sqrt((1, 4))`, `(1, 2)^2` and
+      // `Ln((1, 2))` are refused, as `Sin((1, 2))` is by its signature
+      // (`docs/plans/2026-12-10-tuple-is-a-point.md`, rule 2), and so is a
+      // collection whose cells are tuples (`Sqrt([(1, 4)])`). An operand
+      // whose tuple type was inferred is refused when the call is evaluated
+      // (`isBareTupleOperand`).
       isValid = false;
       xs.push(ce.typeError('number', op.type, op));
     } else if (op.type.facts.containsMissing) {
@@ -2244,8 +2506,7 @@ function isNonNumericTupleType(t: Type): boolean {
  * `B = [10, 20, 30]`.
  *
  * The arithmetic evaluate handlers (`Add`, `Multiply`, `Divide`, `Negate`,
- * `Power`) and the component-wise tuple broadcast of `Power`, `Sqrt` and
- * `Root` (`tupleBroadcastCells`) call this on their EVALUATED operands, so
+ * `Power`) call this on their EVALUATED operands, so
  * the check happens at evaluation and the canonical form is unchanged.
  */
 export function listCoordinateTupleOperandError(
@@ -5869,6 +6130,11 @@ export function validateArguments(
       deferredIdx.add(result.length - 1);
       continue;
     }
+    if (inferredTupleDeferred(op, threadable, idx)) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
+      continue;
+    }
     if (
       isThreadableAt(threadable, idx) &&
       couldBeUnkeyedCollectionOperand(op)
@@ -5878,7 +6144,8 @@ export function validateArguments(
         op,
         param,
         displayParams[idx],
-        internals
+        internals,
+        idx
       );
       result.push(checked);
       if (!checked.isValid) isValid = false;
@@ -6266,13 +6533,20 @@ export function validateArguments(
       i += 1;
       continue;
     }
+    if (inferredTupleDeferred(op, threadable, i)) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
+      i += 1;
+      continue;
+    }
     if (isThreadableAt(threadable, i) && couldBeUnkeyedCollectionOperand(op)) {
       const checked = checkThreadableOperand(
         ce,
         op,
         param,
         displayOptParams[i - params.length],
-        internals
+        internals,
+        i
       );
       result.push(checked);
       if (!checked.isValid) isValid = false;
@@ -6561,6 +6835,11 @@ export function validateArguments(
         continue;
       }
       // The operand index is `i - 1` (already incremented at the loop top).
+      if (inferredTupleDeferred(op, threadable, i - 1)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
       if (
         isThreadableAt(threadable, i - 1) &&
         couldBeUnkeyedCollectionOperand(op)
@@ -6570,7 +6849,8 @@ export function validateArguments(
           op,
           varParam,
           displayVarParam,
-          internals
+          internals,
+          i - 1
         );
         result.push(checked);
         if (!checked.isValid) isValid = false;
@@ -6868,6 +7148,22 @@ export function validateArguments(
       if (
         f.kind === 'bound' &&
         nanPolicyAdmitsParam(ops[idx], idx, internals?.nanPolicyAt)
+      ) {
+        deferredIdx.add(idx);
+        continue;
+      }
+      // A tuple, or a collection of tuples, whose type was inferred from a
+      // value at a threadable parameter (`q := (1, 2)`, `H(q)` with
+      // `H: (broadcastable<T>) -> T where T: number`): as at a ground
+      // parameter (`inferredTupleDeferred`), the call is decided when it is
+      // evaluated, so a later assignment of a number to `q` gives a value.
+      if (
+        f.kind === 'bound' &&
+        ops[idx] !== undefined &&
+        isThreadableAt(threadable, idx) &&
+        holdsInferredType(ops[idx]) &&
+        (isTupleOrTupleUnionShapedType(ops[idx].type.type) ||
+          collectionCellsAreTuples(ops[idx].type.type))
       ) {
         deferredIdx.add(idx);
         continue;

@@ -186,8 +186,11 @@ export function operandSgn(d: OperandDescriptor): Sign | undefined {
  */
 export function broadcastOperandType(x: OperandDescriptor): Type {
   let t = x.type;
-  // A tuple is not a collection, but the broadcast maps over its components
-  // (item 4 of `docs/plans/2026-11-29-tuple-as-value.md`).
+  // A tuple is not a collection, and no function maps over it
+  // (`docs/plans/2026-12-10-tuple-is-a-point.md`): a call with a tuple at a
+  // parameter that does not admit one is typed `error` before this is read
+  // (`tupleOperandRefused`). The cells of a tuple are still read here, as
+  // the point arithmetic combines them.
   if (
     x.facts.collection !== true &&
     !factsOf(x.type).tupleShaped &&

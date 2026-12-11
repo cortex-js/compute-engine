@@ -2221,9 +2221,11 @@ describe('EPSIL COMPLETION: EXPECTED TYPES OF COMMON POSITIONS', () => {
         expect(codes(source.replace('▮', name))).toEqual(['incompatible-type']);
       }
     }
-    // A call maps over the elements of a tuple.
-    for (const program of ['2 * q', '-q', '2 ^ q', 'sin(q)'])
-      expect(run(program)).toBe('Tuple');
+    // The point arithmetic scales and negates a tuple; no function maps
+    // over one (`2 ^ q` and `sin(q)` are errors, which `maybe` allows).
+    for (const program of ['2 * q', '-q']) expect(run(program)).toBe('Tuple');
+    for (const program of ['2 ^ q', 'sin(q)'])
+      expect(run(program)).toBe('Error');
     expect(fit(at('sin(▮'), 'q')).toBe('maybe');
     // `2 - q` and `2 / q` are errors, which `maybe` allows.
     expect(run('2 - q')).toBe('Error');

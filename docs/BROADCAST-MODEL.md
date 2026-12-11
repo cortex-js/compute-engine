@@ -51,9 +51,10 @@ wrote**, not by the operand shapes:
      `g := (x: broadcastable<value>) ↦ Length(x)`,
      `g([[1, 2], [3, 4, 5]])` is `[2, 3]`). Each element must then be a
      `T`. Any other argument must be a `T` and is bound whole. A tuple is
-     mapped over its components when `T` cannot hold a tuple, and the
-     result is a tuple
-     (`g((1, 2))` is `(2, 4)` for `g := (u: broadcastable<real>) ↦ 2u`). A
+     one value, a point, and is never mapped over its components
+     (`docs/plans/2026-12-10-tuple-is-a-point.md`): it is bound whole and
+     must be a `T` (`g((1, 2))` is an `incompatible-type` error for
+     `g := (u: broadcastable<real>) ↦ 2u`). A
      list of points at `broadcastable<tuple<number, number>>` maps one point
      per call: with `h2 := (v: broadcastable<tuple<number, number>>) ↦
      v[1] + v[2]`, `h2([(1, 2), (3, 4)])` is `[3, 7]`. Inside the body the
@@ -162,23 +163,29 @@ Corollary rules for the strict regime:
   collection), every tuple operand is a LIFT: it is repeated whole in each
   cell, and its length is never compared with the length of a list. Each cell
   is then evaluated by the same operator, which treats the tuple as it does
-  beside scalars: it maps over its components, or applies its own meaning to
-  the point. `Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`,
-  `Power((1, 2), [3, 4, 5])` is `[(1, 8), (1, 16), (1, 32)]`,
-  `Mod((5, 7), [2, 3])` is `[(1, 1), (2, 1)]`, and
-  `Multiply((1, 2), [3, 4, 5])` is a list of three points. A comparison keeps
+  beside scalars: the point arithmetic applies its meaning to the point, and
+  any other function refuses it, since no function maps over a tuple.
+  `Multiply((1, 2), [3, 4, 5])` is a list of three points, and
+  `Power((1, 2), [3, 4])` and `Mod((5, 7), [2, 3])` are `incompatible-type`
+  errors. A comparison keeps
   the point whole in each cell (`Less((1, 2), [3, 4])` is
   `[(1, 2) < 3, (1, 2) < 4]`, each cell inert), and an operator whose
   parameter names `tuple` (`Abs`, `Hypot`) reads its norm
   (`Hypot((3, 4), [1, 2])` is `[√26, √29]`). The same holds for a user
   function or an operator with a handler at `broadcastable<T>` parameters.
   A list of points beside a deeper collection of numbers pairs each point
-  with a row, so `[(1, 2)]^[[1, 2]]` is `[[(1, 2), (1, 4)]]`. The rule is
-  `liftsTuples` (`collection-utils.ts`), which `zip` applies.
-- When no operand is a list and at least one is a **tuple**, the tuples
-  supply the cells: `Sin((1, 2))` is `(sin 1, sin 2)`, `Power((1, 2), (3, 4))` is
-  `(1, 16)`, and two tuples of different lengths are
-  `incompatible-dimensions` (`zipLengthMismatch`).
+  with a row, so `[(1, 2)] / [[1, 2]]` is `[[(1, 2), (1/2, 1)]]`. The rule
+  is `liftsTuples` (`collection-utils.ts`), which `zip` applies.
+- When no operand is a list, a **tuple** supplies no cells: no function
+  maps over a tuple. `Sin((1, 2))`, `Power((1, 2), 2)`, `Round((1.5, 2))`,
+  `Not((p, q))` and `Log(8, (2, 3))` are `incompatible-type` errors. Only
+  the point arithmetic (`−P`, `P + Q`, `P − Q`, `k·P`, `P/k`), an operator
+  whose parameter names `tuple` (`Abs`, `Hypot`, the colour operators,
+  `Norm`, `Dot`, `Distance`) and a parameter declared `tuple<…>` or
+  `broadcastable<tuple<…>>` take a tuple. The refusal is made when the
+  expression is created for a literal tuple or a declared tuple type, and
+  when it is evaluated for a tuple type that was inferred from a value
+  (the expression is then valid, and its value is the error).
 - A **broadcast operand is evaluated ONCE** (broadcasting is an operation on
   values): `L < Random()` draws once; a per-element draw is written
   explicitly as `Map(l ↦ l < Random(), L)`.
@@ -189,8 +196,8 @@ Corollary rules for the strict regime:
   that then zips those uses shortest-input semantics, so a late-resolving
   mismatch can still truncate; see ROADMAP "Broadcast semantics residue". The
   lazy `Map` repeats a tuple whole in each cell, as the eager broadcast does:
-  with `n` having no value, `Power((1, 2), Range(1, n))` is a `Map` that
-  gives `[(1, 2), (1, 4)]` for `n = 2`, the value of a new evaluation with
+  with `n` having no value, `Multiply((1, 2), Range(1, n))` is a `Map` that
+  gives `[(1, 2), (2, 4)]` for `n = 2`, the value of a new evaluation with
   `n = 2`.)
 - A lone **empty** operand broadcasts to the EMPTY LIST: `Not([])`, `Sin([])`,
   `-[]`, `|[]|`, `[] < 3`, `2·[]` and `[] + 1` all evaluate to `[]`, under
@@ -244,18 +251,16 @@ Corollary rules for the strict regime:
 
 - The single mismatch check: `broadcastLengthMismatch`, applied in
   `broadcastOverIndexedCollections`, in the `lazyBroadcastMap` funnel (both
-  `collection-utils.ts`), and at the `BoxedFunction` broadcast steps. A
-  declared `broadcastable<T>` map whose mapped operands can all be tuples
-  uses `zipLengthMismatch`, which compares the lengths of the tuples only
-  when no list is beside them.
+  `collection-utils.ts`), and at the `BoxedFunction` broadcast steps.
 - A tuple beside a list: `liftsTuples` (`collection-utils.ts`), read by `zip`
-  and by `zipLengthMismatch`. The static type of such an application is the
-  list of the tuples that one cell gives (`liftedTupleCell` in
-  `boxed-expression/broadcast-lift-type.ts` for a built-in operator,
-  `tuplesBesideListsType` in `boxed-function.ts` for a `broadcastable<T>`
-  parameter). Compiled code declines a tuple beside a list for the heads
-  that map over the components of a tuple (`TUPLE_RULES`,
-  `compilation/ir/lower.ts`).
+  and by `zipLengthMismatch`.
+- The refusal of a tuple: `tupleOperandRefused`, `checkNumericArgs` and
+  `validateThreadableOperand` (`boxed-expression/validate.ts`) when the
+  expression is created, `evaluatedTupleRefusal` (`boxed-function.ts`) when
+  it is evaluated. Compiled code reads a program the interpreter refuses as
+  the static type `error` and declines (`static-type-error`); the IR keeps
+  only the point arithmetic and the norm of a point (`TUPLE_RULES`,
+  `compilation/ir/lower-context.ts`).
   `strictLengths = true` is the default parameter; `PointList`
   (`library/collections.ts`) is the only opt-out.
 - Compiled lowering: an element-wise operation over lists is a loop that

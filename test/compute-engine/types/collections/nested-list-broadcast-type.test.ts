@@ -376,9 +376,10 @@ describe('THE DERIVE ROUTE OVER NESTED LISTS', () => {
 //
 // A head that maps over the components of a point (`Power`, `Mod`, …),
 // applied to a list of rows of points and a collection of numbers of the
-// same rank: each point is paired with one number, so each cell of the
-// result is a point. Before, these were typed with number cells
-// (`list<list<number>>`). The flat case was already right.
+// same rank: no function maps over a point, so the call is refused (`isValid`
+// is `false`, the static type is `error`, the value is an `incompatible-type`
+// error). `Remainder`, whose signature is a polytype (`T where T: number`),
+// is refused the same way.
 //
 describe('ROWS OF POINTS BESIDE NUMBERS OF THE SAME RANK', () => {
   const NQ = [
@@ -393,43 +394,46 @@ describe('ROWS OF POINTS BESIDE NUMBERS OF THE SAME RANK', () => {
     'Log',
     'Round',
     'Root',
-    'Remainder',
     'Arctan2',
+    'Remainder',
   ])
     for (const decl of ['matrix<integer^(2x2)>', 'list<list<integer>>'])
       CASES.push([op, decl]);
-  test.each(CASES)('%s with a %s', (op, decl) => {
-    ce.declare('Q', 'list<list<tuple<integer, integer>>>');
-    ce.declare('M', decl);
-    const staticType = ce.box([op, 'Q', 'M']).type;
-    expect(staticType.toString()).toMatch(/^list<list<tuple<.*>>>$/);
-    ce.assign('Q', ce.box(NQ as any));
-    ce.assign('M', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
-    const v = ce.box([op, 'Q', 'M']).evaluate();
-    expect(v.type.matches(staticType)).toBe(true);
-  });
+  test.each(CASES)(
+    '%s with a %s is refused: no function maps over a point',
+    (op, decl) => {
+      ce.declare('Q', 'list<list<tuple<integer, integer>>>');
+      ce.declare('M', decl);
+      const e = ce.box([op, 'Q', 'M']);
+      expect(e.isValid).toBe(false);
+      expect(e.type.toString()).toBe('error');
+      ce.assign('Q', ce.box(NQ as any));
+      ce.assign('M', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+      const v = ce.box([op, 'Q', 'M']).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.op1.op1?.string).toBe('incompatible-type');
+    }
+  );
 
-  test('the parse route of a power', () => {
+  test('the parse route of a power is refused', () => {
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', 'matrix<integer^(2x2)>');
     const e = ce.parse('Q^M');
-    expect(e.type.toString()).toBe('list<list<tuple<number, number>>>');
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
     ce.assign('Q', ce.box(NQ as any));
     ce.assign('M', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
     const v = ce.parse('Q^M').evaluate();
-    expect(v.toString()).toBe('[[(1, 2),(9, 16)],[(125, 216),(2401, 4096)]]');
-    expect(v.type.matches(e.type)).toBe(true);
+    expect(v.operator).toBe('Error');
+    expect(v.op1.op1?.string).toBe('incompatible-type');
   });
 });
 
 //
-// Operands of different ranks. Rows of points beside a list of numbers: each
-// row is paired with one number, so each cell of the result is a point. A
-// list of points beside a deeper collection of numbers: each point is paired
-// with a row of numbers and is repeated whole beside each number of the row,
-// so the cells are points at the rank of the deepest operand:
-// `Power([(1, 2), (3, 4)], [[1, 2], [3, 4]])` is
-// `[[(1, 2), (1, 4)], [(27, 64), (81, 256)]]`.
+// Operands of different ranks. `Divide` pairs each row of points with one
+// number of a list, so each cell of the result is a point. The heads that
+// would map over the components of a point (`Power`, `Mod`, `Root`,
+// `Arctan2`) are refused: no function maps over a point.
 //
 describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
   const NQ = [
@@ -440,34 +444,56 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
   const Q = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
   const M = ['List', ['List', 1, 2], ['List', 3, 4]];
   const CASES: [string, string, unknown, string, unknown, RegExp][] = [];
+  const REFUSED: [string, string, unknown, string, unknown][] = [];
   for (const op of ['Power', 'Mod', 'Root', 'Arctan2', 'Divide']) {
-    CASES.push([
-      op,
-      'list<list<tuple<integer, integer>>>',
-      NQ,
-      'list<integer>',
-      ['List', 2, 3],
-      /^list<list<tuple<.*>>>$/,
-    ]);
-    if (op !== 'Divide') {
+    if (op === 'Divide')
       CASES.push([
+        op,
+        'list<list<tuple<integer, integer>>>',
+        NQ,
+        'list<integer>',
+        ['List', 2, 3],
+        /^list<list<tuple<.*>>>$/,
+      ]);
+    else {
+      REFUSED.push([
+        op,
+        'list<list<tuple<integer, integer>>>',
+        NQ,
+        'list<integer>',
+        ['List', 2, 3],
+      ]);
+      REFUSED.push([
         op,
         'list<tuple<integer, integer>>',
         Q,
         'list<list<integer>>',
         M,
-        /^list<list<tuple<.*>>>$/,
       ]);
-      CASES.push([
+      REFUSED.push([
         op,
         'list<tuple<integer, integer>>',
         Q,
         'matrix<integer^(2x2)>',
         M,
-        /^list<list<tuple<.*>>>$/,
       ]);
     }
   }
+  test.each(REFUSED)(
+    '%s of a %s and a %s is refused: no function maps over a point',
+    (op, dq, vq, dm, vm) => {
+      ce.declare('Q', dq);
+      ce.declare('M', dm);
+      const e = ce.box([op, 'Q', 'M']);
+      expect(e.isValid).toBe(false);
+      expect(e.type.toString()).toBe('error');
+      ce.assign('Q', ce.box(vq as any));
+      ce.assign('M', ce.box(vm as any));
+      const v = ce.box([op, 'Q', 'M']).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.op1.op1?.string).toBe('incompatible-type');
+    }
+  );
   test.each(CASES)('%s of a %s and a %s', (op, dq, vq, dm, vm, type) => {
     ce.declare('Q', dq);
     ce.declare('M', dm);
@@ -481,9 +507,10 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
 });
 
 //
-// The collection of numbers can hold an absent cell. An absent number beside
-// a point makes the point absent (`(1, 2)^Missing` is `Missing`), so the cell
-// type has a `missing` arm.
+// The collection of numbers can hold an absent cell. `Divide` of a point by
+// an absent number makes the point absent, so the cell type has a `missing`
+// arm. The heads that would map over the components of a point (`Power`,
+// `Mod`, `Root`) are refused whatever the cells of the numbers are.
 //
 describe('POINTS BESIDE NUMBERS WITH AN ABSENT CELL', () => {
   const NQ = [
@@ -493,32 +520,50 @@ describe('POINTS BESIDE NUMBERS WITH AN ABSENT CELL', () => {
   ];
   const Q = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
   const CASES: [string, string, unknown, string, unknown, string][] = [];
+  const REFUSED: [string, string, unknown, string, unknown][] = [];
   for (const op of ['Power', 'Mod', 'Root', 'Divide']) {
-    CASES.push([
-      op,
-      'list<list<tuple<integer, integer>>>',
-      NQ,
-      'list<integer | missing>',
-      ['List', 2, 'Missing'],
-      op === 'Mod'
-        ? 'list<list<missing | tuple<nan | real, nan | real>>>'
-        : 'list<list<missing | tuple<number, number>>>',
-    ]);
-    CASES.push([
-      op,
-      'list<tuple<integer, integer>>',
-      Q,
-      'list<list<integer | missing>>',
-      ['List', ['List', 1, 'Missing'], ['List', 3, 4]],
-      // `M` is typed from its value, a 2×2 matrix whose cells can be
-      // absent, so the result gains a `missing` arm.
-      op === 'Divide'
-        ? 'matrix<(missing | tuple<infinity | nan | real, infinity | nan | real>)^(2x2)>'
-        : op === 'Mod'
-          ? 'list<list<missing | tuple<nan | real, nan | real>>>'
-          : 'list<list<missing | tuple<number, number>>>',
-    ]);
+    if (op !== 'Divide') {
+      REFUSED.push([
+        op,
+        'list<list<tuple<integer, integer>>>',
+        NQ,
+        'list<integer | missing>',
+        ['List', 2, 'Missing'],
+      ]);
+      REFUSED.push([
+        op,
+        'list<tuple<integer, integer>>',
+        Q,
+        'list<list<integer | missing>>',
+        ['List', ['List', 1, 'Missing'], ['List', 3, 4]],
+      ]);
+    } else
+      CASES.push([
+        op,
+        'list<tuple<integer, integer>>',
+        Q,
+        'list<list<integer | missing>>',
+        ['List', ['List', 1, 'Missing'], ['List', 3, 4]],
+        // `M` is typed from its value, a 2×2 matrix whose cells can be
+        // absent, so the result gains a `missing` arm.
+        'matrix<(missing | tuple<infinity | nan | real, infinity | nan | real>)^(2x2)>',
+      ]);
   }
+  test.each(REFUSED)(
+    '%s of a %s and a %s is refused: no function maps over a point',
+    (op, dq, vq, dm, vm) => {
+      ce.declare('Q', dq);
+      declareOrInfer(ce, 'M', dm, vm);
+      const e = ce.box([op, 'Q', 'M']);
+      expect(e.isValid).toBe(false);
+      expect(e.type.toString()).toBe('error');
+      ce.assign('Q', ce.box(vq as any));
+      ce.assign('M', ce.box(vm as any));
+      const v = ce.box([op, 'Q', 'M']).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.op1.op1?.string).toBe('incompatible-type');
+    }
+  );
   test.each(CASES)('%s of a %s and a %s', (op, dq, vq, dm, vm, type) => {
     ce.declare('Q', dq);
     declareOrInfer(ce, 'M', dm, vm);
@@ -625,11 +670,6 @@ describe('MAP OVER ROWS OF POINTS WITH AN ABSENT ROW', () => {
       '[[(2, 4)],"Missing"]',
     ],
     [
-      ['Function', ['Sin', 'x'], 'x'],
-      'list<list<tuple<number, number>^1> | missing>',
-      '[[(sin(1), sin(2))],"Missing"]',
-    ],
-    [
       ['Function', 'x', 'x'],
       'list<list<tuple<integer, integer>^1> | missing>',
       '[[(1, 2)],"Missing"]',
@@ -642,6 +682,21 @@ describe('MAP OVER ROWS OF POINTS WITH AN ABSENT ROW', () => {
     );
     expect(r.staticType).toBe(type);
     expect(r.value).toBe(evaluated);
+    expect(r.sound).toBe(true);
+  });
+
+  // `Sin` does not map over a point: each point is an `incompatible-type`
+  // error, and the absent row stays `Missing`.
+  test('a function that maps over a point refuses it: the cell is an error', () => {
+    const r = check(
+      'list<list<tuple<integer, integer>> | missing>',
+      ['List', ['List', ['Tuple', 1, 2]], 'Missing'],
+      (ce) => ce.box(['Map', ['Function', ['Sin', 'x'], 'x'], 'L'] as any)
+    );
+    expect(r.staticType).toBe('list<missing | vector<1>>');
+    expect(r.value).toMatch(
+      /^\[\[Error\(ErrorCode\("incompatible-type", .*\)\],"Missing"\]$/
+    );
     expect(r.sound).toBe(true);
   });
 });

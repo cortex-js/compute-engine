@@ -1,8 +1,10 @@
 # A tuple is a point: no function maps over it
 
 **Status: APPROVED by the user on 2026-12-10, with the decisions of section
-8. Step 1 is on `main` (`02b072b97cd31c0fbbcb459a8a6ffeb10d8fa61a`); the
-rule of section 2 is in progress.** A follow-up
+8. The work is done and on `main`: step 1
+(`02b072b97cd31c0fbbcb459a8a6ffeb10d8fa61a`), the branches of `±` as a list
+(D3, `2edacea3332cd65777321389aa3154424ba8ea10`), and the rule of section 2
+(section 7, "Step 2 implemented").** A follow-up
 of CE-1983 (`2026-11-29-tuple-as-value.md`), which is on `main` and not
 released.
 
@@ -171,6 +173,23 @@ the rule makes dead is about 400 source lines (`tupleBroadcastCells`,
 **Work to finish.** Step 2: about 6 source files, about 440 test expectations
 in about 55 files, no snapshot, the broadcast and parameter-binding models,
 `docs/COMPILATION-MODEL.md`, the plan of CE-1983, and the cortexjs.io pages.
+
+**Step 2 implemented.** The
+rule holds on every route: a tuple at a `broadcastable<T>` parameter whose
+`T` cannot hold a tuple, or at a scalar parameter, is `incompatible-type`.
+The refusal happens when the call is boxed for a tuple literal or a tuple of
+declared type, and when it is evaluated for a tuple of inferred type; sync
+and async evaluation agree. Logic over a tuple is refused (D4). The mapping
+code is deleted (`tupleBroadcastCells`, `declaredScalarTupleType`,
+`liftedTupleArityMismatch`, `tupleComponentCells`, the `broadcastsOverTuples`
+branches of `broadcast-lift-type.ts`, `literalTupleMaps`, and others): the
+source diff is about +920/−1570 lines in 23 files. Compiled code declines a
+refused program with `static-type-error`; no kernel of point arithmetic, of
+`Abs` or of `Hypot` stopped compiling. Obstacle 2 is gone:
+`census-head-new-declines` passes. Obstacles 3 and 4 are fixed. A list of
+points at an element-wise function keeps a numeric static type, and its
+cells are errors when it is evaluated (the convention of
+`docs/ERROR-MODEL.md`: a type describes the values that succeed).
 
 ## 8. Decisions (user, 2026-12-10)
 

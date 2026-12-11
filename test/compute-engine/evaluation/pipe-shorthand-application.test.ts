@@ -53,12 +53,15 @@ describe('LaTeX pipe shorthand: static type', () => {
   });
 
   test('shapes this derivation cannot type stay undecided, never wrong', () => {
-    // A held tuple topic has no pure type; a nested list under a scalar head
-    // is either broadcast all the way down or, for a square matrix of numbers
-    // under an integer power, read as a matrix power, and the mapped typing
-    // names neither shape.
+    // A held tuple topic has no pure type, and no function maps over a
+    // tuple: its square is an `incompatible-type` error. A nested list under
+    // a scalar head is either broadcast all the way down or, for a square
+    // matrix of numbers under an integer power, read as a matrix power, and
+    // the mapped typing names neither shape.
     expect(typeOf(ce, '(1,2) |> \\_^2')).toBe('unknown');
-    expect(valueOf(ce, '(1,2) |> \\_^2')).toBe('(1, 4)');
+    expect(valueOf(ce, '(1,2) |> \\_^2')).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
     expect(typeOf(ce, '[[1,2],[3,4]] |> \\_^2')).toBe('unknown');
     // The topic is a square matrix of numbers and the exponent is an
     // integer, so `\_^2` is the matrix power `[[1,2],[3,4]]·[[1,2],[3,4]]`,

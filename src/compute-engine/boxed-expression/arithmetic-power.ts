@@ -60,7 +60,11 @@ import {
   mayBeMatrixPowerBase,
   mayBeMatrixValued,
 } from './matrix-operand.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import {
+  collectionCellsAreTuples,
+  isCollectionShaped,
+  typeCouldBeTuple,
+} from '../collection-utils.js';
 
 /** The `matrix` type, parsed once when the module loads. */
 const MATRIX_TYPE = parseType('matrix');
@@ -212,6 +216,24 @@ function complexBaseAtInfiniteExponent(
  */
 function isExactLiteral(x: Expression, n: number): boolean {
   return isNumber(x) && x.isExact && x.isSame(n);
+}
+
+/**
+ * Whether the TYPE of `a` could be a tuple, or is a collection whose cells
+ * are tuples: a tuple type, a union with a tuple arm, a tuple type inferred
+ * from a value, a list of points. The canonical folds
+ * `a^1 → a` and `Root(a, 1) → a` are withheld for such a base, because
+ * `Power` and `Root` refuse a tuple. A canonical form reads types, never the
+ * value assigned to a symbol: with `a := 3`, `a^1` folds to `a` (its type is
+ * the inferred `integer`), and stays `a` after `a := (1, 2)`, as every fold
+ * over an inferred scalar type does. A top type (`unknown`, `any`, `value`,
+ * `expression`) does not withhold the fold: `x^1` is `x` for a free `x`.
+ */
+function baseTypeCouldBeTuple(a: Expression): boolean {
+  const t = a.type.type;
+  if (t === 'unknown' || t === 'any' || t === 'value' || t === 'expression')
+    return false;
+  return typeCouldBeTuple(t) || collectionCellsAreTuples(t);
 }
 
 /**
@@ -636,8 +658,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   }
 
   // One as exponent: `a^1` is `a` for any base, a matrix too (`g(x)^1`,
-  // with `g` a function that was not declared, is `g(x)`)
-  if (isExactLiteral(b, 1)) return a;
+  // with `g` a function that was not declared, is `g(x)`). Not for a base
+  // whose type could be a tuple (`baseTypeCouldBeTuple`): `Power` refuses a
+  // point (no function maps over a tuple,
+  // `docs/plans/2026-12-10-tuple-is-a-point.md`), and the power is then
+  // decided when it is evaluated.
+  if (isExactLiteral(b, 1)) return baseTypeCouldBeTuple(a) ? unchanged() : a;
 
   // -1 exponent
   if (isExactLiteral(b, -1)) {
@@ -952,7 +978,9 @@ export function canonicalRoot(
     if (isNumber(b) && !b.isComplex && b.isExact) exp = realExponentValue(b);
   }
 
-  if (exp === 1) return a;
+  // Not for a base whose type could be a tuple, which `Root` refuses (see
+  // `a^1` in `canonicalPower()`).
+  if (exp === 1 && !baseTypeCouldBeTuple(a)) return a;
   if (exp === 2) {
     if (isNumber(a) && a.type.matches('rational')) {
       if (a.re < SMALL_INTEGER) {

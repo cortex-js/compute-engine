@@ -2,7 +2,6 @@ import type {
   FunctionSignature,
   ListType,
   NamedElement,
-  TupleType,
   Type,
   TypeParameter,
   TypeReference,
@@ -2409,16 +2408,14 @@ function broadcastLeavesOf(inner: Type): Type {
  * alias that nests itself in a list element), the cell type is `any`.
  *
  * When no arm has a cell inside the bound, the answer is the cell types as
- * they are, so that the bound fails and the argument is refused. An argument
- * that is a tuple or a list of tuples, with no other arm, gives the
- * components of its tuples (`tupleComponentCells`): the call maps a tuple
- * over its components. When a cell type names a tuple beside the bound
- * (`list<real | tuple<real, real>>`), or a union has a tuple arm, the
- * argument is refused: the call maps a tuple cell over its components and
- * gives a tuple of results, not an error, and the type of the call has no
- * such arm. A cell type that holds every value (`any`, `value`,
- * `expression`) is read as for the parameter `broadcastable<number>`. An `unknown` cell
- * type is kept: it is a placeholder, which the solve of a call waives
+ * they are, so that the bound fails and the argument is refused. A cell type
+ * that names a tuple (a tuple, a list of tuples,
+ * `list<real | tuple<real, real>>`, a union with a tuple arm) refuses the
+ * argument when the bound cannot hold a tuple: no function maps over a
+ * tuple (`docs/plans/2026-12-10-tuple-is-a-point.md`). A cell type that
+ * holds every value (`any`, `value`, `expression`) is read as for the
+ * parameter `broadcastable<number>`. An `unknown` cell type is kept: it is
+ * a placeholder, which the solve of a call waives
  * (`InferenceOptions.waiveNestedUnknown`).
  */
 function appliedCellBounds(actual: Type, bound: Type): Type[] {
@@ -2447,18 +2444,6 @@ function appliedCellBounds(actual: Type, bound: Type): Type[] {
       applied.push(cell);
       continue;
     }
-    // The type of the call is the tuple of the results only for an argument
-    // that is a tuple or a list of tuples (`declaredScalarTupleType`), not
-    // for a union with a tuple arm, nor for a collection, an indexed
-    // collection or a `broadcastable` of tuples (CE-2315).
-    const components =
-      arms.length === 1 && isTupleOrListOfTuples(arms[0])
-        ? tupleComponentCells(cell, bound)
-        : undefined;
-    if (components !== undefined) {
-      applied.push(...components);
-      continue;
-    }
     if (
       !algebra().isSubtype('value', cell) &&
       algebra().narrow(cell, 'tuple') !== 'never'
@@ -2468,88 +2453,6 @@ function appliedCellBounds(actual: Type, bound: Type): Type[] {
     if (inside !== 'never') applied.push(inside);
   }
   return applied.length > 0 ? applied : cells;
-}
-
-/**
- * The cells that a call applies its function to for a cell of type `cell`
- * that is a tuple, when the declared bound `bound` of `T` cannot hold a
- * tuple: the call maps the tuple over its components, and a component that
- * is a tuple over its own components (`declaredMapHead`). With
- * `g: (x: broadcastable<T>) -> tuple<T, T> where T: number`, `g(p)` for
- * `p: tuple<integer, integer>` solves `T = integer`, and the call is the
- * tuple of the results, as for the parameter `broadcastable<number>`
- * (`declaredScalarTupleType`).
- *
- * `undefined` when `cell` is not a tuple type (or a transparent alias of
- * one), when `bound` can hold a
- * tuple, or when a component is neither a tuple nor inside `bound`: the
- * application refuses such a component.
- */
-function tupleComponentCells(cell: Type, bound: Type): Type[] | undefined {
-  if (algebra().narrow(bound, 'tuple') !== 'never') return undefined;
-  if (aliasedTupleOf(cell) === undefined) return undefined;
-  // A component that is not a tuple keeps its alias name in the binding.
-  // The depth bound stops an alias that holds itself in a component
-  // (`tt = tuple<integer, tt>`): the argument is then refused.
-  const out: Type[] = [];
-  const visit = (t: Type, depth: number): boolean => {
-    if (depth > TUPLE_UNFOLD_DEPTH) return false;
-    const tuple = aliasedTupleOf(t);
-    if (tuple === undefined) {
-      if (t !== 'unknown' && !algebra().isSubtype(t, bound)) return false;
-      out.push(t);
-      return true;
-    }
-    if (tuple.elements.length === 0) return false;
-    return tuple.elements.every((e) => visit(e.type, depth + 1));
-  };
-  return visit(cell, 0) ? out : undefined;
-}
-
-/** The bound of the unfolds of {@link aliasedTupleOf} and of the descents of
- * {@link tupleComponentCells} and {@link isTupleOrListOfTuples}. */
-const TUPLE_UNFOLD_DEPTH = 16;
-
-/**
- * The tuple that `t` names: `t` itself, or the definition of a transparent
- * alias of a tuple, unfolded to a fixed depth (an alias that names itself
- * gives no tuple). `undefined` for any other type.
- */
-function aliasedTupleOf(t: Type): TupleType | undefined {
-  for (let depth = 0; depth < TUPLE_UNFOLD_DEPTH; depth++) {
-    if (typeof t !== 'object') return undefined;
-    if (t.kind === 'tuple') return t;
-    if (t.kind !== 'reference' || t.alias !== true || t.def === undefined)
-      return undefined;
-    const def = aliasDefinitionAt(t);
-    if (def === undefined) return undefined;
-    t = def;
-  }
-  return undefined;
-}
-
-/**
- * Whether `t` is a tuple, or a list of any depth whose cells are tuples
- * (through transparent aliases): the shapes whose call the type of a call
- * gives as the tuple of the results of the components
- * (`declaredScalarTupleType`).
- */
-function isTupleOrListOfTuples(t: Type): boolean {
-  for (let depth = 0; depth < TUPLE_UNFOLD_DEPTH; depth++) {
-    if (aliasedTupleOf(t) !== undefined) return true;
-    if (typeof t !== 'object') return false;
-    if (t.kind === 'list') t = t.elements;
-    else if (
-      t.kind === 'reference' &&
-      t.alias === true &&
-      t.def !== undefined
-    ) {
-      const def = aliasDefinitionAt(t);
-      if (def === undefined) return false;
-      t = def;
-    } else return false;
-  }
-  return false;
 }
 
 /**

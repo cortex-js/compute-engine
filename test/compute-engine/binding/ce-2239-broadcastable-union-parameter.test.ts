@@ -51,7 +51,7 @@ function engine(): ComputeEngine {
     'f',
     ce.box([
       'Function',
-      ['Power', 'p', 2],
+      ['Negate', 'p'],
       typed('p', 'broadcastable<unknown>'),
     ] as never)
   );
@@ -110,10 +110,10 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
     [
       'f(P)',
       ['f', 'P'],
-      '[(1, 4),(9, 16)]',
+      '[(-1, -2),(-3, -4)]',
       [
-        [1, 4],
-        [9, 16],
+        [-1, -2],
+        [-3, -4],
       ],
     ],
     // One point per call: the first component of each point.
@@ -163,10 +163,10 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
   // A point that is not an arm of the union: the interpreter gives an
   // `incompatible-type` error, and the compilation declines, for one point
   // and for a list of points.
-  test.each<[string, Json]>([
-    ['w(Q)', ['w', 'Q']],
-    ['w(P)', ['w', 'P']],
-  ])('%s at number | tuple<real, real, real> declines', (_, expr) => {
+  test.each<[string, Json, RegExp]>([
+    ['w(Q)', ['w', 'Q'], /a sub-expression of the static type error/],
+    ['w(P)', ['w', 'P'], /does not prove/],
+  ])('%s at number | tuple<real, real, real> declines', (_, expr, reason) => {
     const ce = engine();
     ce.assign(
       'w',
@@ -179,7 +179,7 @@ describe('CE-2239: a broadcastable parameter of a union of shapes', () => {
     expect(interpreted(ce, expr)).toMatch(/incompatible-type/);
     expect(() =>
       compile(ce.box(expr as never), { to: 'javascript', fallback: false })
-    ).toThrow(/does not prove/);
+    ).toThrow(reason);
   });
 
   // Without `broadcastable`, the argument of each call settles a declared

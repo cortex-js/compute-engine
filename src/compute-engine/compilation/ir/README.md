@@ -2797,11 +2797,12 @@ tuples are tuples at their axis.
 The lowering keeps the set of the values that are tuples (`Lowering.tuples`,
 with the axis of the tuple in the shape), and an operator reads a tuple only
 where its value on a tuple is its value on the list of the same elements, as
-probed in the interpreter (`TUPLE_RULES`): a threading row of one operand other
-than `Abs` (`Sin(Tuple(1, 2))`), `Power`, `Mod`, `Root` and `Arctan2` element by
-element; `Add` of tuples only (a difference is an `Add` of a negated tuple);
+probed in the interpreter (`TUPLE_RULES`): `Negate` element by element; `Add`
+of tuples only (a difference is an `Add` of a negated tuple);
 `Multiply` of one tuple and scalars (`2·Tuple(x, 1)`) and `Divide` of a tuple by
-a scalar; `At`; and `Length`, `Sum`, `Max` and `Min`. A product or a quotient of
+a scalar; `At`; and `Length`, `Sum`, `Max` and `Min`. No function maps over a
+tuple: `Sin(Tuple(1, 2))`, `Power(P, 2)` and `Mod(P, 1)` are refused by the
+interpreter, typed `error`, and decline (`static-type-error`). A product or a quotient of
 two points, and a point plus a scalar or a list of numbers, are errors of the
 canonical form, and decline. `Abs` of a tuple of real or integer numbers is its
 Euclidean norm (`Abs(Tuple(3, 4))` is 5), the square root of the sum of the

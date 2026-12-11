@@ -88,9 +88,11 @@ describe('ABS AND HYPOT: the signature names `tuple`', () => {
     );
   });
 
-  test('a list of numbers still maps', () => {
+  test('a list of numbers still maps; a point at a scalar parameter is refused', () => {
     expect(evalStr(['Abs', ['List', 3, -4]])).toBe('[3,4]');
-    expect(evalStr(['Sin', ['Tuple', 1, 2]])).toBe('(sin(1), sin(2))');
+    expect(evalStr(['Sin', ['Tuple', 1, 2]])).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", /
+    );
   });
 });
 
@@ -123,15 +125,17 @@ describe('ABS AND HYPOT: a declared operator with a `tuple` arm', () => {
     expect(seen).toEqual(['(3, 4)']);
   });
 
-  test('a parameter without a `tuple` arm maps over a point', () => {
+  test('a parameter without a `tuple` arm refuses a point', () => {
     const { ce: ce2, seen } = declared('(broadcastable<number>) -> number');
     expect(
       ce2
         .box(['F', ['Tuple', 3, 4]])
         .evaluate()
         .toString()
-    ).toBe('(1, 1)');
-    expect(seen).toEqual(['3', '4']);
+    ).toBe(
+      'Error(ErrorCode("incompatible-type", "broadcastable<number>", "tuple<integer, integer>"), (3, 4))'
+    );
+    expect(seen).toEqual([]);
   });
 });
 

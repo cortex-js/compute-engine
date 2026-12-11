@@ -85,6 +85,7 @@ import {
   collectionCellsProvablyNonNumeric,
   numericOperandTypeRefused,
   setOperandRefused,
+  tupleOperandRefused,
 } from './validate.js';
 import {
   functionLiteralParameterName,
@@ -149,17 +150,14 @@ export interface BroadcastLiftHooks {
   readonly slotElement: (
     def: BoxedOperatorDefinition
   ) => ((i: number) => Type | undefined) | undefined;
-  /** `broadcastsOverTuples(operator, def)`. */
-  readonly broadcastsOverTuples: (
+  /** `isElementWiseHead(operator, def)`. */
+  readonly isElementWiseHead: (
     operator: string,
     def: BoxedOperatorDefinition
   ) => boolean;
-  /** `typesTupleArmsAsCells(operator, def)`: the tuple arm of a
+  /** `typesTupleArmsAsCells(def)`: the tuple arm of a
    * scalar-or-collection union operand is typed as a cell of its own. */
-  readonly typesTupleArmsAsCells: (
-    operator: string,
-    def: BoxedOperatorDefinition
-  ) => boolean;
+  readonly typesTupleArmsAsCells: (def: BoxedOperatorDefinition) => boolean;
   /** A lambda-literal definition, typed by its own broadcast arm. */
   readonly isLambda: (def: BoxedOperatorDefinition) => boolean;
   /** The type of a call of a user function literal, from the steps of the
@@ -949,7 +947,7 @@ export function deriveApplicationType(
     broadcastLiftHooks !== undefined &&
     appliesToListCoordinateTuple(
       operator,
-      broadcastLiftHooks.broadcastsOverTuples(operator, def),
+      broadcastLiftHooks.isElementWiseHead(operator, def),
       operands.map((d) => d.type)
     )
   )
@@ -978,6 +976,9 @@ export function deriveApplicationType(
       operands.map((d) => d.type)
     )
   )
+    return 'error';
+  // A tuple at a parameter that does not admit one (`tupleOperandRefused`).
+  if (tupleOperandRefused(operator, def, () => operands.map((d) => d.type)))
     return 'error';
   // A sum of a point (or a list of points) and a scalar number, and a
   // quotient by a point, are rejected at canonicalization (`canonicalAdd`,
@@ -1348,8 +1349,7 @@ export function deriveApplicationType(
         mappable: mappable === 'no-plan' ? undefined : mappable,
         mapsOneRank: hooks.mapsOneRank(def),
         slotElement: hooks.slotElement(def),
-        broadcastsOverTuples: hooks.broadcastsOverTuples(operator, def),
-        armwiseTupleArms: hooks.typesTupleArmsAsCells(operator, def),
+        armwiseTupleArms: hooks.typesTupleArmsAsCells(def),
         hasTensors: views.some((v) => v.tensorShape),
         // The handler typed again with each scalar-or-list union operand
         // typed as its cell, as on the expression route

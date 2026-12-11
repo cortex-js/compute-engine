@@ -77,6 +77,8 @@ to `1` on import because CE gives `2`.
    parameter-binding model says. The rule names the tuple; it no longer goes
    through "a numeric collection" (`checkNumericArgs`,
    `typeCouldBeNumericCollection` in `validate.ts`).
+   **Replaced** by `2026-12-10-tuple-is-a-point.md`: no function maps over a
+   tuple, and `Sin((1, 2))` is an `incompatible-type` error.
 5. **Point arithmetic** is unchanged (`2026-07-07-tuple-point-semantics.md`):
    `(1,2) + (3,4)`, `2·(1,2)`, `−(1,2)`, the errors for `1 + (2,3)` and
    `(1,2)·(3,4)`.

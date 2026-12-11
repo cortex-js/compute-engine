@@ -33,12 +33,17 @@ import {
 import { CLAUSE_ROLE, RAW_ROLE, operandRolesFrom } from './operand-roles.js';
 import { validateArguments } from '../boxed-expression/validate.js';
 import { flatten } from '../boxed-expression/flatten.js';
+import {
+  markErrorFramedByNode,
+  withErrorFrames,
+} from '../boxed-expression/error-value.js';
 import { canonicalOperandsAfterTests } from '../boxed-expression/type-test-narrowing.js';
 import { isOperatorDef } from '../boxed-expression/utils.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import {
   isCollectionShaped,
   isFiniteBroadcastParticipant,
+  isTuple,
   isUnresolvedCollectionOperand,
 } from '../collection-utils.js';
 import {
@@ -269,7 +274,14 @@ function evaluateShortCircuit(
     const values: Expression[] = [];
     let failed: Expression | undefined = undefined;
     for (let i = 0; i < ops.length; i++) {
-      const v = ops[i].evaluate(evalOptions);
+      const v = refuseTuple(
+        ce,
+        ops[i].evaluate(evalOptions),
+        elementwise,
+        name,
+        i,
+        options.expression
+      );
       if (!elementwise) {
         const decided = decide(ce, v, i);
         if (decided) return decided;
@@ -309,7 +321,14 @@ function evaluateShortCircuitAsync(
     const values: Expression[] = [];
     let failed: Expression | undefined = undefined;
     for (let i = 0; i < ops.length; i++) {
-      const v = await ops[i].evaluateAsync(evalOptions);
+      const v = refuseTuple(
+        ce,
+        await ops[i].evaluateAsync(evalOptions),
+        elementwise,
+        name,
+        i,
+        options.expression
+      );
       if (!elementwise) {
         const decided = decide(ce, v, i);
         if (decided) return decided;
@@ -331,6 +350,36 @@ function evaluateShortCircuitAsync(
       evalOptions
     );
   };
+}
+
+/**
+ * The evaluated operand `v` of a short-circuit connective, or the
+ * `incompatible-type` error when it is a tuple: a tuple is one value, never
+ * a boolean, and no connective maps over its components
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`). The error is a failed
+ * operand, so a decisive operand still decides (`And(False, (1, 2))` is
+ * `False`). Over a list operand (`elementwise`) the cells are read by the
+ * element-wise route instead. The error has the frame of `operator` at the
+ * position `index` of the operand, as a refusal of the evaluation has
+ * (`evaluatedTupleRefusal`, `boxed-function.ts`). `node` is the connective
+ * that is evaluated (the `expression` option of the handler).
+ */
+function refuseTuple(
+  ce: ComputeEngine,
+  v: Expression,
+  elementwise: boolean,
+  operator: string,
+  index: number,
+  node: Expression | undefined
+): Expression {
+  if (elementwise || !isTuple(v)) return v;
+  const err = withErrorFrames(ce.typeError('boolean', v.type, v), [
+    { operator, index: index + 1 },
+  ]);
+  // The evaluation of the connective, a selecting operator, then adds no
+  // second frame (`markErrorFramedByNode`).
+  if (node !== undefined) markErrorFramedByNode(err, node);
+  return err;
 }
 
 type ShortCircuitOperator = 'And' | 'Or' | 'Nand' | 'Nor' | 'Implies';

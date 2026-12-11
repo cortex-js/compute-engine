@@ -46,6 +46,8 @@ describe('A DERIVATION REFUSES AN OPERAND THAT BOXING REFUSES (CE-452)', () => {
     ['Add', ['string | missing', 'integer']],
     ['Sin', ['string']],
     ['Abs', ['boolean']],
+    // No function maps over a tuple.
+    ['Sin', ['tuple<real, real>']],
   ])('derives %s over %j as error, as the boxed form', (op, types) => {
     expect(derived(op, types)).toBe('error');
   });
@@ -54,7 +56,6 @@ describe('A DERIVATION REFUSES AN OPERAND THAT BOXING REFUSES (CE-452)', () => {
     ['Add', ['integer', 'real'], 'real'],
     ['Add', ['integer | string', 'integer'], 'integer'],
     ['Sin', ['list<number>'], 'list<number>'],
-    ['Sin', ['tuple<real, real>'], 'tuple<number, number>'],
   ])('keeps the derivation of %s over %j', (op, types, expected) => {
     expect(derived(op, types)).toBe(expected);
   });

@@ -196,7 +196,6 @@ import { isHostFunctionDefinition } from './definition-guards.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
-  liftedTupleArityMismatch,
   zipLengthMismatch,
   hasUnresolvedCollectionOperand,
   isUnresolvedCollectionOperand,
@@ -224,6 +223,7 @@ import {
   couldBeUnkeyedCollectionOperand,
   isPossiblyCollectionTyped,
   isTuple,
+  typeCouldBePositional,
   isTupleBroadcastParticipant,
   acceptsAbsentOrNaNValueAt,
   isUnknownLengthBroadcast,
@@ -368,7 +368,7 @@ import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { boundTypeSize } from '../../common/type/size-cap.js';
 import { internType, isInternedType } from '../../common/type/intern.js';
-import { reduceType } from '../../common/type/reduce.js';
+import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { declarationOf } from '../../common/type/reference.js';
 import {
   cannotHoldAList,
@@ -619,7 +619,6 @@ import {
   absentPredicateAnswer,
   hasAbsentScalarOperand,
   isAbsentScalarSymbol,
-  listCoordinateTupleOperandError,
   markAbsentPointCells,
   nonNumericOperandError,
   pointComponentRefuted,
@@ -634,7 +633,9 @@ import {
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
   setOperandRefused,
-  liftedOperandCannotFit,
+  tupleOperandRefused,
+  readParameterAsBound,
+  hasBroadcastableParameter,
 } from './validate.js';
 import {
   admissionOf,
@@ -8084,8 +8085,11 @@ export class BoxedFunction
     // Only a collection-SHAPED result can have an element count. `Add(1, 2)`
     // types `integer` and must keep answering `undefined`. UNKEYED:
     // broadcast lifts over element collections only, so a keyed-typed result
-    // (never produced by an admitted broadcast) stays `undefined`.
-    if (!typeCouldBeUnkeyedCollection(this.type.type)) return undefined;
+    // (never produced by an admitted broadcast) stays `undefined`. A point
+    // (a tuple) is not a collection, but its components are positional, and
+    // the point arithmetic combines them: `(1, 2) + (3, 4)` counts 2.
+    const resultType = this.type.type;
+    if (!typeCouldBePositional(resultType)) return undefined;
     // An UNBOUND head does not broadcast (Tycho item 169). An undeclared call
     // binds vacuously (item 152) and its result type lifts over a collection
     // argument, so `Total([1, 2])` types `list<unknown^2>` and looks countable
@@ -8113,7 +8117,7 @@ export class BoxedFunction
     for (const op of ops) {
       // A scalar operand is a LIFT, not a participant. Broadcast participants
       // are UNKEYED collections only — keyed operands are never admitted.
-      if (!typeCouldBeUnkeyedCollection(op.type.type)) continue;
+      if (!typeCouldBeUnkeyedCollection(op.type.type) && !isTuple(op)) continue;
       // A point beside a list is a lift too, for the heads that combine
       // points themselves (see `tupleOperandsAreLifted`). A tuple with a
       // list component is not a point (`isLiftablePoint`): its evaluation
@@ -8425,15 +8429,16 @@ export class BoxedFunction
     //   (`[1, 2] + RandomInteger(1, 10)`) do not demote the answer.
     if (
       this.operatorDefinition._mapsEveryOperand === true &&
-      typeCouldBeUnkeyedCollection(this.type.type)
+      typeCouldBePositional(this.type.type)
     ) {
       let result: boolean | undefined = true;
       const tuplesLifted = tupleOperandsAreLifted(this);
       for (const op of this.ops) {
         // A scalar operand is a LIFT, not a participant (UNKEYED, as in
         // `_broadcastCount`: keyed operands are never admitted to broadcast),
-        // and so is a point that `_broadcastCount` reads as a lift.
-        if (!typeCouldBeUnkeyedCollection(op.type.type)) continue;
+        // and so is a point that `_broadcastCount` reads as a lift. A point
+        // that no list lifts gives the components of a point result.
+        if (!typeCouldBePositional(op.type.type)) continue;
         if (tuplesLifted && isLiftablePoint(op)) continue;
         const e = op.isEnumerableCollection;
         if (e === false) return false;
@@ -9071,8 +9076,9 @@ export class BoxedFunction
     // never answer it — `BoxedDictionary` has no `at` handler at all — so
     // paying an evaluation for a `dictionary`/`record`-typed application
     // would buy a guaranteed `undefined`, violating the "a non-indexable
-    // application must not pay an evaluation" gate above.
-    if (!typeCouldBeUnkeyedCollection(this.type.type)) return undefined;
+    // application must not pay an evaluation" gate above. A point is read
+    // by position too (its components), though no function maps over it.
+    if (!typeCouldBePositional(this.type.type)) return undefined;
     // Draw-free rather than pure (item-169 ruling, 2026-08-12): a BROADCAST
     // whose impurity is confined to scalar (lifted) operands evaluates to a
     // structural distribute with the impure calls left unevaluated —
@@ -10217,9 +10223,7 @@ export class BoxedFunction
           if (matrixPower !== undefined)
             return finishMatrixPower(matrixPower, options);
         }
-        const mismatch =
-          broadcastLengthMismatch(this.engine, bops) ??
-          tupleLiftMismatch(this.operator, def, bops);
+        const mismatch = broadcastLengthMismatch(this.engine, bops);
         if (mismatch) return mismatch;
         // A lift can be a set only when it is evaluated: `At([Set(1, 2), 3],
         // 1)` has the type `integer | set<integer>`. Decide again on the
@@ -10950,9 +10954,7 @@ export class BoxedFunction
         // Length-mismatch ruling (2026-07-24), before the lazy form so size
         // does not decide the semantics. `tail` is already evaluated, so the
         // purity half (evaluate lifted operands once) does not apply here.
-        const mismatch =
-          broadcastLengthMismatch(this.engine, tail) ??
-          tupleLiftMismatch(this.operator, def, tail);
+        const mismatch = broadcastLengthMismatch(this.engine, tail);
         if (mismatch) return mismatch;
 
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -11006,32 +11008,15 @@ export class BoxedFunction
       }
 
       //
-      // 4t/ Component-wise broadcast over TUPLE operands — `Sin((1, 2))` is
-      // `(sin 1, sin 2)`, the rule the arithmetic operators already apply to
-      // `(1, 2) · 3` and the one the JavaScript compile target applies when it
-      // maps a scalar kernel over a tuple's array. Placed AFTER step 4b so a
-      // mixed tuple-and-list application is settled by that step, which
-      // repeats the tuple whole in each cell and reaches this step again for
-      // each cell, and decided on the evaluated `tail` so an operand that
-      // only becomes a tuple at evaluation broadcasts like a literal one.
+      // 4t/ A tuple is one value at every parameter, and no head maps over
+      // its components: a tuple at a parameter that does not admit one is
+      // an `incompatible-type` error (`evaluatedTupleRefusal`). Decided on
+      // the evaluated `tail`, so an operand that becomes a tuple only at
+      // evaluation (a symbol with an inferred type, a cell of a list after
+      // the broadcast of step 4b) is refused as a literal one is at boxing.
       //
-      // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its cells
-      // from the exact components when a float is near a jump
-      // (`exactJumpBroadcastOperands()`).
-      const tupleCells = tupleBroadcastCells(
-        this,
-        def,
-        exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail
-      );
-      if (tupleCells !== undefined) {
-        if (!Array.isArray(tupleCells)) return tupleCells;
-        return this.engine._fn(
-          'Tuple',
-          tupleCells.map((cell) =>
-            this._withSameBinding(cell).evaluate(options)
-          )
-        );
-      }
+      const tupleRefusal = evaluatedTupleRefusal(this, def, tail);
+      if (tupleRefusal !== undefined) return tupleRefusal;
 
       //
       // 4b-decl/ The post-evaluation twin of step 2c: a DECLARED
@@ -11674,9 +11659,7 @@ export class BoxedFunction
               if (matrixPower !== undefined)
                 return finishMatrixPowerAsync(matrixPower, options);
             }
-            const mismatch =
-              broadcastLengthMismatch(this.engine, bops) ??
-              tupleLiftMismatch(this.operator, def, bops);
+            const mismatch = broadcastLengthMismatch(this.engine, bops);
             if (mismatch) return mismatch;
             // A lift can be a set only when it is evaluated (mirrors the
             // sync path).
@@ -12355,9 +12338,7 @@ export class BoxedFunction
           // Length-mismatch ruling (2026-07-24) — mirrors the sync step 4b,
           // before the lazy form; `tail` is already evaluated, so the purity
           // half does not apply.
-          const mismatch =
-            broadcastLengthMismatch(this.engine, tail) ??
-            tupleLiftMismatch(this.operator, def, tail);
+          const mismatch = broadcastLengthMismatch(this.engine, tail);
           if (mismatch) return mismatch;
 
           // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -12419,24 +12400,12 @@ export class BoxedFunction
       if (postEvalAnswer !== undefined) return postEvalAnswer;
 
       //
-      // 3t/ Component-wise broadcast over TUPLE operands — the async twin of
-      // the sync step 4t.
+      // 3t/ The refusal of a tuple operand — the async twin of the sync
+      // step 4t.
       //
       if (def) {
-        const tupleCells = tupleBroadcastCells(
-          this,
-          def,
-          exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail
-        );
-        if (tupleCells !== undefined) {
-          if (!Array.isArray(tupleCells)) return tupleCells;
-          const resolved = await Promise.all(
-            tupleCells.map((cell) =>
-              this._withSameBinding(cell).evaluateAsync(options)
-            )
-          );
-          return this.engine._fn('Tuple', resolved);
-        }
+        const tupleRefusal = evaluatedTupleRefusal(this, def, tail);
+        if (tupleRefusal !== undefined) return tupleRefusal;
       }
 
       //
@@ -13065,15 +13034,17 @@ function isBroadcastParticipant(op: Expression): boolean {
  * operands whole into every cell, so that a point supplies no cells and its
  * component count is not the length of the result?
  *
- * A tuple beside a list is repeated whole in each cell, under every
- * broadcasting head (`liftsTuples`): `Power((1, 2), [3, 4, 5])` is
- * `[(1, 8), (1, 16), (1, 32)]`, and the heads with the `'tuples'` broadcast
- * exemption (`Add`, `Multiply`, `Subtract`, `Divide`, `Negate`) combine a
- * point with each element of a list operand in their own handlers. The
- * answer is `true` only when an operand that is not a point can supply the
- * cells. When every collection operand is a point (`Add((1, 2), (3, 4))`,
- * `Power((1, 2), (3, 4))`), the result is a point with the components of
- * the operands, and the components are the cells.
+ * A tuple beside a list is repeated whole in each cell (`liftsTuples`):
+ * the heads with the `'tuples'` broadcast exemption (`Add`, `Multiply`,
+ * `Subtract`, `Divide`, `Negate`) combine a point with each element of a
+ * list operand in their own handlers, `(1, 2) · [3, 4]` is
+ * `[(3, 6), (4, 8)]`, and every other head refuses the point in each cell
+ * (no function maps over a tuple,
+ * `docs/plans/2026-12-10-tuple-is-a-point.md`). The answer is `true` only
+ * when an operand that is not a point can supply the cells. When every
+ * collection operand is a point (`Add((1, 2), (3, 4))`), the result is a
+ * point with the components of the operands, and the components are the
+ * cells.
  */
 function tupleOperandsAreLifted(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
@@ -13171,11 +13142,14 @@ function structuralBroadcastApplies(expr: Expression): boolean {
     return false;
   const tuplesLifted = tupleOperandsAreLifted(expr);
   for (const op of expr.ops) {
-    if (!typeCouldBeUnkeyedCollection(op.type.type)) continue;
+    // A point is not a collection, but its components are positional: a
+    // point that no list operand lifts gives the cells (`2P` counts the
+    // components of `P`), and its components are not read here.
     if (isTuple(op)) {
       if (!tuplesLifted || !isLiftablePoint(op)) return false;
       continue;
     }
+    if (!typeCouldBeUnkeyedCollection(op.type.type)) continue;
     if (isTextAtom(op) || !hasCellElements(op)) return false;
   }
   return true;
@@ -13240,44 +13214,16 @@ function pointIsOneLegOf(
 }
 
 /**
- * The `incompatible-dimensions` error of a broadcast of `operator` over
- * `ops` that lifts two tuples of different lengths beside a list, when the
- * head maps over the components of a tuple (`broadcastsOverTuples`), or
- * `undefined` (`liftedTupleArityMismatch`, `collection-utils.ts`).
+ * Whether `operator` is an element-wise head: it maps every operand
+ * (`_mapsEveryOperand`), its handlers do not type a point themselves (the
+ * `'tuples'` broadcast exemption: `Add`, `Multiply`, `Divide`, ...), no
+ * parameter names a tuple (`Abs`, `Hypot`), and it is not a relational
+ * operator, a function literal or a user function. Such a head refuses a
+ * tuple operand, and an application of it to an operand typed `error`
+ * evaluates to that error (`appliesToListCoordinateTuple`,
+ * `collection-utils.ts`).
  */
-function tupleLiftMismatch(
-  operator: string,
-  def: BoxedOperatorDefinition,
-  ops: ReadonlyArray<Expression>
-): Expression | undefined {
-  if (!broadcastsOverTuples(operator, def)) return undefined;
-  return liftedTupleArityMismatch(ops[0].engine, ops);
-}
-
-/**
- * Does an application of `operator` map a TUPLE operand component-wise?
- *
- * A tuple is an atomic value (a point, a vector) almost everywhere, but a
- * `broadcastable` head applied to one maps over its components, exactly as
- * it maps over the elements of a list: `Sin((1, 2))` is `(sin 1, sin 2)`.
- * Four families of heads are excluded, so a tuple stays atomic wherever the
- * engine already gives it a meaning of its own:
- *
- * - a head declaring the `'tuples'` broadcast exemption computes the shape in
- *   its own handlers: `Add`, `Multiply`, `Negate`, `Subtract` and `Divide`
- *   combine points component-wise there;
- * - a head with a parameter that names a tuple (`Abs`, `Hypot`, which read
- *   a point's norm; `someParameterNamesTupleBesideNumbers`);
- * - the relational heads compare a point as ONE value, so
- *   `Equal((1, 2), (1, 2))` is the scalar `True` and `Less((1, 2), 3)` stays
- *   inert rather than fanning out to a pair of booleans. The compiled kernels
- *   refuse a tuple operand on those heads for the same reason instead of
- *   looking inside its array representation;
- * - a USER FUNCTION binds a tuple argument WHOLE, so `f((1, 2))` passes the
- *   point to `f`; a tuple maps only at a `broadcastable<T>` parameter whose
- *   `T` cannot hold one (`slotMapsTuples`).
- */
-export function broadcastsOverTuples(
+export function isElementWiseHead(
   operator: string,
   def: BoxedOperatorDefinition
 ): boolean {
@@ -13294,106 +13240,77 @@ export function broadcastsOverTuples(
 /**
  * Whether the tuple arm of a scalar-or-collection union operand is typed as
  * a cell of its own by the arm-by-arm typing of such a union
- * (`armwiseUnionBroadcastResultType`, `collection-utils.ts`): every head
- * that `broadcastsOverTuples` admits, and also a head whose own type handler
- * types a tuple operand (the `'tuples'` exemption: `Add`, `Multiply`,
- * `Divide`, which sum or scale points themselves). A head with a parameter
- * that names a tuple (`Abs`, `Hypot`) reads a point as one value whose norm
- * is a number, a relational operator compares it whole, and a lambda or
- * user function is typed by its own broadcast arm: none of them is typed arm
- * by arm.
+ * (`armwiseUnionBroadcastResultType`, `collection-utils.ts`): only a head
+ * whose own type handler types a tuple operand (the `'tuples'` exemption:
+ * `Add`, `Multiply`, `Divide`, which sum or scale points themselves). Every
+ * other head refuses a tuple (no function maps over a tuple,
+ * `docs/plans/2026-12-10-tuple-is-a-point.md`), reads it as one value (`Abs`,
+ * `Hypot`), compares it whole (a relational operator), or is typed by its
+ * own broadcast arm (a lambda or a user function).
  */
-export function typesTupleArmsAsCells(
-  operator: string,
-  def: BoxedOperatorDefinition
-): boolean {
+export function typesTupleArmsAsCells(def: BoxedOperatorDefinition): boolean {
   return (
-    def._mapsEveryOperand === true &&
-    !someParameterNamesTupleBesideNumbers(def) &&
-    !isRelationalOperator(operator) &&
-    !isLambdaDef(def) &&
-    !isUserFunctionDef(def)
+    def._mapsEveryOperand === true && def.broadcastExemptions.includes('tuples')
   );
 }
 
 /**
- * The per-cell operand lists of a component-wise broadcast of `operator` over
- * the TUPLE operands in `tail`.
- *
- * Answers `undefined` when this application is not such a broadcast, and an
- * error expression when two tuple operands disagree in length — a mismatch is
- * an error, never a truncation to the shorter one, which is the same ruling
- * and the same `incompatible-dimensions` error the list broadcast applies.
- *
- * Consulted on EVALUATED operands, so an operand that only becomes a tuple at
- * evaluation (`Sin(3 · (1, 2))`) broadcasts like a literal one. Every operand
- * that supplies cells must be a tuple: a mixed tuple-and-list application
- * is settled by the list broadcast, which runs first and repeats the tuple
- * whole in each cell (`liftsTuples`); each cell then reaches this function
- * with the tuple beside scalars.
+ * The refusal of a TUPLE operand of the evaluated call `expr`, or
+ * `undefined`. A tuple is one value at every parameter, and no head maps
+ * over its components (`docs/plans/2026-12-10-tuple-is-a-point.md`, rule
+ * 1): a tuple at a parameter of a head that maps its operands
+ * (`_mapsEveryOperand`) is an `incompatible-type` error unless the
+ * parameter admits a tuple (`Abs`, `Hypot`, the color operators). The
+ * canonical form refuses a tuple that a literal or a declared type shows
+ * (`validateArguments`, `checkNumericArgs`); this refuses one that only
+ * the evaluation shows: a symbol whose tuple type was inferred from its
+ * value, a union operand whose value is a tuple (`u: real | tuple`), a cell
+ * of a list (`Sin([1, (1, 2)])` evaluates `Sin((1, 2))` in its second
+ * cell). The heads that read a tuple themselves are not checked here: the
+ * point arithmetic (the `'tuples'` exemption), the relational operators,
+ * and a lambda or a user function, which bind a tuple whole by their own
+ * rules.
  */
-function tupleBroadcastCells(
+function evaluatedTupleRefusal(
   expr: Expression,
   def: BoxedOperatorDefinition,
   tail: ReadonlyArray<Expression>
-): Expression[][] | Expression | undefined {
-  if (!broadcastsOverTuples(expr.operator, def)) return undefined;
-  // A call with a surplus operand is refused whole, never fanned over a
-  // surplus tuple (`hasSurplusOperands`, as for the list broadcast).
-  if (hasSurplusOperands(def, tail)) return undefined;
-  if (skipBroadcastForVectorOps(def, false, tail)) return undefined;
-  if (!tail.some(isTupleBroadcastParticipant)) return undefined;
-  // An absent operand beside a point makes the whole point absent, as for
-  // `Multiply` and `Divide`: `(5, 6)^Missing` is `Missing`, typed `missing`,
-  // not the point `(Missing, Missing)` (`docs/ERROR-MODEL.md`, "`Missing`
-  // is a result only").
-  if (tail.some(isAbsentScalarSymbol)) return expr.engine.Missing;
-  // A function applied to each coordinate of a tuple with a LIST coordinate
-  // (a data tuple such as `Tuple(A, B)` with `A`, `B` lists, not a point) is
-  // an error, as the arithmetic operators are (see
-  // `listCoordinateTupleOperandError`). This covers `Power` and its canonical
-  // forms `Sqrt` (`x^(1/2)`) and `Root` (`x^(1/n)`), and every other operator
-  // that applies to each coordinate: `Sin`, `Ln`, `Floor`, `Arctan2`, … (user
-  // decision 2026-09-25). Without this, `Sin(Tuple([1, 2], 3))` gave the
-  // tuple of lists `([sin(1), sin(2)], sin(3))`, which is neither a point nor
-  // a list of points, so no consumer can use it. A list of points is written
-  // `PointList(A, B)`, or `(A, B)` in LaTeX.
-  const listTuple = listCoordinateTupleOperandError(expr.engine, tail);
-  if (listTuple !== undefined) return listTuple;
-
-  const ce = expr.engine;
-  let length: number | undefined;
-  for (const op of tail) {
-    if (isTupleBroadcastParticipant(op)) {
-      const n = smallCount(op);
-      if (n === undefined) return undefined;
-      if (length === undefined) length = n;
-      else if (n !== length)
-        return ce.error('incompatible-dimensions', `${length} vs ${n}`);
+): Expression | undefined {
+  // A head that does not map every operand is checked at its positions
+  // declared `broadcastable<T>` only, as the static type reads them
+  // (`tupleOperandRefused`, `validate.ts`): a host operator declared
+  // `(x: broadcastable<real>, n: integer) -> real` refuses a tuple at `x`.
+  const mapsEvery = def._mapsEveryOperand === true;
+  if (!mapsEvery && !hasBroadcastableParameter(def.signature.type))
+    return undefined;
+  if (def.broadcastExemptions.includes('tuples')) return undefined;
+  // A lazy head evaluates the operands it demands itself, and refuses a
+  // tuple among them there: `And(False, u)` is `False` whatever `u` holds.
+  if (def.lazy === true) return undefined;
+  if (
+    isRelationalOperator(expr.operator) ||
+    isLambdaDef(def) ||
+    isUserFunctionDef(def)
+  )
+    return undefined;
+  for (let i = 0; i < tail.length; i++) {
+    const op = tail[i];
+    if (!isTupleBroadcastParticipant(op)) continue;
+    const declared = declaredParameterType(def, i);
+    if (declared === undefined) continue;
+    if (
+      !mapsEvery &&
+      (typeof declared !== 'object' || declared.kind !== 'broadcastable')
+    )
       continue;
-    }
-    // An operand that is not a tuple but would supply cells of its own at the
-    // `zip` below leaves this application alone: a list leaves it to the list
-    // broadcast, which ran before this one, and a non-indexed collection such
-    // as a set has no component-wise meaning here at all. The test must be
-    // `zip`'s OWN participation predicate, because `zip` is what pulls the
-    // cells a few lines down: a set is not an indexed collection, so a
-    // narrower gate would pass it through and then let it fan the tuple out
-    // over its members.
-    if (zipParticipates(op)) return undefined;
+    // A type variable is read as its bound (`T where T: number`).
+    const param = readParameterAsBound(def, declared, i);
+    if (typesOverlap(param, 'tuple')) continue;
+    return withErrorFrames(expr.engine.typeError(param, op.type, op), [
+      { operator: expr.operator, index: i + 1 },
+    ]);
   }
-  if (length === undefined || length === 0) return undefined;
-
-  const items = zip(tail);
-  const cells: Expression[][] = [];
-  while (true) {
-    const { done, value } = items.next();
-    if (done) break;
-    cells.push(value);
-  }
-  // A tuple whose components cannot all be walked (a lazy view that runs dry
-  // before its advertised count) is left inert rather than silently shortened.
-  return cells.length === length ? cells : undefined;
+  return undefined;
 }
 
 /**
@@ -14826,6 +14743,19 @@ function* threadConditionalOperands(
   if (threadsConditionalsEverywhere(expr.operator, def)) {
     if (!tail.some((x) => isRestriction(x) || isFunction(x, 'Which')))
       return undefined;
+    // A restricted tuple at a parameter that does not admit one: the call
+    // is refused whatever the condition gives (a false restriction of a
+    // point is a point too), so the refusal is not moved into the branch,
+    // where a false condition would make it absent. `Sin((0, 1){t < 0})`
+    // is the `incompatible-type` error before and after `t` has a value.
+    if (tail.some(isRestriction)) {
+      const refused = evaluatedTupleRefusal(
+        expr,
+        def,
+        tail.map((x) => (isRestriction(x) && isFunction(x) ? x.op2 : x))
+      );
+      if (refused !== undefined) return refused;
+    }
     return yield* threadConditional(
       ce,
       expr.operator,
@@ -15750,9 +15680,9 @@ function lambdaBroadcastType(
   }
   const typeAt = (i: number): Type => operandTypes?.[i] ?? ops[i].type;
   // A numeric-tuple argument at a mapped slot whose `T` can hold a tuple
-  // (`broadcastable<value>`) binds WHOLE (a tuple that `T` cannot hold maps
-  // over its components, and the callers type that case first,
-  // `declaredScalarTupleType`). The body's own arithmetic then decides the
+  // (`broadcastable<value>`) binds WHOLE (a tuple that `T` cannot hold is
+  // refused, and the callers type that case first, `declaredMapCallType`).
+  // The body's own arithmetic then decides the
   // shape: with `g := (x: broadcastable<value>) ↦ 2x`, `g((1, 2))` is
   // `(2, 4)`, a tuple, while the body `Abs(x)` gives the norm, a scalar. The
   // signature result describes a scalar argument, whether it was inferred or
@@ -15786,19 +15716,24 @@ function lambdaBroadcastType(
   // tuple's own kind, and the declared result describes it: with
   // `f: (broadcastable<tuple<real, real>>, tuple<real, real>) -> real`,
   // `f((1, 2), (1, 1))` is a `real`.
+  // A slot whose element type admits no tuple (`broadcastable<real>`)
+  // refuses one: a tuple is not mapped over
+  // (`docs/plans/2026-12-10-tuple-is-a-point.md`), and the call keeps the
+  // signature result, as for another value that the slot refuses.
   const bindsAtScalarSlot = (i: number): boolean => {
     const slot = slots.at(i);
     return (
       slot.mappable &&
-      (slot.elements === undefined || !isPointParameterType(slot.elements))
+      (slot.elements === undefined ||
+        (!isPointParameterType(slot.elements) &&
+          typesOverlap(slot.elements, 'tuple')))
     );
   };
   // Any other tuple (a tuple with a tuple or a list component) binds whole
   // too, and the signature result does not describe the value either:
   // `h(((1, 2), 3))` is `((2, 4), 6)` (`isTupleArgumentType`). A body that
-  // computes the tuple component by component (`x ↦ 2x`, `x ↦ Sin(x)`)
-  // gives a tuple of numbers of the same length
-  // (`componentwiseTupleCallType`).
+  // is point arithmetic (`x ↦ 2x`, `x ↦ -x`) gives a tuple of numbers of
+  // the same length (`componentwiseTupleCallType`).
   if (
     ops.some(
       (_x, i) =>
@@ -16715,8 +16650,8 @@ function armResultSolver(
  * their descriptors, for the descriptor route (`deriveApplicationType`,
  * which reaches it as `BroadcastLiftHooks.lambdaCallType`). It is the part
  * of `type()` that types a call of a function literal, from the step that
- * types a tuple at a `broadcastable<T>` slot that maps tuples
- * (`declaredScalarTupleType`) and the step that types a partial application as the function of the
+ * types a tuple at a `broadcastable<T>` slot that refuses it
+ * (`declaredMapCallType`) and the step that types a partial application as the function of the
  * remaining parameters (`curriedSignature`), to the broadcast typing
  * (`lambdaBroadcastType`), read from the operand descriptors. `undefined`
  * when no step applies, and the caller then types the call from the body or
@@ -16832,23 +16767,15 @@ function lambdaCallTypeOverDescriptors(
         instantiated ?? sigResult,
         broadcastableParamSlots(def)
       );
-    // A tuple at a `broadcastable<T>` slot that maps tuples maps over its
-    // components, as on the expression route (`tupleMappingParams`).
+    // An abstract collection at a `broadcastable<T>` slot, as on the
+    // expression route (`declaredMapCallType`).
     const declaredSlots = broadcastableParamSlots(def);
-    const isScalarParam = tupleMappingParams(declaredSlots);
-    // A declared plan says which positions map a list beside a tuple, as on
-    // the expression route.
-    const tupleType =
-      isScalarParam &&
-      declaredSlots !== undefined &&
-      declaredScalarTupleType(
-        isScalarParam,
-        operands.map((d) => d.type),
-        instantiated ?? sigResult,
-        (i) => declaredSlots.at(i).mappable === true,
-        (i) => slotMapsOneRank(declaredSlots, i)
-      );
-    if (tupleType) return tupleType;
+    const abstractType = declaredMapCallType(
+      declaredSlots,
+      operands.map((d) => d.type),
+      instantiated ?? sigResult
+    );
+    if (abstractType) return abstractType;
     if (hasNumericTupleOperand) return undefined;
     if (!declaredSlots) return undefined;
     const lambdaResult =
@@ -16942,18 +16869,12 @@ function lambdaCallTypeOverDescriptors(
     );
   const inferredResult =
     binding.value.inferredType || isWildcardFunctionType(declaredType);
-  const isScalarParam = tupleMappingParams(valueSlots);
-  const tupleType =
-    isScalarParam &&
-    valueSlots !== undefined &&
-    declaredScalarTupleType(
-      isScalarParam,
-      operands.map((d) => d.type),
-      sigResult,
-      (i) => valueSlots.at(i).mappable === true,
-      (i) => slotMapsOneRank(valueSlots, i)
-    );
-  if (tupleType) return tupleType;
+  const abstractType = declaredMapCallType(
+    valueSlots,
+    operands.map((d) => d.type),
+    sigResult
+  );
+  if (abstractType) return abstractType;
   if (!threadable || hasNumericTupleOperand) return undefined;
   const liftedResult = liftedResultWithinBounds(
     sig,
@@ -17616,7 +17537,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (
       appliesToListCoordinateTuple(
         expr.operator,
-        broadcastsOverTuples(expr.operator, def),
+        isElementWiseHead(expr.operator, def),
         () => expr.ops.map((x) => x.type.type)
       )
     )
@@ -17644,6 +17565,15 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         expr.engine,
         expr.operator,
         def,
+        expr.ops.map((x) => x.type.type)
+      )
+    )
+      return 'error';
+    // A tuple at a parameter that does not admit one: the evaluation refuses
+    // it (`evaluatedTupleRefusal`), and the type says so
+    // (`tupleOperandRefused`).
+    if (
+      tupleOperandRefused(expr.operator, def, () =>
         expr.ops.map((x) => x.type.type)
       )
     )
@@ -18240,25 +18170,6 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // The lift itself is shared with the descriptor route
       // (`broadcastLiftType`, `broadcast-lift-type.ts`); the operands are
       // viewed through the value-level predicates this route always read.
-      // An operator with a handler plan (`handlerBroadcastPlan`) maps a
-      // tuple at a slot that maps it component by component
-      // (`mapsTupleAt`), and binds every other argument whole: the call is
-      // the tuple of the per-component results.
-      const handlerTupleSlots =
-        declaredSlots !== undefined && handlerBroadcastPlan(def) !== undefined
-          ? tupleMappingParams(declaredSlots)
-          : undefined;
-      const handlerTuple =
-        handlerTupleSlots &&
-        declaredScalarTupleType(
-          handlerTupleSlots,
-          expr.ops.map((x) => x.type.type),
-          broadcastResultCell(sigResult),
-          (i) => declaredSlots?.at(i).declared === true,
-          (i) => slotMapsOneRank(declaredSlots, i)
-        );
-      if (handlerTuple && handlerTuple !== 'any')
-        return maybeAbsorb(handlerTuple);
       const lifted = broadcastLiftType({
         def,
         operator: expr.operator,
@@ -18273,8 +18184,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
             : (i: number) => declaredSlots.at(i).mappable,
         mapsOneRank: handlerOneRankSlots(def),
         slotElement: handlerSlotElements(def),
-        broadcastsOverTuples: broadcastsOverTuples(expr.operator, def),
-        armwiseTupleArms: typesTupleArmsAsCells(expr.operator, def),
+        armwiseTupleArms: typesTupleArmsAsCells(def),
         // O(rank) candidate check — see the §D4.2 note at the sibling sites.
         hasTensors: expr.ops.some((x) => candidateShape(x) !== null),
         unionCellResult: () =>
@@ -18408,23 +18318,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         broadcastableParamSlots(def)
       );
       if (pointType !== undefined) return applyContractB(pointType);
-      // A tuple at a `broadcastable<T>` parameter that maps tuples: the
-      // application maps over the components (`declaredMapHead`)
-      // and answers the tuple of the results (`declaredScalarTupleType`).
-      const lambdaSlots = broadcastableParamSlots(def);
-      const isScalarParam = tupleMappingParams(lambdaSlots);
-      // A declared plan says which positions map a list beside a tuple.
-      const tupleType =
-        isScalarParam &&
-        lambdaSlots !== undefined &&
-        declaredScalarTupleType(
-          isScalarParam,
-          expr.ops.map((x) => x.type.type),
-          broadcastResultCell(sigResult),
-          (i) => lambdaSlots.at(i).mappable === true,
-          (i) => slotMapsOneRank(lambdaSlots, i)
-        );
-      if (tupleType) return applyContractB(tupleType);
+      // An abstract collection at a `broadcastable<T>` parameter
+      // (`declaredMapCallType`).
+      const abstractType = declaredMapCallType(
+        broadcastableParamSlots(def),
+        expr.ops.map((x) => x.type.type),
+        broadcastResultCell(sigResult)
+      );
+      if (abstractType) return applyContractB(abstractType);
     }
 
     if (
@@ -18656,20 +18557,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       valueSlots
     );
     if (pointType !== undefined) return pointType;
-    // A tuple at a `broadcastable<T>` parameter that maps tuples, as on the
+    // An abstract collection at a `broadcastable<T>` parameter, as on the
     // operator-definition route above.
-    const isScalarParam = tupleMappingParams(valueSlots);
-    const tupleType =
-      isScalarParam &&
-      valueSlots !== undefined &&
-      declaredScalarTupleType(
-        isScalarParam,
-        expr.ops.map((x) => x.type.type),
-        broadcastResultCell(sigResult),
-        (i) => valueSlots.at(i).mappable === true,
-        (i) => slotMapsOneRank(valueSlots, i)
-      );
-    if (tupleType) return tupleType;
+    const abstractType = declaredMapCallType(
+      valueSlots,
+      expr.ops.map((x) => x.type.type),
+      broadcastResultCell(sigResult)
+    );
+    if (abstractType) return abstractType;
     if (threadable) {
       // The shared broadcast typing (`lambdaBroadcastType`) is the same one
       // the operator-def lambda route above applies; `sigResult` is already
@@ -20418,12 +20313,6 @@ function valuelessAtMappedPosition(
   if (plan === undefined) return false;
   return ops.some((x, i) => {
     const slot = plan.at(i);
-    // A tuple maps over its components at a slot whose `T` cannot hold a
-    // tuple: with `p: tuple<real, real>` and no value, `f(p)` for
-    // `f := (x: broadcastable<real>) ↦ 7` is held, and `(7, 7)` once `p`
-    // has a value.
-    if (slot.mappable && slotMapsTuples(slot) && isValuelessTupleSymbol(x))
-      return true;
     if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
     // A list maps also when it is a `T` ("broadcast wins"); a tuple that is
     // a `T` binds whole.
@@ -20433,22 +20322,6 @@ function valuelessAtMappedPosition(
       !x.type.matches(slot.elements)
     );
   });
-}
-
-/**
- * A symbol of a tuple type with no value yet, such as `p` after
- * `ce.declare('p', 'tuple<real, real>')`. At a parameter declared
- * `broadcastable<T>` with a `T` that cannot hold a tuple, the tuple maps
- * over its components once it has a value, so the call is held
- * (`valuelessAtMappedPosition`, and `applyLiteralMaps` in
- * `library/core.ts`). `isValuelessCollectionSymbol` leaves out a tuple: at
- * every other parameter it binds whole.
- */
-export function isValuelessTupleSymbol(x: Expression): boolean {
-  if (!isSymbol(x)) return false;
-  const v = x.value;
-  if (v !== undefined && !isSymbol(v)) return false;
-  return isTupleShapedType(x.type.type);
 }
 
 /**
@@ -20566,125 +20439,73 @@ export function refusedLiteralArgumentError(
 }
 
 /**
- * The type of a call of a function whose arguments map over TUPLES at the
- * positions `isScalarParam` (a `broadcastable<T>` parameter whose `T` cannot
- * hold a tuple, `tupleMappingParams`; a value is the tuple of the cells,
- * `declaredMapHead`), or `undefined` when no argument type at such a
- * position is a tuple or a list of tuples. `cellResult` is the type of the function's value for one
- * component.
+ * The type of a call of a function with a parameter declared
+ * `broadcastable<T>` (the slots `slots`), when the types of the arguments
+ * decide it, or `undefined`.
  *
- * A tuple type gives a tuple of the same length, with `cellResult` for each
- * number component and the same rule again for a tuple component:
- * `tuple<real, real>` gives `tuple<R, R>`. A list of tuples gives the list
- * of these tuples, because the list broadcast maps each tuple in turn. The
- * answer is `any` when two arguments have different shapes, or when a tuple
- * has a component that is not a number or a tuple (the call is then an
- * error).
+ * A tuple at a slot whose `T` admits no tuple is refused when the call is
+ * evaluated (a tuple is not mapped over,
+ * `docs/plans/2026-12-10-tuple-is-a-point.md`), so the call is typed
+ * `error`: with `h: (broadcastable<real>) -> real` and `p := (1, 2)`,
+ * `h(p)` is an error. A tuple literal, or a tuple whose type was declared,
+ * is refused when the call is boxed.
  *
- * `listsMap` says whether the function maps over a list argument. When it
- * does, a list beside the tuple supplies cells of its own, the tuple is
- * repeated whole in each cell, and the answer is the list of the tuples
- * (`tuplesBesideListsType`), or `any` when the types do not give the shape
- * of that list. When it does not, the
- * list is bound whole in each cell, and the call is the tuple of the cells:
- * `(u: real, w: list<real>) ↦ u + Length(w)` applied to `(1, 2)` and a list
- * is `tuple<real, real>`.
+ * Over an argument whose type is an
+ * abstract collection (`collection<E>`, `indexed_collection<E>`), also in a
+ * list or in an arm of a union (`holdsAbstractCollection`), at a slot whose
+ * `T` cannot hold a tuple, or `undefined` when no such argument exists. The value of such an argument is
+ * a list, and the call maps its cells, so it is typed cell by cell
+ * (`listCellsCallType`): with `g: (x: broadcastable<number>) -> number`,
+ * `g(b)` for `b: collection<collection<integer>>` is
+ * `list<list<number>>`. `cellResult` is the type of the call for one cell.
  *
- * An argument type that can hold a tuple that it does not state as one (a
- * union with a tuple arm, an abstract collection, `any`, `hidesTuple`) is
- * typed cell by cell, with the tuple of the results for each such tuple
- * (`hiddenTupleCallType`): with `g: (x: broadcastable<number>) ->
- * tuple<number, number>`, `g(b)` for `b: list<real | tuple<real, real>>` is
- * `list<tuple<number, number> | tuple<tuple<number, number>, tuple<number,
- * number>>>`. An argument of a wide type (`any`, `value`, `expression`)
- * gives `R | tuple | list<R | tuple | list<any>>` with `R` = `cellResult`.
  * The answer is `any` when another argument at a position that maps is not
- * a scalar.
+ * a scalar, when the parameter maps one rank only (its element type can
+ * hold a list: a list element binds whole there), or when a cell is
+ * neither a number nor a boolean.
  */
-export function declaredScalarTupleType(
-  isScalarParam: (i: number) => boolean,
+export function declaredMapCallType(
+  slots: BroadcastSlotPlan | undefined,
   argTypes: ReadonlyArray<Type>,
-  cellResult: Type,
-  listsMap: boolean | ((i: number) => boolean) = true,
-  // The positions whose parameter maps one rank only: its element type can
-  // hold a list (`broadcastable<number | list<number>>`, `slotMapsOneRank`).
-  mapsOneRankAt: (i: number) => boolean = () => false
+  cellResult: Type
 ): Type | undefined {
-  const mapsListAt = (i: number) =>
-    typeof listsMap === 'function' ? listsMap(i) : listsMap;
-  const resolve = (t: Type) => resolveTypeReference(t) ?? t;
-  const hasTuple = (t: Type, depth = 0): boolean => {
-    const r = resolve(t);
-    if (typeof r !== 'object' || depth > 8) return false;
-    if (r.kind === 'tuple') return true;
-    if (r.kind !== 'list') return false;
-    return hasTuple(r.elements, depth + 1);
+  if (slots === undefined) return undefined;
+  if (
+    argTypes.some((t, i) => {
+      const elements = slots.at(i).elements;
+      return (
+        slots.at(i).declared === true &&
+        elements !== undefined &&
+        !typesOverlap(elements, 'tuple') &&
+        isTupleOrTupleUnionShapedType(t)
+      );
+    })
+  )
+    return 'error';
+  const mapped = (i: number) => slots.at(i).mappable === true;
+  // Only at a slot whose `T` cannot hold a tuple: elsewhere a tuple value of
+  // the abstract collection binds whole, and the call is typed as any
+  // other call is (`h: (x: broadcastable<T>) -> tuple<T, T> where T` over
+  // `indexed_collection<integer>` has a `tuple<tuple, tuple>` arm).
+  const scalarSlot = (k: number) => {
+    const elements = slots.at(k).elements;
+    return (
+      slots.at(k).declared === true &&
+      elements !== undefined &&
+      cannotHoldATuple(elements)
+    );
   };
-  // `inTuple`: a list inside a tuple is a list coordinate, and the call is
-  // then an error, not a map.
-  const mapped = (t: Type, depth = 0, inTuple = false): Type | undefined => {
-    const r = resolve(t);
-    if (depth > 8) return undefined;
-    if (typeof r === 'object' && r.kind === 'tuple') {
-      const elements: { type: Type }[] = [];
-      for (const e of r.elements) {
-        const m = mapped(e.type, depth + 1, true);
-        if (m === undefined) return undefined;
-        elements.push({ type: m });
-      }
-      return { kind: 'tuple', elements };
-    }
-    if (typeof r === 'object' && r.kind === 'list') {
-      if (inTuple) return undefined;
-      const m = mapped(r.elements, depth + 1);
-      return m === undefined ? undefined : { ...r, elements: m };
-    }
-    // A component of unknown type (`(a, b)` for undeclared `a`, `b`) is
-    // applied as a scalar, and typed as such a call is typed.
-    return isSubtype(r, 'number') ||
-      isSubtype(r, 'boolean') ||
-      r === 'unknown' ||
-      r === 'any'
-      ? cellResult
-      : undefined;
-  };
-  // An argument whose type can hold a tuple that it does not state
-  // (`hidesTuple`) is typed cell by cell (`hiddenTupleCallType`). Beside
-  // another argument that is not a scalar, or at a parameter that maps one
-  // rank only (a list element binds whole there, and the walk below maps
-  // every rank), the shape of the call depends on more than these types say.
-  const hidden = argTypes.flatMap((t, i) =>
-    isScalarParam(i) && hidesTuple(t) ? [i] : []
+  const i = argTypes.findIndex(
+    (t, k) => mapped(k) && scalarSlot(k) && holdsAbstractCollection(t)
   );
-  if (hidden.length > 0) {
-    const [i] = hidden;
-    const scalar = (t: Type) =>
-      isSubtype(t, 'number') || isSubtype(t, 'boolean');
-    if (
-      mapsOneRankAt(i) ||
-      argTypes.some(
-        (t, j) => j !== i && (isScalarParam(j) || mapsListAt(j)) && !scalar(t)
-      )
-    )
-      return 'any';
-    return hiddenTupleCallType(argTypes[i], cellResult) ?? 'any';
-  }
-  const shapes = argTypes.filter((t, i) => isScalarParam(i) && hasTuple(t));
-  if (shapes.length === 0) return undefined;
-  const result = mapped(shapes[0]);
-  if (result === undefined) return 'any';
-  if (shapes.slice(1).some((t) => !isSubtype(mapped(t) ?? 'any', result)))
+  if (i < 0) return undefined;
+  const scalar = (t: Type) => isSubtype(t, 'number') || isSubtype(t, 'boolean');
+  if (
+    slotMapsOneRank(slots, i) ||
+    argTypes.some((t, j) => j !== i && mapped(j) && !scalar(t))
+  )
     return 'any';
-  // Another argument that is a collection supplies cells of its own, when
-  // the function maps over a list.
-  const lists = argTypes.filter(
-    (t, i) =>
-      mapsListAt(i) &&
-      !(isScalarParam(i) && hasTuple(t)) &&
-      isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE)
-  );
-  if (lists.length === 0) return result;
-  return tuplesBesideListsType(shapes, lists, result) ?? 'any';
+  return listCellsCallType(argTypes[i], cellResult) ?? 'any';
 }
 
 /**
@@ -20702,62 +20523,24 @@ function unfoldTypeReference(
   return unfolded === undefined ? undefined : [unfolded.type, unfolded.seen];
 }
 
-/** Can `t` be or hold a tuple, at any depth of lists? */
-function mayContainTuple(t: Type, seen: AliasDescent = undefined): boolean {
+/** Is `t` an abstract collection (`collection<E>`,
+ * `indexed_collection<E>`), or a list or a union that holds one? */
+function holdsAbstractCollection(
+  t: Type,
+  seen: AliasDescent = undefined
+): boolean {
   const unfolded = unfoldTypeReference(t, seen);
   if (unfolded === undefined) return false;
   const [r, inner] = unfolded;
-  if (typeof r === 'string') return r === 'tuple';
+  if (typeof r === 'string') return false;
   switch (r.kind) {
-    case 'tuple':
-      return true;
-    case 'list':
-    case 'broadcastable':
-      return mayContainTuple(r.elements, inner);
-    case 'union':
-      return r.types.some((a) => mayContainTuple(a, inner));
-    default:
-      return false;
-  }
-}
-
-/**
- * Can a value of type `t`, at a parameter that maps tuples component by
- * component, hold a tuple that `t` does not state as one: a union with a
- * tuple arm (`real | tuple<real, real>`), an abstract collection
- * (`collection<integer>` holds `(1, 2)`), a wide type (`any`, `value`,
- * `expression`), the bare `tuple`, or a list or a tuple of these.
- */
-function hidesTuple(t: Type, seen: AliasDescent = undefined): boolean {
-  const unfolded = unfoldTypeReference(t, seen);
-  if (unfolded === undefined) return false;
-  const [r, inner] = unfolded;
-  if (typeof r === 'string')
-    return (
-      r === 'any' ||
-      r === 'value' ||
-      r === 'expression' ||
-      r === 'tuple' ||
-      r === 'list' ||
-      r === 'collection' ||
-      r === 'indexed_collection'
-    );
-  switch (r.kind) {
-    case 'tuple':
-      return r.elements.some((e) => hidesTuple(e.type, inner));
-    case 'list':
-      return hidesTuple(r.elements, inner);
-    case 'broadcastable':
-      return (
-        mayContainTuple(r.elements, inner) || hidesTuple(r.elements, inner)
-      );
-    case 'union':
-      return r.types.some(
-        (a) => mayContainTuple(a, inner) || hidesTuple(a, inner)
-      );
     case 'collection':
     case 'indexed_collection':
       return true;
+    case 'list':
+      return holdsAbstractCollection(r.elements, inner);
+    case 'union':
+      return r.types.some((a) => holdsAbstractCollection(a, inner));
     default:
       return false;
   }
@@ -20765,69 +20548,46 @@ function hidesTuple(t: Type, seen: AliasDescent = undefined): boolean {
 
 /**
  * The type of a call over an argument of type `t` at a parameter that maps
- * tuples component by component (`hidesTuple`), when `cell` is the type of
+ * to the cells (`declaredMapCallType`), when `cell` is the type of
  * the call for one scalar: a list maps cell by cell and keeps its
- * dimensions, a tuple gives the tuple of the results of its components, a
- * union gives the union of the results of its arms, and an abstract
- * collection gives a list of the results or a tuple. A wide type gives
- * `R | tuple | list<R | tuple | list<any>>` for the result `R` of one scalar
- * (`cell`), the form of a call over an operand of type `unknown`
- * (`isOpenPointForm`), also for a component of a tuple, where the call maps
- * a list too. `undefined` (the caller then answers `any`) when a cell is
- * neither a number nor a boolean, when a tuple has a component that its type
- * states as a collection, or at an alias that names itself. `inTuple` is
- * true for a component of a tuple.
+ * dimensions, an abstract collection gives a list of the results, and a
+ * union gives the union of the results of its arms. A wide type (`any`,
+ * `value`, `expression`) gives `R | list<R | list<any>>` with `R` = `cell`,
+ * and a bare collection type gives `list<R | list<any>>`. `undefined` (the
+ * caller then answers `any`) when a cell is neither a number nor a boolean,
+ * or at an alias that names itself.
  */
-function hiddenTupleCallType(
+function listCellsCallType(
   t: Type,
   cell: Type,
-  inTuple = false,
   seen: AliasDescent = undefined
 ): Type | undefined {
   const unfolded = unfoldTypeReference(t, seen);
   if (unfolded === undefined) return undefined;
   const [r, inner] = unfolded;
   if (typeof r === 'string') {
-    if (r === 'tuple') return 'tuple';
-    if (
-      r === 'any' ||
-      r === 'value' ||
-      r === 'expression' ||
-      r === 'list' ||
-      r === 'collection' ||
-      r === 'indexed_collection'
-    ) {
-      const element = reduceType({
+    const list: Type = {
+      kind: 'list',
+      elements: reduceType({
         kind: 'union',
-        types: [cell, 'tuple', { kind: 'list', elements: 'any' }],
-      });
-      const list: Type = { kind: 'list', elements: element };
-      return r === 'list'
-        ? list
-        : reduceType({ kind: 'union', types: [cell, 'tuple', list] });
-    }
+        types: [cell, { kind: 'list', elements: 'any' }],
+      }),
+    };
+    if (r === 'list' || r === 'collection' || r === 'indexed_collection')
+      return list;
+    if (r === 'any' || r === 'value' || r === 'expression')
+      return reduceType({ kind: 'union', types: [cell, list] });
     return r === 'unknown' || isSubtype(r, 'number') || isSubtype(r, 'boolean')
       ? cell
       : undefined;
   }
   switch (r.kind) {
-    case 'tuple': {
-      const elements: { type: Type }[] = [];
-      for (const e of r.elements) {
-        const m = hiddenTupleCallType(e.type, cell, true, inner);
-        if (m === undefined) return undefined;
-        elements.push({ type: m });
-      }
-      return { kind: 'tuple', elements };
-    }
     case 'list': {
-      if (inTuple) return undefined;
-      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      const m = listCellsCallType(r.elements, cell, inner);
       return m === undefined ? undefined : { ...r, elements: m };
     }
     case 'broadcastable': {
-      if (inTuple) return undefined;
-      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      const m = listCellsCallType(r.elements, cell, inner);
       if (m === undefined) return undefined;
       // `broadcastable<m>` holds tensors of `m` of any rank only while `m`
       // holds no list. A result that can be a list, over a tensor of any
@@ -20850,14 +20610,8 @@ function hiddenTupleCallType(
     }
     case 'collection':
     case 'indexed_collection': {
-      if (inTuple) return undefined;
-      const m = hiddenTupleCallType(r.elements, cell, false, inner);
-      return m === undefined
-        ? undefined
-        : reduceType({
-            kind: 'union',
-            types: [{ kind: 'list', elements: m }, 'tuple'],
-          });
+      const m = listCellsCallType(r.elements, cell, inner);
+      return m === undefined ? undefined : { kind: 'list', elements: m };
     }
     case 'union': {
       const types: Type[] = [];
@@ -20869,7 +20623,7 @@ function hiddenTupleCallType(
           inner?.has(declarationOf(a)) === true
         )
           continue;
-        const m = hiddenTupleCallType(a, cell, inTuple, inner);
+        const m = listCellsCallType(a, cell, inner);
         if (m === undefined) return undefined;
         types.push(m);
       }
@@ -20880,54 +20634,6 @@ function hiddenTupleCallType(
     default:
       return undefined;
   }
-}
-
-/**
- * The type of a call in which the tuples of types `tuples` sit beside the
- * lists of types `lists` that the call maps over, and `cell` is the type of
- * the call on the tuples alone (`declaredScalarTupleType`). Each tuple is
- * repeated whole in each cell (`liftsTuples`), so the call is the list of
- * `cell`, with the length of the lists when they state one length: with
- * `(a: broadcastable<number>, b: broadcastable<number>) ↦ a + b`, the call
- * on `(1, 2)` and `[3, 4]` is `[(4, 5), (5, 6)]`, typed
- * `list<tuple<number, number>^2>`. `undefined` when a tuple type is a list
- * of tuples, or when a list can hold something other than numbers or
- * booleans (a matrix, a list of points): the shape of the call then depends
- * on more than these types say.
- */
-function tuplesBesideListsType(
-  tuples: ReadonlyArray<Type>,
-  lists: ReadonlyArray<Type>,
-  cell: Type
-): Type | undefined {
-  if (
-    !tuples.every((t) => {
-      const r = resolveTypeReference(t) ?? t;
-      return typeof r === 'object' && r.kind === 'tuple';
-    })
-  )
-    return undefined;
-  let length: number | undefined;
-  let sameLength = true;
-  for (const t of lists) {
-    const element = collectionElementType(t);
-    if (
-      element === undefined ||
-      element === 'never' ||
-      !(isSubtype(element, 'number') || isSubtype(element, 'boolean'))
-    )
-      return undefined;
-    const r = resolveTypeReference(t) ?? t;
-    const dims =
-      typeof r === 'object' && r.kind === 'list' ? r.dimensions : undefined;
-    const n = dims?.length === 1 && dims[0] >= 0 ? dims[0] : undefined;
-    if (n === undefined) sameLength = false;
-    else if (length === undefined) length = n;
-    else if (length !== n) sameLength = false;
-  }
-  return sameLength && length !== undefined
-    ? { kind: 'list', elements: cell, dimensions: [length] }
-    : { kind: 'list', elements: cell };
 }
 
 /**
@@ -21918,77 +21624,12 @@ function someMappableCollection(
   plan: BroadcastSlotPlan,
   isCollection: (x: Expression) => boolean
 ): boolean {
-  return ops.some(
-    (x, i) =>
-      plan.at(i).mappable && (isCollection(x) || mapsTupleAt(plan, i, x))
-  );
-}
-
-/**
- * Whether slot `i` of the declared plan `plan` maps the tuple `x` component
- * by component: `x` is a tuple with its components, and the slot is declared
- * `broadcastable<T>` with a `T` that cannot hold a tuple
- * (`cannotHoldATuple`). `(x: broadcastable<number>) ↦ x + 1` on `(1, 2)` is
- * `(2, 3)`, as `Sin((1, 2))` is `(sin 1, sin 2)`; a list of points at
- * `broadcastable<tuple<number, number>>` maps one point per call (section
- * 2b of `docs/plans/2026-11-28-parameter-binding-model.md`).
- */
-function mapsTupleAt(
-  plan: BroadcastSlotPlan,
-  i: number,
-  x: Expression
-): boolean {
-  return slotMapsTuples(plan.at(i)) && isTupleBroadcastParticipant(x);
-}
-
-/** Whether the slot maps a tuple argument component by component: it is
- * declared `broadcastable<T>` with a `T` that cannot hold a tuple
- * (`mapsTupleAt`). */
-function slotMapsTuples(slot: ReturnType<BroadcastSlotPlan['at']>): boolean {
-  return (
-    slot.declared === true &&
-    slot.elements !== undefined &&
-    cannotHoldATuple(slot.elements)
-  );
-}
-
-/**
- * The positions of a call that map a TUPLE argument component by component:
- * those whose slot of `slots` maps tuples (`slotMapsTuples`). `undefined`
- * when there is no plan. The type of such a call is the tuple of the
- * per-component results (`declaredScalarTupleType`), as its value is
- * (`declaredMapHead`).
- */
-function tupleMappingParams(
-  slots: BroadcastSlotPlan | undefined
-): ((i: number) => boolean) | undefined {
-  if (slots === undefined) return undefined;
-  return (i) => slotMapsTuples(slots.at(i));
+  return ops.some((x, i) => plan.at(i).mappable && isCollection(x));
 }
 
 /** The type of one cell of a result declared `broadcastable<T>`: `T`. */
 function broadcastResultCell(t: Type): Type {
   return typeof t !== 'string' && t.kind === 'broadcastable' ? t.elements : t;
-}
-
-/** `isBroadcastOperand`, and a tuple at a slot that maps it
- * (`mapsTupleAt`). */
-function withTupleSlots(
-  plan: BroadcastSlotPlan,
-  isBroadcastOperand: (x: Expression, i: number) => boolean
-): (x: Expression, i: number) => boolean {
-  return (x, i) => isBroadcastOperand(x, i) || mapsTupleAt(plan, i, x);
-}
-
-/** The head of the result of a declared map over the operands `mapped`: a
- * `Tuple` when every mapped operand is a tuple, a `List` otherwise (a tuple
- * beside a list is repeated whole in each cell, `liftsTuples`: with
- * `(a: broadcastable<number>, b: broadcastable<number>) ↦ a^b`, the call on
- * `(1, 2)` and `[3, 4]` is `[(1, 8), (1, 16)]`). */
-function declaredMapHead(mapped: ReadonlyArray<Expression>): 'List' | 'Tuple' {
-  return mapped.length > 0 && mapped.every((x) => isTuple(x))
-    ? 'Tuple'
-    : 'List';
 }
 
 /**
@@ -22042,9 +21683,6 @@ function setupDeclaredBroadcast(
   // Checked BEFORE the veto below: a disagreement among the mapped slots that
   // DO have values is definite — no assignment to an unresolved slot can
   // reconcile 2 elements against 3 — so it is reported rather than held.
-  // A mapped tuple (`mapsTupleAt`) is read by position when every mapped
-  // operand is a tuple, and its length then counts; beside a list it is
-  // repeated whole in each cell (`zipLengthMismatch`).
   const mismatch = zipLengthMismatch(ce, mapped);
   if (mismatch) return { value: mismatch };
 
@@ -22319,7 +21957,6 @@ function declaredBroadcast(
   canonicalOps?: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (declaredWholeAbsence(plan, ops, canonicalOps)) return ce.Missing;
-  isBroadcastOperand = withTupleSlots(plan, isBroadcastOperand);
   const setup = setupDeclaredBroadcast(
     ce,
     operator,
@@ -22403,7 +22040,7 @@ function declaredBroadcast(
     );
   }
   return ce._fn(
-    declaredMapHead(setup.mapped),
+    'List',
     annotateBroadcastErrors(
       operator,
       listedBroadcastCells(ce, results, options?.numericApproximation)
@@ -22675,7 +22312,6 @@ async function declaredBroadcastAsync(
   call: BoxedFunction,
   canonicalOps?: ReadonlyArray<Expression>
 ): Promise<Expression | undefined> {
-  isBroadcastOperand = withTupleSlots(plan, isBroadcastOperand);
   // The caller awaits the evaluation of the operands first, so this runs
   // when the engine no longer has the context stack of the evaluation
   // installed. The setup and the rows read the operands in that stack: a
@@ -22796,7 +22432,7 @@ async function declaredBroadcastAsync(
     (resolved) =>
       ce.withEvaluationContext(options, () =>
         ce._fn(
-          declaredMapHead(mapped),
+          'List',
           annotateBroadcastErrors(
             operator,
             listedBroadcastCells(ce, resolved, options?.numericApproximation)
@@ -22919,9 +22555,7 @@ function declaredElementError(
     // An element whose value or type does not refuse `t` is not an error
     // (`elementVerdict`): it is a scalar beside the collections of the next
     // level, where the body is applied to it, as in a direct call with a
-    // symbolic scalar beside a mapped argument. An element that can be a
-    // tuple is decided without its slot: at the next level it would be a
-    // scalar, and the tuple would not be mapped.
+    // symbolic scalar beside a mapped argument.
     if (elementVerdict(el, t) !== 'refute') continue;
     return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
@@ -22938,47 +22572,10 @@ function declaredElementError(
  *
  * A point type is decided before, component by component (`fitsPointSlot`):
  * an element that it does not accept is refused here.
- *
- * With the slot `slot`, when it maps a tuple component by component
- * (`slotMapsTuples`), an element with no concrete value whose type can hold
- * a tuple of components that `t` does not provably refuse
- * (`mayBeTupleOf`) is `undecidable`, even when its type is outside `t`: its
- * value can be such a tuple, which the call maps. With
- * `T := (a: broadcastable<number>) ↦ 2a` and `q` declared
- * `tuple<real, real>` with no value, `T(q)` stays, and with `q := (1, 2)` it
- * is `(2, 4)`. For `q` declared `tuple<string, string>`, the verdict stays
- * `refute`, as the direct call `T(q)` is an error.
  */
-function elementVerdict(
-  el: Expression,
-  t: Type,
-  slot?: ReturnType<BroadcastSlotPlan['at']>
-): Admission {
+function elementVerdict(el: Expression, t: Type): Admission {
   if (isPointParameterType(t)) return 'refute';
-  const verdict = evidenceAdmissionOf(el, t);
-  if (
-    verdict === 'refute' &&
-    slot !== undefined &&
-    slotMapsTuples(slot) &&
-    !isFunction(el, 'Tuple') &&
-    concreteValueOf(el) === undefined &&
-    mayBeTupleOf(el, t)
-  )
-    return 'undecidable';
-  return verdict;
-}
-
-/** Whether the element `el`, with no value, can be a tuple that the direct
- * call on a slot declared `broadcastable<t>` does not refuse: its type can
- * hold a tuple, and the argument check of the direct call admits it
- * (`liftedOperandCannotFit()` in `validate.ts`). With
- * `T := (a: broadcastable<number>) ↦ 2a`, `T(q)` stays for `q` declared
- * `tuple<real, string>`, and is an error for `tuple<string, string>` and for
- * the empty `tuple<>`. */
-function mayBeTupleOf(el: Expression, t: Type): boolean {
-  return (
-    !cannotHoldATuple(el.type.type) && !liftedOperandCannotFit(el, t, false)
-  );
+  return evidenceAdmissionOf(el, t);
 }
 
 /**
@@ -23157,7 +22754,7 @@ export function declaredBroadcastElement(
     // The declared type of the element does not show that it fits `t`: its
     // value decides when it has a concrete one. With `y` declared
     // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
-    const verdict = elementVerdict(el, t, plan.at(i));
+    const verdict = elementVerdict(el, t);
     if (verdict === 'admit') continue;
     // At a slot that maps to the cells, the application of the literal would
     // apply the body (`apply()` with `mapElement`), and lose the check of the
@@ -28149,7 +27746,7 @@ installBroadcastLiftHooks({
   },
   mapsOneRank: handlerOneRankSlots,
   slotElement: handlerSlotElements,
-  broadcastsOverTuples,
+  isElementWiseHead,
   typesTupleArmsAsCells,
   // The same gate as the expression route's: only a lambda-literal
   // definition is kept out of the shared arms (it has its own broadcast arm

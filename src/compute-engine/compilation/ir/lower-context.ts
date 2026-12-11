@@ -407,17 +407,16 @@ export type Frame = { names: Map<string, Binding>; loop: boolean };
  *  `Range` is a list only when its value is read). */
 export type Source = { length: V; at: (k: V) => V };
 
-/** The heads whose value on a tuple is their value on the list of the same
- *  elements, by how they read a tuple operand: `each`, element by element
- *  with scalars; `all`, every operand a tuple; `scale`, one tuple and
- *  scalars, the tuple first for `Divide`; `norm`, the Euclidean norm of a
- *  tuple of numbers (`README.md`, "Tuples"). */
+/** The heads that take a tuple (a point) as an operand, by how they read
+ *  it: `each`, element by element (the negation of a point); `all`, every
+ *  operand a tuple; `scale`, one tuple and scalars, the tuple first for
+ *  `Divide`; `norm`, the Euclidean norm of a tuple of numbers
+ *  (`README.md`, "Tuples"). No other head maps over a tuple
+ *  (`docs/plans/2026-12-10-tuple-is-a-point.md`): the interpreter refuses
+ *  one there, and the program is typed `error`. */
 type TupleRule = 'each' | 'all' | 'scale' | 'norm';
 export const TUPLE_RULES: Readonly<Record<string, TupleRule>> = Object.freeze({
-  Power: 'each',
-  Mod: 'each',
-  Root: 'each',
-  Arctan2: 'each',
+  Negate: 'each',
   Add: 'all',
   Multiply: 'scale',
   Divide: 'scale',

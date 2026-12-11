@@ -24,6 +24,7 @@ import {
   hasAbsentScalarOperand,
   isAbsentableCollectionOperand,
   isAbsentScalarSymbol,
+  isBareTupleOperand,
   listCoordinateTupleOperandError,
   markAbsentPointCells,
   nonNumericOperandError,
@@ -534,7 +535,6 @@ import {
   isAbsentArithmeticOperand,
   kindValueIsNaN,
   isExpression,
-  hasInferredType,
 } from '../boxed-expression/type-guards.js';
 import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
@@ -8932,19 +8932,6 @@ function bareTupleReduction(
   return ce._fn(operator, [ce.typeError('collection', canon.type, canon)]);
 }
 
-/** True when the canonical operand `x` is a bare tuple that a collection
- * operator refuses at boxing: a valid call of the library `Tuple`, or an
- * expression whose type is a tuple and depends on no inferred type (see
- * `bareTupleReduction`). A transparent alias of a tuple type and a union
- * whose every arm is a tuple are tuple types: every value of such a type is
- * a tuple (`isTupleOrTupleUnionShapedType()`). */
-function isBareTupleOperand(x: Expression): boolean {
-  if (!x.isValid) return false;
-  if (isLibraryOperator(x, 'Tuple')) return true;
-  if (!isTupleOrTupleUnionShapedType(x.type.type)) return false;
-  return !holdsInferredType(x);
-}
-
 /** The type that `Min`, `Max`, `GCD` and `LCM` expect of an operand when
  * they refuse a tuple. */
 const NUMBER_OR_COLLECTION: Type = {
@@ -9012,16 +8999,6 @@ function tupleOperandRefusal(
   const tuple = ops.find((x) => isLibraryOperator(x, 'Tuple'));
   if (tuple === undefined) return undefined;
   return ce.typeError(NUMBER_OR_COLLECTION, tuple.type, tuple);
-}
-
-/** True when `expr` is, or has as an operand at any depth, a symbol whose
- * type was inferred (`hasInferredType()`) or a call whose operator signature
- * was inferred. */
-function holdsInferredType(expr: Expression): boolean {
-  if (isSymbol(expr)) return hasInferredType(expr);
-  if (!isFunction(expr)) return false;
-  if (expr.operatorDefinition?.inferredSignature === true) return true;
-  return expr.ops.some(holdsInferredType);
 }
 
 /**

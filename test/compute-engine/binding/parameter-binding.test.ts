@@ -115,10 +115,12 @@ describe('Argument binding and declared parameter types', () => {
     ]);
   });
 
-  test('a tuple at broadcastable<number> maps', () => {
+  test('a tuple at broadcastable<number> is refused: no function maps over a tuple', () => {
     const ce = engine();
     define(ce, 'g', fn(['Add', 'x', 1], typed('x', 'broadcastable<number>')));
-    expect(value(ce, ['g', ['Tuple', 1, 2]]).json).toEqual(['Tuple', 2, 3]);
+    expect(errorCode(value(ce, ['g', ['Tuple', 1, 2]]))).toBe(
+      'incompatible-type'
+    );
   });
 });
 
@@ -649,7 +651,7 @@ describe('TWO MAPPED TUPLES OF DIFFERENT LENGTHS', () => {
   );
   const A = ['Tuple', 1, 2];
   const B = ['Tuple', 10, 20, 30];
-  test('incompatible-dimensions on every route', async () => {
+  test('incompatible-type on every route: no function maps over a tuple', async () => {
     const ce = engine();
     define(ce, 'g', literal);
     for (const json of [
@@ -659,13 +661,11 @@ describe('TWO MAPPED TUPLES OF DIFFERENT LENGTHS', () => {
     ])
       expect([json, errorCode(value(ce, json))]).toEqual([
         json,
-        'incompatible-dimensions',
+        'incompatible-type',
       ]);
     expect(
-      errorCode(
-        await ce.box(['Apply', literal, A, B] as never).evaluateAsync()
-      )
-    ).toBe('incompatible-dimensions');
+      errorCode(await ce.box(['Apply', literal, A, B] as never).evaluateAsync())
+    ).toBe('incompatible-type');
   });
 });
 
@@ -710,11 +710,11 @@ describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', 
 });
 
 describe('A VALUELESS TUPLE AT A POSITION THAT MAPS TUPLES', () => {
-  // `p: tuple<real, real>` with no value maps over its components once it
-  // has one, so the call is held until then.
+  // `p: tuple<real, real>` is a tuple by its declaration, so the call is
+  // refused before and after the assignment: no function maps over a tuple.
   const seven = fn(7, typed('x', 'broadcastable<real>'));
   const whole = fn(7, typed('x', 'broadcastable<tuple<real, real>>'));
-  test('held before the assignment, (7, 7) after, on every route', async () => {
+  test('refused before and after the assignment, on every route', async () => {
     const ce = engine();
     ce.declare('p', 'tuple<real, real>');
     define(ce, 'f', seven);
@@ -723,10 +723,13 @@ describe('A VALUELESS TUPLE AT A POSITION THAT MAPS TUPLES', () => {
       ['Apply', seven, 'p'],
     ]) {
       const x = ce.box(json as never);
-      expect([json, x.evaluate().operator]).toEqual([json, json[0]]);
-      expect([json, (await x.evaluateAsync()).operator]).toEqual([
+      expect([json, errorCode(x.evaluate())]).toEqual([
         json,
-        json[0],
+        'incompatible-type',
+      ]);
+      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+        json,
+        'incompatible-type',
       ]);
     }
     ce.assign('p', ce.box(['Tuple', 1, 2] as never));
@@ -735,10 +738,13 @@ describe('A VALUELESS TUPLE AT A POSITION THAT MAPS TUPLES', () => {
       ['Apply', seven, 'p'],
     ]) {
       const x = ce.box(json as never);
-      expect([json, x.evaluate().json]).toEqual([json, ['Tuple', 7, 7]]);
-      expect([json, (await x.evaluateAsync()).json]).toEqual([
+      expect([json, errorCode(x.evaluate())]).toEqual([
         json,
-        ['Tuple', 7, 7],
+        'incompatible-type',
+      ]);
+      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+        json,
+        'incompatible-type',
       ]);
     }
   });
@@ -844,10 +850,6 @@ describe('A PARTIAL APPLICATION NEVER MAPS', () => {
       ['List', 1, 2],
       ['List', 11, 12],
     ],
-    [
-      ['Tuple', 1, 2],
-      ['Tuple', 11, 12],
-    ],
   ] as [Json, Json][])
     test(`${JSON.stringify(arg)}: one residual; the completed call is the full call`, async () => {
       const ce = engine();
@@ -870,6 +872,29 @@ describe('A PARTIAL APPLICATION NEVER MAPS', () => {
       ])
         await holds(ce, json, want);
     });
+
+  test('a tuple is refused at once: no function maps over a tuple', async () => {
+    const ce = engine();
+    const arg = ['Tuple', 1, 2];
+    for (const json of [
+      [literal, arg],
+      ['Apply', literal, arg],
+      [[literal, arg], 10],
+      ['Apply', [literal, arg], 10],
+      ['Apply', ['Apply', literal, arg], 10],
+      [literal, arg, 10],
+    ]) {
+      const x = ce.box(json as never);
+      expect([json, errorCode(x.evaluate())]).toEqual([
+        json,
+        'incompatible-type',
+      ]);
+      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+        json,
+        'incompatible-type',
+      ]);
+    }
+  });
 
   test('a scalar keeps the result of the signature', async () => {
     const ce = engine();
@@ -959,12 +984,30 @@ describe('A CURRIED CALL EQUALS THE FULL CALL', () => {
     ['two lists of different lengths', ['List', 1, 2], ['List', 10, 20, 30]],
     ['a list and a scalar', ['List', 1, 2], 10],
     ['a scalar and a list', 5, ['List', 10, 20]],
-    ['a tuple and a list', ['Tuple', 1, 2], ['List', 10, 20]],
   ] as [string, Json, Json][])
     test(what, async () => {
       const ce = engine();
       for (const json of curried(two, a, b)) await same(ce, json, [two, a, b]);
     });
+
+  test('a tuple and a list is refused on every route: no function maps over a tuple', async () => {
+    const ce = engine();
+    const [a, b] = [
+      ['Tuple', 1, 2],
+      ['List', 10, 20],
+    ];
+    for (const json of [...curried(two, a, b), [two, a, b]]) {
+      const x = ce.box(json as never);
+      expect([json, errorCode(x.evaluate())]).toEqual([
+        json,
+        'incompatible-type',
+      ]);
+      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+        json,
+        'incompatible-type',
+      ]);
+    }
+  });
 
   test('the values of the full call', () => {
     const ce = engine();
@@ -1018,12 +1061,7 @@ describe('A PARAMETER TYPED broadcastable<T> BY INFERENCE BINDS WHOLE', () => {
   const B = 'broadcastable<real>';
   const L = fn(['Add', 'x', 'y'], typed('x', B), typed('y', B));
   const wrap = fn(['Apply', L, ['List', 1, 2], 'z'], 'z');
-  for (const arg of [
-    ['List', 10, 20],
-    10,
-    ['List', 10, 20, 30],
-    ['Tuple', 10, 20],
-  ] as Json[])
+  for (const arg of [['List', 10, 20], 10, ['List', 10, 20, 30]] as Json[])
     test(`${JSON.stringify(arg)}: the value of L called directly`, async () => {
       const ce = engine();
       define(ce, 'gg', wrap);
@@ -1046,6 +1084,40 @@ describe('A PARAMETER TYPED broadcastable<T> BY INFERENCE BINDS WHOLE', () => {
     });
 });
 
+describe('A TUPLE BOUND WHOLE BY INFERENCE IS REFUSED BY THE broadcastable<T> SLOT', () => {
+  // `z` binds the tuple whole; `L` then refuses it in each cell of the list
+  // beside it: no function maps over a tuple. The call of `L` on the
+  // literal tuple is refused as a whole.
+  const B = 'broadcastable<real>';
+  const L = fn(['Add', 'x', 'y'], typed('x', B), typed('y', B));
+  const wrap = fn(['Apply', L, ['List', 1, 2], 'z'], 'z');
+  const arg = ['Tuple', 10, 20];
+  test('a list of incompatible-type errors, one per cell, on every route', async () => {
+    const ce = engine();
+    define(ce, 'gg', wrap);
+    for (const json of [
+      [wrap, arg],
+      ['Apply', wrap, arg],
+      ['gg', arg],
+    ]) {
+      const x = ce.box(json as never);
+      for (const v of [x.evaluate(), await x.evaluateAsync()]) {
+        expect([json, v.operator]).toEqual([json, 'List']);
+        expect([json, v.ops!.map((cell) => errorCode(cell))]).toEqual([
+          json,
+          ['incompatible-type', 'incompatible-type'],
+        ]);
+      }
+    }
+  });
+  test('the call of L on the literal tuple is incompatible-type', () => {
+    const ce = engine();
+    expect(errorCode(value(ce, ['Apply', L, ['List', 1, 2], arg]))).toBe(
+      'incompatible-type'
+    );
+  });
+});
+
 describe('ce.declare WITH evaluate READS THE ANNOTATIONS OF THE LITERAL', () => {
   // `ce.declare('f', {evaluate: literal})` with no signature behaves as
   // `ce.assign('f', literal)`.
@@ -1063,8 +1135,8 @@ describe('ce.declare WITH evaluate READS THE ANNOTATIONS OF THE LITERAL', () => 
     const want = ce.box(a as never);
     const v = x.evaluate();
     const w = want.evaluate();
-    const strip = (j: Json) => JSON.stringify(j).replace(/"(fd|hd)"/g, '');
-    const stripA = (j: Json) => JSON.stringify(j).replace(/"(fa|ha)"/g, '');
+    const strip = (j: Json) => JSON.stringify(j).replace(/"'?(fd|hd)'?"/g, '');
+    const stripA = (j: Json) => JSON.stringify(j).replace(/"'?(fa|ha)'?"/g, '');
     expect([d, strip(v.json)]).toEqual([d, stripA(w.json)]);
     expect([d, x.type.toString()]).toEqual([d, want.type.toString()]);
     expect([d, v.type.matches(x.type)]).toEqual([d, w.type.matches(want.type)]);
@@ -1073,7 +1145,7 @@ describe('ce.declare WITH evaluate READS THE ANNOTATIONS OF THE LITERAL', () => 
       stripA(w.json),
     ]);
   };
-  test('lists, tuples and a scalar', async () => {
+  test('lists, tuples (refused) and a scalar', async () => {
     const ce = engine();
     both(ce);
     for (const [a, b] of [
@@ -1103,10 +1175,10 @@ describe('ce.declare WITH evaluate READS THE ANNOTATIONS OF THE LITERAL', () => 
     both(ce);
     ce.declare('p', 'tuple<real, real>');
     await same(ce, ['hd', 'p'], ['ha', 'p']);
-    expect(value(ce, ['hd', 'p']).operator).toBe('hd');
+    expect(errorCode(value(ce, ['hd', 'p']))).toBe('incompatible-type');
     ce.assign('p', ce.box(['Tuple', 1, 2] as never));
     await same(ce, ['hd', 'p'], ['ha', 'p']);
-    expect(value(ce, ['hd', 'p']).json).toEqual(['Tuple', 7, 7]);
+    expect(errorCode(value(ce, ['hd', 'p']))).toBe('incompatible-type');
   });
 });
 
@@ -1141,33 +1213,30 @@ describe('A FUNCTION LITERAL RETURNED BY A CALL', () => {
   });
 });
 
-describe('A MAP OVER A TUPLE IS A TUPLE AT EVERY SIZE', () => {
-  // A tuple is a value of a fixed size: the map over its components is
-  // eager, also past the size at which a map over a list is lazy.
+describe('A TUPLE AT broadcastable<real> IS REFUSED AT EVERY SIZE', () => {
+  // A tuple is one value: no function maps over its components, whatever
+  // its size.
   const inc = fn(['Add', 'x', 1], typed('x', 'broadcastable<real>'));
   for (const n of [3, 101])
     test(`${n} components, on every route`, async () => {
       const ce = engine();
       define(ce, 'f', inc);
       const t = ['Tuple', ...Array.from({ length: n }, (_, i) => i)];
-      const want = ['Tuple', ...Array.from({ length: n }, (_, i) => i + 1)];
       for (const json of [
         [inc, t],
         ['Apply', inc, t],
         ['f', t],
       ]) {
         const x = ce.box(json as never);
-        const v = x.evaluate();
-        expect([n, json[0], v.json]).toEqual([n, json[0], want]);
-        expect([n, json[0], v.type.matches(x.type)]).toEqual([
+        expect([n, json[0], errorCode(x.evaluate())]).toEqual([
           n,
           json[0],
-          true,
+          'incompatible-type',
         ]);
-        expect([n, json[0], (await x.evaluateAsync()).json]).toEqual([
+        expect([n, json[0], errorCode(await x.evaluateAsync())]).toEqual([
           n,
           json[0],
-          want,
+          'incompatible-type',
         ]);
       }
     });
@@ -1890,21 +1959,22 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
   // real>`: once `y` holds a point, the list `[y, y]` maps and each cell
   // binds the point whole.
   const T = fn(['Multiply', 2, 'a'], typed('a', 'broadcastable<number>'));
-  test('[y, y] with y := (1, 2)', () => {
+  test('[y, y] with y := (1, 2): each cell refuses the point', () => {
     const ce = engine();
     define(ce, 'T', T);
     ce.declare('y', 'number | tuple<real, real>');
     ce.assign('y', ce.box(['Tuple', 1, 2]));
-    expect(value(ce, ['Apply', T, ['List', 'y', 'y']]).json).toEqual([
-      'List',
-      ['Tuple', 2, 4],
-      ['Tuple', 2, 4],
-    ]);
-    expect(value(ce, ['T', ['List', 'y', 'y']]).json).toEqual([
-      'List',
-      ['Tuple', 2, 4],
-      ['Tuple', 2, 4],
-    ]);
+    for (const json of [
+      ['Apply', T, ['List', 'y', 'y']],
+      ['T', ['List', 'y', 'y']],
+    ]) {
+      const v = value(ce, json);
+      expect([json, v.operator]).toEqual([json, 'List']);
+      expect([json, v.ops!.map((cell) => errorCode(cell))]).toEqual([
+        json,
+        ['incompatible-type', 'incompatible-type'],
+      ]);
+    }
   });
 
   // CE-2115. The declared type of `y` does not show that it fits `number`:
@@ -1962,10 +2032,9 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
       ce.assign('y', 4);
       expect(x.evaluate().json).toEqual(['List', 8, 8]);
       ce.assign('y', ce.box(['Tuple', 1, 2]));
-      expect(x.evaluate().json).toEqual([
-        'List',
-        ['Tuple', 2, 4],
-        ['Tuple', 2, 4],
+      expect(x.evaluate().ops!.map((cell) => errorCode(cell))).toEqual([
+        'incompatible-type',
+        'incompatible-type',
       ]);
     });
   }
@@ -2253,29 +2322,26 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
     });
   });
 
-  test('a symbol with no value declared as a point at a number parameter stays', async () => {
+  test('a symbol with no value declared as a point at a number parameter is refused', async () => {
     const ce = engine();
     define(ce, 'T', T);
     ce.declare('q', 'tuple<real, real>');
     const x = ce.box(['T', ['List', 'q', 'q']] as never);
-    const held = ['List', ['T', 'q'], ['T', 'q']];
-    expect(value(ce, ['T', 'q']).json).toEqual(['T', 'q']);
-    expect(x.evaluate().json).toEqual(held);
-    expect((await x.evaluateAsync()).json).toEqual(held);
-    // The lazy map of a long list has the same cells.
+    const refused = ['incompatible-type', 'incompatible-type'];
+    expect(errorCode(value(ce, ['T', 'q']))).toBe('incompatible-type');
+    expect(x.evaluate().ops!.map((cell) => errorCode(cell))).toEqual(refused);
+    expect(
+      (await x.evaluateAsync()).ops!.map((cell) => errorCode(cell))
+    ).toEqual(refused);
+    // The lazy map of a long list is an error too.
     const long = value(ce, ['T', ['List', ...Array(300).fill('q')]]);
-    expect(value(ce, ['At', long.json, 1]).json).toEqual(['T', 'q']);
+    expect(errorCode(long)).toBe('incompatible-type');
     ce.assign('q', ce.box(['Tuple', 1, 2]));
-    expect(x.evaluate().json).toEqual([
-      'List',
-      ['Tuple', 2, 4],
-      ['Tuple', 2, 4],
-    ]);
+    expect(x.evaluate().ops!.map((cell) => errorCode(cell))).toEqual(refused);
   });
 
-  test('a point whose components the parameter refuses is still an error', () => {
-    // The direct call `T(s)` is an error too. It stays when one component
-    // is not refused.
+  test('a point is an error whatever its components', () => {
+    // The direct call `T(s)` is an error too: a tuple is refused whole.
     const ce = engine();
     define(ce, 'T', T);
     for (const type of ['tuple<string, string>', 'tuple<>']) {
@@ -2289,11 +2355,9 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
       'tuple<tuple<real, real>, string>',
     ]) {
       ce.declare(`m${type.length}`, type);
-      expect(value(ce, ['T', ['List', `m${type.length}`, 1]]).json).toEqual([
-        'List',
-        ['T', `m${type.length}`],
-        2,
-      ]);
+      const v = value(ce, ['T', ['List', `m${type.length}`, 1]]);
+      expect(errorCode(v.ops![0])).toBe('incompatible-type');
+      expect(v.ops![1].json).toBe(2);
     }
   });
 

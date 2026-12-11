@@ -334,7 +334,9 @@ describe('IR Binomial and Choose over a list', () => {
   });
 
   test('a tuple and lists of two stated lengths decline', () => {
-    expect(failure(['Binomial', 'P', 2])).toContain('`Binomial` of a tuple');
+    expect(failure(['Binomial', 'P', 2])).toContain(
+      'a sub-expression of the static type error'
+    );
     expect(failure(['Binomial', 'N3', ['List', 1, 2]])).toContain(
       'lists of different lengths'
     );

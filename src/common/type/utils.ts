@@ -3290,8 +3290,8 @@ function mayHaveRaggedCells(t: Readonly<Type>): boolean {
  * - a scalar arm is `elementType`;
  * - a list arm is a list of the mirrored cell;
  * - a tuple arm is `elementType` or a tuple of `elementType` components,
- *   because a head can map a point component-wise (`Sin`) or read it as one
- *   value (`Abs`);
+ *   because a head can combine the components of a point (`Negate`) or
+ *   read it as one value (`Abs`);
  * - an arm with no stated shape (`any`, `unknown`), a nominal type, and a
  *   cut of a self-referential alias are `any`, which holds a cell of any
  *   shape, an absent one included (`unknown` would be dropped as the empty

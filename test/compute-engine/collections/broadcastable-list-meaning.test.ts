@@ -198,19 +198,17 @@ describe('a declared (broadcastable<number>) -> broadcastable<number> function',
     expect(e.evaluate().toString()).toBe('[3,5,7]');
   });
 
-  it('maps over a tuple component by component (stage A of phase 2)', () => {
+  it('refuses a tuple: no function maps over a tuple', () => {
     const e = ce.box(['f', ['Tuple', 1, 2]]);
-    expect(e.type.toString()).toBe('tuple<number, number>');
-    const v = e.evaluate();
-    expect(v.toString()).toBe('(3, 5)');
-    expect(v.type.matches(e.type)).toBe(true);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+    expect(e.toString()).toMatch(/incompatible-type/);
   });
 
   it('maps over a symbol typed indexed_collection<number> that holds a list', () => {
-    // An indexed collection can also be a tuple, which the call maps over
-    // component by component (CE-2315).
+    // A tuple is not an indexed collection, and no function maps over it.
     const e = ce.box(['f', 'xs']);
-    expect(e.type.toString()).toBe('list<number> | tuple');
+    expect(e.type.toString()).toBe('list<number>');
     expect(e.evaluate().toString()).toBe('[3,5,7]');
   });
 
@@ -1821,9 +1819,23 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
       expect(typed(d, value, ['Add', 'b', 'b'])).toBe(
         'broadcastable<tuple<number, number>>'
       );
-      expect(typed(d, value, ['Sin', 'b'])).toBe(
-        'broadcastable<tuple<number, number>>'
-      );
+    }
+    // No function maps over a point: `Sin` of the points is a list whose
+    // cells are `incompatible-type` errors, typed by the cells that succeed.
+    for (const value of [rows, points]) {
+      const ce = new ComputeEngine();
+      ce.declare('b', d);
+      ce.assign('b', ce.box(value as any));
+      const sin = ce.box(['Sin', 'b']);
+      expect(sin.type.toString()).toBe('broadcastable<number>');
+      const cells = (x: any): any[] =>
+        x.operator === 'List' ? x.ops.flatMap(cells) : [x];
+      const leaves = cells(sin.evaluate());
+      expect(leaves).toHaveLength(2);
+      for (const cell of leaves) {
+        expect(cell.operator).toBe('Error');
+        expect(cell.toString()).toMatch(/incompatible-type/);
+      }
     }
     // The norm of each point. The value `[[5], [10]]` is typed with
     // `integer` cells, which do not state the sign, so the check is on a
@@ -1860,15 +1872,14 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     // application checks the cell against the bound of `T`, so `T` is the
     // part of `any` inside the bound, `number`: the call has the type that
     // the declaration `(x: broadcastable<number>) -> tuple<number, number>`
-    // gives it (CE-2187). A tuple in the operand maps over its components,
-    // so a cell can be a tuple of results (CE-2315).
+    // gives it (CE-2187). A cell result is the tuple that `g` builds.
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('any', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple> | tuple'
+        'list<list<any> | tuple<number, number>> | tuple<number, number>'
       );
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('list<any>', value, ['g', 'b'], generic)).toBe(
-        'list<list<list<any> | tuple> | tuple>'
+        'list<list<any> | tuple<number, number>>'
       );
     for (const value of [MATRIX, ['List', 1, 2]])
       expect(
@@ -1880,7 +1891,7 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     for (const value of [MATRIX, RAGGED])
       expect(
         typed('indexed_collection<list<integer>>', value, ['g', 'b'], generic)
-      ).toBe('list<list<tuple<integer, integer>>> | tuple');
+      ).toBe('list<list<tuple<integer, integer>>>');
   });
 
   // CE-2187. The declaration with the bound in place of `T` is the
@@ -1899,35 +1910,34 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     );
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('list<any>', value, ['Apply', 'g', 'b'], generic)).toBe(
-        'list<list<list<any> | tuple> | tuple>'
+        'list<list<any> | tuple<number, number>>'
       );
-    // An abstract collection can hold a list, which the call maps over, or
-    // a tuple, which it maps over component by component (CE-2315).
+    // An abstract collection can hold a list, which the call maps over.
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('collection<any>', value, ['g', 'b'], generic)).toBe(
-        'list<list<list<any> | tuple> | tuple> | tuple'
+        'list<list<list<any> | tuple<number, number>> | tuple<number, number>>'
       );
     // A collection of lists of an open length, or a symbol declared
     // `collection` that holds one, can hold rows of different lengths.
     for (const value of [MATRIX, RAGGED])
       expect(
         typed('collection<list<integer>>', value, ['g', 'b'], generic)
-      ).toBe('list<list<tuple<integer, integer>>> | tuple');
+      ).toBe('list<list<tuple<integer, integer>>>');
     expect(typed('collection', RAGGED, ['g', 'b'], generic)).toBe(
-      'list<list<tuple<integer, integer>^1> | list<tuple<integer, integer>^2>> | tuple'
+      'list<list<tuple<integer, integer>^1> | list<tuple<integer, integer>^2>>'
     );
     expect(
       typed('collection<integer>', ['List', 1, 2], ['g', 'b'], generic)
-    ).toBe('list<tuple<integer, integer>> | tuple');
-    // A number result over a `collection<any>` holds the tuple that the
-    // call gives for a tuple value.
+    ).toBe('list<tuple<integer, integer>>');
+    // A number result over a `collection<any>`: a tuple is not a
+    // collection, so there is no tuple arm.
     const identity = (ce: ComputeEngine) => {
       ce.declare('g', '(x: broadcastable<T>) -> T where T: number');
       ce.assign('g', ce.box(['Function', 'x', 'x'] as any));
     };
     for (const value of [RAGGED])
       expect(typed('collection<any>', value, ['g', 'b'], identity)).toBe(
-        'list<list<list<any> | number | tuple> | number | tuple> | tuple'
+        'list<list<list<any> | number> | number>'
       );
     // The cells that are numbers give the type; a set is not mapped over.
     expect(
@@ -1956,9 +1966,8 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     expect(ce.box(['g', { str: 'a' }] as any).isValid).toBe(false);
   });
 
-  // The call maps a tuple cell over its components and gives a tuple of
-  // results, which the type of the call does not describe (CE-2315 for the
-  // declaration that is not generic). The generic call refuses the argument.
+  // No function maps over a tuple cell. The generic call refuses the
+  // argument.
   it('a generic call refuses a cell type that names a tuple', () => {
     for (const d of [
       'list<real | tuple<real, real>>',
@@ -1980,89 +1989,44 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     }
   });
 
-  // CE-2311. A tuple maps over its components when `T` cannot hold a
-  // tuple, and a bound that can hold a list reads the part of the element
-  // inside the bound. Each call has the value of the declaration with the
-  // bound in place of `T`, and a type that holds it.
-  it('a generic call over a tuple or a list of tuples maps the components', () => {
-    for (const [d, value, expected, type] of [
-      [
-        'tuple<integer, integer>',
-        ['Tuple', 1, 2],
-        '((1, 1), (2, 2))',
-        'tuple<tuple<integer, integer>, tuple<integer, integer>>',
-      ],
-      [
-        'list<tuple<integer, integer>>',
-        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
-        '[((1, 1), (2, 2)),((3, 3), (4, 4))]',
-        'list<tuple<tuple<integer, integer>, tuple<integer, integer>>>',
-      ],
-    ] as const) {
-      const ce = new ComputeEngine();
-      generic(ce);
-      ce.declare('p', d);
-      ce.assign('p', ce.box(value as any));
-      for (const expr of [
-        ['g', 'p'],
-        ['Apply', 'g', 'p'],
-      ]) {
-        const call = ce.box(expr as any);
-        expect(call.evaluate().toString()).toBe(expected);
-        expect(call.type.toString()).toBe(type);
-      }
-    }
-    // A tuple with a component outside the bound is refused.
+  // CE-2311. No function maps over a tuple, whatever the bound of `T`: a
+  // tuple, a list of tuples or an alias of a tuple at the parameter is an
+  // `incompatible-type` error, and the type of the call is `error`.
+  it('a generic call refuses a tuple or a list of tuples', () => {
     const ce = new ComputeEngine();
     generic(ce);
-    ce.declare('s', 'tuple<string, string>');
-    expect(ce.box(['g', 's']).isValid).toBe(false);
-    // A transparent alias of a tuple is read through its definition, and a
-    // component alias keeps its name.
     ce.declareType('pt', 'tuple<integer, integer>', { alias: true });
     ce.declareType('ii', 'integer', { alias: true });
-    for (const [name, d, value, expected, type] of [
+    for (const [name, d, value] of [
+      ['p', 'tuple<integer, integer>', ['Tuple', 1, 2]],
       [
-        'p',
-        'pt',
-        ['Tuple', 1, 2],
-        '((1, 1), (2, 2))',
-        'tuple<tuple<integer, integer>, tuple<integer, integer>>',
+        'l',
+        'list<tuple<integer, integer>>',
+        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
       ],
-      [
-        'q',
-        'list<pt>',
-        ['List', ['Tuple', 1, 2]],
-        '[((1, 1), (2, 2))]',
-        'list<tuple<tuple<integer, integer>, tuple<integer, integer>>>',
-      ],
-      [
-        'r',
-        'tuple<pt, integer>',
-        ['Tuple', ['Tuple', 1, 2], 3],
-        '(((1, 1), (2, 2)), (3, 3))',
-        'tuple<tuple<tuple<integer, integer>, tuple<integer, integer>>, tuple<integer, integer>>',
-      ],
-      [
-        'u',
-        'tuple<ii, ii>',
-        ['Tuple', 1, 2],
-        '((1, 1), (2, 2))',
-        'tuple<tuple<ii, ii>, tuple<ii, ii>>',
-      ],
+      ['s', 'tuple<string, string>', ['Tuple', { str: 'a' }, { str: 'b' }]],
+      ['a', 'pt', ['Tuple', 1, 2]],
+      ['q', 'list<pt>', ['List', ['Tuple', 1, 2]]],
+      ['r', 'tuple<pt, integer>', ['Tuple', ['Tuple', 1, 2], 3]],
+      ['u', 'tuple<ii, ii>', ['Tuple', 1, 2]],
     ] as const) {
       ce.declare(name, d);
       ce.assign(name, ce.box(value as any));
-      const call = ce.box(['g', name]);
-      expect(call.evaluate().toString()).toBe(expected);
-      expect(call.type.toString()).toBe(type);
+      for (const expr of [
+        ['g', name],
+        ['Apply', 'g', name],
+      ]) {
+        const call = ce.box(expr as any);
+        expect(call.isValid).toBe(false);
+        expect(call.type.toString()).toBe('error');
+        expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+      }
     }
-    // An alias that holds itself in a component is not unfolded without
-    // end: the call is typed `any`, as for the declaration with the bound in
-    // place of `T`.
+    // An alias that holds itself in a component is not unfolded without end:
+    // the call is typed `error`.
     ce.declareType('tt', 'tuple<integer, tt>', { alias: true });
     ce.declare('t', 'tt');
-    expect(ce.box(['g', 't']).type.toString()).toBe('any');
+    expect(ce.box(['g', 't']).type.toString()).toBe('error');
   });
 
   it('a generic call with a bound that can hold a list reads the element inside the bound', () => {
@@ -2115,14 +2079,13 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
         typed('integer | broadcastable<list<integer>>', value, ['g', 'b'], pair)
       ).toBe('list<list<any> | tuple<number, number>> | tuple<number, number>');
     // A collection of lists of an open length, and a symbol declared
-    // `collection` that holds a list with rows of different lengths, can
-    // also be a tuple, which the call maps over component by component
-    // (CE-2315).
+    // `collection` that holds a list with rows of different lengths. A
+    // tuple is not a collection, so there is no tuple arm.
     expect(typed('collection<list<integer>>', RAGGED, ['g', 'b'], pair)).toBe(
-      'list<list<tuple<number, number>>> | tuple'
+      'list<list<tuple<number, number>>>'
     );
     expect(typed('collection', RAGGED, ['g', 'b'], pair)).toBe(
-      'list<list<tuple<number, number>^1> | list<tuple<number, number>^2>> | tuple'
+      'list<list<tuple<number, number>^1> | list<tuple<number, number>^2>>'
     );
     const d = 'broadcastable<list<integer>>';
     expect(

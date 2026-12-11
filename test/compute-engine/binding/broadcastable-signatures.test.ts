@@ -384,7 +384,7 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     // the call is held, as a user function holds it, and the handler does
     // not receive the symbol whole. Once the symbol has a value, the call
     // maps. So with `kn`, whose flag the engine derives from its signature,
-    // and for a tuple at a position that maps tuples.
+    // and for a tuple, which no function maps over.
     engine.declare('kn', {
       signature: '(a: broadcastable<number>) -> number',
       evaluate: (_, { engine }) => engine.number(2),
@@ -402,7 +402,10 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     held(['k', 'S1'], 'list<value>');
     held(['kn', 'S'], 'list<list<number>>');
     held(['kn', 'S1'], 'list<number>');
-    held(['kn', 'p'], 'tuple<number, number>');
+    // No function maps over a tuple: `kn` refuses `p`.
+    const knP = engine.box(['kn', 'p']);
+    expect(knP.type.toString()).toBe('error');
+    expect(knP.isValid).toBe(false);
     held(['h', 'S1', ['List', 1, 2, 3]], 'list<number>');
     // At the position `L`, which binds whole, the handler runs.
     const hS1 = engine.box(['h', 1, 'S1']);
@@ -433,7 +436,11 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
       ['List', 2, 2],
     ]);
     expect(engine.box(['kn', 'S1']).evaluate().json).toEqual(['List', 2, 2]);
-    expect(engine.box(['kn', 'p']).evaluate().json).toEqual(['Tuple', 2, 2]);
+    // No function maps over a tuple: `kn` of `p` is an `incompatible-type`
+    // error once `p` has a value.
+    const knPv = engine.box(['kn', 'p']).evaluate();
+    expect(knPv.operator).toBe('Error');
+    expect(JSON.stringify(knPv.json)).toContain("'incompatible-type'");
     expect(engine.box(['h', 'S1', ['List', 1, 2, 3]]).evaluate().json).toEqual([
       'List',
       104,
@@ -503,20 +510,20 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
 });
 
 describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
-  test('Sin over a tuple maps the components', () => {
-    expect(evaluated(['Sin', ['Tuple', 1, 2]])).toEqual([
-      'Tuple',
-      ['Sin', 1],
-      ['Sin', 2],
-    ]);
+  test('Sin over a tuple is an incompatible-type error: no function maps over a tuple', () => {
+    const expr = ce.box(['Sin', ['Tuple', 1, 2]]);
+    expect(expr.type.toString()).toBe('error');
+    const value = expr.evaluate();
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
   });
 
-  test('Power of a tuple and a list repeats the tuple in each cell', () => {
-    expect(evaluated(['Power', ['Tuple', 1, 2], ['List', 3, 4]])).toEqual([
-      'List',
-      ['Tuple', 1, 8],
-      ['Tuple', 1, 16],
-    ]);
+  test('Power of a tuple and a list is an incompatible-type error: the tuple is not repeated in each cell', () => {
+    const expr = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4]]);
+    expect(expr.type.toString()).toBe('error');
+    const value = expr.evaluate();
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
   });
 
   test('Add and Multiply of an equation stay incompatible-type', () => {
@@ -538,9 +545,7 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
 
   test('Sin threads over a conditional operand as before', () => {
     const expr = ce.box(['Sin', ['If', 'c', 3]]);
-    expect(expr.type.toString()).toBe(
-      'list<list<any> | real | tuple> | real | tuple'
-    );
+    expect(expr.type.toString()).toBe('list<list<any> | real> | real');
     expect(expr.evaluate().json).toEqual(['If', 'c', ['Sin', 3]]);
   });
 
@@ -554,12 +559,16 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
     ]);
   });
 
-  test('Factorial over a list and a tuple', () => {
+  test('Factorial over a list, and a tuple is refused', () => {
     expect(ce.box(['Factorial', ['List', 3, 4]]).type.toString()).toBe(
       'vector<2>'
     );
     expect(evaluated(['Factorial', ['List', 3, 4]])).toEqual(['List', 6, 24]);
-    expect(evaluated(['Factorial', ['Tuple', 3, 4]])).toEqual(['Tuple', 6, 24]);
+    const tuple = ce.box(['Factorial', ['Tuple', 3, 4]]);
+    expect(tuple.type.toString()).toBe('error');
+    const value = tuple.evaluate();
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
   });
 
   test('And over a list beside a scalar', () => {
@@ -761,13 +770,13 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ).toEqual(['If', 'c', 301]);
   });
 
-  test('a tuple at the mapped position maps component by component', () => {
+  test('a tuple at the mapped position is refused: no function maps over a tuple', () => {
     const engine = mixEngine();
     const expr = engine.box(['mix', ['Tuple', 1, 2], ['List', 1, 2, 3]]);
-    expect(expr.type.toString()).toBe('tuple<number, number>');
+    expect(expr.type.toString()).toBe('error');
     const value = expr.evaluate();
-    expect(value.json).toEqual(['Tuple', 103, 203]);
-    expect(value.type.matches(expr.type)).toBe(true);
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
   });
 
   test('a redeclaration or an extension with a mixed signature derives the flag again', () => {
@@ -1046,7 +1055,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ]);
   });
 
-  test('a tuple beside a list at two mapped positions is typed as the list of tuples it gives', () => {
+  test('a tuple beside a list at two mapped positions is refused: the tuple is not repeated in each cell', () => {
     const engine = new ComputeEngine();
     engine.declare('h2', {
       signature:
@@ -1063,10 +1072,10 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       engine.box(['h2', ['Tuple', 1, 2], ['List', 3, 4], ['List', 1]]),
       engine.box(['g', ['Tuple', 1, 2], ['List', 3, 4]]),
     ]) {
+      expect(expr.type.toString()).toBe('error');
       const value = expr.evaluate();
-      expect(value.json).toEqual(['List', ['Tuple', 4, 5], ['Tuple', 5, 6]]);
-      expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
-      expect(value.type.matches(expr.type)).toBe(true);
+      expect(value.operator).toBe('Error');
+      expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
     }
   });
 
@@ -1113,7 +1122,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ).toThrow('`Sin`: the key `broadcastable` was removed');
   });
 
-  test('a tuple beside a list at a user function is typed as the list of tuples it gives', () => {
+  test('a tuple beside a list at a user function is refused: the tuple is not repeated in each cell', () => {
     const engine = new ComputeEngine();
     engine.declare(
       'u',
@@ -1126,10 +1135,10 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     } as any);
     for (const name of ['u', 'u2']) {
       const expr = engine.box([name, ['Tuple', 1, 2], ['List', 3, 4]]);
+      expect(expr.type.toString()).toBe('error');
       const value = expr.evaluate();
-      expect(value.json).toEqual(['List', ['Tuple', 4, 5], ['Tuple', 5, 6]]);
-      expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
-      expect(value.type.matches(expr.type)).toBe(true);
+      expect(value.operator).toBe('Error');
+      expect(JSON.stringify(value.json)).toContain("'incompatible-type'");
     }
   });
 
@@ -1204,16 +1213,19 @@ describe('STAGE A: CE-1966', () => {
 });
 
 describe('STAGE A: tuples', () => {
-  test('a user function with a broadcastable<number> parameter maps a tuple', () => {
-    // Before stage A: `incompatible-type` (the 2026-08-08 rule 4).
+  test('a user function with a broadcastable<number> parameter refuses a tuple', () => {
+    // No function maps over a tuple: `incompatible-type`.
     expect(
       epsil('function u(x: broadcastable<number>) { x + 1 }\nu((1, 2))')
-    ).toBe('(2, 3)');
-    expect(
-      epsil(
-        'function u(x: broadcastable<number>) { x + 1 }\nu([(1, 2), (3, 4)])'
-      )
-    ).toBe('[(2, 3),(4, 5)]');
+    ).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "broadcastable<number>"/
+    );
+    // A list of points is a list of errors, one per cell.
+    const cells = epsil(
+      'function u(x: broadcastable<number>) { x + 1 }\nu([(1, 2), (3, 4)])'
+    );
+    expect(cells.match(/incompatible-type/g)).toHaveLength(2);
+    expect(cells.startsWith('[Error(')).toBe(true);
   });
 
   test('an untyped and a scalar parameter refuse a tuple', () => {

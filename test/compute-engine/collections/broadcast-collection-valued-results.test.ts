@@ -34,18 +34,34 @@ describe('the broadcast lift keeps a collection-valued per-element result', () =
     // A list whose elements are lists carries no length: the cells of a
     // list with dimensions cannot be lists.
     [['ComplexRoots', ['List', 1, 8], 3], 'list<list<number>>'],
-    [['ComplexRoots', ['Tuple', 1, 8], 3], 'tuple<list<number>, list<number>>'],
-    [
-      ['NumeratorDenominator', ['Tuple', 0.5, 0.25]],
-      'tuple<nothing | tuple<number, number>, nothing | tuple<number, number>>',
-    ],
-    [
-      ['NumeratorDenominator', ['List', ['Tuple', 0.5, 0.25]]],
-      'list<tuple<nothing | tuple<number, number>, nothing | tuple<number, number>>^1>',
-    ],
   ])('%j is typed %s', (json, type) => {
     expect(typeOf(json)).toBe(type);
     expectValueMatchesType(json);
+  });
+
+  // No function maps over a tuple: the point cell of the list is an
+  // `incompatible-type` error, and the type describes the cell that
+  // succeeds, the result of `NumeratorDenominator` for a number.
+  test('NumeratorDenominator of a list of points refuses each point', () => {
+    const json = ['NumeratorDenominator', ['List', ['Tuple', 0.5, 0.25]]];
+    expect(typeOf(json)).toBe('list<(nothing | tuple<number, number>)^1>');
+    expect(
+      ce
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toMatch(/^\[Error\(ErrorCode\("incompatible-type"/);
+  });
+
+  // A tuple is a point: no function maps over its components, whatever the
+  // result of the function for one element.
+  test.each<unknown>([
+    ['ComplexRoots', ['Tuple', 1, 8], 3],
+    ['NumeratorDenominator', ['Tuple', 0.5, 0.25]],
+  ])('%j is refused: no function maps over a tuple', (...json) => {
+    const e = ce.box(json as any);
+    expect(e.type.toString()).toBe('error');
+    expect(e.evaluate().toString()).toMatch(/incompatible-type/);
   });
 
   // The broadcast over a nested list descends to its leaves, so each leaf
@@ -63,9 +79,15 @@ describe('the broadcast lift keeps a collection-valued per-element result', () =
   test.each<[unknown, string]>([
     [['Sin', ['List', 1, 2]], 'vector<2>'],
     [['Negate', ['List', 1, 2]], 'vector<integer^2>'],
-    [['Sin', ['Tuple', 1, 2]], 'tuple<number, number>'],
   ])('%j is still typed %s', (json, type) => {
     expect(typeOf(json)).toBe(type);
+  });
+
+  test('Sin of a tuple is refused: no function maps over a tuple', () => {
+    const e = ce.box(['Sin', ['Tuple', 1, 2]]);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+    expect(e.toString()).toMatch(/incompatible-type/);
   });
 
   test('a declared collection operand', () => {
@@ -211,13 +233,10 @@ describe('Degrees and DMS map over a list', () => {
     expectValueMatchesType(['Degrees', ['List', 30, 90]]);
   });
 
-  test('Degrees of a tuple', () => {
-    expect(
-      ce
-        .box(['Degrees', ['Tuple', 30, 90]])
-        .evaluate()
-        .toString()
-    ).toBe('(1/6 * pi, 1/2 * pi)');
+  test('Degrees of a tuple is an incompatible-type error: no function maps over a tuple', () => {
+    const v = ce.box(['Degrees', ['Tuple', 30, 90]]).evaluate();
+    expect(v.operator).toBe('Error');
+    expect(v.toString()).toMatch(/incompatible-type/);
   });
 
   test('DMS over its degrees or its minutes', () => {

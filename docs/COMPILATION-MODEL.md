@@ -973,14 +973,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `f := t ↦ Sum(t)` (or `Max(t)`, or `t ↦ t/Sum(t)`) with `a: real`,
   `f(a)` declines ("the parameter t of f is not a scalar"); the interpreter
   gives `3` for `a = 3`.
-- every target (crafted): a tuple at a `broadcastable<number>` parameter,
-  `g := (x: broadcastable<number>) ↦ x + 1`: `g((1, 2))` declines ("a list
-  argument of g"), and the interpreter gives `(2, 3)`; beside a list, with
-  `h := (a: broadcastable<number>, b: broadcastable<number>) ↦ a + b`,
-  `h((1, 2), [3, 4])` declines, and the interpreter gives
-  `[(4, 5), (5, 6)]`; a list of points, `g([(1, 2), (3, 4)])`, declines, and
-  the interpreter gives `[(2, 3), (4, 5)]`, also through a wrapper of no
-  stated type (`w := t ↦ g(t)`).
 - every target (crafted): a matrix at a `broadcastable<number>` parameter,
   `g([[1, 2], [3, 4]])` with the `g` above, declines ("a list argument of g
   that is not a flat list"); the interpreter maps over the cells and gives
@@ -1495,8 +1487,9 @@ P3; `compilation/ir/README.md`, "User functions"):
   flat list at `broadcastable<real>`, one call for each point of a list of
   points at `broadcastable<T>` where `T` holds a point
   (`tuple<real, real>`, `unknown`, `any`, `number | tuple`). With
-  `f := (p: broadcastable<unknown>) ↦ p^2`, `f(P)` gives `[(1, 4), (9, 16)]`
-  for `P = [(1, 2), (3, 4)]`. Lists at two such
+  `f := (p: broadcastable<unknown>) ↦ 2p`, `f(P)` gives `[(2, 4), (6, 8)]`
+  for `P = [(1, 2), (3, 4)]` (`p^2` of a point is an `incompatible-type`
+  error: no function maps over a point). Lists at two such
   parameters are zipped, and an argument at another parameter is bound
   whole. With `h := (a: broadcastable<real>, b: broadcastable<real>) ↦
   a + b`, `h(L, M)` gives `[11, 22]` for `L = [1, 2]` and `M = [10, 20]`.
@@ -4577,8 +4570,8 @@ With `f := t ↦ 2t`:
   lists at such parameters, each other argument bound whole: with
   `k := (L: list<real>, n: broadcastable<real>) ↦ Sum(L) + n`, `k(L, N)` is
   `[16, 26]` for `L = [1, 2, 3]` and `N = [10, 20]`. A tuple at
-  `broadcastable<number>`, which the interpreter maps over its components,
-  declines.
+  `broadcastable<number>` is an `incompatible-type` error in the
+  interpreter (no function maps over a tuple), and declines.
 - A list at a parameter of another declared type (`(x: real) ↦ x + 1`) is
   a call of the static type `error` (P2), and declines with
   `static-type-error`.

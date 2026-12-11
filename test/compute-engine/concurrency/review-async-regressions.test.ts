@@ -123,7 +123,7 @@ describe('asynchronous evaluation regression cases', () => {
     expect(Array.from(async.each(), (x) => x.re)).toEqual([2, 3, 4]);
   });
 
-  test('a value-backed function awaits each list and tuple cell', async () => {
+  test('a value-backed function awaits each list cell, and binds a tuple whole', async () => {
     const ce = new ComputeEngine();
     asyncOnly(ce);
     const k = ['Typed', 'k', "'broadcastable<number>'"];
@@ -141,9 +141,14 @@ describe('asynchronous evaluation regression cases', () => {
         ['Typed', 'x', "'broadcastable<real>'"],
       ])
     );
+    // No function maps over a tuple: at `broadcastable<real>`, the tuple is
+    // bound whole, and it is not a `real`.
+    const tuple = await ce.box(['t', ['Tuple', 1, 2]]).evaluateAsync();
+    expect(tuple.operator).toBe('Error');
+    expect(tuple.toString()).toContain('incompatible-type');
     expect(
-      (await ce.box(['t', ['Tuple', 1, 2]]).evaluateAsync()).toString()
-    ).toBe('(6, 7)');
+      (await ce.box(['t', ['List', 1, 2]]).evaluateAsync()).toString()
+    ).toBe('[6,7]');
   });
 
   test('ApplyWhole: a lazy collection argument reads the names of its home scope', async () => {

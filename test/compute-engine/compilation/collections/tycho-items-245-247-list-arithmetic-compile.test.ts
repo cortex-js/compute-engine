@@ -215,10 +215,10 @@ describe('Tycho item 246 (b) — arithmetic over a point list with a complex col
 
   test('a head with no dispatching helper reads a mixed lane as complex', () => {
     // `Divide` by a SYMBOL stays a `Divide`, which has no run-time
-    // dispatching scalar helper; `Sin` has none either. (Division by a
-    // literal canonicalizes to a product, which dispatches.) Such a head
-    // reads each cell through `_SYS.cplx` and applies its complex lowering;
-    // both shapes failed closed until the closure could read such a cell.
+    // dispatching scalar helper. (Division by a literal canonicalizes to a
+    // product, which dispatches.) Such a head reads each cell through
+    // `_SYS.cplx` and applies its complex lowering; it failed closed until
+    // the closure could read such a cell.
     const quotient = compile(
       ce.box(['Divide', ['PointList', 'L', separatorColumn], 's'] as never),
       { to: 'javascript' }
@@ -229,16 +229,11 @@ describe('Tycho item 246 (b) — arithmetic over a point list with a complex col
       [0.1, 2.5],
       [0.15, 2.5],
     ]);
-    const sine = compile(
-      ce.box(['Sin', ['PointList', 'L', separatorColumn]] as never),
-      { to: 'javascript' }
-    );
-    expect(sine.success).toBe(true);
-    const points = sine.run({ L: Lv }) as [number, unknown][];
-    expect(points.map((p) => p[0])).toEqual(Lv.map(Math.sin));
-    // sin(i) = i·sinh 1
-    expect(points[0][1]).toEqual({ re: 0, im: Math.sinh(1) });
-    expect(points[1][1]).toBeCloseTo(Math.sin(5), 12);
+    // No function maps over a point: `Sin` of a list of points is refused
+    // when it is boxed, and the compilation declines.
+    const sine = ce.box(['Sin', ['PointList', 'L', separatorColumn]] as never);
+    expect(sine.isValid).toBe(false);
+    expect(compile(sine, { to: 'javascript' }).success).toBe(false);
     const half = compile(
       ce.box(['Divide', ['PointList', 'L', separatorColumn], 2] as never),
       { to: 'javascript' }

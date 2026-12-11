@@ -98,11 +98,11 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
     expect(ce.parse('h(X)').evaluate().json).toBe(300);
   });
 
-  test('a tuple argument stays atomic (bound whole, never mapped)', () => {
+  test('a tuple argument is bound whole, never mapped: it is not a number', () => {
     ce.declare('g', '(broadcastable<number>) -> number');
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const v = ce.parse('g((1,2))').evaluate();
-    expect(v.operator).toBe('Tuple');
-    expect(v.json).toEqual(['Tuple', 2, 4]);
+    expect(v.operator).toBe('Error');
+    expect(v.toString()).toContain('incompatible-type');
   });
 });

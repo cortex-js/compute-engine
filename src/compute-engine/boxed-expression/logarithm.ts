@@ -1,19 +1,28 @@
 import type { Expression } from '../global-types.js';
 import { isNumber, isSymbol } from './type-guards.js';
 import { asFloat, hasFloatOperand } from './float-result.js';
-import { typeCouldBeUnkeyedCollection } from '../collection-utils.js';
+import {
+  typeCouldBeTuple,
+  typeCouldBeUnkeyedCollection,
+} from '../collection-utils.js';
 
 /**
  * Whether a logarithm operand could be a collection that the logarithm
- * threads over element by element: a list, a range, a matrix, a tuple, a
- * set, or a union with such an option (`real | list<real>`). The scalar
- * shortcuts (`Log(1, b) = 0`, the exceptional points, the integer
- * reductions) do not apply to such an operand: `Log(1, [2, 3])` is
- * `[0, 0]`, not `0`. A symbol with no declared type (`unknown`) is not such
- * an operand, so `Log(1, b)` keeps its generic-point value `0`.
+ * threads over element by element (a list, a range, a matrix, a set, or a
+ * union with such an option, `real | list<real>`), or a tuple, which the
+ * logarithm refuses (no function maps over a tuple,
+ * `docs/plans/2026-12-10-tuple-is-a-point.md`). The scalar shortcuts
+ * (`Log(1, b) = 0`, the exceptional points, the integer reductions) do not
+ * apply to such an operand: `Log(1, [2, 3])` is `[0, 0]`, not `0`, and
+ * `Log(1, p)` with `p := (1, 2)` is the `incompatible-type` error, not `0`.
+ * A symbol with no declared type (`unknown`) is not such an operand, so
+ * `Log(1, b)` keeps its generic-point value `0`.
  */
 export function logOperandMayThread(x: Expression): boolean {
-  return typeCouldBeUnkeyedCollection(x.type.type);
+  const t = x.type.type;
+  return (
+    typeCouldBeUnkeyedCollection(t) || (t !== 'unknown' && typeCouldBeTuple(t))
+  );
 }
 
 /**

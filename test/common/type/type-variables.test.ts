@@ -602,12 +602,14 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
     expect(solved('list<real | tuple<real, real>>')).toMatch(/^FAIL /);
     expect(solved('list<integer> | list<tuple<real, real>>')).toMatch(/^FAIL /);
     expect(solved('list<integer> | tuple<integer, integer>')).toMatch(/^FAIL /);
-    // An argument that is a tuple or a list of tuples: the call maps each
-    // tuple over its components, so `T` binds to the components (CE-2311).
-    const atInteger = '(broadcastable<integer>) -> tuple<integer, integer>';
-    expect(solved('tuple<integer, integer>')).toBe(atInteger);
-    expect(solved('tuple<integer, tuple<integer, integer>>')).toBe(atInteger);
-    expect(solved('list<tuple<integer, integer>>')).toBe(atInteger);
+    // An argument that is a tuple or a list of tuples: no function maps over
+    // a tuple, and the bound cannot hold one, so the argument is refused
+    // (docs/plans/2026-12-10-tuple-is-a-point.md).
+    expect(solved('tuple<integer, integer>')).toMatch(/^FAIL /);
+    expect(solved('tuple<integer, tuple<integer, integer>>')).toMatch(
+      /^FAIL /
+    );
+    expect(solved('list<tuple<integer, integer>>')).toMatch(/^FAIL /);
     expect(solved('tuple<string, string>')).toMatch(/^FAIL /);
     // The type of the call is not the tuple of the results for a collection,
     // an indexed collection or a `broadcastable` of tuples (CE-2315).

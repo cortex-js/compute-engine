@@ -493,7 +493,7 @@ describe('IR profile, batch G29: GLSL', () => {
   });
 });
 
-describe('IR profile, batch G29: Not of a tuple, a list And inside a lazy If', () => {
+describe('IR profile, batch G29: Not of a tuple (refused), a list And inside a lazy If', () => {
   const engine = new ComputeEngine();
   for (const name of ['p', 'q', 'c', 'd']) engine.declare(name, 'boolean');
   engine.declare('M', 'list<boolean>');
@@ -519,13 +519,17 @@ describe('IR profile, batch G29: Not of a tuple, a list And inside a lazy If', (
     );
   };
 
-  test('Not of a tuple of booleans: the interpreter’s values', () => {
+  test('Not of a tuple of booleans is refused: no function maps over a tuple', () => {
+    // The interpreter gives an `incompatible-type` error, and the
+    // compilation declines on the static type `error`.
     const json = ['Not', ['Tuple', 'p', 'q']];
-    for (const [p, q] of [
-      [true, false],
-      [false, false],
-    ])
-      expect(run(json, 'javascript', { p, q })).toEqual(value(json, { p, q }));
+    const boxed = engine.box(json as never);
+    expect(boxed.isValid).toBe(false);
+    expect(boxed.type.toString()).toBe('error');
+    expect(boxed.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(() => run(json, 'javascript', { p: true, q: false })).toThrow(
+      /a sub-expression of the static type error/
+    );
   });
 
   // The list `And(c, M)` threads; the `If` around it is lazy in `d`.

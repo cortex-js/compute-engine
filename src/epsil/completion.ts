@@ -5298,10 +5298,11 @@ function fitValue(
         : typesMayOverlap(type, expected) === false
           ? 'never'
           : 'maybe';
-  // A broadcast call maps over a tuple too, element by element
-  // (`sin((1, 2))`, `2 * (1, 2)`), which `broadcastable<T>` does not show: a
-  // tuple may fit. `tupleBroadcast` is `false` for the body of a type of the
-  // source, which is not mapped over.
+  // The point arithmetic takes a tuple where its signature shows
+  // `broadcastable<T>` (`2 * (1, 2)`), and no function maps over a tuple
+  // (`sin((1, 2))` is an error): the expected type does not say which head
+  // it is for, so a tuple may fit. `tupleBroadcast` is `false` for the body
+  // of a type of the source, which is not mapped over.
   if (
     fit === 'never' &&
     options?.tupleBroadcast !== false &&

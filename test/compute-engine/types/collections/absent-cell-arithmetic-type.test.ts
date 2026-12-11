@@ -55,14 +55,19 @@ type Family = {
   value: unknown;
   // The expected static type of each operation of `OPS` listed here.
   types: Record<string, string>;
+  // The operations whose value is a list of `incompatible-type` errors for
+  // the cells that hold a point: no function maps over a point. The type of
+  // `L` is inferred, so the refusal is decided at evaluation, and the static
+  // type describes the cells that succeed (`docs/ERROR-MODEL.md`).
+  refused?: string[];
 };
 
 const ROWS = 'list<missing | vector<2>>';
 const MATRICES = 'list<matrix<2x2> | missing>';
-const POINTS = 'list<(missing | tuple<number, number>)^2>';
+const POINTS = 'list<missing | number^2>';
 const MIXED = 'list<list<number> | number>';
 const MIXED_ABSENT = 'list<missing | number | vector<2>>';
-const POINT_ROWS = 'list<list<(missing | tuple<number, number>)^1> | missing>';
+const POINT_ROWS = 'list<missing | vector<1>>';
 
 const FAMILIES: Family[] = [
   // A list of rows with an absent row
@@ -150,6 +155,7 @@ const FAMILIES: Family[] = [
       'Exp(L)': POINT_ROWS,
       'Ln(L)': POINT_ROWS,
     },
+    refused: ['L^2', 'Sqrt(L)', 'Sin(L)', 'Exp(L)', 'Ln(L)'],
   },
   // The cells of a list are a row or a number (no absent cell): a function
   // maps every leaf, so the result keeps both arms. Before, `Sin(L)` was
@@ -219,29 +225,49 @@ const CASES: Case[] = FAMILIES.flatMap((family) =>
 function check(
   family: Family,
   build: (ce: ComputeEngine) => Expression
-): { staticType: string; sound: boolean } {
+): { staticType: string; sound: boolean; value: string } {
   const ce = new ComputeEngine();
   bindL(ce, family);
   const staticType = build(ce).type.toString();
   ce.assign('L', ce.box(family.value as any));
   const e = build(ce);
   const v = e.evaluate();
-  return { staticType, sound: v.type.matches(e.type) };
+  return {
+    staticType,
+    sound: v.type.matches(e.type),
+    value: v.toString(),
+  };
+}
+
+/** The value of a refused operation: its point cells are
+ * `incompatible-type` errors, and its absent row stays `Missing`. */
+function expectRefusedCells(value: string): void {
+  expect(value).toMatch(
+    /^\[\[Error\(ErrorCode\("incompatible-type", .*\)\],"Missing"\]$/
+  );
 }
 
 describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (box)', () => {
-  test.each(CASES)('%s', (_, family, op, type) => {
-    const { staticType, sound } = check(family, (ce) => ce.box(op.expr as any));
+  test.each(CASES)('%s', (name, family, op, type) => {
+    const { staticType, sound, value } = check(family, (ce) =>
+      ce.box(op.expr as any)
+    );
     expect(staticType).toBe(type);
-    expect(sound).toBe(true);
+    if (family.refused?.includes(name.slice(name.lastIndexOf(': ') + 2)))
+      expectRefusedCells(value);
+    else expect(sound).toBe(true);
   });
 });
 
 describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (parse)', () => {
-  test.each(CASES)('%s', (_, family, op, type) => {
-    const { staticType, sound } = check(family, (ce) => ce.parse(op.latex));
+  test.each(CASES)('%s', (name, family, op, type) => {
+    const { staticType, sound, value } = check(family, (ce) =>
+      ce.parse(op.latex)
+    );
     expect(staticType).toBe(type);
-    expect(sound).toBe(true);
+    if (family.refused?.includes(name.slice(name.lastIndexOf(': ') + 2)))
+      expectRefusedCells(value);
+    else expect(sound).toBe(true);
   });
 });
 
@@ -263,7 +289,7 @@ describe('AN ABSENT ROW OF POINTS STAYS MISSING', () => {
 // and parse routes rewrite as a sum, is kept as `Subtract` on this route.
 //
 describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (derive)', () => {
-  test.each(CASES)('%s', (_, family, op) => {
+  test.each(CASES)('%s', (name, family, op) => {
     bindL(ce, family);
     const typeOfL = parseType(family.decl ?? ce.box('L').type.toString())!;
     const ctx = typeHandlerContext(ce as any);
@@ -277,6 +303,13 @@ describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (derive)', () =
     expect(derived).toBeDefined();
     ce.assign('L', ce.box(family.value as any));
     const v = ce.box(op.expr as any).evaluate();
+    if (family.refused?.includes(name.slice(name.lastIndexOf(': ') + 2))) {
+      expect(typeToString(derived!)).toBe(
+        family.types[name.slice(name.lastIndexOf(': ') + 2)]
+      );
+      expectRefusedCells(v.toString());
+      return;
+    }
     expect([typeToString(derived!), v.type.matches(ce.type(derived!))]).toEqual(
       [typeToString(derived!), true]
     );

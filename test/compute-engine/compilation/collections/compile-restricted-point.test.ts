@@ -80,8 +80,6 @@ describe('A restricted point in arithmetic, JavaScript target', () => {
     ['a scalar times the point', ['Multiply', 't', gated()]],
     ['the point divided by a scalar', ['Divide', gated(), 't']],
     ['the negated point', ['Negate', gated()]],
-    ['a function of the point', ['Sin', gated()]],
-    ['a power of the point', ['Power', gated(), 2]],
     ['the point plus a point', ['Add', gated(), ['PointList', 2, 't']]],
   ])('%s matches the interpreter when the point is present', (_l, json) => {
     expect(run(json, 2)).toEqual(
@@ -114,6 +112,9 @@ describe('Shapes the interpreter refuses for a restricted point', () => {
     ['a scalar divided by the point', ['Divide', 't', gated()]],
     ['a number plus the point', ['Add', 't', gated()]],
     ['an ordering of the point', ['Less', gated(), 3]],
+    // No function maps over a point.
+    ['a function of the point', ['Sin', gated()]],
+    ['a power of the point', ['Power', gated(), 2]],
   ])('%s fails closed on JavaScript', (_l, json) => {
     expect(declines(json, 'javascript')).toBe(true);
   });

@@ -552,13 +552,14 @@ describe('a broadcast lists each finite lazy cell', () => {
 
 //
 // A function with a parameter declared `broadcastable<integer>` maps over
-// the components of a tuple argument, and the result is a tuple of cells. A tuple literal
-// lists its finite lazy elements, so the tuple of cells does too. A range
-// cell is not listed: it stays a range.
+// the cells of a list argument, and the result is a list of cells. A list
+// literal lists its finite lazy elements, so the list of cells does too. A
+// range cell is not listed: it stays a range. No function maps over a
+// tuple, so a tuple argument is refused.
 //
-describe('a map over the components of a tuple lists each finite lazy cell', () => {
+describe('a map over the cells of a list lists each finite lazy cell', () => {
   /** Define `g` through Epsil, with `source` as the definition. */
-  function withTupleMappedFunction(source: string): ComputeEngine {
+  function withMappedFunction(source: string): ComputeEngine {
     const ce = new ComputeEngine();
     const parseLatex = (latex: string): MathJsonExpression =>
       ce.parse(latex).json;
@@ -567,49 +568,59 @@ describe('a map over the components of a tuple lists each finite lazy cell', () 
     return ce;
   }
 
-  test('a function that answers a range, over a tuple: each cell stays a range', () => {
-    expect(run('g(u: broadcastable<integer>) = 1..u\ng((2, 3))')).toBe(
-      '(1..2, 1..3)'
+  test('a function that answers a range, over a list: each cell stays a range', () => {
+    expect(run('g(u: broadcastable<integer>) = 1..u\ng([2, 3])')).toBe(
+      '[1..2,1..3]'
     );
-    const ce = withTupleMappedFunction('g(u: broadcastable<integer>) = 1..u');
-    expect(ce.box(['g', ['Tuple', 2, 3]]).evaluate().json).toEqual([
-      'Tuple',
+    const ce = withMappedFunction('g(u: broadcastable<integer>) = 1..u');
+    expect(ce.box(['g', ['List', 2, 3]]).evaluate().json).toEqual([
+      'List',
       ['Range', 1, 2, 1],
       ['Range', 1, 3, 1],
     ]);
   });
 
-  test('a function that answers a `take`, over a tuple: each cell is listed', () => {
+  test('a function that answers a `take`, over a list: each cell is listed', () => {
     expect(
-      run('g(u: broadcastable<integer>) = take(1..10, u)\ng((2, 3))')
-    ).toBe('([1,2], [1,2,3])');
-    const ce = withTupleMappedFunction(
+      run('g(u: broadcastable<integer>) = take(1..10, u)\ng([2, 3])')
+    ).toBe('[[1,2],[1,2,3]]');
+    const ce = withMappedFunction(
       'g(u: broadcastable<integer>) = take(1..10, u)'
     );
-    expect(ce.box(['g', ['Tuple', 2, 3]]).evaluate().json).toEqual([
-      'Tuple',
+    expect(ce.box(['g', ['List', 2, 3]]).evaluate().json).toEqual([
+      'List',
       ['List', 1, 2],
       ['List', 1, 2, 3],
     ]);
   });
 
-  test('`evaluateAsync` of a function that answers a `take`, over a tuple', async () => {
-    const ce = withTupleMappedFunction(
+  test('`evaluateAsync` of a function that answers a `take`, over a list', async () => {
+    const ce = withMappedFunction(
       'g(u: broadcastable<integer>) = take(1..10, u)'
     );
-    const value = await ce.box(['g', ['Tuple', 2, 3]]).evaluateAsync();
-    expect(value.json).toEqual(['Tuple', ['List', 1, 2], ['List', 1, 2, 3]]);
+    const value = await ce.box(['g', ['List', 2, 3]]).evaluateAsync();
+    expect(value.json).toEqual(['List', ['List', 1, 2], ['List', 1, 2, 3]]);
     // A range cell stays a range on the asynchronous route too.
-    const ranges = await withTupleMappedFunction(
+    const ranges = await withMappedFunction(
       'g(u: broadcastable<integer>) = 1..u'
     )
-      .box(['g', ['Tuple', 2, 3]])
+      .box(['g', ['List', 2, 3]])
       .evaluateAsync();
     expect(ranges.json).toEqual([
-      'Tuple',
+      'List',
       ['Range', 1, 2, 1],
       ['Range', 1, 3, 1],
     ]);
+  });
+
+  test('a tuple argument is refused: no function maps over a tuple', () => {
+    const ce = withMappedFunction('g(u: broadcastable<integer>) = 1..u');
+    const call = ce.box(['g', ['Tuple', 2, 3]]);
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
+    const value = call.evaluate();
+    expect(value.operator).toBe('Error');
+    expect(value.toString()).toMatch(/incompatible-type/);
   });
 });
 

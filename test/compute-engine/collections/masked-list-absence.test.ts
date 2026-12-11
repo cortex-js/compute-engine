@@ -240,32 +240,30 @@ describe('Norm of an absent operand', () => {
 
 describe('Map over a list that holds a restricted point', () => {
   // The `Map` is typed from the ELEMENT (`missing | tuple<…>`), so the cell
-  // of an absent point must be `Missing`, as `sin(P{c})` is. The mapping
+  // of an absent point must be `Missing`, as `2·P{c}` is. The mapping
   // function's parameter is typed from the literal (`unknown`), so its body
   // `Sin(x)` types `number` and answered `NaN`, which is neither a point nor
-  // `Missing`.
+  // `Missing`. No function maps over a tuple, so `Sin` of a point is refused.
   const c = new ComputeEngine();
   c.declare('c', 'boolean');
   c.assign('c', false);
   const sinFn = ['Function', ['Sin', 'x'], 'x'];
 
-  test('the false restricted point maps to a NaN point', () => {
+  test('Sin of a restricted point is refused: no function maps over a tuple', () => {
     const m = c.box([
       'Map',
       sinFn,
       ['List', ['If', 'c', ['Tuple', 2, 3]], ['Tuple', 2, 3]],
     ] as never);
-    expect(m.type.toString()).toBe('list<tuple<number, number>^2>');
-    expect(m.evaluate().toString()).toBe('[(NaN, NaN),(sin(2), sin(3))]');
-    // Same answer as applying `Sin` to the restricted point directly: a
-    // false restriction of a point is the point of `NaN` coordinates (user
-    // decision 2026-11-03).
-    expect(
-      c
-        .box(['Sin', ['If', 'c', ['Tuple', 2, 3]]])
-        .evaluate()
-        .toString()
-    ).toBe('(NaN, NaN)');
+    expect(m.isValid).toBe(false);
+    expect(m.type.toString()).toBe('error');
+    // The same refusal as applying `Sin` to the restricted point directly.
+    const direct = c.box(['Sin', ['If', 'c', ['Tuple', 2, 3]]] as never);
+    expect(direct.isValid).toBe(false);
+    expect(direct.type.toString()).toBe('error');
+    const value = direct.evaluate();
+    expect(value.operator).toBe('Error');
+    expect(value.toString()).toMatch(/incompatible-type/);
   });
 
   test('a scalar product keeps the NaN point', () => {
@@ -286,11 +284,9 @@ describe('Map over a list that holds a restricted point', () => {
 
 describe('a numeric function of a value that can be a list or absent', () => {
   // `PointX(V)` of a `V` that can be a point, a list of points, or a list
-  // of numbers is typed `list<number> | number | tuple<…>`. The tuple arm of
-  // the operand's type is carried through as a point squared component-wise
-  // (the arm-by-arm typing of a union with a tuple arm beside a list of
-  // numbers, `armwiseUnionBroadcastResultType`); it was dropped before. When
-  // `V` holds `Missing`, `PointX(V)^2` is `Missing`.
+  // of numbers is typed `list<number> | number`. No function maps over a
+  // tuple, so the type has no tuple arm. When `V` holds `Missing`,
+  // `PointX(V)^2` is `Missing`.
   const PT =
     'indexed_collection<number | tuple<number, number>> | list<tuple<number, number>> | tuple<number, number>';
 
@@ -303,9 +299,7 @@ describe('a numeric function of a value that can be a list or absent', () => {
     );
     c.declare('V', PT);
     const p = c.box(['Power', ['PointX', 'V'], 2]);
-    expect(p.type.toString()).toBe(
-      'list<number> | number | tuple<number, number>'
-    );
+    expect(p.type.toString()).toBe('list<number> | number');
     c.assign('V', c.box('Missing'));
     expect(p.evaluate().toString()).toBe('"Missing"');
     c.assign('V', c.box(['Tuple', 3, 4]));

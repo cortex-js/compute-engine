@@ -128,18 +128,18 @@ parameter declared `broadcastable<T>`:
   `Sin(x = 1)`, `Multiply(x = 1, 2)` and `Add(x = 1, 2)` are
   `incompatible-type`, and this plan keeps that. When `T` cannot hold a list, the map
   goes to the cells at every rank (the 2026-10-24 amendment); when it can,
-  one rank (2026-08-08 rule 2). A tuple is mapped only when `T` cannot hold
-  a tuple, so a list of points at `broadcastable<tuple<number, number>>`
-  maps one point per call.
+  one rank (2026-08-08 rule 2). A tuple is never mapped
+  (`2026-12-10-tuple-is-a-point.md`, which replaces the tuple mapping of
+  this section): it is bound whole and must be a `T`. A list of points at
+  `broadcastable<tuple<number, number>>` maps one point per call.
 - Each mapped element must be a `T`; otherwise the element is a loud
   `incompatible-type` that names `broadcastable<T>`.
 - Two or more mapped arguments must agree in length
   (`incompatible-dimensions`; BROADCAST-MODEL item 1). A tuple never zips
   with a list: beside a list it is repeated whole in each cell, its length
-  is not compared, and each cell maps over its components
-  (`Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`; BROADCAST-MODEL,
-  corollary rules). Only when every mapped argument is a tuple do the tuples
-  supply the cells and their lengths have to agree. A scalar lifts.
+  is not compared, and each cell takes the tuple whole, so a `T` that
+  cannot hold a tuple refuses it (BROADCAST-MODEL, corollary rules). A
+  scalar lifts.
 - A parameter that is not `broadcastable<T>` is not part of the map: its
   argument is passed whole to each call (and checked under P2).
 

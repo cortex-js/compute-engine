@@ -9,10 +9,24 @@
   own meaning. What a tuple still does:
   - `At`, `First`, `Second`, `Third`, `Last`, `Length` and the LaTeX member
     reads `P.x`, `P.y`, `P.z` read its components: `Length((1, 2))` is `2`.
-  - Point arithmetic and element-wise functions are unchanged:
-    `(1, 2) + (3, 4)` is `(4, 6)`, `Sin((1, 2))` is `(sin(1), sin(2))`, and
-    beside a list a tuple is repeated whole in each element:
-    `Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`.
+  - Point arithmetic is unchanged: `(1, 2) + (3, 4)` is `(4, 6)`,
+    `2·(1, 2)` is `(2, 4)`, `Abs((3, 4))` is `5`, and beside a list a tuple
+    is repeated whole in each element: `(1, 2)·[3, 4]` is `[(3, 6), (4, 8)]`.
+  - **No function maps over a tuple.** A tuple is one value at every
+    parameter: `Sin((1, 2))`, `Power((1, 2), 2)`, `Round((1.4, 2.6))`,
+    `Not((p, q))` and `Power((1, 2), [3, 4])` are `incompatible-type`
+    errors; `Sin((1, 2))` was `(sin(1), sin(2))`. A user function with a
+    parameter declared `broadcastable<number>` binds a tuple whole and
+    refuses it: with `g := (u: broadcastable<real>) ↦ 2u`, `g((1, 2))` was
+    `(2, 4)` and is an error. Only the point arithmetic (`−P`, `P + Q`,
+    `P − Q`, `k·P`, `P/k`), `Abs`, `Hypot`, `Norm`, `Dot`, `Cross`,
+    `Distance`, the colour operators and a parameter typed `tuple<…>` take
+    a tuple. A function of a literal tuple or of a declared tuple type is
+    refused when it is created (the expression is invalid, typed `error`,
+    and compiled code declines with `static-type-error`); a function of a
+    symbol whose tuple value was assigned without a declaration evaluates
+    to the error. A list of points at such a function gives one error per
+    point.
   - `Join` keeps a tuple as one element: `Join((1, 2), (3, 4))` is
     `[(1, 2), (3, 4)]`. `Equal([1, 2], (1, 2))` is `False`.
 
@@ -44,6 +58,11 @@
     `Element(x, Set(3, 4, 5))`, and `[0, 1) \cup {3, 4} \cup (5, +\infty)`
     is a `Union` with `Set(3, 4)`. Elsewhere `{3, 4}` is still the tuple
     `(3, 4)`.
+  - Apply a function to each component by name, or through a list:
+    `(Round(P.x), Round(P.y))` (in MathJSON
+    `["Tuple", ["Round", ["At", "P", 1]], ["Round", ["At", "P", 2]]]`), or
+    `TupleFrom(Round(ListFrom(P)))`: both give `(1, 3)` for
+    `P = (1.4, 2.6)`.
   - Compiled code follows: `Sum((x, 2))` compiled before, and now declines,
     since its static type is an error. `Length((x, 2))` still compiles. The
     arguments of a rest parameter are a `List` in compiled code too.

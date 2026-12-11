@@ -31,7 +31,10 @@ import type {
   TypeResolver,
 } from '../../common/type/types.js';
 
-import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
+import {
+  couldBeUnkeyedCollectionOperand,
+  isTupleOrTupleUnionShapedType,
+} from '../collection-utils.js';
 import type { Expression } from '../global-types.js';
 import { isDictionary, hasInferredType } from './type-guards.js';
 
@@ -898,11 +901,30 @@ export function instantiatedResultType(
   const poly = polytypeArm(arm);
   if (poly === undefined) return undefined;
   const solved = solveArm(poly, ops, ctx);
-  const result = substituteTypeVariables(
-    poly.result,
-    solved.resultBindings ?? solved.bindings
-  );
+  const result = substituteTypeVariables(poly.result, resultBindingsOf(solved));
   return freeTypeVariables(result).size === 0 ? result : 'unknown';
+}
+
+/**
+ * The bindings that type the result of a solved call. A variable that was
+ * solved to a tuple outside its declared bound is read as the bound: the
+ * call admits such an operand only when its tuple type was inferred from a
+ * value (`q := (1, 2)` in `H([q, q])` with
+ * `H: (broadcastable<T>) -> T where T: number`), and it refuses the tuple
+ * when it is evaluated, since no function maps over a tuple
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`). The call is then typed as
+ * on the signature `(broadcastable<number>) -> number`: `vector<2>`, with
+ * cells that are errors.
+ */
+function resultBindingsOf(solved: TypeInferenceResult): Record<string, Type> {
+  const bindings = solved.resultBindings ?? solved.bindings;
+  const refused = solved.failures.filter(
+    (f) => f.kind === 'bound' && isTupleOrTupleUnionShapedType(f.solution)
+  );
+  if (refused.length === 0) return bindings;
+  const out: Record<string, Type> = { ...bindings };
+  for (const f of refused) out[f.variable] = f.expected;
+  return out;
 }
 
 /** `instantiatedResultType` over the solver's view of the operands (the
@@ -915,9 +937,6 @@ export function instantiatedResultTypeOverActuals(
   const poly = polytypeArm(arm);
   if (poly === undefined) return undefined;
   const solved = solveArmOverActuals(poly, ops, ctx);
-  const result = substituteTypeVariables(
-    poly.result,
-    solved.resultBindings ?? solved.bindings
-  );
+  const result = substituteTypeVariables(poly.result, resultBindingsOf(solved));
   return freeTypeVariables(result).size === 0 ? result : 'unknown';
 }

@@ -5,8 +5,8 @@ import type { MathJsonExpression } from '../../../../src/math-json';
 // lengths (`P, Q: list<tuple<X, X>>`) declined ("lists of different lengths
 // or ranks"): the IR read two run-time lengths as a fit at rank 1 only.
 // CE-1539: the power of a list of points (`Power(q, 2)`) declined as the
-// power of a matrix; a list of points is not a matrix, and the interpreter
-// raises each coordinate of each point.
+// power of a matrix. No function maps over a point, so the power of a list
+// of points is now refused and the compilation declines.
 //
 // Each compiled value is compared with the interpreter's. GLSL is not
 // tested: it refuses a parameter of rank 2 (a list of points as an input).
@@ -85,30 +85,6 @@ const CASES: [string, MathJsonExpression, unknown][] = [
     ],
   ],
   [
-    'Power(P, 2)',
-    ['Power', 'P', 2],
-    [
-      [1, 4],
-      [9, 16],
-    ],
-  ],
-  [
-    'Power(P, x)',
-    ['Power', 'P', 'x'],
-    [
-      [1, 8],
-      [27, 64],
-    ],
-  ],
-  [
-    'Power(P, Q)',
-    ['Power', 'P', 'Q'],
-    [
-      [1, 1024],
-      [3 ** 20, 4 ** 20],
-    ],
-  ],
-  [
     'Multiply(P, 2)',
     ['Multiply', 'P', 2],
     [
@@ -148,19 +124,42 @@ describe('CE-1537, CE-1539: arithmetic over lists of points compiles', () => {
     });
   }
 
-  test('interval-js: the sum and the power of lists of points', () => {
+  test.each([
+    ['Power(P, 2)', ['Power', 'P', 2]],
+    ['Power(P, x)', ['Power', 'P', 'x']],
+    ['Power(P, Q)', ['Power', 'P', 'Q']],
+  ] as [string, MathJsonExpression][])(
+    '%s: no function maps over a point, the compilation declines',
+    (_, expr) => {
+      for (const decl of [
+        `list<tuple<${X}, ${X}>>`,
+        'list<tuple<real, real>>',
+        'list<tuple<real, real>^2>',
+      ]) {
+        const ce = new ComputeEngine();
+        ce.declare('P', decl);
+        ce.declare('Q', decl);
+        ce.declare('x', 'real');
+        const boxed = ce.box(expr);
+        expect(boxed.isValid).toBe(false);
+        expect(boxed.type.toString()).toBe('error');
+        expect(() => compile(boxed, { fallback: false })).toThrow(
+          /a sub-expression of the static type error/
+        );
+      }
+    }
+  );
+
+  test('interval-js: the sum of lists of points', () => {
     const decl = 'list<tuple<real, real>>';
     const point = (v: unknown) =>
       (v as { value: { lo: number; hi: number } }[]).map((c) => c.value.lo);
     expect(
       (compiled(decl, ['Add', 'P', 'Q'], 'interval-js') as unknown[]).map(point)
     ).toEqual(interpreted(decl, ['Add', 'P', 'Q']));
-    expect(
-      (compiled(decl, ['Power', 'P', 2], 'interval-js') as unknown[]).map(point)
-    ).toEqual(interpreted(decl, ['Power', 'P', 2]));
   });
 
-  test('interval-js: the power of a matrix input declines, of a list of points squares each coordinate', () => {
+  test('interval-js: the power of a matrix input declines, and so does the power of a list of points', () => {
     // `A^2` is the matrix power in the interpreter (`[[7, 10], [15, 22]]` at
     // `[[1, 2], [3, 4]]`); the interval mode read `Power(A, 2)` as `square`
     // of each element.
@@ -174,15 +173,13 @@ describe('CE-1537, CE-1539: arithmetic over lists of points compiles', () => {
           fallback: false,
         })
       ).toThrow(/`Power` of a matrix/);
-    const r = compile(ce.box(['Power', 'P', 2]), {
-      to: 'interval-js',
-      fallback: false,
-    });
-    const lo = (v: unknown) =>
-      (v as { value: { lo: number } }[]).map((c) => c.value.lo);
-    expect((r.run!({ P } as never) as unknown[]).map(lo)).toEqual(
-      interpreted('list<tuple<real, real>>', ['Power', 'P', 2])
-    );
+    // No function maps over a point.
+    expect(() =>
+      compile(ce.box(['Power', 'P', 2]), {
+        to: 'interval-js',
+        fallback: false,
+      })
+    ).toThrow(/a sub-expression of the static type error/);
   });
 
   test('the power of a matrix is the matrix power (the interval mode declines it)', () => {

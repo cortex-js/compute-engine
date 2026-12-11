@@ -383,7 +383,6 @@ describe('Arithmetic over a MathJSON Tuple with a list coordinate fails closed',
     ],
     ['Tuple(A, B) / 2', ['Divide', ['Tuple', 'A', 'B'], 2]],
     ['−Tuple(A, B)', ['Negate', ['Tuple', 'A', 'B']]],
-    ['Tuple(A, B)^2', ['Power', ['Tuple', 'A', 'B'], 2]],
   ];
 
   test.each(cases)('%s is an incompatible-type error', (_, json) => {
@@ -475,11 +474,10 @@ describe('Arithmetic over a MathJSON Tuple with a list coordinate fails closed',
 });
 
 describe('A function applied to each coordinate of a MathJSON Tuple with a list coordinate fails closed', () => {
-  // User decision 2026-09-25: a function that applies to each coordinate of a
-  // tuple (`Sin((1, 2))` is `(sin(1), sin(2))`) is an error over a tuple
-  // with a LIST coordinate, as arithmetic is. Such a tuple is data, not a
-  // point: `Sin(Tuple([1, 2], 3))` used to give the tuple of lists
-  // `([sin(1), sin(2)], sin(3))`, which no consumer can use.
+  // No function maps over a tuple (`docs/plans/2026-12-10-tuple-is-a-point.md`):
+  // `Sin((1, 2))` is an `incompatible-type` error, and so is a function of a
+  // tuple with a LIST coordinate. `Sin(Tuple([1, 2], 3))` once gave the tuple
+  // of lists `([sin(1), sin(2)], sin(3))`, which no consumer can use.
   const errorCode = (e: any): string | undefined =>
     e.operator === 'Error' ? e.op1.op1?.string : undefined;
 
@@ -489,6 +487,7 @@ describe('A function applied to each coordinate of a MathJSON Tuple with a list 
     ['Floor', ['Floor', ['Tuple', 'A', 'B']]],
     ['Arctan2', ['Arctan2', ['Tuple', 'A', 'B'], 1]],
     ['Mod', ['Mod', ['Tuple', 'A', 'B'], 2]],
+    ['Power', ['Power', ['Tuple', 'A', 'B'], 2]],
     ['Sin of a scalar and a list', ['Sin', ['Tuple', 'A', 3]]],
   ];
 
@@ -515,23 +514,23 @@ describe('A function applied to each coordinate of a MathJSON Tuple with a list 
     ).toThrow(/a sub-expression of the static type error/);
   });
 
-  test('a function of a tuple of scalars still applies to each coordinate', () => {
-    expect(
-      ce
-        .box(['Floor', ['Tuple', 1.5, 2.5]])
-        .evaluate()
-        .toString()
-    ).toBe('(1, 2)');
-    const r = compile(declaredEngine().box(['Floor', ['Tuple', 1.5, 2.5]]), {
-      to: 'javascript',
-      fallback: false,
-    } as any);
-    expect(r.success).toBe(true);
-    expect((r.run as () => unknown)()).toEqual([1, 2]);
+  test('a function of a tuple of scalars is refused too', () => {
+    const e = ce.box(['Floor', ['Tuple', 1.5, 2.5]]);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+    expect(errorCode(e.evaluate())).toBe('incompatible-type');
+    expect(() =>
+      compile(declaredEngine().box(['Floor', ['Tuple', 1.5, 2.5]]), {
+        to: 'javascript',
+        fallback: false,
+      } as any)
+    ).toThrow(/a sub-expression of the static type error/);
   });
 
-  test('the LaTeX sin((A, B)) is the sine of each point', () => {
-    expect(value('\\sin((A, B))')).toEqual(value('(\\sin(A), \\sin(B))'));
+  test('the LaTeX sin((A, B)) is an incompatible-type error', () => {
+    expect(errorCode(ce.parse('\\sin((A, B))').evaluate())).toBe(
+      'incompatible-type'
+    );
   });
 
   test('Abs, which reads the norm of a point, is unchanged', () => {
@@ -1002,9 +1001,6 @@ describe('Arithmetic over a MathJSON Tuple with a list coordinate is typed error
     ['2 · Tuple(A, B)', ['Multiply', 2, ['Tuple', 'A', 'B']]],
     ['Tuple(A, B) / 2', ['Divide', ['Tuple', 'A', 'B'], 2]],
     ['−Tuple(A, B)', ['Negate', ['Tuple', 'A', 'B']]],
-    ['Tuple(A, B)^2', ['Power', ['Tuple', 'A', 'B'], 2]],
-    ['Sqrt(Tuple(A, B))', ['Sqrt', ['Tuple', 'A', 'B']]],
-    ['Sin(Tuple(A, B))', ['Sin', ['Tuple', 'A', 'B']]],
     ['t · D', ['Multiply', 't', 'D']],
   ])('%s is typed error', (_, json) => {
     const e = dataEngine().box(json as any);
@@ -1013,20 +1009,33 @@ describe('Arithmetic over a MathJSON Tuple with a list coordinate is typed error
     expect(errorCode(e.evaluate())).toBe('incompatible-type');
   });
 
+  // No function maps over a tuple: a function of a tuple whose type the
+  // declarations show is refused at boxing.
+  test.each([
+    ['Tuple(A, B)^2', ['Power', ['Tuple', 'A', 'B'], 2]],
+    ['Sqrt(Tuple(A, B))', ['Sqrt', ['Tuple', 'A', 'B']]],
+    ['Sin(Tuple(A, B))', ['Sin', ['Tuple', 'A', 'B']]],
+  ])('%s is refused and typed error', (_, json) => {
+    const e = dataEngine().box(json as any);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+  });
+
   test('a zero factor does not erase an error-typed factor', () => {
-    // `0 · 2 · Sin(Tuple(A, B))` folded to `0` at canonicalization, and the
-    // error of `Sin(Tuple(A, B))` was lost. `0 · Sin(Tuple(A, B))` gave the
+    // `0 · 2 · S` with `S = Tuple(1, 1) + Tuple(A, B)` folded to `0` at
+    // canonicalization, and the error of `S` was lost. `0 · S` gave the
     // error wrapped in a second one ("expected `number`, got `error`").
+    const S = ['Add', ['Tuple', 1, 1], ['Tuple', 'A', 'B']];
     for (const json of [
-      ['Multiply', 0, 2, ['Sin', ['Tuple', 'A', 'B']]],
-      ['Multiply', 0, ['Sin', ['Tuple', 'A', 'B']]],
-      ['Multiply', 0, 'x', ['Sin', ['Tuple', 'A', 'B']]],
+      ['Multiply', 0, 2, S],
+      ['Multiply', 0, S],
+      ['Multiply', 0, 'x', S],
     ]) {
       const e = dataEngine().box(json as any);
       expect(e.isSame(0)).toBe(false);
       const v = e.evaluate();
       expect(errorCode(v)).toBe('incompatible-type');
-      // The error is the one of `Sin(Tuple(A, B))`, not a wrapper.
+      // The error is the one of `S`, not a wrapper.
       expect(v.op1.op2.string).toBe('tuple<number, number>');
     }
     // Without an error-typed factor, the zero still folds.

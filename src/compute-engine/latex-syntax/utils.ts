@@ -51,7 +51,7 @@ export const RING_CONSTANTS: ReadonlySet<string> = new Set([
 
 /** The operator names of `DEFINITIONS_INEQUALITIES`, collected once on
  * first use: `isRelationalOperator` is asked on every type derivation of a
- * broadcastable head (`broadcastsOverTuples`), and a scan of the dictionary
+ * broadcastable head (`isElementWiseHead`), and a scan of the dictionary
  * per call was measurable there. Built lazily because the dictionary is a
  * module-level table this module imports; a set built at load time would
  * depend on module initialization order. */

@@ -101,20 +101,43 @@ describe.each([1, 2])(
     });
 
     // A function with a `broadcastable` parameter is applied to the elements
-    // of a collection, and a point is doubled coordinate by coordinate.
+    // of a collection.
     test.each([
       ['a list', ['List', 1, 2, 3], '[2,4,6]'],
       ['a range', ['Range', 1, 4], '[2,4,6,8]'],
-      ['a point', ['Tuple', 1, 2], '(2, 4)'],
-      [
-        'a list of points',
-        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
-        '[(2, 4),(6, 8)]',
-      ],
     ])('%s at a number parameter is broadcast', (_label, value, expected) => {
       expect(
         late('(broadcastable<number>) -> unknown', DBL, value, assignments)
       ).toBe(expected);
+    });
+
+    // No function maps over a tuple: a point at a `broadcastable<number>`
+    // parameter is an `incompatible-type` error, and a list of points is a
+    // list of such errors.
+    test('a point at a number parameter is an incompatible-type error', () => {
+      expect(
+        late(
+          '(broadcastable<number>) -> unknown',
+          DBL,
+          ['Tuple', 1, 2],
+          assignments
+        )
+      ).toBe(
+        'Error(ErrorCode("incompatible-type", "broadcastable<number>", "tuple<integer, integer>"), (1, 2))'
+      );
+    });
+
+    test('a list of points at a number parameter is a list of incompatible-type errors', () => {
+      const value = late(
+        '(broadcastable<number>) -> unknown',
+        DBL,
+        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+        assignments
+      );
+      expect(value).toMatch(/^\[Error\(ErrorCode\("incompatible-type"/);
+      expect(value.match(/Error\(ErrorCode\("incompatible-type"/g)).toHaveLength(
+        2
+      );
     });
 
     // The type of a symbol with no declared type does not decide the check,

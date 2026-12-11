@@ -61,7 +61,6 @@ import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
 import {
   isDictionary,
   isFunction,
-  isNumber,
   isSymbol,
   readBinding,
 } from './type-guards.js';
@@ -834,8 +833,8 @@ function callResultTypeOfBinding(
   // no bound, else `any`.
   const wide = argumentAtWideParameter(called, binding, args);
   // An argument that may be a collection at such a parameter gives no
-  // type, except under a body that reads a list or a tuple as its elements
-  // (`Max`, `Min`: `componentwiseTupleCallType`): with
+  // type, except under a body that reads a list as its elements (`Max`,
+  // `Min`: `componentwiseTupleCallType`): with
   // `S := (a, b) ↦ Max(a, b)`, `S(s, R(i - 1))` is a number whatever the
   // recursive call `R(i - 1)` gives, so the recursion that calls it is
   // typed `number`.
@@ -3007,33 +3006,6 @@ function literalBodyResultTypeInContext(
   }
 }
 
-/** The unary functions that, applied to a numeric tuple, give the tuple of
- * their values at each component: `Sin((1, 2))` is `(Sin(1), Sin(2))`.
- * `Abs` is not one of them: `Abs((3, 4))` is the norm, `5`. Each was
- * checked by evaluation (`Floor((1.5, -2))` is `(1, -2)`). */
-const COMPONENTWISE_UNARY = new Set([
-  'Negate',
-  'Sin',
-  'Cos',
-  'Tan',
-  'Sec',
-  'Csc',
-  'Cot',
-  'Arctan',
-  'Sinh',
-  'Cosh',
-  'Tanh',
-  'Exp',
-  'Ln',
-  'Sqrt',
-  'Square',
-  'Floor',
-  'Ceil',
-  'Round',
-  'Truncate',
-  'Sign',
-]);
-
 /** The operators whose value is a number for operands that are numbers,
  * tuples or lists: each reads the elements of a tuple or a list operand as
  * operands, at any depth. Checked by evaluation: `Max(1, (2, (5, 9)))` is
@@ -3062,22 +3034,22 @@ function extremumReadsANumber(t: Readonly<Type>): boolean {
  * tuple parameter:
  *
  * - the tuple parameter;
- * - `Negate(P)` and a function of `COMPONENTWISE_UNARY` applied to `P`;
+ * - `Negate(P)`;
  * - `Multiply(S, …, P, …, S)`, with one `P` operand;
  * - `Add(P, …, P)` and `Subtract(P, P)`: every operand reads the same
  *   tuple, so the lengths agree;
- * - `Divide(P, S)`;
- * - `Power(P, k)` with a number literal `k ≥ 0`, and `Power(S, P)`.
+ * - `Divide(P, S)`.
  *
  * The other forms can fail or give a value of another shape: `x + 1` is an
  * `incompatible-type` error, `x·x` is the error `no-product-between-points`,
- * `2/x` and `x^(-1)` are the error `no-division-by-point`, and `|x|` is the
- * norm of the tuple.
+ * `2/x` is the error `no-division-by-point`, `sin(x)` and `x^2` are
+ * `incompatible-type` errors (no function maps over a tuple), and `|x|` is
+ * the norm of the tuple.
  *
  * With `h := x ↦ 2x`, `h((1, 2))` is `(2, 4)`: the call is typed
  * `tuple<number, number>`, and it was typed `any` (ROADMAP CE-47). A
- * component of the value can be a complex number (`Sqrt((1, -2))`), an
- * infinity (`(1, 2)/0`) or `NaN`, which the type `number` holds.
+ * component of the value can be an infinity (`(1, 2)/0`) or `NaN`, which
+ * the type `number` holds.
  *
  * A body that is a call of `Max` or `Min` (`EXTREMA`), typed as a number,
  * gives a number when each of its operands is a parameter, or reads no
@@ -3156,7 +3128,7 @@ export function componentwiseTupleCallType(
     const forms = e.ops.map(formOf);
     if (forms.some((f) => f === undefined)) return undefined;
     if (op === 'Block') return e.nops === 1 ? forms[0] : undefined;
-    if (COMPONENTWISE_UNARY.has(op))
+    if (op === 'Negate')
       return e.nops === 1 && forms[0] === 'point' ? 'point' : undefined;
     if (op === 'Multiply')
       return forms.filter((f) => f === 'point').length === 1
@@ -3168,12 +3140,6 @@ export function componentwiseTupleCallType(
       return e.nops === 2 && forms[0] === 'point' && forms[1] === 'scalar'
         ? 'point'
         : undefined;
-    if (op === 'Power' && e.nops === 2) {
-      if (forms[0] === 'scalar' && forms[1] === 'point') return 'point';
-      const k = e.ops[1];
-      if (forms[0] === 'point' && isNumber(k) && k.isNonNegative === true)
-        return 'point';
-    }
     return undefined;
   };
   if (formOf(literal.ops[0]) !== 'point') return undefined;

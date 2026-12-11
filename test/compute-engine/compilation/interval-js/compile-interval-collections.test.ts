@@ -882,18 +882,13 @@ describe('Interval target — point arithmetic', () => {
     expect(x.out).toEqual([11, 11]);
   });
 
-  test('the elementary functions map over a point, and Abs is its norm', () => {
+  test('no elementary function maps over a point, and Abs is its norm', () => {
     const ce = pointEngine();
-    // The interpreter maps `Sin` and `Power` over the coordinates
-    // (`(sin(1), sin(2))`, `(1, 4)`).
-    expectEncloses(value(ce, ['Sin', 'P'], INPUTS).out, [
-      Math.sin(1),
-      Math.sin(2),
-    ]);
-    expect(value(ce, ['Power', 'P', 2], INPUTS).out).toEqual([
-      [1, 1],
-      [4, 4],
-    ]);
+    // The interpreter refuses `Sin` and `Power` of a point (no function maps
+    // over a tuple): the static type is `error`, and the compilation
+    // declines.
+    declines(ce, ['Sin', 'P'], 'static-type-error');
+    declines(ce, ['Power', 'P', 2], 'static-type-error');
     // `Abs` of a point is its norm, not a coordinate-wise absolute value.
     expectEncloses(value(ce, ['Abs', 'P'], { P: [3, 4] }).out, 5);
     // A point whose coordinate is proved not to be a number is no operand.

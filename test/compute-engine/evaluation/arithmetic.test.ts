@@ -1146,9 +1146,12 @@ describe('Log with a collection operand threads', () => {
     expect(expr.evaluate().toString()).toBe('[0,0]');
   });
 
-  test('Log(1, tuple) threads, as Log(8, tuple) does', () => {
+  // No function maps over a tuple: the base is an `incompatible-type`
+  // error, as for `Log(8, Tuple(2, 3))`, rather than the tuple `(0, 0)`.
+  test('Log(1, tuple) is an incompatible-type error', () => {
     const result = ce.expr(['Log', 1, ['Tuple', 2, 3]]).evaluate();
-    expect(result.toString()).toBe('(0, 0)');
+    expect(result.operator).toBe('Error');
+    expect(result.toString()).toContain('incompatible-type');
   });
 
   // A set is not threaded by `Log`: the base is an `incompatible-type`

@@ -4,8 +4,8 @@
  * row 379).
  *
  * Such a symbol may hold a number, a point, a list or a matrix, and
- * `2·(1, 2, 3)` evaluates to `(2, 4, 6)`, `(1, 2)^2` to `(1, 4)`, `\sin (1, 2)`
- * to `(\sin 1, \sin 2)`. The product was typed `number`, which a point value
+ * `2·(1, 2, 3)` evaluates to `(2, 4, 6)`; `(1, 2)^2` and `\sin (1, 2)` are
+ * `incompatible-type` errors (no function maps over a tuple). The product was typed `number`, which a point value
  * contradicts, while `Add` and `Negate` already answered `any` for the same
  * operand. `broadcastable<number>` does not admit a tuple, so the operand's
  * own type is the only type that covers the result. The rule reaches an
@@ -74,10 +74,12 @@ describe('a symbol declared `any` under Multiply, Divide and Power', () => {
     expect(ce2.parse('2a').type.toString()).toBe('any');
     ce2.assign('a', ce2.parse('(1, 2, 3)'));
     expect(ce2.parse('2a').evaluate().toString()).toBe('(2, 4, 6)');
-    expect(ce2.parse('a^2').evaluate().toString()).toBe('(1, 4, 9)');
-    expect(ce2.parse('\\sin a').evaluate().toString()).toBe(
-      '(sin(1), sin(2), sin(3))'
-    );
+    // No function maps over a tuple: the power and the sine are errors.
+    for (const latex of ['a^2', '\\sin a']) {
+      const v = ce2.parse(latex).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.toString()).toMatch(/incompatible-type/);
+    }
     expect(ce2.parse('2a').type.toString()).toBe('any');
   });
 
@@ -197,10 +199,10 @@ describe('an application typed `any`', () => {
   // The call is typed `unknown`: its value can be a ragged list or a point
   // (ROADMAP CE-502).
   test('a call of an undeclared function is a number, a list of any depth or a point', () => {
-    expect(typeOf('2h(p)')).toBe('list<list<any> | number | tuple> | number | tuple');
-    expect(typeOf('\\sin(h(p))')).toBe(
+    expect(typeOf('2h(p)')).toBe(
       'list<list<any> | number | tuple> | number | tuple'
     );
+    expect(typeOf('\\sin(h(p))')).toBe('list<list<any> | number> | number');
   });
 
   test('a colour mix over an `any`-typed call is summed with a point without an error', () => {

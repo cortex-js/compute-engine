@@ -125,9 +125,10 @@ describe('CE-325: a conjunction and a tuple in a function body', () => {
       '["False","True","True"]'
     );
   });
-  test('a function of a tuple is component-wise', () => {
+  test('a function of a tuple is an incompatible-type error', () => {
+    // No function maps over a tuple.
     expect(run('p(n) = (n, n + 1)\nf(n) = sin(p(n))\nf(0)')).toBe(
-      '(0, sin(1))'
+      'Error(ErrorCode("incompatible-type", "complex | quantity", "tuple<integer, integer>"), (0, 1))'
     );
   });
 });

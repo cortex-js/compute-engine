@@ -193,6 +193,9 @@ describe('a union with a tuple arm beside a list of numbers is typed arm by arm'
     'number | list<number> | tuple<number, number> | tuple<number, number, number>';
   const FLAT =
     'list<number> | number | tuple<number, number, number> | tuple<number, number>';
+  // No function maps over a tuple: the tuple arms of a power or of a
+  // transcendental are gone.
+  const NO_TUPLE = 'list<number> | number';
   const ce = new ComputeEngine();
   ce.declare('b', DESMOS);
   ce.declare('c', DESMOS);
@@ -207,11 +210,11 @@ describe('a union with a tuple arm beside a list of numbers is typed arm by arm'
     ['b / 2', FLAT],
     ['(b - c) / 3', FLAT],
     ['2b - c', FLAT],
-    // A power or a transcendental broadcasts over a point component-wise,
-    // so the tuple arms stay tuples: `(1, 2)^2` is `(1, 4)`.
-    ['b^2', FLAT],
-    ['\\sin b', FLAT],
-    ['\\sqrt{b}', FLAT],
+    // A power or a transcendental does not map over a point: `(1, 2)^2` is an
+    // `incompatible-type` error, so the tuple arms contribute nothing.
+    ['b^2', NO_TUPLE],
+    ['\\sin b', NO_TUPLE],
+    ['\\sqrt{b}', NO_TUPLE],
   ])('%s types %s, one list level', (latex, expected) => {
     const t = typeOf(ce, latex);
     expect(t).toBe(expected);
@@ -261,14 +264,13 @@ describe('a union with a tuple arm beside a list of numbers is typed arm by arm'
       expect(v.toString()).toBe(expected);
       expect(isSubtype(v.type.type, t.type)).toBe(true);
     }
-    // The tuple arm of a component-wise head.
-    const tSquare = ce.parse('b^2').type;
+    // The tuple arm of a power is refused: no function maps over a tuple.
     const ce3 = new ComputeEngine();
     ce3.declare('b', DESMOS);
     ce3.assign('b', ce3.box(['Tuple', 1, 2]));
     const square = ce3.parse('b^2').evaluate();
-    expect(square.toString()).toBe('(1, 4)');
-    expect(isSubtype(square.type.type, tSquare.type)).toBe(true);
+    expect(square.operator).toBe('Error');
+    expect(square.toString()).toMatch(/incompatible-type/);
   });
 
   test('a tuple beside an inferred scalar is not rejected by the handler', () => {
@@ -449,13 +451,12 @@ describe('a point plus a number-or-list operand is rejected at boxing', () => {
   });
 });
 
-describe('a tuple arm of a scalar union or of a broadcastable element keeps its point shape', () => {
+describe('a tuple arm of a scalar union or of a broadcastable element is dropped by a function that maps', () => {
   // A valueless symbol declared as a number or a point (`number | tuple<…>`),
   // or as such a value or a list of them (`broadcastable<number | tuple<…>>`),
-  // squares to a number or a POINT: `(1, 2)^2` is `(1, 4)`. The handler's one
-  // answer for the whole union lost the tuple arm (`u^2` typed `number`,
-  // `p^2` typed `broadcastable<number>`, which the value `(1, 4)` does not
-  // have: a tuple is not an indexed collection). Both are typed arm by arm.
+  // squares to a number: no function maps over a tuple, so `(1, 2)^2` is an
+  // `incompatible-type` error and the tuple arm contributes nothing to the
+  // type (`u^2` types `number`, `p^2` types `broadcastable<number>`).
   const declare = (ce: ComputeEngine, types: Record<string, string>) => {
     for (const [name, type] of Object.entries(types))
       ce.declare(name, { type });
@@ -471,21 +472,17 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     n: 'broadcastable<number>',
   };
 
-  test('a component-wise head over a number-or-point union keeps the point arm', () => {
+  test('a function that maps, over a number-or-point union, drops the point arm', () => {
     const ce = scopedEngine;
     declare(ce, TYPES);
-    expect(ce.box(['Power', 'u', 2]).type.toString()).toBe(
-      'number | tuple<number, number>'
-    );
-    expect(ce.box(['Sqrt', 'u']).type.toString()).toBe(
-      'number | tuple<number, number>'
-    );
-    expect(ce.box(['Power', 'w', 2]).type.toString()).toBe('number | tuple');
+    expect(ce.box(['Power', 'u', 2]).type.toString()).toBe('number');
+    expect(ce.box(['Sqrt', 'u']).type.toString()).toBe('number');
+    expect(ce.box(['Power', 'w', 2]).type.toString()).toBe('number');
     // `number` admits `~oo`, and `Floor(~oo)` is `~oo`, so the scalar arm
     // is `integer | nan | +oo | -oo | ~oo`, which reduces to
     // `infinity | integer | nan`.
     expect(ce.box(['Floor', 'w']).type.toString()).toBe(
-      'infinity | integer | nan | tuple'
+      'infinity | integer | nan'
     );
     // A difference of two such values is a number or a point too.
     expect(ce.box(['Subtract', 'u', 'u']).type.toString()).toBe(
@@ -493,37 +490,33 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     );
   });
 
-  test('a component-wise head over a broadcastable with a point arm keeps it', () => {
+  test('a function that maps, over a broadcastable with a point arm, drops the point arm', () => {
     const ce = scopedEngine;
     declare(ce, TYPES);
     expect(ce.box(['Power', 'p', 2]).type.toString()).toBe(
-      'broadcastable<number | tuple<number, number>>'
+      'broadcastable<number>'
     );
-    expect(ce.box(['Sin', 'p']).type.toString()).toBe(
-      'broadcastable<number | tuple<number, number>>'
-    );
+    expect(ce.box(['Sin', 'p']).type.toString()).toBe('broadcastable<number>');
     expect(ce.box(['Power', 'q', 2]).type.toString()).toBe(
-      'broadcastable<number | tuple>'
+      'broadcastable<number>'
     );
-    expect(ce.box(['Sqrt', 'q']).type.toString()).toBe(
-      'broadcastable<number | tuple>'
-    );
+    expect(ce.box(['Sqrt', 'q']).type.toString()).toBe('broadcastable<number>');
     expect(ce.box(['Floor', 'q']).type.toString()).toBe(
-      'broadcastable<infinity | integer | nan | tuple>'
+      'broadcastable<infinity | integer | nan>'
     );
     expect(ce.box(['Power', 'r', 2]).type.toString()).toBe(
-      'broadcastable<tuple<number, number>>'
+      'broadcastable<number>'
     );
     expect(ce.box(['Power', 's', 2]).type.toString()).toBe(
-      'broadcastable<tuple>'
+      'broadcastable<number>'
     );
     expect(ce.box(['Power', 'd', 2]).type.toString()).toBe(
-      'broadcastable<tuple<number, number, number> | tuple<number, number>>'
+      'broadcastable<number>'
     );
     // A second broadcastable operand with no point arm takes part as one
-    // arm: a number or a point, raised to a number.
+    // arm: a number, raised to a number.
     expect(ce.box(['Power', 'q', 'n']).type.toString()).toBe(
-      'broadcastable<number | tuple>'
+      'broadcastable<number>'
     );
     // Unchanged: no point arm, no change.
     expect(ce.box(['Power', 'n', 2]).type.toString()).toBe(
@@ -572,56 +565,56 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     );
   });
 
-  test('the values the types describe', () => {
+  test('the values the types describe: a point is an incompatible-type error', () => {
     const ce = new ComputeEngine();
     declare(ce, TYPES);
     const square = ce.box(['Power', 'q', 2]);
     const sine = ce.box(['Sin', 'q']);
     ce.assign('q', ce.box(['Tuple', 1, 2]));
-    expect(square.evaluate().toString()).toBe('(1, 4)');
-    expect(square.evaluate().type.matches(square.type)).toBe(true);
-    expect(sine.evaluate().type.matches(sine.type)).toBe(true);
+    for (const v of [square.evaluate(), sine.evaluate()]) {
+      expect(v.operator).toBe('Error');
+      expect(v.toString()).toMatch(/incompatible-type/);
+    }
     const ce2 = new ComputeEngine();
     declare(ce2, TYPES);
     const sq = ce2.box(['Power', 'q', 2]);
     ce2.assign('q', ce2.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
-    expect(sq.evaluate().toString()).toBe('[(1, 4),(9, 16)]');
-    expect(sq.evaluate().type.matches(sq.type)).toBe(true);
+    const cells = sq.evaluate().ops!;
+    expect(cells.map((cell) => cell.operator)).toEqual(['Error', 'Error']);
+    for (const cell of cells)
+      expect(cell.toString()).toMatch(/incompatible-type/);
   });
 
-  test('a list cell with a point arm is typed arm by arm too', () => {
+  test('a list cell with a point arm drops the point arm too', () => {
     // A symbol declared `broadcastable<tuple<…>>` that holds a list of
     // points is typed from its declaration, not from the list it holds (a
-    // static type does not depend on a value): its squares are a point or
-    // a collection of points, and the value is one of them.
+    // static type does not depend on a value): its squares are numbers, and
+    // the value is a list of `incompatible-type` errors.
     const ce = scopedEngine;
     declare(ce, TYPES);
     ce.assign('r', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     ce.assign('p', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     const squares = ce.box(['Power', 'r', 2]);
-    expect(squares.type.toString()).toBe(
-      'broadcastable<tuple<number, number>>'
-    );
-    expect(squares.evaluate().type.matches(squares.type)).toBe(true);
+    expect(squares.type.toString()).toBe('broadcastable<number>');
+    const cells = squares.evaluate().ops!;
+    expect(cells.map((cell) => cell.operator)).toEqual(['Error', 'Error']);
     expect(ce.box(['Multiply', 2, 'r']).type.toString()).toBe(
       'broadcastable<tuple<number, number>>'
     );
     // The elements of one list pick their arm on their own (`[1, (1, 2)]`),
-    // so the arms' answers are joined inside ONE type, not wrapped apart.
+    // and the point arm has no value.
     expect(ce.box(['Power', 'p', 2]).type.toString()).toBe(
-      'broadcastable<number | tuple<number, number>>'
+      'broadcastable<number>'
     );
     // A declared list of numbers or points: each element squares to a
-    // number or a point.
+    // number.
     ce.declare('M', { type: 'list<number | tuple<number, number>>' });
-    expect(ce.box(['Power', 'M', 2]).type.toString()).toBe(
-      'list<number | tuple<number, number>>'
-    );
+    expect(ce.box(['Power', 'M', 2]).type.toString()).toBe('list<number>');
     // A number or such a list: the list branch's element is split the same
     // way (dual review).
     ce.declare('V', { type: 'number | list<number | tuple<number, number>>' });
     expect(ce.box(['Power', 'V', 2]).type.toString()).toBe(
-      'list<number | tuple<number, number>> | number'
+      'list<number> | number'
     );
     expect(ce.box(['Add', 'V', 1]).type.toString()).toBe(
       'list<number> | number'
@@ -631,18 +624,17 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     expect(ce.box(['Add', 'M', 1]).type.toString()).toBe('list<number>');
     ce.declare('N', { type: 'list<number>' });
     expect(ce.box(['Add', 'M', 'N']).type.toString()).toBe('list<number>');
-    // A definite list of points is unchanged.
+    // A definite list of points is refused by a function that maps; a sum
+    // of two is unchanged.
     ce.declare('L', { type: 'list<tuple<number, number>>' });
-    expect(ce.box(['Power', 'L', 2]).type.toString()).toBe(
-      'list<tuple<number, number>>'
-    );
+    expect(ce.box(['Power', 'L', 2]).type.toString()).toBe('error');
     expect(ce.box(['Add', 'L', 'L']).type.toString()).toBe(
       'list<tuple<number, number>>'
     );
-    // A tuple whose component could be a collection is not shaped: the
-    // one-cell typing stands (`point-list-lift-and-binder-authority`).
+    // A list of tuples is refused whatever its components
+    // (`point-list-lift-and-binder-authority`).
     ce.declare('X', { type: 'list<tuple<number, number | list<number>>>' });
-    expect(ce.box(['Sqrt', 'X']).type.toString()).toBe('list<number>');
+    expect(ce.box(['Sqrt', 'X']).type.toString()).toBe('error');
   });
 
   // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
@@ -651,23 +643,26 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   test('two list branches of one operand are shaped apart', () => {
     // Each collection branch of a union is its own group: the answers of
     // one branch's element arms are joined under that branch's wrap, never
-    // under another branch's (Codex second pass).
+    // under another branch's (Codex second pass). The branch of points
+    // contributes nothing to a power.
     const ce = scopedEngine;
     ce.declare('K', {
       type: 'number | list<tuple<number, number>> | list<number>',
     });
     expect(ce.box(['Power', 'K', 2]).type.toString()).toBe(
-      'list<number> | list<tuple<number, number>> | number'
+      'list<number> | number'
     );
   });
 
-  test('a mixed list of numbers and points is admitted by the joined type', () => {
+  test('a mixed list of numbers and points: the number squares, the point is an error', () => {
     const ce = scopedEngine;
     declare(ce, TYPES);
     const sq = ce.box(['Power', 'p', 2]);
     ce.assign('p', ce.box(['List', 1, ['Tuple', 3, 4]]));
-    expect(sq.evaluate().toString()).toBe('[1,(9, 16)]');
-    expect(sq.evaluate().type.matches(sq.type)).toBe(true);
+    const cells = sq.evaluate().ops!;
+    expect(cells[0].json).toBe(1);
+    expect(cells[1].operator).toBe('Error');
+    expect(cells[1].toString()).toMatch(/incompatible-type/);
   });
 });
 

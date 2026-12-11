@@ -1640,16 +1640,14 @@ export function isFiniteBroadcastParticipant(x: Expression): boolean {
 }
 
 /**
- * A materialized TUPLE whose components an eager, component-wise broadcast
- * can zip over right now.
+ * A materialized TUPLE: a tuple literal, or a symbol whose value is one.
  *
  * The companion of {@link isFiniteBroadcastParticipant}, which excludes
- * tuples because at most broadcast sites a tuple is ONE atomic value (a point
- * or a vector), spliced whole into every cell. The component-wise application
- * of a scalar function is the one place where a tuple supplies the cells
- * instead, when no list sits beside it ({@link liftsTuples}): `Sin((1, 2))`
- * is `(sin 1, sin 2)`, the same rule the arithmetic operators already follow
- * for `(1, 2) · 3` and the same one the compiled kernels apply.
+ * tuples because a tuple is ONE value (a point or a vector), spliced whole
+ * into every cell. Only the point arithmetic combines the components of
+ * tuples (`(1, 2) · 3`); every other function refuses a tuple at a
+ * parameter that does not admit one (`evaluatedTupleRefusal`,
+ * `boxed-function.ts`; `docs/plans/2026-12-10-tuple-is-a-point.md`).
  */
 export function isTupleBroadcastParticipant(x: Expression): boolean {
   // The collection test first: an application that is not a collection
@@ -1717,7 +1715,7 @@ export function broadcastLengthMismatch(
 /**
  * The length check of a broadcast that gets its cells from {@link zip} and
  * whose collection operands can all be tuples: a user function or a handler
- * operator whose `broadcastable<T>` slots map a tuple component by component.
+ * operator with `broadcastable<T>` slots.
  * When every collection operand is a tuple, {@link zip} reads each one by
  * position, and two tuples of different lengths are `incompatible-dimensions`.
  * Beside a list, a tuple is repeated whole in each cell ({@link liftsTuples}),
@@ -1736,62 +1734,13 @@ export function zipLengthMismatch(
 }
 
 /**
- * The `incompatible-dimensions` error when `ops` lift tuples beside a list
- * ({@link liftsTuples}) and two of those tuples have different lengths, or
- * `undefined`. The caller asks it only for a head that maps over the
- * components of a tuple (`broadcastsOverTuples`, `boxed-function.ts`): each
- * cell pairs the components of the two tuples, which fails in every cell,
- * so the broadcast is the error once, as for the tuples without the list.
- * `Clamp((1, 2), (1, 2, 3), [10, 20])` is that error, not a list of two
- * errors, and its static type is `error` (`broadcastLiftType`). A list of
- * points of one length, another than the length of the lifted tuples,
- * fails in every cell too: `Power((1, 2), [(3, 4, 5)])` is the error, and
- * so does a lifted tuple with a collection component. A
- * list with one point of the length of the tuples keeps an error in each
- * other cell. A head that reads a tuple as one value (`Equal`) or a user
- * function compares no components, and is not asked.
- */
-export function liftedTupleArityMismatch(
-  ce: Expression['engine'],
-  ops: ReadonlyArray<Expression>
-): Expression | undefined {
-  if (!liftsTuples(ops)) return undefined;
-  const lifted = (x: Expression) => isTuple(x) && zipParticipates(x);
-  const mismatch = lengthMismatch(ce, ops, lifted);
-  if (mismatch !== undefined) return mismatch;
-  // A lifted tuple with a collection component: each cell refuses the tuple
-  // as an operand whose components are not numbers, and the broadcast is
-  // that error once. `Power((1, [5, 6]), [10, 20])` is typed `error`.
-  for (const x of ops) {
-    if (!isFunction(x, 'Tuple') || !x.ops.some(isBroadcastableCollection))
-      continue;
-    return ce.typeError(
-      {
-        kind: 'tuple',
-        elements: x.ops.map(() => ({ type: 'number' as Type })),
-      },
-      x.type,
-      x
-    );
-  }
-  const n = ops.find(lifted)?.count;
-  if (typeof n !== 'number') return undefined;
-  for (const x of ops) {
-    if (!isFunction(x, 'List') || x.nops === 0) continue;
-    const m = x.ops[0].count;
-    if (m !== n && x.ops.every((e) => isTuple(e) && e.count === m))
-      return ce.error('incompatible-dimensions', `${n} vs ${m}`);
-  }
-  return undefined;
-}
-
-/**
  * Whether {@link zip} repeats each tuple of `items` whole in each cell: some
  * item that supplies cells is not a tuple (a list, a tensor, a `Range`, a lazy
  * collection). A tuple never pairs its components with the elements of a list,
- * so `Power((1, 2), [3, 4, 5])` is `[(1, 8), (1, 16), (1, 32)]`: each cell is
- * the operator applied to the whole tuple and one element, and the operator
- * then treats the tuple as it does beside scalars. The length of the tuple is
+ * so `(1, 2) · [3, 4]` is `[(3, 6), (4, 8)]`: each cell is the operator
+ * applied to the whole tuple and one element, and the operator then treats
+ * the tuple as it does beside scalars (a head that does not admit a tuple
+ * refuses it in each cell). The length of the tuple is
  * never compared with the length of a list. The lazy `Map` of a broadcast
  * repeats a tuple whole in the same way (`lazyBroadcastMap`).
  */
@@ -2115,14 +2064,14 @@ const TUPLE_OPERATORS = new Set(['Tuple', 'Pair', 'Triple', 'Single']);
  * Heads whose application has a tuple-shaped TYPE only when one of its
  * operands has one: the arithmetic and elementary numeric heads.
  *
- * Each of them declares a scalar result. The only two ways the type
- * derivation of such an application (`type()` in `boxed-function.ts`)
- * produces a tuple are the head's own component-wise handler (`Add`,
- * `Multiply`, `Negate`, `Subtract` and `Divide` combine points in their
- * type handlers) and the generic tuple broadcast (arm 0 of the derivation,
- * `tupleBroadcastArity`), and both find the tuple by reading the operand
- * TYPES — a transparent alias unfolded, a nominal reference left opaque,
- * which is also how `isTupleShapedType` reads them. A list operand lifts the
+ * Each of them declares a scalar result. The only way the type derivation
+ * of such an application (`type()` in `boxed-function.ts`) produces a tuple
+ * is the head's own component-wise handler (`Add`, `Multiply`, `Negate`,
+ * `Subtract` and `Divide` combine points in their type handlers; every
+ * other head refuses a tuple, `tupleOperandRefused`), and it finds the
+ * tuple by reading the operand TYPES — a transparent alias unfolded, a
+ * nominal reference left opaque, which is also how `isTupleShapedType`
+ * reads them. A list operand lifts the
  * result to a `list`, a possibly-collection operand to a `broadcastable`;
  * neither is tuple-shaped.
  *
@@ -2478,7 +2427,7 @@ export function typeCouldBeCollection(
 
 /**
  * Return true if a type could be an UNKEYED collection at runtime — a
- * collection whose members are elements (`list`, `set`, `tuple`, a bare
+ * collection whose members are elements (`list`, `set`, a bare
  * `collection`), as opposed to the KEYED collections (`dictionary`,
  * `record`) whose members are key–value pairs. This is the admission
  * question for threadable/broadcastable functions accepting an argument in
@@ -2492,7 +2441,9 @@ export function typeCouldBeCollection(
  * `type-variables-linalg.test.ts`), keeping image-of-a-set semantics
  * available. A keyed collection in a scalar position is instead a loud
  * `incompatible-type` error: its members are pairs, so element-wise or
- * image semantics do not apply.
+ * image semantics do not apply. A tuple is not a collection: it is one value
+ * (a point), and no function maps over it
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`).
  *
  * Unions qualify per-arm: `number | list` is admitted because its `list`
  * arm could broadcast. A union with NO unkeyed-collection arm
@@ -2524,7 +2475,6 @@ export function typeCouldBeUnkeyedCollection(
       // An index span is unkeyed and indexed — it broadcasts like a list.
       type === 'range' ||
       type === 'set' ||
-      type === 'tuple' ||
       type === 'any'
     );
   }
@@ -2533,13 +2483,36 @@ export function typeCouldBeUnkeyedCollection(
     type.kind === 'indexed_collection' ||
     type.kind === 'list' ||
     type.kind === 'set' ||
-    type.kind === 'tuple' ||
     // A `broadcastable<T>` operand COULD be an indexed collection at runtime.
     type.kind === 'broadcastable'
   )
     return true;
   if (type.kind === 'union')
     return type.types.some((t) => typeCouldBeUnkeyedCollection(t, seen));
+  return false;
+}
+
+/**
+ * Whether a value of the type `type` could be read by position: an unkeyed
+ * collection (`typeCouldBeUnkeyedCollection`) or a tuple, also as an arm of
+ * a union (`tuple<real, real> | tuple<real, real, real>`,
+ * `tuple<real, real> | list<real>`). A tuple is not a collection, and no
+ * function maps over it, but its components are positional: `at()` and the
+ * count of an application read them (`_materializedAt`, `_broadcastCount`,
+ * `boxed-function.ts`).
+ */
+export function typeCouldBePositional(
+  type: Type,
+  seen?: AliasDescent
+): boolean {
+  if (typeCouldBeUnkeyedCollection(type, seen)) return true;
+  const unfolded = unfoldAliasOnDescent(type, seen);
+  if (unfolded === undefined) return false;
+  const t = unfolded.type;
+  if (typeof t === 'string') return t === 'tuple';
+  if (t.kind === 'tuple') return true;
+  if (t.kind === 'union')
+    return t.types.some((arm) => typeCouldBePositional(arm, unfolded.seen));
   return false;
 }
 
@@ -3823,10 +3796,10 @@ function collectionBranchArms(b: Type, element: Type): UnionArm[] | undefined {
  * arm: the type of a symbol declared `number | tuple<number, number>` (a
  * number or a 2-D point) and left valueless, or the element of a
  * `broadcastable<number | tuple>` operand. Such an operand is typed arm by
- * arm (`armwiseUnionBroadcastResultType`): a component-wise head applied to
- * its tuple arm answers a tuple, which the handler's one answer for the whole
- * union lost (`u^2` typed `number` for a `u` that may hold `(1, 2)`, whose
- * square is `(1, 4)`). A union with a collection arm is classified by
+ * arm (`armwiseUnionBroadcastResultType`): a head of point arithmetic applied
+ * to its tuple arm answers a tuple, which the handler's one answer for the
+ * whole union lost (`2u` is `number | tuple<number, number>`). A union with
+ * a collection arm is classified by
  * `scalarOrCollectionUnionBranches` instead; a union with a `broadcastable`
  * arm is neither.
  */
@@ -3943,40 +3916,6 @@ export function isArmedOperandType(t: Readonly<Type>): boolean {
   return unionArms(t) !== undefined;
 }
 
-/** The component-wise shape of one arm combination's answer `r` when some
- * of the `cells` (the trigger cells of the combination; `undefined` for an
- * operand that is not a trigger) is a tuple: see
- * `armwiseUnionBroadcastResultType`. `r` itself when no cell is a tuple, or
- * when the handler already answered a tuple or a collection. */
-function tupleOfCells(cells: ReadonlyArray<Type | undefined>, r: Type): Type {
-  let arity: number | undefined = undefined;
-  let bare = false;
-  for (const c of cells) {
-    if (c === undefined) continue;
-    const t = resolveTypeAlias(c);
-    if (t === 'tuple') bare = true;
-    else if (typeof t !== 'string' && t.kind === 'tuple') {
-      if (arity !== undefined && arity !== t.elements.length) return 'error';
-      arity = t.elements.length;
-    }
-  }
-  if (arity === undefined && !bare) return r;
-  const answered = resolveTypeAlias(r);
-  if (
-    typeof answered !== 'string' &&
-    (answered.kind === 'tuple' ||
-      (answered.kind === 'union' &&
-        answered.types.some((m) => isTupleShapedType(m))))
-  )
-    return r;
-  if (isSubtype(answered, COLLECTION_SHAPE_TYPE)) return r;
-  if (bare || arity === undefined) return 'tuple';
-  return {
-    kind: 'tuple',
-    elements: Array.from({ length: arity }, () => ({ type: r })),
-  };
-}
-
 /** The most arm combinations `armwiseUnionBroadcastResultType` types: each
  * combination is one call of the type handler. Beyond it the caller keeps
  * its one-cell typing. Two operands of the Desmos parameter shape (a
@@ -4019,24 +3958,14 @@ const MAX_UNION_ARM_COMBINATIONS = 64;
  * which boxing rejects) contributes no arm: the value never holds it. When
  * every combination is such an answer, the application is `error`.
  *
- * A tuple arm is a cell of its own. Under an operator that broadcasts over
- * tuples component-wise (`options.componentwise`: `broadcastsOverTuples`,
- * `boxed-function.ts`; `Sin`, `Power`, `Sqrt`), the handler answers for one
- * component, and the combination's type is a tuple of that arity holding
- * the answer (`sin b` over the tuple arm `tuple<number, number>` is
- * `tuple<number, number>`), as arm 0 of `broadcastLiftType` shapes a tuple
- * operand; a handler that already answers a tuple or a collection for the
- * tuple cells is not reshaped. Tuple cells of two different arities have no
- * component-wise result (the value is an `incompatible-dimensions` error)
- * and contribute no arm; a bare `tuple` cell names no arity, and the
- * combination is the bare `tuple`. Under an operator whose own handler
- * types a tuple operand (`Add`, `Multiply`, `Divide`: the `'tuples'`
- * broadcast exemption), the handler's answer stands as it is.
+ * A tuple arm is a cell of its own, and the handler's answer for it stands
+ * as it is: an operator whose handler types a tuple operand (`Add`,
+ * `Multiply`, `Divide`: the `'tuples'` broadcast exemption) answers a point,
+ * and any other operator refuses a tuple (no function maps over a tuple).
  */
 export function armwiseUnionBroadcastResultType(
   operandTypes: ReadonlyArray<Type | undefined>,
-  cellResult: (cells: ReadonlyArray<Type | undefined>) => Type | undefined,
-  options: { componentwise: boolean }
+  cellResult: (cells: ReadonlyArray<Type | undefined>) => Type | undefined
 ): Type | undefined {
   const armsPerOperand: (UnionArm[] | undefined)[] = [];
   let combinations = 1;
@@ -4068,10 +3997,7 @@ export function armwiseUnionBroadcastResultType(
     if (i === operandTypes.length) {
       const r0 = cellResult(cells);
       if (r0 === undefined) return false;
-      const r =
-        r0 === 'never' || r0 === 'error' || !options.componentwise
-          ? r0
-          : tupleOfCells(cells, r0);
+      const r = r0;
       if (r === 'never' || r === 'error') {
         rejected += 1;
         return true;
@@ -4751,6 +4677,43 @@ export function isTupleOrTupleUnionShapedType(
   seen?: AliasDescent
 ): boolean {
   return everyArmIsShaped(t, isTupleShapedType, seen);
+}
+
+/**
+ * Is every cell of a value of the type `t` a tuple, at some depth of
+ * nesting? True for `list<tuple<real, real>>`, `set<tuple>`,
+ * `list<list<tuple<integer, integer>>>` and a union of such types; an
+ * absence arm of the cells or of `t` aside. A collection with no cells
+ * (`list<never>`) is not. A tuple is a value that no function maps over
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`), so the broadcast of a
+ * function over such a collection applies it to tuples in every cell, and a
+ * function whose parameter does not admit a tuple refuses the collection
+ * when it is boxed.
+ */
+export function collectionCellsAreTuples(
+  t: Type,
+  seen?: AliasDescent
+): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const type = stripMissingFromType(unfolded.type);
+  seen = unfolded.seen;
+  if (typeof type === 'string') return false;
+  if (type.kind === 'union')
+    return type.types.every((x) => collectionCellsAreTuples(x, seen));
+  if (
+    type.kind !== 'list' &&
+    type.kind !== 'set' &&
+    type.kind !== 'collection' &&
+    type.kind !== 'indexed_collection'
+  )
+    return false;
+  const cell = stripMissingFromType(type.elements);
+  if (cell === 'never') return false;
+  return (
+    isTupleOrTupleUnionShapedType(cell, seen) ||
+    collectionCellsAreTuples(cell, seen)
+  );
 }
 
 /**
@@ -7406,10 +7369,9 @@ const LIST_COORDINATE_TUPLE_ARITHMETIC = new Set([
 /**
  * Whether an application of `operator` to operands of the types
  * `operandTypes` always evaluates to an error, so that its static type is
- * `error`. This is true for the arithmetic operators, and for an operator
- * that applies to each coordinate of a tuple (`overTuples`, the
- * `broadcastsOverTuples` predicate of `boxed-function.ts`: `Sin`, `Ln`,
- * `Floor`, …), when an operand is:
+ * `error`. This is true for the arithmetic operators, and for an
+ * element-wise operator (`elementWise`, the `isElementWiseHead` predicate
+ * of `boxed-function.ts`: `Sin`, `Ln`, `Floor`, …), when an operand is:
  * - a tuple with a list coordinate ({@link isListCoordinateTupleType}): the
  *   application evaluates to an `incompatible-type` error;
  * - typed `error`, such as `Sin(Tuple(A, B))` with `A`, `B` lists: the
@@ -7421,10 +7383,10 @@ const LIST_COORDINATE_TUPLE_ARITHMETIC = new Set([
  */
 export function appliesToListCoordinateTuple(
   operator: string,
-  overTuples: boolean,
+  elementWise: boolean,
   operandTypes: ReadonlyArray<Type> | (() => ReadonlyArray<Type>)
 ): boolean {
-  if (!overTuples && !LIST_COORDINATE_TUPLE_ARITHMETIC.has(operator))
+  if (!elementWise && !LIST_COORDINATE_TUPLE_ARITHMETIC.has(operator))
     return false;
   const types =
     typeof operandTypes === 'function' ? operandTypes() : operandTypes;

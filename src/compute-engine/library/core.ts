@@ -203,10 +203,7 @@ import {
   COLLECTION_SHAPE_TYPE,
   INDEXED_COLLECTION_SHAPE_TYPE,
 } from '../../common/type/primitive.js';
-import {
-  cannotHoldATuple,
-  signatureParamsAreScalar,
-} from '../boxed-expression/callback-broadcast-admission.js';
+import { signatureParamsAreScalar } from '../boxed-expression/callback-broadcast-admission.js';
 import {
   parseType,
   parseTypeParameterClause,
@@ -420,7 +417,6 @@ import {
   isTupleShapedType,
   zipLengthMismatch,
   isBroadcastableCollection,
-  isTupleBroadcastParticipant,
   lazyBroadcastMapIfNeeded,
   zipBroadcast,
   isWalkableFiniteCollection,
@@ -435,10 +431,8 @@ import {
   annotateBroadcastErrors,
   broadcastableParamSlots,
   declaredBroadcastElement,
-  declaredScalarTupleType,
   operatorWholeCall,
   isUnresolvedMappableOperand,
-  isValuelessTupleSymbol,
   isPartialLiteralApplication,
   refusedLiteralArgumentError,
   wholeBoundRefusal,
@@ -1535,8 +1529,9 @@ export function mappedArgumentCount(sig: Type): number {
  * a function literal with a parameter declared `broadcastable<T>` (P3 of
  * `docs/plans/2026-11-28-parameter-binding-model.md`,
  * `literalMappedParameters`) that receives an indexed collection
- * (`literalArgumentMaps`), a tuple when `T` cannot hold one
- * (`literalTupleMaps`), or a collection with no value yet. Every other
+ * (`literalArgumentMaps`), or a collection with no value yet. A tuple is
+ * bound whole: it is one value, never mapped over
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`). Every other
  * parameter binds its argument whole (P1 and P2). A known-infinite source
  * (`Range(1, +∞)`, `Cycle`), a large one, or one of unknown length maps
  * lazily (`applyLiteralMapped`), as on the named route.
@@ -1571,8 +1566,6 @@ function applyLiteralMaps(
       (a, i) =>
         maps(i) &&
         (literalArgumentMaps(fn.type.type, a, i) ||
-          literalTupleMaps(fn.type.type, a, i) ||
-          literalHoldsValuelessTuple(fn.type.type, a, i) ||
           isUnresolvedMappableOperand(a))
     );
 }
@@ -1618,39 +1611,6 @@ function literalArgumentMaps(sig: Type, x: Expression, i: number): boolean {
   const t = p === undefined ? undefined : literalBroadcastElements(p);
   if (t === undefined) return false;
   return isBroadcastableCollection(x);
-}
-
-/** Whether the argument `x` at position `i` of a literal of signature
- * `sig` is a tuple mapped component by component: a tuple at a parameter
- * declared `broadcastable<T>` with a `T` that cannot hold a tuple
- * (`cannotHoldATuple`), as on the named route (`slotMapsTuples` in
- * `boxed-function.ts`). Beside a mapped list, the tuple is repeated whole
- * in each cell instead (`applyLiteralMapped`). */
-function literalTupleMaps(sig: Type, x: Expression, i: number): boolean {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
-  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-  const p = params[i]?.type;
-  const t = p === undefined ? undefined : literalBroadcastElements(p);
-  return (
-    t !== undefined && cannotHoldATuple(t) && isTupleBroadcastParticipant(x)
-  );
-}
-
-/** Whether the argument `x` at position `i` of a literal of signature
- * `sig` is a tuple symbol with no value (`isValuelessTupleSymbol`) at a
- * position that maps a tuple (`literalTupleMaps`): the application is held
- * until the symbol has a value, as on the named route
- * (`valuelessAtMappedPosition` in `boxed-function.ts`). */
-function literalHoldsValuelessTuple(
-  sig: Type,
-  x: Expression,
-  i: number
-): boolean {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
-  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-  const p = params[i]?.type;
-  const t = p === undefined ? undefined : literalBroadcastElements(p);
-  return t !== undefined && cannotHoldATuple(t) && isValuelessTupleSymbol(x);
 }
 
 /**
@@ -1946,15 +1906,10 @@ function applyLiteralMapped(
   if (refusal === 'hold') return ce._fn('Apply', [fn, ...args]);
   if (refusal !== undefined) return refusal;
   args = args.slice(0, fixed);
-  // A tuple maps component by component only when no list maps beside it
-  // (`literalTupleMaps`); the value is then a tuple, as on the named route
-  // (`declaredMapHead` in `boxed-function.ts`).
-  const listMaps = args.some((x, i) => literalArgumentMaps(sig, x, i));
-  const mapped = (x: Expression, i: number) =>
-    literalArgumentMaps(sig, x, i) ||
-    (!listMaps && literalTupleMaps(sig, x, i));
-  // Two mapped tuples of different lengths are `incompatible-dimensions`,
-  // as on the named route (`zipLengthMismatch`, `setupDeclaredBroadcast`).
+  const mapped = (x: Expression, i: number) => literalArgumentMaps(sig, x, i);
+  // Two mapped collections of different lengths are
+  // `incompatible-dimensions`, as on the named route (`zipLengthMismatch`,
+  // `setupDeclaredBroadcast`).
   const mismatch = zipLengthMismatch(ce, args.filter(mapped));
   if (mismatch) return mismatch;
   // A collection argument with no value yet (a symbol declared `list<…>`)
@@ -1966,11 +1921,7 @@ function applyLiteralMapped(
   // after the symbol has a value maps it.
   if (
     args.some(
-      (x, i) =>
-        maps(i) &&
-        !mapped(x, i) &&
-        (isUnresolvedMappableOperand(x) ||
-          literalHoldsValuelessTuple(sig, x, i))
+      (x, i) => maps(i) && !mapped(x, i) && isUnresolvedMappableOperand(x)
     )
   )
     return ce._fn('Apply', [fn, ...args, ...rest]);
@@ -2033,7 +1984,6 @@ function applyLiteralMapped(
   if (lazy) return lazy;
   const rows = zipBroadcast(args, mapped);
   return {
-    collection: listMaps ? 'List' : 'Tuple',
     nextCall: () => {
       const { done, value } = rows.next();
       if (done) return undefined;
@@ -2057,17 +2007,15 @@ function applyLiteralMapped(
  * The cells of a mapped application of a function literal, before they are
  * evaluated: each call of `nextCall` reads the next row and gives its
  * `Apply`, and `undefined` after the last row. A handler evaluates each
- * `Apply` before it asks for the next one. `collection` is the head of the
- * value, `List` for a map over collections, `Tuple` for a map over the
- * components of tuples (`applyLiteralMapped`).
+ * `Apply` before it asks for the next one. The value is a `List`
+ * (`applyCellsValue`).
  */
 type ApplyCells = {
-  collection: 'List' | 'Tuple';
   nextCall: () => Expression | undefined;
 };
 
 function isApplyCells(x: Expression | ApplyCells | undefined): x is ApplyCells {
-  return x !== undefined && 'nextCall' in x && 'collection' in x;
+  return x !== undefined && 'nextCall' in x;
 }
 
 /**
@@ -2083,7 +2031,7 @@ function applyCellsValue(
   numericApproximation: boolean | undefined
 ): Expression {
   return ce._fn(
-    cells.collection,
+    'List',
     annotateBroadcastErrors(
       'Apply',
       listedBroadcastCells(ce, results, numericApproximation)
@@ -2901,8 +2849,9 @@ function pipeNamedStageType(
  *
  * Left undecided: a top-typed topic, which gives the body nothing to type
  * against (the derivation would answer a handler's fallback for an unknown
- * operand); a tuple topic, which broadcasts component-wise through a scalar
- * head in a shape the mapped typing does not name; and a nested list under a
+ * operand); a tuple topic, which a scalar head refuses and the point
+ * arithmetic combines, in a shape the mapped typing does not name; and a
+ * nested list under a
  * broadcastable head, whose per-row cell does not fit the topic's full
  * shape.
  *
@@ -6205,36 +6154,6 @@ function broadcastLiteralApplicationType(
   if (depth > 4) return 'any';
   const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
   const count = Math.min(args.length, mappedArgumentCount(sig));
-  // A tuple at a parameter declared `broadcastable<T>` with a `T` that
-  // cannot hold a tuple maps component by component, and beside a mapped
-  // list it is repeated whole in each cell (`applyLiteralMapped`), as on
-  // the named route (`declaredScalarTupleType`).
-  const tupleAt = (i: number): boolean => {
-    const p = params[i]?.type;
-    return (
-      i < count &&
-      maps(i) &&
-      typeof p === 'object' &&
-      p.kind === 'broadcastable' &&
-      cannotHoldATuple(p.elements)
-    );
-  };
-  const tupleType = declaredScalarTupleType(
-    tupleAt,
-    args.map((a) => a.type),
-    functionResult(sig) ?? 'unknown',
-    (i) => i < count && maps(i),
-    // A parameter whose element type can hold a list maps one rank only.
-    (i) => {
-      const p = params[i]?.type;
-      return (
-        typeof p === 'object' &&
-        p.kind === 'broadcastable' &&
-        !cannotHoldAList(p.elements)
-      );
-    }
-  );
-  if (tupleType !== undefined) return tupleType;
   let mapped = false;
   let oneRank = false;
   const cells: OperandDescriptor[] = [];

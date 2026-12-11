@@ -5,9 +5,11 @@
  * With `Lu: list<unknown>` and no value, the element read `Lu[1]` is typed
  * `unknown`. Its value can be a number, a ragged list or a point. A call
  * (`k(Lu[1])`, `k: (broadcastable<real>) -> real`) and an arithmetic operation (`2·Lu[1]`)
- * map a ragged list at its leaves and map a point component-wise, so with
- * `Lu := [[[1], [2, 3]]]` the value of `2·Lu[1]` is `[[2], [4, 6]]`, and
- * with `Lu := [(1, 2)]` it is `(2, 4)`. These applications were typed
+ * map a ragged list at its leaves, and the point arithmetic scales a point,
+ * so with `Lu := [[[1], [2, 3]]]` the value of `2·Lu[1]` is `[[2], [4, 6]]`,
+ * and with `Lu := [(1, 2)]` it is `(2, 4)`. No function maps over a point:
+ * `Sin` and `k` of a point are `incompatible-type` errors, and their type
+ * has no `tuple` arm. These applications were typed
  * `broadcastable<real>` and `broadcastable<number>` (`R | tensor<R>`), which
  * holds neither value.
  *
@@ -36,6 +38,8 @@ type MathJson = Parameters<ComputeEngine['box']>[0];
 
 const OPEN_NUMBER = 'list<list<any> | number | tuple> | number | tuple';
 const OPEN_REAL = 'list<list<any> | real | tuple> | real | tuple';
+// No function maps over a tuple: `Sin` of the open form has no `tuple` arm.
+const OPEN_NUMBER_NO_POINT = 'list<list<any> | number> | number';
 
 function engine(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -80,7 +84,10 @@ describe('CE-502: an application over an operand of type unknown', () => {
         ['6', true],
         ['[2,4]', true],
         ['[[2],[4,6]]', true],
-        ['(2, 4)', true],
+        [
+          'Error(ErrorCode("incompatible-type", "broadcastable<real>", "tuple<integer, integer>"), (1, 2))',
+          false,
+        ],
       ],
     });
   });
@@ -101,27 +108,40 @@ describe('CE-502: an application over an operand of type unknown', () => {
 
   test('sin(Lu[1]) and Lu[1] < 2', () => {
     const sin = typeAndValues(['Sin', EL], [NUMBER, RAGGED, POINT]);
-    expect(sin.type).toBe(OPEN_NUMBER);
-    expect(sin.values.every(([, holds]) => holds)).toBe(true);
+    expect(sin.type).toBe(OPEN_NUMBER_NO_POINT);
+    // The type describes the successful values: a point is refused.
+    expect(sin.values.map(([, holds]) => holds)).toEqual([true, true, false]);
+    expect(sin.values[2][0]).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
     const less = typeAndValues(['Less', EL, 2], [NUMBER, RAGGED, POINT]);
     expect(less.type).toBe('boolean | list<boolean | list<any>>');
     expect(less.values.every(([, holds]) => holds)).toBe(true);
   });
 
   test('an application over an operand of the open form keeps the form', () => {
-    for (const [expr, type] of [
-      [['Sin', ['Multiply', 2, EL]], OPEN_NUMBER],
-      [['Multiply', ['k', EL], 3], OPEN_REAL],
-    ] as [MathJson, string][]) {
-      const r = typeAndValues(expr, [NUMBER, VECTOR, RAGGED, POINT]);
-      expect(r.type).toBe(type);
-      expect(r.values.map(([v, holds]) => (holds ? 'ok' : v))).toEqual([
-        'ok',
-        'ok',
-        'ok',
-        'ok',
-      ]);
-    }
+    const multiplied = typeAndValues(
+      ['Multiply', ['k', EL], 3],
+      [NUMBER, VECTOR, RAGGED]
+    );
+    expect(multiplied.type).toBe(OPEN_REAL);
+    expect(multiplied.values.map(([v, holds]) => (holds ? 'ok' : v))).toEqual([
+      'ok',
+      'ok',
+      'ok',
+    ]);
+    // No function maps over a tuple: `Sin` of the point `2·Lu[1]` is an
+    // `incompatible-type` error, and the type has no `tuple` arm.
+    const sin = typeAndValues(
+      ['Sin', ['Multiply', 2, EL]],
+      [NUMBER, VECTOR, RAGGED, POINT]
+    );
+    expect(sin.type).toBe(OPEN_NUMBER_NO_POINT);
+    expect(sin.values.map(([, holds]) => holds)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(sin.values[3][0]).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
     // A point plus a number is refused: for `Lu := [(1, 2)]` the value is an
     // `incompatible-type` error, and the operation fails closed.
     const sum = typeAndValues(
@@ -156,7 +176,9 @@ describe('CE-502: an application over an operand of type unknown', () => {
     };
     expect(derived('k', [el.json])).toBe(OPEN_REAL);
     expect(derived('Multiply', [2, el.json])).toBe(OPEN_NUMBER);
-    expect(derived('Sin', [['Multiply', 2, el.json]])).toBe(OPEN_NUMBER);
+    expect(derived('Sin', [['Multiply', 2, el.json]])).toBe(
+      OPEN_NUMBER_NO_POINT
+    );
   });
 
   test('an operand declared broadcastable<unknown> can hold a ragged list', () => {
@@ -203,11 +225,7 @@ describe('CE-502: an application over an operand of type unknown', () => {
     ];
     for (const expr of [
       ['Multiply', 2, EL],
-      ['Sin', EL],
-      ['Power', EL, 2],
       ['Add', EL, EL],
-      ['Floor', EL],
-      ['k', EL],
     ] as MathJson[]) {
       const r = typeAndValues(expr, [POINTS, TWO_POINTS]);
       expect([expr, r.values.map(([, holds]) => holds)]).toEqual([
@@ -218,6 +236,31 @@ describe('CE-502: an application over an operand of type unknown', () => {
     expect(typeAndValues(['Multiply', 2, EL], [POINTS]).values).toEqual([
       ['[(2, 4)]', true],
     ]);
+  });
+
+  test('no function maps over a point that is an element of Lu[1]', () => {
+    // The function is refused at each point: the value is a list whose cells
+    // are `incompatible-type` errors. The static type describes the
+    // successful values, so it holds no cell of the value.
+    const POINTS: MathJson = ['List', ['List', ['Tuple', 1, 2]]];
+    const TWO_POINTS: MathJson = [
+      'List',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+    ];
+    for (const expr of [
+      ['Sin', EL],
+      ['Power', EL, 2],
+      ['Floor', EL],
+      ['k', EL],
+    ] as MathJson[]) {
+      const r = typeAndValues(expr, [POINTS, TWO_POINTS]);
+      expect([expr, r.values.map(([, holds]) => holds)]).toEqual([
+        expr,
+        [false, false],
+      ]);
+      for (const [value] of r.values)
+        expect(value).toMatch(/^\[Error\(ErrorCode\("incompatible-type"/);
+    }
   });
 
   test('a whole-collection comparison with Lu[1] can be one boolean', () => {

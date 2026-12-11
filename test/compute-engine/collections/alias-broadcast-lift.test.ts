@@ -125,12 +125,12 @@ survey(
   'indexed_collection<integer>',
   ['Range', 3, 5],
   [
-    // `L` can hold a point, which a head that maps a point to a point maps
-    // to a point, so the result is an indexed collection (CE-1583). A user
+    // A tuple is not an indexed collection and no function maps over it, so
+    // a function that maps a collection types a list (CE-1583). A user
     // function binds its argument whole (parameter-binding model, P1), so
     // `f(L)` is typed from the body `x^2`, as `Power(L, 2)` is.
-    ['Sin(L)', ['Sin', 'L'], 'indexed_collection<number>'],
-    ['Mod(L, 2)', ['Mod', 'L', 2], 'indexed_collection<integer>'],
+    ['Sin(L)', ['Sin', 'L'], 'list<number>'],
+    ['Mod(L, 2)', ['Mod', 'L', 2], 'list<integer>'],
     ['Multiply(2, L)', ['Multiply', 2, 'L'], 'indexed_collection<integer>'],
     [
       'Add([1,2], L)',
@@ -138,7 +138,7 @@ survey(
       'indexed_collection<integer>',
     ],
     ['Negate(L)', ['Negate', 'L'], 'indexed_collection<integer>'],
-    ['f(L)', ['f', 'L'], 'indexed_collection<number>'],
+    ['f(L)', ['f', 'L'], 'list<number>'],
   ]
 );
 
@@ -183,11 +183,10 @@ describe('alias lift: cell-scaling handlers type the structure they build', () =
     // The cells keep their kind; the result is still the structure.
     [['Multiply', 2, 'L'], 'list<integer>'],
     [['Negate', 'L'], 'list<integer>'],
-    // Tuples: component-wise scaling and the component-wise broadcast.
+    // Tuples: component-wise scaling (no function maps over a tuple).
     [['Multiply', 0.5, 'p'], 'tuple<real, real>'],
     [['Multiply', 2, 'p'], 'tuple<integer, integer>'],
     [['Negate', 'p'], 'tuple<integer, integer>'],
-    [['Sin', 'p'], 'tuple<number, number>'],
     // Element access reads the alias body's element type.
     [['At', 'L', 1], 'integer'],
     [['First', 'L'], 'integer'],
@@ -204,6 +203,20 @@ describe('alias lift: cell-scaling handlers type the structure they build', () =
     expect(alias.errors).toHaveLength(0);
     expect(alias.type.toString()).toBe(type);
     expect(control.type.toString()).toBe(type);
+  });
+});
+
+describe('alias lift: no function maps over a tuple', () => {
+  const ce = new ComputeEngine();
+  ce.declareType('ipt', 'tuple<integer, integer>', { alias: true });
+  ce.declare('p', 'ipt');
+  ce.declare('q', 'tuple<integer, integer>');
+
+  test.each([['p'], ['q']])('Sin(%s) is an incompatible-type error', (name) => {
+    const e = ce.box(['Sin', name]);
+    expect(e.isValid).toBe(false);
+    expect(e.type.toString()).toBe('error');
+    expect(e.errors[0].toString()).toContain('incompatible-type');
   });
 });
 
@@ -427,12 +440,11 @@ describe('alias lift: a generic call reads the leaves of an abstract collection'
   const ragged = ['List', ['List', 1, 2], ['List', 3]];
   const matrix = ['List', ['List', 1, 2], ['List', 3, 4]];
 
-  // An indexed collection can also be a tuple, which the call maps over
-  // component by component (CE-2315).
+  // A tuple is not an indexed collection, and no function maps over it.
   test('an indexed collection of an alias of lists', () => {
     for (const value of [ragged, matrix])
       expect(typed('indexed_collection<lcyc>', value)).toBe(
-        'list<list<tuple<integer, integer>>> | tuple'
+        'list<list<tuple<integer, integer>>>'
       );
   });
 

@@ -507,27 +507,28 @@ describe.each(['machine', 21] as const)(
       ).toBe('[0,1,1]');
     });
 
-    test('the components of a tuple', () => {
+    // A list literal of exact elements: no function maps over a tuple.
+    test('the elements of a list literal', () => {
       const ce = engineAt(p);
       expect(
         ce
-          .box(['Floor', ['Tuple', X, 1]])
+          .box(['Floor', ['List', X, 1]])
           .N()
           .toString()
-      ).toBe('(24, 1)');
+      ).toBe('[24,1]');
       expect(
         ce
-          .box(['Ceil', ['Tuple', X, 1]])
+          .box(['Ceil', ['List', X, 1]])
           .N()
           .toString()
-      ).toBe('(25, 1)');
+      ).toBe('[25,1]');
       // The same values as without `.N()`.
       expect(
         ce
-          .box(['Floor', ['Tuple', X, 1]])
+          .box(['Floor', ['List', X, 1]])
           .evaluate()
           .toString()
-      ).toBe('(24, 1)');
+      ).toBe('[24,1]');
     });
 
     test('a lazy broadcast (more than 100 elements)', () => {
@@ -636,10 +637,10 @@ describe.each(['machine', 21] as const)(
       const opts = { numericApproximation: true };
       const list = await ce.box(['Floor', thirds]).evaluateAsync(opts);
       expect(list.toString()).toBe('[0,0,1]');
-      const tuple = await ce
-        .box(['Floor', ['Tuple', X, 1]])
+      const pair = await ce
+        .box(['Floor', ['List', X, 1]])
         .evaluateAsync(opts);
-      expect(tuple.toString()).toBe('(24, 1)');
+      expect(pair.toString()).toBe('[24,1]');
       const lazy = await ce
         .box(['Floor', ['Divide', ['Range', 1, 300], 3]])
         .evaluateAsync(opts);
@@ -662,10 +663,10 @@ describe.each(['machine', 21] as const)(
       ).toBe('[0,0,0]');
       expect(
         ce
-          .box(['Round', ['Tuple', 2.4, 3.6]])
+          .box(['Round', ['List', 2.4, 3.6]])
           .N()
           .toString()
-      ).toBe('(2, 4)');
+      ).toBe('[2,4]');
     });
   }
 );

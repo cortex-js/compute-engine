@@ -123,9 +123,12 @@ describe('CE-661: count and at() of a family of points', () => {
       expect(ce.box(['Add', ['Tuple', 1, 2], ['Tuple', 3, 4]]).count).toBe(2);
     });
 
-    test('a head that reads a point by position is unchanged', () => {
-      // `Power((1, 2), [3, 4])` is `[1, 16]`: the point supplies cells.
-      expect(ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4]]).count).toBe(2);
+    test('a function of a point beside a list has no count: it is refused', () => {
+      // No function maps over a tuple: `Power((1, 2), [3, 4])` is an
+      // `incompatible-type` error, not a list of two cells.
+      const e = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4]]);
+      expect(e.isValid).toBe(false);
+      expect(e.count).toBeUndefined();
     });
   });
 

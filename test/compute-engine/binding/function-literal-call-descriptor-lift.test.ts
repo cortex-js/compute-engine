@@ -175,8 +175,9 @@ describe('a call of a function literal over a collection operand', () => {
         ['list<integer>', 'list<real>'],
         ['matrix<integer^(2x2)>', 'matrix<real^(2x2)>'],
         ['number', 'real'],
-        // A tuple at a declared scalar parameter maps over its components.
-        ['tuple<integer, integer>', 'tuple<real, real>'],
+        // No function maps over a tuple: a tuple at a declared scalar
+        // parameter is refused.
+        ['tuple<integer, integer>', 'error'],
       ]) {
         const { expression, descriptor } = routes(setup, 'q', operand);
         expect(expression).toBe(expected);
@@ -286,14 +287,12 @@ describe('a call of a function literal over a collection operand', () => {
 });
 
 describe('a tuple beside a list at a broadcastable<T> parameter', () => {
-  // Section 2b of the parameter-binding model: beside a list, a tuple at a
-  // `broadcastable<T>` parameter is repeated whole in each cell of the map
-  // over the list; a list at a parameter that binds whole is bound whole in
-  // each component of the map over the tuple. The descriptor route types
-  // each call as the expression route does, on the operator-definition
-  // route (an undeclared name) and on the value-definition route (a name
-  // declared `function`).
-  const programs: [string, any, string][] = [
+  // Section 2b of the parameter-binding model: no function maps over a
+  // tuple, so a tuple at a `broadcastable<T>` parameter is refused beside a
+  // list too. The descriptor route types each call as the expression route
+  // does, on the operator-definition route (an undeclared name) and on the
+  // value-definition route (a name declared `function`).
+  const programs: [string, any][] = [
     [
       '(a: broadcastable<number>, b: broadcastable<number>) ↦ a + b',
       [
@@ -302,7 +301,6 @@ describe('a tuple beside a list at a broadcastable<T> parameter', () => {
         ['Typed', 'a', { str: 'broadcastable<number>' }],
         ['Typed', 'b', { str: 'broadcastable<number>' }],
       ],
-      '[(4, 5),(5, 6)]',
     ],
     [
       '(u: broadcastable<number>, w: list<real>) ↦ u + Length(w)',
@@ -312,11 +310,10 @@ describe('a tuple beside a list at a broadcastable<T> parameter', () => {
         ['Typed', 'u', { str: 'broadcastable<number>' }],
         ['Typed', 'w', { str: 'list<real>' }],
       ],
-      '(3, 4)',
     ],
   ];
   for (const declared of [false, true])
-    for (const [name, literal, value] of programs)
+    for (const [name, literal] of programs)
       test(`${declared ? 'declared function' : 'undeclared'}: ${name}`, () => {
         const ce = new ComputeEngine();
         if (declared) ce.declare('f', 'function');
@@ -332,8 +329,12 @@ describe('a tuple beside a list at a broadcastable<T> parameter', () => {
         expect(new BoxedType(t!, ce._typeResolver).toString()).toBe(
           call.type.toString()
         );
+        // No function maps over a tuple, and a tuple beside a list is no
+        // longer repeated into each cell: the call is refused.
+        expect(call.isValid).toBe(false);
+        expect(call.type.toString()).toBe('error');
         const result = call.evaluate();
-        expect(result.toString()).toBe(value);
-        expect(isSubtype(result.type.type, t!)).toBe(true);
+        expect(result.operator).toBe('Error');
+        expect(result.toString()).toMatch(/incompatible-type/);
       });
 });

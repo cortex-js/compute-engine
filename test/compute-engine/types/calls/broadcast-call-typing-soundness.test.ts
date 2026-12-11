@@ -114,7 +114,8 @@ describe('a structural expression boxed from MathJSON', () => {
   test.each([
     [['Add', 't', 't'], 'tuple<integer, integer>'],
     [['Multiply', 't', 2], 'tuple<integer, integer>'],
-    [['Sqrt', 't'], 'tuple<number, number>'],
+    // No function maps over a tuple: the call is refused.
+    [['Sqrt', 't'], 'error'],
     [['Add', 'L', 'L'], 'list<integer>'],
     [['Multiply', 'L', 2], 'list<integer>'],
   ])('%j', (expr, expected) => {
@@ -243,8 +244,9 @@ describe('a structural expression boxed from MathJSON', () => {
 });
 
 describe('an element-wise head over a union of a point and a vector', () => {
-  // The value is a point or a vector, and the application has the shape of
-  // that value. Before, it was typed `number` (ROADMAP CE-7.4).
+  // The value is a point or a vector. The application of a vector has the
+  // shape of the vector, and the application of a point is an
+  // `incompatible-type` error (no function maps over a tuple).
   test.each([
     [['Sin', 'tv']],
     [['Sqrt', 'tv']],
@@ -260,15 +262,19 @@ describe('an element-wise head over a union of a point and a vector', () => {
       const type = e.type.type;
       ce.assign('tv', ce.box(v as never));
       const value = ce.box(expr as never).evaluate();
-      expect(isSubtype(value.type.type, type)).toBe(true);
+      if (v[0] === 'Tuple') {
+        // No function maps over a tuple: its value is an error.
+        expect(value.operator).toBe('Error');
+        expect(value.toString()).toMatch(/incompatible-type/);
+      } else expect(isSubtype(value.type.type, type)).toBe(true);
     }
   });
 
   test('the type of Sin', () => {
+    // No function maps over a point: the point arm evaluates to an
+    // `incompatible-type` error, and the type keeps a scalar arm for it.
     ce.declare('tv', 'tuple<number, number> | vector<number^2>');
-    expect(ce.box(['Sin', 'tv']).type.toString()).toBe(
-      'tuple<number, number> | vector<2>'
-    );
+    expect(ce.box(['Sin', 'tv']).type.toString()).toBe('number | vector<2>');
   });
 
   test('Abs is the norm of a point and maps over a vector', () => {

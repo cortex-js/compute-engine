@@ -31,8 +31,10 @@ function errorCode(x: any): string | undefined {
   return code.operator === 'ErrorCode' ? code.op1.string : code.string;
 }
 
-/** `Sin(Tuple(A, B))`, with `A`, `B` lists, is typed `error`. */
-const E = ['Sin', ['Tuple', 'A', 'B']];
+/** `3 · Tuple(A, B)`, with `A`, `B` lists, is typed `error`: a tuple
+ * with a list coordinate is not a point. (`Sin(Tuple(A, B))` is refused at
+ * boxing: no function maps over a tuple.) */
+const E = ['Multiply', 3, ['Tuple', 'A', 'B']];
 
 const cases: [string, any][] = [
   ['1 + E', ['Add', 1, E]],

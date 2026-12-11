@@ -1863,10 +1863,7 @@ function lowerOnce(
         const rule =
           TUPLE_RULES[
             r.signatures[0][2] === 'div.q' ? 'Divide' : (r.head ?? '')
-          ] ??
-          (r.arity === 1 && r.threads && r.signatures[0][0][0] !== 'color'
-            ? 'each'
-            : undefined);
+          ];
         // A list of points with a point (`all`), scaled by a list of
         // numbers (`scale`), or under `norm`: point by point. A point scaled
         // by a list of numbers (divided by one, as the dividend) is the list
@@ -1896,7 +1893,7 @@ function lowerOnce(
         )
           decline(
             node,
-            `\`${r.head}\` of a tuple: its value on a tuple is not its value on a list`
+            `\`${r.head ?? node.operator}\` of a tuple: its value on a tuple is not its value on a list`
           );
       }
       const types = given.map(type);

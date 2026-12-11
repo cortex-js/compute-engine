@@ -1,11 +1,14 @@
 /**
  * CE-1583: an element-wise application over an operand declared
- * `indexed_collection<number>` is typed `indexed_collection<…>`, not
- * `list<…>`.
+ * `indexed_collection<number>` is typed `indexed_collection<…>` for `Divide`,
+ * `Multiply` and `Negate`, and `list<…>` for `Sin`, `Power` and `Mod`.
  *
  * Such an operand can hold a list or a point. A head that maps a point to a
- * point (`Divide`, `Multiply`, `Sin`, `Mod`) gives a point for a point, so
- * `list<…>` did not hold the value of `u/5` for `u := (1, 2)`.
+ * point (`Divide`, `Multiply`, `Negate`: the point arithmetic) gives a point
+ * for a point, so `list<…>` did not hold the value of `u/5` for
+ * `u := (1, 2)`. A tuple is not an indexed collection and no function maps
+ * over it, so `Sin`, `Power` and `Mod` of such an operand are typed
+ * `list<…>`.
  *
  * A tuple is no longer a value of `indexed_collection<number>` (a tuple is
  * not a collection, `docs/plans/2026-11-29-tuple-as-value.md`, item 1), so
@@ -38,9 +41,9 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
     [['Divide', 'u', 's'], 'indexed_collection<number>'],
     [['Multiply', 'u', 's'], 'indexed_collection<number>'],
     [['Negate', 'u'], 'indexed_collection<number>'],
-    [['Sin', 'u'], 'indexed_collection<number>'],
-    [['Power', 'u', 2], 'indexed_collection<number>'],
-    [['Mod', ['Divide', 'u', 5], 1], 'indexed_collection<nan | real>'],
+    [['Sin', 'u'], 'list<number>'],
+    [['Power', 'u', 2], 'list<number>'],
+    [['Mod', ['Divide', 'u', 5], 1], 'list<nan | real>'],
   ])('%j is typed %s', (json, expected) => {
     const ce = engine();
     expect(ce.box(json as never).type.toString()).toBe(expected);

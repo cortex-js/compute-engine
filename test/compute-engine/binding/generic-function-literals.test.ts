@@ -1235,11 +1235,11 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     // leaf for these kinds as well, and the result has the depth of the
     // operand. (Before 2026-10-22 the peel took one level, and the result
     // claimed tuples of rows, which the value does not hold.) An indexed
-    // collection can also be a tuple, which the call maps over component by
-    // component (CE-2315).
+    // collection can also be a tuple, which no function maps over, so the
+    // result type has no `tuple` arm.
     ce.declare('g', 'indexed_collection<list<integer^2>>');
     expect(ce.box(['f', 'g'] as any).type.toString()).toBe(
-      'list<list<tuple<integer, integer>^2>> | tuple'
+      'list<list<tuple<integer, integer>^2>>'
     );
     ce.declare('b', 'broadcastable<list<integer^2>>');
     expect(ce.box(['f', 'b'] as any).type.toString()).toBe(

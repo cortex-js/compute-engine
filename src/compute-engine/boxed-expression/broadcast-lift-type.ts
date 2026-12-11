@@ -5,8 +5,7 @@
  * A broadcastable operator applied to a collection operand evaluates
  * element-wise, so its value is a collection while its `type` handler
  * computed the SCALAR per-element result. The lift re-shapes that result:
- * arm 0 types the component-wise broadcast over numeric tuples, arm 1 the
- * element-wise broadcast over a definite collection (a materialized finite
+ * arm 1 types the element-wise broadcast over a definite collection (a materialized finite
  * collection, an operand typed as an unbounded list, a fixed-shape tensor
  * intermediate), and arm 2 an operand that MAY be a collection
  * (`broadcastable<R>`).
@@ -106,8 +105,8 @@ import {
  * head reads a tuple operand as a POINT and answers its NORM, one scalar,
  * not one result per component: `|(3, 4)|` is 5, and `Hypot((3, 4), 12)` is
  * 13. Both compute that in their own `evaluate` handlers (`evaluateAbs`
- * routes a tuple to `Norm`) and type it with `pointNormType`, so the
- * component-wise broadcast leaves a tuple operand to them. A tuple arm
+ * routes a tuple to `Norm`) and type it with `pointNormType`, and the
+ * refusal of a tuple operand does not apply to them. A tuple arm
  * beside other types (`color | string | tuple` at `AsRgb`) does not count,
  * and neither do `value`, `any` and `unknown`, which admit a tuple but do
  * not name one. An overloaded signature counts at position `i` when one of
@@ -1271,7 +1270,7 @@ function absentCoordinates(t: Type): AbsentCoordinate[] | undefined {
  * a `nan` arm that the value does not have: `(1, Missing) + (1, 1)` is
  * `(2, Missing)`, not `(2, NaN)`.
  *
- * - A BROADCASTABLE operator computes a tuple component by component. When
+ * - The point arithmetic computes a tuple component by component. When
  *   the result is a tuple of the same length as the operand, each result
  *   component follows the operand components at the same position: it is
  *   `missing` where an operand component is `missing` alone (the
@@ -1810,50 +1809,6 @@ export function skipBroadcastForVectorOpsOnViews(
   return false;
 }
 
-/**
- * How many components the component-wise tuple broadcast of the operands
- * produces, read from their types, or `undefined` when the application does
- * not statically take that arm. `'unknown-components'` says the broadcast
- * happens but a tuple component is collection-shaped, so the per-component
- * types cannot be spelled and the wide bare `tuple` is claimed. See
- * `tupleBroadcastArity` in `boxed-function.ts` for the full contract.
- */
-export function tupleBroadcastArityOnViews(
-  views: ReadonlyArray<BroadcastOperandView>
-): number | 'unknown-components' | undefined {
-  let arity: number | undefined;
-  let unknownComponents = false;
-  let bareTuple = false;
-  for (const v of views) {
-    const t = resolveTypeAlias(v.type);
-    if (!v.isSymbol && isNumericScalarType(t)) continue;
-    if (t === 'tuple') {
-      bareTuple = true;
-      continue;
-    }
-    if (typeof t !== 'string' && t.kind === 'tuple') {
-      if (t.elements.some((el) => isSubtype(el.type, COLLECTION_SHAPE_TYPE)))
-        unknownComponents = true;
-      if (arity === undefined) arity = t.elements.length;
-      else if (t.elements.length !== arity) return undefined;
-      continue;
-    }
-    // The tests of the type come first: `finiteBroadcastParticipant` can
-    // evaluate the source of a lazy view (the count of
-    // `Range(1, Length(P))` evaluates `P`).
-    if (
-      isBroadcastCollectionTypeOf(v.type) ||
-      isFixedShapeCollectionTypeOf(v.type) ||
-      isPossiblyCollectionTypedView(v) ||
-      v.finiteBroadcastParticipant
-    )
-      return undefined;
-  }
-  if (bareTuple) return 'unknown-components';
-  if (arity === undefined || arity === 0) return undefined;
-  return unknownComponents ? 'unknown-components' : arity;
-}
-
 /** The leaf arity of a point-list type: the tuple arity at the bottom of a
  * (nested) list type, with the nesting rank; `undefined` arity for a numeric
  * leaf (a scalar sibling); `null` when the type is not such a list. */
@@ -2014,188 +1969,6 @@ function pointsBesideDeeperNumbers(types: ReadonlyArray<Type>): boolean {
   return pointRank !== Infinity && scalarRank > pointRank;
 }
 
-/** The common tuple arity of the point lists among the operand types, at any
- * rank (`pointLeafArity`), or `undefined` when there is none or two point
- * lists have different arities. */
-function pointArityOfTypes(types: ReadonlyArray<Type>): number | undefined {
-  let arity: number | undefined;
-  for (const t of types) {
-    const leaf = pointLeafArity(t, 0);
-    if (leaf === null || leaf.arity === undefined) continue;
-    if (arity !== undefined && arity !== leaf.arity) return undefined;
-    arity = leaf.arity;
-  }
-  return arity;
-}
-
-/**
- * The type of one cell of a broadcast in which a tuple operand sits beside
- * the lists of `broadcasting`, under a head that maps over the components of
- * a tuple (`broadcastsOverTuples`), or `undefined` when no mapped operand
- * outside `broadcasting` is a tuple, or when arm 0 does not type the cell.
- *
- * Each list is repeated by its cell (a number, or a point for a list of
- * points) and the tuple is kept whole (`liftsTuples`, `collection-utils.ts`),
- * so the cell is the component-wise application of arm 0 to the tuple and
- * the cells: `tuple<integer, integer>` beside `list<integer>` under `Power`
- * gives `tuple<number, number>`. The handler is asked again with each list
- * typed as its cell, as the arm-by-arm typings ask it.
- */
-function liftedTupleCell(
-  input: BroadcastLiftInput,
-  views: ReadonlyArray<BroadcastOperandView>,
-  broadcasting: ReadonlyArray<BroadcastOperandView>,
-  mappable: (i: number) => boolean
-): Type | undefined {
-  if (
-    !views.some((v, i) => mappable(i) && v.tuple && !broadcasting.includes(v))
-  )
-    return undefined;
-  // A lifted tuple beside a list of points of another arity: each cell
-  // pairs the components of the tuple and of one point, which fails in
-  // every cell (`liftedTupleArityMismatch`, `collection-utils.ts`), so
-  // `Power((1, 2), [(3, 4, 5)])` is typed `error`. Only a list whose own
-  // elements are points is read, as the evaluation reads it: deeper, each
-  // cell is a list again and maps once more, so
-  // `Power((1, 2), [[(3, 4, 5)]])` is `[Error]`, a list.
-  // A list whose length is not known to be non-zero (an empty list maps to
-  // `[]`) does not prove the error: the cell is then `any`.
-  const arities = new Set<number>();
-  let unproven = false;
-  for (let i = 0; i < views.length; i++) {
-    const v = views[i];
-    if (!mappable(i)) continue;
-    const t = resolveTypeAlias(v.type);
-    if (!broadcasting.includes(v)) {
-      if (typeof t === 'object' && t.kind === 'tuple')
-        arities.add(t.elements.length);
-      continue;
-    }
-    // A list of rank 1: the elements of a matrix type (`dimensions` of
-    // length 2) are its cells, not its rows.
-    const element =
-      typeof t === 'object' &&
-      t.kind === 'list' &&
-      (t.dimensions === undefined || t.dimensions?.length === 1)
-        ? resolveTypeAlias(t.elements)
-        : undefined;
-    if (typeof element === 'object' && element.kind === 'tuple') {
-      arities.add(element.elements.length);
-      if (!surelyFullPointList(t)) unproven = true;
-    }
-  }
-  if (arities.size > 1) return unproven ? 'any' : 'error';
-  const cells = views.map((v) =>
-    broadcasting.includes(v) ? broadcastCellTypeOf(v.type) : undefined
-  );
-  // A cell that can be a list again would take this arm again.
-  if (
-    cells.some(
-      (c) =>
-        c !== undefined &&
-        !isTupleShapedType(resolveTypeAlias(c)) &&
-        typeCouldBeCollection(c)
-    )
-  )
-    return undefined;
-  const sigResult =
-    input.armCellResult?.(cells) ??
-    input.abstractCellResult?.(cells) ??
-    input.sigResult;
-  return broadcastLiftType({
-    ...input,
-    sigResult,
-    views: views.map((v, i) => {
-      const cell = cells[i];
-      return cell === undefined ? v : cellView(cell);
-    }),
-  });
-}
-
-/**
- * The type of the lifted tuple map over `views` when a list of points of
- * rank 2 or more has points of another arity than the lifted tuple: each
- * cell is a list again and maps once more, and the call over the list of
- * rank 1 is the error (`liftedTupleArityMismatch`, `collection-utils.ts`).
- * With a list of rank `r` of such points, the value is a list of rank
- * `r - 1` of errors: `Power((1, 2), [[(3, 4, 5)]])` is `[Error]`, typed
- * `list<error>`. `undefined` in every other case.
- */
-function deepLiftedArityMismatch(
-  views: ReadonlyArray<BroadcastOperandView>,
-  broadcasting: ReadonlyArray<BroadcastOperandView>,
-  mappable: (i: number) => boolean
-): Type | undefined {
-  let arity: number | undefined;
-  for (let i = 0; i < views.length; i++) {
-    const v = views[i];
-    if (!mappable(i) || !v.tuple || broadcasting.includes(v)) continue;
-    const t = resolveTypeAlias(v.type);
-    if (typeof t !== 'object' || t.kind !== 'tuple') continue;
-    if (arity !== undefined && arity !== t.elements.length) return undefined;
-    arity = t.elements.length;
-  }
-  if (arity === undefined) return undefined;
-  let rank: number | undefined;
-  let unproven = false;
-  for (let i = 0; i < views.length; i++) {
-    const v = views[i];
-    if (!mappable(i) || !broadcasting.includes(v)) continue;
-    const leaf = pointLeafArity(v.type, 0);
-    if (leaf === null || leaf.arity === undefined || leaf.rank < 2) continue;
-    if (leaf.arity === arity) continue;
-    if (rank !== undefined && rank !== leaf.rank) return undefined;
-    rank = leaf.rank;
-    // An empty list, or an absent cell (`[[(3, 4, 5), Missing]]` is
-    // `[[Error, Missing]]`), is not an error: without the proof that every
-    // rank is full, the cells are `any`.
-    if (!surelyFullPointList(v.type)) unproven = true;
-  }
-  if (rank === undefined) return undefined;
-  let t: Type = unproven ? 'any' : 'error';
-  for (let k = 1; k < rank; k++) t = { kind: 'list', elements: t };
-  return t;
-}
-
-/** Whether every value of the list type `t` has, at each rank down to its
- * tuple cells, a known length that is not zero, and no absent cell: each
- * rank is a `list` with known dimensions, and the cells are tuples (a union
- * with `missing` or `nothing` is not). Only then does a lifted tuple of
- * another arity give the error in every cell (`liftedTupleCell`,
- * `deepLiftedArityMismatch`). */
-function surelyFullPointList(t: Type): boolean {
-  let cur = resolveTypeAlias(t);
-  for (let depth = 0; depth <= MAX_CELL_DEPTH; depth++) {
-    if (typeof cur !== 'object') return false;
-    if (cur.kind === 'tuple') return depth > 0;
-    if (cur.kind !== 'list') return false;
-    const dims = cur.dimensions;
-    if (!dims || !dims.every((d) => d > 0)) return false;
-    cur = resolveTypeAlias(cur.elements);
-  }
-  return false;
-}
-
-/** A view of one cell of a list, of type `type`: a scalar, or a point. */
-function cellView(type: Type): BroadcastOperandView {
-  const tuple = isTupleShapedType(resolveTypeAlias(type));
-  return {
-    type,
-    isSymbol: false,
-    isApplication: false,
-    declaredTopSymbol: false,
-    topTypedBlockLocal: false,
-    isCollection: tuple,
-    finiteBroadcastParticipant: false,
-    tuple,
-    textAtom: isSubtype(type, 'string'),
-    tensorShape: false,
-    matrixFact: false,
-    typeIsUnknown: type === 'unknown',
-    holdsUnindexedCollection: false,
-  };
-}
-
 /** Whether the operand types are a list of points beside a deeper
  * collection of numbers (`pointsBesideDeeperNumbers`) and the handler's
  * answer `answer` is a list of points whose rank is the rank of the deepest
@@ -2213,19 +1986,6 @@ function handlerTypedPointsBesideDeeperNumbers(
   for (const t of types)
     deepest = Math.max(deepest, pointLeafArity(t, 0)?.rank ?? 0);
   return leaf.rank === deepest;
-}
-
-/** Whether every operand type has the same list rank down to its point or
- * number leaves (`pointLeafArity`). */
-function sameLeafRank(types: ReadonlyArray<Type>): boolean {
-  let rank: number | undefined;
-  for (const t of types) {
-    const leaf = pointLeafArity(t, 0);
-    if (leaf === null) return false;
-    if (rank !== undefined && leaf.rank !== rank) return false;
-    rank = leaf.rank;
-  }
-  return true;
 }
 
 /** Whether a type is a tuple, or a union with a tuple branch (an alias is
@@ -2326,14 +2086,10 @@ export interface BroadcastLiftInput {
    * operator with a handler plan (`handlerBroadcastPlan`, as
    * `mapsOneRank`); `undefined` otherwise. */
   readonly slotElement?: (i: number) => Type | undefined;
-  /** `broadcastsOverTuples(operator, def)`: the head broadcasts
-   * component-wise over numeric tuples. */
-  readonly broadcastsOverTuples: boolean;
-  /** `typesTupleArmsAsCells(operator, def)`: a scalar-or-collection union
-   * operand with a tuple arm beside a list of numbers is typed arm by arm,
-   * the tuple arm as a cell of its own (`armwiseUnionBroadcastResultType`).
-   * `false` or absent under a norm head, a relational operator, a lambda or
-   * a user function. */
+  /** `typesTupleArmsAsCells(def)`: a scalar-or-collection union operand
+   * with a tuple arm beside a list of numbers is typed arm by arm, the tuple
+   * arm as a cell of its own (`armwiseUnionBroadcastResultType`). `true`
+   * only under a head of point arithmetic (the `'tuples'` exemption). */
   readonly armwiseTupleArms?: boolean;
   /** Some operand is a `List` literal with a readable shape. */
   readonly hasTensors: boolean;
@@ -2499,7 +2255,6 @@ function pointListBesideCollectionType(
   input: BroadcastLiftInput,
   sigResult: Type
 ): Type | undefined {
-  if (input.broadcastsOverTuples) return undefined;
   if (input.operator !== 'Multiply' && input.operator !== 'Divide')
     return undefined;
   if (input.abstractCellResult === undefined) return undefined;
@@ -2753,26 +2508,6 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
   {
     const t = oneRankLiftType(views, mappable, input, sigResult);
     if (t !== undefined) return t;
-  }
-
-  // Two tuples of different arities under a head that maps over the
-  // components of a tuple: the components cannot be paired, and the value
-  // is the `incompatible-dimensions` error, beside a list too, where both
-  // tuples are repeated whole in each cell (`liftedTupleArityMismatch`,
-  // `collection-utils.ts`). `Mod((1, 2), (1, 2, 3))` and
-  // `Clamp((1, 2), (1, 2, 3), [10, 20])` are typed `error`. A cell of a list
-  // of points is read the same way when the arm of the lifted tuples asks
-  // again with it (`liftedTupleCell`): `Power((1, 2), [(3, 4, 5)])` is
-  // typed `error`.
-  if (input.broadcastsOverTuples) {
-    let arity: number | undefined;
-    for (let i = 0; i < views.length; i++) {
-      if (!mappable(i)) continue;
-      const t = resolveTypeAlias(views[i].type);
-      if (typeof t !== 'object' || t.kind !== 'tuple') continue;
-      if (arity === undefined) arity = t.elements.length;
-      else if (t.elements.length !== arity) return 'error';
-    }
   }
 
   // An operand whose type is a union of points and of lists with
@@ -3044,7 +2779,6 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
         zeroCells: (Type | undefined)[] | undefined;
       }
     | undefined {
-    if (input.broadcastsOverTuples) return undefined;
     // `rank` is the rank of the lists of points, `numberRank` the largest
     // rank of the collections of numbers.
     let rank: number | undefined;
@@ -3084,29 +2818,6 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     return { cells, zeroCells: mayBeZero ? zeroCells : undefined };
   }
 
-  // Arm 0 (tuple): the typing twin of the component-wise tuple broadcast.
-  // The value is a `Tuple` of one per-component result, so the type is a
-  // tuple of that many copies of the per-component type. A tuple whose
-  // components are collection-shaped is broadcast all the same but cannot
-  // name its components: the wide bare `tuple` is claimed.
-  if (input.broadcastsOverTuples) {
-    const arity = tupleBroadcastArityOnViews(views);
-    if (arity === 'unknown-components') return 'tuple';
-    if (arity !== undefined) {
-      // The cells of the component-wise broadcast are the components of the
-      // tuple operands; a scalar operand is the same in every cell.
-      const element =
-        perElementCollection((v) => isTupleShapedType(v.type)) ??
-        broadcastElementTypeOf(sigResult);
-      return {
-        kind: 'tuple',
-        elements: Array.from({ length: arity }, () => ({
-          type: element as Type,
-        })),
-      };
-    }
-  }
-
   // The per-cell result the lift re-shapes. `broadcastElementType` unwraps
   // ONE rank — a handler-leaked `list<E>` or `scalar | list<E>` union — but
   // a declared TUPLE result is the structured value each cell holds
@@ -3142,56 +2853,6 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
         ? v.type
         : ({ kind: 'list', elements: nested } as Type);
     });
-    // A tuple beside a list is repeated whole in each cell (`liftsTuples`,
-    // `collection-utils.ts`), and a head that maps over the components of a
-    // point maps over them in each cell: `Power((1, 2), [3, 4])` is
-    // `[(1, 8), (1, 16)]`. The result has the shape of the lists, and its
-    // cell is the tuple that arm 0 gives for one cell (`liftedTupleCell`).
-    if (input.broadcastsOverTuples) {
-      const deep = deepLiftedArityMismatch(views, broadcasting, mappable);
-      if (deep !== undefined) return deep;
-      const cell = liftedTupleCell(input, views, broadcasting, mappable);
-      if (cell !== undefined) {
-        if (cell === 'error' || cell === 'never') return cell;
-        const propagates = def.resolvedMissingBehavior === 'propagate';
-        const absent = types.some((t) => typeContainsMissing(t));
-        return shapedBroadcastResultType(
-          propagates && absent
-            ? types.map((t) =>
-                typeContainsMissing(t) ? stripMissingFromType(t, 'keep') : t
-              )
-            : types,
-          cell,
-          !propagates && absent
-            ? input.abstractCellResult?.(
-                views.map((v) =>
-                  broadcasting.includes(v) ? 'missing' : undefined
-                )
-              )
-            : undefined
-        );
-      }
-    }
-    // A head that maps over the components of a point, over a list of
-    // points beside a deeper collection of numbers: each point is paired
-    // with a row of numbers, and is repeated whole beside each number of the
-    // row, so `[(1, 2)]^[[1, 2]]` is `[[(1, 2), (1, 4)]]`. The cells of the
-    // result are points of the per-component result, at the rank of the
-    // deepest operand (`pointsBesideDeeperNumbers`). The one-cell and
-    // arm-by-arm typings below read the cells at the rank of the points.
-    if (
-      input.broadcastsOverTuples &&
-      !hasTupleBranch(cellResult) &&
-      !isSubtype(cellResult, COLLECTION_SHAPE_TYPE) &&
-      pointsBesideDeeperNumbers(types)
-    ) {
-      const arity = pointArityOfTypes(types);
-      if (arity !== undefined)
-        return nestedBroadcastResultType(types, {
-          kind: 'tuple',
-          elements: Array.from({ length: arity }, () => ({ type: cellResult })),
-        });
-    }
     // A head that types a point whole (`Divide` scales a point), over a list
     // of points beside a deeper collection of numbers: the broadcast pairs
     // each point with a row of numbers and applies the head to the point and
@@ -3204,10 +2865,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // different ranks, `list<tuple<…>>`, which does not hold the value: a
     // list is read by its elements, and the elements of the value are rows
     // of points.
-    if (
-      !input.broadcastsOverTuples &&
-      handlerTypedPointsBesideDeeperNumbers(sigResult, types)
-    )
+    if (handlerTypedPointsBesideDeeperNumbers(sigResult, types))
       return resolveTypeAlias(sigResult);
     // A point-or-point-list operand (a symbol declared
     // `tuple<number, number> | list<tuple<number, number>>` and left
@@ -3282,8 +2940,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       (t) => t !== undefined
     );
     const pointArmTrigger = types.some((t) => hasTupleBranch(t));
-    const typesPointArmTrigger =
-      pointArmTrigger && input.broadcastsOverTuples !== true;
+    const typesPointArmTrigger = pointArmTrigger;
     const readsFixedShape =
       typesPointArmTrigger && !fixedShapeLists.some((t) => t === null);
     // Every trigger a lone scalar-or-collection union, and some trigger has
@@ -3297,8 +2954,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // (`armwiseUnionBroadcastResultType`): `2V` is
     // `list<number> | tuple<number, number>`, not the operand's union
     // wrapped once more. Only under a head whose handler types a tuple
-    // operand, or that broadcasts over tuples component-wise
-    // (`armwiseTupleArms`): under a norm head (`|b|`) or a relational
+    // operand (`armwiseTupleArms`): under a norm head (`|b|`) or a relational
     // operator the tuple is one value, and the one-cell typing below
     // stands. A union with no tuple arm (a recursive alias
     // `list<json> | integer`) keeps the one-cell typing too.
@@ -3314,8 +2970,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
           const k = broadcasting.indexOf(v);
           return k === -1 ? undefined : types[k];
         }),
-        input.armCellResult,
-        { componentwise: input.broadcastsOverTuples }
+        input.armCellResult
       );
       if (armwise !== undefined) return armwise;
     }
@@ -3400,8 +3055,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
               ? (fixedShapeLists[i] ?? undefined)
               : undefined;
           }),
-          input.armCellResult,
-          { componentwise: input.broadcastsOverTuples }
+          input.armCellResult
         );
         if (armwise !== undefined && readsFixedShape) {
           // The length that every list read as a plain list states, if they
@@ -3542,30 +3196,6 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
             views.map((v) => (broadcasting.includes(v) ? 'missing' : undefined))
           )
         : undefined;
-    if (
-      input.broadcastsOverTuples &&
-      (elementCollection !== undefined ||
-        (!hasTupleBranch(cellResult) &&
-          !isSubtype(cellResult, COLLECTION_SHAPE_TYPE)))
-    ) {
-      const arity = pointListArityOfTypes(types);
-      if (arity !== undefined) {
-        const point: Type = {
-          kind: 'tuple',
-          elements: Array.from({ length: arity }, () => ({
-            type: perComponent,
-          })),
-        };
-        // Operands of different ranks (rows of points beside a list of
-        // numbers): the result has the rank of the deepest operand, which
-        // the shaped form, one list level for a rank mismatch, does not
-        // give.
-        return sameLeafRank(shapeTypes)
-          ? shapedBroadcastResultType(shapeTypes, point, absentCell)
-          : nestedBroadcastResultType(shapeTypes, point);
-      }
-    }
-
     // A handler answer `broadcastable<S>` over a list whose elements may be
     // tensors (`U + M` with `M: list<broadcastable<number>>`) is the answer
     // for one ELEMENT of the list, which may be a tensor, not for one cell.
@@ -3636,7 +3266,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
         absentCell
       );
     // The signature is read only for an operator that maps every operand
-    // and is not user code (as `broadcastsOverTuples` reads it): the
+    // and is not user code: the
     // signature of a function literal can be derived when it is read.
     if (
       input.def._mapsEveryOperand === true &&
@@ -3752,8 +3382,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       ) {
         const armwise = armwiseUnionBroadcastResultType(
           armed,
-          input.armCellResult,
-          { componentwise: input.broadcastsOverTuples }
+          input.armCellResult
         );
         // Every arm rejected (`d + 1` for `d: broadcastable<tuple<…> |
         // tuple<…>>`): `error`, as a list of points plus a number is typed
@@ -3849,8 +3478,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
         absent = true;
         return present;
       }),
-      input.armCellResult,
-      { componentwise: input.broadcastsOverTuples }
+      input.armCellResult
     );
     if (armwise !== undefined)
       return absent && armwise !== 'error' && armwise !== 'never'
@@ -3878,7 +3506,7 @@ function withoutMissingArm(t: Type): Type {
  * result and the point-or-point-list bypass need; the arm-by-arm typing
  * treats a bare `tuple` arm as a cell too. A tuple with a component that
  * could be a collection (`tuple<number, number | list<number>>`) is not
- * such an arm: the component-wise broadcast would then hold a collection
+ * such an arm: the point arithmetic would then hold a collection
  * in a component the shaped tuple type does not admit, so the one-cell
  * typing stands for it (as the point-list lift declines it,
  * `pointLeafArity`). */
@@ -4162,8 +3790,8 @@ export function hasOpenTopType(v: BroadcastOperandView): boolean {
  * is `R | list<R | list<any>>`. `broadcastable<R>` (`R | tensor<R>`) does
  * not hold a ragged result.
  *
- * When `tupleArm` is true (the operator maps a point component-wise or
- * combines points, `typesTupleArmsAsCells`) and `R` is numeric, the value of
+ * When `tupleArm` is true (the operator combines points,
+ * `typesTupleArmsAsCells`) and `R` is numeric, the value of
  * the operand can also be a point, at the top level or as an element of a
  * list at any depth, and the result is then a point there: `2·(1, 2)` is
  * `(2, 4)`. The answer then has a `tuple` arm, at the top level and in the

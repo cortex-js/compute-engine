@@ -768,12 +768,6 @@ describe('A FALSE RESTRICTION OF A POINT IS A NAN POINT', () => {
       [NaN, NaN],
     ],
     [
-      'Sin of it',
-      ['Sin', ['If', C, ['Tuple', 0, 1]]],
-      '(NaN, NaN)',
-      [NaN, NaN],
-    ],
-    [
       'First of a restricted list of points',
       ['First', ['If', C, L]],
       '(NaN, NaN)',
@@ -803,10 +797,39 @@ describe('A FALSE RESTRICTION OF A POINT IS A NAN POINT', () => {
 
   test.each(
     cases.filter(([label]) =>
-      ['the restricted point', 'Sin of it', 'PointX of it'].includes(label)
+      ['the restricted point', 'PointX of it'].includes(label)
     )
   )('%s: compiled JavaScript', (_label, json, _value, js) => {
     expect(compiled(json)).toEqual(js);
+  });
+
+  // No function maps over a point: `Sin` of a restricted point is typed
+  // `error`, and the call is an `incompatible-type` error on both routes. A
+  // false restriction of a point is a point too, so the refusal does not
+  // depend on the condition, and an evaluation while `t` has no value does
+  // not move `Sin` into the branch of the `If`.
+  test('Sin of it is refused', () => {
+    const json = ['Sin', ['If', C, ['Tuple', 0, 1]]];
+    const fresh = new ComputeEngine();
+    fresh.assign('t', 1);
+    const e = fresh.box(json as any);
+    expect(e.type.toString()).toBe('error');
+    expect(e.evaluate().toString()).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    // The operand that the error names is the point as each route read it:
+    // `(0, 1)` before `t` has a value, `(NaN, NaN)` after.
+    const r = routes(json);
+    expect(r.held).toMatch(/^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<integer, integer>"\)/);
+    expect(r.fresh).toMatch(/^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<nan, nan>"\)/);
+    expect(
+      compile(
+        new ComputeEngine().box([
+          'Function',
+          json,
+          ['Typed', 't', "'real'"],
+        ] as any),
+        { to: 'javascript' }
+      ).success
+    ).toBe(false);
   });
 });
 

@@ -164,7 +164,7 @@ describe('broadcastable<T> typing (phase B)', () => {
     // TYPE of `pxh`, not for any value fact). The exact string also rejects
     // a scalar fold (`number <: broadcastable<number>`).
     expect(ce.box(['Power', pxh.json, 2]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
+      'list<list<any> | number> | number'
     );
   });
 
@@ -261,13 +261,13 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     // fired for the operand's non-number TYPE). The exact string also
     // rejects a scalar fold.
     expect(ce.box(['Sin', arg]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
+      'list<list<any> | number> | number'
     );
     expect(ce.box(['Sqrt', arg]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
+      'list<list<any> | number> | number'
     );
     expect(ce.box(['Power', arg, 2]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
+      'list<list<any> | number> | number'
     );
     // `Abs` cells carry their non-negative range (ranged-results round), plus
     // the signed pair: unlike the heads above, `absFunctionType` does not
@@ -312,7 +312,7 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     ).toBe('list<list<any> | number | tuple> | number | tuple');
     expect(
       ce.box(['Sqrt', ['Sin', ['Multiply', 2, ['h', 'x']]]]).type.toString()
-    ).toBe('list<list<any> | number | tuple> | number | tuple');
+    ).toBe('list<list<any> | number> | number');
   });
 
   test('non-interference: bare-symbol and literal operands stay scalar', () => {

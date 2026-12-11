@@ -1613,7 +1613,7 @@ describe('INTERVAL JS - a single point at the ROOT', () => {
     ]);
   });
 
-  test('a point in an OPERAND position: arithmetic and kernels map, a selection declines', () => {
+  test('a point in an OPERAND position: arithmetic maps, a kernel and a selection decline', () => {
     // Point ARITHMETIC is coordinate-wise, and lowers through the
     // element-wise broadcast — the kernel is handed one coordinate at a
     // time, never the array (pinned in full in
@@ -1626,17 +1626,14 @@ describe('INTERVAL JS - a single point at the ROOT', () => {
       { kind: 'interval', value: { lo: 2, hi: 4 } },
       { kind: 'interval', value: { lo: 6, hi: 6 } },
     ]);
-    // A kernel maps over the coordinates of a point operand too, as the
-    // interpreter does: `Sin((1, 2))` is `(sin 1, sin 2)`.
+    // No kernel maps over the coordinates of a point: the interpreter
+    // refuses `Sin((1, 2))`, which has the static type `error`, and the
+    // compilation declines.
     const ceDeclared = new ComputeEngine();
     ceDeclared.declare('Pt', 'tuple<number, number>');
     const fn = compile(ceDeclared.box(['Sin', 'Pt']), { to: 'interval-js' });
-    expect(fn.success).toBe(true);
-    const sines = fn.run!({ Pt: [1, 2] }) as any[];
-    for (const [i, x] of [1, 2].entries()) {
-      expect(sines[i].value.lo).toBeLessThanOrEqual(Math.sin(x));
-      expect(sines[i].value.hi).toBeGreaterThanOrEqual(Math.sin(x));
-    }
+    expect(fn.success).toBe(false);
+    expect(fn.diagnostic?.code).toBe('static-type-error');
     // A `Which` whose arm is a point is a SELECTION among values at the root:
     // the point where its condition holds, the number where it fails, and no
     // one value (the absence marker, which the runner answers as `empty`)

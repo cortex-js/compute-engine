@@ -246,8 +246,6 @@ describe('the tuple-consumption rule', () => {
     check(['Multiply', 2, ['Tuple', 'x', 1]], points);
     check(['Add', ['Tuple', 'x', 1], ['Tuple', 1, ['Sin', 'x']]], points);
     check(['Divide', ['Tuple', 'x', 1], 4], points);
-    check(['Power', ['Tuple', 'x', 3], 2], points);
-    check(['Sin', ['Tuple', 'x', 1]], points);
     check(['At', ['Tuple', 'x', 7], 2], points);
     check(['Length', ['Tuple', 'x', 7]], points);
     check(
@@ -269,6 +267,12 @@ describe('the tuple-consumption rule', () => {
       /`Equal` of a tuple/
     );
     expect(declined(['Less', ['Tuple', 'x', 1], 3])).toMatch(/`Less` of a tuple/);
+    // No function maps over a tuple: the interpreter refuses it, and the
+    // expression has the static type `error`.
+    expect(declined(['Power', ['Tuple', 'x', 3], 2])).toMatch(
+      /static type error/
+    );
+    expect(declined(['Sin', ['Tuple', 'x', 1]])).toMatch(/static type error/);
     expect(
       declined(['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['List', 1, 'x']])
     ).toMatch(/arms of a tuple and a list/);
@@ -307,7 +311,6 @@ describe('the tuple-consumption rule', () => {
     for (const json of [
       ['Add', ['Multiply', 2, 'Pt'], 'Qt'],
       ['At', 'Pt', 2],
-      ['Sin', 'Pt'],
       ['Abs', 'Pt'],
     ])
       for (const [Pt, Qt] of [
@@ -326,6 +329,7 @@ describe('the tuple-consumption rule', () => {
         expect(agree(ir(json).run!({ Pt, Qt } as never), want)).toBe(true);
       }
     expect(declined(['Less', 'Pt', 3])).toMatch(/`Less` of a tuple/);
+    expect(declined(['Sin', 'Pt'])).toMatch(/static type error/);
     expect(
       declined(['At', 'P2', 1], { inputs: { P2: 'tuple<real, boolean>' } })
     ).toMatch(/the input `P2`/);

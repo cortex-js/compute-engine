@@ -4,10 +4,11 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
 /**
  * Two residues of the Tycho 245/246 round (fixed 2026-09-03).
  *
- * 1. A scalar function lifted over a LIST OF POINTS keeps the point shape in
- *    its type: `Sqrt(P)` for `P: list<tuple<number, number>>` is
- *    `list<tuple<number, number>>`, as its value is a list of points. The
- *    lift used to re-wrap the per-component result as `list<number>`.
+ * 1. A scalar function over a LIST OF POINTS is refused: no function maps
+ *    over a tuple (`docs/plans/2026-12-10-tuple-is-a-point.md`). `Sqrt(P)`
+ *    for `P: list<tuple<number, number>>` is of the type `error`. When the
+ *    tuple type is only inferred from the value, the value of the call is a
+ *    list whose cells are `incompatible-type` errors.
  *
  * 2. A comprehension binder's type comes from its binding site and is
  *    AUTHORITATIVE (ruled 2026-09-03): a body use that contradicts the
@@ -17,7 +18,7 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
  *    evaluated.
  */
 
-describe('a scalar function over a list of points keeps the point shape in its type', () => {
+describe('a scalar function over a list of points is refused: no function maps over a tuple', () => {
   const ce = new ComputeEngine();
   ce.declare('P', 'list<tuple<number, number>>');
   ce.declare('Q', 'list<tuple<integer, integer, integer>>');
@@ -28,30 +29,22 @@ describe('a scalar function over a list of points keeps the point shape in its t
     ['Sin', ['Sin', 'P']],
     ['Exp', ['Exp', 'P']],
     ['Power', ['Power', 'P', 2]],
-  ])('%s(P) types list<tuple<number, number>>', (_h, json) => {
-    expect(ce.box(json as never).type.toString()).toBe(
-      'list<tuple<number, number>>'
-    );
+  ])('%s(P) is of the type error', (_h, json) => {
+    expect(ce.box(json as never).type.toString()).toBe('error');
   });
 
-  test('the arity follows the point: a list of triples', () => {
-    expect(ce.box(['Sqrt', 'Q'] as never).type.toString()).toBe(
-      'list<tuple<number, number, number>>'
-    );
+  test('the arity does not matter: a list of triples', () => {
+    expect(ce.box(['Sqrt', 'Q'] as never).type.toString()).toBe('error');
   });
 
-  test('the value agrees: a list of points, one per element', () => {
+  test('the value is a list of incompatible-type errors, one per element', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('P', ce2.box(['List', ['Tuple', 1, 4], ['Tuple', 9, 16]]));
-    const e = ce2.box(['Sqrt', 'P']);
-    // A literal value carries its length: `list<tuple<number, number>^2>`.
-    expect(e.type.matches('list<tuple<number, number>>')).toBe(true);
-    expect(e.type.toString()).toBe('list<tuple<number, number>^2>');
-    expect(e.evaluate().json).toEqual([
-      'List',
-      ['Tuple', 1, 2],
-      ['Tuple', 3, 4],
-    ]);
+    const v = ce2.box(['Sqrt', 'P']).evaluate();
+    expect(v.operator).toBe('List');
+    expect(v.ops!.map((cell) => cell.operator)).toEqual(['Error', 'Error']);
+    for (const cell of v.ops!)
+      expect(cell.toString()).toMatch(/incompatible-type/);
   });
 
   test('a whole-point head keeps its scalar cell: Abs of a point is its norm', () => {
@@ -67,54 +60,46 @@ describe('a scalar function over a list of points keeps the point shape in its t
     expect(ce.box(['Sqrt', 'L'] as never).type.toString()).toBe('list<number>');
   });
 
-  test('a point list zipped with a list of scalars is a list of points', () => {
-    // `Power(P, E)` pairs each point with a scalar exponent: a scalar-element
-    // sibling imposes no inner shape.
+  test('a point list zipped with a list of scalars is refused', () => {
+    // `Power(P, E)` pairs each point with a scalar exponent: the point is
+    // not a number.
     ce.declare('E', 'list<number>');
-    expect(ce.box(['Power', 'P', 'E'] as never).type.toString()).toBe(
-      'list<tuple<number, number>>'
-    );
+    expect(ce.box(['Power', 'P', 'E'] as never).type.toString()).toBe('error');
     const ce2 = new ComputeEngine();
     ce2.assign('P', ce2.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     ce2.assign('E', ce2.box(['List', 2, 3]));
-    expect(ce2.box(['Power', 'P', 'E'] as never).evaluate().json).toEqual([
-      'List',
-      ['Tuple', 1, 4],
-      ['Tuple', 27, 64],
-    ]);
+    const v = ce2.box(['Power', 'P', 'E'] as never).evaluate();
+    expect(v.operator).toBe('List');
+    expect(v.ops!.map((cell) => cell.operator)).toEqual(['Error', 'Error']);
+    for (const cell of v.ops!)
+      expect(cell.toString()).toMatch(/incompatible-type/);
   });
 
-  test('dimensions and rank are kept: a fixed-length or rank-2 collection of points', () => {
+  test('dimensions and rank do not matter: a fixed-length or rank-2 collection of points', () => {
     ce.declare('F', 'list<tuple<number, number>^3>');
     ce.declare('M', 'list<list<tuple<number, number>>>');
-    expect(ce.box(['Sqrt', 'F'] as never).type.toString()).toBe(
-      'list<tuple<number, number>^3>'
-    );
-    // A list of rows does not promise rows of one length, so the result is a
-    // list of rows of points, not a matrix of points.
-    expect(ce.box(['Sqrt', 'M'] as never).type.toString()).toBe(
-      'list<list<tuple<number, number>>>'
-    );
+    expect(ce.box(['Sqrt', 'F'] as never).type.toString()).toBe('error');
+    expect(ce.box(['Sqrt', 'M'] as never).type.toString()).toBe('error');
     const ce2 = new ComputeEngine();
     ce2.assign(
       'M',
       ce2.box(['List', ['List', ['Tuple', 1, 4]], ['List', ['Tuple', 9, 16]]])
     );
-    expect(ce2.box(['Sqrt', 'M'] as never).evaluate().json).toEqual([
-      'List',
-      ['List', ['Tuple', 1, 2]],
-      ['List', ['Tuple', 3, 4]],
-    ]);
+    const v = ce2.box(['Sqrt', 'M'] as never).evaluate();
+    expect(v.operator).toBe('List');
+    for (const row of v.ops!) {
+      expect(row.operator).toBe('List');
+      expect(row.op1.operator).toBe('Error');
+      expect(row.op1.toString()).toMatch(/incompatible-type/);
+    }
   });
 
-  test('a union of point lists of one arity qualifies', () => {
+  test('a union of point lists of one arity is refused', () => {
     ce.declare(
       'U',
       'list<tuple<number, number>> | list<tuple<integer, integer>>'
     );
-    expect(ce.box(['Sqrt', 'U'] as never).type.toString()).toBe(
-      'list<tuple<number, number>>'
-    );
+    expect(ce.box(['Sqrt', 'U'] as never).type.toString()).toBe('error');
   });
 
   test('a component that could be a collection declines the point shape', () => {
@@ -127,21 +112,16 @@ describe('a scalar function over a list of points keeps the point shape in its t
     );
   });
 
-  test('the JavaScript target reads the lifted result as a point list', () => {
-    // `PointX` over `Sqrt(P)`: with the old `list<number>` type the lowering
-    // read the operand as a flat list and indexed its first element.
+  test('the JavaScript target declines the refused call', () => {
+    // `PointX` over `Sqrt(P)`: the operand is of the type `error`.
     const r = compile(ce.box(['PointX', ['Sqrt', 'P']] as never), {
       to: 'javascript',
     });
-    expect(r.success).toBe(true);
-    expect(
-      r.run({
-        P: [
-          [1, 4],
-          [9, 16],
-        ],
-      })
-    ).toEqual([1, 3]);
+    expect(r.success).toBe(false);
+    expect(r.diagnostic?.code).toBe('static-type-error');
+    expect(r.diagnostic?.message).toContain(
+      'a sub-expression of the static type error'
+    );
   });
 });
 
