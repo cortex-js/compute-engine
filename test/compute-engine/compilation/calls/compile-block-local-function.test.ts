@@ -145,8 +145,11 @@ describe('COMPILE a `Declare` followed by an `Assign` of a function literal', ()
   const twice = F(['Multiply', 2, 'u'], 'u');
   const thrice = F(['Multiply', 3, 'u'], 'u');
 
-  it('the interval target declines a rebound function at its declaration', () => {
-    // A local of type function has no lowering on interval-js.
+  it('the interval target declines a rebound function at its value', () => {
+    // A function value has no lowering on interval-js. The stated type
+    // `function`, which the value satisfies, makes a local of no stated
+    // type (CE-2726): the decline names the `Function` value, as with no
+    // stated type.
     let diagnostic: { code: string; operator?: string } | undefined;
     try {
       compile(
@@ -163,6 +166,6 @@ describe('COMPILE a `Declare` followed by an `Assign` of a function literal', ()
       diagnostic = compileDiagnosticOf(e);
     }
     expect(diagnostic?.code).toBe('outside-profile');
-    expect(diagnostic?.operator).toBe('Declare');
+    expect(diagnostic?.operator).toBe('Function');
   });
 });
