@@ -1036,9 +1036,9 @@ missing + 1
 
 ### Module
 
-`(symbol) -> unknown`
+`(symbol, string?) -> unknown`
 
-The definition of a name in the standard library, also where a local definition shadows the name
+The definition of a name in the standard library, also where a local definition shadows the name, in the file module whose identity is the second operand, or in the namespace that the second operand, a symbol, names
 
 ```epsil
 Module(Pi)

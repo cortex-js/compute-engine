@@ -780,7 +780,9 @@ declareProtocol(name, members, options?): void
 ```
 
 Declare a protocol (Appendix A "Host API"). Throws on error, including
-on re-declaration — the Epsil statement route replaces instead (P5).
+on a second declaration of the name in the current scope — the Epsil
+statement route returns a `protocol-redefinition` error value instead
+(P5).
 
 `options.extends` lists the PARENTS of the protocol, protocols that must
 already be declared:
@@ -1966,10 +1968,20 @@ whose binding, found from the current scope, is the view gives the error
 definition still writes it. A declaration in a nested scope shadows the
 view.
 
-Throws when `source.scope` has no own binding of that name, and when
-`scope` has an own binding of `name` that is not a view. A view can be
-bound again, to the same definition or to another one. `unbindImport()`
-removes it.
+The view takes every namespace of the name: when `source.scope`
+declares (or imports) a type or a protocol of that name, `name` names
+the same record in `scope` and in the scopes under it, with no new
+record: a value that the source scope makes has the same type in
+`scope`. A type and its constructor are imported together. When the
+definition is the member of a protocol, a call of it in `scope`
+dispatches through the protocols that declare it in `source.scope`.
+
+Throws when `source.scope` has no own binding, type or protocol of
+that name, and when `scope` has an own binding of `name` that is not a
+view, or declares a type or a protocol `name`. A view can be bound
+again, to the same definition or to another one. `unbindImport()`
+removes it; a later declaration of the type or the protocol `name` in
+`scope` replaces it.
 
 ####### name
 
@@ -1994,10 +2006,11 @@ unbindImport(name, scope?): boolean
 ```
 
 Remove the view `name` that `bindImport()` bound in `scope` (by default,
-the current lexical scope). The definition is left as it is, in the
-scope that owns it; the name is then unbound in `scope`, and can be
-declared there. Returns `false`, and changes nothing, when `scope` has
-no view of that name (`ce.undeclare()` refuses a view).
+the current lexical scope), with the view of its type or its protocol.
+The definition is left as it is, in the scope that owns it; the name is
+then unbound in `scope`, and can be declared there. Returns `false`, and
+changes nothing, when `scope` has no view of that name
+(`ce.undeclare()` refuses a view).
 
 An expression boxed before the call can keep the definition it was
 bound to: box the expression again to read the scope as it is now.
@@ -5127,6 +5140,7 @@ type OperandStructure =
   inferred: boolean;
   local: boolean;
   assignedParameter: true;
+  restParameter: true;
   free: true;
   captured: true;
   scalarBinder: true;
@@ -5186,6 +5200,7 @@ holding an expression.
   `inferred`: `boolean`;
   `local`: `boolean`;
   `assignedParameter`: `true`;
+  `restParameter`: `true`;
   `free`: `true`;
   `captured`: `true`;
   `scalarBinder`: `true`;
@@ -5249,6 +5264,16 @@ literal, with no type annotation, that the body of the literal
 assigns. Its type is `unknown`, and the assignment can give it a
 list: the handlers that ask whether an operand may hold a list read
 it as they read `local`.
+
+#### OperandStructure.restParameter?
+
+```ts
+restParameter?: true;
+```
+
+Present (`true`) when the symbol is a rest parameter (`...rest`)
+of a function literal. Its value is a finite `List` of the trailing
+arguments: `Count` and `Length` of it are `integer`.
 
 #### OperandStructure.free?
 
@@ -8115,6 +8140,7 @@ type ImportRequest = {
   specifier: string;
   name: string;
   whole: true;
+  all: true;
 };
 ```
 
@@ -8123,7 +8149,19 @@ The request of an `Import` statement to `ce.importResolver`: the name
 specifier. `whole` is `true` for `import "…" as x`, which takes the source
 as a whole: its `name` is `"default"`, so a resolver that answers the
 export `default` serves both `import "…" as x` and
-`from "…" import default as x`.
+`from "…" import default as x`. The resolver of the Epsil file modules
+(`createEpsilModuleSession()`) answers a `whole` request with an
+`ImportNames`, which makes `x` a namespace: the engine requests each
+name, binds none of them under its own name, and reads the member `name`
+as `["Module", name, x]` (`x::name` in Epsil). `x` alone is then the error
+`namespace-as-value`. A member whose scope is not the scope of a module
+is the error `module-not-loaded`.
+
+`all` is `true` for `from "…" import all`: its `name` is `"*"`, and the
+answer is an `ImportNames`, the names that the source exports. The engine
+then requests each of these names, as for an explicit list. A resolver
+that does not serve `all` answers `undefined`, and the import is the
+error `unsupported-import-all`.
 
 </MemberCard>
 
@@ -8146,10 +8184,28 @@ name).
 
 <MemberCard>
 
+### ImportNames {#importnames}
+
+```ts
+type ImportNames = {
+  names: ReadonlyArray<string>;
+};
+```
+
+The answer of `ce.importResolver` to a request with `all`: the names
+that the source exports. Each one is imported under its own name.
+
+</MemberCard>
+
+<MemberCard>
+
 ### ImportResolver {#importresolver}
 
 ```ts
-type ImportResolver = (request) => ImportSource | undefined;
+type ImportResolver = (request) => 
+  | ImportSource
+  | ImportNames
+  | undefined;
 ```
 
 A function that finds the scope of an imported name, or `undefined` when
@@ -13019,8 +13075,9 @@ the call over a collection argument, position by position: the
 operator is applied once per element, each element must be a `T`, and
 the results form a collection of the same shape. When `T` cannot hold
 a list, the map goes to the cells at every rank; when it can, one rank
-down. A tuple maps over its components when `T` cannot hold a tuple;
-beside a list, a tuple is repeated whole in each application. A
+down. A tuple is one value: it is an `incompatible-type` error when
+`T` cannot hold a tuple; beside a list, a tuple is repeated whole in
+each application. A
 parameter of any other type takes its argument whole, and an argument
 that is not of that type is an `incompatible-type` error. With
 `(x: broadcastable<number>, L: list<number>) -> number`, a list at `x`
@@ -13997,7 +14054,6 @@ type ConformanceRecord = {
      block: Expression;
     };
   pending: boolean;
-  _pendingReason: string;
   _via: string;
   _derived: true;
   declaredByStatement: boolean;
@@ -14006,31 +14062,6 @@ type ConformanceRecord = {
 
 One conformance edge: "this target type conforms to this protocol".
 Conformances are add-only (monotone); only their implementations replace.
-
-</MemberCard>
-
-<MemberCard>
-
-### SumConformanceRecord {#sumconformancerecord}
-
-```ts
-type SumConformanceRecord = {
-  sum: string;
-  impl: Record<string, Expression | JSImplementation>;
-  block: Expression;
-};
-```
-
-A whole-SUM conformance, as the author wrote it: `type shape is Area { … }`
-where `shape` is a sum type (user ruling of 2026-09-22).
-
-The statement itself registers one ordinary edge per variant — a sum names a
-transparent alias of its variants, and an alias cannot conform — so this
-record is bookkeeping, not an edge: it is what lets a variant the sum gains
-in a LATER batch receive the same implementation block. The block is kept as
-the author wrote it, BEFORE `Self` is bound: each variant's edge substitutes
-`Self` with its own target, so the substituted block of one variant is the
-wrong body for another.
 
 </MemberCard>
 
@@ -14046,7 +14077,6 @@ type ProtocolRecord = {
   extends: string[];
   conformances: ConformanceRecord[];
   declaredByStatement: boolean;
-  _sumConformances: SumConformanceRecord[];
   _declOrigin: DeclarationOrigin;
 };
 ```
@@ -14784,7 +14814,9 @@ declareProtocol(name, members, options?): void
 ```
 
 Declare a protocol (Appendix A "Host API"). Throws on error, including
-on re-declaration — the Epsil statement route replaces instead (P5).
+on a second declaration of the name in the current scope — the Epsil
+statement route returns a `protocol-redefinition` error value instead
+(P5).
 
 `options.extends` lists the PARENTS of the protocol, protocols that must
 already be declared:
@@ -15970,10 +16002,20 @@ whose binding, found from the current scope, is the view gives the error
 definition still writes it. A declaration in a nested scope shadows the
 view.
 
-Throws when `source.scope` has no own binding of that name, and when
-`scope` has an own binding of `name` that is not a view. A view can be
-bound again, to the same definition or to another one. `unbindImport()`
-removes it.
+The view takes every namespace of the name: when `source.scope`
+declares (or imports) a type or a protocol of that name, `name` names
+the same record in `scope` and in the scopes under it, with no new
+record: a value that the source scope makes has the same type in
+`scope`. A type and its constructor are imported together. When the
+definition is the member of a protocol, a call of it in `scope`
+dispatches through the protocols that declare it in `source.scope`.
+
+Throws when `source.scope` has no own binding, type or protocol of
+that name, and when `scope` has an own binding of `name` that is not a
+view, or declares a type or a protocol `name`. A view can be bound
+again, to the same definition or to another one. `unbindImport()`
+removes it; a later declaration of the type or the protocol `name` in
+`scope` replaces it.
 
 ####### name
 
@@ -15998,10 +16040,11 @@ unbindImport(name, scope?): boolean
 ```
 
 Remove the view `name` that `bindImport()` bound in `scope` (by default,
-the current lexical scope). The definition is left as it is, in the
-scope that owns it; the name is then unbound in `scope`, and can be
-declared there. Returns `false`, and changes nothing, when `scope` has
-no view of that name (`ce.undeclare()` refuses a view).
+the current lexical scope), with the view of its type or its protocol.
+The definition is left as it is, in the scope that owns it; the name is
+then unbound in `scope`, and can be declared there. Returns `false`, and
+changes nothing, when `scope` has no view of that name
+(`ce.undeclare()` refuses a view).
 
 An expression boxed before the call can keep the definition it was
 bound to: box the expression again to read the scope as it is now.
@@ -23527,6 +23570,7 @@ type TypeReference = {
     }[];
   _declOrigin: DeclarationOrigin;
   _minted: boolean;
+  key: string;
 };
 ```
 
@@ -23773,6 +23817,7 @@ type TypeResolver = {
   forward: (name) => TypeReference | undefined;
   resolve: (name) => TypeReference | undefined;
   conformsTo: (type, protocol) => boolean;
+  protocolKey: (name) => string | undefined;
 };
 ```
 

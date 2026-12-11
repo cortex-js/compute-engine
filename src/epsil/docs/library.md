@@ -102,7 +102,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `LatexString` | `(string) -> string` | Value preserving type conversion/tag indicating the string is a LaTeX string |
 | — | `MatchesType` | `(subject: any, type: string \| type) -> boolean` | True iff the first operand, EVALUATED, is a value of the given type — the engine form of the Epsil `x is T` test and of `match` type patterns, which both lower here. |
 | `missing` | `Missing` | variable `missing` | A value that is absent but whose position is preserved (Julia `missing`, R `NA`); the sole member of the `missing` type. |
-| — | `Module` | `(symbol) -> unknown` | The definition of a name in the standard library, also where a local definition shadows the name |
+| — | `Module` | `(symbol, string?) -> unknown` | The definition of a name in the standard library, also where a local definition shadows the name, in the file module whose identity is the second operand, or in the namespace that the second operand, a symbol, names |
 | — | `N` | `(any, (integer \| list<number>)?) -> unknown` | N(expr): numerically evaluate an expression. |
 | `nSolve` | `NSolve` | `(any, any*) -> list` | NSolve(equation, unknown): the solutions of an equation as floats. |
 | — | `NamedArgument` | `(string, any) -> nothing` | NamedArgument(name, value): one named argument of a call (Epsil surface syntax: `f(rate: 0.05)`). |
@@ -448,7 +448,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 
 | Epsil | MathJSON | Signature | Summary |
 |:------|:---------|:----------|:--------|
-| `abs` | `Abs` | `(broadcastable<complex \| infinity \| quantity>) -> number` | Absolute value (magnitude) of a number. |
+| `abs` | `Abs` | `(broadcastable<complex \| infinity \| quantity \| tuple>) -> number` | Absolute value (magnitude) of a number. |
 | `absArg` | `AbsArg` | `(broadcastable<complex \| infinity>) -> tuple<+oo \| real, real>` | Tuple of magnitude and argument of a complex number. |
 | — | `Add` | `(broadcastable<value>+) -> value` | Sum of two or more values. |
 | `airyAi` | `AiryAi` | `(broadcastable<complex \| infinity>) -> number` | Airy function of the first kind |
@@ -594,7 +594,7 @@ The [Trigonometry reference](/epsil/reference/trigonometry/) has the full descri
 | `fresnelC` | `FresnelC` | `(broadcastable<complex \| signed_infinity>) -> complex` | Fresnel cosine integral. |
 | `fresnelS` | `FresnelS` | `(broadcastable<complex \| signed_infinity>) -> complex` | Fresnel sine integral. |
 | `haversine` | `Haversine` | `(broadcastable<real>) -> number` | Haversine function. |
-| `hypot` | `Hypot` | `(broadcastable<infinity \| real>, broadcastable<infinity \| real>) -> +oo \| nan \| real` | Hypotenuse length: sqrt(x^2 + y^2). |
+| `hypot` | `Hypot` | `(broadcastable<infinity \| real \| tuple>, broadcastable<infinity \| real \| tuple>) -> +oo \| nan \| real` | Hypotenuse length: sqrt(x^2 + y^2). |
 | `inverseFunction` | `InverseFunction` | `(function) -> function` | Inverse of a function. |
 | `inverseHaversine` | `InverseHaversine` | `(broadcastable<real>) -> number` | Inverse haversine function. |
 | `pi` | `Pi` | constant `real<3.141592653589793..3.141592653589794>` = `3.14159265358979323846` | The constant π ≈ 3.14159, the ratio of a circle's circumference to its diameter. |

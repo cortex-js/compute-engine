@@ -312,7 +312,7 @@ category.
 
 ### abs
 
-MathJSON `Abs` · `(broadcastable<complex | infinity | quantity>) -> number`
+MathJSON `Abs` · `(broadcastable<complex | infinity | quantity | tuple>) -> number`
 
 - argument 1 — The number; a complex number gives its modulus. Sample: `-3`.
 
