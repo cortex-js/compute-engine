@@ -10,8 +10,8 @@ import { ComputeEngine } from '../../../../src/compute-engine';
  *   Remainder  `(T, T) -> T where T: number`     (broadcastable)
  *
  * `PlusMinus` was converted to `(T, U) -> tuple<T, U>` and is no longer: its
- * value `(p - q, p + q)` does not have the operand types (`PlusMinus(3, 0.5)`
- * is `(2.5, 3.5)`), so a `type:` handler derives the two element types.
+ * value `[p - q, p + q]` does not have the operand types (`PlusMinus(3, 0.5)`
+ * is `[2.5, 3.5]`), so a `type:` handler derives the element type.
  *
  * The signature now IS the contract: each `type:` handler was deleted, so
  * these tests pin that the substituted result type reproduces what the
@@ -45,7 +45,7 @@ describe('TYPE VARIABLES / arithmetic — declared signatures', () => {
     expect(sig('Chop')).toBe(
       '(x: T, tolerance: real<0..>?) -> T where T: number'
     );
-    expect(sig('PlusMinus')).toBe('(value, value) -> tuple<value, value>');
+    expect(sig('PlusMinus')).toBe('(value, value) -> list');
     expect(sig('Remainder')).toBe('(T, T) -> T where T: number');
     // NOT converted to a `where` signature — see the file header. Its
     // carrier moved with the Contract B arithmetic-core flip (Phase F
@@ -172,14 +172,14 @@ describe('PlusMinus — the elements have the types of `p - q` and `p + q`', () 
     const ce = engine();
     expect(
       ce.function('PlusMinus', [ce.number(2), ce.number(3)]).type.toString()
-    ).toBe('tuple<integer, integer>');
+    ).toBe('vector<integer^2>');
     expect(ce.box(['PlusMinus', 2, 3]).type.toString()).toBe(
-      'tuple<integer, integer>'
+      'vector<integer^2>'
     );
     // Mixed exact/inexact: both elements are inexact, as the value
     // `(-0.5, 5.5)` is. The operand types are not the element types.
     expect(ce.box(['PlusMinus', 2.5, 3]).type.toString()).toBe(
-      'tuple<real, real>'
+      'vector<real^2>'
     );
     // CE-2628: the first element of `3 ± 0.5` is 2.5, not an integer.
     const first = ce.box(['At', ['PlusMinus', 3, 0.5], 1]);
@@ -187,40 +187,40 @@ describe('PlusMinus — the elements have the types of `p - q` and `p + q`', () 
     expect(first.isInteger).not.toBe(true);
     expect(first.evaluate().json).toBe(2.5);
     expect(ce.box(['PlusMinus', 3, 0.5]).type.toString()).toBe(
-      'tuple<real, real>'
+      'vector<real^2>'
     );
     ce.declare('pmN', 'integer');
     expect(ce.box(['PlusMinus', 'pmN', 1]).type.toString()).toBe(
-      'tuple<integer, integer>'
+      'vector<integer^2>'
     );
     // A collection operand broadcasts in each element.
     const pmList = ce.box(['PlusMinus', ['List', 1, 2], 1]);
-    expect(pmList.type.toString()).toBe(
-      'tuple<vector<integer^2>, vector<integer^2>>'
-    );
-    expect(pmList.evaluate().type.toString()).toBe(pmList.type.toString());
+    expect(pmList.type.toString()).toBe('list<vector<integer^2>>');
+    // The value is the 2 by 2 list `[[0, 1], [2, 3]]`, a subtype.
+    expect(pmList.evaluate().type.toString()).toBe('matrix<integer^(2x2)>');
+    expect(pmList.evaluate().type.matches(pmList.type)).toBe(true);
     // Number literals give the tier of each element, as the value has.
     const pmFloat = ce.box(['PlusMinus', 1, 0.1]);
-    expect(pmFloat.type.toString()).toBe('tuple<real, real>');
-    expect(pmFloat.evaluate().type.toString()).toBe('tuple<real, real>');
+    expect(pmFloat.type.toString()).toBe('vector<real^2>');
+    expect(pmFloat.evaluate().type.toString()).toBe('vector<real^2>');
     // An operand that the arithmetic refuses makes the whole type `error`.
     expect(ce.box(['PlusMinus', 1, ['Tuple', 1, 2]]).type.toString()).toBe(
       'error'
     );
     expect(ce.parse('\\operatorname{PlusMinus}(2,3)').type.toString()).toBe(
-      'tuple<integer, integer>'
+      'vector<integer^2>'
     );
   });
 
   test('evaluation is unchanged', () => {
     const ce = engine();
     expect(ce.box(['PlusMinus', 2, 3]).evaluate().json).toEqual([
-      'Tuple',
+      'List',
       -1,
       5,
     ]);
     expect(ce.parse('\\operatorname{PlusMinus}(2,3)').evaluate().json).toEqual([
-      'Tuple',
+      'List',
       -1,
       5,
     ]);

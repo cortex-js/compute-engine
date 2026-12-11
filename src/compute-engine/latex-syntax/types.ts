@@ -1070,20 +1070,31 @@ export type ParseLatexOptions = NumberFormat & {
    *   `["Equal", "x", ["Divide", ["PlusMinus", ["Negate", "b"], ["Sqrt", …]], 2]]`.
    *   `p \mp q` is `["Negate", ["PlusMinus", ["Negate", p], q]]`, the values
    *   `p + q` and `p - q`.
-   *   The right operand ends where the right operand of `-` ends, and a term
-   *   added or subtracted after it goes to the left operand: `a \pm b + c`
-   *   is `["PlusMinus", ["Add", "a", "c"], "b"]`, the values of `a ± b + c`.
+   *   The right operand ends where the right operand of `-` ends:
+   *   `a \pm b + c` is `["Add", ["PlusMinus", "a", "b"], "c"]`, the values of
+   *   `a ± b + c`, and `a + b \pm c` is
+   *   `["PlusMinus", ["Add", "a", "b"], "c"]`.
    *   A sign with no left operand has a left operand of 0: `\pm 2` is
    *   `["PlusMinus", 0, 2]`, and the lenient grammar does not report it as
    *   `ambiguous-sign`.
    *
-   * A `PlusMinus` evaluates to the tuple `(p - q, p + q)`, and the `∓` form
-   * to `(p + q, p - q)`. An operation on two such tuples pairs their
-   * elements, so the upper signs of `±` and `∓` in one formula go together:
-   * `\cos(a \pm b) - (\cos a \cos b \mp \sin a \sin b)` is `(0, 0)`. A
-   * product, a quotient or a power of a tuple is a tuple too, but a sum is
-   * not: `2 \cdot \pm 3 + 1`, `(a \pm b) + c` and `a \pm b \pm c` have no
-   * value (an `incompatible-type` error) when the operands are numbers.
+   * A `PlusMinus` evaluates to the list `[p - q, p + q]`, and the `∓` form
+   * to `[p + q, p - q]`. An element-wise operation (arithmetic, a function
+   * such as `\cos`) maps over the list, as over any list:
+   * `2^{\pm 1}+3^{\mp 1}` is `[7/2, 7/3]`, `2 \cdot \pm 3 + 1` is `[-5, 7]`,
+   * and `a \pm b + c` is `[a - b + c, a + b + c]`. Such an operation on two
+   * of these lists pairs their elements, so the upper signs of `±` and `∓`
+   * in one formula go together: `1 \pm 2 + (3 \pm 4)` is `[-2, 10]`, and
+   * `\cos(a \pm b) - (\cos a \cos b \mp \sin a \sin b)` with `a = π` and
+   * `b = π/3` is `[0, 0]`. Two signs in a row give the four values as a 2 by
+   * 2 list: `a \pm b \pm c` is
+   * `[[a - b - c, a + b - c], [a - b + c, a + b + c]]`.
+   * An equation or a comparison maps only against a single value: with the
+   * quadratic formula, `b = -6` and `c = 5`, the equation is the two
+   * equations `[x = 1, x = 5]`, and `3 \pm 2 < 6` is `[True, True]`. Two
+   * lists are compared whole: `3 \pm 2 = 4 \pm 1` is `False`. An aggregate
+   * reads the two branches as one collection: `\max(3 \pm 2)` is `5`.
+   * `First` and `At` read one branch.
    *
    * `PlusMinus` is written `p\pm q`, so a host that stores the written LaTeX
    * passes `"branches"` again when it parses that LaTeX.

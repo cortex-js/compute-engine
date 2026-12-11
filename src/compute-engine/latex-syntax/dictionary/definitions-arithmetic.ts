@@ -3059,9 +3059,9 @@ function parsePrefixSign(
 /**
  * The two values `p ± q` or `p ∓ q`, read with the parse option
  * `plusMinus: 'branches'`. `p ± q` is `PlusMinus(p, q)`, which evaluates to
- * the tuple `(p - q, p + q)`. `p ∓ q` is `-PlusMinus(-p, q)`, the tuple
- * `(p + q, p - q)`: the same values in the other order. The order matters
- * when both signs are in one formula, because an operation on two tuples
+ * the list `[p - q, p + q]`. `p ∓ q` is `-PlusMinus(-p, q)`, the list
+ * `[p + q, p - q]`: the same values in the other order. The order matters
+ * when both signs are in one formula, because an operation on two lists
  * pairs their elements, and the upper sign of `±` goes with the upper sign
  * of `∓`: `\cos(a \pm b) = \cos a \cos b \mp \sin a \sin b`.
  */
@@ -3078,56 +3078,12 @@ function branchesOf(
 }
 
 /**
- * With the parse option `plusMinus: 'branches'`, add `term` to `lhs` (or
- * subtract it, for `Subtract`) when `lhs` is the two values of a `±` or `∓`
- * (`branchesOf()`), by moving the term into the left operand of the
- * `PlusMinus`: `a \pm b + c` is `PlusMinus(a + c, b)`, the same two values.
- * Otherwise return `null`. A `PlusMinus` is a tuple, and `Add` of a tuple
- * and a number is an `incompatible-type` error, so `Add(PlusMinus(a, b), c)`
- * would have no value.
- */
-function addToBranches(
-  parser: Parser,
-  lhs: MathJsonExpression,
-  term: MathJsonExpression,
-  op: 'Add' | 'Subtract'
-): MathJsonExpression | null {
-  if (!readsPlusMinusAsBranches(parser)) return null;
-  const combine = (
-    x: MathJsonExpression,
-    head: 'Add' | 'Subtract'
-  ): MathJsonExpression =>
-    head === 'Add'
-      ? parser._appendAssociativeOperand('Add', x, term)
-      : (['Subtract', x, term] as MathJsonExpression);
-  if (operator(lhs) === 'PlusMinus' && nops(lhs) === 2)
-    return [
-      'PlusMinus',
-      combine(operand(lhs, 1)!, op),
-      operand(lhs, 2)!,
-    ] as MathJsonExpression;
-  // `-PlusMinus(x, q) + c` is `-PlusMinus(x - c, q)`
-  const inner = operator(lhs) === 'Negate' ? operand(lhs, 1) : null;
-  if (inner && operator(inner) === 'PlusMinus' && nops(inner) === 2)
-    return [
-      'Negate',
-      [
-        'PlusMinus',
-        combine(operand(inner, 1)!, op === 'Add' ? 'Subtract' : 'Add'),
-        operand(inner, 2)!,
-      ],
-    ] as MathJsonExpression;
-  return null;
-}
-
-/**
  * With the parse option `plusMinus: 'branches'`, read the right operand of
  * an infix `±` or `∓` (`sign`, in every spelling), whose sign ends at the
  * current position: `a \pm b` is `PlusMinus(a, b)` (`branchesOf()`). The
- * right operand ends where the right operand of `-` ends, and the `+` or `-`
- * after it moves its term to the left operand (`addToBranches()`):
- * `a \pm b \cdot c + d` is `PlusMinus(a + d, b·c)`, which has the values of
- * `a ± b·c + d`. Otherwise return `null`, and the entry that reads a
+ * right operand ends where the right operand of `-` ends:
+ * `a \pm b \cdot c + d` is `Add(PlusMinus(a, b·c), d)`, which has the values
+ * of `a ± b·c + d`. Otherwise return `null`, and the entry that reads a
  * measurement (`±`) or `MinusPlus` (`∓`) reads the sign.
  */
 function parseInfixBranches(
@@ -3521,11 +3477,6 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // to give a chance to something else to continue the parsing
       // This is the case for |a+|b||.
       if (rhs === null) return null;
-
-      // With the parse option `plusMinus: 'branches'`, `a \pm b + c` is
-      // `PlusMinus(a + c, b)`.
-      const branches = addToBranches(parser, lhs, rhs, 'Add');
-      if (branches !== null) return branches;
 
       // Preserve explicit `+ -n` as a negative numeric literal in raw form
       // (while subtraction `a-b` still keeps a `Negate` term).
@@ -5128,12 +5079,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         minPrec: ADDITION_PRECEDENCE + 3,
       });
       if (rhs === null) return null;
-      // With the parse option `plusMinus: 'branches'`, `a \pm b - c` is
-      // `PlusMinus(a - c, b)`.
-      return (
-        addToBranches(parser, lhs, rhs, 'Subtract') ??
-        (['Subtract', lhs, rhs] as MathJsonExpression)
-      );
+      return ['Subtract', lhs, rhs] as MathJsonExpression;
     },
     serialize: (serializer, expr) => {
       // A negative number at the start of a difference needs no

@@ -12,7 +12,9 @@ const M = (v: number, e: number) => ce.function('Measurement', [v, e]);
 
 /** Nominal value of a (possibly evaluated) Measurement, as a float. */
 function nominal(expr: ReturnType<typeof M>): number {
-  return expr.operator === 'Measurement' ? (expr.op1.re ?? NaN) : (expr.re ?? NaN);
+  return expr.operator === 'Measurement'
+    ? (expr.op1.re ?? NaN)
+    : (expr.re ?? NaN);
 }
 
 /** 1σ error of a Measurement, as a float (0 for a bare value). */
@@ -288,7 +290,7 @@ describe('the parse option plusMinus: branches', () => {
         .parse('x=\\frac{-b\\pm\\sqrt{b^2-4c}}{2}', branches)
         .subs({ b: -6, c: 5 })
         .evaluate().json
-    ).toEqual(['Equal', 'x', ['Tuple', 1, 5]]);
+    ).toEqual(['List', ['Equal', 'x', 1], ['Equal', 'x', 5]]);
   });
 
   test('every spelling of ± gives PlusMinus', () => {
@@ -300,7 +302,7 @@ describe('the parse option plusMinus: branches', () => {
       2,
     ]);
     expect(ce.parse('3\\pm 2', branches).evaluate().json).toEqual([
-      'Tuple',
+      'List',
       1,
       5,
     ]);
@@ -312,7 +314,7 @@ describe('the parse option plusMinus: branches', () => {
       expect(raw(latex)).toEqual(minusPlus);
     expect(raw('3 -+ 2', { ...branches, strict: false })).toEqual(minusPlus);
     expect(ce.parse('3\\mp 2', branches).evaluate().json).toEqual([
-      'Tuple',
+      'List',
       5,
       1,
     ]);
@@ -332,7 +334,7 @@ describe('the parse option plusMinus: branches', () => {
         .parse('\\sin(a\\pm b)-(\\sin a\\cos b\\pm\\cos a\\sin b)', branches)
         .subs({ a, b })
         .N();
-      expect(difference.operator).toBe('Tuple');
+      expect(difference.operator).toBe('List');
       for (const x of difference.ops!)
         expect(Math.abs(x.re)).toBeLessThan(1e-12);
     }
@@ -343,11 +345,11 @@ describe('the parse option plusMinus: branches', () => {
       .parse('\\cos(a\\pm b)-(\\cos a\\cos b\\mp\\sin a\\sin b)', branches)
       .subs({ a: 1, b: 0.5 })
       .N();
-    expect(difference.operator).toBe('Tuple');
+    expect(difference.operator).toBe('List');
     for (const x of difference.ops!) expect(Math.abs(x.re)).toBeLessThan(1e-12);
     // 2^{+1} + 3^{-1} = 7/3 and 2^{-1} + 3^{+1} = 7/2
     expect(ce.parse('2^{\\pm 1}+3^{\\mp 1}', branches).evaluate().json).toEqual(
-      ['Tuple', ['Rational', 7, 2], ['Rational', 7, 3]]
+      ['List', ['Rational', 7, 2], ['Rational', 7, 3]]
     );
   });
 
@@ -372,48 +374,103 @@ describe('the parse option plusMinus: branches', () => {
     expect(raw('c+a\\pm b')).toEqual(['PlusMinus', ['Add', 'c', 'a'], 'b']);
   });
 
-  test('a term added after the sign goes to the left operand', () => {
-    expect(raw('a\\pm b+c')).toEqual(['PlusMinus', ['Add', 'a', 'c'], 'b']);
+  test('a term added after the sign is a term of the sum', () => {
+    expect(raw('a\\pm b+c')).toEqual(['Add', ['PlusMinus', 'a', 'b'], 'c']);
     expect(raw('a\\pm b-c')).toEqual([
-      'PlusMinus',
-      ['Subtract', 'a', 'c'],
-      'b',
+      'Subtract',
+      ['PlusMinus', 'a', 'b'],
+      'c',
     ]);
-    // `-PlusMinus(-a, b) - c` is `-PlusMinus(-a + c, b)`
     expect(raw('a\\mp b-c')).toEqual([
-      'Negate',
-      ['PlusMinus', ['Add', ['Negate', 'a'], 'c'], 'b'],
+      'Subtract',
+      ['Negate', ['PlusMinus', ['Negate', 'a'], 'b']],
+      'c',
     ]);
     expect(ce.parse('3\\mp 2-1', branches).evaluate().json).toEqual([
-      'Tuple',
+      'List',
       4,
       0,
     ]);
     const value = (latex: string, options: object = branches) =>
       ce.parse(latex, options).evaluate().json;
-    expect(value('3\\pm 2+1')).toEqual(['Tuple', 2, 6]);
-    expect(value('3\\pm 2-1')).toEqual(['Tuple', 0, 4]);
-    expect(value('\\pm 2+1')).toEqual(['Tuple', -1, 3]);
+    expect(value('3\\pm 2+1')).toEqual(['List', 2, 6]);
+    expect(value('3\\pm 2-1')).toEqual(['List', 0, 4]);
+    expect(value('\\pm 2+1')).toEqual(['List', -1, 3]);
     expect(value('3 +- 2 + 1', { ...branches, strict: false })).toEqual([
-      'Tuple',
+      'List',
       2,
       6,
     ]);
+    // An equation with the branches on one side is the list of the two
+    // equations.
     expect(value('y=\\pm\\sqrt{x}+1')).toEqual([
-      'Equal',
-      'y',
-      [
-        'Tuple',
-        ['Add', ['Negate', ['Sqrt', 'x']], 1],
-        ['Add', ['Sqrt', 'x'], 1],
-      ],
+      'List',
+      ['Equal', 'y', ['Add', ['Negate', ['Sqrt', 'x']], 1]],
+      ['Equal', 'y', ['Add', ['Sqrt', 'x'], 1]],
     ]);
-    // A product is a sum operand of its own: the term is not moved.
+    // A product is a sum operand of its own.
     expect(raw('2\\cdot\\pm 3+1')).toEqual([
       'Add',
       ['Multiply', 2, ['PlusMinus', 0, 3]],
       1,
     ]);
+  });
+
+  test('the branches keep an exact value and map over a list', () => {
+    const ce = new ComputeEngine();
+    // The quadratic formula with a discriminant that is not a square.
+    expect(
+      ce.box(['Divide', ['PlusMinus', -1, ['Sqrt', 5]], 2]).evaluate().json
+    ).toEqual([
+      'List',
+      ['Multiply', ['Rational', 1, 2], ['Add', -1, ['Negate', ['Sqrt', 5]]]],
+      ['Multiply', ['Rational', 1, 2], ['Add', -1, ['Sqrt', 5]]],
+    ]);
+    expect(ce.box(['PlusMinus', ['Sqrt', 2], 1]).evaluate().json).toEqual([
+      'List',
+      ['Add', -1, ['Sqrt', 2]],
+      ['Add', 1, ['Sqrt', 2]],
+    ]);
+    // `N()` approximates each branch.
+    const n = ce.box(['PlusMinus', ['Sqrt', 2], 1]).N();
+    expect(n.json).toEqual(['List', expect.anything(), expect.anything()]);
+    expect((n as any).ops[0].re).toBeCloseTo(Math.SQRT2 - 1, 12);
+    expect((n as any).ops[1].re).toBeCloseTo(Math.SQRT2 + 1, 12);
+    // A list as the second term maps in both branches.
+    expect(ce.box(['PlusMinus', 1, ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      ['List', 0, -1],
+      ['List', 2, 3],
+    ]);
+  });
+
+  test('a sum with the branches adds to each branch', () => {
+    // The branches are a list, so an operation maps over them as over any
+    // list. These forms had no value when the branches were a tuple: a tuple
+    // plus a number is an `incompatible-type` error.
+    const value = (latex: string, at: Record<string, number> = {}) =>
+      ce.parse(latex, branches).subs(at).evaluate().json;
+    expect(value('2\\cdot\\pm 3+1')).toEqual(['List', -5, 7]);
+    expect(value('(a\\pm b)+c', { a: 100, b: 10, c: 1 })).toEqual([
+      'List',
+      91,
+      111,
+    ]);
+    // Two signs give the four values as a 2 by 2 list: the outer index is
+    // the sign of the last term, the inner index the sign of the first.
+    expect(value('a\\pm b\\pm c', { a: 100, b: 10, c: 1 })).toEqual([
+      'List',
+      ['List', 89, 109],
+      ['List', 91, 111],
+    ]);
+    // A sum or a difference of two branch-valued terms pairs their
+    // branches: [-1, 3] + [-1, 7] and [-1, 3] - [-1, 7].
+    expect(value('1\\pm 2+(3\\pm 4)')).toEqual(['List', -2, 10]);
+    expect(value('1\\pm 2-(3\\pm 4)')).toEqual(['List', 0, -4]);
+    expect(value('(1\\pm 2)+(3\\mp 4)')).toEqual(['List', 6, 2]);
+    const pm = ce.parse('a\\pm b\\pm c', branches);
+    expect(pm.type.toString()).toBe('list<vector<2>>');
+    expect(pm.evaluate().type.toString()).toBe('matrix<2x2>');
   });
 
   test('the default reading is unchanged', () => {
@@ -489,9 +546,9 @@ describe('Measurement — error-aware display rounding', () => {
   });
 
   test('digits: { significant: 3 } rounds the error to 3 sig figs', () => {
-    expect(
-      M(5.13456, 0.021789).toLatex({ digits: { significant: 3 } })
-    ).toBe('5.1346\\pm0.0218');
+    expect(M(5.13456, 0.021789).toLatex({ digits: { significant: 3 } })).toBe(
+      '5.1346\\pm0.0218'
+    );
   });
 
   test('digits: { fractional: 2 } rounds both to 2 decimal places', () => {
@@ -505,9 +562,9 @@ describe('Measurement — error-aware display rounding', () => {
   });
 
   test('AsciiMath honors digits: { significant: 1 }', () => {
-    expect(toAsciiMath(M(5.134, 0.021) as any, { digits: { significant: 1 } })).toBe(
-      '5.13 ± 0.02'
-    );
+    expect(
+      toAsciiMath(M(5.134, 0.021) as any, { digits: { significant: 1 } })
+    ).toBe('5.13 ± 0.02');
   });
 
   test('.json / toMathJson stays lossless (full precision)', () => {
@@ -558,12 +615,17 @@ describe('Measurement — units interaction (Phase 5)', () => {
     expect(error(r.op1!)).toBeCloseTo(Math.sqrt(0.61), 8); // 0.7810…
     // Unit is cm·cm (length²)
     expect(ce.box(['UnitDimension', r.op2!]).evaluate().toString()).toBe(
-      ce.box(['UnitDimension', ['Multiply', 'cm', 'cm']]).evaluate().toString()
+      ce
+        .box(['UnitDimension', ['Multiply', 'cm', 'cm']])
+        .evaluate()
+        .toString()
     );
   });
 
   test('UnitConvert: (5.1±0.2)cm -> m gives (0.051 ± 0.002) m', () => {
-    const r = ce.box(['UnitConvert', ['Quantity', ['Measurement', 5.1, 0.2], 'cm'], 'm']).N();
+    const r = ce
+      .box(['UnitConvert', ['Quantity', ['Measurement', 5.1, 0.2], 'cm'], 'm'])
+      .N();
     const { nominal: n, error: e, unit } = qm(r);
     expect(n).toBeCloseTo(0.051, 12);
     expect(e).toBeCloseTo(0.002, 12);
@@ -668,7 +730,9 @@ describe('Measurement — units interaction (Phase 5)', () => {
     ]);
     expect(add.evaluate().json).toEqual(['Quantity', 8, 'cm']);
 
-    const conv = ce.box(['UnitConvert', ['Quantity', 250, 'cm'], 'm']).evaluate();
+    const conv = ce
+      .box(['UnitConvert', ['Quantity', 250, 'cm'], 'm'])
+      .evaluate();
     expect(conv.operator).toBe('Quantity');
     expect(conv.op1!.re).toBeCloseTo(2.5, 12);
     expect(conv.op2!.symbol).toBe('m');
@@ -917,7 +981,12 @@ describe('`.abs()` on a Negate head — |−x| = |x|, not −x', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Abs', 'x']).abs().toString()).toBe('|x|');
     // Including the tuple norm, which is an `Abs` head as well.
-    expect(ce.box(['Abs', ['Tuple', 1, 2]]).abs().toString()).toBe('|(1, 2)|');
+    expect(
+      ce
+        .box(['Abs', ['Tuple', 1, 2]])
+        .abs()
+        .toString()
+    ).toBe('|(1, 2)|');
   });
 
   test('a `Measurement` error term is normalized (the reachable witness)', () => {
@@ -931,7 +1000,7 @@ describe('`.abs()` on a Negate head — |−x| = |x|, not −x', () => {
   });
 
   test('`PlusMinus` keeps its second operand as written', () => {
-    // `PlusMinus(p, q)` is the tuple `(p - q, p + q)` for every `q`.
+    // `PlusMinus(p, q)` is the list `[p - q, p + q]` for every `q`.
     const ce = new ComputeEngine();
     ce.declare('e', 'real');
     expect(ce.box(['PlusMinus', 5, ['Negate', 'e']]).toString()).toBe(
@@ -939,7 +1008,7 @@ describe('`.abs()` on a Negate head — |−x| = |x|, not −x', () => {
     );
     expect(ce.box(['PlusMinus', 5, -3]).toString()).toBe('PlusMinus(5, -3)');
     expect(ce.box(['PlusMinus', 5, -3]).evaluate().json).toEqual([
-      'Tuple',
+      'List',
       8,
       2,
     ]);
@@ -953,7 +1022,11 @@ describe('Measurement — complex-valued numeric integrals', () => {
   // real and imaginary parts, each integrated, and combined into one complex
   // Measurement; `Real`/`Imaginary`/`Abs`/`Conjugate` then propagate through
   // the Measurement so the parts stay extractable.
-  const I = ['Integrate', ['Exp', ['Multiply', 'ImaginaryUnit', 'x']], ['Limits', 'x', 0, 'Pi']];
+  const I = [
+    'Integrate',
+    ['Exp', ['Multiply', 'ImaginaryUnit', 'x']],
+    ['Limits', 'x', 0, 'Pi'],
+  ];
   test('∫₀^π e^{ix} dx numericizes to 2i', () => {
     const m = ce.box(I).N();
     expect(m.operator).toBe('Measurement');
@@ -976,7 +1049,12 @@ describe('Measurement — complex-valued numeric integrals', () => {
   });
   test('NIntegrate of a complex integrand answers a complex number', () => {
     const r = ce
-      .box(['NIntegrate', ['Function', ['Exp', ['Multiply', 'ImaginaryUnit', 'x']], 'x'], 0, 'Pi'])
+      .box([
+        'NIntegrate',
+        ['Function', ['Exp', ['Multiply', 'ImaginaryUnit', 'x']], 'x'],
+        0,
+        'Pi',
+      ])
       .evaluate();
     // Adaptive Gauss–Kronrod quadrature of each part: ∫₀^π e^(ix) dx = 2i.
     expect(r.re).toBeCloseTo(0, 12);
@@ -1025,9 +1103,13 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
   });
 
   test('two measurements are ordered by their nominals', () => {
-    const min = ce.box(['Min', ['Measurement', 0.7, 0.02], ['Measurement', 0.1, 0.01]]).N();
+    const min = ce
+      .box(['Min', ['Measurement', 0.7, 0.02], ['Measurement', 0.1, 0.01]])
+      .N();
     expect(min.json).toEqual(['Measurement', 0.1, 0.01]);
-    const max = ce.box(['Max', ['Measurement', 0.7, 0.02], ['Measurement', 0.1, 0.01]]).N();
+    const max = ce
+      .box(['Max', ['Measurement', 0.7, 0.02], ['Measurement', 0.1, 0.01]])
+      .N();
     expect(max.json).toEqual(['Measurement', 0.7, 0.02]);
   });
 
@@ -1057,7 +1139,9 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
   });
 
   test('Sort places the measurement by its nominal', () => {
-    const r = ce.box(['Sort', ['List', ['Measurement', 0.7, 0.01], 2, 0.1]]).N();
+    const r = ce
+      .box(['Sort', ['List', ['Measurement', 0.7, 0.01], 2, 0.1]])
+      .N();
     expect(r.json).toEqual(['List', 0.1, ['Measurement', 0.7, 0.01], 2]);
   });
 
@@ -1078,7 +1162,9 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
     expect(ce.box(['Max', ['Measurement', 'z', 0.1]]).evaluate().operator).toBe(
       'Measurement'
     );
-    expect(ce.box(['Max', ['Measurement', 'z', 0.1], 1]).evaluate().operator).toBe('Max');
+    expect(
+      ce.box(['Max', ['Measurement', 'z', 0.1], 1]).evaluate().operator
+    ).toBe('Max');
   });
 
   test('a complex nominal is unordered, in Max and in ElementMax', () => {
@@ -1094,7 +1180,9 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
     // nominal stands for no value. `ElementMax` gives `NaN` too, as for a
     // `NaN` operand (it was an `incompatible-type` error at boxing while a
     // measurement was typed by its nominal, `nan`).
-    expect(ce.box(['Max', 1, ['Measurement', 'NaN', 0.1]]).evaluate().isNaN).toBe(true);
+    expect(
+      ce.box(['Max', 1, ['Measurement', 'NaN', 0.1]]).evaluate().isNaN
+    ).toBe(true);
     const r = ce.box(['ElementMax', 1, ['Measurement', 'NaN', 0.1]]).evaluate();
     expect(r.isNaN).toBe(true);
   });
@@ -1108,7 +1196,9 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
     expect(ce.box(['Max', b, a]).evaluate().json).toEqual(b);
     expect(ce.box(['ElementMin', a, b]).evaluate().json).toEqual(a);
     // Equal nominals AND equal uncertainties are one value: the first is kept.
-    expect(ce.box(['Max', a, ['Measurement', 1, 0.1]]).evaluate().json).toEqual(a);
+    expect(ce.box(['Max', a, ['Measurement', 1, 0.1]]).evaluate().json).toEqual(
+      a
+    );
   });
 
   // Decision 13 of `docs/plans/2026-10-26-value-kinds.md`, section 13: a
@@ -1116,19 +1206,31 @@ describe('Measurement — ordered by the nominal in the extremum operators', () 
   // nominal, so `NaN` beside it becomes `NaN` (an exact nominal
   // gave `NaN`).
   test('ElementMax reads inexactness off the kind, as Max does', () => {
-    const r = ce.box(['ElementMax', ['Measurement', 1.5, 0.1], 'NaN']).evaluate();
+    const r = ce
+      .box(['ElementMax', ['Measurement', 1.5, 0.1], 'NaN'])
+      .evaluate();
     expect(r.isNaN).toBe(true);
     const exact = ce
-      .box(['ElementMax', ['Measurement', ['Rational', 3, 2], ['Rational', 1, 10]], 'NaN'])
+      .box([
+        'ElementMax',
+        ['Measurement', ['Rational', 3, 2], ['Rational', 1, 10]],
+        'NaN',
+      ])
       .evaluate();
     expect(exact.isNaN).toBe(true);
   });
 
   test('a measurement beside NaN gives NaN', () => {
-    const inexact = ce.box(['Max', ['Measurement', 1.5, 0.1], 'NaN']).evaluate();
+    const inexact = ce
+      .box(['Max', ['Measurement', 1.5, 0.1], 'NaN'])
+      .evaluate();
     expect(inexact.isNaN).toBe(true);
     const exact = ce
-      .box(['Max', ['Measurement', ['Rational', 3, 2], ['Rational', 1, 10]], 'NaN'])
+      .box([
+        'Max',
+        ['Measurement', ['Rational', 3, 2], ['Rational', 1, 10]],
+        'NaN',
+      ])
       .evaluate();
     expect(exact.isNaN).toBe(true);
   });

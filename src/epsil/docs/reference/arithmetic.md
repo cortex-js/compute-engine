@@ -1384,13 +1384,13 @@ numeratorDenominator(3/4)
 
 ### PlusMinus
 
-`(value, value) -> tuple<value, value>`
+`(value, value) -> list`
 
 Plus or Minus
 
 ```epsil
 PlusMinus(1, 0.1)
-// ➔ (0.9, 1.1)
+// ➔ [0.9,1.1]
 ```
 
 ### polyGamma

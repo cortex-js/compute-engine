@@ -139,9 +139,9 @@ describe('CE-1150: staticShape', () => {
       count: undefined,
       elementType: 'integer',
     });
-    // `PlusMinus` has a tuple result: `(1 - 0.1, 1 + 0.1)`.
+    // `PlusMinus` has a list result: `[1 - 0.1, 1 + 0.1]`.
     const pm = ce.box(['PlusMinus', 1, 0.1]);
-    expect(pm.type.toString()).toBe('tuple<real, real>');
+    expect(pm.type.toString()).toBe('vector<real^2>');
     expect(pm.staticShape?.count).toBe(2);
     expectValueAgrees(pm);
   });

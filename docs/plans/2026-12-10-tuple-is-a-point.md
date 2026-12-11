@@ -1,7 +1,8 @@
 # A tuple is a point: no function maps over it
 
-**Status: DRAFT, 2026-12-10. Not approved. The measurement of section 6 is
-done (section 7); the decisions of section 8 are open.** A follow-up
+**Status: APPROVED by the user on 2026-12-10, with the decisions of section
+8. Step 1 is on `main` (`02b072b97cd31c0fbbcb459a8a6ffeb10d8fa61a`); the
+rule of section 2 is in progress.** A follow-up
 of CE-1983 (`2026-11-29-tuple-as-value.md`), which is on `main` and not
 released.
 
@@ -171,13 +172,15 @@ the rule makes dead is about 400 source lines (`tupleBroadcastCells`,
 in about 55 files, no snapshot, the broadcast and parameter-binding models,
 `docs/COMPILATION-MODEL.md`, the plan of CE-1983, and the cortexjs.io pages.
 
-## 8. Decisions for the user
+## 8. Decisions (user, 2026-12-10)
 
 - D1. **The signatures of `Abs` and `Hypot` name `tuple` (step 1).** Done:
   it changes no value of a library operator and is right under either model.
-- D2. **Adopt the rule of section 2** (recommended), or keep the mapping.
-- D3. **The branches of `±`**, if D2 is yes: (a) a list, so that every
-  operation maps, and `(a \pm b) + c` becomes `[a − b + c, a + b + c]`
-  (recommended, subject to a check of the pairing of `±` with `∓`); (b) a
-  value of its own; (c) keep a tuple and lose `2^{\pm 1}`.
-- D4. **Whether D2 ships in the breaking release of CE-1983** (recommended).
+- D2. **The rule of section 2 is adopted.** No function maps over a tuple.
+- D3. **The branches of `±` are a list.** `PlusMinus(p, q)` evaluates to the
+  list `[p − q, p + q]`, so every operation maps over the branches and
+  `(a \pm b) + c` is `[a − b + c, a + b + c]`.
+- D4. **Logic over a tuple is refused** as the rule says: `Not((p, q))` and
+  `And` of a tuple are `incompatible-type`.
+- D5. The change ships in the breaking release of CE-1983 (not released when
+  this was decided).

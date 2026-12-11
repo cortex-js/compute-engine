@@ -103,6 +103,31 @@
   the protocol. Wrap a `Declare*` expression in a `["Program", …]`, or call
   `ce.declareType()` or `ce.declareProtocol()`.
 
+- **The branches of `±` are a list** (parse option `plusMinus: 'branches'`).
+  `PlusMinus(p, q)` evaluates to the list `[p − q, p + q]`, not the tuple
+  `(p − q, p + q)`, and the `∓` form to `[p + q, p − q]`: `3 \pm 2` is
+  `[1, 5]`. An element-wise operation (arithmetic, a function such as
+  `\cos`) maps over the two values as over any list, so sums with a number
+  now have a value: `2 \cdot \pm 3 + 1` is `[-5, 7]` and `(a \pm b) + c` is
+  `[a − b + c, a + b + c]`; both were an `incompatible-type` error. Two signs
+  give a 2 by 2 list: `a \pm b \pm c` is
+  `[[a − b − c, a + b − c], [a − b + c, a + b + c]]`. An equation with a
+  single value on one side is a list of two equations: the quadratic formula
+  `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` with `b = -6` and `c = 5` is
+  `[x = 1, x = 5]`; it was `x = (1, 5)`. The pairing of the upper signs of
+  `±` and `∓` in one formula is unchanged. The type of `PlusMinus(2, 3)` is
+  `vector<integer^2>`; it was `tuple<integer, integer>`.
+  A term added or subtracted after the sign is a term of the sum, no longer
+  moved into the left operand: `a \pm b + c` parses as
+  `["Add", ["PlusMinus", "a", "b"], "c"]`; it was
+  `["PlusMinus", ["Add", "a", "c"], "b"]`. The value is the same, and a sum
+  of two terms with branches now pairs them: `1 \pm 2 + (3 \pm 4)` is
+  `[-2, 10]`.
+  The branches keep an exact value: `\frac{-1\pm\sqrt{5}}{2}` is
+  `[(-1 − √5)/2, (-1 + √5)/2]`; it was two decimal numbers.
+  To migrate: `First` and `At` still read a branch. A host that tested the
+  result for a `Tuple` head tests for `List`.
+
 ### New Features
 
 - **Epsil: import from a file** (CE-2178.1). The new function

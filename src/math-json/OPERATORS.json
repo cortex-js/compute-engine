@@ -7467,7 +7467,7 @@
       "name": "PlusMinus",
       "category": "Arithmetic",
       "arity": "2",
-      "signature": "(value, value) -> tuple<value, value>",
+      "signature": "(value, value) -> list",
       "associative": false,
       "commutative": false,
       "idempotent": false,

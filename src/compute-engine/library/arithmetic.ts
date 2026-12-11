@@ -299,6 +299,7 @@ import {
   unfoldAliasOnDescent,
   widen,
   widenAll,
+  widenElementTypes,
   hasKindArm,
   isKindArm,
   withoutKindArmsDeep,
@@ -488,6 +489,7 @@ import {
   enumerationDeclinedAfterWalk,
   compiledMapDoubles,
   compiledMapDoublesSteps,
+  cellListType,
 } from './collections.js';
 import {
   orderIndependentSource,
@@ -5574,7 +5576,7 @@ function subtractTypeHandler(
  * The type of an element of `PlusMinus(...ops)`, from the derived type `t`
  * of its difference or sum. When every operand is a number literal, the
  * element evaluates to a number literal, so its type is the tier of `t`, as
- * the type of an element of a `Tuple` literal is (`storedComponentTypeD`):
+ * the type of an element of a `List` literal is (`storedComponentTypeD`):
  * a sum of literals derives a value or a narrow range (`4`,
  * `real<1.099..1.1>` for `1 + 0.1`) that is not a stored type.
  */
@@ -14019,29 +14021,37 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Plus or Minus',
       wikidata: 'Q260387',
       complexity: 1200,
-      // The value is the tuple `(p - q, p + q)`, so each element has the
+      // The value is the list `[p - q, p + q]`, so each element has the
       // type of that difference or sum, not the type of an operand:
-      // `PlusMinus(3, 0.5)` is `(2.5, 3.5)`, of type `tuple<real, real>`.
-      // The handler derives both; the declared result is the bound that
-      // applies when it declines. An operand may be a collection, which the
-      // two arithmetic operators broadcast over.
-      signature: '(value, value) -> tuple<value, value>',
+      // `PlusMinus(3, 0.5)` is `[2.5, 3.5]`, of type `vector<real^2>`, the
+      // type of that list literal. A list, not a tuple: every element-wise
+      // operation maps over the two branches (`2^{\pm 1}`), and a sum with a
+      // number adds it to each (`(a \pm b) + c`). The handler derives the
+      // type; the declared result is the bound that applies when it
+      // declines. An operand may be a collection, which the two arithmetic
+      // operators broadcast over.
+      signature: '(value, value) -> list',
       type: (ops, context) => {
         const lower = context.derive('Subtract', ops);
         const upper = context.derive('Add', ops);
         if (lower === undefined || upper === undefined) return undefined;
         // An operand that the arithmetic refuses (a tuple) makes the value
-        // an error, not a tuple of errors.
+        // an error, not a list of errors.
         if (lower === 'error' || upper === 'error')
           return context.engine.type('error');
+        // Branches that are lists make a list of two lists
+        // (`list<vector<integer^2>>` for `PlusMinus([1, 2], 1)`), with no
+        // claim of a matrix shape: the lengths of two list branches are not
+        // compared here.
         return BoxedType.forResult(
-          {
-            kind: 'tuple',
-            elements: [
-              { type: plusMinusElementType(ops, lower) },
-              { type: plusMinusElementType(ops, upper) },
-            ],
-          },
+          cellListType(
+            widenElementTypes([
+              plusMinusElementType(ops, lower),
+              plusMinusElementType(ops, upper),
+            ]),
+            [2],
+            kindTypeNames(context.engine)
+          ),
           context.engine._typeResolver
         );
       },
@@ -14049,17 +14059,26 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         args = checkNumericArgs(ce, args, 2);
         if (args.length === 0) return ce.error('missing');
-        // `q` stays as written: `PlusMinus(p, q)` is the tuple
-        // `(p - q, p + q)` for every `q`, so two signs in one formula pair
+        // `q` stays as written: `PlusMinus(p, q)` is the list
+        // `[p - q, p + q]` for every `q`, so two signs in one formula pair
         // their branches in order even when a symbolic `q` is negative.
         return ce._fn('PlusMinus', [args[0], args[1]]);
       },
       // Complete precondition: the evaluate handler has no decline path — a
-      // valid `PlusMinus` always builds the `(x - y, x + y)` tuple, symbolic
+      // valid `PlusMinus` always builds the `[x - y, x + y]` list, symbolic
       // operands included. (An arity/type error makes the instance invalid,
       // which `isEnumerableCollection` rejects before consulting this.)
       canEnumerate: () => true,
-      evaluate: ([x, y], { engine }) => engine.tuple(x.add(y.neg()), x.add(y)),
+      // The branches are built by `Subtract` and `Add`, not by `x.add()`:
+      // the operators keep an exact value (`-1 \pm \sqrt{5}` is
+      // `[-1 - √5, -1 + √5]`) and map over a list operand.
+      evaluate: ([x, y], { engine, numericApproximation }) =>
+        engine.function('List', [
+          engine
+            .function('Subtract', [x, y])
+            .evaluate({ numericApproximation }),
+          engine.function('Add', [x, y]).evaluate({ numericApproximation }),
+        ]),
     },
 
     Power: {
