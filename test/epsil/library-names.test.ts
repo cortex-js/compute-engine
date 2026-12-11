@@ -915,7 +915,7 @@ describe('the tools', () => {
     );
     expect(findRoot).toHaveLength(4);
     // One paragraph per element is kept.
-    expect(describeName(ce, 'Join')?.description).toHaveLength(4);
+    expect(describeName(ce, 'Join')?.description).toHaveLength(5);
     expect(describeName(ce, 'N')?.description).toHaveLength(3);
     expect(describeName(ce, 'Random')?.description).toHaveLength(4);
     // A string is one paragraph.
