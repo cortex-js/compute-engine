@@ -44,18 +44,27 @@ describe('the Module operator', () => {
     expect(ce.lookupDefinition('Floo')).toBeUndefined();
   });
 
-  test('a second operand is reserved', () => {
+  test('a second operand that is a string names a module', () => {
     const ce = new ComputeEngine();
-    const expr = ce.box(['Module', 'Pi', "'mine'"]);
+    expect(ce.box(['Module', 'Pi', "'mine'"]).json).toEqual([
+      'Error',
+      "'module-not-loaded'",
+      "'mine'",
+    ]);
+  });
+
+  test('a second operand that is not a module id is an error', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Module', 'Pi', 2]);
     expect(expr.isValid).toBe(false);
     expect(expr.operator).toBe('Module');
     expect(JSON.stringify(expr.json)).toContain('unexpected-argument');
   });
 
-  test('a second operand is an error also when ce.strict is false', () => {
+  test('a second operand that is not a module id is an error also when ce.strict is false', () => {
     const ce = new ComputeEngine();
     ce.strict = false;
-    const expr = ce.box(['Module', 'Pi', "'mine'"]);
+    const expr = ce.box(['Module', 'Pi', 2]);
     expect(expr.isValid).toBe(false);
     expect(expr.operator).toBe('Module');
     expect(JSON.stringify(expr.json)).toContain('unexpected-argument');
