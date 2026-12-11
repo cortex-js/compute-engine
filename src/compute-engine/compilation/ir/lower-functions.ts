@@ -1190,11 +1190,6 @@ export function functionLowering(
     p.open &&
     !('any' in p && p.any) &&
     provesReal(v, op, param);
-  /** The lanes of the open parameters at a call of the arguments `args`:
-   *  one IR function per key, so that a call with a real and a call with a
-   *  complex argument each call a function of the lane of its argument,
-   *  and so do a call with a list of reals and a call with a list of
-   *  integers at a list parameter of integers. */
   /** The proven static types of `t` and of its fields, at any depth
    *  (`IRType.proven`): a part of the lane key, so that a function lowered
    *  where a type was proven is not called where it is not (CE-1923). */
@@ -1204,11 +1199,18 @@ export function functionLowering(
     const fields = (t.fields ?? []).map(provenKey);
     return fields.some((f) => f !== '') ? `${own}<${fields.join(',')}>` : own;
   };
+  /** The lanes of the open parameters at a call of the arguments `args`:
+   *  one IR function per key, so that a call with a real and a call with a
+   *  complex argument each call a function of the lane of its argument,
+   *  and so do a call with a list of reals and a call with a list of
+   *  integers at a list parameter of integers. `listedAt`: the `Listed` of
+   *  an argument, as `define()` reads it (`call()`). */
   const laneKey = (
     sig: ReturnType<typeof signatureTypes>,
-    args?: V[],
-    ops?: readonly Expression[],
-    name?: string
+    args: V[] | undefined,
+    ops: readonly Expression[],
+    name: string,
+    listedAt: (v: V) => Listed
   ) =>
     sig.params
       .map((p, i) => {
@@ -1240,12 +1242,24 @@ export function functionLowering(
           (cx.tuples.get(v!) === 0 || whole)
             ? `${cx.tuples.get(v!) === 0 ? 'p' : 'w'}${String(s.shape[0])}${s.lane === 'string' ? 's' : ''}`
             : '';
+        // A list or a tuple, in a lowering that tracks the `Listed` of its
+        // values: one function per `Listed` of the argument, so that a call
+        // with a `List` literal and a call with a lazy collection each call
+        // a function of their own (`define()`, `call()`; CE-1967). A
+        // recursive call with a list that the code does not know as a
+        // literal (`rest(xs)`) lowers a second function, of that `Listed`.
+        const listed =
+          cx.trackListed && p.shape.length > 0 && v !== undefined
+            ? `:${JSON.stringify(listedAt(v))}`
+            : '';
         return (
           (complexAt(p, args?.[i])
             ? 'c'
             : realListAt(p, args?.[i])
               ? 'l'
-              : 'r') + point
+              : 'r') +
+          point +
+          listed
         );
       })
       .join('');
@@ -2095,7 +2109,7 @@ export function functionLowering(
     if (variants === undefined) functions.set(key, (variants = new Map()));
     // While the body is lowered, the function is the one of the lane
     // (`call()`); after, the one of its kind of call, or of both kinds.
-    const lane = laneKey(sig, args, e.ops, e.operator);
+    const lane = laneKey(sig, args, e.ops, e.operator, listedAt);
     variants.set(lane + '?', fn);
     // The function of this name being lowered, if any (another lane of
     // the same binding, `laneKey()`): restored after this one.
@@ -2654,8 +2668,9 @@ export function functionLowering(
     // Without run-time lengths, the arguments of the first call are lowered
     // before the function, which takes their stated lengths; so are they
     // for a parameter that can take the point of its argument, and at each
-    // call for a parameter that takes the lane of its argument
-    // (`laneKey()`).
+    // call for a parameter that takes the lane of its argument, and, in a
+    // lowering that tracks the `Listed` of its values, for a list or a
+    // tuple parameter (`laneKey()`).
     let early = given;
     // The arguments, one per parameter: for a rest parameter, the call
     // itself stands for the record of its arguments.
@@ -2713,7 +2728,12 @@ export function functionLowering(
                 p.shape.length === 0) ||
               (!functions.has(binding.key) &&
                 !cx.runtimeLengths &&
-                p.shape[0] === 'run-time')
+                p.shape[0] === 'run-time') ||
+              // A list or a tuple, in a lowering that tracks the `Listed`
+              // of its values: `define()` takes the `Listed` of the
+              // argument, which a function of the host can receive
+              // (CE-1967).
+              (cx.trackListed && p.shape.length > 0)
           ))
       ) {
         // The stores of the record of compiled code of the function
@@ -2886,7 +2906,7 @@ export function functionLowering(
         sig,
         early
       );
-      const lane = laneKey(sig, early, e.ops, e.operator);
+      const lane = laneKey(sig, early, e.ops, e.operator, listedAt);
       const both = variants?.get(lane);
       fn = variants?.get(lane + '?') as UserFunction;
       if (fn === undefined)

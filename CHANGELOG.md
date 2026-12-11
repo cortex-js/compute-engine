@@ -29,6 +29,15 @@
   `NIntegrate(t ↦ cos(√2·t)/t, 1, ∞)`, which is now `−Ci(√2)` to about 12
   digits.
 
+- **A list given to a function of the host through a user function with a
+  parameter declared `list<real>` or a tuple type now compiles.** With
+  `function plain(xs: list<real>) { (1, xs) }` and a function of the host
+  `host`, the compiled `(t: real) => host(plain([t, 1.5]))` fell back to the
+  interpreter ("an argument that holds a list or a tuple that the
+  interpreter can hold as a lazy collection"), although the same program
+  with `list<integer>` compiled. It now compiles, and the host receives
+  `(1, [t, 1.5])`, as from the interpreter.
+
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes
