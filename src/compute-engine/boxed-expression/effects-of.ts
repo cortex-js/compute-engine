@@ -1,5 +1,4 @@
 import type { EffectLabel, EffectSet, Type } from '../../common/type/types.js';
-import { lookupRecord } from '../scoped-registry.js';
 import type { ComputedEffects } from '../../common/type/effects.js';
 import {
   hasDeclaredEffectLabel,
@@ -26,6 +25,7 @@ import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
 import {
   indexedProtocolsWithProperty,
+  qualifiedProtocolRecord,
   visibleRecords,
 } from '../protocol-member-index.js';
 import {
@@ -1228,9 +1228,10 @@ function accessorRecords(
   if (protocol === undefined)
     return visibleRecords(
       ce,
-      indexedProtocolsWithProperty(ce._protocolRegistry, name)
+      indexedProtocolsWithProperty(ce._protocolRegistry, name),
+      name
     );
-  const record = lookupRecord(ce._protocolRegistry, protocol, ce);
+  const record = qualifiedProtocolRecord(ce, protocol, name);
   return record === undefined ? [] : [record];
 }
 

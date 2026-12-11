@@ -2696,19 +2696,30 @@ export interface IComputeEngine {
    * definition still writes it. A declaration in a nested scope shadows the
    * view.
    *
-   * Throws when `source.scope` has no own binding of that name, and when
-   * `scope` has an own binding of `name` that is not a view. A view can be
-   * bound again, to the same definition or to another one. `unbindImport()`
-   * removes it.
+   * The view takes every namespace of the name: when `source.scope`
+   * declares (or imports) a type or a protocol of that name, `name` names
+   * the same record in `scope` and in the scopes under it, with no new
+   * record: a value that the source scope makes has the same type in
+   * `scope`. A type and its constructor are imported together. When the
+   * definition is the member of a protocol, a call of it in `scope`
+   * dispatches through the protocols that declare it in `source.scope`.
+   *
+   * Throws when `source.scope` has no own binding, type or protocol of
+   * that name, and when `scope` has an own binding of `name` that is not a
+   * view, or declares a type or a protocol `name`. A view can be bound
+   * again, to the same definition or to another one. `unbindImport()`
+   * removes it; a later declaration of the type or the protocol `name` in
+   * `scope` replaces it.
    */
   bindImport(name: string, source: ImportSource, scope?: Scope): void;
 
   /**
    * Remove the view `name` that `bindImport()` bound in `scope` (by default,
-   * the current lexical scope). The definition is left as it is, in the
-   * scope that owns it; the name is then unbound in `scope`, and can be
-   * declared there. Returns `false`, and changes nothing, when `scope` has
-   * no view of that name (`ce.undeclare()` refuses a view).
+   * the current lexical scope), with the view of its type or its protocol.
+   * The definition is left as it is, in the scope that owns it; the name is
+   * then unbound in `scope`, and can be declared there. Returns `false`, and
+   * changes nothing, when `scope` has no view of that name
+   * (`ce.undeclare()` refuses a view).
    *
    * An expression boxed before the call can keep the definition it was
    * bound to: box the expression again to read the scope as it is now.

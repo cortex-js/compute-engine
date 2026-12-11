@@ -321,7 +321,11 @@ import {
   createTypeResolver,
   withProgramTypeNames,
 } from './engine-type-resolver.js';
-import { recordsOfNameIn, type TypeNamesContext } from './scoped-registry.js';
+import {
+  recordsOfNameIn,
+  recordViewsRollbackPoint,
+  type TypeNamesContext,
+} from './scoped-registry.js';
 import {
   noteEdgesWrite,
   protocolEdges,
@@ -862,6 +866,8 @@ export class ComputeEngine implements IComputeEngine {
         head: registry[r.name] === r,
       };
     });
+    // The record views (an imported type) go back too.
+    const restoreViews = recordViewsRollbackPoint(registry);
     return () => {
       // Track whether the restore actually changed anything: the rollback
       // runs on EVERY static pre-pass (i.e. every `executeEpsil` call), and
@@ -870,7 +876,7 @@ export class ComputeEngine implements IComputeEngine {
       // mutation-keyed cache on every run — the exact anti-pattern the
       // conditional `_assumptionsDirty` bump in `engine-scope.ts` exists to
       // avoid (Tycho item 38).
-      let changed = false;
+      let changed = restoreViews();
       for (const k of Object.keys(registry))
         if (!names.has(k)) {
           delete registry[k];
@@ -1021,8 +1027,10 @@ export class ComputeEngine implements IComputeEngine {
         head: registry[r.name] === r,
       };
     });
+    // The record views (an imported protocol) go back too.
+    const restoreViews = recordViewsRollbackPoint(registry);
     return () => {
-      let changed = false;
+      let changed = restoreViews();
       for (const k of Object.keys(registry))
         if (!names.has(k)) {
           delete registry[k];

@@ -631,6 +631,410 @@ export double as twice`,
   });
 });
 
+describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
+  // The example of `docs/plans/2026-12-10-ce2178-2-epsil-module-types.md`,
+  // section 1. `unitSquare()` declares no result type: a protocol is not a
+  // type (`protocol-in-type-position`).
+  const SHAPES = [
+    'export type Point = tuple<x: real, y: real>',
+    'export protocol Shape {',
+    '  function area(self) -> real',
+    '}',
+    'type Square = tuple<side: real>',
+    'type Square is Shape {',
+    '  function area(self: Square) -> real { self.side^2 }',
+    '}',
+    'export function unitSquare() { Square(1) }',
+    'export area',
+  ].join('\n');
+
+  test('an imported type, its constructor, a protocol and its member', () => {
+    const { problems, value, diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import Point, Shape, area, unitSquare',
+        'const p = Point(3, 4)',
+        'function norm(q: Point) -> real { sqrt(q.x^2 + q.y^2) }',
+        'type Circle = tuple<r: real>',
+        'type Circle is Shape {',
+        '  function area(self: Circle) -> real { pi * self.r^2 }',
+        '}',
+        '[norm(p), area(unitSquare()), area(Circle(1)), Circle(2).area(), Shape.area(Circle(1)), Circle(1) is Shape]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe('[5,1,pi,4pi,pi,"True"]');
+  });
+
+  test('an imported member dispatches with no import of its protocol', () => {
+    const { problems, value } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      'from "./shapes.epsil" import area, unitSquare\narea(unitSquare())'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('1');
+  });
+
+  test('a private type of a module is named in a diagnostic', () => {
+    const { diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import Point, unitSquare',
+        'function norm(q: Point) -> real { q.x }',
+        'norm(unitSquare())',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual(['Expected `Point`, got `Square`']);
+  });
+
+  test('a type and a protocol imported under other names', () => {
+    const { problems, value, diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import Point as P, Shape as Figure, area',
+        'function first(q: P) -> real { q.x }',
+        'type Disk = tuple<r: real>',
+        'type Disk is Figure {',
+        '  function area(self: Disk) -> real { self.r }',
+        '}',
+        '[first(P(3, 4)), area(Disk(5)), Disk(1) is Figure, P(1, 2) is P]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe('[3,5,"True","True"]');
+  });
+
+  test('a module uses an imported type, and conforms its own type to an imported protocol', () => {
+    const files = {
+      '/shapes.epsil': SHAPES,
+      '/more.epsil': [
+        'from "./shapes.epsil" import Point, Shape',
+        'export function origin() -> Point { Point(0, 0) }',
+        'export function px(q: Point) -> real { q.x }',
+        'type Tri = tuple<b: real, h: real>',
+        'type Tri is Shape {',
+        '  function area(self: Tri) -> real { self.b * self.h / 2 }',
+        '}',
+        'export Tri',
+      ].join('\n'),
+    };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./more.epsil" import origin, px, Tri',
+        'from "./shapes.epsil" import area, Point',
+        '[px(origin()), area(Tri(2, 3)), origin() is Point]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[0,3,"True"]');
+  });
+
+  test('SR4: a conformance of an imported type to an imported protocol is refused', () => {
+    const { diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import Point, Shape',
+        'type Point is Shape {',
+        '  function area(self: Point) -> real { 0 }',
+        '}',
+        '1',
+      ].join('\n')
+    );
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics![0]).toMatch(/^Protocol conformance not owned/);
+  });
+
+  test('a declaration of an imported name conflicts', () => {
+    const { value } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      'from "./shapes.epsil" import Point\ntype Point = tuple<a: real>\n1'
+    );
+    expect(value).toBe('Error(ErrorCode("import-conflict", "Point"))');
+  });
+
+  test('two modules export one name: one local name conflicts, two aliases are two types', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real>\nexport function mk() { Point(1) }',
+      '/b.epsil': 'export type Point = tuple<y: real>',
+    };
+    expect(
+      runProgram(
+        files,
+        'from "./a.epsil" import Point\nfrom "./b.epsil" import Point\n1'
+      ).value
+    ).toBe('Error(ErrorCode("import-conflict", "Point"))');
+    const { problems, value, diagnostics } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import Point as A, mk',
+        'from "./b.epsil" import Point as B',
+        'function f(q: B) -> real { q.y }',
+        '[A(1).x, f(B(7)), A(1) is B, mk() is A, B(2) is B]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe('[1,7,"False","True","True"]');
+  });
+
+  test('a sum type exports its variants only when they are listed', () => {
+    const files = {
+      '/fig.epsil': [
+        'export type Fig = Circle(r: real) | Rect(w: real, h: real)',
+        'export Circle',
+        'export function make() { Rect(2, 3) }',
+      ].join('\n'),
+    };
+    expect(
+      runProgram(files, 'from "./fig.epsil" import Rect\n1').problems.map(
+        (p) => p.code
+      )
+    ).toEqual(['import-not-exported']);
+    const { problems, value, diagnostics } = runProgram(
+      files,
+      [
+        'from "./fig.epsil" import Fig, Circle, make',
+        'function g(f: Fig) -> real { match f { Circle(r) => r; _ => 0 } }',
+        '[g(Circle(2)), g(make()), make() is Fig]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe('[2,0,"True"]');
+  });
+
+  test('the reach of an imported member serves that member only', () => {
+    const files = {
+      '/shapes.epsil': [
+        'export protocol Shape {',
+        '  function area(self) -> real',
+        '  readonly side: real',
+        '}',
+        'type Square = tuple<s: real>',
+        'type Square is Shape {',
+        '  function area(self: Square) -> real { self.s^2 }',
+        '  get side(self) -> real { self.s }',
+        '}',
+        'export function sq() { Square(3) }',
+        'export area',
+      ].join('\n'),
+    };
+    const { problems, value } = runProgram(
+      files,
+      'from "./shapes.epsil" import area, sq\n[area(sq()), sq().area()]'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[9,9]');
+    // The property `side` of `Shape` is not reached through `area`.
+    expect(
+      runProgram(files, 'from "./shapes.epsil" import area, sq\nsq().side')
+        .value
+    ).not.toBe('3');
+  });
+
+  test('an imported protocol dispatches the members of its private ancestors', () => {
+    const files = {
+      '/shapes.epsil': [
+        'protocol Base { function area(self) -> real }',
+        'export protocol Derived extends Base { function side(self) -> real }',
+        'type Sq = tuple<s: real>',
+        'type Sq is Derived {',
+        '  function area(self: Sq) -> real { self.s^2 }',
+        '  function side(self: Sq) -> real { self.s }',
+        '}',
+        'export function make() { Sq(3) }',
+      ].join('\n'),
+    };
+    const { problems, value } = runProgram(
+      files,
+      'from "./shapes.epsil" import Derived, make\n[make().area(), make().side()]'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[9,3]');
+    // The name of the ancestor is not imported.
+    expect(
+      runProgram(
+        files,
+        'from "./shapes.epsil" import Derived, make\nmake() is Base'
+      ).value
+    ).toMatch(/unknown-protocol/);
+    // A qualified call that the program writes names a protocol it sees.
+    expect(
+      runProgram(
+        files,
+        'from "./shapes.epsil" import Derived, make\nmake().(Base.area)()'
+      ).value
+    ).toMatch(/protocol-unknown/);
+  });
+
+  test('two protocols of one name from two modules: each value dispatches to its own', () => {
+    const module = (member: string, factor: number) =>
+      [
+        `export protocol P { function ${member}(self) -> real }`,
+        'type T = tuple<s: real>',
+        `type T is P { function ${member}(self: T) -> real { ${factor} * self.s } }`,
+        'export function mk() { T(1) }',
+      ].join('\n');
+    // Members of different names, then the same member in both modules.
+    for (const [a, b, expected] of [
+      ['area', 'perimeter', '[2,3]'],
+      ['area', 'area', '[2,3]'],
+    ] as const) {
+      const files = { '/a.epsil': module(a, 2), '/b.epsil': module(b, 3) };
+      const { problems, value } = runProgram(
+        files,
+        [
+          'from "./a.epsil" import P as PA, mk as ma',
+          'from "./b.epsil" import P as PB, mk as mb',
+          `[ma().${a}(), mb().${b}()]`,
+        ].join('\n')
+      );
+      expect(problems).toEqual([]);
+      expect(value).toBe(expected);
+    }
+  });
+
+  test('a protocol imported under its name and one of the same name under an alias: each value dispatches to its own', () => {
+    const module = (factor: number) =>
+      [
+        'export protocol P { function area(self) -> real }',
+        'type T = tuple<s: real>',
+        `type T is P { function area(self: T) -> real { ${factor} * self.s } }`,
+        'export function mk() { T(1) }',
+      ].join('\n');
+    const files = { '/a.epsil': module(2), '/b.epsil': module(3) };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import P as PA, mk as ma',
+        'from "./b.epsil" import P, mk as mb',
+        '[ma().area(), mb().area()]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[2,3]');
+  });
+
+  test('a qualified read names a protocol that the program imports, not one that a member reaches', () => {
+    const files = {
+      '/shapes.epsil': [
+        'export protocol Shape {',
+        '  function area(self) -> real',
+        '  readonly side: real',
+        '}',
+        'type Sq = tuple<s: real>',
+        'type Sq is Shape {',
+        '  function area(self: Sq) -> real { self.s^2 }',
+        '  get side(self) -> real { self.s }',
+        '}',
+        'export function sq() { Sq(3) }',
+        'export area',
+      ].join('\n'),
+    };
+    const head = 'from "./shapes.epsil" import area, sq\n';
+    expect(runProgram(files, `${head}sq().area()`).value).toBe('9');
+    expect(runProgram(files, `${head}sq().(Shape.side)`).value).toMatch(
+      /protocol-unknown/
+    );
+  });
+
+  test('a member of a protocol imported under another name: result and named arguments', () => {
+    const files = {
+      '/shapes.epsil': [
+        'export protocol Shape {',
+        '  function area(self) -> real',
+        '  function scale(self, by: real) -> real',
+        '}',
+        'type Sq = tuple<s: real>',
+        'type Sq is Shape {',
+        '  function area(self: Sq) -> real { self.s^2 }',
+        '  function scale(self: Sq, by: real) -> real { by * self.s }',
+        '}',
+        'export function mk() { Sq(3) }',
+      ].join('\n'),
+    };
+    const { problems, value } = runProgram(
+      files,
+      'from "./shapes.epsil" import Shape as Figure, mk\n[mk().area(), mk().scale(by: 2)]'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[9,6]');
+  });
+
+  test('a conformance that an imported protocol holds serves the members of its ancestors', () => {
+    const files = {
+      '/shapes.epsil': [
+        'protocol Base { function area(self) -> real }',
+        'export protocol Derived extends Base { function side(self) -> real }',
+        'type real is Derived {',
+        '  function area(self: real) -> real { 2 * self }',
+        '  function side(self: real) -> real { self }',
+        '}',
+      ].join('\n'),
+    };
+    for (const item of ['Derived', 'Derived as D']) {
+      ce = new ComputeEngine();
+      const { problems, value } = runProgram(
+        files,
+        `from "./shapes.epsil" import ${item}\nconst x = 2.5\n[x.area(), x.side()]`
+      );
+      expect(problems).toEqual([]);
+      expect(value).toBe('[5,2.5]');
+    }
+  });
+
+  test('a re-exported member keeps its reach', () => {
+    // `/b.epsil` does not see `Shape`: the importer of its `area` reaches
+    // the protocol through the reach of the import of `/b.epsil`.
+    const files = {
+      '/shapes.epsil': SHAPES,
+      '/b.epsil': 'from "./shapes.epsil" import area\nexport area',
+    };
+    const { problems, value } = runProgram(
+      files,
+      'from "./b.epsil" import area\nfrom "./shapes.epsil" import unitSquare\narea(unitSquare())'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('1');
+  });
+
+  test('a module with `import all` names an imported type in a signature', () => {
+    const files = {
+      '/shapes.epsil': SHAPES,
+      '/b.epsil':
+        'from "./shapes.epsil" import all\nexport function px(p: Point) -> real { p.x }',
+    };
+    const { problems, value } = runProgram(
+      files,
+      'from "./b.epsil" import px\nfrom "./shapes.epsil" import Point\npx(Point(5, 6))'
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('5');
+  });
+
+  test('a module that fails takes back its records and its imports of types', () => {
+    const files = {
+      '/shapes.epsil': SHAPES,
+      '/bad.epsil': [
+        'from "./shapes.epsil" import Point as Pt, Shape as Fig',
+        'export type Gone = tuple<p: Pt>',
+        'const k = "a" + 1',
+        'export k',
+      ].join('\n'),
+    };
+    const { problems } = runProgram(files, 'from "./bad.epsil" import k\nk');
+    expect(problems.map((p) => p.code)).toEqual(['module-failed']);
+    expect(ce._typeRegistry['Gone']).toBeUndefined();
+    expect(ce._typeResolver.names).not.toContain('Pt');
+    expect(Object.keys(ce._typeRegistry)).toContain('Point');
+    expect(ce._typeResolver.names).not.toContain('Fig');
+  });
+});
+
 describe('prepareAsync()', () => {
   test('reads the sources with readAsync()', async () => {
     const files: Record<string, string> = {

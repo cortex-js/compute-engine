@@ -11,6 +11,26 @@ import { defIsCallableShaped, isValueDef } from './boxed-expression/utils.js';
 import { lookup } from './function-utils.js';
 import { scratchRootOf } from './scratch-scopes.js';
 import { noteBorrowedBinding } from './engine-inspectable-scope.js';
+import {
+  bindDispatchReach,
+  bindRecordView,
+  dispatchReachOf,
+  recordOfScope,
+  recordReachedFrom,
+  recordViewOf,
+  resolveVisibleRecord,
+  rootScope,
+  unbindRecordView,
+  type ScopedRecord,
+} from './scoped-registry.js';
+import {
+  indexedProtocolsWithFunction,
+  noteProtocolRegistryWrite,
+} from './protocol-member-index.js';
+import {
+  isOperatorDef,
+  protocolDispatcherMarks,
+} from './boxed-expression/definition-guards.js';
 
 /**
  * The views of each scope: the names that `bindImport()` bound in the scope,
@@ -26,6 +46,14 @@ const VIEWS = new WeakMap<Scope, Map<string, BoxedDefinition>>();
 /** False until the first view is bound: the checks below cost nothing in a
  * session with no import. */
 let anyView = false;
+
+/** The names of each scope that an import binds to the record of a type or
+ * of a protocol and to no definition (a protocol, a type with no
+ * constructor): {@link settleImportViews} ends them when a later program
+ * declares the name as a value. An entry outlives its views until a
+ * settlement finds none, so a rollback point that puts a view back
+ * (`recordViewsRollbackPoint()`) finds its entry. */
+const RECORD_IMPORTS = new WeakMap<Scope, Set<string>>();
 
 /** True when `name` is a view of `scope`: `scope` still holds the
  * definition that `bindImport()` bound to the name. */
@@ -83,6 +111,121 @@ export function assertNoOwnImportView(name: string, scope: Scope): void {
   if (anyView && isImportView(scope, name)) throw new ReadOnlyImportError(name);
 }
 
+/** The record of `name` in `table` that `scope` holds: a record that the
+ * scope declared, or a record view of the scope (an import that a module
+ * exports again). */
+function scopeRecord<R extends ScopedRecord>(
+  table: Readonly<Record<string, R>>,
+  scope: Scope,
+  name: string
+): R | undefined {
+  return recordOfScope(table[name], scope) ?? recordViewOf(table, scope, name);
+}
+
+/** Whether `scope` holds `name` in some namespace that an import can
+ * read: a binding, or the record of a type or of a protocol that the scope
+ * declared or imported. */
+export function holdsImportableName(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): boolean {
+  return scope.bindings.has(name) || holdsRecord(ce, scope, name);
+}
+
+/** Whether `scope` holds the record of a type or of a protocol `name`, that
+ * it declared or imported. */
+export function holdsRecord(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): boolean {
+  return (
+    scopeRecord(ce._typeRegistry, scope, name) !== undefined ||
+    scopeRecord(ce._protocolRegistry, scope, name) !== undefined
+  );
+}
+
+/**
+ * Bind or remove the record view `name` of `scope` in `table`, to `record`
+ * (`undefined` removes it). Returns whether the view changed.
+ */
+function setRecordView<R extends ScopedRecord>(
+  table: Readonly<Record<string, R>>,
+  scope: Scope,
+  name: string,
+  record: R | undefined
+): boolean {
+  if (record === undefined) return unbindRecordView(table, scope, name);
+  if (recordViewOf(table, scope, name) === record) return false;
+  bindRecordView(table, scope, name, record, ancestorRecords(record));
+  return true;
+}
+
+/**
+ * The ancestors of a protocol record: its parents (the records that their
+ * names resolved to when it was declared, `_parents`, `engine-protocols.ts`),
+ * their parents, and so on. Empty for the record of a type. An importer of
+ * a protocol dispatches the members that it inherits, through these
+ * records, and does not see their names.
+ */
+function ancestorRecords(record: ScopedRecord): ScopedRecord[] {
+  const out: ScopedRecord[] = [];
+  const visit = (r: ScopedRecord) => {
+    for (const p of (r as { _parents?: readonly ScopedRecord[] })._parents ??
+      []) {
+      if (out.includes(p)) continue;
+      out.push(p);
+      visit(p);
+    }
+  };
+  visit(record);
+  return out;
+}
+
+/** Tell the caches of `ce` that the record views of a scope changed: the
+ * records that a type or a protocol name reads there are others. */
+function noteRecordViewsChanged(ce: IComputeEngine, protocols: boolean): void {
+  if (protocols) {
+    noteProtocolRegistryWrite(ce._protocolRegistry);
+    ce._noteConformanceRegistryChange();
+  }
+  ce._noteStateEvent({ kind: 'config' });
+}
+
+/**
+ * The member that the dispatcher `def` serves, and the protocols that it
+ * dispatches through in `scope`: those that `scope` sees, by name or by a
+ * reach of its own (a re-export). The member is the name of the
+ * dispatcher, not the name of the binding (`import area as measure`).
+ * `undefined` when `def` is not a dispatcher.
+ */
+function dispatchedProtocols(
+  ce: IComputeEngine,
+  def: BoxedDefinition | undefined,
+  scope: Scope
+): { member: string; records: readonly ScopedRecord[] } | undefined {
+  if (
+    def === undefined ||
+    !isOperatorDef(def) ||
+    !protocolDispatcherMarks(def.operator).dispatcher
+  )
+    return undefined;
+  // The definition holds the name it was installed under
+  // (`_BoxedOperatorDefinition.name`).
+  const member = (def.operator as unknown as { name: string }).name;
+  const registry = ce._protocolRegistry;
+  const root = rootScope(ce);
+  return {
+    member,
+    records: indexedProtocolsWithFunction(registry, member).filter(
+      (r) =>
+        resolveVisibleRecord(registry, r.name, scope, root) === r ||
+        recordReachedFrom(registry, r, scope, root, member)
+    ),
+  };
+}
+
 /** See `IComputeEngine.bindImport()`. */
 export function bindImport(
   ce: IComputeEngine,
@@ -94,16 +237,68 @@ export function bindImport(
   const sourceName = source.name ?? name;
   const def: BoxedDefinition | undefined =
     source.scope.bindings.get(sourceName);
-  if (def === undefined)
+  // Every namespace of the name (E1): the definition, and the record of a
+  // type or of a protocol. A type and its constructor are one item.
+  const type = scopeRecord(ce._typeRegistry, source.scope, sourceName);
+  const protocol = scopeRecord(ce._protocolRegistry, source.scope, sourceName);
+  if (def === undefined && type === undefined && protocol === undefined)
     throw new Error(
       `Cannot import \`${sourceName}\`: the source scope has no binding of that name`
     );
   const replaced = scope.bindings.get(name);
-  if (replaced !== undefined && !isImportView(scope, name))
+  if (
+    (replaced !== undefined && !isImportView(scope, name)) ||
+    recordOfScope(ce._typeRegistry[name], scope) !== undefined ||
+    recordOfScope(ce._protocolRegistry[name], scope) !== undefined
+  )
     throw new Error(
       `Cannot import \`${name}\`: the scope already declares that name`
     );
+  // A view of a definition that an earlier import bound goes, before the
+  // views of the records are bound (its removal takes them too).
+  if (def === undefined && replaced !== undefined)
+    unbindValueView(ce, scope, name);
+  const typeChanged = setRecordView(ce._typeRegistry, scope, name, type);
+  const protocolChanged = setRecordView(
+    ce._protocolRegistry,
+    scope,
+    name,
+    protocol
+  );
+  // The member of a protocol (its dispatcher) dispatches through the
+  // protocols that declare it in the source scope, also where `scope` does
+  // not see them by name.
+  const dispatched = dispatchedProtocols(ce, def, source.scope);
+  const reachChanged = bindDispatchReach(
+    ce._protocolRegistry,
+    scope,
+    name,
+    dispatched?.member ?? name,
+    dispatched?.records ?? []
+  );
+  if (typeChanged || protocolChanged || reachChanged)
+    noteRecordViewsChanged(ce, protocolChanged || reachChanged);
+  if (def === undefined) {
+    if (type !== undefined || protocol !== undefined) {
+      let names = RECORD_IMPORTS.get(scope);
+      if (names === undefined) RECORD_IMPORTS.set(scope, (names = new Set()));
+      names.add(name);
+    }
+    return;
+  }
   if (replaced === def) return;
+  bindValueView(ce, scope, name, def, replaced);
+}
+
+/** Bind `name` in `scope` to `def`, a definition of another scope, as a
+ * view, in place of `replaced`. */
+function bindValueView(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string,
+  def: BoxedDefinition,
+  replaced: BoxedDefinition | undefined
+): void {
   const shadowsCallable = defIsCallableShaped(lookup(name, scope));
   beforeScopeWrite(ce, scope, name);
   scope.bindings.set(name, def);
@@ -155,6 +350,9 @@ export function removeImportView(
   if (!keepRecord) {
     VIEWS.get(scope)?.delete(name);
     noteBorrowedBinding(scope, name, false);
+    // One name, every namespace (E1): the views of its type and of its
+    // protocol go too.
+    unbindRecordViews(ce, scope, name);
   }
   if (isValueDef(def)) uncountRemovedHolder(ce, scope, def.value);
   noteScopeDeclaration(scope);
@@ -168,6 +366,34 @@ export function unbindImport(
   scope?: Scope
 ): boolean {
   scope ??= ce.context.lexicalScope;
+  // The views of a type and of a protocol go with the view of the value.
+  const records = unbindRecordViews(ce, scope, name);
+  return unbindValueView(ce, scope, name) || records;
+}
+
+/** Remove the views of the type and of the protocol `name` of `scope`, and
+ * the reach of its member. Returns whether one was removed. */
+function unbindRecordViews(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): boolean {
+  const typeChanged = unbindRecordView(ce._typeRegistry, scope, name);
+  const protocolView = unbindRecordView(ce._protocolRegistry, scope, name);
+  const reach = bindDispatchReach(ce._protocolRegistry, scope, name, name, []);
+  const protocolChanged = protocolView || reach;
+  if (typeChanged || protocolChanged)
+    noteRecordViewsChanged(ce, protocolChanged);
+  return typeChanged || protocolChanged;
+}
+
+/** Remove the view `name` of a definition in `scope`, with the events of
+ * the removal of a binding. */
+function unbindValueView(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): boolean {
   const def = scope.bindings.get(name);
   if (def === undefined || !removeImportView(ce, scope, name)) return false;
   // The name resolves to another binding, or to none, from `scope` now:
@@ -192,15 +418,97 @@ export function unbindImport(
  * (`removeImportView(…, true)`) and succeeded, or another route removed it.
  * The record and the borrowed mark go, so the scope owns the definition it
  * holds now, and `dispose()` releases it. A view put back by the rollback
- * of a failed declaration holds the recorded definition, and stays. Called
- * after each run of a `Program` (`library/control-structures.ts`).
+ * of a failed declaration holds the recorded definition, and stays. The
+ * views of the type and of the protocol of an ended view go with it (E1).
+ * An import of a type or of a protocol with no definition ends when the
+ * scope now declares the name as a value: a declaration that failed
+ * declared nothing, and the import stays. Called after each run of a
+ * `Program` (`library/control-structures.ts`).
  */
-export function settleImportViews(scope: Scope): void {
+export function settleImportViews(ce: IComputeEngine, scope: Scope): void {
   const views = VIEWS.get(scope);
-  if (views === undefined) return;
-  for (const [name, def] of views) {
-    if (scope.bindings.get(name) === def) continue;
-    views.delete(name);
-    noteBorrowedBinding(scope, name, false);
+  if (views !== undefined)
+    for (const [name, def] of views) {
+      if (scope.bindings.get(name) === def) continue;
+      views.delete(name);
+      noteBorrowedBinding(scope, name, false);
+      unbindRecordViews(ce, scope, name);
+    }
+  const records = RECORD_IMPORTS.get(scope);
+  if (records === undefined) return;
+  for (const name of records) {
+    if (
+      recordViewOf(ce._typeRegistry, scope, name) === undefined &&
+      recordViewOf(ce._protocolRegistry, scope, name) === undefined
+    ) {
+      records.delete(name);
+      continue;
+    }
+    if (scope.bindings.has(name) && !isImportView(scope, name)) {
+      records.delete(name);
+      unbindRecordViews(ce, scope, name);
+    }
+  }
+}
+
+/**
+ * Remove the import `name` of `scope` when it holds the record of a type or
+ * of a protocol: a declaration of the name in `scope` replaces it, with the
+ * view of its constructor, as a declaration of a later program replaces the
+ * view of a value (`canonicalSequence()`).
+ */
+export function unbindReplacedImport(
+  ce: IComputeEngine,
+  name: string,
+  scope: Scope
+): (() => void) | undefined {
+  const types = ce._typeRegistry;
+  const protocols = ce._protocolRegistry;
+  const type = recordViewOf(types, scope, name);
+  const protocol = recordViewOf(protocols, scope, name);
+  if (type === undefined && protocol === undefined) return undefined;
+  const reach = dispatchReachOf(protocols, scope, name);
+  const def = isImportView(scope, name) ? scope.bindings.get(name) : undefined;
+  unbindImport(ce, name, scope);
+  // The import as it was, for a declaration that fails.
+  return () => {
+    if (type !== undefined) bindRecordView(types, scope, name, type);
+    if (protocol !== undefined)
+      bindRecordView(
+        protocols,
+        scope,
+        name,
+        protocol,
+        ancestorRecords(protocol)
+      );
+    if (reach !== undefined)
+      bindDispatchReach(protocols, scope, name, reach.member, reach.records);
+    noteRecordViewsChanged(ce, protocol !== undefined || reach !== undefined);
+    if (def !== undefined && !scope.bindings.has(name))
+      bindValueView(ce, scope, name, def, undefined);
+  };
+}
+
+/**
+ * Run `declare`, a declaration of the type or the protocol `name` in the
+ * scope that declares now, in place of an import of `name` that an earlier
+ * program left there ({@link unbindReplacedImport}). A declaration that
+ * throws puts the import back. In the static pre-pass, the import stays.
+ */
+export function replacingImport(
+  ce: IComputeEngine,
+  name: string,
+  scope: Scope,
+  declare: () => void
+): void {
+  const restore =
+    ce._staticTypeCheckDepth > 0
+      ? undefined
+      : unbindReplacedImport(ce, name, scope);
+  try {
+    declare();
+  } catch (e) {
+    restore?.();
+    throw e;
   }
 }

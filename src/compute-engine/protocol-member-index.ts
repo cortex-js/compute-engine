@@ -1,6 +1,9 @@
 import type { ProtocolRecord } from './types-engine.js';
 import {
   lookupRecord,
+  recordKey,
+  recordOfKey,
+  recordReachedFrom,
   recordScope,
   recordsOfName,
   rootScope,
@@ -102,6 +105,60 @@ export function indexedProtocolsWithProperty(
 const SEEN_EVERYWHERE = new WeakMap<readonly ProtocolRecord[], boolean>();
 
 /**
+ * The protocol of a qualified form (`ProtocolMember`, `ProtocolProperty`)
+ * that the engine writes for `record`, as a method call lowers to one
+ * (`library/collections.ts`): its name when the name reads `record` in the
+ * current scope, else an identity key with `#` (`P#2`, or `P#1` for the
+ * first record of a name), which no source spells. A protocol of another
+ * module of the same name, or a protocol that the scope reaches without
+ * its name (an ancestor of an imported protocol, an alias), is then never
+ * read in its place.
+ */
+export function qualifiedProtocolKey(
+  ce: ScopeHost & {
+    readonly _protocolRegistry: Readonly<Record<string, object>>;
+  },
+  record: ProtocolRecord
+): string {
+  const table = ce._protocolRegistry as Readonly<
+    Record<string, ProtocolRecord>
+  >;
+  if (lookupRecord(table, record.name, ce) === record) return record.name;
+  const key = recordKey(record);
+  return key.includes('#') ? key : `${key}#1`;
+}
+
+/**
+ * The record of the protocol that a qualified form names with `key`, for
+ * its member or property `member`. A name (as a source writes it) is the
+ * record that the name reads in the current scope, and nothing else. An
+ * identity key ({@link qualifiedProtocolKey}) is that record, when the
+ * current scope reaches it for `member`: by its name, by an import of it
+ * under another name, as an ancestor of an imported protocol, or by the
+ * import of the member.
+ */
+export function qualifiedProtocolRecord(
+  ce: ScopeHost & {
+    readonly _protocolRegistry: Readonly<Record<string, object>>;
+  },
+  key: string,
+  member: string
+): ProtocolRecord | undefined {
+  const table = ce._protocolRegistry as Readonly<
+    Record<string, ProtocolRecord>
+  >;
+  if (!key.includes('#')) return lookupRecord(table, key, ce);
+  const record = recordOfKey(table, key);
+  if (record === undefined) return undefined;
+  if (lookupRecord(table, record.name, ce) === record) return record;
+  const stack = ce._evalContextStack;
+  const reading = stack?.[stack.length - 1]?.lexicalScope;
+  return recordReachedFrom(table, record, reading, rootScope(ce), member)
+    ? record
+    : undefined;
+}
+
+/**
  * The records of `records`, a list of the member index, that code in the
  * current scope sees (`docs/plans/2026-11-30-scoped-types-and-protocols.md`,
  * section 4.2): a protocol declared in a scope is seen in that scope and its
@@ -117,7 +174,10 @@ export function visibleRecords(
   ce: ScopeHost & {
     readonly _protocolRegistry: Readonly<Record<string, object>>;
   },
-  records: readonly ProtocolRecord[]
+  records: readonly ProtocolRecord[],
+  /** The member or the property that the records declare: a protocol that
+   * an imported member reaches serves that member only. */
+  member?: string
 ): readonly ProtocolRecord[] {
   if (records.length === 0) return records;
   let everywhere = SEEN_EVERYWHERE.get(records);
@@ -132,12 +192,22 @@ export function visibleRecords(
     SEEN_EVERYWHERE.set(records, everywhere);
   }
   if (everywhere) return records;
+  // A protocol that the scope sees under another name (a record view), or
+  // that an imported `member` reaches (`bindDispatchReach()`), is seen too.
+  const stack = ce._evalContextStack;
   const seen = (r: ProtocolRecord) =>
     lookupRecord(
       ce._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
       r.name,
       ce
-    ) === r;
+    ) === r ||
+    recordReachedFrom(
+      ce._protocolRegistry,
+      r,
+      stack?.[stack.length - 1]?.lexicalScope,
+      rootScope(ce),
+      member
+    );
   return records.every(seen) ? records : records.filter(seen);
 }
 

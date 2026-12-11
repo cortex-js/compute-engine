@@ -15,8 +15,9 @@ import {
   recordOfKey,
   recordScope,
   recordsOfName,
-  resolveScopedRecord,
+  resolveVisibleRecord,
   rootScope,
+  visibleNames,
   type ResolvedNames,
   type ScopedRecord,
   type ScopeLike,
@@ -206,21 +207,22 @@ export function declarationScope(
 }
 
 /** The record of the type `name` that code in `reading` sees
- * (section 3.1, steps 1 to 3). */
+ * (section 3.1, steps 1 to 3), a record view included. */
 export function resolveTypeRecord(
   host: TypeResolverHost,
   name: string,
   reading: ScopeLike | undefined = currentScope(host)
 ): TypeReference | undefined {
-  return resolveScopedRecord(
-    host._typeRegistry[name],
+  return resolveVisibleRecord(
+    host._typeRegistry,
+    name,
     reading,
     rootScope(host)
   );
 }
 
 /** The record of the protocol `name` that code in `reading` sees
- * (section 3.1, steps 1 to 3). */
+ * (section 3.1, steps 1 to 3), a record view included. */
 export function resolveProtocolRecord<
   R extends NonNullable<TypeResolverHost['_protocolRegistry']>[string],
 >(
@@ -228,11 +230,9 @@ export function resolveProtocolRecord<
   name: string,
   reading: ScopeLike | undefined = currentScope(host)
 ): R | undefined {
-  return resolveScopedRecord(
-    host._protocolRegistry?.[name],
-    reading,
-    rootScope(host)
-  );
+  const registry = host._protocolRegistry;
+  if (registry === undefined) return undefined;
+  return resolveVisibleRecord(registry, name, reading, rootScope(host));
 }
 
 export function createTypeResolver(host: TypeResolverHost): TypeResolver {
@@ -348,8 +348,9 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
   };
 
   return {
+    // The record views too (an imported type, `bindRecordView()`).
     get names() {
-      return Object.keys(host._typeRegistry);
+      return visibleNames(host._typeRegistry);
     },
 
     resolve(name: string) {

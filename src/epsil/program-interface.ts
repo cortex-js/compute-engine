@@ -40,6 +40,11 @@ export type ProgramExport = {
   local: string;
   /** The name that importers use: the name after `as`, or `local`. */
   name: string;
+  /** What the program declares under `local` at its top level: a `type`
+   * (with its constructor, when it has one; a variant of a sum type is a
+   * type), a `protocol`, or else a `value` (a constant, a function, or a
+   * name that the program imports, whatever it names in its source). */
+  kind: 'value' | 'type' | 'protocol';
   /** The source range of the item: `local` or `local as name` in an export
    * list, the name of the declaration in the prefix form (`export const
    * k = 5`). */
@@ -64,7 +69,7 @@ export type ProgramInterface = {
  * ```ts
  * programInterface('import gain as g\nexport const k = 2 * g');
  * // ➔ imports: [{ name: 'gain', local: 'g', range: [7, 16] }]
- * //   exports: [{ local: 'k', name: 'k', range: [30, 31] }]
+ * //   exports: [{ local: 'k', name: 'k', kind: 'value', range: [30, 31] }]
  * ```
  *
  * A statement that is not a direct statement of the program (an `import` in
@@ -107,6 +112,7 @@ export function programInterfaceOf(
   const imports: ProgramImport[] = [];
   const exports: ProgramExport[] = [];
   const statements = operator(program) === 'Program' ? operands(program) : [];
+  const kinds = declaredKinds(statements);
   for (const statement of statements) {
     const head = operator(statement);
     if (head === 'Import') {
@@ -139,12 +145,39 @@ export function programInterfaceOf(
         exports.push({
           local: names[0],
           name: names[1],
+          kind: kinds.get(names[0]) ?? 'value',
           range: rangeOf(item, statement),
         });
       }
     }
   }
   return { imports, exports, diagnostics };
+}
+
+/** The names of the types and the protocols that the top-level
+ * `statements` declare: a `type`, a sum type and each of its variants, a
+ * `protocol`. */
+function declaredKinds(
+  statements: readonly MathJsonExpression[]
+): Map<string, 'type' | 'protocol'> {
+  const kinds = new Map<string, 'type' | 'protocol'>();
+  for (const statement of statements) {
+    const head = operator(statement);
+    const name = symbol(operand(statement, 1));
+    if (name === null) continue;
+    if (head === 'DeclareProtocol') kinds.set(name, 'protocol');
+    else if (head === 'DeclareType') kinds.set(name, 'type');
+    else if (head === 'DeclareSumType') {
+      kinds.set(name, 'type');
+      // `["DeclareSumType", name, ["Tuple", "variant", "payload"], …]`
+      for (const variant of operands(statement).slice(1)) {
+        const v = operand(variant, 1);
+        if (v !== null && typeof v === 'object' && 'str' in v)
+          kinds.set(v.str, 'type');
+      }
+    }
+  }
+  return kinds;
 }
 
 /** Whether `item` is the item of `import "…" as x`:

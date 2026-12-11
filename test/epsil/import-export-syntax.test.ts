@@ -347,16 +347,6 @@ describe('IMPORT and EXPORT: diagnostics', () => {
     ['empty parentheses', 'import ()', [['empty-import-list', [0, 9]]]],
     ['an empty export list', 'export', [['empty-export-list', [0, 6]]]],
     [
-      'export type',
-      'export type T = integer',
-      [['unsupported-export', [0, 11]]],
-    ],
-    [
-      'export protocol',
-      'export protocol P { function f(self: Self) -> real }',
-      [['unsupported-export', [0, 15]]],
-    ],
-    [
       'from without import',
       'from "./a.epsil" export a',
       [['literal-expected', [17, 23]]],
@@ -434,11 +424,67 @@ describe('IMPORT and EXPORT: diagnostics', () => {
     ]);
   });
 
-  test('`export type` still declares the type', () => {
-    expect(plain(parseEpsil('export type T = integer')[0])).toEqual([
+  test('`export type` declares the type and exports it', () => {
+    const [program, diagnostics] = parseEpsil('export type T = integer');
+    expect(diagnostics).toEqual([]);
+    expect(plain(program)).toEqual([
       'Program',
       ['DeclareType', 'T', { str: 'integer' }],
+      ['Export', 'T'],
     ]);
+  });
+
+  test('`export protocol` declares the protocol and exports it', () => {
+    const [program, diagnostics] = parseEpsil(
+      'export protocol P { function f(self: Self) -> real }'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(plain(program)).toEqual([
+      'Program',
+      expect.arrayContaining(['DeclareProtocol', 'P']),
+      ['Export', 'P'],
+    ]);
+  });
+
+  test('the combined form exports the type after its conformance', () => {
+    const [program, diagnostics] = parseEpsil(
+      'protocol P { function f(self: Self) -> real }\nexport type T = tuple<a: real> is P'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(
+      (plain(program) as unknown[]).slice(2).map((s) => (s as unknown[])[0])
+    ).toEqual(['DeclareType', 'DeclareConformance', 'Export']);
+  });
+
+  test('an export of a conformance is reported, and the conformance is kept', () => {
+    const source =
+      'protocol P { function f(self: Self) -> real }\ntype T = tuple<a: real>\nexport type T is P { function f(self: T) -> real { self.a } }';
+    const at = source.indexOf('export');
+    expect(codes(source)).toEqual([['invalid-export', [at, at + 6]]]);
+    const [program] = parseEpsil(source);
+    expect(
+      (plain(program) as unknown[]).slice(1).map((s) => (s as unknown[])[0])
+    ).toEqual(['DeclareProtocol', 'DeclareType', 'DeclareConformance']);
+  });
+
+  test('after `import all`, a type of unknown names is a sum type', () => {
+    const [program, diagnostics] = parseEpsil(
+      'from "./utils.epsil" import all\ntype Color = Red | Blue'
+    );
+    expect(diagnostics).toEqual([]);
+    expect((plain(program) as unknown[])[2]).toEqual(
+      expect.arrayContaining(['DeclareSumType'])
+    );
+  });
+
+  test('a sum type exports its name, not its variants', () => {
+    expect(
+      (
+        plain(
+          parseEpsil('export type S = A(x: real) | B(y: real)')[0]
+        ) as unknown[]
+      )[2]
+    ).toEqual(['Export', 'S']);
   });
 });
 
@@ -654,16 +700,23 @@ describe('programInterface()', () => {
       },
     ]);
     expect(result.exports).toEqual([
-      { local: 'threshold', name: 'threshold', range: at('threshold') },
-      { local: 'scale', name: 'scale', range: at('scale') },
+      {
+        local: 'threshold',
+        name: 'threshold',
+        kind: 'value',
+        range: at('threshold'),
+      },
+      { local: 'scale', name: 'scale', kind: 'value', range: at('scale') },
       {
         local: 'scaled',
         name: 'result',
+        kind: 'value',
         range: at('scaled as result'),
       },
       {
         local: 'area',
         name: 'area',
+        kind: 'value',
         range: at('area', source.lastIndexOf('area')),
       },
     ]);
@@ -674,9 +727,29 @@ describe('programInterface()', () => {
       programInterface('import gain as g\nexport const k = 2 * g')
     ).toEqual({
       imports: [{ name: 'gain', local: 'g', range: [7, 16] }],
-      exports: [{ local: 'k', name: 'k', range: [30, 31] }],
+      exports: [{ local: 'k', name: 'k', kind: 'value', range: [30, 31] }],
       diagnostics: [],
     });
+  });
+
+  test('the kind of each export: a type, a variant, a protocol, a value', () => {
+    const source = [
+      'export type Point = tuple<x: real, y: real>',
+      'type Fig = Circle(r: real) | Rect(w: real)',
+      'export protocol Shape { function area(self) -> real }',
+      'export Fig, Circle as Round, area',
+      'export const k = 1',
+    ].join('\n');
+    const result = programInterface(source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.exports.map((e) => [e.name, e.kind])).toEqual([
+      ['Point', 'type'],
+      ['Shape', 'protocol'],
+      ['Fig', 'type'],
+      ['Round', 'type'],
+      ['area', 'value'],
+      ['k', 'value'],
+    ]);
   });
 
   test('import all, and a name All', () => {

@@ -1,6 +1,9 @@
-import { withProgramTypeNames } from '../engine-type-resolver.js';
+import {
+  declarationScope,
+  withProgramTypeNames,
+} from '../engine-type-resolver.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
-import { lookupRecord } from '../scoped-registry.js';
+import { lookupRecord, recordOfScope } from '../scoped-registry.js';
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
@@ -255,7 +258,10 @@ import {
   markSingleFunctionLocal,
   recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
+import { isProtocolDispatcher } from '../engine-protocols.js';
 import {
+  holdsImportableName,
+  holdsRecord,
   isImportView,
   removeImportView,
   settleImportViews,
@@ -477,7 +483,7 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
     } finally {
       ce._epsilBatchId = saved;
       ce._deadlineFrame = frame;
-      settleImportViews(ce.context.lexicalScope);
+      settleImportViews(ce, ce.context.lexicalScope);
     }
   },
   evaluateAsync: async (ops, options) => {
@@ -508,7 +514,7 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
       ce.withEvaluationContext(options, () => {
         ce._epsilBatchId = saved;
         ce._deadlineFrame = frame;
-        settleImportViews(ce.context.lexicalScope);
+        settleImportViews(ce, ce.context.lexicalScope);
       });
     }
   },
@@ -5054,6 +5060,23 @@ function topLevelDeclaredNames(ce: ComputeEngine, op: Expression): string[] {
   ).filter((name) => name !== 'Nothing');
 }
 
+/** The names of the types and the protocols that the statement `op`
+ * declares: a type, a protocol, a sum type and its variants. */
+function declaredRecordNames(op: Expression): string[] {
+  if (!isFunction(op)) return [];
+  const name = sym(op.op1);
+  if (name === undefined) return [];
+  if (op.operator === 'DeclareType' || op.operator === 'DeclareProtocol')
+    return [name];
+  if (op.operator !== 'DeclareSumType') return [];
+  // `["DeclareSumType", name, ["Tuple", "variant", "payload"], …]`
+  const variants = op.ops
+    .slice(1)
+    .map((v) => (isFunction(v) && isString(v.op1) ? v.op1.string : undefined))
+    .filter((v) => v !== undefined);
+  return [name, ...variants];
+}
+
 /**
  * Resolve and bind the `Import` statements of the program `source` in
  * `scope`, before any other statement is canonicalized: for each item, call
@@ -5082,10 +5105,25 @@ function bindProgramImports(
   const locals = new Set<string>();
   const imports = source.filter((op) => op.operator === 'Import');
   if (imports.length === 0) return { results, locals };
+  // A type, a protocol and a variant of a sum type of the program conflict
+  // with an import of their name too.
   const declared = new Set(
-    source.flatMap((op) => topLevelDeclaredNames(ce, typedStatement(op)))
+    source.flatMap((op) => [
+      ...topLevelDeclaredNames(ce, typedStatement(op)),
+      ...declaredRecordNames(typedStatement(op)),
+    ])
   );
   const resolver = ce.importResolver;
+  // A type or a protocol that an earlier program declared in the scope (in
+  // the static pre-pass, in the scope that its frame stands for).
+  const owner = declarationScope(ce) as Scope | undefined;
+  const declaresRecord = (name: string) =>
+    [scope, owner].some(
+      (s) =>
+        s !== undefined &&
+        (recordOfScope(ce._typeRegistry[name], s) !== undefined ||
+          recordOfScope(ce._protocolRegistry[name], s) !== undefined)
+    );
   // The views to bind, by statement, once every statement has resolved.
   type View = { local: string; scope: Scope; name: string; requested: string };
   const pending = new Map<Expression, View[]>();
@@ -5126,7 +5164,8 @@ function bindProgramImports(
       const taken =
         locals.has(local) ||
         declared.has(local) ||
-        (scope.bindings.has(local) && !isImportView(scope, local));
+        (scope.bindings.has(local) && !isImportView(scope, local)) ||
+        declaresRecord(local);
       locals.add(local);
       if (taken) return moduleError(ce, op, 'import-conflict', local);
       const found = resolver?.({
@@ -5139,7 +5178,10 @@ function bindProgramImports(
       const source =
         found !== undefined && 'scope' in found ? found : undefined;
       const sourceName = source?.name ?? name;
-      if (source === undefined || !source.scope.bindings.has(sourceName))
+      if (
+        source === undefined ||
+        !holdsImportableName(ce, source.scope, sourceName)
+      )
         return unresolved(op, name, specifier, whole);
       views.push({
         local,
@@ -5210,9 +5252,9 @@ function bindProgramImports(
 /**
  * Check the `Export` statements of a program. Each local name must be, in
  * `scope`, a constant or a function that the program declares at its top
- * level (`exportable`), or a view (`ce.bindImport()`). Errors:
- * `invalid-export` (no such name, or a variable) and `duplicate-export`
- * (two exports of one public name).
+ * level (`exportable`), a type or a protocol that the scope declares, the
+ * dispatcher of a member of such a protocol, or a view (`ce.bindImport()`). Errors: `invalid-export` (no such name, or a
+ * variable) and `duplicate-export` (two exports of one public name).
  */
 function checkProgramExports(
   ce: ComputeEngine,
@@ -5227,6 +5269,15 @@ function checkProgramExports(
   const declared = new Set(
     source.flatMap((op) => topLevelDeclaredNames(ce, typedStatement(op)))
   );
+  // The types and the protocols of the program, and the dispatchers of the
+  // members of its protocols, are declared by now (rank 0). In the static
+  // pre-pass, the records belong to the scope that the frame of the pass
+  // stands for (`declarationScope()`).
+  const owner = declarationScope(ce) as Scope | undefined;
+  const isRecord = (name: string) =>
+    holdsRecord(ce, scope, name) ||
+    (owner !== undefined && owner !== scope && holdsRecord(ce, owner, name)) ||
+    (!declared.has(name) && isProtocolDispatcher(scope.bindings.get(name)));
   for (const op of source) {
     if (op.operator !== 'Export') continue;
     let error: Expression | undefined = undefined;
@@ -5239,6 +5290,7 @@ function checkProgramExports(
       const [local, name] = names;
       if (
         !exportable(local) &&
+        !isRecord(local) &&
         (declared.has(local) || !isImportView(scope, local))
       ) {
         error = moduleError(ce, op, 'invalid-export', local);

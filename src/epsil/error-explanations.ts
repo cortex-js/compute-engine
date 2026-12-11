@@ -391,9 +391,11 @@ Rename the import with \`as\`: \`import scale as scaleOf\`. A \`let\` in a block
   'module-mutable-state': `A module keeps a value that can change, or a function that is not written as a function literal at its top level. A module runs once, and the programs that import it share it, so such a value would be state that each of them can change for the others. The loader refuses a variable declared with \`let\` at the top level, and a constant whose value holds an array, an object, or a function value: a closure made by a call (\`const counter = makeCounter()\`), a function made in a block, a list of functions, a function literal bound by a pattern (\`const (f, g) = (…)\`), a lazy collection such as \`map(f, 1..5)\`, also a finite one. A function written as a literal (\`export const area = (r) => pi * r^2\`) and a \`function\` statement are allowed: they read only the constants of the module. Build a table as a list, \`export const squares = [k^2 for k in 1..10]\` or \`[...map(f, 1..10)]\`; export each function under its own name, \`export area, perimeter\`; export the function that makes a closure, \`export function makeCounter() { … }\`, and let each program call it. A \`do\` block may use its own \`let\` variables to compute a constant: \`export const total = do { let s = 0; for k in 1..100 { s = s + k }; s }\`.`,
   'module-failed': `A module that the program imports could not be loaded: it does not parse, or one of its statements gave an error when it ran. A module runs once, with no access to the console or to random numbers, and without changing any name outside the module. The message gives the first error, and its note the place in the module. Nothing in the program runs.`,
 
-  'invalid-export': `An \`export\` names a name that the program cannot export. An export names a \`const\` or a function declared at the top level of the program (before or after the \`export\`), or a name that the program imports (a re-export). A \`let\` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
+  'invalid-export': `An \`export\` names a name that the program cannot export. An export names a \`const\`, a function, a \`type\` or a \`protocol\` declared at the top level of the program (before or after the \`export\`), a member of such a protocol, or a name that the program imports (a re-export). A \`let\` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
 
-Declare the name with \`const\` (\`export const n = 1\`), or export a function that gives the value.`,
+Declare the name with \`const\` (\`export const n = 1\`), or export a function that gives the value.
+
+A conformance (\`type Square is Shape { … }\`) declares no name, and is not exported: it goes with its type and its protocol, and a program that imports them has it. Remove \`export\` before it.`,
 
   'duplicate-export': `Two exports of a program have the same public name: \`export a as size, b as size\`. An importer would not know which one it gets. The program does not run. Rename one of them with \`as\`.`,
 
@@ -410,8 +412,6 @@ Declare the name with \`const\` (\`export const n = 1\`), or export a function t
   'empty-import-list': `An \`import\` statement names no name. Write the names after \`import\`, separated by commas: \`import a, b as c\`. In parentheses, the list can be on several lines: \`import (a, b,)\`.`,
 
   'empty-export-list': `An \`export\` statement names no name. Write the names after \`export\`, separated by commas (\`export a, b as c\`), or write \`export\` before a declaration: \`export const k = 5\`, \`export function f(x) { … }\`.`,
-
-  'unsupported-export': `A \`type\` or a \`protocol\` declaration has the prefix \`export\`. A type or a protocol is visible without an import to the later programs of the scope that declares it and of the scopes nested in it. Only a \`const\` and a function are exported. Remove \`export\`; the declaration is valid without it.`,
 
   'function-redefinition': `Two clauses of one function in a single program have the same dispatch domain, so the second would silently replace the first — \`f(x) = x\` followed by \`f(x) = 2 * x\`. Parameter NAMES are not part of a clause's identity: \`g(n) = n\` then \`g(m) = 2 * m\` collides all the same, so renaming a parameter never resolves this error.
 

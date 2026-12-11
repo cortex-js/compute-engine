@@ -350,13 +350,18 @@ export function enterRecord<R extends ScopedRecord>(
 }
 
 /** The record of `table` whose identity key is `key` (`Point`, `Point#2`):
- * the compiler IR names a nominal type by its key. */
+ * the compiler IR names a nominal type by its key. `Point#1` is the first
+ * record of the name, whose key is `Point`: a form that must name a record
+ * by an identity with `#` writes it so (`qualifiedProtocolKey()`,
+ * `protocol-member-index.ts`). */
 export function recordOfKey<R extends ScopedRecord>(
   table: Readonly<Record<string, R>>,
   key: string
 ): R | undefined {
   const hash = key.lastIndexOf('#');
-  const head = table[hash < 0 ? key : key.slice(0, hash)];
+  const name = hash < 0 ? key : key.slice(0, hash);
+  if (key === `${name}#1`) key = name;
+  const head = table[name];
   if (head !== undefined)
     for (const r of recordsOfName(head)) if (recordKey(r) === key) return r;
   return KEY_INDEX.get(table)?.get(key)?.deref() as R | undefined;
@@ -418,19 +423,353 @@ export function isRootDeclarationScope(
 /** The record of `name` in `table` that code in the current scope of `host`
  * sees (section 3.1): the read of the type or the protocol registry for code.
  * A read of the table itself (`table[name]`) is the most recent record,
- * whatever scope declared it. */
+ * whatever scope declared it, and sees no record view. */
 export function lookupRecord<R extends ScopedRecord>(
   table: Readonly<Record<string, R>>,
   name: string,
   host: ScopeHost
 ): R | undefined {
-  const head = table[name];
-  if (head === undefined) return undefined;
   const stack = host._evalContextStack;
-  if (stack === undefined || stack.length === 0) return head;
-  return resolveScopedRecord(
-    head,
+  if (stack === undefined || stack.length === 0) return table[name];
+  return resolveVisibleRecord(
+    table,
+    name,
     stack[stack.length - 1].lexicalScope,
     rootScope(host)
   );
+}
+
+/** A record view: `record` seen in `scope` under the name it is filed
+ * under ({@link bindRecordView}), and the records whose members it makes
+ * visible with its own (the ancestors of a protocol). */
+type NameView = {
+  scope: WeakRef<ScopeLike>;
+  record: ScopedRecord;
+  ancestors?: readonly ScopedRecord[];
+};
+
+/** A record that a protocol member, imported in `scope`, dispatches through
+ * ({@link bindDispatchReach}): it serves the member `member` only, and no
+ * name reads it. */
+type ReachEntry = {
+  scope: WeakRef<ScopeLike>;
+  record: ScopedRecord;
+  member: string;
+};
+
+/** The record views and the dispatch reach of a table. */
+type ViewState = {
+  /** The views, by the name that each one binds. */
+  views: Map<string, NameView[]>;
+  /** The reach, by the name of the import that made it. */
+  reach: Map<string, ReachEntry[]>;
+  /** Bumped by each change: the index below is rebuilt after one. */
+  version: number;
+  /** The views and the reach of each record ({@link recordReachedFrom}). */
+  index?: {
+    version: number;
+    byRecord: Map<ScopedRecord, IndexEntry[]>;
+  };
+};
+
+/** A view or a reach of a record, in the index of {@link recordReachedFrom}:
+ * `name` is the name of the view, or of the import of the reach; `via` is
+ * the record of the view that makes an ancestor visible. */
+type IndexEntry = {
+  scope: WeakRef<ScopeLike>;
+  name: string;
+  member?: string;
+  via?: ScopedRecord;
+};
+
+/** The record views of each table: the imports of a type or a protocol
+ * (`docs/plans/2026-12-10-ce2178-2-epsil-module-types.md`, section 3). A
+ * scope is held weakly, as the scope of a record is. */
+const VIEW_STATES = new WeakMap<object, ViewState>();
+
+/** The count of the views of every table: while it is 0, a read of a
+ * record is the read with no view. */
+let viewCount = 0;
+
+function viewState(table: object): ViewState {
+  let state = VIEW_STATES.get(table);
+  if (state === undefined) {
+    state = { views: new Map(), reach: new Map(), version: 0 };
+    VIEW_STATES.set(table, state);
+  }
+  return state;
+}
+
+/** Put `list` under `name` in `map` (none when it is empty), and keep the
+ * count of the views. */
+function setList<E>(
+  state: ViewState,
+  map: Map<string, E[]>,
+  name: string,
+  list: E[]
+): void {
+  if (map === (state.views as Map<string, unknown>))
+    viewCount += list.length - (map.get(name)?.length ?? 0);
+  if (list.length === 0) map.delete(name);
+  else map.set(name, list);
+  state.version += 1;
+}
+
+/**
+ * Make `record`, a record of `table` that another scope declared, resolve in
+ * `scope` and in the scopes under it under `name`, its own name or an
+ * alias. The view makes no new record and no new key: a value made by the
+ * scope that declared the record has the same type in `scope`. A view is
+ * not a declaration of `scope` (rule SR2): {@link recordOfScope} does not
+ * see it, and a record that `scope` declares comes before it. A second view
+ * of `name` in `scope` replaces the first. The members of `ancestors` (the
+ * ancestors of a protocol) are visible where the view is
+ * ({@link recordReachedFrom}), and their names are not.
+ */
+export function bindRecordView<R extends ScopedRecord>(
+  table: Readonly<Record<string, R>>,
+  scope: ScopeLike,
+  name: string,
+  record: R,
+  ancestors: readonly ScopedRecord[] = []
+): void {
+  const state = viewState(table);
+  const list = (state.views.get(name) ?? []).filter((v) => {
+    const s = v.scope.deref();
+    return s !== undefined && s !== scope;
+  });
+  list.push(
+    ancestors.length === 0
+      ? { scope: new WeakRef(scope), record }
+      : { scope: new WeakRef(scope), record, ancestors }
+  );
+  setList(state, state.views, name, list);
+}
+
+/** Remove the view `name` of `scope` in `table`. Returns `false` when
+ * `scope` has no such view. */
+export function unbindRecordView(
+  table: object,
+  scope: ScopeLike,
+  name: string
+): boolean {
+  const state = VIEW_STATES.get(table);
+  const list = state?.views.get(name);
+  if (list === undefined) return false;
+  const kept = list.filter((v) => v.scope.deref() !== scope);
+  if (kept.length === list.length) return false;
+  setList(state!, state!.views, name, kept);
+  return true;
+}
+
+/**
+ * Let a call of the protocol member `member`, imported in `scope` under
+ * `name` (a dispatcher, `engine-protocols.ts`), dispatch through `records`,
+ * the protocols that declare the member where it is exported, also where
+ * `scope` does not see them by name: the importer need not import the
+ * protocol to call its member. The reach serves `member` only. Replaces the
+ * reach that an earlier import of `name` gave; an empty list removes it.
+ * Returns whether the reach changed.
+ */
+export function bindDispatchReach(
+  table: object,
+  scope: ScopeLike,
+  name: string,
+  member: string,
+  records: readonly ScopedRecord[]
+): boolean {
+  const state = VIEW_STATES.get(table);
+  if (state === undefined && records.length === 0) return false;
+  const s = state ?? viewState(table);
+  const before = s.reach.get(name) ?? [];
+  const old = before.filter((e) => e.scope.deref() === scope);
+  if (
+    old.length === records.length &&
+    old.every((e, i) => e.record === records[i] && e.member === member)
+  )
+    return false;
+  const kept = before.filter((e) => {
+    const o = e.scope.deref();
+    return o !== undefined && o !== scope;
+  });
+  for (const record of records)
+    kept.push({ scope: new WeakRef(scope), record, member });
+  setList(s, s.reach, name, kept);
+  return true;
+}
+
+/** The reach that the import `name` of `scope` gave
+ * ({@link bindDispatchReach}): its member and its records, or `undefined`. */
+export function dispatchReachOf(
+  table: object,
+  scope: ScopeLike,
+  name: string
+): { member: string; records: ScopedRecord[] } | undefined {
+  const entries = VIEW_STATES.get(table)
+    ?.reach.get(name)
+    ?.filter((e) => e.scope.deref() === scope);
+  if (entries === undefined || entries.length === 0) return undefined;
+  return { member: entries[0].member, records: entries.map((e) => e.record) };
+}
+
+/** Whether `scope` is `reading` or one of its ancestors. */
+function inChain(scope: ScopeLike | undefined, reading: ScopeLike): boolean {
+  if (scope === undefined) return false;
+  for (let s: ScopeLike | null | undefined = reading; s; s = s.parent)
+    if (s === scope) return true;
+  return false;
+}
+
+/**
+ * Whether code in the scope `reading` sees `record` through a view or a
+ * reach of `table`: a view of a scope of its chain whose name still names
+ * `record` there (a nearer declaration of the name shadows it), or names
+ * the record of which `record` is an ancestor, or the reach of an imported
+ * member `member` ({@link bindDispatchReach}).
+ */
+export function recordReachedFrom(
+  table: object,
+  record: ScopedRecord,
+  reading: ScopeLike | undefined,
+  root: ScopeLike | undefined,
+  member?: string
+): boolean {
+  const state = VIEW_STATES.get(table);
+  if (state === undefined || reading === undefined) return false;
+  let index = state.index;
+  if (index === undefined || index.version !== state.version) {
+    const byRecord: NonNullable<ViewState['index']>['byRecord'] = new Map();
+    const add = (r: ScopedRecord, entry: IndexEntry) => {
+      const list = byRecord.get(r);
+      if (list === undefined) byRecord.set(r, [entry]);
+      else list.push(entry);
+    };
+    for (const [name, list] of state.views)
+      for (const v of list) {
+        add(v.record, { scope: v.scope, name });
+        for (const a of v.ancestors ?? [])
+          add(a, { scope: v.scope, name, via: v.record });
+      }
+    for (const [name, list] of state.reach)
+      for (const e of list)
+        add(e.record, { scope: e.scope, name, member: e.member });
+    index = state.index = { version: state.version, byRecord };
+  }
+  const entries = index.byRecord.get(record);
+  if (entries === undefined) return false;
+  for (const e of entries) {
+    if (!inChain(e.scope.deref(), reading)) continue;
+    if (e.member !== undefined) {
+      if (e.member === member) return true;
+    } else if (
+      resolveVisibleRecord(
+        table as Readonly<Record<string, ScopedRecord>>,
+        e.name,
+        reading,
+        root
+      ) === (e.via ?? record)
+    )
+      return true;
+  }
+  return false;
+}
+
+/** The record that `scope` itself sees as the view `name` of `table`, if
+ * any: not the view of an outer scope. */
+export function recordViewOf<R extends ScopedRecord>(
+  table: Readonly<Record<string, R>>,
+  scope: ScopeLike | undefined,
+  name: string
+): R | undefined {
+  if (scope === undefined || viewCount === 0) return undefined;
+  const list = VIEW_STATES.get(table)?.views.get(name);
+  if (list === undefined) return undefined;
+  for (const v of list) if (v.scope.deref() === scope) return v.record as R;
+  return undefined;
+}
+
+/** The names of `table` that a parse may read: the names of its records and
+ * the names of the views of a live scope. */
+export function visibleNames(table: object): string[] {
+  const names = Object.keys(table);
+  const state = VIEW_STATES.get(table);
+  if (state === undefined) return names;
+  for (const [name, list] of state.views)
+    if (!(name in table) && list.some((v) => v.scope.deref() !== undefined))
+      names.push(name);
+  return names;
+}
+
+/**
+ * A function that puts the record views and the reach of `table` back as
+ * they are now, and returns whether that changed them: a part of the
+ * registry rollback points (`_typeRegistryRollbackPoint()`, `index.ts`).
+ */
+export function recordViewsRollbackPoint(table: object): () => boolean {
+  const state = VIEW_STATES.get(table);
+  const copy = <E>(map: Map<string, E[]> | undefined) =>
+    new Map<string, E[]>(
+      [...(map ?? [])].map(([name, list]) => [name, [...list]])
+    );
+  const savedViews = copy(state?.views);
+  const savedReach = copy(state?.reach);
+  const same = <E>(now: Map<string, E[]>, saved: Map<string, E[]>) =>
+    now.size === saved.size &&
+    [...now].every(([name, list]) => {
+      const before = saved.get(name);
+      return (
+        before !== undefined &&
+        before.length === list.length &&
+        before.every((v, i) => v === list[i])
+      );
+    });
+  return () => {
+    const now = VIEW_STATES.get(table);
+    if (now === undefined) return false;
+    if (same(now.views, savedViews) && same(now.reach, savedReach))
+      return false;
+    for (const name of new Set([...now.views.keys(), ...savedViews.keys()]))
+      setList(now, now.views, name, [...(savedViews.get(name) ?? [])]);
+    for (const name of new Set([...now.reach.keys(), ...savedReach.keys()]))
+      setList(now, now.reach, name, [...(savedReach.get(name) ?? [])]);
+    return true;
+  };
+}
+
+/**
+ * The record of `name` in `table` that code in the scope `reading` sees,
+ * with the record views ({@link bindRecordView}): at each scope of the
+ * chain of `reading`, a record that the scope declared, then a view of the
+ * scope. With no view of `name`, {@link resolveScopedRecord}.
+ */
+export function resolveVisibleRecord<R extends ScopedRecord>(
+  table: Readonly<Record<string, R>>,
+  name: string,
+  reading: ScopeLike | undefined,
+  root: ScopeLike | undefined
+): R | undefined {
+  const head = table[name];
+  if (viewCount === 0 || reading === undefined)
+    return resolveScopedRecord(head, reading, root);
+  const list = VIEW_STATES.get(table)?.views.get(name);
+  if (list === undefined) return resolveScopedRecord(head, reading, root);
+  // A record of the reading scope, or one that no scope owns, is the
+  // answer, as with no view.
+  if (head !== undefined) {
+    const owner = ownerOf(head);
+    if (owner === reading || owner === undefined) return head;
+  }
+  for (
+    let s: ScopeLike | null | undefined = reading;
+    s !== null && s !== undefined;
+    s = s.parent
+  ) {
+    const own = recordOfScope(head, s);
+    if (own !== undefined) return own;
+    for (const v of list) if (v.scope.deref() === s) return v.record as R;
+  }
+  // A record that no scope owns is visible from every scope.
+  if (head !== undefined)
+    for (const r of recordsOfName(head)) if (ownerOf(r) === undefined) return r;
+  return undefined;
 }

@@ -1,9 +1,11 @@
+import { replacingImport } from './import-views.js';
 import { assertDocumentRegistryWritable } from './document-registry-lifetime.js';
 import {
   enterRecord,
   isRootDeclarationScope,
   lookupRecord,
   displayTypeText,
+  keyName,
   recordNames,
   recordKey,
   recordOfKey,
@@ -41,6 +43,8 @@ import {
   indexedProtocolsWithProperty,
   visibleRecords,
   noteProtocolRegistryWrite,
+  qualifiedProtocolKey,
+  qualifiedProtocolRecord,
 } from './protocol-member-index.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import type {
@@ -580,8 +584,26 @@ function validatedParents(
  *
  * `options.extends` is the parent list (see the "Protocol extension" section
  * above). The host passes its option unchecked, so it is validated here.
+ *
+ * An import of the name that an earlier program left in the scope is
+ * replaced, and put back when the declaration fails, as for a type
+ * (`declareType()`).
  */
 export function declareProtocolImpl(
+  ce: IComputeEngine,
+  name: string,
+  members: ProtocolMembersInput | undefined,
+  options?: Parameters<typeof declareProtocolInScope>[3]
+): void {
+  replacingImport(
+    ce,
+    name,
+    (declarationScope(ce) as Scope | undefined) ?? ce.context.lexicalScope,
+    () => declareProtocolInScope(ce, name, members, options)
+  );
+}
+
+function declareProtocolInScope(
   ce: IComputeEngine,
   name: string,
   members: ProtocolMembersInput | undefined,
@@ -4788,7 +4810,8 @@ export function protocolsWithMember(
 ): readonly ProtocolRecord[] {
   return visibleRecords(
     ce as ProtocolReadView & ScopeHost,
-    indexedProtocolsWithFunction(ce._protocolRegistry, member)
+    indexedProtocolsWithFunction(ce._protocolRegistry, member),
+    member
   );
 }
 
@@ -5930,7 +5953,7 @@ export function canonicalProtocolMember(
 ): Expression {
   const parts = protocolMemberOperandsOf(ops);
   if (parts === null) return ce._fn('ProtocolMember', [...ops]);
-  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
+  const record = qualifiedProtocolRecord(ce, parts.protocol, parts.member);
   if (record === undefined || record.members[parts.member]?.kind !== 'function')
     return ce._fn('ProtocolMember', [...ops]);
 
@@ -6580,7 +6603,7 @@ export function qualifiedMemberRequirementShape(
   shadowScope?: Scope,
   receiverHoldsValue?: boolean
 ): FunctionSignature | null {
-  const record = lookupRecord(ce._protocolRegistry, protocolName, ce);
+  const record = qualifiedProtocolRecord(ce, protocolName, member);
   if (record === undefined) return null;
   if (record.members[member]?.kind !== 'function') return null;
   if (receiverHoldsValue !== undefined) {
@@ -6665,7 +6688,7 @@ export function protocolMemberValue(
       'Function',
       [
         'ProtocolMember',
-        { str: record.name },
+        { str: qualifiedProtocolKey(ce, record) },
         { str: member },
         ...params,
       ] as unknown as Parameters<IComputeEngine['box']>[0],
@@ -6743,16 +6766,16 @@ export function evaluateProtocolMember(
 ): Expression | undefined {
   const parts = protocolMemberOperandsOf(ops);
   if (parts === null) return undefined;
-  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
+  const record = qualifiedProtocolRecord(ce, parts.protocol, parts.member);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
-      `the protocol \`${parts.protocol}\` is unknown`,
+      `the protocol \`${keyName(parts.protocol)}\` is unknown`,
     ]);
   if (record.members[parts.member] === undefined)
     return qualifiedMemberError(ce, record, parts.member);
   if (record.members[parts.member]?.kind !== 'function')
-    return ce.error(['unknown-field', parts.member], parts.protocol);
+    return ce.error(['unknown-field', parts.member], record.name);
   const reader = qualifiedCallReader(ce, options.expression);
   // The value of `P.m` is one literal for every caller, and its application
   // memo does not key on the scope of the caller: when a protocol record of
@@ -6803,7 +6826,11 @@ export function protocolMemberResultType(
 ): Type | undefined {
   const parts = protocolMemberOperandsOfDescriptors(ops);
   if (parts === null) return undefined;
-  const record = registryRecord(ce, parts.protocol);
+  const record = qualifiedProtocolRecord(
+    ce as ScopeHost & ProtocolReadView,
+    parts.protocol,
+    parts.member
+  );
   if (record === undefined) return undefined;
   return dispatcherResultTypeOfDescriptors(
     ce,
@@ -6862,7 +6889,8 @@ export function protocolsWithProperty(
   if (only === undefined)
     return visibleRecords(
       ce as ProtocolReadView & ScopeHost,
-      indexedProtocolsWithProperty(ce._protocolRegistry, name)
+      indexedProtocolsWithProperty(ce._protocolRegistry, name),
+      name
     );
   const m = only.members[name];
   return m !== undefined && m.kind !== 'function' ? [only] : [];
@@ -6897,6 +6925,20 @@ export function protocolFunctionMemberOwners(
   receiver: Type,
   name: string
 ): string[] {
+  return [
+    ...new Set(
+      protocolFunctionMemberOwnerRecords(ce, receiver, name).map((r) => r.name)
+    ),
+  ];
+}
+
+/** The records of {@link protocolFunctionMemberOwners}: two records of one
+ * name are two owners. */
+export function protocolFunctionMemberOwnerRecords(
+  ce: IComputeEngine,
+  receiver: Type,
+  name: string
+): ProtocolRecord[] {
   const records = protocolsWithMember(ce, name);
   if (records.length === 0) return [];
   if (!isDecidedReceiverType(receiver)) return [];
@@ -6904,7 +6946,7 @@ export function protocolFunctionMemberOwners(
   // `__get__`/`__set__` prefixes are the PROPERTY mangling.
   return [
     ...new Set(
-      bestCandidates(ce, records, name, receiver).map((c) => c.record.name)
+      bestCandidates(ce, records, name, receiver).map((c) => c.record)
     ),
   ];
 }
@@ -7132,7 +7174,11 @@ export function protocolPropertyResultType(
 ): Type | undefined {
   const parts = protocolPropertyOperandsOfDescriptors(ops);
   if (parts === null) return undefined;
-  const record = registryRecord(ce, parts.protocol);
+  const record = qualifiedProtocolRecord(
+    ce as ScopeHost & ProtocolReadView,
+    parts.protocol,
+    parts.name
+  );
   if (record === undefined) return 'error';
   // A SET evaluates to the value ASSIGNED, not to whatever the `set` handler
   // returns (which is discarded) and not to the receiver — the same answer
@@ -7159,11 +7205,11 @@ export function evaluateProtocolPropertyOperator(
 ): Expression | undefined {
   const parts = protocolPropertyOperandsOf(ops);
   if (parts === null) return undefined;
-  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
+  const record = qualifiedProtocolRecord(ce, parts.protocol, parts.name);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
-      `the protocol \`${parts.protocol}\` is unknown`,
+      `the protocol \`${keyName(parts.protocol)}\` is unknown`,
     ]);
   const requirement = record.members[parts.name];
   if (requirement === undefined)
@@ -7438,11 +7484,11 @@ export function protocolNamedPropertyRefusal(
   protocol: string,
   name: string
 ): Expression | undefined {
-  const record = lookupRecord(ce._protocolRegistry, protocol, ce);
+  const record = qualifiedProtocolRecord(ce, protocol, name);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
-      `the protocol \`${protocol}\` is unknown`,
+      `the protocol \`${keyName(protocol)}\` is unknown`,
     ]);
   const requirement = record.members[name];
   if (requirement === undefined) return qualifiedMemberError(ce, record, name);

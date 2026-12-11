@@ -109,10 +109,12 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         : `The source after \`from\` must be a string on one line`;
     case 'empty-import-list':
       return `Expected a name after \`import\``;
+    case 'invalid-export':
+      return args[0] === 'conformance'
+        ? `A conformance is not exported: it goes with its type and its protocol, and every program that sees them sees it. Remove \`export\``
+        : `\`${args[0]}\` cannot be exported`;
     case 'empty-export-list':
       return `Expected a name or a declaration after \`export\``;
-    case 'unsupported-export':
-      return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported yet. Remove \`export\`: for now, every program can use it without an import`;
     case 'unsupported-specifier':
       return `\`${args[0]}\` cannot be imported: a file is imported as \`./name.epsil\` or \`../name.epsil\``;
     case 'missing-import-base':

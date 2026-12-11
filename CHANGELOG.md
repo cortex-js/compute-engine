@@ -131,6 +131,22 @@
   `createEpsilModuleChecker(ce, host).check(source, { url })`, whose
   `resolveImport` it gives to `checkEpsil()` and to the editor services.
 
+- **Epsil: export and import of types and protocols** (CE-2178.2).
+  `export type Point = tuple<x: real, y: real>`, `export protocol Shape {…}`
+  and an export list that names a type or a protocol make it importable, and
+  an import binds every meaning of the name: `from "./shapes.epsil" import
+  Point` gives the type and its constructor, and a value that the module
+  makes has the importer's `Point` (one type, also under an alias:
+  `import Point as P`). The members of a protocol are exported one by one,
+  and a sum type exports its variants only when the list names them. A
+  conformance goes with its type: `export` before one is `invalid-export`,
+  and a program that imports both a type and a protocol cannot conform one
+  to the other (`protocol-conformance-not-owned`). A host binds a type or a
+  protocol of another scope with `ce.bindImport()`, which now binds every
+  meaning of the name, and the entries of `programInterface().exports` have
+  a `kind` (`'value'`, `'type'` or `'protocol'`). The error
+  `unsupported-export` is removed.
+
 - **The MathJSON of a name of a module keeps its module** (CE-2178.1). A
   name of a file module that the bare name would not reach where the
   MathJSON is read back is written `["Module", "x", "/poly.epsil"]`, and a

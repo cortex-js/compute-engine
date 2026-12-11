@@ -289,9 +289,15 @@ samples
 // ➔ Error(ErrorCode("unresolved-import", "volume"))
 ```
 
-**Types and protocols are not exported.** `export type` and
-`export protocol` are the error `unsupported-export`; the declaration itself
-is kept. A type or a protocol belongs to the scope that its program runs in,
+**Types and protocols.** `export type Point = …` and
+`export protocol Shape {…}` export a type or a protocol, and an export list
+can name one (`export Point, Shape`). An import binds every meaning of the
+name: `import Point` gives the type and its constructor. A sum type exports
+its variants only when the list names them, and the members of a protocol
+are exported one by one (`export Shape, area`). A conformance is not
+exported: it goes with its type (`export type Sq is Shape {…}` is
+`invalid-export`). Between the programs of one scope, a type or a protocol
+belongs to the scope that its program runs in,
 and is visible in the later programs of that scope and of the scopes nested
 in it, with no import (see [Protocols](/epsil/protocols/)).
 

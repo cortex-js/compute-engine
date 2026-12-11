@@ -1,5 +1,5 @@
 import type { ComputeEngine } from '../compute-engine.js';
-import { keyName } from '../compute-engine/scoped-registry.js';
+import { keyName, visibleNames } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
@@ -307,7 +307,7 @@ export function epsilProgramSites(
       allowHostPragmas: options?.allowHostPragmas ?? false,
       typeNames: [...ce._typeResolver.names, ...(options?.typeNames ?? [])],
       protocolNames: [
-        ...Object.keys(ce._protocolRegistry),
+        ...visibleNames(ce._protocolRegistry),
         ...(options?.protocolNames ?? []),
       ],
       sumVariants: sumVariantNames(ce),

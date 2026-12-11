@@ -232,7 +232,11 @@ import {
 } from './boxed-expression/function-literal.js';
 import { typeToString } from '../common/type/serialize.js';
 import { assertWritableImport } from './boxed-expression/prepared-import-binding.js';
-import { assertNoOwnImportView, assertNotImportView } from './import-views.js';
+import {
+  assertNoOwnImportView,
+  assertNotImportView,
+  replacingImport,
+} from './import-views.js';
 import {
   assertDeclarationContained,
   assertRegistryWriteContained,
@@ -1141,6 +1145,24 @@ function reachesItselfNegated(target: TypeReference, def: Type): boolean {
 }
 
 export function declareType(
+  ce: IComputeEngine,
+  name: string,
+  type: BoxedType | Type | TypeString,
+  options: Parameters<typeof declareTypeInScope>[3] = {}
+): void {
+  // An import of the name that an earlier program left in the scope
+  // (`ce.bindImport()`) is replaced, as an import of a value is, and put
+  // back when the declaration fails; a program that imports the name and
+  // declares it is refused at its import.
+  replacingImport(
+    ce,
+    name,
+    (declarationScope(ce) as Scope | undefined) ?? ce.context.lexicalScope,
+    () => declareTypeInScope(ce, name, type, options)
+  );
+}
+
+function declareTypeInScope(
   ce: IComputeEngine,
   name: string,
   type: BoxedType | Type | TypeString,

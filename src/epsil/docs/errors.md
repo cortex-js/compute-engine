@@ -560,9 +560,11 @@ A module that the program imports could not be loaded: it does not parse, or one
 
 ## `invalid-export`
 
-An `export` names a name that the program cannot export. An export names a `const` or a function declared at the top level of the program (before or after the `export`), or a name that the program imports (a re-export). A `let` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
+An `export` names a name that the program cannot export. An export names a `const`, a function, a `type` or a `protocol` declared at the top level of the program (before or after the `export`), a member of such a protocol, or a name that the program imports (a re-export). A `let` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
 
 Declare the name with `const` (`export const n = 1`), or export a function that gives the value.
+
+A conformance (`type Square is Shape { … }`) declares no name, and is not exported: it goes with its type and its protocol, and a program that imports them has it. Remove `export` before it.
 
 ## `duplicate-export`
 
@@ -595,10 +597,6 @@ An `import` statement names no name. Write the names after `import`, separated b
 ## `empty-export-list`
 
 An `export` statement names no name. Write the names after `export`, separated by commas (`export a, b as c`), or write `export` before a declaration: `export const k = 5`, `export function f(x) { … }`.
-
-## `unsupported-export`
-
-A `type` or a `protocol` declaration has the prefix `export`. A type or a protocol is visible without an import to the later programs of the scope that declares it and of the scopes nested in it. Only a `const` and a function are exported. Remove `export`; the declaration is valid without it.
 
 ## `function-redefinition`
 

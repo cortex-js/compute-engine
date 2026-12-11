@@ -194,8 +194,10 @@ held, of type `nothing` and value `Nothing`
   The parser accepts `const`, `let` and every spelling of a function
   definition after `export`; the engine refuses an export of a variable
   (`invalid-export`).
-- `export type` and `export protocol` are the parse diagnostic
-  `unsupported-export`, and the declaration is lowered as if the prefix were
+- `export type` and `export protocol` lower to the declaration followed by
+  `["Export", name]`; a sum type exports only its type name. `export`
+  before a conformance (`export type T is P {…}`) is the parse diagnostic
+  `invalid-export`, and the conformance is lowered as if the prefix were
   absent.
 - `import` and `export` are active words; the verbatim form (`` `import` ``)
   names a symbol. `from` heads a statement only at the start of a statement

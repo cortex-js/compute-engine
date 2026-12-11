@@ -59,7 +59,10 @@ import {
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
 import { visiblePendingConformances } from '../compute-engine/engine-protocols.js';
-import { displayTypeText } from '../compute-engine/scoped-registry.js';
+import {
+  displayTypeText,
+  visibleNames,
+} from '../compute-engine/scoped-registry.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
   programSourceOrder,
@@ -1151,7 +1154,7 @@ function* executeEpsilSteps(
       // The engine's PROTOCOL names — a separate set (protocols are not types,
       // ruling P8), consulted only on the unknown-type path so that
       // `function f(x: Comparable)` is reported as `protocol-in-type-position`.
-      protocolNames: Object.keys(ce._protocolRegistry),
+      protocolNames: visibleNames(ce._protocolRegistry),
       // …and which of those names are sum VARIANTS, so re-running a
       // sugar-declared sum still reads as the sugar (see `parseEpsil`).
       sumVariants: sumVariantNames(ce),

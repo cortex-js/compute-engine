@@ -55,7 +55,14 @@ function noForwardResolver(
     },
     resolve: (name) => {
       const r = resolver.resolve(name);
-      if (r !== undefined && name.startsWith(PRIVATE_TYPE_NAME_PREFIX))
+      // A private spelling, and the alias of an imported type
+      // (`import Point as P`, a record view): the text keeps the name that
+      // the scope reads, not the name of the record.
+      if (
+        r !== undefined &&
+        (name.startsWith(PRIVATE_TYPE_NAME_PREFIX) ||
+          declarationOf(r).name !== name)
+      )
         spellings.set(declarationOf(r), name);
       return r;
     },
@@ -77,9 +84,10 @@ function noForwardResolver(
  * the parse/validation failure as a message for an `invalid-value` error.
  * Settling is idempotent: settling a canonical text yields that same text.
  *
- * A private spelling of a record ({@link PRIVATE_TYPE_NAME_PREFIX}) stays in
- * the canonical text: the text is read again through the table of names
- * that maps it to its record.
+ * A private spelling of a record ({@link PRIVATE_TYPE_NAME_PREFIX}), and the
+ * alias of an imported type, stay in the canonical text: the text is read
+ * again through the table of names, or the view, that maps it to its
+ * record.
  */
 export function settleTypeText(
   ce: IComputeEngine,

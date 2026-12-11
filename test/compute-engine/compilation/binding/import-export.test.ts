@@ -8,6 +8,7 @@
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compile';
+import { protocolsWithMember } from '../../../../src/compute-engine/engine-protocols';
 
 type Scope = ReturnType<ComputeEngine['createScope']>;
 
@@ -335,6 +336,169 @@ describe('bindImport(): a view of a definition of another scope', () => {
     const importer = ce.createScope({});
     ce._inScope(importer, () => ce.bindImport('v', { scope: owner }));
     expect(importer.bindings.get('v')).toBe(owner.bindings.get('v'));
+  });
+});
+
+describe('bindImport(): a type and a protocol of another scope', () => {
+  /** A scope that declares the type `Point`, with its constructor, the
+   * type `Tag`, with none, and the protocol `Shape`. */
+  function typeOwner(): Scope {
+    const scope = ce.createScope({});
+    ce._inScope(scope, () => {
+      ce.declareType('Point', 'tuple<x: real, y: real>');
+      ce.declareType('Tag', 'string', { mint: false });
+      ce.declareProtocol('Shape', {
+        functions: { area: '(self: Self) -> real' },
+      });
+    });
+    return scope;
+  }
+
+  test('the record of a type resolves in the importer, under an alias too', () => {
+    const owner = typeOwner();
+    const record = ce._inScope(owner, () => ce._typeResolver.resolve('Point'));
+    const importer = ce.createScope({});
+    ce.bindImport('Point', { scope: owner }, importer);
+    ce.bindImport('P', { scope: owner, name: 'Point' }, importer);
+    ce._inScope(importer, () => {
+      expect(ce._typeResolver.resolve('Point')).toBe(record);
+      expect(ce._typeResolver.resolve('P')).toBe(record);
+      expect(ce._typeResolver.names).toContain('P');
+    });
+    // A scope under the importer sees the view; another scope does not.
+    const child = ce.createScope({}, importer);
+    expect(ce._inScope(child, () => ce._typeResolver.resolve('P'))).toBe(
+      record
+    );
+    expect(
+      ce._inScope(ce.createScope({}), () => ce._typeResolver.resolve('P'))
+    ).toBeUndefined();
+  });
+
+  test('the constructor comes with the type, and makes a value of one type', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    ce.bindImport('P', { scope: owner, name: 'Point' }, importer);
+    expect(importer.bindings.get('P')).toBe(owner.bindings.get('Point'));
+    const made = ce._inScope(importer, () => ce.box(['P', 1, 2]).evaluate());
+    expect(made.type.toString()).toBe('Point');
+    const own = ce._inScope(owner, () => ce.box(['Point', 1, 2]).evaluate());
+    expect(made.type.matches(own.type)).toBe(true);
+  });
+
+  test('a type with no constructor and a protocol are imported', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    ce.bindImport('Tag', { scope: owner }, importer);
+    ce.bindImport('Figure', { scope: owner, name: 'Shape' }, importer);
+    expect(importer.bindings.has('Tag')).toBe(false);
+    ce._inScope(importer, () => {
+      expect(ce._typeResolver.resolve('Tag')?.name).toBe('Tag');
+      expect(ce._typeResolver.protocolKey?.('Figure')).toBe('Shape');
+    });
+  });
+
+  test('unbindImport() removes the type and its constructor', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    ce.bindImport('Point', { scope: owner }, importer);
+    expect(ce.unbindImport('Point', importer)).toBe(true);
+    expect(importer.bindings.has('Point')).toBe(false);
+    expect(
+      ce._inScope(importer, () => ce._typeResolver.resolve('Point'))
+    ).toBeUndefined();
+    expect(ce.unbindImport('Point', importer)).toBe(false);
+  });
+
+  test('bindImport() throws when the scope declares the type', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    ce._inScope(importer, () => ce.declareType('Tag', 'integer'));
+    expect(() => ce.bindImport('Tag', { scope: owner }, importer)).toThrow(
+      /already declares/
+    );
+  });
+
+  test('a declaration that fails leaves the import it would replace', () => {
+    const owner = typeOwner();
+    const record = ce._inScope(owner, () => ce._typeResolver.resolve('Point'));
+    const importer = ce.createScope({});
+    ce.bindImport('Point', { scope: owner }, importer);
+    ce.bindImport('Shape', { scope: owner }, importer);
+    expect(() =>
+      ce._inScope(importer, () => ce.declareType('Point', 'list<'))
+    ).toThrow();
+    expect(() =>
+      ce._inScope(importer, () =>
+        ce.declareProtocol('Shape', { functions: { area: 'not a type<' } })
+      )
+    ).toThrow();
+    expect(importer.bindings.get('Point')).toBe(owner.bindings.get('Point'));
+    ce._inScope(importer, () => {
+      expect(ce._typeResolver.resolve('Point')).toBe(record);
+      expect(ce._typeResolver.protocolKey?.('Shape')).toBe('Shape');
+    });
+    // A declaration that succeeds replaces it.
+    ce._inScope(importer, () => ce.declareType('Point', 'tuple<a: real>'));
+    expect(
+      ce._inScope(importer, () => ce._typeResolver.resolve('Point'))
+    ).not.toBe(record);
+  });
+
+  test('a protocol of a nearer scope shadows the view of an outer one', () => {
+    const owner = typeOwner();
+    const shape = ce._inScope(owner, () =>
+      protocolsWithMember(ce as never, 'area')
+    );
+    expect(shape.length).toBe(1);
+    const importer = ce.createScope({});
+    ce.bindImport('Shape', { scope: owner }, importer);
+    expect(
+      ce._inScope(importer, () => protocolsWithMember(ce as never, 'area'))
+    ).toEqual(shape);
+    const child = ce.createScope({}, importer);
+    ce._inScope(child, () =>
+      ce.declareProtocol('Shape', {
+        functions: { area: '(self: Self) -> real' },
+      })
+    );
+    const seen = ce._inScope(child, () =>
+      protocolsWithMember(ce as never, 'area')
+    );
+    expect(seen).not.toContain(shape[0]);
+    expect(seen.length).toBe(1);
+  });
+
+  test('an imported member reaches its protocol until it is unbound', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    const seen = () =>
+      ce._inScope(importer, () => protocolsWithMember(ce as never, 'area'))
+        .length;
+    expect(seen()).toBe(0);
+    ce.bindImport('area', { scope: owner }, importer);
+    expect(seen()).toBe(1);
+    // The member that the reach serves is the name of the dispatcher.
+    ce.bindImport('measure', { scope: owner, name: 'area' }, importer);
+    ce.unbindImport('area', importer);
+    expect(seen()).toBe(1);
+    ce.unbindImport('measure', importer);
+    expect(seen()).toBe(0);
+  });
+
+  test('a rollback point of the type registry takes back a view', () => {
+    const owner = typeOwner();
+    const importer = ce.createScope({});
+    const restoreTypes = ce._typeRegistryRollbackPoint();
+    const restoreProtocols = ce._protocolRegistryRollbackPoint();
+    ce.bindImport('Tag', { scope: owner }, importer);
+    ce.bindImport('Shape', { scope: owner }, importer);
+    restoreTypes();
+    restoreProtocols();
+    ce._inScope(importer, () => {
+      expect(ce._typeResolver.resolve('Tag')).toBeUndefined();
+      expect(ce._typeResolver.protocolKey?.('Shape')).toBeUndefined();
+    });
   });
 });
 

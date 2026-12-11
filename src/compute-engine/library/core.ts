@@ -1,5 +1,6 @@
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { lookupRecord } from '../scoped-registry.js';
+import { qualifiedProtocolRecord } from '../protocol-member-index.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
 import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
@@ -16649,7 +16650,7 @@ function* assignSteps(
         ce,
         receiver,
         parts.name,
-        lookupRecord(ce._protocolRegistry, parts.protocol, ce)
+        qualifiedProtocolRecord(ce, parts.protocol, parts.name)
       );
     if (refused !== undefined) return refused;
     const rhs = yield op2;

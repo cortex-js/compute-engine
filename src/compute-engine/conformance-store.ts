@@ -2,6 +2,8 @@ import type { ConformanceRecord, ProtocolRecord } from './types-engine.js';
 import {
   liveRecordScope,
   lookupRecord,
+  recordReachedFrom,
+  rootScope,
   type ScopeHost,
 } from './scoped-registry.js';
 
@@ -251,19 +253,25 @@ export function hasProtocolHeldEdges(record: ProtocolRecord): boolean {
   });
 }
 
-/** Whether the protocol record `holder` is the record of its name that code
- * in the current scope of `host` sees. */
+/** Whether code in the current scope of `host` sees the protocol record
+ * `holder`: it is the record of its name there, or the scope imports it
+ * under another name, or imports a protocol that extends it
+ * (`recordReachedFrom()`, `scoped-registry.ts`). */
 function holderVisible(
   holder: ProtocolRecord,
   host: ScopeHost & { readonly _protocolRegistry: object }
 ): boolean {
   if (liveRecordScope(holder) === undefined) return false;
-  return (
-    lookupRecord(
-      host._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
-      holder.name,
-      host
-    ) === holder
+  const table = host._protocolRegistry as Readonly<
+    Record<string, ProtocolRecord>
+  >;
+  if (lookupRecord(table, holder.name, host) === holder) return true;
+  const stack = host._evalContextStack;
+  return recordReachedFrom(
+    table,
+    holder,
+    stack?.[stack.length - 1]?.lexicalScope,
+    rootScope(host)
   );
 }
 

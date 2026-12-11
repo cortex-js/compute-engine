@@ -617,6 +617,22 @@ export class Parser {
    * points at the constrained-variable spelling. */
   private readonly protocolNames: Set<string>;
 
+  /** The local names of the `import` statements parsed so far. A name that
+   * is neither a known type nor a known protocol is read as a type in an
+   * annotation: it can name a type that the source of the import exports,
+   * which the parse of a module does not know (the loader parses a module
+   * before the module that it imports runs). The engine resolves it. */
+  private readonly importedNames = new Set<string>();
+
+  /** Whether the program has an `import all` from a source: every unknown
+   * name of an annotation can then be one of its names, and the engine
+   * resolves it (see {@link importedNames}). */
+  private importsAll = false;
+
+  /** Set while {@link namesAType} asks the resolver: the names of an
+   * `import all` are not deferred then. */
+  private askingNamesAType = false;
+
   /** Resolver shim over `knownTypeNames`, handed to every `parseTypePrefix` /
    * `parseType` call. The built `Type` is discarded by this parser (parse-time
    * typing is only a syntax check), so resolving a name to the bare name is
@@ -752,6 +768,13 @@ export class Parser {
    * top-level only, so `parseBlock` never sees one. */
   private pendingStatement: MathJsonExpression | null = null;
 
+  /** The `Export` of the names of the declaration just parsed, written with
+   * the `export` prefix, to be appended to the program after it and after
+   * its {@link pendingStatement}: `export type Square = tuple<side: real> is
+   * Shape` lowers to a `DeclareType`, a `DeclareConformance` and an
+   * `Export`. Drained by `parseProgram`. */
+  private pendingExport: MathJsonExpression | null = null;
+
   /** Whether the parser reads the statements of a whole program
    * (`parseProgram({ program: true })`), not an interpolation or a script
    * run. An `import` or `export` statement is valid only at the top level of
@@ -869,7 +892,12 @@ export class Parser {
             'protocol-in-type-position',
             `\`${name}\` is a protocol, not a type. Use a constrained variable: \`where T is ${name}\``
           );
-        if (!names.has(name)) return undefined;
+        if (
+          !names.has(name) &&
+          !this.importedNames.has(name) &&
+          !(this.importsAll && !this.askingNamesAType)
+        )
+          return undefined;
         // Record a reference to a name the enclosing definition's clause
         // quantifies — see `typeParamHits`.
         if (this.typeParamNames?.has(name)) this.typeParamHits?.add(name);
@@ -1326,9 +1354,14 @@ export class Parser {
           exprs.push(this.pendingStatement);
           this.pendingStatement = null;
         }
+        if (this.pendingExport !== null) {
+          exprs.push(this.pendingExport);
+          this.pendingExport = null;
+        }
         this.expectStatementSeparator();
       } else {
         this.pendingStatement = null;
+        this.pendingExport = null;
         // If the failed parse already emitted a diagnostic, don't double-report.
         if (this.diagnostics.length === diagBefore)
           this.reportUnexpected(token);
@@ -1752,6 +1785,7 @@ export class Parser {
       // notebook would depend on every block.
       if (fromTok === undefined)
         this.error(['import-all-without-from'], kw.start, allTok.end);
+      else this.importsAll = true;
       items = [this.wrap({ sym: 'All' }, allTok.start, allTok.end)];
     } else {
       const list = this.parseModuleItems(kw, 'empty-import-list');
@@ -1768,7 +1802,25 @@ export class Parser {
       );
     }
 
+    this.noteImportedNames(items);
     return this.finishImport(source, items, start);
+  }
+
+  /** Note the local names of the import items `items`: a local name of a
+   * type or of a protocol that the parser knows (an alias) is a type or a
+   * protocol name too, and every local name is in `importedNames`. */
+  private noteImportedNames(items: readonly MathJsonExpression[]): void {
+    for (const item of items) {
+      const name = symbol(item) ?? symbol(operand(item, 1));
+      const local = symbol(item) ?? symbol(operand(item, 2));
+      if (name === null || local === null || name === 'All') continue;
+      this.importedNames.add(local);
+      if (local === name) continue;
+      if (this.knownTypeNames.has(name)) this.knownTypeNames.add(local);
+      if (this.protocolNames.has(name)) this.protocolNames.add(local);
+      if (this.sumVariants[name] !== undefined)
+        this.sumVariants[local] = this.sumVariants[name];
+    }
   }
 
   /** `import "specifier" as local`, after the `import` keyword `kw`: the
@@ -1821,10 +1873,11 @@ export class Parser {
     return this.wrap(['Import', source, ...items], start, end);
   }
 
-  /** `export item, …`, or `export` before a `const`, `let` or function
-   * declaration. The prefix form lowers to the declaration, followed by an
-   * `Export` of its names (`pendingStatement`) whose range runs from the
-   * `export` keyword to the end of the declaration. */
+  /** `export item, …`, or `export` before a `const`, `let`, function,
+   * `type` or `protocol` declaration. The prefix form lowers to the
+   * declaration, followed by an `Export` of its names (`pendingExport`)
+   * whose range runs from the `export` keyword to the end of the
+   * declaration. A sum type exports its name, not its variants. */
   private parseExportStatement(): MathJsonExpression | null {
     const kw = this.advance(); // 'export'
     const misplaced = !this.atTopLevelOfProgram();
@@ -1835,17 +1888,11 @@ export class Parser {
       // reads it from its own first token.
       if (kw.docComments !== undefined && t.docComments === undefined)
         this.tokens[this.pos] = { ...t, docComments: kw.docComments };
-      // Types and protocols are engine-wide: a program sees them without an
-      // import, so they are not exported (R6). The declaration itself is
-      // parsed as if the prefix were absent.
       if (
         t.text === 'protocol' ||
-        (t.text === 'type' && this.isTypeStatement())
+        (t.text === 'type' && this.isTypeStatement()) ||
+        this.isExportableDeclaration()
       ) {
-        this.error(['unsupported-export', t.text], kw.start, t.end);
-        return this.parseStatement();
-      }
-      if (this.isExportableDeclaration()) {
         const declaration = this.parseStatement();
         if (declaration === null || misplaced) return declaration;
         // The declaration and its `Export` both cover the statement from the
@@ -1853,11 +1900,11 @@ export class Parser {
         const end = this.localEnd(declaration) ?? this.previousEnd();
         const names = declaredNames(declaration);
         if (names.length > 0)
-          this.pendingStatement = this.wrap(
-            ['Export', ...names],
-            kw.start,
-            end
-          );
+          this.pendingExport = this.wrap(['Export', ...names], kw.start, end);
+        // A conformance declares no name: it goes with its type and its
+        // protocol. The declaration is kept.
+        else if (operator(declaration) === 'DeclareConformance')
+          this.error(['invalid-export', 'conformance'], kw.start, kw.end);
         return this.wrap(declaration, kw.start, end);
       }
     }
@@ -3802,10 +3849,16 @@ export class Parser {
    * declared names do. Asking the type parser is what makes the two one
    * question. */
   private namesAType(name: string): boolean {
+    // A name that `import all` may bring is not known to name a type: it is
+    // deferred to the engine in an annotation only, and `type C = Red | Blue`
+    // stays a sum type.
+    this.askingNamesAType = true;
     try {
       return parseTypePrefix(name, this.typeResolver).end === name.length;
     } catch {
       return false;
+    } finally {
+      this.askingNamesAType = false;
     }
   }
 
@@ -11488,12 +11541,22 @@ function fnOps(expr: MathJsonExpression): MathJsonExpression[] | null {
 }
 
 /** Copies of the name nodes that the declaration `expr` binds, for the
- * `Export` of the prefix form: the name of a `DefineFunction`, or the name or
- * the names of a destructuring pattern of a `Declare` (`_` excepted). */
+ * `Export` of the prefix form: the name of a `DefineFunction`, of a type or
+ * of a protocol, or the name or the names of a destructuring pattern of a
+ * `Declare` (`_` excepted). */
 function declaredNames(expr: MathJsonExpression): MathJsonExpression[] {
   const ops = fnOps(expr);
   if (ops === null) return [];
   const head = symbolNameOf(ops[0]) ?? ops[0];
+  // A type, a sum type and a protocol: the declared name.
+  if (
+    head === 'DeclareType' ||
+    head === 'DeclareSumType' ||
+    head === 'DeclareProtocol'
+  )
+    return symbolNameOf(ops[1]) === null
+      ? []
+      : [{ ...(ops[1] as object) } as never];
   if (head !== 'Declare' && head !== 'DefineFunction') return [];
   const names: MathJsonExpression[] = [];
   const visit = (target: MathJsonExpression | undefined) => {

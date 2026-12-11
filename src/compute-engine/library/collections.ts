@@ -1,3 +1,4 @@
+import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
 import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-domain.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
@@ -429,6 +430,7 @@ import {
   immutableValueAssignmentError,
   isProtocolDispatcher,
   protocolFunctionMemberOwners,
+  protocolFunctionMemberOwnerRecords,
   protocolMemberSignature,
   protocolMemberValue,
   protocolOfName,
@@ -10397,11 +10399,14 @@ function canonicalMemberCall(
   if (owners.length > 0) {
     const applicable =
       owners.length === 1
-        ? [owners[0].name]
-        : protocolFunctionMemberOwners(ce, t, name);
+        ? [owners[0]]
+        : protocolFunctionMemberOwnerRecords(ce, t, name);
+    // The qualified form names the record by its name when the scope reads
+    // it so, else by an identity key (`P#2`, `P#1`), so that a protocol of
+    // another module with the same name is never chosen in its place.
     if (applicable.length === 1)
       return ce.function('ProtocolMember', [
-        ce.string(applicable[0]),
+        ce.string(qualifiedProtocolKey(ce, applicable[0])),
         ce.string(name),
         base,
         ...args,
@@ -10411,8 +10416,11 @@ function canonicalMemberCall(
     // it conforms through more than one). Without the dispatcher there is
     // no cross-protocol call to lower to, so the author must name the
     // protocol — the same advice the bare call's ambiguity gives.
-    const names =
-      applicable.length > 1 ? applicable : owners.map((r) => r.name);
+    const names = [
+      ...new Set(
+        (applicable.length > 1 ? applicable : owners).map((r) => r.name)
+      ),
+    ];
     return receiverError(ce, base, [
       'protocol-call-ambiguous',
       `\`${name}\` is a function member of ${names.map((p) => `\`${p}\``).join(' and ')}, and the bare name \`${name}\` is taken by a definition of your own. Qualify it — \`x.(${names[0]}.${name})(…)\` — to name the one you meant.`,

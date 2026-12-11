@@ -14,6 +14,7 @@ import type { ParsingDiagnostic } from '../../src/epsil/diagnostics';
 import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations';
 import { documentBindings } from '../../src/epsil/occurrences';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import type { ImportResolver } from '../../src/compute-engine/global-types';
 import { withoutUnreadLocals } from '../utils';
 
@@ -354,11 +355,207 @@ describe('the rules at the level of the source', () => {
     ]);
   });
 
-  test('R6: a type or a protocol is not exported', () => {
-    const source = 'export type T = integer';
+  test('T2: a cell imports a type of another cell, with its constructor', () => {
+    const cellT = cell();
+    const sourceT = [
+      'export type Point = tuple<x: real, y: real>',
+      'export function origin() -> Point { Point(0, 0) }',
+    ].join('\n');
+    expect(runIn(cellT, sourceT).diagnostics).toEqual([]);
+    const cellB = cell();
+    const result = runIn(
+      cellB,
+      [
+        'import Point as P, origin',
+        'function norm1(q: P) -> real { q.x + q.y }',
+        '[norm1(P(1, 2)), norm1(origin()), origin() is P]',
+      ].join('\n'),
+      { resolveImport: resolverOf(sourceT, cellT) }
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(['List', 3, 0, 'True']);
+    // One record: a value of the exporter has the type of the importer.
+    const viewed = ce._inScope(cellB, () => ce.box(['origin']).evaluate().type);
+    const own = ce._inScope(cellT, () => ce.box(['origin']).evaluate().type);
+    expect(viewed.toString()).toBe('Point');
+    expect(viewed.matches(own)).toBe(true);
+    // A later program of the cell reads the view without an import.
     expect(
-      located(source, runIn(cell(), source).diagnostics).map((d) => d.code)
-    ).toEqual(['unsupported-export']);
+      runIn(cellB, 'function m(q: P) -> real { q.y }\nm(P(3, 4))').value.json
+    ).toEqual(4);
+  });
+
+  test('T2: a later program of the cell replaces an imported type', () => {
+    const cellT = cell();
+    const sourceT = 'export type Point = tuple<x: real, y: real>';
+    runIn(cellT, sourceT);
+    const cellB = cell();
+    runIn(cellB, 'import Point\nPoint(1, 2)', {
+      resolveImport: resolverOf(sourceT, cellT),
+    });
+    const result = runIn(
+      cellB,
+      'type Point = tuple<a: real>\nfunction f(p: Point) { p.a }\nf(Point(7))'
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(7);
+  });
+
+  test('a later program that declares an imported type uses it in its signatures', () => {
+    const cellT = cell();
+    const sourceT = 'export type Point = tuple<x: real, y: real>';
+    runIn(cellT, sourceT);
+    const cellB = cell();
+    runIn(cellB, 'import Point\nPoint(1, 2)', {
+      resolveImport: resolverOf(sourceT, cellT),
+    });
+    const source = [
+      'type Point = tuple<a: string>',
+      'function f(p: Point) -> string { p.a }',
+      'f(Point("q"))',
+    ].join('\n');
+    // The static pre-pass reads the declaration of the program, not the
+    // import that it replaces.
+    expect(
+      ce._inScope(cellB, () => checkEpsil(ce, source)).diagnostics
+    ).toEqual([]);
+    const result = runIn(cellB, source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual("'q'");
+  });
+
+  test('a later program that declares an imported protocol conforms to its own', () => {
+    const cellS = cell();
+    const sourceS = 'export protocol Shape { function area(self) -> real }';
+    runIn(cellS, sourceS);
+    const cellB = cell();
+    runIn(cellB, 'import Shape\n1', {
+      resolveImport: resolverOf(sourceS, cellS),
+    });
+    const source = [
+      'protocol Shape { function perimeter(self) -> real }',
+      'type Sq = tuple<s: real>',
+      'type Sq is Shape { function perimeter(self: Sq) -> real { 4 * self.s } }',
+      'perimeter(Sq(2))',
+    ].join('\n');
+    expect(
+      ce._inScope(cellB, () => checkEpsil(ce, source)).diagnostics
+    ).toEqual([]);
+    const result = runIn(cellB, source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(8);
+  });
+
+  test('an import of a name that an earlier program declared as a type or a protocol is a conflict', () => {
+    const cellT = cell();
+    const sourceT =
+      'export type alias Tag = string\nexport protocol Shape { function area(self) -> real }';
+    runIn(cellT, sourceT);
+    const cellB = cell();
+    runIn(
+      cellB,
+      'type alias Tag = integer\nprotocol Shape { function side(self) -> real }'
+    );
+    for (const name of ['Tag', 'Shape'])
+      expect(
+        runIn(cellB, `import ${name}\n1`, {
+          resolveImport: resolverOf(sourceT, cellT),
+        }).value.json
+      ).toEqual(['Error', ['ErrorCode', "'import-conflict'", `'${name}'`]]);
+  });
+
+  test('a constant of a later program takes the place of an imported type, in every namespace', () => {
+    const cellT = cell();
+    const sourceT = 'export type Point = tuple<x: real, y: real>';
+    runIn(cellT, sourceT);
+    const cellB = cell();
+    runIn(cellB, 'import Point\nPoint(1, 2)', {
+      resolveImport: resolverOf(sourceT, cellT),
+    });
+    expect(runIn(cellB, 'const Point = 5\nPoint').value.json).toEqual(5);
+    expect(
+      ce._inScope(cellB, () => ce._typeResolver.resolve('Point'))
+    ).toBeUndefined();
+  });
+
+  test('a constant of a later program takes the place of an imported protocol', () => {
+    const cellS = cell();
+    const sourceS = [
+      'export protocol Shape { function area(self) -> real }',
+      'export type alias Tag = string',
+    ].join('\n');
+    runIn(cellS, sourceS);
+    const cellB = cell();
+    runIn(cellB, 'import Shape, Tag\n1', {
+      resolveImport: resolverOf(sourceS, cellS),
+    });
+    // A declaration that fails declares nothing: the imports stay.
+    runIn(cellB, 'const Shape: integer = "a"\nconst Tag: integer = "a"');
+    ce._inScope(cellB, () => {
+      expect(ce._typeResolver.protocolKey?.('Shape')).toBe('Shape');
+      expect(ce._typeResolver.resolve('Tag')).toBeDefined();
+    });
+    expect(
+      runIn(cellB, 'const Shape = 5\nconst Tag = 6\nShape + Tag').value.json
+    ).toEqual(11);
+    ce._inScope(cellB, () => {
+      expect(ce._typeResolver.protocolKey?.('Shape')).toBeUndefined();
+      expect(ce._typeResolver.resolve('Tag')).toBeUndefined();
+    });
+  });
+
+  test('a method call names a protocol of the same name as another by its identity', () => {
+    const source = (factor: number) =>
+      [
+        'export protocol P { function area(self) -> real }',
+        'type T = tuple<s: real>',
+        `type T is P { function area(self: T) -> real { ${factor} * self.s } }`,
+        'export function mk() { T(1) }',
+      ].join('\n');
+    const cellA = cell();
+    runIn(cellA, source(2));
+    const cellC = cell();
+    runIn(cellC, source(3));
+    const cellB = cell();
+    ce.bindImport('PA', { scope: cellA, name: 'P' }, cellB);
+    ce.bindImport('ma', { scope: cellA, name: 'mk' }, cellB);
+    ce.bindImport('P', { scope: cellC }, cellB);
+    ce.bindImport('mc', { scope: cellC, name: 'mk' }, cellB);
+    const [program] = parseEpsil('[ma().area(), mc().area()]');
+    const expr = ce._inScope(cellB, () =>
+      ce.box((program as { fn: unknown[] }).fn[1] as never)
+    );
+    // The scope reads `P` as the protocol of `cellC`: the protocol of
+    // `cellA` is written `P#1`.
+    expect(expr.json).toEqual([
+      'List',
+      ['ProtocolMember', "'P#1'", "'area'", ['ma']],
+      ['ProtocolMember', "'P'", "'area'", ['mc']],
+    ]);
+    expect(ce._inScope(cellB, () => expr.evaluate().json)).toEqual([
+      'List',
+      2,
+      3,
+    ]);
+    // Epsil writes the key as a quoted name, which parses back to it.
+    const text = serializeEpsil(expr.json as never);
+    expect(text).toBe('[ma().(`P#1`.area)(), mc().(P.area)()]');
+    const [reparsed, diagnostics] = parseEpsil(text);
+    expect(diagnostics).toEqual([]);
+    expect(JSON.stringify(reparsed)).toContain('"P#1"');
+  });
+
+  test('a program that imports a type and declares it is a conflict', () => {
+    const cellT = cell();
+    const sourceT = 'export type Point = tuple<x: real, y: real>';
+    runIn(cellT, sourceT);
+    const result = runIn(cell(), 'import Point\ntype Point = tuple<a: real>', {
+      resolveImport: resolverOf(sourceT, cellT),
+    });
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'import-conflict'", "'Point'"],
+    ]);
   });
 });
 
@@ -753,7 +950,6 @@ describe('messages and explanations', () => {
     ['from "a\\(1)" import b', 'invalid-import-specifier'],
     ['import ()', 'empty-import-list'],
     ['export', 'empty-export-list'],
-    ['export type T = integer', 'unsupported-export'],
   ];
 
   test.each(PARSER_CASES)('%j: %s has a sentence', (source, code) => {
