@@ -109,6 +109,15 @@
 
 ### Resolved Issues
 
+- **`PseudoInverse` of a matrix that is not of full rank has a value**
+  (CE-1388). `PseudoInverse([[1, 2], [2, 4]])` stayed unevaluated, also
+  under `N()`, and now gives `[[1/25, 2/25], [2/25, 4/25]]`. The rank is
+  computed exactly, and a decimal entry is read by its decimal value, so
+  `[[0.1, 0.2], [0.2, 0.4]]` has rank 1. A matrix of exact rationals gives
+  an exact result, and a matrix with a decimal entry gives a numeric
+  result. A matrix that is not of full rank still stays unevaluated when an
+  entry is not a real number, such as `[[1, i], [i, -1]]`, or is a radical,
+  such as `[[√2, 1], [2, √2]]`.
 - **The derivative of a sum of calls of a user function no longer depends on
   the order of the definitions** (CE-2776). With `gk := a ↦ a·k·x` defined
   before `k := 2`, the sum `Σ_{k=1}^{3} gk(k)` is `12x`, but its derivative

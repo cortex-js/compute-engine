@@ -1081,9 +1081,9 @@ export abstract class AbstractTensor<
    *
    * The Gram matrix `A*A` (or `AA*`) is invertible exactly when the matrix
    * has full column (or row) rank, so a failed inverse is the rank test.
-   * A rank-deficient matrix needs the singular value decomposition and is
-   * not computed here: the result is `undefined` and the call stays
-   * unevaluated.
+   * A matrix that is not of full rank gives `undefined` here: the
+   * `PseudoInverse` handler then computes it in exact rational arithmetic
+   * (`rankDeficientPseudoInverse()` of `library/linear-algebra.ts`).
    */
   pseudoInverse(): undefined | AbstractTensor<DT> {
     // Boolean tensors have no arithmetic field (`mul`/`add`/`div` are not

@@ -154,10 +154,10 @@ describe('PseudoInverse', () => {
       ).type.toString()
     ).toBe('matrix<real^(2x2)>');
   });
-  test('a rank-deficient matrix stays unevaluated', () => {
-    expect(sound(ce, ['PseudoInverse', S], 'matrix<real^(2x2)>').operator).toBe(
-      'PseudoInverse'
-    );
+  test('a matrix of lower rank gives rational cells', () => {
+    expect(
+      sound(ce, ['PseudoInverse', S], 'matrix<real^(2x2)>').type.toString()
+    ).toBe('matrix<rational^(2x2)>');
   });
   test('complex cells give number cells', () => {
     sound(ce, ['PseudoInverse', C], 'matrix<2x2>');

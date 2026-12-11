@@ -824,7 +824,7 @@ onesMatrix(2, 3)
 
 MathJSON `PseudoInverse` · `(matrix) -> matrix`
 
-- argument 1 — The matrix to invert, of any shape; a rank-deficient matrix stays unevaluated. Sample: `[[1, 2], [3, 4], [5, 6]]`.
+- argument 1 — The matrix to invert, of any shape and rank. A matrix that is not of full rank stays unevaluated when a cell is not a real number, or is an exact number that is not rational (a radical). Sample: `[[1, 2], [3, 4], [5, 6]]`.
 
 Return the Moore-Penrose pseudoinverse of a matrix: an n×m matrix for an m×n matrix.
 

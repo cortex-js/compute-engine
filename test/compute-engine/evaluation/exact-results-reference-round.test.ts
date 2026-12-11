@@ -120,9 +120,9 @@ describe('linear algebra', () => {
     expect(run('let A = [[1, i], [0, 1], [1, 0]]\npseudoInverse(A) * A')).toBe(
       '[[1,0],[0,1]]'
     );
-    // Rank-deficient: not computed, stays unevaluated.
+    // Not of full rank: from a rank factorization (CE-1388).
     expect(run('pseudoInverse([[1, 2], [2, 4]])')).toBe(
-      'PseudoInverse([[1,2],[2,4]])'
+      '[[1/25,2/25],[2/25,4/25]]'
     );
   });
 });

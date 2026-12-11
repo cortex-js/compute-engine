@@ -3833,13 +3833,14 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The matrix to invert, of any shape; a rank-deficient matrix stays unevaluated.',
+            'The matrix to invert, of any shape and rank. A matrix that is not of full rank stays unevaluated when a cell is not a real number, or is an exact number that is not rational (a radical).',
           sample: '[[1, 2], [3, 4], [5, 6]]',
         },
       ],
       // The pseudoinverse of an m×n matrix is n×m. Its cells are quotients
       // of the cells of the operand (`matrixResultCellType()`, `'field'`).
-      // A rank-deficient matrix stays unevaluated.
+      // A matrix that is not of full rank stays unevaluated in the cases
+      // of `decimalRationalMatrix()`.
       type: ([m], context) =>
         matrixMapType(
           m,
@@ -3847,17 +3848,66 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           ([rows, columns]) => [columns, rows],
           context
         ),
-      evaluate: ([matrix], { engine: ce, numericApproximation }) => {
+      evaluate: (
+        [matrix],
+        { engine: ce, numericApproximation, expression }
+      ) => {
         const op1 = matrix;
+        if (!isTensorValue(op1)) return undefined;
 
-        if (isTensorValue(op1)) {
-          const op1Tensor = packTensor(ce, op1, {
-            numeric: numericApproximation,
-          });
-          return op1Tensor ? op1Tensor.pseudoInverse()?.expression : undefined;
+        // A matrix of full rank: the closed forms of
+        // `AbstractTensor.pseudoInverse()`.
+        const op1Tensor = packTensor(ce, op1, {
+          numeric: numericApproximation,
+        });
+        const fullRank = op1Tensor?.pseudoInverse()?.expression;
+        if (fullRank !== undefined) return fullRank;
+
+        // A matrix of lower rank: the rank factorization of the exact
+        // rationals of the cells, which gives the exact rank. A float is
+        // read by its decimal value (`0.1` is `1/10`), and the result is
+        // then numeric. Under `N()` the operand has been rounded, and a
+        // matrix of full rank can round to one of lower rank
+        // (`[[1, 1], [1, 1 + 10^-30]]`): the rank is that of the exact value
+        // of the operand as written. It is evaluated again only when that
+        // has no side effect (`Random()`, an assignment): otherwise no value.
+        let exact: Expression = op1;
+        if (numericApproximation) {
+          if (
+            expression === undefined ||
+            !isFunction(expression) ||
+            expression.nops !== 1 ||
+            !isTransitivelyPure(expression.op1)
+          )
+            return undefined;
+          exact = expression.op1.evaluate();
         }
-
-        return undefined;
+        if (!isTensorValue(exact) || exact.shape.length !== 2) return undefined;
+        const [m, n] = exact.shape;
+        const rational = decimalRationalMatrix(exact, m, n);
+        if (rational === undefined) return undefined;
+        const pinv = rankDeficientPseudoInverse(rational);
+        if (pinv === undefined) return undefined;
+        // A matrix of machine floats outside `N()` gives machine floats, as
+        // the closed forms do. Otherwise a numeric cell has the working
+        // precision.
+        const numeric = numericApproximation || hasFloatEntry(op1);
+        const machine = !numericApproximation && op1Tensor?.dtype === 'float64';
+        return ce.expr([
+          'List',
+          ...pinv.map((row) =>
+            ce.expr([
+              'List',
+              ...row.map(([num, den]) => {
+                const cell = ce.number([num, den]);
+                if (!numeric) return cell;
+                return machine
+                  ? matrixRoutineNumber(ce, cell.N().re, true)
+                  : cell.N();
+              }),
+            ])
+          ),
+        ]);
       },
     }),
 
@@ -10213,6 +10263,60 @@ function exactRationalInverse(matrix: BigRat[][]): BigRat[][] | undefined {
 
   // The right half of the reduced augmented matrix is A⁻¹.
   return reduced.map((row) => row.slice(n).map((v) => [v[0], v[1]] as BigRat));
+}
+
+/** The product of two rational matrices whose inner extents are equal. */
+function rationalMatrixProduct(a: BigRat[][], b: BigRat[][]): BigRat[][] {
+  return a.map((row) =>
+    b[0].map((_, j) =>
+      row.reduce<BigRat>(
+        (sum, x, k) => ratAdd(sum, ratMul(x, b[k][j])),
+        [0n, 1n]
+      )
+    )
+  );
+}
+
+/** The transpose of a rational matrix of at least one row. */
+function rationalTranspose(a: BigRat[][]): BigRat[][] {
+  return a[0].map((_, j) => a.map((row) => row[j]));
+}
+
+/**
+ * The Moore-Penrose pseudoinverse of an m×n rational matrix that is not of
+ * full rank, from the rank factorization `A = C·F`: `F` is the r×n matrix
+ * of the nonzero rows of the reduced row echelon form of `A`, and `C` is
+ * the m×r matrix of the columns of `A` at the pivots. `C` has full column
+ * rank and `F` full row rank, so
+ * `A⁺ = F⁺·C⁺ = Fᵀ(F·Fᵀ)⁻¹ · (Cᵀ·C)⁻¹Cᵀ`. The pseudoinverse of a zero
+ * matrix is the zero n×m matrix.
+ *
+ * `undefined` for a matrix of full rank: the caller computes it by the
+ * closed forms, and a matrix of full rank that they refuse (it is close to
+ * a matrix of lower rank) has no value here either.
+ */
+function rankDeficientPseudoInverse(a: BigRat[][]): BigRat[][] | undefined {
+  const m = a.length;
+  const n = a[0]?.length ?? 0;
+  if (m === 0 || n === 0) return undefined;
+  const { matrix: reduced, pivotCols } = exactRationalRref(a);
+  const rank = pivotCols.length;
+  if (rank === Math.min(m, n)) return undefined;
+  if (rank === 0)
+    return Array.from({ length: n }, () =>
+      Array.from({ length: m }, (): BigRat => [0n, 1n])
+    );
+  const f = reduced.slice(0, rank);
+  const c = a.map((row) => pivotCols.map((j) => row[j]));
+  const ft = rationalTranspose(f);
+  const ct = rationalTranspose(c);
+  const ffInverse = exactRationalInverse(rationalMatrixProduct(f, ft));
+  const ccInverse = exactRationalInverse(rationalMatrixProduct(ct, c));
+  if (ffInverse === undefined || ccInverse === undefined) return undefined;
+  return rationalMatrixProduct(
+    rationalMatrixProduct(ft, ffInverse),
+    rationalMatrixProduct(ccInverse, ct)
+  );
 }
 
 /**

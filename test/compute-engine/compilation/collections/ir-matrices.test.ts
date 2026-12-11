@@ -405,9 +405,9 @@ describe('MATRIX OPERATORS: THE INTERPRETER VALUE ON JAVASCRIPT', () => {
         'Inverse'
       );
       expect(ce.box(['Inverse', toJson(m)]).N().operator).toBe('Inverse');
-      expect(ce.box(['PseudoInverse', toJson(m)]).N().operator).toBe(
-        'PseudoInverse'
-      );
+      // The pseudoinverse of a matrix of lower rank has a value
+      // (`pseudo-inverse-rank-deficient.test.ts`).
+      expect(ce.box(['PseudoInverse', toJson(m)]).N().operator).toBe('List');
       // Entries such as 1.5 are machine numbers: `evaluate()` takes the
       // numeric kernel too.
       const halves = m.map((row) => row.map((x) => x * 0.5));

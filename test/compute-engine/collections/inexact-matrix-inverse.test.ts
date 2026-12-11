@@ -92,11 +92,11 @@ describe('Inverse of a matrix with exact and decimal entries', () => {
     });
   }
 
-  it('PseudoInverse and MatrixPower of a singular matrix have no value', () => {
+  it('MatrixPower of a singular matrix has no value', () => {
     const m = list(SINGULAR[0][1]);
-    expect(ce.box(['PseudoInverse', m]).evaluate().operator).toBe(
-      'PseudoInverse'
-    );
+    // The pseudoinverse of a matrix of lower rank has a value
+    // (`pseudo-inverse-rank-deficient.test.ts`).
+    expect(ce.box(['PseudoInverse', m]).evaluate().operator).toBe('List');
     expect(ce.box(['MatrixPower', m, -1]).evaluate().operator).toBe('Inverse');
   });
 
