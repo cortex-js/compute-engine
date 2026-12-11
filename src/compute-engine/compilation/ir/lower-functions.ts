@@ -20,6 +20,7 @@ import type {
   TupleType,
   Type,
   TypeReference,
+  TypeString,
 } from '../../../common/type/types.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
@@ -1322,23 +1323,23 @@ export function functionLowering(
     // type proves the lane (a field of a dictionary literal, `opts[k]`).
     // A flat list of numbers (`list<real> | nothing`): its proven static
     // type (`IRType.proven`) proves the union.
-    const proves =
-      op !== undefined &&
-      !isUntyped(op.type.type) &&
-      isSubtype(op.type.type, p.union);
+    // Computed only where it is read: `argType()` can rely on a real
+    // parameter (`Lowering.revokeReal()`).
+    const union = p.union;
+    const proves = () => op !== undefined && staticProves(op, union);
     // A record, a list of records or an array (`real | dictionary`,
     // CE-2544): the static type of the argument proves the union.
     if (h.lane === 'record' || h.lane === 'array')
-      return proves ? h : undefined;
+      return proves() ? h : undefined;
     if (h.shape.length === 1)
       return h.proven !== undefined && isSubtype(h.proven, p.union)
         ? h
         : undefined;
     return h.shape.length === 0 &&
-      (proves ||
-        (op !== undefined &&
-          SCALAR_LANE_TYPES[h.lane] !== undefined &&
-          isSubtype(SCALAR_LANE_TYPES[h.lane]!, p.union)))
+      ((op !== undefined &&
+        SCALAR_LANE_TYPES[h.lane] !== undefined &&
+        isSubtype(SCALAR_LANE_TYPES[h.lane]!, p.union)) ||
+        proves())
       ? h
       : undefined;
   };
@@ -1444,9 +1445,13 @@ export function functionLowering(
       // argument, where it proves a tuple of that structure, decides `x is
       // T` (`IRType.proven`). The IR type alone does not say whether a
       // `Tuple` or a `List` literal made the record, nor that its numbers
-      // are real.
-      const s = op?.type.type;
+      // are real. At a parameter of a union type, the type that proves the
+      // union (`argType()`).
       const shape = javascript && 'any' in p && p.any ? pointsOf(t) : undefined;
+      const s =
+        op === undefined || shape === undefined
+          ? undefined
+          : argType(op, unionOf(p) ?? shape);
       return t.proven === undefined &&
         shape !== undefined &&
         s !== undefined &&
@@ -1478,7 +1483,6 @@ export function functionLowering(
       const index =
         def?.op === 'field' ? b.constants.get(def.args[1]) : undefined;
       const record = def?.op === 'field' ? type(def.args[0]) : undefined;
-      const s = op?.type.type;
       const numbers: TupleType | 'list<number>' =
         point === undefined
           ? 'list<number>'
@@ -1488,6 +1492,10 @@ export function functionLowering(
                 type: 'number' as Type,
               })),
             };
+      // At a parameter of a union type, the type that proves the union
+      // (`argType()`).
+      const s =
+        op === undefined ? undefined : argType(op, unionOf(p) ?? numbers);
       const proven = cx.heldParams.has(v)
         ? t.proven
         : record?.head === 'Dictionary' && typeof index === 'number'
@@ -1552,9 +1560,29 @@ export function functionLowering(
       (t.lane === 'real' || t.lane === 'integer') &&
       (cx.heldParams.has(v) ||
         (fieldProven !== undefined && isSubtype(fieldProven, t.lane)) ||
-        (op !== undefined && isSubtype(op.type.type, t.lane)))
+        (op !== undefined && staticProves(op, t.lane)))
       ? { lane: t.lane, shape: [] }
       : undefined;
+  };
+  /** The static type of the argument `op`, where a parameter of no stated
+   *  type that holds a real has the type `real` (`cx.staticType()`;
+   *  CE-2104): `t / 100 + 1` of such a `t` proves `real | tuple<real,
+   *  real>`, and `(t / 100 + 1, 2)` proves `tuple<real, real>`, as for
+   *  `t: real` (CE-2748). The static type of `op` itself when it proves
+   *  `target`, so that no static type relies on such a parameter
+   *  (`Lowering.revokeReal()`) where the proof does not need it. */
+  const argType = (op: Expression, target: Type | TypeString): Type => {
+    const s = op.type.type;
+    return !isUntyped(s) && isSubtype(s, target) ? s : cx.staticType(op);
+  };
+  /** The stated union type of the parameter `p`, if any. */
+  const unionOf = (
+    p: ReturnType<typeof signatureTypes>['params'][number]
+  ): Type | undefined => ('union' in p ? p.union : undefined);
+  /** Whether `argType()` of `op` proves `target`. */
+  const staticProves = (op: Expression, target: Type | TypeString): boolean => {
+    const s = argType(op, target);
+    return !isUntyped(s) && isSubtype(s, target);
   };
   /** A call `e` of a function of the binding `key` (or of the function
    *  `fn` when it has none) while a function of it is being lowered: a

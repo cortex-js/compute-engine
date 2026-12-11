@@ -10,6 +10,12 @@
   to the interpreter, and now compiles and gives `8` at `x = 3`. In the
   `bigint` compile mode, a function declared `-> real` whose body is an
   integer now compiles and returns a `bigint`, as with no declared result.
+- **A function whose parameter has no type now compiles when it gives a
+  value made from that parameter to a parameter of a union type.** In
+  Epsil, with `function sc(k: real | tuple<real, real>) -> real`, the
+  function `(t) => sc(t / 100 + 1)` fell back to the interpreter, and now
+  compiles to JavaScript, as `(t: real) => sc(t / 100 + 1)` did. So does
+  `(t) => sc((t / 100 + 1, 2))`.
 
 ### Behavior Changes
 
