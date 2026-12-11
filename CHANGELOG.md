@@ -109,6 +109,15 @@
 
 ### Resolved Issues
 
+- **`Solve` with no unknown written solves for the variable of a formula
+  that a symbol holds** (CE-2740). In Epsil, after
+  `let p = 3x^2 - 2x - 4`, `solve(p)` gave `[0]` and now gives
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `solve(p, x)` does. With
+  `p` assigned in the engine, `Solve(p)` and `Solve(p + 1)` gave the error
+  `missing` and now give their roots. `NSolve` is the same. A written
+  unknown does not change: `Solve(p, p)` is still `[0]`. `x` is chosen
+  among the names of the formula too: `Solve(p + y)` was solved for `y`
+  and is now solved for `x`.
 - **A binomial coefficient with a fraction or a square root on top is
   computed exactly** (CE-1855). `Binomial(1/2, 2)` stayed unevaluated and
   now gives `-1/8`, as `Pochhammer(-1/2, 2)/2!` does. `Binomial(√2, 2)` now

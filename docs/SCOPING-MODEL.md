@@ -521,6 +521,29 @@ calculus operator in the operand keeps its variable, which is the variable
 of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
 (an operand of `Hold`) is not renamed.
 
+`Solve` and `NSolve` with no unknown written choose the unknown from the
+unknowns of the equation and from the symbols with no value of the formulas
+that its symbols hold (`implicitSolveUnknown()`,
+`boxed-expression/solve-domain.ts`): the single such name; else `x` when it is
+one of them; else the single unknown written in the equation. With
+`p := 3x² − 2x − 4`, `Solve(p)` is `Solve(p, x)`, its value is the two roots
+of the formula, and `Solve(p + y)` is solved for `x`. With `G := sin(t)`,
+`Solve(G = y)` is solved for `y`. A symbol with a value that is not a formula
+(`a := 3`) is not an unknown: the unknown of `Solve(a·y = 1)` is `y`. When the
+symbol gets its formula after the canonical form is made (a local of an Epsil
+program, `let p = 3x^2 - 2x - 4` then `solve(p)`), the unknown chosen then is
+the symbol itself; at evaluation, an unknown chosen this way that holds a
+formula is chosen again from the formula (`unknownAtEvaluation()`), and is the
+error `missing` when no name can be chosen. A written unknown is never
+changed: `Solve(p, p)` is `[0]`. Limitations: the canonical form shows the
+chosen unknown, and only the expression that `canonicalSolve()` made chooses
+it again, so a copy boxed from its MathJSON (`Solve(p, p)` when `p` had no
+value at boxing) reads it as written. An equation whose names, at boxing, are
+several without `x` (`solve(p == y)` with an Epsil local `p`) has the
+unknown `missing`, also once `p` holds a formula (CE-2796). A parameter of a
+function literal is not read through the argument of a call, as for the
+implicit forms above: in `(t) ↦ Solve(t)`, the unknown is `t`.
+
 The body of a called user function is read in the same way by `D`,
 `Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
 expression: a free symbol of the body with the name of the variable or of an

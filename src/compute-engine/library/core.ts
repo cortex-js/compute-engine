@@ -215,6 +215,8 @@ import { heldOperandType } from './held-operand-type.js';
 import {
   canonicalSolve,
   evaluateSolve,
+  unknownAtEvaluation,
+  withChosenUnknownMark,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
@@ -2883,7 +2885,9 @@ export function pipeFunctionStageAsCall(
   ce: ComputeEngine,
   topic: Expression,
   stage: Expression
-): { call: Expression; topicAt: number; stageAt: number | undefined } | undefined {
+):
+  | { call: Expression; topicAt: number; stageAt: number | undefined }
+  | undefined {
   const callee =
     pipeUnaryLiteral(ce, stage) ??
     (isSymbol(stage) ? canonicalWithFreshPlaceholders(stage) : undefined);
@@ -11698,7 +11702,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
-      evaluate: (ops, { engine: ce }) => evaluateSolve(ce, ops),
+      evaluate: (ops, { engine: ce, expression }) =>
+        evaluateSolve(ce, unknownAtEvaluation(ce, ops, expression)),
     },
 
     FindRoot: {
@@ -11818,7 +11823,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         const solve = canonicalSolve(ce, ops);
         if (!isFunction(solve, 'Solve')) return solve;
-        return ce._fn('NSolve', solve.ops);
+        return withChosenUnknownMark(solve, ce._fn('NSolve', solve.ops));
       },
       // The numeric value of each solution is the `N` of the exact solution:
       // there is no numeric root finder that gives ALL the solutions of an
@@ -11826,8 +11831,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      evaluate: (ops, { engine: ce }) => {
-        const solutions = evaluateSolve(ce, ops);
+      evaluate: (ops, { engine: ce, expression }) => {
+        const solutions = evaluateSolve(
+          ce,
+          unknownAtEvaluation(ce, ops, expression)
+        );
         // An inert or invalid `Solve` (an error operand, an unsupported
         // equation) keeps its operands under the `NSolve` head.
         if (isFunction(solutions, 'Solve'))

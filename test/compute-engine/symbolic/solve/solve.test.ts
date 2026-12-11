@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import type { Expression } from '../../../../src/compute-engine';
 import { engine } from '../../../utils';
 import { hasArbitraryConstant } from '../../../../src/compute-engine/boxed-expression/arbitrary-constants';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 function expr(s: string) {
   return engine.parse(s);
@@ -2334,6 +2335,115 @@ describe('SOLVE OPERATOR (B9)', () => {
       expect(ce.parse('x^2 = 4 \\rhd \\mathrm{Solve}').evaluate().json).toEqual(
         ['List', 2, -2]
       );
+    });
+
+    // A symbol that holds a formula is not the unknown: the unknown is
+    // chosen from the symbols of its formula (CE-2740).
+    describe('a symbol that holds a formula', () => {
+      const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
+
+      function engineWithP(): ComputeEngine {
+        const ce = new ComputeEngine();
+        ce.assign(
+          'p',
+          ce.expr([
+            'Subtract',
+            ['Multiply', 3, ['Power', 'x', 2]],
+            ['Add', ['Multiply', 2, 'x'], 4],
+          ])
+        );
+        return ce;
+      }
+
+      test('Solve(p) is solved for the variable of the formula', () => {
+        const ce = engineWithP();
+        const r = ce.expr(['Solve', 'p']);
+        expect(r.json).toEqual(['Solve', 'p', 'x']);
+        expect(r.evaluate().toString()).toBe(roots);
+      });
+
+      test('the formula in an equation and in a sum', () => {
+        const ce = engineWithP();
+        expect(ce.expr(['Solve', ['Equal', 'p', 1]]).evaluate().json).toEqual([
+          'List',
+          ['Rational', 5, 3],
+          -1,
+        ]);
+        expect(
+          ce
+            .expr(['Solve', ['Add', 'p', 1]])
+            .evaluate()
+            .toString()
+        ).toBe('[1/3 + sqrt(10)/3,1/3 - sqrt(10)/3]');
+        // `x` is chosen among `x` and `y`.
+        expect(ce.expr(['Solve', ['Add', 'p', 'y']]).json).toEqual([
+          'Solve',
+          ['Add', 'p', 'y'],
+          'x',
+        ]);
+      });
+
+      test('NSolve(p)', () => {
+        const r = engineWithP().expr(['NSolve', 'p']).evaluate();
+        expect(r.nops).toBe(2);
+        expect(r.op1.re).toBeCloseTo((1 + Math.sqrt(13)) / 3, 12);
+      });
+
+      test('the single written unknown wins over a formula with no x', () => {
+        const ce = new ComputeEngine();
+        ce.assign('G', ce.expr(['Sin', 't']));
+        const r = ce.expr(['Solve', ['Subtract', 'G', 'y']]);
+        expect(r.json).toEqual(['Solve', ['Subtract', 'G', 'y'], 'y']);
+        expect(r.evaluate().json).toEqual(['List', ['Sin', 't']]);
+      });
+
+      test('a written unknown is kept: Solve(p, p) solves p = 0 for p', () => {
+        const ce = engineWithP();
+        expect(ce.expr(['Solve', 'p', 'p']).evaluate().json).toEqual([
+          'List',
+          0,
+        ]);
+      });
+
+      test('a symbol with a number value is not an unknown', () => {
+        const ce = new ComputeEngine();
+        ce.assign('a', 3);
+        const r = ce.expr(['Solve', ['Subtract', ['Multiply', 'a', 'y'], 1]]);
+        expect(r.op2.symbol).toBe('y');
+        expect(r.evaluate().json).toEqual(['List', ['Rational', 1, 3]]);
+      });
+
+      test('the formula is assigned after boxing', () => {
+        const ce = new ComputeEngine();
+        const bare = ce.expr(['Solve', 'q']);
+        const sum = ce.expr(['Solve', ['Add', 'q', 1]]);
+        ce.assign('q', ce.expr(['Subtract', ['Power', 'x', 2], 4]));
+        expect(bare.evaluate().json).toEqual(['List', 2, -2]);
+        expect(sum.evaluate().toString()).toBe('[sqrt(3),-sqrt(3)]');
+      });
+
+      // As for `Solve(q)` boxed after the assignment: the unknown is the
+      // error `missing`, and the evaluation is that error.
+      test('a formula with no unknown to choose: missing error', () => {
+        const ce = new ComputeEngine();
+        const r = ce.expr(['Solve', 'q']);
+        ce.assign('q', ce.expr(['Subtract', ['Multiply', 'a', 'b'], 1]));
+        const after = ce.expr(['Solve', 'q']);
+        expect(after.json).toEqual(['Solve', 'q', ['Error', "'missing'"]]);
+        expect(r.evaluate().json).toEqual(after.evaluate().json);
+        expect(r.evaluate().toString()).toBe('Error("missing")');
+      });
+
+      test('an Epsil local that holds a formula', () => {
+        const run = (src: string) =>
+          executeEpsil(new ComputeEngine(), src).value?.toString();
+        const p = 'let p = 3x^2 - 2x - 4\n';
+        expect(run(p + 'solve(p)')).toBe(roots);
+        expect(run(p + 'p |> solve')).toBe(roots);
+        expect(run(p + 'solve(p == 1)')).toBe('[5/3,-1]');
+        expect(run(p + 'solve(p, p)')).toBe('[0]');
+        expect(run('let p = x^2 - 4\nnSolve(p)')).toBe('[2,-2]');
+      });
     });
   });
 });
