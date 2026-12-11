@@ -761,6 +761,24 @@ describe('prepareAsync()', () => {
   });
 });
 
+test('a module stopped by the time limit of the host is run again later', () => {
+  const files = {
+    '/slow.epsil':
+      'export const n = do {\n  let s = 0\n  for k in 1..200000 { s = s + 1 }\n  s\n}',
+  };
+  const session = createEpsilModuleSession(ce, memoryHost(files).host);
+  const main = 'from "./slow.epsil" import n\nn';
+  expect(() =>
+    ce.withTimeLimit({ ms: 1, label: 'test' }, () =>
+      session.prepare(main, { url: '/main.epsil' })
+    )
+  ).toThrow(/Timeout exceeded/);
+  expect(runProgram(files, main, session)).toMatchObject({
+    problems: [],
+    value: '200000',
+  });
+});
+
 describe('THE MATHJSON OF A NAME OF A MODULE', () => {
   const FILES = {
     '/poly.epsil': `export const p = x + 1

@@ -66,15 +66,82 @@ from "./geometry.epsil" import all
 The string is read by the host, and only a host gives it a meaning. The
 program does not compute it: it is a single-line string with no
 interpolation. `import all` takes every exported name and needs a `from`: a
-host import always names its names.
+host import always names its names. A host that cannot list the names of a
+source gives the error `unsupported-import-all`.
 
-In this version a file cannot be imported, and `import all` is not available:
-a program run with no host gets the error `unsupported-specifier` for a
-`from "…"`, and `import all` is the error `unsupported-import-all`.
+## Importing from a file
 
-Programs stored in files (`from "./geometry.epsil"`) are parsed, but there is
-no loader for them yet. Such an import is an error unless the host resolves
-the string.
+On the command line and in the REPL, a program imports the names that
+another Epsil file exports. A file that a program imports is a **module**:
+
+```epsil
+// geometry.epsil
+const tau = 2 * Pi
+export function area(r) { Pi * r^2 }
+export function perimeter(r) { tau * r }
+```
+
+```epsil
+// main.epsil
+from "./geometry.epsil" import area, perimeter
+[area(3), perimeter(1)]
+// ➔ [9pi,2pi]
+```
+
+**The path.** The string starts with `./` or `../` and ends with `.epsil`.
+It is read from the folder of the file that writes it, so a module imports
+the modules next to it the same way. A program with no file (`epsil -e`,
+standard input, the REPL) reads it from the working folder. Any other string
+is the error `unsupported-specifier`, and a file that does not exist is
+`module-not-found`. Two paths to one file, also through a symbolic link, are
+one module.
+
+**A module runs once, before the program.** Each module that the program
+reaches, through its imports and theirs, is read and checked before any of
+them runs: an import cycle (`import-cycle`), a missing file, or a name that
+a module does not export (`import-not-exported`) stops everything. Then each
+module runs once, the modules it imports first. In the REPL, the modules run
+once for the session: `.clear` starts over, and reads the files again.
+
+**A module keeps its own names.** A function of a module reads the names of
+its module, never those of the program that imports it, and a name that a
+module uses without declaring it stays the module's own:
+
+```epsil
+// poly.epsil
+export const p = x + 1
+```
+
+```epsil
+// main.epsil
+from "./poly.epsil" import p
+let x = 10
+p
+// ➔ x + 1
+```
+
+**What a module can contain.** A module is shared by every program that
+imports it, so it keeps no state that can change:
+
+- no `let` at its top level, and no constant whose value holds an array, an
+  object, or a function that is not written as a function literal
+  (`module-mutable-state`). A `do` block can still use its own `let`
+  variables to compute a constant, and a function written as a literal or
+  with `function` is allowed;
+- no type, protocol or conformance declaration, in this version
+  (`unsupported-module-declaration`);
+- no output and no unseeded random number: `print` and `random()` are
+  refused while a module runs;
+- the first statement whose value is an error fails the module
+  (`module-failed`), and the program does not run.
+
+A problem in a module is reported at the `import` of the program that leads
+to it, with a note for each module on the way.
+
+`import "./geometry.epsil" as geometry`, the whole module under one name, is
+not available yet (`unsupported-namespace-import`). The MCP server runs
+self-contained programs and does not read files, and the VS Code extension
+does not load modules yet.
 
 ## Importing a source as a whole
 
@@ -92,7 +159,8 @@ from "primes" import sieve
 `default`, and a host that supplies one spelling supplies both. The rules
 below apply unchanged.
 
-What this form means for a program stored in a file is not decided yet.
+For a file module, this form is not available yet
+(`unsupported-namespace-import`).
 
 ## Exporting a name
 
@@ -209,8 +277,9 @@ samples
 
 **Types and protocols are not exported.** `export type` and
 `export protocol` are the error `unsupported-export`; the declaration itself
-is kept. A type or a protocol declared by one program is already visible to
-every program of the same engine, with no import.
+is kept. A type or a protocol belongs to the scope that its program runs in,
+and is visible in the later programs of that scope and of the scopes nested
+in it, with no import (see [Protocols](/epsil/protocols/)).
 
 A program that only exports runs on its own: an export does not need an
 importer.
@@ -294,6 +363,48 @@ which the program runs, and the name stays there after the run, as a
 declaration does. A later program run in the same scope reads it with no
 import. A later program that declares the name at its top level, and does not
 import it, replaces the import with its own declaration.
+
+**`import all`.** For `from "…" import all`, the resolver receives
+`{ specifier, name: "*", all: true }` and returns `{ names }`, the exported
+names of the source; the engine then asks for each name. A resolver that
+returns `undefined` for this request gives the error
+`unsupported-import-all`.
+
+**Files.** `createEpsilModuleSession(ce, host)` loads the modules of
+`from "./….epsil"`. The host resolves a string to the identity of a file
+(`resolve(specifier, referrer)`) and reads its source (`read(id)`, or
+`readAsync(id)` for `prepareAsync()`). `prepare(source, { url })` checks and
+runs the modules that the program imports, each one once for the session,
+and returns the problems of the modules and the resolver to pass to
+`executeEpsil()`:
+
+```ts
+import {
+  ComputeEngine,
+  createEpsilModuleSession,
+  executeEpsil,
+} from "@cortex-js/compute-engine/epsil";
+
+const files = {
+  "/geometry.epsil": "export function area(r) { Pi * r^2 }",
+};
+const ce = new ComputeEngine();
+const session = createEpsilModuleSession(ce, {
+  resolve: (specifier) => ({ id: specifier.slice(1) }),
+  read: (id) => files[id],
+});
+
+const main = 'from "./geometry.epsil" import area\narea(3)';
+const { diagnostics, resolveImport } = session.prepare(main, {
+  url: "/main.epsil",
+});
+console.log(executeEpsil(ce, main, { resolveImport }).value.toString());
+// ➔ 9pi
+```
+
+A name of a module that the MathJSON of a value holds is written
+`["Module", name, id]` where the bare name would read another definition, so
+the value keeps its meaning when it is read back on the same engine.
 
 **The engine members.** `ce.importResolver` is the function that an `import`
 statement calls; `ce.bindImport(name, { scope, name }, target)` binds `name`

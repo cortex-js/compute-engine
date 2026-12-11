@@ -145,7 +145,9 @@ export async function main(
     );
     return 1;
   }
-  const session = makeEpsilSession(options.timeLimit, workers);
+  const session = makeEpsilSession(options.timeLimit, workers, {
+    fileModules: true,
+  });
   try {
     return await runSession(session, options, io);
   } finally {

@@ -61,6 +61,13 @@ Use `-` as the file name to explicitly read standard input:
 npx epsil - < program.epsil
 ```
 
+A program imports from other `.epsil` files with
+`from "./geometry.epsil" import area`. The path is read from the folder of
+the file that writes it; an inline program, standard input and the REPL read
+it from the working folder. Each module runs once, before the program, and
+in the REPL once for the session, until `.clear`. See
+[Importing from a file](/epsil/modules/#importing-from-a-file).
+
 The conventional Epsil file extension is `.epsil`. A source file
 can be made directly executable with a hashbang:
 
@@ -158,7 +165,8 @@ The compiled route differs from the interpreter in three ways:
   symbolic values, so such a program is a runtime error naming the symbol.
 - **A construct the JavaScript target does not compile is an error.** The
   error names the construct (`Simplify`, a pattern the target has no lowering
-  for) instead of falling back to the interpreter.
+  for) instead of falling back to the interpreter. A program with an `import`
+  is such a program: run it without `--compile`.
 
 ```bash
 $ npx epsil --compile -e 'f(x) = x^2 + 1
@@ -562,7 +570,7 @@ epsil> if x > 0 {
 | Command | Description |
 |:--|:--|
 | `.help` | List the available REPL commands. |
-| `.clear` | Reset to a fresh session. |
+| `.clear` | Reset to a fresh session. The modules that the session imported are read again at their next import. |
 | `.load <file>` | Execute an Epsil source file in the current session. |
 | `.ast` | Toggle [MathJSON](/epsil/implementation/) result output. |
 | `.time` | Toggle elapsed-time output. |

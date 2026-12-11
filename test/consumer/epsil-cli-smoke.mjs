@@ -42,6 +42,18 @@ try {
   const sourceFile = join(tempDirectory, 'program.epsil');
   writeFileSync(sourceFile, 'let radius = 3\nPi * radius^2\n');
   expectRun(['--epsil', sourceFile], { stdout: '9Pi\n' });
+
+  // A program of two files: the module resolves against the program's file.
+  const moduleFile = join(tempDirectory, 'geometry.epsil');
+  writeFileSync(moduleFile, 'export function area(r) { Pi * r^2 }\n');
+  const mainFile = join(tempDirectory, 'main.epsil');
+  writeFileSync(mainFile, 'from "./geometry.epsil" import area\narea(3)\n');
+  expectRun(['--epsil', mainFile], { stdout: '9Pi\n' });
+  const missing = run(['-e', 'from "./nope.epsil" import a\na']);
+  if (missing.status !== 1 || !missing.stderr.includes('nope.epsil'))
+    fail(
+      `a missing module exited ${missing.status}, expected 1:\n${missing.stderr}`
+    );
 } finally {
   rmSync(tempDirectory, { recursive: true });
 }

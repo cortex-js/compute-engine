@@ -1,8 +1,10 @@
 # Epsil file modules (CE-2178.1)
 
 **Status:** APPROVED by the user on 2026-12-10, with the recommended option
-of each decision of section 10. Done: work items 1 and 3, and M1 and M3 to
-M6 of item 2 (`src/epsil/modules.ts`, `test/epsil/modules.test.ts`). M2
+of each decision of section 10. Done: work items 1, 3 and 4, M1 and M3 to
+M6 of item 2 (`src/epsil/modules.ts`, `test/epsil/modules.test.ts`,
+`src/cli/module-host.ts`), and the page of item 6
+(`src/epsil/docs/modules.md`, "Importing from a file"). M2
 stays until CE-2178.2: CE-2188 is on main, and a contained run still
 refuses a declaration of a type or a protocol (ROADMAP, CE-2178.2).
 
@@ -308,7 +310,7 @@ until CE-2178.2.
 | --- | --- | --- |
 | CLI `epsil run file` | a session per run, Node file host | `src/cli/session.ts` |
 | REPL | one session for the REPL; `.clear` makes a new one | a later input that imports the same name of the same module binds the same view again (no change) |
-| MCP tools that run a file | as the CLI | `src/cli/mcp.ts` |
+| MCP server | none: its programs are self-contained, and a program it runs reads no file | `src/cli/mcp.ts`; decided in work item 4 (D7) |
 | VS Code: diagnostics, hover, completion | the interface of section 8, no execution | `vscode-epsil/src/server.ts` |
 | VS Code: debugger, inline runner | as the CLI | the debugger steps into the entry program only |
 | Tycho | none: its specifiers are its own, through its resolver | no change |
@@ -388,6 +390,14 @@ be reversed.
   (M2).** Alternative: allow them engine-wide, as in a program today. The
   alternative ships sooner and puts a private declaration of a module in the
   global registry, which the file draft (section 9) forbids.
+
+- **D7 (work item 4).** The MCP server gets no file host. Its `evaluate`
+  tool runs inline source, and its HTTP transport can serve a client on
+  another machine: a file host would let such a program read any `.epsil`
+  file that the server can reach (`../`). No MCP tool runs a file, so the
+  row of section 7 had no tool to serve. Alternative: a file host rooted at
+  the working folder, refusing a path outside it, for the stdio transport
+  only.
 
 ## 11. Work
 

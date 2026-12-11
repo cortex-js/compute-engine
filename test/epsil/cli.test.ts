@@ -12,7 +12,20 @@ import {
 } from '../../src/cli/format';
 import { main, type CliIo } from '../../src/cli/main';
 import { isRecoverable } from '../../src/cli/repl';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { makeEpsilSession } from '../../src/cli/session';
+import { nodeModuleHost } from '../../src/cli/module-host';
 
 function makeIo(): { io: CliIo; stdout: () => string; stderr: () => string } {
   let out = '';
@@ -1344,5 +1357,141 @@ describe('Epsil CLI --compile', () => {
       await main(['--compile', '--time-limit', '1', '-e', source], io)
     ).toBe(1);
     expect(stderr()).toContain('error: Timeout exceeded\n');
+  });
+});
+
+describe('Epsil CLI file modules', () => {
+  let directory: string;
+  const file = (name: string) => join(directory, name);
+
+  beforeAll(() => {
+    // `realpath`: the temporary directory of macOS is a symbolic link.
+    directory = realpathSync(mkdtempSync(join(tmpdir(), 'epsil-modules-')));
+    writeFileSync(
+      file('geometry.epsil'),
+      'export function area(r) { Pi * r^2 }\nexport const tau = 2 * Pi\n'
+    );
+    symlinkSync(file('geometry.epsil'), file('link.epsil'));
+    mkdirSync(file('sub'));
+    writeFileSync(
+      file('sub/main.epsil'),
+      'from "../geometry.epsil" import area\narea(3)\n'
+    );
+    writeFileSync(file('broken.epsil'), 'export const b = 1 +\n');
+  });
+
+  afterAll(() => rmSync(directory, { recursive: true }));
+
+  test('a program imports from a file next to it', () => {
+    const session = makeEpsilSession(0, undefined, { fileModules: true });
+    const main = file('sub/main.epsil');
+    const result = session.evaluate(
+      readFileSync(main, 'utf8'),
+      pathToFileURL(main).href
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe('9pi');
+  });
+
+  test('the identity of a module is the real path of its file', () => {
+    const host = nodeModuleHost(directory);
+    const id = file('geometry.epsil');
+    const main = pathToFileURL(file('sub/main.epsil')).href;
+    expect(host.resolve('../geometry.epsil', main)).toEqual({ id });
+    expect(host.resolve('./link.epsil', file('geometry.epsil'))).toEqual({
+      id,
+    });
+    expect(host.resolve('./sub/../geometry.epsil', undefined)).toEqual({ id });
+    // The REPL names its input `repl`: a program with no location.
+    expect(host.resolve('./geometry.epsil', 'repl')).toEqual({ id });
+    expect(host.resolve('./nope.epsil', undefined)).toEqual({
+      error: 'module-not-found',
+    });
+    expect(host.resolve('geometry.epsil', undefined)).toEqual({
+      error: 'unsupported-specifier',
+    });
+    expect(host.resolve('./geometry', undefined)).toEqual({
+      error: 'unsupported-specifier',
+    });
+  });
+
+  test('a module that fails stops the program before it runs', () => {
+    const session = makeEpsilSession(0, undefined, { fileModules: true });
+    const main = pathToFileURL(file('main.epsil')).href;
+    const result = session.evaluate('from "./broken.epsil" import b\nb', main);
+    expect(result.diagnostics.map((d) => d.severity)).toEqual(['error']);
+    expect(result.value.symbol).toBe('Nothing');
+  });
+
+  test('the asynchronous run loads the modules too', async () => {
+    const session = makeEpsilSession(0, undefined, { fileModules: true });
+    const main = pathToFileURL(file('main.epsil')).href;
+    const result = await session.evaluateAsync(
+      'from "./geometry.epsil" import tau\ntau',
+      main
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe('2pi');
+  });
+
+  test('reset() loads the modules again', () => {
+    const session = makeEpsilSession(0, undefined, { fileModules: true });
+    const main = pathToFileURL(file('main.epsil')).href;
+    writeFileSync(file('counter.epsil'), 'export const n = 1\n');
+    expect(
+      session.evaluate('from "./counter.epsil" import n\nn', main).value.json
+    ).toBe(1);
+    writeFileSync(file('counter.epsil'), 'export const n = 2\n');
+    // The module ran once for the engine.
+    expect(
+      session.evaluate('from "./counter.epsil" import n\nn', main).value.json
+    ).toBe(1);
+    session.reset();
+    expect(
+      session.evaluate('from "./counter.epsil" import n\nn', main).value.json
+    ).toBe(2);
+  });
+
+  test('an aborted asynchronous run loads no module and rejects', async () => {
+    const session = makeEpsilSession(0, undefined, { fileModules: true });
+    const main = pathToFileURL(file('main.epsil')).href;
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      session.evaluateAsync(
+        'from "./broken.epsil" import b\nb',
+        main,
+        controller.signal
+      )
+    ).rejects.toThrow();
+  });
+
+  test('a module stopped by the time limit gives the timeout value', () => {
+    writeFileSync(
+      file('slow.epsil'),
+      'export const slow = do {\n  let s = 0\n  for k in 1..100000000 { s = s + k }\n  s\n}\n'
+    );
+    const session = makeEpsilSession(100, undefined, { fileModules: true });
+    const main = pathToFileURL(file('main.epsil')).href;
+    for (let i = 0; i < 2; i++) {
+      // The module is not cached as failed: the second try times out again.
+      const result = session.evaluate(
+        'from "./slow.epsil" import slow\nslow',
+        main
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.value.operator).toBe('Error');
+      expect(result.value.toString()).toMatch(/Timeout exceeded/);
+    }
+  });
+
+  test('a session without file modules (the MCP server) does not read files', () => {
+    const session = makeEpsilSession(0);
+    const main = pathToFileURL(file('main.epsil')).href;
+    const result = session.evaluate(
+      'from "./geometry.epsil" import tau\ntau',
+      main
+    );
+    expect(result.diagnostics.map((d) => d.severity)).toContain('error');
   });
 });

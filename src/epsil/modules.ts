@@ -15,6 +15,7 @@ import {
   lazyViewActivationOf,
 } from '../compute-engine/boxed-expression/lazy-view-context.js';
 import { isImportView } from '../compute-engine/import-views.js';
+import { checkDeadline, frameExpired } from '../common/interruptible.js';
 import { registerModuleScope } from '../compute-engine/module-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
@@ -252,6 +253,9 @@ export function createEpsilModuleSession(
     try {
       const [program, diagnostics] = parseEpsil(source, id, {
         parseLatex: islandParser(ce, options?.parseLatex),
+        // The deadline of the span around `prepare()` (a time limit of the
+        // host) stops a long parse.
+        deadline: ce._deadlineFrame,
       });
       record.program = program;
       record.interface = programInterfaceOf(program, diagnostics);
@@ -401,6 +405,12 @@ export function createEpsilModuleSession(
       }
     }
     const problem = run(record);
+    // A run stopped by the time limit of the host (the deadline of the span
+    // around `prepare()`) is not a failure of the module: the module stays
+    // checked, a later preparation runs it again, and the cancellation goes
+    // to the host.
+    if (problem !== undefined && frameExpired(ce._deadlineFrame))
+      checkDeadline(ce._deadlineFrame);
     if (problem === undefined) record.status = 'ready';
     else {
       record.status = 'failed';
@@ -605,6 +615,9 @@ export function createEpsilModuleSession(
     try {
       const [program, diagnostics] = parseEpsil(source, undefined, {
         parseLatex: islandParser(ce, options?.parseLatex),
+        // The deadline of the span around `prepare()` (a time limit of the
+        // host) stops a long parse.
+        deadline: ce._deadlineFrame,
       });
       return programInterfaceOf(program, diagnostics);
     } catch (e) {
