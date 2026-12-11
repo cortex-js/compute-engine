@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
+import { inferFunctionLiteralEffects } from '../../../src/compute-engine/boxed-expression/effects-inference';
 
 /**
  * A user-defined function derives its `pure` and `drawsRandom` flags from the
@@ -1929,5 +1930,90 @@ describe('A callee that is an expression (CE-1106)', () => {
     ce.box(['Assign', 'h', ['Function', ['Apply', ['pick']]]]).evaluate();
     expect(ce.lookupDefinition('h')!['operator'].effects).toBe('any');
     expect(ce.lookupDefinition('h')!['operator'].drawsRandom).toBe(true);
+  });
+
+  it('gives the call of a derivative the effects of a call of its function', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'p', ['Function', ['Sin', 't'], 't']]).evaluate();
+    ce.box([
+      'Assign',
+      'q',
+      ['Function', ['Multiply', 't', ['Random']], 't'],
+    ]).evaluate();
+    ce.box([
+      'Assign',
+      'dp',
+      [
+        'Function',
+        ['Apply', ['Derivative', ['Derivative', 'p', 1], 1], 's'],
+        's',
+      ],
+    ]).evaluate();
+    ce.box([
+      'Assign',
+      'dq',
+      ['Function', ['Apply', ['Derivative', 'q', 1], 's'], 's'],
+    ]).evaluate();
+    expect(ce.lookupDefinition('dp')!['operator'].effects).toBe(undefined);
+    expect(ce.lookupDefinition('dq')!['operator'].effects).toEqual(['random']);
+  });
+
+  it('gives the call of a derivative of a literal or of a call the effects of that callee', () => {
+    const ce = new ComputeEngine();
+    ce.box([
+      'Assign',
+      'dl',
+      [
+        'Function',
+        [
+          'Apply',
+          ['Derivative', ['Function', ['Multiply', 't', ['Random']], 't'], 1],
+          's',
+        ],
+        's',
+      ],
+    ]).evaluate();
+    ce.box(['Assign', 'pick', ['Function', ['Function', 't', 't']]]).evaluate();
+    ce.box([
+      'Assign',
+      'dc',
+      ['Function', ['Apply', ['Derivative', ['pick'], 1], 's'], 's'],
+    ]).evaluate();
+    expect(ce.lookupDefinition('dl')!['operator'].effects).toEqual(['random']);
+    expect(ce.lookupDefinition('dc')!['operator'].effects).toBe('any');
+  });
+
+  it('gives a call of a `Derivative` of the author the effects of a computed callee', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    try {
+      ce.assign(
+        'Derivative',
+        ce.box(['Function', ['Function', ['Random'], 'x'], 'f'])
+      );
+      ce.box([
+        'Assign',
+        'du',
+        ['Function', ['Apply', ['Derivative', 'Sin'], 's'], 's'],
+      ]).evaluate();
+      expect(ce.lookupDefinition('du')!['operator'].effects).toBe('any');
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  it('gives a call of a `Derivative` in a raw literal the effects of a computed callee', () => {
+    // The parameter `Derivative` shadows the library operator, and the raw
+    // node is bound to no definition that shows it.
+    const ce = new ComputeEngine();
+    const literal = ce.box(
+      [
+        'Function',
+        ['Apply', ['Derivative', 'Sin'], 0],
+        ['Typed', 'Derivative', { str: '(function) scope -> function' }],
+      ],
+      { form: 'raw' }
+    );
+    expect(inferFunctionLiteralEffects(ce, literal).unresolvedHead).toBe(true);
   });
 });

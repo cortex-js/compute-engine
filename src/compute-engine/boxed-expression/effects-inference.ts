@@ -38,6 +38,7 @@ import {
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { isAssignedLocal } from './declared-local.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { protocolEdges } from '../conformance-store.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
@@ -2998,7 +2999,22 @@ class Walker {
     // `ApplyWhole` is `Apply` with its arguments bound whole (engine-internal,
     // `library/core.ts`): the same effects flow.
     if (head === 'Apply' || head === 'ApplyWhole') {
-      const callee = expr.ops[0];
+      // A derivative `Derivative(f, n…)` evaluates at most `f` (its closed
+      // form, or a stencil of `f` near the argument): its call has the
+      // effects of a call of `f`, at any order and depth of nesting. A
+      // `Derivative` of the author's own is a computed callee, and so is a
+      // node that is not canonical: its head is bound to no definition, and
+      // a parameter of the walk can shadow the library operator.
+      let callee = expr.ops[0];
+      while (
+        isFunction(callee, 'Derivative') &&
+        callee.isCanonical &&
+        isLibraryOperator(callee, 'Derivative') &&
+        callee.nops > 0
+      ) {
+        for (const order of callee.ops.slice(1)) this.visit(order, ctx);
+        callee = callee.ops[0];
+      }
       if (callee !== undefined) {
         // An immediately-applied literal: its latent effects DO flow into the
         // enclosing body. A literal node already walked into this accumulator

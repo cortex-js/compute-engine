@@ -170,9 +170,11 @@ describe('effects read from the scope of the literal', () => {
   test('a literal nested in the literal of a block local reads the scope of the block', () => {
     // `h` maps a callback that calls the block local `g`, which draws. A
     // host function `g` of the top scope does not change what the
-    // callback calls, and `f`, which calls `h`, draws too.
+    // callback calls, and `f`, which calls `h`, draws too. The map is a pipe:
+    // `[1, 2].map(cb)` reads a field of a list, a call whose callee the walk
+    // does not know, with the effects `any` (CE-1106).
     const src =
-      'function g() { Random() }\nfunction h(s) { [1, 2].map((y) => g()) }\nfunction f(x) { h(x) + 1 }\nf(1)';
+      'function g() { Random() }\nfunction h(s) { [1, 2] |> map((y) => g()) }\nfunction f(x) { h(x) + 1 }\nf(1)';
     for (const hostG of [false, true]) {
       const ce = new ComputeEngine();
       if (hostG) ce.assign('g', ce.box(['Function', 1]));

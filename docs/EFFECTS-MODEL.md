@@ -1616,9 +1616,12 @@ surface):
   annotated → author-stated, trusted, and kept.
 - **A computed callee** (CE-1106). The callee of an `Apply` that is an
   expression, neither a name nor a `Function` literal (`fs[1]()`,
-  `pick()()`), contributes its own effects, as any operand. An index read
-  of a name whose type is declared (an annotated parameter, or a binding
-  whose type is not inferred: `fs[1]`, `fs[i][j]`) then contributes the
+  `pick()()`), contributes its own effects, as any operand. A derivative
+  `Derivative(f, n…)` of the library is not such a callee: its call has
+  the effects of a call of `f` (its closed form or its stencil evaluates
+  at most `f`), at any order and depth of nesting. The call of an index
+  read of a name whose type is declared (an annotated parameter, or a
+  binding whose type is not inferred: `fs[1]`, `fs[i][j]`) contributes the
   effects that the arrow of its type states, on every arm of a union
   (`fs: list<() random -> number>` gives `random`). Every other callee, and
   an index read whose type states no effects, is an unresolved head:
