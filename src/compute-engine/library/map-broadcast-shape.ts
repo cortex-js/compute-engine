@@ -433,8 +433,16 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
     // operands can arrive UNBOUND; bind them here, once per instance —
     // `.canonical` binds structure without substituting assigned symbol
     // values, so reactivity and impurity are preserved.
+    //
+    // An operand that is not canonical in a canonical body is an operand
+    // that a lazy head holds as written, and its evaluate handler reads it
+    // so: the stage of `Pipe` gets the piped value as its missing argument
+    // only while it is not canonical (`pipeStageAsCall()` in `core.ts`).
+    // Such an operand is passed as written, as the general path passes it.
+    // Canonicalized, `Map(r ↦ r |> Take(2), xs)` gave the error of
+    // `Take(2)` with a missing argument for each element (CE-1972).
     if (o.has(names)) return undefined;
-    const operand = o.isCanonical ? o : o.canonical;
+    const operand = o.isCanonical || body.isCanonical ? o : o.canonical;
     // A free symbol here is a CLOSED-OVER variable, not a closed value: it
     // resolves by binding lookup, and the lowered path looks up in the ambient
     // scope. Record the body scope so the drain can evaluate inside the

@@ -77,6 +77,15 @@ describe('A VALUE PIPED INTO A MEMBER OF ITS TYPE', () => {
     expect(value(GRID, 'Grid(1, []) |> shade(2)')).toBe('3');
   });
 
+  test('is the receiver in a function given to `map`', () => {
+    const grids = '[Grid(1, []), Grid(2, [])]';
+    expect(value(GRID, `${grids} |> map(g => g |> tint(2))`)).toBe('[3,4]');
+    expect(value(GRID, `${grids} |> map(g => tint(g, 2))`)).toBe('[3,4]');
+    expect(value('', '[[1, 2, 3], [4, 5, 6]] |> map(r => r |> take(2))')).toBe(
+      '[[1,2],[4,5]]'
+    );
+  });
+
   test('is the receiver when another parameter is declared `any`', () => {
     expect(value(GRID, 'Grid(1, []) |> paint(2)')).toBe('3');
   });

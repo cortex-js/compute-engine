@@ -1426,3 +1426,55 @@ describe('Map fusion: a body that binds names is not lowered (CE-1316)', () => {
     expect(map.evaluate().at(2)?.toString()).toBe(direct.toString());
   });
 });
+
+describe('Map fusion: a held operand of a lazy head is passed as written (CE-1972)', () => {
+  // The stage of `Pipe` is held as written, and the piped value fills its
+  // missing argument only while it is not canonical. The lowered path
+  // canonicalized it, so `Take(2)` was a call with a missing argument and
+  // each element was an `incompatible-type` error.
+  const ce = new ComputeEngine();
+  const ROWS = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+
+  test.each([
+    ['a missing argument', ['Pipe', 'r', ['Take', 2]], 'r'],
+    ['a typed parameter', ['Pipe', 'r', ['Take', 2]], ['Typed', 'r', "'list'"]],
+    ['a placeholder', ['Pipe', 'r', ['Take', '_', 2]], 'r'],
+  ] as const)('the stage has %s', (_, body, param) => {
+    const map = ce.box(['Map', ['Function', body, param], ROWS] as any);
+    expect(lowerMapSpine(map)).toBeDefined();
+    expect(map.evaluate().toString()).toBe('[[1,2],[4,5]]');
+    expect(map.N().toString()).toBe('[[1,2],[4,5]]');
+    expect(map.at(2)?.toString()).toBe('[4,5]');
+  });
+
+  test('the stage reads a variable of an enclosing function', () => {
+    const outer = ce.box([
+      'Apply',
+      [
+        'Function',
+        ['Map', ['Function', ['Pipe', 'r', ['Take', 'k']], 'r'], ROWS],
+        'k',
+      ],
+      1,
+    ] as any);
+    expect(outer.evaluate().toString()).toBe('[[1],[4]]');
+  });
+
+  test('the stage is a level of a spine', () => {
+    const map = ce.box([
+      'Map',
+      ['Function', ['Pipe', 'r', ['Take', 2]], 'r'],
+      ['Map', ['Function', ['Reverse', 's'], 's'], ROWS],
+    ] as any);
+    expect(map.evaluate().toString()).toBe('[[3,2],[6,5]]');
+  });
+
+  test('the operand of `Hold` stays as written, as in a direct application', () => {
+    const body = ['Hold', ['Add', 1, 2]];
+    const direct = ce.box(['Apply', ['Function', body, 'x'], 1] as any);
+    expect(direct.evaluate().json).toEqual(['Hold', ['Add', 1, 2]]);
+    const map = ce.box(['Map', ['Function', body, 'x'], ['List', 1, 2]] as any);
+    expect(lowerMapSpine(map)).toBeDefined();
+    expect(map.evaluate().at(1)?.json).toEqual(['Hold', ['Add', 1, 2]]);
+  });
+});

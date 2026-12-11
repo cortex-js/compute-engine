@@ -127,6 +127,14 @@
 
 ### Resolved Issues
 
+- **A function given to `map` can pipe its parameter into a call with a
+  missing argument** (CE-1972). In Epsil,
+  `[[1, 2, 3], [4, 5, 6]] |> map(r => r |> take(2))` gave an
+  `incompatible-type` error for each row, and now gives `[[1, 2], [4, 5]]`,
+  as `map(r => take(r, 2))` does. The same holds for a member of a
+  protocol, such as `map(g => g |> tint(2))`. In MathJSON, the function
+  `x ↦ Hold(1 + 2)` given to `Map` now gives `Hold(1 + 2)` for each
+  element, as its direct application does, and no longer `Hold(3)`.
 - **`PseudoInverse` of a matrix that is not of full rank has a value**
   (CE-1388). `PseudoInverse([[1, 2], [2, 4]])` stayed unevaluated, also
   under `N()`, and now gives `[[1/25, 2/25], [2/25, 4/25]]`. The rank is
