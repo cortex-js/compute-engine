@@ -73,6 +73,9 @@ const CASES: Case[] = [
   // The type has a length, and the type of the list literal of the value
   // has none: `holds()` checks that the value is a value of the type.
   [
+    // A tuple is one element (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // decision D9). The type of `t` is inferred from its value, so the join
+    // stays a view, decided at evaluation, and its type has the count 3.
     'Join of a tuple with an absent slot',
     ['Join', 't', ['List', 3, 4]],
     '\\mathrm{Join}(t, \\lbrack 3, 4\\rbrack)',
@@ -249,8 +252,8 @@ describe('AN ABSENT ELEMENT KEEPS ITS MISSING ARM IN THE RESULT TYPE', () => {
   test.each(CASES)('%s, parse route', (_name, json, latex, type) => {
     const expr = ce.parse(latex);
     // The parsed function literal has a `Block` body, so only the operator
-    // is compared with the MathJSON form.
-    expect(expr.operator).toBe((json as string[])[0]);
+    // is compared with the canonical MathJSON form.
+    expect(expr.operator).toBe(ce.box(json as any).operator);
     expect(expr.type.toString()).toBe(type);
     const value = listed(expr.evaluate());
     expect(holds(value, expr.type)).toBe(true);

@@ -628,6 +628,13 @@ type AbsorbWalk = {
   readonly changed: Set<TypeReference>;
 };
 
+/** Whether a cell of type `t` has parts that the scalars are folded into: a
+ * collection, or a tuple (a value that is not a collection, whose components
+ * are scaled, `docs/plans/2026-11-29-tuple-as-value.md`). */
+function hasCellShape(t: Readonly<Type>): boolean {
+  return isSubtype(t, COLLECTION_SHAPE_TYPE) || isSubtype(t, 'tuple');
+}
+
 /** The body of `absorbScalarsIntoCell`, without the record of the aliases
  * that changed. */
 function absorbScalarsIntoCellBody(
@@ -652,7 +659,7 @@ function absorbScalarsIntoCellBody(
   if (
     !isAlias &&
     (typeof t !== 'object' || t.kind !== 'union') &&
-    !isSubtype(t, COLLECTION_SHAPE_TYPE)
+    !hasCellShape(t)
   )
     return scalarCell(t);
   const unfolded = unfoldAliasOnDescent(t, seen);
@@ -676,7 +683,7 @@ function absorbScalarsIntoCellBody(
   // per-cell error is not spelled by a static type.
   if (u === 'range') return { kind: 'list', elements: scalarCell('integer') };
   if (typeof u === 'string')
-    return isSubtype(u, COLLECTION_SHAPE_TYPE) ? (t as Type) : scalarCell(t);
+    return hasCellShape(u) ? (t as Type) : scalarCell(t);
   if (u.kind === 'union') {
     const scalarArms: Type[] = [];
     const shapedArms: Type[] = [];
@@ -684,7 +691,7 @@ function absorbScalarsIntoCellBody(
       if (
         (typeof a === 'object' &&
           (a.kind === 'reference' || a.kind === 'union')) ||
-        isSubtype(a, COLLECTION_SHAPE_TYPE)
+        hasCellShape(a)
       )
         shapedArms.push(a);
       else scalarArms.push(a);
@@ -739,7 +746,7 @@ function absorbScalarsIntoCellBody(
     if (isSubtype(inner, u.elements)) return t as Type;
     return { ...u, elements: inner };
   }
-  return isSubtype(u, COLLECTION_SHAPE_TYPE) ? (t as Type) : scalarCell(t);
+  return hasCellShape(u) ? (t as Type) : scalarCell(t);
 }
 
 export function add(...xs: ReadonlyArray<Expression>): Expression {

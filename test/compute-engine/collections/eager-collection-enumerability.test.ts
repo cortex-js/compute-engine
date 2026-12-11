@@ -493,12 +493,14 @@ describe('adoption round 2', () => {
         .evaluate()
         .toString()
     ).toBe('[2,3]');
+    // `ExtendedGCD` gives a tuple, which `Take` refuses: a tuple is not a
+    // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     expect(
       e
         .box(['Take', ['ExtendedGCD', 12, 18], 2])
         .evaluate()
         .toString()
-    ).toBe('[6,[-1,1]]');
+    ).toMatch(/incompatible-type/);
   });
 
   // The impure predicates consume nothing: reading the facet must not draw.
@@ -595,12 +597,14 @@ describe('post-sweep fixes', () => {
       expect(
         e.box(['Quartiles', ['List', 1, 2, 3, 4, 5]]).isEnumerableCollection
       ).toBeUndefined();
+      // `Quartiles` gives a tuple, which `Take` refuses (item 7 of
+      // `docs/plans/2026-11-29-tuple-as-value.md`).
       expect(
         e
           .box(['Take', ['Quartiles', ['List', 1, 2, 3, 4, 5]], 2])
           .evaluate()
           .toString()
-      ).toBe('[3/2,3]');
+      ).toMatch(/incompatible-type/);
     });
   });
 

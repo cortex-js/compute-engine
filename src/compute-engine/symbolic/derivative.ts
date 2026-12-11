@@ -6295,15 +6295,16 @@ function differentiateWithDerivativeKey(
     // that the `derivative` key gives is a number `c`: the Jacobian is then
     // `c·I`. A partial that is a point (a gradient), or that the key does
     // not give (the symbolic `Apply(Derivative(F, …), …)`), declines
-    // (`isPointDerivative()`), and so does an application that is not a
-    // collection (`c·I` gives a point, not a number). For any other
-    // collection argument, the product is correct only when the application
-    // maps `F` to each element (`isUnmappedCollectionDerivative()`).
+    // (`isPointDerivative()`), and so does an application that is neither a
+    // point nor a collection (`c·I` gives a point, not a number). For any
+    // other collection argument, the product is correct only when the
+    // application maps `F` to each element
+    // (`isUnmappedCollectionDerivative()`).
     if (isPointDerivative(arg, argPrime)) {
       if (
         isPointValued(p) ||
         (isFunction(p, 'Apply') && isFunction(p.op1, 'Derivative')) ||
-        !expr.type.matches('collection')
+        !(expr.type.matches('collection') || expr.type.matches('tuple'))
       )
         return decline();
     } else if (isUnmappedCollectionDerivative(opSym, i, expr, arg, argPrime))

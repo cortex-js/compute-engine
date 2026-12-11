@@ -1512,8 +1512,14 @@ export function readAssigned(
     const n = y?.N();
     return isNumber(n) && n.im === 0 ? n.re : undefined;
   };
+  // A point is a tuple, which is not a collection: its elements are its
+  // operands (`docs/plans/2026-11-29-tuple-as-value.md`).
   const elements = (y: Expression | undefined): Expression[] | undefined =>
-    y?.isFiniteCollection === true && !isString(y) ? [...y.each()] : undefined;
+    isFunction(y, 'Tuple')
+      ? [...y.ops]
+      : y?.isFiniteCollection === true && !isString(y)
+        ? [...y.each()]
+        : undefined;
   if (x.rows) {
     // A list of lists: an array of arrays of the values of the elements.
     const rows = elements(v)?.map((row) => elements(row)?.map(scalar));

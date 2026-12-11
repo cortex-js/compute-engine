@@ -6853,12 +6853,14 @@ export class BoxedFunction
     // over `Map(f, Range(1, Infinity))` is still evaluated once per path.
     //
     // Tested first: it is a few field reads, where the object walk below is
-    // a traversal of the result.
+    // a traversal of the result. A `Tuple` result is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`), but it holds its
+    // components as a list holds its elements, and is read as one here.
     if (
       !this.isLazyCollection &&
       !(
         result instanceof BoxedFunction &&
-        (result.isCollection !== true ||
+        ((result.isCollection !== true && result.operator !== 'Tuple') ||
           ((this._operator === 'Tuple' || this._operator === 'List') &&
             this._keepsCollectionLiteralResult(result)))
       )
@@ -7673,6 +7675,10 @@ export class BoxedFunction
     // sit in the cells of such literals (`isInvalidNonCollection()`): a walk
     // of their elements gives the failed cell as the value of that element.
     if (isInvalidNonCollection(this)) return false;
+    // A tuple is a value, not a collection: its handlers read its components
+    // (`tupleComponents()`), but it is not walked as a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`).
+    if (this._operator === 'Tuple') return false;
     const def = this.baseDefinition?.collection;
 
     // A collection has at least a count handler and an iterator
@@ -7703,6 +7709,8 @@ export class BoxedFunction
 
   get isIndexedCollection(): boolean {
     if (isInvalidNonCollection(this)) return false;
+    // A tuple is a value, not a collection (see `isCollection`).
+    if (this._operator === 'Tuple') return false;
     const def = this.baseDefinition?.collection;
 
     // If there is no `at` handler, it is definitely not indexed
@@ -8117,6 +8125,9 @@ export class BoxedFunction
    */
   get staticShape(): StaticShape | undefined {
     if (this.isCollection) return super.staticShape;
+    // A tuple is not a collection, but its components are positional: its
+    // shape names their count (`docs/plans/2026-11-29-tuple-as-value.md`).
+    if (this.operator === 'Tuple') return staticShapeOfType(this.type.type);
     if (isLibraryOperator(this, 'If') || isLibraryOperator(this, 'Which'))
       return this._selectionShape();
     if (this.baseDefinition?.collection !== undefined) return undefined;
@@ -9131,10 +9142,12 @@ export class BoxedFunction
    *
    * Returns `null` when no operand is a `Spread` (the common case, one cheap
    * scan); the spliced operand list when every spread argument evaluated to a
-   * tuple; `this` when a spread argument has not (yet) resolved to a value
-   * (the call stays symbolic — a `Spread` operand must never reach positional
-   * parameter binding); or an error expression when it resolved to a definite
-   * non-tuple value (only tuples spread — a `List` does not).
+   * tuple or to a finite list (a `List` literal: a rest parameter binds one,
+   * `docs/plans/2026-11-29-tuple-as-value.md`, D10); `this` when a spread
+   * argument has not (yet) resolved to a value (the call stays symbolic — a
+   * `Spread` operand must never reach positional parameter binding); or an
+   * error expression when it resolved to a definite value of another kind (a
+   * number, a string).
    */
   private _spliceSpreadOps(): ReadonlyArray<Expression> | Expression | null {
     // A `Function` literal has no argument list: its operands are the body
@@ -9157,9 +9170,14 @@ export class BoxedFunction
       // Exact evaluation deliberately: only the tuple STRUCTURE is needed
       // here; a `numericApproximation` option applies to the rebuilt call.
       const v = x.op1.canonical.evaluate();
-      if (isFunction(v, 'Tuple')) spliced.push(...v.ops);
-      else if (isNumber(v) || isString(v) || isFunction(v, 'List'))
-        return this.engine.typeError('tuple', v.type, x.op1);
+      if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
+        spliced.push(...v.ops);
+      else if (isNumber(v) || isString(v))
+        return this.engine.typeError(
+          parseType('tuple | list'),
+          v.type,
+          x.op1
+        );
       else if (!v.isValid && this._absorbsEvaluatedOperandError()) {
         // The spread argument evaluated to an error (`f(...g(x))` for a `g`
         // that fails): a demanded operand's error is this node's value
@@ -10618,7 +10636,12 @@ export class BoxedFunction
         !(
           def._mapsEveryOperand === true &&
           tail.some(
-            (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
+            (x) =>
+              x.isCollection ||
+              x.type.matches(COLLECTION_SHAPE_TYPE) ||
+              // A tuple is not a collection, but the broadcast maps over
+              // its components.
+              x.type.matches('tuple')
           )
         )
       ) {
@@ -10679,7 +10702,12 @@ export class BoxedFunction
         !(
           def._mapsEveryOperand === true &&
           tail.some(
-            (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
+            (x) =>
+              x.isCollection ||
+              x.type.matches(COLLECTION_SHAPE_TYPE) ||
+              // A tuple is not a collection, but the broadcast maps over
+              // its components.
+              x.type.matches('tuple')
           )
         )
       ) {
@@ -12041,7 +12069,12 @@ export class BoxedFunction
         !(
           def._mapsEveryOperand === true &&
           tail.some(
-            (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
+            (x) =>
+              x.isCollection ||
+              x.type.matches(COLLECTION_SHAPE_TYPE) ||
+              // A tuple is not a collection, but the broadcast maps over
+              // its components.
+              x.type.matches('tuple')
           )
         )
       ) {
@@ -12093,7 +12126,12 @@ export class BoxedFunction
         !(
           def._mapsEveryOperand === true &&
           tail.some(
-            (x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE)
+            (x) =>
+              x.isCollection ||
+              x.type.matches(COLLECTION_SHAPE_TYPE) ||
+              // A tuple is not a collection, but the broadcast maps over
+              // its components.
+              x.type.matches('tuple')
           )
         )
       ) {

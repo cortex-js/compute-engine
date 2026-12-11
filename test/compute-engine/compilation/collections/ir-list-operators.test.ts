@@ -360,7 +360,7 @@ describe('IR profile, batch G17: RandomChoice and RandomShuffle', () => {
     ['RandomChoice of a list', ['RandomChoice', 'A', 2], /another domain than `Interval\(0, 1\)`/],
     ['RandomChoice of another interval', ['RandomChoice', ['Interval', 0, 2], 2], /another domain than `Interval\(0, 1\)`/],
     ['RandomShuffle of a list of points', ['RandomShuffle', ['PointList', 'A', 'B']], /not a list of numbers/],
-    ['RandomShuffle of a tuple', ['RandomShuffle', ['Tuple', 'x', 'y']], /not a list of numbers/],
+    ['RandomShuffle of a tuple', ['RandomShuffle', ['Tuple', 'x', 'y']], /static type error/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
   });

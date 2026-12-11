@@ -255,8 +255,10 @@ describe('CE-1270: a collection use after x + x, in both orders', () => {
     ['Length', ['Length', 'x'], '(x: collection)'],
     ['Sort', ['Sort', 'x'], '(x: indexed_collection<any>)'],
     ['Reverse', ['Reverse', 'x'], '(x: indexed_collection<any>)'],
-    ['First', ['First', 'x'], '(x: indexed_collection<any>)'],
-    ['Last', ['Last', 'x'], '(x: indexed_collection<any>)'],
+    // A component read also accepts a tuple
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
+    ['First', ['First', 'x'], '(x: indexed_collection<any> | tuple)'],
+    ['Last', ['Last', 'x'], '(x: indexed_collection<any> | tuple)'],
     ['Take', ['Take', 'x', 2], '(x: indexed_collection<any>)'],
     ['Drop', ['Drop', 'x', 1], '(x: indexed_collection<any>)'],
     ['Sum', ['Sum', 'x'], '(x: collection)'],
@@ -267,7 +269,11 @@ describe('CE-1270: a collection use after x + x, in both orders', () => {
     ],
     ['Max', ['Max', 'x'], '(x: collection<any> | value)'],
     ['Count', ['Count', 'x'], '(x: collection<any>)'],
-    ['At', ['At', 'x', 1], '(x: dictionary<any> | indexed_collection<any>)'],
+    [
+      'At',
+      ['At', 'x', 1],
+      '(x: dictionary<any> | indexed_collection<any> | tuple)',
+    ],
     ['Rest', ['Rest', 'x'], '(x: indexed_collection<any>)'],
     ['Unique', ['Unique', 'x'], '(x: collection<any>)'],
     ['Contains', ['Contains', 'x', 2], '(x: collection<any>)'],

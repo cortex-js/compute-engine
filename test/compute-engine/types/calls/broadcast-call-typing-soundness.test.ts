@@ -14,17 +14,20 @@ describe('a Map over an opaque tuple with an inferred callback', () => {
   // `g := x ↦ x + 10` has the inferred signature `(unknown) -> number`. The
   // parameter is not typed, and `g([1, 2])` is `[11, 12]`: an element that
   // may be a list binds whole, and the call is typed `any` (or `unknown`).
+  // A tuple is not a collection: `Map` refuses it, and `ListFrom` is the
+  // conversion (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
   for (const declared of [false, true])
     test(`g ${declared ? 'declared function' : 'undeclared'}`, () => {
       if (declared) ce.declare('g', 'function');
       ce.assign('g', ce.parse('x \\mapsto x + 10'));
       ce.declare('t', 'tuple');
       ce.assign('t', ce.box(['Tuple', ['List', 1, 2], 3]));
-      const map = ce.box(['Map', 'g', 't']);
+      expect(ce.box(['Map', 'g', 't']).isValid).toBe(false);
+      const map = ce.box(['Map', 'g', ['ListFrom', 't']]);
       const value = map.evaluate();
       expect(value.toString()).toBe('[[11,12],13]');
       expect(map.type.toString()).toBe(
-        declared ? 'list<nothing | unknown>' : 'list<any>'
+        declared ? 'list<unknown>' : 'list<any>'
       );
       expect(isSubtype(value.type.type, map.type.type)).toBe(true);
     });

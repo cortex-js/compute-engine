@@ -71,6 +71,7 @@ import {
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { TypeString } from '../types.js';
 import {
+  isIndexedBaseType,
   isNumberLiteralFactor,
   KEYWORD_INFIX_PARSE_HANDLERS,
   KEYWORD_PARSE_HANDLERS,
@@ -1002,6 +1003,7 @@ function describeTypeCallbackResult(value: unknown): string {
  *
  *
  */
+
 export class _Parser implements Parser {
   readonly options: Readonly<ParseLatexOptions>;
 
@@ -6910,7 +6912,8 @@ export class _Parser implements Parser {
       (x) => !isEmptySequence(x)
     ) as MathJsonExpression[];
     // A subscript on an indexed collection (a symbol of an
-    // `indexed_collection` type, or a list literal) is an index: it gives
+    // `indexed_collection` type or a tuple type, or a list literal) is an
+    // index: it gives
     // `At`, as the postfix `_` entry of the dictionary gives when the
     // subscript comes first. So the raw form of `B^2_{2}` is
     // `Power(At(B, 2), 2)`, as the raw form of `B_{2}^2` is. Before, it was
@@ -6921,8 +6924,8 @@ export class _Parser implements Parser {
       nonEmptySubscripts.length === 1 &&
       operator(nonEmptySubscripts[0]) !== 'Error' &&
       ((baseSymbol !== null &&
-        this.resolveSymbol(baseSymbol, 'indexed-base')?.type.matches(
-          'indexed_collection<any>'
+        isIndexedBaseType(
+          this.resolveSymbol(baseSymbol, 'indexed-base')?.type
         )) ||
         operator(result) === 'List')
     ) {

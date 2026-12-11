@@ -1254,6 +1254,10 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // Note: condition is only used during Sum/Product iteration,
       // not for standalone Element evaluation
       if (!collection) return undefined;
+      // A tuple is a value, not a collection: membership in it is refused
+      // (decision D3 of `docs/plans/2026-11-29-tuple-as-value.md`).
+      if (isFunction(collection, 'Tuple'))
+        return ce.typeError('collection', collection.type, collection);
       // Membership does not depend on the order of the elements, so a `Sort`
       // that could not order them (`Sort([3, x, 1])`) is read as its source,
       // also under a `Unique`, as for `Contains`.

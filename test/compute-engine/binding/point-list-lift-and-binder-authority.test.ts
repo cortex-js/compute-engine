@@ -168,10 +168,19 @@ describe('a comprehension binder is typed by its binding site, authoritatively',
     const scalar = ce.box([
       'Comprehension',
       ['Add', 'q', 1],
-      ['Element', 'q', 'C'],
+      ['Element', 'q', 'L'],
     ] as never);
     expect(scalar.isValid).toBe(true);
     expect(scalar.ops![1].ops![0].type.toString()).toBe('number');
+    // A tuple is not a collection, and a binder does not range over its
+    // components (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(
+      ce.box([
+        'Comprehension',
+        ['Add', 'q', 1],
+        ['Element', 'q', 'C'],
+      ] as never).isValid
+    ).toBe(false);
     const point = ce.box([
       'Comprehension',
       ['Add', ['PointX', 'q'], 1],
@@ -183,7 +192,7 @@ describe('a comprehension binder is typed by its binding site, authoritatively',
 
   test('the evaluated form agrees with the static verdict', () => {
     const ce2 = new ComputeEngine();
-    ce2.assign('C', ce2.box(['Tuple', 5, 7]));
+    ce2.assign('C', ce2.box(['List', 5, 7]));
     // A comprehension evaluates to a LAZY collection; materialize it.
     expect(
       ce2

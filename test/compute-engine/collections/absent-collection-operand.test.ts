@@ -662,20 +662,20 @@ describe('Join and Append over a nested or piecewise absent source', () => {
 });
 
 describe('Membership scope and Append sources', () => {
-  test('a tuple or a lazy view keeps an unknown value open', () => {
-    // Their `contains` compares structurally, so "not a member" is not
+  test('a lazy view keeps an unknown value open', () => {
+    // Its `contains` compares structurally, so "not a member" is not
     // settled while the value has unknowns.
     const ce = new ComputeEngine();
     for (const coll of [
-      ['Tuple', 1, 2],
       ['Take', ['List', 1, 2, 3], 2],
       ['Reverse', ['List', 1, 2]],
     ])
       expect(ce.box(['Element', 'x', coll] as never).evaluate().operator).toBe(
         'Element'
       );
-    expect(ce.box(['Element', 3, ['Tuple', 1, 2]]).evaluate().toString()).toBe(
-      '"False"'
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(ce.box(['Element', 3, ['Tuple', 1, 2]]).evaluate().operator).toBe(
+      'Error'
     );
     expect(ce.box(['Element', 11, ['Range', 1, 10]]).evaluate().toString()).toBe(
       '"False"'

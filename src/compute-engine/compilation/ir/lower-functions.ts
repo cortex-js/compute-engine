@@ -2530,8 +2530,9 @@ export function functionLowering(
   };
 
   /** The record of the values `values` of the arguments of the call `e` of
-   *  a function with a rest parameter, the `Tuple` to which the interpreter
-   *  binds the parameter (`IRType.head`; CE-1652, step 5). A field of a
+   *  a function with a rest parameter, the `List` to which the interpreter
+   *  binds the parameter (`IRType.head`; CE-1652, step 5; decision D7 of
+   *  `docs/plans/2026-11-29-tuple-as-value.md`). A field of a
    *  run-time length or of the lane `rows` declines (a record that a
    *  constructor makes carries a run-time length, `make()` of
    *  `lower-records.ts`; the arguments of a rest parameter do not). */
@@ -2553,7 +2554,7 @@ export function functionLowering(
       shape: [],
       fields,
       marks: values.map((v) => cx.tuples.get(v)),
-      head: 'Tuple',
+      head: 'List',
     });
     cx.listed.set(
       v,

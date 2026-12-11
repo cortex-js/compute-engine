@@ -1004,11 +1004,13 @@ a(...5)`);
     expect(text).toContain('tuple');
   });
 
-  test('spreading a List is an error (tuples only)', () => {
-    const { text } = run(`
+  test('spreading a finite List splices its elements', () => {
+    // `docs/plans/2026-11-29-tuple-as-value.md`, decision D10.
+    const { text, diagnostics } = run(`
 a(x, y) = x + 2*y
 a(...[3, 4])`);
-    expect(text).toContain('incompatible-type');
+    expect(diagnostics).toEqual([]);
+    expect(text).toBe('11');
   });
 
   test('an unresolved spread stays symbolic', () => {

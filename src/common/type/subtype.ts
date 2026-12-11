@@ -1518,10 +1518,11 @@ function inhabitationWalk(
 function bareTupleOrRecordCouldMatch(bare: Type, other: Type): boolean {
   if (typeof other !== 'object') return false;
   if (bare === 'tuple') {
+    // A tuple is a value, not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1), so a bare tuple
+    // shares no value with `collection<T>` or `indexed_collection<T>`.
     if (other.kind === 'tuple')
       return other.elements.every((x) => couldMatchWithin('any', x.type));
-    if (other.kind === 'indexed_collection' || other.kind === 'collection')
-      return couldMatchWithin('any', other.elements);
     return false;
   }
   if (bare === 'record') {
@@ -2008,20 +2009,6 @@ function couldMatchStructure(a: Type, b: Type): boolean {
           elements: [{ type: 'string' }, { type: dict.values }],
         };
         if (couldMatchWithin(entry, coll.elements)) return true;
-      } else if (
-        kinds.includes('tuple') &&
-        (kinds.includes('indexed_collection') || kinds.includes('collection'))
-      ) {
-        // A tuple is an indexed collection of its slots: it overlaps
-        // `indexed_collection<E>` / `collection<E>` when every slot could
-        // hold an `E` (`tuple<integer, any>` and `indexed_collection<integer>`
-        // share `tuple<integer, integer>`).
-        const tuple = (a.kind === 'tuple' ? a : b) as TupleType;
-        const coll = (a.kind === 'tuple' ? b : a) as CollectionType;
-        if (
-          tuple.elements.every((x) => couldMatchWithin(x.type, coll.elements))
-        )
-          return true;
       } else if (kinds.includes('record') && kinds.includes('dictionary')) {
         // A record is a dictionary with known keys: it overlaps
         // `dictionary<V>` when every field could hold a `V`.
@@ -3678,11 +3665,6 @@ function isSubtypeRules(
   if (lhs === 'indexed_collection')
     return isSubtype(BARE_INDEXED_COLLECTION_STRUCTURAL_TYPE, rhs);
   if (lhs === 'record') return isSubtype(BARE_DICTIONARY_STRUCTURAL_TYPE, rhs);
-  // No fixed-arity tuple spells the whole family. Its elements nevertheless
-  // satisfy the unrestricted indexed-collection contract.
-  if (lhs === 'tuple')
-    return isSubtype(BARE_INDEXED_COLLECTION_STRUCTURAL_TYPE, rhs);
-
   // A primitive type is not a subtype of a composite type (except a union)
   if (typeof lhs === 'string') return false;
 
@@ -3928,10 +3910,8 @@ function isSubtypeRules(
     if (lhs.kind === 'list')
       return isSubtype(listElementType(lhs), rhs.elements);
 
-    if (lhs.kind === 'tuple') {
-      // A tuple is a subtype of a collection if all its elements are subtypes of the collection elements
-      return lhs.elements.every((x) => isSubtype(x.type, rhs.elements));
-    }
+    // A tuple is a value, not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`).
     return false;
   }
 
@@ -3943,9 +3923,6 @@ function isSubtypeRules(
     // an indexed collection above.
     if (lhs.kind === 'list')
       return isSubtype(listElementType(lhs), rhs.elements);
-
-    if (lhs.kind === 'tuple')
-      return lhs.elements.every((x) => isSubtype(x.type, rhs.elements));
 
     if (lhs.kind === 'set') return isSubtype(lhs.elements, rhs.elements);
 
@@ -4344,7 +4321,7 @@ function isCollection(type: Type): boolean {
 
 function isIndexedCollection(type: Type): boolean {
   if (typeof type === 'string') return false;
-  return ['indexed_collection', 'list', 'tuple'].includes(type.kind);
+  return ['indexed_collection', 'list'].includes(type.kind);
 }
 
 /**
@@ -4462,6 +4439,8 @@ function isValue(type: Type): boolean {
   return (
     isScalar(type) ||
     isCollection(type) ||
+    type === 'tuple' ||
+    (typeof type !== 'string' && type.kind === 'tuple') ||
     isObjectType(type) ||
     isArrayType(type) ||
     valueKindDeclaration(type) !== undefined

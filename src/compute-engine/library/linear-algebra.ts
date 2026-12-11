@@ -56,6 +56,7 @@ import {
   isValuelessCollectionTyped,
   isWalkableFiniteCollection,
   pointCollectionElementType,
+  tupleComponents,
 } from '../collection-utils.js';
 import {
   Expression,
@@ -6366,8 +6367,12 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // and would otherwise slip through it.
           // A collection component other than text (a string is a
           // collection of characters, and has no norm).
+          // A tuple component is a nested point: it is not a collection
+          // (`docs/plans/2026-11-29-tuple-as-value.md`), but it has a norm.
           const isCollectionComponent = (el: Expression): boolean =>
-            !isString(el) && !isCharacter(el) && el.isCollection;
+            !isString(el) &&
+            !isCharacter(el) &&
+            (el.isCollection || tupleComponents(el) !== undefined);
           // An ABSENT component — the `Missing` symbol — is not a wrong
           // kind, and the norm is `Missing`, as `Sum`, `Max` and `Mean`
           // answer for a list that holds one. The wrong-kind error still wins when the vector holds

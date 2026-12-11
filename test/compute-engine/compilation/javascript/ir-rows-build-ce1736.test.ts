@@ -49,6 +49,8 @@ const F = (body: Json, ...params: string[]) => [
 /** The interpreter's value: a collection is an array (a `Map` is lazy). */
 function read(e: Expression): unknown {
   if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
+  // A tuple is not a collection: its components are its operands.
+  if (e.operator === 'Tuple') return e.ops!.map(read);
   if (e.isCollection) return [...e.each()].map(read);
   return e.N().re;
 }

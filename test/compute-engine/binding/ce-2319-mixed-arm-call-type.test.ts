@@ -94,13 +94,8 @@ const CASES: [string, Json, string, Json][] = [
     'integer | list<integer> | string',
     5,
   ],
-  // An indexed collection can hold a tuple, which binds whole.
-  [
-    '(x: broadcastable<T>) -> tuple<T, T> where T',
-    PAIR,
-    'indexed_collection<integer>',
-    ['Tuple', 1, 2],
-  ],
+  // An indexed collection holds no tuple: a tuple is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
   [
     '(x: broadcastable<T>) -> tuple<T, T> where T',
     PAIR,
@@ -111,13 +106,13 @@ const CASES: [string, Json, string, Json][] = [
     '(x: broadcastable<T>) -> tuple<T, T> where T',
     PAIR,
     'indexed_collection<integer> | set<integer>',
-    ['Tuple', 1, 2],
+    ['List', 1, 2],
   ],
   [
     '(x: broadcastable<any>) -> any',
     PAIR,
     'indexed_collection<integer>',
-    ['Tuple', 1, 2],
+    ['List', 1, 2],
   ],
 ];
 
@@ -191,20 +186,6 @@ describe('the types of the witness', () => {
       ).type,
       {
         atMost: 'list<list<tuple<integer, integer>>>',
-        above: 'list<tuple<integer, integer>>',
-      }
-    ));
-
-  test('an indexed collection binds a tuple whole', () =>
-    expectTypeBetween(
-      call(
-        '(x: broadcastable<T>) -> tuple<T, T> where T',
-        PAIR,
-        'indexed_collection<integer>',
-        ['Tuple', 1, 2]
-      ).type,
-      {
-        atMost: 'list<tuple<integer, integer>> | tuple<tuple, tuple>',
         above: 'list<tuple<integer, integer>>',
       }
     ));

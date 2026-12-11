@@ -200,10 +200,16 @@ describe('CE-1466: Join of lists', () => {
     check(['Join', 'P', 'P'], [{ P: [[1, 2], [3, 4]] }, { P: [] }]);
   });
 
+  // `Join` keeps a tuple as one element (decision D9 of
+  // `docs/plans/2026-11-29-tuple-as-value.md`): two tuples are a list of two
+  // points.
+  test('two tuples', () => {
+    check(['Join', 'T', 'T'], [{ T: [1, 2] }]);
+  });
+
   // prettier-ignore
   test.each([
-    ['a tuple (one element of the interpreter\'s list)', ['Join', 'L', 'T'], /`Join` of other than lists/],
-    ['two tuples', ['Join', 'T', 'T'], /`Join` of other than lists/],
+    ['a tuple (one element of the interpreter\'s list)', ['Join', 'L', 'T'], /arms of two types/],
     ['strings (the interpreter concatenates them)', ['Join', 's', 's'], /`Join` of other than lists/],
     ['a set (the interpreter gives a set)', ['Join', 'L', ['Set', 1, 2]], /`Join` of other than lists/],
     ['numbers and booleans', ['Join', 'L', 'B'], /arms of two types/],

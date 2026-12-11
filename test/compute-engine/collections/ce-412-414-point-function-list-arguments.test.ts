@@ -461,8 +461,10 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     expect(
       ce.parse('f([(1,2),(3,4)], [(10,20), \\mathrm{Missing}])').evaluate().json
     ).toEqual(expected);
-    // The type has the `missing` arm and admits the value.
-    expect(call.type.toString()).toMatch(/^list<missing \| tuple</);
+    // The type has the `missing` arm and admits the value. A point is not a
+    // collection, so the type keeps the length of the list of points
+    // (`docs/plans/2026-11-29-tuple-as-value.md`).
+    expect(call.type.toString()).toMatch(/^list<\(missing \| tuple<.*\^2>$/);
     expect(isSubtype(call.evaluate().type.type, call.type.type)).toBe(true);
   });
 
@@ -478,7 +480,9 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
       'Missing',
       'Missing',
     ]);
-    expect(call.type.toString()).toBe('list<missing | tuple<number, number>>');
+    expect(call.type.toString()).toBe(
+      'list<(missing | tuple<number, number>)^2>'
+    );
     // At a bare tuple slot, the list is an error.
     for (const [name, sig] of BARE) {
       const args = name === 'broadcastable second' ? [A, L] : [L, A];
@@ -603,10 +607,12 @@ describe('review round 2 (interpreter)', () => {
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
     const parsed = ce.parse('f([[(1,2)],[(3,4)]], [(10,20),(30,40)])');
     expect(parsed.type.toString()).toBe(call.type.toString());
-    // Control: a list of points at the broadcastable slot.
+    // Control: a list of points at the broadcastable slot. A point is not a
+    // collection, so the type keeps the length of the list
+    // (`docs/plans/2026-11-29-tuple-as-value.md`).
     expect(
       ce.parse('f([(1,2),(3,4)], [(10,20),(30,40)])').type.toString()
-    ).toBe('list<tuple<integer, integer>>');
+    ).toBe('list<tuple<integer, integer>^2>');
   });
 
   test('a scalar slot typed as a union maps each arm at its depth', () => {

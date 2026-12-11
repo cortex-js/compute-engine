@@ -186,7 +186,14 @@ export function operandSgn(d: OperandDescriptor): Sign | undefined {
  */
 export function broadcastOperandType(x: OperandDescriptor): Type {
   let t = x.type;
-  if (x.facts.collection !== true && !isBroadcastableType(t)) return t;
+  // A tuple is not a collection, but the broadcast maps over its components
+  // (item 4 of `docs/plans/2026-11-29-tuple-as-value.md`).
+  if (
+    x.facts.collection !== true &&
+    !factsOf(x.type).tupleShaped &&
+    !isBroadcastableType(t)
+  )
+    return t;
   while (true) {
     // The broadcast maps over the CELLS of its operand. For a
     // `broadcastable<T>` those are `T`, and for a tensor of unknown rank
@@ -1109,7 +1116,11 @@ export function roundingFunctionType(
   // `boundedEntireRealType` and the `LogIntegral` handler follow); a
   // collection operand's cells answer through the element-type arms
   // below.
-  if (x.facts.collection !== true && operandNonFiniteNumber(x))
+  if (
+    x.facts.collection !== true &&
+    !factsOf(x.type).tupleShaped &&
+    operandNonFiniteNumber(x)
+  )
     return f.extendedReal ? SIGNED_INFINITY_TYPE : undefined;
   // Bare `real` names the FINITE reals (finite-by-default lattice), so this
   // single fact is the whole finiteness proof.

@@ -140,7 +140,9 @@ describe('Rest parameter — construction routes', () => {
 });
 
 describe('Rest parameter — binding', () => {
-  test('binds the empty tuple, one argument, and many', () => {
+  // A rest parameter binds a `List` (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // D7).
+  test('binds the empty list, one argument, and many', () => {
     const ce = new ComputeEngine();
     const f = ce.box([
       'Function',
@@ -148,16 +150,16 @@ describe('Rest parameter — binding', () => {
       'a',
       ['Spread', 'rest'],
     ]);
-    expect(applyNumbers(ce, f, 1)).toBe('(1, ())');
-    expect(applyNumbers(ce, f, 1, 2)).toBe('(1, (2))');
-    expect(applyNumbers(ce, f, 1, 2, 3)).toBe('(1, (2, 3))');
+    expect(applyNumbers(ce, f, 1)).toBe('(1, [])');
+    expect(applyNumbers(ce, f, 1, 2)).toBe('(1, [2])');
+    expect(applyNumbers(ce, f, 1, 2, 3)).toBe('(1, [2,3])');
   });
 
   test('a rest-only literal binds every argument', () => {
     const ce = new ComputeEngine();
     const f = ce.box(['Function', 'args', ['Spread', 'args']]);
-    expect(applyNumbers(ce, f)).toBe('()');
-    expect(applyNumbers(ce, f, 1, 2, 3)).toBe('(1, 2, 3)');
+    expect(applyNumbers(ce, f)).toBe('[]');
+    expect(applyNumbers(ce, f, 1, 2, 3)).toBe('[1,2,3]');
   });
 
   test('the rest tuple is a value the body can compute with', () => {
@@ -287,7 +289,7 @@ describe('Rest parameter — arity', () => {
       'b',
       ['Spread', 'more'],
     ]);
-    expect(applyNumbers(ce, rest, 1, 2, 3, 4)).toBe('(1, 2, (3, 4))');
+    expect(applyNumbers(ce, rest, 1, 2, 3, 4)).toBe('(1, 2, [3,4])');
   });
 
   test('too few arguments curry, and the residual keeps the rest parameter', () => {
@@ -324,7 +326,7 @@ describe('Rest parameter — arity', () => {
       '_1',
       ['Spread', '_2'],
     ]);
-    expect(applyNumbers(ce, curried, 5, 6, 7)).toBe('(1, 5, (6, 7))');
+    expect(applyNumbers(ce, curried, 5, 6, 7)).toBe('(1, 5, [6,7])');
   });
 });
 
@@ -381,7 +383,7 @@ describe('Rest parameter — typing', () => {
       ['Spread', 'rest'],
     ]);
     expect(f.type.toString()).toBe(
-      '(a: unknown, any*) -> tuple<unknown, tuple>'
+      '(a: unknown, any*) -> tuple<unknown, list>'
     );
   });
 
@@ -792,32 +794,72 @@ describe('Rest parameter — the length is finite', () => {
     expect(ce.symbol('h').type.toString()).toBe('(any*) -> integer');
   });
 
-  test('the rest parameter is a tuple in the body', () => {
+  // The rule holds only while the parameter keeps its arguments: a body that
+  // assigns it can give it an unbounded collection.
+  test.each([
+    [
+      'Block',
+      ['Assign', 'xs', ['Range', 1, 'PositiveInfinity']],
+      ['Length', 'xs'],
+    ],
+    ['Block', ['Assign', 'xs', ['Repeat', 1]], ['Count', 'xs']],
+    // An assignment in a nested function.
+    [
+      'Block',
+      ['Apply', ['Function', ['Assign', 'xs', ['Repeat', 1]]]],
+      ['Length', 'xs'],
+    ],
+  ])('a rest parameter that the body assigns: %j', (...body) => {
     const ce = new ComputeEngine();
-    run(ce, 'k(...xs) = xs');
-    expect(ce.symbol('k').type.toString()).toBe('(any*) -> tuple');
-    const call = ce.box(['k', 1, 2]);
+    const call = ce.box([
+      'Apply',
+      ['Function', body, ['Spread', 'xs']],
+      1,
+      2,
+    ] as MathJsonExpression);
+    expect(call.type.toString()).toBe('integer | signed_infinity');
     const value = call.evaluate();
-    expect(value.toString()).toBe('(1, 2)');
+    expect(value.toString()).toBe('+oo');
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test.each([
-    ['Length', ['Tuple', 1, 2]],
-    ['Count', ['Tuple', 1, 2]],
-    ['Count', ['Tuple']],
-  ])('%s of a tuple literal is an integer', (op, tuple) => {
+  test('the rest parameter is a list in the body', () => {
     const ce = new ComputeEngine();
-    const expr = ce.box([op, tuple] as MathJsonExpression);
-    expect(expr.type.toString()).toBe('integer');
-    expect(expr.evaluate().type.matches(expr.type)).toBe(true);
+    run(ce, 'k(...xs) = xs');
+    expect(ce.symbol('k').type.toString()).toBe('(any*) -> list');
+    const call = ce.box(['k', 1, 2]);
+    const value = call.evaluate();
+    expect(value.toString()).toBe('[1,2]');
+    expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('Length and Count of a symbol declared as a bare tuple are integers', () => {
+  // `Count` is a collection operator and refuses a tuple; `Length` of a
+  // tuple is its number of components
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7 and D1).
+  test.each([['Length', ['Tuple', 1, 2]]])(
+    '%s of a tuple literal is an integer',
+    (op, tuple) => {
+      const ce = new ComputeEngine();
+      const expr = ce.box([op, tuple] as MathJsonExpression);
+      expect(expr.type.toString()).toBe('integer');
+      expect(expr.evaluate().type.matches(expr.type)).toBe(true);
+    }
+  );
+
+  test.each([
+    ['Count', ['Tuple', 1, 2]],
+    ['Count', ['Tuple']],
+  ])('%s of a tuple literal is refused', (op, tuple) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box([op, tuple] as MathJsonExpression);
+    expect(expr.type.toString()).toBe('error');
+  });
+
+  test('Length of a symbol declared as a bare tuple is an integer, Count refuses it', () => {
     const ce = new ComputeEngine();
     ce.declare('t', 'tuple');
     expect(ce.box(['Length', 't']).type.toString()).toBe('integer');
-    expect(ce.box(['Count', 't']).type.toString()).toBe('integer');
+    expect(ce.box(['Count', 't']).type.toString()).toBe('error');
   });
 });
 
@@ -843,9 +885,9 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     [['h', ['List', 1, 2, 3]], '1', 'integer'],
     [['h', ['List', 1, 2], ['List', 3]], '2', 'integer'],
     [['h', 1, 2, 3], '3', 'integer'],
-    [['k', ['List', 1, 2], 3], '([1,2], (3))', undefined],
-    [['k', 1, ['List', 1, 2]], '(1, ([1,2]))', undefined],
-    [['m', ['List', 1, 2]], '([1,2])', 'tuple'],
+    [['k', ['List', 1, 2], 3], '([1,2], [3])', undefined],
+    [['k', 1, ['List', 1, 2]], '(1, [[1,2]])', undefined],
+    [['m', ['List', 1, 2]], '[[1,2]]', 'list'],
   ])('named definitions: %j is %s', (json, value, type) => {
     const ce = new ComputeEngine();
     run(ce, 'h(...xs) = Length(xs)\nk(a, ...xs) = (a, xs)\nm(...xs) = xs');
@@ -859,9 +901,9 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     run(ce, 'h(...xs) = Length(xs)\nk(a, ...xs) = (a, xs)');
     ce.declare('V', 'list<integer>');
     expect(valueOf(ce, ['h', 'V'])).toBe('1');
-    expect(valueOf(ce, ['k', 1, 'V'])).toBe('(1, (V))');
+    expect(valueOf(ce, ['k', 1, 'V'])).toBe('(1, [V])');
     // At the untyped fixed parameter, `V` binds whole too.
-    expect(valueOf(ce, ['k', 'V', 1])).toBe('(V, (1))');
+    expect(valueOf(ce, ['k', 'V', 1])).toBe('(V, [1])');
   });
 
   test('the Epsil route', () => {
@@ -949,7 +991,7 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
         ['Function', ['Tuple', 'a', 'xs'], 'a', ['Spread', 'xs']],
         ['List', 1, 2],
       ])
-    ).toBe('[(1, ()),(2, ())]');
+    ).toBe('[(1, []),(2, [])]');
   });
 
   test('compiled JavaScript gives the same value or refuses', () => {

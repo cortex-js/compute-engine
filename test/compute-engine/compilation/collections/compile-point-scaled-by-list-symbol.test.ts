@@ -38,19 +38,16 @@ describe('a point scaled by a list-bound indexed_collection symbol', () => {
     );
   });
 
-  test('a symbol declared indexed_collection<number> but bound to a POINT still declines', () => {
+  test('a symbol declared indexed_collection<number> cannot be bound to a POINT', () => {
     const ce = new ComputeEngine();
     ce.declare('t', 'real');
     ce.declare('R', 'indexed_collection<number>');
-    // A tuple inhabits `indexed_collection<number>`, so this binding is a
-    // point, not a list of scalars — the value the whole check guards against.
-    ce.assign('R', ce.box(['Tuple', 1, 2]));
-    const expr = ce.box([
-      'Multiply',
-      'R',
-      ['Tuple', ['Cos', 't'], ['Sin', 't']],
-    ]);
-    expect(() => compile(expr, { fallback: false })).toThrow();
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`),
+    // so it does not inhabit `indexed_collection<number>`: the assignment
+    // is refused, and no point reaches the compiled product.
+    expect(() => ce.assign('R', ce.box(['Tuple', 1, 2]))).toThrow(
+      /is not compatible with the type `indexed_collection<number>`/
+    );
   });
 
   test('a caller-mapped (by-reference) symbol is not trusted even with a list binding', () => {

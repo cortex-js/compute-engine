@@ -328,16 +328,17 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
     // A tuple type carries its per-position element types in ORDER, so an
     // echo would claim `tuple<integer, string>` for a value whose first
     // element is the string (this was a live defect, filed 2026-08-14 and
-    // fixed by the per-kind rule). The result is a list of the join.
+    // fixed by the per-kind rule). A tuple is not a collection now, and
+    // `Reverse` refuses it (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     ce.declare('rvT', 'tuple<integer, string>');
     expect(ce.function('Reverse', [ce.box('rvT')]).type.toString()).toBe(
-      'list<integer | string>'
+      'error'
     );
     expect(
       ce
         .function('Reverse', [ce.box(['Tuple', 1, { str: 'a' }])])
         .type.toString()
-    ).toBe('list<integer | string>');
+    ).toBe('error');
     // A span reversed is descending, which the `range` type excludes.
     expect(
       ce.function('Reverse', [ce.box(['Range', 1, 10])]).type.toString()
@@ -468,9 +469,9 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
     kinds(ce);
     for (const op of ['Reverse', 'RotateLeft', 'RotateRight']) {
       expect(t(ce, op, 'pkV')).toBe('vector<integer^3>');
-      // A tuple's per-position types would come back in the wrong order; a
+      // A tuple is not a collection, and is refused (`docs/plans/2026-11-29-tuple-as-value.md`, item 7); a
       // rotated/reversed span is not a span.
-      expect(t(ce, op, 'pkT')).toBe('list<integer | string>');
+      expect(t(ce, op, 'pkT')).toBe('error');
       expect(t(ce, op, 'pkR')).toBe('list<integer>');
       expect(t(ce, op, 'pkI')).toBe('list<boolean>');
     }
@@ -485,7 +486,8 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
       // Formerly `(indexed_collection) -> indexed_collection`, which lost the
       // element type altogether.
       expect(t(ce, op, 'pkV')).toBe('list<integer>');
-      expect(t(ce, op, 'pkT')).toBe('list<integer | string>');
+      // A tuple is refused (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+      expect(t(ce, op, 'pkT')).toBe('error');
       expect(t(ce, op, 'pkR')).toBe('list<integer>');
       expect(t(ce, op, 'pkI')).toBe('list<boolean>');
     }
@@ -497,7 +499,8 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
     // Formerly echoed the source type: `vector<3>` for a filter of a
     // 3-vector, `tuple<…>` for a filtered tuple, `range` for a filtered span.
     expect(t(ce, 'Filter', 'pkV', p)).toBe('list<integer>');
-    expect(t(ce, 'Filter', 'pkT', p)).toBe('list<integer | string>');
+    // A tuple is refused (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(t(ce, 'Filter', 'pkT', p)).toBe('error');
     expect(t(ce, 'Filter', 'pkR', p)).toBe('list<integer>');
     expect(t(ce, 'Filter', 'pkI', p)).toBe('list<boolean>');
     // A matrix filters ROWS: the element type is the row type. The predicate
@@ -517,7 +520,7 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
 
   test('the value a lazy view materializes to inhabits the claimed type', () => {
     const cases: [any, string][] = [
-      [['Reverse', ['Tuple', 1, { str: 'a' }]], 'list<integer | string>'],
+      [['Reverse', ['List', 1, { str: 'a' }]], 'list<integer | string>'],
       [['Reverse', ['Range', 1, 4]], 'list<integer>'],
       [['Rest', ['Range', 1, 4]], 'list<integer>'],
       [['RotateLeft', ['Range', 1, 4]], 'list<integer>'],
@@ -574,14 +577,13 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
   });
 
   test('`Sort`/`Unique`/`RandomShuffle` are plain, NOT identity echoes', () => {
-    // A tuple/Range/set source still comes out as a `list<…>`: the result
-    // always rebuilds as a `List`. (Pinned so a retry does not "fix" these
-    // into bounded echoes.)
+    // A Range/set source still comes out as a `list<…>`: the result always
+    // rebuilds as a `List`. (Pinned so a retry does not "fix" these into
+    // bounded echoes.) A tuple is not a collection, and is refused
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     ce.declare('pnT', 'tuple<integer, string>');
     ce.declare('pnS', 'set<integer>');
-    expect(ce.function('Sort', [ce.box('pnT')]).type.toString()).toBe(
-      'list<integer | string>'
-    );
+    expect(ce.function('Sort', [ce.box('pnT')]).type.toString()).toBe('error');
     expect(ce.function('Unique', [ce.box('pnS')]).type.toString()).toBe(
       'list<integer>'
     );

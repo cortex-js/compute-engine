@@ -1,3 +1,4 @@
+import { factsOf } from '../../common/type/facts.js';
 import { Complex } from 'complex.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
@@ -1840,7 +1841,10 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         // name `real`.
         if (!isSubtype(t, EXTENDED_REAL_TYPE))
           return BoxedType.forResult('number', context.engine._typeResolver);
-        const scalar = x.facts.collection === false && t === x.type;
+        const scalar =
+          x.facts.collection === false &&
+          !factsOf(x.type).tupleShaped &&
+          t === x.type;
         const sgn = scalar ? x.facts.sgn : signOfType(t);
         return BoxedType.forResult(
           nonNegativeSign(sgn) === true ? EXTENDED_REAL_TYPE : 'number',

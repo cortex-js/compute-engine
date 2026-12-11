@@ -1157,23 +1157,22 @@ function bareCollectionAsNode(t: Type): Type {
 
 /**
  * `[narrow, wide]` when `a` and `b` are collection types of different kinds
- * and one kind is inside the other, and `undefined` otherwise. A list and a
- * tuple are indexed collections, an indexed collection and a set are
- * collections. A bare `list`, `indexed_collection` or `collection` is read
- * as its `<any>` form.
+ * and one kind is inside the other, and `undefined` otherwise. A list is an
+ * indexed collection, an indexed collection and a set are collections. A
+ * tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+ * item 1). A bare `list`, `indexed_collection` or `collection` is read as
+ * its `<any>` form.
  */
 function collectionKindPair(
   a: Type,
   b: Type
-):
-  | [ListType | CollectionType | SetType | TupleType, CollectionType]
-  | undefined {
+): [ListType | CollectionType | SetType, CollectionType] | undefined {
   const x = bareCollectionAsNode(a);
   const y = bareCollectionAsNode(b);
   if (typeof x !== 'object' || typeof y !== 'object') return undefined;
   const depth = (t: Type): number | undefined => {
     if (typeof t !== 'object') return undefined;
-    if (t.kind === 'list' || t.kind === 'tuple') return 0;
+    if (t.kind === 'list') return 0;
     if (t.kind === 'indexed_collection') return 1;
     if (t.kind === 'set') return 1.5;
     if (t.kind === 'collection') return 2;
@@ -1183,11 +1182,11 @@ function collectionKindPair(
   const dy = depth(y);
   if (dx === undefined || dy === undefined || dx === dy) return undefined;
   const [narrow, wide] = dx < dy ? [x, y] : [y, x];
-  // A set is inside `collection` only; a list or a tuple is not a set.
+  // A set is inside `collection` only; a list is not a set.
   if (wide.kind === 'set') return undefined;
   if (narrow.kind === 'set' && wide.kind !== 'collection') return undefined;
   return [
-    narrow as ListType | CollectionType | SetType | TupleType,
+    narrow as ListType | CollectionType | SetType,
     wide as CollectionType,
   ];
 }
@@ -1196,10 +1195,10 @@ function collectionKindPair(
  * The meet of two collection types of different kinds, one inside the
  * other (`collectionKindPair()`), or `undefined` when `a` and `b` are not
  * such a pair. The meet is the narrower kind with the meet of the elements:
- * `list<number> & indexed_collection<integer>` is `list<integer>`,
- * `set<number> & collection<integer>` is `set<integer>`, and
- * `tuple<number, number> & indexed_collection<integer>` is
- * `tuple<integer, integer>`. Without this rule the meet of such a pair was
+ * `list<number> & indexed_collection<integer>` is `list<integer>`, and
+ * `set<number> & collection<integer>` is `set<integer>`. A tuple and a
+ * collection type share no value: their meet is `never`. Without this rule
+ * the meet of such a pair was
  * `never`, which refused a value in both: a parameter typed
  * `broadcastable<number> | string` refused an argument typed
  * `indexed_collection<integer>` that holds a list.
@@ -1216,33 +1215,26 @@ function collectionKindPair(
  * tensors), and is kept as written when the two readings give different
  * cells (see the comment in the function). An empty element meet
  * leaves the empty collection, except for a tensor whose length is fixed
- * and not zero, and for a tuple, whose every slot must hold a value: those
- * give `never`.
+ * and not zero, which gives `never`.
  */
 function meetCollectionKinds(a: Type, b: Type): Type | 'keep' | undefined {
-  // A bare `tuple` has no fixed number of slots, so it has no slot-wise
-  // meet: it is kept as written beside an indexed collection or a
-  // collection (`tuple & indexed_collection<integer>` holds `(1, 2)`).
+  // A tuple is a value, not a collection: it shares no value with an
+  // indexed collection or a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
   const isWideKind = (t: Type): boolean =>
     t === 'indexed_collection' ||
     t === 'collection' ||
     (typeof t === 'object' &&
       (t.kind === 'indexed_collection' || t.kind === 'collection'));
-  if ((a === 'tuple' && isWideKind(b)) || (b === 'tuple' && isWideKind(a)))
-    return provablyDisjoint(a, b) ? 'never' : 'keep';
+  const isTupleKind = (t: Type): boolean =>
+    t === 'tuple' || (typeof t === 'object' && t.kind === 'tuple');
+  if ((isTupleKind(a) && isWideKind(b)) || (isTupleKind(b) && isWideKind(a)))
+    return 'never';
   const pair = collectionKindPair(a, b);
   if (pair === undefined) return undefined;
   const [narrow, wide] = pair;
   const meetElements = (x: Type): Type =>
     reduceType({ kind: 'intersection', types: [x, wide.elements] });
-  if (narrow.kind === 'tuple') {
-    const elements = narrow.elements.map((e) => ({
-      ...e,
-      type: meetElements(e.type),
-    }));
-    if (elements.some((e) => isEmptyType(e.type))) return 'never';
-    return { ...narrow, elements };
-  }
   if (narrow.kind === 'list' && narrow.dimensions === null) {
     // A tensor of unknown rank `tensor<U>` beside a `collection<E>` or an
     // `indexed_collection<E>`. A value of both is a tensor each of whose
@@ -1831,8 +1823,6 @@ function typesOverlapUncached(a: Type, b: Type): boolean {
   const kinds = collectionKindPair(a, b);
   if (kinds !== undefined) {
     const [narrow, wide] = kinds;
-    if (narrow.kind === 'tuple')
-      return narrow.elements.every((e) => typesOverlap(e.type, wide.elements));
     if (narrow.kind === 'list') {
       // A plain list beside an abstract collection shares the empty list,
       // as two plain lists do (its meet is a list of the element meet,

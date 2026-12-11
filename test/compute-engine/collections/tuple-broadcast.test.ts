@@ -190,7 +190,7 @@ describe('tuple broadcast — heads that keep a tuple atomic', () => {
   });
 
   test('a non-broadcastable head is unaffected', () => {
-    // `Length`, `First` and `Reverse` read the tuple as one collection.
+    // `Length` and `First` read the tuple whole; `Reverse` refuses it.
     expect(
       ce
         .box(['Length', ['Tuple', 1, 2]])
@@ -208,7 +208,11 @@ describe('tuple broadcast — heads that keep a tuple atomic', () => {
         .box(['Reverse', ['Tuple', 1, 2]])
         .evaluate()
         .toString()
-    ).toBe('[2,1]');
+    ).toBe(
+      // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+      // item 7).
+      'Reverse(Error(ErrorCode("incompatible-type", "indexed_collection", "tuple<integer, integer>"), (1, 2)))'
+    );
   });
 });
 
@@ -575,9 +579,13 @@ describe('tuple broadcast — a tuple beside a list is repeated in each cell', (
       );
     });
 
-    test('a pairing constructor stops at the shorter operand', () => {
+    test('a pairing constructor refuses a tuple', () => {
+      // A tuple is a value, not a collection: `Zip` refuses it
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
       const v = ce.box(['Zip', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
-      expect(v.count).toBe(2);
+      expect(v.toString()).toBe(
+        'Zip(Error(ErrorCode("incompatible-type", "indexed_collection", "tuple<integer, integer>"), (1, 2)), [3,4,5])'
+      );
     });
   });
 

@@ -63,10 +63,32 @@ describe('Join over list literals folds into one list literal', () => {
     expect(ce.box(['Join']).json).toEqual(['Join']);
   });
 
-  test('a tuple operand keeps the lazy view (an atomic element)', () => {
+  test('a tuple operand is one element of the folded list', () => {
+    // A tuple is a value, not a collection: `Join` keeps it as one element,
+    // as it keeps a number (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // decision D9), so the operands fold into one list literal.
     const e = ce.box(['Join', ['List', 1], ['Tuple', 2, 3]]);
-    expect(e.operator).toBe('Join');
+    expect(e.operator).toBe('List');
     expect([...e.each()].map((x) => x.toString())).toEqual(['1', '(2, 3)']);
+  });
+
+  test('a symbol that holds a tuple is one element only while it does', async () => {
+    // Its tuple type comes from its value, so the canonical form does not
+    // wrap it: the evaluation decides from the value it holds then.
+    const local = new ComputeEngine();
+    local.assign('p', local.box(['Tuple', 1, 2]));
+    const e = local.box(['Join', 'p', ['List', 3]]);
+    expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
+    local.assign('p', local.box(['List', 1, 2]));
+    expect(e.evaluate().json).toEqual(['List', 1, 2, 3]);
+    expect((await e.evaluateAsync()).json).toEqual(['List', 1, 2, 3]);
+  });
+
+  test('a tuple literal over a symbol of inferred type is one element', () => {
+    const local = new ComputeEngine();
+    local.assign('x', 1);
+    const e = local.box(['Join', ['Tuple', 'x', 2], ['List', 3]]);
+    expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
   });
 
   test('a symbol operand keeps the lazy view', () => {
@@ -124,10 +146,13 @@ describe('Append to a list literal folds into one list literal', () => {
     expect(e.evaluate().toString()).toBe('[1,2,7]');
   });
 
-  test('a tuple source is enumerated, so it keeps the lazy view', () => {
+  test('a tuple source is refused', () => {
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 7).
     const e = ce.box(['Append', ['Tuple', 1, 2], 3]);
     expect(e.operator).toBe('Append');
-    expect(e.count).toBe(3);
+    expect(e.isValid).toBe(false);
+    expect(e.op1.toString()).toMatch(/incompatible-type/);
   });
 
   test('an invalid appended value declines the fold', () => {

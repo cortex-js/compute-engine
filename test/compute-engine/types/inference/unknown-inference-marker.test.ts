@@ -36,13 +36,23 @@ describe('D4: a value-derived join keeps the unresolved arm', () => {
     const keep: MathJsonExpression = ['Function', ['Greater', '_', 0], '_'];
     // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
     // "`Missing` is a result only"): `tu` takes the type inferred from the
-    // value it is assigned, a `tuple<integer, missing>`.
+    // value it is assigned, a `tuple<integer, missing>`. A tuple is not a
+    // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7), so
+    // `Filter` and `Sort` refuse it, and `tl` holds the same elements in a
+    // list.
     ce.assign('tu', ce.box(['Tuple', 1, 'Missing']));
     expect(ce.box('tu').type.toString()).toBe('tuple<integer, missing>');
-    const filtered = ce.box(['Filter', 'tu', keep]);
+    expect(ce.box(['Filter', 'tu', keep]).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
+    expect(ce.box(['Sort', 'tu']).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
+    ce.assign('tl', ce.box(['List', 1, 'Missing']));
+    const filtered = ce.box(['Filter', 'tl', keep]);
     expect(filtered.type.toString()).toBe('list<integer | missing>');
     expect(filtered.evaluate().toString()).toBe('[1]');
-    const sorted = ce.box(['Sort', 'tu']);
+    const sorted = ce.box(['Sort', 'tl']);
     expect(sorted.type.toString()).toBe('list<integer | missing>');
     const value = sorted.evaluate();
     expect(value.toString()).toBe('[1,"Missing"]');

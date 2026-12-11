@@ -57,7 +57,12 @@ describe('a big op over one term that can be a number', () => {
     [['Sum', ['Complex', 1, 1]], '(1 + i)'],
     [['Sum', 'Missing'], '"Missing"'],
     [['Product', 'Missing'], '"Missing"'],
-    [['Sum', ['Tuple', 1, 2]], '3'],
+    // A tuple is not a collection to sum over
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    [
+      ['Sum', ['Tuple', 1, 2]],
+      'Error(ErrorCode("incompatible-type", "collection", "tuple<integer, integer>"), (1, 2))',
+    ],
   ])('%j', (json, text) => {
     const ce = engine();
     expect(

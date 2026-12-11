@@ -55,9 +55,11 @@ function interpreted(json: unknown, t: number, l: number[]): unknown {
         ? false
         : isNumber(e)
           ? e.re
-          : e.isFiniteCollection
-            ? [...e.each()].map(read)
-            : e.json;
+          : e.operator === 'Tuple'
+            ? e.ops!.map(read)
+            : e.isFiniteCollection
+              ? [...e.each()].map(read)
+              : e.json;
   return ce.withValues(values as never, () =>
     read(ce.box(json as never).evaluate().N())
   );

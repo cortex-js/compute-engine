@@ -147,7 +147,7 @@ describe('CE-2249: an operator that requires a collection, over arithmetic on un
     ]);
     expect(call.type.toString()).toBe('error');
     expect(call.evaluate().toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "indexed_collection", "3"), 3)'
+      'Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "3"), 3)'
     );
   });
 });
@@ -222,7 +222,7 @@ describe('CE-2249: a symbol with no type that is not a parameter', () => {
     const e = ce.expr(['First', ['Add', 'q', 1]]);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "indexed_collection", "number"), q + 1)'
+      'Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "number"), q + 1)'
     );
     ce.assign('q', ['List', 1, 2]);
     expect(e.evaluate().json).toEqual(2);

@@ -4985,6 +4985,17 @@ export class UnindexedBody {
 }
 
 /**
+ * The result of `reduceBigOp()` for a body with no indexing set whose value
+ * is a tuple (`Sum(At(L, 1))` with `L: any` holding `[(1, 2), (3, 4)]`): a
+ * tuple is a value, not a collection, and the reductions refuse it with
+ * `incompatible-type` (`docs/plans/2026-11-29-tuple-as-value.md`, decision
+ * D2). The caller returns `error`.
+ */
+export class RefusedBody {
+  constructor(readonly error: Expression) {}
+}
+
+/**
  * A special symbol used to signal that a BigOp has bounds that cannot be
  * enumerated at `number` precision (see `nonEnumerableIndexingSet`). Unlike
  * `NON_ENUMERABLE_DOMAIN` this is NOT a "stay symbolic" outcome: the bounds
@@ -5425,6 +5436,7 @@ export function* reduceBigOp<T>(
   | typeof NON_ENUMERABLE_DOMAIN
   | typeof NON_ENUMERABLE_BOUNDS
   | UnindexedBody
+  | RefusedBody
   | undefined
   | PromiseLike<T | null>,
   any,
@@ -5475,6 +5487,11 @@ export function* reduceBigOp<T>(
       if (folded !== undefined) return folded;
       return yield* reduceCollectionOrDecline(value, fn, initial);
     }
+    // A tuple is a value, not a collection: see `RefusedBody`.
+    if (isFunction(value, 'Tuple'))
+      return new RefusedBody(
+        value.engine.typeError('collection', value.type, value)
+      );
     // A body that is DEFINITELY collection-typed but carries no value — a
     // symbol declared `list<number>`, or a call whose head returns one — is
     // not the scalar this fall-through assumes. Accumulating it treats the
@@ -5503,7 +5520,8 @@ export function* reduceBigOp<T>(
     // `scalarOrCollectionUnionBranches`: the branches that never broadcast
     // still sum (`number | vector<2>`, `number | set<number>`) and so do the
     // ones a broadcast treats as atomic (`number | tuple<number, number>`,
-    // whose `Sum` is `3` once the tuple arrives; `number | string`).
+    // whose `Sum` refuses the tuple once it arrives, as a tuple is not a
+    // collection: see `RefusedBody`; `number | string`).
     //
     // A body that MIGHT become a collection is declined for the same reason:
     // a `broadcastable<T>`-typed body (`2 + h(x)` for a not-yet-defined `h`,

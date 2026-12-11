@@ -4996,8 +4996,10 @@ function isCollectionOnlyType(t: Type): boolean {
     return t.types.every(isCollectionOnlyType);
   // Shape question — asked against the absence-admitting family top (the
   // bare-synonym ruling, 2026-08-17): `dictionary<any>` — At's base param —
-  // is collection-only evidence just as bare `dictionary` was.
-  return isSubtype(t, COLLECTION_SHAPE_TYPE);
+  // is collection-only evidence just as bare `dictionary` was. A tuple is
+  // not a collection, but it is no scalar either: the tuple slot that index
+  // reads make is the same evidence.
+  return isSubtype(t, COLLECTION_SHAPE_TYPE) || isSubtype(t, 'tuple');
 }
 
 /**
@@ -5108,8 +5110,11 @@ function narrowArgsFromInferredSignature(
  * parameter is local to one body, but a symbol at the top level lives across
  * statements, and a tuple type that grows with each use is surprising. So a
  * tuple slot with unnamed components gives the indexed collection whose
- * element type is the union of the known components: `k(zs, 1)` types `zs`
- * as `indexed_collection<number>`. Another type is returned as it is. A
+ * element type is the union of the known components, or a tuple: an index
+ * read accepts a tuple, which is not a collection
+ * (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6). `k(zs, 1)` types
+ * `zs` as `indexed_collection<number> | tuple`. Another type is returned as
+ * it is. A
  * slot that the author annotated is a contract, and is not read here.
  *
  * Only a tuple that index reads made is changed (`isIndexReadTuple()`). A
@@ -5128,8 +5133,14 @@ export function oneElementTypeOf(t: Type): Type {
   if (t.elements.some((x) => x.name !== undefined)) return t;
   const known = t.elements.map((x) => x.type).filter((x) => x !== 'unknown');
   return {
-    kind: 'indexed_collection',
-    elements: known.length === 0 ? 'unknown' : widen(...known),
+    kind: 'union',
+    types: [
+      {
+        kind: 'indexed_collection',
+        elements: known.length === 0 ? 'unknown' : widen(...known),
+      },
+      'tuple',
+    ],
   };
 }
 

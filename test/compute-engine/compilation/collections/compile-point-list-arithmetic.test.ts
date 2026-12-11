@@ -32,8 +32,14 @@ function interpreted(decl: string, expr: MathJsonExpression): unknown {
   ce.assign('Q', ce.box(['List', ...Q.map((p) => ['Tuple', ...p])]));
   ce.assign('x', 3);
   const value = e.evaluate().N();
+  // A point is a tuple, which is not a collection: its components are its
+  // operands.
   const plain = (v: typeof value): unknown =>
-    v.isCollection ? [...v.each()].map(plain) : v.re;
+    v.operator === 'Tuple'
+      ? v.ops!.map(plain)
+      : v.isCollection
+        ? [...v.each()].map(plain)
+        : v.re;
   return plain(value);
 }
 

@@ -103,8 +103,11 @@ describe('RangeOf — the span of the first occurrence', () => {
     expect(span(['RangeOf', ['Range', 1, 10], ['List', 4, 3]])).toBe('Missing');
   });
 
-  test('a TUPLE subject', () => {
-    expect(span(['RangeOf', ['Tuple', 1, 2, 3], ['Tuple', 2, 3]])).toBe('2..3');
+  test('a TUPLE subject is refused', () => {
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(span(['RangeOf', ['Tuple', 1, 2, 3], ['Tuple', 2, 3]])).toMatch(
+      /^Error:.*incompatible-type/
+    );
   });
 
   test('a STRING subject, in CHARACTER indices', () => {

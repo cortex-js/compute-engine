@@ -61,9 +61,11 @@ ce.assign(
   )
 );
 
-/** The interpreter's value: a collection is an array (a `Map` is lazy). */
+/** The interpreter's value: a collection is an array (a `Map` is lazy), and
+ *  so is a tuple (the value of `Shape`), which is not a collection. */
 function read(e: Expression): unknown {
   if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
+  if (e.operator === 'Tuple') return e.ops!.map(read);
   if (e.isCollection) return [...e.each()].map(read);
   return e.N().re;
 }

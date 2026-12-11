@@ -580,11 +580,7 @@ describe('COULDMATCH ON A SAMPLE OF TYPES', () => {
   });
 
   it.each([
-    ['tuple<integer, any>', 'indexed_collection<integer>'],
-    ['tuple<any>', 'indexed_collection'],
-    ['tuple<any>', 'collection<integer>'],
     ['tuple', 'tuple<any>'],
-    ['tuple', 'indexed_collection<integer>'],
     ['record{a: any}', 'dictionary<integer>'],
     ['record{a: integer, b: any}', 'record'],
     ['record{a: any, b: string?}', 'record{a: integer, b: string}'],
@@ -629,6 +625,12 @@ describe('COULDMATCH ON A SAMPLE OF TYPES', () => {
   it.each([
     ['tuple<string>', 'indexed_collection<integer>'],
     ['tuple', 'list<integer>'],
+    // A tuple is a value, not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+    ['tuple<integer, any>', 'indexed_collection<integer>'],
+    ['tuple<any>', 'indexed_collection'],
+    ['tuple<any>', 'collection<integer>'],
+    ['tuple', 'indexed_collection<integer>'],
     ['record{a: string}', 'dictionary<integer>'],
     ['record{a: string}', 'record{a: integer}'],
     // Record types are closed: a key that one side requires must be a key

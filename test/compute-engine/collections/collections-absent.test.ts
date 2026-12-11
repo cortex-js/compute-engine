@@ -304,12 +304,16 @@ describe('Rule D: selection keeps a decided True, quantifiers are two-valued', (
       ['Any', L(1, 'Missing'), gt2],
       ['All', L(1, 'Missing', 3), gt0],
       ['Any', L('False', 'Missing')],
-      ['All', ['Tuple', 1, 'Missing'], gt0],
     ]) {
       const e = ce.box(json as never);
       expect(e.type.toString()).toBe('boolean');
       expect(e.evaluate().type.matches(e.type)).toBe(true);
     }
+    // A quantifier refuses a tuple, which is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(
+      ce.box(['All', ['Tuple', 1, 'Missing'], gt0] as never).isValid
+    ).toBe(false);
     // No cell can be absent: the answer is a boolean.
     expect(ce.box(['Any', L(1, 2), gt2] as never).type.toString()).toBe(
       'boolean'

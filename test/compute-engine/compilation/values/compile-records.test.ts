@@ -573,10 +573,16 @@ describe('records as arguments of user functions', () => {
   });
 
   test('a parameter of a nominal tuple type given a record of another type', () => {
+    // The call is typed from the body, which refuses a `Q` at `fig`, so the
+    // call is typed `error` and the compilation declines before lowering
+    // (CE-1983: the value of a nominal tuple type is bound whole).
+    expect(ce.box(['viaUntyped', ['Q', 't', 1]]).type.toString()).toBe(
+      'error'
+    );
     expectDeclines(
       ce,
       ['viaUntyped', ['Q', 't', 1]],
-      /an argument of `fill` for the parameter `fig` of type `Figure` that is a record of the type `Q`/
+      /static type error/
     );
   });
 

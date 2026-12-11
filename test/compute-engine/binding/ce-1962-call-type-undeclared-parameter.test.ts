@@ -104,8 +104,11 @@ describe('rows of a prepared Document: a list at a parameter with no type', () =
 
   test('no row is refused', () => {
     expect(doc.errors()).toEqual([]);
+    // An index read requires `indexed_collection<T> | tuple`
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6). A read of a
+    // bare `tuple` is `any`, so the result is `any`.
     expect(doc.typeOf('r')).toBe(
-      '(p: indexed_collection<real | signed_infinity | ~oo>) -> number'
+      '(p: indexed_collection<real | signed_infinity | ~oo> | tuple) -> any'
     );
   });
 
@@ -118,7 +121,7 @@ describe('rows of a prepared Document: a list at a parameter with no type', () =
       0.25,
     ]);
     expect(doc.typeOf(['f', 'x'])).toBe('number');
-    expect(doc.typeOf(['l', ['f', 'P']])).toBe('number');
+    expect(doc.typeOf(['l', ['f', 'P']])).toBe('real');
   });
 
   test('a row that passes its parameter to another row keeps a number result', () => {
@@ -649,8 +652,10 @@ describe('rows of a prepared Document: a list result with elements that are not 
       );
       const mapped = ce.box(['W', ['D', 'u', 'v'], 2] as never);
       expect(mapped.isValid).toBe(true);
+      // A point is not a collection, so the type keeps the length of the
+      // list (`docs/plans/2026-11-29-tuple-as-value.md`).
       expect(mapped.type.toString()).toBe(
-        'list<tuple<number, nan | real | signed_infinity, nan | real | signed_infinity>>'
+        'list<tuple<number, nan | real | signed_infinity, nan | real | signed_infinity>^4>'
       );
       expect(ce.box(['W', ['D', 1, 2], 2] as never).evaluate().json).toEqual([
         'List',

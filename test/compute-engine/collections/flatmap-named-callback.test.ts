@@ -118,6 +118,8 @@ describe('FlatMap with a callback that names a user function', () => {
 });
 
 describe('FlatMap with a callback whose result is a tuple', () => {
+  // A tuple is a value, not a collection: each tuple is one element of the
+  // result (`docs/plans/2026-11-29-tuple-as-value.md`).
   test.each([
     ['inline literal', PAIR_LITERAL],
     ['named function', 'pair'],
@@ -125,9 +127,9 @@ describe('FlatMap with a callback whose result is a tuple', () => {
     const view = ce.box(['FlatMap', SOURCE, callback]);
     expect(view.isFiniteCollection).toBe(true);
     expect(show(evaluate(['ListFrom', ['FlatMap', SOURCE, callback]]))).toBe(
-      '["List",1,1,2,2]'
+      '["List",["Tuple",1,1],["Tuple",2,2]]'
     );
-    expect(show(evaluate(['Count', ['FlatMap', SOURCE, callback]]))).toBe('4');
+    expect(show(evaluate(['Count', ['FlatMap', SOURCE, callback]]))).toBe('2');
   });
 });
 

@@ -7535,8 +7535,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     Spread: {
       description: [
-        'Spread(t): splice the elements of the tuple `t` into the enclosing',
-        'argument list (Epsil surface syntax: `f(...t)`).',
+        'Spread(t): splice the elements of the tuple or finite list `t` into',
+        'the enclosing argument list (Epsil surface syntax: `f(...t)`).',
         'A literal tuple splices at canonicalization; a symbolic argument is',
         'spliced by the enclosing call at evaluation (step 0 of the evaluate',
         'path), which re-validates the resulting arity.',
@@ -7558,7 +7558,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // splices if it lands in an argument list.
       evaluate: ([x], { engine: ce }) => {
         const v = x.canonical.evaluate();
-        if (isFunction(v, 'Tuple')) return ce._fn('Sequence', [...v.ops]);
+        if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
+          return ce._fn('Sequence', [...v.ops]);
         return undefined;
       },
     },

@@ -81,8 +81,10 @@ describe('broadcastable<T> is T | tensor<T> for a numeric T', () => {
     }
   });
 
-  it('a tuple is an indexed collection, but not a list', () => {
-    expect(sub('tuple<integer>', 'indexed_collection<integer>')).toBe(true);
+  it('a tuple is neither an indexed collection nor a list', () => {
+    // A tuple is a value, not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+    expect(sub('tuple<integer>', 'indexed_collection<integer>')).toBe(false);
     expect(sub('tuple<integer>', 'list<integer>')).toBe(false);
   });
 
@@ -296,20 +298,17 @@ describe('a list meets an indexed collection or a collection', () => {
 });
 
 describe('results that follow from the list meaning', () => {
-  it('tests at each read an indexed collection assigned to a broadcastable symbol', () => {
-    // The type `indexed_collection<integer>` also holds tuples, so it does
-    // not match `broadcastable<number>`, but it overlaps it. The assignment
-    // accepts the symbol, as a call with a `broadcastable<number>` parameter
-    // does, and each read tests the value (ROADMAP CE-800): a list is read,
-    // and a tuple is an `incompatible-type` error.
+  it('reads an indexed collection assigned to a broadcastable symbol', () => {
+    // The type `indexed_collection<integer>` holds no tuple: a tuple is not
+    // a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 1), so
+    // a tuple is refused at the assignment to `icL`.
     const ce = new ComputeEngine();
     ce.declare('icL', 'indexed_collection<integer>');
     ce.assign('icL', ce.box(['List', 1, 2]));
     ce.declare('bA', 'broadcastable<number>');
     ce.assign('bA', ce.box('icL'));
     expect(ce.box('bA').evaluate().toString()).toBe('[1,2]');
-    ce.assign('icL', ce.box(['Tuple', 1, 2]));
-    expect(ce.box('bA').evaluate().toString()).toMatch(/incompatible-type/);
+    expect(() => ce.assign('icL', ce.box(['Tuple', 1, 2]))).toThrow();
   });
 
   it('refuses a list of points for a callback over broadcastable<number>', () => {
@@ -894,8 +893,10 @@ describe('cases of the final review', () => {
 
   it('meets a set and a tuple with a wider collection', () => {
     expect(meet('set<number>', 'collection<integer>')).toBe('set<integer>');
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 1).
     expect(meet('tuple<number, number>', 'indexed_collection<integer>')).toBe(
-      'tuple<integer, integer>'
+      'never'
     );
   });
 
@@ -988,7 +989,9 @@ describe('cases of the second review', () => {
         })
       );
     expect(meet('set', 'collection<integer>')).toBe('set<integer>');
-    expect(meet('tuple', 'indexed_collection<integer>')).not.toBe('never');
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 1).
+    expect(meet('tuple', 'indexed_collection<integer>')).toBe('never');
   });
 
   it('compares a union arm by arm', () => {
@@ -1922,7 +1925,7 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
       ce.declare('g', '(x: broadcastable<T>) -> T where T: number');
       ce.assign('g', ce.box(['Function', 'x', 'x'] as any));
     };
-    for (const value of [RAGGED, ['Tuple', 1, 2]])
+    for (const value of [RAGGED])
       expect(typed('collection<any>', value, ['g', 'b'], identity)).toBe(
         'list<list<list<any> | number | tuple> | number | tuple> | tuple'
       );

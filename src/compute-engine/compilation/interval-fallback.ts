@@ -19,6 +19,7 @@ import {
   isNumber,
 } from '../boxed-expression/type-guards.js';
 import { asRational } from '../boxed-expression/numerics.js';
+import { tupleComponents } from '../collection-utils.js';
 import { kindArmNames, resolveTypeAlias } from '../../common/type/utils.js';
 import { kindTypeNames } from '../boxed-expression/value-kinds.js';
 import type { Type } from '../../common/type/types.js';
@@ -169,6 +170,8 @@ type Exactness = boolean | Exactness[];
  */
 function exactnessOf(e: Expression): Exactness {
   if (isString(e) || isCharacter(e)) return false;
+  const components = tupleComponents(e);
+  if (components !== undefined) return components.map(exactnessOf);
   if (e.isCollection) return [...e.each()].map(exactnessOf);
   // An element of a lazy collection (`Map(f, L)`) is not evaluated yet: its
   // exact value is read with `evaluate()`, which does not numericize. An
@@ -572,6 +575,8 @@ function interpretedIntervalValue(e: Expression): unknown {
   if (isSymbol(e, 'False')) return false;
   // A character is text too (`isString` is false for it).
   if (isString(e) || isCharacter(e)) return e.string;
+  const components = tupleComponents(e);
+  if (components !== undefined) return components.map(interpretedIntervalValue);
   if (e.isCollection) return [...e.each()].map(interpretedIntervalValue);
   const n = e.N();
   if (isSymbol(n, 'True')) return true;

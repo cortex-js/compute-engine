@@ -18,6 +18,19 @@ function expectElementReadsUnchanged(ce: ComputeEngine): void {
   expect(ce.box(['At', ['List', 7, 8, 9], 'k']).evaluate().json).toBe(8);
 }
 
+/** The error of `ReplaceAt` on the tuple `(1, 2)`. */
+const TUPLE_REFUSED = [
+  'Error',
+  [
+    'ErrorCode',
+    "'incompatible-type'",
+    "'indexed_collection<integer>'",
+    "'tuple<integer, integer>'",
+  ],
+  ['Tuple', 1, 2],
+  ['ErrorTrace', ['ErrorFrame', "'ReplaceAt'", 1]],
+];
+
 function valueOf(ce: ComputeEngine, name: string): unknown {
   return ce.box(name).evaluate().json;
 }
@@ -361,12 +374,18 @@ describe('a write that does not give a list is an error, and the variable keeps 
       's',
       ['List', "'z'", ['CharacterFrom', "'b'"], ['CharacterFrom', "'c'"]],
     ],
-    ['a tuple', 't[1]\\coloneq 5', 't', ['List', 5, 2]],
   ])('%s gives the list that ReplaceAt gives', (_name, latex, name, list) => {
-    // The rebinding follows `ReplaceAt`: a string or a tuple gives a list.
+    // The rebinding follows `ReplaceAt`: a string gives a list.
     const ce = values();
     expect(ce.parse(latex).evaluate().json).toEqual(list);
     expect(valueOf(ce, name)).toEqual(list);
+  });
+
+  test('a tuple is refused, as ReplaceAt refuses it', () => {
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    const ce = values();
+    expect(ce.parse('t[1]\\coloneq 5').evaluate().json).toEqual(TUPLE_REFUSED);
+    expect(valueOf(ce, 't')).toEqual(['Tuple', 1, 2]);
   });
 
   test('a string position past its last character is out-of-range', () => {
@@ -536,18 +555,16 @@ describe('a write that does not give a list is an error, and the variable keeps 
     expect(valueOf(ce, 'c')).toBe(1);
   });
 
-  test('an inner tuple follows ReplaceAt, and its positions are checked', () => {
-    // `ReplaceAt` writes into a tuple as into a list, and gives a list.
+  test('an inner tuple is refused, as ReplaceAt refuses it', () => {
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     const ce = values();
     ce.assign('T', ce.box(['List', ['Tuple', 1, 2]]));
-    expect(ce.parse('T[1, 1]\\coloneq 9').evaluate().json).toEqual([
-      'List',
-      ['List', 9, 2],
-    ]);
-    ce.assign('T', ce.box(['List', ['Tuple', 1, 2]]));
-    expect(
-      JSON.stringify(ce.parse('T[1, 3]\\coloneq 9').evaluate().json)
-    ).toContain(OUT_OF_RANGE);
+    expect(ce.parse('T[1, 1]\\coloneq 9').evaluate().json).toEqual(
+      TUPLE_REFUSED
+    );
+    expect(ce.parse('T[1, 3]\\coloneq 9').evaluate().json).toEqual(
+      TUPLE_REFUSED
+    );
     expect(valueOf(ce, 'T')).toEqual(['List', ['Tuple', 1, 2]]);
   });
 });

@@ -47,7 +47,9 @@ describe('Tycho 258 — a gather index does not make the base nested', () => {
     const gather = ['At', 'Z', ['Range', 1, ['Subtract', 'p', 1]]];
     const expr = ce.box(['Equal', ['At', gather, 'W'], ['At', 'Z', 'p']]);
     const z = typeOf(expr, 'Z');
-    expect(z).toBe('dictionary<any> | indexed_collection<any>');
+    // An index read accepts a tuple
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
+    expect(z).toBe('dictionary<any> | indexed_collection<any> | tuple');
     expect(z).not.toMatch(/indexed_collection<(dictionary|indexed_collection)/);
   });
 

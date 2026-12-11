@@ -11,7 +11,8 @@
  *
  * But an index into a value of the `T` arm reads that value. With
  * `p: broadcastable<tuple<number, number>>` holding `(1, 2)`, `At(p, 1)` is
- * `1` and `Take(p, 1)` is the list `[1]`. With `p: broadcastable<string>`
+ * `1` (`Take(p, 1)` was the list `[1]`; a selector now refuses a tuple,
+ * `docs/plans/2026-11-29-tuple-as-value.md`, item 7). With `p: broadcastable<string>`
  * holding `"abc"`, `At(p, 1)` is the character `"a"`. The static types were
  * `missing | tensor<tuple<number, number>> | tuple<number, number>`,
  * `list<tuple<number, number>>` and `missing | string | tensor<string>`,
@@ -88,13 +89,22 @@ describe('an index into broadcastable<tuple<number, number>>', () => {
     [['First', 'p'], '1', POINT_ELEMENT],
     [['Second', 'p'], '2', POINT_ELEMENT],
     [['Last', 'p'], '2', POINT_ELEMENT],
-    [['Rest', 'p'], '[2]', POINT_SELECTION],
-    [['Most', 'p'], '[1]', POINT_SELECTION],
-    [['Take', 'p', 1], '[1]', POINT_SELECTION],
-    [['Drop', 'p', 1], '[2]', POINT_SELECTION],
-    [['Slice', 'p', 1, 2], '[1,2]', POINT_SELECTION],
   ])('%j over one point', (json, value, type) => {
     expect(boxed(POINT, ONE_POINT, json)).toEqual({ value, type, holds: true });
+  });
+
+  // A selector is a collection operator: it refuses a tuple, which is not a
+  // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+  test.each([
+    [['Rest', 'p']],
+    [['Most', 'p']],
+    [['Take', 'p', 1]],
+    [['Drop', 'p', 1]],
+    [['Slice', 'p', 1, 2]],
+  ])('%j over one point is refused', (json) => {
+    const r = boxed(POINT, ONE_POINT, json);
+    expect(r.type).toBe(POINT_SELECTION);
+    expect(r.value).toMatch(/incompatible-type/);
   });
 
   test.each([
@@ -153,16 +163,14 @@ describe('an index into broadcastable<tuple<number, number>>', () => {
     });
   });
 
-  test.each([
-    ['\\mathrm{Take}(p, 1)', '[1]'],
-    ['\\mathrm{Rest}(p)', '[2]'],
-  ])('the parse route: %s', (latex, value) => {
-    expect(parsed(POINT, ONE_POINT, latex)).toEqual({
-      value,
-      type: POINT_SELECTION,
-      holds: true,
-    });
-  });
+  test.each([['\\mathrm{Take}(p, 1)'], ['\\mathrm{Rest}(p)']])(
+    'the parse route: %s is refused over one point',
+    (latex) => {
+      const r = parsed(POINT, ONE_POINT, latex);
+      expect(r.type).toBe(POINT_SELECTION);
+      expect(r.value).toMatch(/incompatible-type/);
+    }
+  );
 
   test('a tuple with slots of two types', () => {
     const decl = 'broadcastable<tuple<integer, string>>';
@@ -179,11 +187,10 @@ describe('an index into broadcastable<tuple<number, number>>', () => {
       type: element,
       holds: true,
     });
-    expect(boxed(decl, value, ['Rest', 'p'])).toEqual({
-      value: '["x"]',
-      type: 'list<integer | string | tensor<tuple<integer, string>> | tuple<integer, string>>',
-      holds: true,
-    });
+    // `Rest` refuses a tuple (item 7 of the plan above).
+    expect(boxed(decl, value, ['Rest', 'p']).value).toMatch(
+      /incompatible-type/
+    );
   });
 
   test('a tuple arm beside a vector arm adds its slots', () => {
@@ -198,9 +205,12 @@ describe('an index into broadcastable<tuple<number, number>>', () => {
     });
     for (const json of [
       ['Last', 'p'],
-      ['Take', 'p', 2],
     ])
       expect(boxed(decl, value, json).holds).toBe(true);
+    // `Take` refuses a tuple (item 7 of the plan above).
+    expect(boxed(decl, value, ['Take', 'p', 2]).value).toMatch(
+      /incompatible-type/
+    );
   });
 
   test('a tuple whose slots are Nothing', () => {

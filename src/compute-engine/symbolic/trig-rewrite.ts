@@ -501,8 +501,11 @@ function chooseRep(phi: Expression): { rep: Expression; positive: boolean } {
   return { rep: neg, positive: false };
 }
 
-/** Operators whose operands `trigReduce` reduces one by one. */
+/** Operators whose operands `trigReduce` reduces one by one. A tuple is
+ * not a collection (`docs/plans/2026-11-29-tuple-as-value.md`), and its
+ * components are reduced one by one too. */
 const TRIG_REDUCE_PASS_THROUGH = new Set([
+  'Tuple',
   'Equal',
   'NotEqual',
   'Less',
@@ -533,7 +536,7 @@ export function trigReduce(expr: Expression): Expression {
   // below would turn `Missing` into `NaN`.
   if (isSymbol(expr, 'Missing') || isSymbol(expr, 'Nothing')) return expr;
 
-  // A collection, an equation or a logical connective is not a sum of
+  // A collection, a tuple, an equation or a logical connective is not a sum of
   // products: reduce each operand and keep the operator. (The exponential
   // form of such a node is not a reduced form.)
   const canonical = expr.canonical;

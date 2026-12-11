@@ -10,9 +10,11 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 // tuple, splices its elements, and rebuilds the call through `ce.function`,
 // which re-runs canonicalization and validation on the real arguments.
 //
-// Tuples only: a definite non-tuple value (a number, a string, a `List`) is
-// an `incompatible-type` error; an unresolved argument leaves the call
-// symbolic (a `Spread` operand must never bind positionally to a parameter).
+// A tuple or a finite `List` spreads (decision D10 of
+// `docs/plans/2026-11-29-tuple-as-value.md`): another definite value (a
+// number, a string) is an `incompatible-type` error; an unresolved argument
+// leaves the call symbolic (a `Spread` operand must never bind positionally
+// to a parameter).
 //
 
 describe('Spread: canonicalization', () => {
@@ -148,13 +150,33 @@ describe('Spread: non-tuple arguments', () => {
     expect(v.toString()).toContain('incompatible-type');
   });
 
-  test('a List does not spread (tuples only)', () => {
+  test('a finite List spreads', () => {
+    // Decision D10 of `docs/plans/2026-11-29-tuple-as-value.md`.
     const ce = new ComputeEngine();
     ce.assign('a', ce.parse('(x, y) \\mapsto x + 2 y'));
     ce.assign('l', ce.box(['List', 3, 4]));
     const v = ce.box(['a', ['Spread', 'l']]).evaluate();
-    expect(v.isValid).toBe(false);
-    expect(v.toString()).toContain('incompatible-type');
+    expect(v.toString()).toBe('11');
+  });
+
+  test('a bare Spread of a finite List is a Sequence', () => {
+    const ce = new ComputeEngine();
+    ce.assign('l', ce.box(['List', 3, 4]));
+    expect(ce.box(['Spread', 'l']).evaluate().json).toEqual([
+      'Sequence',
+      3,
+      4,
+    ]);
+  });
+
+  test('the error of a spread number names a tuple or a list', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', 5);
+    expect(ce.box(['Max', ['Spread', 'n'], 1]).evaluate().json).toEqual([
+      'Error',
+      ['ErrorCode', "'incompatible-type'", "'list | tuple'", "'5'"],
+      'n',
+    ]);
   });
 });
 

@@ -224,8 +224,10 @@ describe('the derivative of an element selector is the selector of the derivativ
     const ce = engine();
     const g = ['g', 'u'];
     expect(check(ce, ['Last', g], 0.7)).toEqual([expect.closeTo(1.47, 12)]);
+    check(ce, ['First', g], 0.7);
+    // A tuple is not a collection: the selectors of a span refuse it
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     for (const expr of [
-      ['First', g],
       ['Take', g, 2],
       ['Drop', g, 1],
       ['Rest', g],
@@ -234,7 +236,9 @@ describe('the derivative of an element selector is the selector of the derivativ
       ['RotateRight', g],
       ['Take', g, -2],
     ])
-      check(ce, expr, 0.7);
+      expect(ce.box(['D', expr, 'u'] as never).evaluate().operator).toBe(
+        'Error'
+      );
   });
 
   test('a PointList', () => {

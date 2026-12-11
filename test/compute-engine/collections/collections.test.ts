@@ -228,7 +228,19 @@ describe('COUNT', () => {
   });
 
   test('Count tuple', () =>
-    expect(evaluate(['Count', tuple])).toMatchInlineSnapshot(`3`));
+    expect(evaluate(['Count', tuple])).toMatchInlineSnapshot(`
+      [
+        "Error",
+        [
+          "ErrorCode",
+          "incompatible-type",
+          "'collection'",
+          "tuple<integer, integer, integer>"
+        ],
+        ["Triple", 7, 10, 13],
+        ["ErrorTrace", ["ErrorFrame", "'Count'", 1]]
+      ]
+    `));
 
   // Stage-2 corpus-audit finding: a symbolic bound reads as NaN through
   // `.re` and `range()` coerced it to 1, so `Count(Range(1, n))` collapsed
@@ -488,7 +500,22 @@ describe('TAKE', () => {
     ));
 
   test('tuple', () =>
-    expect(evaluate(['Take', tuple, 1])).toMatchInlineSnapshot(`["List", 7]`));
+    expect(evaluate(['Take', tuple, 1])).toMatchInlineSnapshot(`
+      [
+        "Take",
+        [
+          "Error",
+          [
+            "ErrorCode",
+            "incompatible-type",
+            "'indexed_collection'",
+            "tuple<integer, integer, integer>"
+          ],
+          ["Triple", 7, 10, 13]
+        ],
+        1
+      ]
+    `));
 
   test('invalid argument', () => {
     expect(evaluate(['Take', expression, 1])).toMatchInlineSnapshot(`
@@ -756,7 +783,22 @@ describe('DROP 2', () => {
     `));
 
   test('tuple', () =>
-    expect(evaluate(['Drop', tuple, 2])).toMatchInlineSnapshot(`["List", 13]`));
+    expect(evaluate(['Drop', tuple, 2])).toMatchInlineSnapshot(`
+      [
+        "Drop",
+        [
+          "Error",
+          [
+            "ErrorCode",
+            "incompatible-type",
+            "'indexed_collection'",
+            "tuple<integer, integer, integer>"
+          ],
+          ["Triple", 7, 10, 13]
+        ],
+        2
+      ]
+    `));
 
   test('invalid argument', () => {
     expect(evaluate(['Drop', expression, 2])).toMatchInlineSnapshot(`
@@ -937,9 +979,23 @@ describe('SLICE (2,3)', () => {
     ));
 
   test('tuple', () =>
-    expect(evaluate(['Slice', tuple, 2, 3])).toMatchInlineSnapshot(
-      `["List", 10, 13]`
-    ));
+    expect(evaluate(['Slice', tuple, 2, 3])).toMatchInlineSnapshot(`
+      [
+        "Slice",
+        [
+          "Error",
+          [
+            "ErrorCode",
+            "incompatible-type",
+            "'indexed_collection'",
+            "tuple<integer, integer, integer>"
+          ],
+          ["Triple", 7, 10, 13]
+        ],
+        2,
+        3
+      ]
+    `));
 
   test('invalid argument', () => {
     expect(evaluate(['Slice', expression, 2, 3])).toMatchInlineSnapshot(`
@@ -1049,7 +1105,9 @@ describe('SLICE (range)', () => {
   });
 
   test('every source kind the positional arm accepts', () => {
-    for (const xs of [range, linspace, tuple, matrix])
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 7): `Slice` refuses it.
+    for (const xs of [range, linspace, matrix])
       expect(evaluate(['Slice', xs, ['Range', 2, 3]])).toBe(
         evaluate(['Slice', xs, 2, 3])
       );
@@ -1247,9 +1305,23 @@ describe('SLICE -1,1', () => {
     `));
 
   test('tuple', () =>
-    expect(evaluate(['Slice', tuple, -1, 1])).toMatchInlineSnapshot(
-      `["List"]`
-    ));
+    expect(evaluate(['Slice', tuple, -1, 1])).toMatchInlineSnapshot(`
+      [
+        "Slice",
+        [
+          "Error",
+          [
+            "ErrorCode",
+            "incompatible-type",
+            "'indexed_collection'",
+            "tuple<integer, integer, integer>"
+          ],
+          ["Triple", 7, 10, 13]
+        ],
+        -1,
+        1
+      ]
+    `));
 });
 
 describe('OPERATIONS ON INDEXED COLLECTIONS', () => {
@@ -1868,6 +1940,23 @@ describe('NEGATIVE INDEX NORMALIZATION IN at() DISPATCHER (regression)', () => {
     expect(evaluate(['At', ['Range', 1, 10], -11])).toMatchInlineSnapshot(
       `NaN`
     ));
+
+  test('a gather with a negative index reads a tuple component', () =>
+    expect(
+      evaluate(['At', ['Tuple', 10, 20], ['List', -1, 1, 3]])
+    ).toMatchInlineSnapshot(`["List", 20, 10, "NaN"]`));
+
+  test('First and Last of an empty tuple give the default', () => {
+    expect(evaluate(['First', ['Tuple'], 7])).toBe('7');
+    expect(evaluate(['Last', ['Tuple'], 7])).toBe('7');
+  });
+
+  test('ListFrom, SetFrom and TupleFrom take the components of a large tuple', () => {
+    // Past the argument limit of a JavaScript call, a spread push throws.
+    const big = ['TupleFrom', ['Range', 1, 300000]] as Expression;
+    for (const h of ['ListFrom', 'SetFrom', 'TupleFrom'])
+      expect(engine.box([h, big]).evaluate().nops).toBe(300000);
+  });
 
   test('At(Linspace, -1)', () =>
     expect(evaluate(['At', ['Linspace', 0, 1, 5], -1])).toMatchInlineSnapshot(
@@ -3032,6 +3121,17 @@ describe('Collection handler regressions (REVIEW.md B3–B8)', () => {
     );
     expect(evaluate(['TupleFrom', ['List', 1, 2, 3]])).toMatchInlineSnapshot(
       `["Triple", 1, 2, 3]`
+    );
+  });
+
+  // A tuple is not a collection, but the conversions take its components
+  // (`docs/plans/2026-11-29-tuple-as-value.md`).
+  test('SetFrom/TupleFrom of a tuple take its components', () => {
+    expect(evaluate(['TupleFrom', ['Tuple', 1, 2]])).toMatchInlineSnapshot(
+      `["Pair", 1, 2]`
+    );
+    expect(evaluate(['SetFrom', ['Tuple', 1, 2, 2]])).toMatchInlineSnapshot(
+      `["Set", 1, 2]`
     );
   });
 
@@ -6275,8 +6375,10 @@ describe('FIRST/SECOND/THIRD/LAST REQUIRE AN INDEXED COLLECTION (regression)', (
     for (const op of COMPONENTS) {
       test(`${op} of ${label} is an incompatible-type error`, () => {
         const e = engine.box([op, xs] as Expression);
+        // The family also reads a component of a tuple
+        // (`docs/plans/2026-11-29-tuple-as-value.md`, item 3).
         expect(e.toString()).toMatch(
-          /incompatible-type", "indexed_collection"/
+          /incompatible-type", "indexed_collection \| tuple"/
         );
         expect(e.evaluate().operator).toBe('Error');
       });

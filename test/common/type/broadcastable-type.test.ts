@@ -223,7 +223,7 @@ describe('broadcastable<T> — BoxedType path', () => {
 });
 
 describe('THE ABSTRACT INDEXED COLLECTION IS NOT BROADCASTABLE (CE-9)', () => {
-  // `tuple<integer>` is an `indexed_collection<integer>`, and neither is a
+  // Neither `tuple<integer>` nor `indexed_collection<integer>` is a
   // `broadcastable<integer>`: the collection arm of `broadcastable<T>` is a
   // tensor of `T` (or a plain list of `T` when `T` can hold a list), and a
   // tuple, a string or the abstract `indexed_collection<T>` is not one. So
@@ -231,8 +231,9 @@ describe('THE ABSTRACT INDEXED COLLECTION IS NOT BROADCASTABLE (CE-9)', () => {
   // option B: in effect since the reading of a list by its elements of
   // 2026-10-22; measured with no failing test).
   it('indexed_collection<integer> is not a broadcastable<integer>', () => {
+    // A tuple is a value, not a collection (`docs/plans/2026-11-29-tuple-as-value.md`).
     expect(isSubtype('tuple<integer>', 'indexed_collection<integer>')).toBe(
-      true
+      false
     );
     expect(
       isSubtype('indexed_collection<integer>', 'broadcastable<integer>')

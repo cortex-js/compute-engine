@@ -2108,9 +2108,11 @@ describe('EPSIL COMPLETION: EXPECTED TYPES OF COMMON POSITIONS', () => {
     ]) {
       const result = at(source);
       expect(result.expectedType).toBe('collection');
-      // A list, a matrix, a string and a tuple are iterated.
-      for (const name of ['xs', 'A', 's', 'q'])
+      // A list, a matrix and a string are iterated. A tuple is not a
+      // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+      for (const name of ['xs', 'A', 's'])
         expect(fit(result, name)).toBe('match');
+      expect(fit(result, 'q')).toBe('never');
       expect(fit(result, 'n')).toBe('never');
       expect(fit(result, 'b')).toBe('never');
     }

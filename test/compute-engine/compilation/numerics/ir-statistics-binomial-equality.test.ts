@@ -280,11 +280,11 @@ const STATISTIC_DECLINES: [label: string, json: Json, options: object, cause: st
   ['Correlation on GLSL', ['Correlation', 'L3', 'M3'], { to: 'glsl' }, 'the operation `correlation`'],
   ['Mode of two operands', ['Mode', 'L', 'x'], {}, 'Mode of 2 operands is not supported by the compiler'],
   ['Skewness of a scalar', ['Skewness', 'x'], {}, '`Skewness` of other than one list of real numbers'],
-  ['Kurtosis of a tuple', ['Kurtosis', 'T'], {}, '`Kurtosis` of other than one list of real numbers'],
+  ['Kurtosis of a tuple', ['Kurtosis', 'T'], {}, 'a sub-expression of the static type error'],
   ['Mode of complex numbers', ['Mode', ['List', 'z', 1]], {}, '`Mode` of other than one list of real numbers'],
   ['Covariance of one list of pairs', ['Covariance', 'PL'], {}, 'Covariance of 1 operands is not supported by the compiler'],
-  ['Correlation of a list and a tuple', ['Correlation', 'L2', 'P'], {}, '`Correlation` of other than two lists of real numbers'],
-  ['Covariance of a tuple and a list', ['Covariance', 'P', 'L2'], {}, '`Covariance` of other than two lists of real numbers'],
+  ['Correlation of a list and a tuple', ['Correlation', 'L2', 'P'], {}, 'a sub-expression of the static type error'],
+  ['Covariance of a tuple and a list', ['Covariance', 'P', 'L2'], {}, 'a sub-expression of the static type error'],
 ];
 
 describe('IR statistics: declines', () => {

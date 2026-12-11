@@ -153,7 +153,8 @@ describe('rebind: parity with the MathJSON route', () => {
     expect(json(rebound)).toBe(json(viaJson));
     // Both occurrences of `PointX(u)` report the type error, not only the
     // one outside the invalid operand.
-    expect(json(rebound).match(/'collection'/g)?.length).toBe(2);
+    // (`PointX` reads a point, a `tuple`, or a collection of points.)
+    expect(json(rebound).match(/'collection \| tuple'/g)?.length).toBe(2);
     // The raw and structural forms canonicalize nothing; they match too.
     for (const form of ['raw', 'structural'] as const)
       expect(json(ce.rebind(e, { form, scope: inner }))).toBe(

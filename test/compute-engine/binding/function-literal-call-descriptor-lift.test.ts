@@ -72,8 +72,10 @@ describe('a call of a function literal over a collection operand', () => {
       ['list<unknown>', 'list<list<any> | tuple<number, number>>'],
       ['list<integer>', 'list<tuple<integer, integer>>'],
       // The literal maps over the cells of a matrix, as over the elements
-      // of a list of lists.
-      ['matrix<integer^(2x2)>', 'list<list<tuple<integer, integer>>>'],
+      // of a list of lists. A tuple is a value, so the cells of the result
+      // are tuples and the shape is kept
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+      ['matrix<integer^(2x2)>', 'matrix<tuple<integer, integer>^(2x2)>'],
       ['list<list<integer>>', 'list<list<tuple<integer, integer>>>'],
       // An operand that may be a collection.
       ['broadcastable<number>', 'broadcastable<tuple<number, number>>'],

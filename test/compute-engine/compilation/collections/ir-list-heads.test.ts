@@ -111,7 +111,8 @@ const PROGRAMS: [label: string, json: Json, points: Point[]][] = [
   ['Rest(L)', ['Rest', 'L'], [{ L }, { L: [4] }, { L: [] }]],
   ['Most(L)', ['Most', 'L'], [{ L }, { L: [4] }, { L: [] }]],
   ['Reverse(L)', ['Reverse', 'L'], [{ L }, { L: [] }]],
-  ['Reverse of a tuple', ['Reverse', ['Tuple', 'x', 2]], [{ x: 0.5 }]],
+  // `Reverse` of a tuple has no row: a tuple is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
   ['Reverse(Q) of points', ['Reverse', 'Q'], [{ Q: [[1, 2], [3, 4]] }]],
   ['Take(L, n)', ['Take', 'L', 'n'], [-5, -2, 0, 2, 7].map((n) => ({ L, n }))],
   ['Drop(L, n)', ['Drop', 'L', 'n'], [-5, -1, 0, 1, 7].map((n) => ({ L, n }))],
@@ -233,7 +234,6 @@ const ENCLOSURES: [label: string, json: Json, points: IntervalPoint[]][] = [
   ['Most(L3)', ['Most', 'L3'], [{ L3: [1, B, -4] }]],
   ['Reverse(L3)', ['Reverse', 'L3'], [{ L3: [1, B, -4] }]],
   ['Reverse(L)', ['Reverse', 'L'], [{ L: [1, B, -4, 0.5] }, { L: [] }]],
-  ['Reverse of a tuple', ['Reverse', ['Tuple', 'x', 2]], [{ x: B }]],
   ['Take(L3, -2)', ['Take', 'L3', -2], [{ L3: [1, B, -4] }]],
   ['Take(L3, 5)', ['Take', 'L3', 5], [{ L3: [1, B, -4] }]],
   ['Drop(L3, 1)', ['Drop', 'L3', 1], [{ L3: [1, B, -4] }]],

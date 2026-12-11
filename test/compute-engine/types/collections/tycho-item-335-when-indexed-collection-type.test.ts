@@ -351,13 +351,13 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
     }
   });
 
-  // The declaration says the symbol is a collection of numbers, so a tuple
-  // value it holds is zipped like any other value of that type. A tuple
-  // whose own type is a tuple is one value (the first test of the next
-  // group).
-  test('a tuple held by a symbol with an ordered type is zipped', () => {
+  // The declaration says the symbol is a collection of numbers, so the
+  // value it holds is zipped. Such a symbol holds no tuple: a tuple is not a
+  // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 1), and a
+  // tuple is one value (the first test of the next group).
+  test('a list held by a symbol with an ordered type is zipped', () => {
     ce.declare('P', 'indexed_collection<number>');
-    ce.assign('P', ce.box(['Tuple', 1, 2]));
+    ce.assign('P', ce.box(['List', 1, 2]));
     const e = ce.box(['If', ['List', 'True', 'False'], 'P']);
     check(ce, e, 'list<number>', '[1,NaN]');
     // The held form enumerates the same cells.
@@ -575,9 +575,9 @@ describe('TYCHO ITEM 335: THE HELD FORM AND THE EVALUATED FORM AGREE', () => {
   // A mask with an undecided cell: the evaluated form is a list whose second
   // cell is a held restriction. The unevaluated form presents the same cells
   // through its collection handlers.
-  test('a tuple held by a symbol declared indexed_collection<number>', () => {
+  test('a list held by a symbol declared indexed_collection<number>', () => {
     ce.declare('P', 'indexed_collection<number>');
-    ce.assign('P', ce.box(['Tuple', 1, 2]));
+    ce.assign('P', ce.box(['List', 1, 2]));
     const e = ce.box(['If', ['List', 'True', ['Greater', 'y', 0]], 'P']);
     const v = e.evaluate();
     expect(v.operator).toBe('List');

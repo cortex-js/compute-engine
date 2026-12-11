@@ -32,6 +32,8 @@ const box = (json: unknown): Expression => ce.box(json as never);
 function read(e: Expression): unknown {
   if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
   if (typeof e.string === 'string') return e.string;
+  // A tuple is not a collection: its components are its operands.
+  if (e.operator === 'Tuple') return e.ops!.map(read);
   if (e.isCollection) return [...e.each()].map(read);
   return e.N().re;
 }

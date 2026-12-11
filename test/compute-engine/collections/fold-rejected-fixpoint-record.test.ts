@@ -86,7 +86,12 @@ describe('issue #487: nested folds whose fixpoint is rejected', () => {
   test('the expression of the issue is typed and evaluates as before', () => {
     const ce = new ComputeEngine();
     const expr = ce.box(issue());
-    expect(expr.type.toString()).toBe('collection<any> | number');
+    // The accumulator `st` is a tuple, which is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1): its arm is no
+    // longer absorbed by `collection<any>`.
+    expect(expr.type.toString()).toBe(
+      'collection<any> | number | tuple<indexed_collection<collection<any>>>'
+    );
     expect(accumulators(expr)).toEqual(ISSUE_ACCUMULATORS);
     expect(expr.evaluate().toString()).toBe('[[1],[2],[3],[4]]');
   });
@@ -172,7 +177,10 @@ describe('issue #487: nested folds whose fixpoint is rejected', () => {
     for (const [json, value] of cases) {
       const ce = new ComputeEngine();
       const expr = ce.box(fill(json, ['List', 3, 1, 2]));
-      expect(expr.type.toString()).toBe('collection<any> | number');
+      // The accumulator `st` is a tuple (see above).
+      expect(expr.type.toString()).toBe(
+        'collection<any> | number | tuple<indexed_collection<collection<any>>>'
+      );
       expect(accumulators(expr)).toEqual(ISSUE_ACCUMULATORS);
       expect(expr.evaluate().toString()).toBe(value);
     }

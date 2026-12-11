@@ -82,11 +82,13 @@ test('a nested block return does not narrow the later unreachable result', () =>
   expect(call.type.matches('number')).toBe(false);
 });
 
-test('a single rest argument still binds a tuple during call type inference', () => {
+test('a single rest argument binds a list during call type inference', () => {
+  // A rest parameter binds a List (decision D7 of
+  // `docs/plans/2026-11-29-tuple-as-value.md`).
   const ce = new ComputeEngine();
   ce.assign('f', ce.box(['Function', 'rest', ['Spread', 'rest']]));
   const call = ce.box(['f', 3]);
-  expect(call.evaluate().json).toEqual(['Tuple', 3]);
+  expect(call.evaluate().json).toEqual(['List', 3]);
   expect(call.type.matches('number')).toBe(false);
 });
 

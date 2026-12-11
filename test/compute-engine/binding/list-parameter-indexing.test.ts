@@ -222,8 +222,9 @@ describe('(c2) a KEYED access over a could-be base fails closed', () => {
 
   test('the interpreter reads the key', () => {
     const ce = keyedEngine();
+    // `At` also reads a component of a tuple (`docs/plans/2026-11-29-tuple-as-value.md`, D6).
     expect(ce.box('k').type.toString()).toBe(
-      '(v: dictionary<any> | indexed_collection<any>) -> unknown'
+      '(v: dictionary<any> | indexed_collection<any> | tuple) -> unknown'
     );
     expect(ce.box(['k', REC]).evaluate().toString()).toBe('5');
   });

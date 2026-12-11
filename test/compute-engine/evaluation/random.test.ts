@@ -171,11 +171,10 @@ describe('Random — collection domains', () => {
       expect(['[1,2]', '[3,4]']).toContain(evaluate(['Random', m]));
   });
 
-  it('a Tuple draws an ELEMENT — deliberately unlike `Join`, where a tuple operand is atomic', () => {
-    const seen = new Set<string>();
-    for (let i = 0; i < 200; i++)
-      seen.add(evaluate(['Random', ['Tuple', 1, 2, 3]]));
-    expect([...seen].sort()).toEqual(['1', '2', '3']);
+  it('a Tuple is refused: it is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7)', () => {
+    expect(evaluate(['Random', ['Tuple', 1, 2, 3]])).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "collection"/
+    );
   });
 
   it('a non-indexed collection (Set) draws via count-then-select', () => {

@@ -342,6 +342,21 @@ export function markFunctionLiteralParameter(
   (def as FunctionLiteralParameter)._functionLiteralParameter = true;
 }
 
+/** Record that `def` is the value definition of a rest parameter
+ * (`...rest`) of a function literal. Its value is a `List` of the trailing
+ * arguments, so its length is finite: `Count` and `Length` of it are typed
+ * `integer` (`docs/plans/2026-11-29-tuple-as-value.md`, D11). */
+export function markRestParameter(def: object): void {
+  (def as { _restParameter?: boolean })._restParameter = true;
+}
+
+/** True when `def` was marked by `markRestParameter()`. */
+export function isRestParameterDef(def: object | undefined): boolean {
+  return (
+    (def as { _restParameter?: boolean } | undefined)?._restParameter === true
+  );
+}
+
 /** True when `def` is the value definition of a parameter of a canonical
  * function literal (`FunctionLiteralParameter`). */
 export function isFunctionLiteralParameter(def: object | undefined): boolean {

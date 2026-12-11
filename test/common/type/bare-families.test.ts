@@ -58,7 +58,10 @@ describe('bare collection families constrain kind, not contents', () => {
       isSubtype(parseType('tuple<integer, string>'), parseType('tuple<any>'))
     ).toBe(false);
     expect(isSubtype('tuple', parseType('tuple<any>'))).toBe(false);
-    expect(isSubtype('tuple', parseType('indexed_collection<any>'))).toBe(true);
+    // A tuple is a value, not a collection (`docs/plans/2026-11-29-tuple-as-value.md`).
+    expect(isSubtype('tuple', parseType('indexed_collection<any>'))).toBe(
+      false
+    );
     expect(isSubtype('tuple', parseType('indexed_collection<integer>'))).toBe(
       false
     );

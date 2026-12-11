@@ -836,7 +836,6 @@ describe('a list with dimensions divided by a scalar call (CE-59)', () => {
 describe('CE-2156: an operand of no rank beside a deeper operand', () => {
   const M = ['List', ['List', 1, 2], ['List', 3, 4]];
   const N = ['List', ['List', 1, 2], ['List', 3]];
-  const POINT = ['Tuple', 1, 2];
   const LIST = ['List', 1, 2];
 
   function engine(): ComputeEngine {
@@ -850,27 +849,18 @@ describe('CE-2156: an operand of no rank beside a deeper operand', () => {
   }
 
   // Each case: the expression, the values assigned after the type is read,
-  // and a type of rank 1 that the result must not be narrowed to.
+  // and a type of rank 1 that the result must not be narrowed to. A point is
+  // not a value of `indexed_collection<number>`: a tuple is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
   test.each([
     [['Divide', 'u', M], { u: LIST }, 'list<number>'],
-    [['Divide', 'u', M], { u: POINT }, 'list<number>'],
     [['Divide', 'u', 'n'], { u: LIST, n: N }, 'list<number> | list<tuple>'],
-    [['Divide', 'u', 'n'], { u: POINT, n: N }, 'list<number> | list<tuple>'],
-    [['Multiply', 'u', 'n'], { u: POINT, n: N }, 'list<number | tuple>'],
     [['Add', 'u', 'n'], { u: LIST, n: N }, 'list<number>'],
     [['Sin', ['Add', 'u', 'n']], { u: LIST, n: N }, 'list<number>'],
     [['Divide', 's', M], { s: LIST }, 'list<number>'],
     [['Divide', 's', M], { s: 5 }, 'list<number>'],
     [['Divide', 'u', 'b'], { u: LIST, b: M }, 'indexed_collection<number>'],
     [['Add', 'u', 'b'], { u: LIST, b: M }, 'indexed_collection<number>'],
-    // `b` can also hold a number: a point divided by it is a point.
-    [['Divide', 'u', 'b'], { u: POINT, b: 3 }, 'list<any>'],
-    [['Multiply', 'u', 'b'], { u: POINT, b: M }, 'indexed_collection<number>'],
-    // An operand typed `indexed_collection<number> | number` can hold a
-    // point, which a product or a quotient scales by each number of a list.
-    [['Multiply', 'a', LIST], { a: POINT }, 'indexed_collection<number>'],
-    [['Multiply', LIST, 'a'], { a: POINT }, 'indexed_collection<number>'],
-    [['Divide', 'a', LIST], { a: POINT }, 'list<number>'],
     [['Divide', 'a', LIST], { a: 3 }, 'list<tuple>'],
   ])('%j holds its value for %j', (json, values, rankOne) => {
     const ce = engine();
@@ -911,7 +901,6 @@ describe('CE-2156: an operand of no rank beside a deeper operand', () => {
 //
 describe('CE-2248: a union of a number and a collection beside a broadcastable', () => {
   const M = ['List', ['List', 1, 2], ['List', 3, 4]];
-  const POINT = ['Tuple', 1, 2];
   const LIST = ['List', 1, 2];
 
   function engine(): ComputeEngine {
@@ -936,13 +925,8 @@ describe('CE-2248: a union of a number and a collection beside a broadcastable',
     [['Divide', 'a', 'b'], { a: LIST, b: M }],
     [['Add', 'a', 'b'], { a: LIST, b: M }],
     [['Multiply', 'a', 'b'], { a: LIST, b: M }],
-    // `a` can hold a point, which a product or a quotient scales by each
-    // number of `b`.
-    [['Multiply', 'a', 'b'], { a: POINT, b: M }],
-    [['Multiply', 'b', 'a'], { a: POINT, b: LIST }],
-    [['Divide', 'a', 'b'], { a: POINT, b: M }],
-    [['Divide', 'a', 'b'], { a: POINT, b: LIST }],
-    [['Divide', 'a', 'b'], { a: POINT, b: 3 }],
+    // `a` holds no point: a tuple is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
   ])('%j holds its value for %j', (json, values) => {
     const ce = engine();
     const q = ce.box(json as any);

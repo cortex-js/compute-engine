@@ -278,14 +278,19 @@ describe('A declared collection refuses a value with a failed element', () => {
   });
 
   test.each(['collection<list<number>>', 'indexed_collection<list<number>>'])(
-    'each tuple slot is read against the element type of %s',
+    'each element is read against the element type of %s',
     (type) => {
       expect(
-        assign(type, ['Tuple', ['List', 1, ERR], ['List', 2, 3]])
+        assign(type, ['List', ['List', 1, ERR], ['List', 2, 3]])
       ).toThrow(/failed element/);
       expect(
-        assign(type, ['Tuple', ['List', 1, 2], ['List', 2, 3]])
+        assign(type, ['List', ['List', 1, 2], ['List', 2, 3]])
       ).not.toThrow();
+      // A tuple is not a collection
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+      expect(
+        assign(type, ['Tuple', ['List', 1, 2], ['List', 2, 3]])
+      ).toThrow(/is not compatible with the type/);
     }
   );
 

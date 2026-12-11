@@ -7,6 +7,7 @@ import {
 import { SYMBOLS } from './dictionary/definitions-symbols.js';
 import { Parser } from './types.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
+import type { Type } from '../../common/type/types.js';
 
 /** Lazy map from LaTeX command (e.g. '\\alpha') to symbol name (e.g.
  * 'alpha'). Built once from the SYMBOLS table on first access; first entry
@@ -603,8 +604,16 @@ export function absorbSymbolSubscripts(parser: Parser, id: string): string {
   // derivative of the function `f_n`.
   if (info?.definedFunction === true && !parser.isLibraryFunction(id))
     return absorbSubscripts(parser, id, true);
-  const isCollection =
-    info?.type.matches(INDEXED_COLLECTION_SHAPE_TYPE) ?? false;
+  // A tuple is not a collection, but a subscript reads its components as an
+  // index does (`docs/plans/2026-11-29-tuple-as-value.md`, item 3).
+  // A union of the two (`broadcastable<tuple<number, number>>`, a point or a
+  // tensor of points) is indexed whichever arm it holds.
+  const isIndexable = (t: { matches(t: Type): boolean } | undefined) =>
+    t?.matches({
+      kind: 'union',
+      types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+    }) ?? false;
+  const isCollection = isIndexable(info?.type);
   const prepare = (parser.options as { _prepareIndexedBase?: unknown })
     ._prepareIndexedBase;
   // Exact joined names require no inferred fact about the base.
@@ -613,10 +622,7 @@ export function absorbSymbolSubscripts(parser: Parser, id: string): string {
     id,
     prepare === undefined || isCollection
       ? isCollection
-      : () =>
-          parser
-            .resolveSymbol(id, 'indexed-base')
-            ?.type.matches(INDEXED_COLLECTION_SHAPE_TYPE) ?? false
+      : () => isIndexable(parser.resolveSymbol(id, 'indexed-base')?.type)
   );
 }
 

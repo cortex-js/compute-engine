@@ -437,8 +437,10 @@ export function listLowering(cx: Lowering) {
   };
 
   /** The list `e` as a source; with `scalars`, a scalar is its value. A
-   *  tuple is a source only with `tuple` (`Length`, `Sum`, `Max`: the
-   *  value on a tuple is the value on the list of its elements). */
+   *  tuple is a source only with `tuple` (`Length`: the value on a tuple is
+   *  the value on the list of its elements). A tuple is not a collection,
+   *  and the other heads refuse it in the interpreter
+   *  (`docs/plans/2026-11-29-tuple-as-value.md`, item 7). */
   function source(e: Expression, scalars?: false, tuple?: boolean): Source;
   function source(e: Expression, scalars: true, tuple?: boolean): Source | V;
   function source(e: Expression, scalars = false, tuple = false): Source | V {
@@ -1035,7 +1037,7 @@ export function listLowering(cx: Lowering) {
     let scalars = 0;
     const items = e.ops.map((x): Source | V => {
       if (!grid(x)) {
-        const s = source(x, true, true);
+        const s = source(x, true);
         if (typeof s === 'number') scalars += 1;
         else counts.push(() => s.length);
         return s;
@@ -1142,7 +1144,7 @@ export function listLowering(cx: Lowering) {
       sole !== undefined
         ? [sole.source]
         : (literal ?? e.ops).map(
-            (x) => boundedComprehension(x) ?? source(x, true, true)
+            (x) => boundedComprehension(x) ?? source(x, true)
           );
     if (!red.indexed && items.every((x) => typeof x === 'number')) {
       // `Max(x)` of one real is `x`; of a boolean or a complex number the
@@ -2636,7 +2638,7 @@ export function listLowering(cx: Lowering) {
    *  elements of each list and each scalar, their sum from 0 in order, and
    *  their count. */
   const meanParts = (e: Fn) => {
-    const items = e.ops.map((x) => source(x, true, true));
+    const items = e.ops.map((x) => source(x, true));
     const sum = reduce(e, rowOfHead(cx.rows, 'Add')!, items, integer(0));
     if (type(sum).lane === 'complex')
       decline(e, `\`${e.operator}\` of complex numbers`);
@@ -4341,7 +4343,7 @@ export function listLowering(cx: Lowering) {
     const other = more(e);
     if (other !== undefined) return other;
     const effects = b.changes();
-    const s = source(e.ops[0], false, true);
+    const s = source(e.ops[0]);
     const n = s.length;
     if (h === 'Count' || h === 'IsEmpty')
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);

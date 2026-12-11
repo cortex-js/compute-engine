@@ -2753,7 +2753,11 @@ function lowerOnce(
       isLibrary(x)
     ) {
       const v = lookup(x.ops[0].symbol)?.binding.v;
-      return v !== undefined && isRecord(type(v)) && type(v).head === 'Tuple';
+      return (
+        v !== undefined &&
+        isRecord(type(v)) &&
+        (type(v).head === 'Tuple' || type(v).head === 'List')
+      );
     }
     return (
       ((isFunction(x, 'DeleteAt') && x.nops === 2) ||
@@ -3991,11 +3995,12 @@ function lowerOnce(
         if (array !== undefined) return arrays.listFrom(e, array);
         const v = e.nops === 1 ? value(e.ops[0])! : undefined;
         // The arguments of a rest parameter (a record, `IRType.head`), a
-        // `Tuple`: the `List` of its fields, a record that only a function
-        // of the host and `At` read (CE-1652, step 5).
+        // `List` (decision D7 of `docs/plans/2026-11-29-tuple-as-value.md`):
+        // the record itself, which only a function of the host and `At`
+        // read (CE-1652, step 5); of a record of the head `Tuple`, the
+        // `List` of its fields.
         const t = v === undefined ? undefined : type(v);
-        if (t?.head === 'List') return v;
-        if (t?.head === 'Tuple') {
+        if (t?.head === 'List' || t?.head === 'Tuple') {
           // No value has a stated length of 0 (`field()` of
           // `lower-records.ts`).
           if (t.fields!.some((f) => f.shape.includes(0)))
@@ -4007,6 +4012,7 @@ function lowerOnce(
               e,
               '`ListFrom` of arguments with a list of a carried length'
             );
+          if (t.head === 'List') return v;
           const l = b.list(
             t.fields!.map((f, k) =>
               b.op('field', [v!, b.constant(k, 'integer')], {

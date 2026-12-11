@@ -100,6 +100,7 @@ import {
   isTextAtom,
   isRecordShapedType,
   isTuple,
+  tupleComponents,
   isTupleOrTupleUnionShapedType,
   isTupleShapedType,
   isUnknownLengthBroadcast,
@@ -1085,7 +1086,7 @@ function canEnumerateCollectionOperands(expr: Expression): boolean | undefined {
 // still be a collection (a bare `value`, an unknown symbol) and refuses a
 // provably scalar one with its own error, so the two are not meant to match.
 const AT_SIGNATURE = parseType(
-  '(value: indexed_collection<any> | dictionary<any>, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
+  '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
 );
 
 // True when `expr`'s type is a *union* with at least one member compatible with
@@ -1102,7 +1103,8 @@ function hasIndexableMember(expr: Expression): boolean {
   return t.types.some(
     (m) =>
       isSubtype(m, INDEXED_COLLECTION_SHAPE_TYPE) ||
-      isSubtype(m, DICTIONARY_SHAPE_TYPE)
+      isSubtype(m, DICTIONARY_SHAPE_TYPE) ||
+      isSubtype(m, 'tuple')
   );
 }
 
@@ -1147,6 +1149,8 @@ function atRefusesBase(d: OperandDescriptor, engine: PureEngineView): boolean {
   if (!provablyDisjoint(t, 'nan')) return false;
   if (!provablyDisjoint(t, INDEXED_COLLECTION_SHAPE_TYPE)) return false;
   if (!provablyDisjoint(t, DICTIONARY_SHAPE_TYPE)) return false;
+  // A tuple is not a collection, but `At` reads its components.
+  if (!provablyDisjoint(t, 'tuple')) return false;
   if (!isSubtype(t, 'number')) return true;
   if (d.structureOf === undefined) return true;
   const s = d.structureOf();
@@ -2933,9 +2937,10 @@ function foldSeedType(
  * too little for the fold's result to be typed: a top type (`unknown`,
  * `any`, `value`), an abstract collection (`collection<T>`, what a use in
  * `Join` infers, since `Join` also accepts a set), a collection whose
- * element type is `unknown` or `any`, or a collection whose element type
+ * element type is `unknown` or `any`, a collection whose element type
  * is a union of a collection and a scalar (what a use at the index position
- * of `At` infers).
+ * of `At` infers), or a union with a bare `tuple` arm (what a use at the
+ * base of `At` infers).
  */
 function accumulatorTypeIsImprecise(t: Type): boolean {
   if (isKindOpenOperandType(t)) return true;
@@ -2945,6 +2950,16 @@ function accumulatorTypeIsImprecise(t: Type): boolean {
   // integer, while the seed `[1, 0, 1]` gives it three. Kept, it typed the
   // fold from that wrong length and excluded the seed (issue #454).
   if (isIndexReadTuple(t)) return true;
+  // A bare `tuple` arm, which a use at an index read adds beside the
+  // collection (`dictionary<any> | indexed_collection<any> | tuple`,
+  // `docs/plans/2026-11-29-tuple-as-value.md`, decision D6), says nothing of
+  // the arity or of the components.
+  if (
+    typeof t !== 'string' &&
+    t.kind === 'union' &&
+    t.types.some((arm) => arm === 'tuple')
+  )
+    return true;
   if (isAbstractCollectionTypeOf(t)) return true;
   const elt = collectionElementType(t);
   if (elt === undefined) return false;
@@ -3872,7 +3887,9 @@ function accumulatorBindingType(literal: Expression): Type | undefined {
 }
 
 /** Admit callback cells that may be `Nothing` (the value of an empty block,
- * kept as an element) without broadening the bare tuple family. */
+ * kept as an element). A tuple is not a collection, also with a `Nothing`
+ * slot, and is refused (`docs/plans/2026-11-29-tuple-as-value.md`,
+ * item 7). */
 function checkCallbackSource(
   engine: ComputeEngine,
   source: Expression | undefined
@@ -3880,15 +3897,8 @@ function checkCallbackSource(
   const x = source?.canonical;
   if (x !== undefined) {
     const t = resolveTypeAlias(x.type.type);
-    if (typeof t === 'object' && t.kind === 'tuple') {
-      const element = collectionElementType(t);
-      if (
-        element !== undefined &&
-        provablyAdmits('nothing', element) &&
-        isSubtype(stripMissingFromType(withoutNothing(element)), 'value')
-      )
-        return x;
-    } else if (
+    if (
+      !(typeof t === 'object' && t.kind === 'tuple') &&
       isSubtype(mapImmediateElements(t, withoutNothing), {
         kind: 'collection',
         elements: 'unknown',
@@ -5316,6 +5326,16 @@ const SET_SHAPE_TYPE: Type = Object.freeze({
   elements: 'any',
 }) as Type;
 
+/** The values that an index reads: an indexed collection or a tuple. A tuple
+ * is not a collection, but `At` reads its components
+ * (`docs/plans/2026-11-29-tuple-as-value.md`, item 3), so a base such as
+ * `broadcastable<tuple<number, number>>` (a point or a tensor of points) is
+ * indexed whichever arm it holds. */
+const INDEXED_COLLECTION_OR_TUPLE_TYPE: Type = Object.freeze({
+  kind: 'union',
+  types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+}) as Type;
+
 /** Is this operand a function EXPRESSION of any head? The expression-shape
  * `isFunction(op)` with no name, restated on the structural view: every
  * structure kind but `symbol`, `string` and `number` describes an
@@ -5405,6 +5425,11 @@ const TUPLE_FROM_MAX_COMPONENTS = 1024;
  * (`ABSENT_CELLS_PASS_THROUGH`, `broadcast-lift-type.ts`), so the handler
  * sees the `missing` arm of a cell, and the result type keeps it.
  */
+/** True when `t` is a tuple type with stated components. */
+function isTupleTypeArm(t: Type): boolean {
+  return typeof t === 'object' && t.kind === 'tuple';
+}
+
 function tupleFromComponentTypes(
   ops: ReadonlyArray<OperandDescriptor>,
   engine: PureEngineView
@@ -5445,7 +5470,10 @@ function tupleFromComponentTypes(
         return undefined;
       if (!s.elements.every(literalComponent)) return undefined;
       result.push(...s.elements.map(storedComponentTypeD));
-    } else if (op.facts.collection === false) {
+    } else if (
+      op.facts.collection === false &&
+      !isTupleTypeArm(resolveTypeReference(op.type) ?? op.type)
+    ) {
       // An operand that is always absent (`Missing`, typed `missing`): the
       // result is `Missing`, and the `missing` arm is added outside the
       // handler, so no tuple type is claimed for it.
@@ -7240,6 +7268,10 @@ function emptyDefault(
   fallback: Expression | undefined
 ): Expression | undefined {
   if (fallback === undefined || isSymbol(xs, 'Missing')) return undefined;
+  // A tuple is not a collection, but an empty tuple has no first element.
+  const components = tupleComponents(xs);
+  if (components !== undefined)
+    return components.length === 0 ? fallback : undefined;
   if (!xs.isCollection || !xs.isIndexedCollection) return undefined;
   return xs.count === 0 ? fallback : undefined;
 }
@@ -7340,6 +7372,23 @@ const MAX_TUPLE_INDEX_READ = 32;
  * - the requirement could be a collection and the index could be a gather
  *   (the ambiguity that `elementRequirementOfAt` declines).
  */
+/**
+ * Whether the operand whose structure is `source` is a rest parameter of a
+ * function literal (`markRestParameter()`). Its value is a `List` of the
+ * trailing arguments, a finite list, so `Count` and `Length` of it are
+ * `integer` (`docs/plans/2026-11-29-tuple-as-value.md`, D11): the type
+ * `list` does not say that a list is finite. A rest parameter that the body
+ * assigns (`assignedParameter`, at any depth of the body) can hold any value
+ * after the assignment, so the rule does not apply to it.
+ */
+function isRestParameterOperand(source: OperandStructure | undefined): boolean {
+  return (
+    source?.kind === 'symbol' &&
+    source.restParameter === true &&
+    source.assignedParameter !== true
+  );
+}
+
 function parameterIndexReadType(
   xs: Expression,
   index: Expression,
@@ -7374,11 +7423,20 @@ function parameterIndexReadType(
   const elementOf = (t: Type): Type | undefined => {
     if (typeof t === 'string') return undefined;
     if (t.kind === 'indexed_collection') return t.elements;
-    if (t.kind === 'union' && t.types.length === 2) {
-      const d = t.types.find(
+    // The validation of `At` writes a bare `tuple` arm beside the two
+    // collection arms (`AT_SIGNATURE`): it says nothing more.
+    const arms =
+      t.kind === 'union' ? t.types.filter((x) => x !== 'tuple') : undefined;
+    if (
+      t.kind === 'union' &&
+      arms !== undefined &&
+      arms.length === 2 &&
+      t.types.length - arms.length <= 1
+    ) {
+      const d = arms.find(
         (x) => typeof x !== 'string' && x.kind === 'dictionary'
       );
-      const c = t.types.find(
+      const c = arms.find(
         (x) => typeof x !== 'string' && x.kind === 'indexed_collection'
       );
       if (d === undefined || c === undefined) return undefined;
@@ -7484,7 +7542,19 @@ function tupleComponentRequirement(
   index: Expression,
   r: Type
 ): Type | undefined {
-  const t = resolveTypeAlias(xs.type.type);
+  return tupleTypeComponentRequirement(
+    resolveTypeAlias(xs.type.type),
+    index,
+    r
+  );
+}
+
+/** {@link tupleComponentRequirement} on the type `t` of the base. */
+function tupleTypeComponentRequirement(
+  t: Type,
+  index: Expression,
+  r: Type
+): Type | undefined {
   if (typeof t !== 'object' || t.kind !== 'tuple') return undefined;
   if (!isSubtype(index.type.type, 'integer')) return undefined;
   const k = toInteger(index);
@@ -7552,8 +7622,25 @@ function elementRequirementOfAt(
   if (perIndex !== undefined) return [{ replace: perIndex }, undefined];
   const component = tupleComponentRequirement(xs, index, r);
   if (component !== undefined) return [component, undefined];
-  if (isSubtype(indexType, 'number'))
-    return [{ kind: 'indexed_collection', elements: r }, undefined];
+  if (isSubtype(indexType, 'number')) {
+    // A base whose type is a union with tuple arms (`string | tuple<number,
+    // number>`, the arms of an overloaded call `g(p)`) keeps each tuple arm
+    // whose component at a literal index admits `r`, narrowed there: a tuple
+    // is not an indexed collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 3), so the meet with `indexed_collection<r>` alone drops them.
+    const elements: Type = { kind: 'indexed_collection', elements: r };
+    const base = resolveTypeAlias(xs.type.type);
+    if (typeof base === 'object' && base.kind === 'union') {
+      const tuples = base.types
+        .map((arm) =>
+          tupleTypeComponentRequirement(resolveTypeAlias(arm), index, r)
+        )
+        .filter((arm): arm is Type => arm !== undefined);
+      if (tuples.length > 0)
+        return [{ kind: 'union', types: [elements, ...tuples] }, undefined];
+    }
+    return [elements, undefined];
+  }
   // A PROVABLE gather or mask (a collection-typed index) selects a LIST of
   // elements, so what the requirement names depends on its own shape — the
   // same ambiguity the open-index branch below declines, and it has to be
@@ -7707,7 +7794,13 @@ function isRefusedPointListComponentType(t: Type): boolean {
   if (t === 'missing') return false;
   const present = stripMissingFromType(t);
   if (present === 'nothing' || present === 'never') return false;
-  if (!isSubtype(present, COLLECTION_SHAPE_TYPE)) return false;
+  // A `broadcastable<T>` is a `T` or a list of them; with a point `T` it is
+  // not a collection, since a tuple is not one
+  // (`docs/plans/2026-11-29-tuple-as-value.md`), and is read below.
+  const broadcastable =
+    typeof present === 'object' && present.kind === 'broadcastable';
+  if (!broadcastable && !isSubtype(present, COLLECTION_SHAPE_TYPE))
+    return false;
   if (provablyDisjoint(present, INDEXED_COLLECTION_SHAPE_TYPE)) return true;
   if (isPointElementType(present) || isSubtype(present, 'string')) return false;
   // A `broadcastable<T>` is read by its `T` (`pointCollectionElementType`).
@@ -11504,6 +11597,12 @@ function componentAt(
   // (a row). The answer is a marker, never the operand itself — the
   // marker is what a consumer discharges with `IsMissing`/`Coalesce`.
   if (isSymbol(xs, 'Missing')) return absentOperandMarker(ce, expression);
+  // A tuple is not a collection: its components are read by position.
+  const components = tupleComponents(xs);
+  if (components !== undefined) {
+    const i = position < 0 ? components.length + position : position - 1;
+    return components[i] ?? absenceMarker(ce, xs, expression?.type.type);
+  }
   if (xs.isCollection) {
     // Runtime re-validation of the `indexed_collection` parameter (the static
     // gate is overlap-deferred, so an `unknown`-typed operand can arrive
@@ -11512,7 +11611,13 @@ function componentAt(
     // do, rather than answering the position-preserving absence marker, which
     // would read as "that position is empty".
     if (!xs.isIndexedCollection)
-      return refusedOperandError(ce, operator, 1, 'indexed_collection', xs);
+      return refusedOperandError(
+        ce,
+        operator,
+        1,
+        INDEXED_COLLECTION_OR_TUPLE_TYPE,
+        xs
+      );
     const walksBefore = incompleteWalkCount();
     const v = xs.at(position);
     if (v !== undefined) return v;
@@ -11556,14 +11661,19 @@ function componentAt(
   // A symbolic operand that may be absent as a whole — a symbol declared
   // `missing | tuple<…>`, the type of a restricted point — is an indexed
   // collection when it is present, so it stays symbolic too.
+  const present = stripMissingFromType(resolveTypeAlias(xs.type.type));
   if (
-    isSubtype(
-      stripMissingFromType(resolveTypeAlias(xs.type.type)),
-      INDEXED_COLLECTION_SHAPE_TYPE
-    )
+    isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE) ||
+    isSubtype(present, 'tuple')
   )
     return undefined;
-  return refusedOperandError(ce, operator, 1, 'indexed_collection', xs);
+  return refusedOperandError(
+    ce,
+    operator,
+    1,
+    INDEXED_COLLECTION_OR_TUPLE_TYPE,
+    xs
+  );
 }
 
 // A point is a tuple (its coordinates are its elements). The `.x`/`.y`/`.z`
@@ -13934,7 +14044,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           (source?.kind === 'application' && source.head === 'Set')
         )
           return BoxedType.forResult('integer', context.engine._typeResolver);
-        if (source?.kind === 'tuple')
+        if (source?.kind === 'tuple' || isRestParameterOperand(source))
           return BoxedType.forResult('integer', context.engine._typeResolver);
         if (
           source?.kind === 'application' &&
@@ -14017,6 +14127,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         noteArrayRead(xs);
         return engine.number(xs.count);
       }
+      // A tuple is not a collection, but its length is the number of its
+      // components (`docs/plans/2026-11-29-tuple-as-value.md`, decision D1).
+      const components = tupleComponents(xs);
+      if (components !== undefined) return engine.number(components.length);
       // `Length(5)` and `Length(True)` are decided non-collections and answer
       // an `incompatible-type` error; an operand that is merely not decided
       // yet keeps the inert form (see `nonCollectionSizeOperandError`). An
@@ -15797,8 +15911,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // anything: a literal `List`/`Set` node holds exactly the operands it was
     // written with, a list type carrying declared DIMENSIONS
     // (`vector<integer^3>`, `matrix<real^(2x3)>`) fixes the element count in the
-    // type itself, and a tuple always has a finite arity. All are finite, so
-    // they report the exact `integer`.
+    // type itself, and a rest parameter that the body does not assign holds
+    // the finite `List` of its arguments. All are finite, so they report the
+    // exact `integer`.
     //
     // The handler's `+oo` singleton does not survive as written: a handler
     // result is passed through `widenValueTypes()`
@@ -15823,16 +15938,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           (source?.kind === 'application' && source.head === 'Set')
         )
           return BoxedType.forResult('integer', context.engine._typeResolver);
-        // A tuple is finite: a tuple literal, a `tuple<…>` type and the bare
-        // `tuple` (a tuple of any arity, the type of a rest parameter).
-        if (source?.kind === 'tuple')
+        // A rest parameter holds the finite `List` of its arguments (D11 of
+        // `docs/plans/2026-11-29-tuple-as-value.md`). The signature refuses a
+        // tuple, so no tuple reaches this handler.
+        if (isRestParameterOperand(source))
           return BoxedType.forResult('integer', context.engine._typeResolver);
         const t = xs.type;
-        if (
-          t === 'tuple' ||
-          (typeof t !== 'string' &&
-            ((t.kind === 'list' && t.dimensions) || t.kind === 'tuple'))
-        )
+        if (typeof t !== 'string' && t.kind === 'list' && t.dimensions)
           return BoxedType.forResult('integer', context.engine._typeResolver);
       }
       return BoxedType.forResult(
@@ -19354,7 +19466,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           );
         }
         if (
-          isSubtype(ops[0].type, INDEXED_COLLECTION_SHAPE_TYPE) &&
+          isSubtype(ops[0].type, INDEXED_COLLECTION_OR_TUPLE_TYPE) &&
           isGatherIndex(ops[1])
         ) {
           const inner = elementType();
@@ -19853,6 +19965,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               lastReadType !== undefined
                 ? collectionElementType(lastReadType)
                 : declaredElementType(index);
+            // A tuple is not a collection: its components are read by
+            // position, as for a scalar index (Case C).
+            const components = tupleComponents(expr);
             for (const m of indices) {
               // An absent entry (`NaN`, `Missing`)
               // or an infinite entry names no position. It contributes the
@@ -19867,6 +19982,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 continue;
               }
               const k = m.re;
+              if (components !== undefined && Number.isInteger(k)) {
+                picked.push(
+                  components[k < 0 ? components.length + k : k - 1] ??
+                    (marker ??= absenceMarker(ce, expr, gatherReadType))
+                );
+                continue;
+              }
               // An entry that is not a safe integer is read exactly (see
               // `elementAtLargePosition()`).
               if (Number.isInteger(k) && !Number.isSafeInteger(k)) {
@@ -19952,7 +20074,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           }
         }
         const walksBefore = incompleteWalkCount();
-        const v = expr.at(i);
+        // A tuple is not a collection: its components are read by position.
+        const components = tupleComponents(expr);
+        const v =
+          components === undefined
+            ? expr.at(i)
+            : components[i < 0 ? components.length + i : i - 1];
         // A miss is out-of-band only when the index is provably outside the
         // collection. When the length is not known — `At(Range(0, n), 1)`
         // with `n` unassigned — the read is undecided and `At` stays
@@ -19961,6 +20088,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // (`missIsNotAProof()`).
         if (
           v === undefined &&
+          components === undefined &&
           (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, i))
         )
           return undefined;
@@ -20267,7 +20395,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // The optional second operand is the value of an empty collection
     // (Wolfram's `First[expr, def]`): `First([], 0)` is `0`, and a collection
     // that has an element ignores it.
-    signature: '(xs: indexed_collection<any>, default: any?) -> any',
+    signature: '(xs: indexed_collection<any> | tuple, default: any?) -> any',
     parameters: {
       xs: { description: 'The list or string.', sample: '[7, 8, 9]' },
       default: {
@@ -20295,7 +20423,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     examples: ['Second([7, 8, 9])'],
     description: 'The second element of a collection.',
     complexity: 8200,
-    signature: '(xs: indexed_collection<any>) -> any',
+    signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
       xs: {
         description:
@@ -20319,7 +20447,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     examples: ['Third([7, 8, 9])'],
     description: 'The third element of a collection.',
     complexity: 8200,
-    signature: '(xs: indexed_collection<any>) -> any',
+    signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
       xs: {
         description:
@@ -20495,7 +20623,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     complexity: 8200,
     // The optional second operand is the value of an empty collection, as for
     // `First`.
-    signature: '(xs: indexed_collection<any>, default: any?) -> any',
+    signature: '(xs: indexed_collection<any> | tuple, default: any?) -> any',
     parameters: {
       xs: { description: 'The collection or string.', sample: '[7, 8, 9]' },
       default: {
@@ -24315,6 +24443,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           for (let k = 1; k <= xs.count; k++) elements.push(xs._read(k));
           continue;
         }
+        // A tuple is not a collection: `ListFrom` is the explicit conversion
+        // of its components to a list (`ListFrom((1, 2))` is `[1, 2]`,
+        // `docs/plans/2026-11-29-tuple-as-value.md`).
+        const components = tupleComponents(xs);
+        if (components !== undefined) {
+          for (const c of components) elements.push(c);
+          continue;
+        }
         if (!xs.isCollection) {
           // A collection-TYPED operand that is not a collection right now (a
           // valueless `list<integer>` symbol, an unevaluated eager producer)
@@ -24489,6 +24625,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     evaluate: (ops, { engine: ce }) => {
       const elements: Expression[] = [];
       for (const [i, xs] of ops.entries()) {
+        // A tuple contributes its components, as in `ListFrom`
+        // (`docs/plans/2026-11-29-tuple-as-value.md`).
+        const components = tupleComponents(xs);
+        if (components !== undefined) {
+          for (const c of components) elements.push(c);
+          continue;
+        }
         if (!xs.isCollection) {
           // A collection-TYPED operand that is not a collection right now (a
           // valueless `list<integer>` symbol, an unevaluated eager producer)
@@ -24550,6 +24693,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     evaluate: (ops, { engine: ce }) => {
       const elements: Expression[] = [];
       for (const [i, xs] of ops.entries()) {
+        // A tuple contributes its components, as in `ListFrom`: the
+        // conversion of a tuple to a tuple is the tuple
+        // (`TupleFrom((1, 2))` is `(1, 2)`,
+        // `docs/plans/2026-11-29-tuple-as-value.md`).
+        const components = tupleComponents(xs);
+        if (components !== undefined) {
+          for (const c of components) elements.push(c);
+          continue;
+        }
         if (!xs.isCollection) {
           // A collection-TYPED operand that is not a collection right now (a
           // valueless `list<integer>` symbol, an unevaluated eager producer)
@@ -27763,6 +27915,23 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
   // wrapped, and the result was `[Missing, 1]`, while a restricted list whose
   // condition failed (`Join([1]{c}, [2])`) gave `Missing`.
   if (isAbsentSymbol(op)) return op;
+  // A tuple is a value, not a collection, and `Join` keeps it as one element
+  // (decision D9 of `docs/plans/2026-11-29-tuple-as-value.md`):
+  // `Join((1, 2), (3, 4))` is `[(1, 2), (3, 4)]`. It is the one collection
+  // operator that admits a tuple. An operand whose every arm is a tuple
+  // (`If(c, (1, 1), (x, 2))`) is never absent: its type has no `missing`.
+  // A symbol whose tuple type comes from the value it holds now is not
+  // wrapped: it can be assigned a list later, and the canonical form would
+  // not follow. The evaluation, which builds the join again from the values
+  // of its operands, wraps a tuple value then. A compound operand is wrapped
+  // (a point expression `(1 - s) At(P, k) + s At(P, k + 1)`): unwrapped, the
+  // validation would refuse it, as it is not a collection.
+  if (
+    op.isValid &&
+    isTupleOrTupleUnionShapedType(op.type.type) &&
+    !(isSymbol(op) && op.valueDefinition?.inferredType === true)
+  )
+    return ce.function('List', [op]);
   // The same holds for an operand that may be an absent collection
   // (`Sort(Missing)` has the type `missing`, which reads as a scalar).
   if (mayBeAbsentCollectionOperand(op)) return op;

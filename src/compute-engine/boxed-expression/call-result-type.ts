@@ -173,7 +173,7 @@ function mayBroadcast(type: Type): boolean {
       t.elements.every((x) => isSubtype(x.type, 'number')))
   )
     return false;
-  return factsOf(t).collection !== false;
+  return collectionOrTupleFact(t) !== false;
 }
 
 /**
@@ -232,9 +232,38 @@ function wideParameterArgument(type: Type): 'top' | 'collection' | undefined {
   if (t === 'unknown') return 'top';
   if (t === 'error' || t === 'never') return undefined;
   if (isSubtype(t, 'string')) return undefined;
-  const collection = factsOf(t).collection;
+  const collection = collectionOrTupleFact(t);
   if (collection === false) return undefined;
   return collection === true ? 'collection' : 'top';
+}
+
+/**
+ * Whether a value of type `t` is a collection or a tuple: `true`, `false`,
+ * or `undefined` when it may be either. A tuple is not a collection, but it
+ * is bound whole at a parameter with no type, as a collection is, and the
+ * body describes the call only for a scalar argument
+ * (`docs/plans/2026-11-29-tuple-as-value.md`). A union is read arm by arm
+ * (`number | tuple<real, real>` may be either), through transparent
+ * aliases; `depth` stops a self-referential alias. The value of a nominal
+ * type defined as a tuple (`type Figure = tuple<…> is Drawable`) is a tuple,
+ * although the nominal type is not a subtype of `tuple`.
+ */
+function collectionOrTupleFact(t: Type, depth = 0): boolean | undefined {
+  if (depth > 8) return undefined;
+  const r = resolveTypeAlias(t);
+  if (factsOf(r).tupleShaped) return true;
+  if (
+    typeof r === 'object' &&
+    r.kind === 'reference' &&
+    r.def !== undefined &&
+    factsOf(resolveTypeAlias(r.def)).tupleShaped
+  )
+    return true;
+  if (typeof r !== 'object' || r.kind !== 'union') return factsOf(r).collection;
+  const arms = r.types.map((x) => collectionOrTupleFact(x, depth + 1));
+  if (arms.every((x) => x === true)) return true;
+  if (arms.every((x) => x === false)) return false;
+  return undefined;
 }
 
 /**
@@ -335,7 +364,7 @@ function collectionAtBroadcastableClause(
       return r.types.some((x) => holdsOtherCollection(x, cell));
     if (r === 'error' || r === 'never') return false;
     if (isSubtype(r, cell) || isSubtype(r, 'string')) return false;
-    return factsOf(r).collection !== false;
+    return collectionOrTupleFact(r) !== false;
   };
   return arms.some((arm) => {
     if (typeof arm !== 'object' || arm.kind !== 'signature') return false;
@@ -1656,7 +1685,7 @@ export function bindsWholeAtInferredPointParameter(
  * otherwise.
  */
 function indexedElementType(t: Type): Type | undefined {
-  if (factsOf(t).collection !== true || isSubtype(t, 'string'))
+  if (collectionOrTupleFact(t) !== true || isSubtype(t, 'string'))
     return undefined;
   if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) && !isTupleShapedType(t))
     return undefined;
@@ -2367,6 +2396,14 @@ function functionAtValueParameter(
   });
 }
 
+/** An indexed collection or a tuple: a union of such arms is walked with
+ * the parameter typed as the union (a tuple is a value, not a collection,
+ * `docs/plans/2026-11-29-tuple-as-value.md`). */
+const INDEXED_COLLECTION_OR_TUPLE: Type = {
+  kind: 'union',
+  types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+};
+
 /** The body walk of `literalBodyResultType()`, in the current context. */
 function literalBodyResultTypeInContext(
   engine: IComputeEngine,
@@ -2466,7 +2503,7 @@ function literalBodyResultTypeInContext(
               !isSubtype(t, 'number') &&
               !isSubtype(t, 'boolean') &&
               !isSubtype(t, 'string') &&
-              !isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)))))
+              !isSubtype(t, INDEXED_COLLECTION_OR_TUPLE)))))
     )
       return undefined;
     env.set(name, describeType(t));

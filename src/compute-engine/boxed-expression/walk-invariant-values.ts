@@ -35,10 +35,12 @@ import { isDictionary, isFunction, isSymbol } from './type-guards.js';
  *   parameter or a local of an enclosing call), so that its names read the
  *   same definitions at each element.
  *
- * A value is kept when it is a collection, or when the node reads a
- * collection (an operand whose value is kept in the walk, or whose type is a
- * collection): these are the cases that cost a time that grows with the
- * length of the collection at each element. In
+ * A value is kept when it is a collection or a tuple, or when the node reads
+ * a collection (an operand whose value is kept in the walk, or whose type is
+ * a collection): these are the cases that cost a time that grows with the
+ * length of the collection at each element. A tuple is not a collection
+ * (`docs/plans/2026-11-29-tuple-as-value.md`), but it holds its components as
+ * a list holds its elements. In
  * `Map(k ↦ Which(k = Min(d), 10^9, True, k), d)`, `Min(d)` over a list `d`
  * of symbolic elements is not a collection, and evaluating it reads every
  * element of `d`.
@@ -270,7 +272,11 @@ export function walkInvariantValue(
   } finally {
     walk.computing.delete(expr);
   }
-  if (!value.isCollection && !readsCollection(walk, expr))
+  if (
+    !value.isCollection &&
+    !isFunction(value, 'Tuple') &&
+    !readsCollection(walk, expr)
+  )
     walk.skipped.add(expr);
   else if (guard.allowsStore() && keptStillValid(ce, inputs)) {
     const kept: Kept = { ...inputs, value };

@@ -198,6 +198,13 @@ Stages 2 and 3 found two more, which follow from D7. The user decided them on
   type `list` alone does not say that a list is finite, and `list<any^?>` does
   not hold a rest list whose arguments are lists.
 
+- **D12. Plain braces in a set position read as a set.** A brace group with
+  commas (`{3, 4}`, not `\{3, 4\}`) parses as a `Tuple`. As an operand of a
+  set operator (`Union`, `Intersection`, `SetMinus`, the second operand of
+  `Element`, …) it parses as a `Set`, so Tycho's corpus rows 93–94
+  (`[0, 1) ∪ {3, 4} ∪ (5, +∞)`) and `x ∈ {3, 4, 5}` keep their value.
+  Parentheses keep their reading (an interval or a tuple).
+
 Known limitation: a parameter read at an index that is not a literal (`p[j]`)
 and passed at a position declared `tuple<number, number>` makes the function
 invalid. The witness is crafted; a call before the read could narrow the

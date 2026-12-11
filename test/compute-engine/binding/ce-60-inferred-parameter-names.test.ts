@@ -46,11 +46,11 @@ describe('CE-60: an inferred signature keeps the parameter names', () => {
     // arrow of the literal and in the signature of a binding.
     const at = ['Function', ['At', '_', 1], '_'] as const;
     expect(ce.box(at as any).type.toString()).toBe(
-      '(dictionary<any> | indexed_collection<any>) -> unknown'
+      '(dictionary<any> | indexed_collection<any> | tuple) -> unknown'
     );
     ce.assign('w', ce.box(at as any));
     expect(ce.box('w').type.toString()).toBe(
-      '(dictionary<any> | indexed_collection<any>) -> unknown'
+      '(dictionary<any> | indexed_collection<any> | tuple) -> unknown'
     );
     ce.assign('g', ce.box(['Function', ['Add', '_1', 'y'], '_1', 'y']));
     expect(ce.box('g').type.toString()).toBe('(unknown, y: unknown) -> number');

@@ -1,3 +1,4 @@
+import { factsOf } from '../../common/type/facts.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 
@@ -259,7 +260,8 @@ function boundedEntireRealType(
   const t = broadcastOperandType(x);
   if (isSubtype(t, 'nan')) return undefined;
   if (isSubtype(t, EXTENDED_REAL_TYPE)) return 'real';
-  const scalar = x.facts.collection === true ? undefined : x;
+  const scalar =
+    x.facts.collection === true || factsOf(x.type).tupleShaped ? undefined : x;
   if (scalar?.facts.finite === true || isSubtype(t, 'complex')) return 'number';
   return 'number';
 }

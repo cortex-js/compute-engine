@@ -9,25 +9,19 @@ import { stripMissingFromType } from '../../../src/common/type/utils';
 import { isSubtype } from '../../../src/common/type/subtype';
 
 //
-// A tuple source of a lazy collection operator, with a slot that may be
-// absent. A lazy collection operator (`Map`, `Filter`, `Reduce`, `Any`,
-// `ArgMax`, `Dedup`, …) reads the slots of a tuple as its elements, so
-// `t: tuple<integer, missing>` is read as a collection of `integer | missing`,
-// as `l: list<integer | missing>` is. Before, the source check of these
-// operators (`checkCollectionOperand`, `validate.ts`) read the tuple slot by
-// slot and refused it, because a `missing` slot is not a value:
-// `Map(x ↦ x + 10, t)` was an `incompatible-type` error, while the same call
-// over `l` was typed `list<number>`. The eager operators with the same
-// parameter (`CountIf`, `Find`, `Sort`) already admitted the tuple.
+// A tuple source of a lazy collection operator (`Map`, `Filter`, `Reduce`,
+// `Any`, `ArgMax`, `Dedup`, …). A tuple is a value, not a collection
+// (`docs/plans/2026-11-29-tuple-as-value.md`, item 7): each of these
+// operators refuses a tuple source with `incompatible-type`, and `ListFrom`
+// is the explicit conversion. Before, a tuple was read as a collection of its
+// slots (`docs/plans/2026-10-20-bare-tuple-record-any.md`, item 1).
 //
-// Each case checks three sources: the tuple with an absent slot (admitted,
-// typed as the list control, and the static type holds the value), a tuple
-// of values (the type it had before), and the list with an absent element
-// (the control, unchanged). A lazy value is typed from the same derivation as
-// the static type, so it is first listed into a `List` literal, which is
-// typed from its elements.
-//
-// Background: `docs/plans/2026-10-20-bare-tuple-record-any.md`, item 1.
+// Each case checks three sources: the tuple with an absent slot (refused, at
+// boxing or, for its symbol whose type is inferred from its value, at
+// evaluation), a tuple of values (refused at boxing), and the list with an
+// absent element (the control, typed as before). A lazy value is typed from
+// the same derivation as the static type, so it is first listed into a
+// `List` literal, which is typed from its elements.
 //
 
 // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`, "`Missing`
@@ -46,6 +40,14 @@ function listed(v: Expression): Expression {
   return ce.function(v.type.matches('set<any>') ? 'Set' : 'List', [
     ...v.each(),
   ]);
+}
+
+/** Check that `expr` refuses its tuple source: the call is invalid, or, for
+ * a symbol whose type was inferred from its value (admitted provisionally),
+ * its value is the `incompatible-type` error. */
+function expectRefused(expr: Expression): void {
+  if (!expr.isValid) return;
+  expect(expr.evaluate().toString()).toMatch(/incompatible-type/);
 }
 
 /** Check the static type of `expr`, and that it holds the value. The
@@ -75,10 +77,6 @@ type Row = {
   json: (s: string) => MathJsonExpression;
   /** The same call as LaTeX, with `%` for the source. */
   latex: string;
-  /** The type and value over `t: tuple<integer, missing>`. */
-  absentSlot: [string, string];
-  /** The type over `u: tuple<integer, integer>`. */
-  values: string;
   /** The type over `l: list<integer | missing>`. */
   list: string;
 };
@@ -90,68 +88,52 @@ const ROWS: Row[] = [
     name: 'Map',
     json: (s) => ['Map', ADD_10, s],
     latex: '\\operatorname{Map}(x \\mapsto x + 10, %)',
-    absentSlot: ['list<integer | missing>', '[11,"Missing"]'],
-    values: 'list<integer>',
     list: 'list<integer | missing^2>',
   },
   {
     name: 'Filter',
     json: (s) => ['Filter', s, POSITIVE],
     latex: '\\operatorname{Filter}(%, x \\mapsto x > 0)',
-    absentSlot: ['list<integer | missing>', '[1]'],
-    values: 'list<integer>',
     list: 'list<integer | missing>',
   },
   {
     name: 'Reduce',
     json: (s) => ['Reduce', s, SUM, 0],
     latex: '\\operatorname{Reduce}(%, (a, x) \\mapsto a + x, 0)',
-    absentSlot: ['number', '"Missing"'],
-    values: 'number',
     list: 'number',
   },
   {
     name: 'Fold',
     json: (s) => ['Fold', SUM, 0, s],
     latex: '\\operatorname{Fold}((a, x) \\mapsto a + x, 0, %)',
-    absentSlot: ['number', '"Missing"'],
-    values: 'number',
     list: 'number',
   },
   {
     name: 'Scan',
     json: (s) => ['Scan', s, SUM, 0],
     latex: '\\operatorname{Scan}(%, (a, x) \\mapsto a + x, 0)',
-    // The running value computed with the absent slot is `Missing`, and it
-    // is an element of the result, so the element type has a `missing` arm,
-    // over the tuple and over the list control. The list control has a
-    // value of two elements, so its type has a length.
-    absentSlot: ['list<missing | number>', '[1,"Missing"]'],
-    values: 'list<number>',
+    // The running value computed with the absent element is `Missing`, and
+    // it is an element of the result, so the element type has a `missing`
+    // arm. The list control has a value of two elements, so its type has a
+    // length.
     list: 'list<missing | number^2>',
   },
   {
     name: 'TakeWhile',
     json: (s) => ['TakeWhile', s, POSITIVE],
     latex: '\\operatorname{TakeWhile}(%, x \\mapsto x > 0)',
-    absentSlot: ['list<integer | missing>', '[1]'],
-    values: 'list<integer>',
     list: 'list<integer | missing>',
   },
   {
     name: 'DropWhile',
     json: (s) => ['DropWhile', s, ABOVE_5],
     latex: '\\operatorname{DropWhile}(%, x \\mapsto x > 5)',
-    absentSlot: ['list<integer | missing>', '[1,"Missing"]'],
-    values: 'list<integer>',
     list: 'list<integer | missing>',
   },
   {
     name: 'FlatMap',
     json: (s) => ['FlatMap', s, ['Function', ['List', ['Add', 'x', 1]], 'x']],
     latex: '\\operatorname{FlatMap}(%, x \\mapsto [x + 1])',
-    absentSlot: ['list<integer | missing>', '[2,"Missing"]'],
-    values: 'list<integer>',
     list: 'list<integer | missing>',
   },
   {
@@ -160,8 +142,6 @@ const ROWS: Row[] = [
     latex: '\\operatorname{Any}(%, x \\mapsto x > 0)',
     // An absent element reads as `False` (user decision of 2026-11-02,
     // two-valued comparisons), so the answer is a boolean.
-    absentSlot: ['boolean', '"True"'],
-    values: 'boolean',
     list: 'boolean',
   },
   {
@@ -169,91 +149,69 @@ const ROWS: Row[] = [
     json: (s) => ['All', s, ABOVE_5],
     latex: '\\operatorname{All}(%, x \\mapsto x > 5)',
     // An absent element reads as `False` (see `Any`).
-    absentSlot: ['boolean', '"False"'],
-    values: 'boolean',
     list: 'boolean',
   },
   {
     name: 'MaxBy',
     json: (s) => ['MaxBy', s, ['Function', ['Negate', 'x'], 'x']],
     latex: '\\operatorname{MaxBy}(%, x \\mapsto -x)',
-    absentSlot: ['integer | missing', 'MaxBy(t, (x) => -x)'],
-    values: 'integer',
     list: 'integer | missing',
   },
   {
     name: 'MinBy',
     json: (s) => ['MinBy', s, ['Function', 'x', 'x']],
     latex: '\\operatorname{MinBy}(%, x \\mapsto x)',
-    absentSlot: ['integer | missing', 'MinBy(t, (x) => x)'],
-    values: 'integer',
     list: 'integer | missing',
   },
   {
     name: 'ArgMax',
     json: (s) => ['ArgMax', s],
     latex: '\\operatorname{ArgMax}(%)',
-    absentSlot: ['integer', 'ArgMax(t)'],
-    values: 'integer',
     list: 'integer',
   },
   {
     name: 'ArgMin',
     json: (s) => ['ArgMin', s],
     latex: '\\operatorname{ArgMin}(%)',
-    absentSlot: ['integer', 'ArgMin(t)'],
-    values: 'integer',
     list: 'integer',
   },
   {
     name: 'Dedup',
     json: (s) => ['Dedup', s],
     latex: '\\operatorname{Dedup}(%)',
-    absentSlot: ['list<integer | missing>', '[1,"Missing"]'],
-    values: 'list<integer>',
     list: 'list<integer | missing>',
   },
   {
     name: 'Differences',
     json: (s) => ['Differences', s],
     latex: '\\operatorname{Differences}(%)',
-    // `integer` joined with `nan` keeps the `nan` arm (it was `number`,
-    // which also admits complex numbers). The difference with an absent
-    // element is `Missing`. Over the tuple, the result type has a
-    // `missing` arm, as a non-tuple result over a tuple with an absent slot
-    // has; the list control has the marker implicit.
-    absentSlot: ['list<integer | nan> | missing', '["Missing"]'],
-    values: 'list<integer>',
     list: 'list<integer>',
   },
 ];
 
 describe('A TUPLE WITH AN ABSENT SLOT AT THE SOURCE OF A LAZY OPERATOR', () => {
   test.each(ROWS.map((r) => [r.name, r] as const))(
-    '%s: the box route',
+    '%s: the box route refuses the tuple',
     (_, row) => {
-      const [type, value] = row.absentSlot;
-      expect(expectTypeHoldsValue(ce.box(row.json('t')), type)).toBe(value);
+      expectRefused(ce.box(row.json('t')));
     }
   );
 
   test.each(ROWS.map((r) => [r.name, r] as const))(
-    '%s: the parse route',
+    '%s: the parse route refuses the tuple',
     (_, row) => {
-      const [type, value] = row.absentSlot;
-      expect(
-        expectTypeHoldsValue(ce.parse(row.latex.replace('%', 't')), type)
-      ).toBe(value);
+      expectRefused(ce.parse(row.latex.replace('%', 't')));
     }
   );
 
   test.each(ROWS.map((r) => [r.name, r] as const))(
-    '%s: a tuple of values keeps its type',
+    '%s: a tuple of values is refused',
     (_, row) => {
-      expectTypeHoldsValue(ce.box(row.json('u')), row.values);
-      expectTypeHoldsValue(ce.parse(row.latex.replace('%', 'u')), row.values);
+      expect(ce.box(row.json('u')).isValid).toBe(false);
+      expect(ce.parse(row.latex.replace('%', 'u')).isValid).toBe(false);
     }
   );
+
 
   test.each(ROWS.map((r) => [r.name, r] as const))(
     '%s: the list control is unchanged',
@@ -265,10 +223,10 @@ describe('A TUPLE WITH AN ABSENT SLOT AT THE SOURCE OF A LAZY OPERATOR', () => {
 });
 
 describe('THE LIMITS OF THE ADMISSION', () => {
-  test.each(['tuple<any, integer>'])('%s belongs to the collection family', (type) => {
+  test.each(['tuple<any, integer>'])('%s is not a collection', (type) => {
     const engine = new ComputeEngine();
     engine.declare('v', type);
-    expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(true);
+    expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(false);
   });
 
   test.each(['tuple<integer, integer> | boolean'])('%s still admits a non-collection whole value', (type) => {
@@ -283,25 +241,21 @@ describe('THE LIMITS OF THE ADMISSION', () => {
     engine.declare('p', 'P | boolean');
     expect(engine.box(['Map', ADD_10, 'p']).isValid).toBe(false);
     engine.declare('q', 'P');
-    expect(engine.box(['Map', ADD_10, 'q']).isValid).toBe(true);
+    expect(engine.box(['Map', ADD_10, 'q']).isValid).toBe(false);
   });
 
   test.each([
-    // Admitted: both arms are collections.
+    // Refused: the tuple arm is not a collection, as `number |
+    // dictionary<integer>` is refused.
     ['tuple<integer, integer> | dictionary<integer>'],
-  ])('%s is admitted', (type) => {
+  ])('%s is refused', (type) => {
     const engine = new ComputeEngine();
     engine.declare('v', type);
-    expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(true);
+    expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(false);
   });
 
-  test('an identity mapping keeps the absent slot', () => {
-    expect(
-      expectTypeHoldsValue(
-        ce.box(['Map', ['Function', 'x', 'x'], 't']),
-        'list<missing | unknown>'
-      )
-    ).toBe('[1,"Missing"]');
+  test('an identity mapping refuses the tuple', () => {
+    expectRefused(ce.box(['Map', ['Function', 'x', 'x'], 't']));
   });
 });
 
@@ -320,10 +274,9 @@ describe('DEDUP DOES NOT KEEP A LENGTH THE SOURCE TYPE STATES', () => {
   // `Dedup` can remove elements, so a result typed with the length of the
   // source would claim more elements than the value has.
   test.each([
-    [['Dedup', ['Tuple', 1, 1]], 'list<integer>', '[1]'],
     [['Dedup', ['List', 1, 1, 2]], 'list<integer>', '[1,2]'],
     [
-      ['Dedup', ['Tuple', 1, 'Missing', 'Missing']],
+      ['Dedup', ['ListFrom', ['Tuple', 1, 'Missing', 'Missing']]],
       'list<integer | missing>',
       '[1,"Missing"]',
     ],
@@ -331,18 +284,24 @@ describe('DEDUP DOES NOT KEEP A LENGTH THE SOURCE TYPE STATES', () => {
     expect(expectTypeHoldsValue(ce.box(json), type)).toBe(value);
   });
 
+  test('a tuple source is refused', () => {
+    expect(ce.box(['Dedup', ['Tuple', 1, 1]]).isValid).toBe(false);
+  });
+
+  // A tuple is not a collection, so the arm beside a string or a set is a
+  // list.
   test.each([
     // A `string` arm of a union gives `list<character> | string`: see
     // "A STRING ARM OF A UNION SOURCE" below.
     [
-      'tuple<integer, integer> | string',
-      ['Tuple', 1, 1],
+      'list<integer> | string',
+      ['List', 1, 1],
       'list<character> | list<integer> | string',
       '[1]',
     ],
     [
-      'tuple<integer, integer> | set<integer>',
-      ['Tuple', 1, 1],
+      'list<integer> | set<integer>',
+      ['List', 1, 1],
       'list<integer> | set<integer>',
       '[1]',
     ],
@@ -411,14 +370,8 @@ describe('A STRING ARM OF A UNION SOURCE', () => {
         Map: 'list<nothing | unknown>',
       },
     ],
-    [
-      'tuple<integer, integer> | string',
-      {
-        Dedup: 'list<character> | list<integer> | string',
-        Filter: 'list<character> | list<integer> | string',
-        Map: 'list<nothing | unknown>',
-      },
-    ],
+    // `tuple<integer, integer> | string` is refused: a tuple is not a
+    // collection.
   ];
 
   for (const [declared, types] of DECLARED)
@@ -490,28 +443,29 @@ describe('A SELF-REFERENTIAL ALIAS SOURCE', () => {
 // `tuple<integer, integer> | dictionary<integer>` claimed a tuple for a
 // value that is a list. For `Map`, the arm of the dictionary is
 // `collection<unknown>`, and the union reducer keeps it as the supertype of
-// the arm of the tuple, so the union reduces to `collection<unknown>` (user
-// decision 2026-10-23: the reduction is accepted).
+// the arm of the list, so the union reduces to `collection<unknown>` (user
+// decision 2026-10-23: the reduction is accepted). A tuple is not a
+// collection now, so the other arm is a list.
 //
 describe('A UNION SOURCE OF MAP AND FILTER', () => {
   test.each([
     [
-      'tuple<integer, integer> | dictionary<integer>',
-      ['Tuple', 1, 2],
+      'list<integer> | dictionary<integer>',
+      ['List', 1, 2],
       ['Map', ['Function', 'x', 'x'], 'v'],
       'collection<unknown>',
       '[1,2]',
     ],
     [
-      'tuple<integer, integer> | dictionary<integer>',
-      ['Tuple', 1, 2],
+      'list<integer> | dictionary<integer>',
+      ['List', 1, 2],
       ['Filter', 'v', POSITIVE],
       'dictionary<integer> | list<integer>',
       '[1,2]',
     ],
     [
-      'tuple<integer, integer> | set<integer>',
-      ['Tuple', 1, 2],
+      'list<integer> | set<integer>',
+      ['List', 1, 2],
       ['Filter', 'v', POSITIVE],
       'list<integer> | set<integer>',
       '[1,2]',
@@ -530,16 +484,12 @@ describe('A UNION SOURCE OF MAP AND FILTER', () => {
     }
   );
 
-  test('an unconstrained mapping preserves its explicit result uncertainty', () => {
-    // The absent cell is inside a slot, not a slot: no element is `Missing`.
-    // The type of `n` is inferred from its value,
-    // `tuple<tuple<integer, missing>, integer>`: a declared type cannot name
-    // `missing`.
+  test('a tuple that holds a tuple with an absent slot is refused', () => {
+    // The type of `n` is inferred from its value: a declared type cannot
+    // name `missing`.
     const engine = new ComputeEngine();
     engine.assign('n', engine.box(['Tuple', ['Tuple', 1, 'Missing'], 2]));
-    expect(
-      engine.box(['Map', ['Function', 'x', 'x'], 'n']).type.toString()
-    ).toBe('list<nothing | unknown>');
+    expectRefused(engine.box(['Map', ['Function', 'x', 'x'], 'n']));
   });
 });
 
@@ -555,11 +505,12 @@ describe('THE EPSIL ROUTE', () => {
     return value.toString();
   }
 
+  // A tuple is not a collection: `listFrom` converts it.
   test.each([
-    ['map(x => x + 10, t)', '[11,"Missing"]'],
-    ['filter(t, x => x > 0)', '[1]'],
-    ['reduce(t, (a, x) => a + x, 0)', '"Missing"'],
-    ['any(t, x => x > 0)', '"True"'],
+    ['map(x => x + 10, listFrom(t))', '[11,"Missing"]'],
+    ['filter(listFrom(t), x => x > 0)', '[1]'],
+    ['reduce(listFrom(t), (a, x) => a + x, 0)', '"Missing"'],
+    ['any(listFrom(t), x => x > 0)', '"True"'],
   ])('%s', (call, expected) => {
     expect(run(`let t = (1, Missing)\n${call}`)).toBe(
       expected

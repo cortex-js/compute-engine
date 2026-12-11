@@ -143,10 +143,14 @@ describe('IR profile, batch G18: Min and Max of one operand', () => {
     ).toBe(21n);
   });
 
-  test('of one list or one tuple: its elements, as before', () => {
+  test('of one list: its elements, as before; of one tuple: a decline', () => {
     check(['Min', 'L'], POINTS);
     check(['Max', ['List', 1, 'x']], POINTS);
-    check(['Max', ['Tuple', 'x', 2]], POINTS);
+    // A tuple is not a collection, and the interpreter refuses it
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(failure(() => js(['Max', ['Tuple', 'x', 2]]))).toMatch(
+      /a tuple where a list is read/
+    );
   });
 
   test('of a literal list of one element: the interpreter value, with no array', () => {

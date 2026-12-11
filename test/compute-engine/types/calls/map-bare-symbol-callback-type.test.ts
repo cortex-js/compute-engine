@@ -265,12 +265,14 @@ describe('Map over a union source, and the zip form of Add', () => {
   test('a union source with a callback of unknown result holds each value', () => {
     // The join of the arm results does not drop an arm whose elements are
     // `unknown`: the value of each arm is in the type of the `Map`.
-    ce.declare('u', 'list<integer> | tuple<integer, string>');
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`),
+    // so the second arm is a set.
+    ce.declare('u', 'list<integer> | set<string>');
     const m = ce.box(['Map', ['Function', ['h', 'x'], 'x'], 'u']);
-    expect(m.type.toString()).toBe('list<nothing | unknown>');
+    expect(m.type.toString()).toBe('list<unknown> | set<unknown>');
     for (const value of [
       ['List', 1, 2],
-      ['Tuple', 1, { str: 'a' }],
+      ['Set', { str: 'a' }],
     ]) {
       ce.assign('u', ce.box(value as any));
       const v = m.evaluate({ materialization: true });

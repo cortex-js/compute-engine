@@ -475,7 +475,11 @@ test('a callback that returns an asynchronous-only symbol as data runs once per 
   const value = engine
     .box(['FlatMap', SOURCE, 'tag'])
     .evaluate({ materialization: true });
-  expect(show(value)).toBe('["List",1,"slowF",2,"slowF"]');
+  // A tuple is one value, not a collection that `FlatMap` splices
+  // (`docs/plans/2026-11-29-tuple-as-value.md`).
+  expect(show(value)).toBe(
+    '["List",["Tuple",1,"slowF"],["Tuple",2,"slowF"]]'
+  );
   expect(tagged).toBe(2);
 });
 

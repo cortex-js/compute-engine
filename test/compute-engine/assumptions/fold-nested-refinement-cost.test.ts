@@ -177,8 +177,10 @@ describe('issue #462: nested folds with an index-read accumulator', () => {
       R(2),
     ] as any);
     expect(expr.type.toString()).toBe('list<unknown>');
+    // An index read accepts a tuple (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // decision D6).
     expect(accumulators(expr)).toEqual([
-      'st: dictionary<any> | indexed_collection<any>',
+      'st: dictionary<any> | indexed_collection<any> | tuple',
       'a: list<unknown>',
     ]);
     expect(expr.evaluate().toString()).toBe('[[[5,5],[5,5]],0]');

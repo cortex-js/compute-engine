@@ -159,6 +159,11 @@ describe('the index kind selects the arm', () => {
   });
 });
 
+// The type that the validation of `At` writes on an undeclared base before a
+// read gives an element type. `At` also reads a component of a tuple, which is
+// not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
+const UNREAD = 'dictionary<any> | indexed_collection<any> | tuple';
+
 describe('a collection-typed requirement', () => {
   test('under a provably scalar index the elements ARE collections', () => {
     ce.declare('kl', { type: '(list<real>) -> real' });
@@ -169,25 +174,19 @@ describe('a collection-typed requirement', () => {
   test('under an index that could be a gather it is ambiguous and declined', () => {
     ce.declare('kl', { type: '(list<real>) -> real' });
     const e = ce.box(['kl', ['At', 'w2', 'jj']]);
-    expect(occurrenceType(e, 'w2')).toBe(
-      'dictionary<any> | indexed_collection<any>'
-    );
+    expect(occurrenceType(e, 'w2')).toBe(UNREAD);
   });
 });
 
 describe('declined and guarded cases', () => {
   test('a multi-index access writes nothing', () => {
     const e = ce.box(['Add', ['At', 'm2', 1, 2], 1]);
-    expect(occurrenceType(e, 'm2')).toBe(
-      'dictionary<any> | indexed_collection<any>'
-    );
+    expect(occurrenceType(e, 'm2')).toBe(UNREAD);
   });
 
   test('an `any`-typed consumer carries no requirement', () => {
     const e = ce.box(['Length', ['At', 'n1', 1]]);
-    expect(occurrenceType(e, 'n1')).toBe(
-      'dictionary<any> | indexed_collection<any>'
-    );
+    expect(occurrenceType(e, 'n1')).toBe(UNREAD);
   });
 
   test('a symbol with assignment evidence is not rewritten', () => {

@@ -24,6 +24,8 @@ import {
   isTextAtom,
   isUnindexedCollectionOperand,
   isUnresolvedCollectionOperand,
+  isTuple,
+  isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { flatten } from '../boxed-expression/flatten.js';
 import { shadowsLibraryOperator } from '../library-shadowing.js';
@@ -1011,6 +1013,14 @@ function decideEqual(
     );
     if (bc) return bc;
   }
+  // A tuple is a value, not a collection: it never equals a collection,
+  // whatever the cells of the collection hold (decision D8 of
+  // `docs/plans/2026-11-29-tuple-as-value.md`).
+  if (
+    ops.some((op) => op.isCollection && !isTextAtom(op)) &&
+    ops.some((op) => isTupleOrTupleUnionShapedType(op.type.type))
+  )
+    return ce.False;
   // An operand that is not a collection value yet (`X` declared
   // `list<number>` with no value) may still be any list: the comparison is
   // undecided before any failed cell is read.
@@ -2383,6 +2393,10 @@ function broadcastableComparisonOperands(
         // (`boxed-expression/boxed-function.ts`), which excludes it too.
         !isTextAtom(op) &&
         (op.isCollection ||
+          // A tuple is not a collection, but it is a whole value here
+          // (`Equal([1,2], (1,2))` is `False`, not a list).
+          isTuple(op) ||
+          isTupleOrTupleUnionShapedType(op.type.type) ||
           isPossiblyCollectionTyped(op) ||
           // A DEFINITELY collection-typed operand that is not a collection NODE:
           // a symbol declared `vector<2>` with no value, or an application

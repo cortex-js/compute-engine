@@ -201,7 +201,8 @@ describe('`any` / `unknown` lattice (inference marker, 2026-10-21)', () => {
     expect(isSubtype('list', 'list<integer>')).toBe(false);
     expect(isSubtype('list', 'list<expression>')).toBe(false);
     expect(isSubtype('record', 'dictionary<unknown>')).toBe(true);
-    expect(isSubtype('tuple', 'indexed_collection')).toBe(true);
+    // A tuple is a value, not a collection (`docs/plans/2026-11-29-tuple-as-value.md`).
+    expect(isSubtype('tuple', 'indexed_collection')).toBe(false);
     expect(isSubtype('tuple<integer, missing>', 'tuple')).toBe(true);
   });
 

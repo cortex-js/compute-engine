@@ -15,6 +15,7 @@ import {
   functionValueTemplateOf,
 } from '../boxed-expression/ambient-chain.js';
 import { isOperatorDef, isValueDef } from '../boxed-expression/utils.js';
+import { tupleComponents } from '../collection-utils.js';
 import {
   readsActivationHalf,
   rewriteWithBinders,
@@ -455,11 +456,14 @@ function interpreterRun(
     // `fallback: true`.
     const color = interpretedColorValue(e);
     if (color !== undefined) return color;
-    if (e.isCollection) {
+    // A tuple is not a collection, but it is converted as the array of its
+    // components, as a list is.
+    const components = tupleComponents(e);
+    if (components !== undefined || e.isCollection) {
       // The present cells are rendered first: when the type of an absent
       // cell says nothing, their kind is the hint for its spelling (a
       // list of points holds `undefined`, a list of numbers `NaN`).
-      const cells = [...e.each()];
+      const cells = components !== undefined ? [...components] : [...e.each()];
       const out = cells.map((c, i) =>
         isAbsentValue(c) ? undefined : interpretedRunValue(c, cellType(t, i))
       );

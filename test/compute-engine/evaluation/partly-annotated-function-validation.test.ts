@@ -137,14 +137,19 @@ describe('only the annotated slots of a function literal are a contract', () => 
       ])
     );
     expect(ce.box(['k', 5, 1]).isValid).toBe(false);
-    expect(ce.box(['k', ['Tuple', 1, 2], 1]).isValid).toBe(true);
+    expect(ce.box(['k', ['List', 1, 2], 1]).isValid).toBe(true);
+    // A tuple is not an indexed collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+    expect(ce.box(['k', ['Tuple', 1, 2], 1]).isValid).toBe(false);
   });
 
   test('a bare slot still narrows an untyped symbol argument', () => {
     const ce = new ComputeEngine();
     ce.assign('k', partlyAnnotated(ce));
+    // An index read accepts a tuple
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
     expect(ce.box(['k', 'zs', 1]).op1.type.toString()).toBe(
-      'indexed_collection<number>'
+      'indexed_collection<number> | tuple'
     );
   });
 

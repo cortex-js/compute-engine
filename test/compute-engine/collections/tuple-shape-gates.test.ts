@@ -307,23 +307,27 @@ describe('A SELF-REFERENTIAL ALIAS OF A TUPLE UNION', () => {
 
   test('Join appends it as one element', () => {
     // Before, `isSubtype(cyc, 'collection<any>')` was false, and the operand
-    // was an `incompatible-type` error.
+    // was an `incompatible-type` error. `Join` keeps a tuple as one element
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, D9), so the join is the
+    // list of the three elements.
     const j = noCanonicalizationError(() =>
       ce.box(['Join', ['List', 3, 4], 'c'])
     ) as ReturnType<typeof ce.box>;
-    expect(j.json).toEqual(['Join', ['List', 3, 4], 'c']);
+    expect(j.json).toEqual(['List', 3, 4, 'c']);
     expect(j.count).toBe(3);
     expect(
       noCanonicalizationError(() => ce.box(['Join', 'c', ['List', 3, 4]]).json)
-    ).toEqual(['Join', 'c', ['List', 3, 4]]);
+    ).toEqual(['List', 'c', 3, 4]);
   });
 
   test('its subtypes', () => {
     // The arm `cyc` adds no value of its own: `cyc` is
-    // `tuple<number, number>`. Before, it was a subtype of nothing.
+    // `tuple<number, number>`. Before, it was a subtype of nothing. A tuple
+    // is a value, not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
     const T = (s: string) => ce.type(s).type;
     const cyc = T('cyc');
-    expect(isSubtype(cyc, T('collection<any>'))).toBe(true);
+    expect(isSubtype(cyc, T('collection<any>'))).toBe(false);
     expect(isSubtype(cyc, T('tuple'))).toBe(true);
     expect(isSubtype(cyc, T('tuple<number, number>'))).toBe(true);
     expect(isSubtype(cyc, T('integer | tuple<number, number>'))).toBe(true);
@@ -386,7 +390,18 @@ describe('A TUPLE LITERAL IS NOT EQUAL ONLY TO A VALUE THAT CANNOT BE A TUPLE', 
   ce.declare('L', 'list<integer>');
   ce.declare('n', 'integer');
 
-  test.each(['x', 's', 'q', 'L'])('box route: %s', (y) => {
+  // A list is never equal to a tuple: `Equal` compares whole values
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, D8).
+  test('box route: L', () => {
+    expect(ce.box(['Equal', ['Tuple', 1, 2], 'L']).evaluate().json).toEqual(
+      'False'
+    );
+    expect(ce.box(['Equal', 'L', ['Tuple', 1, 2]]).evaluate().json).toEqual(
+      'False'
+    );
+  });
+
+  test.each(['x', 's', 'q'])('box route: %s', (y) => {
     expect(ce.box(['Equal', ['Tuple', 1, 2], y]).evaluate().json).toEqual([
       'Equal',
       ['Tuple', 1, 2],

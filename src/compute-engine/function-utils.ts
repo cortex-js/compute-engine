@@ -1566,11 +1566,14 @@ export function canonicalFunctionLiteralArguments(
     const t = functionLiteralParameterType(param);
     if (t !== undefined)
       shadowTypes.set(names[0], broadcastableElement(t) ?? t);
-    // A rest parameter has no annotation, but its value is always a `Tuple`
-    // of the trailing arguments: a finite tuple of any arity. Declare it as
-    // `tuple` in the body, so that `Length(rest)` is an `integer`, not an
-    // `integer` that can also be infinite.
-    else if (isFunction(param, 'Spread')) shadowTypes.set(names[0], 'tuple');
+    // A rest parameter has no annotation, but its value is always a `List`
+    // of the trailing arguments: its count is data, the property of a
+    // collection (`docs/plans/2026-11-29-tuple-as-value.md`, D7). Declare it
+    // as `list` in the body. The type `list` does not say that the list is
+    // finite, so `Length(rest)` is typed `integer | infinity`; a list type
+    // of one dimension (`list<any^?>`) would not hold a rest list whose
+    // arguments are lists (`[[1, 2]]` is a matrix).
+    else if (isFunction(param, 'Spread')) shadowTypes.set(names[0], 'list');
   }
 
   // A body-slot return-type ascription `["Typed", body, type]` is normalized
@@ -1636,6 +1639,14 @@ export function canonicalFunctionLiteralArguments(
     options?.liftedBody === true,
     declaredHints
   );
+  // A rest parameter is a finite `List`: `Count` and `Length` of it are
+  // typed `integer` (`markRestParameter()`, D11 of
+  // `docs/plans/2026-11-29-tuple-as-value.md`).
+  const restNames = params.filter((p) => isFunction(p, 'Spread'));
+  if (restNames.length > 0)
+    ce._noteRestParameters(
+      new Set(restNames.flatMap((p) => functionLiteralParameterNames(p)))
+    );
   // A parameter declared with a union type can be narrowed by a type test in
   // the body, when the body never assigns it (`type-test-narrowing.ts`).
   if (
@@ -11122,7 +11133,7 @@ function makeLambda(
 
     //
     // 2b/ A REST parameter collects every argument from its own position
-    //     onwards into ONE `Tuple` argument (empty when the call supplies
+    //     onwards into ONE `List` argument (empty when the call supplies
     //     none). After this collapse the call is an ordinary saturated
     //     `params.length`-ary one, so steps 3 to 5 need no rest-specific case.
     //     A call with fewer arguments than the FIXED parameters takes the
@@ -11133,7 +11144,7 @@ function makeLambda(
     // evaluated and checked: packing the raw trailing arguments first hid an
     // argument that only became an error when evaluated (`boom() |> ((...r)
     // => 42)` on the held pipe route ran the body), because the error check
-    // does not look inside a tuple.
+    // does not look inside the packed arguments.
     const saturated =
       restIndex >= 0 ? args.length >= restIndex : args.length >= params.length;
 
@@ -11406,13 +11417,13 @@ function makeLambda(
       return ce.Missing;
 
     // The rest collapse announced in step 2b: the evaluated trailing
-    // arguments become ONE `Tuple` argument, so the binding below is an
+    // arguments become ONE `List` argument, so the binding below is an
     // ordinary `params.length`-ary one.
     const uncollapsedArgs = evaluatedArgs;
     if (restIndex >= 0)
       evaluatedArgs = [
         ...evaluatedArgs.slice(0, restIndex),
-        ce.function('Tuple', evaluatedArgs.slice(restIndex)),
+        ce.function('List', evaluatedArgs.slice(restIndex)),
       ];
 
     //

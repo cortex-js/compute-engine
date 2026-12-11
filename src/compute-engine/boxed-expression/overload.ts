@@ -48,7 +48,10 @@ import {
   isErrorTypedOperand,
   isErrorTypedWithoutErrorValue,
 } from './error-typed-operand.js';
-import { indexReadTupleExtension } from './index-read-tuple.js';
+import {
+  indexReadTupleAtCollectionSlot,
+  indexReadTupleExtension,
+} from './index-read-tuple.js';
 import {
   admitsThroughCarrier,
   armAdmitsKindsByType,
@@ -581,12 +584,18 @@ function prefilterAdmits(
   // they are disjoint, but index reads do not prove the length of the
   // argument: validation gives the parameter the longer tuple and admits
   // the call (`indexReadTupleExtension()`, in `validateArguments`). The
-  // conditions are the ones that validation tests, with no write.
+  // conditions are the ones that validation tests, with no write. The same
+  // parameter at a collection slot (`Drop(p, 2)`): a tuple is not a
+  // collection, and validation gives it the collection the slot requires
+  // (`indexReadTupleAtCollectionSlot()`).
   if (
     hasInferredType(op) &&
     resolvedValueDefinition(op)?.value === undefined &&
-    ce._withoutFacts(() => indexReadTupleExtension(op.type.type, param)) !==
-      undefined
+    ce._withoutFacts(
+      () =>
+        indexReadTupleExtension(op.type.type, param) ??
+        indexReadTupleAtCollectionSlot(op.type.type, param)
+    ) !== undefined
   )
     return true;
 

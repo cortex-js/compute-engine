@@ -248,6 +248,7 @@ import {
   NON_ENUMERABLE_DOMAIN,
   NON_ENUMERABLE_BOUNDS,
   UnindexedBody,
+  RefusedBody,
   bigOpBoundsError,
   classifyBigopDomain,
   hasOneSidedLimits,
@@ -531,6 +532,7 @@ import {
   isAbsentArithmeticOperand,
   kindValueIsNaN,
   isExpression,
+  hasInferredType,
 } from '../boxed-expression/type-guards.js';
 import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
@@ -6262,7 +6264,7 @@ function besselResultType(
  * not its elements.
  */
 function elementDescriptor(d: OperandDescriptor): OperandDescriptor {
-  return d.facts.collection === true
+  return d.facts.collection === true || factsOf(d.type).tupleShaped
     ? { type: broadcastOperandType(d), facts: { ...d.facts, sgn: undefined } }
     : d;
 }
@@ -8897,6 +8899,62 @@ function evaluateGamma(
         )
       )
     : undefined;
+}
+
+/**
+ * The refusal of the one-operand form of `Sum` or `Product` over a bare
+ * tuple: a tuple is a value, not a collection, and the reductions refuse it
+ * with `incompatible-type`, as they refuse a number. `ListFrom` is the
+ * explicit conversion (`docs/plans/2026-11-29-tuple-as-value.md`, item 7 and
+ * decision D2). The operand is a `Tuple` literal or an expression whose
+ * declared type is a tuple (`w` declared `tuple<number, number>`).
+ * `undefined` when the call has bounds, or its operand is neither: a type
+ * inferred from a value (`p := (1, 2)`) can change with the next assignment,
+ * so an operand whose type depends on an inferred type is refused when the
+ * call is evaluated (`heldTupleReduction`, and `RefusedBody` in
+ * `reduceBigOp`).
+ */
+function bareTupleReduction(
+  operator: 'Sum' | 'Product',
+  body: Expression,
+  bounds: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (bounds.length !== 0) return undefined;
+  const canon = body.canonical;
+  if (!canon.isValid) return undefined;
+  if (!isFunction(canon, 'Tuple')) {
+    const t = canon.type.type;
+    if (t !== 'tuple' && !(typeof t === 'object' && t.kind === 'tuple'))
+      return undefined;
+    if (holdsInferredType(canon)) return undefined;
+  }
+  const ce = canon.engine;
+  return ce._fn(operator, [ce.typeError('collection', canon.type, canon)]);
+}
+
+/** True when `expr` is, or has as an operand at any depth, a symbol whose
+ * type was inferred (`hasInferredType()`) or a call whose operator signature
+ * was inferred. */
+function holdsInferredType(expr: Expression): boolean {
+  if (isSymbol(expr)) return hasInferredType(expr);
+  if (!isFunction(expr)) return false;
+  if (expr.operatorDefinition?.inferredSignature === true) return true;
+  return expr.ops.some(holdsInferredType);
+}
+
+/**
+ * The refusal of the one-operand form of `Sum` or `Product` over a symbol
+ * whose value is a tuple (`u` declared `number | tuple<number, number>` and
+ * assigned `(1, 2)`), which the canonical form cannot see: see
+ * `bareTupleReduction`. `undefined` for any other operand.
+ */
+function heldTupleReduction(
+  op: Expression | undefined
+): Expression | undefined {
+  if (op === undefined || !isSymbol(op)) return undefined;
+  const v = op.value;
+  if (!isFunction(v, 'Tuple')) return undefined;
+  return op.engine.typeError('collection', v.type, v);
 }
 
 export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
@@ -13769,7 +13827,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // either: for e.g. a `Range` with symbolic bounds, `neg()` returns
         // `Negate(Range(…))` unchanged, and re-evaluating it would re-enter
         // this handler with the same operand, recursing without progress.)
-        return evalX.isIndexedCollection && !isFunction(neg, 'Negate')
+        // A tuple is not a collection, and `neg()` negates it component by
+        // component too (`(1, Missing)` gives `(-1, -Missing)`).
+        return (evalX.isIndexedCollection || isFunction(evalX, 'Tuple')) &&
+          !isFunction(neg, 'Negate')
           ? neg.evaluate()
           : neg;
       },
@@ -16979,12 +17040,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // body and threw; the operand is reported missing, as for `Mean()`.
         body === undefined
           ? ce._fn('Product', [ce.error('missing')])
-          : canonicalBigop(
+          : (bareTupleReduction('Product', body, bounds) ??
+            canonicalBigop(
               'Product',
               body,
               canonicalFlatIndexingSets(ce, bounds),
               scope
-            ),
+            )),
 
       evaluate: (ops, options) => {
         const ce = options.engine;
@@ -16996,6 +17058,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const resolved = withAbsentableOperandResolved(ops);
         if (resolved === undefined) return ce.Missing;
         ops = resolved;
+        if (ops.length === 1) {
+          const refusal = heldTupleReduction(ops[0]);
+          if (refusal !== undefined) return refusal;
+        }
         // EL-4 (revised): see the matching comment in `Sum.evaluate` — an
         // infinite domain stays symbolic under exact evaluate (`.N()` owns
         // the truncated numeric path); free bounds/body are never enumerable.
@@ -17114,6 +17180,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // No index and a free variable: the product over the evaluated body.
         if (result instanceof UnindexedBody)
           return ce._fn('Product', [result.value]);
+        // A body whose value is a tuple: see `RefusedBody`.
+        if (result instanceof RefusedBody) return result.error;
         // Bounds we cannot walk: surface an error rather than truncate.
         if (result === NON_ENUMERABLE_BOUNDS)
           return bigOpBoundsError(ce, bounds);
@@ -17156,6 +17224,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const resolved = await pending;
           if (resolved === undefined) return ce.Missing;
           ops = resolved;
+        }
+        if (ops.length === 1) {
+          const refusal = heldTupleReduction(ops[0]);
+          if (refusal !== undefined) return refusal;
         }
         const numeric = options.numericApproximation;
         // A clause with no bounds runs over 1..+∞, as in the synchronous
@@ -17328,6 +17400,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // No index and a free variable: the product over the evaluated body.
         if (result instanceof UnindexedBody)
           return ce._fn('Product', [result.value]);
+        // A body whose value is a tuple: see `RefusedBody`.
+        if (result instanceof RefusedBody) return result.error;
         if (result === NON_ENUMERABLE_BOUNDS)
           return bigOpBoundsError(ce, bounds);
         // An indexing set that is not valid gives no result, and `NaN`. It folds
@@ -17400,6 +17474,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // With no operand, `canonicalBigop` read the engine of an undefined
         // body and threw; the operand is reported missing, as for `Mean()`.
         if (body === undefined) return ce._fn('Sum', [ce.error('missing')]);
+        const tupleRefusal = bareTupleReduction('Sum', body, bounds);
+        if (tupleRefusal !== undefined) return tupleRefusal;
         if (bounds.length === 0) {
           const canon = body.canonical;
           if (canon.isCollection) return ce._fn('Sum', [canon]);
@@ -17442,6 +17518,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const resolved = withAbsentableOperandResolved([first, ...rest]);
         if (resolved === undefined) return engine.Missing;
         first = resolved[0];
+        if (rest.length === 0) {
+          const refusal = heldTupleReduction(first);
+          if (refusal !== undefined) return refusal;
+        }
         // A restricted list whose condition is not decided, `[1, 2]{c}`, is
         // summed under its condition, with `Missing` as the value where the
         // condition fails: `If(c, 3, Missing)`. The sum of its restricted
@@ -17662,6 +17742,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // No index and a free variable: the sum over the evaluated body.
         if (result instanceof UnindexedBody)
           return engine._fn('Sum', [result.value]);
+        // A body whose value is a tuple: see `RefusedBody`.
+        if (result instanceof RefusedBody) return result.error;
         // Bounds we cannot walk: surface an error rather than truncate.
         if (result === NON_ENUMERABLE_BOUNDS)
           return bigOpBoundsError(engine, rest);
@@ -17704,6 +17786,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const resolved = await pending;
           if (resolved === undefined) return engine.Missing;
           first = resolved[0];
+        }
+        if (rest.length === 0) {
+          const refusal = heldTupleReduction(first);
+          if (refusal !== undefined) return refusal;
         }
         // A view over a source that is not a collection value yet: as in the
         // synchronous handler. (CE-97.1)
@@ -18007,6 +18093,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // No index and a free variable: the sum over the evaluated body.
         if (result instanceof UnindexedBody)
           return engine._fn('Sum', [result.value]);
+        // A body whose value is a tuple: see `RefusedBody`.
+        if (result instanceof RefusedBody) return result.error;
         if (result === NON_ENUMERABLE_BOUNDS)
           return bigOpBoundsError(engine, rest);
         // An indexing set that is not valid gives no result, and `NaN`. It folds
@@ -18766,8 +18854,12 @@ function isPointListType(t: Type): boolean | undefined {
   const e = resolveTypeAlias(elt);
   if (e === 'missing' || e === 'never') return undefined;
   // A tuple, a nested list, or a union of those: an element that is itself an
-  // indexed collection is a point.
-  return isSubtype(elt, INDEXED_COLLECTION_SHAPE_TYPE);
+  // indexed collection or a tuple is a point. A tuple is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`), so it is named.
+  return isSubtype(elt, {
+    kind: 'union',
+    types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+  });
 }
 
 /** The Euclidean distance between two points, as an EXPRESSION: the
@@ -19075,6 +19167,19 @@ function processMinMaxItem(
   // nested collections, an absent datum at any depth is found.
   if (isAbsentSymbol(item)) return [ce.Missing, []];
   if (isAbsentValue(item)) return [ce.NaN, []];
+
+  // A tuple is a value, not a collection: an extremum refuses it at any
+  // depth (`Max([(1, 2)])`), with the error that `evaluateMinMax` gives for a
+  // tuple operand.
+  if (isFunction(item, 'Tuple'))
+    return [
+      ce.typeError(
+        { kind: 'union', types: ['number', 'collection'] },
+        item.type,
+        item
+      ),
+      [],
+    ];
 
   // A residue class has no order, so it is not a datum of an extremum: an
   // operand, an element of ℤ/nℤ, in a list or a lazy source, or a value a
@@ -19855,6 +19960,17 @@ function* minMaxSteps(
   // walk below: `processMinMaxItem` reports an absent datum as its marker,
   // and an input that supplied no value and nothing symbolic is empty.
   ops = flatten(ops);
+
+  // A tuple is a value, not a collection: an extremum refuses it with
+  // `incompatible-type` (`Max((1, 2))`; `Max(ListFrom((1, 2)))` is `2`,
+  // decision D2 of `docs/plans/2026-11-29-tuple-as-value.md`).
+  const tuple = ops.find((x) => isFunction(x, 'Tuple'));
+  if (tuple !== undefined)
+    return ce.typeError(
+      { kind: 'union', types: ['number', 'collection'] },
+      tuple.type,
+      tuple
+    );
 
   let result: Expression | undefined = undefined;
   const rest: Expression[] = [];
@@ -21060,9 +21176,12 @@ function mulEvaluatedOperands(
     if (hasAbsentScalarOperand(evaluated))
       return absentScalarMarker(engine!, expression);
   }
-  // A product with a kind value: see the matching comment in `Add`.
+  // A product with a kind value: see the matching comment in `Add`. A
+  // tuple is not a collection, but a scalar times a tuple scales each
+  // component (`ResidueClass(2, 4) · (1, 2)` is `(ResidueClass(2, 4),
+  // ResidueClass(0, 4))`), so it takes the same route.
   if (evaluated.some(holdsKindValue)) {
-    if (evaluated.some((x) => x.isCollection)) {
+    if (evaluated.some((x) => x.isCollection || isTuple(x))) {
       const r = mulFactoredArray(
         exactOperands(ops, evaluated, numericApproximation, again)
       );

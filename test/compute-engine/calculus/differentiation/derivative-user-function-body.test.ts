@@ -229,13 +229,14 @@ describe('literals with a declared result type or a rest parameter', () => {
     expect(d(ce, ['D', ['f', ['Power', 'x', 2]], 'x'])).toBe('4x^3');
   });
 
-  test('a rest parameter binds a tuple, not one argument', () => {
-    // R(x) is the tuple `(x)`, whose derivative is `(1)`, not the number 1.
+  test('a rest parameter binds a list, not one argument', () => {
+    // R(x) is the list `[x]` (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // D7), whose derivative is `[1]`, not the number 1.
     const ce = new ComputeEngine();
     const L = ['Function', 'args', ['Spread', 'args']];
     ce.declare('R', 'function');
     ce.assign('R', ce.box(L as any));
-    expect(d(ce, ['D', ['R', 'x'], 'x'])).toBe('(1)');
+    expect(d(ce, ['D', ['R', 'x'], 'x'])).toBe('[1]');
     expect(ce.box(['D', ['Apply', L, 'x'], 'x']).evaluate().operator).toBe('D');
   });
 });

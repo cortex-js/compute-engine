@@ -74,6 +74,7 @@ import {
   type FitScanProblem,
   type FitScanRows,
 } from './fit-scan.js';
+import { tupleComponents } from './collection-utils.js';
 import { singularValueDecomposition } from './numerics/linear-algebra.js';
 import { fitSlicePool, isKernelPool, isShippableCode } from './kernel-pool.js';
 import type { StoredKernel, WireFitProblem } from './kernel-protocol.js';
@@ -600,13 +601,13 @@ function* extractDatasetSteps(
   if (elements.length === 0) return null;
 
   const rows: DataRow[] = [];
-  const tupleForm = elements[0].isFiniteCollection;
+  const tupleForm = rowComponents(elements[0]) !== undefined;
   for (let i = 0; i < elements.length; i++) {
     if (i > 0 && i % SETUP_ROWS_PER_STEP === 0) yield;
     const el = elements[i];
     if (tupleForm) {
-      if (!el.isFiniteCollection) return null;
-      const pts = [...el.each()] as Expression[];
+      const pts = rowComponents(el);
+      if (pts === undefined) return null;
       if (pts.length !== nvars + 1) return null;
       const x = pts.slice(0, nvars).map((p) => realValue(p));
       const y = realValue(pts[nvars]);
@@ -621,6 +622,15 @@ function* extractDatasetSteps(
     }
   }
   return rows;
+}
+
+/** The components of a data row: a tuple `(x…, y)` or a finite collection.
+ * A tuple is not a collection, so it is read through `tupleComponents`. */
+function rowComponents(el: Expression): ReadonlyArray<Expression> | undefined {
+  const components = tupleComponents(el);
+  if (components !== undefined) return components;
+  if (el.isFiniteCollection) return [...el.each()] as Expression[];
+  return undefined;
 }
 
 /** Detect the joint form where `dataExpr` is a list of `k` datasets (one per
@@ -642,11 +652,11 @@ function* extractDatasetListSteps(
     if (!el.isFiniteCollection) return null;
     const items = [...el.each()] as Expression[];
     if (items.length === 0) return null;
-    if (!items[0].isFiniteCollection) {
+    if (rowComponents(items[0]) === undefined) {
       // Plain-`y` per-model dataset: only for `nvars === 1`, and only when
       // every element is a scalar (never a mix of scalars and point rows).
       if (nvars !== 1) return null;
-      if (items.some((it) => it.isFiniteCollection)) return null;
+      if (items.some((it) => rowComponents(it) !== undefined)) return null;
     }
   }
   const result: DataRow[][] = [];

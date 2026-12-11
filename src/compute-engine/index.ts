@@ -3691,6 +3691,9 @@ export class ComputeEngine implements IComputeEngine {
      * again (`_noteAssignedNames()`). `undefined` when they were not
      * collected: then no parameter is narrowed by a type test. */
     assignedNames?: ReadonlySet<string>;
+    /** For a function literal: the names of its rest parameters
+     * (`_noteRestParameters()`). */
+    restNames?: ReadonlySet<string>;
     /** For a `Block`: its locals that a type test can narrow
      * (`_noteNarrowableLocals()`), computed by the first type test that
      * reads them. */
@@ -3818,6 +3821,17 @@ export class ComputeEngine implements IComputeEngine {
   _noteAssignedNames(names: ReadonlySet<string>): void {
     const frame = this._shadowedParameterStack.at(-1);
     if (frame?.functionLiteral === true) frame.assignedNames = names;
+  }
+
+  /** See `IComputeEngine._noteRestParameters`. @internal */
+  _noteRestParameters(names: ReadonlySet<string>): void {
+    const frame = this._shadowedParameterStack.at(-1);
+    if (frame?.functionLiteral === true) frame.restNames = names;
+  }
+
+  /** See `IComputeEngine._isRestParameterName`. @internal */
+  _isRestParameterName(name: string): boolean {
+    return this._shadowFrame(name)?.restNames?.has(name) === true;
   }
 
   /** See `IComputeEngine._noteNarrowableLocals`. @internal */

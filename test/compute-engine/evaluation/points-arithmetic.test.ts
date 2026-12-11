@@ -2790,7 +2790,9 @@ describe('the numeric value of a point symbol scaled by a list (CE-2152)', () =>
   function engine(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declare('t', 'tuple<number, number>');
-    ce.declare('u', 'indexed_collection<number>');
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 1): a symbol that holds a point is declared as a tuple.
+    ce.declare('u', 'tuple<number, number>');
     ce.declare('w', 'list<number>');
     ce.declare('z', 'tuple<number, number>');
     return ce;
@@ -3143,8 +3145,10 @@ describe('CE-2352: numeric division of an assigned point rounds the quotient', (
       2,
     ]);
     // Transient precision uncaches provider reads, including the normal
-    // evaluation's four reads. Capturing an exact source adds none.
-    expect(reads).toBe(4);
+    // evaluation's reads (two since a tuple is not read as a collection,
+    // `docs/plans/2026-11-29-tuple-as-value.md`). Capturing an exact source
+    // adds none.
+    expect(reads).toBe(2);
   });
 
   test.each([false, true])('effectful operands run once, async: %s', async (asynchronous) => {

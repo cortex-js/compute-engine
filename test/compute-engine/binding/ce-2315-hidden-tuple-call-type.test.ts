@@ -25,11 +25,11 @@ const ARGUMENTS: [string, Json][] = [
   ['value', ['Tuple', 1, 2]],
   ['real | tuple<real, real>', ['Tuple', 1, 2]],
   ['tuple<integer, integer> | list<integer>', ['Tuple', 1, 2]],
-  ['collection', ['Tuple', 1, 2]],
-  ['collection<integer>', ['Tuple', 1, 2]],
+  // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // item 1): a collection type holds no tuple.
+  ['collection', ['List', 1, 2]],
   ['collection<integer>', ['List', 1, 2]],
   ['list<collection<integer>>', ['List', ['List', 1, 2], ['List', 3]]],
-  ['list<collection<integer>>', ['List', ['Tuple', 1, 2]]],
   ['collection<collection<integer>>', ['List', ['List', 1, 2], ['List', 3]]],
   ['indexed_collection<tuple<integer, integer>>', ['List', ['Tuple', 1, 2]]],
   ['collection<tuple<integer, integer>>', ['List', ['Tuple', 1, 2]]],
@@ -84,7 +84,7 @@ describe('the types of the witness', () => {
     ));
 
   test('an abstract collection', () =>
-    expect(call('collection<integer>', ['Tuple', 1, 2])).toBe(
+    expect(call('collection<integer>', ['List', 1, 2])).toBe(
       'list<tuple<number, number>> | tuple'
     ));
 

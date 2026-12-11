@@ -2687,7 +2687,12 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         throw new Error(
           `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` does not have a result type`
         );
-      if (!isSubtype(resultType, COLLECTION_SHAPE_TYPE))
+      // A tuple is a value, not a collection, but its handlers read its
+      // components (`docs/plans/2026-11-29-tuple-as-value.md`).
+      if (
+        !isSubtype(resultType, COLLECTION_SHAPE_TYPE) &&
+        !isSubtype(resultType, 'tuple')
+      )
         throw new Error(
           `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` is not a collection type`
         );
@@ -2706,7 +2711,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // The honest rule is per ARM: an `at` handler is an error only when NO
       // arm could return an indexed collection. Mixed indexed/non-indexed arms
       // with one conditional handler are legal and produce no warning.
-      if (this.collection.at && !couldReturnIndexedCollection(declaredType))
+      if (
+        this.collection.at &&
+        !couldReturnIndexedCollection(declaredType) &&
+        !isSubtype(resultType, 'tuple')
+      )
         throw new Error(
           `Operator Definition \`${this.name}\`: an \`at\` handler is defined, but no arm of the signature \`${this.signature}\` can return an indexed collection`
         );

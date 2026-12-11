@@ -45,12 +45,14 @@ describe('a lazy Filter emits the values of its source elements', () => {
     expect(ce.box(['Element', 5, filtered]).evaluate().json).toBe('True');
   });
 
-  test('a view over a literal, a set and a tuple', () => {
+  test('a view over a literal and a set', () => {
+    // A tuple is not a collection, and `Filter` refuses it
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     for (const source of [
       ['Reverse', ['List', 'x']],
       ['Take', ['List', 'x', 'x'], 1],
       ['Set', 'x'],
-      ['Tuple', 'x', 1],
+      ['ListFrom', ['Tuple', 'x', 1]],
     ]) {
       const filtered = ['Filter', source, positive];
       expect(ce.box(['Element', 5, filtered]).evaluate().json).toBe('True');

@@ -2,7 +2,7 @@ import type { NamedElement, TupleType, Type } from '../../common/type/types.js';
 import { isInternedType, keepOwnIdentity } from '../../common/type/intern.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { reduceType } from '../../common/type/reduce.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { isSubtype, widen } from '../../common/type/subtype.js';
 import {
   collectionElementType,
   narrow,
@@ -10,7 +10,8 @@ import {
 } from '../../common/type/utils.js';
 
 /**
- * True when `t` is `dictionary<any> | indexed_collection<any>`: the type that
+ * True when `t` is `dictionary<any> | indexed_collection<any>`, with or
+ * without a bare `tuple` arm: the type that
  * the validation of `At` writes on an undeclared base before a read gives an
  * element type (`c[5] > 0` alone). Its `any` means "no element type yet"
  * (`parameterIndexReadType()` in `library/collections.ts`), so it holds no
@@ -18,11 +19,14 @@ import {
  */
 export function isUnreadIndexShape(t: Readonly<Type>): boolean {
   const r = resolveTypeAlias(t as Type);
-  if (typeof r !== 'object' || r.kind !== 'union' || r.types.length !== 2)
-    return false;
+  if (typeof r !== 'object' || r.kind !== 'union') return false;
+  // The validation of `At` also admits a bare `tuple` (a tuple is not a
+  // collection, but `At` reads its components): the arm says nothing more.
+  const types = r.types.filter((m) => m !== 'tuple');
+  if (types.length !== 2 || r.types.length - types.length > 1) return false;
   let dictionary = false;
   let indexed = false;
-  for (const m of r.types) {
+  for (const m of types) {
     if (typeof m !== 'object') return false;
     if (m.kind === 'dictionary' && m.values === 'any') dictionary = true;
     else if (m.kind === 'indexed_collection' && m.elements === 'any')
@@ -346,7 +350,19 @@ export function indexReadTupleAtCollectionSlot(
       if (isSubtype(filled, a)) {
         filledTuples.push(filled);
         results.push(filled);
-      } else results.push(a);
+        continue;
+      }
+      // A tuple is not a collection, so the parameter takes the required
+      // arm, with the element type that the reads gave
+      // (`docs/plans/2026-11-29-tuple-as-value.md`).
+      const read = elements
+        .filter((_, i) => tuple.elements[i].type !== 'unknown')
+        .map((e) => e.type);
+      const withReads =
+        read.length === 0
+          ? a
+          : narrow(a, { kind: 'indexed_collection', elements: widen(...read) });
+      results.push(withReads === 'never' ? a : withReads);
     }
   }
   if (results.length === 0) return undefined;

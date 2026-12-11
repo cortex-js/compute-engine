@@ -184,12 +184,21 @@ describe('a write that does not give a list is an error, and the variable keeps 
       'let s: any = "abc"\ns[1] = "z"\ns',
       ['List', "'z'", ['CharacterFrom', "'b'"], ['CharacterFrom', "'c'"]],
     ],
-    ['a tuple', 'let t: any = (1, 2)\nt[1] = 5\nt', ['List', 5, 2]],
-    ['a tuple inside the list', 'let m: any = [(1, 2)]\nm[1, 1] = 9\nm', ['List', ['List', 9, 2]]],
   ])('%s gives the list that replaceAt gives', (_name, source, list) => {
     const { value, diagnostics } = run(source);
     expect(diagnostics).toEqual([]);
     expect(value.json).toEqual(list);
+  });
+
+  // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // item 7): `replaceAt` refuses it, and the variable keeps its value.
+  test.each([
+    ['a tuple', 'let t: any = (1, 2)\nt[1] = 5\nt', ['Tuple', 1, 2]],
+    ['a tuple inside the list', 'let m: any = [(1, 2)]\nm[1, 1] = 9\nm', ['List', ['Tuple', 1, 2]]],
+  ])('%s is refused, as replaceAt refuses it', (_name, source, kept) => {
+    const { value, diagnostics } = run(source);
+    expect(diagnostics.map((d) => d.message[3])).toEqual(['incompatible-type']);
+    expect(value.json).toEqual(kept);
   });
 
   test('an implicit string contract refuses a replacement list', () => {

@@ -296,7 +296,7 @@ describe('OPACITY (D3) — a nominal value does not pierce', () => {
   test('`First` rejects', () => {
     const ce = engine();
     expect(ce.box(['First', ['point', 1, 2]]).toString()).toBe(
-      'First(Error(ErrorCode("incompatible-type", "indexed_collection", "point"), point(1, 2)))'
+      'First(Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "point"), point(1, 2)))'
     );
   });
 

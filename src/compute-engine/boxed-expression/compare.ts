@@ -46,6 +46,10 @@ import {
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
 import {
+  isTupleOrTupleUnionShapedType,
+  tupleComponents,
+} from '../collection-utils.js';
+import {
   sampledDifference,
   stochasticEqual,
   stochasticEqualInDomain,
@@ -1274,10 +1278,37 @@ function eqImpl(
     // `isSame()` compares operator names, not definitions, so the two trees
     // can name one function that only one of them knows to draw. A NaN leaf
     // decides first, since `NaN` is unequal to every value, a draw included.
+    const tupleA = tupleComponents(a);
+    const tupleB = tupleComponents(b);
     if (a.isSame(b)) {
-      if (a.isCollection && b.isCollection && containsNaNLeaf(a)) return false;
+      if (
+        ((a.isCollection && b.isCollection) || tupleA !== undefined) &&
+        containsNaNLeaf(a)
+      )
+        return false;
       if (!isMergeable(a) || !isMergeable(b)) return undefined;
       return true;
+    }
+
+    // Two tuples compare by their components. A tuple is not a collection,
+    // and it never equals one (`Equal([1,2], (1,2))` is `False`).
+    // A collection never equals a value whose type admits only tuples.
+    if (
+      (a.isCollection && isTupleOrTupleUnionShapedType(b.type.type)) ||
+      (b.isCollection && isTupleOrTupleUnionShapedType(a.type.type))
+    )
+      return false;
+    if (tupleA !== undefined || tupleB !== undefined) {
+      if (tupleA === undefined || tupleB === undefined) {
+        if (a.isCollection || b.isCollection) return false;
+      } else {
+        if (tupleA.length !== tupleB.length) return false;
+        for (let i = 0; i < tupleA.length; i++) {
+          const cmp = eqImpl(tupleA[i], tupleB[i], prover, withinTolerance);
+          if (cmp !== true) return cmp;
+        }
+        return true;
+      }
     }
 
     // Two collections compare by their elements. Lazy pipelines (`Map(…)`,

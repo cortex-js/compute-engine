@@ -272,9 +272,13 @@ describe("Joined lists", () => {
     });
 
     test('a join with a set or a string operand declines', () => {
+      // A point is one element of the join
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D9), so a join
+      // of a point and a set literal folds into a list literal: the set is
+      // the value of `SetFrom` here.
       const withSet = d([
         'D',
-        ['ListJoin', a, ['Set', 'u', ['Add', 'u', 1]]],
+        ['ListJoin', a, ['SetFrom', ['List', 'u', ['Add', 'u', 1]]]],
         'u',
       ]) as unknown[];
       expect(withSet[0]).toBe('D');

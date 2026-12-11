@@ -474,7 +474,11 @@ describe('an element read over a base that declares any elements', () => {
     const ce = declared();
     // Boxing declares nothing: `ce.infer()` commits the type of the use
     ce.infer([ce.box(['First', 'P'])]);
-    expect(ce.symbol('P').type.toString()).toBe('indexed_collection<any>');
+    // `First` also reads a component of a tuple
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
+    expect(ce.symbol('P').type.toString()).toBe(
+      'indexed_collection<any> | tuple'
+    );
     expect(typeOf(ce, ['At', ['Rest', 'P'], 1])).toBe('unknown');
     expect(typeOf(ce, ['Add', ['At', ['Rest', 'P'], 1], 1])).toBe(
       'list<list<any> | number | tuple> | number | tuple'

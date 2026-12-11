@@ -16,6 +16,8 @@ import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 
 /** The interpreter's value: a collection is an array. */
 function read(e: Expression): unknown {
+  // A tuple is not a collection: its components are its operands.
+  if (e.operator === 'Tuple') return e.ops!.map(read);
   if (e.isCollection) return [...e.each()].map(read);
   return e.N().re;
 }

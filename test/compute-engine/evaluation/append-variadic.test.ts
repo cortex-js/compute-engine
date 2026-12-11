@@ -146,13 +146,13 @@ describe('Append: appended values stay atomic', () => {
   });
 });
 
-describe('Append: a tuple SOURCE is still enumerated', () => {
-  // Round-2 CRITICAL of the design doc: `Append` ENUMERATES a tuple source
-  // (`Append((1,2),3)` has 3 elements) while `Join` holds a tuple operand
-  // ATOMIC (`Join((1,2),[3])` has 2). The same-head flatten must not change
-  // this — which is exactly why the cross-head rewrites were dropped.
-  test('Append((1,2), 3) has 3 elements', () =>
-    expect(elements(['Append', ['Tuple', 1, 2], 3])).toEqual(['1', '2', '3']));
+describe('Append: a tuple SOURCE is refused', () => {
+  // Round-2 CRITICAL of the design doc: `Append` ENUMERATED a tuple source
+  // (`Append((1,2),3)` had 3 elements) while `Join` holds a tuple operand
+  // ATOMIC (`Join((1,2),[3])` has 2). A tuple is not a collection now, and
+  // `Append` refuses it (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+  test('Append((1,2), 3) is refused', () =>
+    expect(ce.box(['Append', ['Tuple', 1, 2], 3]).isValid).toBe(false));
 
   test('Join((1,2), [3]) still has 2 elements', () =>
     expect(elements(['Join', ['Tuple', 1, 2], ['List', 3]])).toEqual([
@@ -160,19 +160,10 @@ describe('Append: a tuple SOURCE is still enumerated', () => {
       '3',
     ]));
 
-  test('the flattened Append((1,2), 3, 4) enumerates to 1, 2, 3, 4', () => {
-    const e = ce.box(['Append', ['Append', ['Tuple', 1, 2], 3], 4]);
-    expect(e.nops).toBe(3);
-    expect(e.count).toBe(4);
-    expect(elements(e)).toEqual(['1', '2', '3', '4']);
-  });
-
-  test('and agrees with the nested form element-for-element', () =>
+  test('the nested Append((1,2), 3, 4) is refused', () =>
     expect(
-      profile(ce.box(['Append', ['Append', ['Tuple', 1, 2], 3], 4]))
-    ).toEqual(
-      profile(structural(['Append', ['Append', ['Tuple', 1, 2], 3], 4]))
-    ));
+      ce.box(['Append', ['Append', ['Tuple', 1, 2], 3], 4]).isValid
+    ).toBe(false));
 });
 
 describe('Append/Join: same-head flatten', () => {
@@ -502,10 +493,6 @@ describe('Append: the result type folds the appended values in', () => {
         ['Append', ['Append', ['Range', 1, 2], 3], { str: 'x' }],
         ['Append', ['Range', 1, 2], 3, { str: 'x' }],
       ],
-      [
-        ['Append', ['Append', ['Tuple', 1, 2], 3], 4],
-        ['Append', ['Tuple', 1, 2], 3, 4],
-      ],
     ];
     for (const [nested, flat] of pairs)
       expect(ce.box(flat).type.toString()).toBe(
@@ -556,8 +543,9 @@ describe('Append: a source whose type does not fix its kind', () => {
   // `any`, because its elements can be anything, absent values included. A
   // source typed `unknown` (an unresolved call) gives the placeholder
   // element type, which the appended values refine. A source that is known
-  // to be a list, a tuple or an indexed collection keeps the result typed
-  // `list`.
+  // to be a list or an indexed collection keeps the result typed `list`. A
+  // tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // item 7), and is refused.
   const fresh = new ComputeEngine();
   fresh.declare('u', 'unknown');
   fresh.declare('a', 'any');
@@ -596,7 +584,7 @@ describe('Append: a source whose type does not fix its kind', () => {
     ],
     ['indexed_collection<integer>', ['Append', 'ic', 1], 'list<integer>'],
     ['list<integer>', ['Append', 'l', 1], 'list<integer>'],
-    ['tuple<integer, integer>', ['Append', 't', 1], 'list<integer>'],
+    ['tuple<integer, integer>', ['Append', 't', 1], 'error'],
     ['set<integer>', ['Append', 's', 1], 'set'],
   ] as [string, Expression, string][])('%s', (_label, expr, expected) =>
     expect(typeOf(expr)).toBe(expected)
@@ -652,36 +640,24 @@ describe('Append: a source whose type does not fix its kind', () => {
   });
 });
 
-describe('Append: a tuple SOURCE contributes its ELEMENT type', () => {
-  // `joinResultType` holds a tuple operand ATOMIC, but `Append` ENUMERATES its
-  // source, so delegating the source contribution to it typed
-  // `Append((1,2), 3)` as `list<integer | tuple<…>>` — a tuple in the
-  // element type that no element ever has.
-  test('Append((1,2), 3) has no tuple in its element type', () => {
-    const t = ce.box(['Append', ['Tuple', 1, 2], 3]).type.toString();
-    expect(t).not.toMatch(/tuple/);
-    expect(t).toBe('list<integer>');
+describe('Append: a tuple is an element, not a source', () => {
+  // A tuple source is refused (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // item 7). Before, `Append` enumerated it, and its element type was the
+  // element type of the tuple.
+  test('Append((1,2), 3) is refused', () => {
+    expect(ce.box(['Append', ['Tuple', 1, 2], 3]).type.toString()).toBe(
+      'error'
+    );
+    expect(ce.box(['Append', ['Tuple', 1, 2], 3, 4]).type.toString()).toBe(
+      'error'
+    );
   });
-
-  test('a 3-ary tuple source too', () =>
-    expect(ce.box(['Append', ['Tuple', 1, 2], 3, 4]).type.toString()).toBe(
-      'list<integer>'
-    ));
-
-  test('the flattened form agrees with the nested form', () =>
-    expect(ce.box(['Append', ['Tuple', 1, 2], 3, 4]).type.toString()).toBe(
-      structural(['Append', ['Append', ['Tuple', 1, 2], 3], 4]).type.toString()
-    ));
 
   test('a TRAILING tuple is still an atomic element', () => {
     const e = ce.box(['Append', ['List', ['Tuple', 1, 2]], ['Tuple', 3, 4]]);
     expect(e.type.toString()).toBe('list<tuple<integer, integer>^2>');
   });
 
-  test('a heterogeneous tuple source widens to the union of its members', () =>
-    expect(
-      ce.box(['Append', ['Tuple', 1, { str: 'x' }], 2]).type.toString()
-    ).toBe('list<integer | string>'));
 });
 
 describe('Append: the 1-ary identity form (non-strict)', () => {

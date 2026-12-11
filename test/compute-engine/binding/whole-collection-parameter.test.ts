@@ -301,7 +301,9 @@ describe('Whole-collection parameter: box route', () => {
     // type the
     // body's uses infer for the parameter: a point, a complex number and a
     // string reach the body, and the call gives what `Mean` gives on that
-    // argument. `Mean` refuses the string by its signature (ROADMAP CE-13).
+    // argument. `Mean` refuses the string by its signature (ROADMAP CE-13),
+    // and the point because a tuple is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D2).
     const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', ['Mean', 'xs'], 'xs']));
     const point: MathJsonExpression = ['Tuple', 1, 2];
@@ -314,7 +316,7 @@ describe('Whole-collection parameter: box route', () => {
       results.push(viaFunction);
     }
     expect(results).toEqual([
-      '3/2',
+      'Error(ErrorCode("incompatible-type", "collection<number> | collection<tuple> | distribution | number", "tuple<integer, integer>"), (1, 2))',
       '(1 + 2i)',
       'Error(ErrorCode("incompatible-type", "collection<number> | collection<tuple> | distribution | number", "string"), "ab")',
     ]);
@@ -417,9 +419,10 @@ describe('Element-wise uses still broadcast', () => {
     expect(
       epsilValue(ce, 'function a(xs, i) { xs[i] }\na([10, 20, 30], [1, 3])')
     ).toBe('[10,30]');
-    // The index parameter keeps its `unknown` slot.
+    // The index parameter keeps its `unknown` slot. An index read accepts a
+    // tuple (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
     expect(ce.symbol('a').type.toString()).toBe(
-      '(xs: dictionary<any> | indexed_collection<any>, i: unknown) -> unknown'
+      '(xs: dictionary<any> | indexed_collection<any> | tuple, i: unknown) -> unknown'
     );
     const ce2 = new ComputeEngine();
     expect(

@@ -250,8 +250,6 @@ describe('the tuple-consumption rule', () => {
     check(['Sin', ['Tuple', 'x', 1]], points);
     check(['At', ['Tuple', 'x', 7], 2], points);
     check(['Length', ['Tuple', 'x', 7]], points);
-    check(['Sum', ['Tuple', 'x', 7]], points);
-    check(['Max', ['Tuple', 'x', 7], 3], points);
     check(
       ['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['Tuple', 1, 'x']],
       points
@@ -282,9 +280,15 @@ describe('the tuple-consumption rule', () => {
     expect(declined(['Length', ['Tuple', 'x', 'True']])).toMatch(
       /a scalar where a list is required/
     );
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7): `Sum`, `Max` and
+    // the domain of a comprehension refuse it.
     expect(
       declined(['Comprehension', 'k', ['Element', 'k', ['Tuple', 'x', 1]]])
-    ).toMatch(/a tuple where a list is read/);
+    ).toMatch(/static type error/);
+    expect(declined(['Sum', ['Tuple', 'x', 7]])).toMatch(/static type error/);
+    expect(declined(['Max', ['Tuple', 'x', 7], 3])).toMatch(
+      /a tuple where a list is read/
+    );
     // A tuple typed as a list reaches the check of a call.
     expect(
       declined(['sumsq', ['Typed', ['Tuple', 'x', 1], "'list<real>'"]])
@@ -301,7 +305,6 @@ describe('the tuple-consumption rule', () => {
     for (const json of [
       ['Add', ['Multiply', 2, 'Pt'], 'Qt'],
       ['At', 'Pt', 2],
-      ['Sum', 'Qt'],
       ['Sin', 'Pt'],
       ['Abs', 'Pt'],
     ])

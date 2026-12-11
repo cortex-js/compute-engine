@@ -60,7 +60,8 @@ describe('a coordinate that reduces the parameter', () => {
     [
       '(t, t[1])',
       ['[(1, 1),(2, 1),(3, 1)]', 'list<tuple<integer, integer>^3>'],
-      [ERR('dictionary | indexed_collection'), 'tuple<integer, error>'],
+      // `At` also reads a component of a tuple (`docs/plans/2026-11-29-tuple-as-value.md`, D6).
+      [ERR('dictionary | indexed_collection | tuple'), 'tuple<integer, error>'],
       't\\mapsto(t, t[1])',
       [
         [1, 1],

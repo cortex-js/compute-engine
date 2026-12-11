@@ -93,6 +93,7 @@ import {
   broadcastCellTypeOf,
   broadcastElementTypeOf,
   rangeElementsAsLists,
+  isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 
 /**
@@ -1705,6 +1706,8 @@ export function skipBroadcastForVectorOpsOnViews(
       (v) =>
         !v.textAtom &&
         (v.isCollection ||
+          v.tuple ||
+          (v.type !== 'never' && isTupleOrTupleUnionShapedType(v.type)) ||
           isPossiblyCollectionTypedView(v) ||
           matchesCollectionShape(v.type))
     ).length >= 2
@@ -2839,7 +2842,8 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
   const typeLevelWholeCompareSkip =
     def.broadcastExemptions.includes('whole-collection-compare') &&
     views.filter(
-      (v) => v.isCollection || isLinearAlgebraCollectionTypeOf(v.type)
+      (v) =>
+        v.isCollection || v.tuple || isLinearAlgebraCollectionTypeOf(v.type)
     ).length >= 2;
   if (typeLevelWholeCompareSkip) return undefined;
 
@@ -3743,17 +3747,39 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     input.armCellResult !== undefined &&
     views.some((v, i) => mappable(i) && isScalarUnionWithTupleArm(v.type))
   ) {
+    // A whole-value `missing` arm (`missing | tuple<number, number>`, a
+    // `Which` with no default) is not a cell: the operator gives `Missing`
+    // for it, so it is removed before the typing and added to the result.
+    let absent = false;
     const armwise = armwiseUnionBroadcastResultType(
-      views.map((v, i) =>
-        mappable(i) && isScalarUnionWithTupleArm(v.type) ? v.type : undefined
-      ),
+      views.map((v, i) => {
+        if (!mappable(i) || !isScalarUnionWithTupleArm(v.type))
+          return undefined;
+        const present = withoutMissingArm(v.type);
+        if (present === v.type) return v.type;
+        absent = true;
+        return present;
+      }),
       input.armCellResult,
       { componentwise: input.broadcastsOverTuples }
     );
-    if (armwise !== undefined) return armwise;
+    if (armwise !== undefined)
+      return absent && armwise !== 'error' && armwise !== 'never'
+        ? reduceType({ kind: 'union', types: [armwise, 'missing'] })
+        : armwise;
   }
 
   return undefined;
+}
+
+/** The union `t` without its `missing` arm, or `t` itself when it has no
+ * such arm. The arms are read through a transparent alias. */
+function withoutMissingArm(t: Type): Type {
+  const r = resolveTypeAlias(t);
+  if (typeof r !== 'object' || r.kind !== 'union') return t;
+  const arms = r.types.filter((x) => resolveTypeAlias(x) !== 'missing');
+  if (arms.length === r.types.length || arms.length === 0) return t;
+  return arms.length === 1 ? arms[0] : { kind: 'union', types: arms };
 }
 
 /** Whether a type has a tuple arm the arm-by-arm typing can shape: a

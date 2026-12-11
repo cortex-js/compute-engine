@@ -19,7 +19,6 @@ export const NUMERIC_TYPES: NumericPrimitiveType[] = [
 export const INDEXED_COLLECTION_TYPES: PrimitiveType[] = [
   'indexed_collection',
   'list',
-  'tuple',
   // An index span (see the `range` entry in `types.ts`). Since 2026-09-29 a
   // SUBTYPE of `list`: `range <: list<integer>` (the `list` entry of
   // `PRIMITIVE_SUBTYPES` in `subtype.ts` lists it, and its structural
@@ -258,6 +257,9 @@ export const VALUE_TYPES: PrimitiveType[] = [
   // `COLLECTION_TYPES` and is disjoint from `list`
   // (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 2).
   'array',
+  // `tuple` sits beside `object`: a value with a fixed number of components
+  // that `At` reads, but NOT a collection (`docs/plans/2026-11-29-tuple-as-value.md`).
+  'tuple',
   ...COLLECTION_TYPES,
   ...SCALAR_TYPES,
 ] as const as PrimitiveType[];

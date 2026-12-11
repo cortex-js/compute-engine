@@ -185,6 +185,8 @@ function read(e: Expression): Expected {
   if (isSymbol(e, 'PositiveInfinity')) return Infinity;
   if (isSymbol(e, 'NegativeInfinity')) return -Infinity;
   if (isFunction(e, 'List')) return e.ops.map(read);
+  // A point: a tuple is not a collection, its components are its operands.
+  if (isFunction(e, 'Tuple')) return e.ops.map(read);
   // A lazy list (`Map`, `Filter`, `Range`): its elements.
   if (isFunction(e) && e.isCollection && e.isFiniteCollection)
     return read(e.engine.function('ListFrom', [e]).evaluate().N());

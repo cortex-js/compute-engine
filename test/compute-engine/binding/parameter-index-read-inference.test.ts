@@ -154,7 +154,9 @@ describe('a free symbol keeps one element type for every element', () => {
 });
 
 // A free symbol passed to a bare parameter learns one element type only when
-// the parameter's tuple came from index reads. A tuple that a call in the
+// the parameter's tuple came from index reads, beside a bare `tuple`: an index
+// read accepts a tuple, which is not a collection
+// (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6). A tuple that a call in the
 // body requires is a contract, and the free symbol learns it. The type of the
 // free symbol is read on its occurrence in the call.
 describe('a free symbol at an inferred tuple slot', () => {
@@ -169,7 +171,7 @@ describe('a free symbol at an inferred tuple slot', () => {
 
   test('index reads only: one element type', () => {
     expect(slotOf(['Add', ['At', 'p', 1], ['At', 'p', 2]])).toBe(
-      'indexed_collection<number>'
+      'indexed_collection<number> | tuple'
     );
   });
 
@@ -189,13 +191,17 @@ describe('a free symbol at an inferred tuple slot', () => {
     ).toBe('tuple<number, number>');
   });
 
-  test('a call and a read at an index that is not a literal: the call decides', () => {
-    expect(slotOf(['Add', ['g', 'p'], ['At', 'p', 'j']])).toBe(
-      'tuple<number, number>'
-    );
-    expect(slotOf(['Block', ['Add', ['At', 'p', 'j'], 1], ['g', 'p']])).toBe(
-      'tuple<number, number>'
-    );
+  // Known limitation of CE-1983 (docs/plans/2026-11-29-tuple-as-value.md,
+  // section 6): a read at an index that is not a literal requires an
+  // indexed collection, which a tuple is not, so with the call the slot has
+  // no type that both uses accept.
+  test('a call and a read at an index that is not a literal: no common slot type', () => {
+    expect(slotOf(['Add', ['g', 'p'], ['At', 'p', 'j']])).toBe('unknown');
+    // The read first: the call then refuses the inferred collection, and the
+    // function is invalid.
+    expect(() =>
+      slotOf(['Block', ['Add', ['At', 'p', 'j'], 1], ['g', 'p']])
+    ).toThrow(/Invalid function/);
   });
 
   test('a parameter that forwards its argument keeps the origin of the slot', () => {
@@ -209,7 +215,7 @@ describe('a free symbol at an inferred tuple slot', () => {
     ce.assign('fk', ce.box(['Function', ['k', 'q'], 'q']));
     ce.assign('fh', ce.box(['Function', ['h', 'q'], 'q']));
     expect(ce.box(['fk', 'xs']).op1.type.toString()).toBe(
-      'indexed_collection<number>'
+      'indexed_collection<number> | tuple'
     );
     expect(ce.box(['fh', 'ys']).op1.type.toString()).toBe(
       'tuple<number, number>'
@@ -358,7 +364,7 @@ describe('an index-read tuple does not fix the length', () => {
       // slot that index reads made.
       ce.assign('h', fn);
       expect(ce.box(['h', 'zs']).op1.type.toString()).toBe(
-        'indexed_collection<number>'
+        'indexed_collection<number> | tuple'
       );
     }
   });
@@ -508,7 +514,9 @@ describe('the three routes that define a function agree on a free argument', () 
     const result = executeEpsil(ce, source, { parseLatex });
     expect(result.diagnostics).toEqual([]);
     const [ws, zs] = result.value!.ops!;
-    expect(ws.type.toString()).toBe('indexed_collection<number>');
+    expect(ws.type.toString()).toBe(
+      'indexed_collection<number> | tuple'
+    );
     expect(zs.type.toString()).toBe('tuple<number, number>');
   });
 
@@ -521,7 +529,7 @@ describe('the three routes that define a function agree on a free argument', () 
     );
     ce.assign('h', ce.box(['Function', ['g', 'p'], 'p']));
     expect(ce.box(['k', 'ws']).op1.type.toString()).toBe(
-      'indexed_collection<number>'
+      'indexed_collection<number> | tuple'
     );
     expect(ce.box(['h', 'zs']).op1.type.toString()).toBe(
       'tuple<number, number>'
@@ -609,8 +617,11 @@ describe('issue #448: a bare parameter read at literal indices', () => {
   test('the parameter is accepted by a collection operator (Drop)', () => {
     const ce = new ComputeEngine();
     const fn = ce.box(JOIN_DROP);
+    // A tuple is not a collection, so at the collection slot of `Drop` the
+    // parameter is the indexed collection that its reads require
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1 and D6).
     expect(fn.type.toString()).toBe(
-      '(p: tuple<number, number>) -> list<number>'
+      '(p: indexed_collection<number>) -> list<number>'
     );
     expect(
       ce.box(['Apply', JOIN_DROP, ['List', 0, 0, 7]]).evaluate().json

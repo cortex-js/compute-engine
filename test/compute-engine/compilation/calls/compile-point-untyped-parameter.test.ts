@@ -208,39 +208,31 @@ describe('A complex point at an untyped parameter', () => {
 });
 
 describe('A point at a parameter inferred as `collection<any> | value`', () => {
-  const DECLINED = new Set([
-    'gm(P)',
-    'Reduce(P, (a, v) ↦ a + gm(v), 0)',
-    'Reduce(P, gh, (0, 0))',
-    'Reduce(P, gacc, 0)',
-    'Map(gd, P)',
-    'Map(gm, LL)',
-    'g := p ↦ Max(p) + 1; g(q)',
-    'g := p ↦ Max(p) + 1; g(P[1])',
-  ]);
-  // Before the fix, `gm(P[1])`, `Map(gm, P)`, the block-local call and the
-  // `Reduce` gave `NaN` (each point went to `Math.max(p) + 1`).
+  // `Max` of a point is an `incompatible-type` error: a tuple is not a
+  // collection (`docs/plans/2026-11-29-tuple-as-value.md`, item 7). The
+  // interpreter has no value, and the compilation declines. A list of lists
+  // is bound whole: each row has a `Max`.
+  const N = NaN;
   const cases: [string, unknown, unknown][] = [
-    ['gm(P[1])', ['gm', ['At', 'P', 1]], 3],
-    ['gmn(P[1])', ['gmn', ['At', 'P', 1]], 2],
-    ['gm0(P[1])', ['gm0', ['At', 'P', 1]], 2],
-    ['gm2(P[1], 2)', ['gm2', ['At', 'P', 1], 2], 4],
-    ['gm(q)', ['gm', 'q'], 3],
-    ['gm((1, 2))', ['gm', ['Tuple', 1, 2]], 3],
-    ['gm(P)', ['gm', 'P'], 5],
-    ['Map(gm, P)', ['Map', 'gm', 'P'], [3, 5]],
-    ['Map((v) ↦ gm(v), P)', ['Map', ['Function', ['gm', 'v'], 'v'], 'P'], [3, 5]],
+    ['gm(P[1])', ['gm', ['At', 'P', 1]], N],
+    ['gmn(P[1])', ['gmn', ['At', 'P', 1]], N],
+    ['gm0(P[1])', ['gm0', ['At', 'P', 1]], N],
+    ['gm2(P[1], 2)', ['gm2', ['At', 'P', 1], 2], N],
+    ['gm(q)', ['gm', 'q'], N],
+    ['gm((1, 2))', ['gm', ['Tuple', 1, 2]], N],
+    ['gm(P)', ['gm', 'P'], N],
+    ['Map(gm, P)', ['Map', 'gm', 'P'], [N, N]],
+    ['Map((v) ↦ gm(v), P)', ['Map', ['Function', ['gm', 'v'], 'v'], 'P'], [N, N]],
     [
       'Reduce(P, (a, v) ↦ a + gm(v), 0)',
       ['Reduce', 'P', ['Function', ['Add', 'a', ['gm', 'v']], 'a', 'v'], 0],
-      8,
+      N,
     ],
-    ['Reduce(P, gh, (0, 0))', ['Reduce', 'P', 'gh', ['Tuple', 0, 0]], [6, 0]],
-    ['Reduce(P, gacc, 0)', ['Reduce', 'P', 'gacc', 0], 6],
-    ['Map(gd, P)', ['Map', 'gd', 'P'], [3, 5]],
-    ['Map(gm, P3)', ['Map', 'gm', 'P3'], [6, 5]],
-    ['gm(P3[1])', ['gm', ['At', 'P3', 1]], 6],
-    // A list of lists is bound whole: each row.
+    ['Reduce(P, gh, (0, 0))', ['Reduce', 'P', 'gh', ['Tuple', 0, 0]], N],
+    ['Reduce(P, gacc, 0)', ['Reduce', 'P', 'gacc', 0], N],
+    ['Map(gd, P)', ['Map', 'gd', 'P'], [N, N]],
+    ['Map(gm, P3)', ['Map', 'gm', 'P3'], [N, N]],
+    ['gm(P3[1])', ['gm', ['At', 'P3', 1]], N],
     ['Map(gm, LL)', ['Map', 'gm', 'LL'], [8, 10]],
     [
       'g := p ↦ Max(p) + 1; g(q)',
@@ -254,7 +246,7 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
         ],
         ['g', 'q'],
       ],
-      3,
+      N,
     ],
     [
       'g := p ↦ Max(p) + 1; g(P[1])',
@@ -268,21 +260,24 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
         ],
         ['g', ['At', 'P', 1]],
       ],
-      3,
+      N,
     ],
   ];
   for (const [label, json, value] of cases) {
     test(`${label}: the interpreter's value`, () =>
       expect(interpret(json)).toEqual(
         Array.isArray(value)
-          ? value.map((x) => expect.closeTo(x, 12))
-          : expect.closeTo(value as number, 12)
+          ? value.map((x) => (Number.isNaN(x) ? NaN : expect.closeTo(x, 12)))
+          : value
       ));
-    // The pipeline declines these calls: the interpreter's value is checked
-    // above.
-    if (DECLINED.has(label)) continue;
-    test(`${label} (complex)`, () => expectSameValue(json, 'complex'));
-    test(`${label} (strict)`, () => expectSameValue(json, 'strict'));
+    for (const mode of ['complex', 'strict'] as const)
+      if (Array.isArray(value) && !value.some(Number.isNaN))
+        test(`${label} (${mode})`, () => expectSameValue(json, mode));
+      else
+        test(`${label} (${mode}) declines`, () =>
+          expect(() =>
+            compile(ce.box(json as any), { fallback: false, mode })
+          ).toThrow());
   }
 
   const declines: [string, unknown, RegExp][] = [
@@ -335,7 +330,8 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
           z: lane.box(['Complex', 1, 2]),
         })
         .N();
-      expect([v.re, v.im]).toEqual([3, 2]);
+      // `Max` of a point is an error.
+      expect(v.re).toBeNaN();
     });
     test('strict declines', () =>
       expect(() =>
@@ -373,15 +369,12 @@ describe('A point at a parameter inferred as `collection<any> | value`', () => {
           mode: to === 'glsl' ? 'strict' : 'complex',
         })
       ).toThrow());
-  test('Map(gm, P) on interval-js is the point enclosure of each call', () => {
-    const r = compile(ce.box(['Map', 'gm', 'P']), {
-      to: 'interval-js',
-      fallback: false,
-    });
-    expect(r.run!(INPUTS as never)).toEqual([
-      { kind: 'interval', value: { lo: 3, hi: 3 } },
-      { kind: 'interval', value: { lo: 5, hi: 5 } },
-    ]);
-  });
+  test('Map(gm, P) on interval-js declines', () =>
+    expect(() =>
+      compile(ce.box(['Map', 'gm', 'P']), {
+        to: 'interval-js',
+        fallback: false,
+      })
+    ).toThrow(/a tuple where a list is read/));
 
 });

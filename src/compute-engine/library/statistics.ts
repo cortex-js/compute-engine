@@ -52,6 +52,7 @@ import {
   groundEnumerationOperand,
   typeCouldBeCollection,
   isWalkableFiniteCollection,
+  tupleComponents,
 } from '../collection-utils.js';
 import {
   enumerationDeclinedAfterWalk,
@@ -3174,11 +3175,14 @@ function extractPairs(
     const xs: Expression[] = [];
     const ys: Expression[] = [];
     for (const el of arg.each()) {
-      if (!isWalkableFiniteCollection(el)) {
+      // A pair is a tuple `(x, y)`, which is not a collection, or a
+      // two-element collection.
+      const components = tupleComponents(el);
+      if (components === undefined && !isWalkableFiniteCollection(el)) {
         walked?.push(el);
         return null;
       }
-      const pair = [...el.each()];
+      const pair = components !== undefined ? [...components] : [...el.each()];
       if (pair.length !== 2) {
         walked?.push(...pair);
         return null;

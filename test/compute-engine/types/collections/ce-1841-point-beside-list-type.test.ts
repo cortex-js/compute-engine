@@ -48,25 +48,9 @@ describe('CE-1841: a point beside a list under Multiply and Divide', () => {
     expect(ce.box(json as never).type.toString()).toBe(expected);
   });
 
-  test.each([
-    [['Multiply', 'u', ['List', 1, 2]]],
-    [['Multiply', ['List', 1, 2], 'u']],
-    [['Multiply', 'u', 2, ['List', 3, 4]]],
-    [['Divide', 'u', ['List', 1, 2]]],
-    [['Divide', 'u', 'v']],
-    [['Multiply', 'u', 'v']],
-    [['Multiply', 'u', M]],
-    [['Negate', ['Multiply', 'u', ['List', 3, 4]]]],
-  ])('the value of %j matches its type for a point', (json) => {
-    const ce = engine();
-    const q = ce.box(json as never);
-    ce.assign('u', ['Tuple', 1, 2]);
-    ce.assign('v', ['List', 3, 4]);
-    const value = q.N();
-    expect(value.operator).toBe('List');
-    expect(value.type.matches(q.type)).toBe(true);
-  });
-
+  // A tuple is no longer a value of `indexed_collection<number>`
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1), so `u` holds no
+  // point: the values below are those of a list.
   test.each([
     [['Multiply', 'u', ['List', 1, 2]]],
     [['Divide', 'u', ['List', 1, 2]]],

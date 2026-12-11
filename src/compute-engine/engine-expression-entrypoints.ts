@@ -14,6 +14,7 @@ import {
 } from './boxed-expression/boxed-number.js';
 import { isValueDef } from './boxed-expression/utils.js';
 import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
+import { markRestParameter } from './boxed-expression/function-literal.js';
 import { NumericValue } from './numeric-value/types.js';
 import { isRational } from './numerics/rationals.js';
 import { freeNameHomeScope } from './binding-unit.js';
@@ -207,6 +208,8 @@ export function createSymbolExpression(
           autoScope
         );
       engine._setShadowedParameterDef(name, pdef, existingTyped === undefined);
+      if (isValueDef(pdef) && engine._isRestParameterName(name))
+        markRestParameter(pdef.value);
       const typedParamSym = new BoxedSymbol(engine, name, {
         metadata,
         def: pdef,

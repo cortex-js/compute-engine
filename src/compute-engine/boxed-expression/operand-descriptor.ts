@@ -41,6 +41,7 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterType,
   isRestParameter,
+  isRestParameterDef,
   optionalParameterDefault,
 } from './function-literal.js';
 import { literalParameterDefault } from './parameter-defaults.js';
@@ -469,6 +470,7 @@ function structureOfExpression(
       if (hasInferredType(op)) node.inferred = true;
       if (def._blockLocal === true) node.local = true;
       else if (isAssignedParameter(def)) node.assignedParameter = true;
+      if (isRestParameterDef(def)) node.restParameter = true;
       if (isFreeSymbol(op)) node.free = true;
       else if (isScalarBinderVariable(op)) node.scalarBinder = true;
       const systemBinding =

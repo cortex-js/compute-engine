@@ -47,7 +47,6 @@ describe('CE-2154: a broadcast over a union of lists', () => {
     [['Sin', 'y'], 'y', ['List', 1, 2]],
     [['Power', 'a', 2], 'a', ['List', ['Tuple', 1, 2]]],
     [['Add', 'a', 'a'], 'a', ['List', ['Tuple', 1, 2]]],
-    [['Sin', ['Multiply', 'u', ['List', 1, 2]]], 'u', ['Tuple', 1, 2]],
     [['Sin', ['Multiply', 'u', ['List', 1, 2]]], 'u', ['List', 3, 4]],
   ])('the value of %j matches its type for %s = %j', (json, name, value) => {
     const ce = engine();
@@ -59,12 +58,15 @@ describe('CE-2154: a broadcast over a union of lists', () => {
   });
 
   // A trigger that can hold a point under `Multiply` keeps the lists of
-  // points of any length that the product can give.
-  test('a union of lists times an indexed collection holds a product of a point', () => {
+  // points of any length that the product can give. A point is a value of
+  // `tuple`, not of `indexed_collection<number>`: a tuple is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+  test('a union of lists times a tuple holds a product of a point', () => {
     const ce = engine();
-    const expr = ce.box(['Multiply', 'a', 'u']);
+    ce.declare('t', 'tuple');
+    const expr = ce.box(['Multiply', 'a', 't']);
     ce.assign('a', ['List', 1, 2]);
-    ce.assign('u', ['Tuple', 1, 2, 3]);
+    ce.assign('t', ['Tuple', 1, 2, 3]);
     const result = expr.N();
     expect(result.operator).toBe('List');
     expect(result.type.matches(expr.type)).toBe(true);
@@ -72,14 +74,17 @@ describe('CE-2154: a broadcast over a union of lists', () => {
 
   test.each([
     // A number or a list of numbers and points, times a point.
-    [['Multiply', 's', 'u'], { s: 5, u: ['Tuple', 1, 2] }],
+    [['Multiply', 's', 't'], { s: 5, t: ['Tuple', 1, 2] }],
     // A union with a list of points of length 2, scaled by a number.
     [['Multiply', 'p', 2], { p: ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]] }],
-    [['Divide', 'p', 2], { p: ['Tuple', 1, 2] }],
-    [['Multiply', 'p', ['List', 1, 2]], { p: ['Tuple', 1, 2] }],
+    // `p` holds no point: a tuple is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
+    [['Divide', 'p', 2], { p: ['List', 1, 2] }],
+    [['Multiply', 'p', ['List', 1, 2]], { p: ['List', 1, 2] }],
   ])('the value of %j matches its type for %j', (json, values) => {
     const ce = engine();
     ce.declare('s', 'number | list<number | tuple<number, number>>');
+    ce.declare('t', 'tuple<number, number>');
     ce.declare('p', 'indexed_collection<number> | list<tuple^2>');
     const expr = ce.box(json as never);
     for (const [name, value] of Object.entries(values))

@@ -108,7 +108,9 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     ce.declare('y', OPEN_NUMBER);
     const point = ce.box(['S', 1, ['Tuple', 2, 3]]);
     expect(point.type.toString()).toBe('number');
-    expect(point.evaluate().toString()).toBe('3');
+    // `Max` refuses a tuple, which is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D2).
+    expect(point.evaluate().toString()).toMatch(/incompatible-type/);
     // Over the open form, the call has the open form.
     expect(ce.box(['S', 1, 'y']).type.toString()).toBe(OPEN_NUMBER);
     // Unchanged: a call over an operand of type `unknown` (CE-502).

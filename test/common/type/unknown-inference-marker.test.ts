@@ -60,7 +60,12 @@ describe('D1: the subtype relation reads unknown as unrestricted', () => {
     expect(new BoxedType('list<integer | missing>').matches('list<unknown>')).toBe(
       true
     );
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 1).
     expect(new BoxedType('tuple<unknown, missing>').matches('indexed_collection<unknown>')).toBe(
+      false
+    );
+    expect(new BoxedType('tuple<unknown, missing>').matches('tuple')).toBe(
       true
     );
     // The content contracts stay restrictive.

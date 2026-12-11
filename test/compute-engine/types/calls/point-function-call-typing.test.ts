@@ -260,7 +260,9 @@ describe('CE-1069: a list of points with different tuple types', () => {
   test('the literal list is a call per point', () => {
     const e = engineW().parse(LITERAL);
     expect(e.isValid).toBe(true);
-    expect(e.type.toString()).toBe(`list<${RESULT}>`);
+    // A point is not a collection, so the type keeps the length of the list
+    // (`docs/plans/2026-11-29-tuple-as-value.md`).
+    expect(e.type.toString()).toBe(`list<${RESULT}^2>`);
   });
 
   test('a call that returns such a list has no error member', () => {
@@ -336,7 +338,7 @@ describe('CE-1069: a list of points with different tuple types', () => {
     ce.declare('q', 'tuple<unknown, unknown, integer>');
     expect(ce.box(['W', 'q', 2]).evaluate().operator).toBe('Tuple');
     const e = ce.box(['W', ['List', 'q'], 2]);
-    expect(e.type.toString()).toBe(`list<${RESULT}>`);
+    expect(e.type.toString()).toBe(`list<${RESULT}^1>`);
     expect(e.evaluate().ops![0].operator).toBe('Tuple');
   });
 
@@ -552,15 +554,11 @@ describe('CE-1135: each component of a point is checked at a union parameter wit
         .evaluate()
         .toString()
     ).toBe('(1.5, 2)');
-    // An arm that accepts every collection accepts the point.
+    // A collection arm does not accept a point: a tuple is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 1).
     ce.declare('K', '(tuple<integer, integer> | collection) -> unknown');
     ce.parse('K(p) := p').evaluate();
-    expect(
-      ce
-        .box(['K', ['Tuple', 1.5, 2]])
-        .evaluate()
-        .toString()
-    ).toBe('(1.5, 2)');
+    expect(ce.box(['K', ['Tuple', 1.5, 2]]).isValid).toBe(false);
   });
 });
 

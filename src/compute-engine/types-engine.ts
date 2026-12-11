@@ -3049,6 +3049,12 @@ export interface IComputeEngine {
    * that its body assigns or binds again (`assignedNamesOf()`,
    * `type-test-narrowing.ts`). @internal */
   _noteAssignedNames(names: ReadonlySet<string>): void;
+  /** Record, on the frame of the function literal pushed last, the names of
+   * its rest parameters (`...rest`). @internal */
+  _noteRestParameters(names: ReadonlySet<string>): void;
+  /** Whether `name` is a rest parameter of an active function literal
+   * (`_noteRestParameters()`). @internal */
+  _isRestParameterName(name: string): boolean;
   /** Record, on the frame of the `Block` pushed last, its locals that a type
    * test can narrow (`narrowableLocals()`, `type-test-narrowing.ts`): a
    * function that computes them, called by the first type test of a local of

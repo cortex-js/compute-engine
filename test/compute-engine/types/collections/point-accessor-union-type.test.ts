@@ -72,15 +72,15 @@ describe('coordinate accessor over a point-or-point-list union', () => {
     expect(ce.box(['PointZ', 'P3']).type.toString()).toBe(
       'list<number> | number'
     );
-    // A 2-point arm has no z-coordinate, so the union cannot distribute a z:
-    // it falls back to the collapsed collection type and fails closed.
+    // A 2-point arm has no z-coordinate, so the union cannot distribute a z
+    // and fails closed. A tuple is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`), so the union does not
+    // collapse to a collection type, and the type is `unknown`.
     ce.declare(
       'Pmix',
       'list<tuple<number, number, number>> | tuple<number, number>'
     );
-    expect(ce.box(['PointZ', 'Pmix']).type.toString()).toBe(
-      'collection<number>'
-    );
+    expect(ce.box(['PointZ', 'Pmix']).type.toString()).toBe('unknown');
   });
 });
 

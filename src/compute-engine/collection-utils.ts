@@ -230,7 +230,11 @@ export function collectionTypeBesideAbsence(
   if (shape === undefined || shape === 'never') return undefined;
   if (isSubtype(shape, 'string')) return undefined;
   if (typeof shape !== 'string' && shape.kind === 'union') return undefined;
-  return isSubtype(shape, 'collection') ? shape : undefined;
+  // A tuple is not a collection, but it has a shape of the same kind: a
+  // fixed number of components (`docs/plans/2026-11-29-tuple-as-value.md`).
+  return isSubtype(shape, 'collection') || isSubtype(shape, 'tuple')
+    ? shape
+    : undefined;
 }
 
 /**
@@ -248,6 +252,11 @@ export function isAbsenceOnlyType(t: Readonly<Type>): boolean {
   });
 }
 
+const INDEXED_COLLECTION_OR_TUPLE_SHAPE: Type = {
+  kind: 'union',
+  types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+};
+
 /**
  * The static shape that the collection type `t` names: indexed when `t` is
  * an indexed collection type (a list, vector, matrix, tuple), the length it
@@ -256,7 +265,9 @@ export function isAbsenceOnlyType(t: Readonly<Type>): boolean {
  */
 export function staticShapeOfType(t: Readonly<Type>): StaticShape {
   return {
-    indexed: isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE),
+    // A tuple is not an indexed collection, but its components are read by
+    // position, as `StaticShape.indexed` documents.
+    indexed: isSubtype(t, INDEXED_COLLECTION_OR_TUPLE_SHAPE),
     count: typeElementCount(t),
     elementType: collectionElementType(t),
   };
@@ -1642,7 +1653,7 @@ export function isTupleBroadcastParticipant(x: Expression): boolean {
   // operator sees unevaluated) answers it without its type, which `isTuple`
   // reads. The type of an application in a function body is derived again
   // at each call of the function.
-  return isFiniteIndexedCollection(x) && isTuple(x);
+  return tupleComponents(x) !== undefined;
 }
 
 /**
@@ -4810,20 +4821,19 @@ function everyArmIsShaped(
  * Could a value of type `t` be a TUPLE? True for a tuple type (whatever its
  * slot types, so `tuple<integer, missing>` too), for a union with an arm
  * that could be one, and for a type whose values include tuples: a top type
- * (`unknown`, `any`, `value`, `expression`), the bare or composite
- * `collection` and `indexed_collection`, and `broadcastable<T>`. A
+ * (`unknown`, `any`, `value`, `expression`) and `broadcastable<T>`. A
  * reference to a type that is not declared yet is opaque, so it could be a
  * tuple as well. False for a type that excludes every tuple: a scalar,
- * `missing`, a list, a set, a string, a dictionary, a record, a function, and
- * a NOMINAL type. A value of a nominal type is tagged with its type name,
+ * `missing`, a collection (a tuple is a value, not a collection,
+ * `docs/plans/2026-11-29-tuple-as-value.md`), a list, a set, a string, a
+ * dictionary, a record, a function, and a NOMINAL type. A value of a nominal type is tagged with its type name,
  * even when the declaration is a tuple (`type point = tuple<x: number, y:
  * number>`), so it is never equal to the structural tuple with the same
  * components: `point(1, 2) = (1, 2)` is `False` (pinned in
  * `test/compute-engine/types/declarations/type-constructors.test.ts`).
  *
  * `couldMatch(t, 'tuple')` is not this test: it accepts `tuple<integer,
- * missing>` (the bare `tuple` admits every arity and slot type), but it
- * rejects `indexed_collection<integer>` although a tuple of integers is one.
+ * missing>` (the bare `tuple` admits every arity and slot type).
  *
  * The alias unfolds under the descent guard (`unfoldAliasOnDescent`): a
  * self-referential alias stops when it reaches itself again, and that arm
@@ -4854,10 +4864,11 @@ export function typeCouldBeTuple(t: Type, seen?: AliasDescent): boolean {
     case 'reference':
       return r.def === undefined;
     case 'tuple':
-    case 'collection':
-    case 'indexed_collection':
     case 'broadcastable':
       return true;
+    case 'collection':
+    case 'indexed_collection':
+      return false;
     default:
       return couldMatch(r, 'tuple');
   }
@@ -5133,6 +5144,27 @@ export function isTuple(expr: Expression): boolean {
     if (v !== undefined && !isSymbol(v)) return isTupleShapedType(v.type.type);
   }
   return false;
+}
+
+/**
+ * The components of a tuple value: the operands of a `Tuple` literal, or of
+ * the `Tuple` literal that a symbol holds as its value. `undefined` for any
+ * other expression, including a symbol declared with a tuple type and no
+ * value.
+ *
+ * A tuple is a value, not a collection
+ * (`docs/plans/2026-11-29-tuple-as-value.md`): `At`, the element-wise
+ * functions and `zip` read its components through this function.
+ */
+export function tupleComponents(
+  x: Expression
+): ReadonlyArray<Expression> | undefined {
+  if (isFunction(x, 'Tuple')) return x.ops;
+  if (isSymbol(x)) {
+    const v = x.value;
+    if (v !== undefined && isFunction(v, 'Tuple')) return v.ops;
+  }
+  return undefined;
 }
 
 /**
@@ -5774,6 +5806,12 @@ export function lazyBroadcastMapIfNeeded(
   let minKnown = Infinity;
   let hasBroadcast = false;
   let hasUnknownOrInfinite = false;
+  // Beside a list, a tuple is a value repeated in each cell, not a source of
+  // the `Map` (item 6 of `docs/plans/2026-11-29-tuple-as-value.md`).
+  const outer = isBroadcastOperand;
+  if (ops.some((x, k) => outer(x, k) && !isTupleBroadcastParticipant(x)))
+    isBroadcastOperand = (x, k) =>
+      outer(x, k) && !isTupleBroadcastParticipant(x);
   // A broadcast over tuples only stays eager at every size: a tuple is a
   // value of a fixed size, and the value of the broadcast is a tuple, which
   // the lazy `Map` (a list) is not.
@@ -6408,6 +6446,9 @@ export function repeat(
 export function zipParticipates(x: Expression): boolean {
   if (x.isFiniteCollection === true && !isWalkableFiniteCollection(x))
     return false;
+  // A tuple is not a collection, but `zip` reads its components
+  // (`tupleComponents()`), by position or whole beside a list.
+  if (tupleComponents(x) !== undefined) return true;
   return x.isCollection && !isTextAtom(x);
 }
 

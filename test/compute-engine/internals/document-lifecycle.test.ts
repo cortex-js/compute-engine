@@ -1438,9 +1438,9 @@ describe('the result of a recursive function with no stated result', () => {
       '(unknown) pure -> tuple<number, number>'
     );
     expect(call(revision, ['s', 3])).toBe('["Tuple",6,3]');
-    expect(typeOf(revision, 'C')).toBe(
-      '(unknown, unknown) pure -> tuple<number, number>'
-    );
+    // `(q, q)` with `q` unknown keeps unknown components: a tuple is not a
+    // collection, so the sum is not read componentwise as numbers (CE-1983).
+    expect(typeOf(revision, 'C')).toBe('(unknown, unknown) pure -> unknown');
     expect(call(revision, ['C', 2, 3])).toBe('["Tuple",6,6]');
     expect(typeOf(revision, 'z')).toBe('(unknown) pure -> number');
     expect(call(revision, ['z', 3])).toBe('["Complex",0,-1]');

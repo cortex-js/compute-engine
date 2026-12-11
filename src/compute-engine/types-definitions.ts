@@ -562,6 +562,10 @@ export type OperandStructure =
        * list: the handlers that ask whether an operand may hold a list read
        * it as they read `local`. */
       assignedParameter?: true;
+      /** Present (`true`) when the symbol is a rest parameter (`...rest`)
+       * of a function literal. Its value is a finite `List` of the trailing
+       * arguments: `Count` and `Length` of it are `integer`. */
+      restParameter?: true;
       /** Present (`true`) when the symbol is free: it has no value, it is
        * not a constant and not a pattern wildcard (a name
        * that starts with `_`), and a scope of the current context other
@@ -2980,10 +2984,10 @@ export type OperatorDefinitionFlags = {
    * symbol in the scope of the body, and `.value` is the argument that it
    * is bound to. These rules are a contract:
    *
-   * - A rest parameter (`...args`) is bound to a `Tuple` of the arguments
+   * - A rest parameter (`...args`) is bound to a `List` of the arguments
    *   as written, in order: `plot(histogram(rolls, 1), 5)` gives
-   *   `["Tuple", ["Histogram", "rolls", 1], 5]`, and a call with no
-   *   argument gives `["Tuple"]`. Another parameter is bound to its
+   *   `["List", ["Histogram", "rolls", 1], 5]`, and a call with no
+   *   argument gives `["List"]`. Another parameter is bound to its
    *   argument: `["Add", "a", 1]` for `f(a + 1)`.
    * - Each held argument keeps the scope of the caller: its `evaluate()`
    *   reads the caller's names, so the handler evaluates the items that it

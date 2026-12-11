@@ -274,8 +274,9 @@ describe('a function with a rest parameter that calls the host', () => {
     if (!js.ok) throw new Error(js.message);
     expect(js.result.run(2)).toBe(3);
     expectHostAgrees('(t: real) => second(t, circle((t, 0), 1))');
-    // The rest parameter given whole: the Tuple of the arguments, to
-    // which the interpreter binds it.
+    // The rest parameter given whole: the List of the arguments, to
+    // which the interpreter binds it (decision D7 of
+    // `docs/plans/2026-11-29-tuple-as-value.md`).
     expectHostAgrees('(t: real) => whole(t, circle((t, 0), 1))');
   });
 });

@@ -90,12 +90,12 @@ describe('CE-2259: the value of arithmetic on untyped parameters, carried', () =
     [
       'a local',
       local(UV, ['First', 's']),
-      'Error(ErrorCode("incompatible-type", "indexed_collection", "3"), 3)',
+      'Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "3"), 3)',
     ],
     [
       'If',
       ['First', ['If', ['Greater', 'w', 0], UV, ['Subtract', 'u', 'v']]],
-      'Error(ErrorCode("incompatible-type", "indexed_collection", "3"), 3)',
+      'Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "3"), 3)',
     ],
     [
       'Filter',
@@ -197,7 +197,7 @@ describe('CE-2259: Epsil', () => {
       'function f(u, v) { let s = u + v\n first(s) }\nf(1, 2)'
     );
     expect(r.value.toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "indexed_collection", "3"), 3)'
+      'Error(ErrorCode("incompatible-type", "indexed_collection | tuple", "3"), 3)'
     );
   });
 });

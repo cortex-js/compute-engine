@@ -7,6 +7,10 @@
  * point (`Divide`, `Multiply`, `Sin`, `Mod`) gives a point for a point, so
  * `list<…>` did not hold the value of `u/5` for `u := (1, 2)`.
  *
+ * A tuple is no longer a value of `indexed_collection<number>` (a tuple is
+ * not a collection, `docs/plans/2026-11-29-tuple-as-value.md`, item 1), so
+ * the tests below assign a list only.
+ *
  * A point divided by `NaN` is the point of `NaN` coordinates, as a point
  * multiplied by `NaN` is. Before, `(1, 2) / NaN` was the scalar `NaN`, so
  * `u / s` for `u := (1, 2)` and `s := NaN` gave a value that its type
@@ -54,14 +58,10 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
     [['Divide', 'u', 's']],
     [['Sin', 'u']],
     [['Mod', ['Divide', 'u', 5], 1]],
-  ])('the value of %j matches its type for a point and a list', (json) => {
+  ])('the value of %j matches its type for a list', (json) => {
     const ce = engine();
     ce.assign('s', 5);
     const q = ce.box(json as never);
-    ce.assign('u', ['Tuple', 1, 2]);
-    const point = q.N();
-    expect(point.operator).toBe('Tuple');
-    expect(point.type.matches(q.type)).toBe(true);
     ce.assign('u', ['List', 1, 2]);
     const list = q.N();
     expect(list.operator).toBe('List');
@@ -93,45 +93,6 @@ describe('CE-1840: a norm head over an indexed_collection<number> operand', () =
     expect(ce.box(json as never).type.toString()).toBe(expected);
   });
 
-  test.each([
-    [['Abs', 'u'], '2.236'],
-    [['Hypot', 'u', 3], '3.741'],
-    [['Hypot', 'u', 'u'], '3.162'],
-  ])('the norm of a point, %j, matches the type', (json, digits) => {
-    const ce = engine();
-    const q = ce.box(json as never);
-    ce.assign('u', ['Tuple', 1, 2]);
-    const v = q.N();
-    expect(v.re.toString().startsWith(digits)).toBe(true);
-    expect(v.type.matches(q.type)).toBe(true);
-  });
-
-  test.each([
-    ['indexed_collection<number>', ['Tuple', 'NaN', 1]],
-    ['indexed_collection<integer>', ['Tuple', 1, 2]],
-    ['indexed_collection<complex>', ['Tuple', 3, ['Complex', 0, 4]]],
-  ])('the norm of a point of a %s matches the type', (decl, point) => {
-    ce.declare('u', decl);
-    for (const json of [
-      ['Abs', 'u'],
-      ['Hypot', 'u', 3],
-    ]) {
-      const q = ce.box(json as never);
-      ce.assign('u', point as never);
-      const v = q.N();
-      expect(v.type.matches(q.type)).toBe(true);
-    }
-  });
-
-  test('a list leg beside a point gives a list that matches the type', () => {
-    const ce = engine();
-    const q = ce.box(['Hypot', 'u', ['List', 1, 2]]);
-    ce.assign('u', ['Tuple', 1, 2]);
-    const v = q.N();
-    expect(v.operator).toBe('List');
-    expect(v.type.matches(q.type)).toBe(true);
-  });
-
   test('a declared list keeps its list type', () => {
     ce.declare('v', 'list<real>');
     expect(ce.box(['Abs', 'v']).type.toString()).toBe('list<real<0..>>');
@@ -155,14 +116,10 @@ describe('CE-1583: a point divided by NaN', () => {
     ]);
   });
 
-  test('a divisor whose value is NaN gives a point for a point numerator', () => {
+  test('a divisor whose value is NaN gives a list for a list numerator', () => {
     const ce = engine();
     const q = ce.box(['Divide', 'u', 's']);
     ce.assign('s', NaN);
-    ce.assign('u', ['Tuple', 1, 2]);
-    const point = q.N();
-    expect(point.json).toEqual(['Tuple', 'NaN', 'NaN']);
-    expect(point.type.matches(q.type)).toBe(true);
     ce.assign('u', ['List', 1, 2]);
     const list = q.N();
     expect(list.json).toEqual(['List', 'NaN', 'NaN']);

@@ -22,6 +22,12 @@ import { ComputeEngine } from '../../../src/compute-engine';
  */
 
 describe('Map over a tuple yields an ordered list', () => {
+  // A tuple is a value, not a collection: `Map` refuses it with
+  // `incompatible-type`, and `ListFrom` is the explicit conversion
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7). The tests below
+  // keep the ruling above for the list that `ListFrom` gives.
+  const REFUSED = /incompatible-type/;
+
   test('type is list<R> whether the lambda is inline or an assigned symbol', () => {
     // Inline lambda: the result element type is derivable.
     const ce1 = new ComputeEngine();
@@ -29,7 +35,12 @@ describe('Map over a tuple yields an ordered list', () => {
       ce1.parse('x \\mapsto x + 10'),
       ce1.function('Tuple', [1, 2, 3]),
     ]);
-    expect(inline.evaluate().type.toString()).toBe('list<integer>');
+    expect(inline.isValid).toBe(false);
+    const listed = ce1.function('Map', [
+      ce1.parse('x \\mapsto x + 10'),
+      ce1.function('ListFrom', [ce1.function('Tuple', [1, 2, 3])]),
+    ]);
+    expect(listed.evaluate().type.toString()).toBe('vector<integer^3>');
 
     // Assigned-symbol lambda: a bare-symbol callback with a known signature
     // types the elements from that signature's result type. `ce.assign`
@@ -40,16 +51,22 @@ describe('Map over a tuple yields an ordered list', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('g', ce2.parse('x \\mapsto x + 10'));
     expect(
-      ce2.parse('\\mathrm{Map}(g, (1, 2, 3))').evaluate().type.toString()
-    ).toBe('list<number>');
+      ce2.parse('\\mathrm{Map}(g, (1, 2, 3))').evaluate().toString()
+    ).toMatch(REFUSED);
+    expect(
+      ce2
+        .box(['Map', 'g', ['ListFrom', ['Tuple', 1, 2, 3]]])
+        .evaluate()
+        .type.toString()
+    ).toBe('vector<3>');
   });
 
   test('value is an ordered list, whichever route builds it', () => {
     // Parse route (lazy, held operands).
     const ce1 = new ComputeEngine();
     ce1.assign('g', ce1.parse('x \\mapsto x + 10'));
-    expect(ce1.parse('\\mathrm{Map}(g, (1, 2, 3))').evaluate().toString()).toBe(
-      '[11,12,13]'
+    expect(ce1.parse('\\mathrm{Map}(g, (1, 2, 3))').evaluate().toString()).toMatch(
+      REFUSED
     );
 
     // Pre-boxed route (`ce.function` with bound operands).
@@ -57,7 +74,10 @@ describe('Map over a tuple yields an ordered list', () => {
     ce2.assign('g', ce2.parse('x \\mapsto x + 10'));
     expect(
       ce2
-        .function('Map', [ce2.symbol('g'), ce2.function('Tuple', [1, 2, 3])])
+        .function('Map', [
+          ce2.symbol('g'),
+          ce2.function('ListFrom', [ce2.function('Tuple', [1, 2, 3])]),
+        ])
         .evaluate()
         .toString()
     ).toBe('[11,12,13]');
@@ -68,48 +88,37 @@ describe('Map over a tuple yields an ordered list', () => {
     // A constant callback maps two distinct elements onto one value. A set
     // rebuild would collapse them to `Set(0)`; a list keeps both.
     const r = ce
-      .function('Map', [ce.parse('x \\mapsto 0'), ce.function('Tuple', [1, 2])])
+      .function('Map', [
+        ce.parse('x \\mapsto 0'),
+        ce.function('ListFrom', [ce.function('Tuple', [1, 2])]),
+      ])
       .evaluate();
     expect(r.toString()).toBe('[0,0]');
-    expect(r.type.toString()).toBe('list<number>');
+    expect(r.type.toString()).toBe('vector<2>');
   });
 
-  test('a predicate over a tuple is honestly typed, not the source element type', () => {
+  test('a predicate over a tuple is refused', () => {
     const ce = new ComputeEngine();
     ce.assign('p', ce.parse('x \\mapsto x > 0'));
     const r = ce.parse('\\mathrm{Map}(p, (1, 2, 3))').evaluate();
-    // The value is booleans. The callback `p` has the inferred signature
-    // `(unknown) -> boolean`, so the elements are typed from its result
-    // type: `list<boolean>`, never the source's
-    // `tuple<integer, integer, integer>`.
-    expect(r.toString()).toBe('["True","True","True"]');
-    expect(r.type.toString()).toBe('list<boolean>');
+    expect(r.toString()).toMatch(REFUSED);
   });
 
-  test('a bare `tuple`-typed source is demoted to a list too, both lambda forms', () => {
+  test('a bare `tuple`-typed source is refused too, both lambda forms', () => {
     // The bare `tuple` spelling (`ce.declare('t', 'tuple')`) reaches the type
     // handler as the primitive string `'tuple'`, not a structured tuple type.
-    // It must get the same list-out contract, or the result would depend on
-    // how the tuple was declared.
-
-    // Inline callback — the known-result path (through `mapResultType`).
+    // It gets the same refusal, or the result would depend on how the tuple
+    // was declared.
     const ce1 = new ComputeEngine();
     ce1.declare('t', 'tuple');
-    // A coordinate of a bare `tuple` is of any type, and binds whole to the
-    // untyped parameter `x` (P1 of the parameter-binding model): `x + 10` can
-    // be a number, a list or an error, so the element type is `any`.
     expect(
-      ce1.box(['Map', ['Function', ['Add', 'x', 10], 'x'], 't']).type.toString()
-    ).toBe('list<any>');
+      ce1.box(['Map', ['Function', ['Add', 'x', 10], 'x'], 't']).isValid
+    ).toBe(false);
 
-    // Assigned-symbol callback: its inferred signature `(unknown) -> number`
-    // describes a scalar element only. The element type is the one of the
-    // inline callback, and the bare `tuple` source is demoted to a `list` as
-    // well.
     const ce2 = new ComputeEngine();
     ce2.declare('t', 'tuple');
     ce2.assign('g', ce2.parse('x \\mapsto x + 10'));
-    expect(ce2.box(['Map', 'g', 't']).type.toString()).toBe('list<any>');
+    expect(ce2.box(['Map', 'g', 't']).isValid).toBe(false);
   });
 
   test('a list source is unchanged — still a vector/list, both lambda forms', () => {

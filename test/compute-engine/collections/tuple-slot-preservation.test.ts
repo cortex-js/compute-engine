@@ -98,12 +98,21 @@ describe('data tuples preserve positions', () => {
             return ce.number(99);
           },
         });
-        const source = ce.box(['Tuple', ['If', 'c', 'Nothing', 1], 2]);
+        // A tuple is not a collection: `ListFrom` converts it, and keeps
+        // its positions (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+        const source = ce.box([
+          'ListFrom',
+          ['Tuple', ['If', 'c', 'Nothing', 1], 2],
+        ]);
         const map = ce.function(
           'Map',
           mode === 'single'
             ? [ce.symbol('Seen'), source]
-            : [ce.symbol('Seen'), source, ce.tuple(4, 5)]
+            : [
+                ce.symbol('Seen'),
+                source,
+                ce.function('ListFrom', [ce.tuple(4, 5)]),
+              ]
         );
         ce.assign('c', ce.True);
         expect(map.count).toBe(2);
@@ -199,10 +208,12 @@ describe('data tuples preserve positions', () => {
 
   test('Map and Filter give the error of the callback for a Nothing tuple cell', () => {
     const ce = new ComputeEngine();
+    // A tuple is not a collection: `ListFrom` converts it, and keeps its
+    // positions (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
     const mapped = ce.box([
       'Map',
       ['Function', ['Multiply', 'x', 2], ['Typed', 'x', "'integer'"]],
-      ['Tuple', 1, 'Nothing', 3],
+      ['ListFrom', ['Tuple', 1, 'Nothing', 3]],
     ]);
     expect(mapped.isValid).toBe(true);
     const show = (x: any) => (x.operator === 'Error' ? 'Error' : x.re);
@@ -210,10 +221,14 @@ describe('data tuples preserve positions', () => {
     expectTypeBetween(mapped, { atMost: 'list<integer>' });
     const filtered = ce.box([
       'Filter',
-      ['Tuple', 1, 'Nothing', 3],
+      ['List', 1, 'Nothing', 3],
       ['Function', 'True', 'x'],
     ]);
     expect([...filtered.each()].map(show)).toEqual([1, 'Error', 3]);
+    expect(
+      ce.box(['Filter', ['Tuple', 1, 'Nothing', 3], ['Function', 'True', 'x']])
+        .isValid
+    ).toBe(false);
   });
 
   test('List and the TupleFrom conversion keep Nothing', () => {

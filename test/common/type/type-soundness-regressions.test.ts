@@ -30,9 +30,15 @@ describe('Tycho item 92 — a union is assignable only when EVERY arm is', () =>
   });
 
   it('a union matches a target that covers every arm', () => {
+    // A tuple is not a collection (`docs/plans/2026-11-29-tuple-as-value.md`,
+    // item 1): the tuple arm needs a `tuple` arm in the target.
     expect(
       new BoxedType('list<tuple<number,number,number>> | tuple<number,number,number>')
         .matches('collection')
+    ).toBe(false);
+    expect(
+      new BoxedType('list<tuple<number,number,number>> | tuple<number,number,number>')
+        .matches('collection | tuple')
     ).toBe(true);
     expect(
       new BoxedType('number | list<number>').matches('collection | number')

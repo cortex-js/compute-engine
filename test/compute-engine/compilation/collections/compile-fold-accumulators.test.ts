@@ -349,7 +349,9 @@ describe('what still declines', () => {
 
   // The interpreter's `Join` keeps a tuple as one element
   // (`Join(Tuple(1, 2), List(3))` is `[(1, 2), 3]`), so a tuple accumulator
-  // is not a list operand of `Join`.
+  // is not a list operand of `Join`. The accumulator has an inferred type, so
+  // the canonical form keeps it as an operand (decided at evaluation), and
+  // the compiler declines it.
   it('Join of a tuple accumulator', () => {
     const step: MathJsonExpression = [
       'Tuple',

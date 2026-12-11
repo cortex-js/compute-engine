@@ -195,12 +195,24 @@ const EPSIL_CASES: [string, string, string, string[]][] = [
   ],
   ['Sum', 'sum(xs)', '(xs: collection) -> number', [LIST, SET]],
   ['Contains', 'contains(xs, 2)', '(xs: collection<any>) -> boolean', [LIST, SET]],
-  ['First', 'first(xs)', '(xs: indexed_collection<any>) -> unknown', [LIST]],
-  ['Last', 'last(xs)', '(xs: indexed_collection<any>) -> unknown', [LIST]],
+  // A component read also accepts a tuple, which is not a collection
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D6).
+  [
+    'First',
+    'first(xs)',
+    '(xs: indexed_collection<any> | tuple) -> unknown',
+    [LIST],
+  ],
+  [
+    'Last',
+    'last(xs)',
+    '(xs: indexed_collection<any> | tuple) -> unknown',
+    [LIST],
+  ],
   [
     'At',
     'xs[2]',
-    '(xs: dictionary<any> | indexed_collection<any>) -> unknown',
+    '(xs: dictionary<any> | indexed_collection<any> | tuple) -> unknown',
     [LIST],
   ],
 ];
@@ -274,7 +286,7 @@ const BOX_CASES: [string, MathJsonExpression, string][] = [
   ['Sort', ['Sort', 'xs'], 'indexed_collection<any>'],
   ['Tally', ['Tally', 'xs'], 'collection<unknown>'],
   ['Contains', ['Contains', 'xs', 2], 'collection<any>'],
-  ['First', ['First', 'xs'], 'indexed_collection<any>'],
+  ['First', ['First', 'xs'], 'indexed_collection<any> | tuple'],
 ];
 
 function substitute(

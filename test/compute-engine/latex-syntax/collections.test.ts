@@ -516,3 +516,121 @@ describe('REDUCE SERIALIZATION', () => {
     expect(ce.box(['Reduce', ['List', 1, 2], 'Add']).latex).toContain('\\sum');
   });
 });
+
+// D12 of `docs/plans/2026-11-29-tuple-as-value.md`: a plain brace group with
+// commas is a `Tuple`, except as an operand of a set operator, where it is a
+// `Set`. Parentheses keep their reading there (an open interval).
+describe('A PLAIN BRACE GROUP IN A SET POSITION', () => {
+  test('alone, {3, 4} stays a tuple', () => {
+    expect(ce.parse('{3, 4}').json).toEqual(['Tuple', 3, 4]);
+  });
+
+  test('the rhs of \\in, \\notin and \\not\\subseteq is a set', () => {
+    expect(ce.parse('x \\in {3, 4, 5}').json).toEqual([
+      'Element',
+      'x',
+      ['Set', 3, 4, 5],
+    ]);
+    expect(ce.parse('x \\notin {3, 4}').json).toEqual([
+      'NotElement',
+      'x',
+      ['Set', 3, 4],
+    ]);
+    expect(ce.parse('{1, 2}\\not\\subseteq{1, 2, 3}').json).toEqual([
+      'Not',
+      ['SubsetEqual', ['Set', 1, 2], ['Set', 1, 2, 3]],
+    ]);
+  });
+
+  test('both operands of \\cup, \\setminus, \\subset and \\ni are sets', () => {
+    expect(ce.parse('{1, 2} \\cup {3, 4}').json).toEqual([
+      'Union',
+      ['Set', 1, 2],
+      ['Set', 3, 4],
+    ]);
+    expect(ce.parse('{1, 2} \\setminus \\{2\\}').json).toEqual([
+      'SetMinus',
+      ['Set', 1, 2],
+      ['Set', 2],
+    ]);
+    expect(ce.parse('{1, 2} \\subset {1, 2, 3}').json).toEqual([
+      'Subset',
+      ['Set', 1, 2],
+      ['Set', 1, 2, 3],
+    ]);
+    expect(ce.parse('{3, 4} \\ni x').json).toEqual([
+      'Element',
+      'x',
+      ['Set', 3, 4],
+    ]);
+  });
+
+  test('a union of intervals and a brace group round-trips', () => {
+    const e = ce.parse('[0, 1) \\cup {3, 4} \\cup (5, +\\infty)');
+    expect(e.json).toEqual([
+      'Union',
+      ['Interval', 0, ['Open', 1]],
+      ['Set', 3, 4],
+      ['Interval', ['Open', 5], ['Open', 'PositiveInfinity']],
+    ]);
+    expect(ce.parse(e.latex).isSame(e)).toBe(true);
+  });
+
+  test('a brace group of pairs is a set of tuples, not an interval', () => {
+    const pairs = ['Set', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    expect(ce.parse('x \\in {(1, 2), (3, 4)}').json).toEqual([
+      'Element',
+      'x',
+      pairs,
+    ]);
+    expect(ce.parse('{(1, 2), (3, 4)} \\cup A').json).toEqual([
+      'Union',
+      pairs,
+      'A',
+    ]);
+    expect(ce.parse('A \\not\\subseteq {(1, 2), (3, 4)}').json).toEqual([
+      'Not',
+      ['SubsetEqual', 'A', pairs],
+    ]);
+    // One pair in braces is a group around an open interval.
+    expect(ce.parse('x \\in {(1, 2)}').json).toEqual([
+      'Element',
+      'x',
+      ['Interval', ['Open', 1], ['Open', 2]],
+    ]);
+  });
+
+  test('the negated subset relations read a set too', () => {
+    expect(ce.parse('{3, 4} \\nsubseteq A').json).toEqual([
+      'NotSubsetNotEqual',
+      ['Set', 3, 4],
+      'A',
+    ]);
+    expect(ce.parse('A \\nsupset {3, 4}').json).toEqual([
+      'NotSuperset',
+      'A',
+      ['Set', 3, 4],
+    ]);
+    expect(ce.parse('{3, 4} \\not\\subset A').json).toEqual([
+      'NotSubset',
+      ['Set', 3, 4],
+      'A',
+    ]);
+    expect(ce.parse('{3, 4} \\not\\supset A').json).toEqual([
+      'NotSuperset',
+      ['Set', 3, 4],
+      'A',
+    ]);
+  });
+
+  test('parentheses keep the interval reading, and a tuple is refused', () => {
+    expect(ce.parse('(3, 4) \\cup [0, 1]').json).toEqual([
+      'Union',
+      ['Interval', ['Open', 3], ['Open', 4]],
+      ['Interval', 0, 1],
+    ]);
+    expect(ce.box(['Union', ['Tuple', 3, 4], ['Interval', 0, 1]]).isValid).toBe(
+      false
+    );
+  });
+});

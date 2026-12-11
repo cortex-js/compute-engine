@@ -107,6 +107,16 @@ const SIGNED_SET_SYMBOLS = new Set<string>([
   'NonPositiveNumbers',
 ]);
 
+/** Whether a symbol of the type `t` takes a subscript as an index: an
+ * indexed collection, or a tuple, which is not a collection but whose
+ * components `At` reads (`docs/plans/2026-11-29-tuple-as-value.md`,
+ * item 3). One union, so that a type that mixes both arms
+ * (`list<number> | tuple<number, number>`) is indexed too. */
+export function isIndexedBaseType(t: BoxedType | undefined): boolean {
+  if (t === undefined) return false;
+  return t.matches('indexed_collection<any> | tuple');
+}
+
 /** Is the operand of a `*` superscript a set: a number-set symbol, a
  * blackboard-bold letter, a number set with a subscript, or an operation on
  * sets, possibly in parentheses? */
@@ -3341,15 +3351,16 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       )
         rhs = parser.parseEnclosure();
       // If the LHS is a collection (symbol declared as indexed_collection,
-      // or a list literal), produce At() directly for indexing.
+      // or a list literal), produce At() directly for indexing. A tuple is
+      // not a collection, but `At` reads its components
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, item 3).
       const sym = symbol(lhs);
+      const baseType = sym
+        ? parser.resolveSymbol(sym, 'indexed-base')?.type
+        : undefined;
       if (
         rhs !== null &&
-        ((sym &&
-          parser
-            .resolveSymbol(sym, 'indexed-base')
-            ?.type.matches('indexed_collection<any>')) ||
-          operator(lhs) === 'List')
+        (isIndexedBaseType(baseType) || operator(lhs) === 'List')
       ) {
         // Unwrap Delimiter if present (e.g. from comma-separated subscripts)
         if (operator(rhs) === 'Delimiter') rhs = operand(rhs, 1) ?? 'Nothing';

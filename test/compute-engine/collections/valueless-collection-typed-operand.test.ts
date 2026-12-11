@@ -1253,7 +1253,7 @@ describe('a big op over a body that MIGHT be a collection stays inert', () => {
  * answer once it is assigned.
  */
 describe('a big op over a union with a non-broadcast enumerable branch', () => {
-  it('declines a tuple branch and sums the tuple once assigned', () => {
+  it('declines a tuple branch and refuses the tuple once assigned', () => {
     const ce = new ComputeEngine();
     ce.declare('u', 'number | tuple<number, number>');
     expect(ce.box(['Sum', 'u']).evaluate().operator).toBe('Sum');
@@ -1263,8 +1263,66 @@ describe('a big op over a union with a non-broadcast enumerable branch', () => {
       'number | tuple<number, number>'
     );
     ce.assign('u', ce.box(['Tuple', 1, 2]));
-    expect(ce.box(['Sum', 'u']).evaluate().toString()).toBe('3');
+    // `Sum` refuses a tuple, which is not a collection
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D2).
+    expect(ce.box(['Sum', 'u']).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
     expect(ce.box(['Multiply', 2, 'u']).evaluate().toString()).toBe('(2, 4)');
+  });
+
+  it('refuses the assigned tuple under evaluateAsync() too', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'number | tuple<number, number>');
+    ce.assign('u', ce.box(['Tuple', 1, 2]));
+    for (const operator of ['Sum', 'Product'])
+      expect(
+        (await ce.box([operator, 'u']).evaluateAsync()).toString()
+      ).toMatch(/incompatible-type/);
+  });
+
+  it('refuses an operand typed any whose value is a tuple', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'any');
+    ce.assign('L', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
+    for (const operator of ['Sum', 'Product']) {
+      const e = ce.box([operator, ['At', 'L', 1]]);
+      expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+      expect((await e.evaluateAsync()).toString()).toMatch(
+        /incompatible-type/
+      );
+    }
+  });
+
+  // The type of `p` is inferred from its value, so the refusal waits for the
+  // evaluation: the boxed call reduces the list assigned later.
+  it('refuses a tuple held by an inferred symbol only while it holds one', async () => {
+    for (const [operator, value] of [
+      ['Sum', '3'],
+      ['Product', '2'],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.assign('p', ce.box(['Tuple', 1, 2]));
+      const e = ce.box([operator, 'p']);
+      expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+      ce.assign('p', ce.box(['List', 1, 2]));
+      expect(e.evaluate().toString()).toBe(value);
+      expect((await e.evaluateAsync()).toString()).toBe(value);
+    }
+  });
+
+  // An extremum refuses a tuple at any depth, before a `NaN` absorbs it.
+  it('refuses a tuple element of a list in Max and Min', async () => {
+    const ce = new ComputeEngine();
+    for (const expr of [
+      ['Max', ['List', ['Tuple', 1, 2]]],
+      ['Max', ['List', 'NaN', ['Tuple', 1, 2]]],
+      ['Min', ['List', 3, ['List', ['Tuple', 1, 2]]]],
+    ]) {
+      const e = ce.box(expr as never);
+      expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+      expect((await e.evaluateAsync()).toString()).toMatch(/incompatible-type/);
+    }
   });
 
   it('declines a string branch, which enumerates as characters', () => {

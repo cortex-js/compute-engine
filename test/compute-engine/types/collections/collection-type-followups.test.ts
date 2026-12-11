@@ -408,29 +408,22 @@ describe('7. A DECLARED SOURCE THAT CAN BE ABSENT', () => {
 
 describe('8. MAP OVER AN ALIAS OF A TUPLE', () => {
   // `q: P`, with `P` an alias of a tuple type, was typed
-  // `collection<number>`: the alias was not read as its definition.
+  // `collection<number>`: the alias was not read as its definition. A tuple
+  // is not a collection now, and `Map` refuses it through the alias too
+  // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
   const engine = new ComputeEngine();
   engine.declareType('P', 'tuple<integer, integer>', { alias: true });
   engine.declare('q', 'P');
   engine.assign('q', engine.box(['Tuple', 1, 4]));
 
-  test.each([
-    [ADD_10, 'list<integer>', '[11,14]'],
-    ['Sqrt', 'list<complex>', '[1,2]'],
-  ] as [MathJsonExpression, string, string][])('%j', (fn, type, value) => {
-    expect(
-      expectTypeHoldsValue(engine, engine.box(['Map', fn, 'q']), type)
-    ).toBe(value);
+  test.each([[ADD_10], ['Sqrt']] as [MathJsonExpression][])('%j', (fn) => {
+    expect(engine.box(['Map', fn, 'q']).isValid).toBe(false);
   });
 
   test('the parse route', () => {
     expect(
-      expectTypeHoldsValue(
-        engine,
-        engine.parse('\\operatorname{Map}(x \\mapsto x + 10, q)'),
-        'list<integer>'
-      )
-    ).toBe('[11,14]');
+      engine.parse('\\operatorname{Map}(x \\mapsto x + 10, q)').isValid
+    ).toBe(false);
   });
 
   test('a self-referential alias does not unfold forever', () => {
@@ -511,7 +504,9 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
 
   test('a dictionary arm of a union', () => {
     const engine = ce;
-    engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
+    // A tuple is not a collection, so the other arm of the union is a list
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    engine.declare('v', 'list<integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const json of [
       ['Filter', 'v', SECOND_POSITIVE],
@@ -567,7 +562,9 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // The kind is read through the sources of the inner views: before, the
     // outer view was listed as a `Set` of entries.
     const engine = ce;
-    engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
+    // A tuple is not a collection, so the other arm of the union is a list
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    engine.declare('v', 'list<integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const expr of [
       engine.box([
@@ -612,7 +609,9 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // decision 2026-10-23: the reduction is accepted, although it drops the
     // `missing` element arm of the list).
     const engine = ce;
-    engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
+    // A tuple is not a collection, so the other arm of the union is a list
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    engine.declare('v', 'list<integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const expr of [
       engine.box(['Map', ['Function', 'x', 'x'], 'v']),

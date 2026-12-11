@@ -235,14 +235,43 @@ function emitIntervalAmbiguity(
 }
 
 /**
+ * Read a plain brace group with commas (`{3, 4}`, not `\{3, 4\}`) as a
+ * `Set` when it is the whole operand of a set operator or relation: elsewhere
+ * it is a `Tuple`, which a set operator refuses
+ * (`docs/plans/2026-11-29-tuple-as-value.md`, D12). `at` is the token index
+ * where the operand starts. A pair in parentheses keeps its reading. The
+ * brace reading comes before the interval reading: the probe for a bracket
+ * pair skips the brace, so `{(1, 2), (3, 4)}` would otherwise be an interval
+ * with tuple endpoints, while `{(1, 2)}` is an open interval.
+ */
+function parsedBraceSetOperand(
+  parser: Parser,
+  at: number,
+  expr: MathJsonExpression
+): MathJsonExpression {
+  if (operator(expr) !== 'Delimiter' || stringValue(operand(expr, 2)) !== ',')
+    return expr;
+  const isBrace = parser._readAt(at, () => {
+    parser.skipVisualSpace();
+    return parser.peek === '<{>';
+  });
+  if (!isBrace) return expr;
+  const body = operand(expr, 1)!;
+  return ['Set', ...(operator(body) === 'Sequence' ? operands(body) : [body])];
+}
+
+/**
  * The lhs counterpart of `atAmbiguousOpenDelimiter()`: re-read an
  * already-parsed left operand as an interval only if it was spelled with a
- * bracket or paren pair.
+ * bracket or paren pair, and as a set if it was spelled with a plain brace
+ * group (`parsedBraceSetOperand()`).
  */
 function parsedIntervalLhs(
   parser: Parser,
   lhs: MathJsonExpression
 ): MathJsonExpression {
+  const set = parsedBraceSetOperand(parser, parser.operandStartIndex, lhs);
+  if (set !== lhs) return set;
   if (!atAmbiguousOpenDelimiter(parser, parser.operandStartIndex)) return lhs;
   return parsedIntervalOperand(lhs)!;
 }
@@ -369,9 +398,10 @@ function serializeSetOperand(
  * Their bracket notations are not available there — a set position reads a
  * bracket pair `[a, b]` back as a closed `Interval` and a paren pair `(a, b)`
  * as an open one (see `parsedIntervalOperand()`), a different value class.
- * The `Tuple` case is how a LaTeX group with a comma reaches a set operator:
- * `[S] \in {2m-2, 2m-1}` (plain braces, not `\{ \}`) parses its rhs as a
- * `Tuple`. The pretty-JSON stage that runs before this serializer renames a
+ * A `Tuple` reaches a set position from MathJSON or from
+ * `\operatorname{Tuple}`: a plain brace group with a comma there
+ * (`[S] \in {2m-2, 2m-1}`) reads as a `Set` (`parsedBraceSetOperand()`).
+ * The pretty-JSON stage that runs before this serializer renames a
  * two-element `Tuple` to `Pair`, so the `Pair` head is accepted too and spelled
  * `Tuple`, the head both spellings parse back to. Lists and tuples of any
  * other length are unambiguous and keep their bracket notation, so this
@@ -479,7 +509,11 @@ function parseSetOperator(
         minPrec: sides === 'chain' ? prec + 1 : prec,
       })
     );
-    const rhs = ambiguousRhs ? parsedIntervalOperand(rawRhs)! : rawRhs!;
+    const braceRhs = parsedBraceSetOperand(parser, rhsStart, rawRhs!);
+    const rhs =
+      ambiguousRhs && braceRhs === rawRhs
+        ? parsedIntervalOperand(rawRhs)!
+        : braceRhs;
     if (ambiguousRhs && (name === 'Element' || name === 'NotElement'))
       emitIntervalAmbiguity(parser, openIndex, rawRhs);
     if (sides === 'chain') {
@@ -1736,6 +1770,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
+    parse: parseSetOperator('NotSubset', 240, 'both'),
+    serialize: serializeSetOperator('\\nsubset', 240, 'both'),
   },
   {
     name: 'NotSuperset',
@@ -1743,6 +1779,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
+    parse: parseSetOperator('NotSuperset', 240, 'both'),
+    serialize: serializeSetOperator('\\nsupset', 240, 'both'),
   },
   {
     name: 'NotSubsetNotEqual',
@@ -1750,6 +1788,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
+    parse: parseSetOperator('NotSubsetNotEqual', 240, 'both'),
+    serialize: serializeSetOperator('\\nsubseteq', 240, 'both'),
   },
   {
     name: 'NotSupersetNotEqual',
@@ -1757,6 +1797,8 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
+    parse: parseSetOperator('NotSupersetNotEqual', 240, 'both'),
+    serialize: serializeSetOperator('\\nsupseteq', 240, 'both'),
   },
   {
     // `\not\in` is the composed spelling of `\notin` (∉).
@@ -1771,7 +1813,7 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
-    parse: 'NotSubset',
+    parse: parseSetOperator('NotSubset', 240, 'both'),
   },
   {
     // `\not\supset` is the composed spelling of `\nsupset` (⊅).
@@ -1779,7 +1821,7 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     kind: 'infix',
     associativity: 'none',
     precedence: 240,
-    parse: 'NotSuperset',
+    parse: parseSetOperator('NotSuperset', 240, 'both'),
   },
   {
     // `\not\subseteq`: no dedicated negated head, so wrap `SubsetEqual`.
@@ -1791,14 +1833,18 @@ export const DEFINITIONS_SETS: LatexDictionary = [
       // Both spelling probes have to be taken before the rhs is parsed.
       const newLhs = parsedIntervalLhs(parser, lhs);
       const ambiguousRhs = atAmbiguousOpenDelimiter(parser);
+      const rhsStart = parser.index;
       const rhs = parser.parseExpression({ ...terminator, minPrec: 240 });
       if (rhs === null) return null;
+      const braceRhs = parsedBraceSetOperand(parser, rhsStart, rhs);
       return [
         'Not',
         [
           'SubsetEqual',
           newLhs,
-          ambiguousRhs ? parsedIntervalOperand(rhs)! : rhs,
+          ambiguousRhs && braceRhs === rhs
+            ? parsedIntervalOperand(rhs)!
+            : braceRhs,
         ],
       ];
     },

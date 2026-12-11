@@ -3185,13 +3185,15 @@ describe('ERROR-MODEL §3 — an evaluation-time refusal of a collection operand
   const heads: [string, string][] = [
     ['Count', 'collection'],
     ['Length', 'collection'],
-    ['First', 'indexed_collection'],
-    ['Second', 'indexed_collection'],
-    ['Third', 'indexed_collection'],
-    ['Last', 'indexed_collection'],
-    ['PointX', 'indexed_collection'],
-    ['PointY', 'indexed_collection'],
-    ['PointZ', 'indexed_collection'],
+    // A component read accepts a tuple too
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 3).
+    ['First', 'indexed_collection | tuple'],
+    ['Second', 'indexed_collection | tuple'],
+    ['Third', 'indexed_collection | tuple'],
+    ['Last', 'indexed_collection | tuple'],
+    ['PointX', 'indexed_collection | tuple'],
+    ['PointY', 'indexed_collection | tuple'],
+    ['PointZ', 'indexed_collection | tuple'],
     // These two had the frame already; they are the reference.
     ['Sort', 'indexed_collection'],
     ['IsEmpty', 'collection'],
@@ -3252,7 +3254,9 @@ describe('ERROR-MODEL §3 — an evaluation-time refusal of a collection operand
             [
               'ErrorCode',
               "'incompatible-type'",
-              "'indexed_collection'",
+              head === 'First' || head === 'Last'
+                ? "'indexed_collection | tuple'"
+                : "'indexed_collection'",
               "'set<integer>'",
             ],
             // The canonical set stores its elements in the canonical order.

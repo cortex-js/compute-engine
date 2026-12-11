@@ -596,7 +596,7 @@ describe('hold: a held parameter', () => {
     expect(ce.lookupDefinition('both')?.operator?.lazy).toBe(true);
     expect(
       value('function r(hold e, ...xs) { [Head(e), xs] }; r(a + 1, 2 + 3, 4)')
-    ).toEqual(['List', 'Add', ['Tuple', 5, 4]]);
+    ).toEqual(['List', 'Add', ['List', 5, 4]]);
     expect(ce.lookupDefinition('r')?.operator?.lazy).toBe(false);
   });
 
@@ -2283,7 +2283,9 @@ describe('hold: a lazy host operator reads the held arguments', () => {
       lazy,
       evaluate: ([operand]) => {
         const held = lazy ? operand.canonical.value : operand;
-        const items = held?.operator === 'Tuple' ? held.ops! : [held!];
+        // A rest parameter is a `List` of its arguments
+        // (`docs/plans/2026-11-29-tuple-as-value.md`, D7).
+        const items = held?.operator === 'List' ? held.ops! : [held!];
         seen.push({
           held: held?.json,
           values: items.map((x) => x.evaluate().json),
@@ -2304,7 +2306,7 @@ describe('hold: a lazy host operator reads the held arguments', () => {
 
   const ROLLS = 'let rolls = [1, 2, 2, 3]';
 
-  test('a rest parameter is a Tuple of the arguments as written', () => {
+  test('a rest parameter is a List of the arguments as written', () => {
     const run = withSeen(true);
     expect(
       run(`hold function plot(...args) { Seen(args) }
@@ -2312,12 +2314,12 @@ ${ROLLS}
 plot(histogram(rolls, 1), 5)`)
     ).toEqual([
       {
-        held: ['Tuple', ['Histogram', 'rolls', 1], 5],
+        held: ['List', ['Histogram', 'rolls', 1], 5],
         values: [['List', ['Tuple', 1, 4]], 5],
       },
     ]);
     expect(run(`hold function plot(...args) { Seen(args) }\nplot()`)).toEqual([
-      { held: ['Tuple'], values: [] },
+      { held: ['List'], values: [] },
     ]);
   });
 
@@ -2339,7 +2341,7 @@ function h(p) { let q = [1, 1, 2]; plot(histogram(q, 1), p + 1) }
 h(10)`)
     ).toEqual([
       {
-        held: ['Tuple', ['Histogram', ['List', 1, 1, 2], 1], 11],
+        held: ['List', ['Histogram', ['List', 1, 1, 2], 1], 11],
         values: [['List', ['Tuple', 1, 3]], 11],
       },
     ]);
@@ -2353,7 +2355,7 @@ ${ROLLS}
 plot(histogram(rolls, 1), 5)`)
     ).toEqual([
       {
-        held: ['Tuple', ['List', ['Tuple', 1, 4]], 5],
+        held: ['List', ['List', ['Tuple', 1, 4]], 5],
         values: [['List', ['Tuple', 1, 4]], 5],
       },
     ]);

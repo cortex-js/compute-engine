@@ -563,6 +563,10 @@ export function liftedOperandCannotFit(
 ): boolean {
   const t = op.type.type;
   if (typesOverlap(t, param)) return false;
+  // A `NaN` point at a point parameter, as an argument of its own
+  // (`acceptsNaNArgument()`): a tuple is not a collection, so the tests of
+  // the elements below do not admit it.
+  if (acceptsNaNArgument(op, param, { userFunction: true })) return false;
   const element = collectionElementType(t);
   if (element === undefined || typesOverlap(element, param)) return false;
   if (typesOverlap(broadcastCellTypeOf(t), param)) return false;
@@ -975,6 +979,12 @@ export function mapsOverUntypedOperand(
   );
 }
 
+/** A collection or a tuple (`COLLECTION_SHAPE_TYPE | tuple`). */
+const COLLECTION_OR_TUPLE_TYPE: Type = {
+  kind: 'union',
+  types: [COLLECTION_SHAPE_TYPE, 'tuple'],
+};
+
 /**
  * True when the operand `op` is admitted at a parameter of type `param` that
  * requires a collection, although its type is a number type. The admission
@@ -990,8 +1000,14 @@ export function mapsOverUntypedOperand(
  *   an `incompatible-type` error for `1` and `2`.
  */
 function admitsMappingOverUntypedOperand(op: Expression, param: Type): boolean {
+  // A slot that also accepts a tuple, as the index reads do
+  // (`indexed_collection | tuple` for `First`,
+  // `docs/plans/2026-11-29-tuple-as-value.md`, decision D6), is a
+  // collection slot here: its collection arm accepts the list.
   if (
-    isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+    (isSubtype(param, COLLECTION_SHAPE_TYPE) ||
+      (isSubtype(param, COLLECTION_OR_TUPLE_TYPE) &&
+        !isSubtype(param, 'tuple'))) &&
     mapsOverUntypedOperand(op, param)
   )
     return true;
@@ -2149,7 +2165,7 @@ export function checkNumericArgs(
 // `evaluate` handlers route a class to the `residue*` functions
 // (`residue-class.ts`) before this guard runs for the other operands.
 const NON_NUMERIC_EXEMPT_TYPE: Type = parseType(
-  'number | indexed_collection<number> | missing | nothing | function | error | residue'
+  'number | indexed_collection<number> | tuple | missing | nothing | function | error | residue'
 );
 export function nonNumericOperandError(
   ce: ComputeEngine,
@@ -2261,7 +2277,10 @@ export function listCoordinateTupleOperandError(
  * as the `isCollection` capability, because an operand declared `list<number>`
  * with no value yet is destined to broadcast but cannot be enumerated now. A
  * collection operand makes the application a broadcast, which carries the
- * absence per cell through the operator's own kernel.
+ * absence per cell through the operator's own kernel. A tuple operand is not
+ * a collection, but the gate stands aside for it too: the operator's handler
+ * owns the rules of an absence beside a point (`Multiply(Missing, (1, 2),
+ * (3, 4))` is the error of a product of two points, not `Missing`).
  *
  * The driver applies this gate to the operands it evaluated
  * (`_computeValue`/`_computeValueAsync`, the missing-value behavior gate). A
@@ -2276,7 +2295,12 @@ export function hasAbsentScalarOperand(
 ): boolean {
   return (
     ops.some(isAbsentScalarSymbol) &&
-    !ops.some((x) => x.isCollection || x.type.matches('collection<any>'))
+    !ops.some(
+      (x) =>
+        x.isCollection ||
+        x.type.matches('collection<any>') ||
+        x.type.matches('tuple')
+    )
   );
 }
 
@@ -3780,6 +3804,20 @@ function evidenceGuardedNarrow(
  */
 function inferredNarrowTarget(current: Type, param: Type): Type | undefined {
   if (isSubtype(param, current)) return param;
+  // A union parameter whose arms the current type admits in part: the
+  // target is the union of those arms. `xs` inferred `collection` by
+  // `Length(xs)`, then used by `First(xs)`, whose parameter is
+  // `indexed_collection | tuple` (`docs/plans/2026-11-29-tuple-as-value.md`,
+  // decision D6), narrows to `indexed_collection`: a tuple is not a
+  // collection.
+  if (
+    typeof param !== 'string' &&
+    param.kind === 'union' &&
+    (typeof current === 'string' || current.kind !== 'union')
+  ) {
+    const arms = param.types.filter((arm) => isSubtype(arm, current));
+    if (arms.length > 0) return widenAll(arms);
+  }
   if (typeof current === 'string' || current.kind !== 'union') return undefined;
   const admitted = current.types.filter((member) => isSubtype(member, param));
   if (admitted.length === 0 || admitted.length === current.types.length)
@@ -5089,7 +5127,15 @@ function isProvisionalCollectionOperand(op: Expression, param: Type): boolean {
   const def = op.valueDefinition;
   if (def?.inferredType !== true || def.value === undefined) return false;
   if (param === 'any' || param === 'unknown') return false;
-  return isSubtype(param, COLLECTION_SHAPE_TYPE) && !op.type.matches(param);
+  // A slot that also accepts a tuple (`indexed_collection | tuple`, the
+  // component reads, `docs/plans/2026-11-29-tuple-as-value.md`, item 3) is
+  // a collection slot here too.
+  return (
+    (isSubtype(param, COLLECTION_SHAPE_TYPE) ||
+      (isSubtype(param, COLLECTION_OR_TUPLE_TYPE) &&
+        !isSubtype(param, 'tuple'))) &&
+    !op.type.matches(param)
+  );
 }
 
 /**

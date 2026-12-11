@@ -226,6 +226,27 @@ describe('Parser: component access', () => {
     });
   });
 
+  // A subscript on a symbol whose type is a union of an indexed collection
+  // and a tuple is an index, as it is on either arm alone. The postfix `_`
+  // entry tested each arm separately, so such a base gave `Subscript` (and
+  // the compound symbol `B_2` once canonical).
+  describe('subscript on a symbol typed with a collection-or-tuple union', () => {
+    for (const type of [
+      'list<number> | tuple<number, number>',
+      'broadcastable<tuple<number, number>>',
+    ]) {
+      test(`B_{2}, B_{1,2} and B_{2}^{3} with B: ${type}`, () => {
+        const e = new ComputeEngine();
+        e.declare('B', type);
+        const raw = (latex: string) => e.parse(latex, { form: 'raw' }).json;
+        expect(raw('B_{2}')).toEqual(['At', 'B', 2]);
+        expect(raw('B_{1,2}')).toEqual(['At', 'B', 1, 2]);
+        expect(raw('B_{2}^{3}')).toEqual(['Power', ['At', 'B', 2], 3]);
+        expect(e.parse('B_{2}').json).toEqual(['At', 'B', 2]);
+      });
+    }
+  });
+
   // Tycho item 15: `.x`/`.y`/`.z` on a LIST of points broadcast the coordinate
   // element-wise (Desmos semantics), unlike First/Second/Third which index the
   // list. On a single point they still return the scalar coordinate.

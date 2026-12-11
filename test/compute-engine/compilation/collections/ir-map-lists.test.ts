@@ -187,7 +187,7 @@ describe('IR profile, batch G26: Map of several lists', () => {
   test.each([
     ['a literal of another arity (an error of the canonical form)', ['Map', fn('a', 'a'), 'A', 'B'], /static type error/],
     ['a scalar source (an error of the interpreter)', ['Map', add2, 'A', 'x'], /static type error/],
-    ['a tuple source', ['Map', add2, 'A', ['Tuple', 1, 'x']], /a tuple where a list is read/],
+    ['a tuple source', ['Map', add2, 'A', ['Tuple', 1, 'x']], /static type error/],
     ['a list with an effect', ['Map', add2, 'A', ['RandomShuffle', 'B']], /`Map` of a list with an effect/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);

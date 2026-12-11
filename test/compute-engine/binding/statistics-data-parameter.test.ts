@@ -52,7 +52,7 @@ describe('a matrix is refused when the expression is boxed', () => {
 });
 
 describe('data of every supported shape is accepted', () => {
-  test('a vector, several numbers, a set, a range and a tuple', () => {
+  test('a vector, several numbers, a set and a range; a tuple is refused', () => {
     const ce = new ComputeEngine();
     const mean = (json: unknown) =>
       ce
@@ -62,7 +62,11 @@ describe('data of every supported shape is accepted', () => {
     expect(mean(['List', 1, 2, 3])).toBe('2');
     expect(mean(['Set', 1, 2, 3])).toBe('2');
     expect(mean(['Range', 1, 10])).toBe('11/2');
-    expect(mean(['Tuple', 1, 2, 3])).toBe('2');
+    // A tuple is a value, not a collection of data
+    // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
+    expect(mean(['Tuple', 1, 2, 3])).toBe(
+      'Error(ErrorCode("incompatible-type", "collection<number> | collection<tuple> | distribution | number", "tuple<integer, integer, integer>"), (1, 2, 3))'
+    );
     expect(ce.box(['Mean', 1, 2, 3]).evaluate().toString()).toBe('2');
   });
 

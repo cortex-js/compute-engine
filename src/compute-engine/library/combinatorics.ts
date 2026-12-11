@@ -57,6 +57,7 @@ import {
   enumerableFromAllSources,
   enumerableFromSource,
   isWalkableFiniteCollection,
+  tupleComponents,
 } from '../collection-utils.js';
 import { innerRun, resolveTextSource } from './collections.js';
 import {
@@ -1000,13 +1001,14 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         contains: (expr, x) => {
           if (!isFunction(expr)) return false;
           const factors = expr.ops;
-          if (
-            !x.isCollection ||
-            !isFunction(x) ||
-            x.ops.length !== factors.length
-          )
+          // An element is a tuple, which is not a collection: its components
+          // are read by position (`docs/plans/2026-11-29-tuple-as-value.md`).
+          // A list literal of the same length is read the same way.
+          const xOps =
+            tupleComponents(x) ??
+            (x.isCollection && isFunction(x) ? x.ops : undefined);
+          if (xOps === undefined || xOps.length !== factors.length)
             return false;
-          const xOps = x.ops;
           // Three-valued: a factor that cannot decide its component leaves the
           // tuple's membership undecided (`?? false` inside `every()` claimed a
           // definite "not a member" no factor had given).
