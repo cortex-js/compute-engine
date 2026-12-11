@@ -651,6 +651,141 @@ describe('a function reached by an alias, a value or an argument', () => {
     expect(ce.box(['Limit', 'G', 'x', 3] as never).evaluate().json).toEqual(18);
   });
 
+  // The value of `G` is the call `g(2)`, not its value `2x²`. Taken for a
+  // constant, `G` gave `Solve(G + x = 3, x)` = `[3 − 2x²]`.
+  test.each([
+    [
+      ['Solve', ['Equal', 'G', 8], 'x'],
+      ['List', 2, -2],
+    ],
+    [
+      ['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'],
+      ['List', 1, ['Rational', -3, 2]],
+    ],
+    [
+      ['NSolve', ['Equal', ['Add', 'G', 'x'], 3], 'x'],
+      ['List', 1, -1.5],
+    ],
+    // `K := G + 1`
+    [
+      ['Solve', ['Equal', 'K', 9], 'x'],
+      ['List', 2, -2],
+    ],
+    [
+      ['Solve', ['Equal', 'G', 8], ['Element', 'x', ['Range', -3, 3]]],
+      ['List', 2, -2],
+    ],
+  ])('a symbol whose value calls the function: %j', (input, expected) => {
+    const ce = engine();
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    ce.assign('K', ce.box(['Add', 'G', 1]));
+    expect(ce.box(input as never).evaluate().json).toEqual(expected);
+  });
+
+  test('the solve() method with a symbol whose value calls the function', () => {
+    const ce = engine();
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    expect(
+      ce
+        .box(['Equal', ['Add', 'G', 'x'], 3] as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual([1, ['Rational', -3, 2]]);
+    expect(
+      ce
+        .box(['Equal', 'G', 8] as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual([2, -2]);
+  });
+
+  // The inlined body reads `P`, whose value reads `x`: `G + x = 3` is
+  // `x² + 3x = 3`. Taken for a constant, `P` gave `[1 − x²/3]`.
+  test('a symbol whose value calls a function whose body reads a value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('P', ce.parse('x^2'));
+    ce.assign('g', ce.parse('a \\mapsto a x + P'));
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    const roots = [
+      ['Add', ['Rational', -3, 2], ['Divide', ['Sqrt', 21], 2]],
+      ['Add', ['Rational', -3, 2], ['Negate', ['Divide', ['Sqrt', 21], 2]]],
+    ];
+    const equation = ['Equal', ['Add', 'G', 'x'], 3];
+    expect(ce.box(['Solve', equation, 'x'] as never).evaluate().json).toEqual([
+      'List',
+      ...roots,
+    ]);
+    expect(
+      ce
+        .box(equation as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual(roots);
+  });
+
+  // The body of `g` reads `x` only through the value of `P`: `G + x = 3` is
+  // `2x² + x = 3`.
+  test('a symbol whose value calls a function that reads x through a value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('P', ce.parse('x^2'));
+    ce.assign('g', ce.parse('a \\mapsto a P'));
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    expect(
+      ce
+        .box(['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'] as never)
+        .evaluate().json
+    ).toEqual(['List', 1, ['Rational', -3, 2]]);
+  });
+
+  // The value of `x` is not read: `x` is the unknown.
+  test('a symbol whose value calls the function, with a value for x', () => {
+    const ce = engine();
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    ce.assign('x', 5);
+    expect(
+      ce
+        .box(['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'] as never)
+        .evaluate().json
+    ).toEqual(['List', 1, ['Rational', -3, 2]]);
+  });
+
+  // The body of `hb` has two statements: the call is not inlined, and taken
+  // for a constant it gave `Solve(H2 + x = 4, x)` = `[6 − 2x]`.
+  test('a symbol whose value calls a function that is not inlined', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function hb(a) { let b = a + 1; b*x - 2 }');
+    ce.assign('H2', ce.box(['hb', 1]));
+    for (const operator of ['Solve', 'NSolve'])
+      expect(
+        ce
+          .box([operator, ['Equal', ['Add', 'H2', 'x'], 4], 'x'] as never)
+          .evaluate().operator
+      ).toBe(operator);
+    expect(
+      ce.box(['Equal', ['Add', 'H2', 'x'], 4] as never).solve('x')
+    ).toBeNull();
+  });
+
+  // A symbol whose value holds the unknown is read by the solve() method as
+  // by the operator. Taken for a constant, `P` gave the root `4 − x²`.
+  test('the solve() method with a symbol whose value holds the unknown', () => {
+    const ce = new ComputeEngine();
+    ce.assign('P', ce.parse('x^2 - 4'));
+    ce.assign('c', 3);
+    expect(
+      ce
+        .box(['Equal', 'P', 0] as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual([2, -2]);
+    expect(
+      ce
+        .box(['Equal', ['Multiply', 'c', 'x'], 6] as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual([2]);
+  });
+
   // The body of `g` does not read `y`: the integrand is a constant in `y`.
   test('a function argument whose body does not read the variable', () => {
     const ce = engine();

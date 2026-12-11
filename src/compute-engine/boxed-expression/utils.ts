@@ -470,8 +470,7 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
 function reduceHostCall(expr: Expression): Expression | undefined {
   if (!isFunction(expr) || !expr.isCanonical) return undefined;
   const def = expr.operatorDefinition as
-    | (BoxedOperatorDefinition & { _isLambda?: boolean })
-    | undefined;
+    (BoxedOperatorDefinition & { _isLambda?: boolean }) | undefined;
   if (def?.evaluate === undefined || def._isLambda) return undefined;
   if (isLibraryOperator(expr)) return undefined;
   if (expr.symbols.length > 0 || !expr.isPure) return undefined;
@@ -1085,6 +1084,66 @@ export function inlineCallsReadingNames(
   return mentions && reduced !== parsed ? reduced : undefined;
 }
 
+/** The number of rounds of `readValuesAndCalls()`. */
+const MAX_VALUE_READS = 8;
+
+/**
+ * `expr` with the values of its symbols read (`resolveBoundSymbols()`, with
+ * the `names` protected) and the calls of user functions inlined, again
+ * until `expr` does not change: a value can call a function
+ * (`G := g(2)`), and an inlined body can read a symbol whose value reads a
+ * name (`g := a ↦ a·P`, `P := x²`).
+ *
+ * `expr` is the reduction of `reduceTransformerHead()` (the `Solve`
+ * operator): when a value is read, the result is reduced again in the same
+ * way, which inlines each call that can be inlined, with the `names`
+ * shielded (`withValueShield()`). `null` when a call that is not inlined
+ * can read a name (`namesReadByCalledFunctions()`), as the test of the
+ * first reduction.
+ *
+ * With `onlyReadingNames` (the `solve()` method, whose `expr` is not
+ * reduced), a symbol is read only when its value reads one of the `names`
+ * (`resolveBoundSymbols()`), and a call only when its body reads one
+ * (`inlineCallsReadingNames()`, `null` when such a call is not inlined).
+ *
+ * `null` also when `expr` still changes after `MAX_VALUE_READS` rounds: a
+ * value that reaches its own symbol through a called body (`P := h(1)`,
+ * `h := a ↦ a + P + x`) is read again in each round.
+ */
+export function readValuesAndCalls(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  onlyReadingNames = false
+): Expression | null {
+  const protect = new Set(names);
+  let current = expr;
+  for (let round = 0; round < MAX_VALUE_READS; round++) {
+    const resolved = resolveBoundSymbols(
+      current,
+      protect,
+      new Set(),
+      EMPTY_NAME_SET,
+      onlyReadingNames
+    );
+    let next: Expression;
+    if (onlyReadingNames) {
+      const inlined = inlineCallsReadingNames(resolved, names);
+      if (inlined === null) return null;
+      next = inlined ?? resolved;
+    } else {
+      if (resolved === current) return current;
+      next = withValueShield(resolved.engine, names, () =>
+        reduceTransformerHead(resolved, names)
+      );
+      const read = namesReadByCalledFunctions(next);
+      if (names.some((name) => read.has(name))) return null;
+    }
+    if (next === current || next.isSame(current)) return current;
+    current = next;
+  }
+  return null;
+}
+
 /**
  * Whether `expr` holds a function literal whose body reads one of the
  * `names` both as a free symbol of its own and through a call of a function
@@ -1386,7 +1445,12 @@ export function resolveBoundSymbols(
   /** The variables of the binders of the original `expr` that enclose
    * `expr`. They are not replaced, as the names of `protect`, and a symbol
    * whose resolved value reads one of them is not replaced either. */
-  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET,
+  /** When `true`, a symbol is replaced only when its resolved value reads a
+   * name of `protect`, as a symbol or through the body of a called user
+   * function (`namesReadByCalledFunctions()`). Another symbol keeps its
+   * name. */
+  onlyReadingProtected = false
 ): Expression {
   if (isSymbol(expr)) {
     const name = expr.symbol;
@@ -1402,11 +1466,22 @@ export function resolveBoundSymbols(
     const value = def.value;
     if (value === undefined || value === null) return expr;
     seen.add(name);
-    const resolved = resolveBoundSymbols(value, protect, seen, binderNames);
+    const resolved = resolveBoundSymbols(
+      value,
+      protect,
+      seen,
+      binderNames,
+      onlyReadingProtected
+    );
     seen.delete(name);
     if (binderNames.size > 0) {
       for (const free of freeSymbolNames(resolved))
         if (binderNames.has(free)) return expr;
+    }
+    if (onlyReadingProtected) {
+      const called = namesReadByCalledFunctions(resolved);
+      if (![...protect].some((n) => resolved.has(n) || called.has(n)))
+        return expr;
     }
     return resolved;
   }
@@ -1426,7 +1501,7 @@ export function resolveBoundSymbols(
   // the enclosing binding.
   const ops = expr.ops;
   const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-    resolveBoundSymbols(op, protect, seen, names)
+    resolveBoundSymbols(op, protect, seen, names, onlyReadingProtected)
   );
   if (resolved.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, resolved);

@@ -19,6 +19,11 @@
 
 ### Behavior Changes
 
+- **The `solve()` method of an expression reads the value of a symbol whose
+  value holds an unknown** (CE-2788), as the `Solve` operator does. With
+  `P := x^2 - 4`, `(P = 0).solve("x")` gave `null` and now gives `[2, -2]`,
+  and `(P + x = 0).solve("x")` gave `[4 - x^2]` and now gives the two
+  roots. A symbol whose value holds no unknown keeps its name.
 - **`Solve`, `NSolve`, `Integrate` and `Limit` read the body of a called
   function by name, as `D` does.** A symbol of the body with the name of the
   unknown or of the variable is that unknown or variable. With
@@ -104,6 +109,13 @@
 
 ### Resolved Issues
 
+- **`Solve` reads a call of a user function in the value of a symbol**
+  (CE-2788). With `g := a ↦ a·x^2` and `G` assigned the call `g(2)`,
+  `Solve(G + x = 3, x)` gave `[3 - 2x^2]` and now gives `[1, -3/2]`, and
+  `Solve(G = 8, x)` stayed unevaluated and now gives `[2, -2]`. `NSolve` is
+  the same, and so is the `solve()` method of an expression. When the
+  called function has a body of several statements, `Solve` stays
+  unevaluated.
 - **A `Join` of point lists over a symbol with no value gives the points
   again** (CE-2754). Since 0.217.0, with `p` not declared,
   `ListJoin(P, P)` with `P = PointList(PointX(p), -5, PointY(p))` became

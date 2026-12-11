@@ -25,8 +25,8 @@ import {
 import {
   defaultUnknown,
   namesReadByCalledFunctions,
+  readValuesAndCalls,
   reduceTransformerHead,
-  resolveBoundSymbols,
   reduceStructuralIndex,
   withValueShield,
 } from './utils.js';
@@ -974,7 +974,20 @@ function solveReducedOperands(
   // `Solve(s = 2, w)` with `s := (9 - w²)/4` saw an equation with no `w` and
   // returned `[]` — "proven no solutions". Resolve such bindings, protecting
   // the unknowns so the very variable being solved for is never substituted.
-  ceq = resolveBoundSymbols(ceq, new Set(specs.map((spec) => spec.unknown)));
+  //
+  // A value can call a user function whose body reads an unknown: with
+  // `g := a ↦ a·x²` and `G := g(2)`, `G + x = 3` is `g(2) + x = 3`. The test
+  // of `evaluateSolveOperands()` read the equation before the values: the
+  // call is inlined here, and the values of the inlined body are read in
+  // turn (`readValuesAndCalls()`). When the call is not inlined (a body of
+  // several statements), the `Solve` stays unevaluated: the solver would
+  // otherwise take the call for a constant.
+  const read = readValuesAndCalls(
+    ceq,
+    specs.map((spec) => spec.unknown)
+  );
+  if (read === null) return undefined;
+  ceq = read;
 
   // Indexing into a computed list hides the unknown the same way: project
   // `At(List(…), k)` structurally so the solver can see through `roots[1]`.

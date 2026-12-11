@@ -555,8 +555,12 @@ an alias (`let f = g`) is read as a call of `g` by these operators and by
 `D`, `Expand` and the polynomial operators: `D(f(2), x)` is `4x`. The value
 of the alias is read through the binding of `g` where the alias was
 assigned: in a function with a parameter `g`, `f(2)` is still a call of the
-global `g`. `D`, `Integrate` and `Limit`, not `Solve`, also read a symbol
-whose value calls a function (`G := g(2)`) as a formula. A symbol operand is
+global `g`. `D`, `Integrate` and `Limit` also read a symbol whose value calls
+a function (`G := g(2)`) as a formula. `Solve`, `NSolve` and the `solve()`
+method read the value of such a symbol and inline its calls in the same way:
+`Solve(G + x = 3, x)` is `[1, −3/2]`. The `solve()` method reads the value of
+a symbol only when the value reads an unknown, as a symbol or through a
+called body. A symbol operand is
 read as a function through its own binding: the index of
 `Σ_{g=1}^{3} g·x`, the parameter of `g ↦ g·x` and a `Block` local `g` are not
 the function `g`, and `∫_0^1 Σ_{g=1}^{3} g·x dx` is `3`. These calls are not

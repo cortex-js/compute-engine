@@ -503,10 +503,10 @@ import {
   hashCode,
   hasVolatileDigest,
   markVolatileDigest,
-  inlineCallsReadingNames,
   isOperatorDef,
   isValueDef,
   normalizedUnknownsForSolve,
+  readValuesAndCalls,
   withOwnHead,
 } from './utils.js';
 import {
@@ -7626,11 +7626,6 @@ export class BoxedFunction
     | ReadonlyArray<Expression>
     | Record<string, Expression>
     | Array<Record<string, Expression>> {
-    // An equation that holds a residue class is not solved (see
-    // `evaluateSolve()`): `null`, as for any equation the solver cannot
-    // solve, and not an empty list of roots.
-    if (holdsKindValue(this)) return null;
-
     const varNames = normalizedUnknownsForSolve(vars ?? this.unknowns);
 
     // The body of a called user function is read by name, as by the `Solve`
@@ -7639,10 +7634,33 @@ export class BoxedFunction
     // `g := a ↦ a·x²`, `g(2) = 8` solved for `x` is `[2, −2]`. A call that
     // is not inlined and whose body can read an unknown is opaque: `null`
     // (`inlineCallsReadingNames()`).
-    const inlined = inlineCallsReadingNames(this, varNames);
-    if (inlined === null) return null;
-    if (inlined instanceof BoxedFunction)
-      return inlined._solveWithIndexes(varNames);
+    //
+    // A symbol whose value reads an unknown, as a symbol or through a
+    // called body, is replaced by its value, and the calls of the value are
+    // inlined in the same way: with `G := g(2)`, `G + x = 3` is
+    // `2x² + x = 3`. The solver would otherwise take the symbol for a
+    // constant, and the evaluation of a root would then read its value
+    // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
+    // values of an inlined body are read in turn (`readValuesAndCalls()`).
+    const read = readValuesAndCalls(this, varNames, true);
+    return read instanceof BoxedFunction
+      ? read._solveWithValuesRead(varNames)
+      : null;
+  }
+
+  /** @internal The body of `_solveWithIndexes()`, with the calls inlined and
+   * the values of the symbols read (`varNames` are the unknowns). */
+  _solveWithValuesRead(
+    varNames: string[]
+  ):
+    | null
+    | ReadonlyArray<Expression>
+    | Record<string, Expression>
+    | Array<Record<string, Expression>> {
+    // An equation that holds a residue class is not solved (see
+    // `evaluateSolve()`): `null`, as for any equation the solver cannot
+    // solve, and not an empty list of roots.
+    if (holdsKindValue(this)) return null;
 
     // Handle List or And of equations (system of equations)
     if (this.operator === 'List' || this.operator === 'And') {
