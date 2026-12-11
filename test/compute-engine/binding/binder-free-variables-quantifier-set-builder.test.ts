@@ -21,10 +21,9 @@ describe('QUANTIFIER: THE FIRST OPERAND IS THE QUANTIFIED VARIABLE', () => {
     });
 
     test(`an Element clause binds its symbol (${form})`, () => {
-      const e = ce.expr(
-        ['Exists', ['Element', 'x', 'S'], ['Less', 'y', 'x']],
-        { form }
-      );
+      const e = ce.expr(['Exists', ['Element', 'x', 'S'], ['Less', 'y', 'x']], {
+        form,
+      });
       expect(e.unknowns).toEqual(['S', 'y']);
       expect(e.subs({ x: 3 }).json).toEqual(e.json);
     });
@@ -33,10 +32,9 @@ describe('QUANTIFIER: THE FIRST OPERAND IS THE QUANTIFIED VARIABLE', () => {
     // The evaluator reads `Element(x, S)` as the body, a membership of the
     // free `x`.
     test(`an Element operand that is not the first binds nothing (${form})`, () => {
-      const e = ce.expr(
-        ['Exists', ['Less', 'y', 'x'], ['Element', 'x', 'S']],
-        { form }
-      );
+      const e = ce.expr(['Exists', ['Less', 'y', 'x'], ['Element', 'x', 'S']], {
+        form,
+      });
       expect(e.unknowns).toEqual(['S', 'x', 'y']);
       expect(e.subs({ x: 3 }).json).toEqual([
         'Exists',
@@ -156,13 +154,19 @@ describe('SET-BUILDER: ITS VARIABLES ARE BOUND IN BOTH OPERANDS', () => {
     const e = ce.expr([
       'Set',
       ['Multiply', 2, 'k'],
-      ['Condition', ['And', ['Greater', 'k', 1], ['Element', 'k', ['Range', 1, 'k']]]],
+      [
+        'Condition',
+        ['And', ['Greater', 'k', 1], ['Element', 'k', ['Range', 1, 'k']]],
+      ],
     ]);
     expect(e.unknowns).toEqual(['k']);
     expect(e.subs({ k: 4 }).json).toEqual([
       'Set',
       ['Multiply', 2, 'k'],
-      ['Condition', ['And', ['Greater', 'k', 1], ['Element', 'k', ['Range', 1, 4]]]],
+      [
+        'Condition',
+        ['And', ['Greater', 'k', 1], ['Element', 'k', ['Range', 1, 4]]],
+      ],
     ]);
   });
 
@@ -238,7 +242,11 @@ describe('SET-BUILDER: ITS VARIABLES ARE BOUND IN BOTH OPERANDS', () => {
   });
 
   test('a substituted domain gives the value of the assigned name', () => {
-    const e = ce.expr(['Set', ['Square', 'x'], ['Element', 'x', ['Range', 1, 'x']]]);
+    const e = ce.expr([
+      'Set',
+      ['Square', 'x'],
+      ['Element', 'x', ['Range', 1, 'x']],
+    ]);
     expect(e.subs({ x: 3 }).evaluate().json).toEqual(['Set', 1, 4, 9]);
   });
 
@@ -250,6 +258,19 @@ describe('SET-BUILDER: ITS VARIABLES ARE BOUND IN BOTH OPERANDS', () => {
       ['Condition', ['Element', 'x', 'S']],
     ]);
     expect(e.unknowns).toEqual(['S']);
+  });
+
+  // `Condition` holds its operands, so the `Integers` of the clause is an
+  // unbound occurrence: it resolves to the library constant, which is not
+  // an unknown although it has no value.
+  test('a library set in a clause is not an unknown', () => {
+    expect(ce.parse('\\{2k \\mid k \\in \\Z, k > 1\\}').unknowns).toEqual([]);
+    expect(ce.parse('\\{2k \\mid k \\in \\Z, k > a\\}').unknowns).toEqual([
+      'a',
+    ]);
+    expect(ce.expr(['Add', 'Integers', 'x'], { form: 'raw' }).unknowns).toEqual(
+      ['x']
+    );
   });
 
   test('the membership of a substituted set-builder still evaluates', () => {
@@ -273,9 +294,12 @@ describe('BLOCK: subs() READS THE LOCALS AS THE FREE-VARIABLE WALK DOES', () => 
 
 describe('RAW SUM: THE UPPER BOUND READS THE ENCLOSING NAME', () => {
   test('the index in the upper bound is free', () => {
-    const e = ce.expr(['Sum', ['Multiply', 'j', 'k'], ['Limits', 'k', 1, 'k']], {
-      form: 'raw',
-    });
+    const e = ce.expr(
+      ['Sum', ['Multiply', 'j', 'k'], ['Limits', 'k', 1, 'k']],
+      {
+        form: 'raw',
+      }
+    );
     expect(e.unknowns).toEqual(['j', 'k']);
   });
 });

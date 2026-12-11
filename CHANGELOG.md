@@ -11,6 +11,11 @@
   result that states a numeric type (`-> real`, `-> list<real>`) still sets
   the type of the compiled result.
 
+- **A library set such as `Integers` in a set-builder or a raw expression is
+  no longer an unknown.** `ce.parse('\\{2k \\mid k \\in \\Z, k > 1\\}').unknowns`
+  was `["Integers"]` and is now `[]`, and
+  `ce.box(['Add', 'Integers', 'x'], { form: 'raw' }).unknowns` is `["x"]`.
+
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes

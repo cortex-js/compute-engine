@@ -2206,10 +2206,18 @@ function collectReferences(
     }
 
     // A name bound to a value is resolved, not free (mirrors
-    // `_getSymbolValue`: only a value definition carries a value).
-    const value =
-      def !== undefined && 'value' in def ? def.value.value : undefined;
-    if (value === undefined) freeVars.add(s);
+    // `_getSymbolValue`: only a value definition carries a value). A name
+    // that resolves to a constant is not free either, with a value or not:
+    // an unbound occurrence of `Integers` (a raw node, or an operand of
+    // `Condition`) has no definition of its own, so the
+    // `expr.valueDefinition?.isConstant` test at the top of this branch does
+    // not leave it out, and the constant `Integers` has no value. The
+    // `'references'` mode tests the same.
+    if (def !== undefined && 'value' in def) {
+      if (def.value.isConstant) return;
+      if (def.value.value !== undefined) return;
+    }
+    freeVars.add(s);
     return;
   }
 
