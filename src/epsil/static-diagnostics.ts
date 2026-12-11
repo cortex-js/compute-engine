@@ -4326,6 +4326,44 @@ function pipeStageErrors(
     }
   };
 
+  // A stage that is a function (a unary literal or a name) is not a call:
+  // the pipe is the call that the types select, `f(xs)`, `Filter(xs, f)` or
+  // `Map(f, xs)` (`_pipeFunctionStageAsCall`). An operand that this call
+  // refuses, the piped value or the stage, is reported at that operand of
+  // the pipe. The errors inside the piped value and inside the stage are
+  // their own, and are collected with them.
+  const reportFunctionStage = (topic: Boxed, heldStage: Boxed): void => {
+    const made = ce._pipeFunctionStageAsCall(topic, heldStage);
+    if (made === undefined) return;
+    // The call is refused as a whole (`(1, 2) |> pointZ`): the error has no
+    // operand to point to, and is located in the statement.
+    if (made.call.operator === 'Error') {
+      if (topic.operator !== 'Error')
+        result.push({
+          error: made.call.json,
+          frame: undefined,
+          boxed: made.call,
+        });
+      return;
+    }
+    const ops = (made.call as { ops?: readonly Boxed[] }).ops;
+    if (ops === undefined) return;
+    const sites: [at: number | undefined, written: Boxed, index: number][] = [
+      [made.topicAt, topic, 1],
+      [made.stageAt, heldStage, 2],
+    ];
+    for (const [at, written, index] of sites) {
+      const operand = at === undefined ? undefined : ops[at];
+      if (operand?.operator !== 'Error' || written.operator === 'Error')
+        continue;
+      result.push({
+        error: operand.json,
+        frame: { name: 'Pipe', index },
+        boxed: operand,
+      });
+    }
+  };
+
   const visit = (node: Boxed, scope: Scope): void => {
     if (visited.has(node) || !node.isCanonical) return;
     visited.add(node);
@@ -4348,6 +4386,8 @@ function pipeStageErrors(
               ? undefined
               : { topicAt: checked.topicAt, written: checked.written }
           );
+        if (checked?.topicAt === undefined)
+          reportFunctionStage(topic, heldStage);
         visit(topic, scope);
         if (checked !== undefined) visit(checked.call, scope);
       });

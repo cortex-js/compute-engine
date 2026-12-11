@@ -2870,6 +2870,34 @@ export function pipeFunctionCall(
 }
 
 /**
+ * For the Epsil static pass (`ComputeEngine._pipeFunctionStageAsCall`): the
+ * call that the pipe of `topic` into the held stage `stage` is, when the
+ * stage is a unary function literal or a symbol and the static types select
+ * the call (`pipeFunctionCall`), with the 0-based positions of the piped
+ * value and of the stage among its operands (`stageAt` is `undefined` when
+ * the stage is the operator of the call). `undefined` for any other stage,
+ * and when the types do not select a call.
+ */
+export function pipeFunctionStageAsCall(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression
+): { call: Expression; topicAt: number; stageAt: number | undefined } | undefined {
+  const callee =
+    pipeUnaryLiteral(ce, stage) ??
+    (isSymbol(stage) ? canonicalWithFreshPlaceholders(stage) : undefined);
+  if (callee === undefined || !(isSymbol(callee) || isFunction(callee)))
+    return undefined;
+  const { route, call } = pipeFunctionCall(ce, topic, callee);
+  if (call === undefined) return undefined;
+  if (route === 'filter') return { call, topicAt: 0, stageAt: 1 };
+  if (route === 'map') return { call, topicAt: 1, stageAt: 0 };
+  return isSymbol(callee)
+    ? { call, topicAt: 0, stageAt: undefined }
+    : { call, topicAt: 1, stageAt: 0 };
+}
+
+/**
  * The step of a pipe whose stage `callee` is a canonical unary function
  * literal or a symbol (`PipeStep`). The route (`pipeRoute`) is read from the
  * static types. When they do not decide it, the piped value is evaluated

@@ -121,10 +121,27 @@ describe('a function that takes the piped value as one value is called with it',
   ])('%s', (source, expected) => expect(value(source)).toBe(expected));
 
   test('elements that cannot fit the parameter leave the error of the call', () => {
-    expect(value('(1, 2, 3) |> (x: integer) => x > 1')).toContain(
-      'incompatible-type'
-    );
-    expect(value('["a", "b"] |> isPrime')).toContain('incompatible-type');
+    const ce = new ComputeEngine();
+    const integerStage = [
+      'Function',
+      ['Greater', 'x', 1],
+      ['Typed', 'x', { str: 'integer' }],
+    ];
+    for (const pipe of [
+      ['Pipe', ['Tuple', 1, 2, 3], integerStage],
+      ['Pipe', ['List', { str: 'a' }, { str: 'b' }], 'IsPrime'],
+    ])
+      expect(ce.box(pipe as never).evaluate().toString()).toContain(
+        'incompatible-type'
+      );
+    // The static check of an Epsil program reports the call.
+    for (const source of [
+      '(1, 2, 3) |> (x: integer) => x > 1',
+      '["a", "b"] |> isPrime',
+    ])
+      expect(
+        executeEpsil(new ComputeEngine(), source).diagnostics.map((d) => d.code)
+      ).toEqual(['incompatible-type']);
   });
 });
 

@@ -2805,6 +2805,24 @@ export interface IComputeEngine {
   ): { call: Expression; topicAt?: number; written?: Expression } | undefined;
 
   /**
+   * The call that the pipe `topic |> stage` is when the held stage is a
+   * function (a unary function literal or a name) and the static types
+   * select the call, for the Epsil static pass: `stage(topic)`,
+   * `Filter(topic, stage)` or `Map(stage, topic)`. `topicAt` and `stageAt`
+   * are the 0-based positions of the piped value and of the stage among the
+   * operands of the call; `stageAt` is `undefined` when the stage is the
+   * operator of the call. `undefined` for any other stage, and when the
+   * types do not select a call. Nothing is evaluated. See
+   * `pipeFunctionStageAsCall` in `library/core.ts`.
+   * @internal */
+  _pipeFunctionStageAsCall(
+    topic: Expression,
+    stage: Expression
+  ):
+    | { call: Expression; topicAt: number; stageAt: number | undefined }
+    | undefined;
+
+  /**
    * Execute `f` in a **resolve-only** region: while it runs, boxing a symbol
    * resolves the name against the scope chain as usual, but a name that
    * resolves to nothing stays UNBOUND instead of being auto-declared into the

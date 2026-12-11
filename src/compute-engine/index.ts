@@ -136,7 +136,7 @@ import {
 } from '../common/cache-stats.js';
 
 import { getStandardLibrary } from './library/library.js';
-import { pipeStageAsCall } from './library/core.js';
+import { pipeFunctionStageAsCall, pipeStageAsCall } from './library/core.js';
 
 import { DEFAULT_COST_FUNCTION } from './cost-function.js';
 
@@ -3612,6 +3612,16 @@ export class ComputeEngine implements IComputeEngine {
     stage: Expression
   ): { call: Expression; topicAt?: number; written?: Expression } | undefined {
     return pipeStageAsCall(this, topic, stage);
+  }
+
+  /** See `IComputeEngine._pipeFunctionStageAsCall`. @internal */
+  _pipeFunctionStageAsCall(
+    topic: Expression,
+    stage: Expression
+  ):
+    | { call: Expression; topicAt: number; stageAt: number | undefined }
+    | undefined {
+    return pipeFunctionStageAsCall(this, topic, stage);
   }
 
   /** @internal Depth of the enclosing resolve-only regions. */
