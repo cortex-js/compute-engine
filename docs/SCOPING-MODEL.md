@@ -521,6 +521,86 @@ calculus operator in the operand keeps its variable, which is the variable
 of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
 (an operand of `Hold`) is not renamed.
 
+The body of a called user function is read in the same way by `D`,
+`Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
+expression: a free symbol of the body with the name of the variable or of an
+unknown denotes it, whether or not the symbol has a value. With
+`g := a ↦ a·x²`, `D(g(2), x)` is `4x`, `∫_0^1 g(2) dx` is `2/3`,
+`lim_{x→3} g(2)` is `18` and `Solve(g(2) = 8, x)` is `[2, −2]`. With
+`h := a ↦ a − k`, `Solve(h(k) = 1, k)` is `[]`: the equation is `k − k = 1`.
+A name that the body binds (a parameter, a `Block` local, the index of a
+`Sum` of the body) is not read: with `f := t ↦ {x := t + 1; x²}`,
+`∫ f(2)·x dx` is `9x²/2`. A call of a function with no parameter is read the
+same way: with `f := () ↦ 3x²`, `∫ f() dx` is `x³`. The variable of a `D`, an
+`Integrate` or a `Limit` in the operand reads the body by name too:
+`∫_0^1 ∫_0^1 g(2)·y dx dy` with `g(2)·y` written as a call of
+`a ↦ a·x·y` is `1/2`.
+
+`Integrate`, `Limit` and `Solve` read a body by inlining it
+(`inlineCallsReadingNames()` and `reduceTransformerHead()`,
+`boxed-expression/utils.ts`), and build the operator again on the result,
+which binds the symbols to the variable by name. A binder of the operand (a
+`Sum` index, the parameter of a function literal, a `Block` local) with the
+name of a free symbol of a called body is renamed first, and keeps the rule
+above: with `k := 2` and `g := a ↦ a·k·x`, `Σ_{k=1}^{3} g(k)` is `12x`,
+`∫_0^1 Σ_{k=1}^{3} g(k) dx` is `6`, and `Expand(Σ_{k=1}^{3} g(k))` is
+`Σ_{k_1=1}^{3} 2·k_1·x`. A binder of the inlined body is renamed too when its
+name is a free name of an argument or a variable of the operator: with
+`T := n ↦ Σ_{k=1}^{n} k`, `T(k)` inlines to `Σ_{k_1=1}^{k} k_1`, so
+`lim_{k→∞} T(k)/k²` is `1/2`, and `Solve(T(3) + k = 10, k)` solves
+`k + Σ_{k_1=1}^{3} k_1 = 10` and is `[4]`. The variable of a `D`, a `Series`
+or an indefinite `Integrate` of the body is read by name and is not renamed;
+a call whose argument holds a symbol of that name is not inlined. A call of
+an alias (`let f = g`) is read as a call of `g` by these operators and by
+`D`, `Expand` and the polynomial operators: `D(f(2), x)` is `4x`. The value
+of the alias is read through the binding of `g` where the alias was
+assigned: in a function with a parameter `g`, `f(2)` is still a call of the
+global `g`. `D`, `Integrate` and `Limit`, not `Solve`, also read a symbol
+whose value calls a function (`G := g(2)`) as a formula. A symbol operand is
+read as a function through its own binding: the index of
+`Σ_{g=1}^{3} g·x`, the parameter of `g ↦ g·x` and a `Block` local `g` are not
+the function `g`, and `∫_0^1 Σ_{g=1}^{3} g·x dx` is `3`. These calls are not
+inlined: a body of several statements, a recursive function, a call with
+another number of arguments than the function has parameters, a call whose
+body calls a parameter or binds a parameter name again, a call of a protocol
+member with a symbol in its operands, a function passed as an argument or
+through a pipe (`ap(g, 2)`, `2 |> g`), and a call under a binder, or with a
+binder in its body, that cannot be renamed. When such a call can read the
+variable or an unknown (`namesReadByCalledFunctions()`: the bodies of the
+called functions, of the functions named as operands, and for a protocol
+member the body of each implementation and of the members it calls), these
+operators stay unevaluated, also when the call is in the operand of a
+transformer (`Expand(h(1))`) or in a body of several statements of the
+operand: they would otherwise take the call for a constant. The test reads
+the operand after the reduction of `reduceTransformerHead()`, which replaces
+a call of a host function or of a protocol member with no symbol in its
+operands by its value: `∫_0^1 area(Circle(2)) dk` is `2`. A call of a member
+with a symbol operand declines when any implementation reads the name: with
+`let s = Sq(3)`, `solve(area(s) + k == 10, k)` stays unevaluated although the
+`area` of `Sq` reads no `k`. A function that the operand only stores or
+compares counts as a call too: `∫_0^1 x·Length([g, sq]) dx` stays
+unevaluated, where the same integral of `x·Length([1, 2])` is `1`.
+`Integrate` and `Limit` also stay unevaluated when a function literal of the
+operand reads the variable both as a symbol of its own and through a call:
+in `∫_0^1 Σ Map(q ↦ q·x·g(1), [1, 2]) dx`, the operator built again would
+bind the `x` of the inlined body to its variable, and not the `x` of the
+literal. `Solve` solves such an operand.
+
+On the numeric route, `Integrate` and `Limit` also stay unevaluated when the
+inlined operand reads two bindings of one name, or a free symbol of a body
+that resolves from the scope of the function to another binding than the
+one its name has where the operator runs. With `gk := a ↦ a·k·x` and
+`k := 2`, the integrand of `R(1)`, with `R := k ↦ ∫_0^1 e^{−gk(k)²} dx`,
+reads the global `k` through the body and the parameter `k` through the
+argument; the numeric route reads symbols by name. `R(1).N()` stays
+unevaluated when `gk` is defined before `k`: the `k` of the body then
+resolves from the scope of the function, where the numeric route would read
+the parameter. With `k := 2` first, `R(1).N()` is `0.44104`.
+
+`NIntegrate` and `NLimit` with a function literal keep the lexical reading:
+the parameter of the literal is a binder, and a free symbol of a called body
+with its name is the symbol that the body was written against.
+
 A declaration in a pushed scope does not re-point an occurrence that was
 bound earlier; `ce.rebind(expr)` does. `D`, `Integrate`, `Limit` and `Solve`
 hide an assigned value of their variable with a value shield (see "Binders"

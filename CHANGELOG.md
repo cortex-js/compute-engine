@@ -13,6 +13,50 @@
 
 ### Behavior Changes
 
+- **`Solve`, `NSolve`, `Integrate` and `Limit` read the body of a called
+  function by name, as `D` does.** A symbol of the body with the name of the
+  unknown or of the variable is that unknown or variable. With
+  `g := a ↦ a·x^2`, `∫_0^1 g(2) dx` gave `2x^2` and now gives `2/3`, and
+  `Solve(g(2) = 8, x)` stayed unevaluated and now gives `[2, -2]`. A function
+  with no parameter is read the same way: in Epsil,
+  `function f() { 3x^2 - 2x - 4 }` then `solve(f(), x)` now gives the two
+  roots. With `h := a ↦ a - k`, `Solve(h(k) = 1, k)` gave `[k + 1]` and now
+  gives `[]`, the solutions of `k - k = 1`. The `solve()` method of an
+  expression reads the body the same way, and so do these operators and `D`
+  for a function reached through an alias (`let f = g`, read through the
+  binding of `g` where the alias was assigned): `D(f(2), x)` gave `0` and
+  now gives `4x`. `D`, `Integrate` and `Limit` also read a symbol whose
+  value calls the function (`G := g(2)`). When the body of a call that these
+  operators cannot expand (a body of several statements, a recursive
+  function, a member of a protocol, a function passed as an argument or
+  through a pipe) reads the unknown or the variable, the operator stays
+  unevaluated: in Epsil, with
+  `function h(a) { let b = a + 1; b*x - 2 }`, `integrate(h(1), x, 0, 1)`
+  gave `2(x - 1)` and `integrate(expand(h(1)), x, 0, 1)` gave `2x - 2`
+  (the call was taken for a constant, and the value is `-1`); both now stay
+  unevaluated. On the numeric route, an integral or a limit stays
+  unevaluated when its operand, with the bodies expanded, reads one name
+  through two bindings (the parameter `k` of an enclosing function and the
+  global `k` that the body reads). `Sum`, `Product` and the other iteration
+  operators are not changed: their index is not a symbol of a called body.
+
+- **`Expand`, `Factor` and the other transformers expand a call of a
+  function with no parameter, and rename an index that a called body
+  reads.** In Epsil, with `function f() { 3x^2 - 12 }`, `expand(f() * x)`
+  gave `x * f()` and now gives `3x^3 - 12x`, and `factor(f())` gave `f()`
+  and now gives `3(x - 2)(x + 2)`. With `g := a ↦ a·k·x`,
+  `Expand(Σ_{k=1}^{3} g(k))` gave `Σ_{k=1}^{3} k·k·x`, where the `k` of the
+  body had become the index, and now gives `Σ_{k_1=1}^{3} k_1·k·x`. An
+  index of the called body is renamed when an argument holds its name: with
+  `T := n ↦ Σ_{k=1}^{n} k`, `Expand(T(k)·x)` gave `x·T(k)` and now gives
+  `x·Σ_{k_1=1}^{k} k_1`. Such a fresh index name can show in a result of
+  `Expand`, `Factor`, `Together` and the polynomial operators:
+  `CoefficientList(T(k)·x^2 + x, x)` gave `[T(k), 1, 0]` and now gives
+  `[Σ_{k_1=1}^{k} k_1, 1, 0]`. These operators also expand a call through
+  an alias: with `f := g`, `Expand(f(2)·(x + 1))` gave `x·f(2) + f(2)` and
+  now gives `2x^3 + 2x^2`, and `PolynomialDegree(f(2), x)` gave `0` and now
+  gives `2`.
+
 - **The precision and accuracy goals of `N` are a tuple, `N(x, (p, a))`: a
   list or another collection is no longer a goal.** `N(Pi, [4, 5])` gave
   `3.142` and is now a type error; `N(Pi, (4, 5))` is `3.142`.

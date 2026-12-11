@@ -7689,6 +7689,29 @@ export function protocolDispatchCandidates(
 }
 
 /**
+ * The function literals that implement the function member `name` on every
+ * conformance edge (`protocolDispatchCandidates()`), for a call of its
+ * dispatcher: the bodies that the call can run. A host implementation has
+ * no literal and is left out: it reads no symbol of the engine by name.
+ */
+export function memberImplementationLiterals(
+  ce: IComputeEngine,
+  name: string
+): Expression[] {
+  const literals: Expression[] = [];
+  for (const candidate of protocolDispatchCandidates(ce, name) ?? []) {
+    const impl = candidate.edge.impl?.[name];
+    if (
+      impl !== undefined &&
+      isExpressionImplementation(impl) &&
+      isFunction(impl, 'Function')
+    )
+      literals.push(impl);
+  }
+  return literals;
+}
+
+/**
  * The stored implementation of `implKey` on `edge`, rebuilt as a RAW function
  * literal whose type annotations are GROUND — every `Self`-bearing annotation
  * re-parsed at `Self = edge.target` (P12's substitution, via the same

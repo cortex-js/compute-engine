@@ -2684,25 +2684,23 @@ describe('Solve sees through user functions and bound symbols', () => {
     ).toBe('a^2 + b^2 - 8');
   });
 
-  // Inlining is capture-avoiding: `subs` is not binder-aware, so an argument
-  // whose symbol collides with a binder inside the body (here the `Sum` index
-  // `k`) must NOT be blindly substituted into the binder's scope. `g(k)` would
-  // corrupt to `∑_{k=1}^{3} k·k` (= 14) instead of the correct `6k`; the
-  // inliner declines and leaves the application opaque. A non-colliding
-  // argument still inlines. Probed via `Expand` — a reduce-not-evaluate
-  // transformer that routes through the capture-avoiding inliner. (The
-  // `Simplify` operator now evaluates its argument (Ruling 2026-07-24), so it
-  // delegates capture handling to `.evaluate()` rather than to the inliner.)
+  // Inlining is capture-avoiding: an argument whose symbol collides with a
+  // binder inside the body (here the `Sum` index `k`) must NOT be substituted
+  // into the binder's scope. `g(k)` would corrupt to `∑_{k=1}^{3} k·k`
+  // (= 14) instead of the correct `6k`; the inliner renames the index first.
+  // Probed via `Expand` — a reduce-not-evaluate transformer that routes
+  // through the capture-avoiding inliner. (The `Simplify` operator now
+  // evaluates its argument (Ruling 2026-07-24), so it delegates capture
+  // handling to `.evaluate()` rather than to the inliner.)
   test('inlining does not capture an argument under an inner binder', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto \\sum_{k=1}^{3} x \\cdot k'));
-    // `k` collides with the Sum index: decline rather than corrupt.
-    expect(
-      ce
-        .box(['Expand', ['g', 'k']])
-        .evaluate()
-        .toString()
-    ).toBe('g(k)');
+    // `k` collides with the Sum index: the index is renamed.
+    expect(ce.box(['Expand', ['g', 'k']]).evaluate().json).toEqual([
+      'Sum',
+      ['Multiply', 'k', 'k_1'],
+      ['Limits', 'k_1', 1, 3],
+    ]);
     // `a` is free of any binder in the body: inlines correctly (the Sum is left
     // unevaluated by the reduce-not-evaluate transformer).
     expect(ce.box(['Expand', ['g', 'a']]).evaluate().operator).toBe('Sum');

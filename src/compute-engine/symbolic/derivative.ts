@@ -41,6 +41,7 @@ import {
   isTransformerCall,
   reduceClosedFormCall,
   withValueShield,
+  functionLiteralOfSymbol,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -984,20 +985,23 @@ function isUserFunction(sym: Expression): boolean {
       return false;
     return true;
   }
-  const value = sym.valueDefinition?.value;
-  return value !== undefined && isFunction(value, 'Function');
+  return userFunctionLiteral(sym) !== undefined;
 }
 
 /**
  * The function literal that defines the user function `fn`, or `undefined`
  * when it has none. A symbol declared with a function type and then assigned
  * a `Function` literal holds the literal as its value; a definition
- * `f(x) := …` keeps it on its operator definition (`_lambdaLiteral`).
+ * `f(x) := …` keeps it on its operator definition (`_lambdaLiteral`). An
+ * alias (`f := g`) denotes the literal of `g`, read through the binding of
+ * its value (`functionLiteralOfSymbol()`).
  */
 function userFunctionLiteral(fn: Expression): Expression | undefined {
   const value = fn.valueDefinition?.value;
   if (value !== undefined && isFunction(value, 'Function')) return value;
-  return fn.operatorDefinition?._lambdaLiteral;
+  return (
+    fn.operatorDefinition?._lambdaLiteral ?? functionLiteralOfSymbol(value)
+  );
 }
 
 /**
@@ -5446,9 +5450,11 @@ const RENAMED_INDEXES = new WeakMap<Scope, ReadonlySet<string>>();
  *
  * When neither the body nor a bound depends on `v`, the derivative is 0, with
  * the shape of the value of the integral. Each `v` written in the body is an
- * integration variable when `v` is one of them, but the body of a called user
- * function can read the outer `v`: with `g := a ↦ a·x`, `∫_0^1 g(x) dx` is
- * `x/2`, so its derivative in `x` is not 0.
+ * integration variable when `v` is one of them, and so is a `v` that the body
+ * of a called user function reads (`docs/SCOPING-MODEL.md`, "The variable of
+ * a formula"). The test counts such a read as a dependence on `v`: the rules
+ * below then find the value (with `g := a ↦ a·x`, `∫_0^1 g(x) dx` is `1/3`,
+ * whose derivative is 0).
  *
  * Otherwise, two methods are tried, in this order:
  *
@@ -5467,9 +5473,8 @@ const RENAMED_INDEXES = new WeakMap<Scope, ReadonlySet<string>>();
  *    integral over several variables is differentiated under the integral
  *    sign only when no bound depends on `v`. The rule is not used when a
  *    user function called in the body reads a name of an integration
- *    variable: the derivative of the call is the derivative of the body of
- *    the function, and in the new integral the integration variable would
- *    capture that outer name.
+ *    variable: the derivative stays unevaluated when the closed form gives
+ *    no value.
  *
  * The derivative under the integral sign is correct when the body and its
  * derivative in `v` are continuous on the whole range. Two kinds of body do
@@ -5556,12 +5561,8 @@ function differentiateIntegral(
   // its variables stays unevaluated.
   //
   // No rule is used for an indefinite integral when a user function called
-  // in the body reads a name of an integration variable. In `∫ g(x) dx` with
-  // `g := a ↦ a·x`, the `x` of `g` is the outer `x`, which a derivative in
-  // `x` also varies. A derivative in another variable `y` has the same
-  // problem: the antiderivative of `∫ g(y) dx` is computed with the
-  // integration variable renamed to a fresh name (`x·x_1`), and its
-  // derivative would be written in that fresh name.
+  // in the body reads a name of an integration variable (`∫ g(x) dx` with
+  // `g := a ↦ a·x`): the derivative stays unevaluated.
   if (indefinite && variables.some((x) => dependsOnVariable(body, x, true)))
     return undefined;
   if (indefinite && variables.includes(v)) {

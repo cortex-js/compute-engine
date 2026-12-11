@@ -80,8 +80,10 @@ import {
   declaredBinders,
   mapOwnIndexClause,
   ownIndexClauseAt,
+  pointVariableNames,
 } from './binding-sites.js';
 import { sameSyntactic } from './compare.js';
+import { subsIfCaptureFree } from './subs-capture-mode.js';
 import { beforeDefinitionWrite } from './definition-restore-point.js';
 
 /**
@@ -435,8 +437,8 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
  * `Integrate` and `Limit` cannot read and that stands for an expression: a
  * call of an operator declared with a JavaScript `evaluate` handler outside
  * the standard library (`ce.declare('Out', { evaluate })`, an operator of a
- * library that the host loads), with no symbol in its operands. `undefined`
- * for every other expression.
+ * library that the host loads, a member of a protocol), with no symbol in
+ * its operands. `undefined` for every other expression.
  *
  * The expression that such a call stands for is known only to its handler:
  * with `Out(2)` the polynomial `3x² − 2x − 4` of a notebook cell,
@@ -446,11 +448,8 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
  * These calls stay as they are:
  * - a call of a library operator: the algorithms have rules for these, and
  *   the evaluation of an `Equal` gives a boolean;
- * - a call of a user function defined by a function literal, and a call of
- *   a member of a protocol, which runs such a function: a symbol of the
- *   body is never the variable of the caller (`docs/SCOPING-MODEL.md`, the
- *   lexical reading of a binder), and `inlineLambdaApplications()` inlines
- *   the body of the first;
+ * - a call of a user function defined by a function literal:
+ *   `inlineLambdaApplications()` inlines its body;
  * - a call with a symbol in its operands (`Twice(x)`, `Twice(k)` under a
  *   `Sum` over `k`, `Twice(a)` for a local `a` of a `Block`): a handler
  *   written for numbers can give `NaN` or throw for a symbol, and a symbol
@@ -474,8 +473,7 @@ function reduceHostCall(expr: Expression): Expression | undefined {
     | (BoxedOperatorDefinition & { _isLambda?: boolean })
     | undefined;
   if (def?.evaluate === undefined || def._isLambda) return undefined;
-  if (isLibraryOperator(expr) || protocolDispatcherMarks(def).dispatcher)
-    return undefined;
+  if (isLibraryOperator(expr)) return undefined;
   if (expr.symbols.length > 0 || !expr.isPure) return undefined;
   const value = expr.evaluate().canonical;
   if (value.operator === expr.operator || !value.isValid || value.isNaN)
@@ -501,9 +499,18 @@ export function isTransformerCall(expr: Expression): boolean {
  * algorithm sees the transformed expression rather than the transformer
  * call. Any other expression is returned unchanged.
  */
-export function reduceTransformerHead(expr: Expression): Expression {
+export function reduceTransformerHead(
+  expr: Expression,
+  variables?: Iterable<string>
+): Expression {
+  const budget: InlineBudget = {
+    n: MAX_LAMBDA_INLINE,
+    avoid: variables === undefined ? undefined : new Set(variables),
+  };
   return reduceTransformerHeads(
-    reduceStructuralIndex(inlineLambdaApplications(reduceParseHeads(expr)))
+    reduceStructuralIndex(
+      inlineLambdaApplications(reduceParseHeads(expr), budget)
+    )
   );
 }
 
@@ -566,11 +573,29 @@ function reduceTransformerHeads(expr: Expression): Expression {
  * `Solve(g(x) = 0, x)` into `Solve(21 = 0, x)`. Beta-reduction substitutes the
  * function *body*, so it never touches the unknown.
  */
-function betaReduceLambda(call: Expression): Expression | undefined {
+function betaReduceLambda(
+  call: Expression,
+  enclosing: ReadonlySet<string> = EMPTY_NAME_SET,
+  avoid: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression | undefined {
   if (!isFunction(call)) return undefined;
 
   const literal = userFunctionLiteral(call);
   if (!literal || !isFunction(literal, 'Function')) return undefined;
+
+  // A free symbol of the body denotes the binding that the body was written
+  // against, and a binder that encloses the call in `expr` (the index of a
+  // `Sum`, the parameter of a `Function` literal, the local of a `Block`)
+  // does not capture it (`docs/SCOPING-MODEL.md`, the lexical reading of a
+  // binder). The inlined body is made canonical again under that binder,
+  // which would bind the symbol to the binder: with `g := a ↦ a·k·x` and
+  // `k := 2`, `Σ_{k=1}^{3} g(k)` would be `Σ k²·x`. Such a binder is renamed
+  // before the walk reaches the call (`renameBinderCapturingCalls()`); when
+  // it is not, the call stays opaque.
+  if (enclosing.size > 0) {
+    for (const name of freeSymbolNames(literal))
+      if (enclosing.has(name)) return undefined;
+  }
 
   // A recursive definition (`r(x) := r(x − 1) + 1`) is not inlined: each
   // inlined body holds a new call, and the inlined expression grows until
@@ -581,9 +606,11 @@ function betaReduceLambda(call: Expression): Expression | undefined {
   if (callsFunction(literal.op1, call.operator)) return undefined;
 
   // `Function(body, param₁, …)`. Decline on an arity mismatch: that is the
-  // broadcast/partial-application path, which has its own semantics.
+  // broadcast/partial-application path, which has its own semantics. A
+  // function with no parameter called with no argument (`f := () ↦ 3x²`,
+  // `f()`) is inlined as its body.
   const params = literal.ops.slice(1);
-  if (params.length === 0 || params.length !== call.nops) return undefined;
+  if (params.length !== call.nops) return undefined;
 
   const substitution: Record<string, Expression> = {};
   for (let i = 0; i < params.length; i++) {
@@ -608,19 +635,44 @@ function betaReduceLambda(call: Expression): Expression | undefined {
   // in `symbolic/derivative.ts`).
   if (isFunction(body, 'Typed')) body = body.op1;
 
-  // `subs` replaces only the free occurrences of a parameter, and it renames
-  // an inner `Function`/`Block`/`Sum`/… binder that would capture a symbol of
-  // an argument, except in the cases that `subsIfCaptureFree()`
-  // (`subs-capture-mode.ts`) lists. This test is stricter: when a substituted
-  // parameter name is rebound by a binder inside the body, or an argument
-  // has a symbol that such a binder binds, decline (leave the application
-  // opaque), also when `subs` gives the correct body.
+  // A parameter name that a binder inside the body binds again: decline
+  // (leave the application opaque).
   const binders = collectBinderNames(body);
+  if (Object.keys(substitution).some((name) => binders.has(name)))
+    return undefined;
+
+  // The name of a variable that the body binds (the index of a `Sum` of the
+  // body, a `Block` local, the parameter of an inner function literal) is
+  // arbitrary. It is renamed to a fresh name when it is a free name of an
+  // argument, which the binder would capture (with `T := n ↦ Σ_{k=1}^{n} k`,
+  // `T(k)` is `Σ_{k_1=1}^{k} k_1`), and when it is a variable of the formula
+  // operator that inlines the body (`avoid`): the operator rebinds the
+  // inlined body by name, and `Solve(T(3) + k = 10, k)` solves
+  // `k + Σ_{k_1=1}^{3} k_1 = 10`. When a rename cannot be decided, decline.
+  //
+  // The variable of a `D`, a `Series` or an indefinite `Integrate` of the
+  // body is not such a name (`pointVariableNames()`): the value of the node
+  // is a function of it, and the formula operator reads it by name. It is
+  // not renamed, and an argument with a free symbol of that name declines:
+  // with `dd := a ↦ D(a·x³, x)`, `dd(x)` written in place is `D(x·x³, x)`,
+  // and the substitution gives the derivative at `a = x`.
   if (binders.size > 0) {
-    for (const name of Object.keys(substitution)) {
-      if (binders.has(name)) return undefined;
-      for (const s of substitution[name].symbols)
-        if (binders.has(s)) return undefined;
+    const { renamable, points } = bodyBinderNames(body);
+    const clash = new Set<string>();
+    for (const name of avoid) if (renamable.has(name)) clash.add(name);
+    for (const arg of Object.values(substitution))
+      for (const name of _freeNames(arg)) {
+        if (points.has(name)) return undefined;
+        if (renamable.has(name)) clash.add(name);
+      }
+    if (clash.size > 0) {
+      const ce = call.engine;
+      const renamed = renameBodyBinders(body, clash, [
+        ...Object.values(substitution),
+        ...[...avoid].map((name) => ce.symbol(name, { canonical: false })),
+      ]);
+      if (renamed === undefined) return undefined;
+      body = renamed;
     }
   }
 
@@ -631,7 +683,67 @@ function betaReduceLambda(call: Expression): Expression | undefined {
   // evaluates it.
   if (callsAnyOf(body, new Set(Object.keys(substitution)))) return undefined;
 
-  return body.subs(substitution);
+  return subsIfCaptureFree(body, substitution);
+}
+
+/**
+ * The names that the binders of `body` bind (`collectBinderNames()`), split
+ * into the variables of a `D`, a `Series` or an indefinite `Integrate`
+ * (`points`, `pointVariableNames()`) and the others (`renamable`).
+ */
+function bodyBinderNames(body: Expression): {
+  renamable: Set<string>;
+  points: Set<string>;
+} {
+  const renamable = new Set<string>();
+  const points = new Set<string>();
+  const visit = (e: Expression): void => {
+    if (!isFunction(e)) return;
+    const point = pointVariableNames(e);
+    for (const name of boundVariableNames(e))
+      (point?.has(name) ? points : renamable).add(name);
+    if (e._numericStore === undefined) for (const op of e.ops) visit(op);
+  };
+  visit(body);
+  return { renamable, points };
+}
+
+/** Thrown by the walk of `renameBodyBinders()` to end it. */
+const RENAME_REFUSED = { renameRefused: true };
+
+/**
+ * `body` with each binder that binds one of the `names` renamed to a fresh
+ * name that does not occur in it or in `values` (`renameCapturingBinder()`,
+ * `function-utils.ts`), or `undefined` when a rename cannot be decided.
+ */
+function renameBodyBinders(
+  body: Expression,
+  names: ReadonlySet<string>,
+  values: ReadonlyArray<Expression>
+): Expression | undefined {
+  try {
+    return rewriteWithBinders(
+      body,
+      (sym) => sym,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      (node) => {
+        const point = pointVariableNames(node);
+        const bound = boundVariableNames(node).filter(
+          (n) => names.has(n) && !point?.has(n)
+        );
+        if (bound.length === 0) return undefined;
+        const renamed = _renameBinder(node, bound, values);
+        if (renamed === undefined) throw RENAME_REFUSED;
+        return renamed;
+      }
+    );
+  } catch (e) {
+    if (e === RENAME_REFUSED) return undefined;
+    throw e;
+  }
 }
 
 /**
@@ -701,7 +813,82 @@ function userFunctionLiteral(call: Expression): Expression | undefined {
     }
     value = binding?.value.value;
   }
-  return isFunction(value, 'Function') ? value : undefined;
+  return isFunction(value, 'Function') ? value : functionLiteralOfSymbol(value);
+}
+
+/**
+ * The function literal that the definition `def` holds: the literal of a
+ * user function, or the value of a variable that holds a literal, following
+ * an alias (`let f = g`, whose value is the symbol `g`) through the binding
+ * of the symbol of the value (`functionLiteralOfSymbol()`). `undefined` for
+ * a library function and for a definition that holds no function.
+ */
+function functionLiteralOfDefinition(
+  def: BoxedDefinition | undefined,
+  depth: number
+): Expression | undefined {
+  if (isOperatorDef(def)) {
+    const op = def.operator as BoxedOperatorDefinition & {
+      _isLambda?: boolean;
+      _lambdaLiteral?: Expression;
+    };
+    return op._isLambda ? op._lambdaLiteral : undefined;
+  }
+  const value = isValueDef(def) ? def.value.value : undefined;
+  if (isFunction(value, 'Function')) return value;
+  return functionLiteralOfSymbol(value, depth + 1);
+}
+
+/**
+ * The function literal that the symbol `s` denotes
+ * (`functionLiteralOfDefinition()`), read through the binding of the
+ * occurrence: the definition that it was boxed with (`_readDefinition()`),
+ * or its own definition for a parameter, a local or the variable of a
+ * binder, whatever the scope it is read in. With `f := g`, the alias reads
+ * the `g` of the scope where it was assigned, also in a function whose
+ * parameter is named `g`; and the index `g` of `Σ_{g=1}^{3} g·x` is not the
+ * user function `g`. A symbol that is not canonical is read by its name in
+ * the current scope.
+ */
+export function functionLiteralOfSymbol(
+  s: Expression | undefined,
+  depth = 0
+): Expression | undefined {
+  if (s === undefined || !isSymbol(s) || depth > 8) return undefined;
+  if (!s.isCanonical)
+    return functionLiteralOfDefinition(
+      s.engine.lookupDefinition(s.symbol),
+      depth
+    );
+  const occurrence = s as unknown as {
+    _readDefinition?(): BoxedDefinition | undefined;
+    _resolvedDefinition?(): BoxedDefinition | undefined;
+  };
+  return functionLiteralOfDefinition(
+    occurrence._readDefinition?.() ?? occurrence._resolvedDefinition?.(),
+    depth
+  );
+}
+
+/**
+ * The function literal that the name `name` denotes in the current scope
+ * (`functionLiteralOfDefinition()`).
+ */
+function functionLiteralOfName(
+  ce: ComputeEngine,
+  name: string
+): Expression | undefined {
+  return functionLiteralOfDefinition(ce.lookupDefinition(name), 0);
+}
+
+/**
+ * The function literal that a call that is not canonical runs when it is
+ * released in the current scope, read by the name of its operator: the
+ * literal of a user function (`userFunctionLiteral()`), or `undefined`.
+ */
+function heldCallLiteral(call: Expression): Expression | undefined {
+  if (!isFunction(call)) return undefined;
+  return functionLiteralOfName(call.engine, call.operator);
 }
 
 /**
@@ -731,27 +918,72 @@ function callsFunction(expr: Expression, name: string): boolean {
   return false;
 }
 
+// Lazy reference to break a circular dependency: `freeNamesForSubs()` is in
+// `function-utils.ts`, which imports this module
+// (`utils.ts → boxed-operator-definition.ts → function-utils.ts`).
+type FreeNamesFn = (expr: Expression) => ReadonlySet<string>;
+let _freeNames: FreeNamesFn;
+/** @internal */
+export function _setFreeNames(fn: FreeNamesFn): void {
+  _freeNames = fn;
+}
+// The same cycle: `renameCapturingBinder()` is in `function-utils.ts`.
+type RenameBinderFn = (
+  node: Expression,
+  names: ReadonlyArray<string>,
+  values?: ReadonlyArray<Expression>
+) => Expression | undefined;
+let _renameBinder: RenameBinderFn;
+/** @internal */
+export function _setRenameBinder(fn: RenameBinderFn): void {
+  _renameBinder = fn;
+}
+
+// The same cycle: `memberImplementationLiterals()` is in
+// `engine-protocols.ts`.
+type MemberLiteralsFn = (ce: ComputeEngine, name: string) => Expression[];
+let _memberLiterals: MemberLiteralsFn;
+/** @internal */
+export function _setMemberLiterals(fn: MemberLiteralsFn): void {
+  _memberLiterals = fn;
+}
+
+/** The function literals that a call of the dispatcher of a protocol member
+ * can run (`memberImplementationLiterals()`), or none for another call. A
+ * call that is not canonical (in the stored implementation of a member,
+ * `cost(self) = 2·area(self)`) is read by its name. */
+function protocolMemberLiterals(call: Expression): Expression[] {
+  if (!isFunction(call)) return [];
+  const named = call.isCanonical
+    ? undefined
+    : call.engine.lookupDefinition(call.operator);
+  const def = call.isCanonical
+    ? call.operatorDefinition
+    : isOperatorDef(named)
+      ? named.operator
+      : undefined;
+  if (def === undefined || !protocolDispatcherMarks(def).dispatcher) return [];
+  return _memberLiterals(call.engine, call.operator);
+}
+
 /**
  * The names that the bodies of the user functions called in `expr` read as
  * free symbols, with the names read by the user functions that these bodies
  * call, at any depth. These are the user functions that
  * `reduceTransformerHead()` inlines (`userFunctionLiteral()`).
  *
- * A free symbol of a body denotes the binding that the body was written
- * against, usually a global. When an operator that binds a variable (the
- * variable of `Integrate` or `Limit`) inlines the body of a called function,
- * a free symbol of the body with the name of the variable becomes the
- * variable, because the algorithms of these operators select the variable
- * by its name. With `k := 2` and `g := a ↦ a·k·x`, the inlined body of
- * `g(k)` is `k·k·x`, and `∫₀¹ g(k) dk` was `x/3` instead of `x`. A caller
- * that finds the name of its variable in this set renames its variable
- * before it inlines a body.
- *
- * The names are found by `freeSymbolNames()`, which counts a name that a
- * `Block` or a `Sum` in the body binds as free: the set can hold a name that
- * the body does not read, never the reverse.
+ * A name that the body binds where it reads it (a parameter, a local of a
+ * `Block`, the index of a `Sum` in its summand, the parameter of a nested
+ * function literal) is not read (`freeNamesForSubs()`,
+ * `function-utils.ts`). The variable of a `D` or of an indefinite
+ * `Integrate` in the body is read: the value of the node is a function of
+ * it. With `binders` set, the names that the bodies bind are in the set
+ * too.
  */
-export function namesReadByCalledFunctions(expr: Expression): Set<string> {
+export function namesReadByCalledFunctions(
+  expr: Expression,
+  binders = false
+): Set<string> {
   const names = new Set<string>();
   const seen = new Set<Expression>();
   // A subtree reached through several operands (a shared node) is walked
@@ -759,20 +991,135 @@ export function namesReadByCalledFunctions(expr: Expression): Set<string> {
   // sharing, and it runs on every evaluation of `Integrate`, `Limit` and
   // `Solve`.
   const visited = new Set<Expression>();
-  const visit = (node: Expression): void => {
+  const read = (body: Expression): void => {
+    if (seen.has(body)) return;
+    seen.add(body);
+    for (const name of _freeNames(body)) names.add(name);
+    if (isFunction(body)) {
+      if (binders) collectBinderNames(body.op1, names);
+      visit(body.op1, false);
+    }
+  };
+  const visit = (node: Expression, inCanonical: boolean): void => {
+    // A symbol operand that denotes a user function (`Map(g, xs)`,
+    // `2 |> g`, `ap(g, 2)`) can be called: its body is read. The symbol is
+    // read through its binding: a parameter, a local or an index named `g`
+    // is not the function `g`. A symbol that a canonical node keeps not
+    // canonical is a name that it declares or assigns (`Declare(g, …)`,
+    // `Assign(g, 3)` in a block), not a read.
+    if (isSymbol(node)) {
+      if (!node.isCanonical && inCanonical) return;
+      const literal = functionLiteralOfSymbol(node);
+      if (literal !== undefined) read(literal);
+      return;
+    }
     if (!isFunction(node) || visited.has(node)) return;
     visited.add(node);
-    const literal = userFunctionLiteral(node);
-    if (literal !== undefined && !seen.has(literal)) {
-      seen.add(literal);
-      freeSymbolNames(literal, names);
-      if (isFunction(literal)) visit(literal.op1);
-    }
+    const literal = node.isCanonical
+      ? userFunctionLiteral(node)
+      : heldCallLiteral(node);
+    for (const body of literal !== undefined
+      ? [literal]
+      : protocolMemberLiterals(node))
+      read(body);
     // A store-backed list holds numbers only, so it calls no function.
-    if (node._numericStore === undefined) for (const op of node.ops) visit(op);
+    if (node._numericStore === undefined)
+      for (const op of node.ops) visit(op, node.isCanonical);
   };
-  visit(expr);
+  visit(expr, false);
   return names;
+}
+
+/**
+ * `expr` with the calls of user functions inlined, when the body of a called
+ * function reads a free symbol with one of the `names`, the variables of a
+ * formula operator (`Integrate`, `Limit`). `undefined` when no called
+ * function reads such a symbol, and `null` when a call that is not inlined
+ * (a body of several statements, a recursive function, an arity mismatch,
+ * …) can read one.
+ *
+ * These operators read the body of a called function by name: a free symbol
+ * of the body with the name of the variable is the variable
+ * (`docs/SCOPING-MODEL.md`, "The variable of a formula"). The inlined body
+ * keeps the bindings of the function, and the caller builds its operator
+ * again on it, which binds these symbols to the variable, as it does for
+ * the value of a symbol. A call that is not inlined is opaque, and the
+ * algorithms take it for a constant in the variable: with
+ * `h := a ↦ {b := a + 1; b·x − 2}`, `∫ h(1) dx` would be `h(1)·x`, not
+ * `x² − 2x`. The caller stays unevaluated for `null`.
+ *
+ * The test reads the names of the called bodies (`namesReadByCalledFunctions()`)
+ * in the reduction of `expr` that the algorithms read
+ * (`reduceTransformerHead()`, made with the `names` shielded, as `Solve`
+ * does): a call in the held operand of a transformer (`Expand(h(1))`) is
+ * seen there, and a call of a host function or of a protocol member with no
+ * symbol in its operands is replaced by its value. With a call that the
+ * reduction leaves and that reads a name, the result is `null`.
+ */
+export function inlineCallsReadingNames(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): Expression | null | undefined {
+  if (names.length === 0) return undefined;
+  const parsed = reduceParseHeads(expr);
+  // A body that binds one of the names is inlined too: the algorithms do
+  // not see through the call, and the integral of `S(3)` over `k`, with
+  // `S := n ↦ Σ_{k=1}^{n} k·x`, is the integral of the sum written in
+  // place. Inlining a body brings no new call into the expression: the
+  // calls of the body are already in the set of the call that it replaces.
+  //
+  // The test reads the expression that the algorithms read: the reduction
+  // of `reduceTransformerHead()`, made with the `names` shielded, as
+  // `Solve` does. It inlines the calls, reduces the transformers
+  // (`Expand(h(1))`) and replaces a call of a host function or of a
+  // protocol member with no symbol in its operands by its value
+  // (`area(Circle(2))`).
+  const mentioned = namesReadByCalledFunctions(parsed, true);
+  const mentions = names.some((name) => mentioned.has(name));
+  if (!mentions && !holdsTransformer(parsed)) return undefined;
+  const reduced = withValueShield(parsed.engine, names, () =>
+    reduceTransformerHead(parsed, names)
+  );
+  const left = namesReadByCalledFunctions(reduced);
+  if (names.some((name) => left.has(name))) return null;
+  return mentions && reduced !== parsed ? reduced : undefined;
+}
+
+/**
+ * Whether `expr` holds a function literal whose body reads one of the
+ * `names` both as a free symbol of its own and through a call of a function
+ * whose body reads it: `q ↦ q·x·g(1)`, with `g := a ↦ a·x²`. The symbol of
+ * the literal keeps the binding of the operand, and the symbol of the
+ * inlined body is a free name: the operator built again on the inlined
+ * operand binds only the second to its variable, so the two symbols of one
+ * name would denote two variables (`∫₀¹ Σ Map(q ↦ q·x·g(1), [1, 2]) dx`).
+ * `Integrate` and `Limit` decline such an operand; `Solve` gives the value
+ * of the operand written in place, and does not make this test.
+ */
+export function holdsLiteralReadingTwice(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  // A literal that is not canonical (in the held operand of `Pipe`) has
+  // symbols with no binding: they are bound by name when it is made
+  // canonical, in the operator built again.
+  if (expr.operator === 'Function' && expr.isCanonical) {
+    const free = freeSymbolNames(expr);
+    const read = namesReadByCalledFunctions(expr.op1);
+    if (names.some((name) => free.has(name) && read.has(name))) return true;
+  }
+  return expr.ops.some((op) => holdsLiteralReadingTwice(op, names));
+}
+
+/** Whether `expr` holds a call of an operator of `TRANSFORMER_HEADS`, at any
+ * depth. */
+function holdsTransformer(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (TRANSFORMER_HEADS.has(expr.operator)) return true;
+  // A store-backed list holds numbers only.
+  if (expr._numericStore !== undefined) return false;
+  return expr.ops.some(holdsTransformer);
 }
 
 /**
@@ -862,24 +1209,114 @@ export function collectBinderNames(
 // quickly. Only genuine runaway recursion reaches it.
 const MAX_LAMBDA_INLINE = 1000;
 
+/** The budget of `inlineLambdaApplications()`, and the variables of the
+ * formula operator that asks for the inlining, which no binder of an
+ * inlined body keeps as its name (`betaReduceLambda()`). */
+type InlineBudget = { n: number; avoid?: ReadonlySet<string> };
+
 function inlineLambdaApplications(
   expr: Expression,
-  budget: { n: number } = { n: MAX_LAMBDA_INLINE }
+  budget: InlineBudget = { n: MAX_LAMBDA_INLINE },
+  enclosing: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
   if (!isFunction(expr)) return expr;
 
   if (budget.n > 0) {
-    const reduced = betaReduceLambda(expr);
+    const reduced = betaReduceLambda(expr, enclosing, budget.avoid);
     if (reduced !== undefined) {
       budget.n -= 1;
-      return inlineLambdaApplications(reduced, budget);
+      return inlineLambdaApplications(reduced, budget, enclosing);
     }
   }
 
+  // The variable of a `D`, an `Integrate` or a `Limit` does not enclose the
+  // call: these operators read the body of a called function by name
+  // (`docs/SCOPING-MODEL.md`, "The variable of a formula"), and so does the
+  // canonical form of the operator that the caller builds on the inlined
+  // expression. The parameter of the function literal that holds the
+  // operand of a `Limit` or of an `Integrate` with an implicit variable is
+  // that variable. The other binders (the index of a `Sum`, the parameter of
+  // a `Function` literal, the local of a `Block`) enclose the call in the
+  // operands where their names are in scope.
+  if (!FORMULA_VARIABLE_OPERATORS.has(expr.operator))
+    expr = renameBinderCapturingCalls(expr);
+  if (!isFunction(expr)) return expr;
   const ops = expr.ops;
-  const inlined = ops.map((op) => inlineLambdaApplications(op, budget));
+  const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
+    ? ops.map((op, i) =>
+        i === 0 && isFunction(op, 'Function')
+          ? inlineInFunctionBody(op, budget, enclosing)
+          : inlineLambdaApplications(op, budget, enclosing)
+      )
+    : mapOperandsUnderBinders(expr, enclosing, (op, names) =>
+        inlineLambdaApplications(op, budget, names)
+      );
   if (inlined.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, inlined);
+}
+
+/**
+ * The binder `expr` with each name that it binds and that the body of a
+ * function called below it reads renamed to a fresh name
+ * (`renameCapturingBinder()`, `function-utils.ts`), or `expr` when it binds
+ * no such name or the rename cannot be decided. The free symbol of the body
+ * denotes the binding that the body was written against, not the binder
+ * (`docs/SCOPING-MODEL.md`, the lexical reading of a binder): with
+ * `g := a ↦ a·k·x`, `Σ_{k=1}^{3} g(k)` is `Σ_{k_1=1}^{3} g(k_1)`, whose
+ * calls inline to `k_1·k·x`. A binder that is not renamed keeps its calls
+ * opaque (`betaReduceLambda()`).
+ */
+function renameBinderCapturingCalls(expr: Expression): Expression {
+  const bound = boundVariableNames(expr);
+  if (bound.length === 0) return expr;
+  const read = namesReadByCalledFunctions(expr);
+  const captured = bound.filter((name) => read.has(name));
+  if (captured.length === 0) return expr;
+  // The fresh name avoids the names that the bodies read too: with
+  // `k_1 := 7` and `g := a ↦ a·k·k_1·x`, the index of `Σ_k g(k)` is `k_2`.
+  const ce = expr.engine;
+  return (
+    _renameBinder(
+      expr,
+      captured,
+      [...read].map((name) => ce.symbol(name, { canonical: false }))
+    ) ?? expr
+  );
+}
+
+/** The operators whose variables a called body reads by name
+ * (`inlineLambdaApplications()`). */
+const FORMULA_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'Limit',
+]);
+
+/** The function literal `literal` with the calls in its body inlined, its
+ * parameters not enclosing the calls (`inlineLambdaApplications()`). The
+ * scope of the `Block` that canonicalization wraps the body in holds the
+ * bindings of the parameters: they do not enclose the calls either. */
+function inlineInFunctionBody(
+  literal: Expression,
+  budget: InlineBudget,
+  enclosing: ReadonlySet<string>
+): Expression {
+  if (!isFunction(literal)) return literal;
+  const body = literal.ops[0];
+  let inlined: Expression;
+  if (isFunction(body, 'Block')) {
+    const params = new Set(boundVariableNames(literal));
+    const locals = boundVariableNames(body).filter((n) => !params.has(n));
+    const inner =
+      locals.length === 0 ? enclosing : new Set([...enclosing, ...locals]);
+    const ops = body.ops;
+    const next = ops.map((op) => inlineLambdaApplications(op, budget, inner));
+    inlined = next.every((op, i) => op === ops[i])
+      ? body
+      : rebuildCall(body, next);
+  } else inlined = inlineLambdaApplications(body, budget, enclosing);
+  if (inlined === body) return literal;
+  return rebuildCall(literal, [inlined, ...literal.ops.slice(1)]);
 }
 
 /**
@@ -898,7 +1335,7 @@ function inlineLambdaApplications(
  * A symbol that is not canonical has no binding: it is read by its name in
  * the current scope.
  */
-function valueDefinitionOfOccurrence(
+export function valueDefinitionOfOccurrence(
   sym: Expression & { symbol: string }
 ): BoxedValueDefinition | undefined {
   if (!sym.isCanonical) {

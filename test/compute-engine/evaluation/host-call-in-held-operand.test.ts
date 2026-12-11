@@ -246,8 +246,9 @@ describe('a call of a host operator that stays as it is for another reason', () 
     expect(ce.box(solve as never).evaluate().json).toEqual(solve);
   });
 
-  // The body of a member of a protocol is a user function: its `k` is not
-  // the unknown (`docs/SCOPING-MODEL.md`, the lexical reading of a binder).
+  // A call of a member of a protocol with no symbol in its operands is read
+  // as its value, and the `k` of the body is the unknown
+  // (`docs/SCOPING-MODEL.md`, "The variable of a formula"): `4k = 1`.
   test('a member of a protocol', () => {
     const ce = new ComputeEngine();
     const result = executeEpsil(
@@ -258,6 +259,6 @@ type Circle = tuple<radius: number> is Area {
 }
 solve(area(Circle(2)) == 1, k)`
     );
-    expect(result.value.operator).toBe('Solve');
+    expect(result.value.json).toEqual(['List', ['Rational', 1, 4]]);
   });
 });

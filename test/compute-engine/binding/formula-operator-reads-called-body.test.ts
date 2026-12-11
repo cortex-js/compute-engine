@@ -1,0 +1,979 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
+
+// `Solve`, `NSolve`, `Integrate` and `Limit` read the body of a called user
+// function by name, as `D` does (`docs/SCOPING-MODEL.md`, "The variable of a
+// formula"): a free symbol of the body with the name of the unknown or of
+// the variable is the unknown or the variable. They read a body by inlining
+// it. A call that is not inlined (a body of several statements, a recursive
+// function) is opaque, and when its body can read the unknown or the
+// variable, the operator stays unevaluated. A `Sum` keeps the lexical
+// reading: its index never reads a symbol of a called body.
+
+const ROOTS = [
+  'List',
+  ['Add', ['Rational', 1, 3], ['Divide', ['Sqrt', 13], 3]],
+  ['Add', ['Rational', 1, 3], ['Negate', ['Divide', ['Sqrt', 13], 3]]],
+];
+
+/** An engine with `f := x ↦ a·x² + 1` and `g := a ↦ a·x²`. */
+function engine() {
+  const ce = new ComputeEngine();
+  ce.assign('f', ce.parse('x \\mapsto a x^2 + 1'));
+  ce.assign('g', ce.parse('a \\mapsto a x^2'));
+  return ce;
+}
+
+describe('a symbol of the body with the name of the variable', () => {
+  test.each([
+    // f(2) = 4a + 1 = 9
+    ['Solve(f(2) = 9, a)', ['Solve', ['Equal', ['f', 2], 9], 'a'], ['List', 2]],
+    // 4·3 + 1
+    ['Limit(f(2), a, 3)', ['Limit', ['f', 2], 'a', 3], 13],
+    // ∫ 4a + 1 da = 2a² + a
+    [
+      'Integrate(f(2), a)',
+      ['Integrate', ['f', 2], 'a'],
+      ['Add', ['Multiply', 2, ['Power', 'a', 2]], 'a'],
+    ],
+    // g(2) = 2x² = 8
+    [
+      'Solve(g(2) = 8, x)',
+      ['Solve', ['Equal', ['g', 2], 8], 'x'],
+      ['List', 2, -2],
+    ],
+    [
+      'NSolve(g(2) = 8, x)',
+      ['NSolve', ['Equal', ['g', 2], 8], 'x'],
+      ['List', 2, -2],
+    ],
+    // ∫ 2x² dx = 2x³/3
+    [
+      'Integrate(g(2), x)',
+      ['Integrate', ['g', 2], 'x'],
+      ['Multiply', ['Rational', 2, 3], ['Power', 'x', 3]],
+    ],
+    [
+      'Integrate(g(2), x from 0 to 1)',
+      ['Integrate', ['g', 2], ['Limits', 'x', 0, 1]],
+      ['Rational', 2, 3],
+    ],
+    // 2·3²
+    ['Limit(g(2), x, 3)', ['Limit', ['g', 2], 'x', 3], 18],
+    ['D(g(2), x)', ['D', ['g', 2], 'x'], ['Multiply', 4, 'x']],
+  ])('%s', (_, input, expected) => {
+    expect(
+      engine()
+        .box(input as never)
+        .evaluate().json
+    ).toEqual(expected);
+  });
+
+  test('the numeric value of a definite integral', () => {
+    const value = engine()
+      .box(['Integrate', ['g', 2], ['Limits', 'x', 0, 1]] as never)
+      .N();
+    expect(value.re).toBeCloseTo(2 / 3, 12);
+  });
+
+  // With `h := a ↦ a − k`, `h(k) = 1` is `k − k = 1`.
+  test('the argument and the symbol of the body are one unknown', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.parse('a \\mapsto a - k'));
+    expect(
+      ce.box(['Solve', ['Equal', ['h', 'k'], 1], 'k'] as never).evaluate().json
+    ).toEqual(['List']);
+  });
+
+  // With `k := 2` and `g2 := a ↦ a·k·x`: ∫₀¹ k·k·x dk = x/3.
+  test('the argument and the symbol of the body are one variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('k', 2);
+    ce.assign('g2', ce.parse('a \\mapsto a k x'));
+    const value = ce
+      .box(['Integrate', ['g2', 'k'], ['Limits', 'k', 0, 1]] as never)
+      .evaluate();
+    expect(value.toString()).toBe('1/3 * x');
+    // ∫ k·k·x dk = x·k³/3
+    const indefinite = ce
+      .box(['Integrate', ['g2', 'k'], 'k'] as never)
+      .evaluate();
+    expect(indefinite.toString()).toBe('1/3 * x * k^3');
+    expect(indefinite.has('k_1')).toBe(false);
+  });
+});
+
+describe('a call of a function with no parameter', () => {
+  test.each([
+    ['Solve', ['Solve', ['f0'], 'x'], ROOTS],
+    // 3 − 2 − 4
+    ['Limit', ['Limit', ['f0'], 'x', 1], -3],
+    [
+      'Integrate',
+      ['Integrate', ['f0'], 'x'],
+      [
+        'Add',
+        ['Power', 'x', 3],
+        ['Negate', ['Power', 'x', 2]],
+        ['Multiply', -4, 'x'],
+      ],
+    ],
+    ['D', ['D', ['f0'], 'x'], ['Add', ['Multiply', 6, 'x'], -2]],
+  ])('%s', (_, input, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'f0',
+      ce.box([
+        'Function',
+        [
+          'Subtract',
+          [
+            'Subtract',
+            ['Multiply', 3, ['Power', 'x', 2]],
+            ['Multiply', 2, 'x'],
+          ],
+          4,
+        ],
+      ])
+    );
+    expect(ce.box(input as never).evaluate().json).toEqual(expected);
+  });
+
+  test.each([
+    ['solve(f(), x)', ROOTS],
+    ['limit(f(), x, 1)', -3],
+    [
+      'integrate(f(), x)',
+      [
+        'Add',
+        ['Power', 'x', 3],
+        ['Negate', ['Power', 'x', 2]],
+        ['Multiply', -4, 'x'],
+      ],
+    ],
+  ])('Epsil: %s', (call, expected) => {
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, `function f() { 3x^2 - 2x - 4 }\n${call}`);
+    expect(result.value.json).toEqual(expected);
+  });
+});
+
+// The body of `h` has two statements: the call is not inlined. Its body
+// reads `x`, so the operators stay unevaluated: as a constant in `x`, the
+// call would give `solve(x + h(1), x)` = `[2 − 2x]` and
+// `integrate(h(1), x)` = `x·h(1)`.
+describe('a call that is not inlined and reads the variable', () => {
+  const H = 'function h(a) { let b = a + 1; b*x - 2 }\n';
+  test.each([
+    ['solve(x + h(1), x)', 'Solve'],
+    ['integrate(h(1), x)', 'Integrate'],
+    ['integrate(h(1), x, 0, 1)', 'Integrate'],
+    ['limit(h(1), x, 2)', 'Limit'],
+  ])('%s stays unevaluated', (call, operator) => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
+  });
+
+  test('the numeric value of the definite integral', () => {
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, H + 'integrate(h(1), x, 0, 1)');
+    expect(result.value.N().operator).toBe('Integrate');
+  });
+
+  // `Simplify` evaluates the call: `2x − 2 = 0`.
+  test('a call in the operand of Simplify is read by Simplify', () => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, H + 'solve(simplify(h(1)), x)').value.json).toEqual(
+      ['List', 1]
+    );
+  });
+});
+
+// With `k := 2` and `g := a ↦ a·k·x`, `Σ_{k=1}^{3} g(k)` is
+// `Σ_{j=1}^{3} 2·j·x = 12x`: the index of the sum does not read the `k` of the
+// body. To inline the calls, the index is renamed first: `Σ_{k_1=1}^{3}
+// k_1·k·x`. Inlined under the index `k`, the body would be bound to the index
+// (`Σ k²·x = 14x`).
+describe('a call under a Sum', () => {
+  // `k` is assigned before `g` is defined. In the other order, the derivative
+  // is `14` (a separate issue).
+  function sumEngine() {
+    const ce = new ComputeEngine();
+    ce.assign('k', 2);
+    ce.assign('g', ce.parse('a \\mapsto a k x'));
+    return ce;
+  }
+
+  test('the sum', () => {
+    expect(
+      sumEngine().parse('\\sum_{k=1}^{3} g(k)').evaluate().toString()
+    ).toBe('12x');
+  });
+
+  test('the derivative of the sum', () => {
+    expect(
+      sumEngine()
+        .parse('\\frac{d}{dx} \\sum_{k=1}^{3} g(k)')
+        .evaluate()
+        .toString()
+    ).toBe('12');
+  });
+
+  test.each([
+    ['\\int_0^1 \\sum_{k=1}^{3} g(k)\\,dx', 6],
+    ['\\lim_{x\\to 1} \\sum_{k=1}^{3} g(k)', 12],
+  ])('%s', (latex, expected) => {
+    expect(sumEngine().parse(latex).evaluate().json).toEqual(expected);
+  });
+
+  test('the numeric value of the integral', () => {
+    const value = sumEngine().parse('\\int_0^1 \\sum_{k=1}^{3} g(k)\\,dx').N();
+    expect(value.re).toBeCloseTo(6, 12);
+  });
+
+  test('Expand renames the index', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('a \\mapsto a k x'));
+    expect(
+      ce.box(['Expand', ['Sum', ['g', 'k'], ['Limits', 'k', 1, 3]]]).evaluate()
+        .json
+    ).toEqual(['Sum', ['Multiply', 'k', 'k_1', 'x'], ['Limits', 'k_1', 1, 3]]);
+  });
+
+  // The sum is not a polynomial in `x` that these operators read: they stay
+  // unevaluated, and do not take the sum for a constant.
+  test.each([
+    ['PolynomialDegree', ['PolynomialDegree', 'S', 'x']],
+    ['CoefficientList', ['CoefficientList', 'S', 'x']],
+    ['Discriminant', ['Discriminant', ['Add', ['Power', 'x', 2], 'S', 1], 'x']],
+  ])('%s stays unevaluated', (operator, input) => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('a \\mapsto a k x'));
+    const S = ['Sum', ['g', 'k'], ['Limits', 'k', 1, 3]];
+    const expr = JSON.parse(
+      JSON.stringify(input).replace('"S"', JSON.stringify(S))
+    );
+    expect(ce.box(expr).evaluate().operator).toBe(operator);
+  });
+});
+
+// A body that binds a name of the variable reads no symbol of that name: the
+// local `x` of `f` is not the variable `x`.
+describe('a body that binds the name of the variable', () => {
+  const F = 'function f(t) {\n  let x = t + 1\n  x^2\n}\n';
+  test.each([
+    ['solve(f(2) + x == 40, x)', ['List', 31]],
+    // 9·x²/2
+    [
+      'integrate(f(2) * x, x)',
+      ['Multiply', ['Rational', 9, 2], ['Power', 'x', 2]],
+    ],
+    ['limit(f(2) * x, x, 2)', 18],
+  ])('Epsil: %s', (call, expected) => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, F + call).value.json).toEqual(expected);
+  });
+
+  // `S := n ↦ Σ_{k=1}^{n} k·x`: `∫₀¹ Σ_{k=1}^{3} k·x dk` is `6x`.
+  test('an index of the body with the name of the variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'S',
+      ce.box([
+        'Function',
+        ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 'n']],
+        'n',
+      ])
+    );
+    expect(
+      ce.box(['Integrate', ['S', 3], ['Limits', 'k', 0, 1]]).evaluate().json
+    ).toEqual(['Multiply', 6, 'x']);
+  });
+});
+
+// A variable that the body binds is renamed when the body is inlined: when
+// an argument holds its name, and when it has the name of the variable of the
+// operator. With `T := n ↦ Σ_{k=1}^{n} k` and `S := n ↦ Σ_{k=1}^{n} k·x`.
+describe('a body that binds a name of an argument or of the variable', () => {
+  function tsEngine() {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'T',
+      ce.box(['Function', ['Sum', 'k', ['Limits', 'k', 1, 'n']], 'n'])
+    );
+    ce.assign(
+      'S',
+      ce.box([
+        'Function',
+        ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 'n']],
+        'n',
+      ])
+    );
+    return ce;
+  }
+  test.each([
+    // lim k(k + 1)/(2k²)
+    [
+      'Limit(T(k)/k², k, ∞)',
+      [
+        'Limit',
+        ['Divide', ['T', 'k'], ['Square', 'k']],
+        'k',
+        'PositiveInfinity',
+      ],
+      ['Rational', 1, 2],
+    ],
+    // k + 6 = 10
+    [
+      'Solve(T(3) + k = 10, k)',
+      ['Solve', ['Equal', ['Add', ['T', 3], 'k'], 10], 'k'],
+      ['List', 4],
+    ],
+    // k + 6x = 12
+    [
+      'Solve(S(3) + k = 12, k)',
+      ['Solve', ['Equal', ['Add', ['S', 3], 'k'], 12], 'k'],
+      ['List', ['Add', ['Multiply', -6, 'x'], 12]],
+    ],
+  ])('%s', (_, input, expected) => {
+    expect(
+      tsEngine()
+        .box(input as never)
+        .evaluate().json
+    ).toEqual(expected);
+  });
+
+  test('Expand(T(k)·x) renames the index', () => {
+    expect(
+      tsEngine()
+        .box(['Expand', ['Multiply', ['T', 'k'], 'x']] as never)
+        .evaluate().json
+    ).toEqual(['Multiply', 'x', ['Sum', 'k_1', ['Limits', 'k_1', 1, 'k']]]);
+  });
+});
+
+// The variable of a nested `D`, `Integrate` or `Limit` reads the body by name
+// too: it does not keep the call opaque.
+describe('a call under a nested formula operator', () => {
+  function xyEngine() {
+    const ce = engine();
+    ce.assign('gxy', ce.parse('a \\mapsto a x y'));
+    return ce;
+  }
+  test.each([
+    // ∫₀¹∫₀¹ 2xy dx dy
+    ['\\int_0^1\\int_0^1 \\operatorname{gxy}(2)\\,dx\\,dy', ['Rational', 1, 2]],
+    // ∫₀¹ 4x dx
+    ['\\int_0^1 \\frac{d}{dx} g(2)\\,dx', 2],
+  ])('%s', (latex, expected) => {
+    expect(xyEngine().parse(latex).evaluate().json).toEqual(expected);
+  });
+
+  // lim_{y→3} ∫₀¹ 2xy dx
+  test('a limit of an integral', () => {
+    expect(
+      xyEngine()
+        .box([
+          'Limit',
+          ['Integrate', ['gxy', 2], ['Limits', 'x', 0, 1]],
+          'y',
+          3,
+        ])
+        .evaluate().json
+    ).toEqual(3);
+  });
+});
+
+// The variable of a limit that names no variable is a parameter of the
+// integrand, and the body is read with it.
+describe('a variable that the operator does not name', () => {
+  test.each([
+    // ∫₀¹ 2x² dx
+    [
+      'Integrate(x ↦ g(2), 0..1)',
+      ['Integrate', ['Function', ['g', 2], 'x'], ['Limits', 'Nothing', 0, 1]],
+    ],
+    // `Integrate(g(2), 0..1)` with no variable: the canonical form chooses it
+    // from the inlined body.
+    [
+      'Integrate(g(2), 0..1)',
+      ['Integrate', ['g', 2], ['Limits', 'Nothing', 0, 1]],
+    ],
+  ])('%s', (_, input) => {
+    const ce = engine();
+    expect(ce.box(input as never).evaluate().json).toEqual(['Rational', 2, 3]);
+    expect(ce.box(input as never).N().re).toBeCloseTo(2 / 3, 12);
+  });
+
+  // 2·1²
+  test('Limit(g(2), 1)', () => {
+    expect(
+      engine()
+        .box(['Limit', ['g', 2], 1] as never)
+        .evaluate().json
+    ).toEqual(2);
+  });
+
+  // `hb` has a body of two statements that reads `x`: true value `−1/2`.
+  test('a call that is not inlined', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function hb(a) { let b = a + 1; b*x - 2 }');
+    for (const input of [
+      ['Integrate', ['Add', ['hb', 1], 'x'], ['Limits', 'Nothing', 0, 1]],
+      ['Integrate', ['Function', ['hb', 1], 'x'], ['Limits', 'Nothing', 0, 1]],
+      ['Limit', ['hb', 1], 1],
+    ]) {
+      const value = ce.box(input as never).evaluate();
+      expect(value.operator).toBe(input[0]);
+    }
+  });
+});
+
+// With `k := 2` and `gk := a ↦ a·k·x`, the integrand with the body inlined
+// has two `k` of two bindings: the numeric value is the exact one.
+describe('a call under a binder of the name of a free symbol of the body', () => {
+  function kEngine() {
+    const ce = new ComputeEngine();
+    ce.assign('k', 2);
+    ce.assign('gk', ce.parse('a \\mapsto a k x'));
+    return ce;
+  }
+  const INTEGRAL = ['Integrate', ['gk', 'k'], ['Limits', 'x', 0, 1]];
+  test.each([
+    // ∫₀¹ 3·2·x dx
+    ['R(3)', ['R', 3], 3],
+    // 1 + 2 + 3
+    ['Sum', ['Sum', INTEGRAL, ['Limits', 'k', 1, 3]], 6],
+    // 1·2·3
+    ['Product', ['Product', INTEGRAL, ['Limits', 'k', 1, 3]], 6],
+  ])('%s', (_, input, expected) => {
+    const ce = kEngine();
+    ce.assign('R', ce.box(['Function', INTEGRAL, 'k'] as never));
+    expect(ce.box(input as never).evaluate().json).toEqual(expected);
+    expect(ce.box(input as never).N().re).toBeCloseTo(expected, 12);
+  });
+});
+
+// A call in the held operand of a transformer that reads the variable and is
+// not inlined: the algorithm reduces the transformer to the call, and would
+// take it for a constant (`∫₀¹ h(1) dx = 2x − 2`).
+describe('a call in the operand of a transformer', () => {
+  const H = 'function h(a) { let b = a + 1; b*x - 2 }\n';
+  test.each([
+    ['integrate(expand(h(1)), x, 0, 1)', 'Integrate'],
+    ['integrate(expand(h(1) * x), x)', 'Integrate'],
+    ['limit(factor(h(1)), x, 3)', 'Limit'],
+  ])('%s stays unevaluated', (call, operator) => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
+  });
+});
+
+// A call of a protocol member can run any implementation of the member, and
+// these read `k`: the operators stay unevaluated.
+describe('a call of a protocol member', () => {
+  const P = `protocol Area { function area(self: Self) -> number }
+type Circle = tuple<radius: number> is Area {
+  function area(self: Circle) -> number { k * self.radius^2 }
+}
+let c = Circle(2)
+`;
+  test.each([
+    ['solve(area(c) + k == 10, k)', 'Solve'],
+    ['integrate(area(c), k, 0, 1)', 'Integrate'],
+    ['limit(area(c), k, 3)', 'Limit'],
+  ])('%s stays unevaluated', (call, operator) => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, P + call).value.operator).toBe(operator);
+  });
+});
+
+describe('the solve() method', () => {
+  test('a call that is inlined', () => {
+    expect(
+      engine()
+        .box(['Equal', ['g', 2], 8] as never)
+        .solve('x')
+        ?.map((root: any) => root.json)
+    ).toEqual([2, -2]);
+  });
+
+  test('a call that is not inlined and reads the unknown', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function hb(a) { let b = a + 1; b*x - 2 }');
+    expect(
+      ce.box(['Equal', ['Add', ['hb', 1], 'x'], 4] as never).solve('x')
+    ).toBeNull();
+  });
+});
+
+// With `gk := a ↦ a·k·x` and `k := 2`, in any order of the definitions: the
+// numeric value of `R(1)`, `R := k ↦ ∫₀¹ e^{−gk(k)²} dx`, is the value with
+// the global `k` (erf(2)·√π/4), or the integral stays unevaluated. The
+// numeric route reads the symbols by name, and read the parameter `k`.
+describe('the numeric route and the order of the definitions', () => {
+  const ORDERS: [string, (ce: ComputeEngine) => void][] = [
+    [
+      'gk, then declare and assign k',
+      (ce) => {
+        ce.assign('gk', ce.parse('a \\mapsto a k x'));
+        ce.declare('k', 'real');
+        ce.assign('k', 2);
+      },
+    ],
+    [
+      'declare and assign k, then gk',
+      (ce) => {
+        ce.declare('k', 'real');
+        ce.assign('k', 2);
+        ce.assign('gk', ce.parse('a \\mapsto a k x'));
+      },
+    ],
+    [
+      'assign k, then gk',
+      (ce) => {
+        ce.assign('k', 2);
+        ce.assign('gk', ce.parse('a \\mapsto a k x'));
+      },
+    ],
+    [
+      'gk, then assign k',
+      (ce) => {
+        ce.assign('gk', ce.parse('a \\mapsto a k x'));
+        ce.assign('k', 2);
+      },
+    ],
+  ];
+  const INTEGRAL = [
+    'Integrate',
+    ['Exp', ['Negate', ['Square', ['gk', 'k']]]],
+    ['Limits', 'x', 0, 1],
+  ];
+  test.each(ORDERS)('%s', (_, define) => {
+    const ce = new ComputeEngine();
+    define(ce);
+    ce.assign('R', ce.box(['Function', INTEGRAL, 'k'] as never));
+    for (const input of [
+      ['R', 1],
+      ['Sum', INTEGRAL, ['Limits', 'k', 1, 2]],
+    ]) {
+      const value = ce.box(input as never).N();
+      const expected = input[0] === 'R' ? 0.441040695 : 0.662597423;
+      if (Number.isFinite(value.re)) expect(value.re).toBeCloseTo(expected, 8);
+      else expect(value.has('Integrate')).toBe(true);
+    }
+  });
+});
+
+// A body of several statements is not inlined: a limit stays unevaluated,
+// and does not give a function literal.
+test('the limit of a block of several statements', () => {
+  const ce = engine();
+  const block = [
+    'Block',
+    ['Declare', 'c', "'real'"],
+    ['Assign', 'c', 5],
+    ['Multiply', 'c', ['g', 2]],
+  ];
+  for (const input of [
+    ['Limit', block, 'x', 1],
+    ['Limit', block, 'x', 1, 1],
+    ['Limit', ['Function', block, 'x'], 1],
+  ])
+    expect(ce.box(input as never).evaluate().operator).toBe('Limit');
+});
+
+// The variable of a `D` in the body is the variable of the operator, and is
+// not renamed. With `dd := a ↦ D(a·x³, x)`.
+describe('a body with a derivative', () => {
+  function ddEngine() {
+    const ce = new ComputeEngine();
+    ce.assign('dd', ce.parse('a \\mapsto \\frac{d}{dx} a x^3'));
+    ce.assign('fp', ce.box(['Function', ['D', ['Power', 'x', 3], 'x'], 'x']));
+    return ce;
+  }
+  test.each([
+    // ∫₀¹ 6x² dx
+    ['∫₀¹ dd(2) dx', ['Integrate', ['dd', 2], ['Limits', 'x', 0, 1]], 2],
+    // 6·2²
+    ['lim_{x→2} dd(2)', ['Limit', ['dd', 2], 'x', 2], 24],
+    // 3·2²
+    ['lim_{x→2} fp(x)', ['Limit', ['fp', 'x'], 'x', 2], 12],
+  ])('%s', (_, input, expected) => {
+    expect(
+      ddEngine()
+        .box(input as never)
+        .evaluate().json
+    ).toEqual(expected);
+  });
+
+  // The argument has the name of the variable of the derivative: `dd(x)`
+  // written in place is `D(x·x³, x)`, the substitution the derivative at
+  // `a = x`. The call is not inlined.
+  test('an argument with the name of the variable of the derivative', () => {
+    expect(
+      ddEngine()
+        .box(['Integrate', ['dd', 'x'], ['Limits', 'x', 0, 1]] as never)
+        .evaluate().operator
+    ).toBe('Integrate');
+  });
+});
+
+// A function reached other than by a call of its name.
+describe('a function reached by an alias, a value or an argument', () => {
+  const G = 'function g(a) { a * x^2 }\nfunction ap(f, t) { f(t) }\n';
+  test.each([
+    ['let f = g\nintegrate(f(2), x, 0, 1)', ['Rational', 2, 3]],
+    ['let f = g\nlimit(f(2), x, 3)', 18],
+    ['integrate(apply(g, 2), x, 0, 1)', ['Rational', 2, 3]],
+  ])('Epsil: %s', (call, expected) => {
+    expect(executeEpsil(new ComputeEngine(), G + call).value.json).toEqual(
+      expected
+    );
+  });
+
+  test.each([
+    ['integrate(2 |> g, x, 0, 1)', 'Integrate'],
+    ['integrate(ap(g, 2), x, 0, 1)', 'Integrate'],
+    ['limit(ap(g, 2), x, 3)', 'Limit'],
+  ])('Epsil: %s stays unevaluated', (call, operator) => {
+    expect(executeEpsil(new ComputeEngine(), G + call).value.operator).toBe(
+      operator
+    );
+  });
+
+  test('a symbol whose value calls the function', () => {
+    const ce = engine();
+    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    expect(
+      ce.box(['Integrate', 'G', ['Limits', 'x', 0, 1]] as never).evaluate().json
+    ).toEqual(['Rational', 2, 3]);
+    expect(ce.box(['Limit', 'G', 'x', 3] as never).evaluate().json).toEqual(18);
+  });
+
+  // The body of `g` does not read `y`: the integrand is a constant in `y`.
+  test('a function argument whose body does not read the variable', () => {
+    const ce = engine();
+    const value = ce
+      .box([
+        'Integrate',
+        ['Sum', ['Map', 'g', ['List', 1, 2]]],
+        ['Limits', 'y', 0, 1],
+      ] as never)
+      .evaluate();
+    // g(1) + g(2) = 3x²
+    expect(value.json).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+  });
+});
+
+// A member that calls another member, and a member call with no symbol in its
+// operands, which is read as its value.
+describe('protocol members', () => {
+  const P = `protocol Area { function area(self: Self) -> number
+  function cost(self: Self) -> number }
+type Circle = tuple<radius: number> is Area {
+  function area(self: Circle) -> number { k * self.radius^2 }
+  function cost(self: Circle) -> number { 2 * area(self) }
+}
+let c = Circle(2)
+`;
+  test.each([
+    ['solve(cost(c) + k == 18, k)', 'Solve'],
+    ['integrate(cost(c), k, 0, 1)', 'Integrate'],
+    ['limit(cost(c), k, 3)', 'Limit'],
+  ])('%s stays unevaluated', (call, operator) => {
+    expect(executeEpsil(new ComputeEngine(), P + call).value.operator).toBe(
+      operator
+    );
+  });
+
+  test.each([
+    // ∫₀¹ 4k dk
+    ['integrate(area(Circle(2)), k, 0, 1)', 2],
+    ['limit(area(Circle(2)), k, 3)', 12],
+  ])('%s', (call, expected) => {
+    expect(executeEpsil(new ComputeEngine(), P + call).value.json).toEqual(
+      expected
+    );
+  });
+});
+
+// The fresh name of a renamed index avoids the names that the bodies read:
+// with `k_1 := 7`, `k := 2` and `gq := a ↦ a·k·k_1·x`.
+test('a fresh index name avoids the names of the bodies', () => {
+  const ce = new ComputeEngine();
+  ce.assign('k_1', 7);
+  ce.assign('k', 2);
+  ce.assign('gq', ce.parse('a \\mapsto a k k_1 x'));
+  const sum = ['Sum', ['gq', 'k'], ['Limits', 'k', 1, 3]];
+  expect(
+    ce.box(['Integrate', sum, ['Limits', 'x', 0, 1]] as never).evaluate().json
+  ).toEqual(42);
+  expect(ce.box(['Limit', sum, 'x', 1] as never).evaluate().json).toEqual(84);
+});
+
+// A symbol operand is read as a function through its own binding: an index,
+// a parameter or a local named like a user function that reads the variable
+// is not that function.
+describe('a binder named like a user function', () => {
+  const I = (body: unknown) => ['Integrate', body, ['Limits', 'x', 0, 1]];
+  const gx = ['Multiply', 'g', 'x'];
+  test.each([
+    // ∫₀¹ 6x dx
+    ['Σ_g g·x', I(['Sum', gx, ['Limits', 'g', 1, 3]]), 3],
+    // ∫₀¹ 2x² dx
+    ['Π_g g·x', I(['Product', gx, ['Limits', 'g', 1, 2]]), ['Rational', 2, 3]],
+    // ∫₀¹ 3x dx
+    [
+      'Σ Map(g ↦ g·x)',
+      I(['Sum', ['Map', ['Function', gx, 'g'], ['List', 1, 2]]]),
+      ['Rational', 3, 2],
+    ],
+    [
+      'lim Σ Map(g ↦ g·x)',
+      [
+        'Limit',
+        ['Sum', ['Map', ['Function', gx, 'g'], ['List', 1, 2]]],
+        'x',
+        2,
+      ],
+      6,
+    ],
+    [
+      'lim Apply(g ↦ g·x, 3)',
+      ['Limit', ['Apply', ['Function', gx, 'g'], 3], 'x', 2],
+      6,
+    ],
+  ])('%s', (_, input, expected) => {
+    expect(
+      engine()
+        .box(input as never)
+        .evaluate().json
+    ).toEqual(expected);
+  });
+
+  test('a local of a block, on the numeric route', () => {
+    const value = engine()
+      .box(
+        I([
+          'Block',
+          ['Declare', 'g', "'integer'"],
+          ['Assign', 'g', 3],
+          gx,
+        ]) as never
+      )
+      .N();
+    expect(value.re).toBeCloseTo(1.5, 10);
+  });
+
+  test('LaTeX: the index of a sum', () => {
+    const ce = new ComputeEngine();
+    ce.parse('k(a) := a x^2').evaluate();
+    expect(
+      ce.parse('\\lim_{x \\to 2} \\sum_{k=1}^{3} k x').evaluate().json
+    ).toEqual(12);
+  });
+
+  test('Epsil: the index of a sum', () => {
+    const src =
+      'function n(a) { a * x^2 }\nintegrate(sum(n * x, n, 1, 3), x, 0, 1)';
+    expect(executeEpsil(new ComputeEngine(), src).value.json).toEqual(3);
+  });
+});
+
+// An alias is followed through the binding of its value: the `g` of
+// `f := g` is the global `g`, also where a parameter or a local is named `g`.
+describe('an alias whose target name is bound where the operator runs', () => {
+  function aliasEngine() {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('a \\mapsto a x^2'));
+    ce.assign('h3', ce.parse('a \\mapsto a x'));
+    ce.assign('sq', ce.parse('a \\mapsto a^2 + 1'));
+    ce.assign('f', ce.symbol('g'));
+    return ce;
+  }
+  const I = (body: unknown) => ['Integrate', body, ['Limits', 'x', 0, 1]];
+  const W = (body: unknown) => (ce: ComputeEngine) => {
+    ce.assign('W', ce.box(['Function', body, 'g'] as never));
+    return ce.box(['W', 'h3']);
+  };
+  test.each([
+    // ∫₀¹ 2x² dx
+    ['W(h3): ∫₀¹ f(2) dx', W(I(['f', 2])), ['Rational', 2, 3]],
+    ['W(h3): lim f(2)', W(['Limit', ['f', 2], 'x', 3]), 18],
+    [
+      'W(h3): Expand(f(2)·(x + 1))',
+      W(['Expand', ['Multiply', ['f', 2], ['Add', 'x', 1]]]),
+      [
+        'Add',
+        ['Multiply', 2, ['Power', 'x', 3]],
+        ['Multiply', 2, ['Power', 'x', 2]],
+      ],
+    ],
+    [
+      'W(h3): Solve(f(2) = 8, x)',
+      W(['Solve', ['Equal', ['f', 2], 8], 'x']),
+      ['List', 2, -2],
+    ],
+    // Σ_{g=1}^{2} 2g/3
+    [
+      'Σ_g ∫₀¹ f(2)·g dx',
+      (ce: ComputeEngine) =>
+        ce.box([
+          'Sum',
+          I(['Multiply', ['f', 2], 'g']),
+          ['Limits', 'g', 1, 2],
+        ] as never),
+      2,
+    ],
+    [
+      'Block(g := h3; ∫₀¹ f(2) dx)',
+      (ce: ComputeEngine) =>
+        ce.box([
+          'Block',
+          ['Declare', 'g', "'function'"],
+          ['Assign', 'g', 'h3'],
+          I(['f', 2]),
+        ] as never),
+      ['Rational', 2, 3],
+    ],
+    [
+      'Block(g := 7; ∫₀¹ f(2) dx)',
+      (ce: ComputeEngine) =>
+        ce.box([
+          'Block',
+          ['Declare', 'g', "'integer'"],
+          ['Assign', 'g', 7],
+          I(['f', 2]),
+        ] as never),
+      ['Rational', 2, 3],
+    ],
+  ])('%s', (_, make, expected) => {
+    expect(make(aliasEngine()).evaluate().json).toEqual(expected);
+  });
+
+  test('Epsil: a parameter with the name of the target', () => {
+    const src =
+      'function g(a) { a * x^2 }\nfunction h3(a) { a * x }\nlet f = g\n' +
+      'function w(g) { integrate(f(2), x, 0, 1) }\nw(h3)';
+    expect(executeEpsil(new ComputeEngine(), src).value.json).toEqual([
+      'Rational',
+      2,
+      3,
+    ]);
+  });
+
+  // `D` follows the alias too.
+  test.each([
+    ['D(f(2), x)', ['D', ['f', 2], 'x'], ['Multiply', 4, 'x']],
+    ['D(f2(x), x), f2 := sq', ['D', ['f2', 'x'], 'x'], ['Multiply', 2, 'x']],
+  ])('%s', (_, input, expected) => {
+    const ce = aliasEngine();
+    ce.assign('f2', ce.symbol('sq'));
+    expect(ce.box(input as never).evaluate().json).toEqual(expected);
+  });
+
+  test('a function that is only stored stays a call that reads the variable', () => {
+    const ce = aliasEngine();
+    const lengthOf = (list: unknown) =>
+      ce.box(I(['Multiply', 'x', ['Length', list]]) as never).evaluate();
+    expect(lengthOf(['List', 'g', 'sq']).operator).toBe('Integrate');
+    expect(lengthOf(['List', 1, 2]).json).toEqual(1);
+  });
+});
+
+// A function literal of the operand that reads the variable both as its own
+// symbol and through a call: `Integrate` and `Limit` decline it, `Solve`
+// solves it, and no result holds a fresh name that the input did not have.
+describe('a function literal that reads the variable twice', () => {
+  const I = (body: unknown) => ['Integrate', body, ['Limits', 'x', 0, 1]];
+  const SM = (body: unknown) => [
+    'Sum',
+    ['Map', ['Function', body, 'q'], ['List', 1, 2]],
+  ];
+  const qxg = ['Multiply', 'q', 'x', ['g', 1]];
+  const xgq = ['Add', 'x', ['g', 'q']];
+  const declined: [string, unknown, string][] = [
+    ['∫₀¹ Σ Map(q ↦ q·x·g(1))', I(SM(qxg)), 'Integrate'],
+    ['∫ Σ Map(q ↦ q·x·g(1)) dx', ['Integrate', SM(qxg), 'x'], 'Integrate'],
+    ['lim Σ Map(q ↦ q·x·g(1))', ['Limit', SM(qxg), 'x', 2], 'Limit'],
+    ['∫₀¹ Σ Map(q ↦ x + g(q))', I(SM(xgq)), 'Integrate'],
+    ['lim Σ Map(q ↦ x + g(q))', ['Limit', SM(xgq), 'x', 2], 'Limit'],
+    [
+      'lim Apply(q ↦ q·x·g(1), 3)',
+      ['Limit', ['Apply', ['Function', qxg, 'q'], 3], 'x', 2],
+      'Limit',
+    ],
+  ];
+  test.each(declined)('%s stays unevaluated', (_, input, operator) => {
+    expect(
+      engine()
+        .box(input as never)
+        .evaluate().operator
+    ).toBe(operator);
+  });
+
+  test.each([
+    // 3x³ = 24
+    [
+      'Solve(Σ Map(q ↦ q·x·g(1)) = 24, x)',
+      ['Solve', ['Equal', SM(qxg), 24], 'x'],
+      2,
+    ],
+    // ∫₀¹ 3x³ dx
+    [
+      '∫₀¹ Apply(q ↦ q·x·g(1), 3)',
+      I(['Apply', ['Function', qxg, 'q'], 3]),
+      ['Rational', 3, 4],
+    ],
+    // ∫₀¹ 2x + 3x² dx
+    ['∫₀¹ Σ_q (x + g(q))', I(['Sum', xgq, ['Limits', 'q', 1, 2]]), 2],
+    // ∫₀¹ 3x² dx
+    ['∫₀¹ Σ Map(q ↦ g(q))', I(SM(['g', 'q'])), 1],
+    // No reading call: ∫₀¹ 3x dx
+    ['∫₀¹ Σ Map(q ↦ q·x)', I(SM(['Multiply', 'q', 'x'])), ['Rational', 3, 2]],
+  ])('%s', (_, input, expected) => {
+    const value = engine()
+      .box(input as never)
+      .evaluate();
+    if (value.operator === 'List') expect(value.ops![0].json).toEqual(expected);
+    else expect(value.json).toEqual(expected);
+  });
+
+  test.each([
+    [
+      'integrate(sum([q * x * g(1) for q in 1..2]), x, 0, 1)',
+      ['Rational', 3, 4],
+    ],
+    ['integrate(sum(1..2 |> map((q) => x + g(q))), x, 0, 1)', 2],
+  ])('Epsil: %s', (call, expected) => {
+    const src = 'function g(a) { a * x^2 }\n' + call;
+    expect(executeEpsil(new ComputeEngine(), src).value.json).toEqual(expected);
+  });
+
+  test('no result holds a fresh name', () => {
+    const inputs = [
+      ...declined.map(([, input]) => input),
+      ['Solve', ['Equal', SM(xgq), 24], 'x'],
+      I([
+        'Sum',
+        ['Map', ['Function', ['Multiply', 'g', 'x'], 'g'], ['List', 1, 2]],
+      ]),
+      [
+        'Limit',
+        [
+          'Sum',
+          ['Map', ['Function', ['Multiply', 'g', 'x'], 'g'], ['List', 1, 2]],
+        ],
+        'x',
+        2,
+      ],
+    ];
+    for (const input of inputs) {
+      const value = engine()
+        .box(input as never)
+        .evaluate();
+      expect(value.symbols.filter((s) => /_\d+$/.test(s))).toEqual([]);
+    }
+  });
+});

@@ -28,7 +28,15 @@ import {
   _setDeclaredArgumentUndecided,
   _setValidateArguments,
   repairProvisionalDependents,
+  freeNamesForSubs,
+  renameCapturingBinder,
 } from '../function-utils.js';
+import {
+  _setFreeNames,
+  _setMemberLiterals,
+  _setRenameBinder,
+} from './utils.js';
+import { memberImplementationLiterals } from '../engine-protocols.js';
 import { _setProvisionalRepair } from './provisional-application.js';
 
 import { add } from './arithmetic-add.js';
@@ -54,3 +62,8 @@ _setValidateArguments(validateArguments);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
+_setFreeNames((expr) => freeNamesForSubs(expr, false));
+_setMemberLiterals(memberImplementationLiterals);
+_setRenameBinder((node, names, values = []) =>
+  renameCapturingBinder(node, names, values, false)
+);

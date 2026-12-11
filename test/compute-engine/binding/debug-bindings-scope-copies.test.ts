@@ -85,29 +85,27 @@ describe('Integrate of a function parameter', () => {
     expect(r.evaluate().toString()).toBe('9/2');
   });
 
-  test('a renamed variable renamed back reads the variable of the enclosing scope', () => {
-    // `g` reads a `k` of its own, so the integral is computed with the
-    // variable renamed, and the variable is renamed back in the value.
+  test('the variable read in a called body reads the enclosing scope', () => {
+    // The `k` of the body of `g` is the variable: `∫ k·k·x dk = x·k³/3`. The
+    // `k` of the value is the global `k`.
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     ce.parse('k := 2').evaluate();
     const r = ce.parse('\\int g(k)\\,dk').evaluate();
-    expect(r.toString()).toBe('x * k^2');
-    expect(r.isSame(ce.parse('x k^2'))).toBe(true);
-    expect(r.evaluate().toString()).toBe('4x');
+    expect(r.toString()).toBe('1/3 * x * k^3');
+    expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
+    expect(r.evaluate().toString()).toBe('8/3 * x');
   });
 
-  test('a renamed variable that stays fresh reads the enclosing scope', () => {
-    // `k` has no value: the value keeps the fresh name `k_1`.
+  test('the variable read in a called body, valueless k', () => {
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     const r = ce.parse('\\int g(k)\\,dk').evaluate();
-    expect(r.toString()).toBe('1/2 * k * x * "k_1"^2');
-    expect(r.isSame(ce.parse('\\frac12 k x k_1^2'))).toBe(true);
-    expect(r.evaluate().toString()).toBe('1/2 * k * x * "k_1"^2');
-    ce.assign('k_1', 3);
+    expect(r.toString()).toBe('1/3 * x * k^3');
+    expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
+    expect(r.evaluate().toString()).toBe('1/3 * x * k^3');
     ce.assign('k', 5);
-    expect(r.evaluate().toString()).toBe('45/2 * x');
+    expect(r.evaluate().toString()).toBe('125/3 * x');
   });
 
   test('a list integrand reads the variable of the enclosing scope', () => {

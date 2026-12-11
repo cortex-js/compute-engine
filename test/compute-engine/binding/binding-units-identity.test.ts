@@ -196,13 +196,13 @@ describe('BINDING UNITS: THE COPY OF A FREE NAME OF A BODY', () => {
   });
 
   test('an integral that inlines the body of a function', () => {
-    // `∫ g(k) dk` integrates the body of `g` with `k` renamed: the `x` of
-    // the value is the host `x`.
+    // `∫ g(k) dk` integrates the body of `g`, whose `k` is the variable:
+    // `∫ k·k·x dk = x·k³/3`. The `x` of the value is the host `x`.
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     ce.parse('k := 2').evaluate();
     const r = ce.parse('\\int g(k)\\,dk').evaluate();
-    expect(r.isSame(ce.parse('x k^2'))).toBe(true);
+    expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
   });
 
   // `h := x ↦ a·x`, with `a` a global with no value. A body that leaves its

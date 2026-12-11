@@ -35,17 +35,14 @@ describe('a lambda body with an unbound free symbol', () => {
     expect(integral.N().toString()).toContain('n(x)');
   });
 
-  test('a callee capture is not mistaken for the integration variable', () => {
+  test('a symbol of the callee named like the integration variable', () => {
     const ce = new ComputeEngine();
-    // `n`'s body captures the GLOBAL `x`, which is unassigned. The integration
-    // variable is also spelled `x`, but it is a different binding — dropping
-    // the capture because the names match would numericize to NaN.
+    // The integral reads the body of `n` by name: its `x` is the integration
+    // variable, so the integrand is `x + x` and `∫_{-1}^{1} 2x dx = 0`.
     ce.assign('n', ce.parse('t \\mapsto x + t'));
     const integral = ce.parse('\\int_{-1}^{1} n(x)\\mathrm{d}x');
-    // Stays symbolic. Filtering the flattened free-symbol set by the
-    // integration variable's name instead numericized this to `NaN ± NaN`.
-    expect(integral.N().toString()).toContain('n(x)');
-    expect(integral.N().toString()).not.toContain('NaN');
+    expect(integral.evaluate().toString()).toBe('0');
+    expect(integral.N().re).toBeCloseTo(0, 12);
   });
 
   test('CONTROL: assigning the symbol makes it numeric again', () => {

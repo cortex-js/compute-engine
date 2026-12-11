@@ -14,17 +14,15 @@ import {
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
-  Scope,
 } from '../global-types.js';
 import { isFunction, isNumber, sym } from './type-guards.js';
-import { rewriteWithBinders, withLibraryBindings } from './binders.js';
+import { withLibraryBindings } from './binders.js';
 import {
   conditionalValue,
   isRestriction,
   restrictionParts,
 } from './conditional-value.js';
 import {
-  collectBinderNames,
   defaultUnknown,
   namesReadByCalledFunctions,
   reduceTransformerHead,
@@ -680,26 +678,6 @@ function evaluateSolveOperands(
   const specs = parseSolveSpecs(ops.slice(1));
   if (specs === undefined) return undefined; // invalid spec → stay inert
 
-  // A user function called in the equation reads a symbol with the name of
-  // an unknown: `Solve(g(k) = 1, k)` with `g := a ↦ a − k`. The reduction
-  // below inlines the body of `g`, and the solver then selects the unknown
-  // by its name, so the symbol of the body became the unknown: the equation
-  // was `k − k = 1`, and the answer `[]` stated that there is no solution.
-  // An unknown never reads a symbol inside a called function
-  // (`docs/SCOPING-MODEL.md`, decision of 2026-09-21), so the equation with
-  // this unknown renamed is solved instead (`solveWithRenamedUnknowns()`):
-  // `g(k_1) = 1` is `k_1 − k = 1`, and the answer is `[k + 1]`. The unknowns
-  // are those of the specs and those of the `Element` items of a bundled
-  // first operand (`Solve(\{g(k) = 1, k ∈ 1..3\})`), which are lifted into
-  // the specs only after the reduction.
-  const unknownNames = solveUnknownNames(eq, specs);
-  if (unknownNames.size > 0) {
-    const read = namesReadByCalledFunctions(eq.canonical);
-    const captured = [...unknownNames].filter((name) => read.has(name));
-    if (captured.length > 0)
-      return solveWithRenamedUnknowns(ce, ops, captured, read);
-  }
-
   // Reduce transformer heads (`Solve(Simplify(eq), x)`) before solving. A
   // nested transformer resolves the value-bound symbols in its operand, which
   // would substitute an unknown that also carries a global value (`x := 5`),
@@ -713,6 +691,20 @@ function evaluateSolveOperands(
   // value AND is reintroduced by another bound symbol's value (`s := (9-w²)/4`,
   // `w := 9`): resolving `s` re-introduces `w`, which is still valueless here.
   const reduced = reduceWithUnknownsShielded(ce, eq, specs);
+
+  // The reduction inlines the body of each called user function, and a
+  // free symbol of the body with the name of an unknown is the unknown
+  // (`docs/SCOPING-MODEL.md`, "The variable of a formula"): with
+  // `g := a ↦ a·x²`, `Solve(g(2) = 8, x)` is `[2, −2]`. A call that the
+  // reduction does not inline is opaque, and the solver would take it for a
+  // constant: when its body can read an unknown, the `Solve` stays
+  // unevaluated. The unknowns are those of the specs and those of the
+  // `Element` items of a bundled first operand (`Solve(\{g(k) = 1, k ∈
+  // 1..3\})`). The reduced equation is tested, so a call in the held operand
+  // of a transformer (`Simplify(h(1))`) has been read by the transformer.
+  const read = namesReadByCalledFunctions(reduced);
+  for (const name of solveUnknownNames(eq, specs))
+    if (read.has(name)) return undefined;
 
   // The reduction inlines the calls of user functions: in a scope with a
   // user function `Divide := (u, v) ↦ 1000`, `y + Divide(y, 2) = 1003` is
@@ -1272,116 +1264,6 @@ function solveReducedOperands(
 }
 
 /**
- * The value of `Solve(ops)` computed with each unknown of `captured`
- * renamed to a fresh name in the operands of the `Solve`.
- *
- * An unknown is captured when the body of a user function called in the
- * equation reads a free symbol with the same name (`read`, the result of
- * `namesReadByCalledFunctions()`). The solver inlines the body of the
- * called function and selects the unknown by its name, so the symbol of the
- * body became the unknown. The rename changes the occurrences of the
- * unknown in the equation and in the specs, never in the body of a called
- * function, which is not part of these operands: with `g := a ↦ a − k`,
- * `Solve(g(k) = 1, k)` is solved as `Solve(g(k_1) = 1, k_1)`, which is
- * `k_1 − k = 1`, and the answer is `[k + 1]` (`[4]` with `k := 3`). An
- * occurrence that a binder inside the operands binds again (the index of a
- * `Sum`) keeps its name.
- *
- * The fresh name is not a name of the operands, nor a name that a called
- * function reads, nor a name declared in a visible scope. It is declared in
- * a new scope whose parent is the current scope, with the type that the
- * solver reads for the unknown (`unknownType()`): a declared type, or a
- * type inferred from the uses of a symbol with no value, restricts the
- * solutions as it does for the unknown itself; a type inferred from the
- * value of the unknown (`integer` for `k := 3`) does not. The scope does not
- * receive the declarations that the solver makes when it runs (a parameter
- * `t` of a family of roots): they go to the current scope, which the result
- * can reach.
- *
- * An assumption about the unknown (`assume(k > 0)`) is a constraint on the
- * solutions: each assumption in force whose free symbols include the name of
- * a captured unknown is assumed again for the renamed solve, with the fresh
- * name in place of that name, in the context of the renamed solve only. The
- * solver reads assumptions by the name of the unknown, and without this
- * `assume(k ≠ −1)` did not remove the root `−1`.
- *
- * A fresh name that is still in the value (a solution of a system in terms
- * of another unknown) is renamed back when the value has no other symbol
- * with the name of the unknown. An inert result (the renamed `Solve` that
- * stays unevaluated) gives `undefined`, so that the `Solve` stays
- * unevaluated with its own operands.
- */
-function solveWithRenamedUnknowns(
-  ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>,
-  captured: ReadonlyArray<string>,
-  read: ReadonlySet<string>
-): Expression | undefined {
-  const operands = ops.map((op) => op.canonical);
-  const used = new Set<string>(read);
-  for (const op of operands) {
-    for (const name of op.symbols) used.add(name);
-    for (const name of collectBinderNames(op)) used.add(name);
-  }
-  const scope: Scope = {
-    parent: ce.context.lexicalScope,
-    bindings: new Map(),
-    noAutoDeclare: true,
-  };
-  const renamed = new Map<string, string>();
-  const fresh = new Map<string, Expression>();
-  for (const name of captured) {
-    let i = 1;
-    while (
-      used.has(`${name}_${i}`) ||
-      ce.lookupDefinition(`${name}_${i}`) !== undefined
-    )
-      i += 1;
-    const id = `${name}_${i}`;
-    used.add(id);
-    // The type without the assumptions about `name`: they are assumed again
-    // for `id` below. A type that holds them makes each of them true, and
-    // `assume()` does not record a fact that is already true, so the root
-    // filter, which reads the recorded facts, did not see `k > 0`.
-    const type = unknownType(ce, name, false);
-    const def = ce.symbol(name).valueDefinition;
-    ce._inScope(scope, () =>
-      ce.declare(id, {
-        type: type.toString(),
-        inferred: type.isUnknown || def?.inferredType !== false,
-      })
-    );
-    const symbol = ce._bindingSymbol(id, scope);
-    if (symbol === undefined) return undefined;
-    renamed.set(name, id);
-    fresh.set(name, symbol);
-  }
-  const rename = (op: Expression): Expression =>
-    rewriteWithBinders(op, (s, shadowed) =>
-      fresh.has(s.symbol) && !shadowed?.has(s.symbol) ? fresh.get(s.symbol)! : s
-    );
-  const renamedOps = operands.map(rename);
-  const facts: Expression[] = [];
-  for (const [fact, records] of contextAssumptions(ce).entries())
-    if (isFactTrue(records) && fact.unknowns.some((n) => fresh.has(n)))
-      facts.push(rename(fact));
-  let value = ce._inScope(scope, () => {
-    for (const fact of facts) ce.assume(fact);
-    return evaluateSolve(ce, renamedOps);
-  });
-  if (isFunction(value, 'Solve') && value.isValid) return undefined;
-  for (const [name, id] of renamed) {
-    if (
-      value.has(id) &&
-      !value.has(name) &&
-      !namesReadByCalledFunctions(value).has(name)
-    )
-      value = value.subs({ [id]: ce.symbol(name) });
-  }
-  return value;
-}
-
-/**
  * Reduce the transformer heads in a held `Solve` equation while shielding the
  * value-bound unknowns.
  *
@@ -1405,7 +1287,9 @@ function reduceWithUnknownsShielded(
   specs: ReadonlyArray<SolveSpec>
 ): Expression {
   const names = solveUnknownNames(eq, specs);
-  return withValueShield(ce, names, () => reduceTransformerHead(eq.canonical));
+  return withValueShield(ce, names, () =>
+    reduceTransformerHead(eq.canonical, names)
+  );
 }
 
 /**

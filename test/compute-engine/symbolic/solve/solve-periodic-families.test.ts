@@ -244,17 +244,18 @@ describe('SOLVE: FAMILIES OF ROOTS OF A PERIODIC EQUATION', () => {
       1e-12
     );
 
-    // A solve in a temporary scope: `x` is read by the body of `g`, so the
-    // unknown `x` is renamed and the solve runs in a temporary scope.
-    const renamed = new ComputeEngine();
-    renamed.declare('g', 'function');
-    renamed.assign(
+    // A solve whose unknown `x` is read by the body of `g`: the equation is
+    // `sin(x − x) = 0`, which stays unsolved, as `Solve(sin(x − x) = 0, x)`
+    // does.
+    const reads = new ComputeEngine();
+    reads.declare('g', 'function');
+    reads.assign(
       'g',
-      renamed.box(['Function', ['Sin', ['Subtract', 'a', 'x']], 'a'])
+      reads.box(['Function', ['Sin', ['Subtract', 'a', 'x']], 'a'])
     );
-    const rr = renamed.box(['Solve', ['Equal', ['g', 'x'], 0], 'x']).evaluate();
-    expect(JSON.stringify(rr.json)).toContain('["ArbitraryInteger",1]');
-    expect(renamed.lookupDefinition('t')).toBeUndefined();
+    const rr = reads.box(['Solve', ['Equal', ['g', 'x'], 0], 'x']).evaluate();
+    expect(rr.operator).toBe('Solve');
+    expect(reads.lookupDefinition('t')).toBeUndefined();
 
     // A solve in the activation scope of a function call.
     const called = new ComputeEngine();

@@ -503,6 +503,7 @@ import {
   hashCode,
   hasVolatileDigest,
   markVolatileDigest,
+  inlineCallsReadingNames,
   isOperatorDef,
   isValueDef,
   normalizedUnknownsForSolve,
@@ -7631,6 +7632,17 @@ export class BoxedFunction
     if (holdsKindValue(this)) return null;
 
     const varNames = normalizedUnknownsForSolve(vars ?? this.unknowns);
+
+    // The body of a called user function is read by name, as by the `Solve`
+    // operator: a free symbol of the body with the name of an unknown is the
+    // unknown (`docs/SCOPING-MODEL.md`, "The variable of a formula"). With
+    // `g := a ↦ a·x²`, `g(2) = 8` solved for `x` is `[2, −2]`. A call that
+    // is not inlined and whose body can read an unknown is opaque: `null`
+    // (`inlineCallsReadingNames()`).
+    const inlined = inlineCallsReadingNames(this, varNames);
+    if (inlined === null) return null;
+    if (inlined instanceof BoxedFunction)
+      return inlined._solveWithIndexes(varNames);
 
     // Handle List or And of equations (system of equations)
     if (this.operator === 'List' || this.operator === 'And') {

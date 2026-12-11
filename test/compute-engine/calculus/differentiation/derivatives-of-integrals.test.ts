@@ -116,25 +116,27 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL', () => {
         .toString()
     ).toBe('[0,0]'));
 
-  // The body of `g` reads the global `x`, which is not the integration
-  // variable: `∫_0^1 g(x) dx` is `x/2`.
-  test('a called function that reads a global with the name of the integration variable', () => {
+  // The body of `g` reads a symbol with the name of the integration
+  // variable, which is that variable: `∫_0^1 g(x) dx` is `∫_0^1 x² dx = 1/3`,
+  // and `∫_0^1 g(x)·y dx` is `y/3`.
+  test('a called function that reads a symbol with the name of the integration variable', () => {
     const engine = new ComputeEngine();
     engine.parse('g(a) := a x').evaluate();
     const value = (json: Parameters<typeof engine.box>[0]) =>
       engine.box(json).evaluate().toString();
     expect(
       value(['D', ['Integrate', ['g', 'x'], ['Limits', 'x', 0, 1]], 'x'])
-    ).toBe('1/2');
+    ).toBe('0');
     expect(
       value([
         'D',
         ['Integrate', ['Multiply', ['g', 'x'], 'y'], ['Limits', 'x', 0, 1]],
         'y',
       ])
-    ).toBe('1/2 * x');
-    // No closed form: under the integral sign, the integration variable
-    // would capture the global `x`.
+    ).toBe('1/3');
+    // The derivative rules do not differentiate under the integral sign
+    // when a called body reads the name of an integration variable: the
+    // derivative stays unevaluated.
     expect(
       engine
         .box([

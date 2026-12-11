@@ -789,20 +789,18 @@ describe('INTEGRATE: a user function with the name of a library function', () =>
     expect(integral.N().re).toBeCloseTo(1.5, 12);
   });
 
-  // The body reads a free `x`, the global. The integral binds its own `x`,
-  // and the body's `x` keeps its own binding (a defined value keeps the
-  // binding it was written against, user decision 2026-09-21): the integral
-  // renames its variable before it inlines the body, so the result is the
-  // same as for the variable `y`. Before 2026-10-20 this shape was declined
-  // (left as `Integrate`) to avoid the capture.
-  test('a body with a free symbol named like the variable keeps the global', () => {
+  // The body reads a free `x`. The integral reads the body of a called
+  // function by name, so this `x` is the integration variable:
+  // `∫_0^1 x + x dx = 1`. With the variable `y`, the `x` of the body is the
+  // global: `∫_0^1 y + x dy = x + 1/2`.
+  test('a body with a free symbol named like the variable reads the variable', () => {
     const ce = shadowing(['Sin'], 't \\mapsto t+x');
     expect(
       ce
         .expr(['Integrate', ['Sin', 'x'], ['Limits', 'x', 0, 1]])
         .evaluate()
         .toString()
-    ).toBe('x + 1/2');
+    ).toBe('1');
     expect(
       ce
         .expr(['Integrate', ['Sin', 'y'], ['Limits', 'y', 0, 1]])
