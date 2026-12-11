@@ -31,6 +31,21 @@ export function isOperatorDef(
 }
 
 /**
+ * Whether the operator `def` has a definition: an `evaluate`, an
+ * `evaluateAsync` or a `canonical` handler. A declaration with a signature
+ * only (`ce.declare('h', { signature: '(number) -> number' })`) has none, so
+ * `h_2` is the name `h_2`, not the call `h(2)` (CE-2744).
+ */
+export function isDefinedOperator(def: TaggedOperatorDefinition): boolean {
+  const op = def.operator;
+  return (
+    op.evaluate !== undefined ||
+    op.evaluateAsync !== undefined ||
+    op.canonical !== undefined
+  );
+}
+
+/**
  * Whether an application of the operator `def` maps over every collection
  * operand, element by element: element `k` of the result depends only on
  * element `k` of each list operand, so `Sin([1, 2, 3])` is

@@ -2469,6 +2469,59 @@ describe('SUBSCRIPTED ASSIGNMENT: the base decides', () => {
     expect(ce.parse('f_3').evaluate().json).toBe(7);
   });
 
+  test('a function declared with a signature only is not a function base (CE-2744)', () => {
+    for (const signature of [
+      '(number) -> number',
+      '(broadcastable<number>) -> number',
+    ]) {
+      const declared = () => {
+        const ce = new ComputeEngine();
+        ce.declare('h', { signature });
+        return ce;
+      };
+      let ce = declared();
+      expect(ce.parse('h_2').json).toBe('h_2');
+      expect(ce.parse('h_2(x)', { canonical: false }).json).toEqual([
+        'InvisibleOperator',
+        'h_2',
+        ['Delimiter', 'x'],
+      ]);
+      expect(ce.box(['Subscript', 'h', 3]).json).toBe('h_3');
+      expect(ce.parse('h_3 := 7').evaluate().json).toBe(7);
+      expect(ce.parse('h_3 + 1').evaluate().json).toBe(8);
+      ce = declared();
+      expect(ce.parse('\\sum_{n=1}^{3} h_n').evaluate().json).toEqual([
+        'Add',
+        'h_1',
+        'h_2',
+        'h_3',
+      ]);
+    }
+    // An `evaluate` handler is a definition: `h_3` is `h(3)`
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => x.mul(2),
+    });
+    expect(ce.parse('h_3').evaluate().json).toBe(6);
+  });
+
+  test('an `evaluateAsync` or a `canonical` handler is a definition (CE-2744)', async () => {
+    let ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => x.mul(2),
+    });
+    expect(ce.parse('h_3').json).toEqual(['h', 3]);
+    expect((await ce.parse('h_3').evaluateAsync()).json).toBe(6);
+    ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      canonical: ([x], { engine }) => engine.number(2).mul(x),
+    });
+    expect(ce.parse('h_3').json).toBe(6);
+  });
+
   test('a subscript that makes no valid name is an error', () => {
     for (const latex of ['T_{1/2} := 3', 'x_{-1} := 3']) {
       const r = new ComputeEngine().parse(latex).evaluate();

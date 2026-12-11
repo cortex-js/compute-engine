@@ -307,6 +307,7 @@ import {
   isDictionary,
   isValueDef,
   isOperatorDef,
+  isDefinedOperator,
   assignedVariableNames,
   withValueShield,
   withRandomSeedFrame,
@@ -16836,7 +16837,11 @@ function subscriptBaseKind(
   if (_hasPendingRecurrence(ce, name, scope)) return 'sequence';
   const def = scope.bindings.get(name);
   if (def === undefined) return undefined;
-  if (isOperatorDef(def)) return 'function';
+  // A function declared with a signature and no handler has no definition:
+  // `Subscript(h, 2)` is the name `h_2`, as when `h` is declared with the
+  // type `function`.
+  if (isOperatorDef(def))
+    return isDefinedOperator(def) ? 'function' : undefined;
   if (!isValueDef(def)) return undefined;
   const binding = def.value;
   if (binding.macro !== undefined) return undefined;

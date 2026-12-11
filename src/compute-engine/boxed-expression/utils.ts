@@ -2205,7 +2205,11 @@ export function isValidValueDef(def: unknown): def is Partial<ValueDefinition> {
 
 // `isValueDef` lives in `definition-guards.ts` (a leaf module — see there);
 // re-exported here so every existing import site is unchanged.
-export { isValueDef, isOperatorDef } from './definition-guards.js';
+export {
+  isValueDef,
+  isOperatorDef,
+  isDefinedOperator,
+} from './definition-guards.js';
 
 /**
  * The operator definition that `name` resolves to in the current scope, or

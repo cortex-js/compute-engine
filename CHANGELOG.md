@@ -98,6 +98,16 @@
 
 ### Resolved Issues
 
+- **A subscript on a function that is only declared with a signature is part
+  of a name again** (CE-2744). After
+  `ce.declare('h', { signature: '(number) -> number' })`, `h_2` read
+  `h(2)`, and the head of the definition `h_2(x) = x^2` was
+  `Apply(Subscript(h, 2), x)`, not the name `h_2`. A declaration has no
+  definition, so `h_2` is now the name `h_2`, as after
+  `ce.declare('h', 'function')` and as in 0.215.0. A function with a
+  definition (`h(x) := x^2`, or a declaration with an `evaluate`, an
+  `evaluateAsync` or a `canonical` handler) still reads `h_2` as `h(2)`.
+
 - **`DSolve` now reads the body of a called user function that uses the
   independent variable.** With `g := a ↦ a x^2`, `DSolve(y'(x) = g(2), y, x)`
   gave `[-ln(|2x^2 - y(x)/x|) = ln(x) + C]`, which does not solve

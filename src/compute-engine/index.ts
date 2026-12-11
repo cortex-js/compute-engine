@@ -106,7 +106,11 @@ import type {
 } from './latex-syntax/types.js';
 import { validateStyleOptions } from './latex-syntax/style-options.js';
 import { validateDisplayDigits } from './numerics/strings.js';
-import { isOperatorDef, isValueDef } from './boxed-expression/utils.js';
+import {
+  isDefinedOperator,
+  isOperatorDef,
+  isValueDef,
+} from './boxed-expression/utils.js';
 import { isLibraryDefinition } from './boxed-expression/implicit-variable-rule.js';
 import {
   markEngineSubscriptHandler,
@@ -5150,9 +5154,13 @@ export class ComputeEngine implements IComputeEngine {
     // A function with a definition: a subscript on it is an argument
     // (`f_3` is `f(3)`, `absorbSymbolSubscripts()`). A function literal held
     // by a value definition counts too, as in `subscriptBaseKind()`
-    // (`library/core.ts`).
+    // (`library/core.ts`). A function that is only declared, with a
+    // signature and no handler, has no definition: `h_2` stays the name
+    // `h_2`, as after `ce.declare('h', 'function')`.
     if (isOperatorDef(def))
-      return { type: def.operator.signature, definedFunction: true };
+      return isDefinedOperator(def)
+        ? { type: def.operator.signature, definedFunction: true }
+        : { type: def.operator.signature };
     // A macro is not a function for the parser (`macro.ts`): its body has a
     // type only where it is boxed, and the answer `any`, which is neither
     // `unknown` nor a function, makes `A(x+1)` a product.
