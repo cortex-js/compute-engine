@@ -266,6 +266,7 @@ import {
   unfoldAliasOnDescent,
   isCutOnDescent,
   withoutKindArms,
+  isNumericParameter,
   hasKindArm,
   dictionaryValueValuesType,
   type AliasDescent,
@@ -6050,10 +6051,8 @@ function broadcastingCallbackElementTypeD(
     if (
       parameter === undefined ||
       !(
-        isSubtype(
-          withoutKindArms(parameter, kindTypeNames(engine)),
-          'number'
-        ) || isSubtype(parameter, 'boolean')
+        isNumericParameter(parameter, kindTypeNames(engine)) ||
+        isSubtype(parameter, 'boolean')
       )
     )
       return undefined;

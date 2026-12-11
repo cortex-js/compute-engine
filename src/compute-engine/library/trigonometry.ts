@@ -624,6 +624,10 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // pair: `|~oo| = +∞` by definition of the point at infinity, so
       // `Hypot(~oo, 3)` is `+∞`, the answer every Euclidean norm gives an
       // infinite component. Finite complex operands stay OUT of the carrier.
+      // Each parameter names `tuple`: a point is one leg, its norm
+      // (`Hypot((3, 4), 12)` is 13), not a source of one result per
+      // component (`parameterNamesTupleBesideNumbers`,
+      // `broadcast-lift-type.ts`).
       //
       // The result is `real | +oo`: `+∞` is the ONLY infinite value a norm
       // can take — it is non-negative — and `-oo` is admitted as an
@@ -634,7 +638,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // comes from the type handler, which reports `real` for two finite
       // legs.
       signature:
-        '(broadcastable<real | infinity>, broadcastable<real | infinity>) -> real | +oo | nan',
+        '(broadcastable<real | infinity | tuple>, broadcastable<real | infinity | tuple>) -> real | +oo | nan',
       // Explicit, because neither policy the framework can derive is right
       // here: the DERIVED Contract B default for this carrier is `reject`
       // (a carrier that admits the infinities is not a subtype of

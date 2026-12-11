@@ -125,7 +125,7 @@ import {
   resolveTypeForCompilation as resolveType,
   placeholderSlotsAs,
   signatureArms,
-  withoutKindArms,
+  isNumericParameter,
   collectionElementType,
 } from '../../common/type/utils.js';
 import { KIND_PRIMITIVES, kindTypeNames } from './value-kinds.js';
@@ -1738,7 +1738,7 @@ function allParamsNumeric(ce: ComputeEngine, signature: Type): boolean {
   const kinds = kindTypeNames(ce);
   return (
     params.length > 0 &&
-    params.every((p) => isSubtype(withoutKindArms(p.type, kinds), 'number'))
+    params.every((p) => isNumericParameter(p.type, kinds))
   );
 }
 

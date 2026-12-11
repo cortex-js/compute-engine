@@ -61,6 +61,8 @@ import {
   hasKindArm,
   kindArmNames,
   withoutKindArms,
+  isNumericParameter,
+  numericPartOfParameter,
   withoutKindArmsDeep,
   type KindTypeNames,
   unfoldAliasOnDescent,
@@ -407,9 +409,7 @@ export function setOperandRefused(
         : i < args.length + optArgs.length
           ? optArgs[i - args.length].type
           : sig.variadicArg?.type;
-    return (
-      param !== undefined && isSubtype(withoutKindArms(param, kinds), 'number')
-    );
+    return param !== undefined && isNumericParameter(param, kinds);
   });
 }
 
@@ -485,7 +485,7 @@ function validateThreadableOperand(
   // as `Sin("a")` is.
   const kinds = kindTypeNames(ce);
   if (
-    isSubtype(withoutKindArms(param, kinds), 'number') &&
+    isNumericParameter(param, kinds) &&
     collectionCellsProvablyNonNumeric(
       op.type.type,
       new Set(kindArmNames(param, kinds))
@@ -5668,21 +5668,31 @@ export function validateArguments(
   // kind, but a use there is no evidence that a valueless symbol holds one:
   // `Abs(x)` gives `x` the type `complex | infinity`, not `complex |
   // infinity | quantity`, which would make `x` a possible quantity (it would
-  // keep the number rules away from `x - x`). A parameter that is only kind
-  // types (`residue`) gives its type.
+  // keep the number rules away from `x - x`). A tuple arm beside numbers
+  // (`Abs` and `Hypot` take a point whole) is no evidence either
+  // (`numericPartOfParameter`). A parameter that is only kind types
+  // (`residue`) gives its type.
   const kinds = kindTypeNames(ce);
+  const numericEvidence = (t: Type): Type => {
+    const numeric = numericPartOfParameter(t, kinds);
+    if (numeric !== t && numeric !== 'never' && isSubtype(numeric, 'number'))
+      return numeric;
+    if (!hasKindArm(t, kinds)) return t;
+    const withoutKinds = withoutKindArms(t, kinds);
+    return withoutKinds === 'never' ? t : withoutKinds;
+  };
   const inferenceTypeAt = (idx: number, param: Type): Type | undefined => {
     const t = inferenceTypeWithKindsAt(idx, param);
-    if (t === undefined || !hasKindArm(t, kinds)) return t;
-    const numeric = withoutKindArms(t, kinds);
-    return numeric === 'never' ? t : numeric;
+    return t === undefined ? t : numericEvidence(t);
   };
   // The type that the narrowing writes on the operand `op`, for the type `t`
   // of `inferenceTypeAt()`. A free name at a parameter declared
   // `broadcastable<T>` gets `T`, as a name at a library operator that maps
   // gets the scalar parameter of the operator (`Sin(n)` gives `n` the type
   // `number`): with `f: (broadcastable<number>) -> number`, `f(n)` gives
-  // `n` the type `number`. With `broadcastable<T>`, the type of a value
+  // `n` the type `number`. `T` is read as a parameter is
+  // (`numericEvidence`): with `(broadcastable<real | tuple>) -> real`, `n`
+  // gets `real`, as a name at `Abs` gets `complex | infinity`. With `broadcastable<T>`, the type of a value
   // that may be a list of any depth, each operator applied to `n` was typed
   // with the open form of a result that may be a list. A `T` of `unknown`
   // requires nothing, and nothing is written.
@@ -5725,7 +5735,9 @@ export function validateArguments(
         !isThreadableAt(threadable, idx))
     )
       return internals?.mapElement === true && isSymbol(op) ? undefined : t;
-    return resolveTypeAlias(r.elements) === 'unknown' ? undefined : r.elements;
+    return resolveTypeAlias(r.elements) === 'unknown'
+      ? undefined
+      : numericEvidence(r.elements);
   };
   // Write the type `t` on the operand `op`. `t0` is the type of
   // `inferenceTypeAt()`: when `inferenceTypeFor()` took `t` out of a

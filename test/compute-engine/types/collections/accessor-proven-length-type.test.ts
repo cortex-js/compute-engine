@@ -278,7 +278,7 @@ describe('a broadcast over a list literal with an element that may evaluate to N
   test.each([
     [false, ['Sin', v], '[Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing"),sin(2)]'],
     [false, ['Power', v, 2], '[Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing"),4]'],
-    [false, ['Abs', v], '[Error(ErrorCode("incompatible-type", "complex | infinity | quantity", "nothing"), "Nothing"),2]'],
+    [false, ['Abs', v], '[Error(ErrorCode("incompatible-type", "complex | infinity | quantity | tuple", "nothing"), "Nothing"),2]'],
     [false, ['Sqrt', v], '[Error(ErrorCode("incompatible-type", "complex | infinity", "nothing"), "Nothing"),sqrt(2)]'],
     [false, ['Add', v, 1], '[Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing"),3]'],
     [false, ['Map', 'Sin', v], '[Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing"),sin(2)]'],

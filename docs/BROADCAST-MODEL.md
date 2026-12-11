@@ -168,8 +168,9 @@ Corollary rules for the strict regime:
   `Mod((5, 7), [2, 3])` is `[(1, 1), (2, 1)]`, and
   `Multiply((1, 2), [3, 4, 5])` is a list of three points. A comparison keeps
   the point whole in each cell (`Less((1, 2), [3, 4])` is
-  `[(1, 2) < 3, (1, 2) < 4]`, each cell inert), and the norm heads read its
-  norm (`Hypot((3, 4), [1, 2])` is `[√26, √29]`). The same holds for a user
+  `[(1, 2) < 3, (1, 2) < 4]`, each cell inert), and an operator whose
+  parameter names `tuple` (`Abs`, `Hypot`) reads its norm
+  (`Hypot((3, 4), [1, 2])` is `[√26, √29]`). The same holds for a user
   function or an operator with a handler at `broadcastable<T>` parameters.
   A list of points beside a deeper collection of numbers pairs each point
   with a row, so `[(1, 2)]^[[1, 2]]` is `[[(1, 2), (1, 4)]]`. The rule is

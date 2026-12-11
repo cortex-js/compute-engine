@@ -51,6 +51,8 @@ import {
   stripMissingFromType,
   typeContainsMissing,
   withoutKindArms,
+  isNumericParameter,
+  withoutTupleArms,
   withoutKindArmsDeep,
   type KindTypeNames,
 } from '../../common/type/utils.js';
@@ -331,7 +333,7 @@ function signatureRefusesOperandType(
     if (def._mapsEveryOperand && typeCouldBeUnkeyedCollection(t)) {
       const kinds = kindTypeNames(engine);
       return (
-        isSubtype(withoutKindArms(param, kinds), 'number') &&
+        isNumericParameter(param, kinds) &&
         collectionCellsProvablyNonNumeric(
           t,
           new Set(kindArmNames(param, kinds))
@@ -339,10 +341,12 @@ function signatureRefusesOperandType(
       );
     }
     // A number at a numeric parameter is admitted, `NaN` and the infinities
-    // included: the operator answers for such a point (`Abs(NaN)` is
-    // `NaN`), as the signature promises under Contract B
-    // (`docs/ERROR-MODEL.md` §4).
-    if (isSubtype(t, 'number') && isSubtype(param, 'number')) return false;
+    // included: the operator answers for such a point (`Hypot(NaN, +oo)` is
+    // `+oo`), as the signature promises under Contract B
+    // (`docs/ERROR-MODEL.md` §4). A tuple arm beside the numbers does not
+    // make the parameter less numeric (`withoutTupleArms`).
+    if (isSubtype(t, 'number') && isSubtype(withoutTupleArms(param), 'number'))
+      return false;
     return provablyDisjoint(t, param);
   });
 }

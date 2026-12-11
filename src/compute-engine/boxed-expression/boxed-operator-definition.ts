@@ -117,7 +117,7 @@ import {
   declaredTypeNamesMissing,
   functionResult,
   signatureArms,
-  withoutKindArms,
+  isNumericParameter,
 } from '../../common/type/utils.js';
 import { kindGeneration, kindTypeNames } from './value-kinds.js';
 import { parseType } from '../../common/type/parse.js';
@@ -291,7 +291,7 @@ function signatureParamsPropagateAbsence(
   // (`complex | infinity | residue`, the arithmetic operators) is numeric
   // here: a class beside an absent operand gives `NaN`, as a number does.
   const kinds = kindTypeNames(ce);
-  const isNumeric = (t: Type) => isSubtype(withoutKindArms(t, kinds), 'number');
+  const isNumeric = (t: Type) => isNumericParameter(t, kinds);
   const isCollection = (t: Type) =>
     isSubtype(t, COLLECTION_SHAPE_TYPE) && !isSubtype(t, 'string');
   return arms.some((arm) => {

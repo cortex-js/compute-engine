@@ -1640,15 +1640,35 @@ phase 2, a measurement was typed with the type of its nominal and a quantity
   the 24 trigonometric, hyperbolic and inverse functions
   (`(complex | quantity) -> number`, with an `infinity` or
   `signed_infinity` arm where the function had one) and `Abs`
-  (`(complex | infinity | quantity) -> number`). An angle (`30 deg`) folds
-  to radians at canonicalization; any other quantity is admitted and stays
-  unevaluated. Every other operator refuses a quantity at boxing:
+  (`(complex | infinity | quantity | tuple) -> number`). An angle (`30 deg`)
+  folds to radians at canonicalization; any other quantity is admitted and
+  stays unevaluated. Every other operator refuses a quantity at boxing:
   `Floor(2 m)`, `Hypot(2 m, 3)`, `Mean([2 m, 4 m])`. `resultType` answers
   `number | quantity` for `Multiply`, `Divide` and `Power` (also `Sqrt`,
   `Root`, `Square`: a unit with no dimension gives a number), `quantity` for
   `Abs`, and `number` for the trigonometric functions. The `quantity` arm of
   these signatures does not take part in inference: a use of a valueless
   symbol at `Abs` or `Arctan` infers the other arms, not `quantity`.
+- **A `tuple` arm does not make a parameter less numeric.** The readers that
+  ask whether a parameter is numeric (the validation of a mapped operand,
+  the inference of a valueless symbol, the propagation of an absent operand,
+  the admission of a `NaN` operand) skip a `tuple` arm as they skip a kind
+  arm (`numericPartOfParameter()`, `src/common/type/utils.ts`). A transparent
+  alias of a tuple type is a tuple arm, and a transparent alias of a union is
+  read as the union written out; a nominal type is not unfolded. A parameter
+  declared `broadcastable<T>` reads `T` the same way. The rule
+  holds for every signature: with `f` declared `(real | tuple) -> real`, as
+  with `(real | quantity) -> real`, `f(x)` gives a valueless `x` the type
+  `real`, and `f(Missing)` is `Missing`.
+- **A `tuple` arm beside numbers takes a point whole.** `Abs`
+  (`broadcastable<complex | infinity | quantity | tuple>`) and `Hypot`
+  (`broadcastable<real | infinity | tuple>` at each parameter) name `tuple`
+  beside numbers: a point is one operand, its norm (`Abs((3, 4))` is 5,
+  `Hypot((3, 4), [1, 2])` is `[√26, √29]`), not a source of one result per
+  coordinate (`parameterNamesTupleBesideNumbers()`,
+  `broadcast-lift-type.ts`). `|x|` gives `x` the type `complex | infinity`,
+  and `Abs` of a `list<string>` is refused. A tuple arm beside other types
+  (`color | string | tuple` at `AsRgb`) does not take a point as a number.
 - **A union of numbers and kind values in a literal matrix keeps its
   shape**: `[[2 ± 0.1, 2], [3, 4]]` is a
   `matrix<integer | measurement^(2x2)>`, which the matrix operators admit

@@ -1741,6 +1741,91 @@ export function withoutKindArms(t: Readonly<Type>, kinds: KindTypeNames): Type {
 }
 
 /**
+ * Whether the type `t` is a tuple type: `tuple`, `tuple<…>`, or a
+ * transparent alias of one (unfolded by {@link unfoldAliasOnDescent}). A
+ * nominal type stays folded, and `value`, `any` and `unknown` admit a tuple
+ * but are not tuple arms.
+ */
+export function isTupleArm(t: Readonly<Type>): boolean {
+  const u = unfoldAliasOnDescent(t, undefined)?.type ?? t;
+  return u === 'tuple' || (typeof u === 'object' && u.kind === 'tuple');
+}
+
+/**
+ * `t` without its tuple arms ({@link isTupleArm}), at the top level: `real |
+ * tuple` is `real`. A transparent alias of a union is read through. A type
+ * with no tuple arm, or with tuple arms only, is itself.
+ */
+export function withoutTupleArms(t: Readonly<Type>): Type {
+  const u = unfoldAliasOnDescent(t, undefined)?.type ?? t;
+  if (typeof u === 'string' || u.kind !== 'union') return t as Type;
+  if (!u.types.some(isTupleArm)) return t as Type;
+  const rest = u.types.filter((x) => !isTupleArm(x));
+  if (rest.length === 0) return t as Type;
+  if (rest.length === 1) return rest[0];
+  return { kind: 'union', types: rest };
+}
+
+/**
+ * The numeric part of the parameter type `t`: `t` without its kind arms
+ * ({@link withoutKindArms}) and without its tuple arms
+ * ({@link withoutTupleArms}), at the top level.
+ * `complex | infinity | quantity | tuple` (the parameter of `Abs`) is
+ * `complex | infinity`, and `real | tuple` is `real`.
+ *
+ * A parameter that names a tuple beside its numbers takes a point whole
+ * (`Abs((3, 4))` is its norm), as one that names a kind takes a kind value
+ * whole. Neither arm makes the parameter less numeric: the readers that ask
+ * whether a PARAMETER is numeric (the validation of a mapped operand, the
+ * inference of a free name, the propagation of an absent operand, the
+ * admission of `NaN`) read it without those arms. The rule holds for every
+ * signature, a user declaration included.
+ */
+export function numericPartOfParameter(
+  t: Readonly<Type>,
+  kinds: KindTypeNames
+): Type {
+  const u = unfoldOnce(t);
+  const rest = withoutTupleArms(withoutKindArms(u, kinds));
+  return rest === u ? (t as Type) : rest;
+}
+
+/** `t` with a transparent alias unfolded once ({@link unfoldAliasOnDescent}),
+ * so that the arms of an alias of a union are read as the arms of the
+ * union written out. A nominal reference stays folded. */
+function unfoldOnce(t: Readonly<Type>): Type {
+  return unfoldAliasOnDescent(t, undefined)?.type ?? (t as Type);
+}
+
+/** Whether the parameter type `t` is numeric once its kind arms and its
+ * tuple arms are removed ({@link numericPartOfParameter}). */
+export function isNumericParameter(
+  t: Readonly<Type>,
+  kinds: KindTypeNames
+): boolean {
+  return isSubtype(numericPartOfParameter(t, kinds), 'number');
+}
+
+/**
+ * Whether the parameter type `t` names a tuple beside numbers: it has a
+ * tuple arm ({@link isTupleArm}), and its other arms, without its kind arms,
+ * are numbers (`complex | infinity | quantity | tuple`, the parameter of
+ * `Abs`). A tuple there is a point, read whole as one number (its norm),
+ * not a source of one result per component. `color | string | tuple`
+ * (`AsRgb`) and `list<tuple> | number | tensor | tuple` (`Norm`) are not.
+ */
+export function namesTupleBesideNumbers(
+  t: Readonly<Type>,
+  kinds: KindTypeNames
+): boolean {
+  const rest = withoutKindArms(unfoldOnce(t), kinds);
+  const numbers = withoutTupleArms(rest);
+  return (
+    numbers !== rest && numbers !== 'never' && isSubtype(numbers, 'number')
+  );
+}
+
+/**
  * `t` without its kind arms at every level: the top level
  * ({@link withoutKindArms}), the cells of a list, a set or a collection
  * (`list<integer | residue>` is `list<integer>`, `list<residue>` is

@@ -175,6 +175,27 @@
   the types and protocols that it declares, and code outside the environment
   does not. The registries are read-only from the end of the callback until
   the environment is disposed.
+- **The signatures of `Abs` and `Hypot` name `tuple`.** Both already took a
+  point whole and answered its norm (`Abs((3, 4))` is `5`,
+  `Hypot((3, 4), 12)` is `13`); the signature now says so. The signature of
+  `Abs` is `(complex | infinity | quantity | tuple) -> number`, and the
+  expected type in an `incompatible-type` error of either names `tuple` too:
+  with `ss` declared `list<string>`, `Abs(ss)` reports
+  `"complex | infinity | quantity | tuple"`, where it reported
+  `"complex | infinity | quantity"`, and `Hypot(ss, 1)` reports
+  `"infinity | real | tuple"`. Values and inferred types of `Abs` and
+  `Hypot` are unchanged: `|x|` still gives `x` the type `complex | infinity`.
+- **A `tuple` arm no longer makes a parameter non-numeric.** In a declared
+  signature, a `tuple` arm beside numbers is read as a `quantity` arm is: the
+  parameter stays numeric. With `F` declared `(real | tuple) -> real`,
+  `F(Missing)` is `Missing` (it was an `incompatible-type` error), and
+  `F(x)` gives a valueless `x` the type `real` (it was `real | tuple`). A
+  point is still admitted whole: `F((3, 4))` calls the handler with
+  `(3, 4)`. A parameter declared `broadcastable<T>` reads `T` the same way:
+  with `(broadcastable<real | quantity>) -> real`, `F(x)` gives `x` the type
+  `real` (it was `quantity | real`), as a name at `Abs` gets
+  `complex | infinity`. A transparent alias of such a union reads as the
+  union written out.
 
 ### Performance
 

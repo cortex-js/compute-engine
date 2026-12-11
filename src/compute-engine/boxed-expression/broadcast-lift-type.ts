@@ -57,6 +57,8 @@ import {
   openDepthScalarArms,
   localStructureMayHoldList,
   unfoldAliasOnDescent,
+  namesTupleBesideNumbers,
+  signatureArms,
   type AliasDescent,
 } from '../../common/type/utils.js';
 import {
@@ -68,6 +70,7 @@ import {
 } from '../../common/type/subtype.js';
 import { reduceType } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
+import { kindGeneration, kindTypeNames } from './value-kinds.js';
 import type {
   BoxedOperatorDefinition,
   BroadcastExemption,
@@ -97,20 +100,103 @@ import {
 } from '../collection-utils.js';
 
 /**
- * Heads that read a tuple operand as a POINT and answer its NORM — one
- * scalar, not one result per component: `|(3, 4)|` is 5, and
- * `Hypot((3, 4), 12)` is 13, because the point enters the sum of squares
- * through its norm. Both compute that in their own `evaluate` handlers
- * (`evaluateAbs` routes a tuple to `Norm`) and type it with `pointNormType`,
- * so the component-wise broadcast must leave a tuple operand to them.
- *
- * Spelled as a head list here rather than as a `'tuples'` entry in each
- * definition's `broadcastExemptions`, because ANY declared exemption also
- * makes the JavaScript compile target fail closed for that head — which
- * would take away the element-wise `Abs([3, -4])` and `Hypot([3, 6], 4)`
- * lowerings these heads still have and want.
+ * Whether parameter `i` of the operator `def` names a tuple beside numbers
+ * ({@link namesTupleBesideNumbers}: `Abs`,
+ * `broadcastable<complex | infinity | quantity | tuple>`; `Hypot`). Such a
+ * head reads a tuple operand as a POINT and answers its NORM, one scalar,
+ * not one result per component: `|(3, 4)|` is 5, and `Hypot((3, 4), 12)` is
+ * 13. Both compute that in their own `evaluate` handlers (`evaluateAbs`
+ * routes a tuple to `Norm`) and type it with `pointNormType`, so the
+ * component-wise broadcast leaves a tuple operand to them. A tuple arm
+ * beside other types (`color | string | tuple` at `AsRgb`) does not count,
+ * and neither do `value`, `any` and `unknown`, which admit a tuple but do
+ * not name one. An overloaded signature counts at position `i` when one of
+ * its arms does.
  */
-export const TUPLE_NORM_HEADS: ReadonlySet<string> = new Set(['Abs', 'Hypot']);
+export function parameterNamesTupleBesideNumbers(
+  def: BoxedOperatorDefinition,
+  i: number
+): boolean {
+  const memo = tupleBesideNumbersParameters(def);
+  if (memo === undefined) return false;
+  return i < memo.positional.length ? memo.positional[i] : memo.variadic;
+}
+
+/** Whether some parameter of `def` names a tuple beside numbers
+ * ({@link parameterNamesTupleBesideNumbers}). */
+export function someParameterNamesTupleBesideNumbers(
+  def: BoxedOperatorDefinition
+): boolean {
+  return tupleBesideNumbersParameters(def)?.some === true;
+}
+
+/** Which parameters of a signature name a tuple beside numbers: one flag per
+ * position up to the longest list of fixed (required or optional) positions
+ * of its arms, one for every position past it, and whether any position is
+ * flagged. The broadcast asks this at every application, so the answer is
+ * kept per engine and per signature object (a change of signature replaces
+ * that object), and per generation of the kind registry of that engine,
+ * which decides the kind arms that the test skips. The engine is part of
+ * the key because engines share the parsed type of a library signature and
+ * each has a kind registry of its own. */
+type TupleBesideNumbersParameters = {
+  kindGeneration: number;
+  positional: boolean[];
+  variadic: boolean;
+  some: boolean;
+};
+
+const TUPLE_BESIDE_NUMBERS_PARAMETERS = new WeakMap<
+  object,
+  WeakMap<object, TupleBesideNumbersParameters>
+>();
+
+function tupleBesideNumbersParameters(
+  def: BoxedOperatorDefinition
+): TupleBesideNumbersParameters | undefined {
+  const sig = def.signature?.type;
+  if (typeof sig !== 'object') return undefined;
+  const engine = (def as { engine?: object }).engine;
+  if (engine === undefined) return undefined;
+  const generation = kindGeneration(engine);
+  let ofEngine = TUPLE_BESIDE_NUMBERS_PARAMETERS.get(engine);
+  if (ofEngine === undefined) {
+    ofEngine = new WeakMap();
+    TUPLE_BESIDE_NUMBERS_PARAMETERS.set(engine, ofEngine);
+  }
+  const memo = ofEngine.get(sig);
+  if (memo !== undefined && memo.kindGeneration === generation) return memo;
+  const arms = signatureArms(sig);
+  if (arms === undefined) return undefined;
+  const kinds = kindTypeNames(engine);
+  // Each arm: a flag for every fixed position (required or optional,
+  // `false` included), and one for its variadic tail, which starts after
+  // its own fixed positions.
+  const flags = arms.map((arm) => ({
+    fixed: [...(arm.args ?? []), ...(arm.optArgs ?? [])].map((p) =>
+      namesTupleBesideNumbers(p.type, kinds)
+    ),
+    variadic:
+      arm.variadicArg !== undefined &&
+      namesTupleBesideNumbers(arm.variadicArg.type, kinds),
+  }));
+  // A position is flagged when some arm flags it, at a fixed position or in
+  // its variadic tail. Past the longest list of fixed positions, only the
+  // tails remain.
+  const length = Math.max(0, ...flags.map((f) => f.fixed.length));
+  const positional = Array.from({ length }, (_, k) =>
+    flags.some((f) => (k < f.fixed.length ? f.fixed[k] : f.variadic))
+  );
+  const variadic = flags.some((f) => f.variadic);
+  const next: TupleBesideNumbersParameters = {
+    kindGeneration: generation,
+    positional,
+    variadic,
+    some: variadic || positional.includes(true),
+  };
+  ofEngine.set(sig, next);
+  return next;
+}
 
 /** The facts about one operand the broadcast lift reads. Every member is a
  * getter or a plain value so that an expression-backed view can compute a
@@ -3549,7 +3635,14 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
           .map((v) => v.type),
         absentCell
       );
-    if (TUPLE_NORM_HEADS.has(input.operator))
+    // The signature is read only for an operator that maps every operand
+    // and is not user code (as `broadcastsOverTuples` reads it): the
+    // signature of a function literal can be derived when it is read.
+    if (
+      input.def._mapsEveryOperand === true &&
+      !input.def.isUserFunctionDefinition &&
+      someParameterNamesTupleBesideNumbers(input.def)
+    )
       return withPointNormResult(input.operator, shaped, types);
     return shaped;
   }
@@ -3909,8 +4002,9 @@ function asIndexedCollectionResult(
 
 /**
  * The result `list<C>` of the visible-collection lift as `N | C | list<C>`,
- * where `N` is the type of the norm of a point, under a norm head
- * ({@link TUPLE_NORM_HEADS}) when a trigger is typed
+ * where `N` is the type of the norm of a point, under a norm head (a head
+ * with a parameter that names a tuple beside numbers,
+ * {@link someParameterNamesTupleBesideNumbers}) when a trigger is typed
  * `indexed_collection<E>` with numeric elements `E`, and `result` unchanged
  * otherwise.
  *

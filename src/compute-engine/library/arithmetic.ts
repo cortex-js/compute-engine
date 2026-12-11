@@ -9058,13 +9058,17 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // for `±∞`/`~oo` and the top `number` where finiteness is not proven
       // (a NaN operand, in particular). Neither is below `real`, so the
       // declaration is the top numeric type and the handler tightens it
-      // per call. A numeric tuple operand (a point, whose norm `Abs`
-      // computes) is admitted by the numeric-argument validation's tuple
-      // lane (`typeCouldBeNumericTuple`, validate.ts), not by this
-      // carrier. The parameter names `quantity` too: the absolute value of a
-      // quantity is a quantity (`Abs(-2 m)` is `2 m`, typed `quantity` by
-      // the `resultType` hook of `QUANTITY_ARITHMETIC`, `quantity-kind.ts`).
-      signature: '(broadcastable<complex | infinity | quantity>) -> number',
+      // per call. The parameter names `tuple`: a point is one operand, and
+      // `Abs` computes its norm (`Abs((3, 4))` is 5) rather than mapping
+      // over its components (`parameterNamesTupleBesideNumbers`,
+      // `broadcast-lift-type.ts`); the readers that ask whether the
+      // parameter is numeric skip that arm (`numericPartOfParameter`), so
+      // `|x|` gives a free `x` the type `complex | infinity`. The parameter
+      // names `quantity` too: the absolute value of a quantity is a quantity
+      // (`Abs(-2 m)` is `2 m`, typed `quantity` by the `resultType` hook of
+      // `QUANTITY_ARITHMETIC`, `quantity-kind.ts`).
+      signature:
+        '(broadcastable<complex | infinity | quantity | tuple>) -> number',
       parameters: [
         {
           description: 'The number; a complex number gives its modulus.',

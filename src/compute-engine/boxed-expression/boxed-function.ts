@@ -178,7 +178,8 @@ import {
   mayHoldRaggedList,
   mayHoldOpenLengthList,
   mayBeListElement,
-  TUPLE_NORM_HEADS,
+  parameterNamesTupleBesideNumbers,
+  someParameterNamesTupleBesideNumbers,
 } from './broadcast-lift-type.js';
 import {
   evaluatedListLiteral,
@@ -425,7 +426,7 @@ import {
   signatureEffects,
   canonicalEffectSet,
   staticCollectionDims,
-  withoutKindArms,
+  isNumericParameter,
 } from '../../common/type/utils.js';
 import { NumericValue } from '../numeric-value/types.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
@@ -10143,7 +10144,7 @@ export class BoxedFunction
         // set is used whole in every cell (`unindexedOperandBroadcast`).
         unindexedOperandBroadcast(def, this.ops!) !== 'veto' &&
         !skipBroadcastForVectorOps(def, hasTensors, this.ops!) &&
-        !pointIsOneLegOf(this.operator, this.ops!);
+        !pointIsOneLegOf(def, this.ops!);
       // An operand that is collection-TYPED but carries no collection value
       // yet would be spliced whole into every cell as a scalar, freezing an
       // outer product into the result (`hasUnresolvedCollectionOperand`).
@@ -10910,7 +10911,7 @@ export class BoxedFunction
         // call.
         tail.some(isBroadcastableCollection) &&
         !skipBroadcastForVectorOps(def, false, tail) &&
-        !pointIsOneLegOf(this.operator, tail) &&
+        !pointIsOneLegOf(def, tail) &&
         tail.some(isPostEvalBroadcastOperand);
       // The same veto as the pre-evaluation steps, decided here on the
       // EVALUATED `tail`: an operand that is collection-typed but still
@@ -11596,7 +11597,7 @@ export class BoxedFunction
         // A set has no positions (mirrors the sync path).
         unindexedOperandBroadcast(def, this.ops!) !== 'veto' &&
         !skipBroadcastForVectorOps(def, hasTensors, this.ops!) &&
-        !pointIsOneLegOf(this.operator, this.ops!);
+        !pointIsOneLegOf(def, this.ops!);
       // The veto and the definite-mismatch exception of the sync step 2,
       // unchanged: an operand that is collection-TYPED but carries no
       // collection value yet would be spliced whole into every cell as a
@@ -12322,7 +12323,7 @@ export class BoxedFunction
           // A necessary condition, tested first (as on the sync path).
           tail.some(isBroadcastableCollection) &&
           !skipBroadcastForVectorOps(def, false, tail) &&
-          !pointIsOneLegOf(this.operator, tail) &&
+          !pointIsOneLegOf(def, tail) &&
           tail.some(isPostEvalBroadcastOperand);
         // The veto and the definite-mismatch exception of the sync step 4b,
         // unchanged: a collection-typed but still valueless operand must not
@@ -13212,14 +13213,16 @@ function structuralBroadcastAt(
  * Does a point operand hold the operator broadcast back, so that the head's
  * own evaluate handler consumes it as ONE value?
  *
- * Under a head in {@link TUPLE_NORM_HEADS} a point is one leg — its norm —
- * never a source of cells, so the list broadcast must not run over the
- * application: with it, `Hypot((3, 4), [1, 2])` zipped the point's components
- * against the list (`[√10, √20]`). Held back, the `Hypot` handler builds
- * `√(Norm(P)² + y²)`, whose arithmetic broadcasts the list leg on its own:
- * `[√26, √29]`, one hypotenuse per element with the point's norm as a leg. The
- * same construction settles a point whose component is a LIST: `Norm(([1, 2],
- * 3))` is the list `[√10, √13]` (one point per element), so
+ * At a parameter that names a tuple beside numbers
+ * (`parameterNamesTupleBesideNumbers`: `Abs`, `Hypot`) a point is one leg —
+ * its norm — never a source of cells, so the list broadcast must not run
+ * over the application: with it, `Hypot((3, 4), [1, 2])` zipped the point's
+ * components against the list (`[√10, √20]`). Held back, the `Hypot`
+ * handler builds `√(Norm(P)² + y²)`, whose arithmetic broadcasts the list leg
+ * on its own: `[√26, √29]`, one hypotenuse per element with the point's norm
+ * as a leg. The same construction settles a point whose component is a
+ * LIST: `Norm(([1, 2], 3))` is the list `[√10, √13]` (one point per
+ * element), so
  * `Hypot(([1, 2], 3), [4, 5])` is its zip with the other leg, `[√26, √38]` —
  * which is what the compiled lane answers (`tryCompileBroadcast` rewrites the
  * point leg to `Norm`). The participant test of the broadcast
@@ -13228,11 +13231,12 @@ function structuralBroadcastAt(
  * admits any collection.
  */
 function pointIsOneLegOf(
-  operator: string,
+  def: BoxedOperatorDefinition,
   ops: ReadonlyArray<Expression>
 ): boolean {
-  if (!TUPLE_NORM_HEADS.has(operator)) return false;
-  return ops.some((x) => isTuple(x));
+  return ops.some(
+    (x, i) => isTuple(x) && parameterNamesTupleBesideNumbers(def, i)
+  );
 }
 
 /**
@@ -13262,7 +13266,8 @@ function tupleLiftMismatch(
  * - a head declaring the `'tuples'` broadcast exemption computes the shape in
  *   its own handlers: `Add`, `Multiply`, `Negate`, `Subtract` and `Divide`
  *   combine points component-wise there;
- * - the heads in {@link TUPLE_NORM_HEADS}, which read a point's norm;
+ * - a head with a parameter that names a tuple (`Abs`, `Hypot`, which read
+ *   a point's norm; `someParameterNamesTupleBesideNumbers`);
  * - the relational heads compare a point as ONE value, so
  *   `Equal((1, 2), (1, 2))` is the scalar `True` and `Less((1, 2), 3)` stays
  *   inert rather than fanning out to a pair of booleans. The compiled kernels
@@ -13279,7 +13284,7 @@ export function broadcastsOverTuples(
   return (
     def._mapsEveryOperand === true &&
     !def.broadcastExemptions.includes('tuples') &&
-    !TUPLE_NORM_HEADS.has(operator) &&
+    !someParameterNamesTupleBesideNumbers(def) &&
     !isRelationalOperator(operator) &&
     !isLambdaDef(def) &&
     !isUserFunctionDef(def)
@@ -13292,10 +13297,11 @@ export function broadcastsOverTuples(
  * (`armwiseUnionBroadcastResultType`, `collection-utils.ts`): every head
  * that `broadcastsOverTuples` admits, and also a head whose own type handler
  * types a tuple operand (the `'tuples'` exemption: `Add`, `Multiply`,
- * `Divide`, which sum or scale points themselves). A norm head reads a point
- * as one value whose norm is a number, a relational operator compares it
- * whole, and a lambda or user function is typed by its own broadcast arm:
- * none of them is typed arm by arm.
+ * `Divide`, which sum or scale points themselves). A head with a parameter
+ * that names a tuple (`Abs`, `Hypot`) reads a point as one value whose norm
+ * is a number, a relational operator compares it whole, and a lambda or
+ * user function is typed by its own broadcast arm: none of them is typed arm
+ * by arm.
  */
 export function typesTupleArmsAsCells(
   operator: string,
@@ -13303,7 +13309,7 @@ export function typesTupleArmsAsCells(
 ): boolean {
   return (
     def._mapsEveryOperand === true &&
-    !TUPLE_NORM_HEADS.has(operator) &&
+    !someParameterNamesTupleBesideNumbers(def) &&
     !isRelationalOperator(operator) &&
     !isLambdaDef(def) &&
     !isUserFunctionDef(def)
@@ -18904,7 +18910,7 @@ function declaredScalarConformance(
   const kinds = kindTypeNames(ce);
   const isNumericParam = (i: number): boolean => {
     const p = paramAt(i);
-    return p !== undefined && isSubtype(withoutKindArms(p, kinds), 'number');
+    return p !== undefined && isNumericParameter(p, kinds);
   };
   for (let i = 0; i < ops.length; i++) {
     if (!isAbsentScalarSymbol(ops[i])) continue;
@@ -18912,7 +18918,7 @@ function declaredScalarConformance(
     if (
       p === undefined ||
       runtimeCheckExemptParam(p) ||
-      isSubtype(withoutKindArms(p, kinds), 'number') ||
+      isNumericParameter(p, kinds) ||
       provablyAdmits('missing', p)
     )
       continue;
@@ -19238,8 +19244,7 @@ export function wholeBoundRefusal(
       continue;
     // `NaN` is accepted at a numeric parameter, as by
     // `declaredScalarConformance`.
-    if (op.isNaN === true && isSubtype(withoutKindArms(p, kinds), 'number'))
-      continue;
+    if (op.isNaN === true && isNumericParameter(p, kinds)) continue;
     if (admissionOf(op, p) === 'refute')
       return withErrorFrames(ce.typeError(p, op.type, op), [
         { operator, index: i + 1 + offset },
@@ -23570,7 +23575,7 @@ function unindexedOperandBroadcast(
     // (`withoutKindArms`).
     if (
       param === undefined ||
-      isSubtype(withoutKindArms(param, kindTypeNames(ops[i].engine)), 'number')
+      isNumericParameter(param, kindTypeNames(ops[i].engine))
     )
       return 'veto';
   }
@@ -23713,10 +23718,7 @@ function unindexedCollectionOperandError(
   for (let i = 0; i < ops.length; i++) {
     if (!isUnindexedCollectionOperand(ops[i])) continue;
     const param = declaredParameterType(def, i);
-    if (
-      param === undefined ||
-      !isSubtype(withoutKindArms(param, kindTypeNames(ce)), 'number')
-    )
+    if (param === undefined || !isNumericParameter(param, kindTypeNames(ce)))
       continue;
     const err = nonNumericOperandError(ce, [ops[i]]);
     if (err !== undefined) return err;
@@ -24767,7 +24769,7 @@ function heldEagerSources(
       const slot = signatureSlotType(signature, index);
       if (
         slot === undefined ||
-        !isSubtype(withoutKindArms(slot, kindTypeNames(expr.engine)), 'number')
+        !isNumericParameter(slot, kindTypeNames(expr.engine))
       )
         return;
       if (isHeldEagerSource(x) && isTypedAsCollection(x))
