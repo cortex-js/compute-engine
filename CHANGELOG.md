@@ -122,7 +122,13 @@
   command line (`epsil main.epsil`, `epsil -e`) and the REPL load the modules
   of a program from the files next to it, or from the working folder for a
   program with no file. The MCP server runs self-contained programs and does
-  not read files; the VS Code extension does not load modules yet.
+  not read files. `epsil check` and the VS Code extension read the modules
+  and run none: a problem of a module is reported at the `import`, and an
+  imported name has the type that the module gives it (`area("x")` is an
+  error when the module declares `area(r: real)`); the results shown inline
+  and the debugger run them. A host checks a program the same way with
+  `createEpsilModuleChecker(ce, host).check(source, { url })`, whose
+  `resolveImport` it gives to `checkEpsil()` and to the editor services.
 
 - **The MathJSON of a name of a module keeps its module** (CE-2178.1). A
   name of a file module that the bare name would not reach where the

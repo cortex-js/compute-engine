@@ -140,8 +140,18 @@ to it, with a note for each module on the way.
 
 `import "./geometry.epsil" as geometry`, the whole module under one name, is
 not available yet (`unsupported-namespace-import`). The MCP server runs
-self-contained programs and does not read files, and the VS Code extension
-does not load modules yet.
+self-contained programs and does not read files.
+
+`epsil check` and the VS Code extension read the modules that a program
+imports and run none of them. A problem of a module is reported at the
+`import`, and an imported name has the type that the module gives it: after
+`from "./geometry.epsil" import area`, where `area` is declared
+`function area(r: real) -> real`, the call `area("x")` is an error, and the
+editor shows the signature of `area` as you type a call. The editor reads a
+module that is open in another tab as it is there, saved or not; running a
+program (the results shown inline, the debugger) reads the files on disk. A
+problem that only a run finds (a `print` in a module, a module whose value
+is an error) is reported when the program runs.
 
 ## Importing a source as a whole
 
@@ -400,6 +410,29 @@ const { diagnostics, resolveImport } = session.prepare(main, {
 });
 console.log(executeEpsil(ce, main, { resolveImport }).value.toString());
 // ➔ 9pi
+```
+
+An editor checks a program without running its modules:
+`createEpsilModuleChecker(ce, host).check(source, { url })` reads the
+modules, checks them, and returns their problems and a resolver that answers
+each imported name with its type and no value. Pass the resolver to
+`checkEpsil()` and to the editor services (`epsilCompletions()`,
+`epsilSignatureHelp()`, `epsilInlayHints()`) as `resolveImport`. Each check
+reads the sources again; the checker keeps the interface of a module while
+its source and the interfaces of the modules that it imports are the same.
+
+```ts
+const typed = {
+  "/geometry.epsil": "export function area(r: real) -> real { Pi * r^2 }",
+};
+const checker = createEpsilModuleChecker(ce, {
+  resolve: (specifier) => ({ id: specifier.slice(1) }),
+  read: (id) => typed[id],
+});
+const program = 'from "./geometry.epsil" import area\narea("x")';
+const checked = checker.check(program, { url: "/main.epsil" });
+checkEpsil(ce, program, { resolveImport: checked.resolveImport });
+// ➔ diagnostics: Expected `real`, got `string`
 ```
 
 A name of a module that the MathJSON of a value holds is written

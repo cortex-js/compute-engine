@@ -1,7 +1,10 @@
 # Epsil import system
 
-**Status:** DRAFT — selected design decisions accepted; remaining proposals
-are identified below. Not implemented.
+**Status:** SUPERSEDED for file modules by
+[`2026-12-10-ce2178-1-epsil-file-modules.md`](2026-12-10-ce2178-1-epsil-file-modules.md)
+(CE-2178.1, implemented), which accepts decisions 1 to 8 of section 11 and
+decides the loader, the hosts and the rules of a module. Types, protocols,
+namespace imports and dynamic import are left to CE-2178.2.
 **Date:** 2026-09-05
 **Scope:** source modules, explicit exports, selective and bulk imports.
 

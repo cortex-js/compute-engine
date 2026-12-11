@@ -45,8 +45,12 @@ export type {
   ProgramImport,
   ProgramInterface,
 } from './epsil/program-interface.js';
-export { createEpsilModuleSession } from './epsil/modules.js';
+export {
+  createEpsilModuleChecker,
+  createEpsilModuleSession,
+} from './epsil/modules.js';
 export type {
+  EpsilModuleChecker,
   EpsilModuleHost,
   EpsilModulePreparation,
   EpsilModulePrepareOptions,

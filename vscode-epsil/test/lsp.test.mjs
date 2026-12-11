@@ -1,6 +1,10 @@
 // End-to-end tests for the Epsil language server, driven over stdio LSP —
 // the same wire protocol VS Code speaks. Run with `npm test` (which builds
 // first); each scenario spawns a fresh server process.
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { LspClient } from './lsp-client.mjs';
 
 const URI = 'file:///tmp/lsp-test.epsil';
@@ -1701,6 +1705,81 @@ await scenario('inlay hints', undefined, async (c) => {
     JSON.stringify(firstLine)
   );
 });
+
+// ── File modules ────────────────────────────────────────────────────────
+// The modules are files on disk; the program that imports them is open in
+// the editor. Each module is read and checked, and none runs.
+{
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'epsil-lsp-')));
+  writeFileSync(
+    join(folder, 'geometry.epsil'),
+    'export function area(r: real) -> real { Pi * r^2 }\nexport const k = 3\n'
+  );
+  writeFileSync(join(folder, 'state.epsil'), 'let n = 0\nexport n\n');
+  const main = pathToFileURL(join(folder, 'main.epsil')).href;
+  await scenario('file modules', undefined, async (c) => {
+    const good = await c.open(
+      main,
+      'from "./geometry.epsil" import area, k\narea(2) + k\narea("x")\n'
+    );
+    check(
+      'an imported function has the types of the module',
+      good.length === 1 &&
+        good[0].range.start.line === 2 &&
+        good[0].message.includes('Expected `real`, got `string`'),
+      JSON.stringify(good)
+    );
+    const help = await c.request('textDocument/signatureHelp', {
+      textDocument: { uri: main },
+      position: { line: 1, character: 5 },
+    });
+    check(
+      'signature help shows the signature of an imported function',
+      help?.signatures?.[0]?.label === 'area(r: real) -> real',
+      JSON.stringify(help)
+    );
+    // An edit of the module in the editor, not saved, checks the program
+    // again: `area` now takes a string.
+    c.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: pathToFileURL(join(folder, 'geometry.epsil')).href,
+        languageId: 'epsil',
+        version: 1,
+        text: 'export function area(r: string) -> real { 1 }\nexport const k = 3\n',
+      },
+    });
+    let edited;
+    for (let i = 0; i < 50; i++) {
+      edited = c.diagnostics.get(main);
+      if (edited?.some((d) => d.range.start.line === 1)) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    check(
+      'an unsaved edit of an open module checks its importer again',
+      edited?.length === 1 &&
+        edited[0].range.start.line === 1 &&
+        edited[0].message.includes('Expected `string`'),
+      JSON.stringify(edited)
+    );
+  });
+  await scenario('file module problems', undefined, async (c) => {
+    const diagnostics = await c.open(
+      main,
+      'from "./state.epsil" import n\nfrom "./nope.epsil" import m\nn + m\n'
+    );
+    const messages = diagnostics.map((d) => d.message).join('\n');
+    check(
+      'a problem of a module is reported once, at the import',
+      diagnostics.length === 2 &&
+        diagnostics[0].range.start.line === 0 &&
+        messages.includes('state.epsil') &&
+        diagnostics[1].range.start.line === 1 &&
+        messages.includes('nope.epsil'),
+      JSON.stringify(diagnostics)
+    );
+  });
+  rmSync(folder, { recursive: true, force: true });
+}
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

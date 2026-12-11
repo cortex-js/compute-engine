@@ -201,7 +201,10 @@ names (`let k = (n: integer) => n + 1` then `k(1.5)`) — as
 `static-type-error` diagnostics anchored to the offending statement.
 An `Error(…)` value the program itself builds is not reported: errors are
 values. It accepts the same source forms as evaluation: a file,
-`--eval`, or standard input.
+`--eval`, or standard input. The modules that the program imports
+(`from "./geometry.epsil" import area`) are read and checked, and none
+runs: a problem of a module is reported at the `import`, and an imported
+name has the type that the module gives it.
 
 ```shell
 npx epsil check program.epsil

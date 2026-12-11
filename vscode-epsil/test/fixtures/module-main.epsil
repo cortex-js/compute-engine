@@ -1,0 +1,3 @@
+from "./module-geometry.epsil" import area
+const a = area(3)
+a

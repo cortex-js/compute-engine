@@ -44,6 +44,7 @@ import {
 // Type-only import: like `execute-epsil.ts`, this module never statically
 // imports the engine — the engine is injected at call time.
 import type { ComputeEngine } from '../compute-engine.js';
+import type { Scope as EngineScope } from '../compute-engine/global-types.js';
 
 // RUNTIME imports, but not of the engine: `type-compatibility-error.ts` and
 // `type-guards.ts` are engine-free leaves (their only runtime dependency is
@@ -671,6 +672,11 @@ export function staticDiagnostics(
   options?: {
     effects?: EffectSummary[];
     declarationTypes?: Map<number, Type>;
+    /** Called with the scope of the pass when the pass ends without an
+     * error: it holds the top-level definitions of the program, with their
+     * types and no values. The interface of an Epsil file module in an
+     * editor (`createEpsilModuleChecker()`). */
+    onScope?: (scope: EngineScope) => void;
   }
 ): ParsingDiagnostic[] {
   // The frame NAME is load-bearing: the engine's `DeclareType` handler treats
@@ -716,6 +722,7 @@ export function staticDiagnostics(
   // and the `try` can leave it raised: a leaked depth would silently hide
   // the assumptions from every later read on this engine.
   ce.pushScope(undefined, 'epsil:static-check');
+  const checkScope = ce.context.lexicalScope;
   // A statement can redefine or narrow a definition that outlives the check
   // (a definition of an enclosing scope, a parameter of a host function):
   // each writer records the definition before its first write, and the
@@ -743,7 +750,7 @@ export function staticDiagnostics(
     // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): each statement
     // is boxed in it, so a later statement reads what an earlier one
     // required. The environment is discarded when the check ends.
-    return ce._withProgramEnvironment(() =>
+    const result = ce._withProgramEnvironment(() =>
       canonicalizationDiagnostics(
         ce,
         ast,
@@ -753,6 +760,8 @@ export function staticDiagnostics(
         options?.declarationTypes
       )
     );
+    options?.onScope?.(checkScope);
+    return result;
   } catch (error) {
     bodyFailed = true;
     throw error;

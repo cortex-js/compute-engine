@@ -1382,6 +1382,25 @@ describe('Epsil CLI file modules', () => {
 
   afterAll(() => rmSync(directory, { recursive: true }));
 
+  test('check reads the modules and runs none', async () => {
+    writeFileSync(
+      file('check.epsil'),
+      'from "./geometry.epsil" import area\narea(2) + "s"\n'
+    );
+    writeFileSync(
+      file('check-bad.epsil'),
+      'from "./broken.epsil" import b\nb\n'
+    );
+    const typed = makeIo();
+    expect(await main(['check', file('check.epsil')], typed.io)).toBe(1);
+    expect(typed.stderr()).toContain('Expected `number`, got `string`');
+    const broken = makeIo();
+    expect(await main(['check', file('check-bad.epsil')], broken.io)).toBe(1);
+    expect(broken.stderr()).toContain('broken.epsil');
+    // Once, at the import: not a second time as an unresolved import.
+    expect(broken.stderr().match(/^error/gm)).toHaveLength(1);
+  });
+
   test('a program imports from a file next to it', () => {
     const session = makeEpsilSession(0, undefined, { fileModules: true });
     const main = file('sub/main.epsil');

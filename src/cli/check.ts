@@ -1,6 +1,12 @@
 import type { MathJsonExpression } from '../math-json/types.js';
 
-import { ComputeEngine, parseEpsil } from '../epsil.js';
+import {
+  ComputeEngine,
+  createEpsilModuleChecker,
+  parseEpsil,
+  type EpsilModuleHost,
+} from '../epsil.js';
+import { nodeModuleHost } from './module-host.js';
 import type { ParsingDiagnostic } from '../epsil/diagnostics.js';
 import {
   staticDiagnostics,
@@ -85,7 +91,16 @@ export function parseSource(
 export function checkSource(
   source: string,
   url?: string,
-  options?: { effects?: boolean; engine?: ComputeEngine }
+  options?: {
+    effects?: boolean;
+    engine?: ComputeEngine;
+    /** The host of the file modules that the program imports. The modules
+     * are read and checked, and none runs (`createEpsilModuleChecker()`):
+     * a problem of a module is reported at the import, and the static pass
+     * reads the types of the imported names. Without it, an import of a
+     * file is an `unsupported-specifier` error. */
+    moduleHost?: EpsilModuleHost;
+  }
 ): {
   ast: MathJsonExpression | null;
   diagnostics: ParsingDiagnostic[];
@@ -99,6 +114,14 @@ export function checkSource(
 } {
   const engine = options?.engine ?? new ComputeEngine();
   const { ast, diagnostics } = parseSource(source, url, engine);
+  const modules =
+    options?.moduleHost !== undefined &&
+    ast !== null &&
+    /\bimport\b/.test(source)
+      ? createEpsilModuleChecker(engine, options.moduleHost, {
+          parseLatex: (latex) => engine.parse(latex).json,
+        }).check(source, { url, resolveImport: engine.importResolver })
+      : undefined;
   if (ast === null)
     return { ast, diagnostics, ...(options?.effects ? { effects: null } : {}) };
   const parseError = diagnostics.some((x) => x.severity === 'error');
@@ -112,14 +135,32 @@ export function checkSource(
   resolveLibraryNames(ast, source, engine);
   // With a parse error, only the statements that hold none are checked.
   const checkable = checkableStatements(ast, source, diagnostics);
+  const enclosingResolver = engine.importResolver;
+  if (modules !== undefined) engine.importResolver = modules.resolveImport;
+  let found: ParsingDiagnostic[];
+  try {
+    found =
+      checkable === null
+        ? []
+        : staticDiagnostics(engine, checkable, source, [], { effects });
+  } finally {
+    engine.importResolver = enclosingResolver;
+  }
+  // An import whose module has a problem is reported once, with the
+  // problem: the static pass reports it as an `unresolved-import` (or an
+  // `unsupported-import-all`) too.
+  const moduleProblems = modules?.diagnostics ?? [];
+  found = found.filter(
+    (x) =>
+      (x.message[3] !== 'unresolved-import' &&
+        x.message[3] !== 'unsupported-import-all') ||
+      !moduleProblems.some(
+        (p) => p.range[0] <= x.range[0] && x.range[0] < p.range[1]
+      )
+  );
   return {
     ast,
-    diagnostics: [
-      ...diagnostics,
-      ...(checkable === null
-        ? []
-        : staticDiagnostics(engine, checkable, source, [], { effects })),
-    ],
+    diagnostics: [...diagnostics, ...moduleProblems, ...found],
     ...(effects === undefined ? {} : { effects }),
   };
 }
@@ -213,6 +254,7 @@ export async function runCheck(
 
   const { diagnostics, effects } = checkSource(source, url, {
     effects: options.effects,
+    moduleHost: nodeModuleHost(process.cwd()),
   });
   const ok = !diagnostics.some((x) => x.severity === 'error');
 

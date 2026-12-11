@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   ComputeEngine,
+  createEpsilModuleSession,
   executeEpsil,
   parseEpsil,
   serializeEpsil,
@@ -24,6 +25,7 @@ import { isSymbol, type Expression } from '../../src/compute-engine.js';
 import type { MathJsonExpression } from '../../src/math-json/types.js';
 import { FatalParsingError } from '../../src/epsil/diagnostics.js';
 import { formatDiagnostics } from '../../src/cli/format.js';
+import { nodeModuleHost } from '../../src/cli/module-host.js';
 
 /** One record per line of stdout. */
 export interface InlineRecord {
@@ -88,9 +90,28 @@ function render(expr: Expression): string {
   return text;
 }
 
+// The modules that the program imports are read from the files next to it,
+// as with the command line; a problem of a module stops the run.
+const modules = createEpsilModuleSession(
+  engine,
+  nodeModuleHost(process.cwd()),
+  {
+    parseLatex,
+    statementTimeLimitMs: timeLimit > 0 ? timeLimit : undefined,
+  }
+);
+const preparation = modules.prepare(sourceText, { url: path });
+if (preparation.diagnostics.length > 0) {
+  process.stderr.write(
+    formatDiagnostics(preparation.diagnostics, sourceText, path, false) + '\n'
+  );
+  process.exit(1);
+}
+
 const result = executeEpsil(engine, sourceText, {
   url: path,
   parseLatex,
+  resolveImport: preparation.resolveImport,
   statementTimeLimitMs: timeLimit > 0 ? timeLimit : undefined,
   onStatement: ({ value, range }) => {
     const record: InlineRecord = {

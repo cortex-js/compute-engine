@@ -6,9 +6,11 @@
 import { posix } from 'node:path';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { checkEpsil } from '../../src/epsil/check-epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import {
+  createEpsilModuleChecker,
   createEpsilModuleSession,
   type EpsilModuleHost,
   type EpsilModuleResolution,
@@ -997,5 +999,97 @@ export const k = (t) => t + c`,
     } finally {
       ce.popScope();
     }
+  });
+});
+
+describe('THE CHECK OF AN EDITOR', () => {
+  const files: Record<string, string> = {
+    '/geometry.epsil': [
+      'from "./base.epsil" import unit',
+      'export function area(r: real) -> real { unit * Pi * r^2 }',
+      'export const k = 3',
+    ].join('\n'),
+    '/base.epsil': 'export const unit = 1',
+    '/state.epsil': 'let n = 0\nexport n',
+    '/noisy.epsil': 'print("hello")\nexport const m = random()',
+  };
+
+  /** The problems of the checker and of the static check of `main`. */
+  function check(
+    main: string,
+    checker = createEpsilModuleChecker(ce, memoryHost(files).host)
+  ) {
+    const { diagnostics, resolveImport } = checker.check(main, {
+      url: '/main.epsil',
+    });
+    const statics = checkEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport,
+    }).diagnostics;
+    return {
+      modules: diagnostics.map((d) => epsilDiagnosticMessage(d)),
+      statics: statics.map((d) => epsilDiagnosticMessage(d)),
+    };
+  }
+
+  test('an imported name has the type that the module gives it', () => {
+    expect(
+      check('from "./geometry.epsil" import area, k\narea(2) + k')
+    ).toEqual({ modules: [], statics: [] });
+    expect(check('from "./geometry.epsil" import area\narea("x")').statics)
+      .toMatchInlineSnapshot(`
+      [
+        "Expected \`real\`, got \`string\`",
+      ]
+    `);
+    expect(check('from "./geometry.epsil" import all\nk + "a"').statics)
+      .toMatchInlineSnapshot(`
+      [
+        "Expected \`number\`, got \`string\`",
+      ]
+    `);
+  });
+
+  test('a problem of a module is reported at the import', () => {
+    expect(check('from "./state.epsil" import n\nn').modules)
+      .toMatchInlineSnapshot(`
+      [
+        "\`n\` of the module \`/state.epsil\` keeps a value that can change, or a function that is not written as a function literal at the top level: a variable, an array, an object, a closure, a list of functions, a lazy collection such as \`map(…)\`. A module keeps only constants, functions, and lists of values",
+      ]
+    `);
+  });
+
+  test('no module runs: rules M3 to M6 are not checked', () => {
+    const before = ce.context.lexicalScope;
+    expect(check('from "./noisy.epsil" import m\nm')).toEqual({
+      modules: [],
+      statics: [],
+    });
+    expect(ce.context.lexicalScope).toBe(before);
+  });
+
+  test('an interface is kept while its source and its imports are the same', () => {
+    const edited = { ...files };
+    const { host, reads } = memoryHost(edited);
+    const checker = createEpsilModuleChecker(ce, host);
+    const scopeOf = () => {
+      const answer = checker
+        .check('from "./geometry.epsil" import k\nk', { url: '/main.epsil' })
+        .resolveImport({ specifier: './geometry.epsil', name: 'k' });
+      return answer !== undefined && 'scope' in answer
+        ? answer.scope
+        : undefined;
+    };
+    const first = scopeOf();
+    expect(first).toBeDefined();
+    expect(scopeOf()).toBe(first);
+    // Each check reads the sources again.
+    expect(reads.get('/geometry.epsil')).toBe(2);
+    // An edit of a module that the module imports builds its interface
+    // again.
+    edited['/base.epsil'] = 'export const unit = 2';
+    const third = scopeOf();
+    expect(third).toBeDefined();
+    expect(third).not.toBe(first);
   });
 });

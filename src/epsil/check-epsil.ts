@@ -1,4 +1,5 @@
 import type { ComputeEngine } from '../compute-engine.js';
+import type { Scope } from '../compute-engine/global-types.js';
 import type { Type } from '../common/type/types.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
 import { FatalParsingError, type ParsingDiagnostic } from './diagnostics.js';
@@ -71,13 +72,32 @@ export function inferredDeclarationTypes(
   return types;
 }
 
+/**
+ * The scope of the static pass of `checkEpsil()` on `source`: the top-level
+ * definitions of the program, each with the type that the pass gives it and
+ * no value, or `undefined` when the parse throws or the pass fails. The
+ * scope is a child of the lexical scope of `ce` when the check starts. The
+ * interface of a file module in an editor (`createEpsilModuleChecker()`).
+ */
+export function checkedProgramScope(
+  ce: ComputeEngine,
+  source: string,
+  options?: ExecuteEpsilOptions
+): Scope | undefined {
+  let scope: Scope | undefined;
+  checkProgram(ce, source, options, undefined, (s) => (scope = s));
+  return scope;
+}
+
 /** The diagnostics of `checkEpsil()`. With `declarationTypes`, the static
- * pass records in it the types of `inferredDeclarationTypes()`. */
+ * pass records in it the types of `inferredDeclarationTypes()`; with
+ * `onScope`, it gives the scope of the pass. */
 function checkProgram(
   ce: ComputeEngine,
   source: string,
   options: ExecuteEpsilOptions | undefined,
-  declarationTypes?: Map<number, Type>
+  declarationTypes?: Map<number, Type>,
+  onScope?: (scope: Scope) => void
 ): ParsingDiagnostic[] {
   const diagnostics: ParsingDiagnostic[] = [];
   let ast;
@@ -124,6 +144,7 @@ function checkProgram(
     try {
       staticDiagnostics(ce, checkable, source, diagnostics, {
         declarationTypes,
+        onScope,
       });
     } finally {
       ce._epsilBatchId = enclosingBatch;

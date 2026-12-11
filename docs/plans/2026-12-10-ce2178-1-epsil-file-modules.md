@@ -1,10 +1,10 @@
 # Epsil file modules (CE-2178.1)
 
 **Status:** APPROVED by the user on 2026-12-10, with the recommended option
-of each decision of section 10. Done: work items 1, 3 and 4, M1 and M3 to
-M6 of item 2 (`src/epsil/modules.ts`, `test/epsil/modules.test.ts`,
-`src/cli/module-host.ts`), and the page of item 6
-(`src/epsil/docs/modules.md`, "Importing from a file"). M2
+of each decision of section 10. Done: work items 1, 3, 4 and 5, M1 and M3
+to M6 of item 2 (`src/epsil/modules.ts`, `test/epsil/modules.test.ts`,
+`src/cli/module-host.ts`, `vscode-epsil/`), and item 6. Item 5 departs from
+section 8 in two ways (D8). M2
 stays until CE-2178.2: CE-2188 is on main, and a contained run still
 refuses a declaration of a type or a protocol (ROADMAP, CE-2178.2).
 
@@ -398,6 +398,17 @@ be reversed.
   row of section 7 had no tool to serve. Alternative: a file host rooted at
   the working folder, refusing a path outside it, for the stdio transport
   only.
+
+- **D8 (work item 5).** The interface scope of a module is the scope of
+  the static pass of its source (`checkedProgramScope()`), not a scope of
+  names declared with the types of `inferredDeclarationTypes()`: the pass
+  already gives each definition its type, a function its signature
+  included, which `inferredDeclarationTypes()` does not record. The cache
+  is kept per engine (`createEpsilModuleChecker()`): the language server
+  checks each version of a document on a fresh engine, so its diagnostics
+  build the interfaces again at each check, and only the services that
+  share the hover engine (completion, signature help, inlay hints) reuse
+  them. `epsil check` checks the modules the same way.
 
 ## 11. Work
 

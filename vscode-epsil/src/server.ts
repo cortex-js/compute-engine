@@ -31,10 +31,15 @@ import {
   type WorkspaceEdit,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve as resolvePath } from 'node:path';
 
 // The engine is bundled from source: esbuild resolves the repo's
 // `.js`-suffixed TypeScript imports the same way the repo's own build does.
 import { checkSource, parseSource } from '../../src/cli/check.js';
+import { nodeModuleHost } from '../../src/cli/module-host.js';
+import type { ImportResolver } from '../../src/compute-engine/global-types.js';
 import type { EffectSummary } from '../../src/epsil/static-diagnostics.js';
 import { describeName } from '../../src/cli/doc.js';
 import {
@@ -45,6 +50,9 @@ import {
 import { compile } from '../../src/compute-engine/compilation/compile-expression.js';
 import {
   ComputeEngine,
+  createEpsilModuleChecker,
+  type EpsilModuleChecker,
+  type EpsilModuleHost,
   epsilCompletions,
   epsilIdioms,
   epsilSignatureHelp,
@@ -220,8 +228,29 @@ connection.onDidChangeConfiguration(() => {
   void refreshConfiguration();
 });
 
-documents.onDidOpen((event) => schedule(event.document));
-documents.onDidChangeContent((event) => schedule(event.document));
+documents.onDidOpen((event) => {
+  schedule(event.document);
+  scheduleImporters(event.document.uri);
+});
+documents.onDidChangeContent((event) => {
+  schedule(event.document);
+  scheduleImporters(event.document.uri);
+});
+
+/** An edit of a module, or the close of its tab (its text is then read from
+ * the disk), can change the problems of the programs that import it: each
+ * other open document whose last check read the module is checked again. */
+function scheduleImporters(uri: string): void {
+  if (!uri.startsWith('file:')) return;
+  const path = fileURLToPath(uri);
+  const id = moduleIdOf(uri);
+  for (const other of documents.all()) {
+    if (other.uri === uri) continue;
+    const read = modulesRead.get(other.uri);
+    if (read?.has(path) === true || (id !== undefined && read?.has(id)))
+      schedule(other);
+  }
+}
 
 documents.onDidClose((event) => {
   const uri = event.document.uri;
@@ -230,7 +259,13 @@ documents.onDidClose((event) => {
   timers.delete(uri);
   pendingVersion.delete(uri);
   published.delete(uri);
+  modulesRead.delete(uri);
   void connection.sendDiagnostics({ uri, diagnostics: [] });
+  // The closed document is still in `documents` here: the checks run after
+  // the debounce, when it is gone.
+  scheduleImporters(uri);
+  // A document opened again looks up the real path of its file again.
+  moduleIds.delete(uri);
 });
 
 connection.onHover(({ textDocument, position }) => {
@@ -314,7 +349,10 @@ connection.languages.inlayHint.on(({ textDocument, range }): InlayHint[] => {
   hoverEngine ??= new ComputeEngine();
   const start = document.offsetAt(range.start);
   const end = document.offsetAt(range.end);
-  return epsilInlayHints(hoverEngine, document.getText())
+  const text = document.getText();
+  return epsilInlayHints(hoverEngine, text, {
+    resolveImport: importResolverOf(hoverEngine, text, textDocument.uri),
+  })
     .filter((hint) => start <= hint.offset && hint.offset <= end)
     .map((hint) => {
       const position = document.positionAt(hint.offset);
@@ -352,7 +390,9 @@ connection.onCompletion(({ textDocument, position }): CompletionList => {
   hoverEngine ??= new ComputeEngine();
   const text = document.getText();
   const offset = document.offsetAt(position);
-  const result = epsilCompletions(hoverEngine, text, offset);
+  const result = epsilCompletions(hoverEngine, text, offset, {
+    resolveImport: importResolverOf(hoverEngine, text, textDocument.uri),
+  });
   const range = {
     start: document.positionAt(result.range[0]),
     end: document.positionAt(result.range[1]),
@@ -441,10 +481,14 @@ connection.onSignatureHelp(
     const document = documents.get(textDocument.uri);
     if (document === undefined) return null;
     hoverEngine ??= new ComputeEngine();
+    const text = document.getText();
     const result = epsilSignatureHelp(
       hoverEngine,
-      document.getText(),
-      document.offsetAt(position)
+      text,
+      document.offsetAt(position),
+      {
+        resolveImport: importResolverOf(hoverEngine, text, textDocument.uri),
+      }
     );
     if (result === null) return null;
     const activeParameter = (index: number, parameterCount: number): number =>
@@ -551,7 +595,35 @@ function validate(uri: string): void {
     // `checkSource()` parses and canonicalizes but never evaluates, and
     // builds a fresh engine per call — canonicalization can retype symbols,
     // so a shared engine would leak state between validations.
-    const result = checkSource(text, uri, { effects: true });
+    const read = new Set<string>();
+    modulesRead.set(uri, read);
+    const result = checkSource(text, uri, {
+      effects: true,
+      moduleHost: {
+        resolve: (specifier, referrer) => {
+          const found = editorModuleHost.resolve(specifier, referrer);
+          // A module that is not found yet is recorded by its path: when
+          // its file is created, the program is checked again.
+          if ('id' in found) read.add(found.id);
+          else if (referrer !== undefined)
+            read.add(
+              resolvePath(
+                dirname(
+                  referrer.startsWith('file:')
+                    ? fileURLToPath(referrer)
+                    : referrer
+                ),
+                specifier
+              )
+            );
+          return found;
+        },
+        read: (id) => {
+          read.add(id);
+          return editorModuleHost.read!(id);
+        },
+      },
+    });
     entries = result.diagnostics.map((x) => toEntry(x, text, document));
     effects = new Map(
       (result.effects ?? []).map((x) => [x.range[0], x] as const)
@@ -844,6 +916,76 @@ function clip(code: string): string {
  * fresh engine per call.
  */
 let hoverEngine: ComputeEngine | undefined;
+
+/**
+ * The host of the Epsil file modules that a document imports: a specifier
+ * is a path relative to the document (`nodeModuleHost()`), and the source
+ * of a module open in the editor is its text in the editor, saved or not.
+ * A document with no file location resolves its specifiers from the
+ * working folder of the server.
+ */
+const fileModuleHost = nodeModuleHost(process.cwd());
+const editorModuleHost: EpsilModuleHost = {
+  resolve: (specifier, referrer) => fileModuleHost.resolve(specifier, referrer),
+  read: (id) => {
+    for (const document of documents.all())
+      if (moduleIdOf(document.uri) === id) return document.getText();
+    return fileModuleHost.read!(id);
+  },
+};
+
+/** The identity of the module that the document `uri` is (the real path of
+ * its file, as `nodeModuleHost()` gives it), or `undefined` for a document
+ * with no file. Memoized by URI: one system call per document. */
+const moduleIds = new Map<string, string | undefined>();
+function moduleIdOf(uri: string): string | undefined {
+  if (!uri.startsWith('file:')) return undefined;
+  if (!moduleIds.has(uri)) {
+    let id: string | undefined;
+    try {
+      id = realpathSync(fileURLToPath(uri));
+    } catch {
+      // A document whose file is not on the disk: not a module.
+    }
+    // A document whose file does not exist yet is looked up again later.
+    if (id === undefined) return undefined;
+    moduleIds.set(uri, id);
+  }
+  return moduleIds.get(uri);
+}
+
+/** The identities of the modules that the last check of each document
+ * read: an edit of one of them checks the document again. */
+const modulesRead = new Map<string, Set<string>>();
+
+/** The module checker of each engine: an interface scope belongs to the
+ * engine that checked it. */
+const moduleCheckers = new WeakMap<ComputeEngine, EpsilModuleChecker>();
+
+/** The resolver of the imports of `text`, the document `uri`, on the engine
+ * `engine`: each imported name of a file module that passes its checks
+ * has the type that the static check gives it. `undefined` when the text
+ * imports nothing. */
+function importResolverOf(
+  engine: ComputeEngine,
+  text: string,
+  uri: string
+): ImportResolver | undefined {
+  if (!/\bimport\b/.test(text)) return undefined;
+  let checker = moduleCheckers.get(engine);
+  if (checker === undefined) {
+    checker = createEpsilModuleChecker(engine, editorModuleHost);
+    moduleCheckers.set(engine, checker);
+  }
+  try {
+    return checker.check(text, { url: uri }).resolveImport;
+  } catch (error) {
+    connection.console.error(
+      `Epsil module check failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`
+    );
+    return undefined;
+  }
+}
 
 /**
  * The lexed and parsed views of the document a hover or navigation request is

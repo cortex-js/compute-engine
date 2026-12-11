@@ -26,6 +26,7 @@ import { basename } from 'node:path';
 
 import {
   ComputeEngine,
+  createEpsilModuleSession,
   executeEpsil,
   parseEpsil,
   serializeEpsil,
@@ -39,6 +40,7 @@ import {
 import {
   setDebugStatementHook,
   setDebugStatementResultHook,
+  sourceOfOffsets,
 } from '../../src/common/debug-hook.js';
 import { typeToString } from '../../src/common/type/serialize.js';
 import type { MathJsonExpression } from '../../src/math-json/types.js';
@@ -50,6 +52,7 @@ import {
 } from '../../src/math-json/utils.js';
 import { FatalParsingError } from '../../src/epsil/diagnostics.js';
 import { formatDiagnostics } from '../../src/cli/format.js';
+import { nodeModuleHost } from '../../src/cli/module-host.js';
 
 import {
   GLOBALS_REF,
@@ -585,6 +588,14 @@ function suppressedByLastStop(
   );
 }
 
+/** Whether the statement at `offsets` is in the program, not in a module
+ * that it imports: the offsets of a statement of a module are in the source
+ * of the module, and the debugger shows the program only. */
+function inProgram(offsets: object): boolean {
+  const source = sourceOfOffsets(engine._epsilStatementSources, offsets);
+  return source === undefined || source.url === config.program;
+}
+
 function statementHook(raw: unknown): void {
   if (servicing) return;
   const stmt = raw as Expression;
@@ -592,7 +603,7 @@ function statementHook(raw: unknown): void {
   exceptionHandled = false;
 
   const offsets = stmt.sourceOffsets;
-  if (offsets === undefined) return;
+  if (offsets === undefined || !inProgram(offsets)) return;
   const sourceIndex = topStatementSpans.get(offsets.join(':'));
   if (sourceIndex !== undefined) {
     topIndex = sourceIndex;
@@ -669,7 +680,7 @@ function statementResultHook(rawStmt: unknown, rawResult: unknown): void {
   // A Block's error is its inner statement's, which already fired.
   if (stmt.operator === 'Block') return;
   const offsets = stmt.sourceOffsets;
-  if (offsets === undefined) return;
+  if (offsets === undefined || !inProgram(offsets)) return;
   drainCommands();
   const line = lineOfOffset(offsets[0]);
   output('stderr', `${result.toString()}\n`, line);
@@ -807,6 +818,30 @@ function main(): void {
 }
 
 function run(): void {
+  // The modules that the program imports are read from the files next to
+  // it and run before the hooks are set: the debugger steps through the
+  // program, not through its modules. A problem of a module stops the run.
+  const preparation = createEpsilModuleSession(
+    engine,
+    nodeModuleHost(process.cwd()),
+    {
+      parseLatex,
+      statementTimeLimitMs:
+        config.statementTimeLimit > 0 ? config.statementTimeLimit : undefined,
+    }
+  ).prepare(sourceText, { url: config.program });
+  if (preparation.diagnostics.length > 0) {
+    output(
+      'stderr',
+      formatDiagnostics(
+        preparation.diagnostics,
+        sourceText,
+        config.program,
+        false
+      ) + '\n'
+    );
+    return;
+  }
   baseDepth = engine.contextStack.length;
   baselineScope = engine.context.lexicalScope;
   setDebugStatementHook(statementHook);
@@ -815,6 +850,7 @@ function run(): void {
     const result = executeEpsil(engine, sourceText, {
       url: config.program,
       parseLatex,
+      resolveImport: preparation.resolveImport,
       statementTimeLimitMs:
         config.statementTimeLimit > 0 ? config.statementTimeLimit : undefined,
       onStatement: ({ index, value, range }) => {

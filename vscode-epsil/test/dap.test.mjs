@@ -435,6 +435,39 @@ await scenario('Program execution and library resolution', async (c) => {
   );
 });
 
+await scenario('a program that imports a file module', async (c) => {
+  await c.start(fixture('module-main.epsil'));
+  // Line 2 of the module is a statement too: the debugger steps through
+  // the program, so its breakpoints are those of the program only.
+  await c.send('setBreakpoints', {
+    source: { path: fixture('module-main.epsil') },
+    breakpoints: [{ line: 2 }],
+  });
+  await c.send('configurationDone');
+  await c.waitEvent('stopped');
+  check(
+    'the module runs before the program, and stops no step',
+    (await c.frames())[0] === 'top level@2',
+    JSON.stringify(await c.frames())
+  );
+  // The body of `area` is in the module: a step into the call goes to the
+  // next statement of the program.
+  await c.send('stepIn', { threadId: 1 });
+  await c.waitEvent('stopped');
+  check(
+    'a step into an imported function stays in the program',
+    (await c.frames())[0] === 'top level@3',
+    JSON.stringify(await c.frames())
+  );
+  await c.send('continue', { threadId: 1 });
+  await c.waitEvent('terminated');
+  check(
+    'the imported function gives 9Pi',
+    c.outputs.some((o) => o.category === 'stdout' && o.output.trim() === '9Pi'),
+    JSON.stringify(c.outputs)
+  );
+});
+
 await scenario('Program continues after failing statements', async (c) => {
   await c.start(fixture('program-errors.epsil'), { noDebug: true });
   await c.send('configurationDone');

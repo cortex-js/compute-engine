@@ -1,0 +1,4 @@
+export function area(r) {
+  const s = r^2
+  Pi * s
+}

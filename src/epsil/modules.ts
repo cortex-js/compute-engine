@@ -33,6 +33,7 @@ import {
 } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { executeEpsil, type ExecuteEpsilOptions } from './execute-epsil.js';
+import { checkedProgramScope } from './check-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { parseEpsil } from './parse-epsil.js';
 import { describeError } from './static-diagnostics.js';
@@ -127,6 +128,91 @@ export interface EpsilModuleSession {
   ): Promise<EpsilModulePreparation>;
 }
 
+/** The interface scopes of the modules that a checker built, by identity:
+ * the source of the module and the interface scopes of the modules that it
+ * imports, when the scope was built. */
+type InterfaceCache = Map<
+  string,
+  {
+    source: string;
+    dependencies: Array<Scope | undefined>;
+    scope: Scope | undefined;
+  }
+>;
+
+/** The parse of each module that a checker read, by identity: a module
+ * whose source is the same is not parsed again. */
+type ParseCache = Map<
+  string,
+  {
+    source: string;
+    program: MathJsonExpression | undefined;
+    interface: ProgramInterface | undefined;
+  }
+>;
+
+/** A module session, with the check of an editor
+ * (`createEpsilModuleChecker()`). */
+interface InternalModuleSession extends EpsilModuleSession {
+  checkInterfaces(
+    source: string,
+    cache: InterfaceCache,
+    options?: EpsilModulePrepareOptions
+  ): EpsilModulePreparation;
+}
+
+/** A checker of the imports of a program, for an editor: it reads the
+ * modules and checks them, and runs none. */
+export interface EpsilModuleChecker {
+  /**
+   * Read each module that the program `source` imports, and the modules
+   * that they import, and check them with no Epsil code run: the parse,
+   * rules M1 and M2, the specifiers, the cycles and the imported names. The
+   * resolver of the result answers each import of a module that passed
+   * with its interface scope: the definitions of the module with the types
+   * that the static check gives them, and no value. Give it to
+   * `checkEpsil()` and to the editor services (hover, completion, signature
+   * help, inlay hints) as `resolveImport`.
+   *
+   * Each call reads the sources again, so an edit of a module is seen at
+   * the next check. The interface scope of a module is kept while its
+   * source and the interfaces of the modules that it imports are the same.
+   * Rules M3 to M6 need a run, and are not checked.
+   */
+  check(
+    source: string,
+    options?: EpsilModulePrepareOptions
+  ): EpsilModulePreparation;
+}
+
+/**
+ * A checker of the imports of Epsil programs on the engine `ce`, for an
+ * editor (design note `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`,
+ * section 8). Only `host.read()` is used.
+ *
+ * ```ts
+ * const checker = createEpsilModuleChecker(ce, host);
+ * const { diagnostics, resolveImport } = checker.check(source, { url });
+ * checkEpsil(ce, source, { url, resolveImport });
+ * ```
+ */
+export function createEpsilModuleChecker(
+  ce: ComputeEngine,
+  host: EpsilModuleHost,
+  options?: Pick<EpsilModuleSessionOptions, 'parseLatex'>
+): EpsilModuleChecker {
+  const cache: InterfaceCache = new Map();
+  const parses: ParseCache = new Map();
+  return {
+    check: (source, checkOptions) =>
+      createSession(ce, host, options, parses).checkInterfaces(
+        source,
+        cache,
+        checkOptions
+      ),
+  };
+}
+
 /** A problem of a module, reported at the import item that leads to it. */
 type Problem = { message: DiagnosticMessage; notes: DiagnosticNote[] };
 
@@ -143,8 +229,11 @@ type ModuleRecord = {
    * cycle. */
   status: 'loaded' | 'checking' | 'checked' | 'ready' | 'failed';
   failure?: Problem;
-  /** The scope of the module, once it ran. */
+  /** The scope of the module, once it ran; in a checker, its interface
+   * scope. */
   scope?: Scope;
+  /** In a checker: the static pass of the module gave no scope. */
+  noInterface?: true;
 };
 
 /** The declarations that write an engine-wide registry: refused in a module
@@ -175,6 +264,15 @@ export function createEpsilModuleSession(
   host: EpsilModuleHost,
   options?: EpsilModuleSessionOptions
 ): EpsilModuleSession {
+  return createSession(ce, host, options);
+}
+
+function createSession(
+  ce: ComputeEngine,
+  host: EpsilModuleHost,
+  options?: EpsilModuleSessionOptions,
+  parses?: ParseCache
+): InternalModuleSession {
   const modules = new Map<string, ModuleRecord>();
 
   // The resolutions of `specifier` written in `referrer`, memoized by the
@@ -250,6 +348,12 @@ export function createEpsilModuleSession(
       record.failure = { message: ['module-not-found', id], notes: [] };
       return record;
     }
+    const parsed = parses?.get(id);
+    if (parsed?.source === source) {
+      record.program = parsed.program;
+      record.interface = parsed.interface;
+      return record;
+    }
     try {
       const [program, diagnostics] = parseEpsil(source, id, {
         parseLatex: islandParser(ce, options?.parseLatex),
@@ -259,6 +363,11 @@ export function createEpsilModuleSession(
       });
       record.program = program;
       record.interface = programInterfaceOf(program, diagnostics);
+      parses?.set(id, {
+        source,
+        program,
+        interface: record.interface,
+      });
     } catch (e) {
       // A `#error` pragma throws while the source parses.
       if (!(e instanceof FatalParsingError)) throw e;
@@ -553,19 +662,75 @@ export function createEpsilModuleSession(
    * export, or the names of the module for `all`. */
   const answer = (
     resolutions: Map<string, EpsilModuleResolution>,
-    request: ImportRequest
+    request: ImportRequest,
+    scopeOf: (record: ModuleRecord) => Scope | undefined = (record) =>
+      record.status === 'ready' ? record.scope : undefined
   ) => {
     if (request.specifier === undefined || request.whole) return undefined;
     const found = resolutions.get(request.specifier);
     if (found === undefined || !('id' in found)) return undefined;
     const record = modules.get(found.id);
-    if (record?.status !== 'ready') return undefined;
-    const exports = record.interface!.exports;
+    const scope = record === undefined ? undefined : scopeOf(record);
+    if (scope === undefined) return undefined;
+    const exports = record!.interface!.exports;
     if (request.all) return { names: exports.map((e) => e.name) };
     const local = exports.find((e) => e.name === request.name)?.local;
-    return local === undefined
-      ? undefined
-      : { scope: record.scope!, name: local };
+    return local === undefined ? undefined : { scope, name: local };
+  };
+
+  /**
+   * The interface scope of the checked module `id` (design note, section
+   * 8): the scope of the static pass of its source, whose definitions have
+   * their types and no values, with the interface scopes of the modules
+   * that it imports as the answers to its imports. Kept in `cache` while
+   * the source and the scopes of those modules are the same.
+   */
+  const interfaceScope = (
+    id: string,
+    cache: InterfaceCache
+  ): Scope | undefined => {
+    const record = modules.get(id);
+    if (record?.status !== 'checked' || record.noInterface) return undefined;
+    if (record.scope !== undefined) return record.scope;
+    const dependencies: Array<Scope | undefined> = [];
+    for (const item of record.interface!.imports) {
+      if (item.specifier === undefined || item.whole) continue;
+      const found = record.resolutions.get(item.specifier);
+      if (found !== undefined && 'id' in found)
+        dependencies.push(interfaceScope(found.id, cache));
+    }
+    const cached = cache.get(id);
+    if (
+      cached !== undefined &&
+      cached.source === record.source &&
+      cached.dependencies.length === dependencies.length &&
+      cached.dependencies.every((scope, i) => scope === dependencies[i])
+    ) {
+      record.scope = cached.scope;
+      record.noInterface = cached.scope === undefined || undefined;
+      return cached.scope;
+    }
+    // The pass runs in a scope whose parent is the system scope, as the
+    // run of the module: it sees no name of the program that imports it.
+    ce.pushScope(ce.createScope({}, systemScope(ce)));
+    let scope: Scope | undefined;
+    try {
+      scope = checkedProgramScope(ce, record.source!, {
+        parseLatex: options?.parseLatex,
+        url: record.id,
+        allowHostPragmas: false,
+        resolveImport: (request) =>
+          answer(record.resolutions, request, (r) => r.scope),
+      });
+    } finally {
+      ce.popScope();
+    }
+    // A pass that gives no scope is kept too: the module is not checked
+    // again on each path that reaches it.
+    cache.set(id, { source: record.source!, dependencies, scope });
+    record.scope = scope;
+    record.noInterface = scope === undefined || undefined;
+    return scope;
   };
 
   /** The diagnostics of the program `entry` and its resolver, once every
@@ -627,6 +792,42 @@ export function createEpsilModuleSession(
   };
 
   return {
+    checkInterfaces(source, cache, prepareOptions) {
+      if (host.read === undefined)
+        throw new Error(
+          'check: the host of the module checker has no `read()`'
+        );
+      const entry = entryInterface(source);
+      const resolutions = new Map<string, EpsilModuleResolution>();
+      const steps = discover(entry, resolutions, prepareOptions?.url);
+      for (let step = steps.next(); !step.done;)
+        step = steps.next(host.read(step.value));
+      const diagnostics: ParsingDiagnostic[] = [];
+      for (const item of entry.imports) {
+        if (item.specifier === undefined) continue;
+        const found = resolutions.get(item.specifier) ?? {
+          error: 'module-not-found' as const,
+        };
+        const problem = checkImport(item, found, []);
+        if (problem !== undefined)
+          diagnostics.push({
+            severity: 'error',
+            message: problem.message,
+            range: [item.range[0], item.range[1]],
+            ...(problem.notes.length > 0 ? { notes: problem.notes } : {}),
+          });
+        else if ('id' in found) interfaceScope(found.id, cache);
+      }
+      const hostResolver = prepareOptions?.resolveImport;
+      return {
+        diagnostics,
+        resolveImport: (request) =>
+          request.specifier === undefined
+            ? hostResolver?.(request)
+            : answer(resolutions, request, (r) => r.scope),
+      };
+    },
+
     prepare(source, prepareOptions) {
       if (host.read === undefined)
         throw new Error(
