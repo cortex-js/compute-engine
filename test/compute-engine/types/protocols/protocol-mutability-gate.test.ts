@@ -28,6 +28,7 @@
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 /** Run an Epsil program; return its value as a string. */
 function result(ce: ComputeEngine, source: string): string {
@@ -60,7 +61,7 @@ function diagnosticCodes(ce: ComputeEngine, source: string): string[] {
 
 /** The (targetKey, pending) pairs registered for `protocol`. */
 function edges(ce: ComputeEngine, protocol: string) {
-  return ce._protocolRegistry[protocol].conformances.map((c) => ({
+  return protocolEdges(ce._protocolRegistry[protocol]).map((c) => ({
     key: c.targetKey,
     pending: c.pending,
   }));
@@ -155,7 +156,10 @@ describe('the gate MATRIX — statement route', () => {
 describe('the gate on the BOX route (`DeclareConformance`)', () => {
   const conform = (ce: ComputeEngine, target: string) =>
     ce
-      .box(['DeclareConformance', { str: target }, ['List', 'P']] as never)
+      .box([
+        'Program',
+        ['DeclareConformance', { str: target }, ['List', 'P']] as never,
+      ])
       .evaluate()
       .toString();
 
@@ -382,10 +386,10 @@ describe('the DIAGNOSTIC message', () => {
   });
 });
 
-describe('REPLACING a protocol into a gating one', () => {
-  // Conformance is monotone (Appendix A "Conformance"), so a replacement never
-  // REMOVES an edge and is never itself rejected. A value-type edge the
-  // replacement has made inadmissible goes PENDING instead.
+describe('RE-DECLARING a protocol into a gating one', () => {
+  // A protocol is declared once per scope: a later re-declaration that would
+  // gate its value-type conformers is refused (`protocol-redefinition`), and
+  // every edge stays as it was.
   const setUp = (ce: ComputeEngine): void => {
     ok(
       ce,
@@ -394,27 +398,19 @@ type string is Tagged { get tag(self: Self) -> string { "s" } }`
     );
   };
 
-  // These also guard the gate memo's KEY. The verdict is memoized per protocol
-  // (deriving it parses every function requirement's signature), and a protocol
-  // record mutates IN PLACE on re-declaration — so a memo keyed on the record
-  // would answer for the old requirement set and leave the edge un-gated here.
-  // Keying on `record.members`, which every declaration allocates afresh,
-  // invalidates by construction.
-  test('the value-type edge goes PENDING, and the end-of-batch warning names it', () => {
+  test('the value-type edge stays fulfilled, with no warning', () => {
     const ce = new ComputeEngine();
     setUp(ce);
     expect(edges(ce, 'Tagged')).toEqual([{ key: 'string', pending: false }]);
 
-    expect(
-      diagnosticCodes(
-        ce,
-        'protocol Tagged {\n  readonly tag: string\n  readwrite label: string\n}'
-      )
-    ).toEqual(['protocol-implementation-pending']);
-    expect(edges(ce, 'Tagged')).toEqual([{ key: 'string', pending: true }]);
+    const source =
+      'protocol Tagged {\n  readonly tag: string\n  readwrite label: string\n}';
+    expect(diagnosticCodes(ce, source)).toEqual([]);
+    expect(errorCode(result(ce, source))).toBe('protocol-redefinition');
+    expect(edges(ce, 'Tagged')).toEqual([{ key: 'string', pending: false }]);
   });
 
-  test('a read through the pending edge reports the missing implementation', () => {
+  test('a read through the edge still dispatches', () => {
     const ce = new ComputeEngine();
     ok(
       ce,
@@ -425,29 +421,22 @@ type string is Comparable {
     );
     expect(result(ce, 'compare("a", "b")')).toBe('"="');
 
-    executeEpsil(
-      ce,
-      `protocol Comparable {
+    expect(
+      errorCode(
+        result(
+          ce,
+          `protocol Comparable {
   function compare(self: Self, other: Self) -> string
   readwrite w: string
 }`
-    );
-    expect(errorCode(result(ce, 'compare("a", "b")'))).toBe(
-      'protocol-implementation-missing'
-    );
-
-    // Replacing the protocol BACK re-fulfils the edge.
-    ok(
-      ce,
-      'protocol Comparable { function compare(self: Self, other: Self) -> string }'
-    );
+        )
+      )
+    ).toBe('protocol-redefinition');
     expect(result(ce, 'compare("a", "b")')).toBe('"="');
   });
 
-  test('a BLOCK-LESS edge is gated too, and stops inheriting', () => {
+  test('a BLOCK-LESS edge keeps inheriting', () => {
     // `integer` carries no implementation of its own; it inherits `number`'s.
-    // Once the protocol gates, neither edge is covered, so the inheritance
-    // pass has nothing to inherit FROM either.
     const ce = new ComputeEngine();
     ok(
       ce,
@@ -462,18 +451,22 @@ let n = 3`
       { key: 'integer', pending: false },
     ]);
 
-    executeEpsil(
-      ce,
-      'protocol Sized {\n  readonly size: integer\n  readwrite w: integer\n}'
-    );
+    expect(
+      errorCode(
+        result(
+          ce,
+          'protocol Sized {\n  readonly size: integer\n  readwrite w: integer\n}'
+        )
+      )
+    ).toBe('protocol-redefinition');
     expect(edges(ce, 'Sized')).toEqual([
-      { key: 'number', pending: true },
-      { key: 'integer', pending: true },
+      { key: 'number', pending: false },
+      { key: 'integer', pending: false },
     ]);
-    expect(String(executeEpsil(ce, 'n.size').value)).toContain('Error(');
+    expect(result(ce, 'n.size')).toBe('1');
   });
 
-  test('an OBJECT edge of the same protocol is unaffected', () => {
+  test('an OBJECT edge and a value-type edge of the same protocol are unaffected', () => {
     const ce = new ComputeEngine();
     ok(
       ce,
@@ -485,40 +478,24 @@ let c = Cell(v: 7)`
     );
     expect(result(ce, 'c.size')).toBe('7');
 
-    executeEpsil(
-      ce,
-      'protocol Sized {\n  readonly size: integer\n  readwrite w: integer\n}'
-    );
-    // Both edges are pending — `Cell` because it has no `w` accessor, `string`
-    // because the gate refuses it — but for different reasons: giving `Cell`
-    // the missing accessors fulfils it, while nothing can fulfil `string`.
-    // The `string` edge is still pending — nothing can fulfil it — so its
-    // end-of-batch warning rides along; the `Cell` edge is now covered.
     expect(
-      diagnosticCodes(
-        ce,
-        `type Cell is Sized {
-  get size(self: Self) -> integer { self.v }
-  get w(self: Self) -> integer { self.v }
-  set w(self: Self, x: integer) -> Self { self }
-}`
+      errorCode(
+        result(
+          ce,
+          'protocol Sized {\n  readonly size: integer\n  readwrite w: integer\n}'
+        )
       )
-    ).toEqual(['protocol-implementation-pending']);
+    ).toBe('protocol-redefinition');
+    // The edge of `Cell` is on the record of `Cell`, which the program
+    // declares; the edge of `string` is on the protocol.
     expect(edges(ce, 'Sized')).toEqual([
+      { key: 'string', pending: false },
       { key: 'Cell', pending: false },
-      { key: 'string', pending: true },
     ]);
     expect(result(ce, 'c.size')).toBe('7');
   });
 
-  test('a `pure` member replaced by a `state` member gates, with no event in between', () => {
-    // The parsed requirements are cached per record and per `any` version. A
-    // re-declaration revalidates the conformances before it advances that
-    // version, so the cache must also check the members object: otherwise a
-    // call that cached the `pure` signature at the current version made the
-    // revalidation read it, and the `string` edge stayed fulfilled. A host
-    // implementation (a JavaScript function) is used because applying it does
-    // not advance the version, unlike a function literal.
+  test('a `pure` member re-declared as a `state` member is refused, the host edge unchanged', () => {
     const ce = new ComputeEngine();
     ok(ce, 'protocol P { function touch(self: Self) pure -> string }');
     ce.declareProtocolImplementation('string', 'P', {
@@ -526,24 +503,26 @@ let c = Cell(v: 7)`
     });
     expect(ce.box(['touch', "'a'"]).evaluate().toString()).toBe('"s"');
 
-    ce.box([
-      'DeclareProtocol',
-      'P',
-      [
-        'Dictionary',
+    const r = ce
+      .box([
+        'Program',
         [
-          'KeyValuePair',
-          'touch',
-          ['Pair', "'function'", "'(self: Self) state -> string'"],
+          'DeclareProtocol',
+          'P',
+          [
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'touch',
+              ['Pair', "'function'", "'(self: Self) state -> string'"],
+            ],
+          ],
         ],
-      ],
-    ]);
-    expect(edges(ce, 'P')).toEqual([{ key: 'string', pending: true }]);
-    expect(() =>
-      ce.declareProtocolImplementation('integer', 'P', {
-        functions: { touch: () => 'i' },
-      })
-    ).toThrow(/protocol-requires-object/);
+      ])
+      .evaluate();
+    expect(r.toString()).toContain('protocol-redefinition');
+    expect(edges(ce, 'P')).toEqual([{ key: 'string', pending: false }]);
+    expect(ce.box(['touch', "'a'"]).evaluate().toString()).toBe('"s"');
   });
 });
 

@@ -71,11 +71,14 @@ describe('`state` participates in the 0a protocol ceilings', () => {
   const implement = (ce: ComputeEngine, impl: unknown, target = 'Cell') =>
     ce
       .box([
-        'DeclareConformance',
-        { str: target },
-        ['List', 'Touchable'],
-        ['Dictionary', ['KeyValuePair', 'touch', impl]],
-      ] as any)
+        'Program',
+        [
+          'DeclareConformance',
+          { str: target },
+          ['List', 'Touchable'],
+          ['Dictionary', ['KeyValuePair', 'touch', impl]],
+        ] as any,
+      ])
       .evaluate();
 
   test('the dispatcher carries the declared `state` ceiling', () => {

@@ -166,7 +166,6 @@ describe('executeEpsilAsync: time limit and abort', () => {
     expect(ce.box('after').value).toBeUndefined();
     // The fields of the run are restored.
     expect(ce._epsilStatementResultHook).toBeUndefined();
-    expect(ce._epsilDeclarationRoute).toBeFalsy();
   }, 30_000);
 
   test('the deadline frame of the span is not in place while the run waits', async () => {

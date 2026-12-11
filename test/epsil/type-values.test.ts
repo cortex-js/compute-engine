@@ -277,10 +277,13 @@ describe('DeclareType accepts type values (phase 3)', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let x = 2047\nlet t = Type(x)');
     ce.box([
-      'DeclareType',
-      { str: 'xalA' },
-      't',
-      ['Dictionary', ['KeyValuePair', { str: 'alias' }, 'True']],
+      'Program',
+      [
+        'DeclareType',
+        { str: 'xalA' },
+        't',
+        ['Dictionary', ['KeyValuePair', { str: 'alias' }, 'True']],
+      ],
     ]).evaluate();
     expect(run(ce, 'let qa: xalA = 5\nqa')).toBe('5');
   });
@@ -288,10 +291,13 @@ describe('DeclareType accepts type values (phase 3)', () => {
   test('a TypeFrom call operand declares directly', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareType',
-      { str: 'xalB' },
-      ['TypeFrom', { str: 'string' }],
-      ['Dictionary', ['KeyValuePair', { str: 'alias' }, 'True']],
+      'Program',
+      [
+        'DeclareType',
+        { str: 'xalB' },
+        ['TypeFrom', { str: 'string' }],
+        ['Dictionary', ['KeyValuePair', { str: 'alias' }, 'True']],
+      ],
     ]).evaluate();
     expect(run(ce, 'let qb: xalB = "hi"\nqb')).toBe('"hi"');
   });

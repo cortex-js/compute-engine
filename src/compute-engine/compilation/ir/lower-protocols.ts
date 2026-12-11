@@ -8,6 +8,7 @@
  * (`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time").
  */
 
+import { keyName, recordOfKey } from '../../scoped-registry.js';
 import type { TypeReference } from '../../../common/type/types.js';
 import { isSubtype } from '../../../common/type/subtype.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
@@ -171,18 +172,18 @@ export function protocolLowering(cx: Lowering) {
       );
     if (t.nominal === undefined)
       decline(receiver, `${what} on a record of no named type`);
-    const T = ce._typeResolver.resolve(t.nominal) as TypeReference | undefined;
+    const T = recordOfKey(ce._typeRegistry, t.nominal);
     if (T === undefined)
       decline(
         receiver,
-        `${what} on a record of the unknown type \`${t.nominal}\``
+        `${what} on a record of the unknown type \`${keyName(t.nominal)}\``
       );
     // A value of a parameterized type has a type of its arguments at run
     // time (`Box(1)` is a `Box<integer>`), which the record does not hold.
     if ((T.typeParams?.length ?? 0) > 0)
       decline(
         receiver,
-        `${what} on a record of the parameterized type \`${t.nominal}\` (the type of its arguments selects the implementation at run time)`
+        `${what} on a record of the parameterized type \`${keyName(t.nominal)}\` (the type of its arguments selects the implementation at run time)`
       );
     // The edges that can serve a value of `T`: the interpreter selects the
     // most specific edge whose target holds the type of the value, a

@@ -59,7 +59,7 @@ import {
   substituteTypeVariables,
 } from './instantiate.js';
 import { typeToDedupKey } from './serialize.js';
-import { declarationOf } from './reference.js';
+import { declarationOf, referenceKey } from './reference.js';
 import { subtypingVarianceOf } from './variance.js';
 
 /**
@@ -3116,7 +3116,7 @@ function isSubtypeRules(
     !(
       typeof rhs !== 'string' &&
       rhs.kind === 'reference' &&
-      rhs.name === lhs.name
+      referenceKey(rhs) === referenceKey(lhs)
     )
   ) {
     // Coinductive cycle rule, keyed on the PAIR (alias, rhs). A recursive
@@ -5113,7 +5113,7 @@ function sameTypeApplication(
   lhs: Readonly<TypeReference>,
   rhs: Readonly<TypeReference>
 ): boolean {
-  if (lhs.name !== rhs.name) return false;
+  if (referenceKey(lhs) !== referenceKey(rhs)) return false;
   const a = lhs.args;
   const b = rhs.args;
   if (a === undefined || b === undefined) return a === b;

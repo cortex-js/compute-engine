@@ -894,15 +894,33 @@ describe('EPSIL TYPE DECLARATIONS (end-to-end)', () => {
     expect(r.value.toString()).toBe('(1, 2)');
   });
 
-  test('re-running a `type` statement replaces the definition', () => {
+  test('re-running a `type` statement in an inner scope shadows the definition', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type alias point = tuple<number, number>');
+    ce.pushScope();
     const r = executeEpsil(
       ce,
       'type alias point = tuple<number, number, number>\nlet p: point = (1, 2, 3)\np'
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.toString()).toBe('(1, 2, 3)');
+    ce.popScope();
+    const outer = executeEpsil(ce, 'let q: point = (1, 2)\nq');
+    expect(outer.diagnostics).toEqual([]);
+    expect(outer.value.toString()).toBe('(1, 2)');
+  });
+
+  test('re-running a `type` statement in the same scope is refused', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'type alias point = tuple<number, number>');
+    const r = executeEpsil(
+      ce,
+      'type alias point = tuple<number, number, number>'
+    );
+    expect(r.value.toString()).toContain('type-redefinition');
+    const outer = executeEpsil(ce, 'let q: point = (1, 2)\nq');
+    expect(outer.diagnostics).toEqual([]);
+    expect(outer.value.toString()).toBe('(1, 2)');
   });
 
   test('a type declared in a block is a hard error and declares nothing', () => {
@@ -1212,9 +1230,10 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     expect(() => ce.type('g')).toThrow();
   });
 
-  test('D5: a statement re-run replaces BOTH halves', () => {
+  test('D5: a statement re-run in an inner scope shadows BOTH halves', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type po = tuple<number, number>');
+    ce.pushScope();
     const r = executeEpsil(
       ce,
       'type po = tuple<number, number, number>\npo(1, 2, 3)'
@@ -1222,8 +1241,12 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     expect(r.diagnostics).toEqual([]);
     expect(r.value.toString()).toBe('po(1, 2, 3)');
     expect(r.value.type.toString()).toBe('po');
-    // The old arity no longer validates.
+    // The old arity does not validate in the inner scope.
     expect(executeEpsil(ce, 'po(1, 2)').value.toString()).toContain('Error');
+    ce.popScope();
+    // The outer type and constructor are visible again.
+    expect(executeEpsil(ce, 'po(1, 2)').value.toString()).toBe('po(1, 2)');
+    expect(executeEpsil(ce, 'po(1, 2, 3)').value.toString()).toContain('Error');
   });
 
   test('a block-local declaration mints NO constructor', () => {
@@ -1270,19 +1293,21 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     expect(r.value.ops![0].type.toString()).toBe('inner');
   });
 
-  test('pre-pass parity: a replacement to a record body drops the OLD constructor for later statements', () => {
-    // Cell 1 mints an arity-2 tuple constructor. Cell 2 replaces the type
-    // with a record body (which mints NO constructor) and then calls the old
-    // constructor shape. The static pre-pass replaces in a transient frame
-    // while the old constructor lives in the GLOBAL scope — left visible
-    // through the chain it would produce a spurious arity diagnostic
-    // (`po(1, 2, 3)` validated against the removed arity-2 constructor).
-    // The mint step masks the inherited constructor, so the pass sees the
-    // same value namespace real evaluation will: the call is inert.
+  test('pre-pass parity: a shadowing record body hides the OLD constructor for later statements', () => {
+    // Cell 1 mints an arity-2 tuple constructor. Cell 2, in a scope of its
+    // own, declares the type again with a record body (which mints NO
+    // constructor) and then calls the old constructor shape. The static
+    // pre-pass declares in a transient frame while the old constructor lives
+    // in the outer scope — left visible through the chain it would produce a
+    // spurious arity diagnostic (`po(1, 2, 3)` validated against the outer
+    // arity-2 constructor). The mint step masks the inherited constructor,
+    // so the pass sees the same value namespace real evaluation will: the
+    // call is inert.
     const ce = new ComputeEngine();
     expect(
       executeEpsil(ce, 'type po = tuple<number, number>').diagnostics
     ).toEqual([]);
+    ce.pushScope();
     const r = executeEpsil(
       ce,
       'type po = record{x: number, y: number}\npo(1, 2, 3)'
@@ -1295,6 +1320,8 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     ]);
     // Inert application: record bodies mint no constructor.
     expect(r.value.operator).toBe('po');
+    ce.popScope();
+    expect(executeEpsil(ce, 'po(1, 2)').value.toString()).toBe('po(1, 2)');
   });
 
   test('a program with no type statements does not bump the world/semantic axes', () => {
@@ -1581,29 +1608,42 @@ describe('EPSIL RECURSIVE TYPE FIELD ACCESS', () => {
 });
 
 //
-// NOTEBOOK RE-RUNS — a `type` statement re-run on the same engine UPDATES the
-// existing record IN PLACE rather than swapping in a fresh one.
+// NOTEBOOK RE-RUNS — a `type` statement re-run in the SAME scope is a
+// `type-redefinition` and leaves the record as it was. Run in a scope of its
+// own (a notebook cell), it declares a NEW record that shadows the outer one
+// for that scope; types and values built before keep the record they
+// resolved, and `popScope()` makes the outer record visible again.
 //
-// The record is what every mentioning type captured (and what an applied
-// reference `box<integer>` holds through its `decl` back-pointer), so a swap
-// left those captures reading the previous definition: two nodes for the same
-// type disagreed depending on which run parsed them, and a mutually recursive
-// pair needed a THIRD run to converge.
-//
-describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
+describe('EPSIL TYPE RE-DECLARATION (scopes)', () => {
   const recordOf = (ce: ComputeEngine, name: string) =>
     (ce as any)._typeResolver.resolve(name);
+  const codes = (r: ReturnType<typeof executeEpsil>) =>
+    JSON.stringify(r.diagnostics.map((d) => d.message));
 
-  test('re-running a `type` statement keeps the same record object', () => {
+  test('a re-run in the same scope is refused and keeps the record object', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type box<T> = tuple<v: T>\nlet a = 1\na');
     const before = recordOf(ce, 'box');
+    const def = before.def;
+    const r = executeEpsil(ce, 'type box<T> = tuple<v: T, w: T>\nlet a = 1\na');
+    expect(codes(r)).toContain('type-redefinition');
+    expect(recordOf(ce, 'box')).toBe(before);
+    expect(before.def).toBe(def);
+  });
+
+  test('a re-run in an inner scope declares a new record', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'type box<T> = tuple<v: T>\nlet a = 1\na');
+    const before = recordOf(ce, 'box');
+    ce.pushScope();
     const r = executeEpsil(ce, 'type box<T> = tuple<v: T, w: T>\nlet a = 1\na');
     expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(recordOf(ce, 'box')).not.toBe(before);
+    ce.popScope();
     expect(recordOf(ce, 'box')).toBe(before);
   });
 
-  test('a node parsed BEFORE the re-run answers from the new definition', () => {
+  test('a node parsed BEFORE a shadowing declaration keeps the outer definition', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type box<out T> = tuple<v: T>\nlet a = 1\na');
     const staleInt = ce.type('box<integer>');
@@ -1611,6 +1651,7 @@ describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
     expect(staleInt.matches(staleNum)).toBe(true);
 
     // The edited body forces invariance, and the clause is edited to match.
+    ce.pushScope();
     const r = executeEpsil(
       ce,
       'type box<inout T> = tuple<v: T, f: (T) -> nothing>\nlet a = 1\na'
@@ -1619,17 +1660,21 @@ describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
 
     const freshInt = ce.type('box<integer>');
     const freshNum = ce.type('box<number>');
-    // All four old/new combinations agree.
-    expect(staleInt.matches(staleNum)).toBe(false);
+    // The old nodes keep the covariant outer record; the new ones read the
+    // invariant inner record; applications of the two records do not relate.
+    expect(staleInt.matches(staleNum)).toBe(true);
     expect(freshInt.matches(freshNum)).toBe(false);
     expect(staleInt.matches(freshNum)).toBe(false);
     expect(freshInt.matches(staleNum)).toBe(false);
+    ce.popScope();
+    expect(ce.type('box<integer>').matches('box<number>')).toBe(true);
   });
 
-  // The one-run lag: on the second run, the forward reference `type m2<T>` in
-  // `m1`'s body RESOLVES (the name is declared from run 1), so `m1` captures
-  // the run-1 record — which a swapping replacement then orphaned.
-  test('a mutually recursive pair converges on the SECOND run', () => {
+  // A forward reference inside one program is fulfilled by the program's own
+  // declaration (C1 of `docs/plans/2026-11-30-scoped-types-and-protocols.md`),
+  // also when the program runs in an inner scope and an outer record of the
+  // name is visible there.
+  test('a forward reference in a shadowing program names the program’s own record', () => {
     const ce = new ComputeEngine();
     const program = (tail: string) =>
       `type m1<T> = tuple<a: T, b: list<type m2<T>>>\ntype m2<T> = tuple<c: T${tail}>\nlet a = 1\na`;
@@ -1637,6 +1682,7 @@ describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
     expect(
       executeEpsil(ce, program('')).diagnostics.map((d) => d.message)
     ).toEqual([]);
+    ce.pushScope();
     expect(
       executeEpsil(ce, program(', d: string')).diagnostics.map((d) => d.message)
     ).toEqual([]);
@@ -1644,22 +1690,18 @@ describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
     const m1 = recordOf(ce, 'm1');
     const m2 = recordOf(ce, 'm2');
     // `m1`'s `b` field is `list<m2<T>>`; its element must be an application of
-    // the LIVE `m2` record, not of run 1's.
+    // the inner `m2` record, not of the outer one.
     const element = (m1.def as any).elements[1].type.elements;
     expect(element.kind).toBe('reference');
     expect(element.name).toBe('m2');
-    // The back-pointer itself is pinned: an `?? element` fallback here would
-    // pass on a node that carries no `decl` at all, and the subtype rule now
-    // relates two applications by that pointer.
     expect(element.decl).toBe(m2);
     expect(element.def).toBe(m2.def);
   });
 
-  // A dependent's declared variance is re-verified against the new definition.
-  // The redeclaration is what makes it unsound, so the REDECLARATION fails and
-  // rolls back; the message is attributed to the dependent and names the
-  // redeclaration as the trigger.
-  test('a re-run that unsounds a dependent fails on the run that introduces it', () => {
+  // A dependent keeps the record it resolved (C2): a declaration that would
+  // make its declared variance unsound, made in an inner scope, does not
+  // reach it.
+  test('a shadowing declaration leaves a dependent with the record it resolved', () => {
     const ce = new ComputeEngine();
     const r1 = executeEpsil(
       ce,
@@ -1668,45 +1710,46 @@ describe('EPSIL TYPE RE-DECLARATION (in place)', () => {
     expect(r1.diagnostics.map((d) => d.message)).toEqual([]);
     expect(ce.type('w1<integer>').matches('w1<number>')).toBe(true);
 
-    // Run 2 edits `w2` alone — sound in isolation, fatal for `w1`.
+    ce.pushScope();
     const r2 = executeEpsil(ce, 'type w2<in T> = tuple<run: (T) -> nothing>');
-    expect(r2.value.operator).toBe('Error');
-    const s = r2.value.toString();
-    expect(s).toContain('variance-violation');
-    expect(s).toContain('parameter `T` of `w1`');
-    expect(s).toContain('surfaced when `w2` was declared');
-
-    // The engine is left in run 1's state: `w2` keeps its run-1 body, and
-    // `w1` is still verified covariant. Both stay usable.
-    expect(ce.type('w2<integer>').matches('w2<number>')).toBe(true);
+    expect(r2.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(r2.value.toString()).toBe('"Nothing"');
+    // The inner `w2` is contravariant; `w1` still applies the outer `w2`.
+    expect(ce.type('w2<number>').matches('w2<integer>')).toBe(true);
+    expect(ce.type('w2<integer>').matches('w2<number>')).toBe(false);
     expect(ce.type('w1<integer>').matches('w1<number>')).toBe(true);
+    ce.popScope();
+
+    expect(ce.type('w2<integer>').matches('w2<number>')).toBe(true);
     expect(recordOf(ce, 'w2')._varianceState).toBe('verified');
     expect(recordOf(ce, 'w1')._varianceState).toBe('verified');
   });
 
-  test('re-running an UNCHANGED program is clean, values included', () => {
+  test('an UNCHANGED program re-run in a scope of its own is clean, values included', () => {
     const ce = new ComputeEngine();
     const program =
       'type tree<out T> = tuple<value: T, children: list<tree<T>>>\ntree(1, [])';
     for (const _ of [1, 2, 3]) {
+      ce.pushScope();
       const r = executeEpsil(ce, program);
       expect(r.diagnostics.map((d) => d.message)).toEqual([]);
       expect(r.value.type.toString()).toBe('tree<integer>');
+      expect(ce.type('tree<integer>').matches('tree<number>')).toBe(true);
+      ce.popScope();
     }
-    expect(ce.type('tree<integer>').matches('tree<number>')).toBe(true);
   });
 });
 
 //
-// Arity coherence across notebook runs: editing a type's clause while another
-// type still applies it at the old arity fails the RE-DECLARING statement and
-// rolls back, exactly as an unsound variance edit does.
+// Arity across notebook runs: a type that applies another keeps the record it
+// resolved, so a clause edit in an inner scope does not reach it, and the same
+// edit in the same scope is refused.
 //
 describe('EPSIL TYPE RE-DECLARATION (dependent arity)', () => {
   const recordOf = (ce: ComputeEngine, name: string) =>
     (ce as any)._typeResolver.resolve(name);
 
-  test('editing a clause under a dependent errors on the run that does it', () => {
+  test('a clause edit in an inner scope leaves a dependent at its old arity', () => {
     const ce = new ComputeEngine();
     const r1 = executeEpsil(
       ce,
@@ -1714,21 +1757,20 @@ describe('EPSIL TYPE RE-DECLARATION (dependent arity)', () => {
     );
     expect(r1.diagnostics.map((d) => d.message)).toEqual([]);
 
-    // Run 2 gives `a2` a second parameter; `a1` still writes `a2<T>`.
+    // The inner `a2` has a second parameter; `a1` still applies the outer one.
+    ce.pushScope();
     const r2 = executeEpsil(ce, 'type a2<out T, out U> = tuple<v: T, u: U>');
-    expect(r2.value.operator).toBe('Error');
-    const s = r2.value.toString();
-    expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The definition of `a1` applies `a2`');
-    expect(s).toContain('surfaced when `a2` was declared');
+    expect(r2.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(recordOf(ce, 'a2').typeParams).toHaveLength(2);
+    expect(ce.type('a1<integer>').matches('a1<number>')).toBe(true);
+    ce.popScope();
 
-    // Left in run 1's state: both types still usable at their old clauses.
     expect(recordOf(ce, 'a2').typeParams).toHaveLength(1);
     expect(ce.type('a2<integer>').matches('a2<number>')).toBe(true);
     expect(ce.type('a1<integer>').matches('a1<number>')).toBe(true);
   });
 
-  test('an arity-preserving edit under a dependent re-runs cleanly', () => {
+  test('an edit in the same scope is refused, dependents untouched', () => {
     const ce = new ComputeEngine();
     expect(
       executeEpsil(
@@ -1737,31 +1779,30 @@ describe('EPSIL TYPE RE-DECLARATION (dependent arity)', () => {
       ).diagnostics.map((d) => d.message)
     ).toEqual([]);
     expect(
-      executeEpsil(
-        ce,
-        'type h2<out T> = tuple<v: T, extra: string>\nlet a = 1\na'
-      ).diagnostics.map((d) => d.message)
-    ).toEqual([]);
+      JSON.stringify(
+        executeEpsil(
+          ce,
+          'type h2<out T> = tuple<v: T, extra: string>\nlet a = 1\na'
+        ).diagnostics
+      )
+    ).toContain('type-redefinition');
+    expect((recordOf(ce, 'h2').def as any).elements).toHaveLength(1);
     expect(ce.type('h1<integer>').matches('h1<number>')).toBe(true);
     expect(ce.type('h2<integer>').matches('h2<number>')).toBe(true);
   });
 });
 
 //
-// Re-declaration coherence, VALUE half. The type-level dependent pass above
-// only ever scanned `scope.types`, so a declared symbol or operator signature
-// mentioning the record survived an incompatible clause edit silently: `f:
-// (Foo) -> integer` after `Foo` became generic held a bare application of a
-// generic type, which matches nothing — `f` was uncallable with no diagnostic
-// anywhere, and a stale application could leak a free type variable downstream.
-// Bounds are the same story one step over: adding `T: integer` to a clause left
-// every existing `box<string>` behind it.
+// Re-declaration, VALUE half and bounds. A declared symbol or operator
+// signature that mentions a type keeps the record it resolved, like a type
+// does: a clause or bound edit in an inner scope does not reach it, and the
+// same edit in the same scope is refused.
 //
 describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
   const recordOf = (ce: ComputeEngine, name: string) =>
     (ce as any)._typeResolver.resolve(name);
 
-  test('a VALUE dependent at a stale arity fails the redeclaring run', () => {
+  test('a VALUE dependent keeps its arity under a shadowing generic declaration', () => {
     const ce = new ComputeEngine();
     expect(
       executeEpsil(
@@ -1772,62 +1813,36 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     ce.declare('f', '(Foo) -> integer');
     expect(ce.box('f').type.toString()).toBe('(Foo) -> integer');
 
-    // `Foo` becomes generic; `f`'s declared signature still writes it bare.
+    // The inner `Foo` is generic; `f`'s declared signature is unchanged.
+    ce.pushScope();
     const r = executeEpsil(ce, 'type Foo<T> = tuple<a: T>');
-    expect(r.value.operator).toBe('Error');
-    const s = r.value.toString();
-    expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The signature of `f` applies `Foo`');
-    expect(s).toContain('surfaced when `Foo` was declared');
+    expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(recordOf(ce, 'Foo').typeParams).toHaveLength(1);
+    expect(ce.box('f').type.toString()).toBe('(Foo) -> integer');
+    ce.popScope();
 
-    // Rolled back: `Foo` is plain again and `f` is still callable.
     expect(recordOf(ce, 'Foo').typeParams).toBeUndefined();
     expect(ce.box('f').type.toString()).toBe('(Foo) -> integer');
     expect(ce.type('Foo').matches('Foo')).toBe(true);
   });
 
-  test('a benign redeclaration with value dependents still succeeds', () => {
+  test('a redeclaration with value dependents in the same scope is refused', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type Bar = tuple<a: integer>\nlet z = 1\nz');
     ce.declare('g', '(Bar) -> integer');
     expect(
-      executeEpsil(
-        ce,
-        'type Bar = tuple<a: integer, b: string>\nlet z = 1\nz'
-      ).diagnostics.map((d) => d.message)
-    ).toEqual([]);
+      JSON.stringify(
+        executeEpsil(
+          ce,
+          'type Bar = tuple<a: integer, b: string>\nlet z = 1\nz'
+        ).diagnostics
+      )
+    ).toContain('type-redefinition');
     expect(ce.box('g').type.toString()).toBe('(Bar) -> integer');
-    expect((recordOf(ce, 'Bar').def as any).elements).toHaveLength(2);
+    expect((recordOf(ce, 'Bar').def as any).elements).toHaveLength(1);
   });
 
-  // The dependency walk (`mentionsOf`) descends every type constructor —
-  // including a nested arrow-typed parameter slot: a reference occurring
-  // ONLY inside such an arrow was once invisible to the walk, so an
-  // incompatible re-declaration behind one landed silently.
-  test('a mention hidden inside a nested arrow slot is still a dependent', () => {
-    const control = (slot: string) => {
-      const ce = new ComputeEngine();
-      expect(
-        executeEpsil(ce, 'type Wrap<T> = list<T>\nlet z = 1\nz').diagnostics
-      ).toEqual([]);
-      ce.declare('holder', `(${slot}) -> integer`);
-      const r = executeEpsil(ce, 'type Wrap<T, U> = tuple<T, U>');
-      return r.value;
-    };
-
-    for (const slot of [
-      'Wrap<integer>', // the direct-mention control
-      '((Wrap<integer>) any -> boolean)', // the mention inside the arrow slot
-    ]) {
-      const v = control(slot);
-      expect(v.operator).toBe('Error');
-      const s = v.toString();
-      expect(s).toContain('generic-alias-arity');
-      expect(s).toContain('The signature of `holder` applies `Wrap`');
-    }
-  });
-
-  test('a TYPE dependent violating a NEW bound fails the redeclaring run', () => {
+  test('a TYPE dependent keeps its application under a NEW bound in an inner scope', () => {
     const ce = new ComputeEngine();
     expect(
       executeEpsil(
@@ -1836,40 +1851,45 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
       ).diagnostics.map((d) => d.message)
     ).toEqual([]);
 
+    ce.pushScope();
     const r = executeEpsil(ce, 'type bx<T: integer> = tuple<v: T>');
-    expect(r.value.operator).toBe('Error');
-    const s = r.value.toString();
-    expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The definition of `holder` applies `bx`');
-    expect(s).toContain('surfaced when `bx` was declared');
+    expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(recordOf(ce, 'bx').typeParams[0].bound).toBe('integer');
+    // A new application in the inner scope is checked against the new bound…
+    expect(() => ce.type('bx<string>')).toThrow(/generic-alias-bound/);
+    // …while `holder` keeps the outer `bx`.
+    expect(ce.type('holder').matches('holder')).toBe(true);
+    ce.popScope();
 
-    // Rolled back: the clause is unbounded again, so `bx<string>` still builds.
+    // The outer clause is unbounded, so `bx<string>` builds.
     expect(recordOf(ce, 'bx').typeParams[0].bound).toBeUndefined();
     expect(ce.type('bx<string>').matches('bx<string>')).toBe(true);
   });
 
-  test('a VALUE dependent violating a NEW bound fails the redeclaring run', () => {
+  test('a VALUE dependent keeps its application under a NEW bound in an inner scope', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type cx<T> = tuple<v: T>\nlet z = 1\nz');
     ce.declare('h', '(cx<string>) -> integer');
 
+    ce.pushScope();
     const r = executeEpsil(ce, 'type cx<T: integer> = tuple<v: T>');
-    expect(r.value.operator).toBe('Error');
-    const s = r.value.toString();
-    expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The signature of `h` applies `cx`');
+    expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+    expect(recordOf(ce, 'cx').typeParams[0].bound).toBe('integer');
+    expect(ce.box('h').type.toString()).toBe('(cx<string>) -> integer');
+    ce.popScope();
 
     expect(recordOf(ce, 'cx').typeParams[0].bound).toBeUndefined();
     expect(ce.box('h').type.toString()).toBe('(cx<string>) -> integer');
   });
 
-  test('a bound the dependents satisfy re-runs cleanly', () => {
+  test('a bound the dependents satisfy, declared in an inner scope, runs cleanly', () => {
     const ce = new ComputeEngine();
     executeEpsil(
       ce,
       'type dx<T> = tuple<v: T>\ntype dholder = tuple<b: dx<integer>>\nlet z = 1\nz'
     );
     ce.declare('k', '(dx<integer>) -> integer');
+    ce.pushScope();
     expect(
       executeEpsil(
         ce,
@@ -1878,5 +1898,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     ).toEqual([]);
     expect(recordOf(ce, 'dx').typeParams[0].bound).toBe('number');
     expect(ce.box('k').type.toString()).toBe('(dx<integer>) -> integer');
+    ce.popScope();
+    expect(recordOf(ce, 'dx').typeParams[0].bound).toBeUndefined();
   });
 });

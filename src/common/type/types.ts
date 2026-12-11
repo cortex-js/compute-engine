@@ -807,8 +807,9 @@ export type TypeReference = {
    * on. Cleared when the record reaches `'verified'`. */
   _varianceBlockedOn?: string[];
 
-  /** SUM-TYPE SUGAR bookkeeping — on a VARIANT's declaration record, the name
-   * of the sum that declared it
+  /** SUM-TYPE SUGAR bookkeeping — on a VARIANT's declaration record, the
+   * identity key of the record of the sum that declared it: its name, or
+   * `shape#2` when it is not the first record of its name (see {@link key})
    * (`docs/plans/2026-08-12-sum-type-sugar-and-compilation.md` §A6).
    *
    * Set only by `declareSumType`: a hand-assembled union of nominals has no
@@ -826,9 +827,9 @@ export type TypeReference = {
   /** REDEFINITION DISCIPLINE bookkeeping — which declaring STATEMENT, of which
    * compilation unit, this record came from
    * (`docs/TYPE-SYSTEM.md`). Present only on a
-   * record registered through an Epsil `type` STATEMENT while a batch was
-   * live; the box route and the host `ce.declareType()` API leave it absent,
-   * which is what makes their records freely replaceable. Metadata about the
+   * record registered by a `type` statement of a program, or by the host
+   * `ce.declareType()` API, which is a compilation unit of its own; absent on
+   * a record that an internal registration made. Metadata about the
    * DECLARATION, like {@link _sumOf}: never part of a type's structure,
    * serialization or comparison. */
   _declOrigin?: DeclarationOrigin;
@@ -842,6 +843,15 @@ export type TypeReference = {
    * forward reference). Metadata about the DECLARATION, like
    * {@link _declOrigin}. */
   _minted?: boolean;
+
+  /** The identity key of the declaration record, and of every reference to
+   * it, when it is not the first record of its name: `Point#2`, `Point#3`,
+   * ... (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.2).
+   * Absent on the first record of a name, whose key is its `name`. The
+   * identity of a nominal type (subtyping, de-duplication keys) reads the
+   * key; a display of the type prints the `name`. The scope and the unit of
+   * the record are non-enumerable fields (`scoped-registry.ts`). */
+  key?: string;
 };
 
 /**
@@ -1075,6 +1085,16 @@ export type TypeResolver = {
    * (`protocol-conformance-unsupported`) rather than silently unchecked.
    */
   conformsTo?: (type: Type, protocol: string) => boolean;
+  /**
+   * The identity key of the protocol that `name` names where the type is
+   * parsed (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section
+   * 3.2): `P` for the first record of the name, `P#2`, ... for the later
+   * ones. The `is` slot of a `where` clause stores the key, so a protocol of
+   * the same name declared later in an inner scope does not change what the
+   * slot names, and {@link conformsTo} receives the key. `undefined` for an
+   * unknown protocol, which the slot keeps by name.
+   */
+  protocolKey?: (name: string) => string | undefined;
 };
 
 /**

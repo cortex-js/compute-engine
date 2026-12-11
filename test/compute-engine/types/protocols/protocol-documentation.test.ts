@@ -126,15 +126,21 @@ describe('THE DOCUMENTATION OF A PROTOCOL IN THE ENGINE', () => {
     expect(record.members.stay.description).toBeUndefined();
   });
 
-  test('a later statement replaces the comments', () => {
+  test('a shadowing declaration has its own comments', () => {
     const ce = engine();
+    const outer = (ce as any)._protocolRegistry.Movable;
+    ce.pushScope();
     executeEpsil(
       ce,
       'protocol Movable {\n  function move(self: Self, d: real) -> Self\n  function stay(self: Self) -> Self\n}'
     );
     const record = (ce as any)._protocolRegistry.Movable;
+    expect(record).not.toBe(outer);
     expect(record.description).toBeUndefined();
     expect(record.members.move.description).toBeUndefined();
+    ce.popScope();
+    expect(outer.description).toBe('Things that move.');
+    expect(outer.members.move.description).toBe('Moves the thing by `d`.');
   });
 
   test('the host documents a protocol with ce.declareProtocol', () => {

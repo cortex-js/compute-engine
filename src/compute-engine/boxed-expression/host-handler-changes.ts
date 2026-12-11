@@ -27,6 +27,10 @@
  * - at each call of a host callback of a protocol implementation
  *   (`ce.declareProtocolImplementation()` with `{ host: f }`: a function, a
  *   getter or a setter; `invokeImplementation`, `engine-protocols.ts`);
+ * - at each call of a value of `P.m` while a protocol record of a live scope
+ *   holds edges of `P` (`evaluateProtocolMember`, `engine-protocols.ts`):
+ *   the call chooses among the edges that its caller sees, and the memo of
+ *   the applications of the value does not key on the caller's scope;
  * - at each call of a `subscriptEvaluate` handler that the host gives
  *   (`Subscript`, `library/core.ts`): a value definition cannot state its
  *   purity. The handlers that the engine makes for a sequence are not host

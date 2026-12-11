@@ -27,7 +27,7 @@ beforeEach(() => {
   ce = new ComputeEngine();
   // A NOMINAL type: the one-argument clause rejects a plain number at call
   // time, and the JavaScript target cannot emit the clause set.
-  ce.box(['DeclareType', 'meters', { str: 'number' }]).evaluate();
+  ce.box(['Program', ['DeclareType', 'meters', { str: 'number' }]]).evaluate();
   clause('w', ['Function', 2, p('d', 'meters')]);
   clause('w', [
     'Function',

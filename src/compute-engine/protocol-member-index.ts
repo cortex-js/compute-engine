@@ -1,4 +1,11 @@
 import type { ProtocolRecord } from './types-engine.js';
+import {
+  lookupRecord,
+  recordScope,
+  recordsOfName,
+  rootScope,
+  type ScopeHost,
+} from './scoped-registry.js';
 
 //
 // The index `member name -> protocol records` of a protocol registry.
@@ -50,8 +57,13 @@ function indexOf(registry: Readonly<Record<string, object>>): MemberIndex {
     return state.index;
   const functions = new Map<string, ProtocolRecord[]>();
   const properties = new Map<string, ProtocolRecord[]>();
-  // `Object.values` gives the registration order the readers document.
-  for (const record of Object.values(registry) as ProtocolRecord[]) {
+  // `Object.values` gives the registration order the readers document. Every
+  // record of a name is indexed: a record that a record of another scope
+  // shadows in the table is still the record its own scope sees, and the
+  // readers keep the records the reading scope sees.
+  for (const record of (Object.values(registry) as ProtocolRecord[]).flatMap(
+    (head) => recordsOfName(head)
+  )) {
     for (const [name, member] of Object.entries(record.members)) {
       const map = member.kind === 'function' ? functions : properties;
       const list = map.get(name);
@@ -82,3 +94,50 @@ export function indexedProtocolsWithProperty(
 ): readonly ProtocolRecord[] {
   return indexOf(registry).properties.get(name) ?? NONE;
 }
+
+/** The lists of the member index (`protocolsWithMember()`, `engine-protocols.ts`) whose records
+ * every scope sees: each is the only record of its name, declared in the
+ * root scope ({@link rootScope}, the library scope) or in no scope. The index
+ * makes new lists at each write of the registry. */
+const SEEN_EVERYWHERE = new WeakMap<readonly ProtocolRecord[], boolean>();
+
+/**
+ * The records of `records`, a list of the member index, that code in the
+ * current scope sees (`docs/plans/2026-11-30-scoped-types-and-protocols.md`,
+ * section 4.2): a protocol declared in a scope is seen in that scope and its
+ * descendants, and not where a protocol of the same name shadows it. When
+ * every record of the list is the only record of its name and is declared in
+ * the root scope, the list itself, with no read of the scope. Otherwise each
+ * record is read as `registryRecord` reads it: a record declared in the
+ * reading scope (a host or a program at the root, read at the root) is seen
+ * with one comparison, and the list itself is the answer when every record
+ * is seen.
+ */
+export function visibleRecords(
+  ce: ScopeHost & {
+    readonly _protocolRegistry: Readonly<Record<string, object>>;
+  },
+  records: readonly ProtocolRecord[]
+): readonly ProtocolRecord[] {
+  if (records.length === 0) return records;
+  let everywhere = SEEN_EVERYWHERE.get(records);
+  if (everywhere === undefined) {
+    everywhere = records.every(
+      (r) =>
+        ce._protocolRegistry[r.name] === r &&
+        recordsOfName(r).length === 1 &&
+        (recordScope(r) === undefined ||
+          recordScope(r) === rootScope(ce))
+    );
+    SEEN_EVERYWHERE.set(records, everywhere);
+  }
+  if (everywhere) return records;
+  const seen = (r: ProtocolRecord) =>
+    lookupRecord(
+      ce._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
+      r.name,
+      ce
+    ) === r;
+  return records.every(seen) ? records : records.filter(seen);
+}
+

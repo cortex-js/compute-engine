@@ -465,7 +465,7 @@ describe('records as arguments of user functions', () => {
   executeEpsil(
     ce,
     `
-    type Q = tuple<x: real, y: real>
+    type Q2 = tuple<x: real, y: real>
     shift(p: P, d: real) = P(p.x + d, p.y)
     fill(fig: Figure, p: any) = Figure(fig.kind, fig.geom, fig.matrix, p, fig.strokePaint, fig.strokePx, fig.dashPattern, fig.alpha)
     function translate(fig: Figure, d: tuple<real, real>) {

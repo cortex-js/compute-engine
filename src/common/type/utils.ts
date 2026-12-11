@@ -15,7 +15,7 @@ import {
   makeRecordType,
   requiredFieldKeys,
 } from './types.js';
-import { declarationOf } from './reference.js';
+import { declarationOf, referenceKey } from './reference.js';
 import { typeToDedupKey, typeToString } from './serialize.js';
 import {
   broadcastCollectionArm,
@@ -1670,7 +1670,7 @@ export function isKindArm(t: Readonly<Type>, kinds: KindTypeNames): boolean {
     t.kind === 'reference' &&
     t.alias !== true &&
     t.args === undefined &&
-    kinds.has(t.name)
+    kinds.has(referenceKey(t))
   );
 }
 
@@ -1892,7 +1892,7 @@ function containsPrimitive(
     case 'object':
       return Object.values(t.elements).some(contains);
     case 'reference': {
-      const key = t.args === undefined ? t.name : undefined;
+      const key = t.args === undefined ? referenceKey(t) : undefined;
       if (key !== undefined) {
         const known = memo.get(key);
         if (known !== undefined) return known;
@@ -1914,7 +1914,11 @@ function containsPrimitive(
       if (unfolded === undefined) return false;
       // Not an alias: a nominal type, which is not unfolded.
       if (unfolded.type === t)
-        return nominal !== undefined && t.args === undefined && nominal(t.name);
+        return (
+          nominal !== undefined &&
+          t.args === undefined &&
+          nominal(referenceKey(t))
+        );
       const result = containsPrimitive(
         unfolded.type,
         leaf,

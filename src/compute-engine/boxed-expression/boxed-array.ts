@@ -860,10 +860,10 @@ export function makeArray(
 /**
  * The cell type that an array keeps, from the `cellType` given: read through
  * transparent aliases, and, for a nominal type, a detached copy of the
- * registry's reference (`detachNominalType()`, as an object pins its type).
- * A later declaration of the same name then changes neither the storage nor
- * the checks nor the type of the array (spec section 3, "Aliases and
- * declared types").
+ * registry's reference (`detachNominalType()`) that holds the resolved byte
+ * tuple layout. A later declaration of the same name then changes neither the
+ * storage nor the checks nor the type of the array (spec section 3, "Aliases
+ * and declared types").
  */
 function pinCellType(cellType: BoxedType): BoxedType {
   const t = throughTransparentAliases(cellType.type) ?? cellType.type;

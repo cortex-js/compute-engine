@@ -58,7 +58,8 @@ import {
 } from '../compute-engine/epsil-run-fields.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
-import { protocolExtendsConflicts } from '../compute-engine/engine-protocols.js';
+import { visiblePendingConformances } from '../compute-engine/engine-protocols.js';
+import { displayTypeText } from '../compute-engine/scoped-registry.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
   programSourceOrder,
@@ -1954,51 +1955,30 @@ function* executeEpsilSteps(
   // matched per pending edge.
   const conformanceSites = conformanceStatementSites(statements, source);
 
-  for (const protocol of Object.values(ce._protocolRegistry))
-    for (const conformance of protocol.conformances)
-      if (conformance.pending)
-        diagnostics.push({
-          severity: 'warning',
-          message: [
-            'protocol-implementation-pending',
-            conformance.targetKey,
-            protocol.name,
-            // An edge left pending by a RE-SETTLEMENT — a replaced protocol, or
-            // a redefined target type — says what moved under it, since "there
-            // is no implementation yet" is not the story there. Absent for the
-            // ordinary declare-then-implement case, whose third operand stays
-            // the empty string.
-            conformance._pendingReason ?? '',
-          ],
-          // The declaring statement when this batch contains it. The registry
-          // outlives the batch — the notebook pattern declares in one cell and
-          // implements in a later one, and every batch re-reports the edge —
-          // so an edge declared in an EARLIER batch has no range in this
-          // source; it falls back to the whole program, which is the honest
-          // "this cell is affected, the declaration is not in it" marker.
-          range: conformanceSiteRange(
-            conformanceSites,
-            conformance.targetKey,
-            protocol.name
-          ) ?? [0, source.length],
-        });
-
-  // A protocol replacement may leave one member name declared by two
-  // protocols of the closure of a protocol that extends it. The replacement
-  // does not refuse it, because the rest of an edited program usually
-  // resolves it (the extending protocol is re-declared without the member);
-  // each conflict still present at the end of the batch is an error here,
-  // and is reported again by every later batch until it is resolved. The
-  // range is the whole program: the conflict belongs to no one statement.
-  for (const conflict of protocolExtendsConflicts(ce))
+  // The edges that the scope of the batch sees: a conformance of a type of a
+  // popped scope goes with that type.
+  for (const { protocol, edge: conformance } of visiblePendingConformances(
+    ce
+  ))
     diagnostics.push({
-      severity: 'error',
+      severity: 'warning',
       message: [
-        'protocol-extends-member-conflict',
-        conflict.protocol,
-        conflict.message,
+        'protocol-implementation-pending',
+        // A message names the type, not its key (`Point`, not `Point#2`).
+        displayTypeText(conformance.targetKey),
+        protocol.name,
       ],
-      range: [0, source.length],
+      // The declaring statement when this batch contains it. The registry
+      // outlives the batch — the notebook pattern declares in one cell and
+      // implements in a later one, and every batch re-reports the edge —
+      // so an edge declared in an EARLIER batch has no range in this
+      // source; it falls back to the whole program, which is the honest
+      // "this cell is affected, the declaration is not in it" marker.
+      range: conformanceSiteRange(
+        conformanceSites,
+        displayTypeText(conformance.targetKey),
+        protocol.name
+      ) ?? [0, source.length],
     });
 
   // The final statement's error stays a VALUE (no diagnostic, by design), so

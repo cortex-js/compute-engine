@@ -37,6 +37,7 @@ import {
 } from '../collection-utils.js';
 import { isAssignedLocal } from './declared-local.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
+import { protocolEdges } from '../conformance-store.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
@@ -4063,7 +4064,7 @@ function dispatcherCallsOperand(
     ce._protocolRegistry,
     member
   )) {
-    for (const edge of record.conformances) {
+    for (const edge of protocolEdges(record)) {
       if (edge.pending) continue;
       const impl = edge.impl?.[member];
       if (impl === undefined) continue;

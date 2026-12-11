@@ -7,9 +7,8 @@ import type { ComputeEngine as IComputeEngine } from './global-types.js';
 /**
  * The fields of the engine that an Epsil run sets for its duration: the
  * batch, the library spelling, the hooks of the statement loop, the debug
- * hooks, the declaration-route marker and the import resolver. Each one is
- * read by engine code that the run reaches (see its documentation in
- * `types-engine.ts`).
+ * hooks and the import resolver. Each one is read by engine code that the
+ * run reaches (see its documentation in `types-engine.ts`).
  */
 const RUN_FIELDS = [
   '_epsilBatchId',
@@ -21,7 +20,6 @@ const RUN_FIELDS = [
   '_epsilStatementCheck',
   '_epsilDebugHooks',
   '_epsilDebugRun',
-  '_epsilDeclarationRoute',
   'importResolver',
   '_epsilRunToken',
 ] as const satisfies ReadonlyArray<keyof IComputeEngine>;

@@ -35,9 +35,9 @@ All five phases landed (2026-08-06), Rule U (§2.1) included. Residuals this
 roadmap builds on, still current as of 2026-08-11: `couldMatch` reports
 different-argument applications as could-not-match (`bag<integer>` vs
 `bag<string>` — conservative); a wrong-arity result type in a
-constructor-function literal gets a misleading E1-sugar diagnostic;
-re-declaring a type throws on the host API but replaces via Epsil
-statement.
+constructor-function literal gets a misleading E1-sugar diagnostic.
+A type is declared once per scope, on the host API and in Epsil alike
+(`docs/TYPE-SYSTEM.md`, "Declarations and their scope").
 
 ## 1. Where the type system is today
 
@@ -1345,25 +1345,21 @@ implementation-completeness check below does not apply to it.
 
 ### Scope and lifecycle
 
-Protocols are not scoped: they are global for the Compute Engine instance,
-like types (global-type-registry design). When reading an Epsil file, the
-protocol declarations can be hoisted (or processed in a first pass).
-Protocols declared inside a local scope emit `protocol-scope-invalid`.
+A protocol, like a type, belongs to the scope of the program that declares
+it (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, and
+`docs/TYPE-SYSTEM.md`, "Declarations and their scope"). When reading an
+Epsil file, the protocol declarations can be hoisted (or processed in a
+first pass). A `protocol` statement in a block or a function body emits
+`protocol-scope-invalid`.
 
-**Statement re-run replaces (ruling; scoped 2026-08-14).** Re-executing a
-`protocol` declaration or an implementation block via an Epsil statement
-replaces the previous one, matching the convention for `type` statements
-(nominal-types D5/D13: notebook hosts re-execute whole scopes). Replacing
-a protocol whose requirement set changed revalidates every registered
-implementation of it; implementations left incomplete emit
-`protocol-implementation-missing`. On the host API, re-declaration throws
-— the same host/Epsil asymmetry already recorded for types under "Known
-residuals". **Replacement is the ACROSS-unit flow only** (amended by
-`docs/TYPE-SYSTEM.md`): a second `protocol`
-or `type` declaration of the same name WITHIN one Epsil program is a
-diagnostic error (`protocol-redefinition` / `type-redefinition`, on both
-the static and evaluation tiers) — the batch boundary selects the
-regime, generalizing P47's same-batch rule for implementation blocks.
+**A protocol is declared once per scope.** A second `protocol` declaration
+of a name in one scope, by the same program or by a later one, is
+`protocol-redefinition`; on the host API, `ce.declareProtocol()` throws. A
+protocol is never replaced: a program in a nested scope that declares the
+name makes a new record, which shadows the outer one for that scope and its
+descendants, and a protocol that extends the outer one keeps it. A program
+declares a conformance only for a type or a protocol that it declares
+itself, or that is declared at the root (`protocol-conformance-not-owned`).
 
 **Registry changes are state events (ruling).** Declaring or replacing a
 protocol, conformance, or implementation registers a state event on the
@@ -1563,12 +1559,15 @@ protocol C extends PartialOrder, PartialOrder {}
 //    parents of `C`
 ```
 
-A fresh declaration cannot form a cycle; a replacement can, and is refused:
+A declaration cannot form a cycle: its parents are declared before it, and
+a protocol is declared once per scope, so its parent list never changes. A
+protocol that lists itself as a parent is refused: `protocol-unknown` when no
+protocol of that name is visible, `protocol-extends-cycle` in a nested scope
+where the name is an outer protocol:
 
 ```epsil
-protocol PartialOrder extends FloorOrder { … }
-// -> protocol-extends-cycle: `PartialOrder` cannot extend `FloorOrder`,
-//    which already extends `PartialOrder`
+protocol PartialOrder extends PartialOrder {}   // in a nested scope
+// -> protocol-extends-cycle: `PartialOrder` cannot extend itself
 ```
 
 A parent that another parent already extends is allowed: the closure is a
@@ -1593,17 +1592,8 @@ protocol Bad extends Comparator, FloorOrder {}   // both reach `compare`
 //    `Comparator` and `PartialOrder`, and `Bad` extends both; …
 ```
 
-A REPLACEMENT of a protocol that gives a DESCENDANT such a conflict (it adds
-a member that the descendant declares, or a parent whose closure declares
-what another parent of the descendant declares) is not refused at the
-statement. The conflict is recorded, and the end of EVERY later batch
-reports `protocol-extends-member-conflict`, naming the descendant, until a
-replacement resolves it. So an edited program that moves a member from `Q`
-into its parent `P` converges in one run when it declares `P` first, then
-`Q` without the member. While the conflict is recorded, a conformance
-statement to the descendant is refused with
-`protocol-extends-member-conflict`, with or without an implementation
-block.
+A protocol is never replaced, so the closure of a protocol never changes
+after its declaration, and the check at the declaration is the only one.
 
 **One block implements the closure.** `type T is Q { block }`, with closure
 `P1, …, Pn, Q`, splits the block by the protocol that declares each member
@@ -1701,23 +1691,11 @@ the one-per-head rule, as before.
 a variant the sum gains later receives the block through the closure as it
 stands then.
 
-**A replacement can add parents, never remove one.** Running a `protocol`
-statement again replaces its members and its parent list. Every conformer
-of the protocol gets a block-less edge on each ancestor the replacement
-adds (unless it already conforms to it), with the pending reason "`T`
-conforms to `Q`, which now extends `P`" until the edge is settled. A derived
-edge that the overlap or one-per-head rule refuses refuses the whole
-replacement, and the registry is unchanged; an object-only ancestor leaves
-a value-type conformer pending, not refused. A replacement whose closure
-lacks a protocol of the previous closure is refused, the same monotonicity
-as conformance (added, never removed); it also keeps the clause
-implication above true for later declarations:
-
-```epsil
-protocol FloorOrder { function floor(self: Self) -> integer }
-// -> protocol-extends-removal: `FloorOrder` extended `PartialOrder`; an
-//    extension cannot be removed. Start a new engine to drop it
-```
+**A protocol keeps its parents.** A protocol is declared once per scope
+and never replaced, so its parents, and the ancestor edges that its
+conformers got at their declaration, do not change. A protocol of the same
+name declared in a nested scope is a new protocol, with the parents its own
+statement lists.
 
 **Qualified names name the declaring protocol.** `P.m` names only a member
 that `P` declares itself. Reason: `P.m` dispatches inside `P` only, through
@@ -1773,10 +1751,11 @@ type boolean is Comparable {
 
 If a conformance implementation is provided more than once **within one
 compilation unit** (a single `.epsil` file / one `ce.parse()` batch), the
-second is a diagnostic error. Across batches — the notebook pattern of
-re-executing a cell — the re-run **replaces** (see "Scope and lifecycle").
-The two cases are distinguished by the batch: same batch = duplicate,
-later batch = re-run.
+second is a diagnostic error. A later program that may declare the
+conformance (it declares the type or the protocol, or both are declared at
+the root; see "Scope and lifecycle") **replaces** the implementation. The
+two cases are distinguished by the batch: same batch = duplicate, later
+batch = replacement.
 
 ```epsil
 type boolean is Comparable {
@@ -2389,9 +2368,10 @@ ce.declareProtocolImplementation('string', 'Comparable', {
 });
 ```
 
-Host declarations validate eagerly and **throw** on error, including on
-re-declaration (see "Scope and lifecycle"); the Epsil route emits
-diagnostics and replaces on statement re-run. Route-parity tests must
+Host declarations validate eagerly and **throw** on error, including on a
+second declaration of a name in one scope (see "Scope and lifecycle"); the
+Epsil route emits diagnostics, and a second declaration in one scope is
+`protocol-redefinition` there too. Route-parity tests must
 exercise both routes (cf. the box/parse-route convention in `ARCHITECTURE.md`).
 
 The registry also answers a plain conformance query, without calling a
@@ -2584,46 +2564,12 @@ This is the "most specific implementation wins" rule of Appendix A
 stored field"; both point the same way, and a field is what the type
 itself says the property is.
 
-When a protocol is *replaced* (statement re-run, Appendix A "Scope and
-lifecycle"), an object type's layout does not change: the stored fields
-are fixed at declaration. The replacement re-runs conformance checking
-against that fixed layout — a property whose name, type, or mutability
-no longer matches a field or accessor leaves the conformance incomplete
-(`protocol-implementation-missing`, as for any other replacement), and
-objects constructed earlier keep their fields. Layouts never migrate.
-
-Redefining the object *type* re-runs conformance the same way: the type's
-edges are re-settled against its new layout, so an accessor synthesized for
-a field the redefinition dropped stops answering and a field it adds is
-picked up — while every object already constructed keeps the layout it was
-built with, and is refused (`protocol-implementation-missing`) if asked for
-a property its own layout cannot satisfy — including one whose stored value
-no longer fits, which a *shallow* pin allows: a field typed through a
-transparent alias follows that alias when it is re-declared.
-
-Re-settling a conformance can also move an edge from pending back to
-satisfied, and that can make a dispatched call more effectful than an
-annotation elsewhere in the program already promised. Where a conformance
-*declaration* is refused outright for this, a **type** re-declaration is
-not: the type stands, and the offending edges stay pending, recording why.
-The edges are judged one at a time against the violations that stand with
-all of them undone, so an unrelated conformance the same re-declaration
-satisfies is unaffected, a violation that pre-dates the re-declaration is
-laid at nobody's door, and a re-declaration that merely un-satisfies an edge
-is never refused. When the check does find something, every re-activation of
-that declaration is undone, what remains is taken as the baseline, and the
-edges are handed back one at a time: each that introduces nothing is kept,
-each that does is left pending and told what it exceeded. One declaration may
-therefore leave several conformances pending, each on its own account.
-
-Nothing is remembered between re-declarations: the question is re-derived
-every time, so an edge stays refused exactly as long as an offending
-annotation exists. To satisfy it, remove that annotation, install an
-implementation that does not widen, or replace the protocol — then re-run
-the type declaration, which re-offers the edge. (Widening the annotation in
-place rather than removing it is refused for an unrelated reason — a
-redefinition is checked against the binding's previous signature — recorded
-under the mutable-objects entry of `ROADMAP.md`.)
+An object type's layout does not change: the stored fields are fixed at
+declaration, and neither a protocol nor a type is ever replaced
+(`docs/TYPE-SYSTEM.md`, "Declarations and their scope"). A program in a
+nested scope that declares the protocol or the object type again makes a new
+record; an object constructed earlier keeps the record of its type, its
+layout and the conformances of that record. Layouts never migrate.
 
 Using it:
 
@@ -4094,8 +4040,8 @@ proposed by Appendix B and are not implemented.
 | `protocol-implementation-pending` | (warning) conformance still unimplemented at end of a `ce.parse()` batch |
 | `protocol-implementation-missing` | requirement unimplemented; or dispatch through a pending conformance (runtime) |
 | `protocol-implementation-duplicate` | second implementation block for the same (type, protocol) pair |
-| `protocol-redefinition` | second `protocol` declaration of one name within one Epsil program (across programs, replacement — `docs/TYPE-SYSTEM.md`) |
-| `type-redefinition` | second `type` declaration of one name within one Epsil program, including a sum statement's variant names (across programs, replacement — same ruling) |
+| `protocol-redefinition` | second `protocol` declaration of one name in one scope, by the same program or a later one (`docs/TYPE-SYSTEM.md`) |
+| `type-redefinition` | second `type` declaration of one name in one scope, by the same program or a later one, including a sum statement's variant names |
 | `protocol-member-unknown` | implementation defines a member not in the protocol |
 | `protocol-signature-mismatch` | implementation signature not a subtype of the requirement |
 | `protocol-property-readonly-set` | `set` handler provided for a `readonly` property, or a write through the read-only protocol view (a stored field that satisfies the requirement can still be written directly — see the `readonly` entry in `ROADMAP.md`) |

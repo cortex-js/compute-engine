@@ -84,6 +84,7 @@
 // permutation query.
 
 import { collectedPcDefinitions } from './pc-group-theory.js';
+import { lookupRecord } from '../scoped-registry.js';
 import { checkTypeConstructorNamespace } from '../type-constructors.js';
 import { isRegisteredKindTypeRecord } from '../boxed-expression/value-kinds.js';
 import { forwardArities } from '../../common/type/reference.js';
@@ -1228,15 +1229,16 @@ export function loadGroupTheory(
   // `declareType()`, in its order and with its errors. A type with a minted
   // constructor (an alias row: `mint` is not `false`) also claims its name in
   // the value namespace of the scope of the constructor.
-  const constructorScope =
-    ce._evalContextStack[1]?.lexicalScope ?? ce.context.lexicalScope;
+  // A type declared by the host belongs to the current scope, and so does its
+  // constructor (`declareType()`).
+  const constructorScope = ce.context.lexicalScope;
   for (const [name, , options] of types) {
     const mint = options.mint ?? true;
-    if (ce._protocolRegistry[name] !== undefined)
+    if (lookupRecord(ce._protocolRegistry, name, ce) !== undefined)
       throw new Error(
         `The type name \`${name}\` is already a protocol; protocols and types share no names`
       );
-    const record = ce._typeRegistry[name];
+    const record = lookupRecord(ce._typeRegistry, name, ce);
     if (
       record !== undefined &&
       isRegisteredKindTypeRecord(ce, record) &&

@@ -447,39 +447,37 @@ describe('NAMESPACE rules (D5)', () => {
     expect(ce._typeResolver.resolve('v')).toBeUndefined();
   });
 
-  test('a SYSTEM builtin name is shadowed engine-wide, not conflicted', () => {
+  test('a SYSTEM builtin name is shadowed in the declaring scope, not conflicted', () => {
     const ce = new ComputeEngine();
-    // `Sin` is a system-scope builtin: the D5 check consults the GLOBAL
-    // scope's own bindings (an engine-wide name claim), where `Sin` is not
-    // bound, so the declaration succeeds. Types are engine-global (ruled
-    // 2026-08-10) and the constructor's lifetime is the type's — it is
-    // minted into the GLOBAL scope even from inside a pushed scope, so the
-    // builtin stays shadowed after the pop.
+    // `Sin` is a system-scope builtin: the D5 check consults the declaring
+    // scope's own bindings, where `Sin` is not bound, so the declaration
+    // succeeds. The type and its constructor belong to that scope, so the
+    // builtin is back after the pop.
     ce.pushScope();
     expect(outcome(() => ce.declareType('Sin', 'number'))).toBe('ok');
     expect(ce.operatorInfo('Sin')?.signature?.toString()).toBe(
       '(number) -> Sin'
     );
+    expect(ce.box(['Sin', 0]).evaluate().type.toString()).toBe('Sin');
     ce.popScope();
-    const r = ce.box(['Sin', 0]).evaluate();
-    expect(r.operator).toBe('Sin');
-    expect(r.type.toString()).toBe('Sin');
+    expect(ce.box(['Sin', 0]).evaluate().toString()).toBe('0');
+    expect(ce.operatorInfo('Sin')?.signature?.toString()).not.toBe(
+      '(number) -> Sin'
+    );
   });
 
-  test('a host declareType under a pushed scope keeps its constructor after the pop', () => {
-    // The constructor's lifetime matches the (engine-global) type's: no
-    // stranded type-without-constructor once the scope pops.
+  test('a host declareType under a pushed scope ends with the scope, constructor included', () => {
+    // The constructor's lifetime matches the type's: both belong to the
+    // scope, and neither is visible after the pop.
     const ce = new ComputeEngine();
     ce.pushScope();
     expect(outcome(() => ce.declareType('gpt', 'tuple<number, number>'))).toBe(
       'ok'
     );
+    expect(ce.box(['gpt', 1, 2]).evaluate().type.toString()).toBe('gpt');
     ce.popScope();
-    expect(ce._typeResolver.resolve('gpt')).toBeDefined();
-    expect(ce.operatorInfo('gpt')).toBeDefined();
-    const r = ce.box(['gpt', 1, 2]).evaluate();
-    expect(r.operator).toBe('gpt');
-    expect(r.type.toString()).toBe('gpt');
+    expect(ce._typeResolver.resolve('gpt')).toBeUndefined();
+    expect(ce.operatorInfo('gpt')).toBeUndefined();
   });
 
   test('an INFERRED (auto-declared, valueless) binding upgrades', () => {
@@ -491,9 +489,17 @@ describe('NAMESPACE rules (D5)', () => {
     expect(ce.box(['point', 1, 2]).type.toString()).toBe('point');
   });
 
-  test('a statement re-run replaces BOTH halves', () => {
+  test('a statement in the same scope is refused; one in an inner scope shadows BOTH halves', () => {
     const ce = new ComputeEngine();
     ce.declareType('po', 'tuple<number, number>', { fromStatement: true });
+    expect(
+      outcome(() =>
+        ce.declareType('po', 'tuple<number, number, number>', {
+          fromStatement: true,
+        })
+      )
+    ).toContain('already declared in this scope');
+    ce.pushScope();
     ce.declareType('po', 'tuple<number, number, number>', {
       fromStatement: true,
     });
@@ -502,14 +508,22 @@ describe('NAMESPACE rules (D5)', () => {
     );
     expect(ce.box(['po', 1, 2, 3]).type.toString()).toBe('po');
     expect(ce.box(['po', 1, 2]).isValid).toBe(false);
+    ce.popScope();
+    expect(ce.operatorInfo('po')?.signature?.toString()).toBe(
+      '(number, number) -> po'
+    );
+    expect(ce.box(['po', 1, 2]).type.toString()).toBe('po');
   });
 
-  test('a re-run onto a RECORD body removes the old constructor', () => {
+  test('a RECORD body in an inner scope hides the outer constructor there', () => {
     const ce = new ComputeEngine();
     ce.declareType('po', 'tuple<number, number>', { fromStatement: true });
     expect(ce.operatorInfo('po')).toBeDefined();
+    ce.pushScope();
     ce.declareType('po', 'record{x: number}', { fromStatement: true });
     expect(ce.operatorInfo('po')).toBeUndefined();
+    ce.popScope();
+    expect(ce.operatorInfo('po')).toBeDefined();
   });
 
   test('a host re-declaration of the type still throws, atomically', () => {
@@ -544,6 +558,7 @@ describe('NAMESPACE rules (D5)', () => {
   test('a failed MINT restores the previous constructor', () => {
     const ce = new ComputeEngine();
     ce.declareType('po', 'tuple<number, number>', { fromStatement: true });
+    ce.pushScope();
 
     const declare = ce.declare.bind(ce);
     (ce as any).declare = () => {

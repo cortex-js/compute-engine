@@ -8,6 +8,7 @@ import type {
   TypeParameter,
   TypeReference,
 } from './types.js';
+import { referenceKey } from './reference.js';
 import {
   cannotHoldAList,
   isSubtype,
@@ -159,7 +160,7 @@ function matchHead(
 
     case 'reference': {
       const other = subject as TypeReference;
-      if (pattern.name !== other.name) return false;
+      if (referenceKey(pattern) !== referenceKey(other)) return false;
       const args = pattern.args;
       const otherArgs = other.args;
       if (

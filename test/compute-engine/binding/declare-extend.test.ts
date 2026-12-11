@@ -623,26 +623,29 @@ describe('declare extend: derived effects and signatures stay derived', () => {
     // A conformance whose implementation draws widens the dispatcher's
     // effect set
     ce.box([
-      'DeclareConformance',
-      { str: 'number' },
-      ['List', 'Speaker'],
+      'Program',
       [
-        'Dictionary',
+        'DeclareConformance',
+        { str: 'number' },
+        ['List', 'Speaker'],
         [
-          'KeyValuePair',
-          'speak',
+          'Dictionary',
           [
-            'Function',
+            'KeyValuePair',
+            'speak',
             [
-              'Typed',
-              ['Block', ['Random'], { str: 'r' }],
-              { str: '(self: Self) -> string' },
+              'Function',
+              [
+                'Typed',
+                ['Block', ['Random'], { str: 'r' }],
+                { str: '(self: Self) -> string' },
+              ],
+              ['Typed', 'self', { str: 'Self' }],
             ],
-            ['Typed', 'self', { str: 'Self' }],
           ],
         ],
-      ],
-    ] as any).evaluate();
+      ] as any,
+    ]).evaluate();
     expect(def.effects).toEqual(['random']);
     expect(def.pure).toBe(false);
   });

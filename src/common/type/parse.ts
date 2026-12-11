@@ -347,6 +347,8 @@ function cacheResolvedResult(
   // `where … is P` clause is then rejected), so copy it only if present.
   if (typeResolver.conformsTo !== undefined)
     recording.conformsTo = typeResolver.conformsTo;
+  if (typeResolver.protocolKey !== undefined)
+    recording.protocolKey = typeResolver.protocolKey;
 
   const r = parseTypeUncached(s, recording, undefined);
   const anchor = deps.values().next().value;

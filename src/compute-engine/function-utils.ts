@@ -1,4 +1,5 @@
 import { cacheOff } from '../common/cache-switches.js';
+import { lookupRecord } from './scoped-registry.js';
 import { MathJsonSymbol } from '../math-json.js';
 import {
   debugStatementHook,
@@ -129,7 +130,9 @@ import {
   isOptionalParameter,
   optionalParameterDefault,
   optionalParameterTarget,
+  parseTypeOperand,
   requiredParameterCount,
+  resolvedTypeOperand,
 } from './boxed-expression/function-literal.js';
 import {
   collectTuplePattern,
@@ -300,7 +303,11 @@ import {
 import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition.js';
 import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
-import { enterFunctionBody, exitFunctionBody } from './statement-position.js';
+import {
+  enterFunctionBody,
+  exitFunctionBody,
+  recordProgramDeclaration,
+} from './statement-position.js';
 import { beforeDefinitionWrite } from './boxed-expression/definition-restore-point.js';
 
 // Lazy reference to `validateArguments` (from `boxed-expression/validate.ts`).
@@ -890,7 +897,7 @@ export function annotateFunctionLiteralParams(
     // string type operand), so the rebuilt literal behaves exactly like the
     // hand-written one; the mark is what keeps the two apart when the
     // literal is printed.
-    const typeOperand = ce.string(typeToString(t));
+    const typeOperand = resolvedTypeOperand(ce, typeToString(t), t);
     markInferredTypeOperand(typeOperand);
     const typed = ce._fn('Typed', [param, typeOperand], { canonical: false });
     return optional === undefined
@@ -2847,7 +2854,9 @@ function bodySlotSignature(
   if (isGroupedTypeText(s)) return undefined;
   let t: Type;
   try {
-    t = parseType(s, ce._typeResolver);
+    // An operand that was resolved where it was written keeps that type
+    // (`resolvedTypeOperand()`); otherwise the text is parsed here.
+    t = parseTypeOperand(op) ?? parseType(s, ce._typeResolver);
   } catch (e) {
     // The text IS signature-shaped (ungrouped, with an arrow), so the failure
     // is the author's contract not parsing — not "this is not a marker".
@@ -3068,7 +3077,7 @@ function eraseGenericParameters(
       if (sig.variadicArg !== undefined)
         newSig.variadicArg = named(sig.variadicArg, restAt);
       if (required === 0) delete newSig.args;
-      markerOperand = ce.string(typeToString(newSig));
+      markerOperand = resolvedTypeOperand(ce, typeToString(newSig), newSig);
     }
   }
 
@@ -3196,10 +3205,10 @@ function sameParameterDefault(
  * `canonicalFunctionLiteralArguments`, which parses it again with the
  * resolver and records the resolution against the operand node
  * (`RESOLVED_TYPE_OPERANDS`, `function-literal.ts`) while the name is still in
- * the type registry. Type names are not lexically scoped: the registry belongs
- * to the engine, and only a rollback of the registry removes a name (the Epsil
- * static pre-pass, a failed sum-type declaration). Do not move this serialization to a place that can run after
- * such a rollback. */
+ * the type registry. A type name resolves to the record that the reading scope
+ * sees, and a rollback of the registry removes a name (the Epsil static
+ * pre-pass, a failed sum-type declaration). Do not move this serialization to
+ * a place that can run after such a rollback, or in another scope. */
 function desugarSignatureString(
   ce: ComputeEngine,
   body: Expression,
@@ -3256,7 +3265,7 @@ function desugarSignatureString(
         ? paramSymbol(a.name!)
         : ce._fn(
             'Typed',
-            [paramSymbol(a.name!), ce.string(typeToString(a.type))],
+            [paramSymbol(a.name!), resolvedTypeOperand(ce, typeToString(a.type), a.type)],
             { canonical: false }
           );
     return a.default === undefined
@@ -3271,7 +3280,7 @@ function desugarSignatureString(
     // variables, so the full signature is ascribed unconditionally — unlike the
     // result-type cases below, a body-slot ascription does not get to win here
     // and silently drop the clause (it stays, as an inner statement ascription).
-    newBody = ce._fn('Typed', [body, ce.string(typeToString(type))], {
+    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, typeToString(type), type)], {
       canonical: false,
     });
   } else if (isFunction(body, 'Typed')) {
@@ -3281,7 +3290,7 @@ function desugarSignatureString(
     // (`docs/EFFECTS-MODEL.md`, "Epsil surface"), so the FULL signature is
     // ascribed — regardless of `isWide(type.result)`, since the wide-result
     // convention keeps the return inferred downstream.
-    newBody = ce._fn('Typed', [body, ce.string(typeToString(type))], {
+    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, typeToString(type), type)], {
       canonical: false,
     });
   } else if (!isWide(type.result))
@@ -3289,7 +3298,7 @@ function desugarSignatureString(
     // has to stay GROUPED here, or the marker it builds re-reads as the
     // literal's OWN contract (`functionLiteralDeclaredSignature`) instead of
     // the return type the signature string declared.
-    newBody = ce._fn('Typed', [body, ce.string(returnTypeText(type.result))], {
+    newBody = ce._fn('Typed', [body, resolvedTypeOperand(ce, returnTypeText(type.result), type.result)], {
       canonical: false,
     });
   return { ops: [newBody, ...params] };
@@ -3506,7 +3515,7 @@ function isQualifiedProtocolMember(e: Expression): boolean {
   const member = isString(e.op2) ? e.op2.string : undefined;
   if (base === undefined || member === undefined) return false;
   const ce = e.engine;
-  if (ce._protocolRegistry[base]?.members[member]?.kind !== 'function')
+  if (lookupRecord(ce._protocolRegistry, base, ce)?.members[member]?.kind !== 'function')
     return false;
   const def = lookup(base, ce.context.lexicalScope);
   if (def !== undefined && 'value' in def && def.value.value !== undefined)
@@ -4384,15 +4393,7 @@ export function evaluateStatements(
     let failure: unknown;
     let overLimit = false;
     let reportingFrame = ce._deadlineFrame;
-    const savedRoute = ce._epsilDeclarationRoute;
-    if (program)
-      ce._epsilDeclarationRoute = [
-        'DeclareType',
-        'DeclareSumType',
-        'DeclareProtocol',
-        'DeclareConformance',
-        'DefineFunction',
-      ].includes(op.operator);
+    if (program) recordProgramDeclaration(op, ce._epsilBatchId);
     try {
       if (program) checkDeadline(ce._deadlineFrame);
       // The runner of the `compile` mode of `executeEpsil()`, if any, runs
@@ -4432,8 +4433,6 @@ export function evaluateStatements(
       failure = error;
       reportingFrame = ce._deadlineFrame;
       result = programFailureValue(ce, error);
-    } finally {
-      ce._epsilDeclarationRoute = savedRoute;
     }
     // A `Break` or a `Continue` that reaches the program is an error, and
     // the next statements run.
@@ -4828,18 +4827,7 @@ export async function evaluateStatementsAsync(
     let failure: unknown;
     let overLimit = false;
     let reportingFrame = ce._deadlineFrame;
-    const savedRoute = inRun(() => {
-      const saved = ce._epsilDeclarationRoute;
-      if (program)
-        ce._epsilDeclarationRoute = [
-          'DeclareType',
-          'DeclareSumType',
-          'DeclareProtocol',
-          'DeclareConformance',
-          'DefineFunction',
-        ].includes(op.operator);
-      return saved;
-    });
+    if (program) inRun(() => recordProgramDeclaration(op, ce._epsilBatchId));
     // In a debug run, the deadline check and the statement span are made
     // on the frame of the statement, which is on the pause clock of the run.
     // After an `await`, the frame on the engine is the frame outside the run,
@@ -4941,10 +4929,6 @@ export async function evaluateStatementsAsync(
       failure = error;
       reportingFrame = ce._deadlineFrame;
       result = inRun(() => programFailureValue(ce, error));
-    } finally {
-      inRun(() => {
-        ce._epsilDeclarationRoute = savedRoute;
-      });
     }
     try {
       // The report of the statement, with the fields of the run in place.

@@ -39,6 +39,7 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { isObject } from '../../../../src/compute-engine/boxed-expression/type-guards';
 import type { Expression } from '../../../../src/compute-engine/types-expression';
 import type { JSImplementation } from '../../../../src/compute-engine/types-engine';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 let ce: ComputeEngine;
 
@@ -93,7 +94,7 @@ function fieldBackedHandler(
   engine = ce
 ): (...args: Expression[]) => unknown {
   const record = engine._protocolRegistry[protocol];
-  const edge = record?.conformances.find(
+  const edge = (record === undefined ? [] : protocolEdges(record)).find(
     (c) => c.impl?.[implKey] !== undefined
   );
   const impl = edge?.impl?.[implKey];
@@ -110,7 +111,8 @@ function fieldBackedHandler(
  * surface, and asking it through dispatch would conflate it with "does the
  * edge apply?" — which a replacement moves independently. */
 function implKeys(protocol: string, engine = ce): string[] {
-  const edge = engine._protocolRegistry[protocol]?.conformances[0];
+  const record = engine._protocolRegistry[protocol];
+  const edge = record === undefined ? undefined : protocolEdges(record)[0];
   return Object.keys(edge?.impl ?? {}).sort();
 }
 
@@ -573,7 +575,7 @@ describe('re-settling an unchanged edge leaves its map alone', () => {
       `protocol Nameable { readwrite name: string }
 type P = object{name: string} is Nameable`
     );
-    const edge = ce._protocolRegistry['Nameable']!.conformances.find(
+    const edge = protocolEdges(ce._protocolRegistry['Nameable']!).find(
       (c) => c.targetKey === 'P'
     )!;
     const impl = edge.impl;
@@ -658,13 +660,11 @@ let p = P(seen: "-")
   });
 });
 
-describe('protocol replacement re-settles field backing', () => {
-  test('a retyped property makes the edge pending again, and restoring it heals', () => {
-    // Cross-BATCH redeclaration is the notebook pattern and is allowed (a
-    // second declaration within one batch is refused). What matters here is
-    // that no accessor synthesized against the old requirement survives the
-    // replacement: the edge is re-derived against the type's fixed layout,
-    // which never migrates.
+describe('a protocol re-declaration leaves field backing as it is', () => {
+  // A protocol is declared once per scope: a later program that declares it
+  // again gets `protocol-redefinition`, and the accessors synthesized for
+  // the first declaration stay as they are.
+  test('a retyped property is refused, and the edge stays fulfilled', () => {
     expect(
       value(`protocol Aged { readwrite age: integer }
 type P = object{age: integer} is Aged
@@ -672,22 +672,13 @@ let p = P(age: 42)
 p.(Aged.age)`)
     ).toBe('42');
 
-    expect(diagnosticCodes('protocol Aged { readwrite age: string }')).toEqual([
-      'protocol-implementation-pending',
-    ]);
-    expect(result('p.(Aged.age)')).toContain('protocol-implementation-missing');
-
-    expect(diagnosticCodes('protocol Aged { readwrite age: integer }')).toEqual(
-      []
+    expect(result('protocol Aged { readwrite age: string }')).toContain(
+      'protocol-redefinition'
     );
     expect(value('p.(Aged.age)')).toBe('42');
   });
 
-  test('a MUTABILITY change drops the setter half and keeps the getter', () => {
-    // `readwrite` → `readonly`. The setter the engine synthesized for the old
-    // requirement is stripped — a `readonly` property has no `set` handler to
-    // implement — while the getter direction, whose rule only relaxed,
-    // survives. Nothing is pending: the field still answers the requirement.
+  test('a MUTABILITY change is refused, and the setter stays', () => {
     expect(
       value(`protocol Aged { readwrite age: number }
 type P = object{age: number} is Aged
@@ -696,21 +687,14 @@ p.(Aged.age)`)
     ).toBe('42');
     expect(implKeys('Aged')).toEqual(['__get__age', '__set__age']);
 
-    expect(diagnosticCodes('protocol Aged { readonly age: number }')).toEqual(
-      []
+    expect(result('protocol Aged { readonly age: number }')).toContain(
+      'protocol-redefinition'
     );
-    expect(implKeys('Aged')).toEqual(['__get__age']);
+    expect(implKeys('Aged')).toEqual(['__get__age', '__set__age']);
     expect(value('p.(Aged.age)')).toBe('42');
-    expect(result('p.(Aged.age) = 7')).toContain(
-      'protocol-property-readonly-set'
-    );
   });
 
-  test('the OTHER mutability direction can un-satisfy a field that was enough', () => {
-    // `readonly` → `readwrite` tightens the rule from "subtype" to "same
-    // type", so a NARROWER field that satisfied the read-only requirement no
-    // longer satisfies the settable one. The edge goes pending rather than
-    // silently keeping a getter typed by the old requirement.
+  test('the OTHER mutability direction is refused, and the getter stays', () => {
     expect(
       value(`protocol Aged { readonly age: number }
 type P = object{age: integer} is Aged
@@ -719,17 +703,14 @@ p.(Aged.age)`)
     ).toBe('42');
     expect(implKeys('Aged')).toEqual(['__get__age']);
 
-    expect(diagnosticCodes('protocol Aged { readwrite age: number }')).toEqual([
-      'protocol-implementation-pending',
-    ]);
-    expect(implKeys('Aged')).toEqual([]);
-    expect(result('p.(Aged.age)')).toContain('protocol-implementation-missing');
+    expect(result('protocol Aged { readwrite age: number }')).toContain(
+      'protocol-redefinition'
+    );
+    expect(implKeys('Aged')).toEqual(['__get__age']);
+    expect(value('p.(Aged.age)')).toBe('42');
   });
 
-  test('MEMBER REMOVAL strips the accessors of the requirement that went away', () => {
-    // The replacement drops a requirement entirely. Its synthesized accessor
-    // has nothing left to implement, so it is removed — left behind it would
-    // keep answering a property the protocol no longer declares.
+  test('MEMBER REMOVAL is refused, and every accessor stays', () => {
     expect(
       value(`protocol Two { readonly a: integer
   readonly b: string }
@@ -739,12 +720,11 @@ let p = P(a: 1, b: "x")
     ).toBe('(1, "x")');
     expect(implKeys('Two')).toEqual(['__get__a', '__get__b']);
 
-    expect(diagnosticCodes('protocol Two { readonly a: integer }')).toEqual([]);
-    expect(implKeys('Two')).toEqual(['__get__a']);
-    expect(value('p.(Two.a)')).toBe('1');
-    // `b` is no longer a member of `Two` at all, so the qualified read is a
-    // name error, not a missing implementation.
-    expect(result('p.(Two.b)')).toContain('unknown-field');
+    expect(result('protocol Two { readonly a: integer }')).toContain(
+      'protocol-redefinition'
+    );
+    expect(implKeys('Two')).toEqual(['__get__a', '__get__b']);
+    expect(value('(p.(Two.a), p.(Two.b))')).toBe('(1, "x")');
   });
 });
 
@@ -784,5 +764,24 @@ const p = Person(firstName: "Alan", lastName: "Turing",
                  age: 42, role: "scientist")
 "Happy birthday, \\(birthday(p).fullName)! You are \\(p.age)."`)
     ).toBe('"Happy birthday, Alan Turing! You are 43."');
+  });
+});
+
+describe('a conformance that names a forward reference before it is filled', () => {
+  // `type Sq` in the body of `holder` makes a placeholder record with no
+  // layout, and `type Sq is Area` registers its edge against it: pending,
+  // since nothing covers `area`. The declaration that fills the placeholder
+  // settles the edge again, and the stored field now covers the property.
+  test('the edge is settled again when the record is filled', () => {
+    expect(
+      diagnosticCodes(`protocol Area { readonly area: real }
+type holder = tuple<x: type Sq>
+type Sq is Area`)
+    ).toEqual(['protocol-implementation-pending']);
+    expect(implKeys('Area')).toEqual([]);
+
+    expect(diagnosticCodes('type Sq = object{area: real}')).toEqual([]);
+    expect(implKeys('Area')).toEqual(['__get__area']);
+    expect(value('Sq(area: 2).(Area.area)')).toBe('2');
   });
 });

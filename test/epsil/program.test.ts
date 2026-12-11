@@ -429,8 +429,10 @@ describe('Program publication and compile boundaries', () => {
     const ce = new ComputeEngine();
     expect(parsed(ce, 'type alias Word=string; type alias Word=integer; 5').evaluate().json).toBe(5);
     expect(ce.type('Word').matches('string')).toBe(true);
+    // A later program in the same scope cannot declare `Word` again (R2).
     expect(parsed(ce, 'type alias Word=integer; 6').evaluate().json).toBe(6);
-    expect(ce.type('Word').matches('integer')).toBe(true);
+    expect(ce.type('Word').matches('string')).toBe(true);
+    expect(ce.type('Word').matches('integer')).toBe(false);
   });
 
   test('compiled Programs reuse Block locals and publish no declarations', () => {

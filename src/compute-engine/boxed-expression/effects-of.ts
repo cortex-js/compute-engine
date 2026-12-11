@@ -1,4 +1,5 @@
 import type { EffectLabel, EffectSet, Type } from '../../common/type/types.js';
+import { lookupRecord } from '../scoped-registry.js';
 import type { ComputedEffects } from '../../common/type/effects.js';
 import {
   hasDeclaredEffectLabel,
@@ -23,9 +24,17 @@ import {
 import { arrayCellType } from '../../common/type/array-storage.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
-import { indexedProtocolsWithProperty } from '../protocol-member-index.js';
+import {
+  indexedProtocolsWithProperty,
+  visibleRecords,
+} from '../protocol-member-index.js';
+import {
+  hasProtocolHeldEdges,
+  protocolEdges,
+} from '../conformance-store.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
+import type { ProtocolRecord } from '../types-engine.js';
 
 import type {
   BoxedOperatorDefinition,
@@ -1135,10 +1144,20 @@ export function protocolAccessorEffects(
     accessorEffectsMemo.set(ce, perEngine);
   }
   const cached = perEngine.get(memoKey);
+  // The union reads the protocols that the current scope sees, so the memo
+  // is stamped with them. It is also stamped with the scope (held weakly)
+  // when a protocol record holds edges for one of them: which of those edges
+  // the scope sees depends on the scope.
+  const records = accessorRecords(ce, name, protocol);
+  const scope = records.some(hasProtocolHeldEdges)
+    ? ce.context?.lexicalScope
+    : undefined;
   if (
     cached !== undefined &&
     cached.conformance === ce._conformanceVersion &&
-    cached.callable === ce._callableVersion
+    cached.callable === ce._callableVersion &&
+    sameRecords(cached.records, records) &&
+    cached.scope?.deref() === scope
   )
     return cached.value;
 
@@ -1149,7 +1168,7 @@ export function protocolAccessorEffects(
       ce,
       `${accessor === 'get' ? '__get__' : '__set__'}${name}`,
       name,
-      protocol
+      records
     );
   } finally {
     accessorEffectsInFlight.delete(memoKey);
@@ -1165,6 +1184,8 @@ export function protocolAccessorEffects(
     perEngine.set(memoKey, {
       conformance: ce._conformanceVersion,
       callable: ce._callableVersion,
+      records,
+      scope: scope === undefined ? undefined : new WeakRef(scope),
       value: union,
     });
   return union;
@@ -1182,9 +1203,44 @@ const accessorEffectsMemo = new WeakMap<
   ComputeEngine,
   Map<
     string,
-    { conformance: number; callable: number; value: EffectSet | undefined }
+    {
+      conformance: number;
+      callable: number;
+      records: readonly ProtocolRecord[];
+      scope: WeakRef<object> | undefined;
+      value: EffectSet | undefined;
+    }
   >
 >();
+
+/** The protocols that {@link protocolAccessorEffects} reads, as the current
+ * scope sees them: the protocol of a QUALIFIED site, or every protocol that
+ * declares `name` as a property, as runtime dispatch selects among them
+ * (`protocolsWithProperty()`, `engine-protocols.ts`). A QUALIFIED site names
+ * its protocol, and dispatch is restricted to it, so the union is too: an
+ * unrelated protocol that happens to declare a property of the same name can
+ * never be selected there. */
+function accessorRecords(
+  ce: ComputeEngine,
+  name: string,
+  protocol: string | undefined
+): readonly ProtocolRecord[] {
+  if (protocol === undefined)
+    return visibleRecords(
+      ce,
+      indexedProtocolsWithProperty(ce._protocolRegistry, name)
+    );
+  const record = lookupRecord(ce._protocolRegistry, protocol, ce);
+  return record === undefined ? [] : [record];
+}
+
+/** Whether two lists hold the same records in the same order. */
+function sameRecords(
+  a: readonly ProtocolRecord[],
+  b: readonly ProtocolRecord[]
+): boolean {
+  return a === b || (a.length === b.length && a.every((r, i) => r === b[i]));
+}
 
 /** The registry scan behind {@link protocolAccessorEffects}, with no memo and
  * no cycle guard of its own. */
@@ -1192,22 +1248,13 @@ function accessorEffectsUnion(
   ce: ComputeEngine,
   key: string,
   name: string,
-  protocol?: string
+  records: readonly ProtocolRecord[]
 ): EffectSet | undefined {
   let union: EffectSet | undefined = undefined;
-  // A QUALIFIED site names its protocol, and dispatch is restricted to it, so
-  // the union is too: an unrelated protocol that happens to declare a property
-  // of the same name can never be selected there.
-  const records =
-    protocol === undefined
-      ? indexedProtocolsWithProperty(ce._protocolRegistry, name)
-      : ce._protocolRegistry[protocol] === undefined
-        ? []
-        : [ce._protocolRegistry[protocol]!];
   for (const record of records) {
     const member = record.members[name];
     if (member === undefined || member.kind === 'function') continue;
-    for (const edge of record.conformances) {
+    for (const edge of protocolEdges(record, ce)) {
       // A PENDING edge is not a dispatch candidate, so its implementation is
       // never invoked and must not widen the union — the same exclusion
       // `derivedDispatcherEffects()` makes.

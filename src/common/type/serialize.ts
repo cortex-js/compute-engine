@@ -51,6 +51,15 @@ const ARGUMENT_MODIFIER_PRECEDENCE = NEGATION_PRECEDENCE;
 let ELIDE_STATED_PURE = false;
 
 /**
+ * While set, {@link typeToString} writes a nominal reference by the identity
+ * key of its record (`Point#2` for a record that is not the first of its
+ * name), not by its name: two records of one name are two types, and a key
+ * must not merge them. Set by {@link typeToDedupKey} and
+ * {@link typeToIdentityKey}; a display of the type prints the name.
+ */
+let WRITE_RECORD_KEYS = false;
+
+/**
  * The structural de-duplication key of a type: its serialization, with every
  * stated-pure arrow (`effects: []`) written as a bare arrow.
  *
@@ -61,11 +70,14 @@ let ELIDE_STATED_PURE = false;
  */
 export function typeToDedupKey(type: Type): string {
   if (typeof type === 'string') return type;
+  const keys = WRITE_RECORD_KEYS;
   ELIDE_STATED_PURE = true;
+  WRITE_RECORD_KEYS = true;
   try {
     return typeToString(type);
   } finally {
     ELIDE_STATED_PURE = false;
+    WRITE_RECORD_KEYS = keys;
   }
 }
 
@@ -76,7 +88,14 @@ export function typeToDedupKey(type: Type): string {
  * intern table, `intern.ts`) keeps the two spellings of one signature apart.
  */
 export function typeToIdentityKey(type: Type): string {
-  return typeToString(type);
+  if (typeof type === 'string') return type;
+  const keys = WRITE_RECORD_KEYS;
+  WRITE_RECORD_KEYS = true;
+  try {
+    return typeToString(type);
+  } finally {
+    WRITE_RECORD_KEYS = keys;
+  }
 }
 
 export function typeToString(type: Type, precedence = 0): string {
@@ -114,10 +133,14 @@ export function typeToString(type: Type, precedence = 0): string {
       // Serialize reference types. An APPLIED reference to a parameterized
       // nominal type keeps its arguments (`tree<integer>`); the declaration's
       // variance markers belong to the clause, never to an application.
-      result =
-        type.args === undefined
-          ? type.name
-          : `${type.name}<${type.args.map((t) => typeToString(t)).join(', ')}>`;
+      {
+        const name =
+          WRITE_RECORD_KEYS && type.key !== undefined ? type.key : type.name;
+        result =
+          type.args === undefined
+            ? name
+            : `${name}<${type.args.map((t) => typeToString(t)).join(', ')}>`;
+      }
       break;
 
     case 'variable':
@@ -408,8 +431,12 @@ export function typeToString(type: Type, precedence = 0): string {
                 bound === undefined || bound === 'unknown'
                   ? p.name
                   : `${p.name}: ${bound}`;
+              // A protocol of the slot is its identity key (`P#2`); a
+              // display prints its name.
               return p.protocols?.length
-                ? `${decl} is ${p.protocols.join(' & ')}`
+                ? `${decl} is ${p.protocols
+                    .map((k) => (WRITE_RECORD_KEYS ? k : k.replace(/#\d+$/, '')))
+                    .join(' & ')}`
                 : decl;
             })
             .join(', ')}`

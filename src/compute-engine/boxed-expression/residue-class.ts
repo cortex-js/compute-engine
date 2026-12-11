@@ -379,7 +379,9 @@ function kindResultTypeArms(
   operandTypes: ReadonlyArray<Type>
 ): Type[] {
   const name =
-    typeof kind === 'string' ? kind : (kind as { name?: string }).name;
+    typeof kind === 'string'
+      ? kind
+      : ((kind as { key?: string }).key ?? (kind as { name?: string }).name);
   const hook =
     name === undefined
       ? undefined

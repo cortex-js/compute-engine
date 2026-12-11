@@ -1,4 +1,5 @@
 import type { ComputeEngine } from '../compute-engine.js';
+import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   operand,
@@ -608,7 +609,7 @@ function engineHover(
   if (entry === undefined) {
     // A protocol that the engine holds (one that a prelude declared): its
     // `///` comment.
-    const record = ce._protocolRegistry[name];
+    const record = lookupRecord(ce._protocolRegistry, name, ce);
     if (record !== undefined)
       return {
         range,

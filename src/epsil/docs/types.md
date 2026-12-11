@@ -691,12 +691,13 @@ point(1, 2) == (1, 2)
 // ➔ false with a nominal-tuple-comparison warning
 ```
 
-### Types are global, and re-running a cell
+### A type belongs to the scope of its program
 
-A type declaration — both the type name and its constructor — is **global**:
-it belongs to the whole program (and to later cells on the same engine), not
-to any block. A type name means the same thing everywhere it appears.
-Consequently a `type` statement is only allowed at the top level of a
+A type declaration — both the type name and its constructor — belongs to
+the **scope the program runs in**, not to a block: the type is visible in
+the whole program, and in the later programs that run in the same scope or
+in a scope nested in it. A type name means the same thing everywhere in the
+program. Consequently a `type` statement is only allowed at the top level of a
 program. Inside a `do` block, a function body, an `if` branch or a loop body
 it is an error:
 
@@ -718,20 +719,38 @@ do { inner(3, 4) }
 // ➔ inner(3, 4)
 ```
 
-Re-running a `type` statement for a name that an earlier `type` statement
-declared **replaces** the earlier definition, constructor included —
-[constructor functions](#constructor-functions) too, since an edited
-definition may invalidate the old body; re-running the whole cell restores
-both. Re-running a `function` statement that declares a constructor
-replaces the constructor. A name declared some other way — a `function` of
-that name *predating* the type, or a type declared by the host
-application — is not replaced: the statement reports an error value and
-declares nothing.
+A name is declared **once per scope**. A second `type` statement for the
+name in the same scope — in the same program or in a later one — is the
+`type-redefinition` error, and the first definition stays:
+
+<!-- epsil-test: expect-diagnostics -->
+
+```epsil
+type point = tuple<x: number, y: number>
+type point = tuple<x: number> // ✘ type-redefinition
+```
+
+A program that the host runs in a scope of its own, nested in another one
+(a notebook that runs each cell in a fresh scope), may declare a name that
+an outer scope declares. Its type is a **new** type, which shadows the outer
+one in that scope and in the scopes nested in it. A type declared earlier
+with the outer one in its definition keeps the outer one, and a value keeps
+its type after the scope that declared the type is gone (it prints by name).
+A scope does not see the types that a sibling scope declares. So re-running a
+cell in a fresh scope declares its types again with no error, while
+re-running it in the same scope is `type-redefinition`.
+
+A later `function` statement that declares a
+[constructor function](#constructor-functions) replaces the constructor. A
+`type` statement for a name declared some other way — a `function` of that
+name *predating* the type, or a type declared by the host application — is
+an error: the statement reports an error value and declares nothing.
 
 A `type` statement registers its name as the program is prepared, which is why
-the statements *after* it — in the same program or in a later cell — can
-annotate with it. A type the host declares on its own is visible to a program
-the same way, constructor and all.
+the statements *after* it — in the same program or in a later program of the
+same scope — can annotate with it. A type the host declares on its own
+(`ce.declareType()`) belongs to the host's current scope, and is visible to a
+program the same way, constructor and all.
 
 ## Types with parameters
 
@@ -764,10 +783,9 @@ the body, and applying one without its arguments (a bare `Pair`) is an
 error. Unlike a plain alias, a generic one declares **no**
 [constructor](#constructor-functions) and claims nothing in the value
 namespace: a `function` of the same name is an ordinary function,
-declared before or after. A dependent alias **snapshots** the
-definitions it was built from: re-running the `type` statement for
-`Keyed` leaves `table` as it was until `table`'s own statement is re-run
-too — which re-running the cell does.
+declared before or after. A dependent alias **keeps** the definitions
+it was built from: a program in a nested scope that declares `Keyed` again
+leaves `Table` as it was.
 
 A parameterized **nominal** type takes a clause the same way. The difference is
 what an application means: a nominal type is **opaque**, so `tree<integer>` is

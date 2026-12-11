@@ -1,6 +1,7 @@
 import type { BigDecimal } from '../big-decimal/index.js';
 import type { Complex } from 'complex.js';
 import type { OneOf } from '../common/one-of.js';
+import type { TypeNamesContext } from './scoped-registry.js';
 import type { KernelPool } from './kernel-pool-types.js';
 import type { MathJsonSymbol, MathJsonNumberObject } from '../math-json.js';
 import type {
@@ -452,25 +453,13 @@ export type ConformanceRecord = {
    * evaluation loop canonicalizes and evaluates it), each time rebuilding the
    * record around the very same block expression.
    *
-   * Absent for an implementation installed outside any batch (a box-route
-   * `DeclareConformance`) or by the host, both of which replace without
-   * error. */
+   * Absent for an implementation installed by the host, which never
+   * replaces an authored implementation (`protocol-implementation-duplicate`,
+   * ruling P5). */
   _implOrigin?: { batch: number; block?: Expression };
   /** No implementation yet: an end-of-batch `protocol-implementation-pending`
    * warning (ruling P3). A SEMANTIC protocol (no members) is never pending. */
   pending: boolean;
-  /** WHY {@link ConformanceRecord.pending} is set, when the edge was left
-   * pending by a RE-SETTLEMENT rather than by never having been implemented:
-   * a protocol replacement, or a redefinition of the target type. Without it
-   * the end-of-batch warning names only the pair, which for a re-settled edge
-   * is the least informative half of the story — an edge that read fine in the
-   * previous cell is now pending, and the reason is the requirement or the
-   * layout that moved under it. Carries the `implementationProblem` message,
-   * or a description of what the target's new layout no longer satisfies.
-   *
-   * Absent on an edge that is not pending, and on one pending only because no
-   * implementation has been written yet. */
-  _pendingReason?: string;
   /** The STATEMENT PROTOCOL that installed this edge's part, when that
    * protocol is not the edge's own protocol: `FloorRing` on the
    * `PartialOrder` edge that `type Money is FloorRing { compare … }`
@@ -481,9 +470,7 @@ export type ConformanceRecord = {
    * replaced), including a block-less edge it derives for an ancestor whose
    * part of the block is empty. A block whose protocol is the edge's own
    * protocol (`type Money is PartialOrder { compare }`) deletes it, and a
-   * block-less conformance never sets or clears it. A protocol replacement
-   * that adds an ancestor stamps the edges it derives with the replaced
-   * protocol's name.
+   * block-less conformance never sets or clears it.
    *
    * Read by a later conformance with a block, for the same target and the
    * same statement protocol: it replaces every AUTHORED edge stamped with
@@ -498,8 +485,7 @@ export type ConformanceRecord = {
    * protocol registered on an ancestor that the author did not write, with
    * or without an implementation block: `type list<T> is FloorRing where T
    * is FloorRing` registers `list<T> is PartialOrder where T is FloorRing`
-   * with this flag. A protocol replacement that adds an ancestor sets it on
-   * the edges it derives for that ancestor.
+   * with this flag.
    *
    * A written statement that claims the edge (it fills the edge with a
    * block, or restates it block-less) clears the flag: from then on the edge
@@ -514,27 +500,6 @@ export type ConformanceRecord = {
    * Source: `docs/plans/2026-10-31-protocol-refinement.md`, rule R7. */
   _derived?: true;
   declaredByStatement: boolean;
-};
-
-/** A whole-SUM conformance, as the author wrote it: `type shape is Area { … }`
- * where `shape` is a sum type (user ruling of 2026-09-22).
- *
- * The statement itself registers one ordinary edge per variant — a sum names a
- * transparent alias of its variants, and an alias cannot conform — so this
- * record is bookkeeping, not an edge: it is what lets a variant the sum gains
- * in a LATER batch receive the same implementation block. The block is kept as
- * the author wrote it, BEFORE `Self` is bound: each variant's edge substitutes
- * `Self` with its own target, so the substituted block of one variant is the
- * wrong body for another. */
-export type SumConformanceRecord = {
-  /** The sum type the statement named. */
-  sum: string;
-  /** The implementation block, ungrounded; absent for a block-less
-   * conformance declaration. */
-  impl?: Record<string, Expression | JSImplementation>;
-  /** The block expression's identity, threaded to the duplicate rule of
-   * {@link ConformanceRecord._implOrigin} when the block is re-applied. */
-  block?: Expression;
 };
 
 /** A protocol declaration and every conformance registered against it. */
@@ -554,23 +519,17 @@ export type ProtocolRecord = {
    * registers one ordinary edge on each protocol of the closure that the type
    * does not already conform to. Each parent is a declared protocol, the
    * closure contains no cycle, and no member name is declared by two
-   * protocols of one closure. A replacement of the protocol may add parents
-   * but may not remove a protocol from the closure. */
+   * protocols of one closure. */
   extends: string[];
   conformances: ConformanceRecord[];
   declaredByStatement: boolean;
-  /** The whole-SUM conformance statements registered against this protocol,
-   * one entry per sum type. Written by the desugaring of `type <sum> is P`,
-   * and read when that sum gains a variant, so the new variant gets the same
-   * implementation. Absent while no sum conforms to this protocol. */
-  _sumConformances?: SumConformanceRecord[];
   /** REDEFINITION DISCIPLINE — which compilation unit and which declaring
    * STATEMENT this record came from
    * (`docs/TYPE-SYSTEM.md`). The DECLARATION-level
    * counterpart of {@link ConformanceRecord._implOrigin}, which stamps
    * implementation blocks: a second `protocol` statement for this name in the
-   * same batch is `protocol-redefinition`, while a later batch replaces.
-   * Absent on a box-route or host-API declaration, which replace freely. */
+   * same batch is `protocol-redefinition`. A host `ce.declareProtocol()`
+   * stamps a batch of its own. */
   _declOrigin?: DeclarationOrigin;
 };
 
@@ -802,10 +761,10 @@ export interface IComputeEngine {
    * @internal */
   _typeRegistryRollbackPoint(): () => void;
 
-  /** The engine-level PROTOCOL registry — the second kind of registry entry
-   * the global-type-registry design pre-writes (its §5), not a second scoping
-   * regime. Protocols are engine-global, like types: a protocol name means the
-   * same thing everywhere in the engine, for the engine's lifetime.
+  /** The PROTOCOL registry — the second kind of registry entry, scoped like
+   * the type registry: a protocol is declared once per scope, and a protocol
+   * of a nested scope shadows one of the same name of an outer scope
+   * (`scoped-registry.ts`).
    *
    * Protocol names are NOT types (ruling P8): they never enter
    * `_typeRegistry`, `knownTypeNames` or the type resolver.
@@ -818,19 +777,6 @@ export interface IComputeEngine {
    * @internal */
   _protocolRegistryRollbackPoint(): () => void;
 
-  /** The names of the protocols whose closure MAY declare one member name
-   * twice, recorded when a protocol replacement creates such a conflict for
-   * a protocol that extends it. A replacement does not refuse that case,
-   * because the program that resolves it (it removes the member from the
-   * extending protocol, too) re-declares the extending protocol AFTER the
-   * replacement. The end of every Epsil batch checks each recorded name
-   * again, reports `protocol-extends-member-conflict` for each conflict still
-   * present, and removes the names whose conflict is gone. The set is not
-   * restored by the registry rollback point: a name recorded by a rolled-back
-   * replacement is checked again and dropped.
-   * @internal */
-  readonly _protocolExtendsConflicts: Set<string>;
-
   /** The engine-level KIND registry: the value kinds declared by the
    * `arithmetic` field of operator definitions. Engine-level like the type
    * registry: a head declared with a kind in a nested scope registers its
@@ -840,7 +786,7 @@ export interface IComputeEngine {
   readonly _kindRegistry: KindRegistryState;
 
   /** A monotone counter that advances on every mutation of the protocol /
-   * conformance registry — a protocol declaration or re-declaration, a
+   * conformance registry — a protocol declaration, a
    * conformance edge, an implementation block, and the static pre-pass's
    * registry rollback.
    *
@@ -1012,7 +958,9 @@ export interface IComputeEngine {
     | undefined;
 
   /** Declare a protocol (Appendix A "Host API"). Throws on error, including
-   * on re-declaration — the Epsil statement route replaces instead (P5).
+   * on a second declaration of the name in the current scope — the Epsil
+   * statement route returns a `protocol-redefinition` error value instead
+   * (P5).
    *
    * `options.extends` lists the PARENTS of the protocol, protocols that must
    * already be declared:
@@ -1106,6 +1054,12 @@ export interface IComputeEngine {
    * @internal */
   _epsilBatchId: number | undefined;
 
+  /** The table of resolved type names in force while a program is prepared,
+   * or while text that a declaration stored is parsed again
+   * (`TypeNamesContext`, `scoped-registry.ts`).
+   * @internal */
+  _typeNames: TypeNamesContext | undefined;
+
   /** The standard-library name that an Epsil spelling stands for (`fill` →
    * `Fill`), or `undefined` outside an Epsil batch. Set with
    * {@link IComputeEngine._epsilBatchId}: the lowercase spelling is a
@@ -1137,29 +1091,6 @@ export interface IComputeEngine {
    * held VALUE's type: widening stores a `Complex` under `number`, which a
    * `complex` parameter must still admit). `undefined` outside the pass.
    * @internal */
-
-  /** `true` only while the Epsil interpreter is canonicalizing or evaluating a
-   * top-level statement whose AST head is `DeclareType`, `DeclareSumType` or
-   * `DeclareProtocol` — the REDEFINITION DISCIPLINE's statement-route marker
-   * (`docs/TYPE-SYSTEM.md`).
-   *
-   * {@link IComputeEngine._epsilBatchId} alone cannot play this part: it is
-   * ambient for the WHOLE `executeEpsil` extent, so a `ce.box(["DeclareType",
-   * …]).evaluate()` performed re-entrantly from a host operator's evaluate
-   * handler would run with a batch live and be mistaken for a statement of the
-   * program — after which the program's own declaration of that name would
-   * falsely report `type-redefinition`. The marker says WHICH ROUTE is
-   * declaring; the batch id says which unit.
-   *
-   * Set by `src/epsil/execute-epsil.ts` and `src/epsil/static-diagnostics.ts`
-   * around the statement they process, and SAVED AND CLEARED by each
-   * `Declare*` handler for the duration of its own body, so a declaration made
-   * re-entrantly from inside one sees no marker. It is not consumed by being
-   * read: one statement registers up to three times per batch (pre-pass
-   * canonicalize, eval-loop canonicalize, evaluate) and all three must be
-   * stamped, or the statement's own re-registration looks like a duplicate.
-   * @internal */
-  _epsilDeclarationRoute: boolean;
 
   /** Independent Epsil time limit per Program statement, in milliseconds.
    * @internal */

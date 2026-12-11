@@ -633,11 +633,11 @@ export class Parser {
    * silently redeclare `X` as an opaque nominal whose body is a union. */
   private readonly sumVariants: Record<string, string>;
 
-  /** Statement-block nesting depth (incremented by `parseBlock`). Types are
-   * engine-global, so a `type` statement at depth > 0 is a hard error
-   * (`type-declaration-not-top-level`; declarations are not hoisted).
-   * Depth 0 permits redeclaration silently: a top-level redeclaration is the
-   * legitimate statement-replace flow (re-running a notebook cell). */
+  /** Statement-block nesting depth (incremented by `parseBlock`). A type
+   * belongs to the scope of the program, so a `type` statement at depth > 0
+   * is a hard error (`type-declaration-not-top-level`; declarations are not
+   * hoisted). The parser does not check a second declaration at depth 0: the
+   * static pass and the registry report it (`type-redefinition`). */
   private blockDepth = 0;
 
   /** The names that a `function` statement defined earlier in each enclosing
@@ -2651,13 +2651,13 @@ export class Parser {
       return null;
     }
 
-    // Types are engine-global, so a `type` statement is legal only at the top
-    // level of a program. Inside a block or a function body it is a hard error
+    // A type belongs to the scope of the program, so a `type` statement is
+    // legal only at the top level of a program. Inside a block or a function body it is a hard error
     // — no hoisting. The name is NOT seeded (a declaration that errors
     // declares nothing), so a later annotation naming it gets an accurate
     // `Unknown type`; recovery skips just this statement, keeping the rest of
     // the block. The engine's`DeclareType` handler enforces the same rule for
-    // the box route.
+    // MathJSON programs.
     if (this.blockDepth > 0) {
       this.error(
         ['type-declaration-not-top-level', name],
@@ -3064,12 +3064,12 @@ export class Parser {
       if (this.atStrayCloser()) this.advance();
     }
 
-    // Protocols are engine-global, exactly like types: a declaration inside a
-    // block or a function body is a hard error, with no hoisting. Checked
+    // A protocol belongs to the scope of the program, exactly like a type: a
+    // declaration inside a block or a function body is a hard error, with no hoisting. Checked
     // AFTER the member block is consumed — "the statement is parsed and
     // discarded", so the cursor lands past the closing brace and the rest of
     // the enclosing block still parses. The engine's `DeclareProtocol`
-    // handler enforces the same rule for the box route.
+    // handler enforces the same rule for MathJSON programs.
     if (this.blockDepth > 0) {
       this.error(
         ['protocol-declaration-not-top-level', name],
@@ -3258,7 +3258,7 @@ export class Parser {
     }
 
     // Top-level only, exactly like a `type` declaration: a conformance is a
-    // fact about a TYPE, and types are engine-global.
+    // fact about a TYPE, and a type belongs to the scope of the program.
     if (this.blockDepth > 0) {
       this.error(
         ['type-declaration-not-top-level', target],

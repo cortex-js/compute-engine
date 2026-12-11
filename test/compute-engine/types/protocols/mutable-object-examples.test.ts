@@ -135,6 +135,9 @@ const p = Person(role: "scientist", age: 42,
 
   test('`birthday(p)` changes the object and returns it', () => {
     expect(value(`${PERSON}\nbirthday(p).age`)).toBe('43');
+    // A name is declared once per scope: the second program runs on an
+    // engine of its own.
+    ce = new ComputeEngine();
     expect(value(`${PERSON}\nlet q = birthday(p)\n(q.age, p.age)`)).toBe(
       '(43, 43)'
     );

@@ -6,9 +6,12 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
-import type { Type } from '../common/type/types.js';
+import type { Type, TypeReference } from '../common/type/types.js';
 import { declarationOf } from '../common/type/reference.js';
-import { sumVariantInfo } from '../compute-engine/sum-representation.js';
+import {
+  sumVariantInfo,
+  variantOfSum,
+} from '../compute-engine/sum-representation.js';
 
 // Type-only import: like `static-diagnostics.ts`, this module never
 // statically imports the engine — the engine is injected at call time.
@@ -537,7 +540,9 @@ function alternativesOf(
     if (decl._sumVariants !== undefined) {
       const result: Alternative[] = [];
       for (const v of decl._sumVariants) {
-        const alt = variantAlternative(ce, v.name);
+        const variant = variantOfSum(decl, v.name);
+        const alt =
+          variant === undefined ? undefined : variantAlternative(ce, variant);
         if (alt === undefined) return undefined;
         result.push(alt);
       }
@@ -545,7 +550,7 @@ function alternativesOf(
     }
     // One variant, possibly applied (`node<integer>`).
     if (decl._sumOf !== undefined) {
-      const alt = variantAlternative(ce, decl.name);
+      const alt = variantAlternative(ce, decl);
       return alt === undefined ? undefined : [alt];
     }
     // An alias of something closed (`type alias L = light`).
@@ -564,7 +569,7 @@ function alternativesOf(
         return undefined;
       const decl = declarationOf(member);
       if (decl._sumOf === undefined) return undefined;
-      const alt = variantAlternative(ce, decl.name);
+      const alt = variantAlternative(ce, decl);
       if (alt === undefined) return undefined;
       if (!seen.has(alt.name)) {
         seen.add(alt.name);
@@ -577,8 +582,8 @@ function alternativesOf(
   return undefined;
 }
 
-/** The alternative for the variant `name` of a sugar-declared sum, or
- * `undefined` when `name` is not (or no longer) such a variant.
+/** The alternative for the variant record `variant` of a sugar-declared sum, or
+ * `undefined` when it is not (or no longer) such a variant.
  *
  * `sumVariantInfo` owns the membership rule — the `_sumOf` back-pointer is
  * trusted only while the sum's own record still lists the variant — and the
@@ -586,12 +591,12 @@ function alternativesOf(
  * from the compiler on either. */
 function variantAlternative(
   ce: ComputeEngine,
-  name: string
+  variant: TypeReference
 ): Alternative | undefined {
-  const info = sumVariantInfo(ce, name);
+  const info = sumVariantInfo(ce, variant);
   return info === undefined
     ? undefined
-    : { kind: 'variant', name, arity: info.arity };
+    : { kind: 'variant', name: variant.name, arity: info.arity };
 }
 
 /** How a missing alternative is spelled in the message — as the pattern that

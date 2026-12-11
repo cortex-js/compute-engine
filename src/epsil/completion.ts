@@ -1,4 +1,6 @@
 import type { ComputeEngine } from '../compute-engine.js';
+import { lookupRecord } from '../compute-engine/scoped-registry.js';
+import { protocolEdges } from '../compute-engine/conformance-store.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   operand,
@@ -3519,7 +3521,7 @@ function* literalTypeArms(
   }
   if (typeof type === 'object' && type.kind === 'reference') {
     const declared = context.sourceTypes.get(type.name);
-    const registered = context.ce._typeRegistry[type.name] ?? type;
+    const registered = lookupRecord(context.ce._typeRegistry, type.name, context.ce) ?? type;
     const alias =
       declared === undefined ? registered.alias : declared.kind === 'alias';
     if (alias && !seen.has(type.name)) {
@@ -4794,7 +4796,7 @@ function membersOf(context: Context, type: Type): Member[] {
     (depth < 16 &&
       (
         protocols.get(name)?.parents ??
-        ce._protocolRegistry[name]?.extends ??
+        lookupRecord(ce._protocolRegistry, name, ce)?.extends ??
         []
       ).some((parent) => extendsProtocol(parent, protocol, depth + 1)));
   const covers = (type: Type, protocol: string): boolean => {
@@ -4814,7 +4816,8 @@ function membersOf(context: Context, type: Type): Member[] {
       if (t !== undefined && subtypeOf(ce, type, t) === true) return true;
     }
     if (protocols.has(protocol)) return false;
-    return (ce._protocolRegistry[protocol]?.conformances ?? []).some(
+    const record = lookupRecord(ce._protocolRegistry, protocol, ce);
+    return (record === undefined ? [] : protocolEdges(record, ce)).some(
       (edge) =>
         edge.where === undefined && subtypeOf(ce, type, edge.target) === true
     );
@@ -4878,7 +4881,7 @@ function membersOf(context: Context, type: Type): Member[] {
     visited.add(protocol);
     const declared = protocols.get(protocol);
     const record =
-      declared === undefined ? ce._protocolRegistry[protocol] : undefined;
+      declared === undefined ? lookupRecord(ce._protocolRegistry, protocol, ce) : undefined;
     for (const [name, requirement] of declared?.members ??
       Object.entries(record?.members ?? {}))
       require(protocol, name, requirement);

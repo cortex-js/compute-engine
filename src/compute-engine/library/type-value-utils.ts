@@ -1,9 +1,19 @@
 import type { IComputeEngine, Expression } from '../global-types.js';
-import type { Type, TypeResolver } from '../../common/type/types.js';
+import { lookupRecord } from '../scoped-registry.js';
+import type {
+  Type,
+  TypeReference,
+  TypeResolver,
+} from '../../common/type/types.js';
 import { parseType } from '../../common/type/parse.js';
 import { reduceType } from '../../common/type/reduce.js';
 import { typeToString } from '../../common/type/serialize.js';
-import { isPolymorphicType } from '../../common/type/instantiate.js';
+import {
+  isPolymorphicType,
+  PRIVATE_TYPE_NAME_PREFIX,
+  withPrivateNames,
+} from '../../common/type/instantiate.js';
+import { declarationOf } from '../../common/type/reference.js';
 import {
   isFunction,
   isString,
@@ -35,12 +45,20 @@ import {
  * unresolved reference node) surfaces the rejection through the parser's
  * ordinary error path, with this message.
  */
-function noForwardResolver(resolver: TypeResolver): TypeResolver {
+function noForwardResolver(
+  resolver: TypeResolver,
+  spellings: Map<TypeReference, string>
+): TypeResolver {
   return {
     get names() {
       return resolver.names;
     },
-    resolve: (name) => resolver.resolve(name),
+    resolve: (name) => {
+      const r = resolver.resolve(name);
+      if (r !== undefined && name.startsWith(PRIVATE_TYPE_NAME_PREFIX))
+        spellings.set(declarationOf(r), name);
+      return r;
+    },
     forward: () => {
       throw new Error(
         'A forward reference ("type X") is not allowed in a type value'
@@ -49,6 +67,7 @@ function noForwardResolver(resolver: TypeResolver): TypeResolver {
     conformsTo: resolver.conformsTo
       ? (t, p) => resolver.conformsTo!(t, p)
       : undefined,
+    protocolKey: resolver.protocolKey,
   };
 }
 
@@ -57,15 +76,30 @@ function noForwardResolver(resolver: TypeResolver): TypeResolver {
  * value construction. Returns the reduced `Type` and its canonical text, or
  * the parse/validation failure as a message for an `invalid-value` error.
  * Settling is idempotent: settling a canonical text yields that same text.
+ *
+ * A private spelling of a record ({@link PRIVATE_TYPE_NAME_PREFIX}) stays in
+ * the canonical text: the text is read again through the table of names
+ * that maps it to its record.
  */
 export function settleTypeText(
   ce: IComputeEngine,
   text: string
 ): { canonicalText: string; type: Type } | { error: string } {
   try {
-    const parsed = parseType(text, noForwardResolver(ce._typeResolver));
+    const spellings = new Map<TypeReference, string>();
+    const parsed = parseType(
+      text,
+      noForwardResolver(ce._typeResolver, spellings)
+    );
     const reduced = reduceType(parsed);
-    return { canonicalText: typeToString(reduced), type: reduced };
+    return {
+      canonicalText: typeToString(
+        spellings.size === 0
+          ? reduced
+          : withPrivateNames(reduced, spellings, false)
+      ),
+      type: reduced,
+    };
   } catch (e) {
     const err = e as { rawMessage?: string };
     return {
@@ -175,7 +209,7 @@ export function isValueForm(ce: IComputeEngine, x: Expression): boolean {
   // application whose head happens to collide with the name would be read as
   // an exact nominal value and answer a wrong definitive `False`, where R9
   // requires it to stay symbolic.
-  const rec = ce._typeRegistry[h];
+  const rec = lookupRecord(ce._typeRegistry, h, ce);
   if (rec !== undefined && rec.def !== undefined && rec.alias !== true)
     return true;
   return false;

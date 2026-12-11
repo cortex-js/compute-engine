@@ -1729,8 +1729,9 @@ export type ProtocolFunctionMember = {
 /**
  * The FUNCTION member names of the `protocol` statements at the top level of
  * `ast`, each mapped to the `protocol` statements that declare it. A
- * `protocol` statement is valid only at the top level (protocols are
- * engine-global), so a nested one installs nothing and is not read.
+ * `protocol` statement is valid only at the top level (a protocol belongs to
+ * the scope of the program), so a nested one installs nothing and is not
+ * read.
  *
  * The library-name resolution pass (`resolveLibraryNames()`) reads this map
  * over the whole program before any statement is evaluated, so it cannot know

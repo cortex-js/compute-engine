@@ -79,12 +79,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The protocol member \`${args[0]}\` needs a keyword. Did you mean \`readonly ${args[0]}\` or \`readwrite ${args[0]}\`?`;
     case 'protocol-member-signature-expected':
       return `Expected a member of the protocol \`${args[0]}\`: \`function name(self: Self, …) -> type\`, \`readonly name: type\` or \`readwrite name: type\``;
-    case 'protocol-extends-member-conflict':
-      return `The protocol \`${args[0]}\` and the protocols that it extends declare one member name twice: ${args[1]}`;
     case 'protocol-implementation-pending':
-      return args[2]
-        ? `\`${args[0]}\` does not implement the protocol \`${args[1]}\`: ${args[2]}`
-        : `\`${args[0]}\` does not implement the protocol \`${args[1]}\` yet. Write its functions in a block: \`type ${args[0]} is ${args[1]} { … }\``;
+      return `\`${args[0]}\` does not implement the protocol \`${args[1]}\` yet. Write its functions in a block: \`type ${args[0]} is ${args[1]} { … }\``;
     case 'protocol-property-not-callable':
       return `\`${args[0]}\` is a property of the protocol \`${args[1]}\`, not a function. Read it with a dot: \`x.${args[0]}\``;
     case 'protocol-in-type-position':

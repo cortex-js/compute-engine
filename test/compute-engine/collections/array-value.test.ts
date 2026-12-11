@@ -160,10 +160,11 @@ describe('THE VALUES OF THE CONSTRUCTION', () => {
 });
 
 describe('ALIASES AND DECLARED TYPES', () => {
-  test('a new declaration of an alias does not change an existing array', () => {
+  test('an alias shadowed in an inner scope does not change an existing array', () => {
     executeEpsil(ce, 'type alias Byte = integer<0..255>');
     const a = array('Byte', [1]);
     expect(a.cells).toBeInstanceOf(Uint8Array);
+    ce.pushScope();
     executeEpsil(ce, 'type alias Byte = integer<0..65535>');
     expect(ce.number(300).type.matches(ce.type('Byte'))).toBe(true);
     expect(errorCode(a._store(1, ce.number(300)))).toBe('incompatible-type');
@@ -171,8 +172,11 @@ describe('ALIASES AND DECLARED TYPES', () => {
     expect(a._read(1).re).toBe(1);
     expect(a.cellType.toString()).toBe('integer<0..255>');
     expect(a.type.toString()).toBe('array<integer<0..255>>');
-    // A new array reads the new declaration.
+    // A new array in the inner scope reads the inner declaration.
     expect(array('Byte', [300]).cells).toBeInstanceOf(Uint16Array);
+    ce.popScope();
+    expect(ce.number(300).type.matches(ce.type('Byte'))).toBe(false);
+    expect(array('Byte', [1]).cells).toBeInstanceOf(Uint8Array);
   });
 
   test('a nominal scalar cell type has expression cells', () => {

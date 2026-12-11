@@ -6,12 +6,11 @@
  * per batch: the static pre-pass canonicalizes it (and rolls its registrations
  * back), then the evaluation loop canonicalizes it and evaluates it —
  * `ce.box(stmt).evaluate()`, statement by statement, so those last two run
- * back-to-back with nothing in between. Every one of those registrations used
- * to take the full REPLACE path: re-parsing the body, re-opening the record in
- * place, and sweeping every conformance edge in the engine
- * (`resettleTypeConformances`, ~75 µs per authored edge, ×(N+1) for a sum
- * type) to rebuild — from the same source text against an unchanged registry —
- * exactly the state the record already held.
+ * back-to-back with nothing in between. A name is declared once per scope
+ * (rule R2), so without a check every registration after the first would be
+ * refused as a second declaration, although it rebuilds — from the same
+ * source text against an unchanged registry — exactly the state the record
+ * already holds.
  *
  * The registries now recognize that case from the declaration-origin stamp
  * (batch + statement identity, with the source range as the cross-boxing
@@ -19,12 +18,14 @@
  * safe, and this file pins both:
  *
  * - The no-op fires ONLY for the same statement of the same batch. A second
- *   statement of the same batch is still a redefinition ERROR, and a later
- *   batch still REPLACES (the notebook pattern).
- * - The UNSTAMPED routes — the raw MathJSON box route and the host
- *   `ce.declareType()` API — never match the predicate, so they keep their
- *   replace/idempotent semantics. That is a hard product constraint: the Tycho
- *   consumer re-asserts its declarations over the box route on a timer.
+ *   statement of the same batch is still a redefinition ERROR, and so is a
+ *   later batch in the same scope (a name is declared once per scope); a
+ *   later batch in a scope of its own declares a new record that shadows the
+ *   outer one (the notebook pattern).
+ * - A registration of another unit — a later program, a host
+ *   `ce.declareType()` call (a unit of its own), an unstamped internal
+ *   registration — never matches the predicate, so it is refused in the same
+ *   scope rather than skipped.
  *
  * The witness for "the no-op fired" at the unit level is OBJECT IDENTITY of
  * the registry record's `def`: the replace path re-parses the body into a
@@ -45,6 +46,7 @@ import {
 } from '../../../src/compute-engine/engine-declarations';
 import { declareProtocolImpl } from '../../../src/compute-engine/engine-protocols';
 import { isObject } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { protocolEdges } from '../../../src/compute-engine/conformance-store';
 
 let ce: ComputeEngine;
 
@@ -121,8 +123,9 @@ describe('isSameStatementReRegistration', () => {
   });
 
   test('a different BATCH is never a re-registration', () => {
-    // The notebook pattern: re-running a cell must REPLACE, sweeps included.
-    // Even the identical anchor object (a host re-using one) is a new unit.
+    // A later program is a new unit: its declaration is refused or shadows,
+    // never skipped. Even the identical anchor object (a host re-using one) is
+    // a new unit.
     const anchor = {};
     expect(
       isSameStatementReRegistration(
@@ -133,10 +136,9 @@ describe('isSameStatementReRegistration', () => {
   });
 
   test('an UNSTAMPED side on either end is never a re-registration', () => {
-    // The box route and the host `ce.declareType()` API leave records
-    // unstamped and pass no origin. Both directions must decline, or those
-    // routes would stop being re-runnable — the Tycho consumer re-asserts its
-    // declarations over the box route on a timer.
+    // An internal registration leaves records unstamped and passes no
+    // origin. Both directions must decline, or it would stop being
+    // re-runnable.
     const stamped = { batch: 1, statementId: {} };
     expect(isSameStatementReRegistration(undefined, stamped)).toBe(false);
     expect(isSameStatementReRegistration(stamped, undefined)).toBe(false);
@@ -186,31 +188,38 @@ describe('declareType skips a same-statement re-registration', () => {
     expect((thrown as RedefinitionError).code).toBe('type-redefinition');
   });
 
-  test('a LATER batch still REPLACES, identical body and all', () => {
-    // The notebook gesture. Re-running a cell has to re-run the registration
-    // for real — the conformance edges of the type are re-settled against the
-    // new record — so the `def` object must change even when the body is
-    // character-for-character the same.
+  test('a LATER batch in the same scope is refused, identical body and all', () => {
+    // The fast path must not absorb another unit's declaration: a later batch
+    // that declares the name again in the same scope is a redefinition, even
+    // when the body is character-for-character the same, and the record is
+    // left as it was.
     declare('U', 'object{a: integer}', { batch: 1, statementId: {} });
-    const d1 = ce._typeRegistry['U']!.def;
+    const record = ce._typeRegistry['U']!;
+    const d1 = record.def;
 
-    declare('U', 'object{a: integer}', { batch: 2, statementId: {} });
-    expect(ce._typeRegistry['U']!.def).not.toBe(d1);
+    let thrown: unknown;
+    try {
+      declare('U', 'object{a: integer}', { batch: 2, statementId: {} });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(RedefinitionError);
+    expect((thrown as RedefinitionError).code).toBe('type-redefinition');
+    expect(ce._typeRegistry['U']).toBe(record);
+    expect(record.def).toBe(d1);
   });
 
-  test('an UNSTAMPED registration still replaces, and clears the stamp', () => {
-    // The box route and the host API. They carry no origin, so the predicate
-    // declines and the full replace path runs — the product constraint that a
-    // consumer may re-assert a declaration at any time and get a real
-    // re-registration. The record is left unstamped too, so a LATER statement
-    // of any batch is free to replace it rather than colliding with a stale
-    // stamp from whichever batch happened to declare it first.
-    declare('U', 'object{a: integer}', { batch: 1, statementId: {} });
+  test('an UNSTAMPED registration in the same scope is refused', () => {
+    // An internal registration carries no origin, so the predicate declines;
+    // the name is already declared in this scope, so it throws and leaves
+    // the record and its stamp as they were.
+    const origin = { batch: 1, statementId: {} };
+    declare('U', 'object{a: integer}', origin);
     const d1 = ce._typeRegistry['U']!.def;
 
-    declare('U', 'object{a: integer}');
-    expect(ce._typeRegistry['U']!.def).not.toBe(d1);
-    expect(ce._typeRegistry['U']!._declOrigin).toBeUndefined();
+    expect(() => declare('U', 'object{a: integer}')).toThrow(/already defined/);
+    expect(ce._typeRegistry['U']!.def).toBe(d1);
+    expect(ce._typeRegistry['U']!._declOrigin?.batch).toBe(1);
   });
 });
 
@@ -244,11 +253,10 @@ describe('declareSumType skips a same-statement re-registration', () => {
     expect(ce._typeRegistry['s']!._sumVariants).toBe(variantList);
   });
 
-  test('a LATER batch still REPLACES the whole variant set', () => {
-    // The notebook gesture for sums: a later batch must re-declare for real,
-    // so the variant LIST is rebuilt. (The union `def` is not a witness: the
-    // body `va | vb` names the same two records, which a replacement updates
-    // in place, so `parseType` returns its memoized union both times.)
+  test('a LATER batch in the same scope is refused, variant set untouched', () => {
+    // The fast path must not absorb a later batch: the sum is declared again
+    // in the same scope, so the statement is a redefinition and the variant
+    // LIST is the one the first batch built.
     declareSumType(ce, 's', variants, {
       fromStatement: true,
       origin: { batch: 1, statementId: {} },
@@ -256,11 +264,18 @@ describe('declareSumType skips a same-statement re-registration', () => {
     const variantList = ce._typeRegistry['s']!._sumVariants;
     expect(variantList).toBeDefined();
 
-    declareSumType(ce, 's', variants, {
-      fromStatement: true,
-      origin: { batch: 2, statementId: {} },
-    });
-    expect(ce._typeRegistry['s']!._sumVariants).not.toBe(variantList);
+    let thrown: unknown;
+    try {
+      declareSumType(ce, 's', variants, {
+        fromStatement: true,
+        origin: { batch: 2, statementId: {} },
+      });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(RedefinitionError);
+    expect((thrown as RedefinitionError).code).toBe('type-redefinition');
+    expect(ce._typeRegistry['s']!._sumVariants).toBe(variantList);
   });
 });
 
@@ -282,20 +297,27 @@ describe('declareProtocolImpl skips a same-statement re-registration', () => {
     expect(ce._protocolRegistry['Pr']!.members).toBe(m1);
   });
 
-  test('a LATER batch still REPLACES the requirement set', () => {
-    // A notebook re-run with an edited `protocol` statement must revalidate
-    // for real, so the validated-members object is rebuilt.
+  test('a LATER batch in the same scope is refused, requirement set untouched', () => {
+    // A later batch that declares the protocol again in the same scope is a
+    // redefinition, not a skip, and the validated-members object stays.
     declareProtocolImpl(ce, 'Pr', members, {
       fromStatement: true,
       origin: { batch: 1, statementId: {} },
     });
     const m1 = ce._protocolRegistry['Pr']!.members;
 
-    declareProtocolImpl(ce, 'Pr', members, {
-      fromStatement: true,
-      origin: { batch: 2, statementId: {} },
-    });
-    expect(ce._protocolRegistry['Pr']!.members).not.toBe(m1);
+    let thrown: unknown;
+    try {
+      declareProtocolImpl(ce, 'Pr', members, {
+        fromStatement: true,
+        origin: { batch: 2, statementId: {} },
+      });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(RedefinitionError);
+    expect((thrown as RedefinitionError).code).toBe('protocol-redefinition');
+    expect(ce._protocolRegistry['Pr']!.members).toBe(m1);
   });
 });
 
@@ -315,15 +337,20 @@ describe('the Epsil route still declares, redeclares and refuses', () => {
     expect(result(`let p = pt(x: 1, y: 2)\np.x`)).toBe('1');
   });
 
-  test('a NOTEBOOK re-run in a later batch replaces the layout', () => {
-    // Cross-batch replacement is what the fast path must not swallow: the
-    // second cell's stamp carries a different batch, so it takes the full
-    // replace path and the new field becomes constructible.
+  test('a NOTEBOOK re-run in a scope of its own shadows the layout', () => {
+    // A later batch is what the fast path must not swallow: the second cell
+    // runs in a scope of its own, so it declares a new record there and the
+    // new field becomes constructible in that scope.
     expect(diagnosticCodes(`type t = object{a: integer}`)).toEqual([]);
+    ce.pushScope();
     expect(diagnosticCodes(`type t = object{a: integer, b: integer}`)).toEqual(
       []
     );
     expect(result(`let q = t(a: 1, b: 2)\nq.b`)).toBe('2');
+    ce.popScope();
+    // The outer layout is visible again.
+    expect(result(`t(a: 1, b: 2)`)).toContain('argument-name-unknown');
+    expect(result(`let r = t(a: 1)\nr.a`)).toBe('1');
   });
 
   test('TWO `type` statements in ONE program are a `type-redefinition`', () => {
@@ -363,17 +390,19 @@ match c {
     ).toBe('2.5');
   });
 
-  test('a sum type re-run with an ADDED variant replaces across batches', () => {
+  test('a sum type re-run with an ADDED variant in a scope of its own', () => {
     // The sum-level notebook gesture. The added variant only exists if the
-    // later batch took the replace path through all N+1 registrations.
+    // later batch ran all N+1 registrations in its scope.
     expect(
       diagnosticCodes(`type shape = circle(r: number) | square(s: number)`)
     ).toEqual([]);
+    ce.pushScope();
     expect(
-      diagnosticCodes(
+      result(
         `type shape = circle(r: number) | square(s: number) | tri(t: number)`
       )
-    ).toEqual([]);
+    ).toBe('"Nothing"');
+    expect(ce.type('tri').matches('shape')).toBe(true);
     expect(
       result(`let d = tri(3)
 match d {
@@ -382,19 +411,25 @@ match d {
   tri(t) => t
 }`)
     ).toBe('3');
+    ce.popScope();
+    expect(ce._typeResolver.resolve('tri')).toBeUndefined();
   });
 
   test('a conformance BLOCK declared and called in one program, then re-run', () => {
     // The conformance fast path keys on the {batch, block} stamp, so the
     // in-program call exercises the skip (the canonical and evaluate passes of
-    // one `type T is P { … }` statement pass the same block operand) and the
-    // re-run exercises the cross-batch replace behind it.
+    // one `type T is P { … }` statement pass the same block operand). The
+    // re-run in the same scope is refused, and the first declarations still
+    // serve the call.
     const program = `protocol P { function m(self: Self) -> integer }
 type T = object{a: integer} is P { function m(self: Self) -> integer { self.a } }
 let t = T(a: 7)
 P.m(t)`;
     expect(result(program)).toBe('7');
-    expect(result(program)).toBe('7');
+    const rerun = executeEpsil(ce, program);
+    const codes = rerun.diagnostics.map((d) => codeOf(d.message));
+    expect(codes).toContain('protocol-redefinition');
+    expect(String(rerun.value)).toBe('7');
   });
 
   test('TWO implementation blocks for one pair in ONE program are refused', () => {
@@ -411,22 +446,26 @@ type T is P { function m(self: Self) -> integer { self.a + 1 } }`)
 });
 
 //
-// ── C (box route) ────────────────────────────────────────────────────────────
+// ── C (MathJSON programs) ────────────────────────────────────────────────────
 //
 
-describe('the box route stays idempotent', () => {
-  test('`DeclareType` twice on one engine declares a working type', () => {
-    // The hard product constraint. Box-route registrations are UNSTAMPED, so
-    // the fast path never applies to them and the second `DeclareType` takes
-    // the full replace path — no throw, no error value, and the type is still
-    // constructible afterwards.
+describe('a MathJSON program run twice in one scope', () => {
+  test('the second `DeclareType` is refused and the type still works', () => {
+    // Each program is a unit of its own, so the fast path never applies
+    // across them: the second `DeclareType` declares the name again in the
+    // same scope, which is a `type-redefinition` error value — no throw — and
+    // the first record, stamp included, stays constructible.
     const declare = () =>
       ce
-        .box(['DeclareType', { str: 'bx' }, { str: 'object{a: integer}' }])
+        .box([
+          'Program',
+          ['DeclareType', { str: 'bx' }, { str: 'object{a: integer}' }],
+        ])
         .evaluate();
     expect(String(declare())).not.toContain('Error');
-    expect(String(declare())).not.toContain('Error');
-    expect(ce._typeRegistry['bx']!._declOrigin).toBeUndefined();
+    const first = ce._typeRegistry['bx']!._declOrigin!.batch;
+    expect(String(declare())).toContain('type-redefinition');
+    expect(ce._typeRegistry['bx']!._declOrigin!.batch).toBe(first);
 
     const instance = ce
       .box(['bx', ['NamedArgument', { str: 'a' }, 5]])
@@ -451,24 +490,22 @@ describe('the conformance no-op leaves the edge INSTALLED', () => {
       `protocol P { function m(self: Self) -> integer }
 type T = object{a: integer} is P { function m(self: Self) -> integer { self.a } }`
     );
-    const edge = ce._protocolRegistry['P']!.conformances[0]!;
+    const edge = protocolEdges(ce._protocolRegistry['P']!)[0]!;
     expect(edge.pending).toBe(false);
     expect(Object.keys(edge.impl ?? {})).toEqual(['m']);
   });
 });
 
 describe('declareConformance skips a same-block statement-route re-registration', () => {
-  test('the evaluate pass keeps the installed `impl`; a re-entrant re-evaluation replaces it', () => {
+  test('the evaluate pass keeps the installed `impl`; an evaluation outside the program is refused', () => {
     // The conformance no-op's witness, driven through the real handlers. The
     // full path grounds the block into a FRESH implementation map and assigns
     // it (`existing.impl = impl`), so an unchanged `impl` reference across the
-    // evaluate pass can only mean the registration returned early. The third
-    // registration is the CONTROL for the statement-route gate: the same
-    // boxed statement re-evaluated with the route marker DOWN — a re-entrant
-    // box-route call arriving under the same ambient batch with the same
-    // block object — must take the full replacement path, so `impl` is
-    // rebuilt. A regression in either direction (the no-op not firing, or the
-    // gate widening to ambient-batch-only) fails one of the two assertions.
+    // evaluate pass can only mean the registration returned early. The same
+    // canonical statement evaluated alone while the batch is live is still
+    // the statement of the program: a no-op too. The CONTROL is the statement
+    // evaluated after the batch ended: it is not a statement of a running
+    // program, so it is refused and leaves `impl` as it is.
     executeEpsil(
       ce,
       `protocol P { function m(self: Self) -> integer }
@@ -479,24 +516,28 @@ type T = object{a: integer}`
     expect(operator(ast!)).toBe('Program');
     const stmtJson = operands(ast!)[0];
 
-    // Simulate the statement route: a live batch and the declaration-route
-    // marker, exactly what `execute-epsil.ts` raises around the statement.
+    // A live batch, as `execute-epsil.ts` sets it around the program.
     ce._epsilBatchId = 500;
-    ce._epsilDeclarationRoute = true;
-    const stmt = ce.box(stmtJson as Parameters<typeof ce.box>[0]);
-    const edge = () => ce._protocolRegistry['P']!.conformances[0]!;
+    const program = ce.box(['Program', stmtJson] as Parameters<
+      typeof ce.box
+    >[0]);
+    const edge = () => protocolEdges(ce._protocolRegistry['P']!)[0]!;
     const m1 = edge().impl;
     expect(m1).toBeDefined();
     expect(edge().pending).toBe(false);
 
-    stmt.evaluate(); // The statement route's own re-registration: a no-op.
+    program.evaluate(); // The statement's own re-registration: a no-op.
     expect(edge().impl).toBe(m1);
 
-    ce._epsilDeclarationRoute = false;
-    stmt.evaluate(); // Re-entrant box-route re-evaluation: full replacement.
-    expect(edge().impl).not.toBe(m1);
-    expect(edge().pending).toBe(false);
+    // The statement evaluated alone while the batch is live: a no-op.
+    program.ops![0].evaluate();
+    expect(edge().impl).toBe(m1);
 
+    // The statement evaluated after the batch ended: refused.
     ce._epsilBatchId = undefined;
+    const refused = program.ops![0].evaluate();
+    expect(refused.toString()).toContain('declaration-outside-program');
+    expect(edge().impl).toBe(m1);
+    expect(edge().pending).toBe(false);
   });
 });

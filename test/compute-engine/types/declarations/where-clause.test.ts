@@ -17,10 +17,9 @@ describe('WHERE CLAUSE — the `is` protocol slot', () => {
     protocols: string[]
   ): void {
     ce.box([
-      'DeclareConformance',
-      { str: target },
-      ['List', ...protocols],
-    ] as any).evaluate();
+      'Program',
+      ['DeclareConformance', { str: target }, ['List', ...protocols]] as any,
+    ]).evaluate();
   }
 
   /** An engine with `Hashable` and `Comparable` declared, `string` conforming

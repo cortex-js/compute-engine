@@ -46,10 +46,9 @@ function errorCode(s: string): string | undefined {
 /** `type <target> is P₁ & P₂ …`, box route. */
 function conform(ce: ComputeEngine, target: string, protocols: string[]): void {
   ce.box([
-    'DeclareConformance',
-    { str: target },
-    ['List', ...protocols],
-  ] as any).evaluate();
+    'Program',
+    ['DeclareConformance', { str: target }, ['List', ...protocols]] as any,
+  ]).evaluate();
 }
 
 describe('P19: the `is` slot declares', () => {

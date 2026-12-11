@@ -104,7 +104,11 @@ import {
   holdsIndexReadTuple,
   isIndexReadTuple,
 } from './boxed-expression/index-read-tuple.js';
-import { optionalParameterTarget } from './boxed-expression/function-literal.js';
+import {
+  optionalParameterTarget,
+  parseTypeOperand,
+  resolvedTypeOperand,
+} from './boxed-expression/function-literal.js';
 import {
   callbackParameterNames,
   readsOtherBindings,
@@ -5683,7 +5687,7 @@ export function lazyBroadcastMap(
         // of the source at this call), so it is marked as inferred and left
         // out of the serialized form, exactly as a callback annotation the
         // element-type inference writes (`annotateFunctionLiteralParams`).
-        const typeOperand = ce.string(typeToString(t));
+        const typeOperand = resolvedTypeOperand(ce, typeToString(t), t);
         markInferredTypeOperand(typeOperand);
         params.push(ce._fn('Typed', [p, typeOperand], { canonical: false }));
       }
@@ -6254,11 +6258,11 @@ export function withApproximatedInferredParams(
     const t =
       keepTypes && isString(p.op2)
         ? numericApproximationParamType(
-            parseType(p.op2.string, ce._typeResolver)
+            parseTypeOperand(p.op2) ?? parseType(p.op2.string, ce._typeResolver)
           )
         : undefined;
     if (t === undefined) return p.op1;
-    const typeOperand = ce.string(typeToString(t));
+    const typeOperand = resolvedTypeOperand(ce, typeToString(t), t);
     markInferredTypeOperand(typeOperand);
     return ce._fn('Typed', [p.op1, typeOperand], { canonical: false });
   };

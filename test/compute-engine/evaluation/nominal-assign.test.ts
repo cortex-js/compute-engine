@@ -199,10 +199,8 @@ describe('STRUCTURAL alias declared type accepts a matching value', () => {
   test('an alias declared through the `DeclareType` operator', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareType',
-      'pair',
-      { str: 'tuple<integer, integer>' },
-      ALIAS,
+      'Program',
+      ['DeclareType', 'pair', { str: 'tuple<integer, integer>' }, ALIAS],
     ]).evaluate();
     ce.declare('z', 'pair');
     ce.assign('z', ce.box(['Tuple', 7, 8]));

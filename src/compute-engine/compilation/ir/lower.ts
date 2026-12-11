@@ -39,6 +39,7 @@
  * call.
  */
 
+import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import type { Type } from '../../../common/type/types.js';
 import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
@@ -3117,7 +3118,7 @@ function lowerOnce(
         if (!javascript)
           decline(
             e,
-            `a value of the type \`${d.nominal}\`, a record: records compile on javascript only`
+            `a value of the type \`${keyName(d.nominal)}\`, a record: records compile on javascript only`
           );
         return records.payload(e, d);
       }
@@ -7359,7 +7360,7 @@ function lowerOnce(
     )
       decline(
         node,
-        `\`${node.operator}\` of a value of a nominal type that is a tuple cell (\`array<${t.nominal ?? operand.type.toString()}>\`): the read of such a cell out of range is a tuple of NaN, which compiled code does not test`
+        `\`${node.operator}\` of a value of a nominal type that is a tuple cell (\`array<${t.nominal === undefined ? operand.type.toString() : keyName(t.nominal)}>\`): the read of such a cell out of range is a tuple of NaN, which compiled code does not test`
       );
     const nan = (x: V) => apply(node, ofOp('isnan'), [x]);
     // The NaN of `MaxBy` and `MinBy` stands for a form that the interpreter

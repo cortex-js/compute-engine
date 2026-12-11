@@ -312,10 +312,10 @@ s.px = replaceAt(s.px, 2, 9)
 s.px`)
     ).toBe('[1,9,3]');
     expect(
-      show(`type S = object{px: array<integer>}
-let s = S(px: arrayFrom([1, 2, 3], "integer"))
-s.px[2] = 9
-listFrom(s.px)`)
+      show(`type T = object{px: array<integer>}
+let t = T(px: arrayFrom([1, 2, 3], "integer"))
+t.px[2] = 9
+listFrom(t.px)`)
     ).toBe('[1,9,3]');
   });
 

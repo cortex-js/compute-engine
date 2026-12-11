@@ -361,27 +361,28 @@ describe('REDEFINITION — runtime tier', () => {
   test('REJECT BEFORE MUTATE — the first declaration survives intact', () => {
     const ce = new ComputeEngine();
     // Unit 1 establishes the record; everything that mentions `M` captures
-    // THIS object (records are replaced in place).
+    // THIS object.
     executeEpsil(ce, 'type M = tuple<a: integer>');
     const record = ce._typeRegistry['M'];
     expect(typeToString(record.def!)).toBe('tuple<a: integer>');
 
-    // Unit 2 re-declares it (legal, across units) and then declares it a
-    // SECOND time within itself (illegal). The duplicate is refused before the
-    // replacement path re-opens the record — had the check run later, the
-    // captured record would be left with no definition at all.
+    // Unit 2, in a scope of its own, declares the name (a record that
+    // shadows the outer one) and then declares it a SECOND time within
+    // itself (illegal). The duplicate is refused, and the outer record is
+    // untouched.
+    ce.pushScope();
     const { diagnostics } = executeEpsil(
       ce,
       'type M = tuple<a: integer>\ntype M = tuple<b: string>\n1'
     );
     expect(codes(diagnostics)).toContain('type-redefinition');
-
-    expect(ce._typeRegistry['M']).toBe(record);
-    expect(typeToString(record.def!)).toBe('tuple<a: integer>');
-    // …and the capture still resolves the original definition.
     expect(typeToString(ce._typeResolver.resolve('M')!.def!)).toBe(
       'tuple<a: integer>'
     );
+    ce.popScope();
+
+    expect(ce._typeResolver.resolve('M')).toBe(record);
+    expect(typeToString(record.def!)).toBe('tuple<a: integer>');
   });
 
   test('STATEMENT IDENTITY — one statement registering three times never flags', () => {
@@ -425,26 +426,20 @@ describe('REDEFINITION — runtime tier', () => {
 
   test('…and degrades gracefully when the first declaration has no source', () => {
     // A hand-built MathJSON operand carries no `sourceOffsets`, so there is no
-    // site to name. Driven with the batch id and the statement-route marker set
-    // by hand — the only way to reach a stamped registration whose anchor came
-    // from no source text (the precedent is `test/compute-engine/
-    // protocols.test.ts`, which sets `_epsilBatchId` the same way).
+    // site to name: a MathJSON program declares the name twice.
     const ce = new ComputeEngine();
-    ce._epsilBatchId = 99;
-    ce._epsilDeclarationRoute = true;
-    try {
-      ce.box(['DeclareType', 'NoRange', "'integer'"]).evaluate();
-      expect(
-        ce._typeRegistry['NoRange']._declOrigin?.firstRange
-      ).toBeUndefined();
-      const value = ce.box(['DeclareType', 'NoRange', "'string'"]).evaluate();
-      expect(value.toString()).toContain('type-redefinition');
-      expect(value.toString()).toContain('already declared earlier');
-      expect(value.toString()).not.toContain('characters');
-    } finally {
-      ce._epsilBatchId = undefined;
-      ce._epsilDeclarationRoute = false;
-    }
+    const value = ce
+      .box([
+        'Program',
+        ['DeclareType', 'NoRange', "'integer'"],
+        ['DeclareType', 'NoRange', "'string'"],
+      ])
+      .evaluate();
+    expect(ce._typeRegistry['NoRange']._declOrigin).toBeDefined();
+    expect(ce._typeRegistry['NoRange']._declOrigin?.firstRange).toBeUndefined();
+    expect(value.toString()).toContain('type-redefinition');
+    expect(value.toString()).toContain('already declared earlier');
+    expect(value.toString()).not.toContain('characters');
   });
 
   test('PROTOCOL reject before mutate — the first declaration survives intact', () => {
@@ -462,6 +457,9 @@ describe('REDEFINITION — runtime tier', () => {
     const record = ce._protocolRegistry['Shown'];
     expect(Object.keys(record.members)).toEqual(['show']);
 
+    // The second unit runs in a scope of its own, where its first
+    // declaration shadows the outer protocol and its second is refused.
+    ce.pushScope();
     const { diagnostics } = executeEpsil(
       ce,
       [
@@ -473,14 +471,10 @@ describe('REDEFINITION — runtime tier', () => {
       ].join('\n')
     );
     expect(codes(diagnostics)).toContain('protocol-redefinition');
+    ce.popScope();
 
     // The record is the SAME object, with its ORIGINAL requirement set…
-    expect(ce._protocolRegistry['Shown']).toBe(record);
     expect(Object.keys(record.members)).toEqual(['show']);
-    // …the capture resolves it unchanged…
-    expect(Object.keys(ce._protocolRegistry['Shown'].members)).toEqual([
-      'show',
-    ]);
     // …and the dispatchers still describe the original protocol: `show` is
     // installed, and the refused declaration's `render` never was.
     expect(ce.lookupDefinition('show')).toBeDefined();
@@ -515,8 +509,11 @@ describe('REDEFINITION — stamp hygiene', () => {
     const source = 'type H = tuple<a: integer>\nprotocol HP {}\n1';
     expect(codes(staticCheck(ce, source))).toEqual([]);
     expect(codes(executeEpsil(ce, source).diagnostics)).toEqual([]);
-    // …and re-running it as a LATER unit is still the replacement gesture.
-    expect(codes(executeEpsil(ce, source).diagnostics)).toEqual([]);
+    // …and re-running it as a LATER unit in the same scope is a
+    // redeclaration (R2), reported when the statement runs.
+    const rerun = JSON.stringify(executeEpsil(ce, source).diagnostics);
+    expect(rerun).toContain('type-redefinition');
+    expect(rerun).toContain('protocol-redefinition');
     expect(typeToString(ce._typeRegistry['H'].def!)).toBe('tuple<a: integer>');
   });
 });
@@ -569,7 +566,7 @@ describe('REDEFINITION — sum sugar (the generated-name rule)', () => {
     expect(ce._typeRegistry['nope']).toBeUndefined();
   });
 
-  test('ACROSS units a sum replaces wholesale, and a dropped variant survives', () => {
+  test('a sum in a scope of its own shadows wholesale; the outer sum is back after pop', () => {
     const ce = new ComputeEngine();
     expect(
       codes(
@@ -577,21 +574,38 @@ describe('REDEFINITION — sum sugar (the generated-name rule)', () => {
           .diagnostics
       )
     ).toEqual([]);
+    ce.pushScope();
     expect(
       codes(
         executeEpsil(ce, 'type res = ok(v: number) | oops(m: string)')
           .diagnostics
       )
     ).toEqual([]);
+    expect(ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)).toEqual(
+      ['ok', 'oops']
+    );
+    ce.popScope();
 
+    expect(ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)).toEqual(
+      ['ok', 'err']
+    );
+    expect(ce._typeResolver.resolve('err')!._sumOf).toBe('res');
+    expect(ce._typeResolver.resolve('oops')).toBeUndefined();
+  });
+
+  test('ACROSS units in one scope a sum is refused: type-redefinition', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'type res = ok(v: number) | err(m: string)');
+    const { value } = executeEpsil(
+      ce,
+      'type res = ok(v: number) | oops(m: string)'
+    );
+    expect(value.toString()).toContain('type-redefinition');
     expect(ce._typeRegistry['res']._sumVariants?.map((v) => v.name)).toEqual([
       'ok',
-      'oops',
+      'err',
     ]);
-    // A dropped variant keeps its shipped behaviour: it stays an ordinary
-    // nominal type, only its MEMBERSHIP ended.
-    expect(ce._typeRegistry['err']).toBeDefined();
-    expect(ce._typeRegistry['err']._sumOf).toBeUndefined();
+    expect(ce._typeRegistry['oops']).toBeUndefined();
   });
 });
 
@@ -605,44 +619,46 @@ describe('REDEFINITION — the route/origin matrix', () => {
     ).toContain('type-redefinition');
   });
 
-  test('statement vs statement, LATER unit: replaces (unchanged)', () => {
+  test('statement vs statement, LATER unit in the same scope: refused (R2)', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type R = tuple<a: integer>');
     expect(
-      codes(executeEpsil(ce, 'type R = tuple<b: string>').diagnostics)
-    ).toEqual([]);
-    expect(typeToString(ce._typeRegistry['R'].def!)).toBe('tuple<b: string>');
+      executeEpsil(ce, 'type R = tuple<b: string>').value.toString()
+    ).toContain('type-redefinition');
+    expect(typeToString(ce._typeRegistry['R'].def!)).toBe('tuple<a: integer>');
 
     executeEpsil(ce, 'protocol RP {}');
     expect(
-      codes(executeEpsil(ce, 'protocol RP { readonly n: number }').diagnostics)
-    ).toEqual([]);
-    expect(Object.keys(ce._protocolRegistry['RP'].members)).toEqual(['n']);
+      executeEpsil(ce, 'protocol RP { readonly n: number }').value.toString()
+    ).toContain('protocol-redefinition');
+    expect(Object.keys(ce._protocolRegistry['RP'].members)).toEqual([]);
   });
 
-  test('BOX-ROUTE statement leaves no stamp, so a later statement replaces it', () => {
+  test('a BOX-ROUTE declaration is refused, so a later statement declares the name', () => {
     const ce = new ComputeEngine();
-    // A box-route `Declare*` is a statement without a compilation unit.
-    ce.box(['DeclareType', 'B', "'integer'"]).evaluate();
-    expect(ce._typeRegistry['B']._declOrigin).toBeUndefined();
+    // Only a program declares: a box-route `Declare*` is an error.
+    const refused = ce.box(['DeclareType', 'B', "'integer'"]).evaluate();
+    expect(refused.toString()).toContain('declaration-outside-program');
+    expect(ce._typeRegistry['B']).toBeUndefined();
     expect(
       codes(executeEpsil(ce, 'type B = tuple<a: integer>').diagnostics)
     ).toEqual([]);
     expect(typeToString(ce._typeRegistry['B'].def!)).toBe('tuple<a: integer>');
   });
 
-  test('a RE-ENTRANT box-route declaration replaces the canonically earlier type without a stamp', () => {
-    // The host's raw `Declare*` calls are not declarations authored by this
-    // Program, even while its batch is live. They remain unstamped and can
-    // replace a type registered earlier by canonical type-first execution.
+  test('a RE-ENTRANT box-route declaration is refused while the batch is live', () => {
+    // The host's raw `Declare*` calls are not statements of this Program,
+    // even while its batch is live: they are refused, and the type the
+    // program declared keeps its definition.
     const ce = new ComputeEngine();
-    let stampSeenInsideHandler: unknown = 'the handler never ran';
+    const seenInsideHandler: string[] = [];
     ce.declare('BoxDeclare', {
       signature: '() -> nothing',
       evaluate: () => {
-        ce.box(['DeclareType', 'BT', "'integer'"]).evaluate();
-        ce.box(['DeclareProtocol', 'BTP']).evaluate();
-        stampSeenInsideHandler = ce._typeRegistry['BT']._declOrigin;
+        seenInsideHandler.push(
+          ce.box(['DeclareType', 'BT', "'integer'"]).evaluate().toString(),
+          ce.box(['DeclareProtocol', 'BTP2']).evaluate().toString()
+        );
         return ce.Nothing;
       },
     });
@@ -650,26 +666,25 @@ describe('REDEFINITION — the route/origin matrix', () => {
       ce,
       'BoxDeclare()\ntype BT = tuple<a: integer>\nprotocol BTP {}\n1'
     );
-    expect(stampSeenInsideHandler).toBeUndefined();
+    expect(seenInsideHandler).toHaveLength(2);
+    for (const refused of seenInsideHandler)
+      expect(refused).toContain('declaration-outside-program');
     expect(ce._protocolRegistry['BTP']).toBeDefined();
-    // Program type/protocol declarations run before ordinary statements.
-    // The host's later box-route declaration replaces that registered type.
+    expect(ce._protocolRegistry['BTP2']).toBeUndefined();
     expect(codes(diagnostics)).toEqual([]);
     expect(value.toString()).toBe('1');
-    expect(typeToString(ce._typeRegistry['BT'].def!)).toBe('integer');
+    expect(typeToString(ce._typeRegistry['BT'].def!)).toBe('tuple<a: integer>');
   });
 
-  test('Epsil statement vs BOX-ROUTE incoming: replaces, and the stamp is cleared', () => {
+  test('Epsil statement vs BOX-ROUTE incoming: refused, the record unchanged', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type E1 = tuple<a: integer>');
-    expect(ce._typeRegistry['E1']._declOrigin).toBeDefined();
-    // A box-route `Declare*` is a statement of no compilation unit, so it is
-    // not a same-unit collision — it replaces, and leaves the record unstamped
-    // (an unstamped record is one no statement of the current unit owns).
+    const stamp = ce._typeRegistry['E1']._declOrigin;
+    expect(stamp).toBeDefined();
     const value = ce.box(['DeclareType', 'E1', "'integer'"]).evaluate();
-    expect(value.toString()).toBe('"Nothing"');
-    expect(typeToString(ce._typeRegistry['E1'].def!)).toBe('integer');
-    expect(ce._typeRegistry['E1']._declOrigin).toBeUndefined();
+    expect(value.toString()).toContain('declaration-outside-program');
+    expect(typeToString(ce._typeRegistry['E1'].def!)).toBe('tuple<a: integer>');
+    expect(ce._typeRegistry['E1']._declOrigin).toBe(stamp);
   });
 
   test('Epsil statement vs HOST API incoming: throws (unchanged)', () => {
@@ -682,30 +697,39 @@ describe('REDEFINITION — the route/origin matrix', () => {
     expect(() => ce.declareProtocol('E2P', {})).toThrow(/already declared/);
   });
 
-  test('BOX-ROUTE vs box-route: replaces, both unstamped', () => {
+  test('MathJSON program vs a later one in the same scope: refused, the first stamp stays', () => {
     const ce = new ComputeEngine();
-    ce.box(['DeclareType', 'BB', "'integer'"]).evaluate();
-    const value = ce.box(['DeclareType', 'BB', "'string'"]).evaluate();
-    expect(value.toString()).toBe('"Nothing"');
-    expect(typeToString(ce._typeRegistry['BB'].def!)).toBe('string');
-    expect(ce._typeRegistry['BB']._declOrigin).toBeUndefined();
+    ce.box(['Program', ['DeclareType', 'BB', "'integer'"]]).evaluate();
+    const first = ce._typeRegistry['BB']._declOrigin!.batch;
+    const value = ce
+      .box(['Program', ['DeclareType', 'BB', "'string'"]])
+      .evaluate();
+    expect(value.toString()).toContain('type-redefinition');
+    expect(typeToString(ce._typeRegistry['BB'].def!)).toBe('integer');
+    expect(ce._typeRegistry['BB']._declOrigin!.batch).toBe(first);
 
-    ce.box(['DeclareProtocol', 'BBP']).evaluate();
-    const protocolValue = ce.box(['DeclareProtocol', 'BBP']).evaluate();
-    expect(protocolValue.toString()).toBe('"Nothing"');
-    expect(ce._protocolRegistry['BBP']._declOrigin).toBeUndefined();
+    ce.box(['Program', ['DeclareProtocol', 'BBP']]).evaluate();
+    const protocolValue = ce
+      .box(['Program', ['DeclareProtocol', 'BBP']])
+      .evaluate();
+    expect(protocolValue.toString()).toContain('protocol-redefinition');
+    expect(ce._protocolRegistry['BBP']._declOrigin).toBeDefined();
   });
 
-  test('HOST declaration vs box-route incoming: error (unchanged, not the new code)', () => {
+  test('HOST declaration vs a MathJSON program: error (unchanged, not the new code)', () => {
     const ce = new ComputeEngine();
     ce.declareType('HB2', 'integer');
-    const value = ce.box(['DeclareType', 'HB2', "'string'"]).evaluate();
+    const value = ce
+      .box(['Program', ['DeclareType', 'HB2', "'string'"]])
+      .evaluate();
     expect(value.toString()).toContain('invalid-type-declaration');
     expect(value.toString()).not.toContain('type-redefinition');
     expect(typeToString(ce._typeRegistry['HB2'].def!)).toBe('integer');
 
     ce.declareProtocol('HB2P', {});
-    const protocolValue = ce.box(['DeclareProtocol', 'HB2P']).evaluate();
+    const protocolValue = ce
+      .box(['Program', ['DeclareProtocol', 'HB2P']])
+      .evaluate();
     expect(protocolValue.toString()).toContain('invalid-protocol-declaration');
     expect(protocolValue.toString()).not.toContain('protocol-redefinition');
   });
@@ -721,27 +745,34 @@ describe('REDEFINITION — the route/origin matrix', () => {
     expect(typeToString(ce._typeRegistry['HostT'].def!)).toBe('integer');
   });
 
-  test('the HOST API throws on redeclaration, and leaves no stamp', () => {
+  test('the HOST API throws on redeclaration; each call is a unit of its own', () => {
     const ce = new ComputeEngine();
     ce.declareType('HostU', 'integer');
+    const stamp = ce._typeRegistry['HostU']._declOrigin;
+    expect(stamp).toBeDefined();
     expect(() => ce.declareType('HostU', 'string')).toThrow(/already defined/);
-    expect(ce._typeRegistry['HostU']._declOrigin).toBeUndefined();
+    expect(ce._typeRegistry['HostU']._declOrigin).toBe(stamp);
 
     ce.declareProtocol('HostP', {});
+    const protocolStamp = ce._protocolRegistry['HostP']._declOrigin;
+    expect(protocolStamp).toBeDefined();
+    expect(protocolStamp!.batch).not.toBe(stamp!.batch);
     expect(() => ce.declareProtocol('HostP', {})).toThrow(/already declared/);
-    expect(ce._protocolRegistry['HostP']._declOrigin).toBeUndefined();
+    expect(ce._protocolRegistry['HostP']._declOrigin).toBe(protocolStamp);
   });
 
-  test('the host API is a ROUTE: re-entrant mid-batch calls still throw, unstamped', () => {
+  test('the host API is a ROUTE: re-entrant mid-batch calls still throw, in a unit of their own', () => {
     // `ce._epsilBatchId` is ambient engine state for the whole `executeEpsil`
     // extent, so "a batch is live" does not mean "the statement route". A host
     // `declareType()` called from an operator's evaluate handler is still the
-    // host API.
+    // host API, with a batch of its own.
     const ce = new ComputeEngine();
     let thrown: unknown;
+    let programBatch: number | undefined;
     ce.declare('HostDeclare', {
       signature: '() -> nothing',
       evaluate: () => {
+        programBatch = ce._epsilBatchId;
         ce.declareType('HB', 'integer');
         try {
           ce.declareType('HB', 'string');
@@ -754,7 +785,8 @@ describe('REDEFINITION — the route/origin matrix', () => {
     executeEpsil(ce, 'HostDeclare()\n1');
     expect(thrown).toBeInstanceOf(Error);
     expect((thrown as Error).message).toMatch(/already defined/);
-    expect(ce._typeRegistry['HB']._declOrigin).toBeUndefined();
+    expect(programBatch).toBeDefined();
+    expect(ce._typeRegistry['HB']._declOrigin!.batch).not.toBe(programBatch);
     expect(typeToString(ce._typeRegistry['HB'].def!)).toBe('integer');
   });
 });
@@ -773,19 +805,21 @@ describe('REDEFINITION — nested runs are separate units', () => {
     return innerDiagnostics;
   }
 
-  test('an inner run is exempt from the outer unit, and the outer continues', () => {
+  test('an inner run is a unit of its own, and the outer continues', () => {
     const ce = new ComputeEngine();
-    withReentry(ce, 'type Inner = tuple<b: string>');
+    const inner = withReentry(ce, 'type Inner = tuple<b: string>\n1');
     const { diagnostics, value } = executeEpsil(
       ce,
       'type Inner = tuple<a: integer>\nReenter()\n7'
     );
-    // The inner declaration is a DIFFERENT program: not a collision, so it
-    // replaces — and the outer program runs to completion.
+    // The inner declaration is a DIFFERENT program in the same scope: a
+    // redeclaration (R2), reported by the inner run; the outer program runs
+    // to completion and keeps its record.
+    expect(JSON.stringify(inner)).toContain('type-redefinition');
     expect(codes(diagnostics)).toEqual([]);
     expect(value.toString()).toBe('7');
     expect(typeToString(ce._typeRegistry['Inner'].def!)).toBe(
-      'tuple<b: string>'
+      'tuple<a: integer>'
     );
   });
 

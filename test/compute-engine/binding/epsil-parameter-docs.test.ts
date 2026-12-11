@@ -292,9 +292,12 @@ type alias Style = dictionary
     expect(checkEpsil(engine, 'type alias Style = dictionary').diagnostics)
       .toEqual([]);
     expect(epsilSignatureHelp(engine, source, offset)?.activeKey).toBe('color');
-    expect(executeEpsil(engine, 'type alias Style = dictionary').diagnostics)
-      .toEqual([]);
-    expect(epsilSignatureHelp(engine, source, offset)?.activeKey).toBeUndefined();
+    // A name is declared once per scope: a later program that declares
+    // `Style` again is refused, and the documentation stays.
+    const redeclared = executeEpsil(engine, 'type alias Style = dictionary');
+    expect(redeclared.diagnostics).toEqual([]);
+    expect(String(redeclared.value)).toContain('type-redefinition');
+    expect(epsilSignatureHelp(engine, source, offset)?.activeKey).toBe('color');
   });
 
   test('parameter tags override type tags only for a whole argument', () => {

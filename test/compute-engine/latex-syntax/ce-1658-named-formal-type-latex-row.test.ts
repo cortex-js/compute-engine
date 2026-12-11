@@ -45,10 +45,11 @@ const latexSyntax = (ce: ComputeEngine): DocumentSyntax => ({
 /** The row errors of one row `g` with the formal type `type` for `q`. */
 function rowErrors(latex: string, type: string) {
   const ce = new ComputeEngine();
-  // The registries are read-only while a Document is live: the engine
-  // declares the alias first.
-  ce.declareType('Pt', 'tuple<real, real>', { alias: true });
-  const environment = createDocumentEnvironment(ce, () => {});
+  // The profile declares the alias: a type of the profile scope is visible to
+  // the rows of the document (a type declared at the root is not).
+  const environment = createDocumentEnvironment(ce, () => {
+    ce.declareType('Pt', 'tuple<real, real>', { alias: true });
+  });
   const imports = environment.createImports(() => {});
   const revision = imports.prepare(
     [{ id: 'g', latex, formalTypes: { q: type } }],

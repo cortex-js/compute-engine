@@ -216,22 +216,25 @@ describe('a protocol hierarchy in Epsil, end to end', () => {
     expect(call).toContain(hint);
   });
 
-  test('a replacement that gives a descendant a member conflict is reported at the end of each batch', () => {
+  test('moving a member into the parent: refused in the same scope, no conflict in a scope of its own', () => {
     run(
       [
         'protocol P {}',
         'protocol Q extends P {\n  function m(self: Self) -> integer\n}',
       ].join('\n')
     );
-    // The edited cell moves `m` into `P`, but does not declare `Q` again.
-    const conflict =
-      'protocol-extends-member-conflict | Q | `m` is declared by `Q` and by `P`, which `Q` extends; a member name can be declared by only one protocol of a closure. Remove `m` from one of the two protocols';
+    // In the same scope, `P` cannot be declared again.
+    expect(run('protocol P {\n  function m(self: Self) -> integer\n}')).toContain(
+      'protocol-redefinition'
+    );
+    expect(messages('1')).toEqual([]);
+    // In a scope of its own, `P` shadows the outer one; `Q` keeps the `P` it
+    // resolved, so no member conflict is reported.
+    ce.pushScope();
     expect(
       messages('protocol P {\n  function m(self: Self) -> integer\n}\n1')
-    ).toEqual([conflict]);
-    // A later batch reports it again, until `Q` is declared again without `m`.
-    expect(messages('1')).toEqual([conflict]);
-    expect(messages('protocol Q extends P {}\n1')).toEqual([]);
+    ).toEqual([]);
     expect(messages('1')).toEqual([]);
+    ce.popScope();
   });
 });

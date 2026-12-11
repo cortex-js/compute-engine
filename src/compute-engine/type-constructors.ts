@@ -11,7 +11,11 @@ import type {
 import { hasRecordField, requiredFieldKeys } from '../common/type/types.js';
 import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
 import { groundSkeleton } from '../common/type/instantiate.js';
-import { applyTypeReference, declarationOf } from '../common/type/reference.js';
+import {
+  applyTypeReference,
+  declarationOf,
+  referenceKey,
+} from '../common/type/reference.js';
 import { subtypingVarianceOf } from '../common/type/variance.js';
 import { assertObjectTypeNotInline } from '../common/type/parse.js';
 
@@ -605,7 +609,10 @@ function admitsApplication(t: Type, target: Type): boolean {
   if (!targetArgs.some((_, i) => subtypingVarianceOf(target, i) === 'inout'))
     return false;
   if (typeof t !== 'object' || t.kind !== 'reference') return false;
-  if (t.name !== target.name || t.args?.length !== targetArgs.length)
+  if (
+    referenceKey(t) !== referenceKey(target) ||
+    t.args?.length !== targetArgs.length
+  )
     return false;
   return declarationOf(t) === declarationOf(target);
 }

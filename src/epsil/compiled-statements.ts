@@ -1080,8 +1080,11 @@ export class CompiledStatementRunner implements EpsilStatementRunner {
         let initial = argOf.get(name)?.name;
         if (initial === undefined && binding?.value !== undefined) {
           initial = this.freshName(`${name}_in`);
+          // The type itself, not its text: the text, read in this scope,
+          // can name another record of the same name (a type that an inner
+          // scope declared again).
           ce.declare(initial, {
-            type: binding.type.toString(),
+            type: binding.type.type,
             value: binding.value,
           });
         }

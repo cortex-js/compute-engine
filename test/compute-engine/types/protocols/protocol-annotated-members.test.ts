@@ -31,6 +31,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { inferFunctionLiteralEffects } from '../../../../src/compute-engine/boxed-expression/effects-inference';
 import type { Expression } from '../../../../src/compute-engine/types-expression';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 /** Run an Epsil program on a fresh engine (or `ce`), returning the engine, the
  * final value as a string, and the diagnostic messages flattened to strings. */
@@ -303,7 +304,9 @@ type Q = object{n: integer} is Aged {
         >;
       }
     )._protocolRegistry;
-    const setter = registry['Aged']!.conformances[0]!.impl!['__set__age']!;
+    const setter = protocolEdges(registry['Aged'] as never)[0]!.impl![
+      '__set__age'
+    ]! as Expression;
     expect(inferFunctionLiteralEffects(ce as never, setter).effects).toEqual([
       'state',
     ]);
@@ -312,52 +315,58 @@ type Q = object{n: integer} is Aged {
   });
 });
 
-describe('the box route: `DeclareConformance` with an annotated literal', () => {
+describe('the MathJSON route: `DeclareConformance` with an annotated literal', () => {
   /** An engine with the `Box` object type and the `Sized` protocol declared
-   * through the raw-MathJSON box route. */
+   * by raw-MathJSON programs. */
   function boxEngine(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareType',
-      { str: 'Box' },
-      { str: 'object{n: integer}' },
-    ] as never).evaluate();
+      'Program',
+      ['DeclareType', { str: 'Box' }, { str: 'object{n: integer}' }] as never,
+    ]).evaluate();
     ce.box([
-      'DeclareProtocol',
-      { str: 'Sized' },
+      'Program',
+      [
+        'DeclareProtocol',
+        { str: 'Sized' },
+        [
+          'Dictionary',
+          [
+            'KeyValuePair',
+            { str: 'size' },
+            ['Pair', { str: 'function' }, { str: '(self: Self) -> number' }],
+          ],
+        ],
+      ] as never,
+    ]).evaluate();
+    return ce;
+  }
+
+  /** A program of one `["DeclareConformance", …]` for `Box is Sized`, whose
+   * `size` member carries `marker` as its body-slot signature and `body` as
+   * its body. */
+  const conformance = (marker: string, body: unknown): unknown => [
+    'Program',
+    [
+      'DeclareConformance',
+      { str: 'Box' },
+      ['List', 'Sized'],
       [
         'Dictionary',
         [
           'KeyValuePair',
           { str: 'size' },
-          ['Pair', { str: 'function' }, { str: '(self: Self) -> number' }],
-        ],
-      ],
-    ] as never).evaluate();
-    return ce;
-  }
-
-  /** `["DeclareConformance", …]` for `Box is Sized`, whose `size` member
-   * carries `marker` as its body-slot signature and `body` as its body. */
-  const conformance = (marker: string, body: unknown): unknown => [
-    'DeclareConformance',
-    { str: 'Box' },
-    ['List', 'Sized'],
-    [
-      'Dictionary',
-      [
-        'KeyValuePair',
-        { str: 'size' },
-        [
-          'Function',
-          ['Typed', ['Block', body], { str: marker }],
-          ['Typed', 'self', { str: 'Self' }],
+          [
+            'Function',
+            ['Typed', ['Block', body], { str: marker }],
+            ['Typed', 'self', { str: 'Self' }],
+          ],
         ],
       ],
     ],
   ];
 
-  test('an annotated member declared through the box route is callable', () => {
+  test('an annotated member declared by a MathJSON program is callable', () => {
     const ce = boxEngine();
     const declared = ce
       .box(
@@ -387,29 +396,32 @@ describe('the box route: `DeclareConformance` with an annotated literal', () => 
     const ce = boxEngine();
     const declared = ce
       .box([
-        'DeclareConformance',
-        { str: 'Box' },
-        ['List', 'Sized'],
+        'Program',
         [
-          'Dictionary',
+          'DeclareConformance',
+          { str: 'Box' },
+          ['List', 'Sized'],
           [
-            'KeyValuePair',
-            { str: 'size' },
+            'Dictionary',
             [
-              'Function',
+              'KeyValuePair',
+              { str: 'size' },
               [
-                'Block',
+                'Function',
                 [
-                  'Typed',
-                  ['Field', 'self', { str: 'n' }],
-                  { str: '(self: Self) pure -> number' },
+                  'Block',
+                  [
+                    'Typed',
+                    ['Field', 'self', { str: 'n' }],
+                    { str: '(self: Self) pure -> number' },
+                  ],
                 ],
+                ['Typed', 'self', { str: 'Self' }],
               ],
-              ['Typed', 'self', { str: 'Self' }],
             ],
           ],
-        ],
-      ] as never)
+        ] as never,
+      ])
       .evaluate();
     expect(String(declared)).toBe('"Nothing"');
     expect(
@@ -421,7 +433,7 @@ describe('the box route: `DeclareConformance` with an annotated literal', () => 
     ).toBe('3');
   });
 
-  test('the box route runs the same effect-contract check', () => {
+  test('the MathJSON route runs the same effect-contract check', () => {
     const ce = boxEngine();
     const declared = ce
       .box(conformance('(self: Self) pure -> number', ['Random']) as never)
@@ -440,22 +452,24 @@ describe('the host route: a JS callback implementation', () => {
     // nothing else (design P10), exactly as before this change.
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareType',
-      { str: 'Box' },
-      { str: 'object{n: integer}' },
-    ] as never).evaluate();
+      'Program',
+      ['DeclareType', { str: 'Box' }, { str: 'object{n: integer}' }] as never,
+    ]).evaluate();
     ce.box([
-      'DeclareProtocol',
-      { str: 'Sized' },
+      'Program',
       [
-        'Dictionary',
+        'DeclareProtocol',
+        { str: 'Sized' },
         [
-          'KeyValuePair',
-          { str: 'size' },
-          ['Pair', { str: 'function' }, { str: '(self: Self) -> number' }],
+          'Dictionary',
+          [
+            'KeyValuePair',
+            { str: 'size' },
+            ['Pair', { str: 'function' }, { str: '(self: Self) -> number' }],
+          ],
         ],
-      ],
-    ] as never).evaluate();
+      ] as never,
+    ]).evaluate();
     ce.declareProtocolImplementation('Box', 'Sized', {
       functions: { size: () => 42 },
     });
@@ -513,43 +527,49 @@ size([1, 2, 3])`);
     }
   });
 
-  test('the box route returns the same error value', () => {
+  test('the MathJSON route returns the same error value', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareProtocol',
-      { str: 'Sized' },
+      'Program',
       [
-        'Dictionary',
-        [
-          'KeyValuePair',
-          { str: 'size' },
-          ['Pair', { str: 'function' }, { str: '(self: Self) -> integer' }],
-        ],
-      ],
-    ] as never).evaluate();
-    const declared = ce
-      .box([
-        'DeclareConformance',
-        { str: 'list<T>' },
-        ['List', 'Sized'],
-        { str: 'where T: number' },
+        'DeclareProtocol',
+        { str: 'Sized' },
         [
           'Dictionary',
           [
             'KeyValuePair',
             { str: 'size' },
-            [
-              'Function',
-              [
-                'Typed',
-                ['Block', ['Length', 'self']],
-                { str: '(self: Self) pure -> integer' },
-              ],
-              ['Typed', 'self', { str: 'Self' }],
-            ],
+            ['Pair', { str: 'function' }, { str: '(self: Self) -> integer' }],
           ],
         ],
-      ] as never)
+      ] as never,
+    ]).evaluate();
+    const declared = ce
+      .box([
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'list<T>' },
+          ['List', 'Sized'],
+          { str: 'where T: number' },
+          [
+            'Dictionary',
+            [
+              'KeyValuePair',
+              { str: 'size' },
+              [
+                'Function',
+                [
+                  'Typed',
+                  ['Block', ['Length', 'self']],
+                  { str: '(self: Self) pure -> integer' },
+                ],
+                ['Typed', 'self', { str: 'Self' }],
+              ],
+            ],
+          ],
+        ] as never,
+      ])
       .evaluate();
     expect(String(declared)).toContain('protocol-conditional-member-effects');
   });

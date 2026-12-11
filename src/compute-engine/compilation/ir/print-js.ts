@@ -63,6 +63,14 @@ import {
 } from './ir.js';
 import { CompiledRecord } from './compiled-record.js';
 import {
+  keyName,
+  liveRecordScope,
+  recordOfKey,
+  recordScope,
+  type ScopedRecord,
+  type ScopeLike,
+} from '../../scoped-registry.js';
+import {
   registerCallFrame,
   registerFunctionValueScope,
 } from '../../boxed-expression/ambient-chain.js';
@@ -989,6 +997,7 @@ function recordRuntime(
   values: ReadonlyMap<Expression, Expression>;
 } {
   const { slots } = plan;
+  for (const s of slots) pinNominals(ce, s.type);
   const record = new CompiledRecord(
     ce,
     slots.map((s) => s.definition),
@@ -1261,6 +1270,7 @@ function arrayMaker(
     ops: ReadonlyArray<Expression>;
   };
   const type = call.ops.slice(1, 2);
+  if (m.value !== undefined) pinNominals(ce, m.value);
   return (x, n) => {
     const source =
       m.source === 'copy'
@@ -1326,6 +1336,76 @@ function boxColor(ce: ComputeEngine, c: CompiledColor): Expression {
   ]);
 }
 
+/**
+ * The record of each nominal field type of the compiled code, and the scope
+ * that declared it, as they were when the code was compiled: the code holds
+ * the record strongly through its field types, so a value that it boxes
+ * later is a value of that record, also once the scope is popped and the name
+ * names another record ({@link applyConstructor}). The scope is held
+ * strongly, as a closure of the interpreter holds the scope that defined it:
+ * the compiled function keeps that scope and its parents alive, so whether a
+ * boxing call returns a value does not depend on when the collector runs.
+ */
+const PINNED = new WeakMap<
+  FieldType,
+  { record: ScopedRecord; scope: ScopeLike | undefined }
+>();
+
+/** The element type of each list field type that {@link boxValue} boxes,
+ * made once, so that it is pinned once. */
+const ELEMENT_TYPES = new WeakMap<FieldType, FieldType>();
+
+/** Pin the records of the nominal types of `t` and of its fields
+ * ({@link PINNED}). */
+function pinNominals(ce: ComputeEngine, t: FieldType): void {
+  if (PINNED.has(t)) return;
+  if (t.nominal !== undefined) {
+    const record = recordOfKey(ce._typeRegistry, t.nominal);
+    if (record !== undefined) {
+      PINNED.set(t, { record, scope: liveRecordScope(record) });
+    }
+  }
+  for (const f of t.fields ?? []) pinNominals(ce, f);
+}
+
+/**
+ * The application of the constructor of the nominal type whose identity key
+ * is `key` (`IRType.nominal`) to `ops`. The constructor is read in the scope
+ * that declared the record: two records of one name (`Point`, `Point#2`)
+ * each have their own constructor
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.3).
+ * `pinned` is the record and the scope that the code was compiled against
+ * ({@link PINNED}).
+ */
+function applyConstructor(
+  ce: ComputeEngine,
+  key: string,
+  ops: Expression[],
+  pinned?: { record: ScopedRecord; scope: ScopeLike | undefined }
+): Expression {
+  const name = keyName(key);
+  const record = pinned?.record ?? recordOfKey(ce._typeRegistry, key);
+  const scope =
+    pinned?.scope ??
+    (record === undefined ? undefined : liveRecordScope(record));
+  // A record that is gone, or whose scope was gone when the code was
+  // compiled, has no constructor to call: the name, read in the current
+  // scope, can name another record.
+  if (
+    record === undefined
+      ? key !== name
+      : scope === undefined && recordScope(record) !== undefined
+  )
+    throw new Error(
+      `The constructor of the type \`${name}\` is no longer available: the scope that declared it is gone`
+    );
+  if (scope === undefined || scope === ce.context.lexicalScope)
+    return ce.function(name, ops);
+  return ce._inScope(scope as typeof ce.context.lexicalScope, () =>
+    ce.function(name, ops)
+  );
+}
+
 function boxValue(
   ce: ComputeEngine,
   t: FieldType,
@@ -1351,13 +1431,23 @@ function boxValue(
           ce.function('KeyValuePair', [ce.string(t.names![k]), y])
         )
       );
-      return t.nominal === undefined ? d : ce.function(t.nominal, [d]);
+      return t.nominal === undefined
+        ? d
+        : applyConstructor(ce, t.nominal, [d], PINNED.get(t));
     }
-    return ce.function(t.nominal ?? t.head!, fields);
+    return t.nominal === undefined
+      ? ce.function(t.head!, fields)
+      : applyConstructor(ce, t.nominal, fields, PINNED.get(t));
   }
   if (t.shape.length > 0) {
     // The element of a list of records is of its record type.
-    const inner: FieldType = { ...t, shape: t.shape.slice(1) };
+    let inner = ELEMENT_TYPES.get(t);
+    if (inner === undefined) {
+      inner = { ...t, shape: t.shape.slice(1) };
+      ELEMENT_TYPES.set(t, inner);
+      const pinned = PINNED.get(t);
+      if (pinned !== undefined) PINNED.set(inner, pinned);
+    }
     const m = mark === undefined || mark === 0 ? undefined : mark - 1;
     return ce.function(
       mark === 0 ? 'Tuple' : 'List',
@@ -1408,6 +1498,7 @@ function hostCaller(
       ? []
       : h.types.flatMap((t, k) => (holdsArray(t) ? [k] : []));
   const stale = staleArrays(ce);
+  for (const t of h.types) pinNominals(ce, t);
   return (...args) => {
     // The stores of the unit before the call (`arrayNote()`).
     before?.();

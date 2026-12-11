@@ -4,6 +4,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { validEpsil } from '../utils';
+import { protocolEdges } from '../../src/compute-engine/conformance-store';
 
 //
 // Epsil protocol declarations, conformances, implementations, and dispatch.
@@ -475,23 +476,23 @@ describe('EPSIL PROTOCOL SERIALIZATION round-trips', () => {
 });
 
 describe('EPSIL PROTOCOL EXECUTION', () => {
-  test('a declaration registers, and a re-run REPLACES (P5)', () => {
+  test('a declaration registers, and a re-run in the same scope is an error (P5)', () => {
     const ce = new ComputeEngine();
     expect(runCodes(ce, COMPARABLE)).toEqual([]);
     expect(Object.keys(ce._protocolRegistry.Comparable.members)).toEqual([
       'compare',
     ]);
-    // Re-executing the statement (an edited notebook cell) replaces rather
-    // than erroring — the `type` statement convention.
+    // A protocol is declared once per scope: re-executing the statement in
+    // the same scope is `protocol-redefinition`, and the record is unchanged.
     expect(
-      runCodes(
+      executeEpsil(
         ce,
         'protocol Comparable {\n  function compare(self: Self, other: Self) -> integer\n  readonly key: string\n}'
-      )
-    ).toEqual([]);
-    expect(Object.keys(ce._protocolRegistry.Comparable.members).sort()).toEqual(
-      ['compare', 'key']
-    );
+      ).value.toString()
+    ).toContain('protocol-redefinition');
+    expect(Object.keys(ce._protocolRegistry.Comparable.members)).toEqual([
+      'compare',
+    ]);
   });
 
   // CE-1627: a direct statement of a program is at the top level also when
@@ -506,7 +507,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     ce.popScope();
     expect(codes).toEqual([]);
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['string']);
   });
 
@@ -515,7 +516,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     executeEpsil(ce, COMPARABLE);
     executeEpsil(ce, 'type string is Comparable');
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['string']);
   });
 
@@ -524,10 +525,10 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     executeEpsil(ce, `${COMPARABLE}\nprotocol Hashable {}`);
     executeEpsil(ce, 'type string is Comparable & Hashable');
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['string']);
     expect(
-      ce._protocolRegistry.Hashable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Hashable).map((c) => c.targetKey)
     ).toEqual(['string']);
   });
 
@@ -541,7 +542,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     expect(ce.type('Point').toString()).toBe('Point');
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['Point']);
   });
 
@@ -552,7 +553,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
       ce,
       'type string is Comparable {\n  function compare(self: Self, other: Self) -> string { "=" }\n}'
     );
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     expect(Object.keys(edge.impl!)).toEqual(['compare']);
     expect(edge.pending).toBe(false);
   });
@@ -620,7 +621,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     expect(r.value.toString()).toContain('integer<5..10>');
     // Nothing was registered by the rejected statement.
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['integer<1..10>']);
   });
 
@@ -631,7 +632,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     expect(executeEpsil(ce, 'type string is Comparable').value.toString()).toBe(
       '"Nothing"'
     );
-    expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(1);
   });
 
   test('PENDING: the warning repeats every batch, and clears once fulfilled', () => {
@@ -656,7 +657,7 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'protocol Copyable {}');
     expect(runCodes(ce, 'type string is Copyable')).toEqual([]);
-    expect(ce._protocolRegistry.Copyable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Copyable)[0].pending).toBe(false);
   });
 
   test('PENDING: the warning is anchored to the declaring statement', () => {
@@ -689,7 +690,6 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
       'protocol-implementation-pending',
       'list<integer | string>',
       'Sized',
-      '',
     ]);
     expect(source.slice(...d.range!)).toBe(
       'type list<integer | string> is Sized'
@@ -710,7 +710,6 @@ describe('EPSIL PROTOCOL EXECUTION', () => {
       'protocol-implementation-pending',
       'list<T> where T is Comparable',
       'Comparable',
-      '',
     ]);
     expect(source.slice(...d.range!)).toBe(decl);
   });
@@ -1116,7 +1115,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         impl('function compare(self: Self, other: Self) -> string { "=" }')
       )
     ).toEqual([]);
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
   });
 
   test('`Self` and the target’s own name are SYNONYMS in an implementation', () => {
@@ -1137,7 +1136,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
     );
     expect(r.value.toString()).toContain('protocol-member-unknown');
     expect(r.value.toString()).toContain('Did you mean `compare`?');
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('a NARROWED parameter is `protocol-signature-mismatch` (Appendix A)', () => {
@@ -1179,7 +1178,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         )
       )
     ).toEqual([]);
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
   });
 
   test('an explicit `pure` ceiling in the requirement rejects it', () => {
@@ -1259,15 +1258,15 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
       ce,
       impl('function compare(self: Self, other: Self) -> string { "=" }')
     );
-    const stored = ce._protocolRegistry.Comparable.conformances[0].impl;
+    const stored = protocolEdges(ce._protocolRegistry.Comparable)[0].impl;
 
     const r = executeEpsil(
       ce,
       impl('function compare(self: Self, other: number) -> string { "=" }')
     );
     expect(r.value.toString()).toContain('protocol-signature-mismatch');
-    expect(ce._protocolRegistry.Comparable.conformances[0].impl).toBe(stored);
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).toBe(stored);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
 
     // A VALID re-run replaces (P5).
     expect(
@@ -1276,7 +1275,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         impl('function compare(self: Self, other: any) -> string { "=" }')
       )
     ).toEqual([]);
-    expect(ce._protocolRegistry.Comparable.conformances[0].impl).not.toBe(
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).not.toBe(
       stored
     );
   });
@@ -1304,7 +1303,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
       const r = executeEpsil(ce, BLOCK('"="'));
       expect(r.diagnostics).toEqual([]);
       expect(r.value.toString()).toBe('"Nothing"');
-      expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(
+      expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
         false
       );
 
@@ -1331,7 +1330,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         expect.arrayContaining(['protocol-implementation-duplicate'])
       );
       // The FIRST implementation is installed and functional.
-      expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(
+      expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
         false
       );
       expect(executeEpsil(ce, 'compare("a", "b")').value.toString()).toBe(
@@ -1342,9 +1341,9 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
     test('TWO BATCHES: the same statement re-run REPLACES (P24 atomicity kept)', () => {
       const ce = withComparable();
       expect(runCodes(ce, BLOCK('"="'))).toEqual([]);
-      const stored = ce._protocolRegistry.Comparable.conformances[0].impl;
+      const stored = protocolEdges(ce._protocolRegistry.Comparable)[0].impl;
       expect(runCodes(ce, BLOCK('"<"'))).toEqual([]);
-      expect(ce._protocolRegistry.Comparable.conformances[0].impl).not.toBe(
+      expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).not.toBe(
         stored
       );
       expect(executeEpsil(ce, 'compare("a", "b")').value.toString()).toBe(
@@ -1415,7 +1414,7 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
       'protocol-implementation-missing'
     );
     expect(missing.value.toString()).toContain('get name');
-    expect(bad._protocolRegistry.Named.conformances).toEqual([]);
+    expect(protocolEdges(bad._protocolRegistry.Named)).toEqual([]);
   });
 });
 
@@ -1653,7 +1652,7 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
       expect(r.value.toString()).toBe('move([1.5], q)');
     });
 
-    test('a later redefinition of a generic alias in the annotation is read', () => {
+    test('a later redefinition of a generic alias in the annotation is refused', () => {
       const ce = new ComputeEngine();
       const first = executeEpsil(
         ce,
@@ -1665,12 +1664,10 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
         ].join('\n')
       );
       expect(first.value.toString()).toBe('"r"');
-      executeEpsil(ce, 'type alias Wrap<U> = list<U>');
       expect(
-        executeEpsil(ce, '[1.5].size()').value.toString()
-      ).toMatchInlineSnapshot(
-        `Error(ErrorCode("incompatible-type", "list<real>", "1.5"), "a")`
-      );
+        executeEpsil(ce, 'type alias Wrap<U> = list<U>').value.toString()
+      ).toContain('type-redefinition');
+      expect(executeEpsil(ce, '[1.5].size()').value.toString()).toBe('"r"');
     });
 
     test('a clause variable shadows a type of the same name', () => {

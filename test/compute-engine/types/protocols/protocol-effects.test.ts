@@ -77,14 +77,17 @@ const implement = (
 ) =>
   ce
     .box([
-      'DeclareConformance',
-      { str: target },
-      ['List', 'Speaker'],
+      'Program',
       [
-        'Dictionary',
-        ...Object.entries(members).map(([k, v]) => ['KeyValuePair', k, v]),
-      ],
-    ] as any)
+        'DeclareConformance',
+        { str: target },
+        ['List', 'Speaker'],
+        [
+          'Dictionary',
+          ...Object.entries(members).map(([k, v]) => ['KeyValuePair', k, v]),
+        ],
+      ] as any,
+    ])
     .evaluate();
 
 /** The Epsil spellings of the same three statements. */
@@ -107,7 +110,9 @@ const speakCall = (ce: ComputeEngine) => ce.box(['speak', { str: 'x' }] as any);
 describe('Phase 0a: a BARE requirement is pure while its conformers are', () => {
   test('BOX ROUTE: the dispatcher of a bare requirement is pure, and a PURE conformer leaves it so', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(declareSpeaker()).evaluate().json).toBe('Nothing');
+    expect(ce.box(['Program', declareSpeaker()]).evaluate().json).toBe(
+      'Nothing'
+    );
 
     // No specifier on the requirement, none on the dispatcher.
     expect(ce.symbol('speak').type.toString()).toBe('(self: any) -> unknown');
@@ -164,7 +169,7 @@ describe('Phase 0a: a BARE requirement is pure while its conformers are', () => 
 describe('Phase 0a: the union WIDENS on the first drawing conformance', () => {
   test('BOX ROUTE: the dispatcher gains `random`', () => {
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker()).evaluate();
+    ce.box(['Program', declareSpeaker()]).evaluate();
     implement(ce, 'string', { speak: PURE_IMPL });
     expect(opDef(ce, 'speak').pure).toBe(true);
 
@@ -183,7 +188,7 @@ describe('Phase 0a: the union WIDENS on the first drawing conformance', () => {
     // conformance-registry version, and registering a conformer advances it,
     // so a node that already answered `true` must answer `false` afterwards.
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker()).evaluate();
+    ce.box(['Program', declareSpeaker()]).evaluate();
     implement(ce, 'string', { speak: PURE_IMPL });
 
     const call = speakCall(ce);
@@ -200,7 +205,7 @@ describe('Phase 0a: the union WIDENS on the first drawing conformance', () => {
     // walk (`consultsRegistry` in `effects-inference.ts`). Otherwise `g` would
     // still claim to be pure after the conformance made it draw.
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker()).evaluate();
+    ce.box(['Program', declareSpeaker()]).evaluate();
     implement(ce, 'string', { speak: PURE_IMPL });
 
     ce.assign(
@@ -267,7 +272,7 @@ describe('Phase 0a: the serialized dispatcher signature snapshots the union', ()
   // it stands at the moment the signature is READ.
   test('BOX ROUTE: bare arrow before, `random` arrow after', () => {
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker()).evaluate();
+    ce.box(['Program', declareSpeaker()]).evaluate();
     implement(ce, 'string', { speak: PURE_IMPL });
     expect(ce.symbol('speak').type.toString()).toBe('(self: any) -> unknown');
     expect(opDef(ce, 'speak').signature.toString()).toBe(
@@ -307,7 +312,10 @@ describe('Phase 0a: an explicit ceiling, on the box route end to end', () => {
   // operand. This is that probe.
   test('a `pure` ceiling declared by box-route `DeclareProtocol` rejects a drawing body', () => {
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker('(self: Self) pure -> string')).evaluate();
+    ce.box([
+      'Program',
+      declareSpeaker('(self: Self) pure -> string'),
+    ]).evaluate();
     // A spelled `pure` is a real (and the strongest) ceiling, and unlike a
     // bare specifier it is STATIC: the dispatcher carries it before any
     // conformer exists.
@@ -334,7 +342,7 @@ describe('Phase 0a: the widening guard, on the box route', () => {
   // including the ROLLBACK of a registration the guard undid.
   test('a drawing conformance that falsifies a declared `pure` contract is rejected and rolled back', () => {
     const ce = new ComputeEngine();
-    ce.box(declareSpeaker()).evaluate();
+    ce.box(['Program', declareSpeaker()]).evaluate();
     expect(implement(ce, 'string', { speak: PURE_IMPL }).json).toBe('Nothing');
 
     // A declared-`pure` dependent, installed without leaving the host/box

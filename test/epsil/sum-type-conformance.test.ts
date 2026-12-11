@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { protocolEdges } from '../../src/compute-engine/conformance-store';
 
 //
 // CONFORMANCE OF A SUM TYPE — `type shape is Area { … }` where `shape` is a
@@ -12,9 +13,9 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 // block once per variant does. Dispatch, the registry and the compile tier all
 // keep seeing only variant edges, so nothing downstream changes.
 //
-// A sum can GROW: a second `type shape = … | triangle` in a LATER program
-// (within one program that is `type-redefinition`) adds a variant, and the
-// whole-sum conformance is re-run for the variants the sum gained.
+// A sum is declared once per scope: a second `type shape = … | triangle` in
+// the same scope, by the same program or a later one, is `type-redefinition`,
+// and the conformances of the first declaration stay as they are.
 //
 
 /** Run one Epsil program (one batch). */
@@ -48,7 +49,7 @@ const SHAPE_IS_AREA = `type shape is Area {
 
 /** The target keys of every conformance edge of `protocol`, in order. */
 function edgeKeys(ce: ComputeEngine, protocol: string): string[] {
-  return ce._protocolRegistry[protocol].conformances.map((c) => c.targetKey);
+  return protocolEdges(ce._protocolRegistry[protocol]).map((c) => c.targetKey);
 }
 
 describe('the whole-sum spelling', () => {
@@ -59,7 +60,7 @@ describe('the whole-sum spelling', () => {
     // One edge per VARIANT: the sum's own name never becomes a target.
     expect(edgeKeys(ce, 'Area')).toEqual(['circle', 'square']);
     expect(
-      ce._protocolRegistry.Area.conformances.every((c) => !c.pending)
+      protocolEdges(ce._protocolRegistry.Area).every((c) => !c.pending)
     ).toBe(true);
 
     // The qualified spelling.
@@ -136,45 +137,19 @@ ${SHAPE_IS_AREA}`
   });
 });
 
-describe('a variant added to the sum LATER', () => {
+describe('a variant added to the sum LATER in the same scope', () => {
   const GROWN =
     'type shape = circle(r: number) | square(s: number) | triangle(b: number)';
 
-  test('re-runs the whole-sum conformance for the new variant', () => {
+  test('is refused, and the edges are unchanged', () => {
     const ce = new ComputeEngine();
     expect(codes(ce, `${AREA}\n${SHAPE}\n${SHAPE_IS_AREA}`)).toEqual([]);
-    // A later PROGRAM may grow the sum; a second declaration within one
-    // program is `type-redefinition`.
-    expect(codes(ce, GROWN)).toEqual([]);
-    expect(edgeKeys(ce, 'Area')).toEqual(['circle', 'square', 'triangle']);
-    const edge = ce._protocolRegistry.Area.conformances.find(
-      (c) => c.targetKey === 'triangle'
-    );
-    expect(edge?.pending).toBe(false);
-  });
-
-  test('the re-run edge takes the sum block, with `Self` bound to the new variant', () => {
-    const ce = new ComputeEngine();
-    run(
-      ce,
-      `${AREA}
-${SHAPE}
-type shape is Area {
-  function area(self: Self) -> number {
-    match self {
-      circle(r) => 3 * r * r
-      square(s) => s * s
-      _ => 0
-    }
-  }
-}`
-    );
-    run(ce, GROWN);
-    expect(run(ce, 'Area.area(triangle(4))').value.toString()).toBe('0');
+    expect(run(ce, GROWN).value.toString()).toContain('type-redefinition');
+    expect(edgeKeys(ce, 'Area')).toEqual(['circle', 'square']);
     expect(run(ce, 'Area.area(circle(2))').value.toString()).toBe('12');
   });
 
-  test('growing the sum and re-declaring the conformance in ONE later batch is not a duplicate', () => {
+  test('growing the sum and re-declaring the conformance in ONE later batch: the growth is refused', () => {
     const ce = new ComputeEngine();
     expect(codes(ce, `${AREA}\n${SHAPE}\n${SHAPE_IS_AREA}`)).toEqual([]);
     expect(
@@ -185,11 +160,14 @@ type shape is Area {
   function area(self: Self) -> number { 5 }
 }`
       )
-    ).toEqual([]);
-    expect(run(ce, 'Area.area(triangle(4))').value.toString()).toBe('5');
+    ).toContain('runtime-error');
+    // The sum keeps its two variants; the block of the later batch replaces
+    // the implementation of each.
+    expect(edgeKeys(ce, 'Area')).toEqual(['circle', 'square']);
+    expect(run(ce, 'Area.area(square(3))').value.toString()).toBe('5');
   });
 
-  test('a bare re-assertion of the conformance keeps the remembered block', () => {
+  test('a bare re-assertion of the conformance keeps the block', () => {
     const ce = new ComputeEngine();
     expect(
       codes(
@@ -211,51 +189,20 @@ type shape is Area {
     // withdraw the implementation.
     expect(codes(ce, 'type shape is Area')).toEqual([]);
     expect(run(ce, 'Area.area(circle(2))').value.toString()).toBe('12');
-
-    // The variant the sum gains afterwards still gets the original block.
-    expect(codes(ce, GROWN)).toEqual([]);
-    const edge = ce._protocolRegistry.Area.conformances.find(
-      (c) => c.targetKey === 'triangle'
-    );
-    expect(edge?.pending).toBe(false);
-    expect(run(ce, 'Area.area(triangle(4))').value.toString()).toBe('0');
-  });
-
-  test('a variant the author implemented individually keeps its own block', () => {
-    const ce = new ComputeEngine();
-    run(ce, `${AREA}\n${SHAPE}\n${SHAPE_IS_AREA}`);
-    run(ce, GROWN);
-    expect(
-      codes(
-        ce,
-        `type triangle is Area {
-  function area(self: Self) -> number { 99 }
-}`
-      )
-    ).toEqual([]);
-    expect(run(ce, 'Area.area(triangle(4))').value.toString()).toBe('99');
-    // A later re-declaration of the sum leaves that block alone: the re-run
-    // only gives an edge to a variant that has none.
-    expect(codes(ce, GROWN)).toEqual([]);
-    expect(run(ce, 'Area.area(triangle(4))').value.toString()).toBe('99');
   });
 });
 
 describe('a variant that is not a legal conformance target', () => {
-  test('rejects the whole spelling, naming the offending variant', () => {
+  test('a variant cannot be re-declared as an alias in the same scope', () => {
     const ce = new ComputeEngine();
     run(ce, `${AREA}\n${SHAPE}`);
-    // A later program may re-declare a variant as a transparent alias; the
-    // sum's variant list still names it, and an alias cannot conform.
-    expect(codes(ce, 'type alias circle = integer')).toEqual([]);
-    const result = run(ce, SHAPE_IS_AREA);
-    expect(result.value.toString()).toContain(
-      'protocol-conformance-target-invalid'
+    // A later program cannot re-declare a variant as a transparent alias, so
+    // the whole-sum spelling still conforms every variant.
+    expect(run(ce, 'type alias circle = integer').value.toString()).toContain(
+      'type-redefinition'
     );
-    expect(result.value.toString()).toContain('circle');
-    expect(result.value.toString()).toContain('shape');
-    // Nothing registered: the rejection is atomic over the variant list.
-    expect(edgeKeys(ce, 'Area')).toEqual([]);
+    expect(codes(ce, SHAPE_IS_AREA)).toEqual([]);
+    expect(edgeKeys(ce, 'Area')).toEqual(['circle', 'square']);
   });
 });
 

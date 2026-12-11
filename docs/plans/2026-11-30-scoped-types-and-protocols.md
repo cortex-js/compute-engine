@@ -1,10 +1,11 @@
 # Types and protocols: owned by a program, declared once per scope
 
 **Status:** APPROVED by the user on 2026-11-30 (rules R1 to R3 of section 2,
-with `ce.declareType()` kept as a shorthand for a program). Nothing is
-implemented. ROADMAP CE-2188. It replaces CE-311.1 (a strict error for a type
-declared again by a later program), and it ships with CE-2178.2 (the export of
-types), after Tycho has adopted export in code cells (section 5).
+with `ce.declareType()` kept as a shorthand for a program). Steps 1 to 4 and 6
+of section 9 are implemented (ROADMAP CE-2188, closed). Step 5, the export of
+types and protocols and T2, is ROADMAP CE-2178.2, which builds on this change.
+It replaces CE-311.1 (a strict error for a type declared again by a later
+program).
 
 **Scope:** what a declaration of a `type`, a sum type, a `protocol` or a
 conformance creates, which code sees it, where a conformance is stored, and

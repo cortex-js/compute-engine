@@ -4,6 +4,7 @@ import { resolveTypeForCompilation } from '../common/type/utils.js';
 import { isSubtype } from '../common/type/subtype.js';
 
 import type { IComputeEngine } from './global-types.js';
+import { recordOfKey } from './scoped-registry.js';
 
 /**
  * SUM-TYPE COMPILATION POLICY —
@@ -144,51 +145,64 @@ function record(ce: IComputeEngine, name: string): TypeReference | undefined {
 }
 
 /**
- * The name of the sugar-declared sum that OWNS the variant `name`, or
- * `undefined`.
+ * The record of the sugar-declared sum that OWNS the variant record
+ * `variant`, or `undefined`.
  *
- * The `_sumOf` back-pointer is only trusted when the sum's CURRENT
- * `_sumVariants` still lists the variant: the two fields are written by
- * `declareSumType` and a re-declaration that DROPS a variant leaves the
- * dropped record behind (it is still a perfectly good nominal type — only its
- * membership ended). Reading the back-pointer alone would compile that
- * orphan's constructor under the NEW variant set's policy, which is a
- * miscompile whenever the policy flipped (a `plus`/`times` sum re-declared
- * disjoint turns an orphaned `plus(a, b)` into a bare array, colliding with
- * whatever else erases to one). `declareSumType` also clears the stale
- * back-pointer; this is the belt to that suspenders.
+ * The `_sumOf` back-pointer holds the identity key of the sum's record, so a
+ * sum of the same name that another scope declared is another sum
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.2). It
+ * is only trusted when the sum's CURRENT `_sumVariants` still lists the
+ * variant: the two fields are written by `declareSumType` and a
+ * re-declaration that DROPS a variant leaves the dropped record behind (it is
+ * still a perfectly good nominal type — only its membership ended). Reading
+ * the back-pointer alone would compile that orphan's constructor under the NEW
+ * variant set's policy, which is a miscompile whenever the policy flipped (a
+ * `plus`/`times` sum re-declared disjoint turns an orphaned `plus(a, b)` into
+ * a bare array, colliding with whatever else erases to one). `declareSumType`
+ * also clears the stale back-pointer; this is the belt to that suspenders.
  */
-function ownerSumOf(
+function ownerSum(
   ce: IComputeEngine,
-  name: string,
   variant: TypeReference | undefined
-): string | undefined {
-  const sum = variant?._sumOf;
-  if (sum === undefined) return undefined;
-  const variants = record(ce, sum)?._sumVariants;
-  if (variants === undefined) return undefined;
-  return variants.some((v) => v.name === name) ? sum : undefined;
+): TypeReference | undefined {
+  const key = variant?._sumOf;
+  if (key === undefined) return undefined;
+  const sum = recordOfKey(ce._typeRegistry, key);
+  if (sum === undefined || sum._sumVariants === undefined) return undefined;
+  return variantOfSum(sum, variant!.name) === variant ? sum : undefined;
+}
+
+/** The record of the variant `name` of the sum record `sum`, read off the
+ * definition of the sum (the union of its variants), not by name in the
+ * scope that reads it: a variant of a sum is the record the sum names. */
+export function variantOfSum(
+  sum: TypeReference,
+  name: string
+): TypeReference | undefined {
+  if (sum._sumVariants?.some((v) => v.name === name) !== true)
+    return undefined;
+  const def = sum.def;
+  if (def === undefined) return undefined;
+  const members =
+    typeof def === 'object' && def.kind === 'union' ? def.types : [def];
+  for (const m of members)
+    if (typeof m === 'object' && m.kind === 'reference' && m.name === name)
+      return declarationOf(m);
+  return undefined;
 }
 
 /**
- * The compile-time policy for the sugar-declared sum `sumName`, or `undefined`
- * when the name is not a sugar-declared sum.
+ * The compile-time policy for the sugar-declared sum record `sum`.
  *
  * ERASED requires every variant to classify AND all classifications to be
  * pairwise distinct; anything else is TAGGED. Tagging is always sound (the tag
  * is explicit runtime data), so "cannot classify" and "collides" collapse into
  * the same, conservative answer.
  */
-export function sumPolicy(
-  ce: IComputeEngine,
-  sumName: string
-): 'tagged' | 'erased' | undefined {
-  const sum = record(ce, sumName);
-  const variants = sum?._sumVariants;
-  if (variants === undefined) return undefined;
+function sumPolicy(sum: TypeReference): 'tagged' | 'erased' {
   const seen = new Set<SumBucket>();
-  for (const v of variants) {
-    const def = record(ce, v.name)?.def;
+  for (const v of sum._sumVariants ?? []) {
+    const def = variantOfSum(sum, v.name)?.def;
     if (def === undefined) return 'tagged';
     const { bucket } = bucketOf(def);
     if (bucket === undefined || seen.has(bucket)) return 'tagged';
@@ -199,24 +213,25 @@ export function sumPolicy(
 
 /**
  * Everything the constructor emitter and the `match` lowering need about
- * `name`, or `undefined` when `name` is not a variant of a sugar-declared sum
- * (the D11-erasure path, unchanged).
+ * `variant`, or `undefined` when it is not a variant of a sugar-declared sum
+ * (the D11-erasure path, unchanged). `variant` is a declaration record (a
+ * nominal type), or a name, read as a type in the current scope (the name
+ * of a constructor).
  */
 export function sumVariantInfo(
   ce: IComputeEngine,
-  name: string
+  variant: string | TypeReference
 ): SumVariantInfo | undefined {
-  const variant = record(ce, name);
-  const sum = ownerSumOf(ce, name, variant);
-  if (variant === undefined || sum === undefined || variant.def === undefined)
+  const r =
+    typeof variant === 'string' ? record(ce, variant) : declarationOf(variant);
+  const sum = ownerSum(ce, r);
+  if (r === undefined || sum === undefined || r.def === undefined)
     return undefined;
-  const policy = sumPolicy(ce, sum);
-  if (policy === undefined) return undefined;
   return {
-    name,
-    sum,
-    policy,
-    ...shapeOf(variant.def),
-    ...bucketOf(variant.def),
+    name: r.name,
+    sum: sum.name,
+    policy: sumPolicy(sum),
+    ...shapeOf(r.def),
+    ...bucketOf(r.def),
   };
 }

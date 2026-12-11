@@ -13,6 +13,7 @@ import { isFunction, isSymbol, isFreeCallHead } from './type-guards.js';
 import {
   functionLiteralParameterNames,
   functionLiteralParameterType,
+  resolvedTypeOperand,
   signatureArgumentsOfSlots,
 } from './function-literal.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
@@ -118,12 +119,16 @@ export function resultUnderDeclaredParameters(
       return [
         'Typed',
         name.json,
-        `'${returnTypeText(element)}'`,
-      ] as MathJsonExpression;
+        resolvedTypeOperand(ce, returnTypeText(element), element),
+      ] as unknown as MathJsonExpression;
     }
     if (!isSymbol(p) || t === 'unknown' || t === 'any') return p.json;
     changed = true;
-    return ['Typed', p.json, `'${returnTypeText(t)}'`] as MathJsonExpression;
+    return [
+      'Typed',
+      p.json,
+      resolvedTypeOperand(ce, returnTypeText(t), t),
+    ] as unknown as MathJsonExpression;
   });
   if (!changed && options?.rebox !== true) return undefined;
   const home = homeScopeOf(literal);

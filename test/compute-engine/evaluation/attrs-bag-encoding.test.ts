@@ -56,10 +56,8 @@ describe('DeclareType `alias` attribute — encoding parity', () => {
     test(`${label} declares a structural alias`, () => {
       const ce = new ComputeEngine();
       ce.box([
-        'DeclareType',
-        "'pt'",
-        "'tuple<integer, integer>'",
-        attrs,
+        'Program',
+        ['DeclareType', "'pt'", "'tuple<integer, integer>'", attrs],
       ]).evaluate();
       // A structural alias is interchangeable with its definition; a NOMINAL
       // type (the default, i.e. a dropped `alias` flag) is not.
@@ -69,7 +67,10 @@ describe('DeclareType `alias` attribute — encoding parity', () => {
 
   test('no `alias` entry declares a NOMINAL type', () => {
     const ce = new ComputeEngine();
-    ce.box(['DeclareType', "'pt'", "'tuple<integer, integer>'"]).evaluate();
+    ce.box([
+      'Program',
+      ['DeclareType', "'pt'", "'tuple<integer, integer>'"],
+    ]).evaluate();
     expect(ce.type('pt').matches('tuple<integer, integer>')).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import type { ComputeEngine } from '../compute-engine.js';
+import { keyName } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
@@ -123,12 +124,14 @@ export type EpsilProgramSites = {
 
 /** Every sum VARIANT the engine knows, mapped to the sum that declared it
  * (`_sumOf`, recorded by `declareSumType`). Read through the resolver, which
- * is the public window onto the engine-global type registry. */
+ * is the public window onto the type registry. */
 export function sumVariantNames(ce: ComputeEngine): Record<string, string> {
   const variants: Record<string, string> = {};
   for (const name of ce._typeResolver.names) {
     const sum = ce._typeResolver.resolve(name)?._sumOf;
-    if (sum !== undefined) variants[name] = sum;
+    // `_sumOf` is the identity key of the sum's record; a message names
+    // the sum.
+    if (sum !== undefined) variants[name] = keyName(sum);
   }
   return variants;
 }

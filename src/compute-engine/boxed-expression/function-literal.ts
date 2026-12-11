@@ -45,12 +45,11 @@ import { registerDefinitionSideTable } from './definition-restore-point.js';
  * The resolution of a `Typed` type operand, keyed by the operand NODE.
  *
  * A type operand is stored as TEXT (`["Typed", "x", "'pt'"]`), and every read
- * of the parameter types of a literal parses that text again. Type names are
- * not lexically scoped: `ce._typeResolver` reads the type registry of the
- * engine (`ce._typeRegistry`), and the end of the scope that declared a type
- * does not remove its name. A name leaves the registry only when a rollback
- * of the registry (`ce._typeRegistryRollbackPoint()`) undoes its
- * registration: the Epsil static pre-pass (`static-diagnostics.ts`), which
+ * of the parameter types of a literal parses that text again. A type name
+ * resolves to the record that the reading scope sees (`docs/plans/2026-11-30-scoped-types-and-protocols.md`),
+ * so the text parsed in another scope can name another record, or none. A
+ * name also leaves the registry when a rollback of the registry
+ * (`ce._typeRegistryRollbackPoint()`) undoes its registration: the Epsil static pre-pass (`static-diagnostics.ts`), which
  * registers the `type` statements of a program and then discards them; a
  * sum-type declaration that fails after some of its variants registered
  * (`engine-declarations.ts`). A literal that
@@ -73,10 +72,19 @@ const RESOLVED_TYPE_OPERANDS = new WeakMap<Expression, Type>();
 
 /** Parse a `Typed` type operand (a string literal or a type-name symbol) into
  * a {@link Type}, returning `undefined` if it cannot be parsed. */
-function parseTypeOperand(t: Expression | undefined): Type | undefined {
+export function parseTypeOperand(t: Expression | undefined): Type | undefined {
   if (!t) return undefined;
   const s = isString(t) ? t.string : sym(t);
   if (s === undefined) return undefined;
+  // A string operand keeps the type it was resolved to (C2 of
+  // `docs/plans/2026-11-30-scoped-types-and-protocols.md`): parsed again in
+  // another scope, its text could name another record of the same name. A
+  // string node belongs to one literal; a symbol node can be shared, and is
+  // parsed again.
+  if (isString(t)) {
+    const resolved = RESOLVED_TYPE_OPERANDS.get(t);
+    if (resolved !== undefined) return resolved;
+  }
   try {
     return parseType(s);
   } catch {
@@ -94,6 +102,23 @@ function parseTypeOperand(t: Expression | undefined): Type | undefined {
       return RESOLVED_TYPE_OPERANDS.get(t);
     }
   }
+}
+
+/**
+ * A string type operand for a `Typed` annotation, with the text `text` and
+ * the type `type` already resolved: a later read of the operand gives `type`
+ * without parsing the text again, so a type name keeps the record it names
+ * where the literal is built in another scope (a closure rebuilt in the
+ * scope where it was defined).
+ */
+export function resolvedTypeOperand(
+  ce: Expression['engine'],
+  text: string,
+  type: Type
+): Expression {
+  const operand = ce.string(text);
+  RESOLVED_TYPE_OPERANDS.set(operand, type);
+  return operand;
 }
 
 /**

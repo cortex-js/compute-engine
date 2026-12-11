@@ -7,6 +7,7 @@
  * (`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time").
  */
 
+import { keyName, recordKey } from '../../scoped-registry.js';
 import {
   isOptionalField,
   type TupleType,
@@ -76,13 +77,19 @@ export function recordConstructor(
   }
   // A variant of a sum declared with `|`: its tag is a value at run time
   // (`sum-representation.ts`), which a record does not hold.
-  if (sumVariantInfo(e.engine, e.operator) !== undefined) return undefined;
   const t = e.type.type;
+  if (
+    sumVariantInfo(
+      e.engine,
+      typeof t === 'object' && t.kind === 'reference' ? t : e.operator
+    ) !== undefined
+  )
+    return undefined;
   const body = tupleBody(t);
   if (body === undefined || body.length !== e.nops) return undefined;
   const names = recordNames(t);
   return {
-    nominal: (t as TypeReference).name,
+    nominal: recordKey(t as TypeReference),
     types: body.map((x) => x.type),
     ...(names === undefined ? {} : { names }),
   };
@@ -109,13 +116,13 @@ export function numericRecordInput(
         x.name === '__proto__' ||
         !isSubtype(x.type, 'real')
     ) ||
-    sumVariantInfo(engine, nominal.name) !== undefined
+    sumVariantInfo(engine, nominal) !== undefined
   )
     return undefined;
   return {
     lane: 'record',
     shape: [],
-    nominal: nominal.name,
+    nominal: recordKey(nominal),
     names: body.map((x) => x.name!),
     fields: body.map((x) => ({
       lane: isSubtype(x.type, 'integer') ? 'integer' : 'real',
@@ -149,13 +156,13 @@ export function fieldRecordInput(
         (!isSubtype(x.type, 'real') && arrayCells(x.type) === undefined)
     ) ||
     body.every((x) => arrayCells(x.type) === undefined) ||
-    sumVariantInfo(engine, nominal.name) !== undefined
+    sumVariantInfo(engine, nominal) !== undefined
   )
     return undefined;
   return {
     lane: 'record',
     shape: [],
-    nominal: nominal.name,
+    nominal: recordKey(nominal),
     names: body.map((x) => x.name!),
     fields: body.map((x): IRType =>
       isSubtype(x.type, 'real')
@@ -303,10 +310,10 @@ export function recordLowering(
         e,
         nominal.nominal === undefined
           ? 'a dictionary with the key __proto__'
-          : `a value of the type \`${nominal.nominal}\`, a record with the field __proto__`
+          : `a value of the type \`${keyName(nominal.nominal)}\`, a record with the field __proto__`
       );
     const types = values.map((v, k): FieldType => {
-      const place = `${nominal?.nominal ?? 'record'}.${k}`;
+      const place = `${nominal?.nominal === undefined ? 'record' : keyName(nominal.nominal)}.${k}`;
       const t = fields[k] ?? type(v);
       if (t.lane === 'rows')
         decline(e, 'a record with a field of lists of rows of two lengths');
@@ -434,14 +441,14 @@ export function recordLowering(
     if (!javascript && !vectors)
       decline(
         e,
-        `a value of the type \`${c.nominal}\`, a record: records compile on javascript only`
+        `a value of the type \`${keyName(c.nominal)}\`, a record: records compile on javascript only`
       );
     if (!javascript) {
       const why = notVector(c);
       if (why !== undefined)
         decline(
           e,
-          `a value of the type \`${c.nominal}\`, a record ${why}: on glsl a record is a value of a nominal tuple type of two to four real or integer numbers (a vec2 to a vec4)`
+          `a value of the type \`${keyName(c.nominal)}\`, a record ${why}: on glsl a record is a value of a nominal tuple type of two to four real or integer numbers (a vec2 to a vec4)`
         );
     }
     const fields: (IRType | undefined)[] = [];
@@ -629,7 +636,11 @@ export function recordLowering(
    *  `Typed(y, nominal)` of a declared result, the type of `y`. */
   const payloadType = (x: Expression, nominal: string): Type => {
     const t = x.type.type;
-    if (typeof t !== 'object' || t.kind !== 'reference' || t.name !== nominal)
+    if (
+      typeof t !== 'object' ||
+      t.kind !== 'reference' ||
+      recordKey(t) !== nominal
+    )
       return t;
     const last = isFunction(x, 'Block') && x.nops > 0 ? x.ops[x.nops - 1] : x;
     return isFunction(last, 'Typed') ? last.ops[0].type.type : t;
@@ -653,7 +664,7 @@ export function recordLowering(
     const def = d.def;
     if (def.kind === 'tuple') return declaredTuple(e, payload, v, d, def);
     const t = type(v);
-    const what = `a value of the type \`${d.nominal}\``;
+    const what = `a value of the type \`${keyName(d.nominal)}\``;
     if (!isRecord(t) || t.head !== 'Dictionary' || t.nominal !== undefined)
       decline(e, `${what} whose payload is not a dictionary`);
     const keys = Object.keys(def.elements);
@@ -721,10 +732,10 @@ export function recordLowering(
     d: DeclaredRecord,
     def: TupleType
   ): V => {
-    const what = `a value of the type \`${d.nominal}\``;
+    const what = `a value of the type \`${keyName(d.nominal)}\``;
     if (!javascript)
       decline(e, `${what}, a record: records compile on javascript only`);
-    if (sumVariantInfo(e.engine, d.nominal) !== undefined)
+    if (sumVariantInfo(e.engine, d.type) !== undefined)
       decline(e, `${what}, a variant of a sum`);
     const t = type(v);
     const n = def.elements.length;
@@ -797,7 +808,7 @@ export function recordLowering(
     if (!isDictionary(x))
       decline(
         e,
-        `a value of the type \`${d.nominal}\` whose payload is not a dictionary literal`
+        `a value of the type \`${keyName(d.nominal)}\` whose payload is not a dictionary literal`
       );
     const def = d.def;
     const copies = (key: string): boolean => {
@@ -826,7 +837,7 @@ export function recordLowering(
     if (opaque === 'mixed' && e !== copied)
       decline(
         e,
-        `a read of the field \`${t.names?.[k] ?? k + 1}\` of ${t.nominal === undefined ? 'a record' : `\`${t.nominal}\``}, of a union type, other than to copy it into a record (its value can be of several types)`
+        `a read of the field \`${t.names?.[k] ?? k + 1}\` of ${t.nominal === undefined ? 'a record' : `\`${keyName(t.nominal)}\``}, of a union type, other than to copy it into a record (its value can be of several types)`
       );
     const known = parts.get(r)?.[k];
     if (known !== undefined) return known;
@@ -862,7 +873,11 @@ export function recordLowering(
     const listed = listedOf(cx, r);
     if (Array.isArray(listed)) cx.listed.set(v, listed[k] ?? false);
     if (constant !== undefined)
-      cx.holdKnown(v, constant, `${t.nominal ?? 'record'}.${k}`);
+      cx.holdKnown(
+        v,
+        constant,
+        `${t.nominal === undefined ? 'record' : keyName(t.nominal)}.${k}`
+      );
     if (f.lane === 'string' && f.shape.length === 0) cx.mayHoldKnown(v);
     const mark = t.marks?.[k];
     if (mark !== undefined) tuples.set(v, mark);

@@ -1,4 +1,5 @@
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
+import { lookupRecord } from '../scoped-registry.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
 import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
@@ -38,6 +39,7 @@ import {
 } from '../boxed-expression/tuple-pattern.js';
 import {
   isInBodyOrBranch,
+  isProgramDeclaration,
   isProgramStatement,
   programInitializerOuter,
   priorProgramDeclaration,
@@ -4966,61 +4968,52 @@ function bindTuplePattern(
  * members-anchored token would be `undefined` for two different member-less
  * protocol statements and their collision would go unseen.
  *
- * Returns `undefined` unless the caller is on the Epsil statement route —
- * `onStatementRoute`, read from `ce._epsilDeclarationRoute` by
- * {@link withStatementRoute} — and a batch is live. The batch id alone is not
- * enough: it is ambient for the whole `executeEpsil` extent, so a
- * `ce.box(["DeclareType", …]).evaluate()` performed re-entrantly from a host
- * operator's evaluate handler would otherwise be stamped as a statement of the
- * running program, and the program's own declaration of that name would then
- * falsely report `type-redefinition`. A box-route declaration runs under no
- * compilation unit of its own, so it has nothing to collide with. The host API
- * (`ce.declareType()`) is unstamped for a different and stronger reason — it
- * never calls this function at all, so it throws its already-defined error even
- * when a batch happens to be live around it.
+ * Returns `undefined` unless `anchor` is the operand of a direct statement of
+ * the program that runs now ({@link isProgramDeclaration}). The batch id
+ * alone is not enough: it is ambient for the whole run, so a
+ * `ce.box(["DeclareType", …])` made re-entrantly by a host operator's handler
+ * would otherwise be stamped as a statement of the running program. Such a
+ * declaration of a type, a sum type, a protocol or a conformance is refused
+ * (`declaration-outside-program`); a function definition outside a program
+ * keeps no stamp. The host calls (`ce.declareType()`, `ce.declareProtocol()`)
+ * make their own stamp (`hostDeclarationOrigin()`).
  */
 function statementOrigin(
   ce: ComputeEngine,
-  anchor: Expression | undefined,
-  onStatementRoute: boolean
+  anchor: Expression | undefined
 ): DeclarationOrigin | undefined {
-  if (!onStatementRoute) return undefined;
-  const batch = ce._epsilBatchId;
-  if (batch === undefined || anchor === undefined) return undefined;
-  const origin: DeclarationOrigin = { batch, statementId: anchor };
+  if (!isProgramDeclaration(ce, anchor)) return undefined;
+  const origin: DeclarationOrigin = {
+    batch: ce._epsilBatchId!,
+    statementId: anchor,
+  };
   // The name's source range, for the "first declared here" site of a
   // diagnostic built from the stamp. Absent on a hand-built MathJSON operand.
-  if (anchor.sourceOffsets !== undefined)
-    origin.firstRange = anchor.sourceOffsets;
+  if (anchor!.sourceOffsets !== undefined)
+    origin.firstRange = anchor!.sourceOffsets;
   return origin;
 }
 
 /**
- * Run one `Declare*` handler's body, telling it whether it was reached on the
- * Epsil statement route and clearing the marker for the duration of the call.
- *
- * The Epsil interpreter raises `ce._epsilDeclarationRoute` around the statement
- * it canonicalizes and evaluates (`src/epsil/execute-epsil.ts`,
- * `src/epsil/static-diagnostics.ts`). Clearing it here — the ambient-cause
- * save/restore pattern — closes the inner leak path: anything a declaration's
- * own processing goes on to declare re-entrantly through the box route is NOT
- * this statement and must stay unstamped. The marker is restored, never
- * consumed, because the same statement registers up to three times per batch
- * (pre-pass canonicalize, eval-loop canonicalize, evaluate) and every one of
- * those registrations needs the stamp — an unstamped third registration would
- * be indistinguishable from a second declaration of the name.
+ * The error value of a declaration of a type, a sum type, a protocol or a
+ * conformance that is not a direct statement of the program that runs now:
+ * boxed or evaluated outside a program, or boxed again by a handler while a
+ * program runs. Only a program declares; the host declares with the host
+ * call that `hostCall` names.
  */
-function withStatementRoute<T>(
+function declarationOutsideProgram(
   ce: ComputeEngine,
-  body: (onStatementRoute: boolean) => T
-): T {
-  const onStatementRoute = ce._epsilDeclarationRoute;
-  ce._epsilDeclarationRoute = false;
-  try {
-    return body(onStatementRoute);
-  } finally {
-    ce._epsilDeclarationRoute = onStatementRoute;
-  }
+  kind: string,
+  hostCall: string,
+  name: string
+): Expression {
+  return ce.error(
+    [
+      'declaration-outside-program',
+      `A ${kind} declaration is a statement of a program: run it in a \`Program\` or with \`executeEpsil()\`, or call \`${hostCall}\``,
+    ],
+    name
+  );
 }
 
 /**
@@ -5170,14 +5163,12 @@ function reinstallClausesAhead(
 ): void {
   for (const install of installs) {
     try {
-      withStatementRoute(ce, () =>
-        defineFunctionClause(
-          ce,
-          name,
-          install.literal,
-          install.origin,
-          install.attributes
-        )
+      defineFunctionClause(
+        ce,
+        name,
+        install.literal,
+        install.origin,
+        install.attributes
       );
     } catch (e) {
       if (!(
@@ -5194,33 +5185,35 @@ function reinstallClausesAhead(
 }
 
 /**
- * Register the type declared by a `DeclareType` statement in the engine-level
- * type registry. Returns an `Error` value on failure, `null` on success.
+ * Register the type declared by a `DeclareType` statement in the type
+ * registry, as a record of the scope that the program runs in. Returns an `Error` value on failure, `null` on success.
  *
  * Called from both the canonical and the evaluate handler: the canonical pass
  * makes the type visible to the statements canonicalized after it (a `Block`
  * canonicalizes its statements in order, in the scope that is also the
  * runtime frame), and the evaluate pass makes it visible on routes that skip
- * canonicalization. Both passes are idempotent thanks to the
- * `fromStatement` replace rule in `ce.declareType()`.
+ * canonicalization. The second pass is a no-op: the record carries the origin
+ * stamp of the same statement (`isSameStatementReRegistration()`).
  *
- * Types are engine-global, so a `DeclareType` statement is legal only at the
- * top level of a program —
+ * A type belongs to the scope that the program runs in, so a `DeclareType`
+ * statement is legal only at the top level of a program —
  * inside a `do` block, a function body, an `if` branch or a loop it is a hard
- * error (no hoisting). A registration from a nested scope would still write
- * global state; the error keeps "a block mutated the engine's type namespace"
- * from ever being something a reader has to consider. The Epsil parser
+ * error (no hoisting). A registration from a nested scope would still
+ * declare in the scope of the program; the error keeps "a block declared a
+ * type" from ever being something a reader has to consider. The Epsil parser
  * enforces the same rule statically (`type-declaration-not-top-level`); this
- * check covers the box route and non-Epsil MathJSON programs.
+ * check covers non-Epsil MathJSON programs.
+ *
+ * Only a program declares: a `DeclareType` that is not a direct statement of
+ * the program that runs now (boxed or evaluated outside a program, or boxed
+ * by a handler while a program runs) is `declaration-outside-program`, and
+ * registers nothing.
  */
 function declareTypeStatement(
   ce: ComputeEngine,
   nameOp: Expression | undefined,
   typeOp: Expression | undefined,
   attrs: Expression | undefined,
-  /** Whether this call came from an Epsil `type` STATEMENT — see
-   * {@link withStatementRoute}, which is how every caller obtains it. */
-  onStatementRoute: boolean,
   /**
    * Out-param: when the type operand was FUNCTION-shaped — the only operand
    * shape this function EVALUATES — `typeText` is set to the settled canonical
@@ -5238,9 +5231,9 @@ function declareTypeStatement(
   if (!name)
     return ce.error(['invalid-type-declaration', 'Expected a type name']);
 
-  // Program statements register in their caller scope. Standalone host
-  // declarations register only in the engine's global scope; a nested Block
-  // or function body cannot acquire Program declaration privileges.
+  // Program statements register in their caller scope; a nested Block or
+  // function body cannot acquire Program declaration privileges, and a
+  // declaration outside a program declares nothing.
   if (notAtTopLevel(ce))
     return ce.error(
       [
@@ -5249,6 +5242,8 @@ function declareTypeStatement(
       ],
       name
     );
+  if (!isProgramDeclaration(ce, nameOp))
+    return declarationOutsideProgram(ce, 'type', 'ce.declareType()', name);
 
   let typeStr = typeOp
     ? ((isString(typeOp) ? typeOp.string : sym(typeOp)) ?? undefined)
@@ -5296,7 +5291,7 @@ function declareTypeStatement(
   } else if (
     typeStr !== undefined &&
     !isString(typeOp!) &&
-    ce._typeRegistry[typeStr] === undefined &&
+    lookupRecord(ce._typeRegistry, typeStr, ce) === undefined &&
     !isValidType(typeStr as any)
   ) {
     // A bare symbol that names no type: consult its value binding WITHOUT
@@ -5360,7 +5355,7 @@ function declareTypeStatement(
       fromStatement: true,
       typeParams,
       description: isString(description) ? description.string : undefined,
-      origin: statementOrigin(ce, nameOp, onStatementRoute),
+      origin: statementOrigin(ce, nameOp),
     });
   } catch (e) {
     // A within-unit redefinition carries its own code, the SAME one the static
@@ -5392,17 +5387,16 @@ function declarationName(op: Expression | undefined): string | undefined {
  * `Error` value on failure, `null` on success.
  *
  * The shape mirrors `DeclareType` in every respect — called from BOTH the
- * canonical and the evaluate handler, idempotent through the `fromStatement`
- * replace rule, top-level only because types are engine-global — with one
+ * canonical and the evaluate handler, idempotent through the same-statement
+ * re-registration rule, top-level only because a type belongs to the scope of
+ * the program — with one
  * difference forced by the variadic variant list: the optional attributes
  * dictionary rides at operand 1, AHEAD of the variants, and is told apart from
  * a variant by its head (a variant is a `Tuple`).
  */
 function declareSumTypeStatement(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>,
-  /** See `declareTypeStatement`'s parameter of the same name. */
-  onStatementRoute: boolean
+  ops: ReadonlyArray<Expression>
 ): Expression | null {
   const name = declarationName(ops[0]);
   if (!name)
@@ -5418,6 +5412,8 @@ function declareSumTypeStatement(
       ],
       name
     );
+  if (!isProgramDeclaration(ce, ops[0]))
+    return declarationOutsideProgram(ce, 'type', 'ce.declareType()', name);
 
   let rest = ops.slice(1);
 
@@ -5482,7 +5478,7 @@ function declareSumTypeStatement(
       fromStatement: true,
       // ONE origin for all N+1 registrations: the statement owns every name it
       // declares, so a collision on any of them is one collision.
-      origin: statementOrigin(ce, ops[0], onStatementRoute),
+      origin: statementOrigin(ce, ops[0]),
     });
   } catch (e) {
     if (e instanceof RedefinitionError)
@@ -5543,10 +5539,11 @@ function rawDictionaryEntries(
 
 /**
  * Register the protocol declared by a `DeclareProtocol` statement in the
- * ENGINE-LEVEL protocol registry. Returns an `Error` value on failure, `null`
+ * protocol registry, as a record of the scope that the program runs in. Returns an `Error` value on failure, `null`
  * on success — the `declareTypeStatement` contract in every respect (called
  * from BOTH the canonical and the evaluate handler, idempotent through the
- * statement-replace rule, top-level only because protocols are engine-global).
+ * same-statement re-registration rule, top-level only because a protocol
+ * belongs to the scope of the program).
  *
  * The members ride as a dictionary of `member -> ["Pair", kind, signature]`,
  * with the signature as SOURCE TEXT parsed here (so `Self` handling stays
@@ -5568,9 +5565,7 @@ function declareProtocolStatement(
   nameOp: Expression | undefined,
   membersOp: Expression | undefined,
   parentsOp: Expression | undefined,
-  attributesOp: Expression | undefined,
-  /** See `declareTypeStatement`'s parameter of the same name. */
-  onStatementRoute: boolean
+  attributesOp: Expression | undefined
 ): Expression | null {
   const name = declarationName(nameOp);
   if (!name)
@@ -5582,6 +5577,13 @@ function declareProtocolStatement(
         'protocol-scope-invalid',
         'Protocol declarations must be at the top level of a program, not inside a block or function body',
       ],
+      name
+    );
+  if (!isProgramDeclaration(ce, nameOp))
+    return declarationOutsideProgram(
+      ce,
+      'protocol',
+      'ce.declareProtocol()',
       name
     );
 
@@ -5681,7 +5683,7 @@ function declareProtocolStatement(
   try {
     declareProtocolImpl(ce, name, members, {
       fromStatement: true,
-      origin: statementOrigin(ce, nameOp, onStatementRoute),
+      origin: statementOrigin(ce, nameOp),
       extends: parents,
       ...(description === undefined ? {} : { description }),
       ...(memberDescriptions === undefined ? {} : { memberDescriptions }),
@@ -5725,12 +5727,7 @@ function declareConformanceStatement(
   targetOp: Expression | undefined,
   protocolsOp: Expression | undefined,
   whereOrImplOp: Expression | undefined,
-  implOp: Expression | undefined,
-  /** See `declareTypeStatement`'s parameter of the same name. Threaded to
-   * `declareConformance`'s same-block no-op, which must not fire for a
-   * re-entrant box-route registration that merely runs while a batch is
-   * ambient. */
-  onStatementRoute: boolean
+  implOp: Expression | undefined
 ): Expression | null {
   const target = declarationName(targetOp);
   if (!target)
@@ -5745,6 +5742,13 @@ function declareConformanceStatement(
         'protocol-scope-invalid',
         'Conformance declarations must be at the top level of a program, not inside a block or function body',
       ],
+      target
+    );
+  if (!isProgramDeclaration(ce, targetOp))
+    return declarationOutsideProgram(
+      ce,
+      'conformance',
+      'ce.declareProtocolImplementation()',
       target
     );
 
@@ -5835,7 +5839,6 @@ function declareConformanceStatement(
     return declareConformance(ce, target, names, impl, {
       where,
       block: implOp,
-      fromStatementRoute: onStatementRoute,
     });
   } catch (e) {
     const contained = containedWriteErrorValue(ce, e);
@@ -8446,7 +8449,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const symbolName = sym(symbol);
         const ctorScope = ce.context.lexicalScope;
         const ctorType =
-          symbolName !== undefined ? ce._typeRegistry[symbolName] : undefined;
+          symbolName !== undefined ? lookupRecord(ce._typeRegistry, symbolName, ce) : undefined;
         const isCtorTarget =
           ctorType?.def !== undefined && ctorType.alias !== true;
         const isAliasTarget =
@@ -8784,20 +8787,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 // the same token the evaluate route below reads, so this
                 // statement's up-to-three installs (static pre-pass
                 // canonicalize, eval-loop canonicalize, evaluate) all carry ONE
-                // identity and cannot collide with themselves. The install runs
-                // INSIDE `withStatementRoute` so that anything the clause body
-                // declares re-entrantly through the box route stays unstamped.
-                let origin: DeclarationOrigin | undefined;
-                withStatementRoute(ce, (route) => {
-                  origin = statementOrigin(ce, args[0], route);
-                  defineFunctionClause(
-                    ce,
-                    symbolName,
-                    canonFn,
-                    origin,
-                    attributes
-                  );
-                });
+                // identity and cannot collide with themselves.
+                const origin = statementOrigin(ce, args[0]);
+                defineFunctionClause(
+                  ce,
+                  symbolName,
+                  canonFn,
+                  origin,
+                  attributes
+                );
                 // The statement has not run yet: a `Declare` statement that
                 // runs before it may replace this binding, and then makes
                 // this install again (`CLAUSE_INSTALLED_AHEAD`).
@@ -8895,16 +8893,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // below writes through the scope chain, so the local binding it
           // installs onto has to exist first.
           declareLocalClauseTarget(ce, name);
-          // Same anchor and same route discipline as the canonical handler
-          // above — `op1` is the raw name operand it threaded through.
-          withStatementRoute(ce, (route) =>
-            defineFunctionClause(
-              ce,
-              name,
-              op2,
-              statementOrigin(ce, op1, route),
-              attributes
-            )
+          // Same anchor as the canonical handler above — `op1` is the raw
+          // name operand it threaded through.
+          defineFunctionClause(
+            ce,
+            name,
+            op2,
+            statementOrigin(ce, op1),
+            attributes
           );
           // The definition has now run, so a later `Declare` statement must
           // not replace it (`CLAUSE_INSTALLED_AHEAD`).
@@ -9017,7 +9013,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The question asked FIRST: does the receiver's own object layout
         // declare this field? If so it is a slot store, even when a `readwrite`
         // protocol declares a property of the same name — and the answer is
-        // settled at evaluation, by the instance's own pinned layout, so a
+        // settled at evaluation, by the instance's own layout, so a
         // layout-owned name simply defers without asking anything else.
         const layoutOwned = objectLayoutOwnsField(ce, lhs);
 
@@ -9132,7 +9128,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         let restoreCtor: (() => void) | undefined = undefined;
         if (symbolName !== undefined && isFunction(args[1], 'Function')) {
           const scope = ce.context.lexicalScope;
-          if (ce._typeRegistry[symbolName]?.def !== undefined)
+          if (lookupRecord(ce._typeRegistry, symbolName, ce)?.def !== undefined)
             restoreCtor = loosenMintedConstructor(ce, scope, symbolName);
         }
 
@@ -9170,7 +9166,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // assign path re-runs the same installation idempotently.
         if (symbolName !== undefined && isFunction(canonRhs, 'Function')) {
           const scope = ce.context.lexicalScope;
-          const t = ce._typeRegistry[symbolName];
+          const t = lookupRecord(ce._typeRegistry, symbolName, ce);
           if (t?.def !== undefined) {
             try {
               if (t.alias !== true) {
@@ -9492,8 +9488,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     DeclareType: {
       description:
-        'Declare a type. Types are engine-global (not lexically scoped), so ' +
-        'this is only valid at the top level of a program — inside a block ' +
+        'Declare a type. The type belongs to the scope that the program ' +
+        'runs in, and a name is declared once per scope; a program run in ' +
+        'an inner scope may declare the name again, and its type shadows ' +
+        'the outer one there. ' +
+        'This is only valid at the top level of a program — inside a block ' +
         'or function body it is an error. The name is a symbol (or a ' +
         'string) and the type a string holding a type expression, e.g. ' +
         '`"tuple<x: integer, y: integer>"`. The type is nominal by default; ' +
@@ -9525,9 +9524,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Register during the canonical pass, so that the statements
         // canonicalized after this one (in the same `Block`) see the type.
         const settled: { typeText?: string } = {};
-        const err = withStatementRoute(ce, (route) =>
-          declareTypeStatement(ce, args[0], args[1], attrs, route, settled)
-        );
+        const err = declareTypeStatement(ce, args[0], args[1], attrs, settled);
         if (err) return err;
 
         // A FUNCTION-shaped type operand (`Type(x)`, a computed `TypeFrom`)
@@ -9548,13 +9545,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }) => {
         // Idempotent: the canonical pass normally already registered the type
-        // in this same scope object, and `fromStatement` lets us replace our
-        // own record (with a possibly edited body).
-        return (
-          withStatementRoute(ce, (route) =>
-            declareTypeStatement(ce, ops[0], ops[1], ops[2], route)
-          ) ?? ce.Nothing
-        );
+        // in this same scope object, and the record's origin stamp makes the
+        // registration of the same statement a no-op.
+        return declareTypeStatement(ce, ops[0], ops[1], ops[2]) ?? ce.Nothing;
       },
     },
 
@@ -9572,8 +9565,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'forward-registered before the variants are declared, so a payload ' +
         'may name it bare. A variant name that already names a type, is ' +
         'reserved, or is a builtin is rejected and NOTHING is declared. ' +
-        'Types are engine-global, so this is only valid at the top level of ' +
-        'a program. Evaluates to `Nothing`.',
+        'Like `DeclareType`, it declares in the scope that the program runs ' +
+        'in, once per scope, and is only valid at the top level of a ' +
+        'program. Evaluates to `Nothing`.',
       lazy: true,
       // Introduces type bindings (and their constructors) in a scope that
       // outlives the application: the `scope` label, as `DeclareType`.
@@ -9593,24 +9587,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         // Register during the canonical pass, so that the statements
         // canonicalized after this one see the sum and its variants.
-        const err = withStatementRoute(ce, (route) =>
-          declareSumTypeStatement(ce, ops, route)
-        );
+        const err = declareSumTypeStatement(ce, ops);
         if (err) return err;
         return ce._fn('DeclareSumType', ops);
       },
       evaluate: (ops, { engine: ce }) =>
-        withStatementRoute(ce, (route) =>
-          declareSumTypeStatement(ce, ops, route)
-        ) ?? ce.Nothing,
+        declareSumTypeStatement(ce, ops) ?? ce.Nothing,
     },
 
     DeclareProtocol: {
       description:
         'Declare a PROTOCOL: a set of function and property requirements a ' +
-        'type may declare itself to satisfy. Protocols are engine-global ' +
-        '(not lexically scoped) and are NOT types, so this is only valid at ' +
-        'the top level of a program. The name is a symbol (or a string); the ' +
+        'type may declare itself to satisfy. A protocol is declared in the ' +
+        'scope that the program runs in, once per scope, like a type (a ' +
+        'program run in an inner scope shadows it there), but it is NOT a ' +
+        'type. This is only valid at the top level of a program. The name ' +
+        'is a symbol (or a string); the ' +
         'optional members ride as a dictionary of ' +
         '`member -> ["Pair", "function"|"readonly"|"readwrite", signature]`, ' +
         'with the signature as a type-expression string. A `function` ' +
@@ -9627,7 +9619,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'statement); the two operands before it are then required. ' +
         'Evaluates to `Nothing`.',
       lazy: true,
-      // Introduces an engine-global declaration that outlives the
+      // Introduces a declaration of the program's scope that outlives the
       // application: the `scope` label (see `DeclareType`).
       signature:
         '(symbol|string, members: dictionary<any>?, parents: any?, attributes: dictionary<any>?) scope -> nothing',
@@ -9641,23 +9633,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Every operand is kept RAW: canonicalizing the name would
         // auto-declare it as a variable, and the members dictionary carries
         // `Self`-typed signatures no type resolver knows.
-        const err = withStatementRoute(ce, (route) =>
-          declareProtocolStatement(
-            ce,
-            args[0],
-            args[1],
-            args[2],
-            args[3],
-            route
-          )
+        const err = declareProtocolStatement(
+          ce,
+          args[0],
+          args[1],
+          args[2],
+          args[3]
         );
         if (err) return err;
         return ce._fn('DeclareProtocol', args);
       },
       evaluate: (ops, { engine: ce }) =>
-        withStatementRoute(ce, (route) =>
-          declareProtocolStatement(ce, ops[0], ops[1], ops[2], ops[3], route)
-        ) ?? ce.Nothing,
+        declareProtocolStatement(ce, ops[0], ops[1], ops[2], ops[3]) ??
+        ce.Nothing,
     },
 
     DeclareConformance: {
@@ -9685,23 +9673,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       invokes: false,
       canonical: (args, { engine: ce }) => {
-        const err = withStatementRoute(ce, (route) =>
-          declareConformanceStatement(
-            ce,
-            args[0],
-            args[1],
-            args[2],
-            args[3],
-            route
-          )
+        const err = declareConformanceStatement(
+          ce,
+          args[0],
+          args[1],
+          args[2],
+          args[3]
         );
         if (err) return err;
         return ce._fn('DeclareConformance', args);
       },
       evaluate: (ops, { engine: ce }) =>
-        withStatementRoute(ce, (route) =>
-          declareConformanceStatement(ce, ops[0], ops[1], ops[2], ops[3], route)
-        ) ?? ce.Nothing,
+        declareConformanceStatement(ce, ops[0], ops[1], ops[2], ops[3]) ??
+        ce.Nothing,
     },
 
     ProtocolMember: {
@@ -10174,7 +10158,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // the caller's mistake and propagates.
           if (isFunction(pv, 'Error')) return pv;
           if (!isString(pv)) return undefined;
-          if (ce._protocolRegistry[pv.string] === undefined)
+          if (lookupRecord(ce._protocolRegistry, pv.string, ce) === undefined)
             return ce.error(
               [
                 'unknown-protocol',
@@ -10221,7 +10205,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         } else {
           return undefined;
         }
-        for (const name of names) if (!conformsTo(asked, name)) return ce.False;
+        // The oracle takes the identity key of the protocol that the name
+        // names here (`P#2` in a scope that shadows `P`).
+        for (const name of names)
+          if (
+            !conformsTo(asked, ce._typeResolver.protocolKey?.(name) ?? name)
+          )
+            return ce.False;
         return ce.True;
       },
     },
@@ -16605,7 +16595,7 @@ function* assignSteps(
         ce,
         receiver,
         parts.name,
-        ce._protocolRegistry[parts.protocol]
+        lookupRecord(ce._protocolRegistry, parts.protocol, ce)
       );
     if (refused !== undefined) return refused;
     const rhs = yield op2;

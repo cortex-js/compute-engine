@@ -602,7 +602,7 @@ An `export` statement names no name. Write the names after `export`, separated b
 
 ## `unsupported-export`
 
-A `type` or a `protocol` declaration has the prefix `export`. Types and protocols are declared for the whole engine: every program sees them without an import. Only a `const` and a function are exported. Remove `export`; the declaration is valid without it.
+A `type` or a `protocol` declaration has the prefix `export`. A type or a protocol is visible without an import to the later programs of the scope that declares it and of the scopes nested in it. Only a `const` and a function are exported. Remove `export`; the declaration is valid without it.
 
 ## `function-redefinition`
 
@@ -616,19 +616,31 @@ In a function body or a block, a function statement declares a local, a variable
 
 ## `type-redefinition`
 
-One program declares the same type name twice. A sum type's variant names count as names its statement declares, so a variant colliding with a later `type` statement reports this too.
+A type name is declared twice in the same scope: twice in one program, or by a program and a later program that runs in the same scope. A sum type's variant names count as names its statement declares, so a variant colliding with another `type` statement reports this too. The first declaration stays, and the second declares nothing.
 
-The boundary is the program (one file, one cell): within it, a second declaration of a name is a mistake with no possible intent. To redefine a type interactively, re-run the edited declaration as a SEPARATE program (a later cell) — across programs, redefinition is the intended gesture and is legal. `protocol` declarations follow the same rule (see `epsil doc protocol-redefinition`).
+A name is declared once per scope, and a type is never replaced: a value or a type that uses the first definition keeps it. To declare the name again with another definition, run the declaration in a scope of its own, nested in this one (a notebook that runs each cell in a fresh scope does this): the new type shadows the first one in that scope. A host that runs a program in a fresh scope each time can run it again with no error. `protocol` declarations follow the same rule (see `epsil doc protocol-redefinition`).
 
 ## `protocol-redefinition`
 
-One program declares the same protocol name twice — the protocol counterpart of `epsil doc type-redefinition`, with the same rule and the same boundary.
+A protocol name is declared twice in the same scope: twice in one program, or by a program and a later program that runs in the same scope. This is the protocol counterpart of `epsil doc type-redefinition`, with the same rule.
 
-Within one program a redeclaration is a mistake; re-running an edited declaration as a separate program (a later notebook cell) replaces the earlier one and is the intended interactive gesture.
+A protocol is never replaced: the first declaration stays, with its members and its conformances. To declare the name again, run the declaration in a scope of its own, nested in this one: the new protocol shadows the first one in that scope.
+
+## `protocol-conformance-not-owned`
+
+A conformance (`type T is P`) names a type and a protocol that the program does not declare, and neither of them is declared at the root. A program declares a conformance only for a type or a protocol that it declares itself, or that is declared at the root (the engine's global scope).
+
+The conformance is stored with what its program owns: on the type when the program declares the type, on the protocol when it declares only the protocol. A type and a protocol that another program of a nested scope declared belong to that program, which alone can make the one conform to the other. Declare the conformance in the program that declares the type or the protocol, or declare the type (or the protocol) in this program.
+
+## `declaration-outside-program`
+
+A `type`, `protocol` or conformance declaration (`DeclareType`, `DeclareSumType`, `DeclareProtocol` or `DeclareConformance`) was evaluated outside a program. Only a statement of a program declares: the declaration registers nothing, and its value is this error.
+
+This happens when the MathJSON declaration is boxed or evaluated on its own (`ce.box(["DeclareType", "point", "'tuple<real, real>'"])`), and when an operator's handler boxes one while a program runs: the declarations of a program are its own direct statements. Run the declaration in a program (`executeEpsil(ce, "type point = tuple<real, real>")` or `["Program", ["DeclareType", …]]`), or declare from the host with `ce.declareType()`, `ce.declareProtocol()` or `ce.declareProtocolImplementation()`.
 
 ## `type-declaration-not-top-level`
 
-A `type` statement appears inside a block or a function body. Types are engine-global — a type's name, constructor and conformances are visible to the whole session, never scoped to a block — so a nested declaration would promise a locality it cannot deliver. Declare the type at the top level of the program.
+A `type` statement appears inside a block or a function body. A type belongs to the scope that its program runs in — its name, constructor and conformances are visible to the whole program and to the later programs of that scope, never scoped to a block — so a nested declaration would promise a locality it cannot deliver. Declare the type at the top level of the program.
 
 `protocol` declarations follow the same rule (see `epsil doc protocol-declaration-not-top-level`).
 
@@ -664,7 +676,7 @@ To make a function callable with the dot, declare it in a `protocol` and conform
 
 ## `protocol-declaration-not-top-level`
 
-A `protocol` statement appears inside a block or a function body. Protocols, like types, are engine-global (see `epsil doc type-declaration-not-top-level`), so protocol declarations are legal only at the top level of a program.
+A `protocol` statement appears inside a block or a function body. Protocols, like types, belong to the scope that their program runs in, not to a block (see `epsil doc type-declaration-not-top-level`), so protocol declarations are legal only at the top level of a program.
 
 ## `runtime-error`
 

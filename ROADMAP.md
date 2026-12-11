@@ -1208,24 +1208,6 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ## Epsil
 
-### CE-2188. Types and protocols owned by a program and declared once per scope
-
-**Status:** ready (approved 2026-11-30); capability, L. Spec:
-`docs/plans/2026-11-30-scoped-types-and-protocols.md`. Replaces CE-311. Lands
-in a CE release that Tycho adopts only after CE-2178.2 and Tycho's adoption of
-export in code cells (spec, section 5). The index `member -> protocol records`
-(spec, section 4.2) is on main (`9e642a0f373c609f69b4d2f3368a5b4dbfc4dcd0`). **Witness:** corpus; Tycho's notebook
-declares a type again at each Run of a cell, and the in-place update of a
-declared type costs about 1,000 source lines and 1,894 test lines of repair
-code.
-
-Only a `Program` declares a type, protocol or conformance; a name is declared
-once per scope, and a program in an inner scope shadows it; the host
-declaration calls run a one-statement program. A record is never updated in
-place, a conformance lives on the record of its owner, and the repair code
-goes. Steps: spec, section 9. A prototype of an earlier form measured the test
-changes and the cost (spec, section 8).
-
 ### CE-2642. Epsil completion finds a name of the engine by its description
 
 **Status:** waits for user (approval); capability, S.
@@ -1269,10 +1251,11 @@ share.
 with a design document first.
 
 - **CE-2178.2** Types and protocols (`export type` is `unsupported-export`
-  today), namespace imports (`geometry::area`) and dynamic import. Types and
-  protocols are engine-wide today; their export needs the identity owned by a
-  program of CE-2188, which ships with it. Starts when CE-2188 is on main.
-  What CE-2188 leaves to this item:
+  today), namespace imports (`geometry::area`) and dynamic import. Since
+  CE-2188 a type or protocol belongs to the scope of its program and has a
+  record key (`docs/plans/2026-11-30-scoped-types-and-protocols.md`); this
+  item adds their export and import (step 5 of that note). What CE-2188
+  leaves to this item:
   - A contained run (`containWrites`, `contained-writes.ts`,
     `assertRegistryWriteContained`) refuses every declaration of a type, a
     protocol or a conformance, so a file module cannot declare a private

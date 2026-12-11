@@ -39,6 +39,7 @@ import type {
   BoxedOperatorDefinition,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
+import { recordKey, recordsOfName } from '../scoped-registry.js';
 import type {
   KindRegistryState,
   KindTypeRecord,
@@ -185,7 +186,7 @@ function kindArmsOfResult(name: string, result: Type, out: Set<string>): void {
           name,
           `the result type \`${decl.name}\` of a value kind was declared with a constructor of its own (the default of \`declareType()\`): the constructor would be a second head of the kind type with no arithmetic. Declare the type with \`ce.declareType('${decl.name}', 'value', { mint: false })\``
         );
-      out.add(decl.name);
+      out.add(recordKey(decl));
       continue;
     }
     refuse(
@@ -495,10 +496,12 @@ export function isKindType(ce: ComputeEngine, t: Type): boolean {
     return decl.def !== undefined && decl.typeParams === undefined
       ? isKindType(ce, decl.def)
       : false;
-  // The registry of the engine holds the record by name; a record of another
-  // engine with the same name is another type.
-  if (ce._typeRegistry[decl.name] !== decl) return false;
-  return registry.types.has(decl.name);
+  // The registry of the engine holds the record under its name; a record of
+  // another engine with the same name is another type. The kind registry is
+  // keyed by the identity key of the record (`Point#2`).
+  const head = ce._typeRegistry[decl.name];
+  if (head === undefined || !recordsOfName(head).includes(decl)) return false;
+  return registry.types.has(recordKey(decl));
 }
 
 /**

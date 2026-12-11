@@ -14,6 +14,7 @@
  * final one (CE-2255).
  */
 
+import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
   TupleType,
@@ -1762,17 +1763,17 @@ export function functionLowering(
         const s = e.ops[i]?.type.type;
         if (
           typeof nominal === 'object' &&
-          h.nominal !== nominal.name &&
+          h.nominal !== recordKey(nominal) &&
           !(
             typeof s === 'object' &&
             s.kind === 'reference' &&
-            s.name === h.nominal &&
+            recordKey(s) === h.nominal &&
             isSubtype(s, nominal)
           )
         )
           decline(
             e.ops[i] ?? e,
-            `an argument of \`${e.operator}\` for the parameter \`${names[i]}\` of type \`${nominal.name}\` that is ${h.nominal === undefined ? 'a record of no named type' : `a record of the type \`${h.nominal}\``}`
+            `an argument of \`${e.operator}\` for the parameter \`${names[i]}\` of type \`${nominal.name}\` that is ${h.nominal === undefined ? 'a record of no named type' : `a record of the type \`${keyName(h.nominal)}\``}`
           );
         // A list of records (README, "Records") at a parameter of no
         // stated type or of type `any`, which binds it whole: of its stated
@@ -2202,7 +2203,7 @@ export function functionLowering(
               : t.shape.length > 0 && !isSubtype(r!, 'list')
           )
             scalarOf(literal, r!, `the result of \`${e.operator}\``);
-          const nominal = tupleBody(r!) && (r as TypeReference).name;
+          const nominal = tupleBody(r!) && recordKey(r as TypeReference);
           if (nominal !== undefined && t.nominal !== nominal)
             decline(
               literal,

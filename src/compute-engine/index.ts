@@ -245,6 +245,7 @@ import {
   declareProtocolImpl,
   declareProtocolImplementationImpl,
 } from './engine-protocols.js';
+import { hostDeclarationOrigin } from './statement-position.js';
 import { noteProtocolRegistryWrite } from './protocol-member-index.js';
 
 import {
@@ -314,7 +315,17 @@ import { objectDepCollectorDepth } from './boxed-expression/object-deps.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
 import { EngineStartupCoordinator } from './engine-startup-coordinator.js';
 import { loadLibraryLate } from './engine-library-bootstrap.js';
-import { createTypeResolver } from './engine-type-resolver.js';
+import {
+  createTypeResolver,
+  withProgramTypeNames,
+} from './engine-type-resolver.js';
+import { recordsOfNameIn, type TypeNamesContext } from './scoped-registry.js';
+import {
+  noteEdgesWrite,
+  protocolEdges,
+  restoreHeldEdges,
+  snapshotHeldEdges,
+} from './conformance-store.js';
 import {
   createErrorExpression,
   createTypeErrorExpression,
@@ -702,23 +713,19 @@ export class ComputeEngine implements IComputeEngine {
     this._evalContextStack = [...stack];
   }
 
-  /** The engine-level type registry: one namespace of declared types per
-   * engine, world state alongside symbol assignment. Types are NOT lexically
-   * scoped (`docs/TYPE-SYSTEM.md`).
+  /** The type registry: declared types keyed by name, world state alongside
+   * symbol assignment. Each record holds the scope that declared it, and a
+   * name declared in several scopes has the others in a list on the record
+   * in the table (`scoped-registry.ts`, `docs/TYPE-SYSTEM.md`).
    * @internal */
   readonly _typeRegistry: Record<string, TypeReference> = Object.create(null);
 
-  /** The engine-level PROTOCOL registry — the second kind of registry entry
-   * (`docs/TYPE-SYSTEM.md`), engine-global for the
-   * same reason types are: a conformance is a fact about a TYPE, not about a
-   * position in a scope chain. Protocol names are NOT types (P8).
+  /** The PROTOCOL registry — the second kind of registry entry
+   * (`docs/TYPE-SYSTEM.md`), keyed by name and scoped like the type
+   * registry (`scoped-registry.ts`). Protocol names are NOT types (P8).
    * @internal */
   readonly _protocolRegistry: Record<string, ProtocolRecord> =
     Object.create(null);
-
-  /** See `IComputeEngine._protocolExtendsConflicts`.
-   * @internal */
-  readonly _protocolExtendsConflicts: Set<string> = new Set();
 
   /** The engine-level KIND registry: the value kinds declared by the
    * `arithmetic` field of operator definitions. Read and written through
@@ -745,12 +752,12 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._epsilBatchId`. @internal */
   _epsilBatchId: number | undefined = undefined;
 
+  /** See `IComputeEngine._typeNames`. @internal */
+  _typeNames: TypeNamesContext | undefined = undefined;
+
   /** See `IComputeEngine._epsilLibraryName`. @internal */
   _epsilLibraryName: ((spelling: string) => string | undefined) | undefined =
     undefined;
-
-  /** See `IComputeEngine._epsilDeclarationRoute`. @internal */
-  _epsilDeclarationRoute = false;
 
   /** See `IComputeEngine._epsilStatementResultHook`. @internal */
   _epsilStatementTimeLimitMs: number | undefined = undefined;
@@ -817,8 +824,10 @@ export class ComputeEngine implements IComputeEngine {
   _typeRegistryRollbackPoint(): () => void {
     const registry = this._typeRegistry;
     const names = new Set(Object.keys(registry));
-    const fields = [...names].map((name) => {
-      const r = registry[name] as TypeReference & {
+    // Every record of each name, the record in the table first: a statement
+    // can fulfil a placeholder that is not in front (`scoped-registry.ts`).
+    const fields = [...names].flatMap(recordsOfNameIn(registry)).map((rec) => {
+      const r = rec as TypeReference & {
         _declaredByStatement?: boolean;
         _forwardArity?: Set<number>;
       };
@@ -848,6 +857,7 @@ export class ComputeEngine implements IComputeEngine {
         // registration (`boxed-expression/value-kinds.ts`), so a rolled-back
         // declaration must not leave it behind.
         minted: r._minted,
+        head: registry[r.name] === r,
       };
     });
     return () => {
@@ -922,17 +932,20 @@ export class ComputeEngine implements IComputeEngine {
         if (r._minted !== s.minted) changed = true;
         if (s.minted === undefined) delete r._minted;
         else r._minted = s.minted;
-        // A record that vanished from the table but is still captured by a
-        // pre-pass-built type keeps its restored fields — same contract as a
-        // statement replacement rollback.
-        if (!(r.name in registry)) {
+        // A record that vanished from the table, or that a record of another
+        // scope was put in front of (`scoped-registry.ts`), goes back in the
+        // table; one still captured by a pre-pass-built type keeps its
+        // restored fields. The list of the other records of the name is on
+        // `r`, unchanged.
+        if (s.head && registry[r.name] !== r) {
           registry[r.name] = r;
           changed = true;
         }
       }
       // A rollback that restored something is a type redefinition for
       // anything boxed against the pre-pass state: bump all three axes,
-      // mirroring the declaration path's replacement bump. A no-op rollback
+      // mirroring the bump of a declaration that fills a forward reference
+      // (`declareType()`, `engine-declarations.ts`). A no-op rollback
       // (no `type` statements in the program) bumps nothing.
       if (changed) {
         // Classified `config` for the state-event dispatch: a type-statement
@@ -954,19 +967,23 @@ export class ComputeEngine implements IComputeEngine {
   _protocolRegistryRollbackPoint(): () => void {
     const registry = this._protocolRegistry;
     const names = new Set(Object.keys(registry));
-    const fields = [...names].map((name) => {
-      const r = registry[name];
+    const fields = [...names].flatMap(recordsOfNameIn(registry)).map((r) => {
       return {
         r,
         members: r.members,
-        // The parent list is replaced (never mutated in place) by a
-        // replacement of the protocol, so the array reference is enough.
+        // The parent list is never mutated in place, so the array reference
+        // is enough.
         extends: r.extends,
+        // The parent records go with the parent list.
+        parents: (r as { _parents?: unknown })._parents,
         conformances: [...r.conformances],
+        // The edges that type records and protocol records hold for the
+        // protocol (`conformance-store.ts`), copied like the list above.
+        held: snapshotHeldEdges(r),
         // Conformance records are mutated in place too (an implementation
         // block fulfils a pending edge), so their fields are snapshotted with
-        // the list.
-        edges: r.conformances.map((c) => ({
+        // the list, the held edges included.
+        edges: protocolEdges(r).map((c) => ({
           c,
           impl: c.impl,
           // The author's block rides with the merged map it was merged into:
@@ -980,12 +997,6 @@ export class ComputeEngine implements IComputeEngine {
           // own stamp as a duplicate.
           origin: c._implOrigin,
           pending: c.pending,
-          // The pending REASON rides with the flag it explains: a re-settled
-          // edge (a protocol replacement, a redefinition of the target type)
-          // records why it went pending, and restoring the flag without the
-          // reason would leave the end-of-batch warning quoting a layout
-          // change this rollback just undid.
-          pendingReason: c._pendingReason,
           // The statement protocol that installed the edge's part rides with
           // the part: a later conformance with a block reads it to decide
           // which authored edges it replaces.
@@ -995,15 +1006,6 @@ export class ComputeEngine implements IComputeEngine {
           derived: c._derived,
         })),
         declaredByStatement: r.declaredByStatement,
-        // The whole-SUM conformances, copied because the list is pushed to in
-        // place: the pre-pass registers `type <sum> is P` and this thunk undoes
-        // its edges, so the remembered statement must go with them — left
-        // behind, it would hand its block to a variant a later declaration of
-        // that sum adds, on the strength of a statement that was rolled back.
-        sumConformances:
-          r._sumConformances === undefined
-            ? undefined
-            : [...r._sumConformances],
         // REDEFINITION DISCIPLINE — the protocol mirror of the type registry's
         // `declOrigin` snapshot: the pre-pass registers a `protocol` statement
         // and this thunk undoes it, so a leaked stamp would make the
@@ -1014,6 +1016,7 @@ export class ComputeEngine implements IComputeEngine {
         // The documentation, replaced with the members: silent, like the
         // stamp, since no type or dispatch reads it.
         description: r.description,
+        head: registry[r.name] === r,
       };
     });
     return () => {
@@ -1031,6 +1034,13 @@ export class ComputeEngine implements IComputeEngine {
         // registers, so restoring it is a change.
         if (r.extends !== s.extends) changed = true;
         r.extends = s.extends;
+        if (s.parents !== undefined)
+          Object.defineProperty(r, '_parents', {
+            value: s.parents,
+            enumerable: false,
+            writable: true,
+            configurable: true,
+          });
         if (r.declaredByStatement !== s.declaredByStatement) changed = true;
         r.declaredByStatement = s.declaredByStatement;
         // The redefinition stamp (see the snapshot above); silent, like the
@@ -1048,6 +1058,8 @@ export class ComputeEngine implements IComputeEngine {
         )
           changed = true;
         r.conformances = s.conformances;
+        noteEdgesWrite(r);
+        if (restoreHeldEdges(r, s.held)) changed = true;
         for (const e of s.edges) {
           if (e.c.impl !== e.impl) changed = true;
           if (e.impl === undefined) delete e.c.impl;
@@ -1061,11 +1073,6 @@ export class ComputeEngine implements IComputeEngine {
           else e.c._implOrigin = e.origin;
           if (e.c.pending !== e.pending) changed = true;
           e.c.pending = e.pending;
-          // Silent, like the `_implOrigin` restore above: the reason is
-          // diagnostic text, so restoring it alone cannot have changed any
-          // answer a boxed expression read.
-          if (e.pendingReason === undefined) delete e.c._pendingReason;
-          else e.c._pendingReason = e.pendingReason;
           // Silent, like the `_implOrigin` restore: the stamp selects nothing
           // a boxed expression could have read.
           if (e.via === undefined) delete e.c._via;
@@ -1073,15 +1080,10 @@ export class ComputeEngine implements IComputeEngine {
           if (e.derived === undefined) delete e.c._derived;
           else e.c._derived = e.derived;
         }
-        // The remembered whole-sum statements (see the snapshot above).
-        // Silent, like the `_implOrigin` restore: they select nothing a boxed
-        // expression could have read — they are consulted only when a sum is
-        // re-declared with a new variant.
-        if (s.sumConformances === undefined) delete r._sumConformances;
-        else r._sumConformances = s.sumConformances;
-        // A record that vanished from the table but is still captured keeps
-        // its restored fields — the type-registry contract.
-        if (!(r.name in registry)) {
+        // A record that vanished from the table, or that a record of another
+        // scope was put in front of, goes back — the type-registry contract.
+        // Only the record that was in the table is put back.
+        if (s.head && registry[r.name] !== r) {
           registry[r.name] = r;
           changed = true;
         }
@@ -1119,15 +1121,23 @@ export class ComputeEngine implements IComputeEngine {
       memberDescriptions?: Readonly<Record<string, string>>;
     }
   ): void {
-    declareProtocolImpl(this, name, members, {
-      ...(options?.extends === undefined ? {} : { extends: options.extends }),
-      ...(options?.description === undefined
-        ? {}
-        : { description: options.description }),
-      ...(options?.memberDescriptions === undefined
-        ? {}
-        : { memberDescriptions: options.memberDescriptions }),
-    });
+    // The call is a program of one statement (R3): it keeps a table of the
+    // type names it resolves (`withProgramTypeNames()`).
+    const origin = hostDeclarationOrigin();
+    withProgramTypeNames(this, origin.batch, new Set(), () =>
+      declareProtocolImpl(this, name, members, {
+        origin,
+        ...(options?.extends === undefined
+          ? {}
+          : { extends: options.extends }),
+        ...(options?.description === undefined
+          ? {}
+          : { description: options.description }),
+        ...(options?.memberDescriptions === undefined
+          ? {}
+          : { memberDescriptions: options.memberDescriptions }),
+      })
+    );
   }
 
   /** See `IComputeEngine.declareProtocolImplementation`. Throws on error —
@@ -1144,9 +1154,16 @@ export class ComputeEngine implements IComputeEngine {
 
   /** See `IComputeEngine.conformsTo`. */
   conformsTo(type: Type | TypeString, protocol: string): boolean {
-    return (
-      this._typeResolver.conformsTo?.(this.type(type).type, protocol) ?? false
-    );
+    // The oracle takes the identity key of the protocol that the name names
+    // in the current scope. A name that the current scope does not see names
+    // no protocol: the raw name would reach a record of another scope.
+    const resolver = this._typeResolver;
+    const key =
+      resolver.protocolKey === undefined
+        ? protocol
+        : resolver.protocolKey(protocol);
+    if (key === undefined) return false;
+    return resolver.conformsTo?.(this.type(type).type, key) ?? false;
   }
 
   /** @internal */
@@ -1198,7 +1215,12 @@ export class ComputeEngine implements IComputeEngine {
       typeParams?: TypeParamsOption;
     }
   ): void {
-    declareTypeImpl(this, name, type, options);
+    // The call is a program of one statement (R3): it keeps a table of the
+    // type names it resolves (`withProgramTypeNames()`).
+    const origin = hostDeclarationOrigin();
+    withProgramTypeNames(this, origin.batch, new Set(), () =>
+      declareTypeImpl(this, name, type, { ...options, origin })
+    );
   }
 
   /**

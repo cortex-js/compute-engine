@@ -50,7 +50,7 @@ import { isValidPrimitiveType } from './primitive.js';
 import { normalizeStatedEffectSet } from './effects.js';
 import { unfoldAliasOnDescent, type AliasDescent } from './utils.js';
 import { aliasDefinitionAt } from './instantiate.js';
-import { declarationOf } from './reference.js';
+import { declarationOf, referenceKey } from './reference.js';
 import { TYPE_SIZE_LIMIT, typeSizeUpTo } from './size-cap.js';
 
 /**
@@ -1874,7 +1874,7 @@ function sameHeadArguments(a: Type, b: Type): [Type[], Type[]] | null {
 
     case 'reference': {
       const other = b as TypeReference;
-      if (a.name !== other.name) return null;
+      if (referenceKey(a) !== referenceKey(other)) return null;
       // A parameterized NOMINAL application keeps its arguments; a bare
       // reference has none to compare, so it takes the reduction path.
       if (a.args === undefined || other.args === undefined) return null;

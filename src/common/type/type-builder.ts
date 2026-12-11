@@ -275,7 +275,9 @@ export class TypeBuilder implements ASTVisitor<Type> {
         if (bound !== 'unknown') param.bound = bound;
       }
       if (p.protocols !== undefined && p.protocols.length > 0)
-        param.protocols = p.protocols;
+        param.protocols = p.protocols.map(
+          (name) => this.typeResolver.protocolKey?.(name) ?? name
+        );
       return param;
     });
 

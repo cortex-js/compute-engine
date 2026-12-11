@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 import { typeToIdentityKey, typeToString } from './serialize.js';
 import { RANGE_STRUCTURAL_TYPE, STRING_STRUCTURAL_TYPE } from './primitive.js';
-import { declarationOf, withTypeArguments } from './reference.js';
+import { declarationOf, withTypeArguments, referenceKey } from './reference.js';
 import { subtypingVarianceOf } from './variance.js';
 
 /**
@@ -115,8 +115,59 @@ export const RESERVED_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Self',
 ]);
 
+/** The prefix of the names that the engine writes for a record in a type
+ * text it generates (the implementation of a conditional conformance
+ * rewritten at a receiver), and that the table of names of that text maps to
+ * the record. Reserved, so no declared name takes one. */
+export const PRIVATE_TYPE_NAME_PREFIX = '__solution_';
+
 export function isReservedTypeName(name: string): boolean {
-  return RESERVED_TYPE_NAMES.has(name);
+  return (
+    RESERVED_TYPE_NAMES.has(name) || name.startsWith(PRIVATE_TYPE_NAME_PREFIX)
+  );
+}
+
+/**
+ * `t` for printing, with each reference to a record of `spellings` named by
+ * its private spelling ({@link PRIVATE_TYPE_NAME_PREFIX}). With `add`, a
+ * record not in `spellings` gets a new spelling, the prefix and a number;
+ * otherwise its reference is kept. The copy is only printed: a reference it
+ * renames keeps neither its definition nor its key.
+ */
+export function withPrivateNames(
+  t: Type,
+  spellings: Map<TypeReference, string>,
+  add: boolean
+): Type {
+  const copy = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(copy);
+    if (typeof x !== 'object' || x === null) return x;
+    const proto = Object.getPrototypeOf(x);
+    if (proto !== Object.prototype && proto !== null) return x;
+    if ((x as { kind?: unknown }).kind !== 'reference')
+      return Object.fromEntries(
+        Object.entries(x).map(([k, v]) => [k, copy(v)])
+      );
+    const ref = x as TypeReference;
+    const args = ref.args?.map((a) => copy(a) as Type);
+    const record = declarationOf(ref);
+    let name = spellings.get(record);
+    if (name === undefined && add) {
+      name = `${PRIVATE_TYPE_NAME_PREFIX}${spellings.size + 1}`;
+      spellings.set(record, name);
+    }
+    if (name === undefined)
+      return args === undefined ? ref : withTypeArguments(ref, args);
+    const out: TypeReference = {
+      kind: 'reference',
+      name,
+      alias: ref.alias,
+      def: undefined,
+    };
+    if (args !== undefined) out.args = args;
+    return out;
+  };
+  return copy(t) as Type;
 }
 
 //
@@ -1709,14 +1760,17 @@ function checkProtocolConstraints(
     if (solution === undefined || !isDecidedConstraintType(solution)) continue;
     for (const protocol of p.protocols) {
       if (conformsTo(solution, protocol)) continue;
+      // The slot holds the identity key of the protocol (`P#2`); a message
+      // names it.
+      const name = protocol.replace(/#\d+$/, '');
       failures.push({
         kind: 'protocol',
         variable: p.name,
-        protocol,
+        protocol: name,
         solution,
         expected: solution,
         index: (s.lower.get(p.name) ?? [])[0]?.index,
-        detail: `\`${p.name}\` was solved to \`${typeToString(solution)}\`, which does not conform to the \`${protocol}\` protocol`,
+        detail: `\`${p.name}\` was solved to \`${typeToString(solution)}\`, which does not conform to the \`${name}\` protocol`,
       });
       break; // One verdict per variable — the first unmet protocol.
     }
@@ -3430,7 +3484,7 @@ function walkPattern(
       if (
         typeof actual !== 'object' ||
         actual.kind !== 'reference' ||
-        actual.name !== pattern.name ||
+        referenceKey(actual) !== referenceKey(pattern) ||
         actual.args === undefined ||
         actual.args.length !== pattern.args.length
       )

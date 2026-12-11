@@ -48,6 +48,61 @@
     since its static type is an error. `Length((x, 2))` still compiles. The
     arguments of a rest parameter are a `List` in compiled code too.
 
+- **A type or a protocol belongs to the scope in which it is declared, and a
+  name is declared once per scope.** A type, a sum type, a protocol and a
+  conformance were global to the engine, and a later Epsil program that
+  declared a name again replaced its definition in place: every value and
+  every type made from it saw the new definition.
+  - `ce.declareType()` and `ce.declareProtocol()` declare in the current
+    scope, and a `type` or `protocol` statement declares in the scope that its
+    program runs in. The name is visible in that scope and in the scopes
+    nested in it, and not after `ce.popScope()`: with
+    `ce.pushScope(); ce.declareType("Local", "integer"); ce.popScope()`,
+    `ce.type("Local")` was `Local` and now throws "Unknown type `Local`". A
+    sibling scope does not see the declarations of another.
+  - A second declaration of a name in one scope is an error, not a
+    replacement, and the first definition stays. After
+    `executeEpsil(ce, "type Point = tuple<x: real, y: real>")`, the program
+    `type Point = tuple<x: real>` gave `Nothing` and replaced `Point`; it now
+    gives `["Error", ["ErrorCode", "type-redefinition", …], "Point"]`. A second
+    `protocol Marker {}` gives `protocol-redefinition`. A second
+    `ce.declareType()` or `ce.declareProtocol()` of a name in one scope throws,
+    as before.
+  - A program that runs in a nested scope may declare a name of an outer
+    scope: the new type or protocol shadows the outer one in that scope and
+    in the scopes nested in it, and the outer one is back after
+    `ce.popScope()`. A type that names the outer one in its definition keeps
+    it. A value keeps its type after the scope of the type is popped, and
+    prints by name (`Point("a")`).
+  - Only a statement of a `Program` declares. A `DeclareType`,
+    `DeclareSumType`, `DeclareProtocol` or `DeclareConformance` boxed or
+    evaluated on its own declared the type; it now declares nothing and
+    evaluates to the error `declaration-outside-program`:
+    `ce.box(["DeclareType", "pt", "'tuple<real, real>'"]).evaluate()` was
+    `Nothing` and is
+    `["Error", ["ErrorCode", "declaration-outside-program", …], "pt"]`.
+    `ce.box(["Program", ["DeclareType", "pt", "'tuple<real, real>'"], ["pt", 1, 2]]).evaluate()`
+    is `pt(1, 2)`.
+  - A program declares a conformance only for a type or a protocol that it
+    declares itself, or that is declared at the root. Otherwise the
+    conformance is the error `protocol-conformance-not-owned`, and
+    `ce.declareProtocolImplementation()` throws it: in a scope from
+    `ce.pushScope()`, a conformance of a type to a protocol that other
+    programs (or other host calls) declared in that scope is refused.
+
+  - A type, protocol or type variable whose name starts with `__solution_`
+    is refused: the prefix is reserved for the engine. The end-of-run
+    diagnostic `protocol-extends-member-conflict` is gone from
+    `DiagnosticCode` (the code stays as the error of a declaration): a
+    protocol is never replaced, so no conflict appears after the run.
+  To migrate: run a program that declares a type again in a fresh scope
+  (`ce.pushScope()` before each run, `ce.popScope()` after), which shadows
+  the earlier declaration instead of replacing it; or declare each type and
+  protocol once, at the root, and run the later programs without the
+  declaration. Declare a conformance in the program that declares the type or
+  the protocol. Wrap a `Declare*` expression in a `["Program", …]`, or call
+  `ce.declareType()` or `ce.declareProtocol()`.
+
 ### New Features
 
 - **Epsil: import from a file** (CE-2178.1). The new function
@@ -72,6 +127,16 @@
   not answer it keeps the error `unsupported-import-all`. The result type of
   `ImportResolver` is now `ImportSource | ImportNames | undefined`: code
   that calls `ce.importResolver` itself must test for `scope` in the answer.
+
+### Improvements
+
+- **The `configureProfile` callback of `createDocumentEnvironment()` may
+  declare types and protocols.** A declaration in the callback threw, because
+  the registries were read-only while a Document environment was live. The
+  callback now declares in the profile scope: the rows of the documents see
+  the types and protocols that it declares, and code outside the environment
+  does not. The registries are read-only from the end of the callback until
+  the environment is disposed.
 
 ### Performance
 

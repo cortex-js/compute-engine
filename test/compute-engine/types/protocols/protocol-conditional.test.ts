@@ -189,11 +189,14 @@ describe('one conformance per (head, protocol)', () => {
     const ce = engineFor(COMPARABLE, 'type list<string> is Comparable');
     const result = ce
       .box([
-        'DeclareConformance',
-        { str: 'list<T>' },
-        ['List', 'Comparable'],
-        { str: 'where T' },
-      ] as any)
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'list<T>' },
+          ['List', 'Comparable'],
+          { str: 'where T' },
+        ] as any,
+      ])
       .evaluate();
     expect(result.toString()).toContain('protocol-conformance-overlap');
   });
@@ -512,11 +515,14 @@ describe('the box route', () => {
     for (const route of ['canonical', 'evaluate'] as const) {
       const ce = engineFor(COMPARABLE, STRING_IS_COMPARABLE);
       const expr = ce.box([
-        'DeclareConformance',
-        { str: 'list<T>' },
-        ['List', 'Comparable'],
-        { str: 'where T is Comparable' },
-      ] as any);
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'list<T>' },
+          ['List', 'Comparable'],
+          { str: 'where T is Comparable' },
+        ] as any,
+      ]);
       if (route === 'evaluate') expr.evaluate();
       const edge = conditionalEdge(ce, 'Comparable')!;
       expect(edge.targetKey).toBe('list<T> where T is Comparable');
@@ -528,11 +534,14 @@ describe('the box route', () => {
     expect(() => {
       const result = ce
         .box([
-          'DeclareConformance',
-          { str: 'list<T>' },
-          ['List', 'Comparable'],
-          { str: 'where T: ,' },
-        ] as any)
+          'Program',
+          [
+            'DeclareConformance',
+            { str: 'list<T>' },
+            ['List', 'Comparable'],
+            { str: 'where T: ,' },
+          ] as any,
+        ])
         .evaluate();
       expect(result.toString()).toContain(
         'protocol-conformance-target-invalid'
@@ -544,12 +553,15 @@ describe('the box route', () => {
     const ce = engineFor(COMPARABLE);
     const result = ce
       .box([
-        'DeclareConformance',
-        { str: 'list<T>' },
-        ['List', 'Comparable'],
-        ['List', 1],
-        ['Dictionary'],
-      ] as any)
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'list<T>' },
+          ['List', 'Comparable'],
+          ['List', 1],
+          ['Dictionary'],
+        ] as any,
+      ])
       .evaluate();
     expect(result.toString()).toContain('invalid-protocol-declaration');
   });

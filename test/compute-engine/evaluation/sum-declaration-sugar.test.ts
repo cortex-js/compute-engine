@@ -221,21 +221,30 @@ describe('A1 — what is sugar and what is not', () => {
     );
   });
 
-  test('re-running an all-bare sum still reads as the sugar', () => {
+  test('re-running an all-bare sum in an inner scope still reads as the sugar', () => {
     // The trap: after the first run `red` and `green` DO name types, so a
     // purely lexical trigger would decline on the second run and silently
-    // redeclare `X` as an opaque nominal union. The variants are recognized as
+    // declare `X` as an opaque nominal union. The variants are recognized as
     // X's own instead.
     const ce = new ComputeEngine();
-    for (const src of ['type X = red | green', 'type X = red | green'])
-      expect(executeEpsil(ce, src).diagnostics).toEqual([]);
+    expect(executeEpsil(ce, 'type X = red | green').diagnostics).toEqual([]);
+    ce.pushScope();
+    const rerun = executeEpsil(ce, 'type X = red | green');
+    expect(rerun.diagnostics).toEqual([]);
+    expect(rerun.value.toString()).toBe('"Nothing"');
     // Still a transparent sum, not an opaque nominal.
     expect(ce.type('red').matches('X')).toBe(true);
+    ce.popScope();
 
     // …and an EDITED re-run, adding a variant, works the same way.
+    ce.pushScope();
     const grown = executeEpsil(ce, 'type X = red | green | blue');
     expect(grown.diagnostics).toEqual([]);
     expect(ce.type('blue').matches('X')).toBe(true);
+    ce.popScope();
+    // The outer sum is visible again: `blue` is not declared there.
+    expect(ce._typeResolver.resolve('blue')).toBeUndefined();
+    expect(ce.type('red').matches('X')).toBe(true);
   });
 });
 
@@ -424,56 +433,66 @@ describe('A5 — the variant-name collision guard, atomically', () => {
 describe('re-declaration — the variant list and the back-pointers agree', () => {
 
   test('a stale back-pointer alone is not trusted', () => {
-    // Belt to the suspenders above: `sumVariantInfo` cross-checks `_sumOf`
-    // against the sum's CURRENT variant list, so a back-pointer that outlived
-    // its membership by any other route still reads as "not a sum variant".
+    // `sumVariantInfo` cross-checks `_sumOf` against the sum's variant list,
+    // so a back-pointer that names a sum the type is not a variant of still
+    // reads as "not a sum variant".
     const ce = new ComputeEngine();
-    executeEpsil(ce, 'type s = a(number) | b(string)');
-    executeEpsil(ce, 'type s = a(number) | c(number)');
+    executeEpsil(ce, 'type s = a(number) | c(number)\ntype b = string');
     ce._typeRegistry['b']._sumOf = 's';
     expect(sumVariantInfo(ce, 'b')).toBeUndefined();
   });
 
-  test('re-declaring the SAME variants is idempotent', () => {
+  test('re-declaring the SAME variants in the same scope is refused', () => {
     const ce = new ComputeEngine();
     const src =
       'type t = p(op1: number, op2: number) | q(op1: number, op2: number)';
     expect(executeEpsil(ce, src).diagnostics).toEqual([]);
-    expect(executeEpsil(ce, src).diagnostics).toEqual([]);
+    expect(executeEpsil(ce, src).value.toString()).toContain(
+      'type-redefinition'
+    );
+    // The first declaration is unchanged.
     for (const v of ['p', 'q']) {
       expect(sumVariantInfo(ce, v)?.sum).toBe('t');
       expect(sumVariantInfo(ce, v)?.policy).toBe('tagged');
     }
   });
 
-  test('a variant kept across a re-declaration keeps its membership', () => {
+  test('a sum declared again in an inner scope has its own variants', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'type u = k1 | k2');
-    executeEpsil(ce, 'type u = k1 | k3');
+    ce.pushScope();
+    expect(executeEpsil(ce, 'type u = k1 | k3').diagnostics).toEqual([]);
     expect(sumVariantInfo(ce, 'k1')?.sum).toBe('u');
     expect(sumVariantInfo(ce, 'k3')?.sum).toBe('u');
-    expect(sumVariantInfo(ce, 'k2')).toBeUndefined();
+    ce.popScope();
+    // The outer sum and its variants are visible again.
+    expect(sumVariantInfo(ce, 'k1')?.sum).toBe('u');
+    expect(sumVariantInfo(ce, 'k2')?.sum).toBe('u');
+    expect(sumVariantInfo(ce, 'k3')).toBeUndefined();
   });
 });
 
-describe('A6 — plumbing: box route, statements, round-trip', () => {
-  test('the box route declares too', () => {
+describe('A6 — plumbing: MathJSON programs, statements, round-trip', () => {
+  test('a MathJSON program declares too', () => {
     // `DeclareSumType` is lazy, so its operands arrive unbound; both the
     // canonical and the evaluate handler must register (the `DeclareType`
     // dual-route discipline).
     const ce = new ComputeEngine();
     const e = ce.box([
-      'DeclareSumType',
-      { sym: 'S' },
-      ['Tuple', { str: 'aa' }, { str: 'nothing' }],
-      ['Tuple', { str: 'bb' }, { str: 'boolean' }],
-    ] as any);
+      'Program',
+      [
+        'DeclareSumType',
+        { sym: 'S' },
+        ['Tuple', { str: 'aa' }, { str: 'nothing' }],
+        ['Tuple', { str: 'bb' }, { str: 'boolean' }],
+      ] as any,
+    ]);
     expect(e.evaluate().toString()).toBe('"Nothing"');
     expect(ce.type('aa').matches('S')).toBe(true);
     expect(ce.type('bb').matches('S')).toBe(true);
   });
 
-  test('the box route declares on the EVALUATE pass alone', () => {
+  test('the box route is refused, also on the EVALUATE pass alone', () => {
     const ce = new ComputeEngine();
     const e = ce.box(
       [
@@ -483,19 +502,23 @@ describe('A6 — plumbing: box route, statements, round-trip', () => {
       ] as any,
       { canonical: false }
     );
-    expect(e.evaluate().toString()).toBe('"Nothing"');
-    expect(ce.type('cc').matches('S2')).toBe(true);
+    expect(e.evaluate().toString()).toContain('declaration-outside-program');
+    expect(ce._typeRegistry['S2']).toBeUndefined();
+    expect(ce._typeRegistry['cc']).toBeUndefined();
   });
 
   test('a generic sum rides its clause in the attributes dictionary', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareSumType',
-      { sym: 'G' },
-      ['Dictionary', ['KeyValuePair', { sym: 'typeParams' }, { str: 'T' }]],
-      ['Tuple', { str: 'gempty' }, { str: 'nothing' }],
-      ['Tuple', { str: 'gfull' }, { str: 'tuple<v: T>' }],
-    ] as any).evaluate();
+      'Program',
+      [
+        'DeclareSumType',
+        { sym: 'G' },
+        ['Dictionary', ['KeyValuePair', { sym: 'typeParams' }, { str: 'T' }]],
+        ['Tuple', { str: 'gempty' }, { str: 'nothing' }],
+        ['Tuple', { str: 'gfull' }, { str: 'tuple<v: T>' }],
+      ] as any,
+    ]).evaluate();
     expect(ce.type('gfull<integer>').matches('G<integer>')).toBe(true);
     expect(ce.type('gempty').matches('G<integer>')).toBe(true);
   });

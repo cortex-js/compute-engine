@@ -4,6 +4,7 @@
  * `lower-lists.ts` and `lower-functions.ts` call (`Lowering`).
  */
 
+import { recordKey } from '../../scoped-registry.js';
 import type {
   BoxedValueDefinition,
   Expression,
@@ -866,7 +867,10 @@ export function isDeclaredRecordType(t: Type): boolean {
 export type DeclaredRecord = {
   readonly key: object;
   readonly literal: Fn;
+  /** The identity key of the type (`recordKey()`). */
   readonly nominal: string;
+  /** The declaration record of the type. */
+  readonly type: TypeReference;
   readonly def: RecordType | TupleType;
 };
 
@@ -891,7 +895,13 @@ export function declaredRecord(e: Fn): DeclaredRecord | undefined {
     (type.def.kind !== 'record' && type.def.kind !== 'tuple')
   )
     return undefined;
-  return { key: od, literal: literal as Fn, nominal: type.name, def: type.def };
+  return {
+    key: od,
+    literal: literal as Fn,
+    nominal: recordKey(type),
+    type,
+    def: type.def,
+  };
 }
 
 /** The call `e` of the constructor of the declared type `d` takes the raw

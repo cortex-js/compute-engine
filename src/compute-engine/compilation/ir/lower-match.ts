@@ -6,6 +6,7 @@
  * `x is T` of a name that holds a sum (README, "Sum values"; CE-2563).
  */
 
+import { recordOfKey } from '../../scoped-registry.js';
 import type { Expression, IComputeEngine } from '../../global-types.js';
 import {
   isFunction,
@@ -94,8 +95,7 @@ function valueTypeOf(
   if (isRecord(t)) {
     if (t.nominal !== undefined) {
       const ce = e.engine as unknown as IComputeEngine;
-      const r = ce._typeResolver.resolve(t.nominal) as
-        TypeReference | undefined;
+      const r = recordOfKey(ce._typeRegistry, t.nominal);
       return r === undefined || (r.typeParams?.length ?? 0) > 0 ? undefined : r;
     }
     // A dictionary (CE-1771): no test is decided by its IR type.

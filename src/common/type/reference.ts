@@ -32,6 +32,9 @@ export function applyTypeReference(
     name: record.name,
     args,
   } as TypeReference;
+  // The identity key of a record that is not the first of its name
+  // (`Point#2`): set when the record is made, so a copy is exact.
+  if (record.key !== undefined) applied.key = record.key;
   Object.defineProperty(applied, 'def', {
     get: () => record.def,
     enumerable: true,
@@ -123,4 +126,12 @@ export function forwardArities(
   record: TypeReference
 ): ReadonlySet<number> | undefined {
   return (record as { _forwardArity?: Set<number> })._forwardArity;
+}
+
+/** The identity key of a nominal reference: the key of its record
+ * (`Point#2`) when the record is not the first of its name, else the name
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.2). Two
+ * references are the same nominal type exactly when their keys are equal. */
+export function referenceKey(ref: Readonly<TypeReference>): string {
+  return ref.key ?? ref.name;
 }

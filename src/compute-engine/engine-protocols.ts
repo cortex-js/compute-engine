@@ -1,8 +1,42 @@
 import { assertDocumentRegistryWritable } from './document-registry-lifetime.js';
+import {
+  enterRecord,
+  isRootDeclarationScope,
+  lookupRecord,
+  displayTypeText,
+  recordNames,
+  recordKey,
+  recordOfKey,
+  recordOfScope,
+  liveRecordScope,
+  recordScope,
+  recordsOfName,
+  recordUnit,
+  type ResolvedNames,
+  type ScopeHost,
+  type ScopeLike,
+  type ScopedRecord,
+} from './scoped-registry.js';
+import {
+  declarationScope,
+  declarationTypeNames,
+  storedTextResolver,
+  withStoredTypeNames,
+  withTypeNames,
+} from './engine-type-resolver.js';
 import { assertRegistryWriteContained } from './contained-writes.js';
+import {
+  addEdge,
+  hasProtocolHeldEdges,
+  edgeHolder,
+  heldEdges,
+  protocolEdges,
+  removeEdge,
+} from './conformance-store.js';
 import {
   indexedProtocolsWithFunction,
   indexedProtocolsWithProperty,
+  visibleRecords,
   noteProtocolRegistryWrite,
 } from './protocol-member-index.js';
 import { BoxedType } from '../common/type/boxed-type.js';
@@ -20,10 +54,12 @@ import type {
 import {
   checkSameUnitRedefinition,
   isSameStatementReRegistration,
+  RedefinitionError,
 } from './declaration-origin.js';
 import { parseType } from '../common/type/parse.js';
 import {
   parameterDefaultToString,
+  typeToIdentityKey,
   typeToString,
 } from '../common/type/serialize.js';
 import {
@@ -34,6 +70,8 @@ import {
   widen,
 } from '../common/type/subtype.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
+import { referenceKey } from '../common/type/reference.js';
+import { variantOfSum } from './sum-representation.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   conditionalTargetBindings,
@@ -63,6 +101,7 @@ import {
   freeTypeVariables,
   isReservedTypeName,
   substituteTypeVariables,
+  withPrivateNames,
 } from '../common/type/instantiate.js';
 import { osaDistance } from '../common/fuzzy-string-match.js';
 
@@ -75,9 +114,8 @@ import type {
   ProtocolHostHandler,
   ProtocolMembersInput,
   ProtocolRecord,
-  SumConformanceRecord,
 } from './types-engine.js';
-import type { Expression, ObjectInterface } from './types-expression.js';
+import type { Expression } from './types-expression.js';
 import type {
   BoxedDefinition,
   OperandDescriptor,
@@ -98,6 +136,7 @@ import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation
 import {
   functionLiteralReturnMarker,
   optionalParameterTarget,
+  parseTypeOperand,
 } from './boxed-expression/function-literal.js';
 import {
   describeEffects,
@@ -136,8 +175,8 @@ import { operandOptions } from './boxed-expression/boxed-function.js';
 //
 // PROTOCOLS — declarations, conformance, implementations, and dispatch.
 //
-// Protocols are engine-global, like types, but protocol names are not types:
-// they never
+// Protocols are declared per scope, like types, but protocol names are not
+// types: they never
 // enter `_typeRegistry`, `knownTypeNames`, or the type resolver.
 // `docs/TYPE-SYSTEM.md` records the full design.
 //
@@ -162,13 +201,69 @@ function registryRecord(
   ce: ProtocolReadView,
   name: string
 ): ProtocolRecord | undefined {
-  return ce._protocolRegistry[name] as ProtocolRecord | undefined;
+  // The read view is the engine at run time, which has the evaluation
+  // contexts that the scoped read needs.
+  return lookupRecord(
+    ce._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
+    name,
+    ce as ScopeHost
+  );
 }
 
-/** Every record in the registry, with its real type — the iteration
- * counterpart of {@link registryRecord}. */
-function registryRecords(ce: ProtocolReadView): ProtocolRecord[] {
-  return Object.values(ce._protocolRegistry) as ProtocolRecord[];
+/** Every edge for `record` that code in the current scope sees: the edges
+ * that the protocol holds, and those that type records and the visible
+ * protocol records hold for it (`conformance-store.ts`). */
+function edgesOf(
+  ce: ProtocolReadView,
+  record: ProtocolRecord
+): readonly ConformanceRecord[] {
+  return protocolEdges(record, ce as ProtocolReadView & ScopeHost);
+}
+
+/**
+ * Every PENDING conformance edge that code in the current scope sees, with
+ * its protocol: the edges of each protocol the scope sees, without the edges
+ * that a type record holds when the scope does not see that record (a type
+ * of a popped scope, or one that a type of the same name shadows), and
+ * without an edge that a settled edge of the same target key covers (an edge
+ * of an outer scope, implemented through a protocol of the current scope that
+ * extends its protocol). The end-of-batch `protocol-implementation-pending`
+ * warning reads it.
+ */
+export function visiblePendingConformances(
+  ce: IComputeEngine
+): { protocol: ProtocolRecord; edge: ConformanceRecord }[] {
+  const out: { protocol: ProtocolRecord; edge: ConformanceRecord }[] = [];
+  for (const protocol of Object.values(ce._protocolRegistry).flatMap((head) =>
+    recordsOfName(head)
+  )) {
+    if (registryRecord(ce, protocol.name) !== protocol) continue;
+    const edges = edgesOf(ce, protocol);
+    for (const edge of edges)
+      if (
+        edge.pending &&
+        typeHolderVisible(ce, edge) &&
+        !edges.some((e) => !e.pending && e.targetKey === edge.targetKey)
+      )
+        out.push({ protocol, edge });
+  }
+  return out;
+}
+
+/** Is the edge `edge` held by no type record, or by a type record that the
+ * current scope sees? An edge held by a shadowed type record (or by one of a
+ * popped scope) names a type that a declaration of the current scope cannot
+ * change. */
+function typeHolderVisible(
+  ce: IComputeEngine,
+  edge: ConformanceRecord
+): boolean {
+  const holder = edgeHolder(edge) as TypeReference | undefined;
+  return (
+    holder === undefined ||
+    'members' in holder ||
+    lookupRecord(ce._typeRegistry, holder.name, ce) === holder
+  );
 }
 
 /** `Self` is a textual substitution token, never a declarable type. It must
@@ -203,6 +298,7 @@ function selfAwareResolver(base: TypeResolver): TypeResolver {
     resolve: (name: string) =>
       name === SELF_TYPE_NAME ? self : base.resolve(name),
     conformsTo: base.conformsTo,
+    protocolKey: base.protocolKey,
   };
 }
 
@@ -246,9 +342,9 @@ function messageOf(e: unknown): string {
 //     the statement protocol's closure.
 //   * The parents exist before the protocol (no forward reference), and a
 //     closure contains no cycle.
-//   * A replacement of a protocol may add parents but may not remove a
-//     protocol from its closure: conformance is monotone, and an edge that
-//     was derived from an ancestor must stay true for every later type.
+//   * A protocol is declared once per scope, so its closure never changes:
+//     conformance is monotone, and an edge that was derived from an ancestor
+//     must stay true for every later type.
 //
 // Source: `docs/plans/2026-10-31-protocol-refinement.md`, rules R1–R10.
 //
@@ -270,48 +366,96 @@ export class ProtocolDeclarationError extends Error {
 }
 
 /**
- * The ancestors of the protocols `parents`, in CLOSURE ORDER: a depth-first
- * post-order over the parent lists in their written order, each protocol kept
- * at its first occurrence. For `FloorRing extends LinearOrder, Ring,
- * FloorOrder`, each of the three extending `PartialOrder`, the parents
- * `LinearOrder, Ring, FloorOrder` give `PartialOrder, LinearOrder, Ring,
- * FloorOrder`.
- *
- * A name that is not in the registry is kept (it has no parents to visit),
- * so a caller that validates the names first never sees it.
+ * The parent records of `record`: the records its parent names resolved to
+ * when it was declared (`_parents`, C2 of
+ * `docs/plans/2026-11-30-scoped-types-and-protocols.md`), so a protocol
+ * declared later with the name of a parent, in a scope that shadows it, is
+ * not a parent. A record with no stored parents (made before they were kept)
+ * reads its parent names in the current scope.
  */
-function closureOfParents(
+function parentRecordsOf(
   ce: ProtocolReadView,
-  parents: readonly string[]
-): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const visit = (name: string): void => {
+  record: ProtocolRecord
+): readonly ProtocolRecord[] {
+  const stored = (record as { _parents?: readonly ProtocolRecord[] })._parents;
+  if (stored !== undefined) return stored;
+  return record.extends
+    .map((p) => registryRecord(ce, p))
+    .filter((r): r is ProtocolRecord => r !== undefined);
+}
+
+/** Keep `parents`, the parent records of `record`, on it: a non-enumerable
+ * field, as the other bookkeeping of a record (`scoped-registry.ts`). */
+function setParentRecords(
+  record: ProtocolRecord,
+  parents: readonly ProtocolRecord[]
+): void {
+  Object.defineProperty(record, '_parents', {
+    value: parents,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/**
+ * The ancestors of the protocol records `parents`, in CLOSURE ORDER: a
+ * depth-first post-order over the parent lists in their written order, each
+ * record kept at its first occurrence. For `FloorRing extends LinearOrder,
+ * Ring, FloorOrder`, each of the three extending `PartialOrder`, the parents
+ * `LinearOrder, Ring, FloorOrder` give `PartialOrder, LinearOrder, Ring,
+ * FloorOrder`. The parents of each record are the records it resolved
+ * ({@link parentRecordsOf}).
+ */
+function closureRecords(
+  ce: ProtocolReadView,
+  parents: readonly ProtocolRecord[]
+): ProtocolRecord[] {
+  const out: ProtocolRecord[] = [];
+  const seen = new Set<ProtocolRecord>();
+  const visit = (record: ProtocolRecord): void => {
     // Marked before the parents are visited, so a cycle (which the
     // declaration refuses, but a caller may ask about a proposed parent
     // list) cannot loop.
-    if (seen.has(name)) return;
-    seen.add(name);
-    for (const p of registryRecord(ce, name)?.extends ?? []) visit(p);
-    out.push(name);
+    if (seen.has(record)) return;
+    seen.add(record);
+    for (const p of parentRecordsOf(ce, record)) visit(p);
+    out.push(record);
   };
   for (const p of parents) visit(p);
   return out;
 }
 
+/** The records of the protocol names `parents`, read in the current scope:
+ * the parents of a declaration made now. A name that is not a protocol is
+ * left out. */
+function parentRecordsByName(
+  ce: ProtocolReadView,
+  parents: readonly string[]
+): ProtocolRecord[] {
+  return parents
+    .map((p) => registryRecord(ce, p))
+    .filter((r): r is ProtocolRecord => r !== undefined);
+}
+
+/** The closure of the protocol record `record`: its ancestors in closure
+ * order, then `record` itself, last. */
+function protocolClosureRecords(
+  ce: ProtocolReadView,
+  record: ProtocolRecord
+): ProtocolRecord[] {
+  return [...closureRecords(ce, parentRecordsOf(ce, record)), record];
+}
+
 /**
  * The CLOSURE of the protocol `name`: its ancestors in closure order (see
- * {@link closureOfParents}), then `name` itself, last. Diagnostics list the
+ * {@link closureRecords}), then `name` itself, last. Diagnostics list the
  * protocols of a closure in this order.
  */
 export function protocolClosure(ce: ProtocolReadView, name: string): string[] {
-  const ancestors = closureOfParents(
-    ce,
-    registryRecord(ce, name)?.extends ?? []
-  );
-  // The protocol itself cannot be one of its ancestors (the declaration
-  // refuses a cycle), so it is appended without a test.
-  return [...ancestors, name];
+  const record = registryRecord(ce, name);
+  if (record === undefined) return [name];
+  return protocolClosureRecords(ce, record).map((r) => r.name);
 }
 
 /** A member name declared twice in one closure: by the ancestor `first` and
@@ -339,12 +483,11 @@ function closureMemberConflict(
   ce: ProtocolReadView,
   name: string,
   ownMembers: Readonly<Record<string, unknown>>,
-  parents: readonly string[]
+  parents: readonly ProtocolRecord[]
 ): ClosureMemberConflict | null {
   const declarer = new Map<string, string>();
-  for (const ancestor of closureOfParents(ce, parents)) {
-    const record = registryRecord(ce, ancestor);
-    if (record === undefined) continue;
+  for (const record of closureRecords(ce, parents)) {
+    const ancestor = record.name;
     for (const member of Object.keys(record.members)) {
       const first = declarer.get(member);
       if (first !== undefined) return { member, first, second: ancestor };
@@ -358,14 +501,13 @@ function closureMemberConflict(
   return null;
 }
 
-/** The text of `protocol-extends-member-conflict` for the protocol `name`. */
+/** The text of `protocol-extends-member-conflict` for the protocol `name`, two
+ * of whose ancestors declare one member. */
 function extendsMemberConflictMessage(
   name: string,
   conflict: ClosureMemberConflict
 ): string {
   const { member, first, second } = conflict;
-  if (second === name)
-    return `\`${member}\` is declared by \`${name}\` and by \`${first}\`, which \`${name}\` extends; a member name can be declared by only one protocol of a closure. Remove \`${member}\` from one of the two protocols`;
   return `\`${member}\` is declared by both \`${first}\` and \`${second}\`, and \`${name}\` extends both; a member name can be declared by only one protocol of a closure. Remove \`${member}\` from one of the two protocols`;
 }
 
@@ -374,8 +516,9 @@ function extendsMemberConflictMessage(
  * fresh array. Throws {@link ProtocolDeclarationError}: a value that is not
  * an array of strings and a repeated name are `invalid-protocol-declaration`;
  * a name that is a type, or that is not a declared protocol, is
- * `protocol-unknown` (no forward reference); a parent whose closure contains
- * `name` is `protocol-extends-cycle`.
+ * `protocol-unknown` (no forward reference); a parent that is `name` itself is
+ * `protocol-unknown`, or `protocol-extends-cycle` when an outer protocol has
+ * that name.
  */
 function validatedParents(
   ce: IComputeEngine,
@@ -397,8 +540,9 @@ function validatedParents(
       );
     if (parent === name)
       throw new ProtocolDeclarationError(
-        // A fresh declaration names a protocol that does not exist yet; a
-        // replacement names itself, which is a cycle of length one.
+        // With no protocol of that name the parent is unknown; with one (an
+        // outer protocol that this declaration would shadow), the protocol
+        // names itself, which is a cycle of length one.
         registryRecord(ce, name) === undefined
           ? 'protocol-unknown'
           : 'protocol-extends-cycle',
@@ -415,45 +559,7 @@ function validatedParents(
         `the protocol \`${parent}\` is unknown; declare a parent before the protocol that extends it`
       );
     }
-    // A fresh declaration cannot form a cycle, because its parents exist
-    // before it. A replacement can: the parent may already extend `name`.
-    if (closureOfParents(ce, [parent]).includes(name))
-      throw new ProtocolDeclarationError(
-        'protocol-extends-cycle',
-        `\`${name}\` cannot extend \`${parent}\`, which already extends \`${name}\``
-      );
     result.push(parent);
-  }
-  return result;
-}
-
-/**
- * Report and forget the closure member conflicts recorded by protocol
- * replacements (see `IComputeEngine._protocolExtendsConflicts`). Called at the
- * end of an Epsil batch. Each recorded protocol is checked again against the
- * registry as it stands: a conflict that the rest of the batch resolved (the
- * extending protocol was re-declared without the member) is dropped, and a
- * conflict still present is returned and stays recorded, so the next batch
- * reports it again until it is resolved.
- */
-export function protocolExtendsConflicts(
-  ce: IComputeEngine
-): { protocol: string; message: string }[] {
-  const result: { protocol: string; message: string }[] = [];
-  for (const name of [...ce._protocolExtendsConflicts]) {
-    const record = registryRecord(ce, name);
-    const conflict =
-      record === undefined
-        ? null
-        : closureMemberConflict(ce, name, record.members, record.extends);
-    if (conflict === null) {
-      ce._protocolExtendsConflicts.delete(name);
-      continue;
-    }
-    result.push({
-      protocol: name,
-      message: extendsMemberConflictMessage(name, conflict),
-    });
   }
   return result;
 }
@@ -464,8 +570,10 @@ export function protocolExtendsConflicts(
 
 /**
  * Register a protocol. Host API errors throw. The Epsil statement route passes
- * `fromStatement: true`, allowing a later statement batch to replace its own
- * declaration and converting a thrown error into an error value.
+ * `fromStatement: true`. A name is declared once per scope (rule R2 of
+ * `docs/plans/2026-11-30-scoped-types-and-protocols.md`): a second declaration
+ * in the scope that declared it throws, and a declaration in another scope
+ * makes a new record.
  *
  * `options.extends` is the parent list (see the "Protocol extension" section
  * above). The host passes its option unchecked, so it is validated here.
@@ -499,26 +607,27 @@ export function declareProtocolImpl(
     );
 
   const registry = ce._protocolRegistry;
-  const existing = registry[name];
+  // RULE R2 — a name is declared once per scope
+  // (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 2).
+  // `existing` is the record of the name that `owner`, the scope that
+  // declares now, declared itself; a record of an outer or a sibling scope is
+  // not a conflict, and the new record shadows it. A protocol of the library
+  // (the root scope) is never shadowed, as before scopes.
+  const owner = declarationScope(ce);
+  const head = registry[name];
+  const libraryScope = ce._evalContextStack[0]?.lexicalScope;
+  const existing =
+    recordOfScope(head, owner) ??
+    (libraryScope === undefined
+      ? undefined
+      : recordOfScope(head, libraryScope));
   const fromStatement = options?.fromStatement === true;
   const origin = options?.origin;
-  if (existing !== undefined) {
-    // A second `protocol` statement declaring this name in the same compilation
-    // unit is refused; a later unit may replace it. Check before validating the
-    // members because the record is replaced in place below,
-    // so a rejected duplicate must not have touched it.
-    checkSameUnitRedefinition('protocol', name, existing._declOrigin, origin);
-    // A record created from a `protocol` statement may be replaced by a later
-    // statement batch, such as an edited notebook cell. A host
-    // declaration is never replaced — it throws, like `ce.declareType()`.
-    if (!fromStatement || !existing.declaredByStatement)
-      throw Error(`The protocol \`${name}\` is already declared`);
-    // The canonical and evaluate handlers of one statement run back-to-back.
-    // Their shared origin stamp proves the record already contains this exact
-    // registration, so the second pass is a no-op. A rejected replacement
-    // restores the previous stamp through the registry rollback point.
-    if (isSameStatementReRegistration(existing._declOrigin, origin)) return;
-  }
+  if (
+    existing !== undefined &&
+    isProtocolReRegistration(name, existing, origin, fromStatement)
+  )
+    return;
 
   // Validate every member before touching the registry, so a malformed
   // declaration leaves the previous one exactly as it was.
@@ -552,7 +661,7 @@ export function declareProtocolImpl(
     validated[member] = { kind: 'function', signature };
     if (parsed.optArgs !== undefined)
       REQUIREMENT_DEFAULTS.set(validated[member], {
-        scope: ce.context.lexicalScope,
+        scope: new WeakRef(ce.context.lexicalScope),
         defaults: Object.freeze(parsed.optArgs.map((a) => a.default!)),
       });
   }
@@ -596,10 +705,9 @@ export function declareProtocolImpl(
 
   // The parent list, validated like the members before anything is touched.
   const parents = validatedParents(ce, name, options?.extends);
-  // One declaring protocol per member name in the closure, checked against
-  // the NEW parents. A conflict with a protocol that extends this one is not
-  // refused here; it is recorded below, after the replacement.
-  const conflict = closureMemberConflict(ce, name, validated, parents);
+  // One declaring protocol per member name in the closure.
+  const parentRecords = parentRecordsByName(ce, parents);
+  const conflict = closureMemberConflict(ce, name, validated, parentRecords);
   if (conflict !== null)
     throw new ProtocolDeclarationError(
       conflict.second === name
@@ -609,160 +717,6 @@ export function declareProtocolImpl(
         ? `\`${conflict.member}\` is already a member of \`${conflict.first}\`, which \`${name}\` extends`
         : extendsMemberConflictMessage(name, conflict)
     );
-  // The closure only grows. A conditional edge derived from an ancestor, or
-  // the implication test of two `where` clauses, is sound only while a
-  // closure never loses a protocol, the same monotonicity as conformance.
-  const previousClosure =
-    existing === undefined ? [] : protocolClosure(ce, name);
-  const nextClosure = [...closureOfParents(ce, parents), name];
-  if (existing !== undefined) {
-    const removed = previousClosure.find((p) => !nextClosure.includes(p));
-    if (removed !== undefined)
-      throw new ProtocolDeclarationError(
-        'protocol-extends-removal',
-        `\`${name}\` extended \`${removed}\`; an extension cannot be removed. Start a new engine to drop it`
-      );
-  }
-
-  if (existing !== undefined) {
-    // Replacing a protocol can widen a dispatcher's effect set: a
-    // requirement's ceiling loosened from `pure` to `random`, or a bare
-    // requirement whose changed shape now matches an effectful conformer can
-    // invalidate a `pure` caller. As in
-    // `declareConformance`, the declared contracts can only be re-derived
-    // against the live registry, so the replacement is applied and undone
-    // below if it falsifies one. A fresh declaration needs
-    // no such guard: it installs dispatchers for a name nothing could already
-    // be calling.
-    const restore = ce._protocolRegistryRollbackPoint();
-    // Mutate records in place so captured references remain valid.
-    // Conformance edges survive a re-declaration because conformance is
-    // monotone.
-    existing.members = validated;
-    noteProtocolRegistryWrite(registry);
-    existing.extends = parents;
-    existing.declaredByStatement = fromStatement;
-    if (options?.description === undefined) delete existing.description;
-    else existing.description = options.description;
-    // The redefinition stamp belongs to the declaration it describes. A
-    // replacement without an origin (the box route, which has no batch) clears
-    // it rather than leaving a stale one behind: an unstamped record is
-    // one no statement of the current unit owns. Undone by the rollback thunk
-    // below if the widening check rejects this replacement.
-    if (origin === undefined) delete existing._declOrigin;
-    else existing._declOrigin = origin;
-    // A replaced protocol may have gained, lost, or retyped requirements, so
-    // every conformance is revalidated against the new requirement set.
-    // An implementation that no longer matches leaves its conformance pending:
-    // the edge survives because conformance is monotone, but is not fulfilled,
-    // so the end-of-batch warning fires
-    // until the implementation is edited to match.
-    // The validator receives only the author's block: the edge's map may also
-    // carry accessors the engine synthesized for field-backed properties, and
-    // those would read as an author writing an accessor beside a stored field
-    // (`object-property-conflict`). They are re-derived right after, against
-    // the new requirement set and the target's unchanged layout.
-    for (const c of existing.conformances) {
-      const authored = c._authored;
-      if (authored === undefined) continue;
-      const failure = implementationProblem(
-        ce,
-        existing,
-        c.target,
-        c.targetKey,
-        authored,
-        c.where
-      );
-      // Both halves run: a block that no longer validates still has to have
-      // its stale synthesized accessors re-derived, or accessors for a
-      // requirement the replacement dropped would keep answering.
-      // A replacement that made the protocol object-only (it gained a
-      // `readwrite` property, or a member declaring `state`) leaves every
-      // value-type edge pending rather than removing it — conformance is
-      // monotone, and the replacement itself is not rejected. That verdict
-      // comes from `settleFieldBacking`, which reports a gated edge as
-      // uncovered, so it reaches the block-less edges below by the same route.
-      const covered = settleFieldBacking(ce, existing, c);
-      c.pending = failure !== null || !covered;
-      // An edge that read fine in the previous cell and is pending now needs
-      // to say what moved: the end-of-batch warning names only the (target,
-      // protocol) pair, which for a re-settled edge is the least informative
-      // half of the story.
-      noteEdgePendingReason(ce, existing, c, failure, true);
-    }
-    // Edges without authored implementations are recomputed from what the
-    // implementations now cover: an edge that inherited a supertype's
-    // implementation goes back to pending when that implementation stops
-    // matching the new requirements, and vice versa.
-    //
-    // Record a new settlement reason only where the settlement actually
-    // moved. Re-executing an identical `protocol` statement re-runs all of
-    // this and changes nothing, and a blanket "these were re-settled" would
-    // then invent a layout reason on an edge that has simply never been
-    // implemented, whose existing warning already explains the whole state.
-    const blockLessBefore = existing.conformances
-      .filter((c) => c._authored === undefined)
-      .map((c) => ({ edge: c, impl: c.impl, pending: c.pending }));
-    refreshInheritedPending(ce, existing);
-    for (const b of blockLessBefore)
-      if (b.edge.impl !== b.impl || b.edge.pending !== b.pending)
-        noteEdgePendingReason(ce, existing, b.edge, null, true);
-    // Every conformer of this protocol must conform to each ancestor the
-    // replacement ADDS. A refusal undoes the whole replacement, by the route
-    // the widening refusal below takes.
-    const added = nextClosure.filter((p) => !previousClosure.includes(p));
-    const refusal = deriveAddedAncestorEdges(ce, existing, added);
-    if (refusal !== null) {
-      restore();
-      syncProtocolDispatchers(ce);
-      throw refusal;
-    }
-    // A replacement is a `config`-class state event, exactly like a type
-    // redefinition: cached decisions taken against the old requirement set
-    // must not be left stale.
-    ce._noteStateEvent({ kind: 'config' });
-    ce._noteConformanceRegistryChange();
-    // The requirement set changed: install the dispatchers of the members it
-    // gained, refresh the survivors' signatures, and remove the ones it
-    // dropped.
-    syncProtocolDispatchers(ce);
-
-    const violations = conformanceWideningViolations(ce);
-    if (violations.length > 0) {
-      // The rollback thunk emits its own `config` state event and bumps the
-      // conformance version when it restores anything, so nothing is emitted
-      // here on top of that. It only restores the registry, so the
-      // dispatchers installed against the replaced requirement set are
-      // re-synced explicitly against the restored one.
-      restore();
-      syncProtocolDispatchers(ce);
-      throw Error(
-        `conformance-widens-declared-contract: ${wideningRejectionMessage(
-          violations,
-          'replacing this protocol',
-          'keep the previous declaration'
-        )}`
-      );
-    }
-    // A protocol that extends this one may now see one member name declared
-    // twice in its closure: this replacement added a member it declares, or
-    // a parent whose closure declares a member of another of its parents.
-    // That is not refused here, because an edited program that MOVES a member
-    // from the extending protocol to this one replaces this protocol first and
-    // the extending one after it. The end of the batch reports the conflicts
-    // that are still present (`protocolExtendsConflicts`).
-    for (const other of registryRecords(ce)) {
-      if (other.name === name) continue;
-      if (!closureOfParents(ce, other.extends).includes(name)) continue;
-      if (
-        closureMemberConflict(ce, other.name, other.members, other.extends) !==
-        null
-      )
-        ce._protocolExtendsConflicts.add(other.name);
-    }
-    return;
-  }
-
   const record: ProtocolRecord = {
     name,
     members: validated,
@@ -770,10 +724,20 @@ export function declareProtocolImpl(
     conformances: [],
     declaredByStatement: fromStatement,
   };
+  setParentRecords(record, parentRecords);
   if (options?.description !== undefined)
     record.description = options.description;
   if (origin !== undefined) record._declOrigin = origin;
-  registry[name] = record;
+  // A new record of a name that another scope declared goes in front of the
+  // records of that name, with a key of its own (`P#2`).
+  enterRecord(
+    registry,
+    record,
+    owner,
+    origin?.batch,
+    declarationTypeNames(ce),
+    ce._staticTypeCheckDepth > 0
+  );
   noteProtocolRegistryWrite(registry);
   // A fresh declaration is a config event because `typesOverlap` and dispatch
   // decisions are keyed on the registry.
@@ -782,6 +746,34 @@ export function declareProtocolImpl(
   // Every function member becomes callable by its bare name unless the
   // name is already taken (see `syncProtocolDispatchers`).
   syncProtocolDispatchers(ce);
+}
+
+/**
+ * A declaration of the protocol `name` in a scope whose record of the name is
+ * `existing`: true when it is the same statement registering again (the
+ * canonical and the evaluate handler of one statement run back-to-back, and
+ * their shared origin stamp proves the record already holds this
+ * registration), a no-op. Otherwise it throws (rule R2): a second `protocol`
+ * statement of the same program, or of a later program in the same scope
+ * over a record a statement declared, is `protocol-redefinition`; a host
+ * `ce.declareProtocol()`, a record the host declared and an internal
+ * registration throw as before scopes. It never returns `false`.
+ */
+function isProtocolReRegistration(
+  name: string,
+  existing: ProtocolRecord,
+  origin: DeclarationOrigin | undefined,
+  fromStatement: boolean
+): boolean {
+  checkSameUnitRedefinition('protocol', name, existing._declOrigin, origin);
+  if (isSameStatementReRegistration(existing._declOrigin, origin)) return true;
+  if (fromStatement && origin !== undefined && existing.declaredByStatement)
+    throw new RedefinitionError(
+      'protocol-redefinition',
+      name,
+      `The protocol \`${name}\` is already declared in this scope. A name is declared once per scope; to declare it again, run the declaration in a scope of its own.`
+    );
+  throw Error(`The protocol \`${name}\` is already declared`);
 }
 
 /**
@@ -989,15 +981,10 @@ type MutabilityGate = {
  * on every pass of {@link refreshInheritedPending} — so it is worth computing
  * once per requirement set.
  *
- * The key is `record.members`, NOT the record: a protocol record mutates IN
- * PLACE when the protocol is re-declared (`declareProtocolImpl` assigns
- * `existing.members = validated`, keeping the record identity so captured
- * references see the update), so a memo keyed on the record would survive a
- * replacement and answer for the OLD requirement set — precisely the case the
- * gate exists to notice, since a replacement is how a protocol acquires a
- * `readwrite` property in the first place. The members object is freshly
- * allocated by every declaration, so keying on it invalidates by construction,
- * with no hook to keep in sync.
+ * The key is `record.members`, NOT the record: the members object is freshly
+ * allocated by every declaration, and the registry rollback point restores
+ * `record.members` by assignment, so keying on it invalidates by
+ * construction, with no hook to keep in sync.
  */
 const MUTABILITY_GATE_MEMO = new WeakMap<
   Record<string, ProtocolMember>,
@@ -1209,7 +1196,7 @@ function clauseToString(params: readonly TypeParameter[]): string {
  * `list<T>`), which is exactly the pair the rule forbids. */
 function headKeyOf(target: Type): string {
   if (typeof target === 'string') return target;
-  if (target.kind === 'reference') return `reference:${target.name}`;
+  if (target.kind === 'reference') return `reference:${referenceKey(target)}`;
   return target.kind;
 }
 
@@ -1323,7 +1310,7 @@ function renamedHead(head: Type): {
     bindings[name] = { kind: 'variable', name: fresh };
   }
   return {
-    key: typeToString(substituteTypeVariables(head, bindings)),
+    key: typeToIdentityKey(substituteTypeVariables(head, bindings)),
     renaming,
   };
 }
@@ -1358,7 +1345,7 @@ type ClauseTarget = { target: Type; where: readonly TypeParameter[] };
  * `FloorRing` extends `PartialOrder`, because a type that conforms to
  * `FloorRing` conforms to `PartialOrder`. The implication stays true for
  * types declared later only because a closure never loses a protocol (a
- * replacement may not remove a parent).
+ * protocol is declared once per scope).
  */
 function clauseImplies(
   ce: ProtocolReadView,
@@ -1382,8 +1369,17 @@ function clauseImplies(
       !(isSubtype(pa.bound, pb.bound) && isSubtype(pb.bound, pa.bound))
     )
       return false;
+    // A slot holds the identity keys of its protocols (`P#2`).
     const covered = new Set(
-      (pb.protocols ?? []).flatMap((p) => protocolClosure(ce, p))
+      (pb.protocols ?? []).flatMap((p) => {
+        const record = recordOfKey(
+          ce._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
+          p
+        );
+        return record === undefined
+          ? [p]
+          : protocolClosureRecords(ce, record).map(recordKey);
+      })
     );
     if (!(pa.protocols ?? []).every((p) => covered.has(p))) return false;
   }
@@ -1412,7 +1408,7 @@ function existingCoverage(
   targetKey: string,
   params: readonly TypeParameter[] | undefined
 ): { edge: ConformanceRecord; sameHead: boolean } | undefined {
-  for (const c of record.conformances) {
+  for (const c of edgesOf(ce, record)) {
     if (c.targetKey === targetKey) continue;
     if (params === undefined) {
       if (!c.pending && edgeTargetAt(ce, c, target) !== null)
@@ -1435,8 +1431,7 @@ function existingCoverage(
 
 /**
  * A conditional edge of `record` that an earlier conformance to an
- * extending protocol, or a protocol replacement that added an ancestor,
- * DERIVED (it carries the `_derived` flag, which a written statement that
+ * extending protocol DERIVED (it carries the `_derived` flag, which a written statement that
  * claims the edge clears), with the same head
  * as the conditional target `target`/`params` and a clause that implies the
  * new one: `list<T> is PartialOrder where T is FloorRing`, derived from
@@ -1450,16 +1445,40 @@ function narrowerDerivedEdge(
   record: ProtocolRecord,
   target: Type,
   targetKey: string,
-  params: readonly TypeParameter[] | undefined
+  params: readonly TypeParameter[] | undefined,
+  /** The record that would hold the new edge: an edge that the
+   * registration may not change is not replaced ({@link mayChangeEdge}). */
+  holder: object
 ): ConformanceRecord | undefined {
   if (params === undefined) return undefined;
-  return record.conformances.find(
+  return edgesOf(ce, record).find(
     (c) =>
       c.targetKey !== targetKey &&
+      mayChangeEdge(record, c, holder) &&
       c.where !== undefined &&
       c._derived === true &&
       clauseImplies(ce, { target, where: params }, c as ClauseTarget)
   );
+}
+
+/** Whether a registration that holds its edges for `record` on `holder` (a
+ * type record, a protocol record, or `record` itself for its
+ * `conformances`) may fill or replace `edge`, an edge for `record`. An edge
+ * held by a protocol record other than `record` belongs to the program of
+ * that protocol, and is changed only by a registration with the same
+ * holder; such a registration changes no other edge, as those are outside
+ * its scope. Every other edge is changed by every other registration,
+ * wherever it is stored: a conformance at the root is declared by a program
+ * that owns the protocol, or by one that owns neither. */
+function mayChangeEdge(
+  record: ProtocolRecord,
+  edge: ConformanceRecord,
+  holder: object
+): boolean {
+  const own = edgeHolder(edge) ?? record;
+  if (own === holder) return true;
+  const heldByProtocol = (h: object) => h !== record && 'members' in h;
+  return !heldByProtocol(holder) && !heldByProtocol(own);
 }
 
 /** The member a key of an implementation block implements: the key itself
@@ -1577,7 +1596,6 @@ function registerConformance(
      * a single protocol in `records`. */
     impl: Record<string, Expression | JSImplementation> | undefined;
     block?: Expression;
-    fromStatementRoute?: boolean;
   }
 ): ConformanceProblem | null {
   const { host, target, targetKey, targetSource, params, records, impl } =
@@ -1588,27 +1606,31 @@ function registerConformance(
   // closure order, each protocol once.
   const written = new Set<ProtocolRecord>(records);
   const order: ProtocolRecord[] = [];
-  const seen = new Set<string>();
+  /** The protocol the conformance names whose closure brought each protocol
+   * of the expansion. */
+  const statementOf = new Map<ProtocolRecord, ProtocolRecord>();
+  // The closure is read from the records' own parents, never by name: a
+  // parent name can be shadowed in the current scope.
+  const seen = new Set<ProtocolRecord>();
   for (const r of records) {
-    const closure = protocolClosure(ce, r.name);
-    // A protocol replacement may have left one member name declared twice in
-    // this closure (it reports that at the end of its batch); until then the
-    // split of a block is not defined.
-    if (closure.length > 1) {
-      const conflict = closureMemberConflict(ce, r.name, r.members, r.extends);
-      if (conflict !== null)
-        return {
-          code: 'protocol-extends-member-conflict',
-          message: `\`${targetKey}\` cannot conform to \`${r.name}\`: ${extendsMemberConflictMessage(r.name, conflict)}`,
-        };
-    }
-    for (const name of closure) {
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const record = registryRecord(ce, name);
-      if (record !== undefined) order.push(record);
+    for (const record of protocolClosureRecords(ce, r)) {
+      if (seen.has(record)) continue;
+      seen.add(record);
+      order.push(record);
+      statementOf.set(record, r);
     }
   }
+
+  // Rule R4, and the record that holds each edge (section 4.1 of
+  // `docs/plans/2026-11-30-scoped-types-and-protocols.md`).
+  const holderOf = conformanceHolders(
+    ce,
+    target,
+    targetKey,
+    records,
+    statementOf
+  );
+  if (typeof holderOf !== 'function') return holderOf;
 
   // The split of the block into one part per protocol of the closure. A key
   // that no protocol of the closure declares stays in the statement
@@ -1646,10 +1668,22 @@ function registerConformance(
     }
   }
 
-  // What each protocol of the expansion does.
+  // What each protocol of the expansion does. An edge with the target key
+  // that this registration may not change (`foreign`, {@link mayChangeEdge}:
+  // an edge of an outer scope, when this program owns only a protocol that
+  // extends its protocol) is not this registration's to fill or replace. It counts as the edge for a step with
+  // nothing to install; a step with a part installs it on a new edge, held
+  // where this registration holds its edges, which is seen beside the outer
+  // edge where its holder is visible (dispatch skips the outer edge while it
+  // is pending, and prefers the more specific of two implementations).
   const steps: ExpansionStep[] = [];
   for (const record of order) {
-    const exact = record.conformances.find((c) => c.targetKey === targetKey);
+    const holder = holderOf(record) ?? record;
+    const sameKey = edgesOf(ce, record).filter(
+      (c) => c.targetKey === targetKey
+    );
+    const exact = sameKey.find((c) => mayChangeEdge(record, c, holder));
+    const foreign = exact === undefined && sameKey.length > 0;
     const step: ExpansionStep = {
       record,
       written: written.has(record),
@@ -1665,12 +1699,14 @@ function registerConformance(
         step.action = impl !== undefined ? 'fill' : 'none';
         continue;
       }
+      if (foreign && impl === undefined) continue;
       const narrower = narrowerDerivedEdge(
         ce,
         record,
         target,
         targetKey,
-        params
+        params,
+        holder
       );
       if (narrower !== undefined) {
         if (narrower._authored !== undefined)
@@ -1697,12 +1733,13 @@ function registerConformance(
       continue;
     }
     if (!nonEmpty) step.part = undefined;
+    if (foreign && !nonEmpty) continue;
     const coverage = existingCoverage(ce, record, target, targetKey, params);
     if (coverage !== undefined) {
       if (nonEmpty && coverage.sameHead)
         return {
           code: 'protocol-conformance-overlap',
-          message: `\`${coverage.edge.targetKey}\` already conforms to \`${record.name}\`; its implementation of \`${Object.keys(
+          message: `\`${displayTypeText(coverage.edge.targetKey)}\` already conforms to \`${record.name}\`; its implementation of \`${Object.keys(
             step.part!
           )
             .map(memberOfImplementationKey)
@@ -1713,7 +1750,14 @@ function registerConformance(
       step.action = nonEmpty ? 'new' : 'none';
       continue;
     }
-    const narrower = narrowerDerivedEdge(ce, record, target, targetKey, params);
+    const narrower = narrowerDerivedEdge(
+      ce,
+      record,
+      target,
+      targetKey,
+      params,
+      holder
+    );
     if (narrower !== undefined) {
       if (narrower._authored !== undefined)
         return narrowerAuthoredProblem(record, narrower, targetKey);
@@ -1733,7 +1777,7 @@ function registerConformance(
       if (step.action === 'fill' && step.exact!._authored !== undefined)
         return {
           code: 'protocol-implementation-duplicate',
-          message: `the type \`${targetKey}\` already has an implementation of the \`${step.record.name}\` protocol`,
+          message: `the type \`${displayTypeText(targetKey)}\` already has an implementation of the \`${step.record.name}\` protocol`,
         };
 
   // The per-protocol pre-pass, so a rejected conformance registers nothing
@@ -1744,6 +1788,7 @@ function registerConformance(
     const { record } = step;
     if (!(host && step.action === 'fill')) {
       const headConflict = headConflictOf(
+        ce,
         record,
         target,
         targetKey,
@@ -1752,13 +1797,13 @@ function registerConformance(
       );
       if (headConflict !== null)
         return { code: 'protocol-conformance-overlap', message: headConflict };
-      const conflict = overlapConflict(record, target, targetKey, params);
+      const conflict = overlapConflict(ce, record, target, targetKey, params);
       if (conflict !== null)
         return {
           code: 'protocol-conformance-overlap',
           message: host
-            ? `\`${targetKey}\` overlaps \`${conflict.other}\` (meet \`${conflict.meet}\`) for the protocol \`${record.name}\`, and neither contains the other`
-            : `\`${targetKey}\` overlaps \`${conflict.other}\` (meet \`${conflict.meet}\`) for the protocol \`${record.name}\`, and neither contains the other. Conform the common supertype, or disjoint refinements, instead.`,
+            ? `\`${displayTypeText(targetKey)}\` overlaps \`${conflict.other}\` (meet \`${conflict.meet}\`) for the protocol \`${record.name}\`, and neither contains the other`
+            : `\`${displayTypeText(targetKey)}\` overlaps \`${conflict.other}\` (meet \`${conflict.meet}\`) for the protocol \`${record.name}\`, and neither contains the other. Conform the common supertype, or disjoint refinements, instead.`,
         };
     }
     // A protocol that can modify object state is conformable only by object
@@ -1788,17 +1833,13 @@ function registerConformance(
       if (origin.block !== input.block)
         return {
           code: 'protocol-implementation-duplicate',
-          message: `the type \`${targetKey}\` already has an implementation of the \`${step.record.name}\` protocol in this batch`,
+          message: `the type \`${displayTypeText(targetKey)}\` already has an implementation of the \`${step.record.name}\` protocol in this batch`,
         };
       // The canonical and evaluate handlers pass the same block object, so
-      // their repeated registration is a no-op. `fromStatementRoute` keeps
-      // this shortcut narrower than a batch-id check: a re-entrant box-route
-      // evaluation can use the same batch and object after the registry has
-      // changed, and must take the full replacement path. Requiring a real
-      // block also prevents unrelated registrations without block identity
-      // from aliasing one another.
-      if (input.fromStatementRoute === true && input.block !== undefined)
-        step.action = 'none';
+      // their repeated registration is a no-op. Requiring a real block
+      // prevents unrelated registrations without block identity from
+      // aliasing one another.
+      if (input.block !== undefined) step.action = 'none';
     }
   }
   if (steps.every((s) => s.action === 'none')) {
@@ -1873,10 +1914,7 @@ function registerConformance(
     else {
       // A replaced edge is removed rather than edited, so the rollback point
       // (which copies the edge list) restores it.
-      if (step.action === 'replace') {
-        const at = record.conformances.indexOf(step.replaced!);
-        if (at >= 0) record.conformances.splice(at, 1);
-      }
+      if (step.action === 'replace') removeEdge(record, step.replaced!);
       edge = {
         target,
         targetKey,
@@ -1891,7 +1929,7 @@ function registerConformance(
       // or without a block: a later wider conditional conformance to that
       // ancestor replaces it (see `narrowerDerivedEdge`).
       if (!written.has(record)) edge._derived = true;
-      record.conformances.push(edge);
+      addEdge(record, edge, holderOf(record));
     }
     if (step.part !== undefined) {
       edge._authored = step.part;
@@ -1908,15 +1946,6 @@ function registerConformance(
       // synthesized, and a property the block does not implement may be
       // covered by a stored field of the same name.
       edge.pending = !settleFieldBacking(ce, record, edge);
-      // Whatever a previous re-settlement recorded about this edge is now out
-      // of date: the block just installed is the new answer. Cleared BEFORE
-      // the call, because `noteEdgePendingReason` deliberately leaves an
-      // existing reason alone when it is not itself re-settling — otherwise a
-      // block that fixes some but not all of the requirements would leave the
-      // edge pending while still quoting the layout or signature problem the
-      // author has just addressed.
-      delete edge._pendingReason;
-      noteEdgePendingReason(ce, record, edge, null);
     } else if (statement !== undefined) derivedBlockLess.push({ record, edge });
     // The statement protocol that installed the part. A block-less
     // conformance never sets or clears it.
@@ -1962,6 +1991,68 @@ function registerConformance(
   return null;
 }
 
+/** The nominal type record that a conformance target names: the record of
+ * `Point`, of `Box<integer>` or of the head `Box<T>` of a conditional
+ * target. `undefined` for a library type and a structural target. */
+function nominalRecordOf(
+  ce: IComputeEngine,
+  target: Type
+): TypeReference | undefined {
+  if (typeof target !== 'object' || target.kind !== 'reference') return undefined;
+  if (target.alias) return undefined;
+  return recordOfKey(ce._typeRegistry, target.key ?? target.name);
+}
+
+/**
+ * Rule R4 and the owner of the edges of a conformance
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 4.1).
+ *
+ * A program declares a conformance only for a type or a protocol that it
+ * declares itself, or that is declared at the root. Otherwise the result is
+ * the problem `protocol-conformance-not-owned`.
+ *
+ * On success, a function from a protocol of the expansion to the record that
+ * holds its edge (`conformance-store.ts`):
+ *
+ * - the type record, when the program declares the type;
+ * - the protocol the conformance names, when the program declares it and
+ *   not the type, and the protocol is not declared at the root; `undefined`
+ *   (the protocol's own list) when it is;
+ * - otherwise the type record for a nominal type, and the protocol's own
+ *   list for a library type or a structural target.
+ *
+ * A program is a compilation unit: its batch. A host call is a unit of its
+ * own, so it owns nothing that an earlier call declared.
+ */
+function conformanceHolders(
+  ce: IComputeEngine,
+  target: Type,
+  targetKey: string,
+  written: readonly ProtocolRecord[],
+  statementOf: ReadonlyMap<ProtocolRecord, ProtocolRecord>
+): ConformanceProblem | ((record: ProtocolRecord) => object | undefined) {
+  const type = nominalRecordOf(ce, target);
+  const batch = ce._epsilBatchId;
+  const owns = (r: ScopedRecord) =>
+    batch !== undefined && recordUnit(r) === batch;
+  const atRoot = (r: ScopedRecord) =>
+    isRootDeclarationScope(ce, recordScope(r));
+  const ownsType = type !== undefined && owns(type);
+  if (!ownsType && type !== undefined && !atRoot(type))
+    for (const p of written)
+      if (!owns(p) && !atRoot(p))
+        return {
+          code: 'protocol-conformance-not-owned',
+          message: `the conformance of \`${displayTypeText(targetKey)}\` to \`${p.name}\` is declared by a program that declares neither: a program declares a conformance only for a type or a protocol that it declares itself, or that is declared at the root`,
+        };
+  return (record) => {
+    if (ownsType) return type;
+    const statement = statementOf.get(record) ?? record;
+    if (owns(statement)) return atRoot(statement) ? undefined : statement;
+    return type;
+  };
+}
+
 /** `protocol-conformance-overlap` for a wider conformance declared after a
  * narrower one that an extending protocol derived WITH an implementation.
  *
@@ -1981,104 +2072,9 @@ function narrowerAuthoredProblem(
     code: 'protocol-conformance-overlap',
     message:
       via !== undefined
-        ? `\`${narrower.targetKey}\` already conforms to \`${record.name}\` with an implementation given in a conformance to \`${via}\`; the wider conformance \`${targetKey}\` must be declared before the conformance to \`${via}\` (in a new engine if the program already ran)`
-        : `\`${narrower.targetKey}\` already conforms to \`${record.name}\` with an implementation; the wider conformance \`${targetKey}\` must be declared before it (in a new engine if the program already ran)`,
+        ? `\`${displayTypeText(narrower.targetKey)}\` already conforms to \`${record.name}\` with an implementation given in a conformance to \`${via}\`; the wider conformance \`${displayTypeText(targetKey)}\` must be declared before the conformance to \`${via}\` (in a new engine if the program already ran)`
+        : `\`${displayTypeText(narrower.targetKey)}\` already conforms to \`${record.name}\` with an implementation; the wider conformance \`${displayTypeText(targetKey)}\` must be declared before it (in a new engine if the program already ran)`,
   };
-}
-
-/**
- * Give every conformer of the replaced protocol `q` a conformance to each
- * protocol of `added`, the ancestors the replacement ADDS to its closure, so
- * that a type that conforms to `q` conforms to every ancestor of `q`.
- *
- * For each edge of `q` (conditional edges and the per-variant edges of a sum
- * included) and each added ancestor: nothing when the target already
- * conforms or has a pending edge for it (see {@link existingCoverage});
- * otherwise a block-less edge with the same target and clause, stamped
- * `_via: q`. Each new edge passes the per-protocol pre-pass
- * (`conformanceTargetProblem`, `headConflictOf`, `overlapConflict`), and a
- * problem is returned for the caller to refuse the replacement. The mutability
- * gate does not refuse: a value-type conformer of an object-only ancestor
- * leaves its edge pending with the gate's reason, as a replacement that makes
- * a protocol object-only does. An edge left pending otherwise says why.
- *
- * Returns the refusal, or `null`. The caller restores the registry.
- */
-function deriveAddedAncestorEdges(
-  ce: IComputeEngine,
-  q: ProtocolRecord,
-  added: readonly string[]
-): ProtocolDeclarationError | null {
-  for (const name of added) {
-    if (name === q.name) continue;
-    const ancestor = registryRecord(ce, name);
-    if (ancestor === undefined) continue;
-    const derived: ConformanceRecord[] = [];
-    for (const e of [...q.conformances]) {
-      if (ancestor.conformances.some((c) => c.targetKey === e.targetKey))
-        continue;
-      if (
-        existingCoverage(ce, ancestor, e.target, e.targetKey, e.where) !==
-        undefined
-      )
-        continue;
-      const problem = conformanceTargetProblem(
-        e.target,
-        e.targetKey,
-        [ancestor.name],
-        e.where !== undefined
-      );
-      if (problem !== null)
-        return new ProtocolDeclarationError(
-          'protocol-conformance-target-invalid',
-          problem
-        );
-      const headConflict = headConflictOf(
-        ancestor,
-        e.target,
-        e.targetKey,
-        e.where
-      );
-      if (headConflict !== null)
-        return new ProtocolDeclarationError(
-          'protocol-conformance-overlap',
-          `\`${q.name}\` cannot extend \`${ancestor.name}\`: ${headConflict}`
-        );
-      const conflict = overlapConflict(
-        ancestor,
-        e.target,
-        e.targetKey,
-        e.where
-      );
-      if (conflict !== null)
-        return new ProtocolDeclarationError(
-          'protocol-conformance-overlap',
-          `\`${q.name}\` cannot extend \`${ancestor.name}\`: its conformer \`${e.targetKey}\` overlaps \`${conflict.other}\` (meet \`${conflict.meet}\`) for the protocol \`${ancestor.name}\`, and neither contains the other`
-        );
-      const edge: ConformanceRecord = {
-        target: e.target,
-        targetKey: e.targetKey,
-        pending: true,
-        declaredByStatement: e.declaredByStatement,
-        _via: q.name,
-        _derived: true,
-      };
-      if (e.where !== undefined) edge.where = e.where;
-      ancestor.conformances.push(edge);
-      derived.push(edge);
-      // The coverage test of the next edge may ask the conformance oracle,
-      // whose answers are keyed on the registry version.
-      ce._noteConformanceRegistryChange();
-    }
-    if (derived.length === 0) continue;
-    refreshInheritedPending(ce, ancestor);
-    for (const edge of derived)
-      if (edge.pending)
-        edge._pendingReason =
-          mutabilityGateProblem(ce, ancestor, edge.target, edge.targetKey) ??
-          `\`${edge.targetKey}\` conforms to \`${q.name}\`, which now extends \`${ancestor.name}\``;
-  }
-  return null;
 }
 
 /**
@@ -2110,14 +2106,6 @@ export function declareConformance(
   options?: {
     where?: string;
     block?: Expression;
-    /** True when this registration belongs to an Epsil conformance statement.
-     * read from the `_epsilDeclarationRoute` marker by the `DeclareConformance`
-     * handlers (`withStatementRoute` in `library/core.ts`). Required by the
-     * same-block no-op below: an ambient batch id alone cannot distinguish
-     * the statement route's canonical/evaluate pair from a re-entrant
-     * box-route `.evaluate()` of the same boxed statement, and only the
-     * former is proven redundant. */
-    fromStatementRoute?: boolean;
   }
 ): Expression | null {
   assertDocumentRegistryWritable(ce);
@@ -2138,7 +2126,7 @@ export function declareConformance(
 
   const records: ProtocolRecord[] = [];
   for (const p of protocolNames) {
-    const record = ce._protocolRegistry[p];
+    const record = lookupRecord(ce._protocolRegistry, p, ce);
     if (record === undefined)
       return ce.error(['protocol-unknown', `the protocol \`${p}\` is unknown`]);
     records.push(record);
@@ -2199,8 +2187,8 @@ export function declareConformance(
 
   const targetKey =
     params === undefined
-      ? typeToString(target)
-      : `${typeToString(target)} where ${clauseToString(params)}`;
+      ? typeToIdentityKey(target)
+      : `${typeToIdentityKey(target)} where ${clauseToString(params)}`;
 
   const failure = registerConformance(ce, {
     host: false,
@@ -2211,7 +2199,6 @@ export function declareConformance(
     records,
     impl,
     block: options?.block,
-    fromStatementRoute: options?.fromStatementRoute,
   });
   if (failure === null) return null;
   return ce.error([
@@ -2221,8 +2208,9 @@ export function declareConformance(
 }
 
 /**
- * The variant names of the sugar-declared sum `name`, or `null` when a
- * conformance of `name` is not a whole-sum conformance to desugar.
+ * The variants of the sugar-declared sum `name`, each with its name and the
+ * record that the sum's definition holds, or `null` when a conformance of
+ * `name` is not a whole-sum conformance to desugar.
  *
  * A GENERIC sum is excluded: each variant is declared with the subset of the
  * sum's type parameters that occurs in its own payload (`leaf` takes none
@@ -2232,26 +2220,23 @@ export function declareConformance(
 function desugarableSumVariants(
   ce: IComputeEngine,
   name: string
-): string[] | null {
-  const record = ce._typeRegistry[name];
+): { name: string; target: Type | undefined }[] | null {
+  const record = lookupRecord(ce._typeRegistry, name, ce);
   const variants = record?._sumVariants;
   if (record === undefined || variants === undefined) return null;
   if (record.typeParams !== undefined && record.typeParams.length > 0)
     return null;
   if (variants.some((v) => v.typeParams.length > 0)) return null;
-  return variants.map((v) => v.name);
+  return variants.map((v) => ({
+    name: v.name,
+    target: variantOfSum(record, v.name),
+  }));
 }
 
 /**
  * Register the conformance of a SUM type as one edge per variant, or return
  * `undefined` when `targetSource` does not name a sum whose conformance
  * desugars (the caller then takes the ordinary single-target route).
- *
- * On success the statement is also REMEMBERED on each protocol record, so a
- * variant the sum gains in a later batch receives the same implementation
- * block — see {@link refreshSumConformances}. A later statement with no block
- * keeps the remembered block: it re-asserts the conformance rather than
- * withdrawing its implementation.
  *
  * Like every conformance registration, this is all-or-nothing: the variant
  * list is checked before anything is registered, and a failure on one variant
@@ -2262,136 +2247,73 @@ function declareSumConformance(
   targetSource: string,
   records: readonly ProtocolRecord[],
   impl: Record<string, Expression | JSImplementation> | undefined,
-  options?: { block?: Expression; fromStatementRoute?: boolean }
+  options?: { block?: Expression }
 ): Expression | null | undefined {
   const variants = desugarableSumVariants(ce, targetSource);
   if (variants === null) return undefined;
 
   const protocolNames = records.map((r) => r.name);
 
-  // Every variant must itself be a legal conformance target. A variant is a
-  // nominal type when the sum declares it, but a LATER program may re-declare
-  // that name — as a transparent alias, say — while the sum's variant list
-  // still names it. The whole spelling is then rejected, naming the variant
-  // that cannot conform: the single-target message names neither the variant
-  // nor the sum, and on this route both are needed to find the problem.
-  for (const variant of variants) {
-    let target: Type;
-    try {
-      target = parseType(variant, ce._typeResolver);
-    } catch {
+  // Every variant must itself be a legal conformance target. Each target is
+  // the record that the sum's definition holds, never the variant name read
+  // again in the current scope: a scope may declare that name again, and the
+  // conformance is then still the one of the sum's own variant. The whole
+  // spelling is rejected naming the variant that cannot conform: the
+  // single-target message names neither the variant nor the sum, and on this
+  // route both are needed to find the problem.
+  const targets: Type[] = [];
+  for (const { name: variant, target } of variants) {
+    if (target === undefined)
       return ce.error([
         'protocol-conformance-target-invalid',
         `the variant \`${variant}\` of the sum type \`${targetSource}\` is not a known type`,
       ]);
-    }
     const problem = conformanceTargetProblem(target, variant, protocolNames);
     if (problem !== null)
       return ce.error([
         'protocol-conformance-target-invalid',
         `the conformance target \`${targetSource}\` is a sum type, and its variant \`${variant}\` cannot conform: ${problem}`,
       ]);
+    targets.push(target);
   }
+
+  // `Self` is grounded as the text of the name of each variant, read in the
+  // scope of the implementation: the table of resolved names that the
+  // registration and the implementations read names each variant's record,
+  // also where a type of the same name shadows it.
+  const outer = ce._typeNames;
+  const table = new Map(outer?.table ?? []);
+  for (const [i, target] of targets.entries())
+    table.set(variants[i].name, target as ScopedRecord);
+  const context = { ...outer, table, record: true };
 
   const restore = ce._protocolRegistryRollbackPoint();
-  for (const variant of variants) {
-    // The block is passed UNGROUNDED to each variant: `declareConformance`
-    // binds `Self` to the target it is registering, which is what makes the
+  for (const [i, target] of targets.entries()) {
+    // The block is passed UNGROUNDED to each variant: the registration binds
+    // `Self` to the target it is registering, which is what makes the
     // whole-sum spelling equivalent to writing the block once per variant.
-    const failure = declareConformance(ce, variant, protocolNames, impl, {
-      ...options,
-      where: undefined,
-    });
+    const failure = withTypeNames(ce, context, () =>
+      registerConformance(ce, {
+        host: false,
+        target,
+        targetKey: typeToIdentityKey(target),
+        targetSource: variants[i].name,
+        params: undefined,
+        records,
+        impl,
+        block: options?.block,
+      })
+    );
     if (failure !== null) {
       restore();
-      return failure;
+      return ce.error([
+        failure.code,
+        ...(failure.errorArgs ?? [failure.message]),
+      ] as [string, string, ...string[]]);
     }
-  }
-
-  for (const record of records) {
-    const entries = (record._sumConformances ??= []);
-    const at = entries.findIndex((e) => e.sum === targetSource);
-    // A statement with no block (`type shape is Area` on its own) asserts the
-    // conformance again; it does not withdraw an implementation given
-    // earlier. Overwriting the remembered entry with an empty one would leave
-    // the existing variant edges untouched but give every variant the sum
-    // gains LATER a pending, implementation-less edge. A statement that does
-    // carry a block replaces the remembered one, as a re-declaration must.
-    if (at >= 0 && impl === undefined && options?.block === undefined) continue;
-    const remembered: SumConformanceRecord = { sum: targetSource };
-    if (impl !== undefined) remembered.impl = impl;
-    if (options?.block !== undefined) remembered.block = options.block;
-    if (at < 0) entries.push(remembered);
-    else entries[at] = remembered;
   }
 
   return null;
-}
-
-/**
- * Carry the whole-sum conformances of `sumName` to the variants it has just
- * gained — the batch re-run of ruling P47 for the sum spelling.
- *
- * Called by `declareSumType` after a re-declaration has settled the new
- * variant list. A variant that already has an edge for the protocol is left
- * alone, whatever its implementation: an author who implemented one variant
- * individually keeps that block.
- *
- * Throws on a registration that fails, so the re-declaration of the sum rolls
- * back atomically (its caller snapshots the protocol registry for exactly
- * this).
- */
-export function refreshSumConformances(
-  ce: IComputeEngine,
-  sumName: string,
-  variants: readonly string[]
-): void {
-  for (const record of Object.values(ce._protocolRegistry)) {
-    const entry = record._sumConformances?.find((e) => e.sum === sumName);
-    if (entry === undefined) continue;
-    for (const variant of variants) {
-      if (record.conformances.some((c) => c.targetKey === variant)) continue;
-      // The registration expands over the closure of the protocol as it
-      // stands NOW (an ancestor a replacement added since the statement ran
-      // is covered), and may install a part on an edge of each ancestor. The
-      // batch stamps it finds are remembered, so that only the stamps this
-      // registration installs are removed below.
-      const closure = protocolClosure(ce, record.name)
-        .map((name) => registryRecord(ce, name))
-        .filter((r): r is ProtocolRecord => r !== undefined);
-      const edgeOf = (r: ProtocolRecord) =>
-        r.conformances.find((c) => c.targetKey === variant);
-      const stampsBefore = new Map(
-        closure.map((r) => [r, edgeOf(r)?._implOrigin] as const)
-      );
-      const failure = declareConformance(
-        ce,
-        variant,
-        [record.name],
-        entry.impl,
-        {
-          block: entry.block,
-        }
-      );
-      if (failure !== null)
-        throw Error(
-          `The sum type \`${sumName}\` gained the variant \`${variant}\`, and re-running its conformance to the protocol \`${record.name}\` failed: ${failure.toString()}`
-        );
-      // The block was authored in an earlier batch, and this registration only
-      // carries it to a variant the sum has just gained. Left stamped with the
-      // CURRENT batch, a re-declaration of the whole-sum conformance later in
-      // that same batch would be read as a second block for the pair and
-      // reported as `protocol-implementation-duplicate` — which is what a
-      // notebook cell that grows the sum and restates its conformance does.
-      // The same holds for every edge of an ancestor that received a part.
-      for (const r of closure) {
-        const edge = edgeOf(r);
-        if (edge === undefined || edge._implOrigin === undefined) continue;
-        if (r === record || edge._implOrigin !== stampsBefore.get(r))
-          delete edge._implOrigin;
-      }
-    }
-  }
 }
 
 /** A DECLARED effect contract that a conformance registration has falsified —
@@ -2548,18 +2470,12 @@ function exceededContract(
   };
 }
 
-/** The `conformance-widens-declared-contract` message: every violated
- * dependent, with the set it declares, the set it would now infer, and the
- * labels that exceed its ceiling, followed by the available remedies.
- *
- * `subject` and `remedy` name the statement being rejected, since the same
- * diagnostic serves a conformance registration (`declareConformance`) and a
- * protocol replacement (`declareProtocolImpl`), which widens through the same
- * derived dispatcher effects. */
+/** The `conformance-widens-declared-contract` message of a conformance
+ * registration: every violated dependent, with the set it declares, the set it
+ * would now infer, and the labels that exceed its ceiling, followed by the
+ * available remedies. */
 function wideningRejectionMessage(
-  violations: readonly WideningViolation[],
-  subject = 'registering this conformance',
-  remedy = 'do not register this conformance'
+  violations: readonly WideningViolation[]
 ): string {
   const text = (effects: EffectSet | undefined): string =>
     effects === undefined ? 'pure' : effectSetToString(effects);
@@ -2569,7 +2485,7 @@ function wideningRejectionMessage(
         `\`${v.name}\` declares \`${text(v.declared)}\` but would infer \`${text(v.inferred)}\` (exceeding: \`${text(v.exceeding)}\`)`
     )
     .join('; ');
-  return `${subject} would make dispatched calls more effectful than declared contracts allow: ${each}. Widen or remove those effect annotations, or ${remedy}`;
+  return `registering this conformance would make dispatched calls more effectful than declared contracts allow: ${each}. Widen or remove those effect annotations, or do not register this conformance`;
 }
 
 /**
@@ -2611,37 +2527,6 @@ function implCoversRequirements(
   return true;
 }
 
-/**
- * Which property requirements of `members` the merged implementation map does
- * not answer, named as an author would spell them (`get age`, `set age`).
- *
- * Property requirements only, and that is the point rather than an omission:
- * the one caller ({@link noteEdgePendingReason}) uses this to say that a
- * target's stored-field layout no longer satisfies something, and a function
- * member can never be satisfied by a stored field — naming one there would
- * advise the author to add a field that could not possibly help.
- *
- * Directly below {@link implCoversRequirements}, reading the same
- * `members`/`impl` pair through the same own-key test and the same
- * `GET_PREFIX`/`SET_PREFIX` constants: the two answer halves of one question
- * and a change to the key mangling has to reach both.
- */
-function uncoveredPropertyRequirements(
-  members: Record<string, ProtocolMember>,
-  impl: Record<string, Expression | JSImplementation> | undefined
-): string[] {
-  const has = (key: string): boolean =>
-    impl !== undefined && Object.prototype.hasOwnProperty.call(impl, key);
-  const missing: string[] = [];
-  for (const [member, requirement] of Object.entries(members)) {
-    if (requirement.kind === 'function') continue;
-    if (!has(`${GET_PREFIX}${member}`)) missing.push(`get ${member}`);
-    if (requirement.kind === 'readwrite' && !has(`${SET_PREFIX}${member}`))
-      missing.push(`set ${member}`);
-  }
-  return missing;
-}
-
 //
 // ── Field-backed property satisfaction (Appendix B, "Objects and protocols") ─
 //
@@ -2669,8 +2554,8 @@ function uncoveredPropertyRequirements(
 
 /** An accessor the engine synthesized for a field-backed property, as opposed
  * to one the author wrote. The marker carries the field's name, and is what
- * lets a later re-derivation (a protocol replacement, a new implementation
- * block) tell the engine's own entries from the author's and strip them. */
+ * lets a later re-derivation (a new implementation block) tell the engine's
+ * own entries from the author's and strip them. */
 type FieldBackedImplementation = JSImplementation & { _fieldBacked: string };
 
 function isFieldBacked(
@@ -2729,7 +2614,10 @@ function fieldBackedProperties(
     }
     let declared: Type;
     try {
-      declared = parseType(member.type, resolver);
+      declared = parseType(
+        member.type,
+        storedTextResolver(resolver, recordNames(record))
+      );
     } catch {
       continue;
     }
@@ -2749,13 +2637,10 @@ function fieldBackedProperties(
  * getter direction, so the ordinary covariant rule applies and a subtype is
  * enough.
  *
- * The single implementation of the rule, so that the two places that ask it
- * cannot drift: {@link fieldBackedProperties}, which decides at registration
- * time whether to synthesize accessors from the type registry's layout, and
- * {@link evaluateProtocolProperty}, which re-asks it at READ time against the
- * layout the receiving instance was constructed with. Should the `readonly`
- * writability axis ever be revisited (the open `readonly` ruling), this is the
- * one function to change.
+ * Asked by {@link fieldBackedProperties}, which decides at registration time
+ * whether to synthesize accessors from the type registry's layout. Should the
+ * `readonly` writability axis ever be revisited (the open `readonly` ruling),
+ * this is the one function to change.
  */
 function fieldSatisfiesRequirement(
   field: Type,
@@ -2774,7 +2659,7 @@ function fieldSatisfiesRequirement(
  * On the interpreted route, the read path recognizes the `_fieldBacked` marker
  * and loads the slot itself (see {@link evaluateProtocolProperty}), so this
  * callback is the fallback for any other invoker; it answers `undefined` for a
- * receiver that is not an object — or one whose pinned layout has no such
+ * receiver that is not an object — or one whose layout has no such
  * slot — which the boxing layer turns into `Nothing`. Declining rather than
  * refusing is appropriate here, unlike in {@link fieldSetter}: a read
  * that cannot be answered has always stayed symbolic, while a write that
@@ -2787,16 +2672,13 @@ function fieldGetter(name: string): FieldBackedImplementation {
   return {
     host: (self: Expression) => {
       if (!isObject(self)) return undefined;
-      // The receiver's own pinned layout has to carry the slot. The interpreted
-      // read path checks admissibility as well (it has the requirement in hand;
-      // see `pinnedLayoutRefusal`) and never reaches this callback — but an
-      // invoker that does reach it has passed through no such check, and
-      // loading a slot off an instance whose layout never declared the field
-      // would answer for a name it does not have.
+      // The receiver's own layout has to carry the slot: loading a slot off
+      // an instance whose layout never declared the field would answer for a
+      // name it does not have.
       //
       // A receiver with no introspectable layout at all (the bare `object`
       // type, or a nominal whose definition has gone) is exempt, exactly as it
-      // is in `fieldSetter` and `pinnedLayoutRefusal`: the missing field type
+      // is in `fieldSetter`: the missing field type
       // there means "this layout cannot be read", not "this layout lacks the
       // field", and the slot is the only authority left.
       if (
@@ -2820,12 +2702,10 @@ function fieldGetter(name: string): FieldBackedImplementation {
  * reads as what the write is, a modification of the object every other
  * reference to it also sees.
  *
- * The value is re-checked against the field's DECLARED type as pinned on the
- * instance. The caller has already checked it against the property's declared
- * type, and for a `readwrite` requirement the two are the same type by
- * construction — this is the second line of defence for the case where the
- * layout and the requirement drift apart (a protocol replaced after the object
- * was constructed), and it is the only check an invoker that reaches this
+ * The value is re-checked against the field's DECLARED type in the
+ * instance's layout. The caller has already checked it against the property's
+ * declared type, and for a `readwrite` requirement the two are the same type
+ * by construction — this is the only check an invoker that reaches this
  * callback directly passes through.
  *
  * Like the getter, this is a host callback, so the compile planner refuses it
@@ -2840,13 +2720,11 @@ function fieldSetter(
       if (!isObject(self) || value === undefined) return undefined;
       const expected = self._fieldType(name);
       if (expected === undefined) {
-        // A receiver whose PINNED layout DOES name its fields and does not
-        // include this one is refused rather than given a new slot: it was
-        // constructed before a `type` statement added the field this accessor
-        // stands for, and storing would give that one instance a slot its own
-        // layout does not declare — every read of it through the type would
-        // then disagree with every other instance. The read half refuses the
-        // mirror case (see `pinnedLayoutRefusal`).
+        // A receiver whose layout DOES name its fields and does not include
+        // this one is refused rather than given a new slot: storing would give
+        // that one instance a slot its own layout does not declare — every
+        // read of it through the type would then disagree with every other
+        // instance. The getter refuses the mirror case.
         //
         // A receiver with NO introspectable layout (the bare `object` type, or
         // a nominal whose definition has gone) is a different situation, and
@@ -2879,9 +2757,7 @@ function fieldSetter(
  * whether the edge's implementation now COVERS the protocol's requirements.
  *
  * Idempotent by construction: the merged map is rebuilt from the author's
- * block ({@link ConformanceRecord._authored}) and the target's layout, so a
- * protocol replacement — which may have retyped or dropped a requirement —
- * re-settles with no accessor left over from the old requirement set. The
+ * block ({@link ConformanceRecord._authored}) and the target's layout. The
  * rebuild also PRESERVES the map when nothing about it changed (same keys,
  * same author entries, same field-backed names): the registry's rollback thunk
  * compares `impl` by reference to decide whether it restored anything, so a
@@ -2897,40 +2773,16 @@ function fieldSetter(
  * stored field" agree here, and the field is what the type itself says the
  * property is.
  *
- * The layout is read from the type registry as it stands at settle time, while
- * an object instance carries the layout it was constructed with. Both halves
- * of a redefinition therefore re-settle: a protocol replacement runs the loop
- * in {@link declareProtocolImpl}, and a cross-batch redefinition of the object
- * TYPE runs {@link resettleTypeConformances} from `declareType`. Objects built
- * earlier keep their pinned layout ("layouts never migrate"), so the READ path
- * re-checks that layout instead of trusting the edge — see
- * `pinnedLayoutRefusal`.
- *
- * An edge the mutability gate would now refuse is never "covered", whatever
- * it carries. Such an edge can only exist because the protocol was REPLACED
- * into a gating one after the edge was registered: conformance is monotone, so
- * the edge survives, but it is left pending rather than removed, and reporting
- * it as uncovered here is also what stops it inheriting a supertype's
- * implementation (see {@link refreshInheritedPending}, whose whole input is
- * this verdict).
+ * The layout is read from the type registry. A declaration is never updated
+ * in place (rule R2 of `docs/plans/2026-11-30-scoped-types-and-protocols.md`),
+ * so the layout an edge was settled against is the layout of every instance of
+ * its target.
  */
 function settleFieldBacking(
   ce: IComputeEngine,
   record: ProtocolRecord,
   edge: ConformanceRecord
 ): boolean {
-  /** Would the B1 mutability gate refuse this edge today? Such an edge is
-   * never covered, whatever it carries — but the re-derivation below still
-   * runs, so a gated edge is left with the accessors its target's layout
-   * warrants rather than with stale ones.
-   *
-   * This uses only the predicate half: it runs on every edge of every
-   * registration and
-   * on every pass of {@link refreshInheritedPending}, and the message it would
-   * otherwise build is discarded. The memoized protocol half is asked first,
-   * so the target is only inspected for a protocol that actually gates. */
-  const gated =
-    mutabilityGate(ce, record) !== null && !isObjectType(edge.target);
   const authored = edge._authored;
   const { satisfied } = fieldBackedProperties(
     ce,
@@ -2948,7 +2800,7 @@ function settleFieldBacking(
     // inherit a supertype's implementation.
     if (authored === undefined) delete edge.impl;
     else edge.impl = authored;
-    return !gated && implCoversRequirements(record.members, edge.impl);
+    return implCoversRequirements(record.members, edge.impl);
   }
 
   /** The mangled key of each accessor the engine owes this edge → the field
@@ -2963,7 +2815,7 @@ function settleFieldBacking(
 
   const current = edge.impl;
   if (current !== undefined && mergedMapMatches(current, authored, owed))
-    return !gated && implCoversRequirements(record.members, current);
+    return implCoversRequirements(record.members, current);
 
   const next: Record<string, Expression | JSImplementation> =
     Object.create(null);
@@ -2984,7 +2836,7 @@ function settleFieldBacking(
           : fieldSetter(ce, name);
   }
   edge.impl = next;
-  return !gated && implCoversRequirements(record.members, next);
+  return implCoversRequirements(record.members, next);
 }
 
 /** Is `merged` already exactly the author's block plus the accessors `owed`
@@ -3032,19 +2884,14 @@ function mergedMapMatches(
  */
 function refreshInheritedPending(
   ce: IComputeEngine,
-  record: ProtocolRecord,
-  /** See {@link noteEdgePendingReason}'s parameter of the same name: passed
-   * through so a block-less edge re-settled by a protocol replacement or a
-   * type redefinition can explain itself, while the same edge settled by an
-   * ordinary registration stays unglossed. */
-  resettled = false
+  record: ProtocolRecord
 ): void {
   // "No implementation of its own" is asked of the authored block, not of the
   // merged map: an edge whose map holds nothing but engine-synthesized
   // accessors still takes part here, because its author wrote nothing and it
   // may therefore inherit — while an author's EMPTY block claims the edge and
   // keeps it out.
-  const inherited = record.conformances.filter(
+  const inherited = edgesOf(ce, record).filter(
     (c) => c._authored === undefined
   );
   // Each such edge is pending unless what it carries of its own — nothing at
@@ -3055,10 +2902,6 @@ function refreshInheritedPending(
   let anyPending = false;
   for (const c of inherited) {
     c.pending = !settleFieldBacking(ce, record, c);
-    // Most block-less pending edges are the ordinary P3 notebook pattern and
-    // get no reason; one whose OBJECT target's layout stopped satisfying a
-    // property requirement does (see {@link noteEdgePendingReason}).
-    noteEdgePendingReason(ce, record, c, null, resettled);
     if (c.pending) anyPending = true;
   }
   if (!anyPending) return;
@@ -3073,246 +2916,95 @@ function refreshInheritedPending(
       // stand-in); and a conditional edge is never inherited FROM — its
       // implementation applies only under its own condition, which the
       // inheriting edge does not carry.
+      // An edge that a protocol record holds is seen only where that
+      // protocol is (`conformance-store.ts`), so only an edge of the same
+      // holder inherits from it: the `pending` flag is one flag for every
+      // scope that sees the edge.
       const own = edgeComparisonTarget(c);
-      const inherits = record.conformances.some(
+      const inherits = edgesOf(ce, record).some(
         (other) =>
           other !== c &&
           !other.pending &&
           other.where === undefined &&
+          seenWherever(other, c) &&
           isSubtype(own, other.target)
       );
       if (inherits) {
         c.pending = false;
-        delete c._pendingReason;
         changed = true;
       }
     }
   }
 }
 
-/**
- * Record — or clear — WHY this edge is pending, for the end-of-batch
- * `protocol-implementation-pending` warning to carry.
- *
- * A reason is only worth adding when the edge is pending for a reason the
- * warning's own wording does not already give. "The conformance has no
- * implementation yet" is the P3 notebook pattern and needs no gloss — and that
- * is the case for every edge of a FRESH declaration, whatever its target looks
- * like. Everything else has moved under the author: a block that stopped
- * validating, a target the B1 mutability gate now refuses, or a layout that no
- * longer carries the stored field a property requirement was being satisfied
- * by.
- *
- * `failure` is the verdict {@link implementationProblem} returned for an
- * AUTHORED block, or `null` when there was no block to validate.
- *
- * `resettled` says this edge is being RE-settled — a protocol replacement or a
- * redefinition of the target type — rather than settled for the first time. It
- * is passed down from those two entry points rather than inferred from the
- * edge, because nothing about an edge distinguishes "the layout stopped
- * satisfying this" from "no implementation has been written yet": both leave
- * the same uncovered requirements on the same map. Inferring it from the
- * target's SHAPE (does it have an object layout?) is what made
- * `type T = object{n: integer} is P` on a freshly declared protocol report
- * "the layout of `T` does not satisfy `g`" where the author had simply not
- * written the block yet.
- */
-function noteEdgePendingReason(
-  ce: IComputeEngine,
-  record: ProtocolRecord,
-  edge: ConformanceRecord,
-  failure: ImplementationProblem | null,
-  resettled = false,
-  /** See {@link failedInheritanceSource}. Defaults to "assume not", so a caller
-   * with no before-state never claims an inheritance was lost. */
-  wasFulfilled: (candidate: ConformanceRecord) => boolean = () => false
-): void {
-  if (!edge.pending) {
-    delete edge._pendingReason;
-    return;
-  }
-  if (failure !== null) {
-    // The CODE rides in front of the message, as it does on both routes that
-    // report an implementation problem directly (`declareConformance` boxes it
-    // as the error's code, `declareProtocolImplementationImpl` throws
-    // `code: message`). Here the code has nowhere else to go — the warning it
-    // rides on is `protocol-implementation-pending` — and it is what
-    // `epsil doc <code>` keys on.
-    edge._pendingReason = `${failure.code}: ${failure.message}`;
-    return;
-  }
-  // Below the `!resettled` guard, not above it: a pass that is not re-settling
-  // this edge has nothing to say about it, and the gate message would otherwise
-  // overwrite whatever a pass that WAS re-settling it recorded.
-  if (!resettled) return;
-  const gated = mutabilityGateProblem(ce, record, edge.target, edge.targetKey);
-  if (gated !== null) {
-    edge._pendingReason = gated;
-    return;
-  }
-  // The layout reason, and the two remaining things that have to hold for it to
-  // be true: the target actually has a stored-field layout that could satisfy a
-  // property, and at least one PROPERTY requirement is uncovered (a function
-  // member is never field-backed, so a layout is not why it is missing).
-  if (objectLayoutOfType(edge.target) === undefined) {
-    delete edge._pendingReason;
-    return;
-  }
-  const missing = uncoveredPropertyRequirements(record.members, edge.impl);
-  if (missing.length === 0) {
-    // Nothing about this target's own fields explains it. An edge with no block
-    // of its own may instead have LOST an implementation it was inheriting: the
-    // supertype edge it used to take its members from has itself gone pending.
-    // Saying "no implementation yet" there would be wrong twice over — there
-    // was one, and the thing to fix is not on this edge.
-    const source = failedInheritanceSource(record, edge, wasFulfilled);
-    if (source !== undefined) {
-      edge._pendingReason = `the implementation inherited from \`${source.targetKey}\` no longer applies${
-        source._pendingReason === undefined ? '' : `: ${source._pendingReason}`
-      }`;
-      return;
-    }
-    delete edge._pendingReason;
-    return;
-  }
-  edge._pendingReason = `the layout of \`${edge.targetKey}\` does not satisfy \`${missing.join('`, `')}\` — write the accessor, or give \`${edge.targetKey}\` a stored field of the property's own type`;
-}
-
-/**
- * The edge `edge` would be inheriting its implementation from, if that edge
- * were not itself pending — or `undefined` when inheritance is not the story.
- *
- * Called only for an edge without its own implementation that has just become
- * pending despite having no uncovered requirement of its own. That shape means
- * the edge may have lost an implementation inherited from a supertype.
- *
- * The supertype test matches {@link refreshInheritedPending}, so settlement and
- * diagnostics agree about which edge supplied the inherited implementation.
- */
-function failedInheritanceSource(
-  record: ProtocolRecord,
-  edge: ConformanceRecord,
-  /** Whether a candidate was fulfilled before this settlement pass. This keeps
-   * an edge that never supplied an implementation from being reported as lost
-   * inheritance. */
-  wasFulfilled: (candidate: ConformanceRecord) => boolean
-): ConformanceRecord | undefined {
-  if (edge._authored !== undefined) return undefined;
-  const own = edgeComparisonTarget(edge);
-  const candidates = record.conformances.filter(
-    (other) =>
-      other !== edge &&
-      other.pending &&
-      other.where === undefined &&
-      isSubtype(own, other.target) &&
-      wasFulfilled(other)
-  );
-  if (candidates.length === 0) return undefined;
-  // The most specific one, matching how selection would have chosen among them.
-  return candidates.reduce((best, c) =>
-    isSubtype(c.target, best.target) ? c : best
+/** Whether `other` is seen wherever `edge` is: it is held by no protocol
+ * record, or by the protocol record that holds `edge`. */
+function seenWherever(
+  other: ConformanceRecord,
+  edge: ConformanceRecord
+): boolean {
+  const holder = edgeHolder(other);
+  return (
+    holder === undefined || !('members' in holder) || holder === edgeHolder(edge)
   );
 }
 
 /**
- * Recompute protocol conformances after a type-registry change.
+ * Settle every conformance edge again after `declareType` has filled a
+ * forward-reference record in place (C1 of
+ * `docs/plans/2026-11-30-scoped-types-and-protocols.md`).
  *
- * Field-backed satisfaction uses the target's current stored-field layout. A
- * redefinition can add, remove, or retype a field, so accessors and validation
- * must be derived again. Existing objects are unaffected because they retain
- * their construction layout and property access checks that pinned layout; see
- * {@link evaluateProtocolProperty}.
+ * A conformance can name the record before its declaration fills it
+ * (`type holder = tuple<x: type Sq>`, then `type Sq is Area`, then
+ * `type Sq = object{area: real}`). The edge was settled against a record with
+ * no layout, so a property requirement that a stored field of the new layout
+ * satisfies was not covered, and the edge would stay pending. Settling is
+ * idempotent, so an edge that does not mention the record does not move.
  *
- * Every edge is revisited because a requirement can refer to an alias whose
- * definition changed even when the target does not name the redefined type.
- * Settlement is idempotent and preserves implementation-map identity when the
- * result is unchanged.
+ * An AUTHORED edge that this settles from pending to fulfilled adds its
+ * implementations to the effect unions of the dispatchers, which can falsify
+ * a declared effect contract (`pure`) that was accepted while the edge was
+ * pending. When any declared contract is falsified after the settlement, every
+ * such edge is put back to pending: a conformance is left unsatisfied rather
+ * than a contract falsified. A block-less edge carries no implementation of
+ * its own (its field-backed accessors are host callbacks with no effects), so
+ * it cannot widen anything.
  *
  * A `config` state event and a conformance-version bump are emitted only when
- * something actually moved: the version keys memoized dispatcher effects, and
- * bumping it on every re-run `type` statement would cold those caches for
- * nothing.
+ * some edge moved.
  */
-export function resettleTypeConformances(ce: IComputeEngine): void {
-  // The five steps below establish these invariants in order.
-  //
-  // (I1) Idempotence. Running the sweep twice with nothing changed in between
-  //      leaves the registry as the first run left it: every step re-derives
-  //      from the registry and the type layouts (`implementationProblem` is a
-  //      pure verdict, `settleFieldBacking` keeps an unchanged map's identity,
-  //      the widening refusal is recomputed from scratch, and inheritance is a
-  //      deterministic fixpoint), so a second run reaches the same state and
-  //      moves nothing.
-  // (I2) Announcement economy. The `config` state event and the conformance-
-  //      version bump at the end fire iff some edge's implementation-map
-  //      identity or `pending` flag differs from before the sweep. A sweep that
-  //      re-derives its way back to where it began — including one whose every
-  //      re-activation was refused — announces nothing. (The widening walk
-  //      bumps the version as it explores; see step 2. What this guard withholds
-  //      is the event and the announcement, which is what keys the memos.)
-  // (I3) Refusal soundness. No declared effect contract that stood before the
-  //      sweep is falsified at exit by an edge this sweep re-activated: every
-  //      authored edge that went pending→fulfilled is kept fulfilled only if the
-  //      set of contracts it falsifies, given the other kept edges, is empty
-  //      (relative to the baseline with every re-activation undone). This rests
-  //      on step 1 bumping the conformance version when it moved anything: the
-  //      contract re-derivation reads memoized dispatcher effects, so without
-  //      that bump step 2 measures the world as step 1 found it and refuses
-  //      nothing.
-  // (I4) Inheritance consistency. A block-less edge is non-pending iff its own
-  //      field backing covers the protocol or a non-pending unconditional
-  //      supertype edge exists — computed ONCE, after every authored verdict
-  //      and every refusal is final, so no inheritor can be granted from a
-  //      source that is later put back.
-  // (I5) Reasons. Every pending edge whose settlement this sweep moved carries a
-  //      `_pendingReason` describing this sweep's cause; an edge the sweep did
-  //      not move keeps whatever it had; a `conformance-widens-declared-contract`
-  //      reason exists only on an edge the current sweep refused.
-  // (I6) Instance pinning is enforced by the read and write paths
-  //      paths' (`pinnedLayoutRefusal`) — but the sweep never touches an
-  //      (`pinnedLayoutRefusal`). This sweep never touches an instance.
-  //
-  // Restores the registry if anything below throws.
+export function settleConformancesAfterFill(ce: IComputeEngine): void {
   const restore = ce._protocolRegistryRollbackPoint();
-  /** One edge's settlement as it stood before the sweep. */
   type Snapshot = {
-    record: ProtocolRecord;
     edge: ConformanceRecord;
     impl: Record<string, Expression | JSImplementation> | undefined;
     pending: boolean;
-    reason: string | undefined;
-    /** The verdict on this edge's authored block, when it has one. */
-    failure: ImplementationProblem | null;
   };
-  const allSnapshots: Snapshot[] = [];
-  /** Did this edge's settlement end up anywhere other than where it started?
-   * Asked of the final state, after any refusal has been applied, so a sweep
-   * that re-derives its way back to where it began reports nothing (I2). */
-  const netMoved = (s: Snapshot): boolean =>
-    s.edge.impl !== s.impl || s.edge.pending !== s.pending;
+  const snapshots: Snapshot[] = [];
+  // Every record that the current scope sees, not only the record of each
+  // name in the table: after a child scope that declared a protocol of the
+  // same name is popped, the visible record is not the one in the table.
+  // With the ancestors that those records keep (C2): a record that a
+  // protocol of the current scope shadows is still the parent of a visible
+  // protocol, and holds the edges of its conformances.
+  const records: ProtocolRecord[] = [];
+  const seen = new Set<ProtocolRecord>();
+  for (const visible of Object.values(ce._protocolRegistry)
+    .flatMap((head) => recordsOfName(head))
+    .filter((r) => registryRecord(ce, r.name) === r))
+    for (const r of protocolClosureRecords(ce, visible))
+      if (!seen.has(r)) {
+        seen.add(r);
+        records.push(r);
+      }
   try {
-    // Step 1 — settle the authored edges of every protocol, exactly as the
-    // protocol-replacement loop settles them: the block is re-validated against
-    // the target's new layout (a field the redefinition added beside an
-    // authored accessor is now `object-property-conflict`), and its synthesized
-    // accessors are re-derived whether or not it validated — otherwise
-    // accessors for a field the new layout dropped would keep answering.
-    // Edges without blocks are not touched here; they are computed in step 3,
-    // after the refusals of step 2 are final (I4).
-    for (const record of Object.values(ce._protocolRegistry)) {
-      for (const edge of record.conformances) {
-        const snapshot: Snapshot = {
-          record,
-          edge,
-          impl: edge.impl,
-          pending: edge.pending,
-          reason: edge._pendingReason,
-          failure: null,
-        };
-        allSnapshots.push(snapshot);
+    for (const record of records) {
+      for (const edge of protocolEdges(record, ce)) {
+        if (!typeHolderVisible(ce, edge)) continue;
+        snapshots.push({ edge, impl: edge.impl, pending: edge.pending });
         const authored = edge._authored;
         if (authored === undefined) continue;
-        snapshot.failure = implementationProblem(
+        const failure = implementationProblem(
           ce,
           record,
           edge.target,
@@ -3321,246 +3013,37 @@ export function resettleTypeConformances(ce: IComputeEngine): void {
           edge.where
         );
         const covered = settleFieldBacking(ce, record, edge);
-        edge.pending = snapshot.failure !== null || !covered;
+        edge.pending = failure !== null || !covered;
       }
     }
-    // The verdicts step 1 has just installed have to be VISIBLE to step 2. Its
-    // first walk re-derives declared contracts, and that derivation reads a
-    // dispatcher's effect union through memos stamped on the conformance and
-    // callable versions — so with the counter unmoved it answers with the union
-    // as it stood BEFORE this step, and a re-activation that widens is waved
-    // through. I3 depends on this bump, not on a caller happening to churn a
-    // version first: reproduced by calling the sweep directly after warming the
-    // memo, where the refusal was skipped entirely. Consistent with I2, which
-    // withholds the EVENT and the announcement, never the counter — and
-    // conditional, so a sweep that moved no authored edge still costs nothing.
-    if (allSnapshots.some((s) => s.edge.pending !== s.pending))
-      ce._noteConformanceRegistryChange();
-
-    // Step 2 — enforce effect contracts (I3). Reactivating an authored edge can
-    // widen a dispatcher's derived effect union — the union skips pending
-    // edges, so a member whose implementation draws `random` contributes
-    // nothing while its edge is pending and everything once it is fulfilled
-    // again — and a function already accepted as `pure` because it called
-    // through that dispatcher would then be declaring something false. Only
-    // Only authored edges can widen anything: an edge without a block carries no
-    // implementation of its own (its field-backed accessors are host callbacks
-    // with no effects), which is why they need not exist yet at this point.
-    //
-    // Unlike conformance registration, a type redefinition remains installed
-    // when it would widen a declared effect contract; only the conformance
-    // reactivation is refused. The type declaration is already complete here,
-    // and should not fail because of a contract elsewhere in the program.
-    //
-    // Nothing is remembered between sweeps. Every sweep re-derives the whole
-    // question, so an edge stays refused exactly as long as an offending
-    // contract exists, and un-refusing it needs no bookkeeping. The price is
-    // one widening walk per sweep that re-activates something — bounded by the
-    // number of re-activations, and zero for the overwhelming majority of
-    // sweeps, which re-activate nothing.
-    const reactivated = allSnapshots.filter(
+    const reactivated = snapshots.filter(
       (s) => s.edge._authored !== undefined && s.pending && !s.edge.pending
     );
-    const explained =
-      reactivated.length > 0
-        ? refuseWideningReactivations(ce, reactivated, (s) => {
-            s.edge.pending = s.pending;
-            if (s.impl === undefined) delete s.edge.impl;
-            else s.edge.impl = s.impl;
-          })
-        : new Set<ConformanceRecord>();
-
-    // Step 3 — compute inheritance once over the final authored verdicts (I4). An
-    // block-less edge is settled against its own field backing and then
-    // granted or denied inheritance from the non-pending supertype edges as
-    // they now stand; nothing decided after this point can move an authored
-    // edge, so no inheritor is ever left fulfilled by a source that was put
-    // back.
-    for (const record of Object.values(ce._protocolRegistry))
-      refreshInheritedPending(ce, record);
-
-    // An edge counts as having SUPPLIED an implementation if it was fulfilled
-    // before the sweep, or if this sweep offered it and then refused it: an
-    // inheritor that lost what it was borrowing is in the same position either
-    // way, and "no implementation yet" would be the wrong story for both.
-    const priorPending = new Map(allSnapshots.map((s) => [s.edge, s.pending]));
-    const wasFulfilled = (c: ConformanceRecord): boolean =>
-      priorPending.get(c) === false || explained.has(c);
-
-    // STEP 4 — reasons LAST, over the final state (I5): an edge the refusal
-    // put back is pending for the widening, and one the sweep moved is pending
-    // for whatever its own settlement says. A reason is diagnostic text, so
-    // recomputing it is never on its own a reason to bump the version.
-    for (const s of allSnapshots)
-      // …except the edges the refusal above has already explained: its message
-      // names the contract that would have been falsified, which nothing the
-      // edge itself says can replace.
-      // A `conformance-widens-declared-contract` reason is only true while this
-      // sweep is issuing it: nothing is remembered between sweeps, so one left
-      // over from an earlier refusal describes a fulfilment nobody is offering
-      // now — the edge may since have gone pending on its own merits. Recomputed
-      // whenever this sweep did not re-issue it.
-      if (
-        !explained.has(s.edge) &&
-        (netMoved(s) ||
-          s.edge._pendingReason !== s.reason ||
-          (s.edge.pending &&
-            s.edge._pendingReason?.startsWith(
-              'conformance-widens-declared-contract:'
-            ) === true))
-      )
-        noteEdgePendingReason(
-          ce,
-          s.record,
-          s.edge,
-          s.failure,
-          true,
-          wasFulfilled
-        );
+    if (reactivated.length > 0) {
+      // The widening walk reads the effect unions through memos keyed on the
+      // conformance version, so the version moves before it.
+      ce._noteConformanceRegistryChange();
+      if (conformanceWideningViolations(ce).length > 0) {
+        for (const s of reactivated) {
+          s.edge.pending = true;
+          if (s.impl === undefined) delete s.edge.impl;
+          else s.edge.impl = s.impl;
+        }
+        ce._noteConformanceRegistryChange();
+      }
+    }
+    // Inheritance last, over the final authored verdicts.
+    for (const record of records) refreshInheritedPending(ce, record);
   } catch (e) {
-    // Nothing in the re-derivation, the widening analysis or the reason pass is
-    // meant to throw — every helper they call returns a verdict — but a
-    // half-swept registry would be worse than an unswept one, so the partial
-    // sweep is undone before the failure travels.
-    // The code is spelled into the message because the only channel out of here
-    // is `declareType`'s throw, which `declareTypeStatement` boxes as
-    // `invalid-type-declaration`: the TYPE was declared successfully by this
-    // point, and the label would otherwise say it was not. Same compromise the
-    // protocol path makes for `conformance-widens-declared-contract`.
     restore();
-    throw Error(
-      `conformance-resettle-failed: the type was declared, but re-running conformance for it failed: ${messageOf(e)}`
-    );
+    throw e;
   }
-
-  // STEP 5 — the FINAL state against the one this sweep started from (I2). A
-  // sweep whose re-activations were all refused lands exactly where it began,
-  // and must then announce nothing: the version keys the memos, and colding
-  // them for a world that did not move is the invalidation anti-pattern this
-  // guard exists to avoid. (The widening analysis above bumps the version as
-  // it explores — it has to, or the effect re-derivation it reads would be
-  // served from a memo stamped against the world before the revert — so the
-  // counter can advance even here; what this withholds is the `config` event
-  // and the announcement that something changed.)
-  if (!allSnapshots.some(netMoved)) return;
+  if (
+    !snapshots.some((s) => s.edge.impl !== s.impl || s.edge.pending !== s.pending)
+  )
+    return;
   ce._noteStateEvent({ kind: 'config' });
   ce._noteConformanceRegistryChange();
-}
-
-/**
- * Put back any re-activation in `reactivated` that would make a dispatched call
- * more effectful than a declared contract allows, calling `revert` on each one
- * refused and recording the reason on its edge; returns the refused edges.
- *
- * ONE procedure, a greedy hitting set, and its correctness argument. Derived
- * dispatcher effects are MONOTONE in the set of fulfilled edges: fulfilling
- * one more edge can only add implementations to a union, so the set of
- * declared contracts the registry falsifies — and how far each is exceeded —
- * can only grow. Start from the state with EVERY re-activation undone and
- * measure the BASELINE there: the violations that stand with nothing this
- * sweep re-activated, which are nobody's fault here (a contract that was
- * already falsified before this sweep is laid at no edge's door). Then hand
- * the edges back one at a time, in registry order, KEEPING each one iff the
- * baseline-relative violations stay empty with it applied on top of the edges
- * kept so far, and refusing it otherwise. Two properties follow directly:
- *
- * - SOUND — after every step the introduced set is empty, so it is empty at
- *   exit (invariant I3 of {@link resettleTypeConformances}).
- * - MINIMAL AGAINST THE KEPT SET — a refused edge introduced a violation when
- *   applied over a SUBSET of the final kept set, so by monotonicity it would
- *   introduce one over the whole of it: no refused edge can be added back. An
- *   innocent edge swept up in the same declaration is kept, because it
- *   introduces nothing.
- *
- * There is no JOINT case to handle, and none can arise: a contract is falsified
- * when the union over the non-pending conformers escapes a FIXED declared
- * ceiling, and a union cannot escape a ceiling that both of its parts respect.
- * So two edges that each introduce nothing cannot introduce something together,
- * and the verdict does not depend on the order they are handed back in — which
- * also makes the kept set canonical, not merely deterministic. Several edges
- * may be refused by one declaration; each is an independent culprit, and each
- * one's reason names exactly the contracts ITS return would falsify given the
- * kept set.
- *
- * Cost: one widening walk for the baseline plus one per re-activated edge.
- * Every apply/revert bumps the conformance version, because the walk reads
- * dispatcher effects through memos stamped on it and would otherwise be served
- * a verdict from the previous state.
- */
-function refuseWideningReactivations(
-  ce: IComputeEngine,
-  reactivated: readonly {
-    edge: ConformanceRecord;
-    impl: Record<string, Expression | JSImplementation> | undefined;
-    pending: boolean;
-  }[],
-  revert: (s: (typeof reactivated)[number]) => void
-): Set<ConformanceRecord> {
-  const explained = new Set<ConformanceRecord>();
-  // The common case, checked first because it is one walk: with everything
-  // this sweep re-activated in place, no declared contract is falsified at
-  // all — so nothing below could be, and there is nothing to attribute.
-  if (conformanceWideningViolations(ce).length === 0) return explained;
-
-  const states = reactivated.map((s) => ({ s, fulfilled: s.edge.impl }));
-  const undo = (e: (typeof states)[number]): void => {
-    revert(e.s);
-    ce._noteConformanceRegistryChange();
-  };
-  const apply = (e: (typeof states)[number]): void => {
-    if (e.fulfilled === undefined) delete e.s.edge.impl;
-    else e.s.edge.impl = e.fulfilled;
-    e.s.edge.pending = false;
-    ce._noteConformanceRegistryChange();
-  };
-
-  // The BASELINE: what stands with every re-activation undone. Measured rather
-  // than assumed — de-activations only ever narrow an effect union, so nothing
-  // else this sweep did can be a cause.
-  for (const e of states) undo(e);
-  const baseline = new Map(
-    conformanceWideningViolations(ce).map((v) => [
-      v.name,
-      effectSetToString(v.exceeding),
-    ])
-  );
-  /** The violations standing now that the baseline does not account for — a
-   * contract that was fine before, or one whose exceeding set has grown. A
-   * violation is compared by identity AND extent, so a re-activation that
-   * pushes an already-falsified contract further counts as introducing. */
-  const introduced = (): WideningViolation[] =>
-    conformanceWideningViolations(ce).filter(
-      (v) => baseline.get(v.name) !== effectSetToString(v.exceeding)
-    );
-
-  const refused: {
-    e: (typeof states)[number];
-    culprit: WideningViolation[];
-  }[] = [];
-  for (const e of states) {
-    apply(e);
-    const gained = introduced();
-    if (gained.length === 0) continue;
-    undo(e);
-    refused.push({ e, culprit: gained });
-  }
-
-  // Each refused edge is refused on its OWN account — there is no joint cause
-  // to report. A contract is falsified when the union over the non-pending
-  // conformers escapes a FIXED declared ceiling, and a union cannot escape a
-  // ceiling that both of its parts respect, so two edges that each introduce
-  // nothing can never introduce something together. The plural case is simply
-  // several independent culprits in one declaration, and each is told what IT
-  // exceeded.
-  for (const { e, culprit } of refused) {
-    explained.add(e.s.edge);
-    e.s.edge._pendingReason = `conformance-widens-declared-contract: ${wideningRejectionMessage(
-      culprit,
-      'satisfying this conformance again',
-      'leave it unsatisfied'
-    )}`;
-  }
-  return explained;
 }
 
 /**
@@ -3573,6 +3056,7 @@ function refuseWideningReactivations(
  * protocol competing for the same value.
  */
 function headConflictOf(
+  ce: ProtocolReadView,
   record: ProtocolRecord,
   target: Type,
   targetKey: string,
@@ -3582,14 +3066,14 @@ function headConflictOf(
   replaced?: ConformanceRecord
 ): string | null {
   const head = headKeyOf(target);
-  for (const c of record.conformances) {
+  for (const c of edgesOf(ce, record)) {
     if (c === replaced) continue;
     if (c.targetKey === targetKey) continue; // A duplicate, handled by caller.
     if (params === undefined && c.where === undefined) continue; // Checked by overlapConflict.
     if (headKeyOf(c.target) !== head) continue;
     const conditional = params !== undefined ? targetKey : c.targetKey;
     const other = params !== undefined ? c.targetKey : targetKey;
-    return `\`${conditional}\` is a conditional conformance to \`${record.name}\`, and \`${other}\` already conforms on the same head \`${head}\`. v1 allows at most one conformance per head and protocol — no specialization among conditional witnesses.`;
+    return `\`${displayTypeText(conditional)}\` is a conditional conformance to \`${record.name}\`, and \`${displayTypeText(other)}\` already conforms on the same head \`${displayTypeText(head)}\`. v1 allows at most one conformance per head and protocol — no specialization among conditional witnesses.`;
   }
   return null;
 }
@@ -3602,6 +3086,7 @@ function headConflictOf(
  * Returns the offending pair, or `null` when the target is admissible.
  */
 function overlapConflict(
+  ce: ProtocolReadView,
   record: ProtocolRecord,
   target: Type,
   targetKey: string,
@@ -3611,14 +3096,17 @@ function overlapConflict(
   // head-level collisions are ruled by {@link headConflictOf}, and against a
   // different head it cannot overlap at all.
   if (params !== undefined) return null;
-  for (const c of record.conformances) {
+  for (const c of edgesOf(ce, record)) {
     if (c.targetKey === targetKey) continue; // A duplicate, handled by caller.
     if (c.where !== undefined) continue; // Ditto, from the other side.
     // Comparable targets are the `number`/`integer` refinement case, which is
     // explicitly allowed: the more specific implementation wins at dispatch.
     if (isSubtype(target, c.target) || isSubtype(c.target, target)) continue;
     if (!sharesNonEmptyValue(target, c.target)) continue;
-    return { other: c.targetKey, meet: meetDescription(target, c.target) };
+    return {
+      other: displayTypeText(c.targetKey),
+      meet: meetDescription(target, c.target),
+    };
   }
   return null;
 }
@@ -3739,6 +3227,9 @@ function selfSubstitutingResolver(
   options?: {
     opaqueVariables?: boolean;
     bindings?: Readonly<Record<string, Type>>;
+    /** The spelling of a solved value of `bindings`: `typeToString` by
+     * default. */
+    spell?: (t: Type) => string;
   }
 ): TypeResolver {
   const self: TypeReference = {
@@ -3766,7 +3257,8 @@ function selfSubstitutingResolver(
   const variables: Record<string, TypeReference> = Object.create(null);
   for (const p of params ?? []) {
     const solved = options?.bindings?.[p.name];
-    const spelling = solved === undefined ? '' : typeToString(solved);
+    const spelling =
+      solved === undefined ? '' : (options?.spell ?? typeToString)(solved);
     variables[p.name] =
       solved !== undefined
         ? {
@@ -3797,6 +3289,7 @@ function selfSubstitutingResolver(
     forward: (name: string) => lookupName(name) ?? base.forward(name),
     resolve: (name: string) => lookupName(name) ?? base.resolve(name),
     conformsTo: base.conformsTo,
+    protocolKey: base.protocolKey,
   };
 }
 
@@ -3935,9 +3428,9 @@ function groundedImplementationLiteral(
  * pass would hand it new objects, rebuild `edge.impl`, and emit the spurious
  * `config` state events that comparison exists to avoid.
  *
- * Safe to keep across batches: the grounded text names a TYPE, and the name is
- * re-resolved wherever it is read, so a later redefinition of that type is
- * picked up without invalidating the memo.
+ * Safe to keep across batches: a record is never updated, and the grounded
+ * text is resolved in the scope that declared the conformance, with the
+ * names of its program ({@link IMPLEMENTATION_HOMES}).
  */
 const groundedLiteralMemo = new WeakMap<Expression, Map<string, Expression>>();
 
@@ -3981,11 +3474,86 @@ function groundedImplementationBlock(
   targetKey: string,
   params?: readonly TypeParameter[]
 ): Record<string, Expression | JSImplementation> {
+  const result = groundedImplementationBlockAt(
+    ce,
+    impl,
+    target,
+    targetKey,
+    params
+  );
+  for (const value of Object.values(result))
+    if (isExpressionImplementation(value)) noteImplementationHome(ce, value);
+  return result;
+}
+
+/**
+ * The scope that declared each implementation literal of a conformance, and
+ * the table of the type names that its program resolved
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.3). A
+ * call of the implementation runs in that scope, with that table: the names
+ * of its text (its annotations, `Self` written as the name of the target,
+ * the constructors it calls) are the ones its program saw, whatever scope
+ * the call is made in (C2). The scope is held weakly, as the scope of a
+ * record is.
+ */
+const IMPLEMENTATION_HOMES = new WeakMap<
+  Expression,
+  { scope: WeakRef<Scope>; names: ResolvedNames | undefined }
+>();
+
+/** Record the home of the implementation literal `literal`, registered now,
+ * when it has none. */
+function noteImplementationHome(ce: IComputeEngine, literal: Expression): void {
+  if (IMPLEMENTATION_HOMES.has(literal)) return;
+  const scope = declarationScope(ce) as Scope | undefined;
+  if (scope === undefined) return;
+  IMPLEMENTATION_HOMES.set(literal, {
+    scope: new WeakRef(scope),
+    names: declarationTypeNames(ce),
+  });
+  // Resolve the type annotations of the literal now, where it is declared:
+  // a string type operand keeps the type it first resolved to
+  // (`parseTypeOperand()`), so a call made in another scope does not read
+  // its text there. An annotation that does not parse yet (a clause
+  // variable) is left to the call.
+  const visit = (node: Expression): void => {
+    if (!isFunction(node)) return;
+    if (isFunction(node, 'Typed') && node.nops === 2 && isString(node.op2))
+      parseTypeOperand(node.op2);
+
+    for (const op of node.ops) visit(op);
+  };
+  visit(literal);
+}
+
+/** Run `fn`, a call of the implementation literal `literal`, in its home
+ * scope with the names of its program ({@link IMPLEMENTATION_HOMES}). */
+function atImplementationHome<T>(
+  ce: IComputeEngine,
+  literal: Expression,
+  fn: () => T
+): T {
+  const home = IMPLEMENTATION_HOMES.get(literal);
+  const scope = home?.scope.deref();
+  if (home === undefined || scope === undefined) return fn();
+  const run = () => withStoredTypeNames(ce, home.names, fn);
+  return scope === ce.context.lexicalScope ? run() : ce._inScope(scope, run);
+}
+
+function groundedImplementationBlockAt(
+  ce: IComputeEngine,
+  impl: Record<string, Expression | JSImplementation>,
+  target: Type,
+  targetKey: string,
+  params?: readonly TypeParameter[]
+): Record<string, Expression | JSImplementation> {
   if (params !== undefined) return impl;
+  // `Self` is written as the display text of the target, never as its
+  // identity key (`Point#2` does not parse); the key only keys the memo.
   const resolver = selfSubstitutingResolver(
     ce._typeResolver,
     target,
-    targetKey
+    typeToString(target)
   );
   let changed = false;
   const out: Record<string, Expression | JSImplementation> =
@@ -4049,7 +3617,7 @@ function implementationAtReceiver(
   );
   if (bindings === null) return impl;
   const instance = substituteTypeVariables(edge.target, bindings);
-  const instanceKey = typeToString(instance);
+  const instanceKey = typeToIdentityKey(instance);
   const memoKey = `${edge.targetKey}@${instanceKey}`;
   let perInstance = declarationsAtInstanceMemo.get(impl);
   if (perInstance === undefined) {
@@ -4060,12 +3628,19 @@ function implementationAtReceiver(
   if (hit !== undefined && hit.typeVersion === ce._typeVersion)
     return hit.literal;
 
+  // The rewritten texts name each record of the solutions by a private
+  // spelling, which only the table of the copy maps to the record: a name
+  // written in the body keeps the record of its home, and two records of one
+  // name stay two records.
+  const solutions = new Map<TypeReference, string>();
+  const privateSpelling = (t: Type) =>
+    typeToString(withPrivateNames(t, solutions, true));
   const resolver = selfSubstitutingResolver(
     ce._typeResolver,
     instance,
-    instanceKey,
+    privateSpelling(instance),
     edge.where,
-    { bindings }
+    { bindings, spell: privateSpelling }
   );
   const spell = (text: string, r: TypeResolver): string | undefined => {
     try {
@@ -4091,8 +3666,31 @@ function implementationAtReceiver(
     return ce._fn(node.operator, ops, { canonical: false });
   };
   const result = rewrite(impl);
+  // The copy runs where the literal it copies runs. The rewritten texts name
+  // the records of the receiver, which the home scope need not see (a
+  // nominal type of a child scope, or one that shadows a type of the home):
+  // the copy reads them through its table of names.
+  const home = IMPLEMENTATION_HOMES.get(impl);
+  if (home !== undefined && result !== impl)
+    IMPLEMENTATION_HOMES.set(result, {
+      scope: home.scope,
+      names: namesOfSolutions(home.names, solutions),
+    });
   perInstance.set(memoKey, { typeVersion: ce._typeVersion, literal: result });
   return result;
+}
+
+/** `names` with the private spelling of each record of `solutions`: the
+ * table of names of an implementation rewritten at a receiver
+ * ({@link implementationAtReceiver}). */
+function namesOfSolutions(
+  names: ResolvedNames | undefined,
+  solutions: ReadonlyMap<TypeReference, string>
+): ResolvedNames | undefined {
+  if (solutions.size === 0) return names;
+  const out: ResolvedNames = new Map(names);
+  for (const [record, spelling] of solutions) out.set(spelling, record);
+  return out;
 }
 
 /** The operand of `node` that holds the type text of a declaration
@@ -4151,20 +3749,25 @@ export function groundedConformanceLiterals(
   const literals = implementationBlockLiterals(block);
   if (literals.length === 0) return [];
   const result: { source: Expression; grounded: Expression }[] = [];
-  for (const variant of desugarableSumVariants(ce, targetSource) ?? [
-    targetSource,
-  ]) {
+  // A variant of a sum is the record that the sum's definition holds, not
+  // its name read again in the current scope.
+  const variants = desugarableSumVariants(ce, targetSource);
+  for (const variant of variants?.map((v) => v.target) ?? [targetSource]) {
     let target: Type;
-    try {
-      target = parseType(variant, ce._typeResolver);
-    } catch {
-      continue;
-    }
-    const targetKey = typeToString(target);
+    if (typeof variant !== 'string') {
+      if (variant === undefined) continue;
+      target = variant;
+    } else
+      try {
+        target = parseType(variant, ce._typeResolver);
+      } catch {
+        continue;
+      }
+    const targetKey = typeToIdentityKey(target);
     const resolver = selfSubstitutingResolver(
       ce._typeResolver,
       target,
-      targetKey
+      typeToString(target)
     );
     for (const literal of literals)
       result.push({
@@ -4591,7 +4194,7 @@ function implementationProblem(
   // How `Self` is SPELLED in this block's diagnostics: the target's own key, or
   // — for a conditional conformance — its head pattern alone (the key also
   // carries the clause, which is not part of the type).
-  const selfName = params === undefined ? targetKey : typeToString(target);
+  const selfName = typeToString(target);
   // A CONDITIONAL conformance is checked at its WIDEST instantiation (every
   // clause variable read as its bound): the check must stay a ground signature
   // comparison, and a signature that holds for the widest instantiation holds
@@ -4635,6 +4238,8 @@ function implementationProblem(
     at: TypeResolver = resolver
   ): FunctionSignature | ImplementationProblem => {
     const requirement = members[member]!;
+    // The text of the requirement names the records its program resolved.
+    at = storedTextResolver(at, recordNames(record));
     try {
       if (accessor === null) {
         const parsed = parseType(
@@ -4939,7 +4544,7 @@ export function declareProtocolImplementationImpl(
       'protocol-conformance-target-invalid: the `where` option must be the clause source text, e.g. `{ where: "T is Comparable" }`'
     );
 
-  const record = ce._protocolRegistry[protocolName];
+  const record = lookupRecord(ce._protocolRegistry, protocolName, ce);
   if (record === undefined)
     throw Error(
       `protocol-unknown: the protocol \`${protocolName}\` is unknown`
@@ -4987,16 +4592,16 @@ export function declareProtocolImplementationImpl(
 
   const targetKey =
     params === undefined
-      ? typeToString(target)
-      : `${typeToString(target)} where ${clauseToString(params)}`;
-  const existing = record.conformances.find((c) => c.targetKey === targetKey);
+      ? typeToIdentityKey(target)
+      : `${typeToIdentityKey(target)} where ${clauseToString(params)}`;
+  const existing = edgesOf(ce, record).find((c) => c.targetKey === targetKey);
   // What P5 refuses to replace is an implementation somebody WROTE — an
   // AUTHORED block, empty or not. An edge carrying nothing but the accessors
   // the engine synthesized for its stored fields (Appendix B) has no author to
   // displace, so a host implementation may still land on it.
   if (existing?._authored !== undefined)
     throw Error(
-      `protocol-implementation-duplicate: the type \`${targetKey}\` already has an implementation of the \`${protocolName}\` protocol`
+      `protocol-implementation-duplicate: the type \`${displayTypeText(targetKey)}\` already has an implementation of the \`${protocolName}\` protocol`
     );
   // The overlap rules (`headConflictOf`, `overlapConflict`) are checked by
   // `registerConformance` below, for this protocol and for each ancestor that
@@ -5136,26 +4741,39 @@ export function libraryTwinOf(
 }
 
 /**
- * The scope a dispatcher is installed in. The same rule `declareSumType` uses
- * for its minted constructors: the GLOBAL scope, except inside the Epsil
- * static pre-pass, whose surrogate frame is popped afterwards — which is also
- * what rolls a pre-pass dispatcher install back (the protocol-registry
- * rollback restores the registry; the frame pop restores the bindings, exactly
- * as it does for a pre-pass minted constructor).
+ * The scope a dispatcher is installed in, for the protocols declared in
+ * `owner` (by default the scope that declares now): the GLOBAL scope for a
+ * protocol declared at the root, and the scope that declares the protocol
+ * otherwise (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, rule R2:
+ * a protocol of a pushed scope is seen in that scope and its descendants).
+ *
+ * Inside the Epsil static pre-pass, the surrogate frame, which is popped
+ * afterwards — which is also what rolls a pre-pass dispatcher install back
+ * (the protocol-registry rollback restores the registry; the frame pop
+ * restores the bindings, exactly as it does for a pre-pass minted
+ * constructor).
  */
-function dispatcherScope(ce: IComputeEngine): Scope {
+function dispatcherScope(
+  ce: IComputeEngine,
+  owner: ScopeLike | undefined = declarationScope(ce)
+): Scope {
   if (ce._staticTypeCheckDepth > 0 && ce.context.name === 'epsil:static-check')
     return ce.context.lexicalScope;
+  if (owner !== undefined && !isRootDeclarationScope(ce, owner))
+    return owner as Scope;
   return ce._evalContextStack[1]?.lexicalScope ?? ce.context.lexicalScope;
 }
 
-/** Every protocol that declares `member` as a FUNCTION requirement, in
- * registration order. */
+/** Every protocol that declares `member` as a FUNCTION requirement and that
+ * code in the current scope sees, in registration order. */
 export function protocolsWithMember(
   ce: ProtocolReadView,
   member: string
 ): readonly ProtocolRecord[] {
-  return indexedProtocolsWithFunction(ce._protocolRegistry, member);
+  return visibleRecords(
+    ce as ProtocolReadView & ScopeHost,
+    indexedProtocolsWithFunction(ce._protocolRegistry, member)
+  );
 }
 
 /** A resolver in which `Self` is an opaque `any`: the shape a requirement has
@@ -5196,7 +4814,9 @@ function requirementParameters(
  */
 const REQUIREMENT_DEFAULTS = new WeakMap<
   ProtocolMember,
-  { scope: Scope; defaults: ReadonlyArray<ParameterDefault> }
+  /** The scope is held weakly: a protocol record outlives its scope (C3),
+   * and must not keep a popped scope alive. */
+  { scope: WeakRef<Scope>; defaults: ReadonlyArray<ParameterDefault> }
 >();
 
 /** The default operands of `record.member`, aligned with the `optArgs` of
@@ -5212,12 +4832,14 @@ function requirementDefaults(
     requirement === undefined
       ? undefined
       : REQUIREMENT_DEFAULTS.get(requirement);
-  if (known !== undefined)
-    return ce._inScope(known.scope, () =>
+  const scope = known?.scope.deref();
+  if (known !== undefined && scope !== undefined)
+    return ce._inScope(scope, () =>
       known.defaults.map((d) => boxParameterDefault(ce, d))
     );
   // A record that was not built by `declareProtocolImpl` has no declaring
-  // scope: box the defaults where the call is evaluated.
+  // scope, and the declaring scope of a record may have been collected: box
+  // the defaults where the call is evaluated.
   return (shape.optArgs ?? []).map((a) => boxParameterDefault(ce, a.default!));
 }
 
@@ -5255,11 +4877,9 @@ function requirementAt(
  * nothing else. Not on `_cacheGeneration()`, whose low bit flips while the
  * assumptions are hidden and would empty the entry on every toggle.
  *
- * The entry also records the record's MEMBERS object. A re-declaration
- * replaces `record.members` in place and revalidates the conformances (which
- * reads the requirements) BEFORE it advances the version. Without the members
- * check, that revalidation read the signatures of the OLD members, and the
- * mutability gate memoized that wrong verdict for the new members.
+ * The entry also records the record's MEMBERS object, so that an entry never
+ * answers for members the record no longer has (the registry rollback point
+ * restores `record.members` by assignment).
  */
 const REQUIREMENT_CACHE = new WeakMap<
   ProtocolRecord,
@@ -5314,7 +4934,11 @@ function parseRequirement(
   const requirement = record.members[member];
   if (requirement === undefined || requirement.kind !== 'function') return null;
   try {
-    const parsed = parseType(requirement.signature, resolver);
+    // The text of the requirement names the records its program resolved.
+    const parsed = parseType(
+      requirement.signature,
+      storedTextResolver(resolver, recordNames(record))
+    );
     if (typeof parsed !== 'object' || parsed.kind !== 'signature') return null;
     return parsed;
   } catch {
@@ -5328,8 +4952,7 @@ function parseRequirement(
 
 /**
  * Bring the installed dispatchers in line with the registry (P13). Called
- * after every registry mutation: a fresh or replaced protocol declaration, a
- * conformance, an implementation.
+ * after each protocol declaration.
  *
  * - a member name with no binding (or a binding that is already OUR dispatcher)
  *   gets one installed/refreshed;
@@ -5347,8 +4970,8 @@ function parseRequirement(
  *   A dispatcher installed in an Epsil batch records that library twin, and
  *   a bare call that no implementation serves calls it
  *   ({@link libraryTwinOf});
- * - a dispatcher whose member name no longer exists in any protocol (a
- *   replacement that removed or renamed the member) is removed.
+ * - a dispatcher of `scope` whose member name no protocol of `scope` declares
+ *   (its protocol was removed by a registry rollback) is removed.
  *
  * Only `scope` is consulted, never its parents: during the static pre-pass the
  * surrogate frame shadows the global one, so the pass can never mutate a
@@ -5357,13 +4980,28 @@ function parseRequirement(
 export function syncProtocolDispatchers(ce: IComputeEngine): void {
   const scope = dispatcherScope(ce);
 
+  // The members of the protocols whose dispatchers live in `scope`: a
+  // declaration in an inner scope neither adds nor removes a dispatcher of
+  // an outer one.
   const needed = new Set<string>();
-  for (const record of Object.values(ce._protocolRegistry))
+  for (const record of Object.values(ce._protocolRegistry).flatMap((head) =>
+    recordsOfName(head)
+  )) {
+    const owner = liveRecordScope(record);
+    // A protocol whose scope was collected has no dispatcher anywhere: it is
+    // not a protocol of the global scope.
+    if (owner === undefined && recordScope(record) !== undefined) continue;
+    if (
+      dispatcherScope(ce, owner ?? ce._evalContextStack[1]?.lexicalScope) !==
+      scope
+    )
+      continue;
     for (const [member, requirement] of Object.entries(record.members))
       if (requirement.kind === 'function') needed.add(member);
+  }
 
-  // Orphans first: a member the replacement dropped must stop being callable
-  // before the surviving ones are refreshed.
+  // Orphans first: a member that no protocol of `scope` declares must stop
+  // being callable before the others are refreshed.
   for (const [id, binding] of [...scope.bindings])
     if (!needed.has(id) && isProtocolDispatcher(binding)) {
       scope.bindings.delete(id);
@@ -5485,14 +5123,11 @@ function derivedDispatcherEffects(
       continue;
     }
 
-    for (const edge of record.conformances) {
+    for (const edge of edgesOf(ce, record)) {
       // A PENDING edge is not a dispatch candidate — `bestCandidates` skips it,
       // which is what makes a call through one the
       // `protocol-implementation-missing` runtime error — so its
-      // implementation is never invoked and must not widen the union. A
-      // protocol RE-DECLARATION strands a formerly-matching implementation
-      // exactly this way (see `declareProtocolImpl`, which re-runs
-      // `implementationProblem` over every conformance).
+      // implementation is never invoked and must not widen the union.
       if (edge.pending) continue;
       const impl = edge.impl?.[member];
       if (impl === undefined) continue;
@@ -5529,7 +5164,12 @@ function derivedDispatcherEffects(
  * `callable` version (a conformer's body calls a global function that was
  * reassigned). Appendix B's implementation note requires exactly the first of
  * those — "the effects cache's key must include the conformance registry among
- * its axes".
+ * its axes". The memo is also stamped with what the reading scope sees
+ * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 4.2): the
+ * protocols that dispatch reaches and the definition of the library twin. It
+ * is stamped with the scope itself only when a protocol record holds edges
+ * for one of those protocols, as which of those edges the scope sees depends
+ * on the scope. So a new scope that sees the same protocols reads the memo.
  *
  * While a computation is in flight the closure returns the set it last
  * produced. That is sound: a conformer whose body calls back through this very
@@ -5551,21 +5191,44 @@ function makeDispatcherDeriver(
 ): () => EffectSet | undefined {
   let stampedConformance = -1;
   let stampedCallable = -1;
+  /** The protocols that the reading scope of the memo sees, and the
+   * definition of the twin there: re-entering a kept scope, or entering a
+   * new one, advances neither counter. */
+  let stampedRecords: readonly ProtocolRecord[] = [];
+  let stampedTwin: unknown;
+  /** The reading scope of the memo, held weakly, when a protocol record holds
+   * edges for one of the protocols. */
+  let stampedScope: WeakRef<object> | undefined;
   let memo: EffectSet | undefined = undefined;
   let inFlight = false;
   return (): EffectSet | undefined => {
     if (inFlight) return memo;
+    const records = protocolsWithMember(ce, member);
+    const name = twin();
+    const twinDef = name === undefined ? undefined : ce.lookupDefinition(name);
+    const scope = records.some(hasProtocolHeldEdges)
+      ? ce.context?.lexicalScope
+      : undefined;
     if (
       stampedConformance === ce._conformanceVersion &&
-      stampedCallable === ce._callableVersion
+      stampedCallable === ce._callableVersion &&
+      stampedTwin === twinDef &&
+      (stampedRecords === records ||
+        (stampedRecords.length === records.length &&
+          stampedRecords.every((r, i) => r === records[i]))) &&
+      stampedScope?.deref() === scope
     )
       return memo;
     inFlight = true;
     try {
-      memo = derivedDispatcherEffects(ce, member, twin());
+      memo = derivedDispatcherEffects(ce, member, name);
       if (!ce._resultMayBeDiscarded()) {
         stampedConformance = ce._conformanceVersion;
         stampedCallable = ce._callableVersion;
+        stampedRecords = records;
+        stampedTwin = twinDef;
+        if (stampedScope?.deref() !== scope)
+          stampedScope = scope === undefined ? undefined : new WeakRef(scope);
       }
       return memo;
     } finally {
@@ -5698,8 +5361,9 @@ function sharedParameterName(
  * and {@link dispatchMember} replaces the placeholder with the default of the
  * requirement it selects when the call is evaluated (the v2 rule of R9 of
  * `docs/plans/2026-10-31-parameter-default-values.md`). A value filled at
- * canonicalization would stay in the canonical call after a later program
- * re-declares the protocol with another default, and would reach the
+ * canonicalization would stay in the canonical call after a program in a
+ * nested scope declares the protocol again with another default, and would
+ * reach the
  * library twin of the member ({@link dispatcherCanonical}). The placeholder
  * lets a named argument skip a position (`sc(x, b: 5)`): the named-argument
  * normalization fills the hole with it. {@link dispatcherCanonical} drops a
@@ -5789,7 +5453,7 @@ function conformsForMember(
 ): boolean {
   if (receiver === undefined || !isDecidedReceiverType(receiver)) return false;
   return protocolsWithMember(ce, member).some((record) =>
-    record.conformances.some(
+    edgesOf(ce, record).some(
       (edge) => edgeTargetAt(ce, edge, receiver) !== null
     )
   );
@@ -5845,10 +5509,10 @@ function candidateRecords(
   if (receiver === undefined || !isDecidedReceiverType(receiver)) return all;
 
   const applicable = all.filter((r) =>
-    r.conformances.some((edge) => edgeCouldApply(ce, edge, receiver))
+    edgesOf(ce, r).some((edge) => edgeCouldApply(ce, edge, receiver))
   );
   if (applicable.length > 0) return applicable;
-  return all.every((r) => r.conformances.length === 0) ? all : null;
+  return all.every((r) => edgesOf(ce, r).length === 0) ? all : null;
 }
 
 /**
@@ -5891,7 +5555,7 @@ function selfBindingTarget(
 ): Type | null {
   const served: Type[] = [];
   const declared: Type[] = [];
-  for (const edge of record.conformances) {
+  for (const edge of edgesOf(ce, record)) {
     const target = edgeTargetAt(ce, edge, receiver);
     if (target === null) continue;
     declared.push(target);
@@ -5903,7 +5567,7 @@ function selfBindingTarget(
     (t) => !admitted.some((u) => u !== t && isSubtype(u, t) && !isSubtype(t, u))
   );
   const distinct = [
-    ...new Map(minimal.map((t) => [typeToString(t), t])).values(),
+    ...new Map(minimal.map((t) => [typeToIdentityKey(t), t])).values(),
   ];
   return distinct.length === 1 ? distinct[0]! : null;
 }
@@ -5979,7 +5643,7 @@ export function pipedMemberCall(
   if (decided) {
     const conformed = requirementsOf(
       all.filter((record) =>
-        record.conformances.some(
+        edgesOf(ce, record).some(
           (edge) => edgeTargetAt(ce, edge, type) !== null
         )
       )
@@ -6159,7 +5823,7 @@ function checkMemberArguments(
  * verbatim in the diagnostic. */
 function joinOf(types: readonly Type[]): Type {
   const distinct = [
-    ...new Map(types.map((t) => [typeToString(t), t])).values(),
+    ...new Map(types.map((t) => [typeToIdentityKey(t), t])).values(),
   ];
   return distinct.length === 1 ? distinct[0]! : (widen(...distinct) as Type);
 }
@@ -6250,7 +5914,7 @@ export function canonicalProtocolMember(
 ): Expression {
   const parts = protocolMemberOperandsOf(ops);
   if (parts === null) return ce._fn('ProtocolMember', [...ops]);
-  const record = ce._protocolRegistry[parts.protocol];
+  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
   if (record === undefined || record.members[parts.member]?.kind !== 'function')
     return ce._fn('ProtocolMember', [...ops]);
 
@@ -6387,7 +6051,9 @@ function dispatchMember(
   member: string,
   only: ProtocolRecord | null,
   ops: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> & { expression?: Expression }
+  options: Partial<EvaluateOptions> & { expression?: Expression },
+  /** The scope whose edges are read, when it is not the current scope. */
+  reader?: EdgeReader
 ): Expression | undefined {
   // The placeholders after the last written argument (`dispatcherCanonical`
   // drops them; a call boxed without that handler can hold them).
@@ -6411,7 +6077,7 @@ function dispatchMember(
       : widenValueTypes(self.type.type);
   if (!isDecidedReceiverType(runtime)) return undefined;
 
-  const best = bestCandidates(ce, records, member, runtime);
+  const best = bestCandidates(ce, records, member, runtime, reader);
 
   if (best.length === 0) {
     // The bare call of a member with a library twin, on a value that
@@ -6442,7 +6108,7 @@ function dispatchMember(
 
   if (best.length > 1) {
     const where = [
-      ...new Set(best.map((c) => `${c.record.name}(${c.edge.targetKey})`)),
+      ...new Set(best.map((c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`)),
     ];
     return ce.error(
       [
@@ -6662,11 +6328,40 @@ function bestCandidates(
   ce: ProtocolReadView,
   records: readonly ProtocolRecord[],
   implKey: string,
-  runtime: Type
+  runtime: Type,
+  /** The scope whose edges are read, when it is not the current scope. */
+  reader?: EdgeReader
 ): Candidate[] {
   const admitted: Candidate[] = [];
+  // A nominal receiver: the edges its own record holds first
+  // (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 4.2). An
+  // edge of its own record that admits it has the receiver's own type as its
+  // target, which no other edge of the protocol is more specific than, so
+  // the scan of the protocol's edges is skipped, unless a protocol record
+  // holds edges of the protocol: one of them may have the same target and
+  // shadow the edge of the type record ({@link shadowsEdge}).
+  const own =
+    typeof runtime === 'object' && runtime.kind === 'reference'
+      ? runtime
+      : undefined;
   for (const record of records) {
-    for (const edge of record.conformances) {
+    if (own !== undefined) {
+      const before = admitted.length;
+      for (const edge of heldEdges(own, record)) {
+        if (edge.pending) continue;
+        const impl = edge.impl?.[implKey];
+        if (impl === undefined) continue;
+        const target = edgeTargetAt(ce, edge, runtime);
+        if (target !== null) admitted.push({ record, edge, impl, target });
+      }
+      if (admitted.length > before) {
+        if (!hasProtocolHeldEdges(record)) continue;
+        admitted.length = before;
+      }
+    }
+    for (const edge of reader === undefined
+      ? edgesOf(ce, record)
+      : protocolEdges(record, reader)) {
       if (edge.pending) continue;
       const impl = edge.impl?.[implKey];
       if (impl === undefined) continue;
@@ -6679,10 +6374,33 @@ function bestCandidates(
       !admitted.some(
         (d) =>
           d !== c &&
-          isSubtype(d.target, c.target) &&
-          !isSubtype(c.target, d.target)
+          (shadowsEdge(d, c) ||
+            (isSubtype(d.target, c.target) && !isSubtype(c.target, d.target)))
       )
   );
+}
+
+/**
+ * Whether the candidate `c` shadows `d`: two edges of one protocol with the
+ * same target key, where `c` is held by a protocol record of a scope inside
+ * the scope of the record that holds `d` (an edge in the protocol's own list
+ * or held by a type record counts as outside every protocol holder). Such an
+ * edge is made where a program that owns only a protocol extending the
+ * edge's protocol implements it for a type that an outer edge already
+ * covers (`registerConformance`).
+ */
+function shadowsEdge(c: Candidate, d: Candidate): boolean {
+  if (c.record !== d.record || c.edge.targetKey !== d.edge.targetKey)
+    return false;
+  const holder = edgeHolder(c.edge);
+  if (holder === undefined || !('members' in holder)) return false;
+  const other = edgeHolder(d.edge);
+  if (other === undefined || !('members' in other)) return true;
+  const outer = recordScope(other as ProtocolRecord);
+  let scope = recordScope(holder as ProtocolRecord)?.parent;
+  for (; scope !== undefined && scope !== null; scope = scope.parent)
+    if (scope === outer) return true;
+  return false;
 }
 
 /**
@@ -6728,11 +6446,13 @@ function invokeImplementation(
   exactSources?: ReadonlyArray<Expression | undefined>
 ): Expression | undefined {
   if (isExpressionImplementation(impl))
-    return apply(impl, ops, {
-      numericApproximation: options.numericApproximation,
-      exactSources:
-        options.numericApproximation === true ? exactSources : undefined,
-    });
+    return atImplementationHome(ce, impl, () =>
+      apply(impl, ops, {
+        numericApproximation: options.numericApproximation,
+        exactSources:
+          options.numericApproximation === true ? exactSources : undefined,
+      })
+    );
 
   // A host callback is host code that cannot state its purity: no memo
   // keeps a result computed while it ran (`host-handler-changes.ts`).
@@ -6844,7 +6564,7 @@ export function qualifiedMemberRequirementShape(
   shadowScope?: Scope,
   receiverHoldsValue?: boolean
 ): FunctionSignature | null {
-  const record = ce._protocolRegistry[protocolName];
+  const record = lookupRecord(ce._protocolRegistry, protocolName, ce);
   if (record === undefined) return null;
   if (record.members[member]?.kind !== 'function') return null;
   if (receiverHoldsValue !== undefined) {
@@ -6873,8 +6593,9 @@ function qualifiedMemberError(
   record: ProtocolRecord,
   member: string
 ): Expression {
-  for (const name of closureOfParents(ce, record.extends)) {
-    if (registryRecord(ce, name)?.members[member] === undefined) continue;
+  for (const ancestor of closureRecords(ce, parentRecordsOf(ce, record))) {
+    const name = ancestor.name;
+    if (ancestor.members[member] === undefined) continue;
     return ce.error([
       'protocol-member-unknown',
       `\`${member}\` is a member of \`${name}\`, which \`${record.name}\` extends; write \`${name}.${member}\``,
@@ -6913,9 +6634,17 @@ export function protocolMemberValue(
     if (i < required || p.default === undefined) return name;
     return ['Optional', name, PROTOCOL_DEFAULT];
   });
-  // Boxed in the scope of the dispatchers, where protocols are declared, so
-  // that a local of the caller cannot shadow the placeholder.
-  return ce._inScope(dispatcherScope(ce), () =>
+  // Boxed in the scope of the dispatchers of the protocol, the scope that
+  // declares it or the global scope, so that a local of the caller cannot
+  // shadow the placeholder, and the call names the protocol that its scope
+  // sees (`record`), wherever the value is called. Its body chooses among
+  // the edges that the caller sees ({@link qualifiedCallReader}).
+  const literal = ce._inScope(
+    dispatcherScope(
+      ce,
+      liveRecordScope(record) ?? ce._evalContextStack[1]?.lexicalScope
+    ),
+    () =>
     ce.box([
       'Function',
       [
@@ -6927,6 +6656,42 @@ export function protocolMemberValue(
       ...declared,
     ] as unknown as Parameters<IComputeEngine['box']>[0])
   );
+  // The body is a `Block` of one statement, the `ProtocolMember` call.
+  const body = isFunction(literal, 'Function') ? literal.op1 : undefined;
+  for (const statement of isFunction(body, 'Block') ? body.ops : [])
+    QUALIFIED_BODIES.add(statement);
+  return literal;
+}
+
+/** The `ProtocolMember` call of the body of each value of `P.m`
+ * ({@link protocolMemberValue}). */
+const QUALIFIED_BODIES = new WeakSet<Expression>();
+
+/** What a scope reads of the edges of a protocol: the scope is the top of
+ * `_evalContextStack` (`conformance-store.ts`). */
+type EdgeReader = ScopeHost & { readonly _protocolRegistry: object };
+
+/**
+ * The reader of the edges for the evaluation of `expression`, a
+ * `ProtocolMember` call, when it is the body of a value of `P.m`: the
+ * scope of the caller, the context under the call frame of the value.
+ * The body runs in the scope of the dispatchers of `P`, which does not see
+ * the edges that a protocol of the caller's scope holds; the unqualified
+ * call, which runs in the caller's scope, sees them. `undefined` otherwise:
+ * the current scope reads.
+ */
+function qualifiedCallReader(
+  ce: IComputeEngine,
+  expression: Expression | undefined
+): EdgeReader | undefined {
+  if (expression === undefined || !QUALIFIED_BODIES.has(expression))
+    return undefined;
+  const stack = ce._evalContextStack;
+  if (stack.length < 2 || ce.context.name !== 'call') return undefined;
+  return {
+    _evalContextStack: stack.slice(0, -1),
+    _protocolRegistry: ce._protocolRegistry,
+  };
 }
 
 /** Parameter names for the wrapper literal: the requirement's own names when
@@ -6962,7 +6727,7 @@ export function evaluateProtocolMember(
 ): Expression | undefined {
   const parts = protocolMemberOperandsOf(ops);
   if (parts === null) return undefined;
-  const record = ce._protocolRegistry[parts.protocol];
+  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
@@ -6972,7 +6737,22 @@ export function evaluateProtocolMember(
     return qualifiedMemberError(ce, record, parts.member);
   if (record.members[parts.member]?.kind !== 'function')
     return ce.error(['unknown-field', parts.member], parts.protocol);
-  return dispatchMember(ce, parts.member, record, parts.args, options);
+  const reader = qualifiedCallReader(ce, options.expression);
+  // The value of `P.m` is one literal for every caller, and its application
+  // memo does not key on the scope of the caller: when a protocol record of
+  // a live scope holds edges of `P`, the choice depends on that scope, and no
+  // memo keeps the result. Also when the caller does not see that record: a
+  // result kept for it would be served to a caller that sees it.
+  if (reader !== undefined && hasProtocolHeldEdges(record))
+    noteUncachedHostEvaluation(ce);
+  return dispatchMember(
+    ce,
+    parts.member,
+    record,
+    parts.args,
+    options,
+    reader
+  );
 }
 
 /** The name an operand DESCRIPTOR spells: a string literal's text, or a
@@ -7064,7 +6844,10 @@ export function protocolsWithProperty(
   only?: ProtocolRecord
 ): readonly ProtocolRecord[] {
   if (only === undefined)
-    return indexedProtocolsWithProperty(ce._protocolRegistry, name);
+    return visibleRecords(
+      ce as ProtocolReadView & ScopeHost,
+      indexedProtocolsWithProperty(ce._protocolRegistry, name)
+    );
   const m = only.members[name];
   return m !== undefined && m.kind !== 'function' ? [only] : [];
 }
@@ -7134,7 +6917,7 @@ function resolveProtocolProperty(
     return {
       status: 'ambiguous',
       through: [
-        ...new Set(best.map((c) => `${c.record.name}(${c.edge.targetKey})`)),
+        ...new Set(best.map((c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`)),
       ],
     };
 
@@ -7218,10 +7001,13 @@ export function protocolPropertyTypeOfReceiver(
   try {
     return parseType(
       resolved.declared,
-      selfSubstitutingResolver(
-        ce._typeResolver,
-        receiver,
-        typeToString(receiver)
+      storedTextResolver(
+        selfSubstitutingResolver(
+          ce._typeResolver,
+          receiver,
+          typeToString(receiver)
+        ),
+        recordNames(resolved.record)
       )
     );
   } catch {
@@ -7268,14 +7054,6 @@ export function evaluateProtocolProperty(
   // records the per-object cache dependency, exactly as a `Field` read does.
   if (isFieldBacked(getter)) {
     if (!isObject(base)) return undefined;
-    const refusal = pinnedLayoutRefusal(
-      ce,
-      base,
-      getter._fieldBacked,
-      resolved,
-      true
-    );
-    if (refusal !== null) return refusal;
     return base._field(getter._fieldBacked);
   }
   return invokeImplementation(
@@ -7284,280 +7062,6 @@ export function evaluateProtocolProperty(
     [base],
     options
   );
-}
-
-/**
- * Would loading `field` off this object answer the property requirement the
- * conformance edge promised? `null` when it would; the refusal to report
- * otherwise.
- *
- * The edge was settled against the layout the type REGISTRY held at settle
- * time, while an object carries the layout it was CONSTRUCTED with
- * (`BoxedObject._type` — "layouts never migrate", `docs/TYPE_SYSTEM_ROADMAP.md`
- * Appendix B). The two can disagree in both directions once a `type` statement
- * is re-run in a later cell: an instance built before the redefinition has no
- * slot for a field the new layout added, and one built after may hold a
- * differently-TYPED value under a name whose accessor was synthesized for the
- * old declaration. Trusting the edge in the second case is a soundness hole —
- * the read is statically typed by the requirement and would deliver whatever
- * the new field holds — so the pinned layout is re-checked here, by the same
- * rule that decided field backing in the first place
- * ({@link fieldSatisfiesRequirement}).
- *
- * Two stages, in this order. The pinned LAYOUT decides admissibility: does this
- * instance declare a field of that name, and does its declared type satisfy the
- * requirement? Then — on the READ path only, and only once the layout has
- * passed — the value actually in the slot is checked, because a pin is SHALLOW
- * and a field typed through a transparent alias follows that alias when it is
- * re-declared (see {@link valueOutOfContract}). An EMPTY slot is neither: the
- * read stays symbolic, which is what it has always done for a receiver that
- * cannot produce a value.
- */
-function pinnedLayoutRefusal(
-  ce: IComputeEngine,
-  base: Expression & ObjectInterface,
-  field: string,
-  resolved: Extract<PropertyResolution, { status: 'found' }>,
-  /** Ask the stored VALUE question too. A read has to deliver what the property
-   * promises, so what is in the slot is exactly its subject; a WRITE's contract
-   * question is about the right-hand side, which the setter has already checked
-   * against the property's declared type, and judging the value being replaced
-   * would refuse a perfectly good store (`p.(P.a) = 5` after the field's alias
-   * was re-declared to `integer`). Layout admissibility is asked on both. */
-  checkStoredValue = false
-): Expression | null {
-  const pinned = base._fieldType(field);
-  const receiver = base.type.type;
-  // A receiver whose pinned type names no fields at all (the bare `object`
-  // type, or a nominal whose definition has gone) is exempt: the absence of a
-  // field type means "this layout cannot be introspected", not "this layout
-  // lacks the field", and refusing it would advise the author to rebuild the
-  // value "from the current declaration of `object`" — a declaration that does
-  // not exist. Decided HERE so that all three write routes and the read path
-  // agree; `fieldSetter`'s own arm is then the backstop it claims to be.
-  if (objectLayoutOfType(receiver) === undefined) return null;
-  if (pinned !== undefined) {
-    // FAST PATH, which is the overwhelmingly common one: the object's pinned
-    // field type is the very same type object the type REGISTRY holds for that
-    // field today. Pinning copies an object body ONE level deep and shares the
-    // field types on purpose (`detachDefinitionBody`, `boxed-object.ts`), so
-    // identity here means "this instance predates no redeclaration of this
-    // field".
-    //
-    // What makes that sufficient is that the registry's current layout is also
-    // what the edge was last settled against: every protocol replacement and
-    // every type redefinition re-settles the edge, and the accessor survives
-    // only where the layout satisfied the requirement. The one exception is an
-    // edge whose re-activation was REFUSED for widening a declared effect
-    // contract (see {@link resettleTypeConformances}) — but such an edge is left
-    // PENDING, so it is not a dispatch candidate and no accessor of its is ever
-    // selected to reach this check.
-    //
-    // An OWN-key test on both sides, like `fieldBackedProperties`: an object
-    // layout's `elements` may be an ordinary prototyped record, so a field
-    // named `toString` must not read a value off `Object.prototype` and
-    // compare it (against `undefined`, which is also what `_fieldType`
-    // answers for a name the pinned layout does not carry — two absences that
-    // would then look like a match).
-    const settledLayout = objectLayoutOfType(resolved.edge.target);
-    if (
-      settledLayout !== undefined &&
-      Object.prototype.hasOwnProperty.call(settledLayout.elements, field) &&
-      settledLayout.elements[field] === pinned
-    )
-      // The pinned field type is a cheap PRE-FILTER, not the verdict: a value
-      // it admits is one the requirement admits (the edge exists only because
-      // `field ⊑ requirement`), so passing here needs no parse at all. Failing
-      // it does NOT mean the requirement is violated — under `readonly` the
-      // field may be strictly narrower than the property — so that case falls
-      // through to the requirement itself, and the message names the property's
-      // declared type rather than the field's.
-      return checkStoredValue
-        ? valueOutOfContract(ce, base, field, resolved, undefined, pinned)
-        : null;
-    // SLOW PATH: this instance predates a redeclaration of the field, so the
-    // requirement has to be re-derived at this receiver. Memoized on the
-    // conformance and callable versions — an instance that survives a
-    // redefinition stays on this path for the rest of its life, and a loop
-    // reading one such object would otherwise re-parse the requirement's type
-    // text on every iteration.
-    const declared = memoizedRequirementType(
-      ce,
-      resolved.record.name,
-      field,
-      resolved.declared,
-      receiver
-    );
-    // The requirement does not parse at this receiver: a diagnostic of its
-    // own, owned by the signature-mismatch path, and not a reason to refuse a
-    // read the edge says is satisfied.
-    if (declared === undefined) return null;
-    if (fieldSatisfiesRequirement(pinned, declared, resolved.kind))
-      return checkStoredValue
-        ? valueOutOfContract(ce, base, field, resolved, declared)
-        : null;
-  }
-  return ce.error([
-    'protocol-implementation-missing',
-    `no implementation of the \`${resolved.record.name}.${field}\` property applies to this value: it was constructed with a layout in which \`${field}\` ${
-      pinned === undefined
-        ? 'is not a stored field'
-        : `is declared \`${typeToString(pinned)}\``
-    }, which does not satisfy the requirement. Rebuild it from the current declaration of \`${typeToString(receiver)}\`.`,
-  ]);
-}
-
-/**
- * The last line of the pinned-layout defence: does the value actually IN the
- * slot deliver what the property promises?
- *
- * A pinned layout is shallow. `detachDefinitionBody` (`boxed-object.ts`) copies
- * the object body one level deep and SHARES the field types, so a field typed
- * through a transparent ALIAS still holds the very same alias reference the
- * registry does — and re-declaring that alias in a later cell moves the pinned
- * layout with it. `type alias A = string`, an object with `a: A` holding
- * `"s"`, then `type alias A = integer`: the layout comparison above sees the
- * identical `A` on both sides and passes, while the read is statically typed
- * `integer` and would hand back a string. The same is true of a NOMINAL field
- * type whose own layout is redeclared.
- *
- * Comparing the stored value's type against the requirement closes that whole
- * class rather than the alias case alone: whatever route the layouts drifted
- * by, a read may not deliver a value the property's declared type does not
- * admit. `declared` is passed when the caller has already parsed it and
- * `undefined` when it has not (the layout fast path), in which case it is
- * resolved here.
- *
- * The subtype direction is the read direction for BOTH kinds of property: a
- * `readwrite` requirement constrains the FIELD's declared type exactly, but the
- * value living in that field need only be something the declared type admits.
- */
-function valueOutOfContract(
-  ce: IComputeEngine,
-  base: Expression & ObjectInterface,
-  field: string,
-  resolved: Extract<PropertyResolution, { status: 'found' }>,
-  declared: Type | undefined,
-  /** A type known to be AT LEAST AS TIGHT as the requirement — the receiver's
-   * pinned field type, on the path where identity has established it is the one
-   * the edge was settled against. A value it admits is a value the requirement
-   * admits, so passing it short-circuits the parse; failing it decides nothing
-   * and the requirement is consulted. */
-  prefilter?: Type
-): Expression | null {
-  const value = base._field(field);
-  // No value to judge: the read stays symbolic, as it always has.
-  if (value === undefined || !value.isValid) return null;
-  // An UNDECIDED value type is not evidence of anything. A stored field may
-  // legitimately hold a symbolic value — Appendix B allows it, and an
-  // unevaluated application types `unknown` — so comparing it against the
-  // requirement would refuse `T(a: sqrt(2))` and blame a redefinition that
-  // never happened. Same "nothing to say" posture as a requirement that does
-  // not parse at this receiver, below.
-  if (!isDecidedReceiverType(value.type.type)) return null;
-  if (prefilter !== undefined && isSubtype(value.type.type, prefilter))
-    return null;
-  const receiver = base.type.type;
-  const requirement =
-    declared ??
-    memoizedRequirementType(
-      ce,
-      resolved.record.name,
-      field,
-      resolved.declared,
-      receiver
-    );
-  if (requirement === undefined) return null;
-  if (isSubtype(value.type.type, requirement)) return null;
-  return ce.error([
-    'protocol-implementation-missing',
-    `no implementation of the \`${resolved.record.name}.${field}\` property applies to this value: its stored \`${field}\` holds \`${typeToString(value.type.type)}\`, which the property's \`${typeToString(requirement)}\` does not admit. It was built before \`${typeToString(receiver)}\` — or a type its layout refers to — was re-declared; rebuild it from the current declaration.`,
-  ]);
-}
-
-/** The {@link memoizedRequirementType} cache, keyed on the RECEIVER's type
- * OBJECT rather than on its spelling, with an inner map per (protocol, member)
- * and the usual two version stamps. `undefined` values are cached too — "does
- * not parse here" is as stable an answer as a type.
- *
- * Identity, not serialization, for two reasons. It keeps `typeToString` — which
- * walks the whole layout — off a path every field-backed READ now runs, and it
- * is exact: a spelled key had to carry both the receiver's name AND its layout
- * to separate two instances pinned at different layouts (same name) from two
- * distinct nominal types with identical bodies (same layout), and even then it
- * was only as precise as the printer.
- *
- * The cache is therefore PER INSTANCE: `detachNominalType` mints a fresh type
- * object at every construction, so two objects of one type share no entry and
- * each pays one parse. Accepted, because the parse is what makes the verdict
- * correct: the fast path uses the pinned field type only as a pre-filter, and a
- * value that fails it still has to be judged against the REQUIREMENT (under
- * `readonly` the field may be strictly narrower than the property, so the field
- * would over-refuse). Entries die with the instance. */
-const requirementTypeMemo = new WeakMap<
-  object,
-  Map<
-    string,
-    { conformance: number; callable: number; value: Type | undefined }
-  >
->();
-
-/**
- * The property requirement `record.member`, parsed with `Self` bound to
- * `receiver` — or `undefined` when it does not parse there.
- *
- * Asked by {@link pinnedLayoutRefusal} on both of its paths: the slow one needs
- * it to judge a drifted layout, and the fast one needs it to judge the stored
- * VALUE. A receiver whose layout has drifted never returns to the fast path
- * (its layout is fixed for life), so without a memo the requirement's source
- * text would be re-parsed on every read of every such instance.
- */
-function memoizedRequirementType(
-  ce: IComputeEngine,
-  protocol: string,
-  member: string,
-  declared: string,
-  receiver: Type
-): Type | undefined {
-  const parse = (): Type | undefined => {
-    try {
-      return parseType(
-        declared,
-        selfSubstitutingResolver(
-          ce._typeResolver,
-          receiver,
-          typeToString(receiver)
-        )
-      );
-    } catch {
-      return undefined;
-    }
-  };
-  // A builtin receiver is a bare string and cannot key a WeakMap. It also
-  // cannot be an object type, so it never reaches here through the field-backed
-  // paths; parsing uncached is the safe answer rather than a second cache.
-  if (typeof receiver !== 'object' || receiver === null) return parse();
-
-  let perReceiver = requirementTypeMemo.get(receiver);
-  if (perReceiver === undefined) {
-    perReceiver = new Map();
-    requirementTypeMemo.set(receiver, perReceiver);
-  }
-  const key = `${protocol}\u0000${member}`;
-  const cached = perReceiver.get(key);
-  if (
-    cached !== undefined &&
-    cached.conformance === ce._conformanceVersion &&
-    cached.callable === ce._callableVersion
-  )
-    return cached.value;
-  const value = parse();
-  perReceiver.set(key, {
-    conformance: ce._conformanceVersion,
-    callable: ce._callableVersion,
-    value,
-  });
-  return value;
 }
 
 //
@@ -7639,7 +7143,7 @@ export function evaluateProtocolPropertyOperator(
 ): Expression | undefined {
   const parts = protocolPropertyOperandsOf(ops);
   if (parts === null) return undefined;
-  const record = ce._protocolRegistry[parts.protocol];
+  const record = lookupRecord(ce._protocolRegistry, parts.protocol, ce);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
@@ -7746,7 +7250,7 @@ export function evaluateProtocolPropertyOperator(
       ce,
       parts.name,
       receiver,
-      best.map((c) => `${c.record.name}(${c.edge.targetKey})`)
+      best.map((c) => `${c.record.name}(${displayTypeText(c.edge.targetKey)})`)
     );
   // The value the setter is handed must fit the PROPERTY's declared type at
   // `Self` = the receiver: the handler is written against that type (and a host
@@ -7757,29 +7261,14 @@ export function evaluateProtocolPropertyOperator(
   const refused =
     declared === undefined || declared.kind === 'function'
       ? null
-      : propertyValueError(ce, receiver, declared.type, parts.value);
+      : propertyValueError(
+          ce,
+          receiver,
+          declared.type,
+          parts.value,
+          winner.record
+        );
   if (refused !== null) return refused;
-  // A FIELD-BACKED setter writes a slot, so the receiver's own PINNED layout
-  // has to admit the requirement. Asked here as well as in
-  // {@link protocolPropertyStore} because the two spellings of a write reach
-  // the setter by different routes — `p.(P.a) = v` through this operator,
-  // `p.a = v` through `Assign` — and a receiver refused a READ must not be
-  // granted a write by either of them.
-  if (
-    isFieldBacked(winner.impl) &&
-    declared !== undefined &&
-    declared.kind !== 'function' &&
-    isObject(base)
-  ) {
-    const refusal = pinnedLayoutRefusal(ce, base, winner.impl._fieldBacked, {
-      status: 'found',
-      record: winner.record,
-      edge: winner.edge,
-      kind: declared.kind,
-      declared: declared.type,
-    });
-    if (refusal !== null) return refusal;
-  }
 
   const result = invokeImplementation(
     ce,
@@ -7834,17 +7323,23 @@ function propertyValueError(
   ce: IComputeEngine,
   receiver: Type,
   declared: string,
-  value: Expression
+  value: Expression,
+  /** The protocol that declares the property: its text names the records
+   * that its program resolved (`storedTextResolver`). */
+  record: ProtocolRecord
 ): Expression | null {
   if (!value.isValid || !isDecidedReceiverType(value.type.type)) return null;
   let expected: Type;
   try {
     expected = parseType(
       declared,
-      selfSubstitutingResolver(
-        ce._typeResolver,
-        receiver,
-        typeToString(receiver)
+      storedTextResolver(
+        selfSubstitutingResolver(
+          ce._typeResolver,
+          receiver,
+          typeToString(receiver)
+        ),
+        recordNames(record)
       )
     );
   } catch {
@@ -7927,7 +7422,7 @@ export function protocolNamedPropertyRefusal(
   protocol: string,
   name: string
 ): Expression | undefined {
-  const record = ce._protocolRegistry[protocol];
+  const record = lookupRecord(ce._protocolRegistry, protocol, ce);
   if (record === undefined)
     return ce.error([
       'protocol-unknown',
@@ -7980,19 +7475,7 @@ export function protocolPropertyWriteRefusal(
   if (resolved.status !== 'found') return undefined;
   if (resolved.kind === 'readonly')
     return readonlyPropertyError(ce, resolved.record.name, name);
-  // The PINNED-LAYOUT refusal belongs here too, and for the same reason the
-  // `readonly` one does: it depends only on the receiver and the requirement,
-  // never on the value, so asking it before the right-hand side is evaluated is
-  // what keeps `p.(P.a) = bump()` from firing `bump()` on an instance the store
-  // cannot serve. `protocolPropertyStore` and the four-operand operator ask it
-  // again once they have the value — they are reachable directly from the box
-  // route, which never passes through this pre-check.
-  const setter = resolved.edge.impl?.[`${SET_PREFIX}${name}`];
-  if (setter === undefined || !isFieldBacked(setter)) return undefined;
-  return (
-    pinnedLayoutRefusal(ce, receiver, setter._fieldBacked, resolved) ??
-    undefined
-  );
+  return undefined;
 }
 
 export function protocolPropertyStore(
@@ -8016,7 +7499,13 @@ export function protocolPropertyStore(
   // `Self` = the receiver: the handler is written against that type (and a host
   // setter is trusted with whatever it is given), so an out-of-contract write is
   // refused before the handler runs.
-  const refused = propertyValueError(ce, type, resolved.declared, rhs);
+  const refused = propertyValueError(
+    ce,
+    type,
+    resolved.declared,
+    rhs,
+    resolved.record
+  );
   if (refused !== null) return refused;
 
   // Past this point a protocol DOES claim the name, so declining would send the
@@ -8028,19 +7517,6 @@ export function protocolPropertyStore(
   const setter = resolved.edge.impl?.[`${SET_PREFIX}${name}`];
   if (setter === undefined)
     return missingPropertyError(ce, receiver, name, resolved.record);
-  // A FIELD-BACKED setter writes a slot, so the receiver's own PINNED layout
-  // has to admit the requirement — the same question the read path asks, asked
-  // the same way, so that a stale instance cannot be refused a read and then
-  // granted the write that would make the two disagree further.
-  if (isFieldBacked(setter)) {
-    const refusal = pinnedLayoutRefusal(
-      ce,
-      receiver,
-      setter._fieldBacked,
-      resolved
-    );
-    if (refusal !== null) return refusal;
-  }
   const result = invokeImplementation(
     ce,
     implementationAtReceiver(ce, resolved.edge, setter, type),
@@ -8110,7 +7586,7 @@ export function protocolDispatchCandidates(
   const memberName = propertyName ?? implKey;
   let records: readonly ProtocolRecord[];
   if (only !== undefined) {
-    const record = ce._protocolRegistry[only];
+    const record = lookupRecord(ce._protocolRegistry, only, ce);
     const m = record?.members[memberName];
     if (m === undefined) return null;
     if (propertyName === null ? m.kind !== 'function' : m.kind === 'function')
@@ -8126,7 +7602,7 @@ export function protocolDispatchCandidates(
 
   const out: DispatchCandidate[] = [];
   for (const record of records) {
-    record.conformances.forEach((edge, edgeIndex) => {
+    edgesOf(ce, record).forEach((edge, edgeIndex) => {
       if (edge.pending) return;
       const impl = edge.impl?.[implKey];
       if (impl === undefined) return;

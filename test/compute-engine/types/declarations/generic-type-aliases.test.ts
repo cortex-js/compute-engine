@@ -342,17 +342,21 @@ describe('GENERIC TYPE ALIASES — error matrix (host route)', () => {
 });
 
 describe('GENERIC TYPE ALIASES — atomic rollback (§3.9)', () => {
-  /** A scope holding a PLAIN alias `P` (and its minted constructor). */
+  /** A PLAIN alias `P` (and its minted constructor) in the root scope, read
+   * from a pushed scope where each test declares `P` again (a shadowing
+   * declaration) and fails. */
   function withPlainAlias(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declareType('P', 'tuple<number, number>', {
       alias: true,
       fromStatement: true,
     });
+    ce.pushScope();
     return ce;
   }
 
-  /** Both namespaces still hold the ORIGINAL plain alias. */
+  /** Both namespaces still hold the ORIGINAL plain alias: the failed
+   * declaration left no record in the inner scope. */
   function expectUntouched(ce: ComputeEngine): void {
     expect(ce.type('P').toString()).toBe('P');
     expect(ce.type('tuple<number, number>').matches(ce.type('P'))).toBe(true);
@@ -438,20 +442,42 @@ describe('GENERIC TYPE ALIASES — no mint, no value-namespace claim', () => {
     expect(r.value.toString()).toBe('5');
   });
 
-  test('a plain→generic redeclaration DROPS the old constructor', () => {
+  test('a generic alias that shadows a plain one hides the old constructor', () => {
     const ce = new ComputeEngine();
     ce.declareType('P', 'tuple<number, number>', {
       alias: true,
       fromStatement: true,
     });
     expect(ce.box(['P', 1, 2]).evaluate().toString()).toBe('(1, 2)');
+    ce.pushScope();
     ce.declareType('P', 'tuple<T, T>', {
       alias: true,
       fromStatement: true,
       typeParams: ['T'],
     });
-    // No longer a checked identity: the application is inert.
+    // No longer a checked identity in the inner scope: the application is
+    // inert.
     expect(ce.box(['P', 1, 2]).evaluate().operator).toBe('P');
+    ce.popScope();
+    // The outer constructor is visible again.
+    expect(ce.box(['P', 1, 2]).evaluate().toString()).toBe('(1, 2)');
+  });
+
+  test('a plain→generic redeclaration in the same scope is refused', () => {
+    const ce = new ComputeEngine();
+    ce.declareType('P', 'tuple<number, number>', {
+      alias: true,
+      fromStatement: true,
+    });
+    expect(() =>
+      ce.declareType('P', 'tuple<T, T>', {
+        alias: true,
+        fromStatement: true,
+        typeParams: ['T'],
+      })
+    ).toThrow(/already declared in this scope/);
+    // The constructor of the first declaration stays.
+    expect(ce.box(['P', 1, 2]).evaluate().toString()).toBe('(1, 2)');
   });
 
   // The corollary of "no mint": the value-namespace PRE-CHECK must not run
@@ -493,10 +519,13 @@ describe('GENERIC TYPE ALIASES — a clause on the nominal form', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareType',
-        'Nom',
-        { str: 'tuple<T, T>' },
-        ['Dictionary', ['KeyValuePair', 'typeParams', { str: 'T' }]],
+        'Program',
+        [
+          'DeclareType',
+          'Nom',
+          { str: 'tuple<T, T>' },
+          ['Dictionary', ['KeyValuePair', 'typeParams', { str: 'T' }]],
+        ],
       ])
       .evaluate();
     expect(r.toString()).toBe('"Nothing"');
@@ -528,7 +557,9 @@ describe('GENERIC TYPE ALIASES — A8 snapshot / A5 generation', () => {
       'list<tuple<integer, integer>>'
     );
 
-    // Redeclaring `Pair` does NOT rewrite `Wrap` — the body was baked in.
+    // A `Pair` declared in an inner scope does NOT rewrite `Wrap` — the body
+    // was baked in.
+    ce.pushScope();
     ce.declareType('Pair', 'tuple<T, T, T>', {
       alias: true,
       fromStatement: true,
@@ -538,7 +569,7 @@ describe('GENERIC TYPE ALIASES — A8 snapshot / A5 generation', () => {
       'list<tuple<integer, integer>>'
     );
 
-    // Re-declaring `Wrap` picks up the new one.
+    // A `Wrap` declared in the inner scope picks up the inner `Pair`.
     ce.declareType('Wrap', 'list<Pair<T>>', {
       alias: true,
       fromStatement: true,
@@ -547,28 +578,41 @@ describe('GENERIC TYPE ALIASES — A8 snapshot / A5 generation', () => {
     expect(ce.type('Wrap<integer>').toString()).toBe(
       'list<tuple<integer, integer, integer>>'
     );
+    ce.popScope();
+
+    // The outer declarations are visible again.
+    expect(ce.type('Wrap<integer>').toString()).toBe(
+      'list<tuple<integer, integer>>'
+    );
   });
 
-  test('A5: a NEWLY PARSED expression after a redeclaration sees the new body', () => {
+  test('A5: a NEWLY PARSED expression after a shadowing declaration sees the new body', () => {
     const ce = new ComputeEngine();
     ce.declareType('Pair', 'tuple<T, T>', {
       alias: true,
       fromStatement: true,
       typeParams: ['T'],
     });
-    const before = ce._anyVersion;
+    ce.pushScope();
     ce.declareType('Pair', 'tuple<T, T, T>', {
       alias: true,
       fromStatement: true,
       typeParams: ['T'],
     });
-    expect(ce._anyVersion).toBeGreaterThan(before);
     expect(ce.type('Pair<integer>').toString()).toBe(
       'tuple<integer, integer, integer>'
     );
     expect(
       ce.box(['Tuple', 1, 2, 3]).type.matches(ce.type('Pair<integer>'))
     ).toBe(true);
+    ce.popScope();
+    // After the pop, a newly parsed expression sees the outer body.
+    expect(ce.type('Pair<integer>').toString()).toBe(
+      'tuple<integer, integer>'
+    );
+    expect(
+      ce.box(['Tuple', 1, 2, 3]).type.matches(ce.type('Pair<integer>'))
+    ).toBe(false);
   });
 });
 
@@ -606,10 +650,17 @@ describe('GENERIC TYPE ALIASES — hostile parameter names', () => {
   test('…on the box route', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareType',
-      'Proto',
-      { str: 'tuple<__proto__, __proto__>' },
-      ['Dictionary', ['KeyValuePair', 'alias', 'True'], ['KeyValuePair', 'typeParams', { str: '__proto__' }]],
+      'Program',
+      [
+        'DeclareType',
+        'Proto',
+        { str: 'tuple<__proto__, __proto__>' },
+        [
+          'Dictionary',
+          ['KeyValuePair', 'alias', 'True'],
+          ['KeyValuePair', 'typeParams', { str: '__proto__' }],
+        ],
+      ],
     ]).evaluate();
     expect(ce.type('Proto<integer>').toString()).toBe(
       'tuple<integer, integer>'
@@ -637,7 +688,10 @@ describe('GENERIC TYPE ALIASES — box route (`DeclareType`) parity', () => {
           ['KeyValuePair', 'alias', 'True'],
           ['KeyValuePair', 'typeParams', { str: 'T' }],
         ] as any);
-    return ce.box(['DeclareType', 'Pair', { str: 'tuple<T, T>' }, attrs]);
+    return ce.box([
+      'Program',
+      ['DeclareType', 'Pair', { str: 'tuple<T, T>' }, attrs],
+    ]);
   }
 
   test('the operator Dictionary encoding declares a generic alias', () => {
@@ -668,13 +722,16 @@ describe('GENERIC TYPE ALIASES — box route (`DeclareType`) parity', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareType',
-        'Phantom',
-        { str: 'integer' },
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'alias', 'True'],
-          ['KeyValuePair', 'typeParams', { str: 'T' }],
+          'DeclareType',
+          'Phantom',
+          { str: 'integer' },
+          [
+            'Dictionary',
+            ['KeyValuePair', 'alias', 'True'],
+            ['KeyValuePair', 'typeParams', { str: 'T' }],
+          ],
         ],
       ])
       .evaluate();
@@ -686,13 +743,16 @@ describe('GENERIC TYPE ALIASES — box route (`DeclareType`) parity', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareType',
-        'Bad',
-        { str: 'tuple<T, T>' },
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'alias', 'True'],
-          ['KeyValuePair', 'typeParams', { str: 'T, T' }],
+          'DeclareType',
+          'Bad',
+          { str: 'tuple<T, T>' },
+          [
+            'Dictionary',
+            ['KeyValuePair', 'alias', 'True'],
+            ['KeyValuePair', 'typeParams', { str: 'T, T' }],
+          ],
         ],
       ])
       .evaluate();
@@ -906,10 +966,13 @@ describe('TYPE ALIASES — an alias with no fixed point is refused', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareType',
-        'zz',
-        { str: '!zz' },
-        ['Dictionary', ['KeyValuePair', 'alias', 'True']],
+        'Program',
+        [
+          'DeclareType',
+          'zz',
+          { str: '!zz' },
+          ['Dictionary', ['KeyValuePair', 'alias', 'True']],
+        ],
       ])
       .evaluate();
     expect(r.operator).toBe('Error');

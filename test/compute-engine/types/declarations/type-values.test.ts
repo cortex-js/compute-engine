@@ -666,10 +666,16 @@ describe('phase-3 review fixes: route parity and throw containment', () => {
     // handler's throw used to escape the public `.evaluate()` API.
     const eng = new ComputeEngine();
     const node = eng.function(
-      'DeclareType',
+      'Program',
       [
-        eng.symbol('boomAlias'),
-        eng.function('If', [eng.number(1)], { form: 'structural' }),
+        eng.function(
+          'DeclareType',
+          [
+            eng.symbol('boomAlias'),
+            eng.function('If', [eng.number(1)], { form: 'structural' }),
+          ],
+          { form: 'structural' }
+        ),
       ],
       { form: 'structural' }
     );
@@ -692,9 +698,14 @@ describe('phase-3 review fixes: route parity and throw containment', () => {
           .evaluate();
       },
     });
-    const node = eng.box(['DeclareType', { str: 'tOnce' }, ['nextType']]);
+    const node = eng.box([
+      'Program',
+      ['DeclareType', { str: 'tOnce' }, ['nextType']],
+    ]);
     // Canonicalization settles the operand into the node itself...
-    expect(node.toString()).toBe('DeclareType("tOnce", TypeFrom("integer"))');
+    expect(node.toString()).toBe(
+      'Program(DeclareType("tOnce", TypeFrom("integer")))'
+    );
     node.evaluate();
     // ...so evaluation re-settles the literal instead of re-running the
     // impure operand.

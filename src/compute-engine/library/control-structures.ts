@@ -1,4 +1,6 @@
+import { withProgramTypeNames } from '../engine-type-resolver.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
+import { lookupRecord } from '../scoped-registry.js';
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
@@ -51,6 +53,7 @@ import {
   nextProgramBatchId,
   withProgramInitializerOuters,
   noteProgramDeclarationPrevious,
+  recordProgramDeclaration,
   noteProgramSourceOrder,
 } from '../statement-position.js';
 import {
@@ -4890,10 +4893,19 @@ export function canonicalProgram(
   const batch = saved ?? nextProgramBatchId();
   ce._epsilBatchId = batch;
   try {
-    const result = canonicalSequence(
-      ops,
-      { ...options, scope: ce.context.lexicalScope },
-      true
+    // The program keeps a table of the type names it resolves, and the names
+    // it declares resolve to its own records
+    // (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.3).
+    const result = withProgramTypeNames(
+      ce,
+      batch,
+      declaredTypeNames(ops),
+      () =>
+        canonicalSequence(
+          ops,
+          { ...options, scope: ce.context.lexicalScope },
+          true
+        )
     );
     if (isFunction(result))
       for (const statement of result.ops) PROGRAM_BATCHES.set(statement, batch);
@@ -4901,6 +4913,25 @@ export function canonicalProgram(
   } finally {
     ce._epsilBatchId = saved;
   }
+}
+
+/** The type names that the statements `ops` of a program declare: the name
+ * of each `type` statement, and the name and the variants of each sum type. */
+function declaredTypeNames(ops: ReadonlyArray<Expression>): Set<string> {
+  const names = new Set<string>();
+  for (const statement of ops) {
+    const op = typedStatement(statement);
+    if (!isFunction(op)) continue;
+    if (op.operator !== 'DeclareType' && op.operator !== 'DeclareSumType')
+      continue;
+    const name = sym(op.op1);
+    if (name !== undefined) names.add(name);
+    if (op.operator === 'DeclareSumType')
+      for (const variant of op.ops.slice(1))
+        if (isFunction(variant, 'Tuple') && isString(variant.op1))
+          names.add(variant.op1.string);
+  }
+  return names;
 }
 
 const PROGRAM_INTERRUPTS = new WeakMap<
@@ -5283,17 +5314,10 @@ function canonicalSequence(
           })
         : canonicalStatement(ce, op);
     let statement: Expression;
-    const savedRoute = ce._epsilDeclarationRoute;
     try {
       if (program) {
         checkDeadline(ce._deadlineFrame);
-        ce._epsilDeclarationRoute = [
-          'DeclareType',
-          'DeclareSumType',
-          'DeclareProtocol',
-          'DeclareConformance',
-          'DefineFunction',
-        ].includes(typedStatement(op).operator);
+        recordProgramDeclaration(op, ce._epsilBatchId);
         const earlier =
           constantDeclarations.size === 0
             ? constantDeclarations
@@ -5334,8 +5358,6 @@ function canonicalSequence(
       statement = ce.error(
         error instanceof Error ? error.message : String(error)
       );
-    } finally {
-      ce._epsilDeclarationRoute = savedRoute;
     }
     return statement;
   };
@@ -6019,8 +6041,9 @@ export function declareHasValue(args: ReadonlyArray<Expression>): boolean {
  * The name of the local that the statement `op` of a block declares when it
  * is a function statement (`isFunctionDeclarationStatement()`), or
  * `undefined`. The definition of the constructor of a declared type, or of
- * a function of the same name as an alias type, is not a local: types are
- * engine-global, and the definition reaches the binding of the type.
+ * a function of the same name as an alias type, is not a local: the type and
+ * its constructor belong to the scope of the program, and the definition
+ * reaches the binding of the type.
  */
 function localFunctionName(
   ce: ComputeEngine,
@@ -6029,7 +6052,7 @@ function localFunctionName(
   if (!isFunction(op) || !isFunctionDeclarationStatement(ce, op))
     return undefined;
   const name = sym(op.ops[0])!;
-  return ce._typeRegistry[name]?.def === undefined ? name : undefined;
+  return lookupRecord(ce._typeRegistry, name, ce)?.def === undefined ? name : undefined;
 }
 
 /**
@@ -6418,7 +6441,7 @@ export function isFunctionDeclarationStatement(
   const name = sym(statement.ops[0]);
   if (name === undefined || UNBINDABLE_NAMES.has(name)) return false;
   if (!isFunction(statement.ops[1], 'Function')) return false;
-  const type = ce._typeRegistry[name];
+  const type = lookupRecord(ce._typeRegistry, name, ce);
   return type?.def === undefined || type.alias === true;
 }
 

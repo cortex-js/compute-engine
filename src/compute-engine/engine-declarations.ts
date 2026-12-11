@@ -27,11 +27,22 @@ import type {
 import {
   checkSameUnitRedefinition,
   isSameStatementReRegistration,
+  RedefinitionError,
 } from './declaration-origin.js';
 import {
+  declarationScope,
+  declarationTypeNames,
+} from './engine-type-resolver.js';
+import {
+  enterRecord,
+  lookupRecord,
+  recordKey,
+  recordOfScope,
+  recordsOfNameIn,
+} from './scoped-registry.js';
+import {
   conformanceWideningViolations,
-  refreshSumConformances,
-  resettleTypeConformances,
+  settleConformancesAfterFill,
 } from './engine-protocols.js';
 import {
   functionResult,
@@ -58,8 +69,6 @@ import {
   freeTypeVariables,
   hasFreeTypeVariables,
   isReservedTypeName,
-  satisfiesTypeBound,
-  substituteTypeVariables,
   TypeVariableError,
   isPolymorphicType,
   markValueVariables,
@@ -218,6 +227,7 @@ import {
   functionLiteralReturnType,
   isScalarType,
   mentionsQuantifiedVariable,
+  resolvedTypeOperand,
   restParameterIndex,
 } from './boxed-expression/function-literal.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -1147,12 +1157,10 @@ export function declareType(
     mint?: boolean;
     typeParams?: TypeParamsOption;
     description?: string;
-    /** The declaring statement's identity, when this registration comes from
-     * an Epsil `type` STATEMENT running inside a batch — the redefinition
-     * discipline's runtime stamp
-     * (`docs/TYPE-SYSTEM.md`). Absent on the box
-     * route and on the host `ce.declareType()` API, whose records stay
-     * unstamped and freely replaceable. */
+    /** The declaring statement's identity — the redefinition discipline's
+     * runtime stamp (`docs/TYPE-SYSTEM.md`): a `type` statement of the
+     * program that runs now, or the compilation unit of its own of a host
+     * `ce.declareType()` call. Absent on an internal registration. */
     origin?: DeclarationOrigin;
   } = {}
 ): void {
@@ -1172,7 +1180,7 @@ export function declareType(
   // P8, the no-dual-role rule, in the type-over-protocol direction: a protocol
   // name is not a type name, so a type may not claim one either. (The
   // protocol-over-type direction is enforced in `declareProtocolImpl()`.)
-  if (ce._protocolRegistry[name] !== undefined)
+  if (lookupRecord(ce._protocolRegistry, name, ce) !== undefined)
     throw Error(
       `The type name \`${name}\` is already a protocol; protocols and types share no names`
     );
@@ -1216,11 +1224,27 @@ export function declareType(
   // field) must stay a nominal type defined as exactly `value` with no
   // minted constructor: the subtype rule (`<: value`) and the disjointness
   // rule that protect its values from the number rules read that definition
-  // (`valueKindDeclaration()`, `common/type/subtype.ts`). A replacement that
-  // turns it into an alias, gives it parameters, mints a constructor for it,
-  // or (checked after the body is parsed, below) defines it as anything but
-  // `value` is refused here, before any namespace is touched.
-  const kindRecord = ce._typeRegistry[name];
+  // (`valueKindDeclaration()`, `common/type/subtype.ts`). A second
+  // declaration that would turn it into an alias, give it parameters or mint
+  // a constructor for it is refused here with the kind's own message, before
+  // any namespace is touched; any other is refused by R2 below.
+  // RULE R2 — a name is declared once per scope
+  // (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 2). The
+  // declaration belongs to `owner`, the scope that declares now; `existing`
+  // is the record of the name that `owner` itself declared, if any. A record
+  // of an outer scope is not a conflict: the new record shadows it for
+  // `owner` and its descendants. A record of the library (the root scope) is
+  // the one exception: a library type is never shadowed, as before scopes.
+  const owner = declarationScope(ce);
+  const registry = ce._typeRegistry;
+  const head = registry[name];
+  const libraryScope = ce._evalContextStack[0]?.lexicalScope;
+  let existing = recordOfScope(head, owner);
+  if (existing === undefined && libraryScope !== undefined) {
+    const library = recordOfScope(head, libraryScope);
+    if (library !== undefined) existing = library;
+  }
+  const kindRecord = existing;
   const replacesKindType =
     kindRecord !== undefined && isRegisteredKindTypeRecord(ce, kindRecord);
   if (replacesKindType && (alias === true || mint || params !== undefined))
@@ -1228,44 +1252,24 @@ export function declareType(
       `The type \`${name}\` is the type of a value kind: it can only be declared again as a nominal type defined as exactly \`value\`, without type parameters and with \`{ mint: false }\``
     );
 
-  // Is the type already defined? Types live in the ENGINE-LEVEL registry —
-  // one namespace per engine, not lexically scoped
-  // (`docs/TYPE-SYSTEM.md`).
-  //
-  // The VALUE half splits across two scopes:
-  //
-  // - The D5 collision PRE-CHECK consults the GLOBAL scope: that is where the
-  //   binding an engine-wide name claim actually collides with lives. The
-  //   Epsil static pre-pass canonicalizes top-level statements inside a
-  //   pushed frame, and checking THAT frame's (empty) bindings would miss a
-  //   genuine collision during the canonical pass while the registry half
-  //   went through — breaking D5's all-or-nothing contract across the two
-  //   passes. (Bootstrap declarations run before the global frame exists and
-  //   fall back to the current, system, scope.)
-  //
-  // - The MINT targets the GLOBAL scope too — the constructor's lifetime is
-  //   the type's (§3.2): a host `declareType()` under a `pushScope()` must
-  //   not leave a permanently-registered type stranded without its
-  //   constructor when the scope pops. The ONE exception is the static
-  //   pre-pass surrogate frame (depth-guarded, unforgeable): there the mint
-  //   goes to the transient frame — visible to the rest of the pre-pass,
-  //   discarded with it (the registry half is rolled back by the pre-pass's
-  //   registry transaction, so the two halves stay in sync).
+  // The VALUE half: the D5 collision check and the mint go to `owner`, the
+  // scope of the record (`docs/TYPE-SYSTEM.md`, "Declarations and their
+  // scope"): the constructor lives as long as the record is visible, and a
+  // declaration of an inner scope mints a constructor that shadows the outer
+  // one. (Bootstrap declarations run with no `owner` and fall back to the
+  // current, system, scope.) The ONE exception is the static pre-pass
+  // surrogate frame (depth-guarded, unforgeable): there the mint goes to the
+  // transient frame — visible to the rest of the pre-pass, discarded with it
+  // (the registry half is rolled back by the pre-pass's registry
+  // transaction, so the two halves stay in sync).
   const surrogate =
     ce._staticTypeCheckDepth > 0 && ce.context.name === 'epsil:static-check';
-  const checkScope =
-    ce._evalContextStack[1]?.lexicalScope ?? ce.context.lexicalScope;
+  const checkScope = (owner as Scope | undefined) ?? ce.context.lexicalScope;
   const scope = surrogate ? ce.context.lexicalScope : checkScope;
-  const registry = ce._typeRegistry;
-  const existing = registry[name];
 
   // REDEFINITION DISCIPLINE — a second `type` statement declaring this name in
-  // the SAME compilation unit is refused, while the same statement re-run in a
-  // LATER unit still replaces (the notebook pattern). Checked HERE, before any
-  // namespace is touched: the replacement path below re-opens the existing
-  // record IN PLACE, so a rejected duplicate that had started writing would
-  // damage the first declaration and every type holding its record. See
-  // `docs/TYPE-SYSTEM.md`.
+  // the SAME compilation unit is refused with the discipline's own message.
+  // Checked HERE, before any namespace is touched. See `docs/TYPE-SYSTEM.md`.
   if (existing !== undefined)
     checkSameUnitRedefinition('type', name, existing._declOrigin, origin);
 
@@ -1276,13 +1280,12 @@ export function declareType(
   // between — so when the record already carries THIS statement's own stamp
   // and a completed definition, re-registering would rebuild, from the same
   // source text against an unchanged registry, exactly the state the record
-  // already holds. It used to take the full replace path anyway, including
-  // the `resettleTypeConformances` sweep over every conformance edge (~1.2 ms
-  // per `type` statement, ×(N+1) for a sum) with zero redefinition anywhere.
-  // The `def` guard keeps an unfulfilled forward-reference promise (stamped
-  // or not, it has no `def`) on the fulfilment path below; an unstamped
-  // registration (the box route, a host `ce.declareType()`) never matches, so
-  // those routes keep their replace semantics.
+  // already holds; without this check the second pass would be refused as a
+  // redeclaration (R2). The `def` guard keeps an unfulfilled
+  // forward-reference promise (stamped or not, it has no `def`) on the
+  // fulfilment path below; a host
+  // `ce.declareType()` has a batch of its own and an unstamped registration
+  // never matches, so neither is skipped.
   if (
     existing !== undefined &&
     existing.def !== undefined &&
@@ -1323,42 +1326,34 @@ export function declareType(
   }
 
   if (existing && !fulfillsForwardRef) {
-    // A record this scope created from a `DeclareType` statement (marked
-    // `_declaredByStatement`, mirroring the `Declare` operator handler) is
-    // ours to replace: the same program may be canonicalized then evaluated,
-    // or re-run in a notebook with an edited definition. Any other conflict
-    // (a host `ce.declareType()`, a builtin) still throws.
+    // R2: a completed record of this scope is never replaced. A `type`
+    // statement over a record that a statement declared (a later program in
+    // the same scope) gets the discipline's own code; every other case (a
+    // host `ce.declareType()`, a record the host or the library declared)
+    // throws as before.
     if (
-      !fromStatement ||
-      (existing as { _declaredByStatement?: boolean })._declaredByStatement !==
+      fromStatement &&
+      origin !== undefined &&
+      (existing as { _declaredByStatement?: boolean })._declaredByStatement ===
         true
     )
-      throw Error(`The type \`${name}\` is already defined`);
+      throw new RedefinitionError(
+        'type-redefinition',
+        name,
+        `The type \`${name}\` is already declared in this scope. A name is declared once per scope; to declare it again, run the declaration in a scope of its own.`
+      );
+    throw Error(`The type \`${name}\` is already defined`);
   }
 
-  // A statement replacement UPDATES THE RECORD IN PLACE, for the same reason a
-  // forward-reference fulfilment does: every type that mentions the name — and
-  // every applied reference `box<integer>` already built — captured THIS
-  // object, and an applied reference additionally holds it through a hard
-  // `decl` back-pointer (`common/type/reference.ts`). Swapping in a fresh
-  // record left those captures answering from the OLD definition: a node
-  // parsed before the redeclaration and one parsed after gave different
-  // subtyping verdicts for the same pair of types, and a mutually recursive
-  // set needed a THIRD notebook run to converge. The definition is the
-  // record's, so replacing the definition means writing the record.
-  const replacesInPlace = existing !== undefined && !fulfillsForwardRef;
-
   // D5, atomicity: the value half is checked BEFORE anything is mutated, so a
-  // collision leaves neither namespace touched — not the existing type record,
-  // not the recursion placeholder below. An outer-scope binding is shadowed,
+  // collision leaves neither namespace touched — not a forward-reference
+  // record, not the recursion placeholder below. An outer-scope binding is shadowed,
   // not conflicted; an inferred (valueless, auto-declared) binding upgrades; a
   // constructor we minted earlier is ours to replace.
   // A GENERIC ALIAS mints nothing (`deriveConstructorSignature` declines a
   // parameterized body, D4b), so it makes no claim on the value namespace and
   // must not be pre-checked against one: `function Duo(x) {…}` followed by
-  // `type alias Duo<T> = tuple<T, T>` is legal. (A plain→generic replacement
-  // still drops the constructor the plain form minted — `mintTypeConstructor`
-  // calls `removeMintedTypeConstructor` before deriving.)
+  // `type alias Duo<T> = tuple<T, T>` is legal.
   // A parameterized NOMINAL type is the opposite: it mints a `where`-quantified
   // constructor (design §5), so it does claim the value name. `alias` is not
   // yet defaulted here, so `!== true` reads "nominal".
@@ -1367,73 +1362,45 @@ export function declareType(
 
   alias ??= false; // Nominal by default
 
-  // The state a failing replacement must put back. Unlike a forward-reference
-  // fulfilment — whose rollback CLEARS the record back to an unfulfilled
-  // promise — a replacement rolls back onto a type that was already working,
-  // so every field it overwrites is snapshotted first. (`_declaredByStatement`
-  // is in the snapshot even though the guard above proved it `true`: the
-  // restore then states the whole prior record rather than re-deriving it.)
-  const prior = replacesInPlace
-    ? {
-        def: existing!.def,
-        alias: existing!.alias,
-        typeParams: existing!.typeParams,
-        varianceState: existing!._varianceState,
-        varianceBlockedOn: existing!._varianceBlockedOn,
-        declaredByStatement: (existing as { _declaredByStatement?: boolean })
-          ._declaredByStatement,
-      }
-    : undefined;
-
   // First, add a placeholder record to allow recursive types. Fulfilling a
-  // forward reference — or replacing a statement-declared type — REUSES the
-  // record already in the scope (same object, now carrying this declaration's
-  // `alias`), so the types that captured it resolve through to the definition
-  // set below. Re-opening it as a placeholder (no `def`, no verified variance)
-  // is what makes the body parse below behave exactly as it does for a first
-  // declaration: a generic type that applies itself is detected as
-  // `generic-alias-self-reference`, and the recursive occurrence in the new
-  // body binds to this record rather than to the old definition.
-  if (fulfillsForwardRef || replacesInPlace) {
+  // forward reference REUSES the record already in the scope (same object, now
+  // carrying this declaration's `alias`), so the types that captured it
+  // resolve through to the definition set below (C1). Re-opening it as a
+  // placeholder (no `def`, no verified variance) is what makes the body parse
+  // below behave exactly as it does for a first declaration: a generic type
+  // that applies itself is detected as `generic-alias-self-reference`.
+  //
+  // A first declaration in `owner` is a NEW record (R2): when another scope
+  // declared the name, the new record goes in front of it in the table, with
+  // a key of its own (`Point#2`).
+  let record: TypeReference;
+  if (fulfillsForwardRef) {
+    record = existing!;
     existing!.alias = alias;
     existing!.def = undefined;
     delete existing!.typeParams;
     delete existing!._varianceState;
     delete existing!._varianceBlockedOn;
-  } else registry[name] = { kind: 'reference', name, alias, def: undefined };
+  } else {
+    record = { kind: 'reference', name, alias, def: undefined };
+    enterRecord(
+      registry,
+      record,
+      owner,
+      origin?.batch,
+      declarationTypeNames(ce),
+      ce._staticTypeCheckDepth > 0
+    );
+  }
   // The clause goes on the placeholder, BEFORE the body parses: a generic
   // alias that applies itself is then detected unambiguously (the record has
   // `typeParams` and no `def` yet) as `generic-alias-self-reference`.
-  if (params !== undefined) registry[name].typeParams = params;
+  if (params !== undefined) record.typeParams = params;
   if (fromStatement)
-    (
-      registry[name] as { _declaredByStatement?: boolean }
-    )._declaredByStatement = true;
+    (record as { _declaredByStatement?: boolean })._declaredByStatement = true;
 
   /** Undo the placeholder: a declaration that failed declares nothing. */
   const rollbackTypeHalf = (): void => {
-    if (prior !== undefined) {
-      // A replacement restores the record's PREVIOUS definition, field by
-      // field. Clearing it (the forward-reference behaviour below) would leave
-      // a type that worked a moment ago undefined — and, since the record is
-      // shared, would break every type that mentions it too.
-      existing!.alias = prior.alias;
-      existing!.def = prior.def;
-      if (prior.typeParams === undefined) delete existing!.typeParams;
-      else existing!.typeParams = prior.typeParams;
-      if (prior.varianceState === undefined) delete existing!._varianceState;
-      else existing!._varianceState = prior.varianceState;
-      if (prior.varianceBlockedOn === undefined)
-        delete existing!._varianceBlockedOn;
-      else existing!._varianceBlockedOn = prior.varianceBlockedOn;
-      if (prior.declaredByStatement === undefined)
-        delete (existing as { _declaredByStatement?: boolean })
-          ._declaredByStatement;
-      else
-        (existing as { _declaredByStatement?: boolean })._declaredByStatement =
-          prior.declaredByStatement;
-      return;
-    }
     if (fulfillsForwardRef) {
       // The record is the forward reference's own; restoring it means putting
       // it back to the unfulfilled state, not removing it — the types holding
@@ -1456,9 +1423,9 @@ export function declareType(
       return;
     }
     // A first declaration: the placeholder is this handler's own, so undoing it
-    // is removing it. (Every case with an `existing` record is handled above —
-    // both reuse it in place.)
-    delete registry[name];
+    // is removing it, and putting back the record it was in front of.
+    if (head === undefined) delete registry[name];
+    else registry[name] = head;
   };
 
   // Parse the type (which may reference itself). If it is malformed, leave
@@ -1505,15 +1472,6 @@ export function declareType(
     throw e;
   }
 
-  // The definition of a registered kind type must stay exactly `value` (see
-  // the check of the options above).
-  if (replacesKindType && def !== 'value') {
-    rollbackTypeHalf();
-    throw Error(
-      `The type \`${name}\` is the type of a value kind: it can only be defined as exactly \`value\`, not as \`${typeToString(def)}\``
-    );
-  }
-
   // A body that is NOTHING BUT an application of the type being declared
   // (`type r<T> = r<T>`) defines nothing at all: erasure resolves the reference
   // to itself forever, and two such applications relate by a variance no body
@@ -1527,7 +1485,7 @@ export function declareType(
     typeof def === 'object' &&
     def.kind === 'reference' &&
     def.args !== undefined &&
-    declarationOf(def) === registry[name]
+    declarationOf(def) === record
   ) {
     rollbackTypeHalf();
     throw new TypeVariableError(
@@ -1545,7 +1503,7 @@ export function declareType(
   // occurrence inside a constructor (`type alias tree = list<tree> | integer`,
   // or `list<!t>`) stays legal: the value inside is smaller than the value
   // that holds it, so the definition decides each value from smaller ones.
-  if (alias === true && reachesItselfNegated(registry[name], def)) {
+  if (alias === true && reachesItselfNegated(record, def)) {
     rollbackTypeHalf();
     throw new TypeVariableError(
       'alias-without-fixed-point',
@@ -1593,7 +1551,6 @@ export function declareType(
       rollbackTypeHalf();
       throw new TypeVariableError(verdict.code, verdict.message);
     }
-    const record = registry[name];
     if (verdict.status === 'deferred') {
       record._varianceState = 'deferred';
       record._varianceBlockedOn = verdict.blockedOn;
@@ -1619,29 +1576,14 @@ export function declareType(
 
   // Adjust the definition (the type references in the type will point to
   // the placeholder record)
-  registry[name].def = def;
+  record.def = def;
 
   // Hook B: this declaration may have fulfilled the forward reference a
   // provisionally-accepted one was waiting on. Verify every group that has
   // become complete, to a fixpoint.
-  //
-  // A REPLACEMENT additionally re-verifies the types that already mention this
-  // record. They follow the new definition (the record is theirs too), so a
-  // redeclaration that changes this type's variance can invalidate a
-  // dependent's own declared variance — and that dependent, not this
-  // declaration, is where the contradiction lives. Such a verdict fails THIS
-  // statement, which rolls back, leaving the dependent as it was.
   let settled: TypeReference[];
   try {
-    // Value-level dependents are gathered from the CURRENT frame's chain
-    // (which contains `scope`), so a transient frame's own declarations are
-    // covered too.
-    settled = settleVarianceGroup(
-      ce,
-      ce.context.lexicalScope,
-      name,
-      replacesInPlace ? existing : undefined
-    );
+    settled = settleVarianceGroup(ce, name);
   } catch (e) {
     rollbackTypeHalf();
     throw e;
@@ -1662,10 +1604,10 @@ export function declareType(
       // `declareType()` under a pushed scope) so the constructor lands next
       // to the binding the D5 check consulted.
       if (scope === ce.context.lexicalScope)
-        mintTypeConstructor(ce, scope, name, registry[name], def);
+        mintTypeConstructor(ce, scope, name, record, def);
       else
         ce._inScope(scope, () =>
-          mintTypeConstructor(ce, scope, name, registry[name], def)
+          mintTypeConstructor(ce, scope, name, record, def)
         );
     } catch (e) {
       rollbackTypeHalf();
@@ -1676,10 +1618,9 @@ export function declareType(
     }
 
     // A declaration that minted NO constructor (a record body, a generic
-    // alias — or a REPLACEMENT to one, which removed the previous local
-    // constructor) may still have a minted constructor for the name visible
-    // in an OUTER scope: under the pre-pass surrogate, the previous run's
-    // constructor lives in the global scope while this replacement operates
+    // alias) may still have a minted constructor for the name visible in an
+    // OUTER scope: under the pre-pass surrogate, the previous run's
+    // constructor lives in the global scope while this declaration operates
     // on the transient frame. Left visible, the rest of the pre-pass would
     // canonicalize calls against a constructor that real evaluation removes
     // (a spurious arity diagnostic, or a silently-validated call). Mask it
@@ -1703,52 +1644,36 @@ export function declareType(
 
   // The redefinition stamp goes on LAST, once every failure path above is
   // behind us — so a declaration that rolled back leaves the record's previous
-  // origin exactly as it was. A registration that carries NO origin (the box
-  // route, a host `ce.declareType()`, a bootstrap declaration) CLEARS any
-  // stamp instead of keeping a stale one: an unstamped record is one no
-  // statement of the current unit owns, which is what makes it replaceable
-  // (the route/origin matrix's box-route rows). Mirrors how the P47 batch
-  // stamp rides with the implementation it describes in
+  // origin exactly as it was. A registration that carries NO origin (an
+  // internal one) CLEARS any stamp instead of keeping a stale one: an
+  // unstamped record is one no statement of the current unit owns. Mirrors
+  // how the P47 batch stamp rides with the implementation it describes in
   // `declareConformance()`.
-  if (origin === undefined) delete registry[name]._declOrigin;
-  else registry[name]._declOrigin = origin;
-  registry[name]._minted = mint;
-  if (description === undefined) delete registry[name]._description;
-  else registry[name]._description = description;
+  if (origin === undefined) delete record._declOrigin;
+  else record._declOrigin = origin;
+  record._minted = mint;
+  if (description === undefined) delete record._description;
+  else record._description = description;
 
-  // A5 — replacing a type record is a context change: bump the generation so
-  // the caches keyed on it (and every expression boxed AFTER this point) see
-  // the new definition. Expressions already boxed keep the type they computed,
-  // exactly as a value redeclaration leaves them.
-  // A variance flip from provisional (`inout`-conservative) to verified is the
-  // same kind of change — it widens the answers subtyping gives. In practice it
-  // only ever happens on a declaration that fulfils a forward reference, so
-  // `existing` is already truthy; the second disjunct is there so a future
-  // unblocking route cannot silently skip the bump.
+  // A5 — filling a forward-reference record is a context change: the types
+  // that captured the record now resolve to a definition, so bump the
+  // generation so the caches keyed on it (and every expression boxed AFTER
+  // this point) see it. A variance flip from provisional
+  // (`inout`-conservative) to verified is the same kind of change — it widens
+  // the answers subtyping gives. In practice it only ever happens on a
+  // declaration that fulfils a forward reference, so `existing` is already
+  // truthy; the second disjunct is there so a future unblocking route cannot
+  // silently skip the bump.
   if (existing || settled.length > 0) {
-    // State event: a type redefinition (G+M+E today) — `config`-class for
-    // the parity dispatch, like the type-statement rollback in `index.ts`.
-    // Both rows are recorded in the design's §2 table (2b addenda).
+    // State event: `config`-class for the parity dispatch, like the
+    // type-statement rollback in `index.ts` — a global-semantics event on all
+    // three axes ('operator/type redefinition' in `_worldVersion`'s contract).
+    // A FRESH declaration deliberately bumps none of these beyond what
+    // `ce.declare()` did for the constructor half.
     ce._noteStateEvent({ kind: 'config' });
-    // A type REDEFINITION (statement replace, forward-ref fulfillment,
-    // variance settle) changes the answers subtyping gives — a
-    // global-semantics event on all three axes ('operator/type redefinition'
-    // in `_worldVersion`'s contract). A FRESH declaration deliberately bumps
-    // none of these beyond what `ce.declare()` did for the constructor half.
-
-    // …and the CONFORMANCE half of the same change. A protocol's property
-    // requirement can be satisfied by a stored field of a conforming object
-    // type, and that verdict was taken against the layout this declaration has
-    // just replaced: an accessor synthesized for a field the new layout dropped
-    // would keep answering, and a field it adds would get none. Re-running
-    // conformance here is the type-side mirror of what a protocol REPLACEMENT
-    // already does for its own edges (`declareProtocolImpl`), and is what makes
-    // `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B's "replacement re-runs
-    // conformance checking against that fixed layout" true of both halves.
-    // Idempotent: this runs on the static pre-pass AND the evaluation pass of
-    // the same `type` statement, and emits its own events only when a verdict
-    // actually moved.
-    resettleTypeConformances(ce);
+    // A conformance may name the record before this declaration filled it,
+    // and was settled against a record with no layout: settle it again.
+    if (fulfillsForwardRef) settleConformancesAfterFill(ce);
   }
 }
 
@@ -1851,6 +1776,12 @@ export function declareSumType(
     );
 
   const registry = ce._typeRegistry;
+  // The scope that declares now (rule R2): the records this statement meets
+  // are the records of its names that `owner` itself declared; a record of
+  // an outer scope is shadowed, not replaced.
+  const owner = declarationScope(ce);
+  const own = (n: string): TypeReference | undefined =>
+    recordOfScope(registry[n], owner);
 
   // REDEFINITION DISCIPLINE — the whole name set this statement claims (the
   // sum's own name first, then the variants) is checked against the unit's
@@ -1866,7 +1797,7 @@ export function declareSumType(
       checkSameUnitRedefinition(
         'type',
         claimed,
-        registry[claimed]?._declOrigin,
+        own(claimed)?._declOrigin,
         origin
       );
 
@@ -1879,9 +1810,8 @@ export function declareSumType(
   // this one origin, and a failure anywhere rolls the whole statement back
   // atomically — so a stamped, completed, variant-carrying sum record cannot
   // coexist with a half-declared variant set. Without this, the evaluate pass
-  // re-ran N+1 `declareType` replacements, each with its
-  // `resettleTypeConformances` sweep.
-  const sumRecord = registry[name];
+  // would be refused as a redeclaration of the N+1 names (R2).
+  const sumRecord = own(name);
   if (
     sumRecord !== undefined &&
     sumRecord.def !== undefined &&
@@ -1889,6 +1819,13 @@ export function declareSumType(
     isSameStatementReRegistration(sumRecord._declOrigin, origin)
   )
     return;
+
+  // The key of the record of the sum that `owner` declared, if any: a
+  // variant holds the key of its sum (`_sumOf`), so a sum of the same name
+  // that another scope declared is another sum.
+  const ownSumRecord = own(name);
+  const ownSumKey =
+    ownSumRecord === undefined ? undefined : recordKey(ownSumRecord);
 
   const globalScope = ce._evalContextStack[1]?.lexicalScope;
   // Builtins live in the SYSTEM scope — the parent of the global one.
@@ -1915,19 +1852,17 @@ export function declareSumType(
       );
     seen.add(v.name);
 
-    // Two exemptions, both narrower than `declareType`'s. An unfulfilled
-    // forward reference (no `def`) is a promise to declare, not a conflict;
-    // and a record THIS SAME SUM declared is ours to replace, which is what
-    // makes re-running the statement idempotent. `declareType`'s broader
-    // "any statement-declared record is replaceable" rule is deliberately NOT
-    // inherited: a variant silently taking over an unrelated `type foo = …`
-    // from earlier in the same program is exactly the kind of quiet capture
-    // A5 exists to refuse.
-    const existing = registry[v.name];
+    // Two exemptions. An unfulfilled forward reference (no `def`) is a
+    // promise to declare, not a conflict; and a record THIS SAME SUM declared
+    // is left to `declareType`, whose R2 check reports the second declaration
+    // of the sum as `type-redefinition` rather than as a collision. A variant
+    // taking over an unrelated `type foo = …` from earlier in the same program
+    // is exactly the kind of quiet capture A5 exists to refuse.
+    const existing = own(v.name);
     if (
       existing !== undefined &&
       existing.def !== undefined &&
-      existing._sumOf !== name
+      (existing._sumOf === undefined || existing._sumOf !== ownSumKey)
     )
       throw Error(
         `The variant \`${v.name}\` of the sum type \`${name}\` already names a type`
@@ -1939,7 +1874,11 @@ export function declareSumType(
     // `Add` variant's constructor is. (`ce.declareType()` accepts
     // `type integer = …` today; the sugar refuses it rather than inherit the
     // trap.)
-    if (existing === undefined && namesAGrammarType(ce, v.name))
+    if (
+      existing === undefined &&
+      lookupRecord(registry, v.name, ce) === undefined &&
+      namesAGrammarType(ce, v.name)
+    )
       throw Error(
         `The variant \`${v.name}\` of the sum type \`${name}\` is the name of a built-in type`
       );
@@ -1950,27 +1889,24 @@ export function declareSumType(
       );
   }
 
-  // The variant list this declaration REPLACES, read before anything is
-  // touched (the declarations below overwrite it).
-  const priorVariants = registry[name]?._sumVariants;
-
-  // Atomicity. The registry snapshot restores every record FIELD (records are
-  // replaced in place, so captures hold the object); the binding snapshot
-  // covers the constructors `declareType` mints for the names this call
-  // claims. `declareType` rolls its OWN failed declaration back — this covers
-  // the ones that already succeeded when a later arm fails.
+  // Atomicity. The registry snapshot restores every record FIELD (a
+  // forward-reference record is filled in place, so captures hold the
+  // object); the binding snapshot covers the constructors `declareType` mints
+  // for the names this call claims. `declareType` rolls its OWN failed
+  // declaration back — this covers the ones that already succeeded when a
+  // later arm fails.
   const rollbackTypes = ce._typeRegistryRollbackPoint();
-  // The PROTOCOL registry needs the same snapshot: each `declareType` below
-  // re-settles the conformance edges of a REPLACED name against its new layout
-  // (see the call to `resettleTypeConformances`), so a later arm that throws
-  // must undo the pending flags and synthesized accessors the earlier arms left
-  // behind, not only their type records.
+  // The PROTOCOL registry needs the same snapshot: a `declareType` below that
+  // fills a forward reference settles the conformance edges again
+  // (`settleConformancesAfterFill`), so a later arm that throws must undo the
+  // pending flags and synthesized accessors the earlier arms left behind, not
+  // only their type records.
   const rollbackProtocols = ce._protocolRegistryRollbackPoint();
   const surrogate =
     ce._staticTypeCheckDepth > 0 && ce.context.name === 'epsil:static-check';
   const mintScope = surrogate
     ? ce.context.lexicalScope
-    : (globalScope ?? ce.context.lexicalScope);
+    : ((owner as Scope | undefined) ?? ce.context.lexicalScope);
   const priorBindings = [name, ...variants.map((v) => v.name)].map(
     (n) => [n, mintScope.bindings.get(n)] as const
   );
@@ -2031,7 +1967,7 @@ export function declareSumType(
         origin,
       });
       if (subset !== undefined) subsets.set(v.name, subset);
-      registry[v.name]._sumOf = name;
+      own(v.name)!._sumOf = recordKey(promise);
     }
 
     // The fulfilment: `type alias NAME = v₁ | v₂<T> | …`, each variant applied
@@ -2051,112 +1987,14 @@ export function declareSumType(
       origin,
     });
 
-    // A RE-declaration that drops a variant leaves that variant's record
-    // behind — it is still a perfectly good nominal type, only its membership
-    // ended. Its `_sumOf` back-pointer must go with the membership: left
-    // dangling, the compile tier would keep reading it and compile the orphan's
-    // constructor under the policy the NEW variant set implies (§B1), which
-    // flips its representation without flipping the values already built.
-    // Cleared here, inside the try, so the atomic rollback restores it.
-    if (priorVariants !== undefined)
-      for (const p of priorVariants)
-        if (!seen.has(p.name) && registry[p.name]?._sumOf === name)
-          delete registry[p.name]._sumOf;
-
-    registry[name]._sumVariants = variants.map((v) => ({
+    own(name)!._sumVariants = variants.map((v) => ({
       name: v.name,
       typeParams: (subsets.get(v.name) ?? []).map((p) => p.name),
     }));
-
-    // A conformance declared for the SUM as a whole (`type shape is Area { … }`)
-    // is one edge per variant, so a re-declaration that ADDS a variant must
-    // give the new variant its edge too — the batch re-run of ruling P47 for
-    // the sum spelling (user ruling of 2026-09-22). Inside the `try`, and
-    // after the variant list is written, so a failure rolls the whole
-    // statement back and so the re-run reads the list this declaration
-    // settled.
-    refreshSumConformances(
-      ce,
-      name,
-      variants.map((v) => v.name)
-    );
   } catch (e) {
     rollback();
     throw e;
   }
-}
-
-/**
- * Every mention of the declaration record `target` in `body` — `undefined` when
- * it is not mentioned at all. A BARE reference is an application at arity ZERO,
- * exactly as it is for a forward reference (`forwardArities`): it is what makes
- * a plain → generic re-declaration a mismatch (N7).
- *
- * STRUCTURAL walk: an applied reference is compared by the identity of its
- * declaration record (`declarationOf`, the `decl` back-pointer) and descended
- * into through its ARGUMENTS only — never through `def`. That is both the
- * cycle guard a recursive nominal needs (`type tree<T> = tuple<T,
- * list<tree<T>>>` closes its loop through `def`) and the right question:
- * mentioning a type is a property of the body as written, not of what the
- * mentioned type expands to. The visited set covers shared sub-structure.
- */
-function mentionsOf(
-  body: Type,
-  target: TypeReference
-): TypeReference[] | undefined {
-  const seen = new Set<object>();
-  let mentions: TypeReference[] | undefined;
-  const visit = (t: Type | undefined): void => {
-    if (t === undefined || typeof t !== 'object') return;
-    if (seen.has(t)) return;
-    seen.add(t);
-    switch (t.kind) {
-      case 'reference':
-        if (declarationOf(t) === target) (mentions ??= []).push(t);
-        (t.args ?? []).forEach(visit);
-        return;
-      case 'signature':
-        (t.args ?? []).forEach((a) => visit(a.type));
-        (t.optArgs ?? []).forEach((a) => visit(a.type));
-        if (t.variadicArg !== undefined) visit(t.variadicArg.type);
-        visit(t.result);
-        return;
-      case 'union':
-      case 'intersection':
-        t.types.forEach(visit);
-        return;
-      case 'negation':
-        visit(t.type);
-        return;
-      case 'list':
-      case 'set':
-      case 'collection':
-      case 'indexed_collection':
-      case 'broadcastable':
-        visit(t.elements);
-        return;
-      case 'dictionary':
-        visit(t.values);
-        return;
-      case 'tuple':
-        t.elements.forEach((el) => visit(el.type));
-        return;
-      // An `object{…}` layout is legal exactly where this walk runs — as the
-      // body of a named type declaration — so its field types are a prime
-      // place for a mention to hide. Without this arm `type Person =
-      // object{b: Box<integer>}` reports zero mentions of `Box`, and a later
-      // change to `Box`'s arity or parameter bounds skips the re-check that
-      // would have caught `Person`'s now-invalid application.
-      case 'object':
-      case 'record':
-        Object.values(t.elements).forEach(visit);
-        return;
-      default:
-        return;
-    }
-  };
-  visit(body);
-  return mentions;
 }
 
 /**
@@ -2175,23 +2013,10 @@ function mentionsOf(
  * message is ATTRIBUTED to the original declaration and names the trigger. Any
  * record this pass already flipped is put back, so the throw leaves the scope
  * exactly as it found it.
- *
- * `replaced` is the record a statement re-declaration has just UPDATED IN
- * PLACE. Its dependents keep pointing at it, so they now read the new
- * declaration — its clause and its variance both — and every one that mentions
- * it is checked against it again: the ARITY of each mention against the new
- * type-parameter count, each argument against the new BOUNDS, and (for an
- * already-verified parameterized nominal) its own declared variance against the
- * new body. Dependents are both TYPE-level (the scope chain's type records) and
- * VALUE-level (its declared symbol types and operator signatures). That pass
- * changes no state: a dependent either still checks out (nothing to record) or
- * fails, which throws and so fails the redeclaration.
  */
 function settleVarianceGroup(
   ce: IComputeEngine,
-  scope: Scope,
-  justDeclared: string,
-  replaced?: TypeReference
+  justDeclared: string
 ): TypeReference[] {
   const flipped: TypeReference[] = [];
   const wasBlockedOn = new Map<TypeReference, string[] | undefined>();
@@ -2202,160 +2027,15 @@ function settleVarianceGroup(
     }
   };
 
-  // The dependent re-verification runs FIRST, before anything is flipped, so a
-  // violation needs no undo. Deferred dependents are left to the variance
-  // fixpoint below — they are re-verified there anyway, and only there can they
-  // settle.
-  if (replaced !== undefined) {
-    const params = replaced.typeParams;
-    const declaredArity = params?.length ?? 0;
-
-    /**
-     * Re-check every mention of the replaced record in `body` against the NEW
-     * declaration. `subject` names the dependent in the diagnostic ("the
-     * definition of \"holder\"", "the signature of \"f\""), `ownParams` is the
-     * dependent's own generic clause, used to read an OPEN argument as its
-     * declared bound exactly as A7's admission rule does at build time.
-     */
-    const recheckMentions = (
-      body: Type,
-      subject: string,
-      ownParams: readonly TypeParameter[] | undefined
-    ): void => {
-      const mentions = mentionsOf(body, replaced);
-      if (mentions === undefined) return;
-
-      // ARITY first: a dependent that applies the replaced type at the old
-      // arity holds an application that matches nothing, whatever anything
-      // else says. Checked for EVERY dependent, alias or nominal, type-level or
-      // value-level — arity is a property of the application, not of the
-      // subtyping contract. Covers all three directions a clause edit can take:
-      // a changed parameter count, generic → plain (`declaredArity` 0 against
-      // applied uses) and plain → generic (a bare mention is arity 0, N7).
-      for (const mention of mentions) {
-        const arity = mention.args?.length ?? 0;
-        if (arity !== declaredArity)
-          throw new TypeVariableError(
-            'generic-alias-arity',
-            `${subject} applies \`${replaced.name}\` to ${arity} type argument${
-              arity === 1 ? '' : 's'
-            }, but \`${replaced.name}\` is now declared with ${declaredArity} type parameter${
-              declaredArity === 1 ? '' : 's'
-            } (surfaced when \`${justDeclared}\` was declared)`
-          );
-      }
-
-      // BOUNDS: the arities now agree, so each argument is re-admitted against
-      // the parameter it fills. A redeclaration that ADDS a bound
-      // (`box<T>` → `box<T: integer>`) leaves every existing `box<string>`
-      // behind it otherwise.
-      if (params === undefined) return;
-      for (const mention of mentions) {
-        for (let i = 0; i < params.length; i++) {
-          const bound = params[i].bound;
-          if (bound === undefined) continue;
-          const arg = mention.args![i];
-          const free = freeTypeVariables(arg);
-          let subjectArg = arg;
-          if (free.size > 0) {
-            const bindings: Record<string, Type> = Object.create(null);
-            for (const v of free)
-              bindings[v] =
-                ownParams?.find((p) => p.name === v)?.bound ?? 'any';
-            subjectArg = substituteTypeVariables(arg, bindings);
-          }
-          if (satisfiesTypeBound(subjectArg, bound)) continue;
-          throw new TypeVariableError(
-            'generic-alias-bound',
-            `${subject} applies \`${replaced.name}\` to the type argument \`${typeToString(
-              arg
-            )}\`, which does not satisfy the bound \`${typeToString(bound)}\` of the parameter \`${
-              params[i].name
-            }\` of \`${replaced.name}\` (surfaced when \`${justDeclared}\` was declared)`
-          );
-        }
-      }
-    };
-
-    // TYPE-level dependents come from the engine registry — one namespace,
-    // no chain to walk.
-    for (const record of Object.values(ce._typeRegistry)) {
-      if (record === replaced || record.def === undefined) continue;
-      recheckMentions(
-        record.def,
-        `The definition of \`${record.name}\``,
-        record.typeParams
-      );
-
-      // VARIANCE: only a parameterized nominal has one to re-verify, and a
-      // still-deferred one belongs to the fixpoint below.
-      if (record._varianceState !== 'verified') continue;
-      if (record.typeParams === undefined) continue;
-      const verdict = verifyVariance(
-        record.name,
-        record.typeParams,
-        record.def,
-        { triggeredBy: justDeclared }
-      );
-      if (verdict.status === 'violation')
-        throw new TypeVariableError(verdict.code, verdict.message);
-    }
-
-    for (let s: Scope | null | undefined = scope; s; s = s.parent) {
-      // VALUE-level dependents. A declared symbol type or operator signature
-      // that mentions the record is broken by exactly the edits that break a
-      // type dependent — after `type Foo<T>` replaces `type Foo`, a declared
-      // `f: (Foo) -> integer` holds a bare application of a generic type, which
-      // matches nothing, so `f` is uncallable with no diagnostic anywhere.
-      //
-      // Only DECLARED types are judged: an inferred one is the engine's own
-      // running guess and is re-derived from use, not stated by an author.
-      // Minted constructors are skipped too — they are derived from the type
-      // records checked just above and are re-minted by the declaration running
-      // right now, so within this window they are stale BY CONSTRUCTION (the
-      // redeclared type's own constructor still carries the old clause).
-      //
-      // Out of scope, deliberately: types held by expressions that are already
-      // boxed (design A5 — they keep the type they computed, exactly as a value
-      // redeclaration leaves them), and CHILD scopes, which are unreachable
-      // from here and, being popped by the time a later statement redeclares,
-      // hold nothing a program can still use.
-      for (const [bindingName, binding] of s.bindings) {
-        if (isMintedConstructor(binding)) continue;
-        let boxed: BoxedType | undefined;
-        if (isOperatorDef(binding)) {
-          if (binding.operator.inferredSignature) continue;
-          boxed = binding.operator.signature;
-        } else if (isValueDef(binding)) {
-          if (binding.value.inferredType) continue;
-          boxed = binding.value.type;
-        } else continue;
-
-        // A definition whose type cannot even be resolved is not a dependent
-        // this pass can judge; leave it to whatever already reports it.
-        let declared: Type;
-        try {
-          declared = boxed.type;
-        } catch {
-          continue;
-        }
-        const signature =
-          typeof declared === 'object' && declared.kind === 'signature'
-            ? declared
-            : undefined;
-        recheckMentions(
-          declared,
-          `The ${signature ? 'signature' : 'declared type'} of \`${bindingName}\``,
-          signature?.typeParams
-        );
-      }
-    }
-  }
-
   let progressed = true;
   while (progressed) {
     progressed = false;
-    for (const record of Object.values(ce._typeRegistry)) {
+    // Every record of each name: a record that another scope's record was
+    // put in front of can still wait on a forward reference.
+    const registry = ce._typeRegistry;
+    for (const record of Object.keys(registry).flatMap(
+      recordsOfNameIn(registry)
+    )) {
       if (record._varianceState !== 'deferred') continue;
       if (record.typeParams === undefined || record.def === undefined) continue;
       let verdict: VarianceResult;
@@ -3771,7 +3451,7 @@ function assignNamedValue(
   {
     const scope = ce.context.lexicalScope;
     if (
-      ce._typeRegistry[id]?.def !== undefined &&
+      lookupRecord(ce._typeRegistry, id, ce)?.def !== undefined &&
       arg2 !== null &&
       typeof arg2 === 'object'
     )
@@ -3791,7 +3471,7 @@ function assignNamedValue(
   // that denotes another binding (`readsOtherBinding()`) is not a self-call,
   // and boxing the literal again in this scope would make it one.
   const ctorScope = ce.context.lexicalScope;
-  const ctorType = ce._typeRegistry[id];
+  const ctorType = lookupRecord(ce._typeRegistry, id, ce);
   let ctorLiteral: Expression | undefined = undefined;
   try {
     if (arg2 !== null && typeof arg2 === 'object') {
@@ -6269,7 +5949,7 @@ export function reconcileFunctionLiteralReturn(
     [
       'Typed',
       rawBodyForRebox(ce, literal.ops[0]),
-      `'${returnTypeText(declaredResult)}'`,
+      resolvedTypeOperand(ce, returnTypeText(declaredResult), declaredResult),
     ],
     ...literal.ops.slice(1).map((p) => p.json),
   ]);
@@ -6380,7 +6060,11 @@ export function ascribeDeclaredParameterTypes(
     // body satisfy a broadcastable slot that must be rejected.
     if (typeof t === 'object' && t.kind === 'broadcastable') return p.json;
     changed = true;
-    return ['Typed', p.json, `'${returnTypeText(t)}'`] as MathJsonExpression;
+    return [
+      'Typed',
+      p.json,
+      resolvedTypeOperand(ce, returnTypeText(t), t),
+    ] as unknown as MathJsonExpression;
   });
   if (!changed) return literal;
 
@@ -6495,7 +6179,11 @@ function ascribeDeclaredPolytype(
   // where it was defined (`reboxFunctionLiteral`), and the resolver gives the
   // same type there as in this scope.
   const rebuilt = reboxFunctionLiteral(ce, literal, [
-    ['Typed', literal.ops[0].json, `'${typeToString(declaredType)}'`],
+    [
+      'Typed',
+      literal.ops[0].json,
+      resolvedTypeOperand(ce, typeToString(declaredType), declaredType),
+    ],
     ...literal.ops.slice(1).map((p) => p.json),
   ]);
   return isFunction(rebuilt, 'Function') ? rebuilt : undefined;

@@ -25,6 +25,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { protocolClosure } from '../../../../src/compute-engine/engine-protocols';
 import type { Expression } from '../../../../src/compute-engine/types-expression';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 let ce: ComputeEngine;
 
@@ -36,8 +37,8 @@ beforeEach(() => {
 
 const SELF2 = '(self: Self, other: Self)';
 
-/** Declare a protocol with FUNCTION members through the box route, and return
- * the value of the statement (`Nothing`, or an error value). */
+/** Declare a protocol with FUNCTION members in a program of one statement,
+ * and return the value of the statement (`Nothing`, or an error value). */
 function boxProtocol(
   name: string,
   members: Record<string, string>,
@@ -56,10 +57,10 @@ function boxProtocol(
     parents === undefined
       ? ['DeclareProtocol', { str: name }, dict]
       : ['DeclareProtocol', { str: name }, dict, ['List', ...parents]];
-  return engine.box(json as never).evaluate();
+  return engine.box(['Program', json] as never).evaluate();
 }
 
-/** The error code of a box-route statement value, or `null` on success. */
+/** The error code of a statement value, or `null` on success. */
 function errorCode(value: Expression): string | null {
   const json = value.json;
   if (!Array.isArray(json) || json[0] !== 'Error') return null;
@@ -100,7 +101,7 @@ function messages(source: string, engine = ce): string[] {
 function edges(protocol: string, engine = ce): string[] {
   const record = engine._protocolRegistry[protocol];
   if (record === undefined) return [];
-  return record.conformances.map(
+  return protocolEdges(record).map(
     (c) =>
       `${c.targetKey}${c.pending ? ' pending' : ''}${c._via ? ` via ${c._via}` : ''}${c._authored ? ' authored' : ''}`
   );
@@ -204,12 +205,17 @@ describe('declaring a protocol that extends others', () => {
     );
     expect(
       errorCode(
-        ce.box([
-          'DeclareProtocol',
-          { str: 'Q' },
-          ['Dictionary'],
-          { str: 'P' },
-        ] as never).evaluate()
+        ce
+          .box([
+            'Program',
+            [
+              'DeclareProtocol',
+              { str: 'Q' },
+              ['Dictionary'],
+              { str: 'P' },
+            ] as never,
+          ])
+          .evaluate()
       )
     ).toBe('invalid-protocol-declaration');
   });
@@ -222,16 +228,16 @@ describe('declaring a protocol that extends others', () => {
     expect(errorCode(boxProtocol('Q', {}, ['Q']))).toBe('protocol-unknown');
   });
 
-  test('R2: a replacement that forms a cycle is refused, the record unchanged', () => {
+  test('R2: a redeclaration in the same scope is refused, the record unchanged', () => {
     boxProtocol('P', {});
     boxProtocol('Q', {}, ['P']);
-    // A later statement replaces `P`; making it extend `Q` would be a cycle.
+    // `P` is declared once per scope: a later statement cannot make it
+    // extend `Q`.
     const value = boxProtocol('P', {}, ['Q']);
-    expect(errorCode(value)).toBe('protocol-extends-cycle');
-    expect(value.toString()).toContain('which already extends `P`');
+    expect(errorCode(value)).toBe('protocol-redefinition');
     expect(ce._protocolRegistry['P']!.extends).toEqual([]);
     expect(errorCode(boxProtocol('P', {}, ['P']))).toBe(
-      'protocol-extends-cycle'
+      'protocol-redefinition'
     );
   });
 
@@ -762,7 +768,7 @@ describe('a sum type conforms to an extending protocol', () => {
   function sides(self: Self) -> integer { 0 }
 }`;
 
-  test('a grown sum restated in the same batch is not a duplicate', () => {
+  test('a grown sum restated in the same scope is refused, the edges unchanged', () => {
     boxProtocol('Figure', { sides: '(self: Self) -> integer' });
     boxProtocol('Area', { area: '(self: Self) -> number' }, ['Figure']);
     expect(codes(`${SHAPE}\n${BLOCK}`)).toEqual([]);
@@ -770,35 +776,29 @@ describe('a sum type conforms to an extending protocol', () => {
       'circle via Area authored',
       'square via Area authored',
     ]);
-    expect(codes(`${SHAPE3}\n${BLOCK}`)).toEqual([]);
+    expect(codes(`${SHAPE3}\n${BLOCK}`)).toEqual(['type-redefinition']);
     expect(edges('Figure')).toEqual([
       'circle via Area authored',
       'square via Area authored',
-      'triangle via Area authored',
     ]);
-    expect(run('sides(triangle(2))')).toBe('0');
+    expect(run('sides(circle(2))')).toBe('0');
   });
 
-  test('a variant gained after a replacement added an ancestor', () => {
+  test('a protocol redeclared with an ancestor is refused, its variants unchanged', () => {
     run(`protocol Area { function area(self: Self) -> number }\n${SHAPE}\n${BLOCK.replace(/\n  function sides[^\n]*/, '')}`);
     boxProtocol('Figure', {});
-    // The replacement of `Area` gives each variant a `Figure` edge.
-    expect(errorCode(boxProtocol('Area', { area: '(self: Self) -> number' }, ['Figure']))).toBeNull();
-    expect(edges('Figure')).toEqual(['circle via Area', 'square via Area']);
-    // The variant the sum gains later gets it too: the remembered block is
-    // re-applied through the closure as it stands now.
-    expect(codes(SHAPE3)).toEqual([]);
-    expect(edges('Figure')).toEqual([
-      'circle via Area',
-      'square via Area',
-      'triangle via Area',
-    ]);
+    expect(
+      errorCode(boxProtocol('Area', { area: '(self: Self) -> number' }, ['Figure']))
+    ).toBe('protocol-redefinition');
+    expect(ce._protocolRegistry['Area']!.extends).toEqual([]);
+    expect(edges('Figure')).toEqual([]);
+    expect(edges('Area')).toEqual(['circle authored', 'square authored']);
   });
 });
 
-// ── R9: a replacement that adds a parent ─────────────────────────────────────
+// ── R9: a redeclaration that adds or removes a parent ───────────────────────
 
-describe('a protocol replacement adds a parent', () => {
+describe('a protocol redeclaration that adds a parent', () => {
   const M = { m: '(self: Self) -> integer' };
 
   beforeEach(() => {
@@ -806,132 +806,110 @@ describe('a protocol replacement adds a parent', () => {
     boxProtocol('Q', {});
   });
 
-  test('every conformer of the replaced protocol conforms to the new parent', () => {
+  test('in the same scope it is refused, every conformer unchanged', () => {
     run(
       `${MONEY}\ntype Money is Q\n` +
         'type number is P { function m(self: number) -> integer { 1 } }\n' +
         'type integer is Q\n' +
         'type list<T> is Q where T is Q'
     );
-    expect(errorCode(boxProtocol('Q', {}, ['P']))).toBeNull();
-    expect(edges('P')).toEqual([
-      'number authored',
-      'Money pending via Q',
-      // `integer` already conforms through `number`.
-      'list<T> where T is Q pending via Q',
-    ]);
-    expect(ce.conformsTo('integer', 'P')).toBe(true);
-    const pending = messages('1').filter((m) =>
-      m.startsWith('protocol-implementation-pending')
-    );
-    expect(pending).toContain(
-      'protocol-implementation-pending | Money | P | `Money` conforms to `Q`, which now extends `P`'
-    );
+    expect(errorCode(boxProtocol('Q', {}, ['P']))).toBe('protocol-redefinition');
+    expect(ce._protocolRegistry['Q']!.extends).toEqual([]);
+    expect(edges('P')).toEqual(['number authored']);
+    expect(ce.conformsTo('Money', 'P')).toBe(false);
+    expect(ce.conformsTo('Money', 'Q')).toBe(true);
   });
 
-  test('a stamped block-less edge settled by inheritance: an unchanged re-run', () => {
-    run('type integer is Q { }');
-    boxProtocol('Q', {}, ['P']);
-    expect(edges('P')).toEqual(['integer pending via Q']);
-    run('type number is P { function m(self: number) -> integer { 1 } }');
-    expect(edges('P')).toEqual(['integer via Q', 'number authored']);
-    expect(codes('type integer is Q { }')).toEqual([]);
-    expect(edges('P')).toEqual(['integer via Q', 'number authored']);
+  test('a shadowing declaration may drop a parent; the outer record keeps it', () => {
+    boxProtocol('R', {}, ['P']);
+    const outer = ce._protocolRegistry['R']!;
+    expect(errorCode(boxProtocol('R', {}))).toBe('protocol-redefinition');
+    expect(outer.extends).toEqual(['P']);
+    ce.pushScope();
+    expect(errorCode(boxProtocol('R', {}))).toBeNull();
+    const inner = ce._protocolRegistry['R']!;
+    expect(inner).not.toBe(outer);
+    expect(inner.extends).toEqual([]);
+    ce.popScope();
+    expect(outer.extends).toEqual(['P']);
   });
 
-  test('a removed parent is refused', () => {
-    boxProtocol('Q', {}, ['P']);
-    const value = boxProtocol('Q', {});
-    expect(errorCode(value)).toBe('protocol-extends-removal');
-    expect(value.toString()).toContain(
-      '`Q` extended `P`; an extension cannot be removed. Start a new engine to drop it'
-    );
-    expect(ce._protocolRegistry['Q']!.extends).toEqual(['P']);
-  });
-
-  test('a derived edge refused by the one-per-head rule refuses the replacement', () => {
+  test('a conformance refused by the one-per-head rule is unchanged by a refused redeclaration', () => {
     run(
       'type list<integer> is P { function m(self: list<integer>) -> integer { 1 } }\n' +
         'type list<T> is Q where T is Q'
     );
     const before = edges('P');
     const value = boxProtocol('Q', {}, ['P']);
-    expect(errorCode(value)).toBe('protocol-conformance-overlap');
+    expect(errorCode(value)).toBe('protocol-redefinition');
     expect(ce._protocolRegistry['Q']!.extends).toEqual([]);
     expect(edges('P')).toEqual(before);
   });
 
-  test('a derived edge refused by the overlap rule refuses the replacement', () => {
+  test('an overlapping conformance is unchanged by a refused redeclaration', () => {
     run(
       'type integer<1..10> is P { function m(self: integer<1..10>) -> integer { 1 } }\n' +
         'type integer<5..20> is Q'
     );
     const value = boxProtocol('Q', {}, ['P']);
-    expect(errorCode(value)).toBe('protocol-conformance-overlap');
-    expect(value.toString()).toContain('`integer<5..20>` overlaps `integer<1..10>`');
+    expect(errorCode(value)).toBe('protocol-redefinition');
     expect(ce._protocolRegistry['Q']!.extends).toEqual([]);
     expect(edges('P')).toEqual(['integer<1..10> authored']);
   });
 
-  test('an object-only parent leaves a value-type conformer pending', () => {
+  test('an object-only parent: a refused redeclaration leaves no pending edge', () => {
     ce.declareProtocol('Named', { readwrite: { name: 'string' } });
     run(`${MONEY}\ntype Money is Q`);
-    expect(errorCode(boxProtocol('Q', {}, ['Named']))).toBeNull();
-    expect(edges('Named')).toEqual(['Money pending via Q']);
-    expect(
-      ce._protocolRegistry['Named']!.conformances[0]!._pendingReason
-    ).toContain('settable properties');
+    expect(errorCode(boxProtocol('Q', {}, ['Named']))).toBe(
+      'protocol-redefinition'
+    );
+    expect(edges('Named')).toEqual([]);
   });
 });
 
-// ── R3 after a replacement: the end-of-batch report ──────────────────────────
+// ── R3 across scopes: a member conflict ──────────────────────────────────────
 
-describe('a replacement that gives a descendant a member conflict', () => {
+describe('a redeclaration that would give a descendant a member conflict', () => {
   const M = { m: '(self: Self) -> integer' };
 
-  test('the conflict is reported at the end of the batch, until resolved', () => {
+  test('in the same scope the parent is not redeclared, and no conflict arises', () => {
     boxProtocol('P', {});
     boxProtocol('Q', M, ['P']);
-    // The edited cell moves `m` into `P` but does not re-declare `Q`.
-    const out = messages(
-      'protocol P { function m(self: Self) -> integer }'
-    ).filter((m) => m.startsWith('protocol-extends-member-conflict'));
-    expect(out).toEqual([
-      'protocol-extends-member-conflict | Q | `m` is declared by `Q` and by `P`, which `Q` extends; a member name can be declared by only one protocol of a closure. Remove `m` from one of the two protocols',
-    ]);
-    // A conformance to `Q` meanwhile has no well-defined split.
-    expect(
-      codes('type integer is Q { function m(self: integer) -> integer { 1 } }\n1')
-    ).toContain('protocol-extends-member-conflict');
-    // The next batch still reports it; re-declaring `Q` resolves it.
-    boxProtocol('Q', {}, ['P']);
+    expect(run('protocol P { function m(self: Self) -> integer }')).toContain(
+      'protocol-redefinition'
+    );
     expect(codes('1')).toEqual([]);
-    expect(ce._protocolExtendsConflicts.size).toBe(0);
   });
 
-  test('moving a member from the descendant to the parent converges in one pass', () => {
+  test('moving a member from the descendant to the parent, in a scope of its own', () => {
     boxProtocol('P', {});
     boxProtocol('Q', M, ['P']);
-    // The natural order of the edited program: `P` first, then `Q`.
+    // In the same scope, both declarations are redefinitions.
+    expect(errorCode(boxProtocol('P', M))).toBe('protocol-redefinition');
+    ce.pushScope();
+    // The natural order of the edited program: `P` first, then `Q`, which
+    // extends the `P` of the scope.
     expect(errorCode(boxProtocol('P', M))).toBeNull();
     expect(errorCode(boxProtocol('Q', {}, ['P']))).toBeNull();
     expect(codes('1')).toEqual([]);
+    ce.popScope();
     // On a new engine the same program runs in the same order.
     const fresh = new ComputeEngine();
     expect(errorCode(boxProtocol('P', M, undefined, fresh))).toBeNull();
     expect(errorCode(boxProtocol('Q', {}, ['P'], fresh))).toBeNull();
   });
 
-  test('a diamond: the conflict names the declaring protocols in closure order', () => {
+  test('a diamond: a shadowing parent does not change the outer descendant', () => {
     boxProtocol('X', {});
     boxProtocol('A', M, ['X']);
     boxProtocol('B', { n: '(self: Self) -> integer' }, ['X']);
     boxProtocol('C', {}, ['A', 'B']);
-    // `B` is replaced with `m`: `C` now reaches `m` through `A` and `B`.
+    expect(errorCode(boxProtocol('B', M, ['X']))).toBe('protocol-redefinition');
+    ce.pushScope();
+    // `C` keeps the `B` it resolved, which does not declare `m`.
     expect(errorCode(boxProtocol('B', M, ['X']))).toBeNull();
-    expect(messages('1').join('\n')).toContain(
-      '`m` is declared by both `A` and `B`, and `C` extends both'
-    );
+    expect(codes('1')).toEqual([]);
+    ce.popScope();
   });
 });
 

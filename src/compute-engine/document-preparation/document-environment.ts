@@ -86,25 +86,31 @@ function requireSynchronous(result: unknown): void {
 
 /**
  * Construct a profile over the engine library scope. The callback runs
- * synchronously. Install host types, protocols, conformances and arithmetic
- * value kinds before opening the environment. CE keeps these engine-wide
- * registrations read-only until the environment and all of its imports and
- * revisions are disposed. Treat installed arithmetic hooks as immutable
- * for that lifetime.
+ * synchronously, in the profile scope. Install host types, protocols,
+ * conformances and arithmetic value kinds before opening the environment:
+ * a type or a protocol that the callback declares (`ce.declareType()`,
+ * `ce.declareProtocol()`) belongs to the profile scope, so the rows of the
+ * documents see it and code outside the environment does not. CE keeps the
+ * engine-wide registries read-only from the end of the callback, when the
+ * profile is sealed, until the environment and all of its imports and
+ * revisions are disposed. Treat installed arithmetic hooks as immutable for
+ * that lifetime.
  */
 export function createDocumentEnvironment(
   ce: IComputeEngine,
   configureProfile: () => void
 ): DocumentEnvironment {
   const profile = ce.createScope({}, ce.contextStack[0].lexicalScope);
-  const lifetime = scopeLifetime(
-    profile,
-    'Document environment',
-    retainDocumentRegistryReader(ce)
+  // The registries become read-only when the profile is sealed: the callback
+  // may declare types and protocols in the profile scope before that.
+  let releaseReader: (() => void) | undefined;
+  const lifetime = scopeLifetime(profile, 'Document environment', () =>
+    releaseReader?.()
   );
   try {
     requireSynchronous(ce._inScope(profile, configureProfile));
     sealPreparedNamespace(profile);
+    releaseReader = retainDocumentRegistryReader(ce);
   } catch (error) {
     lifetime.dispose();
     throw error;

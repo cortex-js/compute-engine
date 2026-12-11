@@ -3,6 +3,7 @@ import type {
   BoxedDefinition,
   IComputeEngine as ComputeEngine,
 } from './global-types.js';
+import type { DeclarationOrigin } from '../common/type/types.js';
 import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
 
 // The canonical forms of a statement operand, and the position of the
@@ -219,6 +220,75 @@ let programBatchCounter = 0;
 /** Shared statement-declaration origin for direct Programs and Epsil routes. */
 export function nextProgramBatchId(): number {
   return ++programBatchCounter;
+}
+
+/**
+ * The origin of a declaration made by a host call (`ce.declareType()`,
+ * `ce.declareProtocol()`): the call is a compilation unit of its own, as a
+ * program of one statement is, so it has a new batch and a new statement
+ * identity. It never collides with a statement of a program, also of a
+ * program that runs while the host call is made.
+ */
+export function hostDeclarationOrigin(): DeclarationOrigin {
+  return { batch: nextProgramBatchId(), statementId: {} };
+}
+
+/** The operators of the declaration statements that a `Program` records
+ * (`recordProgramDeclaration()`). */
+const DECLARATION_STATEMENTS: ReadonlySet<string> = new Set([
+  'DeclareType',
+  'DeclareSumType',
+  'DeclareProtocol',
+  'DeclareConformance',
+  'DefineFunction',
+]);
+
+/**
+ * The declaration statements of the running programs: the raw first operand
+ * of each statement (the name, or the target of a conformance), with the
+ * batch of the program that owns it.
+ *
+ * The raw first operand is the identity of a statement: boxing does not
+ * intern raw operands, so two statements, also two identical ones, hold two
+ * different objects, and the canonical handler of a declaration passes the
+ * same object to the canonical form that the evaluate handler reads.
+ */
+const programDeclarations = new WeakMap<object, number>();
+
+/**
+ * Record `statement`, a direct statement of a `Program` that runs in
+ * `batch`, when it is a declaration. Called by the `Program` before it
+ * canonicalizes the statement and before it evaluates it. A `Typed`
+ * statement records the statement it holds.
+ */
+export function recordProgramDeclaration(
+  statement: Expression,
+  batch: number | undefined
+): void {
+  if (batch === undefined) return;
+  const op = isFunction(statement, 'Typed') ? statement.op1 : statement;
+  if (!isFunction(op) || !DECLARATION_STATEMENTS.has(op.operator)) return;
+  const anchor = op.ops[0];
+  if (anchor !== undefined) programDeclarations.set(anchor, batch);
+}
+
+/**
+ * True when `anchor`, the raw first operand of a declaration, is the
+ * operand of a direct statement of the program that runs now (the batch of
+ * the engine). A declaration boxed outside a program, nested in a block or
+ * a function body, or boxed again by a handler while a program runs, is not
+ * one.
+ */
+export function isProgramDeclaration(
+  ce: ComputeEngine,
+  anchor: Expression | undefined
+): boolean {
+  const batch = ce._epsilBatchId;
+  return (
+    anchor !== undefined &&
+    batch !== undefined &&
+    programDeclarations.get(anchor) === batch
+  );
 }
 
 let programInitializerOuters: ReadonlyMap<string, BoxedDefinition> | undefined;

@@ -30,6 +30,7 @@ import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 import { inferFunctionLiteralEffects } from '../../../../src/compute-engine/boxed-expression/effects-inference';
 import { isObject } from '../../../../src/compute-engine/boxed-expression/type-guards';
 import type { Expression } from '../../../../src/compute-engine/types-expression';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 /** Run an Epsil program on a fresh engine (or `ce`), returning the engine, the
  * final value as a string, and the diagnostic messages flattened to strings. */
@@ -762,7 +763,7 @@ describe('an accessor body’s own effects ARE propagated', () => {
         >;
       }
     )._protocolRegistry;
-    return registry['Aged']!.conformances[0]!.impl![key]!;
+    return protocolEdges(registry['Aged'] as never)[0]!.impl![key]! as Expression;
   }
 
   test('an authored `set` block that stores infers `state` of its own', () => {

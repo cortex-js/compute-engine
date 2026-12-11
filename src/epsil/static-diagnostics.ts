@@ -674,9 +674,8 @@ export function staticDiagnostics(
   }
 ): ParsingDiagnostic[] {
   // The frame NAME is load-bearing: the engine's `DeclareType` handler treats
-  // 'epsil:static-check' as a top-level surrogate (types are engine-global,
-  // and statements boxed directly in this frame are top-level by
-  // construction) — see `declareTypeStatement` in
+  // 'epsil:static-check' as a top-level surrogate (statements boxed directly
+  // in this frame are top-level by construction) — see `declareTypeStatement` in
   // `src/compute-engine/library/core.ts`. Renaming it here without updating
   // that check would make every checked `type` statement a false
   // `invalid-type-declaration`.
@@ -1764,50 +1763,13 @@ function declarationName(op: MathJsonExpression | null): string | undefined {
   return stringValue(op) ?? symbol(op) ?? undefined;
 }
 
-/**
- * Does `statement`'s AST head declare a name the REDEFINITION DISCIPLINE
- * governs — a type, a protocol, or a function CLAUSE? The discipline's
- * statement-route marker (`IComputeEngine._epsilDeclarationRoute`) is raised
- * only around such a statement, so that a statement like `let x = f()` —
- * whose callee might declare something through the box route — never raises
- * it.
- *
- * `DefineFunction` joins the three declaration heads under the user ruling of
- * 2026-08-14: a clause that REPLACES one defined by another statement of the
- * same program is refused, the same within-unit rule the other three follow.
- * Only the replace case is affected; a clause at a distinct parameter list
- * still accumulates (`fib(0) = 0; fib(1) = 1; fib(n) = …`), so raising the
- * marker here costs an ordinary multi-clause program nothing.
- *
- * `DeclareConformance` is included for the same-statement no-op rather than
- * for a stamp: a conformance statement leaves no `_declOrigin` (its
- * within-batch duplicate rule keys on the `{batch, block}` implementation
- * stamp instead, ruling P47), but its handlers read the marker to prove a
- * re-registration is the statement route's own canonical/evaluate pair — an
- * ambient batch id alone cannot tell that apart from a re-entrant box-route
- * `.evaluate()` of the same boxed statement, which must keep taking the full
- * replacement path (see `declareConformance`'s same-block no-op).
- *
- * Exported for `execute-epsil.ts`, whose evaluation loop raises the same
- * marker around the statement it boxes and evaluates.
- */
-export function isDeclarationStatement(statement: MathJsonExpression): boolean {
-  const head = operator(statement);
-  return (
-    head === 'DeclareType' ||
-    head === 'DeclareSumType' ||
-    head === 'DeclareProtocol' ||
-    head === 'DeclareConformance' ||
-    head === 'DefineFunction'
-  );
-}
-
 /** The engine error codes that mean a declaration statement DID NOT declare.
  * A statement that produced one of these never becomes the recorded "first"
  * declaration of its names (see {@link recordDeclaredNames}); the codes are
  * the ones `declareTypeStatement`/`declareSumTypeStatement`/
  * `declareProtocolStatement` (`src/compute-engine/library/core.ts`) return. */
 const DECLARATION_BLOCKING_CODES = new Set([
+  'declaration-outside-program',
   'invalid-type-declaration',
   'invalid-protocol-declaration',
   'type-redefinition',

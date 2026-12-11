@@ -2663,10 +2663,14 @@ function file(path: string) -> file {
 One declaration performs three registrations:
 
 1. A **nominal type** `file` (here over `integer`) — the handle type, in
-   the engine-global type registry.
+   the type registry, in the scope of the program that declares it (a
+   type is declared once per scope; `docs/TYPE-SYSTEM.md`, "Declarations
+   and their scope").
 2. A **user effect label** `file` in this engine's roster. The label
-   *is* the type name: the global type registry supplies
-   collision-freedom among user labels, and declaration rejects names
+   *is* the type name: the type registry supplies collision-freedom
+   among the user labels of one scope (the labels of two scopes that
+   declare the same resource name are an open question of this
+   design), and declaration rejects names
    already in the builtin roster. That resolves collisions among user
    labels and against *current* builtins. For the harder half — a
    **future** builtin admission claiming a name a user already declared

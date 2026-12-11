@@ -5,6 +5,7 @@ import type {
   NamedElement,
   Type,
 } from '../common/type/types.js';
+import { lookupRecord } from './scoped-registry.js';
 import {
   checkSameUnitClauseRedefinition,
   isSameStatementReRegistration,
@@ -687,7 +688,7 @@ export function defineFunctionClause(
   // constructor, the notebook re-run semantics that implementation pins. An
   // ALIAS's same-name function is an ordinary function (nominal spec §4.5),
   // so it falls through to normal clause accumulation below.
-  const sameScopeType = ce._typeRegistry[id];
+  const sameScopeType = lookupRecord(ce._typeRegistry, id, ce);
   if (sameScopeType?.def !== undefined && sameScopeType.alias !== true) {
     // A constructor is applied to VALUES (its arguments become the fields of
     // the instance), so it has no held form.
@@ -1341,8 +1342,8 @@ function lookupInScope(
  * - one already bound in the current scope — that is the accumulation target
  *   (a second clause, or a redefinition in the same scope);
  * - one owned by a declared nominal type, whose definition is a smart
- *   CONSTRUCTOR definition: types are engine-global rather than scoped, so
- *   the definition has to reach the type's constructor.
+ *   CONSTRUCTOR definition: the constructor is bound in the scope that
+ *   declared the type, so the definition has to reach it there.
  *
  * A BUILTIN (a system-scope definition) gets the shell too, as the canonical
  * handler of `DefineFunction` gives it one at the top level. Without the
@@ -1354,7 +1355,7 @@ function lookupInScope(
 export function declareLocalClauseTarget(ce: IComputeEngine, id: string): void {
   const scope = ce.context.lexicalScope;
   if (scope.bindings.has(id)) return;
-  if (ce._typeRegistry[id]?.def !== undefined) return;
+  if (lookupRecord(ce._typeRegistry, id, ce)?.def !== undefined) return;
   const existing = lookupInScope(ce, id);
   if (existing === undefined) return;
   ce.declare(id, 'function');

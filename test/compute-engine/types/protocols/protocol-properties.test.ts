@@ -3,6 +3,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../../../src/epsil/serialize-epsil';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 //
 // Protocol PROPERTIES — phase 4 of `docs/TYPE-SYSTEM.md`
@@ -723,7 +724,7 @@ type Person = object{n: string, age: integer}`
 }`
     );
     expect(result.value.operator).not.toBe('Error');
-    expect(ce._protocolRegistry.Nameable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Nameable)).toHaveLength(1);
     expect(run(ce, 'let p = Person(n: "Bob", age: 42)')).toEqual([]);
     expect(value(ce, 'p.name = "Ada"')).toBe('"Nothing"');
     expect(value(ce, 'p')).toBe('Person(n: "Ada", age: 42)');

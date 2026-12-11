@@ -798,17 +798,18 @@ let a = Acc(total: 0)`,
 
 describe('LAYOUT PINNING — a store type-checks against the instance', () => {
   test('the field type comes from the PINNED layout, not the registry', () => {
-    // A `type` re-run replaces the registry record IN PLACE. An instance built
-    // before it keeps its own layout, so a store into it is checked against
-    // the type the field actually has — not against whatever the name means
-    // now. Two batches, because a redeclaration WITHIN one program is refused
-    // by the redefinition discipline; across notebook cells it is the ordinary
-    // way a type evolves, and it is exactly the case pinning exists for.
+    // A `type` declared again in an inner scope shadows the outer record. An
+    // instance built before it keeps its own layout, so a store into it is
+    // checked against the type the field actually has — not against whatever
+    // the name means in the current scope. This is the case of a notebook
+    // cell that declares the type again, and it is the case pinning exists
+    // for.
     const engine = new ComputeEngine();
     expect(
       executeEpsil(engine, 'type P = object{v: integer}\nlet a = P(v: 1)')
         .diagnostics
     ).toEqual([]);
+    engine.pushScope();
     expect(
       executeEpsil(engine, 'type P = object{v: string}\nlet b = P(v: "s")')
         .diagnostics
@@ -822,6 +823,10 @@ describe('LAYOUT PINNING — a store type-checks against the instance', () => {
     expect(errorCode(result('a.v = "nope"', engine))).toBe('incompatible-type');
     expect(value('a.v = 2\na.v', engine)).toBe('2');
     expect(value('b.v = "t"\nb.v', engine)).toBe('"t"');
+    engine.popScope();
+    // The outer `P` is visible again: a new instance has an integer field.
+    expect(value('P(v: 3).v', engine)).toBe('3');
+    expect(objectAt('a', engine)._fieldType('v')).toBe('integer');
   });
 
   test('`_fieldType` is `undefined` for a name the layout does not carry', () => {

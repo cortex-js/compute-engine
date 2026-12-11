@@ -116,10 +116,13 @@ function boxEngine(): ComputeEngine {
   const ce = new ComputeEngine();
   const r = ce
     .box([
-      'DeclareType',
-      'tree',
-      { str: TREE_BODY },
-      ['Dictionary', ['KeyValuePair', 'typeParams', { str: 'out T' }]],
+      'Program',
+      [
+        'DeclareType',
+        'tree',
+        { str: TREE_BODY },
+        ['Dictionary', ['KeyValuePair', 'typeParams', { str: 'out T' }]],
+      ],
     ])
     .evaluate();
   expect(r.toString()).toBe('"Nothing"');
@@ -400,13 +403,11 @@ describe('PARAMETERIZED NOMINAL TYPES — subtyping', () => {
   // Finding 9. Relating two applications by NAME alone read the per-parameter
   // variance off the RHS declaration and then applied it to the LHS's body —
   // the subtype rule requires two applications of the SAME declaration record
-  // (`declarationOf` identity, `subtype.ts`). The original probe built two
-  // same-name records in nested scopes; that scenario is unrepresentable now
-  // that types are engine-global (ruled 2026-08-10): a second declaration of
-  // the name is refused, so one name ⇒ one declaration record per engine, and
-  // the record-identity guard remains as defense in depth (e.g. across
-  // engines).
-  test('a same-name redeclaration is refused: one declaration record per name', () => {
+  // (`declarationOf` identity, `subtype.ts`). A declaration in a pushed scope
+  // makes a second record of the name that shadows the outer one: each
+  // application keeps the record it resolved, and two applications of
+  // different records do not relate.
+  test('a same-name declaration in an inner scope is a separate record', () => {
     const ce = new ComputeEngine();
     ce.declareType('box', 'tuple<v: T, f: (T) -> nothing>', {
       typeParams: [{ name: 'T', variance: 'inout' }],
@@ -414,16 +415,22 @@ describe('PARAMETERIZED NOMINAL TYPES — subtyping', () => {
     const outerInt = ce.type('box<integer>');
     const outerNum = ce.type('box<number>');
     ce.pushScope();
-    expect(() =>
-      ce.declareType('box', 'tuple<v: T>', {
-        typeParams: [{ name: 'T', variance: 'out' }],
-      })
-    ).toThrow(/already defined/);
+    ce.declareType('box', 'tuple<v: T>', {
+      typeParams: [{ name: 'T', variance: 'out' }],
+    });
+    const innerInt = ce.type('box<integer>');
+    const innerNum = ce.type('box<number>');
+    // The inner record's own variance: `out` widens.
+    expect(innerInt.matches(innerNum)).toBe(true);
+    // Applications of the two records do not relate, either way.
+    expect(outerInt.matches(innerNum)).toBe(false);
+    expect(innerInt.matches(outerNum)).toBe(false);
     ce.popScope();
 
-    // The one declaration is untouched: `inout` still refuses to widen.
+    // The outer declaration is untouched: `inout` still refuses to widen.
     expect(outerInt.matches(outerNum)).toBe(false);
     expect(outerInt.matches('box<integer>')).toBe(true);
+    expect(ce.type('box<integer>').matches('box<number>')).toBe(false);
   });
 
   test('a `typeToString`/re-parse round trip still relates', () => {
@@ -613,13 +620,16 @@ describe('PARAMETERIZED NOMINAL TYPES — regressions', () => {
     const ce2 = new ComputeEngine();
     const r = ce2
       .box([
-        'DeclareType',
-        'Duo',
-        { str: 'tuple<T, T>' },
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'alias', 'True'],
-          ['KeyValuePair', 'typeParams', { str: 'out T' }],
+          'DeclareType',
+          'Duo',
+          { str: 'tuple<T, T>' },
+          [
+            'Dictionary',
+            ['KeyValuePair', 'alias', 'True'],
+            ['KeyValuePair', 'typeParams', { str: 'out T' }],
+          ],
         ],
       ])
       .evaluate();

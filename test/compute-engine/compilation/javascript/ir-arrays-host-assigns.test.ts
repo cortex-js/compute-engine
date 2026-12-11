@@ -17,7 +17,9 @@ import { executeEpsil } from '../../../../src/epsil';
 
 type Run = (...args: unknown[]) => unknown;
 
-test('an existing byte tuple array keeps its layout after redeclaration (CE-1903)', () => {
+// A type is declared once per scope: the second `Pixel` is declared in a
+// pushed scope, and its record has a layout of its own.
+test('a shadowing byte tuple type gets its own layout; an existing array keeps its own (CE-1903)', () => {
   const ce = new ComputeEngine();
   const runSource = (source: string) => {
     const result = executeEpsil(ce, source);
@@ -37,6 +39,7 @@ let channel = (a: array<Pixel>) => a[1].r`);
   expect(captured()).toBe(17);
   expect(entry(original)).toBe(17);
 
+  ce.pushScope();
   runSource(`type Pixel = tuple<g: B, r: B, b: B, a: B>
 let replacement = arrayFrom([Pixel(19, 29, 31, 255)], "Pixel")
 let exchange = () => do { swap(old, replacement); old[1].r }`);
@@ -50,6 +53,7 @@ let exchange = () => do { swap(old, replacement); old[1].r }`);
   expect(entry(original)).toBe(17);
   expect(captured()).toBe(17);
   expect(runSource('red()')?.json).toBe(17);
+  ce.popScope();
 });
 
 /** An engine with the host functions of the tests: `hostDraw(x)` records

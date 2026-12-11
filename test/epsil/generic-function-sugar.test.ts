@@ -757,10 +757,9 @@ describe('WHERE-CLAUSE BINDER — binding, bounds and generic behavior', () => {
     const ce = new ComputeEngine();
     ce.declareProtocol('Hashable', {});
     ce.box([
-      'DeclareConformance',
-      { str: 'string' },
-      ['List', 'Hashable'],
-    ] as any).evaluate();
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Hashable']] as any,
+    ]).evaluate();
     const conforming = executeEpsil(
       ce,
       'function f(x: T) -> T where T is Hashable { x }\nf("a")'

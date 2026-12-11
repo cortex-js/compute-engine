@@ -453,7 +453,7 @@ type Money = tuple<cents: integer>
     );
   });
 
-  test('a later declaration of the protocol with another default applies', () => {
+  test('a later declaration of the protocol with another default: refused in the same scope, applied in a scope of its own', () => {
     const ce = new ComputeEngine();
     const first = executeEpsil(
       ce,
@@ -470,8 +470,20 @@ g(Money(1))`
       `protocol P { function f(self: Self, k: real = 3) -> real }
 g(Money(1))`
     );
-    expect(second.diagnostics).toEqual([]);
-    expect(second.value?.json).toBe(3);
+    expect(second.diagnostics.map((d) => d.message[3])).toEqual([
+      'protocol-redefinition',
+    ]);
+    expect(second.value?.json).toBe(2);
+    ce.pushScope();
+    const third = executeEpsil(
+      ce,
+      `protocol P { function f(self: Self, k: real = 3) -> real }
+type Money is P { function f(self: Money, k: real) -> real { k } }
+f(Money(1))`
+    );
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value?.json).toBe(3);
+    ce.popScope();
   });
 
   test('a default that the parameter type lists', () => {
@@ -721,23 +733,26 @@ let p = Pen("black", 3, 0)`
     });
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'real' },
-        ['List', 'S'],
+        'Program',
         [
-          'Dictionary',
+          'DeclareConformance',
+          { str: 'real' },
+          ['List', 'S'],
           [
-            'KeyValuePair',
-            'sc',
+            'Dictionary',
             [
-              'Function',
-              1,
-              ['Typed', 'self', { str: 'real' }],
-              ['Optional', ['Typed', 'k', { str: 'number' }]],
+              'KeyValuePair',
+              'sc',
+              [
+                'Function',
+                1,
+                ['Typed', 'self', { str: 'real' }],
+                ['Optional', ['Typed', 'k', { str: 'number' }]],
+              ],
             ],
           ],
-        ],
-      ] as any)
+        ] as any,
+      ])
       .evaluate();
     expect(JSON.stringify(r.json)).toContain(
       'argument 2 is optional; an implementation takes every parameter of the requirement'

@@ -38,11 +38,15 @@ value the call dispatches on. Writing the first parameter without a type
 means the same thing (`function compare(self, other: Self)`); explicitly
 typing it as anything else is the `protocol-self-required` error.
 
-Protocols are engine-global, like [named types](/epsil/types/): a protocol
-declared anywhere is visible everywhere after, and declaring one inside a
-local scope is `protocol-scope-invalid`. Re-executing a `protocol`
-statement — the notebook pattern — replaces the previous declaration and
-revalidates every implementation against the new requirements.
+A protocol belongs to the scope its program runs in, like a
+[named type](/epsil/types/): it is visible in the whole program and in the
+later programs of that scope and of the scopes nested in it, and declaring
+one inside a block or a function body is `protocol-scope-invalid`. A name is
+declared once per scope: a second `protocol` statement for the name in the
+same scope, in the same program or in a later one, is
+`protocol-redefinition`. A program that runs in a nested scope may declare
+the name again; that protocol is a new one, which shadows the outer one in
+that scope, and a protocol that extends the outer one keeps it.
 
 A protocol may also be empty. Such a **marker protocol** documents a
 semantic promise rather than an operation set, and a bare conformance
@@ -144,7 +148,11 @@ area(Circle(1)) == pi
 ```
 
 Conformance may also be declared **ahead of** its implementation — declare
-in one statement (or one notebook cell), implement in a later one. Until
+in one statement, implement in a later one (in a later program only when the
+type or the protocol is declared at the root: a program declares a
+conformance only for a type or a protocol that it declares, or that is
+declared at the root, and otherwise the conformance is
+`protocol-conformance-not-owned`). Until
 the implementation arrives the conformance is *pending*: each program run
 that leaves it pending ends with a `protocol-implementation-pending`
 warning, and dispatching through it produces the ordinary
@@ -157,7 +165,8 @@ match the requirement — after substituting the conforming type for `Self` —
 is `protocol-signature-mismatch`. Parameter types may be *wider* than the
 requirement and the result *narrower*; parameter names are not significant
 for matching. Implementing the same protocol twice for one type in a single
-program is `protocol-implementation-duplicate`; a later run replaces.
+program is `protocol-implementation-duplicate`; a later program that may
+declare the conformance replaces the implementation.
 
 ### Conforming a sum type {#conforming-a-sum-type}
 
@@ -195,9 +204,9 @@ Three rules follow from that:
   block is a second implementation of that variant:
   `protocol-implementation-duplicate`, naming the variant. Nothing is
   registered — the sum spelling is all or nothing.
-- A variant the sum gains **later** — a second `type shape = … | triangle`
-  statement in a later program or notebook cell — is given the same
-  implementation as it is declared.
+- A sum declared again in a nested scope (`type shape = … | triangle`) is a
+  new type with new variants, and the conformance of the outer `shape` does
+  not apply to them: declare the conformance for the new sum.
 - A generic sum (`type tree<T> = leaf | node(value: T, kids: list<tree<T>>)`)
   cannot be written this way: each variant is declared with only the type
   parameters its own payload uses, so there is no one spelling that fits
@@ -236,7 +245,8 @@ The rules:
 
 - **Parents first.** A parent must be declared before the protocol that
   extends it; an unknown parent is `protocol-unknown`, and a protocol cannot
-  extend itself through its parents (`protocol-extends-cycle`). A parent
+  extend itself (`protocol-unknown`, or `protocol-extends-cycle` in a nested
+  scope where the name is an outer protocol). A parent
   may be listed even when another parent already extends it (a diamond is
   allowed).
 - **One block for the hierarchy.** The block of `type T is FloorOrder { … }`
@@ -255,19 +265,14 @@ The rules:
   reach a member of the same name (`protocol-extends-member-conflict`).
   Two protocols that are not related may still share a member name, as
   before.
-- **An extension is never removed.** Running a `protocol` statement again
-  can add parents, and every type that conforms to the protocol then
-  conforms to the new parents too; it cannot drop one
-  (`protocol-extends-removal`). Start a new engine to drop it.
+- **A protocol keeps its parents.** A protocol is declared once per scope,
+  so its parents and members do not change. A protocol of the same name
+  declared in a nested scope is a new protocol, with the parents its own
+  statement lists.
 - **A qualified name names the protocol that declares the member.**
   `PartialOrder.compare` and `x.(PartialOrder.compare)(y)` reach `compare`;
   `FloorOrder.compare` is `protocol-member-unknown`, with the hint "write
   `PartialOrder.compare`".
-
-When an edited program moves a member from a protocol to its parent, run
-the parent's statement first, then the descendant's statement without the
-member. Until the descendant's statement runs, the end of each run reports
-`protocol-extends-member-conflict` for it.
 
 ## Calling a protocol function
 
@@ -680,13 +685,15 @@ grouped by when they fire:
   `protocol-self-required`, `protocol-scope-invalid`,
   `protocol-name-expected` (no protocol name after `extends` or a comma),
   `protocol-unknown` (a parent that is not a declared protocol),
-  `protocol-extends-cycle`, `protocol-extends-removal`,
+  `protocol-extends-cycle`,
   `protocol-member-inherited` (a member an ancestor already declares),
   `protocol-extends-member-conflict` (two protocols of one hierarchy declare
-  the same member name; also reported at the end of a run after a
-  replacement causes it, until it is resolved).
+  the same member name),
+  `protocol-redefinition` (a second declaration of the name in one scope).
 - **Conforming**: `protocol-conformance-target-invalid`,
   `protocol-target-unknown`, `protocol-conformance-overlap`,
+  `protocol-conformance-not-owned` (a program that declares neither the
+  type nor the protocol, and neither is declared at the root),
   `protocol-implementation-split` (an implementation block on a
   multi-protocol `is A & B` — provide one block per protocol),
   `protocol-requires-object` (the mutability gate: a protocol that can

@@ -763,7 +763,7 @@ argument whole and solves the variable from its type. With
 Transparent aliases substitute their arguments into their body. Nominal types
 mint identity: structural equality with the body is not membership. A
 parameterized nominal reference retains its type arguments and variance;
-recursive nominal references are resolved through the global registry instead
+recursive nominal references are resolved through the type registry instead
 of eager alias expansion.
 
 Both kinds reach a type predicate as a `{kind: 'reference'}` node, not as the
@@ -784,16 +784,54 @@ collection alias and types its result by the structure it builds. With
 `nums` a transparent alias of `list<number>` and `v: nums`, `2v` and `Sin(v)`
 are typed `list<number>`, not `nums`.
 
-## Declarations and the global registry
+## Declarations and their scope
 
-Type and protocol declarations are engine-global and top-level only. The Epsil
-static pre-pass acts as a top-level surrogate and puts the registries back when
-it ends so later statements can be checked without leaking provisional
-state into real evaluation.
+The rules are in `docs/plans/2026-11-30-scoped-types-and-protocols.md`
+(R1 to R4); the records are in `scoped-registry.ts` and the conformance edges
+in `conformance-store.ts`.
 
-Within one Epsil batch, duplicate type/protocol/sum declarations and duplicate
-function clauses are checked as one compilation unit. Across batches the newer
-definition replaces the older one.
+- Only a statement of a `Program` declares a type, a sum type, a protocol or a
+  conformance, and only at the top level of the program. A `DeclareType`,
+  `DeclareSumType`, `DeclareProtocol` or `DeclareConformance` evaluated
+  outside a program registers nothing and gives the error value
+  `declaration-outside-program`. `ce.declareType()`, `ce.declareProtocol()`
+  and `ce.declareProtocolImplementation()` run as programs in the current
+  scope.
+- A declaration belongs to the scope the program runs in. A name is declared
+  once per scope: a second declaration of the name in that scope, by the same
+  program or by a later one, is `type-redefinition` or
+  `protocol-redefinition` (the host calls throw). A program in a nested
+  scope may declare a name of an outer scope: its record shadows the outer
+  one for that scope and its descendants. A sibling scope does not see it,
+  and after `popScope()` the name resolves to the outer record again.
+- A record is never updated in place. A reference keeps the record it
+  resolved when its program ran: `type Line = tuple<a: Point>` keeps its
+  `Point` when a nested scope declares another `Point`, and
+  `protocol Q extends P` keeps its `P`. Type text that a declaration stores
+  (an implementation block, a requirement signature, a typed parameter) is
+  parsed again through the table of names that its program resolved. A value
+  keeps the record of its type after the scope of the record is popped, and
+  prints by name.
+- The registries stay name-keyed tables. A name declared in several scopes
+  has its most recent record in the table and the others in a list on it;
+  each record after the first has an identity key (`Point#2`) that subtyping,
+  deduplication and the compiler read in place of the name, so two records
+  of one name never merge. A message prints the name.
+- A program declares a conformance only for a type or a protocol that it
+  declares itself, or that is declared at the root
+  (`protocol-conformance-not-owned`). The edge is stored on the type record
+  when the program declares the type, on the protocol record when it
+  declares only the protocol.
+- The `configureProfile` callback of `createDocumentEnvironment()` declares
+  in the profile scope: the rows of the documents see its types and
+  protocols, and code outside the environment does not. The registries are
+  read-only from the end of the callback until the environment is disposed.
+
+The Epsil static pre-pass acts as a top-level surrogate and puts the
+registries back when it ends so later statements can be checked without
+leaking provisional state into real evaluation. Within one Epsil program,
+duplicate function clauses are checked as one compilation unit; across
+programs a function clause is still replaced.
 
 A constant is a property of the binding, not of the type. `isConstant` is
 stored on the value definition, next to its type, value and `holdUntil`

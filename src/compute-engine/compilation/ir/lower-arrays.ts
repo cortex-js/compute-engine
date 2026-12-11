@@ -26,6 +26,7 @@
  */
 
 import type { Type } from '../../../common/type/types.js';
+import { recordKey, recordOfKey } from '../../scoped-registry.js';
 import {
   arrayCellType,
   arrayStorageKind,
@@ -108,7 +109,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   // its field names.
   const tag =
     typeof c === 'object' && c.kind === 'reference' && !c.alias
-      ? c.name
+      ? recordKey(c)
       : 'Tuple';
   const body = resolveTypeReference(c);
   const names =
@@ -776,7 +777,8 @@ export function arrayLowering(
       ce: ComputeEngine,
       name: string | undefined
     ): boolean => {
-      const ref = name === undefined ? undefined : ce._typeRegistry[name];
+      const ref =
+        name === undefined ? undefined : recordOfKey(ce._typeRegistry, name);
       return ref !== undefined && arrayStorageKind(ref).tuple;
     },
 

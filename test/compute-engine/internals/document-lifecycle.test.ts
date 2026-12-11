@@ -374,18 +374,24 @@ describe('a new pass draws again from a random lazy collection at any depth', ()
 test('failed profile and import initialization cannot publish a type or constructor', () => {
   const ce = new ComputeEngine();
   const registryError = /Type and protocol registries are read-only/;
+  // The profile may declare types (T4 of
+  // `docs/plans/2026-11-30-scoped-types-and-protocols.md`): what it declares
+  // belongs to the profile scope, so a profile that fails publishes nothing.
+  const profileFault = new Error('refuse profile');
   expect(() =>
     createDocumentEnvironment(ce, () => {
       ce.declareType('FailedProfileType', 'tuple<amount: integer>');
+      throw profileFault;
     })
-  ).toThrow(registryError);
+  ).toThrow(profileFault);
   expect(() => ce.type('FailedProfileType')).toThrow();
   expect(ce.lookupDefinition('FailedProfileType')).toBeUndefined();
 
-  // A failed profile releases its lease. The next environment can read types
-  // registered before it opens.
-  ce.declareType('HostScalar', 'integer', { alias: true });
-  const environment = createDocumentEnvironment(ce, () => {});
+  // A failed profile releases its lease. The next environment can declare
+  // the types that its rows read.
+  const environment = createDocumentEnvironment(ce, () =>
+    ce.declareType('HostScalar', 'integer', { alias: true })
+  );
   const fault = new Error('refuse imports');
   expect(() =>
     environment.createImports((input) => {
@@ -418,7 +424,10 @@ test('two live revisions share stable external type and protocol registries', ()
   const promise = ce._typeResolver.forward('ExistingPromise');
   ce.declareProtocol('HostMarker', {});
   ce.declareProtocolImplementation('integer', 'HostMarker', {});
-  const environment = createDocumentEnvironment(ce, () => {});
+  // The rows read the types of the profile scope, not those of the root.
+  const environment = createDocumentEnvironment(ce, () =>
+    ce.declareType('HostScalar', 'integer', { alias: true })
+  );
   const makeImports = () =>
     environment.createImports((input) => input('slider', 'HostScalar'));
   const imports = makeImports();
@@ -443,23 +452,28 @@ test('two live revisions share stable external type and protocol registries', ()
       throw failed;
     })
   ).toThrow(failed);
-  const type = ce.box(['DeclareType', 'RevisionType', { str: 'integer' }]);
+  const type = ce.box([
+    'Program',
+    ['DeclareType', 'RevisionType', { str: 'integer' }],
+  ]);
   expect(type.toString()).toMatch(registryError);
   expect(ce.lookupDefinition('RevisionType')).toBeUndefined();
-  const protocol = ce.box(['DeclareProtocol', 'RevisionProtocol']);
+  const protocol = ce.box(['Program', ['DeclareProtocol', 'RevisionProtocol']]);
   expect(protocol.toString()).toMatch(registryError);
   expect(ce._protocolRegistry.RevisionProtocol).toBeUndefined();
   const conformance = ce.box([
-    'DeclareConformance',
-    { str: 'string' },
-    ['List', 'HostMarker'],
+    'Program',
+    ['DeclareConformance', { str: 'string' }, ['List', 'HostMarker']],
   ]);
   expect(conformance.toString()).toMatch(registryError);
   const sum = ce.box([
-    'DeclareSumType',
-    { sym: 'RevisionSum' },
-    ['Tuple', { str: 'revisionA' }, { str: 'nothing' }],
-    ['Tuple', { str: 'revisionB' }, { str: 'boolean' }],
+    'Program',
+    [
+      'DeclareSumType',
+      { sym: 'RevisionSum' },
+      ['Tuple', { str: 'revisionA' }, { str: 'nothing' }],
+      ['Tuple', { str: 'revisionB' }, { str: 'boolean' }],
+    ],
   ]);
   expect(sum.toString()).toMatch(registryError);
   expect(() => ce.type('RevisionSum')).toThrow();
@@ -493,9 +507,12 @@ test('two live revisions share stable external type and protocol registries', ()
   otherEnvironment.dispose();
 
   ce.declareType('ExistingPromise', 'integer', { alias: true });
-  ce.declareType('HostScalar', 'string', { alias: true, fromStatement: true });
+  // A name is declared once per scope: the root's `HostScalar` stays.
+  expect(() =>
+    ce.declareType('HostScalar', 'string', { alias: true, fromStatement: true })
+  ).toThrow(/already declared in this scope/);
   ce.declareProtocolImplementation('string', 'HostMarker', {});
-  expect(ce.type('HostScalar').matches('string')).toBe(true);
+  expect(ce.type('HostScalar').matches('integer')).toBe(true);
   expect(ce._typeResolver.conformsTo!('string', 'HostMarker')).toBe(true);
 });
 
@@ -507,7 +524,11 @@ test('failed import initialization leaves no value-kind registration', () => {
     signature: '(integer) -> docprobe' as const,
     arithmetic: { negate: () => undefined },
   };
-  const environment = createDocumentEnvironment(ce, () => {});
+  // A type declared at the root is not visible to a document: the profile
+  // declares the one the imports read (a record of its own, `docprobe#2`).
+  const environment = createDocumentEnvironment(ce, () => {
+    ce.declareType('docprobe', 'value', { mint: false });
+  });
   const fault = new Error('refuse imports');
   expect(() =>
     environment.createImports(() => {
@@ -1867,11 +1888,13 @@ describe('call-site types', () => {
   });
 
   test('are undefined for an argument of a transparent alias type', () => {
-    // The registries are read-only while a Document is live: an engine of
-    // its own declares the alias first.
+    // The registries are read-only while a Document is live: the profile of
+    // an engine of its own declares the alias, in the profile scope that the
+    // rows read.
     const engine = new ComputeEngine();
-    engine.declareType('OpenRows', 'list<any>', { alias: true });
-    const env = createDocumentEnvironment(engine, () => {});
+    const env = createDocumentEnvironment(engine, () => {
+      engine.declareType('OpenRows', 'list<any>', { alias: true });
+    });
     const imp = env.createImports(() => {});
     const bodies: Record<string, [string[], unknown]> = {
       h: [['v'], 'v'],
@@ -2471,4 +2494,34 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
       revision.dispose();
     });
   });
+});
+
+// T4 of `docs/plans/2026-11-30-scoped-types-and-protocols.md`: the profile of
+// a Document environment may declare types and protocols, in the profile
+// scope; the registries become read-only when the profile is sealed.
+test('the profile declares types and protocols that the rows read', () => {
+  const ce = new ComputeEngine();
+  const registryError = /Type and protocol registries are read-only/;
+  const environment = createDocumentEnvironment(ce, () => {
+    ce.declareType('ProfileScalar', 'integer', { alias: true });
+    ce.declareProtocol('ProfileMarker', {});
+    ce.declareProtocolImplementation('integer', 'ProfileMarker', {});
+  });
+  // Sealed: nothing more is declared while the environment is live.
+  expect(() => ce.declareType('Later', 'integer')).toThrow(registryError);
+  // The root does not see the types of the profile.
+  expect(() => ce.type('ProfileScalar')).toThrow();
+  const imports = environment.createImports((input) =>
+    input('slider', 'ProfileScalar')
+  );
+  const revision = imports.prepare(rows(1), syntax);
+  expect(revision.rowErrors.size).toBe(0);
+  expect(ce.expr('v', { scope: revision.scope }).evaluate().json).toEqual([
+    'List',
+    1,
+  ]);
+  revision.dispose();
+  imports.dispose();
+  environment.dispose();
+  expect(() => ce.declareType('Later', 'integer')).not.toThrow();
 });

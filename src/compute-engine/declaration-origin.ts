@@ -6,11 +6,13 @@ import type { DeclarationOrigin } from '../common/type/types.js';
  * — `docs/TYPE-SYSTEM.md`.
  *
  * The rule: within ONE compilation unit (one Epsil program, i.e. one
- * `executeEpsil` batch) a second declaration of a name is an error; ACROSS
- * units it keeps its per-construct replacement semantics (the notebook
- * pattern). The two are told apart by the origin stamp
- * ({@link DeclarationOrigin}) an accepted statement leaves on the registry
- * record.
+ * `executeEpsil` batch) a second declaration of a name is an error, with the
+ * message of this module. A type or a protocol declared again by a later
+ * program in the same scope is an error too (rule R2,
+ * `docs/plans/2026-11-30-scoped-types-and-protocols.md`), reported by the
+ * registries; a function clause stays last-wins across units. The two cases
+ * are told apart by the origin stamp ({@link DeclarationOrigin}) an accepted
+ * statement leaves on the registry record.
  *
  * This module is a LEAF: it imports nothing but the origin type, so both
  * registries can use it without an import edge between them.
@@ -46,15 +48,13 @@ export class RedefinitionError extends Error {
 
 /**
  * Refuse `name` when `existing` and `incoming` are two DIFFERENT statements of
- * the same unit. Call it BEFORE any mutation of the existing record: both
- * registries replace records IN PLACE (captured references must follow a
- * redefinition), so a rejected duplicate that had already started writing
- * would leave the first declaration — and everything holding its record —
- * damaged.
+ * the same unit, with the discipline's own message. Call it BEFORE any
+ * mutation: a rejected duplicate that had already started writing would leave
+ * the first declaration — and everything holding its record — damaged.
  *
- * `incoming === undefined` means the caller is not on the Epsil statement
- * route (the box route, the host API); those registrations are unstamped and
- * this rule never applies to them.
+ * `incoming === undefined` means an internal registration, which is unstamped
+ * and to which this rule never applies. A host call (`ce.declareType()`) has
+ * a batch of its own, so it never collides with a statement of a program.
  */
 export function checkSameUnitRedefinition(
   kind: 'type' | 'protocol',
@@ -68,7 +68,7 @@ export function checkSameUnitRedefinition(
   throw new RedefinitionError(
     kind === 'type' ? 'type-redefinition' : 'protocol-redefinition',
     name,
-    `The ${kind} \`${name}\` is already declared${firstSite(existing)} in this program. A second declaration of a name in one program is a mistake; to redefine it interactively, re-run it as a separate program.`
+    `The ${kind} \`${name}\` is already declared${firstSite(existing)} in this program. A name is declared once per scope: declare it once, or run the program in a new scope (\`ce.pushScope()\`), where its declaration shadows this one.`
   );
 }
 
@@ -155,22 +155,17 @@ function sameStatement(a: DeclarationOrigin, b: DeclarationOrigin): boolean {
  * those two). A registration that finds its own statement's stamp on a
  * COMPLETED record is therefore rebuilding, from the same source text against
  * an unchanged registry, exactly the state the record already holds — the
- * registries use this predicate to skip that rebuild (and its propagation
- * sweeps: `resettleTypeConformances`, conformance revalidation, the widening
- * checks) as a no-op.
+ * registries use this predicate to skip that rebuild as a no-op. Without it,
+ * the second registration would be refused as a second declaration of the
+ * name in its scope (rule R2).
  *
  * `undefined` on either side means the question does not arise: an unstamped
  * record is not owned by any statement of the current unit, and an unstamped
- * incoming registration (the box route, the host API) keeps its replace
- * semantics — those routes rely on replacement being re-runnable
- * (`protocols.test.ts`, box-route conformance re-assertion).
+ * incoming registration (an internal one) is not a re-registration.
  *
  * The caller must separately establish that the stamped record is COMPLETE
  * (e.g. a type record's `def` is set): a stamp on an unfulfilled placeholder
  * would otherwise skip the registration that was about to fulfill it.
- *
- * The check saves about 1.2 ms of `resettleTypeConformances` per `type`
- * statement with no redefinition.
  */
 export function isSameStatementReRegistration(
   existing: DeclarationOrigin | undefined,

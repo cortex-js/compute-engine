@@ -98,17 +98,21 @@ describe('P13: dispatcher installation', () => {
     expect(call(ce, 'Length', ['List', 1, 2, 3])).toBe('3');
   });
 
-  test('a protocol REPLACEMENT removes the dispatchers it orphans', () => {
+  test('a refused protocol RE-DECLARATION keeps its dispatchers', () => {
     const ce = engineFor(COMPARABLE);
     expect(ce.lookupDefinition('compare')).toBeDefined();
-    run(
-      ce,
-      `protocol Comparable {
+    expect(
+      String(
+        executeEpsil(
+          ce,
+          `protocol Comparable {
   function ranked(self: Self, other: Self) -> string
 }`
-    );
-    expect(ce.lookupDefinition('compare')).toBeUndefined();
-    expect(ce.lookupDefinition('ranked')).toBeDefined();
+        ).value
+      )
+    ).toContain('protocol-redefinition');
+    expect(ce.lookupDefinition('compare')).toBeDefined();
+    expect(ce.lookupDefinition('ranked')).toBeUndefined();
   });
 
   test('the Epsil static pre-pass installs no dispatcher on the engine', () => {
@@ -1245,7 +1249,7 @@ describe('P16: dispatcher lifecycle events', () => {
     ).toEqual({ any: true, semantic: true, world: true });
   });
 
-  test('removing an orphaned dispatcher advances them too', () => {
+  test('a refused protocol re-declaration advances none of them', () => {
     const ce = engineFor(COMPARABLE);
     expect(
       advanced(ce, () =>
@@ -1256,7 +1260,7 @@ describe('P16: dispatcher lifecycle events', () => {
 }`
         )
       )
-    ).toEqual({ any: true, semantic: true, world: true });
+    ).toEqual({ any: false, semantic: false, world: false });
   });
 });
 

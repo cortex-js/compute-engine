@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { staticDiagnostics } from '../../../../src/epsil/static-diagnostics';
+import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
 
 const ce = new ComputeEngine();
 
@@ -37,58 +38,70 @@ const protocolWithCompare = (name: string): any => [
   ],
 ];
 
-describe('DeclareProtocol (box route)', () => {
+describe('DeclareProtocol', () => {
   test('evaluates to Nothing and registers the protocol', () => {
     const ce = new ComputeEngine();
-    const r = ce.box(protocolWithCompare('Comparable')).evaluate();
+    const r = ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(r.json).toBe('Nothing');
     expect(ce._protocolRegistry.Comparable.members).toEqual({
       compare: { kind: 'function', signature: COMPARE_SIG },
     });
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('ROUTE PARITY: the canonical pass registers too', () => {
     // A lazy operator with no `canonical` handler is inert on the box/parse
     // routes; both handlers must register (the DeclareType template).
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')); // canonical only, never evaluated
+    ce.box(['Program', protocolWithCompare('Comparable')]); // canonical only, never evaluated
     expect(ce._protocolRegistry.Comparable).toBeDefined();
   });
 
-  test('`ce.function()` matches the box route', () => {
+  test('outside a program it is refused and registers nothing', () => {
+    // Only a `Program` declares (R1): the box route, canonical or evaluated,
+    // and `ce.function()` give an error value.
     const ce = new ComputeEngine();
+    const boxed = ce.box(protocolWithCompare('Comparable'));
+    expect(boxed.toString()).toContain('declaration-outside-program');
+    expect(ce._protocolRegistry.Comparable).toBeUndefined();
+    expect(boxed.evaluate().toString()).toContain(
+      'declaration-outside-program'
+    );
+    expect(ce._protocolRegistry.Comparable).toBeUndefined();
     const r = ce
       .function('DeclareProtocol', [ce.symbol('Copyable')])
       .evaluate();
-    expect(r.json).toBe('Nothing');
-    expect(ce._protocolRegistry.Copyable.members).toEqual({});
+    expect(r.toString()).toContain('declaration-outside-program');
+    expect(ce._protocolRegistry.Copyable).toBeUndefined();
   });
 
   test('a SEMANTIC protocol (no members) is legal', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['DeclareProtocol', 'Copyable']).evaluate().json).toBe(
-      'Nothing'
-    );
+    expect(
+      ce.box(['Program', ['DeclareProtocol', 'Copyable']]).evaluate().json
+    ).toBe('Nothing');
     expect(ce._protocolRegistry.Copyable.members).toEqual({});
   });
 
   test('readonly / readwrite property members register', () => {
     const ce = new ComputeEngine();
     ce.box([
-      'DeclareProtocol',
-      'Named',
+      'Program',
       [
-        'Dictionary',
+        'DeclareProtocol',
+        'Named',
         [
-          'KeyValuePair',
-          'hash',
-          ['Pair', { str: 'readonly' }, { str: 'string' }],
-        ],
-        [
-          'KeyValuePair',
-          'name',
-          ['Pair', { str: 'readwrite' }, { str: 'string' }],
+          'Dictionary',
+          [
+            'KeyValuePair',
+            'hash',
+            ['Pair', { str: 'readonly' }, { str: 'string' }],
+          ],
+          [
+            'KeyValuePair',
+            'name',
+            ['Pair', { str: 'readwrite' }, { str: 'string' }],
+          ],
         ],
       ],
     ]).evaluate();
@@ -102,17 +115,20 @@ describe('DeclareProtocol (box route)', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Bad',
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Bad',
           [
-            'KeyValuePair',
-            'compare',
+            'Dictionary',
             [
-              'Pair',
-              { str: 'function' },
-              { str: '(self: list, other: Self) -> string' },
+              'KeyValuePair',
+              'compare',
+              [
+                'Pair',
+                { str: 'function' },
+                { str: '(self: list, other: Self) -> string' },
+              ],
             ],
           ],
         ],
@@ -126,11 +142,18 @@ describe('DeclareProtocol (box route)', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Bad',
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'f', ['Pair', { str: 'function' }, { str: '(((' }]],
+          'DeclareProtocol',
+          'Bad',
+          [
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'f',
+              ['Pair', { str: 'function' }, { str: '(((' }],
+            ],
+          ],
         ],
       ])
       .evaluate();
@@ -144,19 +167,22 @@ describe('DeclareProtocol (box route)', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Comparable',
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            'compare',
-            ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
-          ],
-          [
-            'KeyValuePair',
-            'compare',
-            ['Pair', { str: 'function' }, { str: '(self: Self) -> string' }],
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'compare',
+              ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
+            ],
+            [
+              'KeyValuePair',
+              'compare',
+              ['Pair', { str: 'function' }, { str: '(self: Self) -> string' }],
+            ],
           ],
         ],
       ])
@@ -172,7 +198,7 @@ describe('DeclareProtocol (box route)', () => {
     // The token is resolvable only inside the protocol-signature wrapper
     // (ruling P12): it never reaches the engine's type registry.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(() => ce.type('Self')).toThrow();
     expect(() => ce.declareProtocol('Self', {})).toThrow();
     // …so it is a RESERVED type name too: a `type Self = …` would put the
@@ -182,7 +208,9 @@ describe('DeclareProtocol (box route)', () => {
     );
     expect(ce._typeRegistry['Self']).toBeUndefined();
     // The statement route reports the same fault as an error VALUE.
-    const r = ce.box(['DeclareType', 'Self', { str: 'number' }]).evaluate();
+    const r = ce
+      .box(['Program', ['DeclareType', 'Self', { str: 'number' }]])
+      .evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toContain('reserved');
     expect(ce._typeRegistry['Self']).toBeUndefined();
@@ -200,14 +228,17 @@ describe('DeclareProtocol (box route)', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Comparable',
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            '__get__hash',
-            ['Pair', { str: 'function' }, { str: '(self: Self) -> string' }],
+            'Dictionary',
+            [
+              'KeyValuePair',
+              '__get__hash',
+              ['Pair', { str: 'function' }, { str: '(self: Self) -> string' }],
+            ],
           ],
         ],
       ])
@@ -232,7 +263,7 @@ describe('DeclareProtocol (box route)', () => {
 
   test('a protocol name is NOT a type name (P8)', () => {
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(ce._typeRegistry['Comparable']).toBeUndefined();
     expect(() => ce.type('Comparable')).toThrow();
   });
@@ -301,37 +332,44 @@ describe('P17: v1 prohibits optional, variadic and generic members', () => {
 
     test(`STATEMENT route: a ${shape} member is an error value`, () => {
       const ce = new ComputeEngine();
-      const r = ce.box(protocolWithSignature(sig)).evaluate();
+      const r = ce.box(['Program', protocolWithSignature(sig)]).evaluate();
       expect(r.toString()).toContain('invalid-protocol-declaration');
       expect(r.toString()).toMatch(message);
       expect(ce._protocolRegistry.P).toBeUndefined();
     });
   }
 
-  test('a REPLACEMENT that introduces one leaves the previous members', () => {
-    // Validation runs before the registry is touched (the atomic-replace
-    // contract), so the prohibition inherits it.
+  test('a SHADOWING declaration that introduces one registers nothing', () => {
+    // Validation runs before the registry is touched, so a declaration in an
+    // inner scope that is refused leaves the outer record in the table.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
+    const outer = ce._protocolRegistry.Comparable;
+    ce.pushScope();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Comparable',
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            'compare',
+            'Dictionary',
             [
-              'Pair',
-              { str: 'function' },
-              { str: '(self: Self, rest: integer*) -> string' },
+              'KeyValuePair',
+              'compare',
+              [
+                'Pair',
+                { str: 'function' },
+                { str: '(self: Self, rest: integer*) -> string' },
+              ],
             ],
           ],
         ],
       ])
       .evaluate();
     expect(r.toString()).toContain('invalid-protocol-declaration');
+    expect(ce._protocolRegistry.Comparable).toBe(outer);
+    ce.popScope();
     expect(ce._protocolRegistry.Comparable.members).toEqual({
       compare: { kind: 'function', signature: COMPARE_SIG },
     });
@@ -347,7 +385,10 @@ describe('ce.declareProtocol (host route)', () => {
     });
     expect(
       ce
-        .box(['DeclareConformance', { str: 'string' }, ['List', 'Comparable']])
+        .box([
+          'Program',
+          ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
+        ])
         .evaluate().json
     ).toBe('Nothing');
   });
@@ -360,33 +401,36 @@ describe('ce.declareProtocol (host route)', () => {
     ).toThrow();
   });
 
-  test('a STATEMENT re-run REPLACES, and never throws (P5)', () => {
+  test('a STATEMENT re-run in the same scope is an error value, and never throws (P5)', () => {
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     const r = ce
       .box([
-        'DeclareProtocol',
-        'Comparable',
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            'key',
-            ['Pair', { str: 'readonly' }, { str: 'string' }],
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'key',
+              ['Pair', { str: 'readonly' }, { str: 'string' }],
+            ],
           ],
         ],
       ])
       .evaluate();
-    expect(r.json).toBe('Nothing');
+    expect(r.toString()).toContain('protocol-redefinition');
     expect(Object.keys(ce._protocolRegistry.Comparable.members)).toEqual([
-      'key',
+      'compare',
     ]);
   });
 
   test('a HOST-declared protocol is not replaced by a statement re-run', () => {
     const ce = new ComputeEngine();
     ce.declareProtocol('Comparable', { functions: { compare: COMPARE_SIG } });
-    const r = ce.box(protocolWithCompare('Comparable')).evaluate();
+    const r = ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(r.toString()).toContain('already declared');
   });
 
@@ -488,7 +532,7 @@ describe('P8: protocols and types share no names', () => {
 
   test('STATEMENT route: a protocol over a type name is an error value', () => {
     const ce = new ComputeEngine();
-    const r = ce.box(['DeclareProtocol', 'collection']).evaluate();
+    const r = ce.box(['Program', ['DeclareProtocol', 'collection']]).evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toContain(
       'already a type; protocols and types share no names'
@@ -508,7 +552,7 @@ describe('P8: protocols and types share no names', () => {
     const ce = new ComputeEngine();
     ce.declareProtocol('Comparable', { functions: { compare: COMPARE_SIG } });
     const r = ce
-      .box(['DeclareType', 'Comparable', { str: 'string' }])
+      .box(['Program', ['DeclareType', 'Comparable', { str: 'string' }]])
       .evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toContain(
@@ -521,22 +565,21 @@ describe('P8: protocols and types share no names', () => {
 describe('DeclareConformance', () => {
   const withComparable = (): ComputeEngine => {
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     return ce;
   };
   const conform = (ce: ComputeEngine, target: string, ...protocols: string[]) =>
     ce
       .box([
-        'DeclareConformance',
-        { str: target },
-        ['List', ...protocols],
-      ] as any)
+        'Program',
+        ['DeclareConformance', { str: target }, ['List', ...protocols]] as any,
+      ])
       .evaluate();
 
   test('registers a pending edge on a built-in target', () => {
     const ce = withComparable();
     expect(conform(ce, 'string', 'Comparable').json).toBe('Nothing');
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([
       {
         target: 'string',
         targetKey: 'string',
@@ -548,9 +591,12 @@ describe('DeclareConformance', () => {
 
   test('ROUTE PARITY: the canonical pass registers too', () => {
     const ce = withComparable();
-    ce.box(['DeclareConformance', { str: 'string' }, ['List', 'Comparable']]);
+    ce.box([
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
+    ]);
     expect(
-      ce._protocolRegistry.Comparable.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Comparable).map((c) => c.targetKey)
     ).toEqual(['string']);
   });
 
@@ -585,7 +631,7 @@ describe('DeclareConformance', () => {
     expect(conform(ce, target, 'Comparable').toString()).toContain(
       'protocol-conformance-target-invalid'
     );
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('a `type alias` target is rejected with the steering message', () => {
@@ -601,7 +647,7 @@ describe('DeclareConformance', () => {
     expect(conform(ce, 'number', 'Comparable').json).toBe('Nothing');
     expect(conform(ce, 'integer', 'Comparable').json).toBe('Nothing');
     expect(conform(ce, 'string', 'Comparable').json).toBe('Nothing');
-    expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(3);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(3);
   });
 
   test('OVERLAP: incomparable overlapping targets collide', () => {
@@ -611,14 +657,14 @@ describe('DeclareConformance', () => {
     expect(r.toString()).toContain('protocol-conformance-overlap');
     expect(r.toString()).toContain('integer<1..10>');
     expect(r.toString()).toContain('integer<5..10>');
-    expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(1);
   });
 
   test('a duplicate conformance is a no-op', () => {
     const ce = withComparable();
     conform(ce, 'string', 'Comparable');
     expect(conform(ce, 'string', 'Comparable').json).toBe('Nothing');
-    expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(1);
   });
 
   test('a DUPLICATE implementation member is an error value', () => {
@@ -633,44 +679,50 @@ describe('DeclareConformance', () => {
     ];
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'compare', fn('string')],
-          ['KeyValuePair', 'compare', fn('number')],
-        ],
-      ] as any)
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
+          [
+            'Dictionary',
+            ['KeyValuePair', 'compare', fn('string')],
+            ['KeyValuePair', 'compare', fn('number')],
+          ],
+        ] as any,
+      ])
       .evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toContain('declares the member');
     expect(r.toString()).toContain('compare');
     expect(r.toString()).toContain('twice');
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('`&` registers one edge per protocol; a rejected one registers NOTHING', () => {
     const ce = withComparable();
-    ce.box(['DeclareProtocol', 'Copyable']).evaluate();
+    ce.box(['Program', ['DeclareProtocol', 'Copyable']]).evaluate();
     expect(conform(ce, 'string', 'Comparable', 'Copyable').json).toBe(
       'Nothing'
     );
-    expect(ce._protocolRegistry.Copyable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Copyable)).toHaveLength(1);
     // `Nope` is unknown, so neither edge is added.
     expect(conform(ce, 'number', 'Copyable', 'Nope').operator).toBe('Error');
-    expect(ce._protocolRegistry.Copyable.conformances).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Copyable)).toHaveLength(1);
   });
 
   test('an implementation block with `&` is `protocol-implementation-split`', () => {
     const ce = withComparable();
-    ce.box(['DeclareProtocol', 'Copyable']).evaluate();
+    ce.box(['Program', ['DeclareProtocol', 'Copyable']]).evaluate();
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable', 'Copyable'],
-        ['Dictionary', ['KeyValuePair', 'compare', ['Function', 1]]],
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable', 'Copyable'],
+          ['Dictionary', ['KeyValuePair', 'compare', ['Function', 1]]],
+        ],
       ])
       .evaluate();
     expect(r.toString()).toContain('protocol-implementation-split');
@@ -680,17 +732,20 @@ describe('DeclareConformance', () => {
     const ce = withComparable();
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
+          [
+            'Dictionary',
+            ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          ],
         ],
       ])
       .evaluate();
     expect(r.json).toBe('Nothing');
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     expect(Object.keys(edge.impl!)).toEqual(['compare']);
     expect(edge.pending).toBe(false);
   });
@@ -701,15 +756,18 @@ describe('DeclareConformance', () => {
     const ce = withComparable();
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
-        ['Dictionary'],
+        'Program',
+        [
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
+          ['Dictionary'],
+        ],
       ])
       .evaluate();
     expect(r.toString()).toContain('protocol-implementation-missing');
     // ATOMIC: a rejected block registers no edge at all.
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('a PARTIAL block names every missing member, and registers nothing', () => {
@@ -719,18 +777,21 @@ describe('DeclareConformance', () => {
     });
     const r = ce
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
+          [
+            'Dictionary',
+            ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          ],
         ],
       ])
       .evaluate();
     expect(r.toString()).toContain('protocol-implementation-missing');
     expect(r.toString()).toContain('equals');
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('a FULL-COVERAGE block clears pending, including properties', () => {
@@ -748,45 +809,47 @@ describe('DeclareConformance', () => {
     const conformWith = (...members: string[]) =>
       ce
         .box([
-          'DeclareConformance',
-          { str: 'Holder' },
-          ['List', 'Named'],
+          'Program',
           [
-            'Dictionary',
-            ...members.map((m) => [
-              'KeyValuePair',
-              m,
-              // Two parameters for `compare` and the setter, one for a getter
-              // — the arity the requirement fixes.
-              m === '__get__hash' || m === '__get__name'
-                ? ['Function', 'x', 'a']
-                : ['Function', 'x', 'a', 'b'],
-            ]),
-          ],
-        ] as any)
+            'DeclareConformance',
+            { str: 'Holder' },
+            ['List', 'Named'],
+            [
+              'Dictionary',
+              ...members.map((m) => [
+                'KeyValuePair',
+                m,
+                // Two parameters for `compare` and the setter, one for a getter
+                // — the arity the requirement fixes.
+                m === '__get__hash' || m === '__get__name'
+                  ? ['Function', 'x', 'a']
+                  : ['Function', 'x', 'a', 'b'],
+              ]),
+            ],
+          ] as any,
+        ])
         .evaluate();
 
     // A `readwrite` property needs BOTH accessors.
     expect(
       conformWith('compare', '__get__hash', '__get__name').toString()
     ).toContain('protocol-implementation-missing');
-    expect(ce._protocolRegistry.Named.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Named)).toEqual([]);
 
     expect(
       conformWith('compare', '__get__hash', '__get__name', '__set__name').json
     ).toBe('Nothing');
-    expect(ce._protocolRegistry.Named.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Named)[0].pending).toBe(false);
   });
 
   test('a SEMANTIC protocol conformance is never pending', () => {
     const ce = new ComputeEngine();
-    ce.box(['DeclareProtocol', 'Copyable']).evaluate();
+    ce.box(['Program', ['DeclareProtocol', 'Copyable']]).evaluate();
     ce.box([
-      'DeclareConformance',
-      { str: 'string' },
-      ['List', 'Copyable'],
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Copyable']],
     ]).evaluate();
-    expect(ce._protocolRegistry.Copyable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Copyable)[0].pending).toBe(false);
   });
 
   test('TOP-LEVEL ONLY, and the surrogate frame is unforgeable', () => {
@@ -809,7 +872,7 @@ describe('DeclareConformance', () => {
       .evaluate();
     ce.popScope();
     expect(forged.toString()).toContain('protocol-scope-invalid');
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 });
 
@@ -849,14 +912,17 @@ describe('implementation validation (P17)', () => {
   ) =>
     ce
       .box([
-        'DeclareConformance',
-        { str: target },
-        ['List', protocol],
+        'Program',
         [
-          'Dictionary',
-          ...Object.entries(members).map(([k, v]) => ['KeyValuePair', k, v]),
-        ],
-      ] as any)
+          'DeclareConformance',
+          { str: target },
+          ['List', protocol],
+          [
+            'Dictionary',
+            ...Object.entries(members).map(([k, v]) => ['KeyValuePair', k, v]),
+          ],
+        ] as any,
+      ])
       .evaluate();
 
   test('an exact match registers', () => {
@@ -866,7 +932,7 @@ describe('implementation validation (P17)', () => {
         compare: fnLiteral('string', ['self', 'Self'], ['other', 'Self']),
       }).json
     ).toBe('Nothing');
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
   });
 
   test('`Self` and the target’s own name are SYNONYMS', () => {
@@ -888,7 +954,7 @@ describe('implementation validation (P17)', () => {
     expect(r.toString()).toContain('protocol-member-unknown');
     expect(r.toString()).toContain('Did you mean `compare`?');
     // ATOMIC: nothing at all is registered by a rejected block.
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
   });
 
   test('the did-you-mean pool spans BOTH kinds', () => {
@@ -1111,7 +1177,7 @@ describe('implementation validation (P17)', () => {
     expect(implement(ce, 'string', 'Comparable', { compare: good }).json).toBe(
       'Nothing'
     );
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     const stored = edge.impl;
 
     const r = implement(ce, 'string', 'Comparable', {
@@ -1119,8 +1185,8 @@ describe('implementation validation (P17)', () => {
     });
     expect(r.toString()).toContain('protocol-signature-mismatch');
     // The previous implementation — and `pending` — are untouched (P5).
-    expect(ce._protocolRegistry.Comparable.conformances[0].impl).toBe(stored);
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).toBe(stored);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
 
     // …and a VALID re-declaration does replace it.
     expect(
@@ -1128,30 +1194,30 @@ describe('implementation validation (P17)', () => {
         compare: fnLiteral('string', ['self', 'Self'], ['other', 'any']),
       }).json
     ).toBe('Nothing');
-    expect(ce._protocolRegistry.Comparable.conformances[0].impl).not.toBe(
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).not.toBe(
       stored
     );
   });
 
-  test('P47: the BOX ROUTE outside a batch replaces, unstamped', () => {
-    // The same-batch duplicate rule is a property of an Epsil BATCH: an
-    // install outside any batch (a bare `ce.box(…).evaluate()`) carries no
-    // stamp and replaces without error, exactly as before P47.
+  test('P47: a LATER program replaces, with its own stamp', () => {
+    // The same-batch duplicate rule is a property of one program: each
+    // program stamps the implementation with its own batch, and a second
+    // program replaces the implementation without error.
     const ce = withComparable();
     const member = (resultType: string) =>
       fnLiteral(resultType, ['self', 'Self'], ['other', 'Self']);
     expect(
       implement(ce, 'string', 'Comparable', { compare: member('string') }).json
     ).toBe('Nothing');
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
-    expect(edge._implOrigin).toBeUndefined();
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
+    const first = edge._implOrigin!.batch;
 
     const stored = edge.impl;
     expect(
       implement(ce, 'string', 'Comparable', { compare: member('"="') }).json
     ).toBe('Nothing');
     expect(edge.impl).not.toBe(stored);
-    expect(edge._implOrigin).toBeUndefined();
+    expect(edge._implOrigin!.batch).not.toBe(first);
   });
 
   test('P47: INSIDE a batch, a second block for the same pair is a duplicate', () => {
@@ -1166,7 +1232,7 @@ describe('implementation validation (P17)', () => {
         implement(ce, 'string', 'Comparable', { compare: member('string') })
           .json
       ).toBe('Nothing');
-      const [edge] = ce._protocolRegistry.Comparable.conformances;
+      const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
       expect(edge._implOrigin!.batch).toBe(42);
       const stored = edge.impl;
 
@@ -1188,39 +1254,43 @@ describe('implementation validation (P17)', () => {
     }
   });
 
-  test('REPLACING the protocol revalidates every implementation', () => {
-    // Appendix A "Scope and lifecycle": a re-declaration with a changed
-    // requirement set revalidates what is registered against it. The edge
-    // survives (conformance is monotone) but goes back to PENDING.
+  test('a RE-DECLARATION of the protocol leaves every implementation as it is', () => {
+    // A protocol is declared once per scope: a later re-declaration with a
+    // changed requirement set is refused, and the edge keeps its
+    // implementation.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(
       implement(ce, 'string', 'Comparable', {
         compare: fnLiteral('string', ['self', 'Self'], ['other', 'Self']),
       }).json
     ).toBe('Nothing');
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     expect(edge.pending).toBe(false);
 
-    // The result type changes: the stored implementation no longer matches.
-    ce.box([
-      'DeclareProtocol',
-      'Comparable',
+    // The result type changes: the re-declaration is refused.
+    const r = ce.box([
+      'Program',
       [
-        'Dictionary',
+        'DeclareProtocol',
+        'Comparable',
         [
-          'KeyValuePair',
-          'compare',
+          'Dictionary',
           [
-            'Pair',
-            { str: 'function' },
-            { str: '(self: Self, other: Self) -> integer' },
+            'KeyValuePair',
+            'compare',
+            [
+              'Pair',
+              { str: 'function' },
+              { str: '(self: Self, other: Self) -> integer' },
+            ],
           ],
         ],
       ],
     ]).evaluate();
-    expect(ce._protocolRegistry.Comparable.conformances[0]).toBe(edge);
-    expect(edge.pending).toBe(true);
+    expect(r.toString()).toContain('protocol-redefinition');
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0]).toBe(edge);
+    expect(edge.pending).toBe(false);
   });
 
   describe('property handlers', () => {
@@ -1251,7 +1321,7 @@ describe('implementation validation (P17)', () => {
     test('the canonical shapes register', () => {
       const ce = withNamed();
       expect(implement(ce, HOLDER, 'Named', full()).json).toBe('Nothing');
-      expect(Object.keys(ce._protocolRegistry.Named.conformances[0].impl!)) //
+      expect(Object.keys(protocolEdges(ce._protocolRegistry.Named)[0].impl!)) //
         .toEqual(['__get__hash', '__get__name', '__set__name']);
     });
 
@@ -1363,7 +1433,7 @@ describe('ce.declareProtocolImplementation (host route)', () => {
     ce.declareProtocolImplementation('string', 'Comparable', {
       functions: { compare },
     });
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     expect(edge.targetKey).toBe('string');
     expect(edge.pending).toBe(false);
     // A HOST conformance, not a statement one — a statement re-run of the
@@ -1387,7 +1457,7 @@ describe('ce.declareProtocolImplementation (host route)', () => {
       setters: { name: (self: any) => self },
     });
     expect(
-      Object.keys(ce._protocolRegistry.Named.conformances[0].impl!)
+      Object.keys(protocolEdges(ce._protocolRegistry.Named)[0].impl!)
     ).toEqual(['__get__hash', '__get__name', '__set__name']);
   });
 
@@ -1433,8 +1503,8 @@ describe('ce.declareProtocolImplementation (host route)', () => {
       })
     ).toThrow(/protocol-property-readonly-set/);
     // Nothing was registered by any of the rejected calls.
-    expect(ce._protocolRegistry.Comparable.conformances).toEqual([]);
-    expect(ce._protocolRegistry.Hashable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Hashable)).toEqual([]);
   });
 
   test('THROWS on an unknown protocol and an unknown target', () => {
@@ -1481,7 +1551,7 @@ describe('ce.declareProtocolImplementation (host route)', () => {
       { functions: { compare: () => '<' } },
       { where: 'T is Comparable' }
     );
-    const edge = ce._protocolRegistry.Comparable.conformances.find(
+    const edge = protocolEdges(ce._protocolRegistry.Comparable).find(
       (c) => c.where !== undefined
     )!;
     expect(edge.targetKey).toBe('list<T> where T is Comparable');
@@ -1519,14 +1589,17 @@ describe('ce.declareProtocolImplementation (host route)', () => {
 
   test('fulfils a conformance that the STATEMENT route left pending', () => {
     const ce = withComparable();
-    ce.box(['DeclareConformance', { str: 'string' }, ['List', 'Comparable']]) //
+    ce.box([
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
+    ]) //
       .evaluate();
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(true);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(true);
     ce.declareProtocolImplementation('string', 'Comparable', {
       functions: { compare: () => '=' },
     });
-    expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(1);
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(1);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
   });
 
   test('THROWS on a duplicate MANGLED key', () => {
@@ -1541,64 +1614,44 @@ describe('ce.declareProtocolImplementation (host route)', () => {
         getters: { hash: () => 'h' },
       })
     ).toThrow(/provides `__get__hash` more than once/);
-    expect(ce._protocolRegistry.Hashable.conformances).toEqual([]);
+    expect(protocolEdges(ce._protocolRegistry.Hashable)).toEqual([]);
   });
 
-  test('REPLACING the protocol revalidates a HOST implementation', () => {
-    // The statement-route counterpart is in the P17 block. A host callback is
-    // TRUSTED, so only its member COVERAGE is revalidated: a replacement that
-    // retypes a requirement leaves it fulfilled, one that ADDS a requirement
-    // does not.
+  test('a RE-DECLARATION of the protocol leaves a HOST implementation as it is', () => {
+    // The statement-route counterpart is in the P17 block. A re-declaration
+    // in the same scope that adds a requirement is refused, so the host
+    // implementation stays fulfilled.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     ce.declareProtocolImplementation('string', 'Comparable', {
       functions: { compare: () => '=' },
     });
-    const [edge] = ce._protocolRegistry.Comparable.conformances;
+    const [edge] = protocolEdges(ce._protocolRegistry.Comparable);
     expect(edge.pending).toBe(false);
 
-    // COMPATIBLE: the signature changes, the member set does not.
-    ce.box([
-      'DeclareProtocol',
-      'Comparable',
+    // A new requirement the implementation does not cover.
+    const r = ce.box([
+      'Program',
       [
-        'Dictionary',
+        'DeclareProtocol',
+        'Comparable',
         [
-          'KeyValuePair',
-          'compare',
+          'Dictionary',
           [
-            'Pair',
-            { str: 'function' },
-            { str: '(self: Self, other: Self) -> integer' },
+            'KeyValuePair',
+            'compare',
+            ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
+          ],
+          [
+            'KeyValuePair',
+            'hash',
+            ['Pair', { str: 'readonly' }, { str: 'string' }],
           ],
         ],
       ],
     ]).evaluate();
-    expect(ce._protocolRegistry.Comparable.conformances[0]).toBe(edge);
-    expect(edge.pending).toBe(false);
-
-    // INCOMPATIBLE: a new requirement the implementation does not cover.
-    ce.box([
-      'DeclareProtocol',
-      'Comparable',
-      [
-        'Dictionary',
-        [
-          'KeyValuePair',
-          'compare',
-          ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
-        ],
-        [
-          'KeyValuePair',
-          'hash',
-          ['Pair', { str: 'readonly' }, { str: 'string' }],
-        ],
-      ],
-    ]).evaluate();
-    expect(edge.pending).toBe(true);
-
-    // …and going back to the original requirement set clears it again.
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    expect(r.toString()).toContain('protocol-redefinition');
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0]).toBe(edge);
     expect(edge.pending).toBe(false);
   });
 
@@ -1617,18 +1670,26 @@ describe('ce.declareProtocolImplementation (host route)', () => {
     });
     const r = statement
       .box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
+        'Program',
         [
-          'Dictionary',
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
           [
-            'KeyValuePair',
-            'cmpare',
-            ['Function', ['Typed', { str: 'b' }, { str: 'string' }], 'a', 'b'],
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'cmpare',
+              [
+                'Function',
+                ['Typed', { str: 'b' }, { str: 'string' }],
+                'a',
+                'b',
+              ],
+            ],
           ],
-        ],
-      ] as any)
+        ] as any,
+      ])
       .evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toContain('protocol-member-unknown');
@@ -1648,7 +1709,7 @@ describe('lattice inheritance: an INHERITED implementation is not pending', () =
   const codes = (ce: ComputeEngine, source: string): string[] =>
     executeEpsil(ce, source).diagnostics.map((d) => d.message[0] as string);
   const flags = (ce: ComputeEngine): [string, boolean][] =>
-    ce._protocolRegistry.Comparable.conformances.map((c) => [
+    protocolEdges(ce._protocolRegistry.Comparable).map((c) => [
       c.targetKey,
       c.pending,
     ]);
@@ -1695,7 +1756,7 @@ describe('lattice inheritance: an INHERITED implementation is not pending', () =
     ]);
   });
 
-  test('REPLACING the protocol re-runs the pass', () => {
+  test('a RE-DECLARATION of the protocol leaves the inherited edges as they are', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, COMPARABLE);
     executeEpsil(ce, IMPL('number'));
@@ -1705,19 +1766,14 @@ describe('lattice inheritance: an INHERITED implementation is not pending', () =
       ['integer', false],
     ]);
 
-    // The `number` implementation no longer matches, so the `integer` edge
-    // has nothing left to inherit.
-    executeEpsil(
-      ce,
-      'protocol Comparable {\n  function compare(self: Self, other: Self) -> integer\n}'
-    );
-    expect(flags(ce)).toEqual([
-      ['number', true],
-      ['integer', true],
-    ]);
-
-    // …and it comes back when the implementation matches again.
-    executeEpsil(ce, COMPARABLE);
+    // A changed requirement in the same scope is refused: the `number`
+    // implementation still matches, and the `integer` edge still inherits it.
+    expect(
+      executeEpsil(
+        ce,
+        'protocol Comparable {\n  function compare(self: Self, other: Self) -> integer\n}'
+      ).value.toString()
+    ).toContain('protocol-redefinition');
     expect(flags(ce)).toEqual([
       ['number', false],
       ['integer', false],
@@ -1727,9 +1783,12 @@ describe('lattice inheritance: an INHERITED implementation is not pending', () =
   test('a HOST implementation is inherited too', () => {
     const ce = new ComputeEngine();
     ce.declareProtocol('Comparable', { functions: { compare: COMPARE_SIG } });
-    ce.box(['DeclareConformance', { str: 'integer' }, ['List', 'Comparable']]) //
+    ce.box([
+      'Program',
+      ['DeclareConformance', { str: 'integer' }, ['List', 'Comparable']],
+    ]) //
       .evaluate();
-    expect(ce._protocolRegistry.Comparable.conformances[0].pending).toBe(true);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(true);
     ce.declareProtocolImplementation('number', 'Comparable', {
       functions: { compare: () => '=' },
     });
@@ -1744,7 +1803,7 @@ describe('_protocolRegistryRollbackPoint', () => {
   test('a fresh declaration is discarded and the axes are bumped', () => {
     const ce = new ComputeEngine();
     const rollback = ce._protocolRegistryRollbackPoint();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(ce._protocolRegistry.Comparable).toBeDefined();
     const a0 = ce._anyVersion;
     const w0 = ce._worldVersion;
@@ -1768,33 +1827,37 @@ describe('_protocolRegistryRollbackPoint', () => {
   test('conformance edges and implementations are restored per FIELD', () => {
     // Records (and their edges) mutate IN PLACE, so the snapshot is per-field.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     ce.box([
-      'DeclareConformance',
-      { str: 'string' },
-      ['List', 'Comparable'],
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
     ]).evaluate();
     const record = ce._protocolRegistry.Comparable;
-    const edge = record.conformances[0];
+    const edge = protocolEdges(record)[0];
 
     const rollback = ce._protocolRegistryRollbackPoint();
     ce.box([
-      'DeclareConformance',
-      { str: 'string' },
-      ['List', 'Comparable'],
-      ['Dictionary', ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']]],
+      'Program',
+      [
+        'DeclareConformance',
+        { str: 'string' },
+        ['List', 'Comparable'],
+        [
+          'Dictionary',
+          ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+        ],
+      ],
     ]).evaluate();
     ce.box([
-      'DeclareConformance',
-      { str: 'number' },
-      ['List', 'Comparable'],
+      'Program',
+      ['DeclareConformance', { str: 'number' }, ['List', 'Comparable']],
     ]).evaluate();
-    expect(record.conformances).toHaveLength(2);
+    expect(protocolEdges(record)).toHaveLength(2);
     expect(edge.pending).toBe(false);
 
     rollback();
     expect(ce._protocolRegistry.Comparable).toBe(record);
-    expect(record.conformances).toHaveLength(1);
+    expect(protocolEdges(record)).toHaveLength(1);
     expect(edge.pending).toBe(true);
     expect(edge.impl).toBeUndefined();
   });
@@ -1804,24 +1867,26 @@ describe('_protocolRegistryRollbackPoint', () => {
     // this thunk removes it, and the evaluation loop's own install must not
     // then read the pre-pass's stamp as a same-batch duplicate.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     ce.box([
-      'DeclareConformance',
-      { str: 'string' },
-      ['List', 'Comparable'],
+      'Program',
+      ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
     ]).evaluate();
-    const edge = ce._protocolRegistry.Comparable.conformances[0];
+    const edge = protocolEdges(ce._protocolRegistry.Comparable)[0];
 
     const rollback = ce._protocolRegistryRollbackPoint();
     ce._epsilBatchId = 7;
     try {
       ce.box([
-        'DeclareConformance',
-        { str: 'string' },
-        ['List', 'Comparable'],
+        'Program',
         [
-          'Dictionary',
-          ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          'DeclareConformance',
+          { str: 'string' },
+          ['List', 'Comparable'],
+          [
+            'Dictionary',
+            ['KeyValuePair', 'compare', ['Function', 'x', 'a', 'b']],
+          ],
         ],
       ]).evaluate();
       expect(edge._implOrigin!.batch).toBe(7);
@@ -1862,13 +1927,12 @@ describe('protocol registry state events', () => {
     // Conformance is monotonically ADDED, so a cached static-dispatch
     // resolution can be invalidated by a later, more specific conformance.
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     expect(
       advanced(ce, () => {
         ce.box([
-          'DeclareConformance',
-          { str: 'string' },
-          ['List', 'Comparable'],
+          'Program',
+          ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
         ]).evaluate();
       })
     ).toEqual({ any: true, semantic: true, world: true });
@@ -1896,7 +1960,7 @@ describe('P8: a protocol name in TYPE position', () => {
 
   const engineWithComparable = (): ComputeEngine => {
     const ce = new ComputeEngine();
-    ce.box(protocolWithCompare('Comparable')).evaluate();
+    ce.box(['Program', protocolWithCompare('Comparable')]).evaluate();
     return ce;
   };
 
@@ -2021,7 +2085,7 @@ describe('conformance-widens-declared-contract', () => {
 
     // The edge is gone…
     expect(
-      ce._protocolRegistry.Speaker.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Speaker).map((c) => c.targetKey)
     ).toEqual(['string']);
     // …the dispatcher's derived union is pure again…
     expect(ce.lookupDefinition('speak')!['operator'].pure).toBe(true);
@@ -2035,7 +2099,7 @@ describe('conformance-widens-declared-contract', () => {
       ).value.json
     ).toBe('Nothing');
     expect(
-      ce._protocolRegistry.Speaker.conformances.map((c) => c.targetKey)
+      protocolEdges(ce._protocolRegistry.Speaker).map((c) => c.targetKey)
     ).toEqual(['string', 'boolean']);
   });
 
@@ -2068,12 +2132,10 @@ describe('conformance-widens-declared-contract', () => {
     expect(message).toContain('`cb` declares `pure` but would infer `random`');
   });
 
-  test('REPLACING the protocol is guarded too, and is rolled back', () => {
-    // The dispatcher's effect set also widens when the PROTOCOL changes: a
-    // requirement that gains a `random` ceiling makes every call through the
-    // dispatcher random, whatever the conformers do. The replacement runs the
-    // same re-derivation as a conformance registration and is undone the same
-    // way.
+  test('a RE-DECLARATION of the protocol cannot widen the dispatcher', () => {
+    // A requirement that gains a `random` ceiling would make every call
+    // through the dispatcher random. The protocol is declared once per scope,
+    // so the re-declaration is refused and nothing widens.
     const ce = withSpeaker();
     executeEpsil(ce, 'function f() pure -> unknown { speak("x") }');
 
@@ -2081,9 +2143,7 @@ describe('conformance-widens-declared-contract', () => {
       ce,
       'protocol Speaker {\n  function speak(self: Self) random -> string\n}'
     ).value.toString();
-    expect(message).toContain('conformance-widens-declared-contract');
-    expect(message).toContain('replacing this protocol');
-    expect(message).toContain('`f` declares `pure` but would infer `random`');
+    expect(message).toContain('protocol-redefinition');
 
     // The ORIGINAL requirement is still in force: the bare signature, a pure
     // dispatcher, and the pure conformer still dispatching.
@@ -2109,16 +2169,16 @@ describe('conformance-widens-declared-contract', () => {
 });
 
 //
-// ── A STRANDED implementation is out of the derived union ───────────────────
+// ── A refused re-declaration keeps the derived union ────────────────────────
 //
 
-describe('a PENDING edge does not widen the dispatcher', () => {
-  test('a protocol re-declaration strands the drawing implementation', () => {
+describe('a refused re-declaration keeps the dispatcher union', () => {
+  test('a refused protocol re-declaration does not strand the drawing implementation', () => {
     // The dispatcher's derived effect set is the union over the conformers of
-    // a BARE requirement — but only over the ones dispatch can actually reach.
-    // A re-declaration that retypes a requirement leaves an implementation
-    // that no longer matches PENDING, and a pending edge is not a dispatch
-    // candidate, so its effects must leave the union with it.
+    // a BARE requirement that dispatch can reach. A re-declaration that
+    // retypes the requirement in the same scope is refused, so the
+    // implementation stays a dispatch candidate and its effects stay in the
+    // union.
     const ce = new ComputeEngine();
     executeEpsil(
       ce,
@@ -2132,20 +2192,17 @@ describe('a PENDING edge does not widen the dispatcher', () => {
       'random',
     ]);
 
-    // The new requirement takes two arguments, so the stored one-argument
-    // implementation no longer matches and its edge goes pending.
     expect(
       executeEpsil(
         ce,
         'protocol Speaker {\n  function speak(self: Self, other: Self) -> string\n}'
-      ).value.json
-    ).toBe('Nothing');
+      ).value.toString()
+    ).toContain('protocol-redefinition');
     expect(
-      ce._protocolRegistry.Speaker.conformances.map((c) => c.pending)
-    ).toEqual([true]);
-
-    // The empty set is spelled `undefined` by the definition getter.
-    expect(ce.lookupDefinition('speak')!['operator'].effects).toBeUndefined();
-    expect(ce.lookupDefinition('speak')!['operator'].pure).toBe(true);
+      protocolEdges(ce._protocolRegistry.Speaker).map((c) => c.pending)
+    ).toEqual([false]);
+    expect(ce.lookupDefinition('speak')!['operator'].effects).toEqual([
+      'random',
+    ]);
   });
 });

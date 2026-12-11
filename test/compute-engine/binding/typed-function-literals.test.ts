@@ -976,30 +976,28 @@ describe('Annotations naming a SCOPE-LOCAL type survive the scope', () => {
     expect(t && typeToString(t)).toBe('ret');
   });
 
-  test('a re-used name is a duplicate: one engine-wide type namespace', () => {
-    // Types are engine-global (ruled 2026-08-10): a second declaration of
-    // `dup` — from any scope — is an error, so an annotation can never see
-    // two definitions of one name. (This test used to pin a per-OPERAND
-    // resolution memo distinguishing two scope-local `dup`s; that scenario is
-    // now unrepresentable.)
+  test('a name re-used by a sibling scope: each annotation keeps its own record', () => {
+    // A sibling scope declares its own `dup`; the annotation of the first
+    // scope keeps the record it resolved (rule C3 of the scoped-types design).
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declareType('dup', 'tuple<number, number>', { alias: true });
     const a = ce.box(['Function', 1, ['Typed', 'p', "'dup'"]]);
     ce.popScope();
     ce.pushScope();
-    expect(() => ce.declareType('dup', 'string', { alias: true })).toThrow(
-      /already defined/
-    );
+    ce.declareType('dup', 'string', { alias: true });
+    const b = ce.box(['Function', 1, ['Typed', 'p', "'dup'"]]);
     ce.popScope();
+    expect(functionLiteralParameters(b)[0].type).toBeDefined();
     const defOf = (f: ReturnType<ComputeEngine['box']>) => {
       const t = functionLiteralParameters(f)[0].type;
       return typeof t === 'object' && t.kind === 'reference'
         ? typeToString(t.def!)
         : undefined;
     };
-    // The original annotation still reads its (only) definition.
+    // The original annotation still reads its own definition.
     expect(defOf(a)).toBe('tuple<number, number>');
+    expect(defOf(b)).toBe('string');
   });
 
   test('a genuinely unknown type name still reads as unannotated', () => {

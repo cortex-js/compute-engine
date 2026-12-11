@@ -335,8 +335,7 @@ when the write is in a function of an outer scope that the program calls. With
 `let L = [1, 2, 3]`, `L[1] = 9` is refused the same way. A closure made before
 the run that changes a local it keeps (a counter) is refused when the run calls
 it. A
-`type`, `protocol` or conformance statement is refused too, because it changes
-the types of the whole engine, and so is a store into a cell of an array or a
+`type`, `protocol` or conformance statement is refused too, and so is a store into a cell of an array or a
 field of an object that existed before the run (the payload is `array` or
 `object`). The program can declare its own names (`let x = 3` shadows the outer
 `x`) and change the arrays and objects that it makes. The option requires the
@@ -1655,10 +1654,12 @@ f(x: integer) -> real = x + 1
 ### Type declarations
 
 A `type` statement lowers to the engine's `DeclareType` operator — the
-MathJSON mirror of `ce.declareType()`. Types are global, so the statement is
-only legal at the top level of a program: the parser rejects a nested one
-(`type-declaration-not-top-level`), and the engine's `DeclareType` handler
-enforces the same rule for MathJSON built directly. The body is carried as
+MathJSON mirror of `ce.declareType()`. A type belongs to the scope that the
+program runs in, so the statement is only legal at the top level of a
+program: the parser rejects a nested one (`type-declaration-not-top-level`),
+and the engine's `DeclareType` handler enforces the same rule for MathJSON
+built directly. A `DeclareType` evaluated outside a `Program` declares
+nothing: its value is the error `declaration-outside-program`. The body is carried as
 the source text of the type. The bare form has no attributes; the `alias`
 form adds an attributes dictionary with `alias -> True`:
 
@@ -1705,8 +1706,11 @@ type tree<out T> = tuple<value: T, children: list<tree<T>>>
 ```
 
 A type is registered when its statement is canonicalized, which is why the
-statements after it — in the same program or in a later cell — can annotate
-with it. A type declared by the host with `ce.declareType()` is visible to a
+statements after it — in the same program or in a later program of the same
+scope — can annotate with it. A name is declared once per scope: a second
+declaration in the scope is `type-redefinition`, and a declaration in a
+nested scope shadows the outer one there. A type declared by the host with
+`ce.declareType()` belongs to the host's current scope and is visible to a
 program the same way, constructor and all.
 
 ### Functions

@@ -1,4 +1,5 @@
 import type { MathJsonExpression } from '../../math-json/types.js';
+import { typeToIdentityKey } from '../../common/type/serialize.js';
 
 import type {
   BoxedSubstitution,
@@ -152,7 +153,12 @@ export function isRedundantStore(
 ): boolean {
   if (current === next) return true;
   if (current === undefined) return false;
-  if (current.type.toString() !== next.type.toString()) return false;
+  // The identity key: two records of one name (`Point`, `Point#2`) print
+  // alike but are two types.
+  if (
+    typeToIdentityKey(current.type.type) !== typeToIdentityKey(next.type.type)
+  )
+    return false;
   if (isNumber(current) && isNumber(next)) return current.isSame(next);
   if (isString(current) && isString(next)) return current.isSame(next);
   return false;
@@ -175,15 +181,11 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
   readonly _serial: number;
 
   /** The nominal type, resolved ONCE at construction and never re-resolved by
-   * name. Pinning is what makes "layouts never migrate" literally true: a
-   * `type` statement re-run replaces the registry record IN PLACE, so neither
-   * a by-name re-resolution NOR a stored pointer to that record would do —
-   * both report the NEW layout for an instance whose slots hold the OLD one.
-   * What is stored is therefore a detached COPY of the resolved reference
-   * (`detachNominalType`, below), which no registry write can reach. Under
-   * pinning the two populations are simply distinct nominal types that share a
-   * name — objects constructed before the redeclaration keep their type,
-   * layout and conformances. */
+   * name: a later declaration of the name in another scope is another record
+   * (rule R2 of `docs/plans/2026-11-30-scoped-types-and-protocols.md`), and a
+   * by-name resolution there would find it. A record is never updated in
+   * place, so holding the record keeps the layout the instance was built
+   * with. */
   private readonly _type: BoxedType;
 
   readonly typeName: string;
@@ -518,8 +520,8 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
  * fields — `ce._object()` is its engine-facing spelling, and the ONLY path
  * that mints an object (the minted constructor's evaluate handler calls it).
  *
- * The type is resolved ONCE here and pinned on the instance, as a DETACHED
- * SNAPSHOT (see {@link detachNominalType}). A name the type registry does not
+ * The type is resolved ONCE here and pinned on the instance. A name the type
+ * registry does not
  * know yet still yields an object, carrying an unresolved nominal reference to
  * that name: the kind must be constructible — and testable — with no
  * declaration in the registry at all.
@@ -559,7 +561,7 @@ export function makeObject(
 
   const type =
     candidate !== undefined && isObjectType(candidate.type)
-      ? detachNominalType(candidate)
+      ? candidate
       : new BoxedType({
           kind: 'reference',
           name: typeName,
@@ -586,45 +588,22 @@ export function makeObject(
 }
 
 /**
- * A DETACHED copy of the nominal type `t`, safe to pin on an instance forever.
+ * A DETACHED copy of the nominal type `t`, with the definition `layout` when
+ * one is given: the cell type of an array (`boxed-array.ts`), which owns the
+ * byte tuple layout it resolved through aliases.
  *
- * Resolving a name is not enough to pin it. `ce.type('P')` hands back the type
- * registry's own record for `P`, and a re-declaration of `P` UPDATES THAT
- * RECORD IN PLACE (`engine-declarations.ts`, the `replacesInPlace` branch) —
- * so an instance holding the record would silently start reporting the NEW
- * layout while its slots still hold the old one, which is exactly the layout
- * migration invariant 7 forbids
- * (`docs/TYPE-SYSTEM.md`, "Type — pinned
- * at construction"). Copying the reference node and its definition body cuts
- * that edge: no later registry write can reach the copy.
- *
- * What is copied, and what is deliberately not:
- *
- * - The reference node's own properties, including the resolved `def` — the
- *   LAYOUT, the thing a re-declaration replaces. The `object{…}` body is
- *   copied one level (a fresh `elements` map) so that even an in-place edit of
- *   the layout cannot reach the pin. An array can supply a byte tuple layout
- *   whose field ranges it has already resolved through aliases.
- * - The printed NAME is unchanged, so `P` still prints and diagnoses as `P`;
- *   the two populations are distinct nominal types that share a name.
- * - Field types are NOT followed. A field declared `Inner` keeps pointing at
- *   `Inner`'s live record — that field holds an object VALUE, and that value
- *   carries its own pin.
+ * - The printed NAME is unchanged, so `P` still prints and diagnoses as `P`.
  * - An APPLIED reference (`Cell<integer>`) keeps its non-enumerable `decl`
- *   back-pointer to the LIVE declaration record. That pointer is load-bearing
- *   for subtyping: `sameTypeApplication()` (`common/type/subtype.ts`) rejects
- *   two same-named applications whose `decl` records differ, so a copied
- *   record would make the pinned `Cell<integer>` match no other `Cell<integer>`
- *   at all — including in a session where nothing was ever re-declared. The
- *   copy still owns its `def`, so the LAYOUT is pinned either way; what the
- *   live pointer leaves reading through to the registry is the declared
- *   parameter list and the "is it an object type at all" answer.
+ *   back-pointer to the declaration record. That pointer is load-bearing for
+ *   subtyping: `sameTypeApplication()` (`common/type/subtype.ts`) rejects two
+ *   same-named applications whose `decl` records differ, so a copied record
+ *   would make the copy of `Cell<integer>` match no other `Cell<integer>`.
  */
 export function detachNominalType(t: BoxedType, layout?: Type): BoxedType {
   const ref = t.type;
   if (typeof ref !== 'object' || ref.kind !== 'reference') return t;
 
-  const def = detachDefinitionBody(layout ?? ref.def);
+  const def = layout ?? ref.def;
 
   if (ref.args === undefined)
     return new BoxedType({ ...ref, def } as TypeReference, t.typeResolver);
@@ -648,17 +627,6 @@ export function detachNominalType(t: BoxedType, layout?: Type): BoxedType {
     Object.create(Object.getPrototypeOf(ref), descriptors) as TypeReference,
     t.typeResolver
   );
-}
-
-/** The definition body of a pinned nominal reference, copied far enough that a
- * later edit of the registry's own body cannot reach it. Only an `object{…}`
- * layout needs the copy — it is the one body kind a re-declaration of an
- * object type installs — and one level is enough: the field TYPES are shared
- * on purpose (see {@link detachNominalType}). */
-function detachDefinitionBody(def: Type | undefined): Type | undefined {
-  if (typeof def === 'object' && def !== null && def.kind === 'object')
-    return { kind: 'object', elements: { ...def.elements } };
-  return def;
 }
 
 /** Is `t` a nominal reference to the type named `typeName`? The guard on the

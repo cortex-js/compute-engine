@@ -402,22 +402,23 @@ describe('OBJECT TYPE — the declaration statement', () => {
     ).toContain('type-redefinition');
   });
 
-  test('a re-declaration in a LATER program replaces, as for any type', () => {
+  test('a re-declaration in a LATER program in the same scope is refused', () => {
     const engine = new ComputeEngine();
     expect(epsilCodes('type P = object{a: integer}', engine)).toEqual([]);
-    expect(epsilCodes('type P = object{b: string}', engine)).toEqual([]);
+    expect(
+      executeEpsil(engine, 'type P = object{b: string}').value!.toString()
+    ).toContain('type-redefinition');
+    // The first declaration and its constructor are unchanged.
     expect(
       (engine.lookupDefinition('P') as any).operator.signature.toString()
-    ).toBe('(b: string) state -> P');
+    ).toBe('(a: integer) state -> P');
   });
 
-  test('a re-declaration does NOT migrate an object built before it', () => {
+  test('a declaration in an inner scope does NOT migrate an object built before it', () => {
     // Invariant 7 of the representation note: layouts never migrate. A
-    // re-declaration UPDATES THE REGISTRY RECORD IN PLACE, so an instance that
-    // merely POINTED at that record would silently start reporting the new
-    // layout while its slots still hold the old one. The pinned type is a
-    // detached copy, so the two populations are distinct nominal types that
-    // happen to share the name `P`.
+    // declaration of `P` in an inner scope shadows the outer record; an
+    // instance built before it keeps the layout it was built with, and the
+    // two populations are distinct nominal types that share the name `P`.
     const engine = new ComputeEngine();
     const first = executeEpsil(
       engine,
@@ -428,6 +429,7 @@ describe('OBJECT TYPE — the declaration statement', () => {
     expect(isObject(p)).toBe(true);
     expect([...(p as any)._slots.keys()]).toEqual(['a']);
 
+    engine.pushScope();
     expect(epsilCodes('type P = object{b: string}', engine)).toEqual([]);
 
     // The instance keeps its slots, its printed type name, AND the layout its
@@ -438,11 +440,15 @@ describe('OBJECT TYPE — the declaration statement', () => {
       kind: 'object',
       elements: { a: 'integer' },
     });
-    // The registry, meanwhile, has moved on — which is what makes the copy
-    // load-bearing rather than incidental.
+    // The inner scope, meanwhile, reads the new layout.
     expect((engine.type('P').type as { def?: unknown }).def).toEqual({
       kind: 'object',
       elements: { b: 'string' },
+    });
+    engine.popScope();
+    expect((engine.type('P').type as { def?: unknown }).def).toEqual({
+      kind: 'object',
+      elements: { a: 'integer' },
     });
   });
 
