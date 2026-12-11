@@ -89,7 +89,7 @@ import {
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../../library-shadowing.js';
-import { pipeStageAsCall } from '../../library/core.js';
+import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
@@ -4630,11 +4630,13 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
-        // `Pipe(x, f)` is `f(x)`, the call that the interpreter evaluates
+        // `Pipe(x, f)` is the call that the interpreter evaluates
         // (`pipeStep()` of `library/core.ts`): a stage that takes the topic
         // as an implicit argument (`Take(10)`) is that completed call; a
-        // unary function literal is `Apply(f, x)`; a name is the call of
-        // that name. Any other stage declines.
+        // unary function literal or a name is `Filter(x, f)`, `Map(f, x)`
+        // or the call `f(x)`, as the static types decide
+        // (`pipeFunctionCall()`), and declines when they do not. Any other
+        // stage declines.
         const call = pipeCall(e);
         if (call === undefined)
           decline(
@@ -7426,13 +7428,30 @@ function lowerOnce(
    *  that takes the topic as an implicit argument. */
   const pipeCall = (e: Fn): Expression | undefined => {
     if (e.nops !== 2) return undefined;
-    const [topic, stage] = [e.ops[0].canonical, e.ops[1]];
-    if (isFunction(stage, 'Function'))
-      return stage.isCanonical && stage.nops === 2
-        ? ce.function('Apply', [stage, topic])
-        : undefined;
-    if (isSymbol(stage)) return ce.function(stage.symbol, [topic]);
-    const completed = pipeStageAsCall(ce as never, topic, stage);
+    // The operator holds its operands as written: the piped value and the
+    // stage are read in the innermost local scope of the walk, where the
+    // interpreter reads them (a name can be a local of the program).
+    const scope = scopes.at(-1);
+    const inScope = <T>(read: () => T): T =>
+      scope === undefined ? read() : ce._inScope(scope, read);
+    const stage = e.ops[1];
+    const topic = inScope(() => e.ops[0].canonical);
+    if (isFunction(stage, 'Function') || isSymbol(stage)) {
+      if (isFunction(stage) && !(stage.isCanonical && stage.nops === 2))
+        return undefined;
+      const { call } = inScope(() =>
+        pipeFunctionCall(ce as never, topic, stage.canonical)
+      );
+      if (call === undefined)
+        decline(
+          e,
+          '`Pipe` of a function whose use (a call with the piped value, a `Map` or a `Filter`) the static types do not decide'
+        );
+      return call;
+    }
+    const completed = inScope(() =>
+      pipeStageAsCall(ce as never, topic, stage)
+    );
     return completed?.topicAt !== undefined ? completed.call : undefined;
   };
 

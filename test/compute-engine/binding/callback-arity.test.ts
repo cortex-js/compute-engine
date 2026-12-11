@@ -582,12 +582,11 @@ describe('CALLBACK ARITY — the pipe stage (1 argument supplied)', () => {
     const worse = ce.box(['Pipe', LIST, TERNARY]);
     expect(worse.toString()).toContain('declares 3 parameters');
 
-    // The unary stage still maps, and the nullary constant is never an error
-    // (it ignores every argument — the `callbackArity` exception).
+    // The unary stage is applied to each element, and it is a predicate, so
+    // it filters. The nullary constant is never an error (it ignores every
+    // argument — the `callbackArity` exception).
     expect(hasPipeArityError(ce.box(['Pipe', LIST, UNARY]))).toBe(false);
-    expect(ce.box(['Pipe', LIST, UNARY]).evaluate().toString()).toBe(
-      '["False","True","True"]'
-    );
+    expect(ce.box(['Pipe', LIST, UNARY]).evaluate().toString()).toBe('[2,3]');
     expect(hasPipeArityError(ce.box(['Pipe', LIST, ['Function', 5]]))).toBe(
       false
     );
@@ -623,11 +622,12 @@ describe('CALLBACK ARITY — the pipe stage (1 argument supplied)', () => {
     expect(messages.some((m) => m.includes(PIPE_MESSAGE))).toBe(true);
     expect(messages.some((m) => m.includes('pipe-stage-arity'))).toBe(true);
 
-    // A pipe stage binds the list whole, and a tuple pattern is a tuple
-    // parameter, so the rewrite is an `incompatible-type` error.
+    // A tuple pattern is a tuple parameter: the list is not a tuple and
+    // each of its elements is one, so the stage is applied to each element.
+    // It is a predicate: it keeps the pairs that it accepts.
     const fixed = epsil(`${table} |> ((p, q)) => p && q`);
     expect(fixed.diagnostics).toEqual([]);
-    expect(fixed.value.toString()).toContain('incompatible-type');
+    expect(fixed.value.toString()).toBe('[("True", "True")]');
   });
 
   test('a NAMED multi-parameter stage is refused too', () => {

@@ -3841,12 +3841,15 @@ definition (`operatorLiteral()`); of another arity, at the root, as the combiner
 of a `Reduce`, a shadowed name and a `chain` row (`Less`) decline as before.
 `Pipe(x, f)` is the call that the interpreter evaluates (`pipeStep()` of
 `library/core.ts`), lowered in its place: of a canonical function literal of one
-parameter (also Epsil's shorthand `x |> _ + 1`) `Apply(f, x)`, which maps over a
-list as above; of a name `f(x)` (`x |> Sin`, a user function); of a call that
-takes the topic as an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the
-completed call of `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the
-inner pipe as the topic. Any other stage declines (a composition, a call with a
-free slot `_`). A list argument of a call of a function at a parameter where the
+parameter (also Epsil's shorthand `x |> _ + 1`) or of a name (`x |> Sin`, a user
+function), the call that the static types select (`pipeFunctionCall()`):
+`Filter(x, f)` or `Map(f, x)` when `x` is a list and `f` takes one of its
+elements (`L |> _ > 2`, `L |> _ + 1`), and otherwise `Apply(f, x)` or `f(x)`,
+which maps over a list as above; it declines when the static types do not
+select one (a piped value typed `list<any>`); of a call that takes the topic as
+an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
+`pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the inner pipe as the
+topic. Any other stage declines (a composition, a call with a free slot `_`). A list argument of a call of a function at a parameter where the
 call is lowered as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the
 arguments are lowered once, in order, then a build over the length of the lists
 (on GLSL the list of its elements, as `Map`) calls the function with the element

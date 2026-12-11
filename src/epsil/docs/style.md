@@ -114,8 +114,10 @@ fold((acc, k) => acc + 1/k, 0, 1..10)
 // ➔ 7381/2520
 ```
 
-**Mark the piped slot with `_`.** `xs |> f` passes the value as the only
-argument; when the function takes several, `_` says which.
+**Mark the piped slot with `_`.** `xs |> f` gives the value to the function
+`f`, whole or one element at a time as the type of `f` says (see
+[Pipe](/epsil/operators/#pipe)); when the function takes several arguments,
+write a call, and `_` says which slot the value fills.
 
 **Pipelines are lazy; materialize where you stand.** `Range`, `map`,
 `filter`, `take`, `drop`, and `join` are generators that enumerate when they

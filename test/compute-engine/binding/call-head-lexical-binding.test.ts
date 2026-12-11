@@ -216,11 +216,12 @@ describe('call-head inference follows lexical bindings', () => {
     }
   );
 
-  // `x` binds the list `[1, 2]` whole (P1 of the parameter-binding model),
-  // and `h: (real) -> real` refuses it (P2): the result is an error.
+  // In a call, `x` binds the list `[1, 2]` whole (P1 of the
+  // parameter-binding model), and `h: (real) -> real` refuses it (P2): the
+  // result is an error. A pipe applies the stage to each element.
   test.each([
     ['(h: (real) -> real) ↦ [h(k) for k in 1..3]', 'list<real>'],
-    ['(h: (real) -> real) ↦ [1,2] |> (x ↦ h(x))', 'error'],
+    ['(h: (real) -> real) ↦ [1,2] |> (x ↦ h(x))', 'vector<real^2>'],
     ['(h: (real) -> real) ↦ (x ↦ h(x))([1,2])', 'error'],
   ])('structural derivation retains the callee in %s', (source, result) => {
     const ce = new ComputeEngine();

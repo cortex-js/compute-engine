@@ -726,17 +726,21 @@ If the slot can be inferred based on the type of the previous argument, it can b
 // ➔ 25
 ```
 
-And a function literal stage is a call, `xs |> f` is `f(xs)`: the parameter takes the
-whole list, and the body maps over it where its operators broadcast (`x^2`
-squares each element). To apply a function literal to each element, declare its
-parameter `broadcastable<number>` or use `map`:
+A stage that is a function of one element is applied to each element of the
+list: a function that returns a boolean filters, and any other function maps.
+The sum of the squares of the primes below 100:
 
 ```epsil
-1..100 |> x => x^2
+1..100 |> isPrime |> x => x^2 |> sum
+// ➔ 65796
 
 // The same as:
-(x => x^2)(1..100)
+sum(map(x => x^2, filter(1..100, isPrime)))
 ```
+
+A function that takes the list as one value (`sum`, `length`, a parameter
+declared `l: list`) is called with it. `xs |> map(f)`, `xs |> filter(f)` and
+`xs |> f(_)` say explicitly which use is meant.
 
 
 **Spread arguments.** In a call argument list, `...t` splices the elements of

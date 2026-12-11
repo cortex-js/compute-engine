@@ -901,9 +901,9 @@ describe('Pipe — stage sugar (box route)', () => {
       ['List', 1, 2, 3],
       ['Function', ['Power', 'x', 2], 'x'],
     ]);
-    // The bare parameter binds the list whole: the type is that of
-    // `[1, 2, 3]^2`.
-    expect(pipe.type.toString()).toBe('vector<3>');
+    // The stage is applied to each element (`pipeRoute`): the type is that
+    // of `Map(x ↦ x^2, [1, 2, 3])`.
+    expect(pipe.type.toString()).toBe('list<integer<0..>^3>');
     expect(pipe.evaluate().toString()).toBe('[1,4,9]');
 
     // Element type, not just shape: a list of boolean pairs mapped through a
@@ -922,24 +922,33 @@ describe('Pipe — stage sugar (box route)', () => {
         'p',
       ],
     ]);
-    // `xs |> f` is `f(xs)` (user decision 2026-09-26): `p[1]` makes `p` a
-    // collection parameter, so the literal binds the list whole, as the same
-    // literal called directly or under a name does.
+    // `p[1] && p[2]` types `p` as a tuple or a collection of booleans. The
+    // list of pairs is neither, and each pair is a tuple: the stage is
+    // applied to each element (`pipeRoute`). It is a predicate, so the pipe
+    // is the `Filter` of the list. The call of the same literal binds the
+    // list whole, and is an error.
+    const filter = ce.box([
+      'Filter',
+      table.op1.json,
+      ['Function', ['And', ['At', 'p', 1], ['At', 'p', 2]], 'p'],
+    ] as any);
+    expect(table.type.toString()).toBe(filter.type.toString());
+    expect(table.type.toString()).toBe('list<tuple<boolean, boolean>>');
+    expect(table.evaluate().toString()).toBe('[("True", "True")]');
     const call = ce.box([
       'Apply',
       ['Function', ['And', ['At', 'p', 1], ['At', 'p', 2]], 'p'],
       table.op1.json,
     ] as any);
-    expect(table.type.toString()).toBe(call.type.toString());
-    expect(table.evaluate().toString()).toBe(call.evaluate().toString());
-    // A tuple-pattern parameter is a tuple parameter: a list of points
-    // there is an `incompatible-type` error.
+    expect(call.type.toString()).toBe('error');
+    // A tuple-pattern parameter is a tuple parameter: each pair of the list
+    // is one, so this stage filters too.
     const pairs = ce.box([
       'Pipe',
       table.op1.json,
       ['Function', ['And', 'a', 'b'], ['Tuple', 'a', 'b']],
     ] as any);
-    expect(pairs.evaluate().operator).toBe('Error');
+    expect(pairs.evaluate().toString()).toBe('[("True", "True")]');
 
     // A chain types through: the inner pipe is the outer one's collection
     // topic, so the outer gate needs the inner pipe's own mapped type.
@@ -948,8 +957,8 @@ describe('Pipe — stage sugar (box route)', () => {
       ['Pipe', ['List', 1, 2, 3], ['Function', ['Power', 'x', 2], 'x']],
       ['Function', ['Add', 'y', 1], 'y'],
     ]);
-    // Each stage binds its list whole.
-    expect(chained.type.toString()).toBe('vector<3>');
+    // Each stage is applied to each element of its list.
+    expect(chained.type.toString()).toBe('list<integer<1..>^3>');
     // The evaluated value is a plain list, whose own type widens its cells
     // to `integer`.
     expect(chained.evaluate().toString()).toBe('[2,5,10]');

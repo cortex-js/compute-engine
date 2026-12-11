@@ -73,11 +73,11 @@ describe('a Pipe type read does not re-derive on every read', () => {
 
 describe('the derived type is unchanged', () => {
   // Exactly these tiers: measured before the rewrite.
-  test('a shorthand stage over a declared list binds the list whole', () => {
+  test('a shorthand stage over a declared list is applied to each element', () => {
     const { pipe } = pipeOverDeclaredList();
-    // The stage's parameter has no type: it binds the list whole, and `_²`
-    // is the power of the list.
-    expect(pipe.type.toString()).toBe('list<number>');
+    // The stage's parameter has no type and the body does not use it as a
+    // collection: the pipe is `Map(_ ↦ _², xs)` (`pipeRoute`).
+    expect(pipe.type.toString()).toBe('list<integer<0..>>');
   });
 
   test('a shorthand stage over a literal list keeps the literal shape', () => {
@@ -87,15 +87,17 @@ describe('the derived type is unchanged', () => {
       ['List', 1, 2, 3],
       ['Function', ['Power', '_', 2]],
     ]);
-    // The stage binds the list whole.
-    expect(withUnderscore.type.toString()).toBe('vector<3>');
+    // The stage is applied to each element.
+    expect(withUnderscore.type.toString()).toBe('list<integer<0..>^3>');
 
     const withNumberedPlaceholder = ce.box([
       'Pipe',
       ['List', 1, 2, 3],
       ['Function', ['Power', '_1', 2]],
     ]);
-    expect(withNumberedPlaceholder.type.toString()).toBe('vector<3>');
+    expect(withNumberedPlaceholder.type.toString()).toBe(
+      'list<integer<0..>^3>'
+    );
   });
 
   test('a placeholder inside a nested Map stage', () => {
@@ -168,17 +170,17 @@ describe('the placeholder scope registration is balanced', () => {
   });
 });
 
-describe('a pipe stage with an untyped parameter binds the list whole', () => {
+describe('a pipe stage with an untyped parameter is applied to each element', () => {
   const ce = new ComputeEngine();
   ce.declare('xs', 'list<integer>');
   test('a constant body', () => {
-    expect(ce.box(['Pipe', 'xs', ['Function', 0, 'x']]).type.toString()).toBe('integer');
+    expect(ce.box(['Pipe', 'xs', ['Function', 0, 'x']]).type.toString()).toBe(
+      'list<number>'
+    );
   });
-  test('a tuple body is a pair of the list, not the explicit Map', () => {
-    // The stage binds the list whole; `Map` applies the function to each
-    // element.
+  test('a tuple body is a list of pairs, as the explicit Map', () => {
     const pipe = ce.box(['Pipe', 'xs', ['Function', ['Tuple', 'x', 'x'], 'x']]);
-    expect(pipe.type.toString()).toBe('tuple<list<integer>, list<integer>>');
+    expect(pipe.type.toString()).toBe('list<tuple<integer, integer>>');
     expect(
       ce.box(['Map', ['Function', ['Tuple', 'x', 'x'], 'x'], 'xs']).type.toString()
     ).toBe('list<tuple<integer, integer>>');
@@ -191,7 +193,7 @@ describe('a pipe stage with an untyped parameter binds the list whole', () => {
       ['Function', ['Tuple', 'x', 'x'], 'x'],
     ]);
     const value = call.evaluate();
-    expect(value.toString()).toBe('([1,2], [1,2])');
+    expect(value.toString()).toBe('[(1, 1),(2, 2)]');
     expect(value.type.matches(call.type)).toBe(true);
   });
 });

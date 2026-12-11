@@ -142,8 +142,9 @@ more useful to the author than silently ending the statement.
 
 ## Pipe: `|>` and `~>` {#pipe}
 
-`x |> f` is `f(x)`. Chained, it lets a sequence of transformations be read in
-the order they happen instead of inside-out:
+`x |> f` gives the value `x` to the function `f`: `16 |> sqrt` is `sqrt(16)`.
+Chained, it lets a sequence of transformations be read in the order they
+happen instead of inside-out:
 
 ```epsil-live
 [3, 1, 2] |> sort |> reverse
@@ -177,35 +178,72 @@ piped value goes. A value piped into a call of a
 [protocol function](/epsil/protocols/#dot-call) of its type is the
 receiver: `c |> scale(2)` is `c.scale(2)`.
 
-A stage may also be a **function literal**, written inline without parentheses — after
-`|>` the arrow binds tighter than the pipe, and the body of the function literal ends at the
-next `|>`. A pipe is a call written the other way round: `xs |> f` is
-`f(xs)`, for a function literal as for a named function. The parameter of the function literal
-receives the piped value **whole**, and the operators of the body decide
-what happens to it: when the piped value is a list (or a range), a body that
-uses its parameter as a **scalar** (`x^2`, `x + 1`) computes each element,
-at every depth of a nested list, because the arithmetic operators do; `_^2`
-is shorthand for such a function literal. A function literal that must run once per element
-uses `map`, or declares its parameter `broadcastable<T>`. The following
-three pipelines are equivalent:
+A stage may also be a **function**: the name of a function (`sort`, `sqrt`),
+or a function literal written inline without parentheses. After `|>` the
+arrow binds tighter than the pipe, and the body of the function literal ends
+at the next `|>`; `_^2` is shorthand for the function literal `x => x^2`.
+
+The types of the piped value and of the function decide how the function is
+used:
+
+1. **The whole value.** A function whose parameter takes the piped value as
+   one value is called with it: `xs |> f` is `f(xs)`. This is the case for a
+   value that is not a list (`16 |> sqrt`), for a parameter declared with a
+   type that admits the value (`l: list<number>`, `x: any`), and for a
+   function literal whose body uses its parameter as a collection
+   (`l => length(l)`, `l => l[1]`). So `xs |> sum` and `xs |> sort` take the
+   whole list.
+2. **Each element.** Otherwise, when the piped value is a list or a range
+   and its elements fit the parameter, the function is applied to each
+   element:
+   - a function that returns a `boolean` **filters**: `xs |> f` is
+     `filter(xs, f)`;
+   - a function that returns any other type **maps**: `xs |> f` is
+     `map(f, xs)`.
+
+   The elements fit a parameter declared with their type (`n: integer`), and
+   a parameter with no declaration that the body does not use as a
+   collection (`n => n^2`, `_ > 2`). An element that the function does not
+   accept is an error in its place in the result:
+   `[1, "a"] |> (n: integer) => n + 1` is `[2, Error(…)]`.
 
 ```epsil-live
-1..oo |> take(_, 10) |> map(_^2, _) |> sum
-// ➔ 385
+1..10 |> n => n % 2 == 1 |> n => n^2 |> sum
+// ➔ 165
 ```
 
-```epsil
-1..oo |> take(10) |> x => x^2 |> sum
-1..oo |> take(10) |> _^2 |> sum
+The first stage is a predicate, so it keeps the odd numbers. The second
+returns a number, so it squares each one. `sum` takes the whole list. A named
+function is used the same way:
+
+```epsil-live
+1..30 |> isPrime
+// ➔ [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
 ```
+
+A tuple, a string, a set and a dictionary are always one value: only a list,
+a range or another indexed collection is taken one element at a time. When
+the type of the piped value is not known before the program runs (a
+parameter with no declared type), its value decides when the pipe is
+evaluated.
+
+These two rules are shortcuts for the most common uses of a function in a
+pipeline, and they take nothing away. Each use has an explicit spelling, as a
+**call** stage, which always means that call:
+
+| To                                         | Write               | Example                                           |
+| ------------------------------------------ | ------------------- | ------------------------------------------------- |
+| apply `f` to each element, whatever it returns | `xs \|> map(f)`     | `1..5 \|> map(isPrime)` is a list of five booleans |
+| keep the elements that `f` accepts         | `xs \|> filter(f)`  | `1..5 \|> filter(isPrime)` is `[2, 3, 5]`          |
+| call `f` with the whole list               | `xs \|> f(_)`       | `[3, 1, 2] \|> (l => (l, l))(_)` is a pair of lists |
+
+A declared parameter type says the same thing in the function itself:
+`(l: list) => (l, l)` takes the whole list, and `(s: string) => length(s)`
+takes one string of a list of strings.
 
 Note the two readings of `_`: in a **call** stage it is the piped value
 (`take(_, 10)`); in an **operator-written** stage (`_^2`, `_ + 1`) it is the
-parameter of the function literal. A function literal that uses its parameter as a
-**collection** receives the whole value, as the same call would:
-`xs |> l => length(l)` and `xs |> (l: list<number>) => length(l)` are the
-length of `xs`. A named function stage is called the same way: `xs |> sum`
-sums the collection.
+parameter of the function literal.
 
 A pipe hands its stage exactly **one** value, so a stage that declares more
 than one parameter is a `pipe-stage-arity` error rather than a partial
@@ -222,11 +260,12 @@ The fix is the **call** form above, with `_` marking the piped value's slot
 two-parameter `add` is this error, not a partially applied `add`.
 
 When the piped value is a collection whose elements are tuples and you want to
-name their components, `map` a function literal with a **tuple pattern** parameter — the
-extra parentheses are what make it one parameter taking a pair:
+name their components, write a function literal with a **tuple pattern** parameter — the
+extra parentheses are what make it one parameter taking a pair. Each element
+is a pair, so the function is applied to each element:
 
 ```epsil-live
-[(1, 2), (3, 4)] |> map(((p, q)) => p + q)
+[(1, 2), (3, 4)] |> ((p, q)) => p + q
 // ➔ [3, 7]
 ```
 

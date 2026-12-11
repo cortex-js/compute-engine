@@ -1495,9 +1495,10 @@ See the
 
 ## Pipelines
 
-`x |> f` means exactly `f(x)`. For a single call that is a wash — `sqrt(2)`
-says it better than `2 |> Sqrt`. What the pipe buys you is **reading order**
-once several transformations are applied one after another.
+`x |> f` gives the value `x` to the function `f`: `2 |> sqrt` is `sqrt(2)`.
+For a single call that is a wash — `sqrt(2)` says it better than
+`2 |> sqrt`. What the pipe buys you is **reading order** once several
+transformations are applied one after another.
 
 Here is the same computation — keep the passing scores, curve them, take the
 average — written three ways.
@@ -1523,9 +1524,13 @@ mean(curved)
 A pipeline:
 
 ```epsil-live
-[88, 42, 95, 61, 73] |> filter(s => s >= 60) |> s => s + 5 |> mean
+[88, 42, 95, 61, 73] |> s => s >= 60 |> s => s + 5 |> mean
 // ➔ 337/4
 ```
+
+Each stage is a function, and its type says how the pipe uses it: a function
+of one score that returns a boolean **filters** the list, a function of one
+score that returns a number **maps** it, and `mean` takes the whole list.
 
 All three compute the same value. They differ in what the reader has to do.
 The nested form is written **inside-out**: to follow it you find `scores` in
@@ -1568,11 +1573,14 @@ The implicit argument only fills a hole. A call that is already complete is
 never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
-A one-parameter **function literal** stage over a collection is applied to each
-element (an implicit `map`), so the pipeline above can shed its `map`
-entirely — `[1, 2, 3] |> n => n^2` and `[1, 2, 3] |> _^2` also produce
-`[1, 4, 9]`. See [the pipe operator](/epsil/operators/#pipe) for the exact
-rules.
+A stage that is a **function** of one element of the piped list is applied to
+each element, so the pipeline above can shed its `map` entirely —
+`[1, 2, 3] |> n => n^2` and `[1, 2, 3] |> _^2` also produce `[1, 4, 9]` — and
+a function that returns a boolean filters: `[1, 2, 3] |> n => n > 1` is
+`[2, 3]`. A function that takes the list as one value (`sum`, `sort`,
+`l => length(l)`) is called with it. The call stages `map(f)`, `filter(f)` and
+`f(_)` say explicitly which one is meant. See
+[the pipe operator](/epsil/operators/#pipe) for the exact rules.
 
 ### Choosing between a pipeline and a nested call
 

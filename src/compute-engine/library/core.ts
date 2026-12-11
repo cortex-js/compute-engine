@@ -57,6 +57,7 @@ import { instantiatedResultTypeOverActuals } from '../boxed-expression/generic-i
 import {
   actualOfDescriptor,
   declaredSignatureRefusesOperand,
+  typeHandlerContext,
 } from '../boxed-expression/derive-application-type.js';
 import {
   appliedLiteralResultType,
@@ -280,6 +281,7 @@ import type { BoxedSubstitution } from '../types-serialization.js';
 import { wildcardName } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
+  callableBindingInContext,
   evaluateInOwnBindings,
   markRefusedDeclaration,
   withCallableBinding,
@@ -2250,7 +2252,8 @@ function pipeLiteralStage(
  * (`PipeStep`), shared by the synchronous and the asynchronous handlers of
  * `Pipe`: the stage is examined, and the value is either known now, or is
  * the value of an expression to evaluate, or is the application of a callee
- * to the topic. The examination never evaluates the topic. A stage that is
+ * to the topic. The examination never evaluates the topic; `evaluated` says
+ * that `x` is already its value (the value of a chained pipe). A stage that is
  * lifted to a constant function, or that is held with an unknown type, is
  * evaluated first (see the comment in `pipeStep`): the step
  * `evaluateStage` holds that stage, and `next` gives the step that follows
@@ -2263,6 +2266,14 @@ type PipeStep =
   | {
       kind: 'evaluateStage';
       stage: Expression;
+      next: (value: Expression) => PipeFinalStep;
+    }
+  | {
+      /** The types do not decide how the stage takes the piped value
+       * (`pipeFunctionStep`): the piped value is evaluated, exactly, and
+       * `next` gives the step that follows from its value. */
+      kind: 'evaluateTopic';
+      topic: Expression;
       next: (value: Expression) => PipeFinalStep;
     };
 
@@ -2286,7 +2297,8 @@ function pipeStep(
   ce: ComputeEngine,
   x: Expression,
   rawStage: Expression,
-  numericApproximation: boolean | undefined
+  numericApproximation: boolean | undefined,
+  evaluated: boolean
 ): PipeStep {
   // Implicit topic argument: `xs |> Take(10)` fills the missing
   // argument slot with `_`, i.e. `xs |> Take(_, 10)` — and for a
@@ -2316,14 +2328,14 @@ function pipeStep(
       return { kind: 'evaluate', expr: completed.call, embeddedError: true };
   }
 
-  // A unary function-literal stage is a call: `xs |> x ↦ x^2` and
-  // `xs |> _^2` are `Apply(x ↦ x^2, xs)`, which maps over a list or
-  // binds whole as the same call does (`pipeImplicitMap`). The stage
-  // is canonical when this pipe was canonicalized, raw when it is
-  // evaluated from a held form.
-  const mapped = pipeImplicitMap(ce, x, stageForMap);
-  if (mapped !== undefined)
-    return { kind: 'evaluate', expr: mapped, embeddedError: false };
+  // A unary function-literal stage (`xs |> x ↦ x^2`, `xs |> _^2`) takes
+  // the piped value whole, or one element at a time, as its type and the
+  // type of the piped value decide (`pipeFunctionStep`). The stage is
+  // canonical when this pipe was canonicalized, raw when it is evaluated
+  // from a held form.
+  const literal = pipeUnaryLiteral(ce, stageForMap);
+  if (literal !== undefined)
+    return pipeFunctionStep(ce, x, literal, numericApproximation, evaluated);
 
   const f = canonicalWithFreshPlaceholders(stageForMap);
 
@@ -2380,6 +2392,11 @@ function pipeStep(
           pipeEvaluatedStageStep(ce, x, callee, numericApproximation),
       };
   }
+  // The name of a function takes the piped value as a unary function
+  // literal does. A stage that is the VALUE of an expression (the step
+  // above), or a call with a slot, is applied to the piped value whole.
+  if (isSymbol(f))
+    return pipeFunctionStep(ce, x, f, numericApproximation, evaluated);
   return pipeApplicationStep(ce, x, f, numericApproximation);
 }
 
@@ -2478,29 +2495,428 @@ function pipeAfterApplication(
 }
 
 /**
- * The value of a pipe whose stage is a unary function literal:
- * `Apply(stage, topic)`, which is `stage(topic)`. A function literal with
- * scalar (or tuple) parameters maps over a list topic at every rank, and
- * binds any other topic, or a collection parameter, whole, exactly as the
- * same literal called directly or under a name (`applyLiteralMaps`, user
- * decision 2026-09-26: the pipe route is consistent with them). Every such
- * stage takes this route, whatever the topic's static type, so a topic that
- * only becomes a list when evaluated (`g() |> x ↦ 0`) maps as `Apply` maps
- * it. It used to be `Map(stage, topic)`, which mapped one rank, mapped a
- * literal whose parameter is a collection (`xs |> x ↦ Length(x)`), and
- * mapped a set. Returns `undefined` when the stage is not such a literal.
+ * The canonical unary function literal that the pipe stage `stage` is, or
+ * `undefined` for any other stage: a canonical literal with one parameter,
+ * or a raw one that `pipeLiteralStage` canonicalizes.
  */
-function pipeImplicitMap(
+function pipeUnaryLiteral(
+  ce: ComputeEngine,
+  stage: Expression
+): Expression | undefined {
+  const literal =
+    isFunction(stage, 'Function') && stage.isCanonical
+      ? stage
+      : pipeLiteralStage(ce, stage);
+  return isFunction(literal, 'Function') && literal.nops === 2
+    ? literal
+    : undefined;
+}
+
+/**
+ * How a pipe gives the piped value to a stage that is a unary function
+ * literal or the name of a function (`pipeRoute`):
+ *
+ * - `whole`: the stage is called with the piped value, `f(xs)`;
+ * - `map`: the stage is called with each element, `Map(f, xs)`;
+ * - `filter`: the stage is a predicate of the elements, `Filter(xs, f)`;
+ * - `undecided`: the static types do not decide. The interpreter then
+ *   evaluates the piped value and decides from its value, the type of the
+ *   pipe is `unknown`, and a compilation declines.
+ */
+export type PipeRoute = 'whole' | 'map' | 'filter' | 'undecided';
+
+/**
+ * The route of `xs |> f` (`PipeRoute`), from the type of the piped value
+ * and the signature of the stage. This is the rule of `Pipe`
+ * (`src/epsil/docs/operators.md`, "Pipe"):
+ *
+ * 1. A parameter that takes the piped value as one value receives it
+ *    whole: a declared type that admits it (`list<number>`, `any`), or a
+ *    type inferred from a collection use in the body (`l ↦ Length(l)`).
+ * 2. Otherwise, when the piped value is an indexed collection (a list, a
+ *    range, a lazy collection; not a tuple, a string, a set or a
+ *    dictionary) and its elements fit the parameter, the stage is applied
+ *    to each element: a `filter` when its result for one element is a
+ *    `boolean`, a `map` for any other result. The elements fit a declared
+ *    scalar type, the `T` of `broadcastable<T>`, and a parameter with no
+ *    declaration and no collection use (`unknown`).
+ * 3. Otherwise the stage is called with the piped value, and the call gives
+ *    its value or its error.
+ *
+ * A parameter declared `broadcastable<T>` maps a call over a collection by
+ * its declaration, so for such a stage the route `map` is the call itself:
+ * the answer is `whole`. `stage.broadcast` is that `T`: the signature of a
+ * library operator does not hold it (`broadcastableParamSlots`).
+ *
+ * `topic.mappable` says whether the piped value is such an indexed
+ * collection: `undefined` when its type does not decide. `resultAt` gives
+ * the type of the stage applied to one element of the given type. With
+ * `byValue`, `topic` describes the VALUE of the piped value, and each case
+ * that the static types leave open is decided as the value reads: there is
+ * no `undecided` answer.
+ */
+function pipeRoute(
+  topic: { type: Type; mappable: boolean | undefined },
+  stage: PipeStageSignature | undefined,
+  resultAt: (element: Type) => Type | undefined,
+  byValue: boolean
+): PipeRoute {
+  const sig = stage?.sig;
+  // One signature, not generic: the type parameter of a generic function
+  // is solved against the whole argument, and the clauses of an overload
+  // set take a collection whole
+  // (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2).
+  if (
+    typeof sig !== 'object' ||
+    sig.kind !== 'signature' ||
+    sig.typeParams !== undefined
+  )
+    return 'whole';
+  const p = [...(sig.args ?? []), ...(sig.optArgs ?? [])][0]?.type;
+  if (p === undefined) return 'whole';
+  const accepts = stage?.broadcast;
+  const broadcast = accepts !== undefined;
+  const open = !broadcast && isUnknownParameterType(p);
+  // A parameter declared `any`, `expression` or `value` takes every value
+  // whole.
+  if (!open && isWideParameterType(p)) return 'whole';
+
+  if (topic.mappable === false) return 'whole';
+  const unsettled: PipeRoute = byValue ? 'whole' : 'undecided';
+  if (topic.mappable === undefined) return unsettled;
+
+  // Rule 1: the parameter takes the collection as one value. "Broadcast
+  // wins" at a `broadcastable<T>` parameter, also when `T` admits a list
+  // (section 2b of the parameter-binding model).
+  const element = collectionElementType(topic.type) ?? 'unknown';
+  if (!broadcast && !open) {
+    if (isSubtype(topic.type, p)) return 'whole';
+    // Rule 2: the elements fit the parameter. A list of lists of integers
+    // is not a `list<integer>`, and each of its elements is one. When
+    // neither is proved, a collection that can be a value of the parameter
+    // type (a `list<any>` at `list<integer>`) is one, or its elements are:
+    // the value decides. A collection that cannot be a value of the
+    // parameter type is given to the stage one element at a time when its
+    // elements can fit (a `list<real>` at `integer`, a list of integers at
+    // `integer<0..>`): an argument is accepted unless its type is proved
+    // not to fit, as in a call, and the stage reports an element that does
+    // not fit in its place in the result. Elements that cannot fit leave
+    // the call of the stage with the collection, and its error.
+    if (!isSubtype(element, p)) {
+      if (!provablyDisjoint(topic.type, p)) return unsettled;
+      if (provablyDisjoint(element, p)) return 'whole';
+    }
+  } else if (broadcast && provablyDisjoint(element, accepts)) return 'whole';
+
+  // The result for one element. An empty list has no element to type the
+  // stage with: the result of the signature is read.
+  const result =
+    (element === 'never' ? undefined : resultAt(element)) ??
+    functionResult(sig) ??
+    'unknown';
+  if (
+    result !== 'never' &&
+    result !== 'nothing' &&
+    result !== 'error' &&
+    isSubtype(result, 'boolean')
+  )
+    return 'filter';
+  const map = broadcast ? 'whole' : 'map';
+  if (provablyDisjoint(result, 'boolean')) return map;
+  return byValue ? map : 'undecided';
+}
+
+/**
+ * Whether a value of type `t` is an indexed collection that a pipe gives to
+ * its stage one element at a time (`pipeRoute`, rule 2): a list, a tensor, a
+ * range, a lazy collection. A tuple is one value (a point), and a string is
+ * text. `undefined` when the type does not decide (`unknown`, a union of a
+ * number and a list).
+ */
+function isPipeMappableType(t: Type): boolean | undefined {
+  if (t === 'never' || t === 'nothing' || t === 'error') return false;
+  if (isTupleShapedType(t)) return false;
+  if (t !== 'unknown' && t !== 'any' && isSubtype(t, 'string')) return false;
+  if (provablyDisjoint(t, INDEXED_COLLECTION_SHAPE_TYPE)) return false;
+  if (
+    isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
+    provablyDisjoint(t, 'string')
+  )
+    return true;
+  return undefined;
+}
+
+/**
+ * The signature that `pipeRoute` reads for the stage `callee`, a canonical
+ * function literal or a symbol: the type of the literal; the signature of
+ * the operator that the symbol names; the type of the function literal that
+ * the symbol holds. `undefined` when the stage takes the piped value whole
+ * whatever its type: a lazy operator (`Simplify`, `Solve`, a `hold`
+ * function) receives its argument unevaluated, and an overload set binds a
+ * collection whole. `def` is the definition of a stage that is a symbol
+ * (`pipeStageBinding`).
+ */
+function pipeStageSignature(
+  ce: ComputeEngine,
+  callee: Expression,
+  def: BoxedDefinition | undefined,
+  depth = 0
+): PipeStageSignature | undefined {
+  if (isFunction(callee, 'Function'))
+    return withResultSource(pipeStageSignatureOf(callee.type.type), {
+      literal: callee,
+    });
+  if (!isSymbol(callee)) return undefined;
+  if (def === undefined) return undefined;
+  if (isOperatorDef(def)) {
+    const op = def.operator;
+    if (op.lazy) return undefined;
+    if ((op as { _isMultiClause?: boolean })._isMultiClause === true)
+      return undefined;
+    // A call is typed by name: only when the name is this operator in the
+    // current scope.
+    return withResultSource(
+      pipeStageSignatureOf(op.signature?.type, op),
+      sameDefinition(ce.lookupDefinition(callee.symbol), def)
+        ? { operator: callee.symbol }
+        : {}
+    );
+  }
+  // A symbol that holds a function: the signature that its declaration
+  // states is the contract of each value it can hold (`p: (list<integer>)
+  // -> integer` takes a list whole, whatever literal it holds). A symbol
+  // declared `function`, or with no declaration, is read from the literal
+  // that it holds now.
+  const declared = callee.type.type;
+  if (typeof declared === 'object' && declared.kind === 'signature')
+    return pipeStageSignatureOf(declared);
+  const value = isValueDef(def) ? def.value.value : undefined;
+  if (value === undefined) return undefined;
+  // A name that holds the name of a function (`let q = isPrime`, a
+  // parameter that received `isPrime`) is read as that function.
+  if (isSymbol(value))
+    return depth < 4
+      ? pipeStageSignature(ce, value, pipeStageBinding(ce, value), depth + 1)
+      : undefined;
+  return isFunction(value, 'Function') && value.isCanonical
+    ? withResultSource(pipeStageSignatureOf(value.type.type), {
+        literal: value,
+      })
+    : undefined;
+}
+
+/** `stage` with the source of its result type for one element. */
+function withResultSource(
+  stage: PipeStageSignature | undefined,
+  source: Pick<PipeStageSignature, 'literal' | 'operator'>
+): PipeStageSignature | undefined {
+  return stage === undefined ? undefined : { ...stage, ...source };
+}
+
+/** Whether `a` and `b` are the same definition of a value or an operator. */
+function sameDefinition(
+  a: BoxedDefinition | undefined,
+  b: BoxedDefinition | undefined
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (isValueDef(a)) return isValueDef(b) && a.value === b.value;
+  return isOperatorDef(b) && a.operator === b.operator;
+}
+
+/**
+ * The definition that a call of the stage `callee` reads, when the stage is
+ * a symbol: the binding that the symbol captured where it was boxed, as the
+ * current context holds it (`callableBindingInContext`). It is not always
+ * the definition that the current scope gives the name: a pipe boxed in a
+ * scope that declares `f`, and evaluated after that scope is popped, still
+ * calls that `f` (`pipeFunctionRoute`).
+ */
+function pipeStageBinding(
+  ce: ComputeEngine,
+  callee: Expression
+): BoxedDefinition | undefined {
+  if (!isSymbol(callee)) return undefined;
+  const own =
+    callee.valueDefinition !== undefined
+      ? { value: callee.valueDefinition }
+      : callee.operatorDefinition !== undefined
+        ? { operator: callee.operatorDefinition }
+        : undefined;
+  return callableBindingInContext(ce, callee.symbol, own, callee);
+}
+
+/**
+ * The signature of a pipe stage, and in `broadcast` the type `T` of its
+ * first parameter when that parameter is declared `broadcastable<T>`: it
+ * maps a collection argument by its declaration.
+ */
+type PipeStageSignature = {
+  sig: Type;
+  broadcast?: Type;
+  /** The function literal that the signature was read from, and the name
+   * of the operator that it is the signature of: the result of the stage
+   * for one element is typed with one of them. With neither, the signature
+   * is the declared contract of a name, and its result is read. */
+  literal?: Expression;
+  operator?: string;
+};
+
+/**
+ * The description (`PipeStageSignature`) of a stage of signature `sig`.
+ * `op` is the operator definition of a named stage. An operator that maps
+ * every operand (`_mapsEveryOperand`: `Sqrt`, `IsPrime`) has each parameter
+ * declared `broadcastable<T>`, and its signature holds `T` alone. Any other
+ * stage maps at the parameters of its broadcast plan
+ * (`broadcastableParamSlots`).
+ */
+function pipeStageSignatureOf(
+  sig: Type | undefined,
+  op?: BoxedOperatorDefinition
+): PipeStageSignature | undefined {
+  if (sig === undefined) return undefined;
+  if (op?._mapsEveryOperand === true && typeof sig === 'object') {
+    const first =
+      sig.kind === 'signature'
+        ? [...(sig.args ?? []), ...(sig.optArgs ?? [])][0]?.type
+        : undefined;
+    // The signature of a user function holds `broadcastable<T>` itself.
+    if (first !== undefined)
+      return {
+        sig,
+        broadcast:
+          typeof first === 'object' && first.kind === 'broadcastable'
+            ? first.elements
+            : first,
+      };
+  }
+  const slot = broadcastableParamSlots(op ?? sig)?.at(0);
+  return slot?.mappable === true && slot.elements !== undefined
+    ? { sig, broadcast: slot.elements }
+    : { sig };
+}
+
+/**
+ * The route of the pipe of `topic` into `callee`, a canonical unary function
+ * literal or a symbol (`pipeRoute`). `topic` is the canonical piped value,
+ * or, with `byValue`, its value.
+ */
+function pipeFunctionRoute(
   ce: ComputeEngine,
   topic: Expression,
-  stageForMap: Expression
-): Expression | undefined {
-  const stage =
-    isFunction(stageForMap, 'Function') && stageForMap.isCanonical
-      ? stageForMap
-      : pipeLiteralStage(ce, stageForMap);
-  if (!isFunction(stage, 'Function') || stage.nops !== 2) return undefined;
-  return ce.function('Apply', [stage, topic]);
+  callee: Expression,
+  byValue: boolean
+): PipeRoute {
+  const binding = pipeStageBinding(ce, callee);
+  const sig = pipeStageSignature(ce, callee, binding);
+  if (sig === undefined) return 'whole';
+  // A name whose binding is not the definition that the current scope gives
+  // it (a pipe evaluated outside the scope where it was boxed): `Filter`,
+  // `Map` and the typing of a call read the name in the current scope, so
+  // the pipe is the call of the stage, which reads its own binding. The
+  // static types do not select that call: compiled code declines.
+  if (
+    isSymbol(callee) &&
+    !sameDefinition(ce.lookupDefinition(callee.symbol), binding)
+  )
+    return byValue ? 'whole' : 'undecided';
+  const context = typeHandlerContext(ce);
+  const resultAt = (element: Type): Type | undefined => {
+    const operand = describeBoundSymbol(element);
+    if (sig.operator !== undefined)
+      return context.derive(sig.operator, [operand]);
+    if (sig.literal !== undefined)
+      return context.derive('Apply', [describe(sig.literal), operand]);
+    return undefined;
+  };
+  const type = topic.type.type;
+  return pipeRoute(
+    {
+      type,
+      mappable: byValue
+        ? isBroadcastableCollection(topic) && !isTupleShapedType(type)
+        : isPipeMappableType(type),
+    },
+    sig,
+    resultAt,
+    byValue
+  );
+}
+
+/**
+ * The call that the pipe of `topic` into the stage `stage` is, when the
+ * stage is a canonical unary function literal or a symbol, from the static
+ * types (`pipeRoute`): `Filter(topic, stage)`, `Map(stage, topic)`, or, for
+ * the route `whole`, the call of the stage with `topic` (`Apply` of a
+ * literal). `call` is `undefined` when the types do not decide. For a
+ * compilation and a static check, which do not evaluate the piped value.
+ */
+export function pipeFunctionCall(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression
+): { route: PipeRoute; call: Expression | undefined } {
+  const route = pipeFunctionRoute(ce, topic, stage, false);
+  if (route === 'undecided') return { route, call: undefined };
+  if (route === 'filter')
+    return { route, call: ce.function('Filter', [topic, stage]) };
+  if (route === 'map')
+    return { route, call: ce.function('Map', [stage, topic]) };
+  return {
+    route,
+    call: isSymbol(stage)
+      ? ce.function(stage.symbol, [topic])
+      : ce.function('Apply', [stage, topic]),
+  };
+}
+
+/**
+ * The step of a pipe whose stage `callee` is a canonical unary function
+ * literal or a symbol (`PipeStep`). The route (`pipeRoute`) is read from the
+ * static types. When they do not decide it, the piped value is evaluated
+ * first, as the call of the stage would evaluate it, and the route is read
+ * from the value, which then is the piped value: it is not evaluated a
+ * second time. With `evaluated`, `x` is already that value (the value of a
+ * chained pipe).
+ */
+function pipeFunctionStep(
+  ce: ComputeEngine,
+  x: Expression,
+  callee: Expression,
+  numericApproximation: boolean | undefined,
+  evaluated: boolean
+): PipeStep {
+  const step = (topic: Expression, route: PipeRoute): PipeFinalStep => {
+    if (route === 'filter')
+      return {
+        kind: 'evaluate',
+        expr: ce.function('Filter', [topic, callee]),
+        embeddedError: false,
+      };
+    if (route === 'map')
+      return {
+        kind: 'evaluate',
+        expr: ce.function('Map', [callee, topic]),
+        embeddedError: false,
+      };
+    // The call of the stage: `Apply(x ↦ …, xs)` for a literal, which binds
+    // the piped value whole, or maps it at a parameter declared
+    // `broadcastable<T>` (`applyLiteralMaps`).
+    if (isFunction(callee, 'Function'))
+      return {
+        kind: 'evaluate',
+        expr: ce.function('Apply', [callee, topic]),
+        embeddedError: false,
+      };
+    return pipeApplicationStep(ce, topic, callee, numericApproximation);
+  };
+  const route = pipeFunctionRoute(ce, x, callee, false);
+  if (route !== 'undecided') return step(x, route);
+  if (evaluated) return step(x, pipeFunctionRoute(ce, x, callee, true));
+  return {
+    kind: 'evaluateTopic',
+    topic: x,
+    next: (value) => step(value, pipeFunctionRoute(ce, value, callee, true)),
+  };
 }
 
 /**
@@ -2549,6 +2965,90 @@ function pipeStageArityError(stage: Expression): Expression | undefined {
   ]);
 }
 
+/**
+ * The static type of a `Pipe` whose stage, a canonical unary function
+ * literal or the name of a function, is applied to each element of the
+ * piped value (`pipeRoute`): the type of `Filter(topic, stage)` or of
+ * `Map(stage, topic)`, and `unknown` when the static types do not decide
+ * the route. `undefined` for the route `whole` and for any other stage: the
+ * derivations that follow in the handler type the call of the stage.
+ *
+ * The signature and the result for one element are read as the evaluate
+ * handler reads them (`pipeStageSignature`, `pipeFunctionRoute`), from the
+ * descriptors. A name is typed under the conditions of `pipeNamedStageType`.
+ * A name that holds a function value (a variable, a parameter) can hold
+ * another function when the pipe is evaluated, so a route other than
+ * `whole` read from its type is `unknown`.
+ */
+function pipeElementwiseType(
+  context: TypeHandlerContext,
+  topic: OperandDescriptor | undefined,
+  stage: OperandDescriptor
+): Type | undefined {
+  if (topic === undefined) return undefined;
+  const st = stage.structureOf?.();
+  let sig: PipeStageSignature | undefined;
+  let resultAt: (element: Type) => Type | undefined = () => undefined;
+  let held = false;
+  if (st?.kind === 'function-literal') {
+    // A raw literal has no signature (`pipeImplicitMapType`).
+    const t = stage.type;
+    if (typeof t !== 'object' || t.kind !== 'signature') return undefined;
+    if (st.parameters.length !== 1) return undefined;
+    sig = pipeStageSignatureOf(t);
+    resultAt = (element) =>
+      context.derive('Apply', [stage, describeBoundSymbol(element)]);
+  } else if (st?.kind === 'symbol') {
+    const bound = stage.type !== 'never' && isSubtype(stage.type, 'function');
+    if (st.lookupByName === false) return undefined;
+    if (!bound && !resolvesToSystemBinding(context.engine, st.name))
+      return undefined;
+    const op = context.engine.lookupDefinition(st.name)?.operator;
+    if (op === undefined) {
+      if (!bound) return undefined;
+      sig = pipeStageSignatureOf(stage.type);
+      held = true;
+    } else {
+      if (op.lazy) return undefined;
+      if ((op as { _isMultiClause?: boolean })._isMultiClause === true)
+        return undefined;
+      sig = pipeStageSignatureOf(
+        op.signature?.type,
+        op as BoxedOperatorDefinition
+      );
+      resultAt = (element) =>
+        context.derive(st.name, [describeBoundSymbol(element)]);
+    }
+  } else return undefined;
+
+  const type = heldOperandType(context, topic);
+  const route = pipeRoute(
+    { type, mappable: isPipeMappableType(type) },
+    sig,
+    resultAt,
+    false
+  );
+  if (route === 'whole') return undefined;
+  // A symbol of no known type is read as one value, as an operand of
+  // unknown type is read as a scalar by an operator that broadcasts
+  // (`Sin(x)` is a `number`): the pipe has the type of the call of the
+  // stage. Any other piped value of no known type (a call `F()`, an index
+  // read) can give a list, which the stage can map or filter.
+  if (
+    route === 'undecided' &&
+    (type === 'unknown' || type === 'any') &&
+    topic.structureOf?.()?.kind === 'symbol'
+  )
+    return undefined;
+  if (route === 'undecided' || held) return 'unknown';
+  const piped = { ...describeType(type), structureOf: topic.structureOf };
+  return (
+    (route === 'filter'
+      ? context.derive('Filter', [piped, stage])
+      : context.derive('Map', [stage, piped])) ?? 'unknown'
+  );
+}
+
 /** The unrestricted collection family, used as a shape gate for the implicit
  * `Map` of a pipe stage. */
 const PIPE_COLLECTION_SHAPE_TYPE = parseType('collection<any>')!;
@@ -2558,12 +3058,14 @@ const PIPE_COLLECTION_SHAPE_TYPE = parseType('collection<any>')!;
  * `undefined` when this derivation does not decide it (the caller then
  * falls back to the stage's result type).
  *
- * A pipe with such a stage is `Apply(stage, topic)` (`pipeImplicitMap`, user
- * decision 2026-09-26), so when the stage is CANONICAL — the canonical
+ * `pipeElementwiseType` types the pipe whose stage is applied to each
+ * element. Any other pipe with such a stage is `Apply(stage, topic)`
+ * (`pipeFunctionStep`), so when the stage is CANONICAL — the canonical
  * handler canonicalizes a unary literal stage, and a chained topic — its
  * signature is known and the type is `Apply`'s own (`applyLiteralMapType`):
- * a list topic mapped at every rank, and `undefined` when the topic binds
- * whole (a set, a tuple, a string, a collection parameter).
+ * a list topic mapped at every rank at a parameter declared
+ * `broadcastable<T>`, and `undefined` when the topic binds whole (a set, a
+ * tuple, a string, a collection parameter).
  *
  * A RAW stage (a pipe read from a held form that was never canonicalized)
  * has no signature: the older derivation below types the mapping body over
@@ -2626,9 +3128,21 @@ function pipeImplicitMapType(
     return undefined;
   if (param.annotated !== undefined && isSubtype(topicType, param.annotated))
     return undefined;
+  // A set, a tuple or a dictionary is one value (`pipeRoute`), and a type
+  // that does not say whether the value is an indexed collection decides
+  // nothing.
+  const mappable = isPipeMappableType(topicType);
+  if (mappable !== true) return mappable === false ? undefined : 'unknown';
 
   const elementType =
     topic.facts.elementType ?? collectionElementType(topicType) ?? 'unknown';
+  // Elements that cannot fit a declared parameter type leave the call of
+  // the stage with the collection.
+  if (
+    param.annotated !== undefined &&
+    provablyDisjoint(elementType, param.annotated)
+  )
+    return undefined;
   // Once the stage is known to map, the result is ALWAYS the mapped
   // collection: a body the structural derivation cannot type (a literal, a
   // tuple, a list, a nested function literal) takes the stage's own
@@ -2637,6 +3151,10 @@ function pipeImplicitMapType(
     pipeStageBodyType(context, st.body, param.name, elementType) ??
     functionResult(stage.type) ??
     'unknown';
+  // A stage that can give a boolean for one element can be a filter
+  // (`pipeRoute`), whose type is not the type of a map. The raw stage has
+  // no signature to decide it with.
+  if (!provablyDisjoint(cell, 'boolean')) return 'unknown';
   return pipeMapResultType(topicType, cell);
 }
 
@@ -8209,29 +8727,38 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
-    // Pipeline application: `Pipe(x, f)` evaluates to `f(x)`. The right
-    // operand may be a function symbol (`Pipe(5, Sin)` → `Sin(5)`), a
-    // `Function` literal, or anything else applicable. Chains produced by the
-    // Epsil `|>`/`~>` operators arrive left-associated
-    // (`Pipe(Pipe(a, f), g)`) and reduce naturally, inner stage first.
+    // Pipeline application: `Pipe(x, f)` gives the value `x` to the stage
+    // `f`. A stage that is a call (`Take(10)`, `Take(_, 10)`) is that call
+    // with `x` in its slot. A stage that is a function literal or the name
+    // of a function (`Pipe(5, Sin)` → `Sin(5)`) is called with `x`, or, when
+    // `x` is an indexed collection and the stage takes one of its elements,
+    // applied to each element: `Filter(x, f)` for a predicate, `Map(f, x)`
+    // for any other function (`pipeRoute`). Chains produced by the Epsil
+    // `|>`/`~>` operators arrive left-associated (`Pipe(Pipe(a, f), g)`) and
+    // reduce naturally, inner stage first.
     Pipe: {
       description:
-        'Apply a function to a value: `Pipe(x, f)` evaluates to `f(x)`.',
-      // Hold the operands. `x |> f` must behave exactly like `f(x)`, so it is
-      // `f` that decides whether `x` is evaluated: a lazy `f` (`Solve`,
-      // `Simplify`, `JacobianMatrix`, …) needs `x` unevaluated. Evaluating `x`
-      // eagerly here broke `F |> JacobianMatrix` — a bare function `F` came
-      // through stripped of its definition.
+        'Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `Filter(x, f)` when `f` returns a boolean, `Map(f, x)` otherwise.',
+      // Hold the operands. When `x |> f` is the call `f(x)`, it is `f` that
+      // decides whether `x` is evaluated: a lazy `f` (`Solve`, `Simplify`,
+      // `JacobianMatrix`, …) needs `x` unevaluated. Evaluating `x` eagerly
+      // here broke `F |> JacobianMatrix` — a bare function `F` came through
+      // stripped of its definition. The piped value is evaluated here only
+      // for a stage that is not lazy, when the static types do not say
+      // whether it takes the value whole (`pipeFunctionStep`).
       lazy: true,
       // An application route, like `Apply`: it decides what an `Error` topic
       // means (rung 2 — `apply()` bubbles it) instead of freezing with it.
       inspectsErrors: true,
       signature: '(value, function) -> unknown',
-      examples: ['Pipe([3, 1, 2], Sort)', '16 |> Sqrt'],
-      // `Pipe(x, f)` is `f(x)`, so its type is `f`'s result type — EXCEPT when
-      // the stage implicitly maps (`pipeImplicitMapType`), where the pipe is a
-      // collection of that result rather than the result itself, and when the
-      // stage is a call that gets the piped value as an implicit argument
+      examples: ['Pipe([3, 1, 2], Sort)', '16 |> Sqrt', '1..20 |> IsPrime'],
+      // A pipe whose stage is applied to each element of the piped value has
+      // the type of that `Filter` or `Map` (`pipeElementwiseType`). Otherwise
+      // `Pipe(x, f)` is `f(x)`, so its type is `f`'s result type — EXCEPT
+      // when the call maps at a parameter declared `broadcastable<T>`
+      // (`pipeImplicitMapType`), where the pipe is a collection of that
+      // result rather than the result itself, and when the stage is a call
+      // that gets the piped value as an implicit argument
       // (`pipeImplicitTopicCallType`), where the pipe is that completed call.
       // A stage that is the name of a library operator (`16 |> Sqrt`) or of
       // a user function (`t |> nr`) is typed as the call of that function
@@ -8239,7 +8766,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       type: ([x, f], context) =>
         BoxedType.forResult(
           f
-            ? (pipeImplicitMapType(context, x, f) ??
+            ? (pipeElementwiseType(context, x, f) ??
+                pipeImplicitMapType(context, x, f) ??
                 pipeShorthandApplicationType(context, x, f) ??
                 pipeImplicitTopicCallType(context, x, f) ??
                 pipeNamedStageType(context, x, f) ??
@@ -8277,9 +8805,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // A unary function-literal stage (`xs |> x ↦ …`, the shorthand
         // `xs |> _^2`, or either one parenthesized) is canonicalized here, so
         // its signature, parameter types inferred from the body included, is
-        // known to the type handler: `xs |> f` is `f(xs)`, and whether a
-        // literal maps over `xs` or binds it whole depends on that signature
-        // (`applyLiteralMaps`, user decision 2026-09-26).
+        // known to the type handler: whether the literal takes `xs` whole or
+        // one element at a time depends on that signature (`pipeRoute`).
         const literal = pipeLiteralStage(ce, ops[1]);
         // A chained topic (`a |> f |> g` is `Pipe(Pipe(a, f), g)`) is
         // canonicalized too, so its own literal stage carries its signature
@@ -8315,7 +8842,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // receives that value rather than an unreduced `Pipe`. A non-`Pipe`
         // topic — a bare function `F`, or `x^2 - 1` — is passed as-is, letting
         // `f` decide whether to evaluate it.
-        if (isFunction(x, 'Pipe')) x = x.evaluate({ numericApproximation });
+        // Under `N()` the value of a chained pipe is approximate, and it is
+        // that value whose type selects the route of the stage when the
+        // static types do not (`pipeFunctionStep`).
+        const chained = isFunction(x, 'Pipe');
+        if (chained) x = x.evaluate({ numericApproximation });
         else {
           // A piped value whose placement in a call of a protocol member
           // depends on its value is evaluated (`pipeTopicRule`). It is
@@ -8327,9 +8858,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             x = pipeTopicValue(ce, x, rawStage, rule, x.evaluate());
         }
 
-        let step = pipeStep(ce, x, rawStage, numericApproximation);
+        let step = pipeStep(ce, x, rawStage, numericApproximation, chained);
         if (step.kind === 'evaluateStage')
           step = step.next(step.stage.evaluate());
+        else if (step.kind === 'evaluateTopic')
+          step = step.next(step.topic.evaluate());
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate')
           return pipeEvaluatedValue(
@@ -8355,7 +8888,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         let x = ops[0]?.canonical;
         const rawStage = ops[1];
         if (x === undefined || rawStage === undefined) return undefined;
-        if (isFunction(x, 'Pipe')) {
+        const chained = isFunction(x, 'Pipe');
+        if (chained) {
           const inner = x;
           x = await inner.evaluateAsync(awaitedOperandOptions(options));
         } else {
@@ -8373,7 +8907,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         const topic = x;
         let step = inContext(() =>
-          pipeStep(ce, topic, rawStage, numericApproximation)
+          pipeStep(ce, topic, rawStage, numericApproximation, chained)
         );
         if (step.kind === 'evaluateStage') {
           const { stage, next } = step;
@@ -8384,6 +8918,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             )
           );
           step = inContext(() => next(callee));
+        } else if (step.kind === 'evaluateTopic') {
+          const { topic: piped, next } = step;
+          // The piped value is evaluated exactly, as `evaluate` does.
+          const value = await inContext(() =>
+            piped.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            )
+          );
+          step = inContext(() => next(value));
         }
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {

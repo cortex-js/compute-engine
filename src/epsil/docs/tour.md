@@ -143,15 +143,15 @@ endpoints. Use a pipeline when data goes through several transformations:
 
 ```epsil
 1..10
-  |> filter(n => n % 2 == 0)
-  |> n => n^2                         // Map(n => n^2, _)
-  |> sum
+  |> n => n % 2 == 0                  // a predicate filters
+  |> n => n^2                         // any other function maps
+  |> sum                              // sum takes the whole list
 // ➔ 220
 ```
 
-Pipelines read from input to result, rather than inside out. The `_` marks the
-argument position filled by the piped value, which matters when `map` or
-`filter` has another argument as well.
+Pipelines read from input to result, rather than inside out. A stage can also
+be a call, such as `filter(n => n % 2 == 0)` or `take(_, 3)`: the `_` marks
+the argument position filled by the piped value.
 
 When the result is a collection, a comprehension says the same thing in one
 bracket. The bracket picks the kind: `[…]` builds a list, `{k -> v …}` a dictionary,

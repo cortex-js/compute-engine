@@ -179,10 +179,15 @@ functions, and a hand-written loop for one of them is longer and slower.
    broadcasts, evaluate it on a short list.
 3. **A pipeline**: `map(f, xs)` and `filter(xs, pred)` (note the argument
    order of each), `count`, `fold`, `reduce`, chained with `|>`. A pipe stage
-   that is a one-parameter function literal takes the whole list or range, and its body
-   maps where its operators broadcast, so it needs no `map`:
-   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A function literal whose parameter is
-   declared `broadcastable<number>` is applied to each element. In an
+   that is a function (a name or a one-parameter function literal) is used as
+   its type says. A function that takes the list as one value is called with
+   it (`xs |> sum`, `xs |> l => length(l)`, `xs |> (l: list) => …`). A
+   function of one element is applied to each element: it filters when it
+   returns a boolean (`xs |> x => x > 2`, `xs |> isPrime`) and maps otherwise
+   (`xs |> x => x^2`, `xs |> _^2`). A parameter with no declared type that
+   the body does not use as a collection is a parameter of one element. To
+   say which one you mean, write a call stage: `xs |> map(f)`,
+   `xs |> filter(f)`, or `xs |> f(_)` for the whole list. In an
    operator-written stage (`_^2`, `_ + 1`) `_` is the parameter of that
    function literal; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
    value.

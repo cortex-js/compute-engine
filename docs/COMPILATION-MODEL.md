@@ -4543,9 +4543,18 @@ lane").
 
 An infinite collection declines: a `Range` with an infinite end ("a Range of
 an operand that is a constant infinity or NaN") and an `Iterate`, also under
-`Take` or `TakeWhile`. `Sort` with an ordering function and `Pipe` decline
-(`compilation/ir/README.md`, "Lists", lists the list operators that
-compile).
+`Take` or `TakeWhile` (`compilation/ir/README.md`, "Lists", lists the list
+operators that compile).
+
+A `Pipe` compiles as the call that the interpreter evaluates. With a stage
+that is a function, the static types select that call: the call of the
+function with the piped value, a `Map` or a `Filter`. The interpreter reads the
+value of the piped operand when the types do not select one, and compiled code
+does not test the shape of a value at run time, so that compilation declines:
+`Pipe(L, k ↦ k > 2)` with `L` declared `list<any>`, whose elements can be
+numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
+maps). The host declares the type of the elements (`list<real>`), or the
+program writes `Filter(L, f)`.
 
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript

@@ -458,11 +458,12 @@ describe('row 426 review: a literal whose body returns early', () => {
   });
 
   test('Apply, Pipe and Map give types that the values fit', () => {
-    // `Apply` and `Pipe` bind `M` whole, and the condition `M > 1` is a
-    // list: the call is typed `any`. `Map` calls the literal per element.
+    // `Apply` binds `M` whole, and the condition `M > 1` is a list: the
+    // call is typed `any`. `Map` calls the literal per element, and so does
+    // `Pipe`: the parameter of the literal has no declaration.
     for (const [json, expected] of [
       [['Apply', literal, 'M'], /^any$/],
-      [['Pipe', 'M', literal], /^any$/],
+      [['Pipe', 'M', literal], /tuple</],
       [['Map', literal, 'M'], /tuple</],
     ] as [Json, RegExp][]) {
       const { type, fits } = typeAndFit(json);
@@ -855,9 +856,9 @@ describe('row 426 third review: a shared tower in a function literal', () => {
     expect(ce.function('Map', [literal, list]).type.toString()).toBe(
       'vector<2>'
     );
-    // `Pipe` binds the list whole, and `Max` of it is a number.
+    // `Pipe` applies the literal to each element, as `Map` does.
     expect(ce.function('Pipe', [list, literal]).type.toString()).toBe(
-      'number'
+      'vector<2>'
     );
     const inner = ce.function('Function', [tower, ce.symbol('u')]);
     const outer = ce.function('Function', [
