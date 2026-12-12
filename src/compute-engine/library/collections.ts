@@ -4079,7 +4079,45 @@ export function canonicalCallbackOperand(
   }
   // `["Function", body, ...params]`: a lift with no parameter is a constant.
   if (isFunction(fn, 'Function') && fn.nops < 2) return reject();
-  return accept(fn);
+  // An expression that denotes a function (`Composition(f, Negate)`,
+  // `InverseFunction(f)`) comes back raw from `canonicalFunctionLiteral`. A
+  // raw operand is bound at each application, in the scope current then, so
+  // a step `f` would read a definition of `f` in the scope of the
+  // evaluation. It is bound here, while the scope it is boxed in is current,
+  // as a declared symbol is above, unless a name in it waits for a later
+  // definition (`bindsNamesLate`).
+  return accept(fn.isCanonical || bindsNamesLate(fn) ? fn : fn.canonical);
+}
+
+/**
+ * True when the raw operand `op` names a symbol that has no definition in
+ * the current scope, so its canonical form would not see a later
+ * definition: `Derivative(k)` boxed before `k` is assigned stays an
+ * unevaluated application. A symbol step of a `Composition` does not count:
+ * its application reads the definition of the chain of the scope it was
+ * boxed in when it is applied (`composedApplication()`). Nor does a name
+ * in the body of a function literal (`inLiteral`): the literal declares its
+ * parameters, and a free name of its body reads its home scope, as for
+ * `Map(x ↦ f(x), xs)`. A name that a `Derivative` or an `InverseFunction`
+ * in that body names counts again, as it does outside a literal.
+ */
+function bindsNamesLate(op: Expression, inLiteral = false): boolean {
+  if (isSymbol(op))
+    return (
+      !inLiteral &&
+      !isWildcard(op) &&
+      op.engine.lookupDefinition(op.symbol) === undefined
+    );
+  if (!isFunction(op)) return false;
+  if (op.operator === 'Function')
+    return op.nops > 0 && bindsNamesLate(op.ops[0], true);
+  if (op.operator === 'Derivative' || op.operator === 'InverseFunction')
+    return op.ops.some((x) => bindsNamesLate(x));
+  if (op.operator === 'Composition')
+    return op.ops.some(
+      (step) => !isSymbol(step) && bindsNamesLate(step, inLiteral)
+    );
+  return op.ops.some((x) => bindsNamesLate(x, inLiteral));
 }
 
 /**
@@ -5418,7 +5456,8 @@ function tupleTypeOfD(
           ? 'number'
           : t;
       return {
-        type: engine && resultMayBeNothing(op, engine) ? withNothing(type) : type,
+        type:
+          engine && resultMayBeNothing(op, engine) ? withNothing(type) : type,
       };
     }),
   });

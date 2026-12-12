@@ -176,7 +176,6 @@ describe('Composition application', () => {
 });
 
 describe('Composition compiled', () => {
-
   test('a callback whose last step has no fixed parameter count declines', () => {
     // `Add` takes any number of arguments, so the compiler cannot tell how
     // many parameters the literal of `Composition(Sqrt, Add)` needs: the
@@ -239,7 +238,11 @@ describe('Composition review fixes', () => {
   });
 
   test('N() of an application reads the exact argument, as the nested call does', () => {
-    const arg = ['Divide', ['Subtract', ['Factorial', 25], 1], ['Factorial', 24]];
+    const arg = [
+      'Divide',
+      ['Subtract', ['Factorial', 25], 1],
+      ['Factorial', 24],
+    ];
     // (25! - 1)/24! is a little less than 25, but its float is 25.
     expect(
       ce
@@ -309,7 +312,12 @@ describe('Composition review fixes', () => {
         .N()
         .toString()
     ).toBe('-24');
-    expect(local.box(['Negate', ['Floor', ['r']]]).N().toString()).toBe('-24');
+    expect(
+      local
+        .box(['Negate', ['Floor', ['r']]])
+        .N()
+        .toString()
+    ).toBe('-24');
   });
 
   test('a step before the last that takes two arguments makes the type generic', () => {
@@ -373,9 +381,9 @@ describe('Composition review fixes', () => {
     const composition = ['Composition', 'noisy', 'Sin'];
     // The factory returns the composition: it is pure, and its result
     // carries the effect.
-    expect(
-      local.box(['Function', composition] as never).type.toString()
-    ).toBe('() -> (complex | quantity) random -> number');
+    expect(local.box(['Function', composition] as never).type.toString()).toBe(
+      '() -> (complex | quantity) random -> number'
+    );
     expect(effectsOf(local.box(composition as never))).toBeUndefined();
     expect(effectsOf(local.box(['Apply', composition, 'x'] as never))).toEqual([
       'random',
@@ -412,6 +420,117 @@ describe('Composition review fixes', () => {
     } finally {
       local.popScope();
     }
+  });
+
+  test('a composition mapped over a list calls the step it was made with where another function of the same name is declared (CE-1277)', () => {
+    // The callback of `Map` is bound in the scope it is boxed in, as the
+    // applied composition is: the `f` of the pushed scope is not called.
+    const local = new ComputeEngine();
+    local.declare('L', 'list<real>');
+    local.assign('f', local.box(['Function', ['Multiply', 2, 'y'], 'y']));
+    const map = local.box(['Map', ['Composition', 'f', 'Negate'], 'L']);
+    const inverse = local.box(['Map', ['Composition', 'Negate', 'f'], 'L']);
+    const call = local.box(['Apply', ['Composition', 'f', 'Negate'], 'x']);
+    const parsed = local.parse(
+      '\\operatorname{Map}(\\operatorname{Composition}(f, \\operatorname{Negate}), L)'
+    );
+    local.pushScope();
+    try {
+      local.declare('f', {
+        signature: '(number) -> number',
+        evaluate: () => local.number(100),
+      } as never);
+      const values = (e: typeof map) =>
+        local
+          .withValues({ L: local.box(['List', 1, 2]) }, () =>
+            local.box(['ListFrom', e]).evaluate()
+          )
+          .toString();
+      expect(values(map)).toBe('[-2,-4]');
+      expect(values(inverse)).toBe('[-2,-4]');
+      expect(values(parsed)).toBe('[-2,-4]');
+      expect(call.evaluate().toString()).toBe('-2x');
+    } finally {
+      local.popScope();
+    }
+  });
+
+  test('a composition mapped over a list calls a step defined after the composition is made', () => {
+    const local = new ComputeEngine();
+    const map = local.box([
+      'Map',
+      ['Composition', 'g', 'Negate'],
+      ['List', 1, 2],
+    ]);
+    local.assign('g', local.box(['Function', ['Multiply', 3, 'y'], 'y']));
+    expect(local.box(['ListFrom', map]).evaluate().toString()).toBe('[-3,-6]');
+  });
+
+  test('a composition with a literal step mapped over a list calls the function the literal names where it was made', () => {
+    const local = new ComputeEngine();
+    local.assign('f', local.box(['Function', ['Multiply', 2, 'y'], 'y']));
+    const map = local.box([
+      'ListFrom',
+      [
+        'Map',
+        ['Composition', ['Function', ['f', 'x'], 'x'], 'Negate'],
+        ['List', 1, 2],
+      ],
+    ]);
+    local.pushScope();
+    try {
+      local.declare('f', {
+        signature: '(number) -> number',
+        evaluate: () => local.number(100),
+      } as never);
+      expect(map.evaluate().toString()).toBe('[-2,-4]');
+    } finally {
+      local.popScope();
+    }
+  });
+
+  test('a derivative mapped over a list calls a function defined after the derivative is made', () => {
+    const local = new ComputeEngine();
+    const map = local.box([
+      'ListFrom',
+      ['Map', ['Derivative', 'k'], ['List', 0, 1]],
+    ]);
+    local.assign('k', local.box(['Function', ['Power', 'y', 2], 'y']));
+    expect(map.evaluate().toString()).toBe('[0,2]');
+  });
+
+  test('a composition with a literal step that holds a derivative calls a function defined after the composition is made', () => {
+    const local = new ComputeEngine();
+    const map = local.box([
+      'ListFrom',
+      [
+        'Map',
+        [
+          'Composition',
+          ['Function', ['Apply', ['Derivative', 'k'], 'x'], 'x'],
+          'Negate',
+        ],
+        ['List', 0, 1],
+      ],
+    ]);
+    local.assign('k', local.box(['Function', ['Power', 'y', 2], 'y']));
+    expect(map.evaluate().toString()).toBe('[0,-2]');
+  });
+
+  test('a composition with a string step mapped over a list is the error of a string callback', () => {
+    const local = new ComputeEngine();
+    const viaComposition = local.box([
+      'ListFrom',
+      ['Map', ['Composition', { str: 'abc' }, 'Negate'], ['List', 0, 1]],
+    ]);
+    const direct = local.box([
+      'ListFrom',
+      ['Map', { str: 'abc' }, ['List', 0, 1]],
+    ]);
+    expect(viaComposition.evaluate().toString()).toBe(
+      direct.evaluate().toString()
+    );
+    expect(viaComposition.evaluate().toString()).toContain('incompatible-type');
   });
 
   test('a composition with an anonymous slot is the shorthand of a function of the slot', () => {
