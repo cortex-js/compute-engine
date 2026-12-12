@@ -1987,3 +1987,147 @@ describe('a protocol function member named like a library function', () => {
     expect(ce.box(['floor', 2.5]).evaluate().operator).toBe('Error');
   });
 });
+
+describe('a named argument of a call of a member named like a library function', () => {
+  // CE-1961. A call that names its arguments takes the names of the function
+  // that it reaches: the library function for a first argument whose type
+  // conforms to no protocol of the member, the member otherwise.
+  const STACK = [
+    'protocol StackOps {',
+    '  function take(self: Self, n: integer) -> integer',
+    '  function count(self: Self) -> integer',
+    '}',
+    'type Stack = tuple<items: list> is StackOps {',
+    '  function take(self: Stack, n: integer) -> integer { n }',
+    '  function count(self: Stack) -> integer { 0 }',
+    '}',
+  ].join('\n');
+
+  /** The value and the diagnostic codes of `program`, in the batch that
+   * declares the protocol and in a later batch. Both must agree. */
+  const run = (program: string): [string, string[]] => {
+    const same = executeEpsil(new ComputeEngine(), `${STACK}\n${program}`);
+    const ce = new ComputeEngine();
+    expect(runCodes(ce, STACK)).toEqual([]);
+    const later = executeEpsil(ce, program);
+    const result = (r: typeof same): [string, string[]] => [
+      r.value.toString(),
+      r.diagnostics.map((d) =>
+        Array.isArray(d.message) ? String(d.message.at(-1)) : String(d.message)
+      ),
+    ];
+    expect(result(later)).toEqual(result(same));
+    return result(same);
+  };
+
+  test('a first argument of another type takes the names of the library function', () => {
+    expect(run('take([1, 2, 3], count: 2)')).toEqual(['[1,2]', []]);
+    expect(run('take(count: 2, xs: [1, 2, 3])')).toEqual(['[1,2]', []]);
+    expect(run('count([1, 2, 2], element: 2)')).toEqual(['2', []]);
+    expect(
+      run(
+        'function f(s: list<integer>) -> list { take(s, count: 2) }\nf([4, 5, 6])'
+      )
+    ).toEqual(['[4,5]', []]);
+  });
+
+  test('a first argument of another type refuses the names of the member', () => {
+    const [value, codes] = run('take([1, 2, 3], n: 2)');
+    expect(codes).toEqual(['argument-name-unknown']);
+    expect(value).toContain('declared parameter names: `xs`, `count`');
+  });
+
+  test('a first argument of a conforming type takes the names of the member', () => {
+    expect(run('take(Stack([1]), n: 5)')).toEqual(['5', []]);
+    expect(run('take(n: 5, self: Stack([1]))')).toEqual(['5', []]);
+    const [value, codes] = run('take(Stack([1]), count: 5)');
+    expect(codes).toEqual(['argument-name-unknown']);
+    expect(value).toContain('declared parameter names: `self`, `n`');
+  });
+
+  test('a first argument of a type with a conforming subtype takes the names of the member', () => {
+    // `list` is a supertype of the conforming `list<integer>`: the call
+    // dispatches when it is evaluated, as the positional call does.
+    const prelude = [
+      'protocol P { function take(self: Self, n: integer) -> integer }',
+      'type list<integer> is P {',
+      '  function take(self: list<integer>, n: integer) -> integer { 99 }',
+      '}',
+    ].join('\n');
+    const value = (program: string) => {
+      const r = executeEpsil(new ComputeEngine(), `${prelude}\n${program}`);
+      return [
+        r.value.toString(),
+        r.diagnostics.map((d) =>
+          Array.isArray(d.message) ? String(d.message.at(-1)) : ''
+        ),
+      ];
+    };
+    expect(value('function f(s: list) { take(s, 2) }\nf([1, 2, 3])')).toEqual([
+      '99',
+      [],
+    ]);
+    expect(
+      value('function f(s: list) { take(s, n: 2) }\nf([1, 2, 3])')
+    ).toEqual(['99', []]);
+    expect(value('take(["a", "b"], count: 1)')).toEqual(['["a"]', []]);
+  });
+
+  test('a first argument whose type is not known takes the names of the member, or else of the library function', () => {
+    // The argument can conform when the call is evaluated, and the call then
+    // reaches the member. A name that only the library function has calls
+    // the library function.
+    expect(run('function g(s) { take(s, n: 2) }\ng(Stack([1]))')).toEqual([
+      '2',
+      [],
+    ]);
+    expect(run('function g(s) { take(s, count: 2) }\ng([4, 5, 6])')).toEqual([
+      '[4,5]',
+      [],
+    ]);
+    // A name that neither function has is an error of the member.
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `${STACK}\nfunction g(s) { take(s, size: 2) }\ng([4])`
+    );
+    expect(r.diagnostics.map((d) => d.message)).toEqual([
+      [
+        'static-type-error',
+        'argument name unknown: size, declared parameter names: `self`, `n`',
+        'take(s, size: 2)',
+        'argument-name-unknown',
+      ],
+    ]);
+  });
+
+  test('the body of a function declared before the conformance takes the names of the library function', () => {
+    // A `function` is boxed before the conformances of its batch.
+    expect(
+      run('function h() { take([4, 5, 6], count: 2) }\nh()')
+    ).toEqual(['[4,5]', []]);
+    // In that batch, the names of the member are accepted too: the call
+    // dispatches when it runs, and reaches the library function.
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `${STACK}\nfunction h() { take([4, 5, 6], n: 2) }\nh()`
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('[4,5]');
+  });
+
+  test('the receiver given by name is the argument named as the first parameter of the member', () => {
+    // The first parameter of the library `map` is `mapping`.
+    const r = executeEpsil(
+      new ComputeEngine(),
+      [
+        'protocol P { function map(self: Self, mapping: any) -> integer }',
+        'type Stack = tuple<items: list> is P {',
+        '  function map(self: Stack, mapping: any) -> integer { 7 }',
+        '}',
+        '(map(mapping: 1, self: Stack([1])), map(self: Stack([1]), mapping: 1))',
+      ].join('\n')
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('(7, 7)');
+  });
+});

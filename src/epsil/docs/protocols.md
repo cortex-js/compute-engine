@@ -392,6 +392,20 @@ Another piped expression whose type is not known, such as `s[1]` or
 `function f(s) { s[1] |> map(k => k) }`, the call `f([Stack(1, [])])` calls
 the member, and `f([[1, 2]])` calls the library function.
 
+A call that names its arguments takes the names of the function that it
+calls. With the member `take(self: Self, n: integer)`,
+`take([1, 2, 3], count: 2)` is `[1, 2]`, as without the protocol, and
+`take([1, 2, 3], n: 2)` is an `argument-name-unknown` error. A first
+argument of a conforming type takes the names of the member:
+`take(s, n: 2)`. When the type of the first argument is not known (an
+untyped parameter), or when a value of that type can conform (`list`, when
+`list<integer>` conforms), the call takes the names of the member, because
+the argument can conform when the call runs, and else the names of the
+library function: in `function f(s) { take(s, count: 2) }`, `f([1, 2, 3])`
+is `[1, 2]`. Such a call reaches the library function also when the
+argument conforms when the call runs. The capitalized name
+`Take(s, count: 2)` always calls the library function.
+
 Two situations take the bare name away. A definition of your own of the
 same name (a `function`, a `let`, a parameter) that is lexically visible
 **shadows** protocol members — your `size` wins over any protocol's, and

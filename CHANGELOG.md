@@ -36,6 +36,13 @@
 
 ### Behavior Changes
 
+- **In Epsil, a named argument of a protocol member with the name of a
+  library function must be a name of the library function when the first
+  argument has no implementation of the member.** With a member
+  `take(self: Self, n: integer)`, `take([1, 2, 3], n: 2)` gave `[1, 2]`,
+  and now gives the error `argument-name-unknown` for `n`. Write
+  `take([1, 2, 3], count: 2)` or `take([1, 2, 3], 2)`.
+
 - **The type of a dictionary literal is the record of its keys for every
   key.** A key that is not a plain name, or that the type syntax reads as a
   value, gave `dictionary<T>`: `ce.box({ dict: { 'a b': 1 } }).type` was
@@ -140,6 +147,15 @@
   value typed `list<any>`).
 
 ### Resolved Issues
+
+- **In Epsil, a named argument of a library function is accepted when a
+  protocol has a member of the same name** (CE-1961). With a member
+  `take(self: Self, n: integer)`, `take([1, 2, 3], count: 2)` gave the
+  error `argument-name-unknown` for `count`, and now gives `[1, 2]`, as
+  without the protocol. The call takes the names of the function that it
+  calls: `take([1, 2, 3], n: 2)` is now the error, and a first argument
+  of a type that has the member still takes the names of the member. The
+  editor offers the same names after `take([1, 2, 3], `.
 
 - **An integral around a closed path written with the variable and the
   contour only is now computed** (CE-1853).

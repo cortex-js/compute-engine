@@ -5504,6 +5504,72 @@ function conformsForMember(
 }
 
 /**
+ * The library twin of the member `member` when every call of the member
+ * with the receiver `receiver` reaches the twin, or `undefined`. It does
+ * when the static type of the receiver is decided and no conformance of a
+ * protocol that declares the member applies to it or to a subtype of it
+ * ({@link candidateRecords} is `null`), the case that
+ * {@link dispatcherCanonical} rewrites to the twin.
+ *
+ * A call that names its arguments takes the names of the function that it
+ * reaches: `take([1, 2, 3], count: 2)` is the call `Take([1, 2, 3], 2)`
+ * when a protocol has a member `take(self, n)`. Any other receiver can
+ * conform when the call is evaluated, and keeps the names of the member: a
+ * receiver that conforms, one whose type is not decided, one of a type with
+ * a subtype that conforms (`real` when `integer` conforms), and any
+ * receiver while the member has no conformance (the body of a `function`
+ * is boxed before the conformances of its batch are registered).
+ *
+ * With `fallback`, the names do not fit the member: the twin is returned
+ * also for such a receiver, unless its static type conforms. The caller
+ * calls the twin when the names fit it. A call with names that fit neither
+ * function, or with a receiver that conforms, keeps the error of the
+ * member. A value that conforms when the call runs then reaches the twin,
+ * where the member would refuse the names: the fallback turns an error
+ * into the value of the twin, and never changes a value.
+ *
+ * A `function` boxed before the conformances of its batch keeps the names
+ * of the member also for a receiver that conforms to none: in that batch,
+ * `function h() { take([1, 2], n: 1) }` dispatches when it runs, and the
+ * call reaches the twin with its arguments by position.
+ *
+ * `receiver` gives the receiver, made canonical, or `undefined` when the
+ * call has none. It is called with the twin, and only when the member has
+ * one.
+ */
+export function namedCallLibraryTwin(
+  ce: ProtocolReadView & Pick<PureEngineView, 'lookupDefinition'>,
+  member: string,
+  receiver: (twin: string) => Expression | undefined,
+  fallback = false
+): string | undefined {
+  const twin = libraryTwinOf(ce, member);
+  if (twin === undefined) return undefined;
+  const self = receiver(twin);
+  const type = self === undefined ? undefined : receiverType([self]);
+  if (type !== undefined && candidateRecords(ce, member, type) === null)
+    return twin;
+  return fallback && !conformsForMember(ce, member, type) ? twin : undefined;
+}
+
+/**
+ * Does a call of the member `member` with a receiver of the static type
+ * `type` reach the library twin of the member for every value of that
+ * type? The test of {@link namedCallLibraryTwin}, for a receiver known by
+ * its type only (the editor's view of a call).
+ */
+export function receiverTypeReachesTwin(
+  ce: ProtocolReadView & Pick<PureEngineView, 'lookupDefinition'>,
+  member: string,
+  type: Type
+): boolean {
+  return (
+    libraryTwinOf(ce, member) !== undefined &&
+    candidateRecords(ce, member, widenValueTypes(type)) === null
+  );
+}
+
+/**
  * Can the run time fall back to the library operator `twin`? Only when it
  * evaluates its operands and has a synchronous evaluation, since the
  * dispatcher is synchronous and hands it evaluated operands: a `lazy` twin

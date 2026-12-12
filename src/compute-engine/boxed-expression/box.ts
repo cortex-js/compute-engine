@@ -49,6 +49,7 @@ import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
 import {
   declaredNamesUnavailable,
+  firstParameterArgument,
   hasNamedArguments,
   inlineLiteralSignature,
   namesRequiredOperands,
@@ -61,9 +62,14 @@ import {
   valueCalleeSignature,
   withoutParentheses,
   writtenArgumentSlots,
+  type NamedArgumentSplit,
   type WrittenArgumentSlot,
 } from './named-arguments.js';
-import { qualifiedMemberRequirementShape } from '../engine-protocols.js';
+import {
+  isProtocolDispatcher,
+  namedCallLibraryTwin,
+  qualifiedMemberRequirementShape,
+} from '../engine-protocols.js';
 import { resolveFieldCallee } from './field-callee.js';
 import { constantFieldLiteral } from './constant-field.js';
 import { recordCanonicalFailure } from './canonical-failure.js';
@@ -3904,6 +3910,48 @@ function makeCanonicalFunction(
 }
 
 /**
+ * The library function that the named call `split` of the protocol member
+ * `member` reaches, or `undefined` when the call is the member's call or
+ * may be (`namedCallLibraryTwin()`, engine-protocols.ts). With `fallback`,
+ * for a call whose names do not fit the member, also the library function
+ * that the call may reach. `signature` is
+ * the signature of the function that the protocol installs under the name
+ * of the member. The receiver is the written argument that fills the first
+ * parameter of the member, or else of the library function
+ * (`firstParameterArgument()`). It is made canonical once, and kept in
+ * `cache` for a second call of this function on the same call.
+ */
+function namedCallTwin(
+  ce: ComputeEngine,
+  member: string,
+  signature: Type,
+  split: NamedArgumentSplit,
+  scope: Scope | undefined,
+  cache: { receiver?: Expression | null },
+  fallback = false
+): string | undefined {
+  return namedCallLibraryTwin(
+    ce,
+    member,
+    (twin) => {
+      if (cache.receiver === undefined) {
+        const twinDef = ce.lookupDefinition(twin);
+        const receiver = firstParameterArgument(split, [
+          signature,
+          isOperatorDef(twinDef) ? twinDef.operator.signature.type : undefined,
+        ]);
+        cache.receiver =
+          receiver === undefined
+            ? null
+            : semiCanonical(ce, [receiver], scope)[0];
+      }
+      return cache.receiver ?? undefined;
+    },
+    fallback
+  );
+}
+
+/**
  * The signature that gives the parameter names of a named self-call in the
  * body of a function definition with no declared signature
  * (`function pw(x, n) { … pw(x, n: n - 1) … }`), or `undefined` when the call
@@ -4478,6 +4526,23 @@ function makeCanonicalFunctionCore(
       return call;
     }
     const split = splitNamedArguments(ops);
+    // A protocol member with the name of a library function, called with a
+    // receiver that conforms to no protocol of the member: the call reaches
+    // the library function, and is boxed as its call, so that the names are
+    // those of the library function (`namedCallLibraryTwin()`).
+    const receiverCache: { receiver?: Expression | null } = {};
+    const twin =
+      isOperatorDef(def) && isProtocolDispatcher(def)
+        ? namedCallTwin(
+            ce,
+            name,
+            def.operator.signature.type,
+            split,
+            scope,
+            receiverCache
+          )
+        : undefined;
+    if (twin !== undefined) return ce.function(twin, ops, { metadata, scope });
     if (split) {
       // A variable callee: the names are matched against its DECLARED type
       // only, never against the value it holds now, and are rejected when
@@ -4522,6 +4587,33 @@ function makeCanonicalFunctionCore(
           scope,
         });
       if (normalized.kind === 'error') {
+        // Names that the member does not have: the call of the library
+        // function, when they are its names and the receiver may not
+        // conform (`namedCallLibraryTwin()` with `fallback`).
+        const fallback =
+          isOperatorDef(def) && isProtocolDispatcher(def)
+            ? namedCallTwin(
+                ce,
+                name,
+                def.operator.signature.type,
+                split,
+                scope,
+                receiverCache,
+                true
+              )
+            : undefined;
+        const fallbackDef =
+          fallback === undefined ? undefined : ce.lookupDefinition(fallback);
+        if (
+          fallback !== undefined &&
+          isOperatorDef(fallbackDef) &&
+          normalizeNamedArguments(
+            ce,
+            split,
+            fallbackDef.operator.signature.type
+          ).kind !== 'error'
+        )
+          return ce.function(fallback, ops, { metadata, scope });
         const result = new BoxedFunction(
           ce,
           name,

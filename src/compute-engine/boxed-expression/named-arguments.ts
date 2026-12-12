@@ -514,6 +514,43 @@ function slotNames(sig: FunctionSignature): (string | undefined)[] {
 }
 
 /**
+ * The value of the written argument of `split` that fills the first
+ * parameter of a callee with one of the types `signatures`: the first
+ * written argument when it has no name, or else the argument named as the
+ * first parameter of the first of the signatures (or of one arm of it, for
+ * an overload set) that has a named first parameter that an argument
+ * fills: `signatures` are in order of priority. `undefined` when no
+ * argument fills it, or when a carrier is malformed.
+ *
+ * A call of a protocol member dispatches on this argument, whose name is
+ * the name of the first parameter of the member or of its library twin
+ * (`namedCallLibraryTwin()`, engine-protocols.ts).
+ */
+export function firstParameterArgument(
+  split: NamedArgumentSplit,
+  signatures: ReadonlyArray<Type | undefined>
+): ExpressionInput | undefined {
+  if (split.malformed) return undefined;
+  const first = split.args[0];
+  if (first === undefined) return undefined;
+  if (first.name === undefined) return first.value;
+  for (const type of signatures) {
+    if (type === undefined || typeof type === 'string') continue;
+    const arms = type.kind === 'signature' ? [type] : overloadArms(type);
+    const names = new Set(
+      (arms ?? [])
+        .map((arm) => slotNames(arm)[0])
+        .filter((n) => n !== undefined)
+    );
+    const found = split.args.find(
+      (a) => a.name !== undefined && names.has(a.name)
+    );
+    if (found !== undefined) return found.value;
+  }
+  return undefined;
+}
+
+/**
  * The declared slot names of the callee `operatorName` currently resolves to,
  * or `undefined` when they are not knowable: no definition, a type that is
  * not a single signature (for an overload set the winning arm depends on the

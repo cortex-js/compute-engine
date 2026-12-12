@@ -314,15 +314,133 @@ test('the completion of a member with no library function of its name is the mem
   ]);
 });
 
-test('a named argument is completed with the names that the engine accepts', () => {
-  // The engine matches the names of a call of `fill` against the function
-  // that the protocol installed, whose parameters are those of the member.
-  const ce = new ComputeEngine();
-  executeEpsil(ce, PROTOCOLS);
-  const source = 'let g = Grid(1, [])\nfill(g, ';
-  const items = epsilCompletions(ce, source, source.length, OPTIONS).items;
-  expect(items.filter((i) => i.insertText === 'c: ')).toHaveLength(1);
-  expect(executeEpsil(ce, 'fill(Grid(1, []), c: 1)').value?.toString()).toBe(
-    '0'
+describe('A NAMED ARGUMENT OF A MEMBER NAMED AS A LIBRARY FUNCTION', () => {
+  // The engine matches the names of a call against the function that the
+  // call reaches (CE-1961): the member for a first argument of a conforming
+  // type, the library function for a first argument of another type, and
+  // the member when the type of the first argument is not known.
+  const STACK = `
+protocol StackOps {
+  function take(self: Self, n: integer) -> integer
+}
+type Stack = tuple<items: list> is StackOps {
+  function take(self: Stack, n: integer) -> integer { n }
+}
+`;
+  const prelude = new ComputeEngine();
+  executeEpsil(prelude, STACK);
+  const stackHosts: [string, ComputeEngine, string, object | undefined][] = [
+    [
+      'a prelude on the engine',
+      prelude,
+      '',
+      { typeNames: ['Stack'], protocolNames: ['StackOps'] },
+    ],
+    ['protocols of the source', new ComputeEngine(), STACK, undefined],
+  ];
+
+  test.each(stackHosts)(
+    'the names offered are those that the engine accepts: %s',
+    (_, ce, prefix, options) => {
+      /** The names offered at the end of `source`. */
+      const names = (source: string): string[] => {
+        const text = prefix + source;
+        return epsilCompletions(ce, text, text.length, options)
+          .items.filter((i) => i.insertText?.endsWith(': '))
+          .map((i) => i.label);
+      };
+      expect(names('take([1, 2, 3], ')).toEqual(['count']);
+      expect(names('let s = Stack([1])\ntake(s, ')).toEqual(['n']);
+      expect(names('take(Stack([1]), ')).toEqual(['n']);
+      // The receiver given by the name of the first parameter.
+      expect(names('take(xs: [1, 2, 3], ')).toEqual(['count']);
+      expect(names('take(self: Stack([1]), ')).toEqual(['n']);
+      // The type of the value of a named argument.
+      const expected = (source: string) => {
+        const text = prefix + source;
+        return epsilCompletions(ce, text, text.length, options).expectedType;
+      };
+      expect(expected('take([1, 2, 3], count: ')).toBe('number');
+      expect(expected('take(Stack([1]), n: ')).toBe('integer');
+    }
   );
+
+  test('a receiver of a type with a conforming subtype is offered the names of the member', () => {
+    // `list` is a supertype of the conforming `list<integer>`.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'protocol P { function take(self: Self, n: integer) -> integer }\n' +
+        'type list<integer> is P { function take(self: list<integer>, n: integer) -> integer { 99 } }'
+    );
+    const names = (source: string): string[] =>
+      epsilCompletions(ce, source, source.length)
+        .items.filter((i) => i.insertText?.endsWith(': '))
+        .map((i) => i.label);
+    expect(names('function f(s: list) { take(s, ')).toEqual(['n']);
+    expect(names('take(["a"], ')).toEqual(['count']);
+  });
+
+  test('a name that two protocols of the member do not agree on is not offered', () => {
+    // The engine matches the names against the function that the protocols
+    // install, which leaves out such a name.
+    const declarations = [
+      'protocol P { function take(self: Self, n: integer) -> integer }',
+      'protocol Q { function take(self: Self, limit: integer) -> integer }',
+      'type A = tuple<a: integer> is P { function take(self: A, n: integer) -> integer { n } }',
+      'type B = tuple<b: integer> is Q { function take(self: B, limit: integer) -> integer { limit } }',
+      '',
+    ].join('\n');
+    const prelude = new ComputeEngine();
+    executeEpsil(prelude, declarations);
+    for (const [ce, source] of [
+      [prelude, 'take(A(1), '],
+      [new ComputeEngine(), `${declarations}take(A(1), `],
+    ] as const)
+      expect(
+        epsilCompletions(ce, source, source.length)
+          .items.filter((i) => i.insertText?.endsWith(': '))
+          .map((i) => i.label)
+      ).toEqual([]);
+  });
+
+  test('a receiver given by name is the argument named as the first parameter of the member', () => {
+    // The first parameter of the library `map` is `mapping`.
+    const declarations = [
+      'protocol P { function map(self: Self, mapping: any, limit: integer) -> integer }',
+      'type Stack = tuple<items: list> is P {',
+      '  function map(self: Stack, mapping: any, limit: integer) -> integer { limit }',
+      '}',
+      '',
+    ].join('\n');
+    const prelude = new ComputeEngine();
+    executeEpsil(prelude, declarations);
+    for (const [ce, source] of [
+      [prelude, 'map(mapping: 1, self: Stack([1]), '],
+      [new ComputeEngine(), `${declarations}map(mapping: 1, self: Stack([1]), `],
+    ] as const)
+      expect(
+        epsilCompletions(ce, source, source.length)
+          .items.filter((i) => i.insertText?.endsWith(': '))
+          .map((i) => i.label)
+      ).toEqual(['limit']);
+  });
+
+  test('the program accepts the names offered', () => {
+    const value = (source: string) =>
+      executeEpsil(new ComputeEngine(), STACK + source).value?.toString();
+    expect(value('take([1, 2, 3], count: 2)')).toBe('[1,2]');
+    expect(value('take(Stack([1]), n: 5)')).toBe('5');
+  });
+
+  test('the names of a member are offered for a conforming first argument', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, PROTOCOLS);
+    const source = 'let g = Grid(1, [])\nfill(g, ';
+    const items = epsilCompletions(ce, source, source.length, OPTIONS).items;
+    expect(items.filter((i) => i.insertText === 'c: ')).toHaveLength(1);
+    expect(executeEpsil(ce, 'fill(Grid(1, []), c: 1)').value?.toString()).toBe(
+      '0'
+    );
+  });
 });

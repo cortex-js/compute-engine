@@ -47,6 +47,7 @@ import {
   libraryTwinOf,
   protocolFunctionMemberOwners,
   protocolPropertyTypeOfReceiver,
+  receiverTypeReachesTwin,
 } from '../compute-engine/engine-protocols.js';
 import type { ProtocolMember } from '../compute-engine/types-engine.js';
 
@@ -3425,6 +3426,118 @@ function namedCallee(
 }
 
 /**
+ * The signatures whose names a named argument of the call `call` matches
+ * (`namedCallee`). The call of a function member of a protocol that is
+ * named as a library function matches the names of the function that it
+ * reaches, as the engine boxes the call (`namedCallTwin()` in
+ * `boxed-expression/box.ts`): the library function when the type of the
+ * receiver is known and no value of that type has the member, the member
+ * when the type has it (`firstArgumentReceiver`). The receiver is the
+ * first argument, or the argument named as the first parameter of the
+ * member or of the library function (`take(xs: [1, 2], ▮`). For a member
+ * of the engine, the engine decides whether a value of the type can have
+ * the member (`receiverTypeReachesTwin()`): with `list<integer>`
+ * conforming, a receiver of type `list` can. A member that only a protocol
+ * of the source declares is not known to the engine yet: a receiver of a
+ * type that has no such member gets the names of the library function, also
+ * when a subtype of the type conforms in the source. The engine accepts them
+ * too: names that do not fit the member reach the library function for a
+ * receiver that does not conform (`namedCallLibraryTwin()` with `fallback`).
+ * When the type is not known, or when the call follows `|>` (`piped`), the
+ * names are those of `namedCallee`.
+ */
+function namedCalleeOfCall(
+  context: Context,
+  call: MathJsonExpression | null,
+  piped: boolean
+): ReturnType<typeof namedCallee> {
+  const head = operator(call);
+  if (piped || context.visible.has(head)) return namedCallee(context, head);
+  const { ce } = context;
+  const library = libraryCalleeName(ce, head);
+  const declarations =
+    ce.operatorInfo(head) === undefined
+      ? protocolMemberDeclarations(ce, context.ast, head, spanOf(call)?.[0])
+      : undefined;
+  if (library === undefined || library === head || declarations?.length === 0)
+    return namedCallee(context, head);
+  // The signatures of the member: of its dispatcher for a member of the
+  // engine, of each declaration for a member of the source.
+  const memberArms =
+    declarations === undefined
+      ? (namedCallee(context, head)?.arms ?? [])
+      : declarations
+          .map(
+            (declaration) =>
+              signatureArms(
+                parseSourceType(
+                  ce,
+                  declaration.signature.replace(/\bSelf\b/g, 'any'),
+                  context.typeNames
+                )
+              )?.[0]
+          )
+          .filter((s) => s !== undefined)
+          .map(signatureArm);
+  const libraryArms = namedCallee(context, library, true)?.arms ?? [];
+  // The receiver: the first argument, or else the argument named as the
+  // first parameter of the member, or else of the library function, as the
+  // engine reads it (`firstParameterArgument()`).
+  const written = operands(call);
+  const namedAs = (arms: readonly CalleeArm[]) => {
+    const names = new Set(arms.map((arm) => arm.params[0]?.name));
+    return written.find(
+      (arg) =>
+        operator(arg) === 'NamedArgument' &&
+        names.has(stringValue(operand(arg, 1)) ?? undefined)
+    );
+  };
+  const receiver =
+    written[0] !== undefined && operator(written[0]) !== 'NamedArgument'
+      ? written[0]
+      : (namedAs(memberArms) ?? namedAs(libraryArms));
+  const told = firstArgumentReceiver(
+    context,
+    head,
+    receiver === undefined
+      ? null
+      : operator(receiver) === 'NamedArgument'
+        ? operand(receiver, 2)
+        : receiver
+  );
+  if (
+    told.receiver === 'other' &&
+    (declarations !== undefined ||
+      (told.type !== undefined && receiverTypeReachesTwin(ce, head, told.type)))
+  )
+    return namedCallee(context, library, true);
+  if (told.member === undefined) return namedCallee(context, head);
+  // The function that the protocols install under the name of the member
+  // keeps a parameter name only where every protocol declares the same name
+  // at that position (`sharedParameterName()`, engine-protocols.ts). The
+  // member of the receiver gives the types.
+  const arm = signatureArm(told.member.signature);
+  const agreed = (i: number): string | undefined => {
+    const name = memberArms[0]?.params[i]?.name;
+    return memberArms.every((a) => a.params[i]?.name === name)
+      ? name
+      : undefined;
+  };
+  return {
+    arms: [
+      {
+        ...arm,
+        params: arm.params.map((p, i) =>
+          p.name === agreed(i) ? p : { ...p, name: undefined }
+        ),
+      },
+    ],
+    broadcastable: false,
+    topic: true,
+  };
+}
+
+/**
  * The documentation of the parameters of the callee `head`, by parameter
  * name: the `@param`, `@key` and `@sample` tags of the `///` comments of a
  * `function` of the source (the first definition that documents a name
@@ -3792,7 +3905,9 @@ function namedArgumentsAt(
   k: number
 ): { names: { name: string; type?: string }[]; only: boolean } | undefined {
   const { nodes, indices } = context;
-  const callee = namedCallee(context, operator(nodes[k - 1]));
+  const piped =
+    k >= 2 && operator(nodes[k - 2]) === 'Pipe' && indices[k - 1] === 1;
+  const callee = namedCalleeOfCall(context, nodes[k - 1], piped);
   if (callee === undefined) return undefined;
   const written = operands(nodes[k - 1]);
   const hole = indices[k];
@@ -3809,8 +3924,6 @@ function namedArgumentsAt(
     .filter((arg, j) => j !== hole && isNamed(arg))
     .map((arg) => stringValue(operand(arg, 1)));
   if (labels.some((label) => label === null)) return undefined;
-  const piped =
-    k >= 2 && operator(nodes[k - 2]) === 'Pipe' && indices[k - 1] === 1;
   if (piped && !callee.topic) return undefined;
   const topics = piped
     ? implicitTopicSlots(
@@ -4179,8 +4292,12 @@ function namedParameterAt(
   if (k < 2) return undefined;
   const { nodes, indices } = context;
   const label = stringValue(operand(nodes[k - 1], 1));
+  const piped =
+    k >= 3 && operator(nodes[k - 3]) === 'Pipe' && indices[k - 2] === 1;
   const callee =
-    label === null ? undefined : namedCallee(context, operator(nodes[k - 2]));
+    label === null
+      ? undefined
+      : namedCalleeOfCall(context, nodes[k - 2], piped);
   if (callee === undefined) return undefined;
   const others = operands(nodes[k - 2])
     .filter(
