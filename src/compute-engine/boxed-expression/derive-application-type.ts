@@ -419,7 +419,8 @@ function genericSignatureRefusesOperand(
  *   `docs/plans/2026-11-28-parameter-binding-model.md`).
  * - At a parameter declared `broadcastable<T>`, a tuple or a collection is
  *   mapped, and is not refused; any other type is judged at `T`.
- * - A union is refused when each of its arms is refused.
+ * - A union is refused when each of its arms is refused. At a point
+ *   parameter only the present arms decide whether the argument fits.
  * - Any other type is refused when it is provably disjoint from the
  *   parameter.
  */
@@ -453,7 +454,13 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   // its tuple arm, which the boxed check admits.
   const u = resolveTypeAlias(t0);
   if (typeof u === 'object' && u.kind === 'union')
-    return u.types.every((arm) => operandTypeRefusedAt(arm, param));
+    // A bare Missing propagates at a point parameter. In a union the
+    // present value must still fit, as on the boxed route.
+    return u.types.every(
+      (arm) =>
+        (arm === 'missing' && isPointParameterType(param)) ||
+        operandTypeRefusedAt(arm, param)
+    );
   // A value of type `broadcastable<T>` is a `T` or a collection of `T`: it
   // is refused only when both are. With `x: broadcastable<number>` and
   // `f := (u: real) ↦ u^2`, `f(x)` is not typed `error`: `x` can hold a

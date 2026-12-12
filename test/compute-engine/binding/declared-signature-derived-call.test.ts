@@ -49,8 +49,6 @@ describe('A DERIVED CALL CHECKS A DECLARED SIGNATURE', () => {
     'list<integer>',
     'vector<integer^2>',
     'tuple<number, number, number>',
-    'missing',
-    'integer | missing',
     'real | boolean',
     'set<tuple<integer, integer>>',
   ])('k over %s is error on the derived route', (t) => {
@@ -64,6 +62,20 @@ describe('A DERIVED CALL CHECKS A DECLARED SIGNATURE', () => {
     ['unknown', 'number'],
   ])('k over %s is not refused on the derived route', (t, expected) => {
     expect(derived(ce, 'k', [t])).toBe(expected);
+  });
+
+  test('a missing point propagates but a possibly absent integer is still refused', () => {
+    const missing = ce.box(['k', 'Missing']);
+    expect(missing.type.toString()).toBe('missing');
+    expect(missing.evaluate().json).toBe('Missing');
+    expect(derived(ce, 'k', ['missing'])).toBe(missing.type.toString());
+
+    ce.declare('b', 'boolean');
+    const arg = ce.box(['If', 'b', 3, 'Missing']);
+    expect(arg.type.toString()).toBe('integer | missing');
+    const call = ce.box(['k', arg]);
+    expect(call.type.toString()).toBe('error');
+    expect(derived(ce, 'k', [arg.type.toString()])).toBe(call.type.toString());
   });
 
   test('the box and the parse routes agree', () => {
