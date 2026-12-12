@@ -90,12 +90,34 @@ describe('a tuple is still one element', () => {
     // Not folded, as its type does not prove that it is one point, but its
     // value is one point, and it is one element.
     const ce = new ComputeEngine();
+    ce.declare('p', 'tuple<unknown, unknown>');
+    const e = ce.box([
+      'Join',
+      ['Add', 'p', ['Tuple', 1, 1]],
+      ['List', ['Tuple', 0, 0]],
+    ]);
+    expect(e.operator).toBe('Join');
+    expect(e.subs({ p: ce.box(['Tuple', 5, 1]) }).evaluate().json).toEqual([
+      'List',
+      ['Tuple', 6, 2],
+      ['Tuple', 0, 0],
+    ]);
+  });
+
+  test('a sum of points of free symbols folds as one element (CE-2742)', () => {
+    // A free symbol of a point literal is a number component of the sum, so
+    // the type of the sum proves one point.
+    const ce = new ComputeEngine();
     const e = ce.box([
       'Join',
       ['Add', ['Tuple', 'x', 1], ['Tuple', 1, 1]],
       ['List', ['Tuple', 0, 0]],
     ]);
-    expect(e.operator).toBe('Join');
+    expect(e.json).toEqual([
+      'List',
+      ['Add', ['Tuple', 'x', 1], ['Tuple', 1, 1]],
+      ['Tuple', 0, 0],
+    ]);
     expect(e.subs({ x: 5 }).evaluate().json).toEqual([
       'List',
       ['Tuple', 6, 2],

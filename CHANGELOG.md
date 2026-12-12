@@ -115,6 +115,13 @@
 
 ### Behavior Changes
 
+- **A multiple of a point whose coordinates are undeclared symbols, plus a
+  number or a list of numbers, is an error again** (CE-2742). With `u` and
+  `v` not declared, `2(u, v) + 1` and `2(u, v) + [1, 2]` now give an
+  `incompatible-type` error when the expression is built, as in 0.215.0.
+  In 0.217.0 the first was a valid expression. `(u, v) + 1` is still a
+  valid expression, and its type is now `error`, not
+  `integer | tuple<unknown, unknown>`. Its value is an error, as before.
 - **Epsil now reports mismatched nominal types before execution** (CE-2816).
   With `type celsius = number` and `type fahrenheit = number`, the editor
   flags `let t: celsius = fahrenheit(32)`. If two modules declare types of
@@ -296,6 +303,12 @@
 
 ### Resolved Issues
 
+- **A sum of points, or a number times a point, whose coordinates are
+  undeclared symbols has coordinates of type `number` again** (CE-2742).
+  With `u` and `v` not declared, the type of `(u, v) + (1, 2)` and of
+  `2(u, v)` was `tuple<unknown, unknown>` in 0.217.0 and is now
+  `tuple<number, number>`, as in 0.215.0. The point `(u, v)` itself is
+  still a `tuple<unknown, unknown>`.
 - **A negative radical uses the same root style as its positive counterpart**
   at the same nesting level (CE-2718).
 - **Differentiation, integration, limits and `solve()` follow stored formulas

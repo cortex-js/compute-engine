@@ -9758,12 +9758,25 @@ function classifyCellD(op: OperandDescriptor): Type | null {
  * number literal, a free symbol of type `unknown` (a symbol node that has
  * the `free` fact), an operand of a numeric type, or such an application. This is the descriptor form of
  * `isArithmeticOverFreeSymbols()` (`boxed-expression/canonical-utils.ts`).
+ *
+ * With an `engine`, each application must also be the library operator of
+ * its name, as `isArithmeticOverFreeSymbols()` requires: a user operator
+ * that shadows the name (`Sqrt` declared `(unknown) -> unknown`) can return
+ * a list or a point.
  */
-function isArithmeticOverFreeSymbolsD(op: OperandDescriptor): boolean {
+export function isArithmeticOverFreeSymbolsD(
+  op: OperandDescriptor,
+  engine?: PureEngineView
+): boolean {
   const s = op.structureOf?.();
   if (s?.kind !== 'application') return false;
   if (!FREE_SYMBOL_ARITHMETIC_OPERATORS.has(s.head)) return false;
   if (op.type !== 'unknown') return false;
+  if (
+    engine !== undefined &&
+    (s.callee !== undefined || !resolvesToSystemBinding(engine, s.head))
+  )
+    return false;
   for (const x of s.children) {
     const c = x.structureOf?.();
     if (c?.kind === 'number') continue;
@@ -9771,7 +9784,7 @@ function isArithmeticOverFreeSymbolsD(op: OperandDescriptor): boolean {
       if (c.free === true) continue;
       return false;
     }
-    if (isArithmeticOverFreeSymbolsD(x)) continue;
+    if (isArithmeticOverFreeSymbolsD(x, engine)) continue;
     if (x.type !== 'unknown' && isSubtype(x.type, 'number')) continue;
     return false;
   }

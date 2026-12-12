@@ -361,12 +361,14 @@ class NumberLiteralStructure {
 class TupleStructure {
   readonly kind = 'tuple';
   readonly arity: number;
+  readonly #op: Expression & FunctionInterface;
   readonly #ops: ReadonlyArray<Expression>;
   readonly #memo: DescriptorMemo;
   #elements: ReadonlyArray<OperandDescriptor> | undefined;
 
   constructor(op: Expression & FunctionInterface, memo: DescriptorMemo) {
     this.arity = op.nops;
+    this.#op = op;
     this.#ops = op.ops;
     this.#memo = memo;
   }
@@ -375,6 +377,10 @@ class TupleStructure {
     return (this.#elements ??= this.#ops.map((x) =>
       describe(x, undefined, this.#memo)
     ));
+  }
+
+  get library(): boolean {
+    return isLibraryOperator(this.#op);
   }
 }
 

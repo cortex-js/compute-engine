@@ -1743,6 +1743,138 @@ describe('POINT/TUPLE ARITHMETIC — unknown-component tuples (Tycho item 30)', 
   });
 });
 
+describe('CE-2742: a free symbol that a point literal writes out is a number component', () => {
+  // `u` and `v` are not declared. The point arithmetic reads them as numbers,
+  // as `u + 1` does, so the sum and the scalar multiple are points of
+  // numbers. The tuple literal itself keeps its `unknown` components.
+  const typeOf = (json: unknown): string => {
+    const ce = new ComputeEngine();
+    return ce.box(json as any).type.toString();
+  };
+
+  test.each([
+    [['Add', ['Tuple', 'u', 'v'], ['Tuple', 1, 2]], 'tuple<number, number>'],
+    [['Multiply', 2, ['Tuple', 'u', 'v']], 'tuple<number, number>'],
+    [['Multiply', 'k', ['Tuple', 'u', 'v']], 'tuple<number, number>'],
+    [
+      ['Add', ['Tuple', 'a', 'b'], ['Tuple', 'c', 'd']],
+      'tuple<number, number>',
+    ],
+    [
+      ['Subtract', ['Tuple', 'u', 'v'], ['Tuple', 1, 2]],
+      'tuple<number, number>',
+    ],
+    [['Add', ['Tuple', 'u', 1], ['Tuple', 0.5, 2]], 'tuple<number, integer>'],
+    [
+      ['Add', ['Multiply', 2, ['Tuple', 'u', 'v']], ['Tuple', 1, 2]],
+      'tuple<number, number>',
+    ],
+    [['Tuple', 'u', 'v'], 'tuple<unknown, unknown>'],
+  ])('%j types %s', (json, type) => {
+    expect(typeOf(json)).toBe(type);
+  });
+
+  test('a point plus a list of points is a list of points of numbers', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce.parse(String.raw`(u,v,0)+[0,1,2]\cdot(0,0,1)`).type.toString()
+    ).toBe('list<tuple<number, number, integer>>');
+  });
+
+  test('a component of a declared tuple<unknown, …> stays unknown', () => {
+    const ce = new ComputeEngine();
+    ce.declare('p', 'tuple<unknown, unknown>');
+    expect(ce.box(['Add', 'p', ['Tuple', 1, 2]]).type.toString()).toBe(
+      'tuple<unknown, unknown>'
+    );
+    expect(ce.box(['Multiply', 2, 'p']).type.toString()).toBe(
+      'tuple<unknown, unknown>'
+    );
+  });
+
+  test('a call typed unknown stays an unknown component', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', '(real) -> unknown');
+    expect(
+      ce
+        .box(['Add', ['Tuple', ['h', 'x'], 'v'], ['Tuple', 1, 2]])
+        .type.toString()
+    ).toBe('tuple<unknown, number>');
+    expect(
+      ce.box(['Multiply', 2, ['Tuple', ['h', 'x'], 'v']]).type.toString()
+    ).toBe('tuple<unknown, number>');
+  });
+
+  test('a call of a user operator that shadows Sqrt stays an unknown component', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Sqrt', {
+      signature: '(unknown) -> unknown',
+      evaluate: () => ce.box(['Tuple', 1, 2]),
+    });
+    const sqrt = ce.function('Sqrt', [ce.box('u')]);
+    const point = ce.function('Tuple', [sqrt, ce.One]);
+    expect(ce.function('Multiply', [ce.number(2), point]).type.toString()).toBe(
+      'tuple<unknown, integer>'
+    );
+  });
+
+  test('a call of a user operator named Tuple keeps unknown components', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Tuple', {
+      signature: '(unknown, unknown) -> tuple<unknown, unknown>',
+      evaluate: () => ce.box(['List', 1, 2]),
+    });
+    const point = ce.function('Tuple', [ce.box('u'), ce.box('v')]);
+    expect(ce.function('Multiply', [ce.number(2), point]).type.toString()).toBe(
+      'tuple<unknown, unknown>'
+    );
+  });
+
+  test('a call of a user Tuple read after its scope is popped keeps unknown components', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Tuple', {
+      signature: '(unknown, unknown) -> tuple<unknown, unknown>',
+      evaluate: () => ce.box(['List', 1, 2]),
+    });
+    const point = ce.function('Tuple', [ce.box('u'), ce.box('v')]);
+    ce.popScope();
+    expect(ce.function('Multiply', [ce.number(2), point]).type.toString()).toBe(
+      'tuple<unknown, unknown>'
+    );
+  });
+
+  test('a free coordinate of a PointList stays unknown: it can hold a list', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Join',
+      ['Multiply', 2, ['PointList', 'u', 1]],
+      ['List', ['Tuple', 0, 0]],
+    ]);
+    expect(e.operator).toBe('Join');
+    ce.assign('u', ce.box(['List', 1, 2]));
+    expect(e.evaluate().json).toEqual([
+      'List',
+      ['Tuple', 2, 2],
+      ['Tuple', 4, 2],
+      ['Tuple', 0, 0],
+    ]);
+  });
+
+  test('a point of free symbols beside a number has no sum', () => {
+    const ce = new ComputeEngine();
+    expect(ce.parse('(u,v)+1').type.toString()).toBe('error');
+    for (const json of [
+      ['Add', ['Multiply', 2, ['Tuple', 'u', 'v']], 1],
+      ['Add', ['Multiply', 2, ['Tuple', 'u', 'v']], ['List', 1, 2]],
+    ]) {
+      const e = ce.box(json as any);
+      expect(e.isValid).toBe(false);
+      expect(JSON.stringify(e.json)).toContain('incompatible-type');
+    }
+  });
+});
+
 describe('POINT/TUPLE ARITHMETIC — could-be-numeric elements match the validation gate (item 30 review)', () => {
   // `couldBeNumericTuple` and `checkNumericArgs` share ONE predicate: any
   // tuple shape the validation layer admits must keep its tuple type through

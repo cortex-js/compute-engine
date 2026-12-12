@@ -649,6 +649,11 @@ export type OperandStructure =
       arity: number;
       /** One descriptor per component, in order. */
       elements: ReadonlyArray<OperandDescriptor>;
+      /** True when the node is a call of the library `Tuple`, by the binding
+       * of the node (`isLibraryOperator`), not of the current scope. A call
+       * of a user operator named `Tuple` is described with this kind too,
+       * and its arguments need not be the components of its value. */
+      readonly library?: boolean;
     }
   | {
       kind: 'list-literal';

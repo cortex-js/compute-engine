@@ -491,6 +491,7 @@ import {
   compiledMapDoubles,
   compiledMapDoublesSteps,
   cellListType,
+  isArithmeticOverFreeSymbolsD,
 } from './collections.js';
 import {
   orderIndependentSource,
@@ -4620,7 +4621,9 @@ function tupleComponentwiseAddType(
       // favour of the other type, but a component nothing is known about
       // (a helper declared `-> unknown`) may hold a list at run time, and
       // reporting the other operand's `number` for the position would let a
-      // scalar-only lowering read it.
+      // scalar-only lowering read it. (The `Add` and `Multiply` type handlers
+      // have already typed a free symbol that a point literal writes out as
+      // a `number`: `withFreeComponentsAsNumbers`.)
       if (components.some((c) => c === 'unknown')) {
         elements.push({ type: 'unknown' });
         continue;
@@ -5504,23 +5507,89 @@ function productOfCollectionType(
   return 'unknown';
 }
 
+/**
+ * The operand descriptor `x` of a point arithmetic, with each component of
+ * type `unknown` that a `Tuple` literal of the library writes out typed
+ * `number` when it is a free symbol or arithmetic over free symbols
+ * (`isArithmeticOverFreeSymbolsD`). Any other operand is returned as it is.
+ *
+ * The arithmetic reads such a component as a number, as the type of a
+ * `List` literal reads it, and as the canonical form of `u + 1` infers `u`:
+ * `(u, v) + (1, 2)` is `(u + 1, v + 2)` and `2·(u, v)` is `(2u, 2v)`, points
+ * of numbers. Without this, the point arithmetic kept the `unknown`
+ * components of `(u, v)`. Another component of type `unknown` stays
+ * `unknown`, because it may hold a list: a component of a point declared
+ * `tuple<unknown, unknown>`, a call `h(x)` for `h: (real) -> unknown`, or a
+ * call of a user operator that shadows an arithmetic name (`Sqrt(u)` for a
+ * user `Sqrt`). A coordinate of a `PointList` stays `unknown` too: when it
+ * holds a list, the `PointList` is a list of points, not one point.
+ *
+ * A point of such components beside a number has no sum: `(u, v) + 1` is
+ * typed `error`, and `2·(u, v) + 1` is an `incompatible-type` error at
+ * boxing, as at 0.215.0.
+ */
+function withFreeComponentsAsNumbers(
+  x: OperandDescriptor,
+  engine: PureEngineView
+): OperandDescriptor {
+  const t = resolveTypeAlias(x.type);
+  if (
+    typeof t === 'string' ||
+    t.kind !== 'tuple' ||
+    !t.elements.some((e) => e.type === 'unknown')
+  )
+    return x;
+  // Only a `Tuple` literal of the library: a call of a user operator named
+  // `Tuple` is described as a tuple literal, but its arguments need not be
+  // the components of its value. A `PointList` is not read either: a
+  // coordinate that holds a list makes it a list of points.
+  const literal = x.structureOf?.();
+  if (literal?.kind !== 'tuple' || literal.library !== true) return x;
+  const written = literal.elements;
+  if (written.length !== t.elements.length) return x;
+  let changed = false;
+  const elements = t.elements.map((e, i) => {
+    if (e.type !== 'unknown') return e;
+    const s = written[i].structureOf?.();
+    if (
+      !(s?.kind === 'symbol' && s.free === true) &&
+      !isArithmeticOverFreeSymbolsD(written[i], engine)
+    )
+      return e;
+    changed = true;
+    return { ...e, type: 'number' as Type };
+  });
+  if (!changed) return x;
+  return {
+    ...describeType({ kind: 'tuple', elements }, x.facts.closed),
+    structureOf: x.structureOf,
+  };
+}
+
 /** The type handler of `Add`, also used by `Subtract`
  * (`subtractTypeHandler`). */
 function addTypeHandler(
   ops: ReadonlyArray<OperandDescriptor>,
   context: TypeHandlerContext
 ): BoxedType | undefined {
+  // A free symbol that a point literal writes out is a number component, as
+  // in the `Multiply` handler: `(u, v) + (1, 2)` is a point of numbers.
+  const asNumbers = (o: ReadonlyArray<OperandDescriptor>) =>
+    o.map((x) => withFreeComponentsAsNumbers(x, context.engine));
   return BoxedType.forResult(
     ops.some((x) => isKindOperand(x, context.engine))
       ? residueShapedResultType(
           ops,
           context.engine,
-          (o) => addTypeOnTypes(o, context.engine),
+          (o) => addTypeOnTypes(asNumbers(o), context.engine),
           'Add'
         )
       : signedInfinitySum(
           ops,
-          addTypeOnTypes(ops.map(withoutNonArithmeticArms), context.engine)
+          addTypeOnTypes(
+            asNumbers(ops.map(withoutNonArithmeticArms)),
+            context.engine
+          )
         ),
     context.engine._typeResolver
   );
@@ -12630,7 +12699,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       canonical: numericCanonicalHandler('Multiply'),
       signature: '(broadcastable<number>*) -> number',
       examples: ['2 * x * 3 * x'],
-      type: (ops, { engine, derive }) => {
+      type: (operands, { engine, derive }) => {
+        // A free symbol that a point literal writes out is a number
+        // component: `2·(u, v)` is a point of numbers.
+        const ops = operands.map((x) => withFreeComponentsAsNumbers(x, engine));
         if (ops.length === 0)
           return BoxedType.forResult('integer', engine._typeResolver); // = 1
         if (ops.some((x) => isKindOperand(x, engine)))
