@@ -864,6 +864,32 @@ function moduleBindingError(
 }
 
 /**
+ * The `read-before-initialization` error, with the payload `assign`, when
+ * the assignment to `name` runs before the `Declare` that gives its local a
+ * value (`_initializedByDeclaration`): a function that assigns the local is
+ * called before that statement. Without the error, the statement replaces
+ * the value when it runs. A local whose `Declare` has no value gets its
+ * value from the first assignment, and is not refused. An assignment to a
+ * constant is not refused here: it is the error `constant-assignment`.
+ */
+function writeBeforeInitializationError(
+  ce: ComputeEngine,
+  name: string | undefined
+): Expression | undefined {
+  if (name === undefined) return undefined;
+  const binding = ce.lookupDefinition(name);
+  if (binding === undefined || !isValueDef(binding)) return undefined;
+  const local = binding.value;
+  if (
+    !local._initializedByDeclaration ||
+    local.isConstant ||
+    local.storedValue !== undefined
+  )
+    return undefined;
+  return ce.error(['read-before-initialization', name, 'assign']);
+}
+
+/**
  * Whether `x` reads a parameter of an enclosing function literal that is
  * being boxed, and whose declared type may receive a list: a parameter with
  * no declared type (or `unknown`), or one whose declared type admits a list
@@ -16918,6 +16944,13 @@ function* assignSteps(
       absenceMarkerBindingError(ce, name) ?? moduleBindingError(ce, name);
     if (refused !== undefined) return refused;
   }
+  // A symbol target, or a leaf of a destructuring tuple, that is a local
+  // whose `Declare` has not run yet.
+  if (!isFunction(op1, 'Subscript'))
+    for (const name of boundNames) {
+      const refused = writeBeforeInitializationError(ce, name);
+      if (refused !== undefined) return refused;
+    }
   //
   // A subscripted target, `b_s := v` (`Subscript(b, s)`). What it means
   // depends on the base `b` (`subscriptBaseKind()`):
@@ -16945,6 +16978,8 @@ function* assignSteps(
     // count (`isHostDefinedName()`).
     const joinedName = subscriptedName(seqName, subscript);
     if (joinedName !== undefined && isHostDefinedName(ce, joinedName)) {
+      const refused = writeBeforeInitializationError(ce, joinedName);
+      if (refused !== undefined) return refused;
       // The value is prepared as on the symbol route below
       // (`assignedValue`): a lazy collection of the value reads the locals
       // of the loops and blocks that `joinedName` outlives with their

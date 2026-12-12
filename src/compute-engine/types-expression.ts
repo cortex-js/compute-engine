@@ -239,6 +239,8 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
   /** See `types-definitions.ts`. @internal */
   _requiresInitialization?: boolean;
   /** See `types-definitions.ts`. @internal */
+  _initializedByDeclaration?: boolean;
+  /** See `types-definitions.ts`. @internal */
   _mappedNumberInitializer?: Expression;
   _programVariable: boolean;
   /** History of writes to this definition's type. Structural mirror of

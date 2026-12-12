@@ -2745,6 +2745,14 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * @internal */
   _requiresInitialization?: boolean;
 
+  /** The `Declare` statement of this local (`_requiresInitialization`) gives
+   * it a value: an assignment before a value is stored (a call of a function
+   * that writes the local before the `Declare` runs) is an error, as a read
+   * is. A local whose `Declare` has no value gets its value from the first
+   * assignment.
+   * @internal */
+  _initializedByDeclaration?: boolean;
+
   /** The initializer of a local with no declared type, when it is typed as
    * a number only by the scalar reading of a parameter with no declared
    * type (`let s = u + v`): the value of the local can be a list

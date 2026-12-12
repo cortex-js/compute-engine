@@ -357,6 +357,9 @@ export class _BoxedValueDefinition
   /** See `types-definitions.ts`. */
   _requiresInitialization = false;
 
+  /** See `types-definitions.ts`. */
+  _initializedByDeclaration = false;
+
   /** See `BoxedValueDefinition._mappedNumberInitializer`. */
   _mappedNumberInitializer: Expression | undefined = undefined;
 
@@ -1006,6 +1009,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: this._fixedInitializationType,
       _widenedDictionaryContract: this._widenedDictionaryContract,
       _requiresInitialization: this._requiresInitialization,
+      _initializedByDeclaration: this._initializedByDeclaration,
       // Effects annotation provenance rides in the tuple: the typed-`let`
       // upgrade writes it alongside `type`/`inferredType`
       // (`docs/EFFECTS-MODEL.md`, rollback
@@ -1043,12 +1047,14 @@ export class _BoxedValueDefinition
       _fixedInitializationType: boolean;
       _widenedDictionaryContract: boolean;
       _requiresInitialization: boolean;
+      _initializedByDeclaration: boolean;
       effectsDeclared: boolean;
     };
     this._type = s._type;
     this._fixedInitializationType = s._fixedInitializationType;
     this._widenedDictionaryContract = s._widenedDictionaryContract;
     this._requiresInitialization = s._requiresInitialization;
+    this._initializedByDeclaration = s._initializedByDeclaration;
     this._placeholderSkeleton = s._placeholderSkeleton;
     this._signatureSkeleton = s._signatureSkeleton;
     this._value = s._value;
@@ -1111,6 +1117,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: this._fixedInitializationType,
       _widenedDictionaryContract: this._widenedDictionaryContract,
       _requiresInitialization: this._requiresInitialization,
+      _initializedByDeclaration: this._initializedByDeclaration,
       _mappedNumberInitializer: this._mappedNumberInitializer,
       // COPIED, not aliased: provenance is appended to in place, so a
       // snapshot sharing the array would grow with the writes it exists to
@@ -1158,6 +1165,7 @@ export class _BoxedValueDefinition
     this._fixedInitializationType = s._fixedInitializationType as boolean;
     this._widenedDictionaryContract = s._widenedDictionaryContract as boolean;
     this._requiresInitialization = s._requiresInitialization as boolean;
+    this._initializedByDeclaration = s._initializedByDeclaration as boolean;
     this._mappedNumberInitializer = s._mappedNumberInitializer as
       Expression | undefined;
     this._typeProvenance = s._typeProvenance as

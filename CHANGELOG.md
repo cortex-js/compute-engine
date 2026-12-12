@@ -134,6 +134,15 @@
 
 ### Resolved Issues
 
+- **A function that assigns a variable and is called before the `let` of
+  that variable gives the error `read-before-initialization`** (CE-2650).
+  In Epsil, `let a = String(g(1)); let t = 0` with
+  `function g(k) scope { t = k + 1; t }` gave `a = "2"` and `t = 0` with no
+  error: the call wrote `t`, and the `let` then replaced the value. The
+  assignment is now the error, with the message "`t` is assigned before the
+  statement that declares it gives it a value", as a read of `t` in the
+  same place is. A `let` with no value, `let t`, still gets its value from
+  the first assignment.
 - **A function given to `map` can pipe its parameter into a call with a
   missing argument** (CE-1972). In Epsil,
   `[[1, 2, 3], [4, 5, 6]] |> map(r => r |> take(2))` gave an

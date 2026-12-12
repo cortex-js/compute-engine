@@ -121,6 +121,117 @@ describe('THE INITIALIZER OF A DECLARATION READS THE NAME AROUND IT', () => {
   });
 });
 
+// CE-2650: an assignment that a call runs before the declaration of the
+// variable is the same error, with the payload `assign`. Before, the call
+// wrote the variable, and the `let` then replaced the value with no error:
+// the witness gave `["2", 0]`.
+describe('A CALL BEFORE THE DECLARATION OF A VARIABLE IT ASSIGNS', () => {
+  function assignError(value: unknown): boolean {
+    return /"ErrorCode","'read-before-initialization'","'\w+'","'assign'"/.test(
+      JSON.stringify(value)
+    );
+  }
+
+  test.each([
+    'let a = String(g(1))\nlet t = 0\nfunction g(k) scope { t = k + 1; t }\n[a, t]',
+    'do { function g(k) scope { t = k + 1; t }; let a = String(g(1)); let t = 0; [a, t] }',
+    'let a = g(3)\nlet acc = 0\nfunction g(n) scope { for i in 1..n { acc = acc + i }; acc }\na',
+    'let a = g(1)\nlet (t, u) = (0, 1)\nfunction g(k) scope { (t, u) := (k, k); t }\na',
+  ])('%j', (source) => {
+    expect(assignError(run(source).value)).toBe(true);
+  });
+
+  test('the message names the assignment', () => {
+    const { diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      'let a = g(1)\nlet t = 0\nfunction g(k) scope { t = k + 1; t }\n[a, t]'
+    );
+    expect(diagnostics.map((d) => d.message[1])).toEqual([
+      '`t` is assigned before the statement that declares it gives it a value',
+    ]);
+  });
+
+  test('a Block that the host evaluates', () => {
+    const g = [
+      'Declare',
+      'g',
+      "'unknown'",
+      ['Function', ['Block', ['Assign', 'c', 5], 'c']],
+    ];
+    const value = new ComputeEngine()
+      .box([
+        'Block',
+        g,
+        ['Declare', 'a', "'unknown'", ['g']],
+        ['Declare', 'c', "'unknown'", 2],
+        ['List', 'a', 'c'],
+      ])
+      .evaluate();
+    expect(assignError(value.json)).toBe(true);
+  });
+
+  test('a subscripted target that names a declared variable', () => {
+    const g = [
+      'Declare',
+      'g',
+      "'unknown'",
+      ['Function', ['Block', ['Assign', ['Subscript', 'c', 1], 5], 'c_1']],
+    ];
+    const value = new ComputeEngine()
+      .box([
+        'Block',
+        g,
+        ['Declare', 'a', "'unknown'", ['g']],
+        ['Declare', 'c_1', "'integer'", 2],
+        ['List', 'a', 'c_1'],
+      ])
+      .evaluate();
+    expect(assignError(value.json)).toBe(true);
+  });
+
+  test('a variable whose value `forget()` cleared can be assigned', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 1');
+    ce.forget('x');
+    expect(ce.box(['Assign', 'x', 2]).evaluate().json).toBe(2);
+    expect(ce.box('x').evaluate().json).toBe(2);
+  });
+
+  test('a variable whose value `assign(name, undefined)` removed can be assigned', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 1');
+    ce.assign('x', undefined);
+    expect(ce.box(['Assign', 'x', 2]).evaluate().json).toBe(2);
+    expect(ce.box('x').evaluate().json).toBe(2);
+  });
+
+  test('the asynchronous route gives the same error', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'let a = g(1)\nlet t = 0\nfunction g(k) scope { t = k + 1; t }\na'
+    );
+    expect(assignError(value.json)).toBe(true);
+  });
+
+  test.each([
+    // The call runs after the declaration.
+    [
+      'let t = 0\nlet a = g(1)\nfunction g(k) scope { t = k + 1; t }\n[a, t]',
+      ['List', 2, 2],
+    ],
+    // A `let` with no value gets its value from the first assignment.
+    [
+      'let t\nlet a = g(1)\nfunction g(k) scope { t = k + 1; t }\n[a, t]',
+      ['List', 2, 2],
+    ],
+    ['let x: integer\nx = 1\nx', 1],
+    // A local of a loop body is declared again in each run of the body.
+    ['let s = 0\nfor i in 1..3 { let t = i; t = t + 1; s = s + t }\ns', 9],
+  ])('%j', (source, expected) => {
+    expect(run(source)).toEqual({ value: expected, codes: [] });
+  });
+});
+
 describe('A VALUE SHIELD', () => {
   // `HoldValues` hides the value of the local: the call reads the symbol,
   // not a variable with no value.

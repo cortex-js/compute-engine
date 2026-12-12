@@ -759,8 +759,12 @@ export function forget(
       scopeBinding &&
       isValueDef(scopeBinding) &&
       !scopeBinding.value.isConstant
-    )
+    ) {
       scopeBinding.value.value = undefined;
+      // An assignment gives the variable a value again: no `Declare` that
+      // has not run waits to give it one (`_initializedByDeclaration`).
+      scopeBinding.value._initializedByDeclaration = false;
+    }
   }
   // The removed assumptions could affect existing expressions
   ce._noteStateEvent({ kind: 'assumption' });

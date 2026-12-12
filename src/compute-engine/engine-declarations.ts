@@ -3381,6 +3381,9 @@ function removeAssignedValue(ce: IComputeEngine, id: string): void {
   // The same setter as for any other value, so the cache versions advance as
   // for any other write.
   setSymbolValue(ce, id, undefined);
+  // An assignment gives the variable a value again: no `Declare` that has
+  // not run waits to give it one (`_initializedByDeclaration`).
+  def.value._initializedByDeclaration = false;
 }
 
 /** `assignFn()` for one name `id`. */

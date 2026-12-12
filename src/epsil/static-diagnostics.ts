@@ -4924,10 +4924,14 @@ export function describeError(error: MathJsonExpression): string {
       break;
     }
     case 'read-before-initialization':
+      // Payload: [name], or [name, 'assign'] for an assignment that runs
+      // before the `let` or the `const` that gives the variable a value.
       detail =
         payload.length === 0
           ? 'a local is read before initialization'
-          : `\`${payload[0]}\` is read before it has been given a value`;
+          : payload[1] === 'assign'
+            ? `\`${payload[0]}\` is assigned before the statement that declares it gives it a value`
+            : `\`${payload[0]}\` is read before it has been given a value`;
       break;
     case 'read-before-declaration':
       // Payload: [name]. A statement of a block uses a local of the block
