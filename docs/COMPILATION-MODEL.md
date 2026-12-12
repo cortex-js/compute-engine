@@ -1551,8 +1551,12 @@ read:
   (`compilation/ir/README.md`, "Lists", CE-1470); so are terms that are
   tuples or lists of tuples (`Sum(P_k·k, k, 1, 4)` with
   `P: list<tuple<real, real>>`, CE-1568);
-- a fold of a list of points (`Sum(L)` with `L: list<tuple<real, real>>`:
-  "a term that is not a number");
+- a fold of a list of points of unknown length (`Sum(L)` with
+  `L: list<tuple<real, real>>` gives 0 when empty and a point otherwise).
+  On JavaScript a positive stated length such as `list<tuple<real, real>^3>`
+  settles the shape for both `Sum` and `Mean` of real points. A tuple-typed
+  `Mean` also compiles for a variable length, giving a tuple of NaNs
+  when empty.
 - a recursive function whose list or tuple result has no stated element
   type (the point function `Q(i) = \operatorname{PointList}(1, 0)` for
   `i ≤ 0` and

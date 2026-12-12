@@ -23,6 +23,7 @@ import type { Expression } from '../../../../src/compute-engine/global-types';
 import {
   isFunction,
   isNumber,
+  isSymbol,
 } from '../../../../src/compute-engine/boxed-expression/type-guards';
 
 type Json = unknown;
@@ -56,7 +57,7 @@ function failure(f: () => unknown): string | undefined {
 /** The interpreter's value: a tuple or a list is an array. */
 function read(e: Expression): unknown {
   if (isNumber(e)) return e.re;
-  if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
+  if (isSymbol(e, 'True') || isSymbol(e, 'False')) return isSymbol(e, 'True');
   if (isFunction(e, 'List') || isFunction(e, 'Tuple')) return e.ops.map(read);
   // A lazy collection (`Zip`, a `Comprehension`).
   if (isFunction(e) && e.isCollection && e.isFiniteCollection)
@@ -169,6 +170,33 @@ describe('IR profile, batch G17: Zip', () => {
     const p = LISTS[0];
     expect(js(['Zip', 'A', 'B']).run!(p as never)).toEqual(
       js(['PointList', 'A', 'B']).run!(p as never)
+    );
+  });
+
+  test('a seeded shuffle is private to the source of Zip and Map', () => {
+    const shuffled = ['WithRandomSeed', 7, ['RandomShuffle', ['Range', 1, 'n']]];
+    const points = [
+      { A: [10, 20], n: 5 },
+      { A: [10, 20, 30], n: 2 },
+      { A: [], n: 4 },
+    ];
+    check(['Zip', 'A', shuffled], points);
+    check(['Map', ['Function', ['Add', 'a', 'b'], 'a', 'b'], 'A', shuffled], points);
+  });
+
+  test('a seeded source leaves the surrounding random sequence alone', () => {
+    const shuffled = ['WithRandomSeed', 7, ['RandomShuffle', ['Range', 1, 'n']]];
+    const first = ['At', ['Zip', 'A', shuffled], 1];
+    check(
+      ['WithRandomSeed', 9, ['Add', ['PointY', first], ['Random']]],
+      [{ A: [10], n: 5 }]
+    );
+  });
+
+  test('a seed drawn from the caller is still an effect', () => {
+    const source = ['WithRandomSeed', ['Random'], ['RandomShuffle', 'B']];
+    expect(failure(() => js(['Zip', 'A', source]))).toMatch(
+      /`Zip` of a list with an effect/
     );
   });
 

@@ -507,6 +507,8 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
 }
 
 export type Lowering = {
+  /** Lower the sources of Zip or multi-list Map, which stop at the shortest. */
+  readToShortest<T>(e: Fn, lower: () => T): T;
   readonly b: Builder;
   readonly rows: readonly OperatorRow[];
   /** Finite bounds from effective declarations of scalar inputs to GLSL. */

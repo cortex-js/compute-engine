@@ -13,6 +13,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { compileSlice } from '../../../../src/compute-engine/compilation/ir';
 import { compile } from '../../../../src/compile';
 import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
 import { ComputeEngine } from '../../../../src/compute-engine';
@@ -224,6 +225,39 @@ const POINTS: Point[] = [
   { x: 2, M: [-3, 0.5], M3: [-0.5, 0.75, 4], D3: [2, 2, -7], D: [1, 4, -2.5], P: [[3, 5], [-1, 0.5], [2, 2]], P3: [[1, 2, 3], [0, 0.25, -1], [4, -4, 2]], PI: [[1, 2], [-3, 4], [0, 9]], S: [[7, 1], [-2, -2], [0.125, 3]] },
   { x: 0.75, M: [2, 2], M3: [3, 1, -2], D3: [0, 0.25, 9], D: [0.5, 1.5, 2.5, 3.5], P: [[0.1, 0.2], [0.3, -0.4], [-5, 6], [10, 0]], P3: [[1, 1, 1], [2, 2, 2], [3, 3, 3], [4, 4, 4]], PI: [[5, 5], [6, -6], [-7, 7], [8, 8]], S: [[1, 1], [1, 1], [1, 1]] },
 ];
+
+test('Sum and Mean of fixed nonempty point lists, written out and looped', () => {
+  const rgb = [
+    'List',
+    ['PointList', 255, 0, 0],
+    ['PointList', 0, 255, 0],
+    ['PointList', 0, 0, 255],
+  ];
+  for (const json of [
+    ['Sum', 'S'],
+    ['Sum', ['List', 'M']],
+    ['Add', 'M', ['Sum', 'S']],
+    ['Sum', ['Multiply', rgb, 'D3']],
+    ['Mean', 'S'],
+    ['Mean', rgb],
+    ['Mean', ['Multiply', rgb, 'D3']],
+  ]) {
+    const compiled = check(json, POINTS);
+    const loop = compileSlice(box(json), {
+      target: 'javascript',
+      unrollSums: false,
+    });
+    for (const p of POINTS)
+      expect(loop.run(p as never)).toEqual(compiled.run!(p as never));
+  }
+});
+
+test('Mean keeps the declared point dimension even when empty', () => {
+  check(['Mean', 'P'], POINTS);
+  check(['Mean', 'P3'], POINTS);
+  check(['Abs', ['Mean', 'P']], POINTS);
+  expect(js(['Mean', 'P']).run!({ P: [] })).toEqual([NaN, NaN]);
+});
 
 // Programs over lists of points of any length.
 // prettier-ignore

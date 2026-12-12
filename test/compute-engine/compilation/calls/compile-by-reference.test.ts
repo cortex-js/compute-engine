@@ -118,3 +118,53 @@ test('a numeric vector difference proves the collection arm (CE-2756)', () => {
   });
   expect(r.run!({ x: 5 } as never)).toBe(3);
 });
+
+test('a vector inversion with an inferred any result (Tycho xrnpy0csfw)', () => {
+  const ce = new ComputeEngine();
+  ce.declare('x', 'real');
+  ce.declare('y', 'real');
+  ce.assign('C_mod', ce.box([
+    'Function',
+    ['Sqrt', ['Add', ['Square', ['At', 'p', 1]], ['Square', ['At', 'p', 2]]]],
+    ['Typed', 'p', 'list<real>'],
+  ]));
+  ce.assign('I_nversion', ce.box([
+    'Function',
+    ['Divide', 'p', ['Power', ['C_mod', 'p'], 2]],
+    ['Typed', 'p', 'any'],
+  ]));
+  const expr = ce.expr(['I_nversion', ['List', 'x', 'y']]);
+  const point = { x: 3, y: 4 };
+  const expected = [0.12, 0.16];
+  expect(expr.subs(point).N().json).toEqual(['List', ...expected]);
+  expect(compile(expr, { fallback: false }).run!(point)).toEqual(expected);
+  const box = compile(expr, { to: 'interval-js', fallback: false }).run!(point);
+  expect(box).toHaveLength(2);
+  for (const [i, n] of expected.entries()) {
+    const { lo, hi } = (box as { value: { lo: number; hi: number } }[])[i]
+      .value;
+    expect(lo).toBeLessThanOrEqual(n);
+    expect(hi).toBeGreaterThanOrEqual(n);
+  }
+  expect(compile(expr, { to: 'glsl', fallback: false }).success).toBe(true);
+});
+
+test.each(['any', 'value'])('a list of variable length returned as %s', (t) => {
+  const ce = new ComputeEngine();
+  ce.declare('L', 'list<real>');
+  ce.declare('half', `(any) -> ${t}`);
+  ce.assign('half', ce.box(['Function', ['Divide', 'p', 2], 'p']));
+  const r = compile(ce.expr(['half', 'L']), { fallback: false });
+  expect(r.run!({ L: [2, 4, 6] })).toEqual([1, 2, 3]);
+  expect(r.run!({ L: [] })).toEqual([]);
+});
+
+test('a number result still excludes a list body', () => {
+  const ce = new ComputeEngine();
+  ce.declare('L', 'list<real>');
+  ce.declare('half', '(any) -> number');
+  ce.assign('half', ce.box(['Function', ['Divide', 'p', 2], 'p']));
+  expect(() => compile(ce.expr(['half', 'L']), { fallback: false })).toThrow(
+    /not a scalar or a point/
+  );
+});

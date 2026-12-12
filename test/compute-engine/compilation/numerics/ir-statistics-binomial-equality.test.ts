@@ -3,7 +3,7 @@
  * `src/compute-engine/compilation/ir/`, "Lists").
  *
  * - `Mode`, `Quartiles`, `InterquartileRange`, `Skewness` and `Kurtosis` of
- *   one list of real numbers, and `Covariance`, `PopulationCovariance` and
+ *   real numbers and lists, and `Covariance`, `PopulationCovariance` and
  *   `Correlation` of two, on JavaScript: the interpreter's kernels, so the
  *   compiled value is the interpreter's within 1e-12, and NaN where the
  *   interpreter gives an error (lists of two lengths, fewer than two pairs,
@@ -143,6 +143,7 @@ const L = [3, 1, 4, 1, 5, 9, 2, 6];
 const M = [2, 7, 1, 8, 2, 8, 1, 8];
 
 const UNIVARIATE = [
+  'Median',
   'Mode',
   'Quartiles',
   'InterquartileRange',
@@ -153,6 +154,11 @@ const BIVARIATE = ['Covariance', 'PopulationCovariance', 'Correlation'];
 
 // prettier-ignore
 const ONE_LIST: [label: string, json: (h: string) => Json, points: Point[]][] = [
+  ['of scalars', (h) => [h, 0, 1, 'x'], [{ x: -1 }, { x: 0.3 }, { x: 2 }]],
+  ['of one scalar', (h) => [h, 'x'], [{ x: 0.5 }]],
+  ['of mixed data', (h) => [h, 'L', 'x', 'I'], [{ L, x: 3, I: [2, 7] }, { L: [], x: 0.5, I: [] }]],
+  ['of two lists', (h) => [h, 'L', 'M'], [{ L, M }, { L: [], M: [] }]],
+  ['of mixed nonfinite data', (h) => [h, 1, 'X'], [{ X: [NaN, 3] }, { X: [Infinity, 3] }]],
   ['of L', (h) => [h, 'L'], [
     { L },
     { L: [0.1, 0.2, 0.3, 0.3] },
@@ -278,8 +284,6 @@ const STATISTIC_DECLINES: [label: string, json: Json, options: object, cause: st
   ['Covariance on GLSL', ['Covariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation `covariance`'],
   ['PopulationCovariance on GLSL', ['PopulationCovariance', 'L3', 'M3'], { to: 'glsl' }, 'the operation `pcovariance`'],
   ['Correlation on GLSL', ['Correlation', 'L3', 'M3'], { to: 'glsl' }, 'the operation `correlation`'],
-  ['Mode of two operands', ['Mode', 'L', 'x'], {}, 'Mode of 2 operands is not supported by the compiler'],
-  ['Skewness of a scalar', ['Skewness', 'x'], {}, '`Skewness` of other than one list of real numbers'],
   ['Kurtosis of a tuple', ['Kurtosis', 'T'], {}, 'a sub-expression of the static type error'],
   ['Mode of complex numbers', ['Mode', ['List', 'z', 1]], {}, '`Mode` of other than one list of real numbers'],
   ['Covariance of one list of pairs', ['Covariance', 'PL'], {}, 'Covariance of 1 operands is not supported by the compiler'],

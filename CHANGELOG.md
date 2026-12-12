@@ -13,6 +13,23 @@
   antiderivative simplifier collects exact multiples of π inside
   special-function arguments.
 
+- **Compile seeded shuffles in `Zip` and multi-list `Map` on JavaScript.**
+  Each shuffle uses its own random sequence, even when another list ends
+  first.
+
+- **Compile sums and means of real points on JavaScript.** For a list
+  of fixed positive length, `Sum` and `Mean` operate coordinate by coordinate,
+  including when a list of weights scales the points. `Mean` also accepts
+  a point list of variable length when its result type is a tuple.
+
+- **Compile statistics of several inputs on JavaScript.** `Median`, `Mode`,
+  `Quartiles`, `InterquartileRange`, `Skewness` and `Kurtosis` accept real
+  numbers and flat numeric lists together as one sample.
+
+- **Compile functions that return a list through an unconstrained result.**
+  A function returning `any`, `unknown` or `value` can return a list when
+  its body establishes the shape at compile time.
+
 - **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or
   `1 rpm` in Epsil. Conversion targets accept aliases too, as in
   `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm

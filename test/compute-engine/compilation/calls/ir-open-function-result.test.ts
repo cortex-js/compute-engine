@@ -116,14 +116,10 @@ describe('A user function whose declared unknown result is narrowed to value', (
     }
   });
 
-  test('a list body of a result declared value declines', () => {
+  test('a list body settles the shape of a result declared value', () => {
     const ce = engine(['List', 'u', 'v'], '(unknown, unknown) -> value');
-    expect(() =>
-      compile(ce.box(['d', 'x', 'y']), {
-        to: 'javascript',
-        fallback: false,
-      } as never)
-    ).toThrow(/not a scalar or a point of numbers/);
+    for (const at of POINTS)
+      expect(run(ce, ['d', 'x', 'y'], at)).toEqual([at.x, at.y]);
   });
 });
 

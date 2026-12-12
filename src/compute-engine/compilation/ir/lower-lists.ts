@@ -152,7 +152,7 @@ export const literalList = (cx: Lowering, l: Expression): l is Fn =>
   isFunction(l, 'List') && cx.isLibrary(l);
 
 /** The numbers of operands of the list operators that compile
- *  (`collection()`); `Mean` takes any number but 0. */
+ *  (`collection()`). Unlisted heads take one or more operands. */
 const ARITY: Readonly<Record<string, readonly number[]>> = Object.freeze({
   Count: [1, 2],
   IsEmpty: [1],
@@ -163,12 +163,6 @@ const ARITY: Readonly<Record<string, readonly number[]>> = Object.freeze({
   Drop: [2],
   RotateLeft: [1, 2],
   RotateRight: [1, 2],
-  Median: [1],
-  Mode: [1],
-  Quartiles: [1],
-  InterquartileRange: [1],
-  Skewness: [1],
-  Kurtosis: [1],
   Covariance: [2],
   PopulationCovariance: [2],
   Correlation: [2],
@@ -251,11 +245,14 @@ const VARIANCES: readonly string[] = [
  *  and `InterquartileRange` are made of `quartile1`, `median` and
  *  `quartile3`. */
 const STATISTICS: ReadonlyMap<string, string | undefined> = new Map([
+  ['Median', 'median'],
   ['Mode', 'mode'],
   ['Quartiles', undefined],
   ['InterquartileRange', undefined],
   ['Skewness', 'skewness'],
   ['Kurtosis', 'kurtosis'],
+]);
+const PAIRED_STATISTICS = new Map([
   ['Covariance', 'covariance'],
   ['PopulationCovariance', 'pcovariance'],
   ['Correlation', 'correlation'],
@@ -611,6 +608,9 @@ export function listLowering(cx: Lowering) {
     return shape.length === axis + 1 && typeof shape[axis] === 'number';
   };
 
+  const pointTerm = (t: V): boolean =>
+    cx.tuples.get(t) === 0 && listTerm(t) && isSubLane(type(t).lane, 'real');
+
   /** The list of the length `n` whose every element is `x`. */
   const filled = (e: Fn, n: Length, x: V): V =>
     over(
@@ -645,8 +645,8 @@ export function listLowering(cx: Lowering) {
 
   /** A counted loop from `lo` to `hi` that carries the accumulator of
    *  `r`, from `init`, over the value of `term` at each index. With
-   *  `lists` (an indexed `Sum` or `Product`), a term may be a flat list, a
-   *  tuple or a list of tuples (`listTerm()`) whose length is known before
+   *  `allowList`, a term may be a flat list, a tuple or a list of
+   *  tuples (`listTerm()`) whose length is known before
    *  the loop: the accumulator then has the shape of the term, from `init`
    *  in each element, and the terms are added element by element
    *  (`README.md`, "Lists"). */
@@ -657,7 +657,7 @@ export function listLowering(cx: Lowering) {
     lo: V,
     hi: V,
     term: (k: V) => V,
-    lists = false
+    allowList?: (t: V) => boolean
   ): V => {
     const k = b.newValue(scalarType('integer'));
     const params = [k];
@@ -669,7 +669,7 @@ export function listLowering(cx: Lowering) {
       lane = signatureOf(r, [type(init), type(t)])?.[1] as Lane | undefined;
       shape = type(t).shape;
       axis = cx.tuples.get(t);
-      if (lane === undefined || (shape.length > 0 && !(lists && listTerm(t))))
+      if (lane === undefined || (shape.length > 0 && !allowList?.(t)))
         decline(e, 'a term that is not a number');
       const acc = b.newValue({ lane, shape });
       if (axis !== undefined) cx.tuples.set(acc, axis);
@@ -736,7 +736,7 @@ export function listLowering(cx: Lowering) {
    *  the loop's operations, with no loop. `undefined`, and the loop runs, in
    *  the cases of `README.md`, "Lists" (a sum written out). With
    *  `identity`, `init` is the identity of `r`: the fold starts at the
-   *  first term when the loop's accumulator has its lane. With `lists`, a
+   *  first term when the loop's accumulator has its lane. With `allowList`, a
    *  term may be a flat list, a tuple or a list of tuples (`listTerm()`,
    *  `accumulate()`). */
   const writtenOut = (
@@ -747,7 +747,7 @@ export function listLowering(cx: Lowering) {
     hi: V,
     term: (k: V) => V,
     identity = false,
-    lists = false
+    allowList?: (t: V) => boolean
   ): V | undefined => {
     const [a, z] = [cx.constant(lo), cx.constant(hi)];
     const n = a === undefined || z === undefined ? 0 : z - a + 1;
@@ -794,7 +794,7 @@ export function listLowering(cx: Lowering) {
             return undefined;
           }
           const s = signatureOf(r, [type(acc), type(t)]);
-          if ((type(t).shape.length > 0 && !(lists && listTerm(t))) || !s)
+          if ((type(t).shape.length > 0 && !allowList?.(t)) || !s)
             return undefined;
           // A tuple term: the fold starts from a tuple of `init`, as the
           // loop's accumulator (`accumulate()`); `init` and a tuple have no
@@ -849,10 +849,10 @@ export function listLowering(cx: Lowering) {
     // (`accumulate()`). A `Product` of tuples declines: `Multiply` of two
     // tuples is not element by element.
     const term = (k: V) => indexed(index.symbol, k, () => cx.value(e.ops[0])!);
-    const written = writtenOut(e, r, init, lo, hi, term, false, true);
+    const written = writtenOut(e, r, init, lo, hi, term, false, listTerm);
     if (written !== undefined) return written;
     const run = () => {
-      const v = accumulate(e, r, init, lo, hi, term, true);
+      const v = accumulate(e, r, init, lo, hi, term, listTerm);
       const n = type(v).shape[0];
       // Over a range with no term, the interpreter's value is a list of the
       // identity only when the static type of the sum states its length
@@ -926,6 +926,17 @@ export function listLowering(cx: Lowering) {
       // element when `acc` is still the identity of `r` (`README.md`,
       // "Lists", the short lists).
       const n = cx.constant(s.length);
+      // Empty Sum is scalar 0. A point-typed Mean keeps its shape even
+      // when empty: the zero accumulator divided by 0 gives NaN in
+      // each coordinate, as in the interpreter's pointMean().
+      const points =
+        checks &&
+        e.nops === 1 &&
+        (e.operator === 'Sum' || e.operator === 'Mean') &&
+        ((n !== undefined && n > 0) ||
+          (e.operator === 'Mean' && e.type.matches('tuple')))
+          ? pointTerm
+          : undefined;
       if (n !== undefined && n >= 1 && n <= cx.unrollBuilds) {
         const written = writtenOut(
           e,
@@ -934,7 +945,8 @@ export function listLowering(cx: Lowering) {
           integer(0),
           integer(n - 1),
           s.at,
-          identity && acc === init
+          identity && acc === init,
+          points
         );
         if (written !== undefined) {
           acc = written;
@@ -942,7 +954,7 @@ export function listLowering(cx: Lowering) {
         }
       }
       const last = cx.apply(e, 'Subtract', [s.length, integer(1)]);
-      acc = accumulate(e, r, acc, integer(0), last, s.at);
+      acc = accumulate(e, r, acc, integer(0), last, s.at, points);
     }
     if (empty === undefined || lists.length < items.length) return acc;
     const total = lists
@@ -1246,13 +1258,7 @@ export function listLowering(cx: Lowering) {
         e,
         `\`Map\` of ${ls.length} lists and a function that is not a literal of ${ls.length} parameters of distinct names`
       );
-    const before = b.changes();
-    const sources = ls.map((l) => source(l));
-    if (b.changes() > before)
-      decline(
-        e,
-        '`Map` of a list with an effect (the interpreter reads the lists up to the shortest)'
-      );
+    const sources = cx.readToShortest(e, () => ls.map((l) => source(l)));
     const length = shortest(e, sources);
     // The source's element is the index: `over()` binds it to the first
     // name, which the frame of the body binds again to its element.
@@ -1786,6 +1792,11 @@ export function listLowering(cx: Lowering) {
         e,
         '`ListJoin` of a string (the interpreter spreads its characters)'
       );
+    return joined(e, parts);
+  };
+
+  /** Concatenate the lists and single elements in operand order. */
+  const joined = (e: Fn, parts: readonly (Source | V)[]): V => {
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -1907,7 +1918,7 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        `\`${e.operator}\` of other than ${e.nops === 2 && STATISTICS.has(e.operator) ? 'two lists' : 'one list'} of real numbers`
+        `\`${e.operator}\` of other than ${PAIRED_STATISTICS.has(e.operator) ? 'two lists' : 'one list'} of real numbers`
       );
     return l;
   };
@@ -2737,17 +2748,25 @@ export function listLowering(cx: Lowering) {
     return h.endsWith('Deviation') ? cx.apply(e, 'Sqrt', [v]) : v;
   };
 
-  /** `Mode`, `Quartiles`, `InterquartileRange`, `Skewness` and `Kurtosis`
-   *  of one list of real numbers, and `Covariance`, `PopulationCovariance`
-   *  and `Correlation` of two: the interpreter's kernels, one operation of
-   *  the runtime each (`STATISTICS`). `Quartiles` is the tuple of the lower
-   *  quartile, the median and the upper quartile, and `InterquartileRange`
-   *  the upper quartile less the lower one. Several operands of the first
-   *  five, a scalar operand, a tuple, and one list of pairs for the last
-   *  three decline. */
+  /** A univariate statistic reads one sample, in operand order. Reuse a
+   *  single list, pack scalar arguments directly and concatenate mixed
+   *  data as for ListJoin. Lower each operand once, including for Quartiles
+   *  whose three kernels share the sample. */
+  const sampleData = (e: Fn): V => {
+    const values = e.ops.map((x) => cx.value(x)!);
+    if (values.length === 1 && type(values[0]).shape.length > 0)
+      return reals(e, values[0]);
+    if (values.every((v) => type(v).shape.length === 0))
+      return reals(e, cx.list(e, values));
+    const parts = values.map((v) =>
+      type(v).shape.length === 0 ? v : listSource(reals(e, v))
+    );
+    return reals(e, joined(e, parts));
+  };
+
   const statistic = (e: Fn): V => {
     const h = e.operator;
-    const ls = e.ops.map((x) => reals(e, cx.value(x)!));
+    const ls = [sampleData(e)];
     const name = STATISTICS.get(h);
     if (name !== undefined) return cx.apply(e, op(name), ls);
     const [lower, upper] = ['quartile1', 'quartile3'].map((q) =>
@@ -4247,7 +4266,6 @@ export function listLowering(cx: Lowering) {
    *  "Lists", the list operators). */
   const collection = (e: Fn): V => {
     const h = e.operator;
-    // The forms that compile (`Mean` takes any number of operands).
     const arity = ARITY[h] ?? [e.nops || 1];
     if (!arity.includes(e.nops))
       decline(e, `${h} of ${e.nops} operands is not supported by the compiler`);
@@ -4256,7 +4274,6 @@ export function listLowering(cx: Lowering) {
     if (
       cx.interval &&
       ([
-        'Median',
         'Sort',
         'Ordering',
         'Unique',
@@ -4265,12 +4282,15 @@ export function listLowering(cx: Lowering) {
         'Contains',
         'IndexOf',
       ].includes(h) ||
-        STATISTICS.has(h))
+        STATISTICS.has(h) ||
+        PAIRED_STATISTICS.has(h))
     )
       decline(e, `${h} on interval-js`);
     if (h === 'Any' || h === 'All') return quantifier(e);
     if (h === 'Contains' || h === 'IndexOf') return search(e);
-    if (h === 'Median') return cx.apply(e, op('median'), [reals(e)]);
+    const paired = PAIRED_STATISTICS.get(h);
+    if (paired)
+      return cx.apply(e, op(paired), e.ops.map((x) => reals(e, cx.value(x)!)));
     if (STATISTICS.has(h)) return statistic(e);
     if (h === 'Sort' && e.nops === 2) return sortBy(e);
     // A list of strings (CE-1574), for `Sort` and `Unique`.

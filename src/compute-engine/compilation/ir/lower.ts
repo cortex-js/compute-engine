@@ -3263,20 +3263,8 @@ function lowerOnce(
           decline(e, 'a parallel comprehension (JavaScript only)');
         parallel ??= e;
         return lists.parallelComprehension(e);
-      // The list of the tuples of the elements at each index, as long as
-      // the shortest list: the value of `PointList` of lists. The
-      // interpreter stops at the shortest list, so a list with an effect
-      // declines.
-      case 'Zip': {
-        const before = b.changes();
-        const v = pointList(e);
-        if (b.changes() > before)
-          decline(
-            e,
-            '`Zip` of a list with an effect (the interpreter reads the lists up to the shortest)'
-          );
-        return v;
-      }
+      case 'Zip':
+        return readToShortest(e, () => pointList(e));
       case 'ListJoin':
         return knownJoin(e) ?? lists.join(e);
       case 'DictionaryFrom':
@@ -10501,7 +10489,27 @@ function lowerOnce(
       );
     }, 0);
 
+  /** The interpreter stops at the shortest list. Materializing each source
+   *  in full must not consume extra draws from an enclosing random frame.
+   *  A single draw site in its own seeded frame, such as a seeded shuffle,
+   *  has the same isolation as in a stored value. */
+  const readToShortest = <T>(e: Fn, lower: () => T): T => {
+    const before = b.changes();
+    const start = b.current().body.length;
+    const result = lower();
+    if (
+      b.changes() > before &&
+      (facts(e).writes.size > 0 || drawSites(b.current().body.slice(start)) > 0)
+    )
+      decline(
+        e,
+        `\`${e.operator}\` of a list with an effect (the interpreter reads the lists up to the shortest)`
+      );
+    return result;
+  };
+
   const cx: Lowering = {
+    readToShortest,
     b,
     rows,
     inputBounds,

@@ -783,7 +783,7 @@ add({
 add({
   name: 'S6 DefineFunction h=(s,2s) h([1,2])',
   setup: (ce) => {
-    const body = ce.parse('(s, 2s)', { canonical: false }).json;
+    const body = ce.parse('(s, 2s)', { form: 'raw' }).json;
     ce.box(['DefineFunction', 'h', ['Function', body, 's']]).evaluate();
   },
   expr: ['h', L(1, 2)],
@@ -1407,7 +1407,7 @@ const EXPECTED: Record<string, Record<TargetId, Expected>> = {
   "S6 f(t)=(t,t^2) f((1,2))": { "js": ["outside-profile", "`Power` of a tuple: its value on a tuple is not its value on a list"], "js-complex": ["outside-profile", "`Power` of a tuple: its value on a tuple is not its value on a list"], "js-bigint": BIGINT, "interval": ["outside-profile", "of a tuple: its value on a tuple is not its value on a list"], "glsl": ["outside-profile", "`Power` of a tuple: its value on a tuple is not its value on a list"] },
   "S6 f(t)=(t,t^2) f(L) run-time": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "S6 f(t)=(t,t^2) f(a) run-time": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
-  "S6 h(t: real|list<real>)=(t,t^2) h([1,2])": { "js": ["outside-profile", "a body of `h` that is not a scalar or a point of numbers (a result of no stated type)"], "js-complex": ["outside-profile", "a body of `h` that is not a scalar or a point of numbers (a result of no stated type)"], "js-bigint": BIGINT, "interval": ["outside-profile", "a body of `h` that is not a scalar or a point of numbers (a result of no stated type)"], "glsl": ["outside-profile", "a body of `h` that is not a scalar or a point of numbers (a result of no stated type)"] },
+  "S6 h(t: real|list<real>)=(t,t^2) h([1,2])": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
   "S6 h(t: real|list<real>)=(t,t^2) h(3)": { "js": "equal", "js-complex": "equal", "js-bigint": ["outside-profile", "the parameter `t` of `h` is not a scalar (`list<real> | real`)"], "interval": ["outside-profile", "the parameter `t` of `h` is not a scalar (`list<real> | real`)"], "glsl": ["outside-profile", "the parameter `t` of `h` is not a scalar (`list<real> | real`)"] },
   "S6 F_1(x,y,z)=(-y,z,x) three lists": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
   "S6 F_1 three run-time lists": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["outside-profile", "a list whose length is not one number on interval-js"], "glsl": ["outside-profile", "a list argument of `F_1` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },

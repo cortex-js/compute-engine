@@ -2389,13 +2389,16 @@ export function functionLowering(
         // A list of elements of no stated type: a flat list of numbers or
         // booleans, or a list of points, of the lengths that it states.
         const axis = cx.tuples.get(body);
-        // No stated result and a body that is a list: the same. A list of
-        // records (README, "Records") is the body's own type, as a record
-        // is.
+        // An unconstrained result lets the lowered body settle a list,
+        // just as it settles a point. For example, p / norm(p)^2 with
+        // p: any has the shape of the list bound to p. A number result
+        // still excludes lists. Records keep the body's own type.
         const recordList = t.lane === 'record' && t.shape.length === 1;
+        const unconstrained =
+          r === undefined || r === 'unknown' || r === 'any' || r === 'value';
         const listed: typeof shaped =
           shaped ??
-          (r === undefined && t.shape.length > 0 && axis !== 0 && !recordList
+          (unconstrained && t.shape.length > 0 && axis !== 0 && !recordList
             ? {}
             : undefined);
         if (

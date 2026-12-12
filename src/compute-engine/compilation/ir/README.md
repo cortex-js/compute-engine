@@ -1872,6 +1872,14 @@ gives the same enclosure or a tighter one, never a value outside it. On doubles
 or a binary one, a left fold as the interpreter's (`Reduce(L, Subtract, 0)` is
 `((0 − L₁) − L₂) − L₃`). A list of one element is that element, and a list of 0
 elements keeps the loop (and the value of `Max` and `Min` of no element, NaN).
+On JavaScript outside interval and bigint modes, `Sum` and `Mean` of one fixed,
+nonempty list of real points use the tuple accumulator of indexed sums.
+Both the loop and its unrolled form add corresponding coordinates.
+An empty sum gives scalar 0, so a list of unknown length declines for
+`Sum`. When the type of `Mean` is a tuple, a list of any length compiles.
+For an empty list the zero accumulator divided by zero gives a tuple of
+NaNs, as in the interpreter.
+
 Builds written out are at most 4,096 elements in a program, the budget of GLSL:
 past it, a build keeps its loop in the mode, where GLSL declines. `scalarize`
 writes an element-wise operation of such a length one element at a time, the
@@ -2218,8 +2226,9 @@ or lazily (each "with an effect declines" of this section, and `Zip`), does not
 count a read of a `vars` name (`Builder.changes()`): a `vars` entry is a value,
 the same at each read (the compile guide), and no instruction of the program
 writes it, so each read gives the value of the name that the interpreter reads
-once (`CountIf(L, t ↦ t > T)` with `vars: {T: …}` compiles; CE-1612). A draw, a
-write and a call of a function of the host still decline. The text is still read
+once (`CountIf(L, t ↦ t > T)` with `vars: {T: …}` compiles; CE-1612).
+A draw from the caller's frame, a write and a call of a function of the
+host still decline. The text is still read
 at each use, once per element evaluated; a text with an effect (`'_.draw()'`)
 runs that many times, and its result is unspecified, as the guide says.
 
@@ -2324,8 +2333,13 @@ callback is a function literal of `n` parameters of distinct names (a named
 function such as `Map(Add, A, B)` declines, and so does a name written twice, of
 which the interpreter binds the first; the canonical form makes a literal of
 another arity and a scalar source an error); a tuple source and a list with an
-effect decline (the interpreter reads the lists up to the shortest). In the
-interval mode lists of run-time lengths decline, as for `Zip`. `ListFrom(L)` of
+observable effect decline (the interpreter reads the lists up to the shortest).
+On JavaScript, `readToShortest()` accepts a source whose only effect is a
+draw site in its own seeded frame, as for a stored value (`drawSites()`).
+For example, `Zip(A, WithRandomSeed(7, RandomShuffle(Range(1, n))))`
+can build the whole shuffle even when `A` is shorter. A draw in the seed
+itself still uses the caller's frame and declines.
+In the interval mode lists of run-time lengths decline, as for `Zip`. `ListFrom(L)` of
 one list (a list of numbers, of points, of colours; a `Range`, a `Map`, a
 `Filter`, a `Zip`, a call) is `L`: every list of the slice is listed. Of a
 scalar, a tuple, a string or several operands (a list of one element, of the
@@ -2558,8 +2572,13 @@ interpreter's value for every length, also 0:
   underflow (`[1e200, -1e200]`), which the compiled code does not: a known
   limitation, as for `Norm`. Complex elements and a distribution decline. GLSL
   compiles them for a list of a stated length.
-- `Mode(L)`, `Skewness(L)`, `Kurtosis(L)`, `Quartiles(L)` and
-  `InterquartileRange(L)` of one list of real or integer numbers, and
+- On JavaScript, `Median`, `Mode`, `Skewness`, `Kurtosis`, `Quartiles` and
+  `InterquartileRange` take one or more real numbers or flat numeric lists.
+  `sampleData()` reuses a single list, packs scalar operands into a list and
+  concatenates mixed inputs in order with the same code as `ListJoin`.
+  Each operand is evaluated once, including for the three quartiles.
+  `Mode(L)`, `Skewness(L)`, `Kurtosis(L)`, `Quartiles(L)` and
+  `InterquartileRange(L)` of this sample, and
   `Covariance(L, M)`, `PopulationCovariance(L, M)` and `Correlation(L, M)` of
   two (`statistic()`, CE-1532; JavaScript only), are the interpreter's kernels
   of `numerics/statistics.ts`, one operation each (`mode`, `skewness`,
@@ -2577,9 +2596,8 @@ interpreter's value for every length, also 0:
   as a number by `Mode` and by the quartiles, as the interpreter's
   (`Mode([+∞, +∞])` is `+∞`). The interpreter keeps an exact value of exact data
   (`Covariance([1, 2, 4], [2, 5, 9])` is `16/3`); the compiled value is its
-  numeric value. Declined: several operands or a scalar operand for the first
-  five (the interpreter reads them as the data), one list of pairs for the last
-  three, a tuple, complex elements, GLSL (no spelling of the operations) and the
+  numeric value. One list of pairs for the last three, a tuple, complex
+  elements and GLSL (no spelling of the operations) decline, as does the
   interval mode (`<head> on interval-js`).
 - `Any(L, p)` and `All(L, p)` (`p` a literal of one parameter, a user function
   or a library operator of one operand), and `Any(L)` and `All(L)` of a list of
@@ -2804,8 +2822,7 @@ length, one length value (`PointList(D, Map(f, D))`), or the `Min` of the
 lengths at run time (`PointList(A1, A2, A3)` of three inputs of type
 `list<real>`). `Zip(A, B, …)` of lists of numbers is that value, as in the
 interpreter (a list of tuples as long as the shortest list), and is lowered as
-`PointList`; a list with an effect declines (the interpreter reads the lists up
-to the shortest). A list of tuples, a build of tuples
+`PointList`. The same effect check as for multi-list `Map` applies. A list of tuples, a build of tuples
 (`Comprehension(Tuple(f(k), g(k)), Element(k, R))`) and the element of a list of
 tuples are tuples at their axis.
 
@@ -3624,9 +3641,10 @@ a point (a tuple of real or integer numbers,
 `Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
 tuple; a result that is a tuple of such elements or of real or integer scalars
 (`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a
-point body of that length; a list body declines, except with no result at all (a
-function value declared with the bare type `function`): its list body is taken
-as for `list<unknown>` below, with the same conditions. A result that is a list
+point body of that length. With an unconstrained result (no result declaration,
+`any`, `unknown` or `value`), the lowered body can also settle a list under the
+same conditions as `list<unknown>` below. A result declared `number` still
+excludes a list. A result that is a list
 of elements of no stated type (`list<unknown>`, `list<unknown^3>`,
 `list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
 stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
