@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 765 functions and constants of the standard library, by category.
+The 766 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -36,7 +36,7 @@ To search the library by concept rather than by name, use
 - [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
 - [Number theory](#number-theory) — 70 definitions · [full reference](/epsil/reference/number-theory/)
-- [Special functions](#special-functions) — 26 definitions · [full reference](/epsil/reference/special-functions/)
+- [Special functions](#special-functions) — 27 definitions · [full reference](/epsil/reference/special-functions/)
 - [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
 - [Units](#units) — 7 definitions · [full reference](/epsil/reference/units/)
@@ -787,6 +787,7 @@ The [Special functions reference](/epsil/reference/special-functions/) has the f
 | `ellipticF` | `EllipticF` | `(phi: broadcastable<complex \| infinity>, m: broadcastable<complex \| infinity>) -> number` | Incomplete elliptic integral of the first kind F(φ\|m) (amplitude first, parameter convention m = k², as in Mathematica). |
 | `ellipticK` | `EllipticK` | `(broadcastable<complex \| infinity>) -> number` | Complete elliptic integral of the first kind K(m), parameter convention m = k². |
 | `ellipticPi` | `EllipticPi` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>, broadcastable<complex \| infinity>?) -> number` | Elliptic integral of the third kind: complete Π(n\|m) with two arguments, incomplete Π(n; φ\|m) with three (characteristic first, amplitude second, parameter convention m = k², as in Mathematica). |
+| `expIntegralE` | `ExpIntegralE` | `(n: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Generalized exponential integral Eₙ(z) = ∫₁^∞ exp(−zt) t^(−n) dt for positive real z. |
 | `expIntegralEi` | `ExpIntegralEi` | `(broadcastable<complex \| infinity>) -> number` | Exponential integral Ei(x) = PV ∫_&#123;−∞&#125;^x eᵗ/t dt. |
 | `hermiteH` | `HermiteH` | `(degree: broadcastable<real>, x: broadcastable<complex>) -> number` | Hermite polynomial Hₙ(x) of the physicists' convention, with H₀ = 1, H₁ = 2x and Hₙ₊₁ = 2x Hₙ − 2n Hₙ₋₁. |
 | `hypergeometric1F1` | `Hypergeometric1F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Kummer confluent hypergeometric function ₁F₁(a; b; z) = M(a, b, z). |

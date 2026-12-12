@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-10 (feasibility). Last status update 2026-12-12.
 **Status:** shipped bundle = **Chapters 1, 2, 3, 5, 6, 7 + 4.1 Sine + 4.3 Tangent +
-4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,631 rules). Chapter-1 exhaustive
+4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,639 rules). Chapter-1 exhaustive
 ≈90–91%; ch2 ≈72% / ch6 ≈60% effective (R30: **71/120** s120 seed5, +9 over the
 R29 baseline via the rational-in-hyperbolic cyclotomic-factored substitution;
 R8: **+3** via the poly×hyperbolic single-exponential PolyLog fallback —
@@ -2347,6 +2347,43 @@ suite path and index per line, e.g. `8 Special functions/8.1 Error functions.m#3
 | 8.2 | 6–9, 26–29, 115–118, 135–138 |
 | 8.3 | 139, 154–157, 196–199, 203–206 |
 | 8.4 and 8.5, each | 3–6, 19–22, 71–74, 87–90 |
+
+### Generalized exponential integrals and Lambert W
+
+Section 8.3 rules 1–8 use `ExpIntegralE(n, z)`. Two reductions close
+residuals of these rules. For a power of a second affine factor, scale
+that factor to t so that z = t + h. Partial fractions reduce the integral
+of E₀(z)/tᵏ to exponential integrals in z and t. When h = 0 the two
+factors coincide and the result uses Eₖ₊₁(z) directly. For fractional n
+above 2 and a weight of degree −n, integration by parts lowers n until
+the hypergeometric series has positive lower parameters.
+
+The Section 8.9 substitution uses w = W(a xⁿ), so
+dw/dx = nw/(x(1+w)). For a weight xᵐ the recurrence needs only the
+ratio (m+1)/n. It accepts bounded exact integer and half-integer ratios,
+including ones where a symbolic exponent cancels. Polynomial factors
+times exp(qw) avoid divisions by W(0). Other regular cases use Kummer's
+function. The importer maps `ProductLog[k,z]` to `LambertW(z,k)`.
+
+Complete sections, shipped bundle, seed 5, numerical derivative checks.
+The first pass includes the new operator, eight rules and initial Lambert W
+substitution. The second adds the two reductions above and recognizes
+fractional and symbolic exponents. No verified problem was lost.
+
+| Section | Problems | First pass verified | Final verified | Unsolved |
+| --- | ---: | ---: | ---: | ---: |
+| 8.3 Exponential integral functions | 208 | 129 | 144 | 64 |
+| 8.9 Product logarithm function | 398 | 284 | 349 | 49 |
+
+In 8.3, problems 1–134 use `ExpIntegralE`. The final pass verified 119
+of them. All 15 remaining references are inert. Neither section had a
+wrong, inconclusive or unevaluable result in the final pass. This checks
+sampled points within each problem and does not prove branch identities.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --seed 5 --chapter '8 Special functions/8.3 Exponential integral functions.m' --report /tmp/8.3.json
+npx tsx scripts/rubi/benchmark.ts --shipped --seed 5 --chapter '8 Special functions/8.9 Product logarithm function.m' --report /tmp/8.9.json
+```
 
 ## 6. Roadmap Coupling (what to prioritize and why)
 

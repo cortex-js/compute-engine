@@ -32,6 +32,7 @@ import {
   polyLogProduct,
   affineErrorSquare,
   exponentialIntegralProduct,
+  lambertIntegral,
   logSineSquare,
   rationalFnQ,
   zeroQ,
@@ -1008,7 +1009,9 @@ export class RubiDriver {
         }
         return c.mul(F);
       }
-      const special = exponentialIntegralProduct(integrand, variable);
+      const specialMark = this.mark();
+      const special = exponentialIntegralProduct(integrand, variable, recurse);
+      this.truncate(specialMark);
       if (special !== null) {
         this.record(entryNode, () => special, 'integrate.by-parts');
         return special;
@@ -1034,6 +1037,12 @@ export class RubiDriver {
         this.record(entryNode, () => result, 'integrate.by-parts');
         return result;
       }
+    }
+
+    const lambert = lambertIntegral(integrand, variable);
+    if (lambert !== null) {
+      this.record(entryNode, () => lambert, 'integrate.lambert-substitution');
+      return lambert;
     }
 
     // ---- rule dispatch (priority order) -------------------------------

@@ -696,6 +696,9 @@ const DERIVATIVES_TABLE = {
  * - `LogBarnesG`, `BarnesG`: `(ln G)′(z) = (z − 1)ψ(z) − z + ½(1 + ln 2π)`.
  * - `EllipticK`, `EllipticE` (one operand, the parameter `m`):
  *   `E′ = (E − K)/(2m)` and `K′ = (E − (1 − m)K)/(2m(1 − m))` (DLMF 19.4.1).
+ * - `ExpIntegralE(n, z)` has argument derivative `−Eₙ₋₁(z)`.
+ * - `Hypergeometric1F1(a, b, z)` has argument derivative
+ *   `(a/b)·₁F₁(a + 1; b + 1; z)`.
  * - `Hypergeometric2F1(a, b, c, z)` in `z`: `(ab/c)·₂F₁(a + 1, b + 1; c + 1; z)`
  *   (DLMF 15.5.1); the parameters keep the inert partial.
  * - `ClausenCl(n, θ)` for a literal order (`θ` in radians in every angular
@@ -783,6 +786,20 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
             logBarnesGPrime(ce, ops[0]),
           ]),
         ],
+  Hypergeometric1F1: (ce, ops) => {
+    if (ops.length !== 3) return undefined;
+    const [a, b, z] = ops;
+    if (isNumber(b) && b.isInteger && b.re <= 0) return undefined;
+    return [
+      undefined,
+      undefined,
+      ce.expr([
+        'Multiply',
+        ['Divide', a, b],
+        ['Hypergeometric1F1', ['Add', a, 1], ['Add', b, 1], z],
+      ]),
+    ];
+  },
   Hypergeometric2F1: (ce, ops) => {
     if (ops.length !== 4) return undefined;
     const [a, b, c, z] = ops;
@@ -840,6 +857,17 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     const lower: ExpressionInput = ['ClausenCl', order - 1, theta];
     return [undefined, ce.expr(order % 2 === 0 ? lower : ['Negate', lower])];
   },
+  // Differentiating e^(−zt) under the integral lowers the order by one.
+  ExpIntegralE: (ce, ops) =>
+    ops.length === 2
+      ? [
+          undefined,
+          ce.expr([
+            'Negate',
+            ['ExpIntegralE', ['Subtract', ops[0], 1], ops[1]],
+          ]),
+        ]
+      : undefined,
   GammaRegularized: (ce, ops) => {
     if (ops.length !== 2 && ops.length !== 3) return undefined;
     const a = ops[0];

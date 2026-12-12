@@ -7,8 +7,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseWL } from '../../../../../scripts/rubi/wl-parser';
-import { extractRules, stripComments } from '../../../../../scripts/rubi/extract-rules';
+import { parseWL } from '../../../../../scripts/rubi/wl-parser.js';
+import { extractRules, stripComments } from '../../../../../scripts/rubi/extract-rules.js';
 
 describe('WL InputForm parser', () => {
   test('arithmetic precedence and associativity', () => {
@@ -30,6 +30,8 @@ describe('WL InputForm parser', () => {
     expect(parseWL('Log[x]')).toEqual(['Ln', 'x']);
     expect(parseWL('Log[b, x]')).toEqual(['Log', 'x', 'b']);
     expect(parseWL('ArcTan[x]')).toEqual(['Arctan', 'x']);
+    expect(parseWL('ProductLog[x]')).toEqual(['LambertW', 'x']);
+    expect(parseWL('ProductLog[2,x]')).toEqual(['LambertW', 'x', 2]);
     expect(parseWL('E^x')).toEqual(['Power', 'ExponentialE', 'x']);
     // lowercase parameters that collide with CE built-ins are renamed
     expect(parseWL('e + i')).toEqual(['Add', 'e_var', 'i_var']);

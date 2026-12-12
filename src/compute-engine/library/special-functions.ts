@@ -80,6 +80,8 @@ import {
   ellipticPiIncomplete,
   hypergeometric2F1,
   hypergeometric1F1,
+  bigIncompleteGammaUpper,
+  bigIncompleteGammaUpperNegative,
   bigHypergeometric2F1,
   bigHypergeometricPFQ,
   bigHypergeometricPFQComplex,
@@ -1764,6 +1766,65 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           (tau) => eisensteinE(s, tau)
         );
       },
+    },
+
+    ExpIntegralE: {
+      description: [
+        'Generalized exponential integral Eₙ(z) = ∫₁^∞ exp(−zt) t^(−n) dt for positive real z.',
+        'Numeric evaluation supports real orders at positive real arguments',
+        'and integer orders on the upper edge of the negative real cut.',
+      ],
+      signature:
+        '(n: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number',
+      parameters: {
+        n: { description: 'The order.', sample: '2' },
+        z: { description: 'The argument.', sample: '1' },
+      },
+      complexity: 8000,
+      examples: ['ExpIntegralE(3, 0)', 'N(ExpIntegralE(2, 1))'],
+      nanBehavior: 'propagate',
+      type: ([n, z], context) => {
+        // Zero can be a pole. Negative arguments can have a nonzero
+        // imaginary part even for positive integer orders.
+        const real = n && z && isSubtype(n.type, 'real') &&
+          isSubtype(z.type, 'real') && signOfType(z.type) === 'positive';
+        return BoxedType.forResult(real ? 'real' : 'number', context.engine._typeResolver);
+      },
+      evaluate: guardDigitsN(([n, z], { engine, numericApproximation }) => {
+        if (!isNumber(n) || !n.isFinite || n.isComplex || !isNumber(z))
+          return undefined;
+        if (infinitePoint(z) === '+oo') return engine.Zero;
+        if (!z.isFinite || z.isComplex) return undefined;
+        if (z.isSame(0)) {
+          if (n.isSame(1)) return engine.PositiveInfinity;
+          if (n.isGreater(1))
+            return floatIfFloatOperand([n, z], engine.One.div(n.sub(engine.One)));
+          if (n.isInteger) return engine.ComplexInfinity;
+          return undefined;
+        }
+        if (!shouldNumericize(numericApproximation, n, z)) return undefined;
+
+        // Eₙ(z) = z^(n−1) Γ(1−n,z). Keep both factors at working
+        // precision until after scaling. Bound the order as for Γ on the cut.
+        const order = bigRealOperand(engine, n);
+        if (order.abs().gt(10_000)) return undefined;
+        const p = engine.precision + 12;
+        const s = BigDecimal.ONE.sub(order, p);
+        const x = bigRealOperand(engine, z);
+        if (x.isNegative()) {
+          if (!n.isInteger) return undefined;
+          const g = bigIncompleteGammaUpperNegative(engine, s, x, p);
+          if (!g) return undefined;
+          const scale = x.pow(s.neg(), p);
+          const re = g.re.mul(scale).toPrecision(engine.precision);
+          const im = g.im.mul(scale).toPrecision(engine.precision);
+          return engine.number(engine._inexactNumericValue(im.isZero() ? re : { re, im }));
+        }
+        const g = bigIncompleteGammaUpper(engine, s, x, p);
+        if (!g.isFinite() || g.isZero()) return undefined;
+        const value = g.mul(x.pow(s.neg(), p)).toPrecision(engine.precision);
+        return boxBignumApprox(engine, value);
+      }),
     },
 
     ExpIntegralEi: {

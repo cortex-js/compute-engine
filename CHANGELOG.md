@@ -6,6 +6,14 @@
   or `GWh` for energy and `Ah` or `mAh` for electric charge in Epsil,
   LaTeX and MathJSON. The existing `kWh` keeps its meaning.
 
+- **Generalized exponential integrals and Lambert W integration.**
+  `ExpIntegralE(n, z)` evaluates numerically for real orders at positive
+  real arguments and for integer orders on the negative real cut.
+  Differentiation in the argument lowers the order by one and changes
+  the sign. The engine can also differentiate `Hypergeometric1F1` in its
+  argument. The optional integration library adds eight Rubi rules for
+  `ExpIntegralE` and a substitution for powers and quotients of Lambert W.
+
 - **Rubi integrates more special functions.** The bundle adds 52 rules
   for error functions, Fresnel and other integral functions, and upper
   incomplete gamma. It also integrates squared sine or cosine times the

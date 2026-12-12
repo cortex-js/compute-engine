@@ -4683,15 +4683,202 @@ function xPowerExponent(t: Expression, x: string): Expression | null {
   return null;
 }
 
+// For w = W(a xⁿ), q = (m+1)/n, write a primitive of
+// xᵐ (c w)ᵖ/(1+w) as x^(m+1) (c w)ᵖ R(p+q)/n. Then
+// w R′(v) + (v+qw) R(v) = 1, where the derivative is with respect to w.
+// The recurrence v R(v) + qw R(v+1) = 1 raises negative indices.
+// Keep (c w)ᵖ intact so fractional powers keep their original branch.
+function lambertMoment(w: Expression, q: number, v: number): Expression {
+  const ce = w.engine;
+  const index = ce.number([2 * v, 2]);
+  if (q === 0) return v === 0 ? w.ln() : ce.One.div(index);
+  const z = w.mul(ce.number([2 * q, 2]));
+  if (v === 0) return ce.function('ExpIntegralEi', [z]).div(ce.E.pow(z));
+  if (v < 0)
+    return ce.One.sub(z.mul(lambertMoment(w, q, v + 1))).div(index);
+  // The regular solution for v > 0 is ₁F₁(1; v+1; −qw)/v. Unlike
+  // reduction to erf or erfi divided by a root it stays finite at w = 0.
+  return ce.function('Hypergeometric1F1', [ce.One, index.add(1), z.neg()]).div(index);
+}
+
+/** Rubi §8.9. Also handle W(a+bx) by expanding xᵐ in powers of a+bx. */
+export function lambertIntegral(u: Expression, x: string): Expression | null {
+  if (!u.has('LambertW') || !u.isPure) return null;
+  const ce = u.engine;
+  let weightPower: Expression = ce.Zero;
+  let p = 0;
+  let power: Expression = ce.One;
+  let w: Expression | undefined;
+  let divisor: Expression | undefined;
+  let scaled = false;
+  for (const t of u.operator === 'Multiply' ? u.ops ?? [] : [u]) {
+    const base = t.operator === 'Power' ? t.op1 : t;
+    const k = t.operator === 'Power' ? t.op2 : ce.One;
+    if (!base || !k) return null;
+    if (base.symbol === x && !k.has(x) && weightPower.isSame(0)) {
+      weightPower = recanonicalize(ce, k);
+      continue;
+    }
+    if (!isNumber(k) || !k.isExact || Math.abs(k.re) > 8) return null;
+    if (base.operator === 'Add' && k.isSame(-1) && !divisor) {
+      if (base.ops?.length !== 2) return null;
+      const [a, b] = base.ops;
+      divisor = a.isSame(1) ? b : b.isSame(1) ? a : undefined;
+      // Multiplication can distribute x^j over 1+w in the denominator.
+      if (!divisor && weightPower.isSame(0)) {
+        const [weight, product] = a.operator === 'Multiply' ? [b, a] : [a, b];
+        const j = weight.symbol === x ? ce.One :
+          weight.operator === 'Power' && weight.op1?.symbol === x ? weight.op2 : null;
+        if (!isNumber(j) || !j.isInteger || Math.abs(j.re) > 8 ||
+            product.operator !== 'Multiply' || product.ops?.length !== 2) return null;
+        const [l, r] = product.ops;
+        divisor = l.isSame(weight) ? r : r.isSame(weight) ? l : undefined;
+        weightPower = j.neg();
+      }
+      if (divisor?.operator !== 'LambertW') return null;
+      continue;
+    }
+    const dep = base.operator === 'Multiply'
+      ? base.ops?.filter((f) => f.has(x)) : [base];
+    if (w || dep?.length !== 1 || dep[0].operator !== 'LambertW' ||
+        !k.mul(2).isInteger) return null;
+    w = dep[0];
+    scaled = base !== w;
+    p = k.re;
+    power = recanonicalize(ce, t);
+  }
+  w ??= divisor;
+  if (!w?.op1 || (divisor && !divisor.isSame(w)) ||
+      !isLibraryOperator(w, 'LambertW', { calculus: true }) ||
+      (w.ops?.length !== 1 && !(w.ops?.length === 2 && w.op2?.isInteger && !w.op2.has(x))))
+    return null;
+  const arg = w.op1;
+  const W = recanonicalize(ce, w);
+  // For positive integral q and v, cancel powers of w analytically.
+  // z^q w^p R(v) = exp(qw) Pᵥ(w) with z = w exp(w) and Pᵥ = w^v R(v).
+  // This polynomial has no removable division by W(0).
+  const polynomial = (q: number): Expression | null => {
+    const v = p + q;
+    if (scaled || q <= 0 || !Number.isInteger(q) || !Number.isInteger(v) || v < 1)
+      return null;
+    let r = ce.One.div(q);
+    for (let i = 1; i < v; i++) r = W.pow(i).sub(r.mul(i)).div(q);
+    if (!divisor) r = W.pow(v).sub(r.mul(p)).div(q);
+    return ce.E.pow(W.mul(q)).mul(r);
+  };
+  const moment = (q: number) => {
+    const r = lambertMoment(W, q, p + q);
+    if (divisor) return r;
+    // Multiplying by 1+w adds w R(p+q+1). Use the recurrence for q ≠ 0.
+    if (q === 0) return r.add(W.mul(lambertMoment(W, 0, p + 1)));
+    return ce.One.sub(r.mul(ce.number([2 * p, 2]))).div(ce.number([2 * q, 2]));
+  };
+  const n = xPowerExponent(arg, x);
+  if (n) {
+    // The recurrence needs only q, so x^(2n−1) W(a x^n)^p also
+    // works. Verify the exponent relation exactly before using it.
+    if (n.isSame(0) || !(n.symbol || (isNumber(n) && n.isExact))) return null;
+    const total = weightPower.add(1);
+    const ratio = total.div(n);
+    if (!isNumber(ratio) || !ratio.isExact || !ratio.mul(2).isInteger ||
+        Math.abs(ratio.re) > 9 || !n.mul(ratio).isSame(total)) return null;
+    const q = ratio.re;
+    const regular = polynomial(q);
+    if (regular) {
+      const a = arg.operator === 'Multiply' && arg.ops
+        ? ce.function('Multiply', arg.ops.filter((f) => !f.has(x)))
+        : ce.One;
+      return regular.div(a.pow(q)).div(n);
+    }
+    return ce.symbol(x).pow(total).mul(power).mul(moment(q)).div(n);
+  }
+  if (!isNumber(weightPower) || !weightPower.isExact || !weightPower.isInteger)
+    return null;
+  const m = weightPower.re;
+  if (m < 0 || m > 4 || polyDegreeX(arg, x) !== 1) return null;
+  const coeffs = polyCoeffsX(arg, x);
+  if (coeffs?.length !== 2 || zeroQ(coeffs[1])) return null;
+  const [a, b] = coeffs;
+  const z = recanonicalize(ce, arg);
+  let sum = ce.Zero;
+  let choose = 1;
+  for (let j = 0; j <= m; j++) {
+    const term = polynomial(j + 1) ?? z.pow(j + 1).mul(moment(j + 1)).mul(power);
+    sum = sum.add(term.mul(a.neg().pow(m - j)).mul(choose));
+    choose = (choose * (m - j)) / (j + 1);
+  }
+  return sum.div(b.pow(m + 1));
+}
+
+/** Close two residuals of §8.3. Rules 7 and 8 reach E₀ after parts.
+ * Rule 5 has nonpositive lower parameters in its series when n > 2. */
+function generalizedExponentialMoment(
+  f: Expression,
+  weight: Expression,
+  x: string,
+  integrate: Hooks['int']
+): Expression | null {
+  if (
+    f.ops?.length !== 2 || !f.isPure || !weight.isPure ||
+    !isLibraryOperator(f, 'ExpIntegralE', { calculus: true }) ||
+    weight.operator !== 'Power' || weight.ops?.length !== 2
+  ) return null;
+  const [n, arg] = f.ops;
+  const [base, m] = weight.ops;
+  if (!isNumber(n) || !isNumber(m) || !m.isExact || !n.isExact ||
+      !(m.re < 0 && m.re >= -8)) return null;
+  const zeroOrder = n.isSame(0) && m.isInteger;
+  const lowerOrder = n.type.matches('rational') && !n.isInteger &&
+    n.re > 2 && n.add(m).isSame(0);
+  if (!zeroOrder && !lowerOrder) return null;
+  if (polyDegreeX(arg, x) !== 1 || polyDegreeX(base, x) !== 1) return null;
+  const zc = polyCoeffsX(arg, x);
+  const yc = polyCoeffsX(base, x);
+  if (zc?.length !== 2 || yc?.length !== 2) return null;
+  const [a, b] = zc;
+  const [c, d] = yc;
+  if (zeroQ(b) || zeroQ(d)) return null;
+  const ce = f.engine;
+  const z = recanonicalize(ce, arg);
+  const y = recanonicalize(ce, base);
+  const E = (order: Expression, t: Expression) =>
+    ce.function('ExpIntegralE', [order, t]);
+  if (lowerOrder) {
+    if (!a.isSame(0) || !c.isSame(0)) return null;
+    // Lower the order until the two equal lower parameters 2−n are positive.
+    const next = y.pow(m.add(1));
+    const linear = ce.symbol(x).mul(b);
+    const rest = integrate(next.mul(E(n.sub(ce.One), linear)));
+    if (!rest || rest.has('Integrate')) return null;
+    return next.mul(E(n, linear)).add(b.mul(rest)).div(d.mul(m.add(1)));
+  }
+
+  // t = (b/d)y, z = t+h. For k = −m, Iₖ = ∫ exp(−z)/(z tᵏ) dt.
+  // Then h Iₖ = −exp(−h) t^(1−k) Eₖ(t) − Iₖ₋₁, I₀ = −E₁(z).
+  const k = -m.re;
+  const ratio = b.div(d);
+  const t = ratio.mul(y);
+  const h = a.sub(ratio.mul(c));
+  if (zeroQ(h)) return y.pow(m).mul(E(ce.number(k + 1), z)).neg().div(b);
+  const scale = ce.E.pow(h.neg());
+  let integral = E(ce.One, z).neg();
+  for (let j = 1; j <= k; j++)
+    integral = scale.mul(t.pow(1 - j)).mul(E(ce.number(j), t)).neg().sub(integral).div(h);
+  return ratio.pow(k).mul(integral).div(b);
+}
+
 /** Two residuals of §8.3. A quotient of Ei needs a branch-local log.
  * A moment of li with a nonzero shift needs the powers of the shifted
  * variable expanded before applying the exponential integral. */
 export function exponentialIntegralProduct(
   u: Expression,
-  x: string
+  x: string,
+  integrate: Hooks['int']
 ): Expression | null {
   if (u.ops?.length !== 2) return null;
   const [a, b] = u.ops;
+  if (a.operator === 'ExpIntegralE') return generalizedExponentialMoment(a, b, x, integrate);
+  if (b.operator === 'ExpIntegralE') return generalizedExponentialMoment(b, a, x, integrate);
   const [f, weight] =
     a.operator === 'ExpIntegralEi' || a.operator === 'LogIntegral'
       ? [a, b] : [b, a];

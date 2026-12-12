@@ -1,10 +1,10 @@
-import { loadIdentities, simplifyAntiderivative } from '../../../../../src/identities';
-import { ComputeEngine } from '../../../../../src/compute-engine';
-import type { Expression, RuleSteps } from '../../../../../src/compute-engine/global-types';
-import { loadIntegrationRules } from '../../../../../src/integration-rules';
-import { compileRuleDocs } from '../../../../../src/compute-engine/rubi/compile';
-import { RubiDriver } from '../../../../../src/compute-engine/rubi/driver';
-import { CancellationError } from '../../../../../src/common/interruptible';
+import { loadIdentities, simplifyAntiderivative } from '../../../../../src/identities.js';
+import { ComputeEngine } from '../../../../../src/compute-engine.js';
+import type { Expression, RuleSteps } from '../../../../../src/compute-engine/global-types.js';
+import { loadIntegrationRules } from '../../../../../src/integration-rules.js';
+import { compileRuleDocs } from '../../../../../src/compute-engine/rubi/compile.js';
+import { RubiDriver } from '../../../../../src/compute-engine/rubi/driver.js';
+import { CancellationError } from '../../../../../src/common/interruptible.js';
 
 // Loading the rule pack takes about one second for each engine, because it
 // boxes every rule pattern in canonical form. So the tests that only
@@ -1058,6 +1058,126 @@ describe('Rubi error functions and Fungrim special values', () => {
       }
     }
   }, 30_000);
+
+  test('Lambert W powers, polynomial weights and Jacobian factors', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const w = ce.function('LambertW', [x.mul(2)]);
+    const shifted = ce.function('LambertW', [x.mul(2).add(1)]);
+    const reciprocal = ce.function('LambertW', [ce.number(2).div(x)]);
+    const lower = ce.function('LambertW', [x.div(-4), ce.NegativeOne]);
+    for (const f of [
+      w,
+      lower,
+      shifted.pow(-5),
+      x.pow(3).mul(shifted.mul(3).sqrt()),
+      x.pow(4).div(w.pow(3)),
+      x.pow(3).mul(reciprocal),
+      ce.One.div(x.pow(4).mul(w.add(1))),
+      ce.One.div(x.mul(w)),
+      ce.One.div(ce.function('LambertW', [x.pow(2)]).add(1)),
+      x.mul(shifted.pow(2)),
+      x.mul(shifted).div(shifted.add(1)),
+    ])
+      checkPrimitive(ce, f);
+    for (const f of [
+      w,
+      ce.One.div(w.add(1)),
+      x.mul(w.pow(2)),
+      ce.One.div(ce.function('LambertW', [x.pow(2)]).add(1)),
+    ]) {
+      const p = ce.function('Integrate', [f, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      expect(Number.isFinite(p.subs({ x: 0 }).N().re)).toBe(true);
+    }
+    for (const f of [
+      w.div(shifted.add(1)),
+      ce.function('LambertW', [x, x]),
+      ce.function('LambertW', [x.pow(2).add(x)]),
+    ])
+      expect(ce._integrationProvider!(f, 'x')?.has('Integrate') ?? true).toBe(
+        true
+      );
+  }, 30_000);
+
+  test('Lambert W moments with fractional and symbolic exponents', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const n = ce.symbol('n');
+    const w = ce.function('LambertW', [x.pow(n).mul(2)]);
+    const f = x.pow(n.mul(4).sub(ce.One)).div(w.pow(3));
+    const p = ce.function('Integrate', [f, x]).evaluate();
+    expect(p.has('Integrate')).toBe(false);
+    const derivative = ce.function('D', [p, x]).evaluate();
+    for (const t of [0.43, 0.89]) {
+      const point = { x: t, n: 1.2 };
+      expect(derivative.subs(point).N().re).toBeCloseTo(f.subs(point).N().re, 9);
+    }
+    checkPrimitive(ce, ce.function('LambertW', [x.pow(ce.number([1, 4])).mul(2)]).pow(-3));
+  });
+
+  test('the regular Lambert W primitive differentiates through Kummer M', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const w = ce.function('LambertW', [x.pow(2)]);
+    const f = ce.One.div(w.add(1));
+    const p = ce.function('Integrate', [f, x]).evaluate();
+    expect(p.has('Hypergeometric1F1')).toBe(true);
+    const derivative = ce.function('D', [p, x]).evaluate();
+    expect(derivative.has('Derivative')).toBe(false);
+    for (const t of [0.43, 0.89])
+      expect(derivative.subs({ x: t }).N().re).toBeCloseTo(f.subs({ x: t }).N().re, 9);
+  });
+
+  test('half-integer powers over x keep rational coefficients', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const w = ce.function('LambertW', [x]);
+    const p = ce.function('Integrate', [w.sqrt().div(x), x]).evaluate();
+    const expected = w.sqrt().mul(2).add(w.pow(ce.number([3, 2])).mul(ce.number([2, 3])));
+    expect(p.isSame(expected)).toBe(true);
+    const f = w.sqrt().div(x.mul(w.add(1)));
+    expect(ce.function('Integrate', [f, x]).evaluate().isSame(w.sqrt().mul(2))).toBe(true);
+  });
+
+  test('generalized exponential integral moments, including m + n = 0', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const e = (n: number, z: Expression = x.mul(2)) =>
+      ce.function('ExpIntegralE', [ce.number(n), z]);
+    for (const f of [
+      e(2, x.mul(2).add(1)),
+      e(2).mul(x),
+      e(2).div(x),
+      e(1).div(x),
+      e(2).div(x.pow(2)),
+      e(-2).mul(x.pow(2)),
+      e(2, x.mul(2).add(1)).mul(x.pow(2)),
+      e(0, x.mul(2).add(1)).div(x.mul(4).add(2).pow(2)),
+      e(3, x.mul(2).add(1)).div(x.mul(4).add(3).pow(4)),
+      e(-3, x.mul(2).add(1)).div(x.mul(4).add(3).pow(2)),
+      ce.function('ExpIntegralE', [ce.number([5, 2]), x.mul(2)])
+        .div(x.mul(3).pow(ce.number([5, 2]))),
+      ce.function('ExpIntegralE', [ce.number([1, 2]), x.mul(2)]).div(x.sqrt()),
+    ])
+      checkPrimitive(ce, f);
+  }, 30_000);
+
+  function checkPrimitive(ce: ComputeEngine, f: Expression): void {
+    const p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+    expect(p.has('Integrate')).toBe(false);
+    for (const x of [0.43, 0.89]) {
+      const h = 1e-5;
+      const a = p.subs({ x: x - h }).N();
+      const b = p.subs({ x: x + h }).N();
+      const y = f.subs({ x }).N();
+      const error = Math.hypot(
+        (b.re - a.re) / (2 * h) - y.re,
+        (b.im - a.im) / (2 * h) - y.im
+      );
+      expect(error).toBeLessThan(1e-6 * Math.max(1, Math.hypot(y.re, y.im)));
+    }
+  }
 
   test('upper incomplete gamma with an affine argument or a power weight', () => {
     const ce = rubiEngine();

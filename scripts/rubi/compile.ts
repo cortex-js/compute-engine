@@ -57,7 +57,7 @@ const specialSections: [string, number[]][] = [
     25, 26, 27, 28, 29, 30, 34, 35, 36, 37, 38, 39, 40, 41, 42,
   ]],
   ['8.2 Fresnel integral functions', [1, 2, 7, 8, 9, 10, 11, 12]],
-  ['8.3 Exponential integral functions', [10, 13, 23, 24, 26]],
+  ['8.3 Exponential integral functions', [1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 23, 24, 26]],
   ['8.4 Trig integral functions', [1, 2, 3, 4, 5, 6]],
   ['8.5 Hyperbolic integral functions', [1, 2, 3, 4, 5, 6]],
   ['8.6 Gamma functions', [1, 6]],

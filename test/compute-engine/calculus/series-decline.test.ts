@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 //
 // `Series` declines where a Taylor expansion is not the answer: at an
@@ -115,7 +115,7 @@ describe('SERIES WITH A DERIVATIVE THE ENGINE CANNOT EVALUATE', () => {
     ['2F1(1,1;3;x) at 1', ['Hypergeometric2F1', 1, 1, 3, 'x'], 1],
     ['2F1(1,2;5;x) at 1', ['Hypergeometric2F1', 1, 2, 5, 'x'], 1],
     ['2F1(1,1;1;x) at 1', ['Hypergeometric2F1', 1, 1, 1, 'x'], 1],
-    ['1F1(1;2;x) at 0', ['Hypergeometric1F1', 1, 2, 'x'], 0],
+    ['1F1(x;2;1) at 0', ['Hypergeometric1F1', 'x', 2, 1], 0],
   ];
   for (const [name, f, point] of cases) {
     test(`${name} stays Series (evaluate)`, () => {
@@ -125,6 +125,20 @@ describe('SERIES WITH A DERIVATIVE THE ENGINE CANNOT EVALUATE', () => {
       expect(series(f, point).N().has('Derivative')).toBe(false);
     });
   }
+
+  test('1F1(1;2;x) expands as (exp(x) − 1)/x at zero', () => {
+    const s = series(['Hypergeometric1F1', 1, 2, 'x'], 0);
+    const expected = ce.expr([
+      'Add',
+      1,
+      ['Multiply', ['Rational', 1, 2], 'x'],
+      ['Multiply', ['Rational', 1, 6], ['Power', 'x', 2]],
+      ['Multiply', ['Rational', 1, 24], ['Power', 'x', 3]],
+      ['BigO', ['Power', 'x', 4]],
+    ]);
+    expect(s.evaluate().isSame(expected)).toBe(true);
+    expect(s.N().has('Derivative')).toBe(false);
+  });
 
   test('a function the engine does not define keeps its symbolic Taylor form', () => {
     const e = ce.expr(['Series', ['f', 'x'], 'x', 0, 2] as never).evaluate();

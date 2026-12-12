@@ -388,6 +388,7 @@ registerStepLabels({
     'Express the integral with the sine and cosine integral functions Si and Ci',
   'integrate.trig-to-single-exp':
     'Substitute a single exponential for the trigonometric functions',
+  'integrate.lambert-substitution': 'Substitute the Lambert W function',
   'integrate.exponential-substitution':
     'Substitute for the exponential and integrate the rational function',
   'integrate.partial-fractions':

@@ -485,6 +485,11 @@ function mapCall(wlHead: string, args: Json[]): Json {
   // WL Log[x] is the natural log; Log[b, x] is log base b.
   if (wlHead === 'Log')
     return args.length === 1 ? ['Ln', args[0]] : ['Log', args[1], args[0]];
+  // WL puts the branch first. CE follows the argument-first convention.
+  if (wlHead === 'ProductLog') {
+    if (args.length === 1) return ['LambertW', args[0]];
+    if (args.length === 2) return ['LambertW', args[1], args[0]];
+  }
   const head = HEAD_MAP[wlHead];
   if (head) return [head, ...args];
   // Pass through (Hypergeometric2F1, AppellF1, EllipticE/F/Pi, PolyLog,
