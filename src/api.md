@@ -1065,6 +1065,49 @@ memo, so the same derivative closes outside the span.
 
 <MemberCard>
 
+##### ComputeEngine.withAllocationLimit() {#withallocationlimit-1}
+
+```ts
+withAllocationLimit<T>(limit, fn): T
+```
+
+Run `fn` with a limit of `limit.elements` elements on the collections it
+makes, in total: a guard against an evaluation of untrusted input (a
+function that a document defines, applied to the input of a reader)
+that would use up the memory. Each boxed collection that `fn` makes is
+charged its number of elements (a lazy `Join` as if it copied its
+operands); a collection that compiled code makes is not charged.
+
+Over the limit, `fn` throws a `CancellationError` with
+`cause: 'allocation-limit'` and the span's `label` as its
+`attribution`. The span checks the limit again when `fn` returns, so a
+collection that is the last act of `fn` is refused too. Spans nest: a
+collection counts against every enclosing limit, the `allocationLimit`
+of an `executeEpsil()` run included. `elements` must be a non-negative
+integer no larger than `Number.MAX_SAFE_INTEGER`.
+
+**⚠️ `fn` MUST be synchronous**, as for `withTimeLimit`.
+
+• T
+
+####### limit
+
+####### elements
+
+`number`
+
+####### label?
+
+`string`
+
+####### fn
+
+() => `T` *extends* `Promise`\<`unknown`\> ? `never` : `T`
+
+</MemberCard>
+
+<MemberCard>
+
 ##### ComputeEngine.withEffects() {#witheffects-1}
 
 ```ts
@@ -15104,6 +15147,49 @@ memo, so the same derivative closes outside the span.
 ####### limit
 
 ####### nodes
+
+`number`
+
+####### label?
+
+`string`
+
+####### fn
+
+() => `T` *extends* `Promise`\<`unknown`\> ? `never` : `T`
+
+</MemberCard>
+
+<MemberCard>
+
+##### IComputeEngine.withAllocationLimit() {#withallocationlimit}
+
+```ts
+withAllocationLimit<T>(limit, fn): T
+```
+
+Run `fn` with a limit of `limit.elements` elements on the collections it
+makes, in total: a guard against an evaluation of untrusted input (a
+function that a document defines, applied to the input of a reader)
+that would use up the memory. Each boxed collection that `fn` makes is
+charged its number of elements (a lazy `Join` as if it copied its
+operands); a collection that compiled code makes is not charged.
+
+Over the limit, `fn` throws a `CancellationError` with
+`cause: 'allocation-limit'` and the span's `label` as its
+`attribution`. The span checks the limit again when `fn` returns, so a
+collection that is the last act of `fn` is refused too. Spans nest: a
+collection counts against every enclosing limit, the `allocationLimit`
+of an `executeEpsil()` run included. `elements` must be a non-negative
+integer no larger than `Number.MAX_SAFE_INTEGER`.
+
+**⚠️ `fn` MUST be synchronous**, as for `withTimeLimit`.
+
+• T
+
+####### limit
+
+####### elements
 
 `number`
 
