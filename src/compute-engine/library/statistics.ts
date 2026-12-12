@@ -2010,7 +2010,10 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
           description: 'At least two (x, y) pairs.',
           sample: '[(1, 2), (2, 4), (3, 7)]',
         },
-        xs: { description: 'The x values of at least two points.', sample: '[1, 2, 3]' },
+        xs: {
+          description: 'The x values of at least two points.',
+          sample: '[1, 2, 3]',
+        },
         ys: { description: 'One y value for each x.', sample: '[2, 4, 7]' },
         variable: {
           description:
@@ -2045,10 +2048,14 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
           description: 'The (x, y) pairs to fit.',
           sample: '[(0, 1), (1, 2), (2, 5), (3, 10)]',
         },
-        xs: { description: 'The x values of the points.', sample: '[0, 1, 2, 3]' },
+        xs: {
+          description: 'The x values of the points.',
+          sample: '[0, 1, 2, 3]',
+        },
         ys: { description: 'One y value for each x.', sample: '[1, 2, 5, 10]' },
         degree: {
-          description: 'An integer from 0 to 12, less than the number of points.',
+          description:
+            'An integer from 0 to 12, less than the number of points.',
           sample: '2',
         },
         variable: {

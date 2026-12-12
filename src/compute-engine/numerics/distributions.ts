@@ -285,8 +285,7 @@ export function binomialQuantileExact(
   };
   // If the probability rounds to 1, the float quantile is the top of
   // the support, possibly far more than 64 steps from the answer.
-  if (ratio(c, d) === 1)
-    return leastIntegerWith(atLeast, n, 0, n, deadline);
+  if (ratio(c, d) === 1) return leastIntegerWith(atLeast, n, 0, n, deadline);
   const start = binomialQuantile(n, ratio(a, b), ratio(c, d), deadline);
   return stepToQuantile(atLeast, start, n, deadline);
 }

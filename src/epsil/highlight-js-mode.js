@@ -283,12 +283,20 @@ const NUMBER = {
 
 // A unit shares the number style. Keep spaced operators and word
 // operators outside the literal, as in `36 km / h` and `2 in xs`.
-const UNIT_FACTOR = /(?!in\b|if\b|is\b|else\b|for\b|where\b|otherwise\b|parallel\b|do\b|while\b|match\b|break\b|continue\b|const\b|function\b|protocol\b|import\b|export\b|true\b|false\b|oo\b|NaN\b|Infinity\b|Indeterminate\b)[a-zA-ZµμΩÅ]+(?:(?:\^|\*\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?/;
+const UNIT_FACTOR =
+  /(?!in\b|if\b|is\b|else\b|for\b|where\b|otherwise\b|parallel\b|do\b|while\b|match\b|break\b|continue\b|const\b|function\b|protocol\b|import\b|export\b|true\b|false\b|oo\b|NaN\b|Infinity\b|Indeterminate\b)[a-zA-ZµμΩÅ]+(?:(?:\^|\*\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?/;
 const QUANTITY = {
   className: 'number',
   relevance: 0,
   variants: NUMBER.variants.map(({ match }) => ({
-    match: concat(match, /[ \t\u00a0\u2009\u202f]+/, UNIT_FACTOR, '(?:[*/]', UNIT_FACTOR, ')*'),
+    match: concat(
+      match,
+      /[ \t\u00a0\u2009\u202f]+/,
+      UNIT_FACTOR,
+      '(?:[*/]',
+      UNIT_FACTOR,
+      ')*'
+    ),
   })),
 };
 

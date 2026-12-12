@@ -135,9 +135,10 @@ function buildPayload() {
   const operators = definitions
     .filter((x) => x.name !== '__unit__' && isOperatorDef(x.def))
     .map(({ library, name, def }) => {
-      const signature = typeof def.signature === 'string'
-        ? parseType(def.signature, ce._typeResolver)
-        : undefined;
+      const signature =
+        typeof def.signature === 'string'
+          ? parseType(def.signature, ce._typeResolver)
+          : undefined;
       const entry: {
         name: string;
         category: string;

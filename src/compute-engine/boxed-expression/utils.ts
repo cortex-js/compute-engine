@@ -1173,7 +1173,8 @@ export function namesReadByCalledFunctions(
     if (!isFunction(node) || walked.has(node)) return;
     walked.add(node);
     if (enclosingPoints)
-      for (const name of pointVariableNames(node) ?? []) enclosingPoints.add(name);
+      for (const name of pointVariableNames(node) ?? [])
+        enclosingPoints.add(name);
     const literal = node.isCanonical
       ? userFunctionLiteral(node)
       : heldCallLiteral(node);

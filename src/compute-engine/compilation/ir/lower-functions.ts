@@ -1681,12 +1681,13 @@ export function functionLowering(
     // dot product, CE-2756). Its answer is cached by node, so calls that
     // hold lists at different positions need separate copies. Keep the
     // body's annotation `any` for tests that read the held IR type.
-    const lists = params.map((p, i) =>
-      at[i] &&
-      p.shape.length === 1 &&
-      p.tuple === undefined &&
-      p.type?.proven !== undefined &&
-      isSubtype(p.type.proven, 'list<number>')
+    const lists = params.map(
+      (p, i) =>
+        at[i] &&
+        p.shape.length === 1 &&
+        p.tuple === undefined &&
+        p.type?.proven !== undefined &&
+        isSubtype(p.type.proven, 'list<number>')
     );
     const mask = lists.join(',');
     let copies = retyped.get(literal);

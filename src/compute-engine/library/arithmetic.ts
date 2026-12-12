@@ -9457,7 +9457,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([real, imaginary], { engine: ce, expression }) => {
         if (real === undefined || imaginary === undefined) return undefined;
         for (const component of [real, imaginary]) {
-          if (evidenceAdmissionOf(component, COMPLEX_COMPONENT_TYPE) === 'refute')
+          if (
+            evidenceAdmissionOf(component, COMPLEX_COMPONENT_TYPE) === 'refute'
+          )
             return ce.typeError(
               COMPLEX_COMPONENT_TYPE,
               component.type,
@@ -12378,8 +12380,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `Mod(m, n, d)` is the representative of `m` modulo `n` in `[d, d + n)`,
       // `d + Mod(m − d, n)` (Mathematica's `Mod[m, n, d]`): `Mod(m, 3, 1)`
       // ranges over `1..3`.
-      signature:
-        '(broadcastable<real>, broadcastable<real>, real?) -> real',
+      signature: '(broadcastable<real>, broadcastable<real>, real?) -> real',
       examples: ['[7 % 3, -7 % 3]', 'Mod(9, 3, 1)'],
       nanBehavior: 'propagate',
       // The named domain condition (Contract B, `docs/ERROR-MODEL.md` §4):
@@ -14840,8 +14841,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // be `propagate`, hence the explicit pair. Ruling recorded in
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 10.
-      signature:
-        '(x: broadcastable<real>, tolerance: real<0..>?) -> rational',
+      signature: '(x: broadcastable<real>, tolerance: real<0..>?) -> rational',
       nanBehavior: ['propagate', 'reject'],
       examples: [
         'Rationalize(1.75)  // 7/4',

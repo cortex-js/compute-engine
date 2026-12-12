@@ -1183,9 +1183,10 @@ export function recursiveFunctions(
   functions: readonly IRFunction[],
   by: 'name' | 'source' = 'name'
 ): Set<string> {
-  const sources = by === 'source'
-    ? new Map(functions.map((f) => [f.name, f.source ?? f.name]))
-    : undefined;
+  const sources =
+    by === 'source'
+      ? new Map(functions.map((f) => [f.name, f.source ?? f.name]))
+      : undefined;
   const key = (name: string) => sources?.get(name) ?? name;
   const callees = new Map<string, Set<string>>();
   const calls = (r: Region, into: Set<string>): void => {

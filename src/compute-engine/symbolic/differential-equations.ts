@@ -3327,7 +3327,11 @@ export function dSolve(
       ? dependentNames
       : [...dependentNames, independentName];
   return withValueShield(equation.engine, names, () => {
-    const inlined = inlineCallsReadingVariables(equation, names, dependentNames);
+    const inlined = inlineCallsReadingVariables(
+      equation,
+      names,
+      dependentNames
+    );
     if (inlined === null) return undefined;
     return withIntegrationConstants(
       equation.engine,

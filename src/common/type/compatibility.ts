@@ -4,7 +4,11 @@ import {
   type AliasDescent,
 } from './utils.js';
 import { freeTypeVariables, readTypeVariablesAsBounds } from './instantiate.js';
-import { isSubtype, mappedCallbackResult, provablyDisjoint } from './subtype.js';
+import {
+  isSubtype,
+  mappedCallbackResult,
+  provablyDisjoint,
+} from './subtype.js';
 import type { FunctionSignature, Type } from './types.js';
 
 /**

@@ -1041,7 +1041,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'requires |z| < 1. Slower series can stay symbolic.',
       ],
       examples: ['N(HypergeometricPFQ([1, 1, 1], [2, 2], 1/2))'],
-      signature: '(upper: list<complex>, lower: list<complex>, z: complex) -> number',
+      signature:
+        '(upper: list<complex>, lower: list<complex>, z: complex) -> number',
       parameters: {
         upper: { description: 'Numerator parameters.', sample: '[1, 1, 1]' },
         lower: { description: 'Denominator parameters.', sample: '[2, 2]' },
@@ -1056,10 +1057,15 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         if (!b.ops.every((x) => x.isPositive)) return undefined;
         if (isNumber(z) && z.isSame(0))
           return floatIfFloatOperand(params, engine.One);
-        if (!numericApproximation && params.every(isExactNumber)) return undefined;
+        if (!numericApproximation && params.every(isExactNumber))
+          return undefined;
         const real = (x: Expression) => bigRealOperand(engine, x);
         const value = bigHypergeometricPFQ(
-          engine, a.ops.map(real), b.ops.map(real), real(z), engine.precision
+          engine,
+          a.ops.map(real),
+          b.ops.map(real),
+          real(z),
+          engine.precision
         );
         return value === undefined ? undefined : boxBignumApprox(engine, value);
       }),

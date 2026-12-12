@@ -656,7 +656,8 @@ export function loadIdentities(
     for (const g of r.guards) collectSymbols(guardJson(g), referenced);
   };
   const rules =
-    !options.data && (classes?.has('representation') || classes?.has('inequality'))
+    !options.data &&
+    (classes?.has('representation') || classes?.has('inequality'))
       ? [...data.rules, ...(extensions as CompiledFungrimRule[])]
       : data.rules;
   for (const r of rules) {

@@ -531,11 +531,16 @@ function serializeAutoNotationNumber(
   // Plain floats also obey the range. Read the exponent from the digits
   // without rounding a big decimal or taking a logarithm near a power of ten.
   if (options.notation === 'auto' && isFloat && exp === 0 && avoid) {
-    const exponent = wholePart === '0'
-      ? -1 - fractionalPart.search(/[1-9]/)
-      : wholePart.length - 1;
+    const exponent =
+      wholePart === '0'
+        ? -1 - fractionalPart.search(/[1-9]/)
+        : wholePart.length - 1;
     if (exponent < avoid[0] || exponent > avoid[1]) {
-      const scientific = serializeScientificNotationNumber(valString, options, true);
+      const scientific = serializeScientificNotationNumber(
+        valString,
+        options,
+        true
+      );
       if (scientific !== undefined) return scientific;
     }
   }

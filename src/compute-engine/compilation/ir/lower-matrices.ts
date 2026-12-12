@@ -523,8 +523,7 @@ export function matrixLowering(
     const m = numbers(e, e.ops[0]);
     // `Flatten` of a list of lists of run-time length whose rows can have
     // different lengths (CE-1736): the elements of its rows.
-    if (type(m).lane === 'rows')
-      return rowsFlat(e, m, cx.rowsElements.get(m)!);
+    if (type(m).lane === 'rows') return rowsFlat(e, m, cx.rowsElements.get(m)!);
     const shape = type(m).shape;
     const rank = shape.length;
     // A matrix whose rows have a run-time length (an input or a parameter

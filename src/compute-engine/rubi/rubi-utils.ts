@@ -4711,9 +4711,15 @@ export function polyLogProduct(
   if (!a || !b || !a.li.op2!.isSame(b.li.op2!)) return null;
   const q = xPowerExponent(a.li.op2!, x);
   if (!q) return null;
-  for (const [upper, lower] of [[a, b], [b, a]]) {
+  for (const [upper, lower] of [
+    [a, b],
+    [b, a],
+  ]) {
     // A symbolic order avoids rounding s−1 to s for large machine numbers.
-    if (!upper.li.op1!.symbol || !upper.li.op1!.sub(ce.One).isSame(lower.li.op1!))
+    if (
+      !upper.li.op1!.symbol ||
+      !upper.li.op1!.sub(ce.One).isSame(lower.li.op1!)
+    )
       continue;
     const F = integrate(upper.coefficient);
     if (!F || F.has('Integrate')) return null;
@@ -6406,7 +6412,10 @@ function analyzeSingleAngleHyperbolicRational(
       base = f.ops[0];
       p = pv;
     }
-    if (base.operator === 'Add' && (p < 0 || containsReciprocalHyperbolic(base)))
+    if (
+      base.operator === 'Add' &&
+      (p < 0 || containsReciprocalHyperbolic(base))
+    )
       hasAddDenom = true;
     const nd = hyperbolicAtomNumDen(ce, base, w, y, x);
     if (nd === null) return null;

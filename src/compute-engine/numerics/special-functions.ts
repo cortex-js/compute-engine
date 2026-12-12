@@ -8893,13 +8893,17 @@ export function bigHypergeometricPFQ(
     !z.isFinite() ||
     upper.some((a) => !a.isFinite()) ||
     lower.some((b) => !b.isFinite() || !b.isPositive())
-  ) return undefined;
+  )
+    return undefined;
   const one = BigDecimal.ONE;
   if (z.isZero() || upper.some((a) => a.isZero())) return one;
   const denom = [one, ...lower];
   const terminating = upper.some(bigIsNonPositiveInteger);
-  if (!terminating && (upper.length > denom.length ||
-      (upper.length === denom.length && z.abs().gte(one))))
+  if (
+    !terminating &&
+    (upper.length > denom.length ||
+      (upper.length === denom.length && z.abs().gte(one)))
+  )
     return undefined;
 
   const p = precision + 16;
@@ -8912,7 +8916,8 @@ export function bigHypergeometricPFQ(
     const n = new BigDecimal(k);
     let ratio = z;
     for (let i = 0; i < Math.max(upper.length, denom.length); i++) {
-      if (i < upper.length) ratio = ratio.mul(upper[i].add(n, p)).toPrecision(p);
+      if (i < upper.length)
+        ratio = ratio.mul(upper[i].add(n, p)).toPrecision(p);
       if (i < denom.length) ratio = ratio.div(denom[i].add(n, p), p);
     }
     term = term.mul(ratio).toPrecision(p);
@@ -8932,8 +8937,10 @@ export function bigHypergeometricPFQ(
           if (a.gt(d)) bound = bound.mul(a).div(d, p);
         }
       }
-      if (bound.gte(one) ||
-          term.abs().gt(tolerance.mul(sum.abs()).mul(one.sub(bound, p))))
+      if (
+        bound.gte(one) ||
+        term.abs().gt(tolerance.mul(sum.abs()).mul(one.sub(bound, p)))
+      )
         continue;
     }
     if (magnitude.gt(sum.abs().mul(new BigDecimal(1e7)))) return undefined;

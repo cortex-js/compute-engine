@@ -1732,7 +1732,8 @@ function onceLists(
         // Constant scalars: a list of one constant has the size 1 too.
         i.args.every(
           (a) =>
-            colors.has(a) || (size.get(a) === 1 && p.types[a].shape.length === 0)
+            colors.has(a) ||
+            (size.get(a) === 1 && p.types[a].shape.length === 0)
         )
       )
         colors.add(i.out);

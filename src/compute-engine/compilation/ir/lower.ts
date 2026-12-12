@@ -3304,7 +3304,10 @@ function lowerOnce(
         const keys = t.names ?? [];
         return keys.length === 0
           ? emptyList(e, 'string')
-          : list(e, keys.map((k) => b.constant(k, 'string')));
+          : list(
+              e,
+              keys.map((k) => b.constant(k, 'string'))
+            );
       }
       case 'Join':
         return lists.joinLists(e);
@@ -6457,8 +6460,12 @@ function lowerOnce(
       if (
         javascript &&
         cause === ARMS_OF_TWO_TYPES &&
-        ((tx.lane === 'integer' && emptyLists.has(x) && ty.lane === 'boolean') ||
-          (ty.lane === 'integer' && emptyLists.has(y) && tx.lane === 'boolean')) &&
+        ((tx.lane === 'integer' &&
+          emptyLists.has(x) &&
+          ty.lane === 'boolean') ||
+          (ty.lane === 'integer' &&
+            emptyLists.has(y) &&
+            tx.lane === 'boolean')) &&
         node.type.matches('list<boolean>')
       ) {
         if (tx.lane === 'integer')
@@ -6509,7 +6516,8 @@ function lowerOnce(
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
         (isSubLane(lane?.lane ?? 'boolean', 'real') ||
-          ((whole !== undefined || (javascript && cause === ARMS_OF_TWO_TYPES)) &&
+          ((whole !== undefined ||
+            (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
             lane?.lane === 'boolean'))
       ) {
@@ -6826,11 +6834,13 @@ function lowerOnce(
       choice?.k === 'region' &&
       choice.op === 'choice' &&
       choice.outs[1] === result &&
-      frame.body.slice(0, -1).every(
-        (i) =>
-          i.k === 'const' ||
-          (i.k === 'op' && rowOfOp(rows, i.op)?.row.effect === 'pure')
-      )
+      frame.body
+        .slice(0, -1)
+        .every(
+          (i) =>
+            i.k === 'const' ||
+            (i.k === 'op' && rowOfOp(rows, i.op)?.row.effect === 'pure')
+        )
     ) {
       b.restore(mark);
       frame.body.slice(0, -1).forEach((i) => b.current().body.push(i));
@@ -7524,9 +7534,7 @@ function lowerOnce(
         );
       return call;
     }
-    const completed = inScope(() =>
-      pipeStageAsCall(ce as never, topic, stage)
-    );
+    const completed = inScope(() => pipeStageAsCall(ce as never, topic, stage));
     return completed?.topicAt !== undefined ? completed.call : undefined;
   };
 

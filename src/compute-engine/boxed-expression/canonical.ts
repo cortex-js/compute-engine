@@ -305,7 +305,9 @@ function numberForm(
   if (
     name === 'Complex' &&
     (ops.length === 1 || ops.length === 2) &&
-    ops.every((op) => evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'admit')
+    ops.every(
+      (op) => evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'admit'
+    )
   ) {
     const [real, imaginary] = ops.length === 1 ? [ce.Zero, ops[0]] : ops;
     const literal = foldComplexComponents(ce, real, imaginary);

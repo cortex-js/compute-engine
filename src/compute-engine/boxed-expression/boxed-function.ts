@@ -13164,13 +13164,20 @@ function mapsSuppliedOperands(
     // A host copy of a library operator can hold a mapped operand.
     // With the optional controls omitted, keep the held cells intact.
     const sig = def.signature.type;
-    if (typeof sig !== 'object' || sig.kind !== 'signature' || !sig.optArgs?.length)
+    if (
+      typeof sig !== 'object' ||
+      sig.kind !== 'signature' ||
+      !sig.optArgs?.length
+    )
       return false;
     const plan = handlerBroadcastPlan(def);
-    return plan !== undefined && ops.every((_, i) => {
-      const t = plan.at(i).elements;
-      return t !== undefined && cannotHoldAList(t) && cannotHoldATuple(t);
-    });
+    return (
+      plan !== undefined &&
+      ops.every((_, i) => {
+        const t = plan.at(i).elements;
+        return t !== undefined && cannotHoldAList(t) && cannotHoldATuple(t);
+      })
+    );
   }
   const plan = handlerBroadcastPlan(def);
   return (
@@ -23171,8 +23178,7 @@ function declaredMapOf(
   if (WHOLE_BOUND_CALLS.has(expr)) return {};
   // The ordinary broadcast handles this application, including a veto
   // for a set and the exact operands of a rounding operation under N().
-  if (isFunction(expr) && mapsSuppliedOperands(expr, def, expr.ops))
-    return {};
+  if (isFunction(expr) && mapsSuppliedOperands(expr, def, expr.ops)) return {};
   const handlerPlan = handlerBroadcastPlan(def);
   if (handlerPlan === undefined || !isFunction(expr)) return {};
   return {

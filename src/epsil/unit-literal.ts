@@ -25,21 +25,22 @@ export function unitEnd(
     first?.type !== 'SYMBOL' ||
     !/^[\t\p{Zs}]+$/u.test(source.slice(tokens[i].end, first.start)) ||
     !unitName(first.text)
-  ) return i;
+  )
+    return i;
 
   i++;
   for (;;) {
     const power = tokens[i + 1];
     if (power?.start !== tokens[i].end) return i;
-    if (power.type === 'SUPERSCRIPT' && /^-?\d+$/.test(power.value ?? ''))
-      i++;
+    if (power.type === 'SUPERSCRIPT' && /^-?\d+$/.test(power.value ?? '')) i++;
     else if (
       power.type === 'OPERATOR' &&
       /^(?:\^|\*\*)-?$/.test(power.text) &&
       tokens[i + 2]?.type === 'NUMBER' &&
       tokens[i + 2].start === power.end &&
       /^\d[\d_]*$/.test(tokens[i + 2].text)
-    ) i += 2;
+    )
+      i += 2;
 
     const op = tokens[i + 1];
     const factor = tokens[i + 2];
@@ -49,7 +50,8 @@ export function unitEnd(
       factor?.start !== op.end ||
       factor.type !== 'SYMBOL' ||
       !unitName(factor.text)
-    ) return i;
+    )
+      return i;
     i += 2;
   }
 }

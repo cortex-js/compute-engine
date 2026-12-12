@@ -6589,7 +6589,8 @@ export function validateArguments(
     // A scalar control refuses a tuple too, but a symbol whose type
     // comes from its current value can still be assigned a number.
     const checkTuple =
-      internals?.operatorDefinition && hasScalarControls(internals.operatorDefinition)
+      internals?.operatorDefinition &&
+      hasScalarControls(internals.operatorDefinition)
         ? true
         : threadable;
     if (inferredTupleDeferred(op, checkTuple, i)) {

@@ -1470,7 +1470,10 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       nanBehavior: ['reject', 'propagate'],
-      evaluate: ([dist, p], { numericApproximation, engine: ce, expression }) => {
+      evaluate: (
+        [dist, p],
+        { numericApproximation, engine: ce, expression }
+      ) => {
         if (!dist || !p) return undefined;
         // No range check on `p` here: the whole condition `0 ≤ p ≤ 1` IS the
         // declared carrier `real<0..1>`, and this head has no `canonical`
@@ -1518,7 +1521,11 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         }
         const r = distributionQuantile(ce, dist, p, pv, numeric);
         if (!r) return undefined;
-        return floatIfFloat(initialDist, initialP, numeric ? r.N() : r.evaluate());
+        return floatIfFloat(
+          initialDist,
+          initialP,
+          numeric ? r.N() : r.evaluate()
+        );
       },
     },
   },
@@ -1641,7 +1648,10 @@ function trialPower(
   if (isNumber(count) || (isNumber(probability) && !probability.isSame(0)))
     return power;
   return ce.function('Which', [
-    ce.function('Equal', [count, ce.Zero]), ce.One, ce.True, power,
+    ce.function('Equal', [count, ce.Zero]),
+    ce.One,
+    ce.True,
+    power,
   ]);
 }
 
@@ -2522,7 +2532,9 @@ function distributionQuantile(
       // A `p` below 1 can round to the double `1`, and its quantile is
       // finite: the test is on the exact value.
       if (atTop)
-        return dist.operator === 'BetaDistribution' ? ce.One : ce.PositiveInfinity;
+        return dist.operator === 'BetaDistribution'
+          ? ce.One
+          : ce.PositiveInfinity;
       // The t distribution is symmetric about 0.
       if (t && p.isSame(ce.Half)) return ce.Zero;
       // No closed form: a numeric value only.
@@ -2539,7 +2551,10 @@ function distributionQuantile(
       if (atTop) {
         if (isFiniteRealLiteral(p0)) return ce.PositiveInfinity;
         return fn('Which', [
-          fn('Equal', [p0, ce.One]), ce.Zero, ce.True, ce.PositiveInfinity,
+          fn('Equal', [p0, ce.One]),
+          ce.Zero,
+          ce.True,
+          ce.PositiveInfinity,
         ]);
       }
       const nn = asSmallInteger(n);

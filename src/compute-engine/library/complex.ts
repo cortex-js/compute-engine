@@ -962,8 +962,7 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       // contract violation, the ordinary `reject`. The root count must be
       // a positive integer: `requires` decides it for a literal count and
       // leaves a symbolic count to the handler.
-      signature:
-        '(broadcastable<complex>, integer) -> list<number>',
+      signature: '(broadcastable<complex>, integer) -> list<number>',
       parameters: [
         { description: 'The number whose roots are returned.', sample: '8' },
         {

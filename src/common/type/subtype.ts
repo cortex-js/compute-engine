@@ -3807,7 +3807,9 @@ function isSubtypeRules(
     if (rhs.variadicArg) {
       const lhsTail = lhs.variadicArg?.type;
       if (lhsTail === undefined) return false;
-      if (!acceptsParameter(lhsTail, rhs.variadicArg.type, lhs.result, rhs.result))
+      if (
+        !acceptsParameter(lhsTail, rhs.variadicArg.type, lhs.result, rhs.result)
+      )
         return false;
     }
 

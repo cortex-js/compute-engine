@@ -641,9 +641,9 @@ alpha:
 - `color.c0`, `color.c1`, `color.c2`, `color.alpha` read a part (`$0.c0`, …,
   `($0.alpha ?? 1)`; `($0).x`, …, `($0).w`).
 - `color.oklab.<from>` converts a whole colour, including its alpha, in
-  `AsOklab` of a list on JavaScript. One call of `_SYS.colorAsOklab` per
-  element keeps the conversion in one pass (CE-2862). The scalar conversion
-  still emits the arithmetic of the channels.
+  `AsOklab` of a list on JavaScript. One call of `_SYS.colorAsOklab` per element
+  keeps the conversion in one pass (CE-2862). The scalar conversion still emits
+  the arithmetic of the channels.
 - `color.in` reads a colour input on JavaScript (`_SYS.colorIn($0)`,
   `may-fail`).
 - `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL), `select`
@@ -1053,29 +1053,29 @@ elements `rows.get`, so `At`, `First` and `Last` of an element of an absent row
 are NaN; `Flatten` of `g` to a depth other than 0 (`flattenRows()` of
 `lower-matrices.ts`, CE-1734): the region `rows.flat` or `rows.flat.int`, whose
 results are the count and a new list of the elements of the rows in order, which
-every reader of a list reads (depth 0 preserves the rows);
-and an argument of a call at a parameter of that lane, which takes it whole. The
-interpreter's absent row is `Missing`, and `Length` of it is `Missing`:
-`rowLengths` of `lower.ts` maps the count of the build to `rows.rowlen.nan` (NaN
-at -1), which `Length` reads (also of a local that holds the row, of its
-`Reverse`, which keeps the count, and of its `Rest`, whose count
-`lower-lists.ts` maps too) and `absent()` tests, so `IsMissing` and `Coalesce`
-give the interpreter's value. An `If` or a `Coalesce` of such a row maps the
-count that its join makes to the `rows.rowlen.nan` of the arm taken
-(`branch()`). `AssertPresent` of the row and the row as the result (`result()`)
-or as the value of a user function's body (`fr := (g, k) ↦ g[k]`), a list of no
-element where the interpreter gives `Missing`, decline; so does a row carried by
-a loop (`carry` of `loop()`, `start` and the step of `reduceBy()`), whose
-carried count is a new value that `rowLengths` does not name; a reducer of an
-absent row is unspecified (`Sum` gives 0). A row of a `Chunk` or a `Partition`
-is read at a constant index in range of a constant count only. Every other read
-of the name declines (`symbol()` of `lower.ts`, which admits only the occurrence
-that `wholeRows()` lowers): arithmetic, an argument of a parameter of another
-type, and a list that the program makes at such a parameter (`sq(sq(g))`). A
-value whose rows have one length is read as a matrix there instead (below,
-`asMatrix()`). A list of lists of booleans, the bigint and the interval modes
-and GLSL decline the input. The entry checks it as a list (a string or a typed
-array is refused), and a batch shares it between its cells.
+every reader of a list reads (depth 0 preserves the rows); and an argument of a
+call at a parameter of that lane, which takes it whole. The interpreter's absent
+row is `Missing`, and `Length` of it is `Missing`: `rowLengths` of `lower.ts`
+maps the count of the build to `rows.rowlen.nan` (NaN at -1), which `Length`
+reads (also of a local that holds the row, of its `Reverse`, which keeps the
+count, and of its `Rest`, whose count `lower-lists.ts` maps too) and `absent()`
+tests, so `IsMissing` and `Coalesce` give the interpreter's value. An `If` or a
+`Coalesce` of such a row maps the count that its join makes to the
+`rows.rowlen.nan` of the arm taken (`branch()`). `AssertPresent` of the row and
+the row as the result (`result()`) or as the value of a user function's body
+(`fr := (g, k) ↦ g[k]`), a list of no element where the interpreter gives
+`Missing`, decline; so does a row carried by a loop (`carry` of `loop()`,
+`start` and the step of `reduceBy()`), whose carried count is a new value that
+`rowLengths` does not name; a reducer of an absent row is unspecified (`Sum`
+gives 0). A row of a `Chunk` or a `Partition` is read at a constant index in
+range of a constant count only. Every other read of the name declines
+(`symbol()` of `lower.ts`, which admits only the occurrence that `wholeRows()`
+lowers): arithmetic, an argument of a parameter of another type, and a list that
+the program makes at such a parameter (`sq(sq(g))`). A value whose rows have one
+length is read as a matrix there instead (below, `asMatrix()`). A list of lists
+of booleans, the bigint and the interval modes and GLSL decline the input. The
+entry checks it as a list (a string or a typed array is refused), and a batch
+shares it between its cells.
 
 A value of a matrix type of no stated dimensions (`matrix`, `matrix<real>`,
 `matrix<integer>`; `isFreeMatrix()` of `lower-functions.ts`) is such an input
@@ -1762,12 +1762,12 @@ parameter before it, the count of a `Filter` and of a `Range` an instruction.
 Two lists with the same length value have one length (`D + Map(f, D)`,
 `Range(1, n) + Range(1, n)`, after `cse`); the verifier checks that a length
 value is visible where a type names it. The arms of an `If` or a `Which` that
-are flat lists of reals, integers or booleans of two lengths (two length values, a stated
-length beside a length value, two stated lengths) give a list of the length of
-the arm taken: the `if` has that length as a result before the list, each arm
-yields its own, and the verifier reads the list yield of an arm against that
-yield (`If(x > 0, List(x, 2), D)` is `[x, 2]` or `D`, and its `Length` is 2 or
-the length of `D`). A length value that is a constant at least 1 and equal to
+are flat lists of reals, integers or booleans of two lengths (two length values,
+a stated length beside a length value, two stated lengths) give a list of the
+length of the arm taken: the `if` has that length as a result before the list,
+each arm yields its own, and the verifier reads the list yield of an arm against
+that yield (`If(x > 0, List(x, 2), D)` is `[x, 2]` or `D`, and its `Length` is 2
+or the length of `D`). A length value that is a constant at least 1 and equal to
 the other arm's length is that stated length
 (`If(c, Repeat(x, 400), Range(1, 400))` is a list of 400; two empty arms keep
 the length result). An arm `List()`, which has no type of its own, is the empty
@@ -2021,19 +2021,19 @@ is removed, so a build that stays keeps its own guard. Only the passes put
 `listlen`, and only on JavaScript, so GLSL, the interval mode and the bigint
 mode have no spelling of it.
 
-Before these passes, `readMap` and `build` lower a direct JavaScript read
-of a numeric or boolean Map at a constant position in bounds to the source
-and one callback application. This works for an effectful callback because
-the effect trace starts after lowering. The source retains its evaluation
-order, and the callback draws or calls the host once. A count of 2^32 or
-more keeps the build and its length check.
+Before these passes, `readMap` and `build` lower a direct JavaScript read of a
+numeric or boolean Map at a constant position in bounds to the source and one
+callback application. This works for an effectful callback because the effect
+trace starts after lowering. The source retains its evaluation order, and the
+callback draws or calls the host once. A count of 2^32 or more keeps the build
+and its length check.
 
-For other reads a callback with an effect (a draw, a call of a
-function of the host) or that can fail (`AssertPresent`) keeps the array, and so
-do a reader at an index the pass cannot prove is visited at most once and an
-`At` of integers or booleans (its value out of range, NaN or `undefined`, is not
-a value of the lane). A full reverse traversal of a bounded build can forward
-its element computation while preserving the reduction's reverse order.
+For other reads a callback with an effect (a draw, a call of a function of the
+host) or that can fail (`AssertPresent`) keeps the array, and so do a reader at
+an index the pass cannot prove is visited at most once and an `At` of integers
+or booleans (its value out of range, NaN or `undefined`, is not a value of the
+lane). A full reverse traversal of a bounded build can forward its element
+computation while preserving the reduction's reverse order.
 
 Before GLSL scalarization, the passes forward a single element read of a bounded
 build or a pure flat element-wise operation. A pure element-wise operation of a
@@ -2347,15 +2347,16 @@ boolean lane holds only true and false, so no compiled mask has an undefined
 member (the interpreter's `Missing` or `NaN` member, which keeps nothing, comes
 from forms that decline: a `Which` with no default, a literal `Missing`). On
 JavaScript outside bigint mode, a pure ordering chain with flat lists lowers
-each operand once, then combines adjacent comparisons by element-wise `And`.
-The scalar case keeps its short circuit. The rows that make a mask thread as the interpreter's: `Equal` and `NotEqual` of a
-list and a scalar (`L[K = 1]`; of two lists the interpreter compares the lists,
-one boolean, `equality()` below; equality chains with a list decline), and `Not`, `And` and `Or` of lists, with a scalar broadcast
-(`And(False, M)` is a list of false); an `And` or an `Or` of a list lowers every
-operand, and one with an effect declines. Lists of two run-time lengths are
-compared at run time ("Lists"): a `RangeError` where they differ, the
-interpreter's `incompatible-dimensions`. In the interval mode such an `And` or
-`Or` has the first operand's length. `Not` of a tuple of booleans
+each operand once, then combines adjacent comparisons by element-wise `And`. The
+scalar case keeps its short circuit. The rows that make a mask thread as the
+interpreter's: `Equal` and `NotEqual` of a list and a scalar (`L[K = 1]`; of two
+lists the interpreter compares the lists, one boolean, `equality()` below;
+equality chains with a list decline), and `Not`, `And` and `Or` of lists, with a
+scalar broadcast (`And(False, M)` is a list of false); an `And` or an `Or` of a
+list lowers every operand, and one with an effect declines. Lists of two
+run-time lengths are compared at run time ("Lists"): a `RangeError` where they
+differ, the interpreter's `incompatible-dimensions`. In the interval mode such
+an `And` or `Or` has the first operand's length. `Not` of a tuple of booleans
 (`Not(Tuple(p, q))`) is the tuple of the negations, as the interpreter's. A mask
 or a base of a mask with an effect declines: the interpreter reads a lazy base
 at the kept positions only (`At(Map(k ↦ k + Random(), A), M)` draws twice for
@@ -3326,8 +3327,8 @@ site evaluated once (a frame of the next paragraph that has no warning):
 length reads the input `N`, is a function of `N` (`drawSites()` of `lower.ts`).
 On JavaScript, a finite constant seed around one built-in choice with a pure
 count lowers to `choice.seeded` (CE-2864). This region can throw for an invalid
-count, but its private stream has no effect on other draws. A comprehension
-can therefore read the list. The first read at each site draws it, and later
+count, but its private stream has no effect on other draws. A comprehension can
+therefore read the list. The first read at each site draws it, and later
 iterations reuse it while the count stays the same. The frame starts at its
 seed, so in the general case the seed can read an input too
 (`WithRandomSeed(N, Random())`). A held value still declines when it draws
@@ -3862,35 +3863,36 @@ parameter (also Epsil's shorthand `x |> _ + 1`) or of a name (`x |> Sin`, a user
 function), the call that the static types select (`pipeFunctionCall()`):
 `Filter(x, f)` or `Map(f, x)` when `x` is a list and `f` takes one of its
 elements (`L |> _ > 2`, `L |> _ + 1`), and otherwise `Apply(f, x)` or `f(x)`,
-which maps over a list as above; it declines when the static types do not
-select one (a piped value typed `list<any>`); of a call that takes the topic as
-an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
+which maps over a list as above; it declines when the static types do not select
+one (a piped value typed `list<any>`); of a call that takes the topic as an
+implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
 `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the inner pipe as the
-topic. Any other stage declines (a composition, a call with a free slot `_`). A list argument of a call of a function at a parameter where the
-call is lowered as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the
-arguments are lowered once, in order, then a build over the length of the lists
-(on GLSL the list of its elements, as `Map`) calls the function with the element
-of each list at the index and with each scalar argument, so a draw in an
-argument runs once and a draw in the body once per element, in order:
-`h(x, List(2, 4, 8, 16))`, `Sum(f(L))`. The function is defined with its scalar
-parameters, so a call with a list and a call with a scalar, in either order, and
-calls with lists of two lengths call one function. The lists must be flat and
-have one length: equal stated lengths, or one run-time length value (`h(D, D)`);
-lists of two stated lengths (the interpreter gives `incompatible-dimensions`)
-decline. On JavaScript, outside the bigint and interval modes, lengths that are
-not proved equal (`h(D, G)`, `h(V, D)` of `V: list<real^3>`) are compared once
-before the build (`agreedLength()`, "Lists"), a `RangeError` where they differ;
-elsewhere they decline. So do a nested list (the interpreter maps to the
-leaves), a list of points at a scalar parameter, a function whose result is not
-a scalar or a point (a list of lists), and a list argument of a recursive call.
-An argument of such a call whose static type at the call settles no shape
-(`unknown`), beside a flat list that the call maps over, declines with
-`unsettled-shape`: the interpreter zips it with the list when it is a list and
-binds it whole otherwise. An occurrence that the engine narrows at the call (`t`
-at a `real` slot) is read by its narrowed type: a list passed to an untyped
-parameter of a function literal is a value outside the type that the body
-implies, and the result is unspecified (`docs/COMPILATION-MODEL.md`, "Fail
-closed"). A result that is a point makes the call a list of points: with
+topic. Any other stage declines (a composition, a call with a free slot `_`). A
+list argument of a call of a function at a parameter where the call is lowered
+as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are
+lowered once, in order, then a build over the length of the lists (on GLSL the
+list of its elements, as `Map`) calls the function with the element of each list
+at the index and with each scalar argument, so a draw in an argument runs once
+and a draw in the body once per element, in order: `h(x, List(2, 4, 8, 16))`,
+`Sum(f(L))`. The function is defined with its scalar parameters, so a call with
+a list and a call with a scalar, in either order, and calls with lists of two
+lengths call one function. The lists must be flat and have one length: equal
+stated lengths, or one run-time length value (`h(D, D)`); lists of two stated
+lengths (the interpreter gives `incompatible-dimensions`) decline. On
+JavaScript, outside the bigint and interval modes, lengths that are not proved
+equal (`h(D, G)`, `h(V, D)` of `V: list<real^3>`) are compared once before the
+build (`agreedLength()`, "Lists"), a `RangeError` where they differ; elsewhere
+they decline. So do a nested list (the interpreter maps to the leaves), a list
+of points at a scalar parameter, a function whose result is not a scalar or a
+point (a list of lists), and a list argument of a recursive call. An argument of
+such a call whose static type at the call settles no shape (`unknown`), beside a
+flat list that the call maps over, declines with `unsettled-shape`: the
+interpreter zips it with the list when it is a list and binds it whole
+otherwise. An occurrence that the engine narrows at the call (`t` at a `real`
+slot) is read by its narrowed type: a list passed to an untyped parameter of a
+function literal is a value outside the type that the body implies, and the
+result is unspecified (`docs/COMPILATION-MODEL.md`, "Fail closed"). A result
+that is a point makes the call a list of points: with
 `f := (p: tuple<number, number>) ↦ (p[1] + 1, p[2])` declared
 `(tuple<number, number>) -> tuple<number, number>`, `f(P)` is `[(2, 2), (4, 4)]`
 at `P = [(1, 2), (3, 4)]`, and so is a flat list mapped at a scalar parameter
@@ -3965,13 +3967,13 @@ is the binding's, declared or inferred by the engine: with no declaration,
 at N = 4; so is `F(k, p) := Which(k = 0, p, True, F(k − 1, p) + (1, 0))` of
 `(real, tuple<real, real>) -> tuple<real, real>`, `[4, 2]` for `F(3, (1, 2))`.
 The arms of a `Which` in such a body follow the rule of the arms ("Lists"): a
-list of points and a list of another length in the two arms
-decline ("arms of two types"), and so do lists of two lengths on GLSL (which has
-no recursion either) and in the interval mode. Declined: a recursive call of a
-function whose list or tuple result has elements of no stated type
-(`tuple<unknown, unknown>`, `list<unknown>`: its type is the body's), a list of
-lists, and on GLSL a result of a run-time length; one of a stated length is a
-`vecN` or a `float[n]` (`vec2 _fn_ir_u0_pt(float v0)`).
+list of points and a list of another length in the two arms decline ("arms of
+two types"), and so do lists of two lengths on GLSL (which has no recursion
+either) and in the interval mode. Declined: a recursive call of a function whose
+list or tuple result has elements of no stated type (`tuple<unknown, unknown>`,
+`list<unknown>`: its type is the body's), a list of lists, and on GLSL a result
+of a run-time length; one of a stated length is a `vecN` or a `float[n]`
+(`vec2 _fn_ir_u0_pt(float v0)`).
 
 A scalar parameter of no stated type, or of type `unknown` or `number`, takes
 the lane of its argument, not always `real` (CE-1476): a call whose argument
@@ -4481,28 +4483,28 @@ tuple, the discharges of `absent()`.
   (`IRType.head`), so two dictionaries of other keys are two record types and an
   `If` whose arms have two sets of keys declines ("arms of two types").
   `Field(d, "w")` (`d.w`) and `At(d, "w")` (`d["w"]`) give the field of that
-  name. `Keys` builds a list of the names and `Length` counts the fields.
-  `At` of an index that is not a constant key (`d[1]`), `First` and `Last`
-  of a dictionary decline, as does a key that the literal does not
-  have, and a dictionary with the key `__proto__` (an object literal of the
-  result would set the prototype). `MatchesType` of a dictionary is not decided
-  by its IR type (`valueTypeOf()` gives `undefined`). A parameter of no stated
-  type or `any` holds a dictionary as it holds another record, and so does a
-  parameter of a `dictionary` type (CE-1911), which takes the record of a
-  dictionary literal only (`held()`): another record declines there. A
-  `for k in keys(d)` of such a record is unrolled, a pass per key with `k` the
-  string constant of the key (`loop()` of `lower.ts`; CE-1920), unless the body
-  has a `Break` or a `Continue` or the loop is parallel; `d[k]` then reads the
-  field by its constant key, and a number read so, given to a parameter of type
-  `any`, keeps its lane (`held()`), so a test of its type is decided by the lane
-  as for a field itself. `Element` of a string in a `List` literal of strings is
-  the `Or` of `Equal`s (`search()` of `lower-lists.ts`). A parameter of a
-  `record` type declines ("not a scalar"). As the result of the code a
-  dictionary is an object of its keys, and at a function of the host it is the
-  engine's dictionary of its keys (`boxValue()` of `print-js.ts`). The values of
-  a dictionary are nodes of the program (`readers` of `lower.ts`, with the
-  dictionary as their reader), so a `List` or a `Tuple` literal that is a value
-  of a dictionary is listed (`Listed`) and a function of the host receives it
+  name. `Keys` builds a list of the names and `Length` counts the fields. `At`
+  of an index that is not a constant key (`d[1]`), `First` and `Last` of a
+  dictionary decline, as does a key that the literal does not have, and a
+  dictionary with the key `__proto__` (an object literal of the result would set
+  the prototype). `MatchesType` of a dictionary is not decided by its IR type
+  (`valueTypeOf()` gives `undefined`). A parameter of no stated type or `any`
+  holds a dictionary as it holds another record, and so does a parameter of a
+  `dictionary` type (CE-1911), which takes the record of a dictionary literal
+  only (`held()`): another record declines there. A `for k in keys(d)` of such a
+  record is unrolled, a pass per key with `k` the string constant of the key
+  (`loop()` of `lower.ts`; CE-1920), unless the body has a `Break` or a
+  `Continue` or the loop is parallel; `d[k]` then reads the field by its
+  constant key, and a number read so, given to a parameter of type `any`, keeps
+  its lane (`held()`), so a test of its type is decided by the lane as for a
+  field itself. `Element` of a string in a `List` literal of strings is the `Or`
+  of `Equal`s (`search()` of `lower-lists.ts`). A parameter of a `record` type
+  declines ("not a scalar"). As the result of the code a dictionary is an object
+  of its keys, and at a function of the host it is the engine's dictionary of
+  its keys (`boxValue()` of `print-js.ts`). The values of a dictionary are nodes
+  of the program (`readers` of `lower.ts`, with the dictionary as their reader),
+  so a `List` or a `Tuple` literal that is a value of a dictionary is listed
+  (`Listed`) and a function of the host receives it
   (`figureDraw({p -> (t, 1)})`). A value of a dictionary is not a place where a
   list of NaN stands for an absent list (`nanForAbsent()`). A value `Nothing` is
   a field of the lane `nothing` (`null`), as in a named tuple: the interpreter

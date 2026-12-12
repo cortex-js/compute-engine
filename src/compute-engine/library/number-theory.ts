@@ -2596,8 +2596,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     DirichletL: {
       description:
         'The Dirichlet L-function L(s, χ) = Σ χ(n)/nˢ (n ≥ 1) of the character χ_j modulo `k` (`DirichletCharacter(k, j, ·)`): `k^(−s) Σ_{r=1}^{k} χ(r) ζ(s, r/k)`. Entire for a non-principal character; the principal one is `ζ(s) Π_{p|k} (1 − p^(−s))`.',
-      signature:
-        '(k: integer, j: integer, s: broadcastable<number>) -> number',
+      signature: '(k: integer, j: integer, s: broadcastable<number>) -> number',
       parameters: {
         k: {
           description: 'The modulus of the character, at least 1.',

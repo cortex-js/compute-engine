@@ -1119,7 +1119,8 @@ function boxFunctionInternal(
           : ce.function('Multiply', [first, ce.I]);
 
       const checked = components.map((op) =>
-        op.isValid && evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'refute'
+        op.isValid &&
+        evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'refute'
           ? ce.typeError(COMPLEX_COMPONENT_TYPE, op.type, op)
           : op
       );

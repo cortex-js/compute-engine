@@ -242,7 +242,10 @@ function highlightCode(
         push(out, start, end, 'number');
         break;
       case 'SYMBOL':
-        push(out, start, end,
+        push(
+          out,
+          start,
+          end,
           i <= lastUnit ? 'atom' : symbolStyle(src, tokens, i, inModule)
         );
         break;

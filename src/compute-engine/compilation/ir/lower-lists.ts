@@ -1215,7 +1215,12 @@ export function listLowering(cx: Lowering) {
       }
     }
     const list = over(
-      e, held ? { length: s.length, at } : s, param, f.ops[0], filter, f
+      e,
+      held ? { length: s.length, at } : s,
+      param,
+      f.ops[0],
+      filter,
+      f
     );
     return read ? read.at(list) : list;
   };

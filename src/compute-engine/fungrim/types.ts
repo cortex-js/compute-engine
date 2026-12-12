@@ -59,10 +59,7 @@ export type GuardSpec =
 
 /** Corpus entry class of a compiled rule. */
 export type FungrimRuleClass =
-  | 'specific-value'
-  | 'identity'
-  | 'representation'
-  | 'inequality';
+  'specific-value' | 'identity' | 'representation' | 'inequality';
 
 /** Which engine rule store a compiled rule is routed to. */
 export type FungrimRuleTarget = 'simplify' | 'solve' | 'harmonization';

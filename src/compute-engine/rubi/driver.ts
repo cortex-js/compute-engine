@@ -909,7 +909,8 @@ export class RubiDriver {
     this.memo.set(key, result);
     if (result === null) {
       this.stats.failures++;
-      if (this.options.collectResidual && depth > 0) this.stats.residual = entry;
+      if (this.options.collectResidual && depth > 0)
+        this.stats.residual = entry;
     }
     return result;
   }
