@@ -515,7 +515,8 @@ describe('whole-set soak', () => {
     // `complex`-typed base is now finite and native canonicalization folds
     // the match side to `1` on its own. See the rule-count test above.
     // Five of the eight DirichletL/DirichletCharacter rules were identities.
-    expect(identityRules.length).toBe(1084);
+    // Recursive Or and Not guards add 51 simplification identities.
+    expect(identityRules.length).toBe(1135);
 
     const overBudget: [string, number][] = [];
     const unstable: string[] = [];
