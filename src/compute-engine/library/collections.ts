@@ -28143,14 +28143,17 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
   // A symbol whose tuple type comes from the value it holds now is not
   // wrapped: it can be assigned a list later, and the canonical form would
   // not follow. The evaluation, which builds the join again from the values
-  // of its operands, wraps a tuple value then. A compound operand is wrapped
-  // (a point expression `(1 - s) At(P, k) + s At(P, k + 1)`): unwrapped, the
-  // validation would refuse it, as it is not a collection.
+  // of its operands, wraps a tuple value then. The same holds for a compound
+  // operand that reads such a symbol when it holds a value
+  // (`readsValueTypedVariable`): `At(P, 1)` after `P := [(1, 2), (3, 4)]`.
+  // Any other compound operand is wrapped (a point expression
+  // `(1 - s) At(P, k) + s At(P, k + 1)` with `P` a parameter).
   if (
     op.isValid &&
     isTupleOrTupleUnionShapedType(op.type.type) &&
     !(isSymbol(op) && op.valueDefinition?.inferredType === true) &&
-    !mayBeListOfPointsJoinOperand(op)
+    !mayBeListOfPointsJoinOperand(op) &&
+    !readsValueTypedVariable(op)
   )
     return ce.function('List', [op]);
   // The same holds for an operand that may be an absent collection
@@ -28181,6 +28184,78 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 function mayBeListOfPointsJoinOperand(op: Expression): boolean {
   if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
   return hasUnsettledTupleCoordinate(op.type.type);
+}
+
+/**
+ * True when the `Join` operand `op` is computed (not a symbol and not a
+ * `Tuple` literal) and reads a variable whose type comes from the value it
+ * holds now: a symbol with an inferred type and a value, such as `P` after
+ * `P := [(1, 2), (3, 4)]` with `P` not declared. Then `At(P, 1)` is typed as
+ * a tuple, but after `P := [[1, 2], [3, 4]]` its value is a list, which
+ * `Join` splices. The canonical form does not follow a new assignment, so it
+ * does not wrap such an operand: the evaluation, which builds the join again
+ * from the values of its operands, keeps a tuple value as one element and
+ * splices a list.
+ *
+ * Only a variable whose type holds a tuple (`typeHoldsTuple`) is read: the
+ * tuple type of `s (1, 2)` after `s := 0.5` comes from the `Tuple` literal,
+ * which a new value of `s` does not change, so that operand keeps the wrap
+ * of its canonical form, and compiled code that reads it.
+ *
+ * The test reads the value that the definition shows when the join is boxed.
+ * A parameter of a function, or a local of a block, has no value then, so a
+ * point expression over a parameter (`(1 - s) At(P, k) + s At(P, k + 1)`) is
+ * not read here, and keeps the wrap of its canonical form.
+ */
+function readsValueTypedVariable(op: Expression): boolean {
+  if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
+  const reads = (x: Expression): boolean => {
+    const def = x.valueDefinition;
+    if (
+      def?.inferredType === true &&
+      def.value !== undefined &&
+      typeHoldsTuple(def.type.type)
+    )
+      return true;
+    return isFunction(x) && x.ops.some(reads);
+  };
+  return reads(op);
+}
+
+/**
+ * True when a value of the type `t` can hold a tuple: `t` is a tuple, or a
+ * union with such an arm, or a collection, a record or a dictionary whose
+ * elements or values can hold one, or a function whose result can hold one.
+ * The walk stops at a depth of 16, so a recursive alias (`R = list<R>`)
+ * answers `false`.
+ */
+function typeHoldsTuple(t: Type, depth = 0): boolean {
+  if (depth > 16) return false;
+  const r = resolveTypeAlias(t);
+  if (r === 'tuple') return true;
+  if (typeof r === 'string') return false;
+  const holds = (x: Type) => typeHoldsTuple(x, depth + 1);
+  switch (r.kind) {
+    case 'tuple':
+      return true;
+    case 'union':
+      return r.types.some(holds);
+    case 'list':
+    case 'set':
+    case 'array':
+    case 'collection':
+    case 'indexed_collection':
+    case 'broadcastable':
+      return holds(r.elements);
+    case 'record':
+      return Object.values(r.elements).some(holds);
+    case 'dictionary':
+      return holds(r.values);
+    case 'signature':
+      return holds(r.result);
+    default:
+      return false;
+  }
 }
 
 /**
@@ -28401,9 +28476,10 @@ function canonicalJoin(
   // boxing route admits it: `Join` and `ListJoin` propagate absence, and the
   // evaluation answers `Missing` (`wrapScalarJoinOperand`).
   // An operand typed as a tuple whose value may be a list of points
-  // (`mayBeListOfPointsJoinOperand`) is not wrapped, and the signature, which
-  // admits only collections, would refuse it: it is kept as it is, and the
-  // evaluation reads its value.
+  // (`mayBeListOfPointsJoinOperand`), or which reads a variable typed by its
+  // value (`readsValueTypedVariable`), is not wrapped, and the signature,
+  // which admits only collections, would refuse it: it is kept as it is, and
+  // the evaluation reads its value.
   const args = validateJoinOperands(ce, ops);
   // An invalid operand is kept in place: it is an error operand (a failed
   // validation, a failed computation), or a collection literal that keeps a
@@ -28487,8 +28563,9 @@ function canonicalJoin(
 
 /**
  * The operands `ops` of a `Join` or a `ListJoin`, validated against
- * `JOIN_SIGNATURE`, except each operand that `mayBeListOfPointsJoinOperand`
- * accepts and each operand typed `character | string`
+ * `JOIN_SIGNATURE`, except each operand typed as a tuple that
+ * `mayBeListOfPointsJoinOperand` or `readsValueTypedVariable` accepts, and
+ * each operand typed `character | string`
  * (`isTextJoinOperandType`): it keeps its position and is not validated.
  * The signature is a
  * sequence of one parameter type, so the validation of the other operands
@@ -28502,7 +28579,7 @@ function validateJoinOperands(
     (op) =>
       op.isValid &&
       ((isTupleOrTupleUnionShapedType(op.type.type) &&
-        mayBeListOfPointsJoinOperand(op)) ||
+        (mayBeListOfPointsJoinOperand(op) || readsValueTypedVariable(op))) ||
         isTextJoinOperandType(op.type.type))
   );
   const checked = ops.filter((_, i) => !kept[i]);

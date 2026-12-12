@@ -67,6 +67,12 @@
 
 ### Bug Fixes
 
+- **A `Join` follows a new value of a variable that has no declared type.**
+  After `P := [(1, 2), (3, 4)]`, the expression `Join(At(P, 1), [3])` kept
+  `At(P, 1)` as one element when `P` was later assigned
+  `[[1, 2], [3, 4]]`, and gave `[[1, 2], 3]`. It now gives `[1, 2, 3]`, as a
+  new `Join` does. A point value is still one element: `[(1, 2), 3]`.
+
 - **A `_` that skips a component of a destructuring works in a function with
   no parameters.** In Epsil, `function f() { let (a, _) = (1, 2); a }` made
   the call `f()` an error ("`_1` is already declared"), and
