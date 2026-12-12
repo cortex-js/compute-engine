@@ -379,6 +379,17 @@ describe('library signatures', () => {
     ]);
   });
 
+  test('Complex rejects a non-real component in Epsil (CE-2824)', () => {
+    for (const source of [
+      'complex(1 + 2i, 3)',
+      'complex(real: 1, imaginary: 2 + 3i)',
+      'complex(1 + 2i)',
+    ]) {
+      const result = executeEpsil(new ComputeEngine(), source);
+      expect(result.value.toString()).toContain('incompatible-type');
+    }
+  });
+
   test('a builtin that declares no parameter names says so', () => {
     // `Add` and `List` are variadic with unnamed parameters, so a named call
     // to either is an unknown NAME, not a shape the fast paths may swallow:

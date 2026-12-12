@@ -568,12 +568,12 @@ Clamp a value to the range [lo, hi] = min(max(x, lo), hi). Broadcasts over colle
 
 ### complex
 
-MathJSON `Complex` · `(real: number, imaginary: number) -> complex`
+MathJSON `Complex` · `(real: nan | real | signed_infinity, imaginary: nan | real | signed_infinity) -> number`
 
 - `real` — The real part. Sample: `3`.
 - `imaginary` — The imaginary part. Sample: `4`.
 
-Construct a complex number from real and imaginary parts. Converted directly to a BoxedNumber during boxing; this entry exists so `operatorInfo("Complex")` returns a signature.
+Construct a complex number from real-valued components. The positional shorthand Complex(y) uses 0 for the real part of a scalar and multiplies a collection by i.
 
 ```epsil
 [complex(3, 4), complex(1, -2)]

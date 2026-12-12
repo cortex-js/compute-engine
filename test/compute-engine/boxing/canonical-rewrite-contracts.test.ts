@@ -253,11 +253,7 @@ describe('FromContinuedFraction: non-integer terms decline instead of rounding',
   });
 });
 
-describe('Complex: the literal route keeps the number contract of each component', () => {
-  // `Complex` has no canonical handler: the boxing step folds two number
-  // literals into one complex literal and builds `re + im·i` otherwise.
-  // A component that is not a number must be an `incompatible-type` error
-  // on that second route, as it is for `Add`; it was the float `NaN`.
+describe('Complex checks its real-valued components (CE-2824)', () => {
   test('a string real part is an incompatible-type error (was: NaN)', () => {
     const expr = ce.box(['Complex', '"str"', 2]);
     expect(expr.isValid).toBe(false);
@@ -270,9 +266,69 @@ describe('Complex: the literal route keeps the number contract of each component
     expect(expr.isValid).toBe(false);
   });
 
-  test('a symbol component still builds the symbolic sum', () => {
-    expect(ce.box(['Complex', 'x', 2]).toString()).toBe('x + 2i');
-    expect(ce.box(['Complex', 'x', 2]).isValid).toBe(true);
+  test('an unresolved component remains symbolic until it has a value', async () => {
+    const engine = new ComputeEngine();
+    engine.declare('component', 'number');
+    const call = engine.box(['Complex', 'component', 2]);
+    expect(call.evaluate().json).toEqual(['Complex', 'component', 2]);
+    engine.assign('component', 3);
+    expect(call.evaluate().json).toEqual(['Complex', 3, 2]);
+    engine.assign('component', ['Complex', 1, 2]);
+    expect(call.evaluate().toString()).toContain('incompatible-type');
+    expect(call.N().toString()).toContain('incompatible-type');
+    expect((await call.evaluateAsync()).toString()).toContain(
+      'incompatible-type'
+    );
+  });
+
+  test('evaluating or simplifying a symbolic constructor retains validation', () => {
+    const engine = new ComputeEngine();
+    const call = engine.box(['Complex', 'component', 2]);
+    const evaluated = call.evaluate();
+    const doubled = engine.function('Add', [call, call]).simplify();
+    expect(evaluated.operator).toBe('Complex');
+    engine.assign('component', 3);
+    expect(doubled.evaluate().json).toEqual(['Complex', 6, 4]);
+    engine.assign('component', ['Complex', 1, 2]);
+    expect(evaluated.evaluate().toString()).toContain('incompatible-type');
+  });
+
+  test('a non-real number literal is rejected in either slot and in the shorthand', () => {
+    const engine = new ComputeEngine();
+    const part = engine.box(['Complex', 1, 2]);
+    for (const components of [[part, engine.One], [engine.One, part], [part]]) {
+      const json = ['Complex', ...components.map((op) => op.json)];
+      for (const call of [
+        engine.box(json),
+        engine.function('Complex', components),
+        engine.box(json, { canonical: ['Number'] }).canonical,
+      ]) {
+        expect(call.isValid).toBe(false);
+        expect(call.evaluate().toString()).toContain('incompatible-type');
+      }
+    }
+  });
+
+  test('signed infinity and NaN keep their constructor behavior', () => {
+    expect(
+      ce
+        .box(['Complex', 'PositiveInfinity', 1])
+        .evaluate()
+        .isSame(ce.PositiveInfinity)
+    ).toBe(true);
+    expect(
+      ce
+        .box(['Complex', 1, 'PositiveInfinity'])
+        .evaluate()
+        .isSame(ce.ComplexInfinity)
+    ).toBe(true);
+    expect(ce.box(['Complex', 1, 'NaN']).isNaN).toBe(true);
+  });
+
+  test('a declared extended-real component can still become arithmetic', () => {
+    const engine = new ComputeEngine();
+    engine.declare('component', 'real | signed_infinity');
+    expect(engine.box(['Complex', 'component', 2]).operator).toBe('Add');
   });
 
   test('two number literals still fold to one complex literal', () => {

@@ -466,7 +466,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `ceil` | `Ceil` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number up to the next largest integer, or with a step to the least multiple of the step that is at least the number. |
 | `chop` | `Chop` | `(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number` | Replace tiny numeric values with zero. |
 | `clamp` | `Clamp` | `(x: broadcastable<real \| signed_infinity>, lower: broadcastable<real \| signed_infinity>, upper: broadcastable<real \| signed_infinity>) -> real \| signed_infinity` | Clamp a value to the range [lo, hi] = min(max(x, lo), hi). |
-| `complex` | `Complex` | `(real: number, imaginary: number) -> complex` | Construct a complex number from real and imaginary parts. |
+| `complex` | `Complex` | `(real: nan \| real \| signed_infinity, imaginary: nan \| real \| signed_infinity) -> number` | Construct a complex number from real-valued components. |
 | `complexInfinity` | `ComplexInfinity` | constant `number` = `~oo` | Complex infinity, a single unsigned infinity in the complex plane. |
 | `complexRoots` | `ComplexRoots` | `(broadcastable<complex>, broadcastable<integer>) -> list<number>` | All n-th complex roots of a number. |
 | `conjugate` | `Conjugate` | `(broadcastable<T>) -> T where T: number` | Complex conjugate of a number, or the pointwise conjugate of a function. |

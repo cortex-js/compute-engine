@@ -1903,11 +1903,11 @@ describe('EPSIL COMPLETION: NAMED ARGUMENTS', () => {
     expect(codes('complex(real: 1, imaginary: 2)')).toEqual([]);
     expect(codes('complex(1, imaginary: 2)')).toEqual([]);
     expect(names('complex(▮')).toEqual([
-      ['real', 'real: ', 'number'],
-      ['imaginary', 'imaginary: ', 'number'],
+      ['real', 'real: ', 'nan | real | signed_infinity'],
+      ['imaginary', 'imaginary: ', 'nan | real | signed_infinity'],
     ]);
     expect(names('complex(1, ▮')).toEqual([
-      ['imaginary', 'imaginary: ', 'number'],
+      ['imaginary', 'imaginary: ', 'nan | real | signed_infinity'],
     ]);
   });
 

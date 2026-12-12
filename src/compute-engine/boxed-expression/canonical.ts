@@ -9,9 +9,8 @@ import { canonicalInvisibleOperator } from './invisible-operator.js';
 
 import { flatten } from './flatten.js';
 import {
-  exactComplexLiteral,
-  exactComplexParts,
-  imaginaryNumber,
+  COMPLEX_COMPONENT_TYPE,
+  foldComplexComponents,
 } from './canonical-utils.js';
 import { canonicalAdd } from './arithmetic-add.js';
 import { canonicalMultiply, canonicalDivide } from './arithmetic-mul-div.js';
@@ -217,8 +216,8 @@ function invisibleOperatorForm(
  * This involes casting as numbers various (non-BoxedNumber) expression
  * structures, such as:
  *
- * - Expressions with a `Complex` operator are converted to a (complex)
- *   number or a `Add`/`Multiply` expression.
+ * - Literal `Complex` components are folded into a single number when
+ *   possible.
  *
  * - Expressions with a `Rational` operator are converted to a rational
  *    number if possible, and to a `Divide` otherwise.
@@ -303,41 +302,14 @@ function numberForm(
   //
   // Complex
   //
-  if (name === 'Complex') {
-    if (ops.length === 1) {
-      // If single argument, assume it's imaginary, i.e.
-      // `["Complex", 2]` -> `2i`
-      const op1 = ops[0];
-      if (isNumber(op1)) return imaginaryNumber(ce, op1);
-
-      return ce._fn('Multiply', [op1, ce.I], { canonical: false });
-    }
-    if (ops.length === 2) {
-      // Two exact components give the exact literal, as boxing does.
-      const parts = exactComplexParts(ops[0], ops[1]);
-      const exact = parts === null ? null : exactComplexLiteral(ce, parts);
-      if (exact !== null) return exact;
-      const re = ops[0].re;
-      const imDouble = ops[1].re;
-      if (imDouble !== null && re !== null && !isNaN(imDouble) && !isNaN(re)) {
-        // Read both parts from their big decimals when they have one: the
-        // double is `0` for `10^{-800}` and `Infinity` for `10^{800}`.
-        const im = ops[1].bignumRe ?? imDouble;
-        const bignumRe = ops[0].bignumRe;
-        const imIsZero = typeof im === 'number' ? im === 0 : im.isZero();
-        const reIsZero = bignumRe?.isZero() ?? re === 0;
-        if (imIsZero && reIsZero) return ce.Zero;
-        if (!imIsZero)
-          return ce.number(ce._numericValue({ re: bignumRe ?? re, im }));
-        return ops[0];
-      }
-      return ce._fn(
-        'Add',
-        [ops[0], ce._fn('Multiply', [ops[1], ce.I], { canonical: false })],
-        { canonical: false }
-      );
-    }
-    throw new Error('Expected one or two arguments with `Complex` expression');
+  if (
+    name === 'Complex' &&
+    (ops.length === 1 || ops.length === 2) &&
+    ops.every((op) => evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'admit')
+  ) {
+    const [real, imaginary] = ops.length === 1 ? [ce.Zero, ops[0]] : ops;
+    const literal = foldComplexComponents(ce, real, imaginary);
+    if (literal !== undefined) return literal;
   }
 
   //

@@ -21,7 +21,11 @@ import {
 import { isScalarBinderDefinition } from './binding-sites.js';
 import type { Type } from '../../common/type/types.js';
 import { isSubtype } from '../../common/type/subtype.js';
+import { parseType } from '../../common/type/parse.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+
+export const COMPLEX_COMPONENT_SIGNATURE = 'real | signed_infinity | nan';
+export const COMPLEX_COMPONENT_TYPE = parseType(COMPLEX_COMPONENT_SIGNATURE);
 
 /**
  * Ensure all expressions in the array are in canonical form
@@ -62,7 +66,7 @@ export function exactRealComponent(
 
 /** The two exact real components of `re + im·i`, when both operands are exact
  * real literals and the imaginary part is not zero; `null` otherwise. */
-export function exactComplexParts(
+function exactComplexParts(
   reOp: Expression,
   imOp: Expression
 ): {
@@ -85,7 +89,7 @@ export function exactComplexParts(
  * `ExactNumericValue.toJSON()` lossless: `['Complex', ['Rational', 1, 2], 3]`
  * re-boxes to the exact `1/2 + 3i`, not a machine float.
  */
-export function exactComplexLiteral(
+function exactComplexLiteral(
   ce: ComputeEngine,
   parts: NonNullable<ReturnType<typeof exactComplexParts>>,
   options?: Parameters<ComputeEngine['number']>[1]
@@ -100,6 +104,31 @@ export function exactComplexLiteral(
       imRational: im.rational,
       imRadical: im.radical,
     }),
+    options
+  );
+}
+
+/** Fold validated numeric components while retaining their precision. */
+export function foldComplexComponents(
+  ce: ComputeEngine,
+  real: Expression,
+  imaginary: Expression,
+  options?: Parameters<ComputeEngine['number']>[1]
+): Expression | undefined {
+  if (!isNumber(real) || !isNumber(imaginary)) return undefined;
+  if (real.isNaN || imaginary.isNaN) return ce.NaN;
+
+  const exact = exactComplexParts(real, imaginary);
+  // Some pairs of exact radicals need an arithmetic expression.
+  if (exact !== null)
+    return exactComplexLiteral(ce, exact, options) ?? undefined;
+
+  // A decimal component can underflow or overflow in a double.
+  const im = imaginary.bignumRe ?? imaginary.re;
+  if (typeof im === 'number' ? im === 0 : im.isZero())
+    return (real.bignumRe?.isZero() ?? real.re === 0) ? ce.Zero : real;
+  return ce.number(
+    ce._numericValue({ re: real.bignumRe ?? real.re, im }),
     options
   );
 }

@@ -559,7 +559,12 @@ import {
   readsRecordedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
-import { canonical } from '../boxed-expression/canonical-utils.js';
+import {
+  canonical,
+  COMPLEX_COMPONENT_SIGNATURE,
+  COMPLEX_COMPONENT_TYPE,
+  foldComplexComponents,
+} from '../boxed-expression/canonical-utils.js';
 import { expand } from '../boxed-expression/expand.js';
 import {
   typeCouldBeNumericTuple,
@@ -9371,15 +9376,36 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
     Complex: {
       description:
-        'Construct a complex number from real and imaginary parts. Converted directly to a BoxedNumber during boxing; this entry exists so `operatorInfo("Complex")` returns a signature.',
+        'Construct a complex number from real-valued components. The positional shorthand Complex(y) uses 0 for the real part of a scalar and multiplies a collection by i.',
       wikidata: 'Q11567',
       complexity: 500,
-      signature: '(real: number, imaginary: number) -> complex',
+      signature: `(real: ${COMPLEX_COMPONENT_SIGNATURE}, imaginary: ${COMPLEX_COMPONENT_SIGNATURE}) -> number`,
       parameters: {
         real: { description: 'The real part.', sample: '3' },
         imaginary: { description: 'The imaginary part.', sample: '4' },
       },
       examples: ['[Complex(3, 4), Complex(1, -2)]'],
+      evaluate: ([real, imaginary], { engine: ce, expression }) => {
+        if (real === undefined || imaginary === undefined) return undefined;
+        for (const component of [real, imaginary]) {
+          if (evidenceAdmissionOf(component, COMPLEX_COMPONENT_TYPE) === 'refute')
+            return ce.typeError(
+              COMPLEX_COMPONENT_TYPE,
+              component.type,
+              component
+            );
+        }
+        if (!isNumber(real) || !isNumber(imaginary))
+          return isFunction(expression) &&
+            expression.op1 === real &&
+            expression.op2 === imaginary
+            ? expression
+            : ce._fn('Complex', [real, imaginary]);
+        return (
+          foldComplexComponents(ce, real, imaginary) ??
+          ce.function('Add', [real, ce.function('Multiply', [imaginary, ce.I])])
+        );
+      },
     },
 
     Divide: {

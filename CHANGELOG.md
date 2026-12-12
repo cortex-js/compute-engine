@@ -2,6 +2,10 @@
 
 ### Breaking Changes
 
+- **`Complex` requires real-valued components.**
+  `Complex(Complex(1, 2), 3)` previously could give `1 + 3i` and now
+  gives an `incompatible-type` error (CE-2824). Use `a + i*b` to combine
+  genuinely complex operands.
 - **`Chop` now takes a single nonnegative real tolerance.**
   `Chop(0.008, [0.01, 0.001])` previously gave `[0, 0.008]` and now
   gives an `incompatible-type` error. Use one tolerance for a whole input

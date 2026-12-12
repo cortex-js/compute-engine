@@ -923,19 +923,18 @@ describe('CANONICAL FORMS', () => {
         expect(canonNumber(expr).isSame(ce.PositiveInfinity)).toBe(true);
       });
 
-      test(`Convert to 'Add', when imaginary arg. is non-numeric`, () => {
+      test('Keep unresolved components for validation at evaluation', () => {
         expr = ['Complex', 4, 'x'];
         expect(checkNumber(expr)).toMatchInlineSnapshot(`
           box        = ["Complex", 4, "x"]
-          canonForms = ["Add", 4, ["Multiply", "x", ["Complex", 0, 1]]]
-          canonical  = ["Add", ["Multiply", ["Complex", 0, 1], "x"], 4]
+          canonForms = ["Complex", 4, "x"]
         `);
 
         expr = ['Complex', 1, ['Multiply', 'n', 4]];
         expect(checkNumber(expr)).toMatchInlineSnapshot(`
           box        = ["Complex", 1, ["Multiply", "n", 4]]
-          canonForms = ["Add", 1, ["Multiply", ["Multiply", "n", 4], ["Complex", 0, 1]]]
-          canonical  = ["Add", ["Multiply", ["Complex", 0, 4], "n"], 1]
+          canonForms = ["Complex", 1, ["Multiply", "n", 4]]
+          canonical  = ["Complex", 1, ["Multiply", 4, "n"]]
         `);
       });
     });

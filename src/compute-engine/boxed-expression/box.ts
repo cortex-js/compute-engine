@@ -164,9 +164,8 @@ import {
 } from '../function-utils.js';
 import {
   canonical,
-  imaginaryNumber,
-  exactComplexParts,
-  exactComplexLiteral,
+  COMPLEX_COMPONENT_TYPE,
+  foldComplexComponents,
   narrowFreeSymbolCells,
 } from './canonical-utils.js';
 import {
@@ -1097,94 +1096,55 @@ function boxFunctionInternal(
         if (normalized.kind === 'ok') ops = normalized.ops;
       }
     }
-    if (name === 'Complex' && !hasNamedArguments(ops)) {
-      if (ops.length === 1) {
-        // If single argument, assume it's imaginary
-        const imOp =
-          ops[0] instanceof _BoxedExpression
-            ? ops[0]
-            : box(ce, ops[0], options);
-        if (isNumber(imOp)) return imaginaryNumber(ce, imOp, options);
-        // An operand that is not pure keeps its calls in a canonical
-        // `Multiply`, which threads over a collection at evaluation. The
-        // `.mul()` method threads now: over `Repeat(Tick(), 3)` it calls the
-        // impure `Tick` when the expression is boxed, and each evaluation
-        // gives the same numbers.
-        if (!imOp.isPure) return ce.function('Multiply', [imOp, ce.I]);
-        return imOp.mul(ce.I);
-      }
-      if (ops.length === 2) {
-        // Box the real operand so a high-precision bignum literal (e.g. a
-        // 50-digit √2) is not truncated to a machine float. When the operand
-        // arrives as raw MathJSON (`{ num: '1.414…' }`), reading `machineValue`
-        // alone would silently discard the extra digits on re-boxing
-        // (`ce.expr(z.json)`).
-        const reOp =
-          ops[0] instanceof _BoxedExpression
-            ? ops[0]
-            : box(ce, ops[0], options);
-        const imOp =
-          ops[1] instanceof _BoxedExpression
-            ? ops[1]
-            : box(ce, ops[1], options);
+    if (
+      name === 'Complex' &&
+      (ops.length === 1 || ops.length === 2) &&
+      !hasNamedArguments(ops)
+    ) {
+      const components = ops.map((op) =>
+        op instanceof _BoxedExpression ? op.canonical : box(ce, op, options)
+      );
+      const first = components[0];
+      // The unary collection shorthand multiplies by i. Keep an impure
+      // collection in a call so its elements are read at evaluation.
+      if (
+        components.length === 1 &&
+        (first.isCollection || first.type.matches('tuple'))
+      )
+        return first.isPure
+          ? first.mul(ce.I)
+          : ce.function('Multiply', [first, ce.I]);
 
-        // Exact components (integers, rationals, radicals) reconstruct an
-        // EXACT complex value when the pair is representable
-        // (`exactComplexLiteral`, `canonical-utils.ts`).
-        const parts = exactComplexParts(reOp, imOp);
-        if (parts !== null) {
-          const exact = exactComplexLiteral(ce, parts, options);
-          if (exact !== null) return exact;
-          // Two exact components that one exact literal cannot hold
-          // (two different radicals, as in `√2 + √3·i`): the symbolic
-          // sum `re + im·i`, which keeps both parts exact. The float
-          // below would lose the exactness.
-          return ce.function('Add', [
-            reOp,
-            ce.function('Multiply', [imOp, ce.I]),
-          ]);
-        }
+      const checked = components.map((op) =>
+        op.isValid && evidenceAdmissionOf(op, COMPLEX_COMPONENT_TYPE) === 'refute'
+          ? ce.typeError(COMPLEX_COMPONENT_TYPE, op.type, op)
+          : op
+      );
+      if (checked.some((op) => !op.isValid))
+        return new BoxedFunction(ce, 'Complex', checked, {
+          canonical: true,
+          metadata: options.metadata,
+          scope: options.scope,
+        });
 
-        const re = reOp.re;
-        const imDouble = imOp.re;
-        if (
-          imDouble !== null &&
-          re !== null &&
-          !isNaN(imDouble) &&
-          !isNaN(re)
-        ) {
-          // Read the imaginary part from its big decimal when it has one: the
-          // double is `0` for `10^{-800}` and `Infinity` for `10^{800}`.
-          const im = imOp.bignumRe ?? imDouble;
-          const imIsZero = typeof im === 'number' ? im === 0 : im.isZero();
-          const reIsZero = reOp.bignumRe?.isZero() ?? re === 0;
-          if (imIsZero && reIsZero) return ce.Zero;
-          if (!imIsZero) {
-            const bignumRe = reOp.bignumRe;
-            return ce.number(
-              ce._numericValue(
-                bignumRe !== undefined ? { re: bignumRe, im } : { re, im }
-              ),
-              options
-            );
-          }
-          return box(ce, ops[0], options);
-        }
-        // A component that is not a number literal (a symbol, a string, a
-        // boolean, a list): the sum `re + im·i` through the `Add` operator,
-        // which checks the `number` contract of each operand. The `.add()`
-        // method does not check it: `Complex("str", 2)` was the float `NaN`
-        // where the symbol route gives an `incompatible-type` error. This
-        // branch runs only under the full canonical form (`canonicalNumber`
-        // above), so the canonical `Add` is the form the caller asked for.
+      const [real, imaginary] =
+        checked.length === 1 ? [ce.Zero, checked[0]] : checked;
+      const literal = foldComplexComponents(ce, real, imaginary, options);
+      if (literal !== undefined) return literal;
+
+      // A symbolic operand may evaluate to a non-real value. Retain the
+      // constructor so its component check can run after evaluation.
+      if (
+        (isNumber(real) && isNumber(imaginary)) ||
+        (real.type.matches(COMPLEX_COMPONENT_TYPE) &&
+          imaginary.type.matches(COMPLEX_COMPONENT_TYPE))
+      )
         return ce.function('Add', [
-          reOp,
-          ce.function('Multiply', [imOp, ce.I]),
+          real,
+          ce.function('Multiply', [imaginary, ce.I]),
         ]);
-      }
-      // Another number of operands: the generic route below reports the
-      // missing or unexpected operands against the signature, as for the
-      // other operators.
+
+      ops = [real, imaginary];
     }
 
     //

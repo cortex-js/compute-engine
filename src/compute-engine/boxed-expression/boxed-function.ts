@@ -3469,7 +3469,18 @@ export class BoxedFunction
     if (shadowsLibraryOperator(this)) return [ce._numericValue(1), this];
 
     if (this.operator === 'Complex') {
-      return [ce._numericValue({ re: this.op1.re, im: this.op2.re }), ce.One];
+      const [real, imaginary] = this.ops;
+      if (
+        real !== undefined &&
+        imaginary !== undefined &&
+        isNumber(real) &&
+        isNumber(imaginary) &&
+        !real.isComplex &&
+        !imaginary.isComplex
+      )
+        return [ce._numericValue({ re: real.re, im: imaginary.re }), ce.One];
+      // A symbolic constructor still has to validate its components.
+      return [ce._numericValue(1), this];
     }
 
     // The node that this function builds again (`Sqrt(u)` from `Sqrt(4u)`)

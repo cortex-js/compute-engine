@@ -66,9 +66,10 @@ describe('ce.operatorInfo()', () => {
 
   test('canEvaluate reports false for heads that reduce only via canonicalization', () => {
     // Documented caveat: these compute through a `canonical` rewrite to a
-    // different operator (Exp/Square -> Power, Greater -> Less, Complex),
+    // different operator (Exp/Square -> Power, Greater -> Less),
     // so they carry no evaluate/collection handler of their own.
-    for (const head of ['Exp', 'Square', 'Greater', 'Complex'])
+    for (const head of ['Exp', 'Square', 'Greater'])
       expect(ce.operatorInfo(head)?.canEvaluate).toBe(false);
+    expect(ce.operatorInfo('Complex')?.canEvaluate).toBe(true);
   });
 });

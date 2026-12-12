@@ -1819,13 +1819,13 @@
       "name": "Complex",
       "category": "Arithmetic",
       "arity": "2",
-      "signature": "(real: number, imaginary: number) -> complex",
+      "signature": "(real: real | signed_infinity | nan, imaginary: real | signed_infinity | nan) -> number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Construct a complex number from real and imaginary parts. Converted directly to a BoxedNumber during boxing; this entry exists so `operatorInfo(\"Complex\")` returns a signature.",
+      "description": "Construct a complex number from real-valued components. The positional shorthand Complex(y) uses 0 for the real part of a scalar and multiplies a collection by i.",
       "wikidata": "Q11567",
       "examples": [
         "[Complex(3, 4), Complex(1, -2)]"
