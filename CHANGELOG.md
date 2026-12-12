@@ -77,6 +77,13 @@
   function `(t) => sc(t / 100 + 1)` fell back to the interpreter, and now
   compiles to JavaScript, as `(t: real) => sc(t / 100 + 1)` did. So does
   `(t) => sc((t / 100 + 1, 2))`.
+- **A function with a parameter of a union type that includes a collection
+  now compiles when a list that it makes goes to a function of the host.**
+  In Epsil, with `function rr(w: real, radius: real | dictionary = 0)` whose
+  body makes a figure from the list `[0, 0, w, 1, 0]`, the function
+  `(t: real) => draw(rr(t / 100 + 1))` fell back to the interpreter, and now
+  compiles to JavaScript, as it did with `radius: real` (CE-2734). The same
+  applies to `radius: real | tuple<real, real>`.
 - **An integral with an infinite bound of a piecewise function now
   evaluates.** The integrand is split at the conditions of its `If`,
   `Which`, `Min` or `Max`, as for finite bounds, and the cells that reach

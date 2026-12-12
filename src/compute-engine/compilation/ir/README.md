@@ -4622,9 +4622,12 @@ tuple, the discharges of `absent()`.
   canonical structure, or a name that the literal does not bind with another
   definition (the copy is boxed in the scope that holds the function, found from
   the scope of the walk), or a literal of more than `MAX_FOLD_EXPANDED_NODES`
-  nodes as a tree, which is not written out. A union of scalar types
-  (`fill: string | nothing`; CE-1949) is not boxed again: its static type proves
-  the payload of a declared record type that its body copies it to.
+  nodes as a tree, which is not written out. The nodes of the copy are nodes of
+  the program, as those of the body as written are (`reachBody()`; CE-2734): a
+  `List` literal of the copy is held as written (`Listed`), so the host receives
+  the interpreter's `List` for a list that the body makes. A union of scalar
+  types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
+  proves the payload of a declared record type that its body copies it to.
   `MatchesType` of such a parameter whose static type does not decide (`any`,
   `unknown`, a union) is decided by its IR type (`engineTypeOf()` of
   `lower-match.ts`): a scalar of the lane `string`, `color`, `boolean`,

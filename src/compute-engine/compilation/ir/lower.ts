@@ -10477,6 +10477,7 @@ function lowerOnce(
     region,
     list,
     isLibrary,
+    reachBody,
     canReuseValue: (e) => e.isPure && facts(e).writes.size === 0,
     free,
     stateOf,

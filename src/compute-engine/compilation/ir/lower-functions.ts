@@ -2059,6 +2059,10 @@ export function functionLowering(
       return p;
     });
     const literal = asAny(e, key, written, sig, params) ?? written;
+    // The walk reached the nodes of the body as written; those of the copy
+    // are nodes of the program too (CE-2734): a `List` literal of the copy
+    // is held as written, as the literal of the same place in the body.
+    if (literal !== written) cx.reachBody(literal.ops[0]);
     // A parameter of no stated type that binds a list or a point whole
     // (P1): the engine inferred the result with that parameter read as a
     // scalar, so the body decides the result, as with no stated result.

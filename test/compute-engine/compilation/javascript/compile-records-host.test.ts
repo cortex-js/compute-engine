@@ -82,6 +82,12 @@ const PRELUDE = `
   function draw(...args) -> nothing {
     figureDraw(listFrom(args))
   }
+  function rect(w: real, radius: real | dictionary = 0) {
+    figureOf("rect", [0, 0, N(w, 15), 1, 0])
+  }
+  function rectAt(w: real, radius: real | tuple<real, real> = 0) {
+    figureOf("rect", [0, 0, N(w, 15), 1, 0])
+  }
   const pair = (1, "a")
   function same(x) { x }
   function count(...args) { length(args) }
@@ -241,6 +247,12 @@ const WITNESSES = [
   // passes the `List` of its elements, as the code does (CE-1807).
   '(t: real) => figureDraw(reverse([1, t]))',
   '(t: real) => figureDraw([1, t] + 1)',
+  // A `List` literal in the body of a function with a parameter of a
+  // stated union type, whose body is lowered as boxed again with that
+  // parameter of type `any` (CE-2734).
+  '(t: real) => draw(rect(t / 100 + 1))',
+  '(t: real) => draw(rect(t, {r -> 1}))',
+  '(t: real) => draw(rectAt(t, (1, 2)))',
 ];
 
 describe('a function with a rest parameter that calls the host', () => {

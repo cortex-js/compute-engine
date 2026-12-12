@@ -728,6 +728,11 @@ export type Lowering = {
    *  function, not a shadowed name, no host's `compile` handler that
    *  answers for it: one that defers keeps the library's). */
   isLibrary(e: Fn): boolean;
+  /** Adds the nodes of `body`, the body of a function that is lowered, to
+   *  the nodes of the program, with the call or the dictionary that reads
+   *  each one (`reachBody()` of `lower.ts`): a `List` literal of the body
+   *  is then held as written (`Listed`). */
+  reachBody(body: Expression): void;
   /** A repeated expression whose value may be computed once and copied. */
   canReuseValue(e: Expression): boolean;
   /** The input `name` of the engine type `t`, which a function that the
