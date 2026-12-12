@@ -45,6 +45,9 @@
   type `tuple<number, number>` (CE-2804).
 - **`NotApproxEqual` declares its Boolean result and requires at least one
   argument** (CE-2838).
+- **`OPERATORS.json` now reports the correct arity for 20 operators.**
+  For example, `Take` and `Chunk` each take two arguments, and `Rational`
+  accepts one or two. Previously, the catalog listed all three as unary.
 
 - **A correct type on a local variable no longer stops a function from
   compiling.** A local declared with a type that its value satisfies and
