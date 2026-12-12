@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Convert to a preferred metric unit.** Omit the target in Epsil
+  `unitConvert` or MathJSON `UnitConvert`. For example, `unitConvert(5 mi)`
+  gives `8.04672 km` and `unitConvert(60 mph)` gives `96.56064 km/h`.
+
 - **Integrate squares and products of the exponential integral.** The
   optional Rubi library handles squares of `ExpIntegralEi(a + b x)`,
   products with exponentials and selected powers of x, and logarithmic

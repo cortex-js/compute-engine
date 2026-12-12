@@ -919,7 +919,7 @@ The [Units reference](/epsil/reference/units/) has the full description and the 
 | `quantity` | `Quantity` | `(magnitude: value, unit: value) -> quantity` | A value paired with a physical unit |
 | `quantityMagnitude` | `QuantityMagnitude` | `(value) -> value` | Extract the numeric value from a quantity |
 | `quantityUnit` | `QuantityUnit` | `(value) -> value` | Extract the unit from a quantity |
-| `unitConvert` | `UnitConvert` | `(quantity: value, unit: value) -> value` | Convert a quantity to a different compatible unit |
+| `unitConvert` | `UnitConvert` | `(quantity: value, unit: value?) -> value` | Convert a quantity to a specified unit or its preferred metric unit |
 | `unitDimension` | `UnitDimension` | `(value) -> value` | Return the dimension vector of a unit |
 | `unitSimplify` | `UnitSimplify` | `(value) -> value` | Simplify a quantity unit to a named derived unit if possible |
 

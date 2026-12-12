@@ -10597,15 +10597,16 @@
     {
       "name": "UnitConvert",
       "category": "Units",
-      "arity": "2",
-      "signature": "(quantity: value, unit: value) -> value",
+      "arity": "optional",
+      "signature": "(quantity: value, unit: value?) -> value",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Convert a quantity to a different compatible unit",
+      "description": "Convert a quantity to a specified unit or its preferred metric unit",
       "examples": [
+        "UnitConvert(Quantity(5, mi))",
         "UnitConvert(Quantity(5, km), m)",
         "UnitConvert(Quantity(1, h), \"min\")"
       ]

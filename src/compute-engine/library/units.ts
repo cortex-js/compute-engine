@@ -623,6 +623,50 @@ export function affineMagnitude(
   return r;
 }
 
+// Choose by source spelling, never by magnitude or dimension alone. For
+// example, an inch goes to centimetres and a mile to kilometres even when
+// the magnitude is symbolic. An hour in mi/h stays an hour.
+const METRIC_TARGETS = new Map<string, string>([
+  ['in', 'cm'], ['ft', 'm'], ['yd', 'm'], ['mi', 'km'], ['nmi', 'km'],
+  ['oz', 'g'], ['lb', 'kg'],
+  ['gal', 'L'], ['galImp', 'L'], ['qt', 'L'], ['pt', 'mL'],
+  ['cup', 'mL'], ['flOzUS', 'mL'], ['tbsp', 'mL'], ['tsp', 'mL'],
+  ['acre', 'ha'], ['lbf', 'N'], ['kgf', 'N'], ['psi', 'kPa'],
+  ['atm', 'kPa'], ['mmHg', 'kPa'], ['hp', 'kW'],
+  ['cal', 'J'], ['kcal', 'kJ'], ['degF', 'degC'],
+]);
+
+/** Return the original unit when no factor needs conversion, or null
+ * when the caller must choose a target. */
+function preferredMetricUnit(
+  ce: ComputeEngine,
+  unit: Expression
+): Expression | null {
+  const factors = unitFactors(ce, unit);
+  if (!factors || !decodedUnit(unit).dimension) return null;
+  let changed = false;
+  for (const [name, factor] of factors) {
+    if (name === 'USD' || name === 'cent') return null;
+    // An offset belongs to a temperature, not to a temperature interval.
+    if (name === 'degF' && !isSymbol(unit)) return null;
+    if (name === 'kn') {
+      if (!isSymbol(unit)) return null;
+      return canonicalUnit(ce, unitOperand(ce, ce.string('km/h')));
+    }
+    const target = METRIC_TARGETS.get(name);
+    if (!target) continue;
+    factor.symbol = ce.symbol(target, { autoDeclare: false });
+    changed = true;
+  }
+  if (!changed) return unit;
+  // Several factors may now share a name. Combine them as in canonicalUnit,
+  // but request a target if they cancel completely (ft/yd → m/m).
+  const mapped = unitFromFactors(ce, factors.values());
+  if (!mapped || isSymbol(mapped)) return mapped;
+  const combined = unitFactors(ce, mapped);
+  return combined ? unitFromFactors(ce, combined.values()) : null;
+}
+
 /**
  * The conversion of the evaluated `quantity` to the unit `targetUnitExpr`,
  * shared by the synchronous and the asynchronous `UnitConvert` handlers.
@@ -630,11 +674,19 @@ export function affineMagnitude(
 function convertQuantity(
   ce: ComputeEngine,
   quantity: Expression | undefined,
-  targetUnitExpr: Expression,
+  targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
+
+  if (targetUnitExpr === undefined) {
+    const target = preferredMetricUnit(ce, quantity.op2);
+    if (target === null) return ce.error('missing', 'unit');
+    if (target === quantity.op2)
+      return numericApproximation ? quantity.N() : quantity;
+    targetUnitExpr = target;
+  }
 
   // A Measurement magnitude scales (nominal and error) by the conversion
   // factor; unit conversion is affine, so the linear factor is
@@ -789,14 +841,16 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
   },
 
   UnitConvert: {
-    description: 'Convert a quantity to a different compatible unit',
+    description:
+      'Convert a quantity to a specified unit or its preferred metric unit',
     examples: [
+      'UnitConvert(Quantity(5, mi))',
       'UnitConvert(Quantity(5, km), m)',
       'UnitConvert(Quantity(1, h), "min")',
     ],
     complexity: 1200,
     lazy: true,
-    signature: '(quantity: value, unit: value) -> value',
+    signature: '(quantity: value, unit: value?) -> value',
     parameters: {
       quantity: {
         description: 'The quantity to convert.',
@@ -804,11 +858,12 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       },
       unit: {
         description:
-          'The target unit, a unit name or a string such as `"km/h"`; a unit of another dimension is an error.',
+          'A compatible target unit such as `m` or `"km/h"`. Omit it to use the preferred metric unit for the source, for example `km` for `mi`.',
         sample: '"m"',
       },
     },
     canonical: (args, { engine: ce }) => {
+      if (args.length === 1) return ce._fn('UnitConvert', [args[0].canonical]);
       if (args.length !== 2) return ce.error('incompatible-type');
       // Canonicalize the quantity (first arg) but leave the target unit as-is.
       // The target unit is boxed resolve-only, as the unit of a `Quantity`:

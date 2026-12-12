@@ -300,6 +300,57 @@ describe('compound unit cancellation', () => {
   });
 });
 
+describe('UnitConvert with the target omitted', () => {
+  const ce = new ComputeEngine();
+
+  test.each([
+    ['in', 'cm'], ['ft', 'm'], ['yd', 'm'], ['mi', 'km'], ['nmi', 'km'],
+    ['oz', 'g'], ['lb', 'kg'], ['gal', 'L'], ['galImp', 'L'], ['qt', 'L'],
+    ['pt', 'mL'], ['cup', 'mL'], ['flOzUS', 'mL'], ['tbsp', 'mL'],
+    ['tsp', 'mL'], ['acre', 'ha'], ['lbf', 'N'], ['kgf', 'N'],
+    ['psi', 'kPa'], ['mmHg', 'kPa'], ['atm', 'kPa'], ['hp', 'kW'],
+    ['cal', 'J'], ['kcal', 'kJ'], ['degF', 'degC'], ['kn', 'km/h'],
+    ['mi/h', 'km/h'], ['ft/s', 'm/s'], ['lb/ft^2', 'kg/m^2'],
+  ])('%s defaults to %s', async (source, target) => {
+    const q = ce.box(['Quantity', 2, { str: source }]);
+    const call = ce.box(['UnitConvert', q]);
+    const expected = ce.box(['UnitConvert', q, { str: target }]).evaluate();
+    expect(expected.operator).toBe('Quantity');
+    expect(call.evaluate().json).toEqual(expected.json);
+    expect((await call.evaluateAsync()).json).toEqual(expected.json);
+    expect(ce.parse(call.latex).evaluate().json).toEqual(expected.json);
+  });
+
+  test('the magnitude does not select the target', () => {
+    for (const mag of [0, 0.1, -500, 'x', 'PositiveInfinity', ['Measurement', 5, 0.1]]) {
+      const q = ce.box(['Quantity', mag, 'mi']);
+      const result = ce.box(['UnitConvert', q]).evaluate();
+      expect(result.op2.symbol).toBe('km');
+      expect(result.json).toEqual(ce.box(['UnitConvert', q, 'km']).evaluate().json);
+    }
+  });
+
+  test('an unchanged unit preserves the exact value until approximation', () => {
+    const call = ce.box(['UnitConvert', ['Quantity', 'Pi', 'm']]);
+    expect(call.evaluate().json).toEqual(['Quantity', 'Pi', 'm']);
+    expect(call.N().op1.re).toBeCloseTo(Math.PI, 14);
+  });
+
+  test.each(['USD', 'cent', 'widget', 'degF/h', 'kn/s', 'ft/yd'])(
+    '%s needs an explicit target',
+    (unit) => {
+      expect(ce.box(['UnitConvert', ['Quantity', 1, { str: unit }]])
+        .evaluate().json).toEqual(['Error', "'missing'", "'unit'"]);
+    }
+  );
+
+  test('only one or two arguments are accepted', () => {
+    expect(ce.box(['UnitConvert']).isValid).toBe(false);
+    expect(ce.box(['UnitConvert', ['Quantity', 1, 'mi'], 'm', 'ft']).isValid)
+      .toBe(false);
+  });
+});
+
 describe('UNIT CONVERT', () => {
   test('UnitConvert operator is defined', () => {
     const def = engine.lookupDefinition('UnitConvert');

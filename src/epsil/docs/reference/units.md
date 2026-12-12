@@ -162,6 +162,53 @@ unitConvert(2500 mAh * 4 V, Wh)
 // ➔ 10 Wh
 ```
 
+## Choosing a conversion target
+
+Omit the second argument of `unitConvert` to use the preferred metric
+unit. The source unit determines the target, so a distance in miles
+always converts to kilometres, even for a symbolic distance.
+
+```epsil
+unitConvert(5 mi)
+// ➔ 8.04672 km
+```
+
+```epsil
+unitConvert(60 mph)
+// ➔ 96.56064 km/h
+```
+
+Give a target to override the default.
+
+```epsil
+unitConvert(5 mi, m)
+// ➔ 8046.72 m
+```
+
+| Source unit | Default target |
+| --- | --- |
+| `in` (inch) | `cm` |
+| `ft`, `yd` | `m` |
+| `mi`, `nmi` | `km` |
+| `kn`, `mi/h` (mph) | `km/h` |
+| `acre` | `ha` |
+| `oz` | `g` |
+| `lb` | `kg` |
+| `gal`, `galImp`, `qt` | `L` |
+| `pt`, `cup`, `flOzUS`, `tbsp`, `tsp` | `mL` |
+| `lbf`, `kgf` | `N` |
+| `psi`, `atm`, `mmHg` | `kPa` |
+| `hp` | `kW` |
+| `cal`, `kcal` | `J`, `kJ` respectively |
+| `degF` | `degC` |
+
+In a product, quotient or power, each factor keeps its exponent.
+For example, `ft/s` becomes `m/s` and `ft^2` becomes `m^2`.
+Other registered units keep their spelling, including `km` and `h`.
+Supply a target for currency, compound units containing `degF` or `kn`,
+and ratios whose target factors would cancel completely, such as `ft/yd`.
+An unknown unit has no default.
+
 ## Unit arguments
 
 Use `quantity` for a computed magnitude. In a unit argument, a local
@@ -255,12 +302,17 @@ quantityUnit(quantity(3, m))
 
 ### unitConvert
 
-MathJSON `UnitConvert` · `(quantity: value, unit: value) -> value`
+MathJSON `UnitConvert` · `(quantity: value, unit: value?) -> value`
 
 - `quantity` — The quantity to convert. Sample: `quantity(5, km)`.
-- `unit` — The target unit, a unit name or a string such as `"km/h"`; a unit of another dimension is an error. Sample: `"m"`.
+- `unit` — A compatible target unit such as `m` or `"km/h"`. Omit it to use the preferred metric unit for the source, for example `km` for `mi`. Sample: `"m"`.
 
-Convert a quantity to a different compatible unit
+Convert a quantity to a specified unit or its preferred metric unit
+
+```epsil
+unitConvert(quantity(5, mi))
+// ➔ 8.04672 km
+```
 
 ```epsil
 unitConvert(quantity(5, km), m)

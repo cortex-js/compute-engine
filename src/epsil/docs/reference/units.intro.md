@@ -148,6 +148,53 @@ unitConvert(2500 mAh * 4 V, Wh)
 // ➔ 10 Wh
 ```
 
+## Choosing a conversion target
+
+Omit the second argument of `unitConvert` to use the preferred metric
+unit. The source unit determines the target, so a distance in miles
+always converts to kilometres, even for a symbolic distance.
+
+```epsil
+unitConvert(5 mi)
+// ➔ 8.04672 km
+```
+
+```epsil
+unitConvert(60 mph)
+// ➔ 96.56064 km/h
+```
+
+Give a target to override the default.
+
+```epsil
+unitConvert(5 mi, m)
+// ➔ 8046.72 m
+```
+
+| Source unit | Default target |
+| --- | --- |
+| `in` (inch) | `cm` |
+| `ft`, `yd` | `m` |
+| `mi`, `nmi` | `km` |
+| `kn`, `mi/h` (mph) | `km/h` |
+| `acre` | `ha` |
+| `oz` | `g` |
+| `lb` | `kg` |
+| `gal`, `galImp`, `qt` | `L` |
+| `pt`, `cup`, `flOzUS`, `tbsp`, `tsp` | `mL` |
+| `lbf`, `kgf` | `N` |
+| `psi`, `atm`, `mmHg` | `kPa` |
+| `hp` | `kW` |
+| `cal`, `kcal` | `J`, `kJ` respectively |
+| `degF` | `degC` |
+
+In a product, quotient or power, each factor keeps its exponent.
+For example, `ft/s` becomes `m/s` and `ft^2` becomes `m^2`.
+Other registered units keep their spelling, including `km` and `h`.
+Supply a target for currency, compound units containing `degF` or `kn`,
+and ratios whose target factors would cancel completely, such as `ft/yd`.
+An unknown unit has no default.
+
 ## Unit arguments
 
 Use `quantity` for a computed magnitude. In a unit argument, a local
