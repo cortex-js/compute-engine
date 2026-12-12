@@ -45,6 +45,7 @@ import {
   parseUnitDSL,
   type UnitExpression,
 } from '../../numerics/unit-data.js';
+import { unitSpelling } from '../../numerics/unit-aliases.js';
 import { normalizeAngle, formatDMS } from '../serialize-dms.js';
 
 // ---------------------------------------------------------------------------
@@ -221,96 +222,12 @@ function readExponentGroup(parser: Parser): string | null {
  */
 const UNIT_BLOCKLIST = new Set(['d']);
 
-/**
- * English unit words → canonical unit symbols, applied at the parse
- * boundary (NOT added to the core lexicon in `unit-data.ts`).  The unit
- * system stays canonical; the parser normalizes words before lookup.
- *
- * Every target below is asserted to exist in `unit-data.ts` (via
- * `getUnitDimension`).  Singular and plural forms are listed explicitly
- * (words are case-sensitive lowercase, matching corpus usage).
- *
- * Values may themselves be compound DSL strings (e.g. `mph` → `mi/h`);
- * `normalizeUnitText` re-parses the result through the DSL path.
- */
-const UNIT_ALIASES: Record<string, string> = {
-  // Prototype-free: `UNIT_ALIASES[w] ?? w` would otherwise hand back
-  // `Object.prototype` for the word `__proto__` (`??` does not fire on a
-  // non-nullish value) and splice its string coercion into the unit text.
+// Punctuation and multi-word phrases belong to LaTeX text only.
+const LATEX_UNIT_ALIASES: Readonly<Record<string, string>> = {
   '__proto__': null as never,
-  // Length
-  'inch': 'in',
-  'inches': 'in',
   'in.': 'in',
-  'foot': 'ft',
-  'feet': 'ft',
   'ft.': 'ft',
-  'mile': 'mi',
-  'miles': 'mi',
-  'yard': 'yd',
-  'yards': 'yd',
-  'meter': 'm',
-  'meters': 'm',
-  'metre': 'm',
-  'metres': 'm',
-  'centimeter': 'cm',
-  'centimeters': 'cm',
-  'centimetre': 'cm',
-  'centimetres': 'cm',
-  'kilometer': 'km',
-  'kilometers': 'km',
-  'kilometre': 'km',
-  'kilometres': 'km',
-  // Volume
-  'gallon': 'gal',
-  'gallons': 'gal',
-  'quart': 'qt',
-  'quarts': 'qt',
-  'pint': 'pt',
-  'pints': 'pt',
-  'cup': 'cup',
-  'cups': 'cup',
-  'liter': 'L',
-  'liters': 'L',
-  'litre': 'L',
-  'litres': 'L',
-  // Mass / weight
-  'ounce': 'oz',
-  'ounces': 'oz',
-  'pound': 'lb',
-  'pounds': 'lb',
-  'gram': 'g',
-  'grams': 'g',
-  'kilogram': 'kg',
-  'kilograms': 'kg',
-  // NO `ton(s)` alias: in US usage a "ton" is the short ton (~907 kg), but
-  // the only available symbol `t` is the metric tonne (1000 kg) — mapping it
-  // would be a silent 10% error. Inert is better than wrong.
-  // Time
-  'second': 's',
-  'seconds': 's',
-  'minute': 'min',
-  'minutes': 'min',
-  'hour': 'h',
-  'hours': 'h',
-  'day': 'd',
-  'days': 'd',
-  'week': 'wk',
-  'weeks': 'wk',
-  // Currency (USD only; see unit-data.ts for why other currencies are omitted)
-  'dollar': 'USD',
-  'dollars': 'USD',
   '$': 'USD',
-  'cent': 'cent',
-  'cents': 'cent',
-  // Angle
-  'degree': 'deg',
-  'degrees': 'deg',
-  // Compound
-  'mph': 'mi/h',
-  // `per` → `/` so multi-word phrases like `miles per hour` become `mi/h`.
-  // The word regex matches `per` only as a maximal run, so `person` etc.
-  // are unaffected.
   'per': '/',
 };
 
@@ -327,11 +244,10 @@ function normalizeUnitText(text: string): string {
   // alias, leaving DSL operators (`/ * ^`), spaces, and digits untouched.
   // A compound alias is put in parentheses, so that an exponent applies to
   // all of it: `mph^2` is `(mi/h)^2`, not `mi/h^2`.
-  return text.replace(/\$|[A-Za-z.]+/g, (w) => {
-    const alias = UNIT_ALIASES[w];
-    if (alias === undefined) return w;
-    return /[A-Za-z]/.test(alias) && /[/*]/.test(alias) ? `(${alias})` : alias;
-  });
+  return text.replace(
+    /\$|[A-Za-z.]+/g,
+    (word) => LATEX_UNIT_ALIASES[word] ?? unitSpelling(word, true)
+  );
 }
 
 /**
@@ -879,7 +795,7 @@ function parseSiunitxUnit(parser: Parser): MathJsonExpression | null {
  * product of the units. A `.` is a separator only when a unit or an
  * exponent comes before it and a unit comes after it. So the decimal point
  * of an exponent (`m^1.5`) stays, and so does a `.` at the end of the text,
- * as in the abbreviation `in.` of the alias table `UNIT_ALIASES`.
+ * as in the abbreviation `in.` of the alias table `LATEX_UNIT_ALIASES`.
  *
  * The other siunitx product separator, `~`, is already a `.` in the text
  * (see `readBracedText()`), and a spacing command (`\,`) is a product as in

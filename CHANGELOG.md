@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or
+  `1 rpm` in Epsil. Conversion targets accept aliases too, as in
+  `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm
+  and ångström signs now work in Epsil literals (CE-2886). The units
+  guide now includes the currency exponent in dimension vectors (CE-2888).
+
 - **Simplify Rubi antiderivatives with Fungrim.** Pass
   `{ postprocess: simplifyAntiderivative }` to `loadIntegrationRules()`
   to reduce special values and guarded compositions without installing

@@ -44,6 +44,7 @@ import {
   ParsingDiagnostic,
 } from './diagnostics.js';
 import { unitEnd } from './unit-literal.js';
+import { UNIT_ALIASES, unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { tokenize } from './lexer.js';
 import {
@@ -10117,16 +10118,18 @@ export class Parser {
     while (this.pos <= last) {
       const t = this.advance();
       this.harvest(t);
-      const text = this.source.slice(t.start, t.end);
+      const text = this.source.slice(t.start, t.end).normalize('NFC');
       // The string grammar groups everything after a slash. Avoid silently
       // reading m/s/s as m/(s/s), or m/s*s as m/(s*s).
       if (denominator && (text === '/' || text === '*')) {
         this.error(['ambiguous-unit'], t.start, t.end);
         denominator = false;
       } else if (text === '/') denominator = true;
-      if (t.type === 'SYMBOL' && !getUnitDimension(text))
-        this.error(['unknown-unit', text], t.start, t.end);
-      if (t.type === 'SUPERSCRIPT') unit += '^' + t.value;
+      if (t.type === 'SYMBOL') {
+        if (UNIT_ALIASES[text] === undefined && !getUnitDimension(text))
+          this.error(['unknown-unit', text], t.start, t.end);
+        unit += unitSpelling(text, t.start !== from || t.end !== end);
+      } else if (t.type === 'SUPERSCRIPT') unit += '^' + t.value;
       else if (t.type === 'NUMBER') unit += text.replaceAll('_', '');
       else unit += text.replace('**', '^');
     }

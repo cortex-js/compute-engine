@@ -24,9 +24,47 @@ unitConvert(36 km/h, "m/s")
 // ➔ 10 m/s
 ```
 
-Use `quantity` for a computed magnitude or a unit whose spelling is a
-keyword. For instance, `quantity(2, "in")` gives two inches. The word
-`in` in `2 in [1, 2]` still tests membership.
+## Unit names and abbreviations
+
+Use `inch` or `inches` after a number. The word `in` in `2 in [1, 2]`
+still tests membership. You can also use an alias as a target unit.
+
+```epsil
+unitConvert(2 feet, inches)
+// ➔ 24 in
+```
+
+```epsil
+unitConvert(60 mph, "km/h")
+// ➔ 96.56064 km/h
+```
+
+```epsil
+unitConvert(1 rpm, "deg/s")
+// ➔ 6 deg/s
+```
+
+| Input spelling | Canonical unit |
+| --- | --- |
+| `inch` or `inches`, `foot` or `feet`, `yard`, `mile` | `in`, `ft`, `yd`, `mi` |
+| `meter`, `metre`, `centimeter`, `centimetre`, `kilometer`, `kilometre` | `m`, `cm`, `km` |
+| `liter`, `litre`, `l`, `ml` | `L` for litres and `mL` for millilitres |
+| `gallon`, `quart`, `pint`, `cups` | `gal`, `qt`, `pt`, `cup` (US volume) |
+| `ounce`, `pound`, `gram`, `kilogram` | `oz`, `lb`, `g`, `kg` |
+| `second`, `minute`, `hour`, `day`, `week` | `s`, `min`, `h`, `d`, `wk` |
+| `degree`, `dollar`, `cents` | `deg`, `USD`, `cent` |
+| `mph`, `rpm` | `mi/h`, `turn/min` |
+
+The English names accept singular and plural forms. Spellings are
+case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
+on `mph` or `rpm` applies to the entire rate. The formatter preserves
+your spelling and the result uses canonical symbols.
+
+## Unit arguments
+
+Use `quantity` for a computed magnitude. In a unit argument, a local
+binding takes precedence over an alias. A quoted unit such as `"inches"`
+or a literal such as `2 inches` works even with a variable named `inches`.
 
 A unit is a name such as `m`, `km` or `h`, or a product, quotient or power
 of names. Each unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`

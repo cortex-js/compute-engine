@@ -4,10 +4,12 @@ import type { Token } from './tokens.js';
 /** A unit starts after horizontal space. Keep the words that continue
  * expressions and clauses available to the enclosing grammar. */
 export function unitName(name: string): boolean {
+  // Compose before checking the letters: A followed by a ring spells Å.
+  const spelling = name.normalize('NFC');
   return (
-    /^\p{L}[\p{L}\p{N}_]*$/u.test(name) &&
-    !HARD_RESERVED_WORDS.has(name) &&
-    !['is', 'where', 'otherwise', 'parallel'].includes(name)
+    /^\p{L}[\p{L}\p{N}_]*$/u.test(spelling) &&
+    !HARD_RESERVED_WORDS.has(spelling) &&
+    !['is', 'where', 'otherwise', 'parallel'].includes(spelling)
   );
 }
 

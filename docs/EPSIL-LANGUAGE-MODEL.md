@@ -16,12 +16,22 @@ unit. The number and unit string have their own spans. Unit names
 introduce no references to bindings.
 
 The parser determines the span from tokens alone, then checks each
-name against the engine unit registry. A newline or comment cannot
+name against the alias table and engine unit registry. A newline or comment cannot
 introduce a unit. Word operators and clause keywords keep their roles.
 The [literal grammar](../src/epsil/docs/syntax.md) allows one denominator
 factor. The unit string parser groups everything after the first slash,
 so a second division or multiplication there would be ambiguous.
-Use `quantity` with a string for more complex units and for inches (`in`).
+Use `quantity` with a string for more complex units. Write `2 inches`
+or `quantity(2, "in")` for inches, since `in` is the membership operator.
+
+The parser normalizes each unit symbol to NFC and expands the input names
+in `src/compute-engine/numerics/unit-aliases.ts`, shared with LaTeX.
+A compound alias used as a factor is grouped before applying the outer
+operators. For example, `1 mph^2` lowers with the string `"(mi/h)^2"`.
+Library name resolution also expands free aliases and literal strings in
+the unit arguments of `Quantity`, `UnitConvert`, `IsCompatibleUnit` and
+`UnitDimension`. Bound and verbatim symbols keep their names. The core
+MathJSON registry and string parser remain independent of input aliases.
 
 The formatter preserves the literal and its internal spacing. The
 serializer writes the qualified call. Neither depends on the names in

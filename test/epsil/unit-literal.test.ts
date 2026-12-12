@@ -62,6 +62,37 @@ describe('Space-separated quantity literals', () => {
     });
   });
 
+  test.each([
+    ['\u2126', 'Ω'],
+    ['k\u2126', 'kΩ'],
+    ['\u212B', 'Å'],
+    ['A\u030A', 'Å'],
+    ['m/A\u030A', 'm/Å'],
+    ['\u00B5s', '\u00B5s'],
+    ['\u03BCs', '\u03BCs'],
+  ])('CE-2886: %s lowers in NFC and keeps its source spelling', (input, unit) => {
+    const source = '1 ' + input;
+    const [tree, errors] = parseEpsil(source);
+    expect(errors).toEqual([]);
+    expect(serializeEpsil(tree)).toBe(`std::quantity(1, "${unit}")`);
+    expect(formatEpsil(source)).toMatchObject({ ok: true, text: source + '\n' });
+  });
+
+  test('CE-2886: a composed name keeps the range of the written unit', () => {
+    expect(parseEpsil('1 A\u030A')[0]).toMatchObject({
+      fn: ['Program', {
+        sourceOffsets: [0, 4],
+        fn: [
+          'Apply',
+          expect.anything(),
+          { num: '1' },
+          { str: 'Å', sourceOffsets: [2, 4] },
+        ],
+      }],
+    });
+    expect(evaluate('unitConvert(1 \u2126, "ohm")')).toBe('1 ohm');
+  });
+
   test('unit symbols, including SI prefixes, except the membership operator', () => {
     const missed = [...new Set(unitRegistrySymbols())].filter((name) => {
       const [tree, errors] = parseEpsil('2 ' + name);
@@ -119,7 +150,7 @@ describe('Space-separated quantity literals', () => {
     expect(epsilHover(ce, source, source.length)).toBeNull();
     expect(epsilDefinition(ce, source, source.length)).toBeNull();
     expect(epsilCompletions(ce, '2 i', 3).items.map((x) => x.label))
-      .toEqual(['if', 'in', 'is']);
+      .toEqual(['inch', 'inches', 'if', 'in', 'is']);
     expect(epsilCompletions(ce, '36 km/', 6).items)
       .toContainEqual(expect.objectContaining({ label: 'h', detail: 'unit' }));
     expect(epsilCompletions(ce, '36 km/h', 7)).toMatchObject({

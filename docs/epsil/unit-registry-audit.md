@@ -158,6 +158,7 @@ with `executeEpsil` on fresh engines. For the alias count, filter the
 LaTeX table to letter-only keys whose value differs from the key and is
 not `/`, then parse each key after `1 `.
 
-Two discrepancies were filed separately. [CE-2886](../../issues/CE-2886.md)
-covers canonically equivalent Unicode unit input. [CE-2888](../../issues/CE-2888.md)
-covers the missing currency entry in the guide's dimension examples.
+Since this audit, CE-2886 fixed canonically equivalent Unicode unit input
+and CE-2888 corrected the guide's currency dimension. The [units reference](../../src/epsil/docs/reference/units.md)
+lists the input aliases now supported. The measurements above describe the
+revision named at the top.

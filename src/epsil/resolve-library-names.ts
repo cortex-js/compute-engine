@@ -20,7 +20,8 @@ import {
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
 } from '../compute-engine/boxed-expression/function-literal.js';
-import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
+import { UNIT_ALIASES, unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
+import { getUnitDimension, parseUnitDSL } from '../compute-engine/numerics/unit-data.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
 
 import { canonicalLibraryName } from './library-names.js';
@@ -835,14 +836,14 @@ function qualifiedCallee(node: unknown): string | undefined {
 /** The name and the value of a named argument `name: value`, if `node` is one. */
 function namedArgument(
   node: unknown
-): { name: string; value: MathJsonExpression } | undefined {
+): { name: string; args: MathJsonExpression[] } | undefined {
   if (node === null || typeof node !== 'object' || !('fn' in node))
     return undefined;
   const fn = node.fn as unknown[];
   if (fn[0] !== 'NamedArgument' || fn.length !== 3) return undefined;
   const name = fn[1];
   return name !== null && typeof name === 'object' && 'str' in name
-    ? { name: name.str as string, value: fn[2] as MathJsonExpression }
+    ? { name: name.str as string, args: fn as MathJsonExpression[] }
     : undefined;
 }
 
@@ -881,6 +882,7 @@ export function resolveLibraryNames(
   // A spelling (`quantity`) whose MathJSON name has a program binding
   // anywhere is not a unit head: the call can reach that binding.
   const unitHeads = new Set<string>();
+  const freeAliases = new Set<string>();
   const boundInProgram = new Set(
     groups.filter((g) => g.kind !== 'free').map((g) => g.name)
   );
@@ -895,7 +897,8 @@ export function resolveLibraryNames(
           unitHeads.add(keyOf(occurrence.start, group.name));
     }
     const canonical = canonicalLibraryName(group.name);
-    if (canonical === undefined) continue;
+    const alias = UNIT_ALIASES[group.name];
+    if (canonical === undefined && alias === undefined) continue;
     // An engine binding of the written name — a previous cell's `let`, a
     // host declaration, a lowercase library value such as `e` or a unit —
     // shadows the spelling.
@@ -911,15 +914,41 @@ export function resolveLibraryNames(
       // A protocol function member of this program declared above the
       // occurrence shadows the spelling.
       if (memberFrom !== undefined && occurrence.start >= memberFrom) continue;
-      targets.set(keyOf(occurrence.start, group.name), canonical);
+      const key = keyOf(occurrence.start, group.name);
+      if (alias !== undefined) freeAliases.add(key);
+      if (canonical === undefined) continue;
+      targets.set(key, canonical);
       if (unitFunction(canonical) && !boundInProgram.has(canonical))
         unitHeads.add(keyOf(occurrence.start, group.name));
     }
   }
-  if (targets.size === 0) return ast;
+  if (targets.size === 0 && unitHeads.size === 0 && !source.includes('::'))
+    return ast;
 
   const offsetsOf = (node: object): [number, number] | undefined =>
     (node as { sourceOffsets?: [number, number] }).sourceOffsets;
+
+  // Expand only within the unit slots of library calls. An ordinary
+  // binding or verbatim name keeps its meaning. A compound alias must
+  // remain a single subtree even under a power or in a denominator.
+  const unitArgument = (value: MathJsonExpression): MathJsonExpression => {
+    if (typeof value !== 'object' || value === null) return value;
+    const offsets = offsetsOf(value);
+    if (!offsets) return value;
+    if ('str' in value) {
+      const text = value.str.trim();
+      const str = text.replace(/[^*/^()]+/g, (part) =>
+        unitSpelling(part.trim(), part !== text)
+      );
+      return str === text ? value : { ...value, str };
+    }
+    if ('sym' in value && freeAliases.has(keyOf(offsets[0], value.sym))) {
+      const unit = parseUnitDSL(UNIT_ALIASES[value.sym]);
+      if (typeof unit === 'string') return { ...value, sym: unit };
+      if (unit) return { fn: unit, sourceOffsets: offsets };
+    }
+    return value;
+  };
 
   // `inUnit` is true in a unit operand (`UNIT_OPERANDS`) and in the unit
   // algebra below it (`UNIT_ALGEBRA`). There a symbol that names a unit
@@ -979,17 +1008,22 @@ export function resolveLibraryNames(
       }
       const algebra = inUnit && op !== undefined && UNIT_ALGEBRA.has(op);
       for (let i = 1; i < fn.length; i++) {
-        const operand = fn[i] as MathJsonExpression;
-        if (unitOperands === undefined || i < first) {
-          rewrite(operand, algebra);
-          continue;
+        const named = unitOperands && i >= first ? namedArgument(fn[i]) : undefined;
+        const inSlot = named
+          ? named.name === unitOperands?.name
+          : unitOperands && i >= first
+            ? unitOperands.positions.includes(i - first + 1)
+            : algebra && (i === 1 || (op !== 'Power' && op !== 'Root'));
+        const args = named?.args ?? fn;
+        const index = named ? 2 : i;
+        if (inSlot) {
+          const expanded = unitArgument(args[index]);
+          if (expanded !== args[index]) {
+            args[index] = expanded;
+            continue;
+          }
         }
-        const named = namedArgument(operand);
-        if (named !== undefined) {
-          rewrite(named.value, named.name === unitOperands.name);
-          continue;
-        }
-        rewrite(operand, unitOperands.positions.includes(i - first + 1));
+        rewrite(args[index], inSlot);
       }
       return;
     }

@@ -52,6 +52,7 @@ import {
   isKeywordText,
 } from './dictionary/definitions-core.js';
 import { resolveUnitText } from './dictionary/definitions-units.js';
+import { UNIT_ALIASES } from '../numerics/unit-aliases.js';
 import { extremumOverSet } from './dictionary/definitions-arithmetic.js';
 import { EMOJIS } from '../../math-json/symbols.js';
 
@@ -546,6 +547,10 @@ export class Serializer {
    */
   private spellSymbol(name: string | null): string {
     if (name === null) return '';
+    // A multi-letter name normally gets \mathrm, which would turn a
+    // variable such as rpm into the unit turn/min on the way back.
+    if (name.length > 1 && UNIT_ALIASES[name] !== undefined)
+      return `\\operatorname{${name}}`;
     // Every claimed name comes from the `SYMBOLS` table, so it is a plain
     // ASCII identifier and needs no escaping inside `\mathrm{}`.
     if (this.dictionary.claimedSpellings.has(name)) return `\\mathrm{${name}}`;

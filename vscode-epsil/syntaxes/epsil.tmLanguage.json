@@ -394,7 +394,7 @@
       "patterns": [
         {
           "name": "constant.numeric.quantity.epsil",
-          "match": "\\b(?:0[xX](?:[0-9a-fA-F]_*)+(?:\\.(?:[0-9a-fA-F]_*)+)?(?:[pP][+-]?(?:[0-9]_*)+)?|0[bB](?:[01]_*)+|(?:[0-9]_*)+(?:\\.(?:[0-9]_*)+)?(?:[eE][+-]?(?:[0-9]_*)+)?)[ \\t\\u00a0\\u2009\\u202f]+(?!in\\b|if\\b|is\\b|else\\b|for\\b|where\\b|otherwise\\b|parallel\\b|do\\b|while\\b|match\\b|break\\b|continue\\b|const\\b|function\\b|protocol\\b|import\\b|export\\b|true\\b|false\\b|oo\\b|NaN\\b|Infinity\\b|Indeterminate\\b)[a-zA-ZµμΩÅ]+(?:(?:\\^|\\*\\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?:[*/](?!in\\b|if\\b|is\\b|else\\b|for\\b|where\\b|otherwise\\b|parallel\\b|do\\b|while\\b|match\\b|break\\b|continue\\b|const\\b|function\\b|protocol\\b|import\\b|export\\b|true\\b|false\\b|oo\\b|NaN\\b|Infinity\\b|Indeterminate\\b)[a-zA-ZµμΩÅ]+(?:(?:\\^|\\*\\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)*"
+          "match": "\\b(?:0[xX](?:[0-9a-fA-F]_*)+(?:\\.(?:[0-9a-fA-F]_*)+)?(?:[pP][+-]?(?:[0-9]_*)+)?|0[bB](?:[01]_*)+|(?:[0-9]_*)+(?:\\.(?:[0-9]_*)+)?(?:[eE][+-]?(?:[0-9]_*)+)?)[ \\t\\u00a0\\u2009\\u202f]+(?!in\\b|if\\b|is\\b|else\\b|for\\b|where\\b|otherwise\\b|parallel\\b|do\\b|while\\b|match\\b|break\\b|continue\\b|const\\b|function\\b|protocol\\b|import\\b|export\\b|true\\b|false\\b|oo\\b|NaN\\b|Infinity\\b|Indeterminate\\b)(?:A\\u030A|[a-zA-ZµμΩÅΩÅ])+(?:(?:\\^|\\*\\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?:[*/](?!in\\b|if\\b|is\\b|else\\b|for\\b|where\\b|otherwise\\b|parallel\\b|do\\b|while\\b|match\\b|break\\b|continue\\b|const\\b|function\\b|protocol\\b|import\\b|export\\b|true\\b|false\\b|oo\\b|NaN\\b|Infinity\\b|Indeterminate\\b)(?:A\\u030A|[a-zA-ZµμΩÅΩÅ])+(?:(?:\\^|\\*\\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)*"
         },
         {
           "name": "constant.numeric.hex.epsil",

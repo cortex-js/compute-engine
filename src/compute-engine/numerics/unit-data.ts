@@ -316,7 +316,7 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
     exact: { scale: [463, 900], offset: [0, 1] },
   },
   // No `mph` entry: in LaTeX, `\mathrm{mph}` is the unit `mi/h`
-  // (`UNIT_ALIASES` in `definitions-units.ts`), so a unit `mph` would not
+  // (`UNIT_ALIASES` in `unit-aliases.ts`), so a unit `mph` would not
   // survive a round trip through LaTeX. In MathJSON, write `mi/h`.
   // Julian year (365.25 d), and the light-year: c · 1 Julian year.
   'yr': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 31557600 },

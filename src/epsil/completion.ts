@@ -76,6 +76,7 @@ import {
   type KeyDoc,
   type ParameterDoc,
 } from './doc-tags.js';
+import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
 import { unitRegistrySymbols } from '../compute-engine/numerics/unit-data.js';
 import { isUnitToken, unitName } from './unit-literal.js';
 import { tokenize } from './lexer.js';
@@ -553,8 +554,10 @@ export function epsilCompletions(
     isUnitToken(source, before, i - 2);
   if (inUnit || afterUnitOperator) {
     const items: Candidate[] = [];
-    for (const label of new Set(unitRegistrySymbols()))
-      if (label.startsWith(prefix) && unitName(label))
+    const spelling = prefix.normalize('NFC');
+    const names = new Set([...unitRegistrySymbols(), ...Object.keys(UNIT_ALIASES)]);
+    for (const label of names)
+      if (label.startsWith(spelling) && unitName(label))
         items.push({ label, kind: 'value', detail: 'unit', rank: 1, tier: 0 });
     // A partial unit can still become a word operator (`2 i` → `2 in`).
     if (prev?.type === 'NUMBER') {
@@ -563,7 +566,7 @@ export function epsilCompletions(
         for (const label of slot.keywords)
           items.push({ label, kind: 'keyword', rank: 6, tier: 0 });
     }
-    return { range, replaceEnd, items: finish(items, prefix) };
+    return { range, replaceEnd, items: finish(items, spelling) };
   }
 
   let { text, placeholder, ast } = parseWithHole(

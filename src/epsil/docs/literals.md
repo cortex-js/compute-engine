@@ -172,7 +172,10 @@ value of the literal.
 
 A number followed by one or more spaces or tabs and a unit is a
 quantity. Keep the unit on the same line. A comment cannot take the
-place of the space. Unit names are case-sensitive.
+place of the space. Unit names are case-sensitive. Common names and
+abbreviations work too, including `2 inches`, `60 mph` and `1 rpm`.
+Unit symbols use the same Unicode NFC normalization as other names.
+For example, both `1 Ω` and `1 Ω` denote one ohm.
 
 ```epsil
 unitConvert(36 km/h, "m/s")
