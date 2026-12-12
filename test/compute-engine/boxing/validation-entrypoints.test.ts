@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { holdsInferredType } from '../../../src/compute-engine/boxed-expression/validate';
 
 function normalizeAtom(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalizeAtom);
@@ -8,6 +9,25 @@ function normalizeAtom(value: unknown): unknown {
 }
 
 describe('Validation Entrypoints', () => {
+  test('a shared subtree is checked once per inference query (CE-2866)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    const shared = ce.box(['Sin', 'x']);
+    const pair = ce.function('Tuple', [shared, shared]);
+    const reads = jest.spyOn(shared, 'ops', 'get');
+    try {
+      expect(holdsInferredType(pair)).toBe(false);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(holdsInferredType(pair)).toBe(false);
+      expect(reads).toHaveBeenCalledTimes(2);
+    } finally {
+      reads.mockRestore();
+    }
+    const inferred = ce.box(['Sin', 'y']);
+    const mixed = ce.function('Tuple', [pair, inferred, inferred]);
+    expect(holdsInferredType(mixed)).toBe(true);
+  });
+
   test('invalid symbol preserves error shape', () => {
     const ce = new ComputeEngine();
     const result = ce.symbol('+').toMathJson();

@@ -876,10 +876,18 @@ export function isBareTupleOperand(x: Expression): boolean {
  * type was inferred (`hasInferredType()`) or a call whose operator signature
  * was inferred. */
 export function holdsInferredType(expr: Expression): boolean {
-  if (isSymbol(expr)) return hasInferredType(expr);
-  if (!isFunction(expr)) return false;
-  if (expr.operatorDefinition?.inferredSignature === true) return true;
-  return expr.ops.some(holdsInferredType);
+  // A shared subtree may have exponentially many paths to it. Inference
+  // can change between checks, so remember visits only for this walk.
+  let seen: Set<Expression> | undefined;
+  function visit(node: Expression): boolean {
+    if (isSymbol(node)) return hasInferredType(node);
+    if (!isFunction(node) || seen?.has(node)) return false;
+    if (node.operatorDefinition?.inferredSignature === true) return true;
+    seen ??= new Set();
+    seen.add(node);
+    return node.ops.some(visit);
+  }
+  return visit(expr);
 }
 
 /**
