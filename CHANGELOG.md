@@ -342,6 +342,13 @@
   calls, `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3
   times. Previously it called it 6 times, or 9 when no element passed.
 
+- **A predicate with side effects runs once per element under `Take`,
+  `Drop`, `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt`
+  and `ReplaceAt`** when the view is assigned (CE-2896). With `keep`
+  counting its calls, `let v = take(filter(1..3, keep), 5)` now calls `keep`
+  3 times, not 15, and `let v = reverse(filter(1..3, keep))` 3 times, not
+  54.
+
 - **An Epsil program that nests a list or a dictionary in itself many times
   no longer runs out of memory** (CE-2852). After
   `let t: list = [sinn(0), 0]` and `for i in 1..40 { t = [t, t] }`,

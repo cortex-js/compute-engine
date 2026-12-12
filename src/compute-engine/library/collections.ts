@@ -125,6 +125,8 @@ import {
   listedFlatMapViewAsync,
   walkedElements,
   countBeforeListing,
+  impureCountIsReadByWalk,
+  listedByOneWalk,
   uncountedCollectionCount,
   isInfiniteListing,
   markInfiniteListing,
@@ -4845,6 +4847,12 @@ function walkOfListedSource(
  * inner collection that cannot be walked, more than `maxCollectionSize`
  * elements), the answer is `undefined`.
  *
+ * A source whose count is read by a walk that the element memo may not
+ * keep (`impureCountIsReadByWalk()`, a `Filter` whose predicate changes a
+ * variable) is listed by one walk, whatever its length, within
+ * `maxCollectionSize` elements: a read of its count and then a walk applied
+ * the predicate twice for each element.
+ *
  * A larger source with a count is also read when it is a chain of
  * {@link MAX_REBUILD_VIEW_DEPTH} of these views, and either it has at most
  * `maxCollectionSize` elements or the chain is over a `List`, whose elements
@@ -4862,6 +4870,19 @@ function walkOfListedSource(
  * one `Join` (`writesOverRangeAsJoin()`).
  */
 function eagerElementsOf(xs: Expression): Expression[] | undefined {
+  // A source whose count is read by a walk that the element memo may not
+  // keep (`impureCountIsReadByWalk()`) is listed by one walk: a read of its
+  // count and then a walk applied its callback twice for each element
+  // (`insert(filter(1..3, keep), 1, 9)` called `keep` 6 times). The list is
+  // kept whatever its length, within `maxCollectionSize` elements: a view
+  // left lazy over such a source walks it again when it is read, and a loop
+  // that writes it at each turn (`L = replaceAt(L, k, v)`) would wrap one
+  // more view at each turn.
+  if (impureCountIsReadByWalk(xs)) {
+    if (xs.isFiniteCollection !== true || xs.isEnumerableCollection !== true)
+      return undefined;
+    return listedByOneWalk(xs);
+  }
   const size = xs.count;
   if (size === undefined) return listFiniteUncountedCollection(xs);
   if (size <= MAX_SIZE_EAGER_COLLECTION)
@@ -32500,11 +32521,15 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // `Count(Take(…, 2000))` took 4.9 s. Such a source is walked once, in
   // order. A source with a count, and an eager source (`Divisors(12)`, whose
   // `at()` reads one cached evaluation where each walk evaluates it again),
-  // are read by position, as before.
+  // are read by position, as before. The count of a source whose count is read
+  // by a walk (`countBeforeListing()`, a `Filter`) is not read: that walk
+  // applies the callback, and the read by position walks the source again
+  // for each element, so a callback that changes a variable ran many times
+  // for each element (`take(filter(1..3, keep), 5)` called `keep` 15 times).
   const xs = expr.op1;
   if (
     (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) ||
-    (xs.count === undefined && xs.isLazyCollection === true)
+    (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
   ) {
     // The synchronous iterator opens its source when it is made. The walk
     // opens it at its first step, so that a walk closed before its first
@@ -32563,6 +32588,34 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * The elements of the lazy collection `xs` after its first `n` elements,
+ * read by one walk of `xs` in order, for the synchronous iterator of `Drop`
+ * and `Rest` over a source whose count is read by a walk (a `Filter`,
+ * `countBeforeListing()`) or that has no count. The read by position walks
+ * such a source again for each element, and applies its callback again when
+ * the element memo does not keep the walk: `drop(filter(1..3, keep), 1)`
+ * called `keep` 8 times when `keep` counted its calls. When the walk of the
+ * source gives up (a `Filter` with a long run of rejected elements), the walk
+ * ends, as in `takeCells`.
+ */
+function walkAfter(xs: Expression, n: number): Iterator<Expression, undefined> {
+  return (function* () {
+    let i = 0;
+    try {
+      for (const x of xs.each()) if (i++ >= n) yield x;
+    } catch (e) {
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return undefined;
+      throw e;
+    }
+    return undefined;
+  })();
+}
+
+/**
  * The elements of the `Drop` `expr` on `route` (see `CallbackRoute`): the
  * synchronous iterator, and the asynchronous walk (the `walkSteps`
  * handler), where a source is read with its own walk (`eachSteps`) or its
@@ -32582,6 +32635,10 @@ function dropCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (n < 0) return windowCells(xs, negativeCountWindow(xs, n, 'Drop'), route);
   if (route === undefined) {
     if (n === 0) return xs.each();
+    // A lazy source whose count is read by a walk (a `Filter`) or that has
+    // no count is walked once, in order, as in `takeCells`.
+    if (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
+      return walkAfter(xs, n);
   } else if (n === 0 || facetsApplyAsyncOnlyOperator(xs)) {
     return (function* () {
       // Opened at the first step: see `takeCells`.
@@ -32704,6 +32761,14 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // Rest yields the collection without its first element, i.e. starting at
   // the second element.
   const op1 = expr.op1;
+  // A lazy source whose count is read by a walk (a `Filter`) or that has no
+  // count is walked once, in order (`walkAfter()`).
+  if (
+    route === undefined &&
+    op1.isLazyCollection === true &&
+    countBeforeListing(op1) === undefined
+  )
+    return walkAfter(op1, 1);
   const count = op1.count;
   return (function* () {
     for (let index = 2; ; index++) {
