@@ -67,6 +67,12 @@
 
 ### Bug Fixes
 
+- **Compile list arguments of function literals element by element.** With
+  a parameter declared `broadcastable<number>`, `Apply` now compiles sums
+  whose upper bound is the parameter and conditions that read it. Applying
+  `k ↦ Max(0, k)` to `[-1, 2, 3]` gives `[0, 2, 3]`. Previously the compiled
+  function returned the maximum of the entire list.
+
 - **`Series` and `D` of an orthogonal polynomial of a literal degree give the
   expansion and the derivative.** `ChebyshevT`, `ChebyshevU`, `HermiteH`,
   `LegendreP` and `LaguerreL` of an integer degree `0 ≤ n ≤ 64` are their

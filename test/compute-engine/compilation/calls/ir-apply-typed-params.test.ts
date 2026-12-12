@@ -93,6 +93,11 @@ describe('Apply of a function literal with typed parameters', () => {
     ['a real parameter over a list', ['Apply', ['Function', ['Multiply', 2, 'k'], typed('k', 'broadcastable<real>')], 'L'], '[4,6,8]', [4, 6, 8]],
     ['a real parameter over a list, an integer beside it', ['Apply', ['Function', ['Add', 'k', 'n'], typed('k', 'broadcastable<real>'), typed('n', 'integer')], 'L', 5], '[7,8,9]', [7, 8, 9]],
     ['a real parameter over a literal list', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'broadcastable<real>')], ['List', 1, 'x']], '[2,1.5]', [2, 1.5]],
+    ['a reducer per element', ['Apply', ['Function', ['Max', 0, 'k'], typed('k', 'broadcastable<number>')], 'L'], '[0,2,3]', [0, 2, 3], { L: [-1, 2, 3] }],
+    ['an unused parameter still maps', ['Apply', ['Function', 7, typed('k', 'broadcastable<number>')], 'L'], '[7,7,7]', [7, 7, 7]],
+    ['a sum per upper bound', ['Apply', ['Function', ['Sum', ['Power', 2, 'i'], ['Limits', 'i', 1, 'k']], typed('k', 'broadcastable<number>')], 'L'], '[6,14,30]', [6, 14, 30]],
+    ['a list of extended reals in a condition', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'broadcastable<real>')], 'E'], '[2,1]', [2, 1], { E: [-1, 1] }],
+    ['a list bound whole beside two mapped lists', ['Apply', ['Function', ['Which', ['Greater', 'k', 'n'], ['At', 'H', 1], 'True', 'n'], typed('k', 'broadcastable<real>'), typed('n', 'broadcastable<real>'), typed('H', 'list<real>')], 'L', ['List', 1, 5, 3], ['List', 9, 8]], '[9,5,9]', [9, 5, 9]],
     // (d) An argument whose engine type does not prove the parameter's type
     // binds: a value outside the parameter's type is unspecified in
     // compiled code (user decision 2026-11-19, CE-1503). Inside it, the
@@ -111,6 +116,23 @@ describe('Apply of a function literal with typed parameters', () => {
     expect(run({ ...INPUTS, ...inputs })).toEqual(value);
   });
 
+  test('a declared broadcast checks lengths even for an unused parameter', () => {
+    const ce = engine();
+    ce.declare('M', 'list<real>');
+    const e = ce.box([
+      'Apply',
+      ['Function', 'k', typed('k', 'broadcastable<real>'), typed('n', 'broadcastable<real>')],
+      'L',
+      'M',
+    ] as never);
+    const run = compile(e, { fallback: false }).run!;
+    expect(run({ L: [], M: [] })).toEqual([]);
+    expect(run({ L: [1, 2], M: [3, 4] })).toEqual([1, 2]);
+    const inputs = { L: [1, 2], M: [3] };
+    expect(interpret(e, inputs)).toContain('incompatible-dimensions');
+    expect(() => run(inputs)).toThrow(/incompatible-dimensions/);
+  });
+
   // (c) An argument whose shape does not fit the parameter's declines. An
   // argument whose engine type does not prove the parameter's scalar type
   // compiles (see (d)); the interpreter does not check a list against the
@@ -120,9 +142,6 @@ describe('Apply of a function literal with typed parameters', () => {
     ['a list of no stated length at a list<real^3> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real^3>')], 'L'], '2.5', /not `vector<real\^3>`, the type of its parameter `H`/],
     // The canonical form gives the error, of the static type `error`.
     ['a point at a list parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real>')], ['Tuple', 'x', 1]], 'Error(ErrorCode("incompatible-type", "list<real>", "tuple<real, integer>"), (0.5, 1))', /static type error/],
-    // A `broadcastable` parameter read by the condition of an `If` is not
-    // point-wise: the map declines.
-    ['a list of extended reals mapped at a real parameter', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'broadcastable<real>')], 'E'], undefined, /a list where a scalar is required/],
   ])('%s declines', (_, json, interpreted, cause) => {
     const ce = engine();
     const e = ce.box(json as never);

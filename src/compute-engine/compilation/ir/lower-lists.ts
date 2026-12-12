@@ -475,6 +475,24 @@ export function listLowering(cx: Lowering) {
     return length;
   };
 
+  /** A declared broadcast zips equal lengths, for both a named call
+   *  and `Apply`. Different constants decline. JavaScript can compare
+   *  dynamic lengths once before the loop. */
+  const broadcastLength = (e: Fn, sources: Source[]): V =>
+    sources.map((s) => s.length).reduce((n, m) => {
+      const a = knownLength(n);
+      const b = knownLength(m);
+      return (
+        (a !== undefined && b !== undefined && a !== b
+          ? undefined
+          : agreedLength(e, n, m)) ??
+        decline(
+          e,
+          `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
+        )
+      );
+    });
+
   /** The list `e` as a source; with `scalars`, a scalar is its value. A
    *  tuple is a source only with `tuple` (`Length`: the value on a tuple is
    *  the value on the list of its elements). A tuple is not a collection,
@@ -4590,6 +4608,7 @@ export function listLowering(cx: Lowering) {
     checks,
     agree,
     agreedLength,
+    broadcastLength,
     conflictingLengths,
     knownLength,
     reduce,

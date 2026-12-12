@@ -3763,27 +3763,28 @@ parameter per argument, each a name or a typed name (`Typed(H, 'list<real>')`),
 is the body with each parameter bound to its argument, the arguments lowered
 once, in order, before the body (as a `Block` of locals); a parameter shadows an
 input or a local of its name, and an argument reads the names outside. At a
-parameter of no stated type whose every use in the body is pointwise
-(`pointwiseUntypedParameters()`), a literal lowers its flat list arguments of
-numbers as a map, which gives the value of the interpreter's whole binding: one
+parameter declared `broadcastable<T>`, a flat list of numbers maps as in the
+interpreter (`literalMappedParameters()`). The parameter is one element even
+in a condition or a summation bound. For example,
+`Apply((k: broadcastable<number>) ↦ Max(0, k), [-1, 2, 3])` gives
+`[0, 2, 3]`. A tuple binds whole. Without a declared map, a parameter of no
+stated type whose every use is pointwise (`pointwiseUntypedParameters()`)
+can use the same loop for a flat numeric list. The loop builds one
 cell per index, the lists zipped, each scalar argument bound whole in every
 cell, the arguments evaluated once, in order, before the cells, and the body
 once per cell, in order. So one parameter is `Map(literal, list)`
 (`Apply(k ↦ Which(k = m, 10^9, True, k), List(x^2, (x - 1)^2))`), and
 `Apply((a, b) ↦ Max(0, a - b), P, t)` is `[0, 1, 4]` at `P = [-1, 2, 5]`,
 `t = 1` (each element, not the maximum of the list);
-`Apply((a, b) ↦ a + b, P, Q)` zips the lists. The build is over the shortest
-length (`shortest()`, as `Map` of several lists): lists of different lengths are
-`incompatible-dimensions` for the interpreter, so different stated lengths
-decline ("Apply of lists of different lengths"), and of different run-time
-lengths the value is unspecified (the static type does not show the error). A
+`Apply((a, b) ↦ a + b, P, Q)` zips the lists. Different stated lengths decline.
+A declared broadcast checks dynamic lengths for equality on JavaScript
+(`broadcastLength()`), as for a named function. The untyped optimization
+uses the shortest length (`shortest()`, as for `Map` of several lists). A
 list argument that is a lazy collection with a draw (`Map(u ↦ u + Random(), P)`)
 is read by the interpreter one element at a time, each after the cell before it,
 where the code builds the argument first: the frame has several draw sites and
-carries the `seeded-draw-order` warning (as for one parameter before). Another
-list or tuple argument of such a literal declines: a nested list (the
-interpreter maps to the leaves), a tuple and a list of points (atomic), a list
-of booleans or of complex numbers. A literal binds a list or a tuple argument at
+carries the `seeded-draw-order` warning. Mapping a nested list, a list of
+points or a list of booleans or complex numbers declines. A literal binds a list or a tuple argument at
 another parameter of no stated type whole, with the shape of the argument, as
 the interpreter does (CE-1909); at an `unknown` parameter beside one that binds
 whole, a list argument still declines: `Apply((a, b) ↦ Length(a) + b, P, t)` is
@@ -3806,10 +3807,8 @@ its elements (CE-2272), but the static type `list<real>` does not show the
 error, so the compiled value is unspecified:
 `Apply((H: list<integer>) ↦ H[1], L)` is `2.5` at `L = [2.5, 3, 4]`, also when
 the type of `L` admits NaN or an infinity; so is a list of reals at
-`list<real<0..1>>`. A parameter declared a scalar takes a scalar of its lane,
-or, when the signature is scalar, each element of a flat list that the literal
-maps over (`Apply((k: real) ↦ 2k, L)` is `[4, 6, 8]`). The engine type of a
-scalar argument need not prove the parameter's type: a value outside it is
+`list<real<0..1>>`. A parameter declared a scalar takes a scalar of its lane.
+The engine type of a scalar argument need not prove the parameter's type: a value outside it is
 unspecified in compiled code (user decision 2026-11-19, CE-1503; "Caveats of
 compiled code" in `docs/COMPILATION-MODEL.md`), so
 `a: real | signed_infinity | nan` binds at `p: real` and a value of the real

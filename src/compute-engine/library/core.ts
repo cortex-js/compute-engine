@@ -135,6 +135,8 @@ import {
   isListReceivingParameter,
   isUnknownParameterType,
   isWideParameterType,
+  literalBroadcastElements,
+  literalMappedParameters,
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
@@ -1662,34 +1664,6 @@ function applyLiteralMaps(
         (literalArgumentMaps(fn.type.type, a, i) ||
           isUnresolvedMappableOperand(a))
     );
-}
-
-/**
- * The parameters of a function literal of signature `sig` at which
- * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`: the
- * parameters declared `broadcastable<T>` (P3 of the parameter-binding
- * model). `undefined` when there is none: every other parameter binds its
- * argument whole. Each cell of the map is an `Apply` of the literal to one
- * row, which checks its element against `T`, and maps an element that is
- * itself a list again.
- */
-export function literalMappedParameters(
-  sig: Type
-): ((i: number) => boolean) | undefined {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
-  if (sig.typeParams !== undefined) return undefined;
-  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-  const at = params.map((p) => literalBroadcastElements(p.type));
-  if (at.every((x) => x === undefined)) return undefined;
-  return (i) => at[i] !== undefined;
-}
-
-/** The element type `T` of a parameter type `broadcastable<T>`, or
- * `undefined` for any other parameter type. */
-function literalBroadcastElements(t: Type): Type | undefined {
-  return typeof t === 'object' && t.kind === 'broadcastable'
-    ? t.elements
-    : undefined;
 }
 
 /** Whether the argument `x` at position `i` of a literal of signature

@@ -3490,23 +3490,10 @@ export function functionLowering(
           `list arguments of \`${e.operator}\` whose lengths are not settled equal, one of them read only in a branch of a conditional (the interpreter compares the lengths only where an element selects the branch)`
         );
     }
-    // Lengths that are not one value are compared at run time
-    // (`agree()`); two constants that differ, and other targets, decline.
-    const length = sources
-      .filter((s) => s !== undefined)
-      .map((s) => s.length)
-      .reduce(
-        (n, m) =>
-          (lists.knownLength(n) !== undefined &&
-          lists.knownLength(m) !== undefined &&
-          lists.knownLength(n) !== lists.knownLength(m)
-            ? undefined
-            : lists.agreedLength(e, n, m)) ??
-          decline(
-            e,
-            `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
-          )
-      );
+    const length = lists.broadcastLength(
+      e,
+      sources.filter((s) => s !== undefined)
+    );
     const index = { length, at: (k: V) => k };
     return lists.over(
       e,

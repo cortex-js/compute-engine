@@ -98,6 +98,7 @@ import {
   type TrigPlan,
 } from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
+import { literalMappedParameters } from '../../boxed-expression/function-literal.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
   Builder,
@@ -4465,23 +4466,15 @@ function lowerOnce(
             );
           return { ...ir, tuple: tupleAxis(t), t };
         });
-        // A list argument of a literal is lowered as a map only at a
-        // parameter of no stated type whose every use in the body is
-        // pointwise (`pointwiseUntypedParameters()`): the interpreter binds
-        // the list whole there (P1 of the parameter-binding model), and the
-        // map gives the same value. Of one parameter this is `Map(f, list)`;
-        // of several, the lists are zipped and each scalar is bound whole in
-        // every cell. At such a parameter (`mapsAt`), a nested list or a
-        // tuple argument declines. Every other parameter binds its argument
-        // whole, as the interpreter does: a parameter declared a list or a
-        // tuple needs an argument of that type, and at another parameter of
-        // no stated type the argument binds whole (below). An `Apply` of a
-        // literal with a parameter declared `broadcastable<T>`, which the
-        // interpreter maps (`applyLiteralMaps()`), declines above: its
-        // `Typed` declaration is not a scalar, a list or a tuple of numbers.
-        const pointwise = pointwiseUntypedParameters(applied, sig);
-        const mapsAt = (i: number): boolean => pointwise[i] === true;
-        const maps = pointwise.some((x) => x);
+        // Explicit broadcast maps even when the body reduces or ignores
+        // the parameter, or reads it as a scalar bound or condition. Other
+        // arguments bind whole. With no declared map, a pointwise use of
+        // an untyped parameter permits the same loop as an optimization.
+        const broadcast = literalMappedParameters(sig);
+        const pointwise =
+          broadcast === undefined
+            ? pointwiseUntypedParameters(applied, sig)
+            : [];
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
         const values = args.map((a, i) => {
           const d = declared[i];
@@ -4574,12 +4567,12 @@ function lowerOnce(
               notDeclared('');
             return v;
           }
-          // A list or a tuple argument at a parameter of no stated type
-          // where the interpreter does not map: bound whole, of the shape of
-          // the argument, as at a parameter of a user function whose body
-          // reads it as a list or a point (`define()`). The body is lowered
-          // with that value.
-          if (d === undefined && t.shape.length > 0 && !mapsAt(i)) {
+          // A tuple is one argument even at a broadcastable parameter.
+          const maps =
+            broadcast === undefined
+              ? pointwise[i] === true
+              : broadcast(i) && tuples.get(raw) !== 0;
+          if (d === undefined && t.shape.length > 0 && !maps) {
             whole[i] = true;
             return raw;
           }
@@ -4620,7 +4613,10 @@ function lowerOnce(
         if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
           decline(e, '`Apply` of lists of different lengths');
         if (mapped.length > 0) {
-          const length = lists.shortest(e, mapped);
+          const length =
+            broadcast === undefined
+              ? lists.shortest(e, mapped)
+              : lists.broadcastLength(e, mapped);
           const cell = (k: V) =>
             withFrame(true, (frame) => {
               names.forEach((n, i) =>
