@@ -15,7 +15,7 @@ describe('a coordinate that reduces the parameter', () => {
   test.each([
     [
       '(t, \\operatorname{Sum}(t))',
-      ['[(1, 6),(2, 6),(3, 6)]', 'any'],
+      ['[(1, 6),(2, 6),(3, 6)]', 'list<tuple<integer, integer>^3>'],
       ['(3, 3)', 'any'],
       't\\mapsto(t, \\sum t)',
       [
@@ -71,7 +71,10 @@ describe('a coordinate that reduces the parameter', () => {
     ],
     [
       '(t, \\operatorname{Sum}(t) / \\operatorname{Length}(t))',
-      ['[(1, 2),(2, 2),(3, 2)]', 'any'],
+      [
+        '[(1, 2),(2, 2),(3, 2)]',
+        'list<tuple<integer, infinity | nan | real>^3>',
+      ],
       [ERR('collection'), 'any'],
       't\\mapsto(t, \\frac{\\sum t}{\\operatorname{Length}(t)})',
       [
@@ -84,7 +87,7 @@ describe('a coordinate that reduces the parameter', () => {
     // at evaluation is the tuple of its components.
     [
       '(\\operatorname{Sum}(t), \\operatorname{Mean}(t))',
-      ['(6, 2)', 'tuple<number, number>'],
+      ['(6, 2)', 'tuple<integer, nan | rational>'],
       ['(3, 3)', 'tuple<number, number>'],
       't\\mapsto(\\sum t, \\operatorname{mean}(t))',
       [6, 2],
