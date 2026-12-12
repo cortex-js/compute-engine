@@ -70,6 +70,8 @@ export type DiagnosticCode =
   | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form, which the text of the diagnostic does not show, %2 = engine error code, %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise (a type error the engine detects at canonicalization time, before anything runs)
   | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = description of the error value, as for `runtime-error` (non-final statement hit a cap breach: timeout/iteration/recursion)
   | 'unknown-function' // %0 = called name, %1 = suggested known operator ("did you mean")
+  | 'ambiguous-unit' // %0 = exponent, power or absent for a compound denominator
+  | 'unknown-unit' // %0 = an unrecognized factor in a quantity literal
   | 'unknown-module' // %0 = the name before `::` — a qualified name `m::x` whose module is neither `std` (`std::pi` names the library constant `Pi`) nor a namespace of the program (`import "./m.epsil" as m`). Reported by the parser
   | 'not-a-library-name' // %0 = the name after `std::` — a qualified name `std::x` where `x` is not a name of the library, in either spelling (`std::pi` and `std::Pi` are valid). Reported by the static pass, which reads the library of the engine
   | 'print-not-available' // %0 = called name — an unresolved print-like alias (`puts`, `echo`, ...); the function that exists is `print`

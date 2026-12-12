@@ -5,6 +5,7 @@ import {
   ROOT_SIGN_UNICODE,
   isLinebreak,
 } from './characters.js';
+import { unitEnd } from './unit-literal.js';
 import { tokenize } from './lexer.js';
 import { ACTIVE_WORDS, LITERAL_WORDS } from './reserved-words.js';
 import type { Token } from './tokens.js';
@@ -195,6 +196,7 @@ function highlightCode(
   const tokens = tokenize(src);
 
   let gapStart = prefix.length;
+  let lastUnit = -1;
   // Whether the current statement is an `import` or `export` statement,
   // where `as` and `all` are keywords.
   let inModule = st.inImportList;
@@ -236,10 +238,13 @@ function highlightCode(
         push(out, start, end, 'meta');
         break;
       case 'NUMBER':
+        if (i > lastUnit) lastUnit = unitEnd(src, tokens, i);
         push(out, start, end, 'number');
         break;
       case 'SYMBOL':
-        push(out, start, end, symbolStyle(src, tokens, i, inModule));
+        push(out, start, end,
+          i <= lastUnit ? 'atom' : symbolStyle(src, tokens, i, inModule)
+        );
         break;
       case 'VERBATIM_SYMBOL':
         push(

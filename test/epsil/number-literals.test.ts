@@ -103,6 +103,6 @@ describe('invisible multiplication after an explicit * or /', () => {
   test('a chain of coefficients stays left-nested, and ^ still refuses', () => {
     expect(diagnostics('2√3x')).toEqual([]);
     expect(diagnostics('2^2x')).toEqual([['unexpected-symbol', 'x']]);
-    expect(diagnostics('a * 2 n')).toEqual([['unexpected-symbol', 'n']]);
+    expect(diagnostics('a * 2 n')).toEqual([['unknown-unit', 'n']]);
   });
 });

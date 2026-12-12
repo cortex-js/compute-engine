@@ -708,10 +708,10 @@ describe('EPSIL PARSING FANCY SYMBOLS', () => {
       ['Negate', ['Power', 2, 2]],
       'x',
     ]);
-    // Whitespace still ends the expression, as it does for `2 x`.
+    // The space after 2 introduces a unit, including under a radical.
     expect(invalidEpsil('√2 x')).toStrictEqual([
       'Error',
-      ['String', ['unexpected-symbol', 'x']],
+      ['String', ['unknown-unit', 'x']],
     ]);
   });
 

@@ -40,6 +40,7 @@ import {
   type DocEntry,
 } from './describe-name.js';
 import { paragraphsOf, splitDocComment } from './doc-tags.js';
+import { isUnitToken } from './unit-literal.js';
 import { tokenize } from './lexer.js';
 import { canonicalLibraryName } from './library-names.js';
 import {
@@ -312,7 +313,7 @@ function nameAt(
   offset = Math.max(0, Math.min(offset, source.length));
   const tokens = codeTokens(source, 0, source.length);
   const index = nameTokenAt(tokens, offset);
-  if (index < 0) return undefined;
+  if (index < 0 || isUnitToken(source, tokens, index)) return undefined;
   const token = tokens[index];
   const verbatim = token.type === 'VERBATIM_SYMBOL';
   const name = token.value ?? token.text;

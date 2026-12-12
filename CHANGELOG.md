@@ -42,6 +42,12 @@
   gives an `incompatible-type` error. Use one tolerance for a whole input
   collection, or map `Chop` explicitly to apply separate tolerances.
 
+### New Features
+
+- **Epsil quantity literals.** Write `2 m`, `36 km/h` or `9.81 m/s^2`.
+  The space separates the magnitude from the unit. `2m` still multiplies
+  by the variable `m`.
+
 ### Improvements
 
 - **Defining Epsil functions leaves unused library operators unloaded**

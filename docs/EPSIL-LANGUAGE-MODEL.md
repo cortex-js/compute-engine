@@ -6,6 +6,27 @@ The parser is a surface-to-MathJSON lowering layer. It does not own a parallel
 runtime semantics: Epsil/Cortex constructs lower to engine operators, and the
 engine operators remain the semantic source of truth.
 
+## Quantity literals
+
+In an expression, a number followed by horizontal space and a unit
+lowers to a qualified call. For example, `36 km/h` and
+`std::quantity(36, "km/h")` have the same raw MathJSON up to source
+locations. The synthetic callee has an empty span at the start of the
+unit. The number and unit string have their own spans. Unit names
+introduce no references to bindings.
+
+The parser determines the span from tokens alone, then checks each
+name against the engine unit registry. A newline or comment cannot
+introduce a unit. Word operators and clause keywords keep their roles.
+The [literal grammar](../src/epsil/docs/syntax.md) allows one denominator
+factor. The unit string parser groups everything after the first slash,
+so a second division or multiplication there would be ambiguous.
+Use `quantity` with a string for more complex units and for inches (`in`).
+
+The formatter preserves the literal and its internal spacing. The
+serializer writes the qualified call. Neither depends on the names in
+scope or attempts to reconstruct a literal from a simplified quantity.
+
 ## Functions and arguments
 
 Typed function literals encode parameter and return annotations in the

@@ -168,6 +168,29 @@ value of the literal.
 +03.14_15_92_65
 ```
 
+## Quantities
+
+A number followed by one or more spaces or tabs and a unit is a
+quantity. Keep the unit on the same line. A comment cannot take the
+place of the space. Unit names are case-sensitive.
+
+```epsil
+unitConvert(36 km/h, "m/s")
+// ➔ 10 m/s
+```
+
+Keep the operators inside a unit together. `2 m^2` gives two square
+metres and `(2 m)^2` gives four. A name that follows the number
+directly is a multiplier, so `2m` still means `2 * m`. An unknown
+unit, as in `2 x`, gives an `unknown-unit` diagnostic.
+
+The magnitude is a single number. Write `1e3 m` or `quantity(10^3, "m")`
+for a thousand metres. In `1/2 m` the entire quantity `2 m` is the
+divisor. Write `0.5 m` for half a metre.
+
+See [Writing a unit](/epsil/reference/units/#writing-a-unit) for products,
+quotients and the `quantity` function.
+
 ## Strings
 
 ### Single Line String

@@ -900,9 +900,12 @@ an invisible multiplication: `x(2+1)` calls `x`, and `(a+b)(2+1)` calls the
 value of `a+b`. Only a *number* on the left means multiplication. See
 [Calls and Indexing](/epsil/syntax/).
 
-Whitespace between the number and the symbol suppresses invisible
-multiplication and is instead a statement boundary: `2 1/2` is a diagnostic
-(`unexpected-symbol`), not `2 * (1/2)`.
+Horizontal space between a number and a unit introduces a
+[quantity](/epsil/literals/#quantities). Write `2 m` for two metres
+and `2m` or `2 * m` for twice the value of `m`. The slash in `36 km/h`
+belongs to the unit. With spaces, `36 km / h` divides a distance by
+the variable `h`. Two numbers separated by a space, as in `2 1/2`,
+still give an `unexpected-symbol` diagnostic.
 
 ## Chained relational operators
 

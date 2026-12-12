@@ -1,0 +1,135 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { unitRegistrySymbols } from '../../src/compute-engine/numerics/unit-data';
+import { epsilValueText } from '../../src/cli/format';
+import {
+  checkEpsil,
+  epsilCompletions,
+  epsilDefinition,
+  epsilHover,
+  executeEpsil,
+  formatEpsil,
+  parseEpsil,
+  serializeEpsil,
+} from '../../src/epsil';
+import { epsilHighlightTokens } from '../../src/epsil-highlight';
+
+function evaluate(source: string): string {
+  const result = executeEpsil(new ComputeEngine(), source);
+  expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return epsilValueText(result.value);
+}
+
+describe('Space-separated quantity literals', () => {
+  test.each([
+    ['2 m', '2 m'],
+    ['2.1e-3\tkg', '0.0021 kg'],
+    ['-2\u2009m', '-2 m'],
+    ['2 m + 30 cm', '2.3 m'],
+    ['2 m / 2 s', '1 m/s'],
+    ['unitConvert(36 km/h, "m/s")', '10 m/s'],
+    ['unitConvert(20 degC, "degF")', '68 degF'],
+    ['3 kg*m/s^2', '3 kg⋅m/s^2'],
+    ['9.81 m/s²', '9.81 m/s^2'],
+    ['2 m^-2', '2 m^-2'],
+    ['2 m^2', '2 m^2'],
+    ['2 m**2', '2 m^2'],
+    ['2 m**-2', '2 m^-2'],
+    ['2 m^1_0', '2 m^10'],
+    ['2 m ** 2', '4 m^2'],
+    ['1e3 m', '1000 m'],
+    ['(2 m)^2', '4 m^2'],
+    ['2 m ^ 2', '4 m^2'],
+    ['let m = 5\n[2m, 2 * m, 2 m]', '[10,10,2 m]'],
+    ['let quantity = 5\n2 min', '2 min'],
+    ['let h = 2\n36 km / h', '18 km'],
+    ['quantity(2, "in")', '2 in'],
+  ])('%s evaluates and survives serialization', (source, expected) => {
+    expect(evaluate(source)).toBe(expected);
+    expect(evaluate(serializeEpsil(parseEpsil(source)[0]))).toBe(expected);
+  });
+
+  test('the unit has its own span and no symbol reference', () => {
+    expect(parseEpsil('36 km/h')[0]).toMatchObject({
+      fn: ['Program', {
+        sourceOffsets: [0, 7],
+        fn: [
+          'Apply',
+          { fn: ['Module', { sym: 'quantity' }] },
+          { num: '36', sourceOffsets: [0, 2] },
+          { str: 'km/h', sourceOffsets: [3, 7] },
+        ],
+      }],
+    });
+  });
+
+  test('unit symbols, including SI prefixes, except the membership operator', () => {
+    const missed = [...new Set(unitRegistrySymbols())].filter((name) => {
+      const [tree, errors] = parseEpsil('2 ' + name);
+      return errors.length || serializeEpsil(tree) !== `std::quantity(2, "${name}")`;
+    });
+    expect(missed).toEqual(['in']);
+  });
+
+  test.each([
+    '2 in [1, 2]', '2 if true else 3', '2 is number',
+    '[2 for n in 1..3]', '[2 parallel for n in 1..3]', '2\nm', '2[m]',
+  ])('preserves %s', (source) => {
+    const [tree, errors] = parseEpsil(source);
+    expect(errors).toEqual([]);
+    expect(serializeEpsil(tree)).not.toContain('quantity');
+  });
+
+  test('never crosses comments or consumes a number as a unit', () => {
+    for (const source of ['2 /*comment*/ m', '2 1/2'])
+      expect(parseEpsil(source)[1][0].message[0]).toBe('unexpected-symbol');
+  });
+
+  test('diagnostics point to the offending factor or operator', () => {
+    expect(parseEpsil('2 m/unknown')[1]).toMatchObject([
+      { message: ['unknown-unit', 'unknown'], range: [4, 11] },
+    ]);
+    expect(checkEpsil(new ComputeEngine(), '2 x').diagnostics[0].message[0])
+      .toBe('unknown-unit');
+    for (const source of ['2 m/s/s', '2 m/s*s'])
+      expect(parseEpsil(source)[1]).toMatchObject([
+        { message: ['ambiguous-unit'], range: [5, 6] },
+      ]);
+  });
+
+  test.each(['10^3 m', '10 ^ -3 m', '2 m^0.5', '2 m^n', '2 m^2^3'])(
+    'ambiguous power in %s',
+    (source) => expect(parseEpsil(source)[1][0].message[0]).toBe('ambiguous-unit')
+  );
+
+  test.each(['2 min(3, 4)', '2 m[0]', '2 m.x'])(
+    'a unit cannot take a postfix clause in %s',
+    (source) => expect(parseEpsil(source)[1][0].message[0]).toBe('unexpected-symbol')
+  );
+
+  test('formatting keeps only the operators inside units tight', () => {
+    const source = 'let x=3 kg*m/s^2+1 kg*m/s^2\n2 m ** 2\n2 m ^ 2';
+    const text = 'let x = 3 kg*m/s^2 + 1 kg*m/s^2\n2 m ** 2\n2 m ^ 2\n';
+    expect(formatEpsil(source)).toMatchObject({ ok: true, text });
+    expect(formatEpsil(text)).toMatchObject({ ok: true, text, changed: false });
+  });
+
+  test('editor treats the names as units, including in a denominator', () => {
+    const ce = new ComputeEngine();
+    const source = 'let min = 3\n2 min';
+    expect(epsilHover(ce, source, source.length)).toBeNull();
+    expect(epsilDefinition(ce, source, source.length)).toBeNull();
+    expect(epsilCompletions(ce, '2 i', 3).items.map((x) => x.label))
+      .toEqual(['if', 'in', 'is']);
+    expect(epsilCompletions(ce, '36 km/', 6).items)
+      .toContainEqual(expect.objectContaining({ label: 'h', detail: 'unit' }));
+    expect(epsilCompletions(ce, '36 km/h', 7)).toMatchObject({
+      range: [6, 7],
+      items: expect.arrayContaining([
+        expect.objectContaining({ label: 'h', detail: 'unit' }),
+      ]),
+    });
+    expect(epsilHighlightTokens('36 km/h').map((t) => t.style)).toEqual([
+      'number', 'atom', 'operator', 'atom',
+    ]);
+  });
+});

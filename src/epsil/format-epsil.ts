@@ -37,6 +37,7 @@ import {
   postfixOperatorForSymbol,
 } from './operators.js';
 import { parseEpsil } from './parse-epsil.js';
+import { unitEnd } from './unit-literal.js';
 import type { Token } from './tokens.js';
 
 /** Options of {@link formatEpsil}. */
@@ -579,7 +580,7 @@ class Formatter {
   ) {
     let prevEnd = 0;
     let prev: TokNode | undefined;
-    for (const tok of mergeNotIn(tokens)) {
+    for (const tok of mergeTokens(source, tokens)) {
       const { comments, newlinesAtEnd } = scanGap(
         source.slice(prevEnd, tok.start)
       );
@@ -1552,12 +1553,19 @@ class Formatter {
   }
 }
 
-/** The tokens, with `!` followed by `in` (no space between) as the one
- * operator `!in`, which the lexer gives as two tokens. */
-function mergeNotIn(tokens: Token[]): Token[] {
+/** Keep a quantity literal or a tight `!in` together when spacing operators. */
+function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    if (t.type === 'NUMBER') {
+      const last = unitEnd(source, tokens, i);
+      if (last > i) {
+        result.push({ ...t, end: tokens[last].end });
+        i = last;
+        continue;
+      }
+    }
     const next = tokens[i + 1];
     if (
       t.type === 'OPERATOR' &&
@@ -1807,7 +1815,16 @@ function findSplit(
       )
         continue;
       prec = def.precedence;
+      const left = elems[i - 1];
       if (RHS.has(e.text)) kind = 'rhs';
+      else if (
+        (e.text === '^' || e.text === '**') &&
+        left.kind === 'tok' &&
+        left.tok.type === 'NUMBER' &&
+        left.text !== left.tok.text
+      )
+        // Closing up `2 m ^ 2` would square only the unit.
+        kind = 'unbreakable';
       else if (
         TIGHT.has(e.text) &&
         !isOperator(lastTok([elems[i - 1]])) &&

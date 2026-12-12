@@ -7,8 +7,8 @@ Category: scientific
 
 Grammar validation
 ------------------
-Last validated: 2026-11-30 against the Epsil grammar shipped in
-`src/epsil/`. That day added the active words `import` and `export`; the
+Last validated: 2026-12-11 for unit literals. The 2026-11-30 pass
+added the active words `import` and `export`; the
 contextual `from`, `as` and `all` of those statements are not painted
 (this mode has no statement context). The 2026-09-05 pass added the Unicode notations the lexer learned:
 superscripts end a symbol and are styled as operators (`x²`), the subscript
@@ -281,6 +281,17 @@ const NUMBER = {
   ],
 };
 
+// A unit shares the number style. Keep spaced operators and word
+// operators outside the literal, as in `36 km / h` and `2 in xs`.
+const UNIT_FACTOR = /(?!in\b|if\b|is\b|else\b|for\b|where\b|otherwise\b|parallel\b|do\b|while\b|match\b|break\b|continue\b|const\b|function\b|protocol\b|import\b|export\b|true\b|false\b|oo\b|NaN\b|Infinity\b|Indeterminate\b)[a-zA-ZµμΩÅ]+(?:(?:\^|\*\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?/;
+const QUANTITY = {
+  className: 'number',
+  relevance: 0,
+  variants: NUMBER.variants.map(({ match }) => ({
+    match: concat(match, /[ \t\u00a0\u2009\u202f]+/, UNIT_FACTOR, '(?:[*/]', UNIT_FACTOR, ')*'),
+  })),
+};
+
 // String escape sequences: `\0 \\ \t \n \r \" \'`, `\u{1F600}`, and `\uXXXX`.
 const ESCAPED_CHARACTER = {
   className: 'char.escape',
@@ -471,6 +482,7 @@ export default function (hljs) {
       META,
       STRING,
       LATEX_ISLAND,
+      QUANTITY,
       NUMBER,
       KEYWORD,
       CONSTANT,

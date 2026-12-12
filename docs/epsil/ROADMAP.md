@@ -7,12 +7,6 @@ experimental package entry point have shipped. This file contains only work
 that remains applicable after auditing the former `roadmap/cortex/` archive.
 Items are demand-gated unless another roadmap gives them higher priority.
 
-## Language design
-
-- **Unit literals.** The [grammar and round-trip proposal](../plans/2026-12-11-epsil-unit-literals.md)
-  uses `2@m` and `36@"km/h"`. The spelling awaits a decision. Today use
-  a LaTeX island or `quantity(36, "km/h")`.
-
 ## Standard library
 
 The lowercase spellings of the standard library (`sum` for `Sum`, `print`

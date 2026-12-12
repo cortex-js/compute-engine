@@ -161,7 +161,17 @@ _expression_) _block_ \[**`else`** (_block_ | _if-expression_)\]
 
 _match-expression_ → **`match`** _expression_ **`{`** _match-case_+ **`}`**
 
-_primary_ → _signed-number_ | _symbol_ | _string_ | _pragma_ |
+_quantity_ → (_binary-number_ | _hexadecimal-number_ | _decimal-number_)
+_horizontal-space_+ _unit-factor_
+(**`*`** _unit-factor_)\* \[**`/`** _unit-factor_\]
+
+_unit-factor_ → _unit-name_ \[(**`^`** | **`**`**) \[**`-`**\] (_digit_)+ | _superscript-integer_\]
+
+The tokens within the unit must touch. A unit name is a case-sensitive
+unit symbol. Words that continue the expression, such as `in` and `if`,
+retain their grammatical role. See [Quantities](/epsil/literals/#quantities).
+
+_primary_ → _quantity_ | _signed-number_ | _symbol_ | _string_ | _pragma_ |
 _latex-island_ | _parenthesized_ | _list_ | _dictionary_ |
 _do-block_ | _if-expression_ | _match-expression_
 

@@ -76,6 +76,8 @@ import {
   type KeyDoc,
   type ParameterDoc,
 } from './doc-tags.js';
+import { unitRegistrySymbols } from '../compute-engine/numerics/unit-data.js';
+import { isUnitToken, unitName } from './unit-literal.js';
 import { tokenize } from './lexer.js';
 import { definedOutsideProgram } from './resolve-library-names.js';
 import {
@@ -536,6 +538,33 @@ export function epsilCompletions(
       }
     );
   const before = tokens.filter((t) => t.type !== 'EOF' && t.end <= start);
+
+  const i = before.length;
+  const prev = before[i - 1];
+  const inUnit =
+    tokens[i]?.type === 'SYMBOL' &&
+    tokens[i].start === start &&
+    isUnitToken(source, tokens, i);
+  const afterUnitOperator =
+    start === end &&
+    prev?.end === start &&
+    (prev.text === '/' || prev.text === '*') &&
+    before[i - 2]?.end === prev.start &&
+    isUnitToken(source, before, i - 2);
+  if (inUnit || afterUnitOperator) {
+    const items: Candidate[] = [];
+    for (const label of new Set(unitRegistrySymbols()))
+      if (label.startsWith(prefix) && unitName(label))
+        items.push({ label, kind: 'value', detail: 'unit', rank: 1, tier: 0 });
+    // A partial unit can still become a word operator (`2 i` → `2 in`).
+    if (prev?.type === 'NUMBER') {
+      const slot = slotAt(source, before, start);
+      if (slot.kind === 'words')
+        for (const label of slot.keywords)
+          items.push({ label, kind: 'keyword', rank: 6, tier: 0 });
+    }
+    return { range, replaceEnd, items: finish(items, prefix) };
+  }
 
   let { text, placeholder, ast } = parseWithHole(
     ce,

@@ -708,6 +708,18 @@ A static diagnostic never suppresses evaluation: the program still runs exactly 
 
 The text of the diagnostic has no label: it says what is wrong, as in "Expected `number`, got `string`". The text of an error that only the run finds (`epsil doc runtime-error`) has none either: the code of the diagnostic tells the two apart.
 
+## `unknown-unit`
+
+A space after a number introduces a unit. Unit symbols are case-sensitive.
+
+Write `2 m` for two metres. To multiply by the value of a variable, write `2m` or `2 * m`. Keep the operators inside a unit together. In `36 km/h` the divisor is hours, while in `36 km / h` it is the variable `h`.
+
+## `ambiguous-unit`
+
+The unit of a literal belongs to one number. Write `1e3 m` or `quantity(10^3, "m")` for a thousand metres.
+
+A unit can have a product in the numerator and a single factor in the denominator. Write `m/s^2` for metres per second squared. For a fractional power, use a unit string such as `quantity(2, "m^(1/2)")`. To square the whole quantity, write `(2 m)^2`.
+
 ## `unknown-module`
 
 A qualified name `m::x` names a module that does not exist. A module name is `std`, the standard library, or a namespace that the program imports. `std::pi` is the library constant `Pi`, and `std::floor(2.5)` calls the library function `Floor`, also where the program binds `pi` or `floor` to something else. After `import "./shapes.epsil" as shapes`, `shapes::area` is the export `area` of the file `shapes.epsil`.

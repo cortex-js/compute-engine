@@ -367,6 +367,15 @@ describe('EPSIL TEXTMATE GRAMMAR', () => {
     expect(r).toBeDefined();
     return new RegExp(r!.match!, 'u');
   };
+  test('quantities keep tight operators and exclude word operators', () => {
+    const quantity = rule(repo.numbers.patterns, 'constant.numeric.quantity.epsil');
+    for (const literal of ['2 m', '36 km/h', '9.81 m/s²', '2 kg*m/s**2'])
+      expect(literal.match(quantity)?.[0]).toBe(literal);
+    expect('36 km / h'.match(quantity)?.[0]).toBe('36 km');
+    for (const other of ['2m', '2 in xs', '2 if c else 3', '2 true', '2\nm'])
+      expect(other.match(quantity)).toBeNull();
+  });
+
   const identifier = rule(repo.identifiers.patterns, 'variable.other.epsil');
   const script = rule(repo.operators.patterns, 'keyword.operator.script.epsil');
   const bigOperator = rule(

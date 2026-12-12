@@ -412,6 +412,14 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return args[0] === 'bind' || args[0] === 'hold'
         ? `\`${args[0]}\` is not valid here: a member of a protocol has no \`${args[0]}\` parameter`
         : `\`${args[0]}\` is not valid here: it has no meaning on a \`hold\` definition or on a protocol member`;
+    case 'ambiguous-unit':
+      if (args[0] === 'exponent')
+        return 'The unit would belong to the exponent. Write a magnitude such as `1e3 m` or `quantity(10^3, "m")`.';
+      if (args[0] === 'power')
+        return 'Write an integer power such as `m^2`, or put parentheses around the quantity to raise it to a power.';
+      return 'Use one denominator in a unit, as in `m/s^2`. Put spaces around arithmetic operators.';
+    case 'unknown-unit':
+      return `Unknown unit \`${args[0]}\`. For multiplication, write \`*\` before the name.`;
     case 'unknown-module':
       return `There is no module \`${args[0]}\`. A module is \`std\`, or a namespace that the program imports: \`import "./${args[0]}.epsil" as ${args[0]}\``;
     default: {

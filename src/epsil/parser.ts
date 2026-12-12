@@ -43,6 +43,8 @@ import {
   type Fixit,
   ParsingDiagnostic,
 } from './diagnostics.js';
+import { unitEnd } from './unit-literal.js';
+import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { tokenize } from './lexer.js';
 import {
   CONDITIONAL_PRECEDENCE,
@@ -438,7 +440,8 @@ function boundInConformanceHead(text: string): string | null {
 //
 // Grammar for operators, calls, indexing, and collections:
 //
-//   primary    = number | symbol | verbatim-symbol | string | pragma
+//   quantity   = number horizontal-space+ unit-factor ("*" unit-factor)* ("/" unit-factor)?
+//   primary    = quantity | number | symbol | verbatim-symbol | string | pragma
 //              | parenthesized | tuple | list | set | dictionary
 //   postfix    = primary ( call-clause | index-clause | field-clause )*   // tightest
 //   unary      = prefix-op unary | postfix
@@ -9659,8 +9662,12 @@ export class Parser {
    * with `.`, so the continuation changes no valid program.
    */
   private parsePostfix(): MathJsonExpression | null {
+    const numeric = this.current.type === 'NUMBER';
     let expr = this.parsePrimary();
     if (expr === null) return null;
+    // A literal unit cannot be called or indexed. In particular, leave
+    // the parenthesis in `2 min(3, 4)` for the unexpected-token diagnostic.
+    if (numeric && !isNumberNode(expr)) return expr;
 
     for (;;) {
       const t = this.current;
@@ -10003,7 +10010,7 @@ export class Parser {
       case 'PRAGMA':
         return this.parsePragma();
       case 'NUMBER':
-        return this.parseNumber();
+        return this.parseQuantityOrNumber();
       case 'STRING':
         return this.parseString();
       case 'SYMBOL':
@@ -10078,6 +10085,59 @@ export class Parser {
   //
   // ─── Numbers ──────────────────────────────────────────────────────────────
   //
+
+  /** Lower to std::quantity so neither the constructor nor any of the
+   * units can be shadowed by local bindings. Validate the names only
+   * after the grammar has settled the complete suffix. */
+  private parseQuantityOrNumber(): MathJsonExpression {
+    const start = this.current.start;
+    const last = unitEnd(this.source, this.tokens, this.pos);
+    const number = this.parseNumber();
+    if (this.pos > last) return number;
+
+    const from = this.current.start;
+    const end = this.tokens[last].end;
+    // A suffix belongs to one number. Reject the easy misreading of
+    // `10^3 m` as a thousand metres instead of 10 raised to a length.
+    let before = this.pos - 2;
+    if (['+', '-'].includes(this.tokens[before]?.text)) before--;
+    if (['^', '**'].includes(this.tokens[before]?.text))
+      this.error(['ambiguous-unit', 'exponent'], from, end);
+    let unit = '';
+    let denominator = false;
+    while (this.pos <= last) {
+      const t = this.advance();
+      this.harvest(t);
+      const text = this.source.slice(t.start, t.end);
+      // The string grammar groups everything after a slash. Avoid silently
+      // reading m/s/s as m/(s/s), or m/s*s as m/(s*s).
+      if (denominator && (text === '/' || text === '*')) {
+        this.error(['ambiguous-unit'], t.start, t.end);
+        denominator = false;
+      } else if (text === '/') denominator = true;
+      if (t.type === 'SYMBOL' && !getUnitDimension(text))
+        this.error(['unknown-unit', text], t.start, t.end);
+      if (t.type === 'SUPERSCRIPT') unit += '^' + t.value;
+      else if (t.type === 'NUMBER') unit += text.replaceAll('_', '');
+      else unit += text.replace('**', '^');
+    }
+    const next = this.current;
+    if (
+      next.start === end &&
+      (next.type === 'SUPERSCRIPT' || /^(?:\^|\*\*)-?$/.test(next.text))
+    )
+      this.error(['ambiguous-unit', 'power'], next.start, next.end);
+    const callee = this.wrap(
+      ['Module', this.wrap('quantity', from, from)],
+      from,
+      from
+    );
+    return this.wrap(
+      ['Apply', callee, number, this.wrap({ str: unit }, from, end)],
+      start,
+      end
+    );
+  }
 
   private parseNumber(): MathJsonExpression {
     const token = this.advance();
