@@ -7,6 +7,7 @@
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';
+import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { compile } from '../../../src/compile';
 import type { MathJsonExpression } from '../../../src/math-json';
 
@@ -131,7 +132,9 @@ describe('Mean of points', () => {
     expect(ce.box(['Sin', ['Mean', 'Q']]).type.toString()).toBe('number');
     // The elements of a list of free symbols are inferred as numbers.
     const e = ce.box(['Mean', ['List', 'p', 'q']]);
-    expect(e.ops![0].ops![0].type.toString()).toBe('number');
+    if (!isFunction(e, 'Mean') || !isFunction(e.ops[0], 'List'))
+      throw new Error('Expected Mean(List(p, q))');
+    expect(e.ops[0].ops[0].type.toString()).toBe('number');
     expect(e.type.toString()).toBe('number');
   });
 
@@ -171,11 +174,13 @@ describe('Mean of points', () => {
     expect(call.evaluate().toString()).toBe('(2, 3)');
   });
 
-  test('compiled code declines', () => {
+  test('JavaScript averages coordinates, GLSL and interval-js decline', () => {
     const ce = new ComputeEngine();
     ce.declare('M', 'list<tuple<real, real>>');
     for (const expr of [pts([1, 2], [3, 6]), 'M'] as MathJsonExpression[]) {
-      for (const to of ['javascript', 'glsl', 'interval-js'] as const) {
+      const r = compile(ce.box(['Mean', expr]), { fallback: false });
+      expect(r.run!({ M: [[1, 2], [3, 6]] })).toEqual([2, 4]);
+      for (const to of ['glsl', 'interval-js'] as const) {
         expect(() =>
           compile(ce.box(['Mean', expr]), { to, fallback: false })
         ).toThrow();

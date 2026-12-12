@@ -28,13 +28,19 @@ describe('compiled code', () => {
     ]);
   });
 
-  test('a call at a parameter that may receive a list declines', () => {
+  test('a list argument settles the union parameter and the point-list result', () => {
     const ce2 = engine();
     ce2.parse('h := (t\\colon real | list<real>) \\mapsto (t, t^2)').evaluate();
-    // The interpreter gives `[(1, 1), (2, 4)]`.
-    expect(() => compile(ce2.parse('h([1, 2])'), { fallback: false })).toThrow(
-      /Could not compile/
-    );
+    const expr = ce2.parse('h([1, 2])');
+    expect(expr.evaluate().json).toEqual([
+      'List',
+      ['Tuple', 1, 1],
+      ['Tuple', 2, 4],
+    ]);
+    expect(compile(expr, { fallback: false }).run!({})).toEqual([
+      [1, 1],
+      [2, 4],
+    ]);
   });
 
   test('a point list with a component that may be a list declines', () => {
@@ -47,7 +53,7 @@ describe('compiled code', () => {
       })
     ).toThrow(/Could not compile/);
     // The interpreter gives `([(1, 2), (3, 4)], 7)`.
-    const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]] as const;
     expect(() =>
       compile(ce2.box(['PointList', points, 7]), { fallback: false })
     ).toThrow(/Could not compile/);
