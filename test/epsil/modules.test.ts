@@ -987,6 +987,67 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(value).toBe('["True","True",1,1,"True",1]');
   });
 
+  test('a list operator reads two type values of one text that name other types as two values (CE-2920)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real, y: real>\nexport function a() { Point(1, 2) }',
+      '/b.epsil':
+        'type Point = tuple<u: string>\nexport function b() { Point("s") }',
+    };
+    const run = (last: string) =>
+      runProgram(
+        files,
+        [
+          'from "./a.epsil" import a',
+          'from "./b.epsil" import b',
+          'const pa = type(a())',
+          'const pb = type(b())',
+          last,
+        ].join('\n')
+      );
+    expect(
+      run(
+        '[Unique([pa, pb]), pa in [pb], IndexOf([pb], pa), Count([pa, pb], pa), Contains([pb], pa)]'
+      )
+    ).toMatchObject({
+      problems: [],
+      value: '[[TypeFrom("Point"),TypeFrom("Point")],"False",0,1,"False"]',
+    });
+    // Dedup, Tally, ChunkBy, a lazy union, a lazy view, and the facets of
+    // Permutations and Repeat
+    expect(
+      run(
+        '[Dedup([pa, pb]), Tally([pa, pb]), ChunkBy([1, 2], (i) => If(i == 1, pa, pb)), Count(Join(Set(pa), Set(pb))), pa in Reverse([pb]), Count(Permutations([pa, pb]), [pa, pa]), IndexOf(Permutations([pa, pb]), [pb, pa]), Contains(Repeat(pb, 3), pa)]'
+      ).value
+    ).toBe(
+      '[[TypeFrom("Point"),TypeFrom("Point")],([TypeFrom("Point"),TypeFrom("Point")], [1,1]),[[1],[2]],2,"False",0,2,"False"]'
+    );
+    // Two values of one type are still one value
+    expect(
+      run(
+        '[Unique([pa, type(a())]), pa in [pa], IndexOf([pb, pa], pa), Count([pa, pb, pa], pa)]'
+      ).value
+    ).toBe('[[TypeFrom("Point")],"True",2,2]');
+  });
+
+  test('a list operator reads a type value with bindings and one that the scope reads as the same type as one value (CE-2920)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real, y: real>\nexport function a() { Point(1, 2) }',
+    };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import a, Point',
+        'const pa = type(a())',
+        'const pc = TypeFrom("Point")',
+        '[Unique([pa, pc]), pa in [pc], IndexOf([pc], pa), Count([pa, pc], pa), Dedup([pa, pc])]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[[TypeFrom("Point")],"True",1,2,[TypeFrom("Point")]]');
+  });
+
   test('a copy of a type value keeps the records of its names (CE-2698)', () => {
     const files = {
       '/a.epsil':

@@ -1031,13 +1031,15 @@ function sequenceSearchOperands(
  * True when `pattern` occurs in `subject` starting at the 0-based `offset`.
  * The caller has already checked that the window fits.
  *
- * Elements are compared with `isSame` — the exact structural check, which is
- * what an element identity test wants here (a search must not evaluate its
- * elements or apply a numeric tolerance, matching `IndexOf`). It also spans
- * the character/one-cluster-string bridge — a character and a one-cluster
- * string holding the same content are the same VALUE — so a `list<character>`
- * needle matches a string subject (the `BoxedString`/`BoxedCharacter` arm of
- * `same()` in `boxed-expression/compare.ts`).
+ * Elements are compared with `isSameValue()` — the exact structural check
+ * (`isSame`), which is what an element identity test wants here (a search
+ * must not evaluate its elements or apply a numeric tolerance, matching
+ * `IndexOf`), and two type values of one text name the same types. It also
+ * spans the character/one-cluster-string bridge — a character and a
+ * one-cluster string holding the same content are the same VALUE — so a
+ * `list<character>` needle matches a string subject (the
+ * `BoxedString`/`BoxedCharacter` arm of `same()` in
+ * `boxed-expression/compare.ts`).
  */
 function matchesSequenceAt(
   subject: ReadonlyArray<Expression>,
@@ -1045,7 +1047,7 @@ function matchesSequenceAt(
   offset: number
 ): boolean {
   for (let k = 0; k < pattern.length; k++)
-    if (!subject[offset + k].isSame(pattern[k])) return false;
+    if (!isSameValue(subject[offset + k], pattern[k])) return false;
   return true;
 }
 
@@ -2245,8 +2247,14 @@ const SLICE_SIGNATURE_TEXT =
  * and `NotElement` treat the value they search for.
  *
  * A search asks "is this expression in the container?", so it compares by
- * STRUCTURAL identity (`isSame`), the notion `Unique`, `Set` and `Tally` use,
- * never by value equality. A marker is found where the same marker sits:
+ * STRUCTURAL identity, the notion `Unique`, `Set` and `Tally` use, never by
+ * value equality: `isSameValue()`, which is `isSame` and also reads two type
+ * values of one text that name two types (the `Point` types of two modules)
+ * as two values. The search of a list is two-valued: a pair of such
+ * values whose `isEqual()` is undecided reads as two values, where the
+ * membership in a literal `Set` is undecided (`literalSetContains`). `Same`
+ * (`===`) compares the text alone, so `pa === pb` is `True` for two such
+ * values. A marker is found where the same marker sits:
  * `IndexOf([1, NaN], NaN)` is `2`, `Contains([1, Missing], Missing)` is `True`
  * and `Count([NaN, NaN], NaN)` is `2`. A marker cell matches only the same
  * marker, so the other cells decide every other answer:
@@ -2451,11 +2459,12 @@ function levelRange(
 
 /**
  * `Count(xs, v, levels)`: how many of the parts of `xs` at the given levels
- * are structurally the same as `v`. The parts of a list are its elements, and
- * a nested list has parts of its own: `Count([[1, 1], 1], 1, 2)` is `3` (the
- * two inner ones and the outer one) and `Count([[1, 1], 1], 1, [1])` is `1`. A
- * level specification that is not read, a predicate `v` or a collection that
- * is not a literal list leaves the call unevaluated.
+ * are the same value as `v` (`isSameValue()`). The parts of a list are its
+ * elements, and a nested list has parts of its own: `Count([[1, 1], 1], 1, 2)`
+ * is `3` (the two inner ones and the outer one) and
+ * `Count([[1, 1], 1], 1, [1])` is `1`. A level specification that is not
+ * read, a predicate `v` or a collection that is not a literal list leaves the
+ * call unevaluated.
  */
 function countAtLevels(
   ce: ComputeEngine,
@@ -2473,7 +2482,7 @@ function countAtLevels(
   let n = 0;
   let visited = 0;
   const walk = (part: Expression, level: number): boolean => {
-    if (level >= from && part.isSame(what)) n += 1;
+    if (level >= from && isSameValue(part, what)) n += 1;
     if (level >= to || !isFunction(part, 'List')) return true;
     for (const x of part.ops) {
       if (++visited > limit) return false;
@@ -4616,7 +4625,7 @@ function selectedSourceContains(
       isFunction(src, 'Set')) &&
     src._numericStore === undefined
   )
-    return src.ops.some((x) => selectedElementValue(x).isSame(target))
+    return src.ops.some((x) => isSameValue(selectedElementValue(x), target))
       ? true
       : inSource;
   if (!hasCollectionLiteralOperand(src)) return inSource;
@@ -4624,7 +4633,7 @@ function selectedSourceContains(
   try {
     let n = 0;
     for (const x of src.each()) {
-      if (selectedElementValue(x).isSame(target)) return true;
+      if (isSameValue(selectedElementValue(x), target)) return true;
       if (++n >= limit) break;
     }
   } catch (e) {
@@ -13734,7 +13743,8 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       // The merged walk can decline (see `keyedMergeIterator`), and an
       // undecidable membership is `undefined`, not `false`.
       try {
-        for (const entry of expr.each()) if (entry.isSame(target)) return true;
+        for (const entry of expr.each())
+          if (isSameValue(entry, target)) return true;
         return false;
       } catch (e) {
         if (
@@ -13749,9 +13759,11 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     // whole query undecided (`.some()` would report a definite `false`).
     return kleeneOr(
       expr.ops.map((op) => {
-        if (isAtomicJoinOperand(op)) return op.isSame(target);
+        if (isAtomicJoinOperand(op)) return isSameValue(op, target);
         const value = settledScalarJoinOperand(op);
-        return value !== undefined ? value.isSame(target) : op.contains(target);
+        return value !== undefined
+          ? isSameValue(value, target)
+          : op.contains(target);
       })
     );
   },
@@ -16242,8 +16254,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
 
       // 2-arg VALUE form: how many elements are structurally the same as
-      // `what` (`.isSame` semantics, matching the `Same`/`===` operator —
-      // number leaves compare by exact value, so `0.5` counts as `1/2`).
+      // `what` (`isSameValue()`: the `.isSame` semantics of the `Same`/`===`
+      // operator, and two type values of one text that name two types are
+      // two values — number leaves compare by exact value, so `0.5` counts
+      // as `1/2`).
       // Only a finite collection has a knowable count; anything else stays
       // symbolic, mirroring the 1-arg form.
       if (xs.isEmptyCollection) return engine.Zero;
@@ -16265,7 +16279,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A failed cell could hold the value: the count depends on it.
         const failed = failedCellError(x);
         if (failed !== undefined) return failed;
-        if (x.isSame(what)) n += 1;
+        if (isSameValue(x, what)) n += 1;
       }
       return engine.number(n);
     },
@@ -18655,7 +18669,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (expr.isEnumerableCollection !== true) return undefined;
           try {
             for (const entry of expr.each())
-              if (entry.isSame(target)) return true;
+              if (isSameValue(entry, target)) return true;
             return false;
           } catch (e) {
             if (
@@ -18669,7 +18683,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // An appended operand that matches settles the query; otherwise defer
         // to the source, propagating its UNDECIDED answer (`||` turned an
         // `undefined` source verdict into a definite `false`).
-        if (expr.ops.slice(1).some((op) => op.isSame(target))) return true;
+        if (expr.ops.slice(1).some((op) => isSameValue(op, target)))
+          return true;
         return expr.op1.contains(target);
       },
       iterator: (expr) => {
@@ -22002,7 +22017,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const seen: { failed?: Expression } = {};
       const index = searchIndex(xs, (x) => {
         seen.failed = failedCellError(x);
-        return seen.failed !== undefined || x.isSame(value);
+        return seen.failed !== undefined || isSameValue(x, value);
       });
       if (seen.failed !== undefined) return seen.failed;
       return index === undefined ? undefined : ce.number(index);
@@ -23499,7 +23514,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // (`selectedElementValue`). Compared as written, `Dedup([x, 5])` with
         // `x := 5` kept both elements and materialized as `[5, 5]`.
         const source = walkedSource(expr.op1).each();
-        // `.isSame()`: exact structural/symbolic equality (see ChunkBy note).
+        // `isSameValue()`: exact structural/symbolic equality, and two type
+        // values of one text name the same types (see ChunkBy note).
         let prev: Expression | undefined = undefined;
         let hasPrev = false;
         // Cap the SOURCE walk at `ce.iterationLimit`: the loop advances only on
@@ -23522,7 +23538,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               const next = source.next();
               if (next.done) return { value: undefined, done: true };
               const value = selectedElementValue(next.value);
-              if (hasPrev && prev!.isSame(value)) {
+              if (hasPrev && isSameValue(prev!, value)) {
                 // A DUPLICATE — the only pull that counts toward the cap.
                 if (++sinceEmit > limit)
                   throw new CancellationError({
@@ -24391,7 +24407,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             if (big < 0n) return false; // empty list
           }
         }
-        return expr.op1.isSame(target);
+        return isSameValue(expr.op1, target);
       },
       iterator: (expr) => {
         if (!isFunction(expr))
@@ -27335,12 +27351,15 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * answers as `literalSetContains`, in a time that does not grow with the
  * size of the set for most targets.
  *
- * `literalSetContains` answers `true` when an element is `isSame` the
- * target, or when the element and the target are numeric with no unknowns
- * (`isClosedNumeric`) and `isEqual` says they are equal. It answers
- * `undefined` when no element matches and some element is undecided: a
- * pair of numbers for which `isEqual` is undecided, or a pair that is not
- * two numbers or two strings. It answers `false` otherwise.
+ * `literalSetContains` answers `true` when an element is the same value as
+ * the target (`isSameValue()`), when it is `isSame` the target and `isEqual`
+ * says they are equal (two type values of one text), or when the element
+ * and the target are numeric with no unknowns (`isClosedNumeric`) and
+ * `isEqual` says they are equal. It answers `undefined` when no element
+ * matches and some element is undecided: a pair of numbers, or an `isSame`
+ * pair that is not `isSameValue()`, for which `isEqual` is undecided, or a
+ * pair that is not two numbers or two strings. It answers `false`
+ * otherwise.
  *
  * Here, the `isSame` test reads only the elements that have the hash of the
  * target: two `isSame` expressions always have the same hash. The `isEqual`
@@ -27724,7 +27743,8 @@ function dedupSource(
  * A walk that gives the error of a failed cell of the finite source `xs`
  * of a `Dedup` when deciding a duplicate needs its value, or `undefined`.
  *
- * `Dedup` compares each element with the element before it (`isSame()`).
+ * `Dedup` compares each element with the element before it
+ * (`isSameValue()`).
  * A failed cell (an element that is, or holds, an `Error`) next to an
  * element that is not the same expression makes that comparison depend on
  * the value of the cell: `Dedup([1, <error>, 1])` is `[1]` if the cell is
@@ -27755,7 +27775,7 @@ function dedupFailedCellWalk(
       for (const x of walkedSource(xs).each()) {
         if (++n > cap) return undefined;
         const value = selectedElementValue(x);
-        if (previous !== undefined && !previous.isSame(value)) {
+        if (previous !== undefined && !isSameValue(previous, value)) {
           const failed = failedCellError(previous) ?? failedCellError(value);
           if (failed !== undefined) return failed;
         }
@@ -27842,7 +27862,7 @@ function tally(
 
   const indexOf = (expr: Expression) => {
     for (let i = 0; i < values.length; i++)
-      if (values[i].isSame(expr)) return i;
+      if (isSameValue(values[i], expr)) return i;
     return -1;
   };
 
@@ -30174,13 +30194,13 @@ function keyedMergeIterator(
  * facets have to agree with that; a collection whose `each()` disagrees with
  * its own materialization is the bug, not either answer alone.
  *
- * Distinctness is `isSame` — the same relation `canonicalSet` deduplicates
- * with — so a lazy set and a materialized one never disagree about their
- * elements. Candidates are bucketed by `hash`, whose documented invariant is
- * that equal values hash equal (`types-expression.ts`), so a bucket miss is a
- * definitive "not seen" and only same-hash candidates are compared. That
- * keeps the scan near-linear instead of comparing every element against every
- * one already kept.
+ * Distinctness is `isSameValue()` — the same relation `canonicalSet`
+ * deduplicates with — so a lazy set and a materialized one never disagree
+ * about their elements. Candidates are bucketed by `hash`, whose documented
+ * invariant is that equal values hash equal (`types-expression.ts`), so a
+ * bucket miss is a definitive "not seen" and only same-hash candidates are
+ * compared. That keeps the scan near-linear instead of comparing every
+ * element against every one already kept.
  *
  * A `Nothing` that the source yields (a `Map` callback that answers
  * `Nothing`) is an element, as in a `Set` literal (`canonicalSet` keeps a
@@ -30213,7 +30233,7 @@ function deduplicatingIterator(
         if (done || value === undefined)
           return { value: undefined, done: true };
         const bucket = seen.get(value.hash);
-        if (bucket !== undefined && bucket.some((x) => x.isSame(value))) {
+        if (bucket !== undefined && bucket.some((x) => isSameValue(x, value))) {
           // A DUPLICATE is not emitted, so each pull counts toward the cap.
           if (++sinceEmit > limit)
             throw new CancellationError({
@@ -31134,15 +31154,16 @@ function* chunkByWalk(
         currentKey = undefined;
         continue;
       }
-      // Compare run keys with `.isSame()` — exact structural/symbolic
-      // equality, the engine's internal-comparison convention. `.isEqual()`
+      // Compare run keys with `isSameValue()` — exact structural/symbolic
+      // equality, the engine's internal-comparison convention, and two type
+      // values of one text name the same types. `.isEqual()` alone
       // is deliberately avoided: it can be undetermined and can equate
       // structurally-distinct exact values, which would make the run
       // boundaries unstable.
       if (current.length === 0) {
         current = [item];
         currentKey = key.value;
-      } else if (currentKey!.isSame(key.value)) {
+      } else if (isSameValue(currentKey!, key.value)) {
         current.push(item);
       } else {
         runs.push(current);
@@ -31264,7 +31285,7 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
           run = [first.value];
           key = firstKey.value;
         }
-        // Extend the run while the key (compared with `.isSame()`, matching
+        // Extend the run while the key (compared with `isSameValue()`, matching
         // the eager path) stays constant; hold the first differing element.
         // The error of the element read after the run, when the key
         // function refused it, is the element after the run.
@@ -31289,7 +31310,7 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
             pendingError = k.value;
             break;
           }
-          if (key.isSame(k.value)) {
+          if (isSameValue(key, k.value)) {
             if (run.length >= runLimit) {
               noteIncompleteWalk();
               return undefined;

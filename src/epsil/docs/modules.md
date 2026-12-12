@@ -149,7 +149,9 @@ as the module reads them.
 program cannot name it. The value is written with the name that the program
 reads (`P` after `import Point as P`), or else with the name that the module
 gives it, and a test such as `MatchesType(v, t)` or `t == type(w)` reads the
-type of the module, not a type of the program with the same name. When one
+type of the module, not a type of the program with the same name. A set
+and a list operator (`Set`, `Unique`, `in`, `IndexOf`, `Count`) read two
+type values of one name that name two types as two values. When one
 type value holds two types of one name, the second one is written with a
 number: `tuple<Point, Point_2>`. The text alone, as `StringFrom(t)` gives
 it, does not name the type of the module: `TypeFrom(StringFrom(t))` reads

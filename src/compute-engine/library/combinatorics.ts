@@ -66,6 +66,7 @@ import {
   isFiniteCount,
   normalizeCount,
 } from '../boxed-expression/collection-count.js';
+import { isSameValue } from '../boxed-expression/same-value.js';
 
 /**
  * Above this many decimal digits, an exact combinatorial result (Fibonacci,
@@ -2611,8 +2612,8 @@ function arrangementAt(
 
 /**
  * The 1-based position of the first element of a `Permutations` or a
- * `Combinations` that is the same as `target` (`isSame()`), `0` when no
- * element is, and `undefined` when this is not known without a walk.
+ * `Combinations` that is the same value as `target` (`isSameValue()`), `0`
+ * when no element is, and `undefined` when this is not known without a walk.
  * `rankOf` gives the 0-based position, or `null` when no element is the same.
  */
 function arrangementIndexOf(
@@ -2693,7 +2694,7 @@ function permutationRank(
     let j = 0;
     for (; j < n; j++) {
       if (used[j]) continue;
-      if (all[j].isSame(parts[p])) break;
+      if (isSameValue(all[j], parts[p])) break;
       digit += 1;
     }
     if (j === n) return null;
@@ -2719,13 +2720,13 @@ function permutationSameCount(
     if (done[p]) continue;
     let c = 0;
     for (let q = p; q < parts.length; q++) {
-      if (!done[q] && parts[q].isSame(parts[p])) {
+      if (!done[q] && isSameValue(parts[q], parts[p])) {
         done[q] = true;
         c += 1;
       }
     }
     let m = 0;
-    for (const x of all) if (x.isSame(parts[p])) m += 1;
+    for (const x of all) if (isSameValue(x, parts[p])) m += 1;
     if (m < c) return 0n;
     for (let i = 0; i < c; i++) total *= BigInt(m - i);
   }
@@ -2753,13 +2754,13 @@ function subsetSameCount(
     if (done[p]) continue;
     let c = 0;
     for (let q = p; q < parts.length; q++) {
-      if (!done[q] && parts[q].isSame(parts[p])) {
+      if (!done[q] && isSameValue(parts[q], parts[p])) {
         done[q] = true;
         c += 1;
       }
     }
     let m = 0;
-    for (const x of all) if (x.isSame(parts[p])) m += 1;
+    for (const x of all) if (isSameValue(x, parts[p])) m += 1;
     if (m < c) return 0n;
     total *= smallBinomial(m, c);
   }
@@ -2847,7 +2848,7 @@ function combinationRank(
   const idx: number[] = [];
   let next = 0;
   for (let p = 0; p < k; p++) {
-    while (next < n && !all[next].isSame(parts[p])) next += 1;
+    while (next < n && !isSameValue(all[next], parts[p])) next += 1;
     if (next === n) return null;
     idx.push(next);
     next += 1;
@@ -2891,13 +2892,14 @@ function embeddingCount(
   ways[0] = 1n;
   for (const x of source)
     for (let j = k; j >= 1; j--)
-      if (ways[j - 1] !== 0n && x.isSame(parts[j - 1])) ways[j] += ways[j - 1];
+      if (ways[j - 1] !== 0n && isSameValue(x, parts[j - 1]))
+        ways[j] += ways[j - 1];
   return ways[k];
 }
 
 /**
  * The number of elements of the collection `xs` that are the same as
- * `target` (`isSame()`): from its `countOf` facet when it has one, or else
+ * `target` (`isSameValue()`): from its `countOf` facet when it has one, or else
  * from a walk of a finite collection. `undefined` when neither applies.
  */
 function sameElementCount(
@@ -2911,6 +2913,6 @@ function sameElementCount(
   }
   if (!isWalkableFiniteCollection(xs)) return undefined;
   let n = 0;
-  for (const x of xs.each()) if (x.isSame(target)) n += 1;
+  for (const x of xs.each()) if (isSameValue(x, target)) n += 1;
   return n;
 }

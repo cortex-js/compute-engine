@@ -98,7 +98,10 @@
   A set reads two such values as two elements: when `pa` and `pb` are both
   `TypeFrom("Point")` but name the `Point` types of two modules,
   `Set(pa, pb)` has two elements, and `Set(pa) == Set(pb)`, `Element`,
-  `Union`, `Intersection` and `SetMinus` read them as two values.
+  `Union`, `Intersection` and `SetMinus` read them as two values. The list
+  operators do too (CE-2920): `Unique([pa, pb])` keeps both values,
+  `pa in [pb]` and `Contains([pb], pa)` are false, `IndexOf([pb], pa)` is
+  `0`, and `Count`, `Dedup`, `Tally` and `ChunkBy` read two values.
   Two types of one name in one type value are written `Point` and
   `Point_2`. The text of the value is unchanged, so `isSame` and the hash
   are too, and `TypeFrom(StringFrom(t))` reads the names in the current

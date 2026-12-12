@@ -6060,10 +6060,10 @@ const ELEMENTS_BY_HASH = new WeakMap<Expression, Map<number, Expression[]>>();
 /**
  * The elements of the literal collection `expr`, grouped by their hash. Two
  * `isSame` elements always have the same hash, so a membership test by
- * `isSame` reads only the elements that have the hash of the target: its cost
- * does not grow with the size of the collection, where a comparison with
- * every element made a walk that asks for the membership of each element of
- * another collection (the elements of a held `Union`) quadratic.
+ * `isSameValue()` reads only the elements that have the hash of the target:
+ * its cost does not grow with the size of the collection, where a comparison
+ * with every element made a walk that asks for the membership of each
+ * element of another collection (the elements of a held `Union`) quadratic.
  */
 function elementsByHash(
   expr: Expression & { ops: ReadonlyArray<Expression> }
@@ -7000,9 +7000,9 @@ function collectionIndexWhere(
 
 /**
  * The default `contains` facet: whether an element of a finite collection
- * that can be walked is the same as `target` (`isSame()`), by a walk of the
- * collection. A collection with its own `contains` facet calls it when the
- * facet cannot answer without a walk.
+ * that can be walked is the same value as `target` (`isSameValue()`), by a
+ * walk of the collection. A collection with its own `contains` facet calls
+ * it when the facet cannot answer without a walk.
  */
 export function collectionContains(
   expr: Expression,
@@ -7012,10 +7012,10 @@ export function collectionContains(
 
   // For indexed collections, we can use the indexWhere method
   if (expr.isIndexedCollection)
-    return expr.indexWhere((x) => x.isSame(target)) !== undefined;
+    return expr.indexWhere((x) => isSameValue(x, target)) !== undefined;
 
   // For non-indexed collections, we check if the element is in the collection
-  for (const x of expr.each()) if (x.isSame(target)) return true;
+  for (const x of expr.each()) if (isSameValue(x, target)) return true;
 
   return false;
 }
@@ -7055,11 +7055,11 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
         if (x !== undefined) return storeContains(store, x);
       }
       if (expr.nops < ELEMENTS_BY_HASH_MIN_SIZE)
-        return expr.ops.some((x) => x.isSame(target));
+        return expr.ops.some((x) => isSameValue(x, target));
       return (
         elementsByHash(expr)
           .get(target.hash)
-          ?.some((x) => x.isSame(target)) === true
+          ?.some((x) => isSameValue(x, target)) === true
       );
     },
 

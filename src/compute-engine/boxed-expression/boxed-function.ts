@@ -718,6 +718,7 @@ import {
   canonicalReadMemo,
   setCanonicalReadMemo,
 } from './transient-canonical.js';
+import { isSameValue } from './same-value.js';
 
 /** One memoized collection-facet answer (see `BoxedFunction._facetMemo`). The
  * value is wrapped so that a facet legitimately answering `undefined` is
@@ -26328,8 +26329,8 @@ function awaitsHostCollection(x: Expression): boolean {
  * collection of the host with an asynchronous handler, on the asynchronous
  * route: `Contains` with the `containsAsync` handler of the collection,
  * and otherwise, as `IndexOf`, with its asynchronous walk, up to the first
- * element that is the same as the searched value (`isSame()`), for a
- * finite collection whose elements can be walked. `undefined` when the
+ * element that is the same value as the searched value (`isSameValue()`),
+ * for a finite collection whose elements can be walked. `undefined` when the
  * search is left to the handler: `view` is not such a collection, the
  * searched value holds a condition (the search is undecided), the
  * collection is not finite, or the host gave a synchronous facet that the
@@ -26389,12 +26390,12 @@ function hostSearchRead(
  * (`mayHoldFailedElement()`, a collection with the `elementMemo` flag),
  * since the handler then looks for one; `null` (stays unevaluated) for
  * `undefined`. With the walk, as the handlers answer after their walk:
- * `Contains` gives `True` at the first element that is the same as
- * `target`, and at the end the error of the first failed cell when an
- * element can be one, otherwise `False`; `IndexOf` gives the position of
- * the first element that is the same as `target` or is a failed cell (its
- * error then), and `0` at the end. `null` when the walk missed elements or
- * reached `iterationLimit`.
+ * `Contains` gives `True` at the first element that is the same value as
+ * `target` (`isSameValue()`), and at the end the error of the first failed
+ * cell when an element can be one, otherwise `False`; `IndexOf` gives the
+ * position of the first element that is the same value as `target` or is a
+ * failed cell (its error then), and `0` at the end. `null` when the walk
+ * missed elements or reached `iterationLimit`.
  */
 function* hostSearchSteps(
   operator: string,
@@ -26446,9 +26447,9 @@ function* hostSearchSteps(
       const failure = failedCellError(x);
       if (operator === 'IndexOf') {
         if (failure !== undefined) return failure;
-        if (x.isSame(target)) return ce.number(i);
+        if (isSameValue(x, target)) return ce.number(i);
       } else {
-        if (x.isSame(target)) return ce.True;
+        if (isSameValue(x, target)) return ce.True;
         failed ??= failure;
       }
     }
