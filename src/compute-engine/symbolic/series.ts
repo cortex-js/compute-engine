@@ -21,6 +21,7 @@ import { getFunctionProperties } from '../function-properties/index.js';
 import { exactComplexParts, exactZeroVerdict } from './contour.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import {
   isExactConstantExpression,
   refineExactConstants,
@@ -2595,7 +2596,11 @@ export function taylorCoefficientsAt(
   activeZeroTests = { verdicts: new Map(), enclosures: new Map() };
   bothSides = false;
   try {
-    const expanded = expandTerminatingHypergeometrics(ce, f, x);
+    const expanded = expandTerminatingHypergeometrics(
+      ce,
+      expandOrthogonalPolynomials(f, x),
+      x
+    );
     if (expanded === undefined) return undefined;
     if (holdsHypergeometricOnCut(expanded, x, x0)) return undefined;
     if (!isSmoothAt(expanded, x, x0)) return undefined;
@@ -2620,7 +2625,11 @@ function computeSeriesInCall(
 ): Expression | undefined {
   n = Math.max(0, Math.min(n, MAX_SERIES_ORDER));
   const W = Math.min(n + BIGO_LOOKAHEAD, MAX_SERIES_ORDER);
-  const expanded = expandTerminatingHypergeometrics(ce, f, x);
+  const expanded = expandTerminatingHypergeometrics(
+    ce,
+    expandOrthogonalPolynomials(f, x),
+    x
+  );
   if (expanded === undefined) return undefined;
   f = expanded;
 
