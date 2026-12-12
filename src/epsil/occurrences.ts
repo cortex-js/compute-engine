@@ -291,7 +291,9 @@ export function documentBindings(
      *   of the statement there is read outside the scope (`let k = k + 1`
      *   reads the outer `k`), and names the binding itself when nothing
      *   outside binds it. An initializer that is a function literal always
-     *   names the binding itself (a recursive `let f = (n) => … f(n - 1)`);
+     *   names the binding itself (a recursive `let f = (n) => … f(n - 1)`), and
+     *   so does a function literal that it stores in a list, a tuple or a
+     *   dictionary;
      * - an assignment never declares: a target with no visible binding is a
      *   `write` of a free name;
      * - the target of `+=`, and the collection or record of an indexed or
@@ -823,6 +825,43 @@ export function documentBindings(
     return attributeOf(node, 'value');
   }
 
+  /** Each function literal that an initializer stores in its value, with
+   * the names being initialized around the declaration
+   * (`Scope.initializing`): the walk reads the literal as it reads a
+   * function literal that is the whole initializer. */
+  const storedLiterals = new Map<
+    MathJsonExpression,
+    ReadonlySet<string> | undefined
+  >();
+
+  /** Mark each function literal of `node` that is an element of a `List`
+   * or a `Tuple`, or a value of a `Dictionary`, that `node` is or stores, as
+   * the interpreter boxes it (`boxStoredFunctionLiterals()`,
+   * `library/core.ts`). A call of a function of the program named `List`,
+   * `Tuple` or `KeyValuePair` is not such a node; a `Dictionary` is boxed by
+   * its structure, also when the program binds the name. */
+  function markStoredLiterals(
+    node: MathJsonExpression,
+    enclosing: ReadonlySet<string> | undefined,
+    scope: Scope
+  ): void {
+    const head = operator(node);
+    if (head === 'Function') storedLiterals.set(node, enclosing);
+    else if (head === 'Dictionary') {
+      // The value of each entry is stored, not its key.
+      for (const entry of operands(node)) {
+        const value =
+          operator(entry) === 'KeyValuePair' ? operand(entry, 2) : null;
+        if (value !== null) markStoredLiterals(value, enclosing, scope);
+      }
+    } else if (
+      (head === 'List' || head === 'Tuple') &&
+      visibleBinding(scope, head, spanOf(node)?.[0] ?? scope.span[0]) ===
+        undefined
+    )
+      for (const op of operands(node)) markStoredLiterals(op, enclosing, scope);
+  }
+
   /** The attribute `key` of a `let`/`const`, in the trailing attributes
    * dictionary: `value` holds the initializer, and `constant` is `True` for
    * a `const`. */
@@ -891,11 +930,17 @@ export function documentBindings(
         // `let f = (n) => … f(n - 1)` is recursive also when an outer `f`
         // exists.
         const initializer = initializerOf(node);
-        if (initializer === null || operator(initializer) !== 'Function')
+        if (initializer === null || operator(initializer) !== 'Function') {
           scope.initializing = new Set([
             ...(enclosing ?? []),
             ...patternNames(ops[0] ?? null),
           ]);
+          // So does a literal that the initializer stores in a list, a
+          // tuple or a dictionary (`let fs = [fs0, (n) => fs[1](n)]`): it is
+          // not called while the initializer runs.
+          if (initializer !== null)
+            markStoredLiterals(initializer, enclosing, scope);
+        }
         for (let i = 1; i < ops.length; i++) {
           // A direct STRING operand is the type annotation: the parser puts
           // the initializer — a string literal included — inside the
@@ -977,9 +1022,16 @@ export function documentBindings(
         return;
       }
 
-      case 'Function':
+      case 'Function': {
+        // A literal that an initializer stores is walked with the names
+        // that were being initialized around its declaration.
+        const initializing = scope.initializing;
+        if (storedLiterals.has(node))
+          scope.initializing = storedLiterals.get(node);
         walkFunction(node, scope);
+        scope.initializing = initializing;
         return;
+      }
 
       case 'Loop':
       case 'ParallelLoop': {

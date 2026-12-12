@@ -34,6 +34,7 @@ import {
   inferNumericArgs,
   isMappedNumberApplication,
 } from '../boxed-expression/validate.js';
+import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
   tuplePatternNames,
@@ -926,19 +927,65 @@ function readsOutsideFunctionLiterals(expr: Expression, name: string): boolean {
 }
 
 /**
+ * `expr` with each `Function` literal that it stores in its value boxed in
+ * the current scope: the literal is `expr`, an element of a `List` or a
+ * `Tuple`, or a value of a `Dictionary`, that `expr` is or stores. Such a
+ * literal is not called while the initializer runs, so its body reads the
+ * declared name when it is called, after the declaration ran: in
+ * `let t = [t, (n) => t]` the literal reads the list. A literal in any other
+ * operand (`Map((v) => v + n, xs)`, or a call of a user function named
+ * `Tuple` or `KeyValuePair`) can be called by the initializer, and reads the
+ * name of the enclosing scope as the rest of the initializer does.
+ */
+function boxStoredFunctionLiterals(
+  ce: ComputeEngine,
+  expr: Expression
+): Expression {
+  if (isFunction(expr, 'Function')) return expr.canonical;
+  if (!isFunction(expr)) return expr;
+  const rebuilt = (ops: Expression[]): Expression =>
+    ops.every((op, i) => op === expr.ops[i])
+      ? expr
+      : ce._fn(expr.operator, ops, { canonical: false });
+  // A `Dictionary` is boxed by its structure, also when the program binds
+  // the name (`box()`): the value of each entry is stored, not its key.
+  if (expr.operator === 'Dictionary')
+    return rebuilt(
+      expr.ops.map((entry) => {
+        if (!isFunction(entry, 'KeyValuePair') || entry.ops.length !== 2)
+          return entry;
+        const value = boxStoredFunctionLiterals(ce, entry.ops[1]);
+        return value === entry.ops[1]
+          ? entry
+          : ce._fn('KeyValuePair', [entry.ops[0], value], {
+              canonical: false,
+            });
+      })
+    );
+  // A `List` or a `Tuple` is a call of the definition of the name.
+  if (
+    (expr.operator === 'List' || expr.operator === 'Tuple') &&
+    isLibraryDefinition(ce, expr.operator, ce.lookupDefinition(expr.operator))
+  )
+    return rebuilt(expr.ops.map((op) => boxStoredFunctionLiterals(ce, op)));
+  return expr;
+}
+
+/**
  * `build()` run in a scope that binds each name that the `Declare` target
  * `target` declares to its binding in the scopes that enclose the current
  * one, when the current scope holds a local of that name (the local that the
  * block hoisted for the declaration, `canonicalBlock()`,
  * `library/control-structures.ts`). The initial value of a declaration,
- * `initializer`, is boxed with it, so that it reads the name of the
- * enclosing scope.
+ * `initializer`, is given to `build()` and boxed with it, so that it reads
+ * the name of the enclosing scope, except in the function literals that it
+ * stores (`boxStoredFunctionLiterals()`).
  */
 function withOuterNames<T>(
   ce: ComputeEngine,
   target: Expression,
   initializer: Expression,
-  build: () => T
+  build: (initializer: Expression) => T
 ): T {
   const scope = ce.context.lexicalScope;
   const names = isFunction(target, 'Tuple')
@@ -990,7 +1037,8 @@ function withOuterNames<T>(
         }),
       });
   }
-  if (outer.size === 0) return build();
+  if (outer.size === 0) return build(initializer);
+  const held = boxStoredFunctionLiterals(ce, initializer);
   // The names are shadowed in the block (`canonicalBlock()`): a frame of the
   // same names, with the outer binding of each, comes first.
   return ce._inScope(
@@ -1005,7 +1053,7 @@ function withOuterNames<T>(
       try {
         for (const [name, binding] of outer)
           ce._setShadowedParameterDef(name, binding);
-        return build();
+        return build(held);
       } finally {
         ce._popShadowedParameters();
       }
@@ -10056,12 +10104,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // encloses the declaration: `let t = t * 2` reads the outer `t`. A
         // function literal reads no name when it is evaluated: its body
         // reads the declared name when it is called, after the declaration
-        // ran.
+        // ran. So does a literal that the value stores in a list, a tuple or
+        // a dictionary (`boxStoredFunctionLiterals()`).
         const initialValue = (value: Expression): Expression =>
           isFunction(args.length >= 3 ? args[2] : undefined, 'Function') ||
           isFunction(rawDeclaredValue(args), 'Function')
             ? value.canonical
-            : withOuterNames(ce, symbolExpr, value, () => value.canonical);
+            : withOuterNames(ce, symbolExpr, value, (held) => held.canonical);
 
         if (args.length === 2) {
           // The second operand is either a type (kept raw, so that a

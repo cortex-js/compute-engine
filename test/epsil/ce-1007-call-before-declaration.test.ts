@@ -99,6 +99,50 @@ describe('THE INITIALIZER OF A DECLARATION READS THE NAME AROUND IT', () => {
     // that the initializer calls reads it.
     ['let n = 3\ndo { let n = Map((v) => v + n, [1, 2]); n }', ['List', 4, 5]],
     ['let n = 3\ndo { let n = ((v) => v + n)(1); n }', 4],
+    // CE-2652: a function literal that the initializer stores in a list, a
+    // tuple or a dictionary reads the local when it is called, also when a
+    // binding of the name is around the declaration or the initializer
+    // reads the name directly. Before, it read the outer binding.
+    [
+      'let t = 5\ndo { let t = [t, (n) => t]; t[2](0) }',
+      ['List', 5, ['Function', ['Block', 't'], 'n']],
+    ],
+    [
+      'do { let t = [t, (n) => t]; t[2](0) }',
+      ['List', 't', ['Function', ['Block', 't'], 'n']],
+    ],
+    [
+      'let fs = 1\ndo { let fs = [(n) => n + 1, (n) => fs[1](n)]; fs[2](3) }',
+      4,
+    ],
+    [
+      'let t = 5\ndo { let t = (t, (n) => t); t[2](0) }',
+      ['Tuple', 5, ['Function', ['Block', 't'], 'n']],
+    ],
+    [
+      'let t = 5\ndo { let t = {"a" -> t, "f" -> ((n) => t)}; t["f"](0)["a"] }',
+      5,
+    ],
+    ['let t = 5\ndo { let t: list = [t, (n) => t]; t[2](0)[1] }', 5],
+    [
+      'function KeyValuePair(k, f) { f(0) }\nlet t = 5\ndo { let t = KeyValuePair("f", (n) => t); t }',
+      5,
+    ],
+    // A dictionary is boxed by its structure, also when the program binds
+    // the name `KeyValuePair` (the `let` puts its value in one).
+    [
+      'let KeyValuePair = 0\nlet t = 5\ndo { let t = [t, (n) => t]; t[2](0)[1] }',
+      5,
+    ],
+    // The name of a library function: the literal reads the local, not
+    // `Max`.
+    ['do { let max = [max(1, 2), (n) => max[1]]; max[2](0) }', 2],
+    // A function of the program named `Tuple` can call its argument: the
+    // literal reads the outer `t`.
+    [
+      'function Tuple(f) { f(0) }\nlet t = 5\ndo { let t = Tuple((n) => t); t }',
+      5,
+    ],
   ])('%j', (source, expected) => {
     expect(run(source).value).toEqual(expected);
   });

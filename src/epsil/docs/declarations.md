@@ -487,6 +487,18 @@ for k in 1..3 {
 }
 ```
 
+A function literal in the initializer is different when the initializer does
+not call it: when it is the initializer, or an element of a list, a tuple or a
+dictionary that the initializer makes, its body reads the new local when the
+function is called. A function literal that the initializer calls reads the
+outer value, as the rest of the initializer does:
+
+```epsil
+let t = 5
+do { let t = [t, (n) => t]; t[2](0) }   // the list [5, (n) => t]
+do { let t = map((v) => v + t, [1, 2]); t }   // [6, 7]
+```
+
 Across programs — a rerun notebook cell or a later REPL line — a top-level
 `let` or `const` may replace an earlier declaration and establish a new
 type. For example, a later `let value = "text"` can replace an earlier

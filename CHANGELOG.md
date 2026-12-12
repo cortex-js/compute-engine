@@ -134,6 +134,13 @@
 
 ### Resolved Issues
 
+- **A function literal that a `let` puts in a list, a tuple or a
+  dictionary reads the variable of that `let`** (CE-2652). In Epsil,
+  `let t = 5; do { let t = [t, (n) => t]; t[2](0) }` gave `5`: the literal
+  read the outer `t`. It now gives the list `[5, (n) => t]`, as
+  `let t = [(n) => t]` with no outer `t` did. A function literal that the
+  value calls, as in `let t = map((v) => v + t, xs)`, still reads the outer
+  `t`.
 - **`Solve` of a system keeps every solution when an unknown has a value**
   (CE-2760). After `ce.assign('x', 5)`,
   `Solve([3x^2 - 2x - 4 = y, y = 1], [x, y])` gave `[(-1, 1)]`, and now

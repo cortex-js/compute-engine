@@ -244,6 +244,38 @@ describe('EPSIL OCCURRENCES — function definitions', () => {
       );
     });
 
+    // CE-2652: a literal that the initializer stores in a list is not
+    // called while the initializer runs, so it names the binding of the
+    // `let`, as the interpreter reads it. A direct read names the outer one.
+    test.each([
+      [{ lexicalTargets: true }],
+      [{ engineRules: { defined: () => false } }],
+    ])(
+      'a literal stored in a list names the binding of the `let` (%j)',
+      (options) => {
+        const stored = 'let f = 1\ndo { let f = [f, (n) => f[1]]; f[2](0) }';
+        const [ast] = parseEpsil(stored);
+        const groups = documentBindings(ast, stored, options);
+        const outer = groupAt(groups, at(stored, 'f'));
+        const local = groupAt(groups, at(stored, 'f', 1));
+        expect(local).not.toBe(outer);
+        expect(groupAt(groups, at(stored, 'f', 2))).toBe(outer);
+        expect(groupAt(groups, at(stored, 'f[1]'))).toBe(local);
+      }
+    );
+
+    test('a literal given to a function of the program named `Tuple` names the outer binding', () => {
+      const called =
+        'function Tuple(g) { g(0) }\nlet f = 1\ndo { let f = Tuple((n) => f); f }';
+      const [ast] = parseEpsil(called);
+      const groups = documentBindings(ast, called, {
+        engineRules: { defined: () => false },
+      });
+      expect(groupAt(groups, at(called, 'f)'))).toBe(
+        groupAt(groups, at(called, 'let f') + 4)
+      );
+    });
+
     test('a read outside a function body of the initializer stays free', () => {
       const eager = 'let k = k + 1';
       const groups = bindings(eager, () => false);
