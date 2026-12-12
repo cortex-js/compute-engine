@@ -3923,22 +3923,14 @@ class Walker {
     // literal's latent effects.
     const local = this.localLiterals.get(name);
     if (local !== undefined) {
-      // Confinement can discharge only `scope`. Keep every other stated
-      // effect even when the helper's literal uses fewer than it declares.
-      const stated = local.stated;
-      if (stated !== undefined) {
-        if (
-          !local.inherited?.size ||
-          stated === 'any' ||
-          !stated.includes('scope')
-        ) {
-          this.noteContributorEffects(stated);
-          return;
-        }
-        this.noteContributorEffects(
-          stated.filter((effect) => effect !== 'scope')
-        );
-        // Walk the helper to see whether any write escapes the caller.
+      // Only scope can be discharged. A helper that cannot escape still
+      // needs a walk to check its writes and record random draws.
+      if (local.stated !== undefined) {
+        if (local.inherited === undefined)
+          this.noteContributorEffects(local.stated);
+        else
+          this.applyStatedHelper(local.literal, local.stated, local.inherited);
+        return;
       }
       walkLiteral(
         this.ce,
@@ -4277,6 +4269,58 @@ class Walker {
       this.state.effects = unionEffectSets(this.state.effects, ['scope']);
       this.state.escapingWrite = true;
     }
+  }
+
+  /**
+   * Contribution of applying a local function that the body only calls
+   * (`onlyCalledLocalLiterals()`) whose declaration states the effect set
+   * `stated`. The stated set is the contract for every label other than
+   * `scope`; `scope` is added only when the walk of `literal`, with the
+   * names `inherited` from the body confined, finds a write that escapes or
+   * cannot account for one (`any`). The walk runs into a state of its own,
+   * so no label beyond the contract reaches the body; its other bits (the
+   * random frame, the draws, an unresolved head, the registry) are kept, as
+   * in a discharged sub-walk.
+   */
+  private applyStatedHelper(
+    literal: Expression,
+    stated: EffectSet,
+    inherited: ReadonlySet<string>
+  ): void {
+    const inner: WalkState = {
+      effects: undefined,
+      readsRandomFrame: false,
+      draws: false,
+      unresolvedHead: false,
+      escapingWrite: false,
+      consultsRegistry: false,
+    };
+    walkLiteral(
+      this.ce,
+      literal,
+      inner,
+      this.selfName,
+      this.depth + 1,
+      this.expanding,
+      undefined,
+      inherited
+    );
+    const outer = this.state;
+    const writes =
+      inner.effects === 'any' || (inner.effects?.includes('scope') ?? false);
+    if (stated === 'any') {
+      outer.effects = 'any';
+      outer.escapingWrite ||= inner.escapingWrite;
+    } else {
+      // The proven-mutation bit follows the kept labels, as it does for a
+      // stated set in `noteContributorEffects`.
+      const kept = stated.filter((label) => label !== 'scope' || writes);
+      if (kept.length > 0) this.noteContributorEffects(kept);
+    }
+    outer.readsRandomFrame ||= inner.readsRandomFrame;
+    outer.draws ||= inner.draws;
+    outer.unresolvedHead ||= inner.unresolvedHead;
+    outer.consultsRegistry ||= inner.consultsRegistry;
   }
 
   /**
@@ -4758,7 +4802,10 @@ function scanCalledParameters(
  *
  * `stated` is the effect set that the TYPE of a `Declare` states, when it
  * states one (`let f: () random -> number = …`). Applying the local then
- * contributes that set instead of walking the literal. When the declaration
+ * contributes that set instead of walking the literal; for a local function
+ * that the body only calls (`inherited` is set), the literal is walked for
+ * its writes and the set bounds every other label
+ * (`Walker.applyStatedHelper`). When the declaration
  * has no type, or a type that states no effects (`() -> number`,
  * `function`), `stated` is `undefined` and the literal is walked.
  */

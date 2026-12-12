@@ -420,6 +420,28 @@ describe('`any` is impure but never pins a seed frame', () => {
     });
   });
 
+  it('a local function stated `any` that the body only calls keeps its draw', () => {
+    // The stated `any` is the contract of `f`, and the walk of its literal,
+    // which the body only calls, still sees the draw (CE-2902).
+    expect(
+      lambdaFrame([
+        'Block',
+        [
+          'Declare',
+          'f',
+          { str: '() any -> number' },
+          ['Dictionary', ['KeyValuePair', 'value', ['Function', ['Random']]]],
+        ],
+        ['f'],
+      ])
+    ).toEqual({
+      effects: 'any',
+      pure: false,
+      drawsRandom: true,
+      frame: 'WithRandomSeed',
+    });
+  });
+
   it('control: an `{any}`-only lambda body does NOT keep the frame', () => {
     // `any` ALONE still never satisfies `drawsRandom`: only a positively
     // observed draw does.
@@ -1213,6 +1235,34 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
         ],
       ] as any);
       expect(specifier(literal)).toBe('random');
+    });
+
+    it('the stated set of a local function that the body only calls bounds its walk', () => {
+      // The literal calls a head with unknown effects, so its walk gives
+      // `any`; the stated `scope` is the contract, and `scope` is kept
+      // because the walk cannot rule out a write that escapes.
+      const ce = new ComputeEngine();
+      ce.declare('opaque9b', {
+        signature: '() -> number',
+        pure: false,
+        evaluate: () => undefined,
+      });
+      const literal = ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'a', valueDict(0)],
+          [
+            'Declare',
+            'f',
+            { str: '() scope -> unknown' },
+            valueDict(['Function', ['Assign', 'a', ['opaque9b']]]),
+          ],
+          ['f'],
+          'a',
+        ],
+      ] as any);
+      expect(specifier(literal)).toBe('scope');
     });
 
     it('a `type` entry that STATES effects is the contract of the local', () => {

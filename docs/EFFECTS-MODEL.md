@@ -305,8 +305,15 @@ is walked with the names declared before its declaration (the dominance
 frontier at that statement, parameters included), less the names in the
 closure-capture set, added to its own frontier: a write of the literal to
 one of them is confined, and a write to any other name is `scope` as
-before. The test is by spelling and conservative: a mention of
-the name inside any nested literal excludes it, so a recursive helper, or
+before. A helper's declared effect set bounds the effects of its call.
+The call keeps every declared label except `scope`. It keeps a declared
+`scope` when the walk finds an escaping write or gives `any`. For example,
+calling `let f: () random scope -> unknown = …` adds only `random` when
+all writes are confined. A declaration of `any` stays `any`, but the walk
+still records actual random draws for seeded evaluation.
+
+The test uses spelling and is conservative. A mention of the name
+inside any nested literal excludes it, so a recursive helper, or
 one that another closure calls, keeps the general rule.
 
 ```epsil
@@ -1589,7 +1596,9 @@ surface):
   When the `Declare` has a type that states an effect set
   (`let f: () random -> number = …`), that set is the contract of the
   local and the body adds it instead of the literal's effects; `Declare`
-  refuses a literal whose effects are not in the stated set. A type that
+  refuses a literal whose effects are not in the stated set. For a local
+  function that the body only calls, the walk can remove `scope` from that
+  set ("A local function that the body only calls", above). A type that
   states no effects (`() -> number`) leaves the literal in charge.
   Before the amendment the literal in the dictionary was not found, the
   application was an unresolved head, and the body inferred `any`.
