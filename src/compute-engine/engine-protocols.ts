@@ -141,6 +141,7 @@ import {
 } from './boxed-expression/type-guards.js';
 import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definition.js';
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
+import { setProtocolMemberEffectsHook } from './boxed-expression/protocol-member-effects-hook.js';
 import {
   functionLiteralReturnMarker,
   markConformanceImplementation,
@@ -5211,45 +5212,156 @@ function derivedDispatcherEffects(
       : operatorOf(ce.lookupDefinition(twin))?.effects;
   if (union === 'any') return 'any';
   for (const record of protocolsWithMember(ce, member)) {
-    const shape = requirementShape(ce, record, member);
-    if (shape === null) continue;
-
-    const declared = signatureEffects(shape);
-    if (declared !== undefined) {
-      union = unionEffectSets(union, declared);
-      if (union === 'any') return 'any';
-      continue;
-    }
-
-    for (const edge of edgesOf(ce, record)) {
-      // A PENDING edge is not a dispatch candidate — `bestCandidates` skips it,
-      // which is what makes a call through one the
-      // `protocol-implementation-missing` runtime error — so its
-      // implementation is never invoked and must not widen the union.
-      if (edge.pending) continue;
-      const impl = edge.impl?.[member];
-      if (impl === undefined) continue;
-      if (!isExpressionImplementation(impl)) continue;
-      try {
-        union = unionEffectSets(
-          union,
-          inferFunctionLiteralEffects(ce, impl).effects
-        );
-        union = unionEffectSets(
-          union,
-          declaredImplementationSignature(
-            impl,
-            selfAwareResolver(ce._typeResolver)
-          )?.effects
-        );
-      } catch {
-        union = 'any';
-      }
-      if (union === 'any') return 'any';
-    }
+    union = unionEffectSets(union, recordMemberEffects(ce, record, member));
+    if (union === 'any') return 'any';
   }
   return union;
 }
+
+/**
+ * The effects of a call of the function member `member` that dispatch
+ * restricted to the protocol `record` can make: the declared effects of the
+ * requirement when it states them, else the union over the implementations
+ * of the conformances of `record`. The rules are those of
+ * {@link derivedDispatcherEffects}, for one protocol.
+ */
+function recordMemberEffects(
+  ce: IComputeEngine,
+  record: ProtocolRecord,
+  member: string
+): EffectSet | undefined {
+  const shape = requirementShape(ce, record, member);
+  if (shape === null) return undefined;
+
+  const declared = signatureEffects(shape);
+  if (declared !== undefined) return declared;
+
+  let union: EffectSet | undefined = undefined;
+  for (const edge of edgesOf(ce, record)) {
+    // A PENDING edge is not a dispatch candidate — `bestCandidates` skips it,
+    // which is what makes a call through one the
+    // `protocol-implementation-missing` runtime error — so its
+    // implementation is never invoked and must not widen the union.
+    if (edge.pending) continue;
+    const impl = edge.impl?.[member];
+    if (impl === undefined) continue;
+    if (!isExpressionImplementation(impl)) continue;
+    try {
+      union = unionEffectSets(
+        union,
+        inferFunctionLiteralEffects(ce, impl).effects
+      );
+      union = unionEffectSets(
+        union,
+        declaredImplementationSignature(
+          impl,
+          selfAwareResolver(ce._typeResolver)
+        )?.effects
+      );
+    } catch {
+      union = 'any';
+    }
+    if (union === 'any') return 'any';
+  }
+  return union;
+}
+
+/** The memo of {@link qualifiedMemberEffects}, per protocol record and
+ * member, stamped as `makeDispatcherDeriver` stamps its memo. */
+const QUALIFIED_MEMBER_EFFECTS = new WeakMap<
+  ProtocolRecord,
+  Map<
+    string,
+    {
+      conformance: number;
+      callable: number;
+      scope: WeakRef<object> | undefined;
+      value: EffectSet | undefined;
+    }
+  >
+>();
+
+/** The `(record, member)` pairs whose effects are being computed. */
+const qualifiedMemberEffectsInFlight: {
+  record: ProtocolRecord;
+  member: string;
+}[] = [];
+
+/**
+ * The effects of a qualified protocol call, `ProtocolMember(P, "m", args…)`
+ * (`x.(P.m)()`, and a dot call `x.m()` whose bare name `m` is taken by a
+ * definition of the author): {@link recordMemberEffects} of the
+ * protocol that `protocol` names in the current scope, or `undefined` when
+ * the scope sees no such protocol. The effect channels read it through
+ * `protocol-member-effects-hook.ts`.
+ *
+ * A request for a pair that is being computed (an implementation that calls
+ * the member again through the same protocol) contributes nothing, as the
+ * in-flight case of `makeDispatcherDeriver` does. A result computed while
+ * another pair or a dispatcher derivation is in flight (either can give a
+ * partial set), or while a result may be discarded, is not kept.
+ */
+function qualifiedMemberEffects(
+  ce: IComputeEngine,
+  protocol: string,
+  member: string
+): EffectSet | undefined {
+  const record = qualifiedProtocolRecord(ce, protocol, member);
+  if (record === undefined) return undefined;
+  if (
+    qualifiedMemberEffectsInFlight.some(
+      (x) => x.record === record && x.member === member
+    )
+  )
+    return undefined;
+  let perRecord = QUALIFIED_MEMBER_EFFECTS.get(record);
+  if (perRecord === undefined) {
+    perRecord = new Map();
+    QUALIFIED_MEMBER_EFFECTS.set(record, perRecord);
+  }
+  // Which edges of the record the scope sees depends on the scope when the
+  // record holds edges of a scope.
+  const scope = hasProtocolHeldEdges(record)
+    ? ce.context?.lexicalScope
+    : undefined;
+  const cached = perRecord.get(member);
+  if (
+    cached !== undefined &&
+    cached.conformance === ce._conformanceVersion &&
+    cached.callable === ce._callableVersion &&
+    cached.scope?.deref() === scope
+  )
+    return cached.value;
+  qualifiedMemberEffectsInFlight.push({ record, member });
+  let value: EffectSet | undefined;
+  try {
+    value = recordMemberEffects(ce, record, member);
+  } finally {
+    qualifiedMemberEffectsInFlight.pop();
+  }
+  if (
+    qualifiedMemberEffectsInFlight.length === 0 &&
+    dispatcherDerivationsInFlight === 0 &&
+    !ce._resultMayBeDiscarded()
+  )
+    perRecord.set(member, {
+      conformance: ce._conformanceVersion,
+      callable: ce._callableVersion,
+      scope: scope === undefined ? undefined : new WeakRef(scope),
+      value,
+    });
+  return value;
+}
+
+setProtocolMemberEffectsHook((ce, protocol, member, scope) => {
+  const engine = ce as IComputeEngine;
+  const run = () => qualifiedMemberEffects(engine, protocol, member);
+  // The scope that the call reads its names from: the protocol and the
+  // conformances that it sees are those of that scope.
+  return scope === undefined || scope === engine.context?.lexicalScope
+    ? run()
+    : engine._inScope(scope as Scope, run);
+});
 
 /**
  * The memoized, re-entrancy-guarded deriver installed on the dispatcher
@@ -5318,9 +5430,16 @@ function makeDispatcherDeriver(
     )
       return memo;
     inFlight = true;
+    dispatcherDerivationsInFlight += 1;
     try {
       memo = derivedDispatcherEffects(ce, member, name);
-      if (!ce._resultMayBeDiscarded()) {
+      // A union that read a qualified call whose effects were in flight
+      // (`qualifiedMemberEffects()`) saw a partial set: it is returned, and
+      // computed again at the next read.
+      if (
+        !ce._resultMayBeDiscarded() &&
+        qualifiedMemberEffectsInFlight.length === 0
+      ) {
         stampedConformance = ce._conformanceVersion;
         stampedCallable = ce._callableVersion;
         stampedRecords = records;
@@ -5331,9 +5450,15 @@ function makeDispatcherDeriver(
       return memo;
     } finally {
       inFlight = false;
+      dispatcherDerivationsInFlight -= 1;
     }
   };
 }
+
+/** The number of dispatcher derivations (`makeDispatcherDeriver()`) in
+ * progress: while one is, a dispatcher read by a nested derivation can give
+ * the partial set of its last memo. */
+let dispatcherDerivationsInFlight = 0;
 
 /**
  * The dispatcher's `OperatorDefinition`.

@@ -29,6 +29,8 @@ import {
   visibleRecords,
 } from '../protocol-member-index.js';
 import { hasProtocolHeldEdges, protocolEdges } from '../conformance-store.js';
+import { protocolMemberEffects } from './protocol-member-effects-hook.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
 import type { ProtocolRecord } from '../types-engine.js';
@@ -1438,6 +1440,25 @@ function mutationEffects(
             [expr.ops[0], ...expr.ops.slice(2)],
             def.operator
           )
+        )
+      : declared;
+  }
+  // A qualified protocol call dispatches inside the one protocol it names:
+  // it has the effects of that member of that protocol, not those of the
+  // definition that the name of the member has at the call. The
+  // `ProtocolMember` arm of `effects-inference.ts` reads the same source.
+  // A function of the author named `ProtocolMember` dispatches nothing.
+  if (
+    expr.operator === 'ProtocolMember' &&
+    isLibraryOperator(expr, 'ProtocolMember')
+  ) {
+    const protocol = expr.ops[0];
+    const member = expr.ops[1];
+    const protocolName = isString(protocol) ? protocol.string : sym(protocol);
+    return protocolName !== undefined && isString(member)
+      ? unionComputedEffects(
+          declared,
+          protocolMemberEffects(expr.engine, protocolName, member.string)
         )
       : declared;
   }

@@ -39,6 +39,12 @@
 
 ### Behavior Changes
 
+- **A qualified protocol call has the effects of its protocol member.** In
+  Epsil, a function that calls a `scope` member as `v.(Drawable.update)(o)`,
+  or as `v.update(o)` where a local variable or a function of its own is
+  named `update`, now must declare `scope`. Before, it ran without the
+  declaration. A call of a member that draws makes its function `random`.
+
 - **`Min()` now returns `NaN`, like `Max()`.** Previously it reported a
   missing argument. Both empty calls now report an unsigned result.
 

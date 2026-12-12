@@ -44,6 +44,7 @@ import {
 import { isLibraryOperator } from '../library-shadowing.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { protocolEdges } from '../conformance-store.js';
+import { protocolMemberEffects } from './protocol-member-effects-hook.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
@@ -51,6 +52,7 @@ import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
 import {
   effectSetToString,
+  hasDeclaredEffectLabel,
   isCoFiniteEffects,
   normalizeEffectSet,
   subtractEffects,
@@ -3466,6 +3468,39 @@ class Walker {
       // this same body projects them through the `localLiterals` entry
       // `Walker.sequence` records for the statement.
       return;
+    }
+
+    // A qualified protocol call (`x.(P.m)()`, and a dot call `x.m()` whose
+    // bare name `m` the author's own definition takes, a value of an inner
+    // scope included) dispatches inside the one protocol it names: it has
+    // the effects of that member of that protocol
+    // (`protocolMemberEffects()`), as `mutationEffects()` of `effects-of.ts`
+    // reads them, not those of the definition that the name `m` has here.
+    // The protocol and its conformances are those that the scope of the
+    // literal sees (`walkHome`), as for the other names of the walk. The
+    // effects come from the registry, and a later conformance can widen
+    // them. The operands take the generic path below.
+    // A function of the author named `ProtocolMember` dispatches nothing.
+    if (
+      head === 'ProtocolMember' &&
+      isLibraryOperator(expr, 'ProtocolMember')
+    ) {
+      const protocol = expr.ops[0];
+      const member = expr.ops[1];
+      const protocolName = isString(protocol) ? protocol.string : sym(protocol);
+      if (protocolName !== undefined && isString(member)) {
+        this.state.consultsRegistry = true;
+        const effects = protocolMemberEffects(
+          this.ce,
+          protocolName,
+          member.string,
+          walkHome
+        );
+        // The draw bit, as `drawsRandom` of a dispatcher gives it in
+        // `applyNamed()`.
+        if (hasDeclaredEffectLabel(effects, 'random')) this.state.draws = true;
+        this.noteContributorEffects(effects);
+      }
     }
 
     // A member call that waits for the value of its receiver

@@ -327,7 +327,9 @@ describe('Phase 0a: an explicit ceiling, on the box route end to end', () => {
       speak: DRAWING_IMPL,
     }).toString();
     expect(message).toContain('protocol-signature-mismatch');
-    expect(message).toContain('the body of `speak` infers the effects `random`');
+    expect(message).toContain(
+      'the body of `speak` infers the effects `random`'
+    );
     expect(message).toContain("the requirement's ceiling on `Speaker.speak`");
 
     // …and a conforming implementation still registers.
@@ -566,5 +568,168 @@ describe('Phase 0a: the Epsil static pre-pass does not leak the derived union', 
       'Nothing'
     );
     expect(opDef(ce, 'speak').effects).toEqual(['random']);
+  });
+});
+
+// A qualified protocol call, `ProtocolMember(P, "m", args…)`, dispatches
+// inside the one protocol it names. It is the canonical form of `x.(P.m)()`
+// and of a dot call `x.m()` whose bare name `m` a definition of the author
+// takes, a value of an inner scope included. Both effect channels give it
+// the effects of the member `m` of `P`, not those of the definition that the
+// name `m` has at the call (CE-1975).
+describe('a qualified protocol call has the effects of the member of its protocol', () => {
+  const WRITER = `let count = 0
+protocol Drawable { function update(self: Self, opts: dictionary) scope -> Self }
+type Fig = tuple<n: integer> is Drawable {
+  function update(self: Fig, opts: dictionary) scope -> Fig { count = count + 1; Fig(self.n + 1) }
+}
+`;
+
+  /** The codes of the errors of a run of `source` in a new engine, the
+   * value of the run, and the value of `count` after it. */
+  const runWriter = (source: string) => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, `${WRITER}${source}`);
+    return {
+      errors: diagnostics
+        .filter((d) => d.severity === 'error')
+        .map((d) => d.message[3] ?? d.message[0]),
+      value: value.toString(),
+      count: ce.box('count').evaluate().toString(),
+    };
+  };
+
+  test('a dot call whose bare name a local value takes must declare `scope`', () => {
+    expect(
+      runWriter(
+        'function f(v) { let update = 3; v.update({alpha -> 0.5}) }\nf(Fig(1))'
+      )
+    ).toEqual({
+      errors: ['scope-not-declared'],
+      value: 'f(Fig(1))',
+      count: '0',
+    });
+    expect(
+      runWriter(
+        'function f(v) scope { let update = 3; v.update({alpha -> 0.5}) }\nf(Fig(1))'
+      )
+    ).toEqual({ errors: [], value: 'Fig(2)', count: '1' });
+  });
+
+  test('a function of the author named `ProtocolMember` dispatches nothing', () => {
+    expect(
+      runWriter(`function ProtocolMember(p: string, m: string, x) { x }
+function g(x) { ProtocolMember("Drawable", "update", x) }
+g(Fig(1))`)
+    ).toEqual({ errors: [], value: 'Fig(1)', count: '0' });
+  });
+
+  test('a local function and a top-level function of the name, and the qualified call', () => {
+    for (const source of [
+      'function f(v) { let update = (x) => x; v.update({alpha -> 0.5}) }',
+      'function update(x: string) -> string { x }\nfunction f(v) { v.update({alpha -> 0.5}) }',
+      'function f(v) { v.(Drawable.update)({alpha -> 0.5}) }',
+    ])
+      expect([source, runWriter(`${source}\nf(Fig(1))`)]).toEqual([
+        source,
+        { errors: ['scope-not-declared'], value: 'f(Fig(1))', count: '0' },
+      ]);
+  });
+
+  test('a bare requirement: the effects of the conformances of the protocol, re-derived when one is added', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, EPSIL_PROTOCOL);
+    executeEpsil(ce, EPSIL_PURE_CONFORMANCE);
+    expect(
+      executeEpsil(ce, 'function g(x) { x.(Speaker.speak)() }').diagnostics
+    ).toEqual([]);
+    const call = ce.box([
+      'ProtocolMember',
+      { str: 'Speaker' },
+      { str: 'speak' },
+      { str: 'x' },
+    ] as any);
+    expect(opDef(ce, 'g').effects).toBeUndefined();
+    expect(call.isPure).toBe(true);
+
+    executeEpsil(ce, EPSIL_DRAWING_CONFORMANCE);
+
+    expect(opDef(ce, 'g').effects).toEqual(['random']);
+    expect(opDef(ce, 'g').drawsRandom).toBe(true);
+    expect(call.isPure).toBe(false);
+  });
+
+  test('the protocol is the one that the scope of the function sees', () => {
+    // `g` is defined at the root, where `P.m` draws. A protocol `P` of an
+    // inner scope, with a pure `m`, does not change the effects of `g` when
+    // they are derived again in that scope, nor after it.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `protocol P { function m(self: Self) random -> real }
+type number is P { function m(self) random -> real { Random() } }
+function g(x) { x.(P.m)() }`
+    );
+    expect(opDef(ce, 'g').effects).toEqual(['random']);
+    ce.pushScope();
+    expect(
+      executeEpsil(
+        ce,
+        `protocol P { function m(self: Self) -> real }
+type number is P { function m(self) -> real { 1 } }
+function h(x) { x.(P.m)() }`
+      ).diagnostics
+    ).toEqual([]);
+    expect(opDef(ce, 'h').effects).toBeUndefined();
+    expect(opDef(ce, 'g').effects).toEqual(['random']);
+    expect(ce.box(['g', 1] as any).isPure).toBe(false);
+    ce.popScope();
+    expect(opDef(ce, 'g').effects).toEqual(['random']);
+  });
+
+  test('a qualified call read during a dispatcher derivation is not kept partial', () => {
+    // Reading the effects of `m` derives those of `P.n`, whose
+    // implementation calls `m` while `m` is in flight. That partial set must
+    // not be the answer for `P.n` afterwards.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `protocol P {
+  function m(self: Self) -> real
+  function n(self: Self) -> real
+}
+type number is P {
+  function m(self) -> real { Random() + self.(P.n)() }
+  function n(self) -> real { if self > 0 { m(self - 1) } else { 0 } }
+}`
+    );
+    expect(opDef(ce, 'm').effects).toEqual(['random']);
+    expect(
+      ce.box(['ProtocolMember', { str: 'P' }, { str: 'n' }, 'x'] as any).isPure
+    ).toBe(false);
+  });
+
+  test('another protocol that declares a member of the same name adds nothing', () => {
+    // The bare dispatcher `speak` reaches both protocols, so its effects
+    // include `scope`; the qualified call reaches `Speaker` only.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, EPSIL_PROTOCOL);
+    executeEpsil(ce, EPSIL_PURE_CONFORMANCE);
+    executeEpsil(
+      ce,
+      'protocol Loud {\n  function speak(self: Self) scope -> string\n}'
+    );
+    expect(
+      executeEpsil(ce, 'function g(x) pure { x.(Speaker.speak)() }').diagnostics
+    ).toEqual([]);
+    expect(opDef(ce, 'g').effects).toEqual([]);
+    expect(
+      ce.box([
+        'ProtocolMember',
+        { str: 'Loud' },
+        { str: 'speak' },
+        { str: 'x' },
+      ] as any).isPure
+    ).toBe(false);
   });
 });
