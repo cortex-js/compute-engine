@@ -30,7 +30,11 @@ Owner name: `{{NAME}}`. Commit message:
 tool (the commit-msg hook refuses one). Delete an issue file with `rm` and
 list the deletion in `--files`; do not stage and run no git command that
 writes the index (`git add`, `git rm --cached`, `git commit`), because the
-index is shared with the other sessions.
+index is shared with the other sessions. Never delete the file of a
+`source: tycho` issue, tracked or not, because Tycho deletes it and git cannot
+restore an untracked file. Remove your temporary lines with the Edit tool,
+never with `git apply -R`, also in your own worktree, because a reverse apply
+of a patch that is no longer exact removes lines that are not in it.
 
 After you write or change an issue file, run `node scripts/issues.mjs lint`
 and fix each error before you commit, because the backlog and the board leave
