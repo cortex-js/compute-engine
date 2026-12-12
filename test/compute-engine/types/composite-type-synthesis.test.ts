@@ -120,11 +120,11 @@ describe('aggregate types are tier-form for every composite kind', () => {
   });
 
   test.each(LITERALS)(
-    'dictionary with a %s value',
+    'record with a %s value at a key that is not a plain name',
     (_label, mj, _node, tier) => {
-      // A key that is not a bare identifier falls back to `dictionary<T>`.
+      // A key that is not a plain name is written in backticks.
       const d = ce.box(['Dictionary', ['Tuple', { str: 'a b' }, mj]]);
-      expect(d.type.toString()).toBe(`dictionary<${tier}>`);
+      expect(d.type.toString()).toBe(`record{\`a b\`: ${tier}}`);
     }
   );
 
