@@ -45,9 +45,8 @@ another repo, because the rule that protects the uncommitted work of that repo
 allows only reads and test runs there, and never in the main tree, because a
 file there enters the test runs and commits of the other sessions.
 
-Edit a source or test file with the Edit tool, not with a Python or sed
-script, because the Edit tool refuses a missing or ambiguous match and a script
-replaces every match or none without an error.
+Use the Edit tool for every source and test edit, including import paths,
+because a Python or sed script can silently change an unintended match.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole
@@ -65,6 +64,10 @@ then `release`), because the default workers (up to 12) of several sessions at o
 exhaust the memory of the box (`docs/COMPUTE-ENGINE-BOX-SPECIFICS.md` §2).
 Run `acquire … --wait` as a command of its own, with no pipe after it, because
 a pipe such as `| head -1` ends the wait before the lock is held.
+Before even a two-file Jest run, verify that acquisition finished with exit
+code 0 and use `-w 4`, because a background task ID only confirms launch.
+Select the files that exercise the changed behavior, because a run of hundreds
+of loosely related files can hold the lock longer than the full suite.
 Release the lock only after the harness's completion notice of the run or the
 exit code in its log, never on a line you wrote yourself, because a run that
 is still going without the lock competes with the next holder.
@@ -93,6 +96,9 @@ is still going without the lock competes with the next holder.
    fix commit, set `fixed-in` to the full hash of the fix commit and commit
    that file alone as `{{ID}}: fixed-in <hash>`, because the HEAD hash names
    the parent, which does not contain the fix.
+   For Tycho, record the priority, disposition and any workaround under
+   `## CE answer` with a line starting `CE (YYYY-MM-DD):`, because the
+   tracker recognizes only that format.
 4. Make a worktree: `git worktree add --detach {{WT}} HEAD`, then
    `{{LINK}}`.
    Write every later command for it with an absolute path or
@@ -123,9 +129,10 @@ is still going without the lock competes with the next holder.
    new test file does not replace it, because the reviewers look for the
    cases that the tests do not hold. Use the `review-files` skill on the
    changed files in the worktree.
-   At most three review rounds, as `~/.claude/review-common/PIPELINE.md`
-   step 8a says, because a fix of the second round's findings that no
-   reviewer reads can bring a new defect. If the Codex reviewer fails on a usage limit,
+   After round three, fix and test its findings and list the unreviewed
+   fixes in the report, because `~/.claude/review-common/PIPELINE.md`
+   step 8a caps the review at three rounds even for a high finding.
+   If the Codex reviewer fails on a usage limit,
    finish the Claude review and say so in the report.
 8. Deliver: `git -C {{WT}} diff HEAD > /tmp/{{NAME}}.patch` (copy
    new untracked files by hand), then `git apply --check` and `git apply` in
@@ -163,6 +170,8 @@ is still going without the lock competes with the next holder.
 10. Remove the worktree with `{{REMOVE}}`
     only after the commit contains your change.
 
+A crafted interpreter defect also needs an issue, because the exception
+for crafted witnesses applies only to compiled-code differences.
 A defect that you find in older code that your change does not touch is an
 issue file in `issues/` of the MAIN tree, not of your worktree, written as
 `docs/ISSUE_TRACKING.md` ("Who does what") says, and you continue. When the fix
