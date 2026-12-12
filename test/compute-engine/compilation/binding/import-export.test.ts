@@ -78,6 +78,21 @@ beforeEach(() => {
 });
 
 describe('bindImport(): a view of a definition of another scope', () => {
+  test.each([false, true])(
+    'a canonical handler receives the imported name (lazy: %s)',
+    (lazy) => {
+      const source = ce.createScope({});
+      const target = ce.createScope({});
+      ce.declare('area', {
+        lazy,
+        signature: '(any) -> any',
+        canonical: (_, { engine, operator }) => engine.string(operator ?? ''),
+      }, source);
+      ce.bindImport('measure', { scope: source, name: 'area' }, target);
+      expect(run(target, ['measure', 3])).toBe("'measure'");
+    }
+  );
+
   test('a view of a constant reads its value', () => {
     const owner = exporter();
     const importer = ce.createScope({});

@@ -5548,7 +5548,7 @@ function applyOperatorDefinition(
     if (opDef.canonical) {
       let failure: { error: unknown } | undefined;
       try {
-        result = opDef.canonical(xs, { engine: ce, scope });
+        result = opDef.canonical(xs, { engine: ce, scope, operator: name });
         if (result) {
           result = withOwnHead(
             ce,
@@ -5798,7 +5798,11 @@ function applyOperatorDefinition(
     }
     let failure: { error: unknown } | undefined;
     try {
-      const handlerResult = opDef.canonical(xs, { engine: ce, scope });
+      const handlerResult = opDef.canonical(xs, {
+        engine: ce,
+        scope,
+        operator: name,
+      });
       if (handlerResult) {
         const result = withOwnHead(
           ce,

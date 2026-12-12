@@ -1091,8 +1091,9 @@ function protocolMemberLiterals(call: Expression): Expression[] {
     : isOperatorDef(named)
       ? named.operator
       : undefined;
-  if (def === undefined || !protocolDispatcherMarks(def).dispatcher) return [];
-  return _memberLiterals(call.engine, call.operator);
+  if (def === undefined) return [];
+  const { member } = protocolDispatcherMarks(def);
+  return member === undefined ? [] : _memberLiterals(call.engine, member);
 }
 
 /**

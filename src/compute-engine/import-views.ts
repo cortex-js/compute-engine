@@ -225,15 +225,9 @@ function dispatchedProtocols(
   def: BoxedDefinition | undefined,
   scope: Scope
 ): { member: string; records: readonly ScopedRecord[] } | undefined {
-  if (
-    def === undefined ||
-    !isOperatorDef(def) ||
-    !protocolDispatcherMarks(def.operator).dispatcher
-  )
-    return undefined;
-  // The definition holds the name it was installed under
-  // (`_BoxedOperatorDefinition.name`).
-  const member = (def.operator as unknown as { name: string }).name;
+  if (def === undefined || !isOperatorDef(def)) return undefined;
+  const { member } = protocolDispatcherMarks(def.operator);
+  if (member === undefined) return undefined;
   const registry = ce._protocolRegistry;
   const root = rootScope(ce);
   return {

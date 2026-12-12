@@ -9,17 +9,16 @@
  */
 
 import { keyName, recordOfKey } from '../../scoped-registry.js';
-import type { TypeReference } from '../../../common/type/types.js';
 import { isSubtype } from '../../../common/type/subtype.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { isFunction, isSymbol } from '../../boxed-expression/type-guards.js';
+import { protocolDispatcherMarks } from '../../boxed-expression/definition-guards.js';
 import { canonicalFunctionLiteral } from '../../function-utils.js';
 import type { ConformanceRecord } from '../../types-engine.js';
 import type { Expression, IComputeEngine } from '../../global-types.js';
 import {
   implementationLiteralAt,
-  isProtocolDispatcher,
   protocolCallArguments,
   protocolDispatchCandidates,
   protocolRequirementAt,
@@ -111,14 +110,12 @@ export function protocolLowering(cx: Lowering) {
     | ({ key: object; literal: Fn; implementation: true } | undefined)[]
     | null
     | undefined => {
-    if (
-      e.operatorDefinition === undefined ||
-      !isProtocolDispatcher({ operator: e.operatorDefinition } as never)
-    )
-      return undefined;
+    if (e.operatorDefinition === undefined) return undefined;
+    const { member } = protocolDispatcherMarks(e.operatorDefinition);
+    if (member === undefined) return undefined;
     const ce = e.engine as unknown as IComputeEngine;
     const receiver = e.ops[0]?.type.type;
-    const listed = protocolDispatchCandidates(ce, e.operator);
+    const listed = protocolDispatchCandidates(ce, member);
     if (listed === null) return null;
     const out: (
       { key: object; literal: Fn; implementation: true } | undefined
@@ -131,7 +128,7 @@ export function protocolLowering(cx: Lowering) {
         !typesOverlap(c.widest, receiver)
       )
         continue;
-      out.push(implementation(ce, c.edge, e.operator));
+      out.push(implementation(ce, c.edge, member));
     }
     return out;
   };
@@ -150,13 +147,10 @@ export function protocolLowering(cx: Lowering) {
         values: V[];
       }
     | undefined => {
-    if (
-      e.operatorDefinition === undefined ||
-      !isProtocolDispatcher({ operator: e.operatorDefinition } as never)
-    )
-      return undefined;
+    if (e.operatorDefinition === undefined) return undefined;
+    const { member } = protocolDispatcherMarks(e.operatorDefinition);
+    if (member === undefined) return undefined;
     const ce = e.engine as unknown as IComputeEngine;
-    const member = e.operator;
     const what = `the protocol method \`${member}\``;
     const receiver = e.ops[0];
     if (receiver === undefined) decline(e, `${what} with no argument`);

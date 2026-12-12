@@ -5357,7 +5357,8 @@ function dispatcherDefinition(
       : { pure: true }),
     lazy: false,
     signature,
-    canonical: (ops, { engine }) => dispatcherCanonical(engine, member, ops),
+    canonical: (ops, { engine, operator }) =>
+      dispatcherCanonical(engine, member, operator ?? member, ops),
     type: (ops, { engine }) =>
       BoxedType.forResult(
         // A call that may fall back to the library twin has the type of
@@ -5960,6 +5961,9 @@ function joinOf(types: readonly Type[]): Type {
 function dispatcherCanonical(
   ce: IComputeEngine,
   member: string,
+  // The protocols use the declared member name. The call must keep the
+  // name bound to this dispatcher in the caller's scope (area as measure).
+  operator: string,
   ops: ReadonlyArray<Expression>
 ): Expression {
   // The default of an optional position of the dispatcher is a placeholder
@@ -5971,7 +5975,7 @@ function dispatcherCanonical(
   ops = withoutTrailingDefaults(ops);
 
   if (protocolsWithMember(ce, member).length === 0)
-    return ce._fn(member, [...ops]);
+    return ce._fn(operator, [...ops]);
   const selfType = receiverType(ops);
   const records = candidateRecords(ce, member, selfType);
   const twin = ops.some(isProtocolDefault)
@@ -6002,9 +6006,9 @@ function dispatcherCanonical(
   // at run time, between the member and the twin: the argument check of the
   // member would reject a call the twin accepts.
   if (twin !== undefined && !conformsForMember(ce, member, selfType))
-    return ce._fn(member, [...ops]);
+    return ce._fn(operator, [...ops]);
   if (records === null)
-    return ce._fn(member, [
+    return ce._fn(operator, [
       ce.error(
         [
           'protocol-implementation-missing',
@@ -6015,7 +6019,7 @@ function dispatcherCanonical(
       ...ops.slice(1),
     ]);
 
-  return ce._fn(member, checkMemberArguments(ce, records, member, ops));
+  return ce._fn(operator, checkMemberArguments(ce, records, member, ops));
 }
 
 /**

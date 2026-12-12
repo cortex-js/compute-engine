@@ -677,6 +677,21 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(value).toBe('1');
   });
 
+  test.each([
+    'from "./shapes.epsil" import area as measure, unitSquare\nmeasure(unitSquare())',
+    'from "./shapes.epsil" import area as measure, unitSquare\nmeasure(self: unitSquare())',
+    'from "./shapes.epsil" import area as measure, unitSquare\nfunction area(x) { 42 }\nmeasure(unitSquare())',
+    'import "./shapes.epsil" as g\ng::area(g::unitSquare())',
+  ])('a renamed member keeps its dispatcher (CE-2702): %s', (source) => {
+    const { problems, value, diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      source
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe('1');
+  });
+
   test('a value of a private type named like a library operator displays as a call', () => {
     // `Square` is also the library operator x², whose notation is `2^2`
     // (CE-2714). The value is displayed outside the scope of its module.

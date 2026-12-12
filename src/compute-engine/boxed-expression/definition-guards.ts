@@ -236,18 +236,20 @@ function isDefaultOperatorFlags(def: BoxedOperatorDefinition): boolean {
 export const PROTOCOL_DISPATCHER_MARK = '_protocolDispatcher';
 export const PROTOCOL_LIBRARY_TWIN_MARK = '_protocolLibraryTwin';
 
-/** Whether `def` is the dispatcher of a protocol member, and its library
- * twin when it has one. */
+/** The declared member and its library twin for a protocol dispatcher.
+ * An import can bind the same definition under another name. Only the
+ * call uses the alias. Implementations are keyed by the declared name. */
 export function protocolDispatcherMarks(def: BoxedOperatorDefinition): {
-  dispatcher: boolean;
+  member: string | undefined;
   twin: string | undefined;
 } {
   const marks = def as unknown as {
+    name: string;
     [PROTOCOL_DISPATCHER_MARK]?: true;
     [PROTOCOL_LIBRARY_TWIN_MARK]?: string;
   };
   return {
-    dispatcher: marks[PROTOCOL_DISPATCHER_MARK] === true,
+    member: marks[PROTOCOL_DISPATCHER_MARK] === true ? marks.name : undefined,
     twin: marks[PROTOCOL_LIBRARY_TWIN_MARK],
   };
 }
@@ -278,7 +280,7 @@ export function waitingMemberDispatcher(
   return (
     def !== undefined &&
     BUILT_IN_FUNCTION_MEMBERS.has(member) &&
-    protocolDispatcherMarks(def).dispatcher
+    protocolDispatcherMarks(def).member !== undefined
   );
 }
 

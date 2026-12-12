@@ -23,6 +23,11 @@
 
 ### Bug Fixes
 
+- **A protocol member imported under another name keeps its binding**
+  (CE-2702). After importing `area as measure`, a call to `measure`
+  reaches the imported member even when the caller defines its own
+  `area`. Canonical handlers receive the call name in `options.operator`.
+
 - **JavaScript integrals with a list of upper limits reuse a closed form**
   when the scalar integral supports one (CE-2892). For example, a normal
   CDF can evaluate the error function at each limit.

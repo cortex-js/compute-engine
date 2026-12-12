@@ -1189,7 +1189,12 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     canonical?: (
       ops: ReadonlyArray<Expression>,
-      options: { engine: ComputeEngine; scope: Scope | undefined }
+      options: {
+        engine: ComputeEngine;
+        scope: Scope | undefined;
+        /** The name at the call site, which can be an import alias. */
+        operator?: string;
+      }
     ) => Expression | null;
 
     /**
@@ -4092,7 +4097,12 @@ export interface BoxedOperatorDefinition
 
   canonical?: (
     ops: ReadonlyArray<Expression>,
-    options: { engine: ComputeEngine; scope: Scope | undefined }
+    options: {
+      engine: ComputeEngine;
+      scope: Scope | undefined;
+      /** The name at the call site, which can be an import alias. */
+      operator?: string;
+    }
   ) => Expression | null;
 
   evaluate?: (

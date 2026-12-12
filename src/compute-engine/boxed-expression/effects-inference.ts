@@ -4188,8 +4188,8 @@ function headCallsOperand(
     if (def._lambdaLiteral !== undefined)
       return literalCallsOperand(ce, def._lambdaLiteral, args, at);
     const marks = protocolDispatcherMarks(def);
-    if (marks.dispatcher)
-      return dispatcherCallsOperand(ce, name, marks.twin, args, at);
+    if (marks.member !== undefined)
+      return dispatcherCallsOperand(ce, marks.member, marks.twin, args, at);
     return strict ? acceptsCallable(def) : true;
   }
   const stored = storedFunctionLiteral(ce, name);

@@ -17,6 +17,7 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import type { ImportResolver } from '../../src/compute-engine/global-types';
 import { withoutUnreadLocals } from '../utils';
+import { compile } from '../../src/compile';
 
 // The wiring of `import` and `export` into Epsil
 // (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports"): the option `resolveImport`
@@ -501,6 +502,31 @@ describe('the rules at the level of the source', () => {
     ce._inScope(cellB, () => {
       expect(ce._typeResolver.protocolKey?.('Shape')).toBeUndefined();
       expect(ce._typeResolver.resolve('Tag')).toBeUndefined();
+    });
+  });
+
+  test('a host can bind a protocol member under a new name (CE-2702)', () => {
+    const shapes = cell();
+    runIn(shapes, [
+      'protocol Shape { function area(self) -> real }',
+      'type Sq = tuple<s: real>',
+      'type Sq is Shape { function area(self: Sq) -> real { self.s } }',
+      'function mk() { Sq(4) }',
+    ].join('\n'));
+    const target = cell();
+    ce.bindImport('measure', { scope: shapes, name: 'area' }, target);
+    ce.bindImport('mk', { scope: shapes }, target);
+    ce._inScope(target, () => {
+      const call = ce.box(['measure', ['mk']]);
+      expect(call.operator).toBe('measure');
+      expect(call.evaluate().json).toBe(4);
+    });
+    // The compiler also needs to resolve the implementation's Sq annotation.
+    ce.bindImport('Sq', { scope: shapes }, target);
+    ce._inScope(target, () => {
+      const result = compile(ce.box(['measure', ['mk']]));
+      expect(result.success).toBe(true);
+      expect(result.run?.()).toBe(4);
     });
   });
 

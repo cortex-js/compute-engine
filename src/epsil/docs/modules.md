@@ -326,6 +326,11 @@ belongs to the scope that its program runs in,
 and is visible in the later programs of that scope and of the scopes nested
 in it, with no import (see [Protocols](/epsil/protocols/)).
 
+You can rename a protocol member when importing it. After
+`from "./shapes.epsil" import area as measure, unitSquare`,
+`measure(unitSquare())` calls the imported member even if the importing
+module defines its own function named `area`.
+
 A program that only exports runs on its own: an export does not need an
 importer.
 
