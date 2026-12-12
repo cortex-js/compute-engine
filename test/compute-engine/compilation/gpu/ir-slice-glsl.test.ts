@@ -27,6 +27,7 @@ import {
 import { GLSL } from '../../../../src/compute-engine/compilation/ir/print-glsl';
 import { spellingOf } from '../../../../src/compute-engine/compilation/ir/print';
 import {
+  COLOR_SPACES,
   COMPLEX_FUNCTIONS,
   REAL_FUNCTIONS,
 } from '../../../../src/compute-engine/compilation/ir/operators';
@@ -98,6 +99,8 @@ describe('IR slice: GLSL text', () => {
       'nothing',
       // The read of a colour input (CE-1952): GLSL binds a `vec4` of sRGB.
       'color.in',
+      // Only JavaScript converts a whole list to OKLab in one pass.
+      ...COLOR_SPACES.map((from) => `color.oklab.${from}`),
       // A value of a type known only when the code runs (CE-2563): its
       // test and the value of an arm.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('sum.')),
