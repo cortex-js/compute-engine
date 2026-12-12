@@ -27,6 +27,16 @@ describe('Space-separated quantity literals', () => {
     ['2 m + 30 cm', '2.3 m'],
     ['2 m / 2 s', '1 m/s'],
     ['unitConvert(36 km/h, "m/s")', '10 m/s'],
+    ['unitConvert(1 MWh, "kWh")', '1000 kWh'],
+    ['unitConvert(2500 mAh, Ah)', '2.5 Ah'],
+    ['unitConvert(2500 mAh * 4 V, Wh)', '10 Wh'],
+    ['unitConvert(2 Wh/h, W)', '2 W'],
+    ['1 Wh == 3600 J', 'true'],
+    ['1 Ah == 3600 C', 'true'],
+    ['1 kWh / 1000 Wh', '1'],
+    ['1 Ah / 1000 mAh', '1'],
+    ['isCompatibleUnit(Wh, Ah)', 'false'],
+    ['isCompatibleUnit(mAh, mA)', 'false'],
     ['unitConvert(20 degC, "degF")', '68 degF'],
     ['3 kg*m/s^2', '3 kg⋅m/s^2'],
     ['9.81 m/s²', '9.81 m/s^2'],
@@ -94,12 +104,29 @@ describe('Space-separated quantity literals', () => {
   });
 
   test('unit symbols, including SI prefixes, except the membership operator', () => {
-    const missed = [...new Set(unitRegistrySymbols())].filter((name) => {
+    const symbols = unitRegistrySymbols();
+    expect(new Set(symbols).size).toBe(symbols.length);
+    const missed = symbols.filter((name) => {
       const [tree, errors] = parseEpsil('2 ' + name);
       return errors.length || serializeEpsil(tree) !== `std::quantity(2, "${name}")`;
     });
     expect(missed).toEqual(['in']);
   });
+
+  test.each(['Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh'])(
+    'completion, formatting and serialization preserve %s',
+    (unit) => {
+      const source = '2 ' + unit;
+      const ce = new ComputeEngine();
+      expect(epsilCompletions(ce, source, source.length).items)
+        .toContainEqual(expect.objectContaining({ label: unit, detail: 'unit' }));
+      for (const text of [source, source + '\n'])
+        expect(formatEpsil(text)).toMatchObject({ ok: true, text: source + '\n' });
+      const [tree] = parseEpsil(source);
+      expect(evaluate(serializeEpsil(tree))).toBe(source);
+      expect(ce.parse(`2\\mathrm{${unit}}`).json).toEqual(['Quantity', 2, unit]);
+    }
+  );
 
   test.each([
     '2 in [1, 2]', '2 if true else 3', '2 is number',

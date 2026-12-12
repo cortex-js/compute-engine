@@ -60,6 +60,30 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## Energy and electric charge
+
+A watt-hour (`Wh`) measures energy. An ampere-hour (`Ah`) measures electric
+charge. Both take SI prefixes, and case matters. A milliwatt-hour is
+`mWh`, while a megawatt-hour is `MWh`.
+
+```epsil
+unitConvert(1 MWh, "kWh")
+// ➔ 1000 kWh
+```
+
+```epsil
+unitConvert(2500 mAh, Ah)
+// ➔ 2.5 Ah
+```
+
+To compute energy from charge at a constant voltage, multiply by the
+voltage before converting to watt-hours.
+
+```epsil
+unitConvert(2500 mAh * 4 V, Wh)
+// ➔ 10 Wh
+```
+
 ## Unit arguments
 
 Use `quantity` for a computed magnitude. In a unit argument, a local

@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Watt-hours and ampere-hours accept SI prefixes.** Use `Wh`, `MWh`
+  or `GWh` for energy and `Ah` or `mAh` for electric charge in Epsil,
+  LaTeX and MathJSON. The existing `kWh` keeps its meaning.
+
 - **Rubi integrates more special functions.** The bundle adds 52 rules
   for error functions, Fresnel and other integral functions, and upper
   incomplete gamma. It also integrates squared sine or cosine times the

@@ -149,6 +149,8 @@ const PREFIXABLE_UNITS: Set<string> = new Set([
   'eV',
   'L',
   'bar',
+  'Wh',
+  'Ah',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -282,6 +284,9 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
   'atm': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 101325 },
   'bar': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 1e5 },
   'cal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4.184 },
+  // An hour is exactly 3600 seconds, so W·h gives 3600 J and A·h gives 3600 C.
+  'Wh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3600 },
+  'Ah': { dimension: [0, 0, 1, 1, 0, 0, 0, 0], scale: 3600 },
   'kWh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3.6e6 },
   // The scale of each unit from `psi` to `ly` is its exact definition, from
   // the international yard and pound (`ft`, `lb`), the standard gravity
@@ -490,7 +495,8 @@ export function unitRegistrySymbols(): string[] {
   const prefixed = Object.keys(SI_PREFIXES).flatMap((p) =>
     [...PREFIXABLE_UNITS].map((u) => p + u)
   );
-  return [...units, ...prefixed];
+  // Direct entries such as kg and kWh also have a prefix expansion.
+  return [...new Set([...units, ...prefixed])];
 }
 
 /**

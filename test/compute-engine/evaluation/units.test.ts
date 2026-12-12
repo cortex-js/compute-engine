@@ -416,6 +416,16 @@ describe('A CONVERSION BETWEEN UNITS WITH EXACT SCALES ROUNDS ONCE', () => {
     [3, 'mi', 'km', 4.828032],
     [1, 'cm', 'm', 0.01],
     [0.1, 'in', 'ft', 0.1 / 12],
+    [1, 'Wh', 'J', 3600],
+    [3600, 'J', 'Wh', 1],
+    [1, 'kWh', 'Wh', 1000],
+    [1, 'MWh', 'kWh', 1000],
+    [1, 'GWh', 'MWh', 1000],
+    [1, 'mWh', 'J', 3.6],
+    [1, 'Ah', 'C', 3600],
+    [1, 'mAh', 'C', 3.6],
+    [18, 'C', 'mAh', 5],
+    [1, 'Ah', 'mAh', 1000],
   ])('%p %s is %p %s', (mag, from, to, expected) => {
     const r = convert(['Quantity', mag, from], to);
     expect(r.operator).toBe('Quantity');
