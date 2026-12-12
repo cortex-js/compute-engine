@@ -39,6 +39,9 @@
 
 ### Improvements
 
+- **JavaScript compilation accepts a list of upper limits for a definite
+  integral** (CE-2868). With `G` declared as `list<number>`, the integral
+  of `t` from 0 to `G` now compiles and gives `[2, 8]` for `G = [2, 4]`.
 - **Editors can supply their own LaTeX commands for Epsil completion.**
   Pass `latexCommands` to `epsilCompletions()` to replace the suggestions
   in `$…$` islands. Omit it to keep the engine's commands.
@@ -116,6 +119,17 @@
   With `type celsius = number` and `type fahrenheit = number`, the editor
   flags `let t: celsius = fahrenheit(32)`. If two modules declare types of
   the same name, the diagnostic identifies both modules.
+- **The integration rules handle more logarithmic, hyperbolic and error
+  function integrals.** For example, `Erf(2x)/x` now has a closed form
+  using `HypergeometricPFQ`. The new function accepts two parameter lists,
+  supports differentiation in the argument and evaluates convergent real
+  series with positive lower parameters within a term budget.
+- **Fungrim identities can have alternative or negated conditions.**
+  Select `classes: ['representation', 'inequality']` in `loadIdentities`
+  to simplify selected sums, products, limits, integrals and comparisons.
+  For a nonnegative integer n, the sum of the Fibonacci numbers from
+  index 0 through n now simplifies to `Fibonacci(n + 2) − 1` with these rules.
+
 - **Setting `ce.latexOptions = { imaginaryUnit: "j" }` frees `i` for use as
   a variable** (CE-2772). A declaration or local index can shadow `j`.
   LaTeX uses `\imaginaryJ` for the constant and Epsil prints `j`.

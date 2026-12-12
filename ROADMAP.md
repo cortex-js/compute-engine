@@ -496,7 +496,7 @@ scores, no wrong results.
 The shipped bundle (`src/compute-engine/rubi/rubi-rules-data.json`, through
 `@cortex-js/compute-engine/integration-rules`) holds Chapters 1 (Algebraic), 2
 (Exponentials), 3 (Logarithms), 5 (Inverse trig), 6 (Hyperbolics), 7 (Inverse
-hyperbolic), 4.1 Sine, 4.3 Tangent, 4.5 Secant and §8.8 Polylogarithm: 6,574
+hyperbolic), 4.1 Sine, 4.3 Tangent, 4.5 Secant, five §8.1 error function rules and §8.8 Polylogarithm: 6,579
 rules, 6.98 MB. CI checks that the bundle is up to date. The history of each
 rung (R1 to R32: mechanism, score changes, dead ends) is in `docs/rubi/RUBI.md`
 §5 and in Git history; it is not repeated here.
@@ -604,14 +604,12 @@ Open items, in priority order:
 - Chapter 3 unsolved tail: 43/120 (s120 seed 5). 15 are expected `Unintegrable`
   (Rubi also returns them unevaluated, so CE's inert `Integrate` is correct).
   About 30 are deep. Family table: `docs/rubi/RUBI.md` §5 R19/R20.
-  - **CE-170.1** Poly×log by-parts residuals that end in `∫artanh(√)/x`,
-    symbolic-order-`k` `PolyLog` recurrences, or `ArcSinh·Log` (3.1.4, 3.1.5).
-    The bundled Chapter 5 and 7 base cases do not reach these shapes. The lever
-    is a symbolic-order `PolyLog` recurrence.
-  - **CE-170.2** 6 problems `∫Log[Sin/Tan/Csc²]` (3.5). Two parts are missing: a
-    `D` reduction for the inert trig heads (CE's `D` knows `Tan`, not the inert
-    `tan` head that the driver carries), and a Chapter 4 foundation for the
-    by-parts sub-integral (only 4.1, 4.3 and 4.5 are bundled).
+  - **CE-170.1** Remaining by-parts residuals include `∫artanh(√)/x`
+    and `ArcSinh·Log`. The adjacent-order PolyLog product and the
+    order-zero reduction cover 3.1.5 #207, #209 and #219.
+  - **CE-170.2** 3.5 #191 still needs the mixed product
+    `Log[Sin[x]]·Sin[x]²`. Native differentiation now sees active trig
+    operators and the exponential substitution accepts simple poles.
   - **CE-170.3** 4 problems `∫Log[·]/rational` → `PolyLog[2]`; 3 problems
     `(a+b·Log[c(d+ex)ⁿ])^p × rational` with half-integer residuals; 4 problems
     with a fractional or negative power in the log argument →
@@ -632,21 +630,14 @@ Open items, in priority order:
   stay unsolved, not wrong). The complex-argument
   `ExpIntegralEi`/`SinIntegral`/`CosIntegral`, negative-order incomplete Γ and
   `Shi`/`Chi` kernels exist (branch details: `docs/rubi/RUBI.md` §5 R18/R21).
-- **CE-170.8** Chapter 5 residual: only the ₃F₂/`HypergeometricPFQ` terminal
-  forms remain (the one `not-evaluable` row in each of 5.1 and 5.2 at s120 seed
-  5 is such a form). They need a generalized ₚFq head, which CE does not have
-  (out of scope). Chapter 7 has the same shape on a smaller scale, and the
-  hyperbolic fallback covers it.
+- **CE-170.8** The real series for `HypergeometricPFQ` now covers
+  positive lower parameters inside the convergence disk. Continuation of
+  ₃F₂ outside it and complex arguments remain open.
 - Chapter 6 residuals (mostly shared capability):
   - **CE-170.9** Function-of-exp rows with a residual of degree 4 or more
     (`Sinh⁶/(a+b·Cosh²)`, `Csch⁴/(I+Sinh)²`, `Sinh⁴/(a+b·Sech²)²`,
     `Coth⁵/(a+b·Coth)`): the symbolic quartic-or-higher residual needs a real
     root finder. 7 more rows are expected `Unintegrable`.
-  - **CE-170.10** Extend the shared linear-factor partial fraction
-    (`expandRationalOverLinears`) to repeated roots (`Csch²`/`Coth²` →
-    `(y−1)²(y+1)²`) and complex roots (`Tanh` → `y²+1`). #243, #408 and #455
-    decline today; the change also reaches the similar trig rows of the
-    single-angle trig-to-exp fallback (`singleAngleTrigExpFallback`).
   - **CE-170.11** By-parts machinery for rows whose numerator hyperbolic is a
     power in the additive denominator (for example `a+b·Sinh⁴`).
   - **CE-170.12** The bare `(a+b·Sinh²)^(3/2)` even-parity shape (EllipticE/F),
