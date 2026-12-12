@@ -49,7 +49,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
-import { withSharedJson } from '../compute-engine/boxed-expression/boxed-function.js';
+import { withSharedJson } from '../compute-engine/boxed-expression/shared-json.js';
 import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
 import { enterContainedRun } from '../compute-engine/contained-writes.js';
 import {
@@ -4030,10 +4030,12 @@ function scanConstantShadowingParams(
  * once. */
 function diagnosticCallTree(expr: Expression): MathJsonExpression {
   if (!containsObject(expr)) return withSharedJson(() => expr.json);
-  return expr.toMathJson({
-    prettify: false,
-    objects: (value) => (isMutableArray(value) ? 0 : undefined),
-  });
+  return withSharedJson(() =>
+    expr.toMathJson({
+      prettify: false,
+      objects: (value) => (isMutableArray(value) ? 0 : undefined),
+    })
+  );
 }
 
 /**

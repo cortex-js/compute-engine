@@ -18,7 +18,18 @@ import {
   isKindOpenOperandType,
 } from './broadcast-lift-type.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
-import { isTransitivelyPure } from './transitive-purity.js';
+import {
+  isTransitivelyPure,
+  repeatsWithoutEffect,
+} from './transitive-purity.js';
+import { beginStoreGuard } from './store-guard.js';
+import {
+  beginObjectDeps,
+  endObjectDeps,
+  mergeObjectDeps,
+  objectDepsValid,
+  type ObjectDeps,
+} from './object-deps.js';
 import {
   BARE_SET_STRUCTURAL_TYPE,
   DICTIONARY_SHAPE_TYPE,
@@ -544,20 +555,223 @@ export function evaluatedListLiteral(
   keepsCell?: (cell: Expression) => boolean
 ): Expression {
   const { numericApproximation, materialization } = options;
-  const value = (op: Expression) =>
-    keepsCell?.(op)
-      ? op
-      : op.evaluate({ numericApproximation, materialization });
-  if (materialization) {
-    return ce._fn('List', enlist(ops).map(value));
+  // The frame of the enclosing literal, when this literal is the node of one
+  // of its elements. A literal that starts a frame keeps no value of its own
+  // in it: no element can evaluate the same literal again.
+  let frame = joinedListFrame(ops, options);
+  const memoized = frame !== undefined && keepsCell === undefined;
+  if (memoized) {
+    const hit = sharedListValue(ce, frame!, ops);
+    if (hit !== undefined) return hit;
   }
-  const elements = ops.map(value);
-  // A literal is a value: each finite lazy element is listed.
-  return ce.function(
-    'List',
-    listedLiteralElements(ce, elements, numericApproximation ?? false) ??
-      elements
-  );
+  const value = (op: Expression) => {
+    if (keepsCell?.(op)) return op;
+    const pending = listNodeOps(op);
+    if (pending === undefined)
+      return op.evaluate({ numericApproximation, materialization });
+    frame ??= newListFrame(ce, options);
+    pendingListFrame = { frame, ops: pending };
+    try {
+      return op.evaluate({ numericApproximation, materialization });
+    } finally {
+      pendingListFrame = undefined;
+    }
+  };
+  const compute = (): Expression => {
+    if (materialization) return ce._fn('List', enlist(ops).map(value));
+    const elements = ops.map(value);
+    // A literal is a value: each finite lazy element is listed.
+    return ce.function(
+      'List',
+      listedLiteralElements(ce, elements, numericApproximation ?? false) ??
+        elements
+    );
+  };
+  if (!memoized) return compute();
+
+  const generation = ce._anyVersion;
+  const epoch = ce._worldVersion;
+  const guard = beginStoreGuard();
+  // The fields of mutable objects that the evaluation reads: a store to a
+  // field moves no version of the engine (`object-deps.ts`).
+  beginObjectDeps();
+  let result: Expression;
+  let objectDeps: ObjectDeps | undefined;
+  try {
+    result = compute();
+  } finally {
+    objectDeps = endObjectDeps();
+  }
+  // Not kept when the evaluation wrote a value or changed a definition: a
+  // second evaluation would start from another state.
+  if (
+    guard.allowsStore() &&
+    ce._anyVersion === generation &&
+    ce._worldVersion === epoch
+  )
+    frame!.values.set(ops, {
+      value: result,
+      generation,
+      epoch,
+      scope: ce.context?.lexicalScope,
+      factsHidden: ce._factsHidden(),
+      objectDeps,
+    });
+  return result;
+}
+
+/**
+ * The values of the `List` literals that one evaluation of a `List` literal
+ * computed, by the operands of each literal, with the options of that
+ * evaluation.
+ *
+ * A value can hold the same `List` node at several positions: after
+ * `t = [t, t]`, the value of `t` holds the previous value twice. When the
+ * evaluation of such a node gives a new node (the node holds a call that
+ * stays unevaluated, `sinn(0)`, or a mutable array), each position got its
+ * own copy, so the value of `t` was a tree with one node for each path, and
+ * the time and the memory doubled at each `t = [t, t]`. With this map, the
+ * evaluation of a literal evaluates each `List` node that it reaches once,
+ * and the result holds one node for each distinct node: a value with 2^depth
+ * paths keeps its depth + 1 distinct nodes.
+ *
+ * A value is given again only when a second evaluation would give it
+ * (`repeatsWithoutEffect()`): no expression of the literal states an
+ * effect, such as a random draw. This is checked when the value is asked
+ * for again, so a literal that is not shared pays nothing for it. `checked`
+ * holds the expressions found free of effects in the generation
+ * `checkedGeneration`.
+ */
+type SharedListFrame = {
+  numericApproximation: boolean;
+  materialization: Partial<EvaluateOptions>['materialization'];
+  values: Map<ReadonlyArray<Expression>, SharedListValue>;
+  checked: Set<unknown>;
+  checkedGeneration: number;
+};
+
+/** A value of a {@link SharedListFrame}, with the state of the engine that
+ * it was computed in. It is given again only in the same state: no value was
+ * written (`_anyVersion`), no definition or assumption changed
+ * (`_worldVersion`), the names resolve in the same lexical scope, and the
+ * facts are hidden or shown as they were, and no field of a mutable object
+ * that the evaluation read was written since (`objectDeps`). It is stored
+ * only when the store guard allows it (no host code ran, and no answer was
+ * provisional, `store-guard.ts`), and when the evaluation wrote no value and
+ * changed no definition.
+ *
+ * The frame lives for one evaluation of the outermost literal, so a value
+ * that holds a mutable object keeps the object no longer than that
+ * evaluation does. */
+type SharedListValue = {
+  value: Expression;
+  generation: number;
+  epoch: number;
+  scope: unknown;
+  factsHidden: boolean;
+  objectDeps: ObjectDeps | undefined;
+};
+
+/**
+ * The frame that the evaluation of an element of a list literal gives to the
+ * evaluation of the `List` node of that element, and the operands of that
+ * node. It is set only while the element is evaluated.
+ *
+ * The frame goes to that node only: the evaluation of the element can
+ * evaluate other literals first (the body of a function that a call
+ * applies, with its parameters bound to other values at each call), and the
+ * value of such a literal can differ at each evaluation. The first
+ * `evaluatedListLiteral()` call reached takes the frame and clears it, and
+ * joins the frame only when its operands are those of the node. A call that
+ * does not join starts a frame of its own.
+ *
+ * A module-level slot rather than a parameter: the evaluation of the element
+ * reaches the handler of the node through `evaluate()`, which takes no such
+ * parameter. The evaluation is synchronous, so no other evaluation reads the
+ * slot meanwhile.
+ */
+let pendingListFrame:
+  { frame: SharedListFrame; ops: ReadonlyArray<Expression> } | undefined =
+  undefined;
+
+/** The frame of the enclosing literal when the literal with the operands
+ * `ops` is the node of the element that it evaluates, with the same options;
+ * otherwise `undefined`. */
+function joinedListFrame(
+  ops: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions>
+): SharedListFrame | undefined {
+  const pending = pendingListFrame;
+  pendingListFrame = undefined;
+  if (
+    pending !== undefined &&
+    pending.ops === ops &&
+    pending.frame.numericApproximation ===
+      (options.numericApproximation ?? false) &&
+    pending.frame.materialization === options.materialization
+  )
+    return pending.frame;
+  return undefined;
+}
+
+/** A new frame, for the evaluation of a literal with the options
+ * `options`. */
+function newListFrame(
+  ce: ComputeEngine,
+  options: Partial<EvaluateOptions>
+): SharedListFrame {
+  return {
+    numericApproximation: options.numericApproximation ?? false,
+    materialization: options.materialization,
+    values: new Map(),
+    checked: new Set(),
+    checkedGeneration: ce._anyVersion,
+  };
+}
+
+/** The value that `frame` holds for the literal with the operands `ops`, when
+ * the engine is in the state in which it was computed and a second
+ * evaluation of the literal would give it. */
+function sharedListValue(
+  ce: ComputeEngine,
+  frame: SharedListFrame,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  const entry = frame.values.get(ops);
+  if (
+    entry === undefined ||
+    entry.generation !== ce._anyVersion ||
+    entry.epoch !== ce._worldVersion ||
+    entry.scope !== ce.context?.lexicalScope ||
+    entry.factsHidden !== ce._factsHidden() ||
+    !objectDepsValid(entry.objectDeps)
+  )
+    return undefined;
+  // A value written since the expressions were checked can give a symbol
+  // that they read another value.
+  if (frame.checkedGeneration !== ce._anyVersion) {
+    frame.checked.clear();
+    frame.checkedGeneration = ce._anyVersion;
+  }
+  if (!repeatsWithoutEffect(ops, frame.checked)) return undefined;
+  // A hit reads no field: the computations that enclose this one record the
+  // fields that the value was read from.
+  mergeObjectDeps(entry.objectDeps);
+  return entry.value;
+}
+
+/**
+ * The operands of the `List` node that the evaluation of the element `op`
+ * evaluates: those of `op` when it is a `List`, those of the value of `op`
+ * when it is a symbol whose value is a `List`, otherwise `undefined`.
+ */
+function listNodeOps(op: Expression): ReadonlyArray<Expression> | undefined {
+  if (isFunction(op, 'List')) return op.ops;
+  if (isSymbol(op) && op.operatorDefinition === undefined) {
+    const value = op.value;
+    if (value !== undefined && isFunction(value, 'List')) return value.ops;
+  }
+  return undefined;
 }
 
 /**

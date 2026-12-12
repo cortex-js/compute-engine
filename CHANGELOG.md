@@ -51,6 +51,16 @@
   calls, `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3
   times. Previously it called it 6 times, or 9 when no element passed.
 
+- **An Epsil program that nests a list or a dictionary in itself many times
+  no longer runs out of memory** (CE-2852). After
+  `let t: list = [sinn(0), 0]` and `for i in 1..40 { t = [t, t] }`,
+  `executeEpsil()` crashed the process: each read of `t` made a new copy
+  of the whole value. A list or a dictionary that a value holds at several
+  positions is now evaluated once, and the program runs in less than
+  0.1 s. The same applies to a mutable array in the first list, and to
+  `d = {"a" -> d, "b" -> d}`. A shared list or dictionary that makes a
+  random draw is still evaluated at each position.
+
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes

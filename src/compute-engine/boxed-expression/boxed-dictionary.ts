@@ -1,6 +1,15 @@
 import { cacheOff } from '../../common/cache-switches.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { beginStoreGuard } from './store-guard.js';
+import { sharedJsonOf } from './shared-json.js';
+import { repeatsWithoutEffect } from './transitive-purity.js';
+import {
+  beginObjectDeps,
+  endObjectDeps,
+  mergeObjectDeps,
+  objectDepsValid,
+  type ObjectDeps,
+} from './object-deps.js';
 import type {
   AngularUnit,
   Expression,
@@ -309,10 +318,17 @@ export class BoxedDictionary
     // anything else serializes in the `["Dictionary", ["KeyValuePair", …]]`
     // OPERATOR form, which re-boxes lazily and canonicalizes — binding its
     // entries — inside whatever scope the expression lands in.
+    // Inside `withSharedJson()`, a dictionary gives the same object each
+    // time.
+    return sharedJsonOf('json', this, () => this._json());
+  }
+
+  private _json(): MathJsonExpression {
     const entries = Object.entries(this._keyValues).map(
       ([k, v]) => [k, boxedExpressionToDictionaryValue(v)] as const
     );
-    if (entries.every(([, v]) => isPlainDataValue(v)))
+    const plain = new Set<object>();
+    if (entries.every(([, v]) => isPlainDataValue(v, plain)))
       return { dict: Object.fromEntries(entries) };
     return [
       'Dictionary',
@@ -597,33 +613,48 @@ export class BoxedDictionary
     // advance engine versions. Replacing one context's entry with another
     // would repeat shared work when a walk alternates between those contexts.
     const version = ce._anyVersion;
-    const pure = this.isPure;
-    const context: DictionaryMemoContext | undefined = pure
-      ? {
-          options,
-          version,
-          precision: ce.precision,
-          requestedPrecision: ce._requestedPrecision,
-          angularUnit: ce.angularUnit,
-        }
-      : undefined;
-    if (context !== undefined && !cacheOff('dictionary')) {
+    const context: DictionaryMemoContext = {
+      options,
+      version,
+      precision: ce.precision,
+      requestedPrecision: ce._requestedPrecision,
+      angularUnit: ce.angularUnit,
+    };
+    if (!cacheOff('dictionary')) {
       const hit = dictionaryEvaluationMemo
         ?.get(this)
         ?.find((entry) => sameDictionaryMemoContext(entry, context));
-      if (hit !== undefined) return hit.value;
+      if (
+        hit !== undefined &&
+        objectDepsValid(hit.objectDeps) &&
+        this._repeatsWithoutEffect(version)
+      ) {
+        // A hit reads no field: the computations that enclose this one
+        // record the fields that the value was read from.
+        mergeObjectDeps(hit.objectDeps);
+        return hit.value;
+      }
     }
     const outermost = dictionaryEvaluationMemo === undefined;
     if (outermost) dictionaryEvaluationMemo = new WeakMap();
     const memo = dictionaryEvaluationMemo!;
-    const guard = pure ? beginStoreGuard() : undefined;
+    const guard = beginStoreGuard();
     ce._evaluationDepth += 1;
     try {
       // A dictionary whose values all evaluate to themselves (a list of
       // numbers, a tuple, a constant, a value of a nominal type) is its own
       // value: no new dictionary is built, so an expression that holds it
       // can also be its own value.
-      const values = entries.map(([, v]) => v.evaluate(options));
+      // The fields of mutable objects that the values read: a store to a
+      // field moves no version of the engine (`object-deps.ts`).
+      beginObjectDeps();
+      let values: Expression[];
+      let objectDeps: ObjectDeps | undefined;
+      try {
+        values = entries.map(([, v]) => v.evaluate(options));
+      } finally {
+        objectDeps = endObjectDeps();
+      }
       const value: Expression = values.every((v, i) => v === entries[i][1])
         ? this
         : new BoxedDictionary(
@@ -640,11 +671,7 @@ export class BoxedDictionary
       // Nor when it ran host code that does not state its purity (a value
       // `h(2)` with a host operator `h`), or used a provisional answer
       // (`store-guard.ts`): each path to the node then evaluates it.
-      if (
-        context !== undefined &&
-        ce._anyVersion === version &&
-        guard!.allowsStore()
-      ) {
+      if (ce._anyVersion === version && guard.allowsStore()) {
         // The entries of other contexts stay; an entry of an earlier version
         // can no longer be used and is dropped.
         const kept = (memo.get(this) ?? []).filter(
@@ -652,14 +679,30 @@ export class BoxedDictionary
             entry.version === version &&
             !sameDictionaryMemoContext(entry, context)
         );
-        kept.push({ ...context, value });
+        kept.push({ ...context, value, objectDeps });
         memo.set(this, kept);
       }
       return value;
     } finally {
       ce._evaluationDepth -= 1;
-      if (outermost) dictionaryEvaluationMemo = undefined;
+      if (outermost) {
+        dictionaryEvaluationMemo = undefined;
+        dictionaryEffectFree = undefined;
+      }
     }
+  }
+
+  /** Whether a second evaluation of this dictionary gives the value of the
+   * first, in the version `version` of the engine: it is pure, or none of
+   * the expressions that it holds or reads states an effect
+   * (`repeatsWithoutEffect()`). A value that holds a call of a function that
+   * has no definition (`sinn(0)`) is not pure, but its evaluation gives the
+   * call again. */
+  private _repeatsWithoutEffect(version: number): boolean {
+    if (this.isPure) return true;
+    if (dictionaryEffectFree?.version !== version)
+      dictionaryEffectFree = { version, checked: new Set() };
+    return repeatsWithoutEffect(this.values, dictionaryEffectFree.checked);
   }
 
   /**
@@ -762,22 +805,37 @@ export class BoxedDictionary
  * dictionaries of plain data, and `{num}`/`{str}` nodes. A `{sym}` or `{fn}`
  * node is an EXPRESSION: re-boxing it binds/canonicalizes in the ambient
  * scope, so a dictionary holding one must not serialize to the `{dict: …}`
- * shorthand (see `get json()`). */
-function isPlainDataValue(v: DictionaryValue): boolean {
+ * shorthand (see `get json()`). `plain` holds the arrays and objects of the
+ * walk already found plain: a value can hold the same object at several
+ * positions (`withSharedJson()`), and it is read once. */
+function isPlainDataValue(v: DictionaryValue, plain: Set<object>): boolean {
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
     return true;
-  if (Array.isArray(v)) return v.every(isPlainDataValue);
-  if (v !== null && typeof v === 'object') {
-    if ('num' in v || 'str' in v) return true;
-    if ('dict' in v)
-      return Object.values(
-        (v as { dict: Record<string, DictionaryValue> }).dict
-      ).every(isPlainDataValue);
-  }
-  return false;
+  if (v === null || typeof v !== 'object') return false;
+  if (plain.has(v)) return true;
+  let result = false;
+  if (Array.isArray(v)) result = v.every((x) => isPlainDataValue(x, plain));
+  else if ('num' in v || 'str' in v) result = true;
+  else if ('dict' in v)
+    result = Object.values(
+      (v as { dict: Record<string, DictionaryValue> }).dict
+    ).every((x) => isPlainDataValue(x, plain));
+  if (result) plain.add(v);
+  return result;
 }
 
+/** The value of an entry of a dictionary in the `{dict: …}` form. Inside
+ * `withSharedJson()`, a node gives the same object each time: the values of
+ * a dictionary that holds the same dictionary or list at each level
+ * (`d = {"a" -> d, "b" -> d}`) are written once for each distinct node, not
+ * once for each path. */
 function boxedExpressionToDictionaryValue(value: Expression): DictionaryValue {
+  return sharedJsonOf('dictionary-value', value, () =>
+    dictionaryValueOf(value)
+  );
+}
+
+function dictionaryValueOf(value: Expression): DictionaryValue {
   if (isString(value)) return value.string;
   if (isSymbol(value)) {
     if (value.symbol === 'True') return true;
@@ -826,12 +884,25 @@ function boxedExpressionToDictionaryValue(value: Expression): DictionaryValue {
  * working precision, requested precision and angular unit (a transient window
  * and `N(x, p)` change them with no engine event), and the engine's
  * `_anyVersion` at the time, so a state change (an assignment, a declaration)
- * makes an entry unused. Only a pure dictionary is stored: one with a
- * `Random()` value draws again at each evaluation.
+ * makes an entry unused. An entry is used only for a dictionary whose second
+ * evaluation gives the value of the first (`repeatsWithoutEffect()`): one
+ * with a `Random()` value draws again at each evaluation.
  */
 let dictionaryEvaluationMemo:
-  | WeakMap<Expression, (DictionaryMemoContext & { value: Expression })[]>
+  | WeakMap<
+      Expression,
+      (DictionaryMemoContext & {
+        value: Expression;
+        objectDeps: ObjectDeps | undefined;
+      })[]
+    >
   | undefined;
+
+/** The expressions that the evaluation of the outermost dictionary found
+ * free of effects (`repeatsWithoutEffect()`) in the version `version` of the
+ * engine; `undefined` when no dictionary is being evaluated. */
+let dictionaryEffectFree:
+  { version: number; checked: Set<unknown> } | undefined;
 
 /** The state that the value of a pure dictionary depends on, besides the
  * values of the symbols it reads (which the `any` version covers). */

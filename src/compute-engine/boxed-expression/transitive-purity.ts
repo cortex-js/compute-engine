@@ -26,7 +26,138 @@
  * can use it without an import cycle.
  */
 import type { Expression } from '../global-types.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isDictionary, isFunction, isSymbol } from './type-guards.js';
+import { isPureEffectSet } from '../../common/type/effects.js';
+import type { EffectSet } from '../../common/type/types.js';
+
+/**
+ * True when a second evaluation of each expression of `roots` gives the
+ * value of the first, in the same state of the engine (no value written, no
+ * definition changed, the same scope): no expression that it holds, or that
+ * a symbol in it holds as its value, states an effect (`random`, `time`,
+ * `console`...), which a second evaluation would have again.
+ *
+ * An expression whose effects are not known (`'any'`) is accepted, unlike
+ * `isTransitivelyPure()`, only when they come from its operands, which the
+ * walk checks too: it is a call of a name that has no implementation (no
+ * definition, or an operator definition with no handler and no body), whose
+ * evaluation gives the call again, a call of a pure operator (a `List`
+ * that holds such a call), or a dictionary. Any other call whose effects are not known is
+ * refused: an operator of the host declared `pure: false`, a function whose
+ * body is not known here, a call of a function value (`r(u)`, where the
+ * unknown effects of `u` hide the draw of `r`).
+ *
+ * `checked` holds the expressions already found free of effects: pass the
+ * same set to check several expressions in the same state, and each one is
+ * read once. The set is cleared when the answer is `false`, because the walk
+ * then stops before it reads the expressions below those it added.
+ */
+export function repeatsWithoutEffect(
+  roots: ReadonlyArray<Expression>,
+  checked: Set<unknown>
+): boolean {
+  const stack: Expression[] = [];
+  const push = (e: Expression | null | undefined): void => {
+    if (e !== undefined && e !== null && !checked.has(e)) stack.push(e);
+  };
+  const refuse = (): false => {
+    checked.clear();
+    return false;
+  };
+  for (const root of roots) push(root);
+  while (stack.length > 0) {
+    const e = stack.pop()!;
+    if (checked.has(e)) continue;
+    const effects = e.effects;
+    if (
+      effects === 'any'
+        ? isFunction(e)
+          ? !headHasNoEffect(e)
+          : // A dictionary adds no effect to those of its values.
+            !isDictionary(e)
+        : effects !== undefined && effects.length > 0
+    )
+      return refuse();
+    checked.add(e);
+    if (isDictionary(e)) {
+      for (const value of e.values) push(value);
+      continue;
+    }
+    if (!isSymbol(e) && !isFunction(e)) continue;
+    // What an evaluation reads, as `isTransitivelyPure()` follows it: the
+    // canonical form of a value that is not canonical, the value of a
+    // symbol and of its definition, the expressions that a
+    // `subscriptEvaluate` handler evaluates, and the body of a called
+    // function.
+    if (!e.isCanonical && !e.isStructural) {
+      const canonical = e.canonical;
+      if (!canonical.isCanonical && !canonical.isStructural) return refuse();
+      push(canonical);
+      continue;
+    }
+    const valueDef = e.valueDefinition;
+    // The value that an evaluation of the symbol reads now: in a call frame,
+    // a parameter reads the argument of the call, and a free name reads the
+    // value of the definition that its name resolves to, also when it was
+    // boxed before that definition was made. The value of an operator name
+    // is a new `Operator` expression at each read: its definition is read
+    // below.
+    if (isSymbol(e) && e.operatorDefinition === undefined) push(e.value);
+    if (valueDef !== undefined && !checked.has(valueDef)) {
+      checked.add(valueDef);
+      push(valueDef.value);
+      const handler = valueDef.subscriptEvaluate;
+      if (handler !== undefined) {
+        const reads = SUBSCRIPT_EVALUATE_READS.get(handler);
+        if (reads !== undefined) for (const r of reads()) push(r);
+      }
+    }
+    const operatorDef = e.operatorDefinition;
+    if (operatorDef !== undefined && !checked.has(operatorDef)) {
+      // An operator named as a callback (`Map(Tick, xs)`) runs when the call
+      // that receives it does, and its name carries no effect: its own
+      // effects are read here.
+      if (!operatorAddsNoEffect(operatorDef)) return refuse();
+      checked.add(operatorDef);
+      push(operatorDef.lambda?.body);
+    }
+    // A store-backed list holds numbers only, and a read of its `ops`
+    // makes an expression for each element. Other written-out data
+    // (`_isLiteralData()`) holds no symbol and no call.
+    if (isFunction(e) && e._numericStore === undefined && !e._isLiteralData())
+      for (const op of e.ops) push(op);
+  }
+  return true;
+}
+
+/** True when the operator of the call `e` adds no effect of its own to those
+ * of its operands: its name has no definition, or an operator definition
+ * that adds none (`operatorAddsNoEffect()`). The head of a call of a
+ * function value (a value definition) is not such an operator. */
+function headHasNoEffect(e: Expression): boolean {
+  if (e.valueDefinition !== undefined) return false;
+  const op = e.operatorDefinition;
+  return op === undefined || operatorAddsNoEffect(op);
+}
+
+/** True when the operator definition `op` adds no effect of its own: its
+ * own effects are pure, or it has no code that runs (no handler, no body
+ * and no collection handlers: an inert call such as `sinn(0)`). */
+function operatorAddsNoEffect(op: {
+  effects: EffectSet | undefined;
+  evaluate?: unknown;
+  evaluateAsync?: unknown;
+  lambda?: unknown;
+  collection?: unknown;
+}): boolean {
+  if (isPureEffectSet(op.effects)) return true;
+  return (
+    op.evaluate === undefined &&
+    op.evaluateAsync === undefined &&
+    op.lambda === undefined &&
+    op.collection === undefined
+  );
+}
 
 /** For a `subscriptEvaluate` handler, a function that returns the
  *  expressions that the handler evaluates. */

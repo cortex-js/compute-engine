@@ -75,6 +75,7 @@ import {
   structuralScope,
 } from '../library-shadowing.js';
 import { isApplicableDef } from '../function-utils.js';
+import { sharedJsonOf } from './shared-json.js';
 import { matchesNumber, matchesSymbol } from '../../math-json/utils.js';
 import { latexSerializeOptions } from './latex-serialize-options.js';
 
@@ -1661,7 +1662,33 @@ function referenceJsonHook(
   return (options as DisplayJsonSerializationOptions)._referenceJson;
 }
 
+/**
+ * The MathJSON of `expr` with `options`. Inside `withSharedJson()`, a
+ * function node or a dictionary gives the same object each time it is
+ * written in the same context: the options, the state of the serializer
+ * (`_verbatim`, `_preserveStructure`) and the frame of the scopes of the
+ * serialized nodes. A tree that has a raw operand (`_originalOf`) is not
+ * shared: which of its nodes are raw operands depends on the parent that
+ * writes them (`operandsToSerialize()`).
+ */
 function serializeJsonExpression(
+  ce: ComputeEngine,
+  expr: Expression,
+  options: Readonly<JsonSerializationOptions>
+): MathJsonExpression {
+  if (_originalOf !== undefined || !(isFunction(expr) || isDictionary(expr)))
+    return serializeJsonNode(ce, expr, options);
+  return sharedJsonOf(
+    'serialize',
+    expr,
+    () => serializeJsonNode(ce, expr, options),
+    options,
+    _verbatim,
+    _preserveStructure
+  );
+}
+
+function serializeJsonNode(
   ce: ComputeEngine,
   expr: Expression,
   options: Readonly<JsonSerializationOptions>
@@ -1928,12 +1955,19 @@ function serializeJsonExpression(
  * operands are structural. A raw root with raw operands is not a hit: its
  * children keep the rewrites that `_preserveStructure` allows.
  */
-function hasRawOperand(expr: Expression): boolean {
+function hasRawOperand(
+  expr: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  // A node that the walk already read had no hit: a tree can hold the same
+  // node at several positions (`t = [t, t]`), and it is read once.
+  if (seen.has(expr)) return false;
+  seen.add(expr);
   if (isDictionary(expr))
-    return expr.entries.some(([, value]) => hasRawOperand(value));
+    return expr.values.some((value) => hasRawOperand(value, seen));
   if (!isFunction(expr) || expr.isStructural) return false;
   if (expr.isCanonical && expr.ops.some(isRawExpression)) return true;
-  return expr.ops.some(hasRawOperand);
+  return expr.ops.some((op) => hasRawOperand(op, seen));
 }
 
 /**
