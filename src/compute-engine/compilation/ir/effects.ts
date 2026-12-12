@@ -53,17 +53,16 @@ function maxEffect(a: Effect, b: Effect): Effect {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
-/** The effect of `i`, given the effect of each function. */
-function instrEffect(
+/**
+ * The instruction's own effect. During lowering the builder has already
+ * counted every instruction in its child regions. A host call has no row
+ * until after lowering and must be treated as effectful.
+ */
+export function ownEffect(
   rows: readonly OperatorRow[],
   i: Instr,
-  fn: (name: string) => Effect,
-  memo?: RegionMemo
+  fn: (name: string) => Effect
 ): Effect {
-  const inner = regionsOf(i).reduce<Effect>(
-    (e, r) => maxEffect(e, regionEffect(rows, r, fn, memo)),
-    'pure'
-  );
   switch (i.k) {
     case 'op':
       return rowOfOp(rows, i.op)?.row.effect ?? 'effectful';
@@ -71,12 +70,25 @@ function instrEffect(
       return fn(i.fn);
     case 'loop':
       // A loop of too many iterations fails (the trip count).
-      return maxEffect('may-fail', inner);
+      return 'may-fail';
     case 'region':
-      return maxEffect(regionRow(i.op)?.effect ?? 'effectful', inner);
+      return regionRow(i.op)?.effect ?? 'effectful';
     default:
-      return inner;
+      return 'pure';
   }
+}
+
+/** The effect of `i`, given the effect of each function. */
+function instrEffect(
+  rows: readonly OperatorRow[],
+  i: Instr,
+  fn: (name: string) => Effect,
+  memo?: RegionMemo
+): Effect {
+  return regionsOf(i).reduce<Effect>(
+    (e, r) => maxEffect(e, regionEffect(rows, r, fn, memo)),
+    ownEffect(rows, i, fn)
+  );
 }
 
 /** The effect of each region of one `effects()` query, with the body it
@@ -145,8 +157,8 @@ export type Effects = {
 export function effects(p: Program, rows: readonly OperatorRow[]): Effects {
   const fns = functionEffects(rows, p.functions);
   const memo: RegionMemo = new Map();
-  const of = (i: Instr) =>
-    instrEffect(rows, i, (name) => fns.get(name) ?? 'effectful', memo);
+  const callee = (name: string) => fns.get(name) ?? 'effectful';
+  const of = (i: Instr) => instrEffect(rows, i, callee, memo);
   return {
     of,
     mergeable: (i) => of(i) === 'pure',

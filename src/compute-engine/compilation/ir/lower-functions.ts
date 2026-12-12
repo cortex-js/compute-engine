@@ -2711,17 +2711,35 @@ export function functionLowering(
     return v;
   };
 
-  // In P(x,y) = f([x,y]), the type can be list<unknown>. The literal
-  // tells the interpreter to map, and the IR settles its numeric elements.
-  const numericListLiteral = (op: Expression, v: V): boolean => {
-    if (!isFunction(op, 'List') || op.nops === 0 || !cx.isLibrary(op))
-      return false;
-    const t = type(v);
-    return (
-      t.shape.length === 1 &&
-      (t.lane === 'real' || t.lane === 'integer') &&
-      !cx.tuples.has(v)
-    );
+  // A call zips lists at mapped positions and binds scalars whole (R3).
+  // In P(x,y) = f([x,y]), a nonempty literal and its numeric IR elements
+  // settle the list even when its static type is list<unknown>.
+  const checkMappedArguments = (
+    e: Fn,
+    values: readonly V[],
+    maps: (i: number) => boolean,
+    kind: 'points' | 'list'
+  ): void => {
+    e.ops.forEach((op, i) => {
+      if (!maps(i) || !hasUnsettledShape(op.type.type)) return;
+      const v = values[i];
+      if (isFunction(op, 'List') && op.nops > 0 && cx.isLibrary(op)) {
+        const t = type(v);
+        if (
+          t.shape.length === 1 &&
+          (t.lane === 'real' || t.lane === 'integer') &&
+          !cx.tuples.has(v)
+        )
+          return;
+      }
+      const beside =
+        kind === 'points' ? 'a list of points' : 'a list that the call maps over';
+      decline(
+        op,
+        `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside ${beside} (the interpreter zips it with the ${kind} when it is a list)`,
+        UNSETTLED_SHAPE
+      );
+    });
   };
 
   /** A call of the user function that the head of `e` resolves to, or of
@@ -2920,22 +2938,12 @@ export function functionLowering(
         !sig.rest &&
         lowered.some((v, i) => sig.pointsAt(i) && cx.tuples.get(v) === 1)
       ) {
-        // An argument whose static type settles no shape (`unknown`) at a
-        // position that maps: the interpreter zips it with the points when
-        // it is a list and binds it whole otherwise (R3).
-        e.ops.forEach((op, i) => {
-          if (
-            sig.mapsAt(i, false) &&
-            !sig.pointsAt(i) &&
-            hasUnsettledShape(op.type.type) &&
-            !numericListLiteral(op, lowered[i])
-          )
-            decline(
-              op,
-              `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside a list of points (the interpreter zips it with the points when it is a list)`,
-              UNSETTLED_SHAPE
-            );
-        });
+        checkMappedArguments(
+          e,
+          lowered,
+          (i) => sig.mapsAt(i, false) && !sig.pointsAt(i),
+          'points'
+        );
         return mapOver(
           e,
           binding,
@@ -3243,30 +3251,18 @@ export function functionLowering(
       return [...length, v];
     });
     if (mapped) {
-      // An argument whose static type settles no shape (`unknown`) at a
-      // slot where the call maps: the interpreter zips it with the list
-      // when it is a list and binds it whole otherwise (R3), as beside a
-      // list of points above.
-      e.ops.forEach((op, i) => {
-        if (
-          fn.params[i].shape.length === 0 &&
-          fn.mapsAt(i, false) &&
-          hasUnsettledShape(op.type.type) &&
-          !numericListLiteral(op, values[i])
-        )
-          decline(
-            op,
-            `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside a list that the call maps over (the interpreter zips it with the list when it is a list)`,
-            UNSETTLED_SHAPE
-          );
-      });
-    }
-    if (mapped)
+      checkMappedArguments(
+        e,
+        values,
+        (i) => fn.params[i].shape.length === 0 && fn.mapsAt(i, false),
+        'list'
+      );
       return mapOver(e, binding, lowering.has(fn), values, (i) =>
         type(values[i]).shape.length > 0 && fn.params[i].shape.length === 0
           ? 'list'
           : undefined
       );
+    }
     // A call of a function whose body is being lowered (on a cycle of
     // calls) with no declared result assumes a real scalar, which
     // `define()` checks against the body; a declared list or tuple result

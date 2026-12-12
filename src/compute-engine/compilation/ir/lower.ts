@@ -133,6 +133,7 @@ import {
   type Region,
   type V,
 } from './ir.js';
+import { ownEffect } from './effects.js';
 import { CompiledRecord } from './compiled-record.js';
 import { callerScopeOf } from '../interpreter-fallback.js';
 import {
@@ -785,28 +786,12 @@ function lowerOnce(
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
   const interval = options.mode === 'interval';
-  /** `i` changes or reads state by itself: an operation or a region of an
-   *  effectful row, or a call of an effectful function. An operation with
-   *  no row is effectful, as in `effects.ts`: the call of a function of the
-   *  host (`hostCall()`), whose row `sliceProgram()` adds after the
-   *  lowering. */
-  const effectful = (i: Instr): boolean =>
-    i.k === 'op'
-      ? (rowOfOp(rows, i.op)?.row.effect ?? 'effectful') === 'effectful'
-      : i.k === 'call'
-        ? fns.effect(i.fn) === 'effectful'
-        : i.k === 'region' && regionRow(i.op)?.effect === 'effectful';
+  const callee = (name: string) => fns.effect(name);
+  const effect = (i: Instr) => ownEffect(rows, i, callee);
   const inputBounds = new Map<V, readonly [number, number]>();
   const b = new Builder(
     (op) => rowOfOp(rows, op)?.row.effect === 'pure',
-    effectful,
-    (i) =>
-      i.k === 'op'
-        ? rowOfOp(rows, i.op)?.row.effect !== 'pure'
-        : i.k === 'call'
-          ? fns.effect(i.fn) !== 'pure'
-          : i.k === 'loop' ||
-            (i.k === 'region' && regionRow(i.op)?.effect !== 'pure'),
+    effect,
     (i) => i.k === 'op' && isHostVarOp(i.op)
   );
   const frames: Frame[] = [{ names: new Map(), loop: false }];
@@ -10475,7 +10460,8 @@ function lowerOnce(
     is.reduce((n, i) => {
       if (i.k === 'region' && i.op === 'seeded')
         return drawSites(i.regions[0].body) <= 1 ? n : Infinity;
-      const own = !effectful(i) ? 0 : drawSite(i) && !repeated ? 1 : Infinity;
+      const own =
+        effect(i) !== 'effectful' ? 0 : drawSite(i) && !repeated ? 1 : Infinity;
       const inner = repeated || i.k === 'loop' || i.k === 'region';
       return regionsOf(i).reduce(
         (m, r) => m + drawSites(r.body, inner),

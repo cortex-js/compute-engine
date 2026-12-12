@@ -34,6 +34,7 @@ import {
   widensTo,
   withShape,
   type ColorSpace,
+  type Effect,
   type IRType,
   type Lane,
   type Length,
@@ -61,7 +62,7 @@ export {
   REAL_FUNCTIONS,
 } from '../javascript-runtime.js';
 
-export type Effect = 'pure' | 'may-fail' | 'effectful';
+export type { Effect };
 
 /**
  * - a number: that many operands;

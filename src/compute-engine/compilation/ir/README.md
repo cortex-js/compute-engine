@@ -3197,7 +3197,12 @@ host").
 `may-fail` (removed when unused; shared by the lowering with an evaluation of
 the same or an equal node that dominates it, and by `cse` for a call and for an
 instruction with regions; nothing else), `effectful` (keeps its place, count and
-order). The effect of a user function is the least fixed point over its calls,
+order). Lowering and optimization both use `ownEffect()` in `effects.ts`.
+The builder counts each instruction once as it emits it, including those in
+child regions. A pass querying an existing instruction takes the maximum of
+its own effect and the effects of its child regions.
+
+The effect of a user function is the least fixed point over its calls,
 from `pure`, and from `may-fail` for a function on a cycle of calls: a recursive
 function may not terminate, so it and its callers are at least `may-fail`, and a
 guarded recursive call is not evaluated before its guard. A node is memoised by

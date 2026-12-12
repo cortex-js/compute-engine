@@ -32,6 +32,8 @@ import type {
   Expression,
 } from '../../global-types.js';
 
+export type Effect = 'pure' | 'may-fail' | 'effectful';
+
 export type Lane =
   | 'real'
   | 'integer'
@@ -1266,8 +1268,7 @@ export class Builder {
 
   constructor(
     private readonly pure: (op: string) => boolean,
-    private readonly effectful: (i: Instr) => boolean,
-    private readonly notPure: (i: Instr) => boolean = () => false,
+    private readonly effect: (i: Instr) => Effect,
     private readonly hostRead: (i: Instr) => boolean = () => false
   ) {}
 
@@ -1395,11 +1396,12 @@ export class Builder {
 
   emit(i: Instr): void {
     this.check?.(i);
-    if (this.effectful(i)) {
+    const effect = this.effect(i);
+    if (effect === 'effectful') {
       this.effects++;
       if (this.hostRead(i)) this.reads++;
     }
-    if (this.notPure(i)) this.impure.push(i);
+    if (effect !== 'pure') this.impure.push(i);
     if (i.k === 'op') this.defs.set(i.out, i);
     else for (const o of outsOf(i)) this.producers.set(o, i);
     this.current().body.push(i);
