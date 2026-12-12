@@ -74,3 +74,132 @@ describe('D of a constant library call in a scope that shadows its name', () => 
     expect(d.N().re).toBeCloseTo(Math.sin(2), 10);
   });
 });
+
+//
+// `Derivative(f)` reads `f` from the scope it was boxed in, as the rest of an
+// expression does, also when it is evaluated in a scope that declares
+// another `f` (CE-2906). The steps of the derivative read the function by
+// its name, so they read the `f` of the current scope: the derivative of
+// `y ↦ y^3` at 2 was the derivative of the `f` of the pushed scope.
+//
+
+/** Declare and assign `name` in the current scope: the function literal
+ * `(params) ↦ body`, `y ↦ body` by default. */
+function defineLiteral(
+  ce: ComputeEngine,
+  name: string,
+  body: Parameters<ComputeEngine['box']>[0],
+  params: string[] = ['y']
+): void {
+  ce.declare(name, 'function');
+  ce.assign(name, ce.box(['Function', body, ...params]));
+}
+
+describe('Derivative of a function in a scope that declares its name again (CE-2906)', () => {
+  test('a list mapped through the derivative', () => {
+    const ce = new ComputeEngine();
+    ce.assign('d', ce.box(['Function', ['Power', 'y', 3], 'y']));
+    const m = ce.box([
+      'ListFrom',
+      ['Map', ['Derivative', 'd'], ['List', 1, 2]],
+    ]);
+    ce.pushScope();
+    try {
+      ce.declare('d', {
+        signature: '(number) -> number',
+        evaluate: () => ce.number(100),
+      });
+      // The derivative of the host function `d` is 0: the result was [0, 0].
+      expect(m.evaluate().json).toEqual(['List', 3, 12]);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('an application, the derivative of order 2 and N()', () => {
+    const ce = new ComputeEngine();
+    ce.assign('d', ce.box(['Function', ['Power', 'y', 3], 'y']));
+    const first = ce.box(['Apply', ['Derivative', 'd'], 2]);
+    const second = ce.box(['Apply', ['Derivative', 'd', 2], 2]);
+    ce.pushScope();
+    try {
+      defineLiteral(ce, 'd', ['Power', 'y', 2]);
+      expect(first.evaluate().json).toBe(12);
+      expect(first.N().re).toBe(12);
+      expect(second.evaluate().json).toBe(12);
+      // An expression boxed in the pushed scope reads its `d`.
+      expect(ce.box(['Apply', ['Derivative', 'd'], 2]).evaluate().json).toBe(4);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a partial derivative of a function of two parameters', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'h',
+      ce.box(['Function', ['Multiply', ['Power', 'x', 2], 'y'], 'x', 'y'])
+    );
+    const e = ce.box(['Apply', ['Derivative', 'h', 1, 0], 3, 5]);
+    ce.pushScope();
+    try {
+      defineLiteral(ce, 'h', ['Multiply', 7, 'x', 'y'], ['x', 'y']);
+      // ∂/∂x x²y at (3, 5) is 30; ∂/∂x 7xy is 35.
+      expect(e.evaluate().json).toBe(30);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a derivative boxed in a popped scope reads the function of that scope', () => {
+    const ce = new ComputeEngine();
+    ce.assign('d', ce.box(['Function', ['Power', 'y', 3], 'y']));
+    ce.pushScope();
+    let e;
+    try {
+      defineLiteral(ce, 'd', ['Power', 'y', 2]);
+      e = ce.box(['Apply', ['Derivative', 'd'], 2]);
+    } finally {
+      ce.popScope();
+    }
+    expect(e.evaluate().json).toBe(4);
+  });
+
+  test('an order that is a block local', () => {
+    const ce = new ComputeEngine();
+    ce.assign('d', ce.box(['Function', ['Power', 'y', 3], 'y']));
+    const e = ce.box([
+      'Block',
+      ['Declare', 'm', "'integer'"],
+      ['Assign', 'm', 1],
+      ['Apply', ['Derivative', 'd', 'm'], 2],
+    ]);
+    ce.pushScope();
+    try {
+      defineLiteral(ce, 'd', ['Power', 'y', 2]);
+      expect(e.evaluate().json).toBe(12);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('an order that is a block local with no value stays symbolic', () => {
+    const ce = new ComputeEngine();
+    ce.assign('d', ce.box(['Function', ['Power', 'y', 3], 'y']));
+    const e = ce.box([
+      'Block',
+      ['Declare', 'm', "'integer'"],
+      ['Derivative', 'd', 'm'],
+    ]);
+    expect(e.evaluate().json).toEqual(['Derivative', 'd', 'm']);
+    ce.pushScope();
+    try {
+      defineLiteral(ce, 'd', ['Power', 'y', 2]);
+      // The order was evaluated again in the scope of `d`, outside its
+      // block: the result was a `read-before-initialization` error.
+      expect(e.evaluate().json).toEqual(['Derivative', 'd', 'm']);
+    } finally {
+      ce.popScope();
+    }
+  });
+});

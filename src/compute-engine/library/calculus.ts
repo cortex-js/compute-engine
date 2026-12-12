@@ -9,6 +9,7 @@ import type {
   IComputeEngine as ComputeEngine,
   OperandDescriptor,
   PureEngineView,
+  Scope,
   SymbolDefinitions,
 } from '../global-types.js';
 
@@ -6936,6 +6937,35 @@ function functionLiteralOf(
 }
 
 /**
+ * The scope that the canonical symbol `op` reads its definition from
+ * (`_resolutionScope()`), when the current scope gives its name another
+ * definition: a scope pushed after `op` was boxed declares the name again.
+ * `undefined` when the current scope gives the name the definition that `op`
+ * reads, for a parameter, a binder variable or a block local (each reads its
+ * activation), and when the name does not resolve to that definition from
+ * the scope either.
+ */
+function scopeOfShadowedFunction(
+  ce: ComputeEngine,
+  op: Expression
+): Scope | undefined {
+  if (!isSymbol(op) || !op.isCanonical) return undefined;
+  const occurrence = op as unknown as {
+    _readDefinition?(): BoxedDefinition | undefined;
+    _resolutionScope?(): Scope | undefined;
+  };
+  const def = occurrence._readDefinition?.();
+  if (def === undefined || def === ce.lookupDefinition(op.symbol))
+    return undefined;
+  const scope = occurrence._resolutionScope?.();
+  if (scope === undefined) return undefined;
+  // Checked so that the evaluation in `scope` does not come back here.
+  return ce._inScope(scope, () => ce.lookupDefinition(op.symbol)) === def
+    ? scope
+    : undefined;
+}
+
+/**
  * Whether the first operand `f` of `Limit(f, x, a)` is a bare symbol that
  * names a function: an operator (`Sin`, a function defined by `g(t) := …`)
  * or a symbol of function type (`ce.declare('g', 'function')`). Such an
@@ -7498,12 +7528,30 @@ volumes
         // Check the value before projecting to a machine number. A complex
         // order can have an integral real part, and a fraction can round to one.
         let orders: number[] = [];
+        const orderValues: Expression[] = [];
         for (const operand of ops.slice(1)) {
           const order = operand.evaluate();
           if (!isNumber(order) || !order.isInteger || order.re < 0)
             return undefined;
           orders.push(order.re);
+          orderValues.push(order);
         }
+        // The steps below read the function by its name in the current scope
+        // (its function literal, the application `f(_)` that `derivative()`
+        // differentiates). When a scope pushed after the boxing declares the
+        // name again, they read that other function: `Derivative(d)` boxed
+        // with `d := y ↦ y^3` gave the derivative of the `d` of the pushed
+        // scope. The node is evaluated again in the scope that the symbol
+        // reads its definition from, as the rest of the expression is. The
+        // node is made of the values of its operands, evaluated and checked
+        // above: an order can read a local of the current evaluation (a block
+        // local), which the home scope does not hold, and no operand is
+        // evaluated twice.
+        const home = scopeOfShadowedFunction(ce, op);
+        if (home !== undefined)
+          return ce._inScope(home, () =>
+            ce._fn('Derivative', [op, ...orderValues]).evaluate()
+          );
         // Each unit of order is one differentiation pass, and each pass keeps
         // its result (the iterates of `derivative()`, the nested `D` tree of
         // the multi-index arm). The work and the memory thus scale with the

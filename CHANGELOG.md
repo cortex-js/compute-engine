@@ -152,6 +152,12 @@
   `f` now gives `[-2, -4]` for `L = [1, 2]`, as `Apply(Composition(f,
   Negate), x)` does. Previously it called the `f` of that scope.
 
+- **`Derivative(f)` differentiates the `f` that the expression was made
+  with** (CE-2906). After `ce.assign('f', y ↦ y^3)`,
+  `Apply(Derivative(f), 2)` evaluated in a scope that declares another `f`
+  now gives `12`, and `ListFrom(Map(Derivative(f), [1, 2]))` gives
+  `[3, 12]`. Previously both differentiated the `f` of that scope.
+
 - **A function can assign a local that a nested destructuring `let`
   declares** (CE-1262). `function f() { let (a, (b, c)) = (1, (2, 3)); b = 5;
   b }` now gives `5` when called. Previously `f()` gave the
