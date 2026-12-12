@@ -998,7 +998,7 @@ describe('Rubi error functions and Fungrim special values', () => {
     const ce = rubiEngine();
     const affine = ce.expr([head, ['Add', 1, ['Multiply', 2, 'x']]]);
     const quotient = ce.expr(['Divide', [head, ['Multiply', 2, 'x']], 'x']);
-    for (const f of head === 'Erfc' ? [affine] : [affine, quotient]) {
+    for (const f of [affine, quotient]) {
       const result = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
       expect(result.has('Integrate')).toBe(false);
       if (f === quotient) expect(result.has('HypergeometricPFQ')).toBe(true);
@@ -1006,6 +1006,70 @@ describe('Rubi error functions and Fungrim special values', () => {
       for (const x of [-0.4, 0.3])
         expect((at(x + 1e-5) - at(x - 1e-5)) / 2e-5)
           .toBeCloseTo(f.subs({ x }).N().re, 7);
+    }
+  });
+
+  test.each([
+    'Erf', 'Erfc', 'Erfi', 'FresnelS', 'FresnelC', 'ExpIntegralEi',
+    'LogIntegral', 'SinIntegral', 'CosIntegral', 'SinhIntegral', 'CoshIntegral',
+  ])('Chapter 8 moments, affine arguments and quotients of %s', (head) => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const f = ce.function(head, [x.mul(2)]);
+    const cases = [x.mul(f)];
+    if (head.startsWith('Erf')) cases.push(x.pow(2).mul(f));
+    else {
+      const shifted = ce.function(head, [x.mul(2).add(1)]);
+      cases.push(shifted, f.div(x));
+      if (head === 'LogIntegral')
+        cases.push(x.mul(shifted), x.pow(2).mul(shifted));
+    }
+    for (const integrand of cases) {
+      const p = ce.function('Integrate', [integrand, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      for (const t of head === 'ExpIntegralEi' ? [-0.31, 0.63] : [0.63, 0.86]) {
+        const h = 1e-5;
+        const left = p.subs({ x: t - h }).N();
+        const right = p.subs({ x: t + h }).N();
+        const expected = integrand.subs({ x: t }).N();
+        expect((right.re - left.re) / (2 * h)).toBeCloseTo(expected.re, 6);
+        expect((right.im - left.im) / (2 * h)).toBeCloseTo(expected.im, 6);
+      }
+    }
+  });
+
+  test.each(['Erf', 'Erfc', 'Erfi'])('%s squares and Gaussian products', (head) => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const f = ce.function(head, [x.mul(2)]);
+    const g = ce.function('Exp', [x.pow(2).mul(head === 'Erfi' ? 4 : -4)]);
+    for (const integrand of [
+      ce.function(head, [x.mul(2).add(1)]).pow(2),
+      x.mul(f.pow(2)), x.pow(2).mul(f.pow(2)),
+      g.div(f.pow(2)), f.div(g), f.div(x.mul(g)),
+    ]) {
+      const p = ce.function('Integrate', [integrand, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      for (const t of [-0.45, 0.23]) {
+        const at = (y: number) => p.subs({ x: y }).N().re;
+        const expected = integrand.subs({ x: t }).N().re;
+        const error = (at(t + 1e-5) - at(t - 1e-5)) / 2e-5 - expected;
+        expect(Math.abs(error)).toBeLessThan(1e-6 * Math.max(1, Math.abs(expected)));
+      }
+    }
+  }, 30_000);
+
+  test('upper incomplete gamma with an affine argument or a power weight', () => {
+    const ce = rubiEngine();
+    for (const f of [
+      ce.expr(['Gamma', 3, ['Add', 2, ['Multiply', 2, 'x']]]),
+      ce.expr(['Multiply', 'x', ['Gamma', 3, ['Multiply', 2, 'x']]]),
+    ]) {
+      const p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      const at = (x: number) => p.subs({ x }).N().re;
+      expect((at(0.70001) - at(0.69999)) / 2e-5)
+        .toBeCloseTo(f.subs({ x: 0.7 }).N().re, 7);
     }
   });
 
@@ -1027,6 +1091,30 @@ describe('Rubi error functions and Fungrim special values', () => {
 });
 
 describe('guarded Fungrim postprocessing', () => {
+  test('4.2.10 #167 collects exact shifts inside Ci without assuming periodicity', () => {
+    const ce = new ComputeEngine();
+    loadIntegrationRules(ce, { postprocess: simplifyAntiderivative });
+    const x = ce.symbol('x');
+    const a = ce.symbol('a');
+    const base = a.add(a.mul(ce.function('Cos', [x])));
+    const f = base.pow(ce.number([3, 2])).div(x);
+    const p = ce.function('Integrate', [f, x]).evaluate();
+    expect(p.has('Integrate')).toBe(false);
+    expect(p.has('CosIntegral')).toBe(true);
+    expect(p.has('Pi')).toBe(false);
+    for (const t of [0.3, 1.2]) {
+      const at = (y: number) => p.subs({ a: 2, x: y }).N().re;
+      expect((at(t + 1e-5) - at(t - 1e-5)) / 2e-5)
+        .toBeCloseTo((2 + 2 * Math.cos(t)) ** 1.5 / t, 6);
+    }
+    const shifted = ce.expr(['CosIntegral', ['Add', 'x',
+      ['Multiply', ['Rational', 1, 2], 'Pi'],
+      ['Multiply', ['Rational', 3, 2], 'Pi'],
+    ]]);
+    const expected = ce.expr(['CosIntegral', ['Add', 'x', ['Multiply', 2, 'Pi']]]);
+    expect(simplifyAntiderivative(shifted).isSame(expected)).toBe(true);
+  });
+
   test('automatically reduces a closed primitive without installing identities', () => {
     const ce = new ComputeEngine();
     const before = ce.simplificationRules.slice();

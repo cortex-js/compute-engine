@@ -22,6 +22,14 @@ export type FungrimMathJson = unknown;
  * definitive positive for the rule to fire (fail-closed).
  */
 export type GuardSpec =
+  /** The sum or difference of two arguments belongs to (−π, π]. */
+  | {
+      k: 'atan2-range';
+      sign: 1 | -1;
+      coordinates: [string, string, string, string];
+    }
+  /** The parameters of a differential equation must be constant in its variable. */
+  | { k: 'independent'; variable: string; parameters: string[] }
   /** Each alternative is a conjunction, as is a rule's top-level guard list. */
   | { k: 'or'; branches: GuardSpec[][] }
   /** Negate the entire conjunction, including all bounds of a domain. */

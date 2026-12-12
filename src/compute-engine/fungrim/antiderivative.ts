@@ -50,7 +50,33 @@ function index(ce: IComputeEngine): Index {
 const transparent = new Set([
   'Add', 'Negate', 'Multiply', 'Divide', 'Power', 'Sqrt', 'Abs',
   'Ln', 'Sin', 'Cos', 'Tan', 'Arctan', 'Gamma', 'PolyLog',
+  'SinIntegral', 'CosIntegral', 'SinhIntegral', 'CoshIntegral',
+  'FresnelS', 'FresnelC', 'ExpIntegralEi', 'LogIntegral',
 ]);
+
+// Cofunction shifts in Rubi can leave x/2 − π/2 + π/4 + π/4 inside
+// CosIntegral. Collect exact rational multiples before matching and before
+// the outer evaluator combines like terms. Never use periodicity here:
+// dropping even 2π from the argument of Ci would change its value.
+function collectPi(e: Expression): Expression {
+  if (e.operator !== 'Add' || !isFunction(e)) return e;
+  const ce = e.engine;
+  const rest: Expression[] = [];
+  let total: Expression = ce.Zero;
+  for (const term of e.ops) {
+    if (term.isSame(ce.Pi)) total = total.add(1);
+    else if (
+      isFunction(term) && term.operator === 'Multiply' && term.nops === 2 &&
+      term.op2.isSame(ce.Pi) && isNumber(term.op1) && term.op1.isExact &&
+      term.op1.type.matches('rational')
+    )
+      total = total.add(term.op1);
+    else rest.push(term);
+  }
+  if (e.nops - rest.length < 2 || !isNumber(total) || !total.isExact) return e;
+  if (!total.isSame(0)) rest.push(total.mul(ce.Pi));
+  return ce.function('Add', rest);
+}
 
 // Charge more for functions that a closed form can eliminate. Count the
 // entire tree, even opaque subtrees, before any matching or rebuilding.
@@ -111,9 +137,10 @@ export function simplifyAntiderivative(primitive: Expression): Expression {
     if (!isFunction(e) || !transparent.has(e.operator) || attempts <= 0)
       return e;
     const ops = e.ops.map(visit);
-    const node = ops.some((op, i) => op !== e.ops[i])
+    const rebuilt = ops.some((op, i) => op !== e.ops[i])
       ? e.engine.function(e.operator, ops)
       : e;
+    const node = collectPi(rebuilt);
     let best = node;
     for (const rule of byHead.get(node.operator) ?? []) {
       if (attempts-- <= 0) break;

@@ -2,6 +2,17 @@
 
 ### New Features
 
+- **Rubi integrates more special functions.** The bundle adds 52 rules
+  for error functions, Fresnel and other integral functions, and upper
+  incomplete gamma. It also integrates squared sine or cosine times the
+  logarithm of the same function. `HypergeometricPFQ` accepts complex
+  series arguments with real upper and positive real lower parameters.
+
+- **Fungrim adds 13 identities** for differential equations, sums and
+  differences of polar angles, and primitive Gauss sums. The optional
+  antiderivative simplifier collects exact multiples of π inside
+  special-function arguments.
+
 - **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or
   `1 rpm` in Epsil. Conversion targets accept aliases too, as in
   `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm

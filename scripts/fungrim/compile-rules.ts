@@ -239,6 +239,32 @@ function partOfVariable(
   return null;
 }
 
+function angleRangeGuard(
+  expression: MathJSON,
+  domain: MathJSON,
+  variables: ReadonlyArray<string>
+): GuardSpec | undefined {
+  if (!Array.isArray(expression) || expression.length !== 3) return undefined;
+  const [op, a, b] = expression;
+  if (
+    (op !== 'Add' && op !== 'Subtract') ||
+    !Array.isArray(a) ||
+    !Array.isArray(b) ||
+    a[0] !== 'Arctan2' ||
+    b[0] !== 'Arctan2' ||
+    a.length !== 3 ||
+    b.length !== 3 ||
+    ![a[1], a[2], b[1], b[2]].every((v) => variables.includes(v)) ||
+    JSON.stringify(domain) !== '["Interval",["Open",["Negate","Pi"]],"Pi"]'
+  )
+    return undefined;
+  return {
+    k: 'atan2-range',
+    sign: op === 'Add' ? 1 : -1,
+    coordinates: ['_' + a[1], '_' + a[2], '_' + b[1], '_' + b[2]],
+  };
+}
+
 /**
  * Compile entry assumptions to a GuardSpec list. Fail-closed: any conjunct
  * outside the mapping table makes the whole entry uncompilable.
@@ -386,6 +412,17 @@ export function compileGuards(
         });
         return null;
       }
+      // A character is an abstract member of the group for this modulus.
+      // An assumption about a different modulus cannot discharge the guard.
+      if (
+        (op === 'PrimitiveDirichletCharacters' || op === 'DirichletGroup') &&
+        dom.length === 2 &&
+        typeof dom[1] === 'string' &&
+        variables.includes(dom[1])
+      ) {
+        guards.push({ k: 'member', wc: wc(v), set: W(dom) });
+        return null;
+      }
       if (op === 'Set' || op === 'Union') {
         // Phase 3: explicit finite sets and unions → membership guard
         // (decidable for literals via `contains`; for symbols via the
@@ -449,8 +486,9 @@ export function compileGuards(
         pushPartBound(partSubject.part, partSubject.v, cj[2][1], 'gt', 'ge');
         pushPartBound(partSubject.part, partSubject.v, cj[2][2], 'lt', 'le');
       } else {
-        // Element over a non-variable expression: evaluate-fallback
-        guards.push({ k: 'eval', pred: W(cj) });
+        guards.push(
+          angleRangeGuard(cj[1], cj[2], variables) ?? { k: 'eval', pred: W(cj) }
+        );
       }
     } else if (op === 'NotElement' && cj.length === 3) {
       // Phase 3: direct NotElement conjunct → NotElement predicate
@@ -980,7 +1018,24 @@ function selfTestScoped(
     }
     const dewild: Record<string, MathJSON> = {};
     for (const v of e.variables) dewild['_' + v] = v;
-    for (const g of guards) {
+    // A differential equation needs a symbolic differentiation variable.
+    // Seed an exclusion branch, e.g. x off a cut in the Chebyshev equation.
+    // The original disjunction is still checked on the resulting seed.
+    const seeds = [...guards];
+    if (guards.some((g) => g.k === 'independent')) {
+      for (const g of guards) {
+        if (g.k !== 'or') continue;
+        const exclusion = g.branches.find(
+          (b) =>
+            b.length === 1 &&
+            b[0].k === 'eval' &&
+            Array.isArray(b[0].pred) &&
+            b[0].pred[0] === 'NotElement'
+        );
+        if (exclusion) seeds.push(...exclusion);
+      }
+    }
+    for (const g of seeds) {
       try {
         if (g.k === 'cmp') {
           ce.assume(
@@ -1058,6 +1113,14 @@ function selfTestScoped(
   } finally {
     ce.popScope();
   }
+
+  // Replacing the parameter of Function with a number is invalid.
+  if (guards.some((g) => g.k === 'independent'))
+    return {
+      ok: false,
+      reason: 'no-fire',
+      detail: symbolicDetail ?? 'no symbolic seed',
+    };
 
   // 3b. Numeric seed: backtracking search over small typed candidates
   let numeric: Record<string, MathJSON> | null;
@@ -1274,6 +1337,49 @@ export function createScratchEngine(
   return ce;
 }
 
+/** The translator lists a family such as c once in variables, but its
+ *  formula and domain declarations use the individual names c_1 and c_2.
+ *  Expand only families that have no bare occurrence in the formula. */
+function expandIndexedVariables(entry: Entry): Entry {
+  const declared: string[] = [];
+  for (const a of flattenAnd(entry.assumptions)) {
+    if (!Array.isArray(a) || a[0] !== 'Element') continue;
+    if (typeof a[1] === 'string' && /_\d+$/.test(a[1])) declared.push(a[1]);
+  }
+  if (declared.length === 0) return entry;
+  const symbols = collectSymbols(entry.formula);
+  const variables = entry.variables.flatMap((name) => {
+    if (symbols.has(name)) return [name];
+    const members = declared.filter(
+      (v) => v.slice(0, v.lastIndexOf('_')) === name && symbols.has(v)
+    );
+    return members.length ? members : [name];
+  });
+  return variables.some((v) => !entry.variables.includes(v))
+    ? { ...entry, variables: [...new Set(variables)] }
+    : entry;
+}
+
+/** A wildcard standing for a constant, such as c_1 in c_1 sin(x), must
+ *  never match x or a function of x inside a derivative. */
+function guardIndexedParameters(e: Entry, guards: GuardSpec[]): void {
+  const bound = new Set<string>();
+  function visit(expr: unknown): void {
+    if (!Array.isArray(expr)) return;
+    if (expr[0] === 'Function' && e.variables.includes(expr[2]))
+      bound.add(expr[2]);
+    for (const child of expr) visit(child);
+  }
+  visit(e.formula);
+  for (const v of bound) {
+    guards.push({
+      k: 'independent',
+      variable: '_' + v,
+      parameters: e.variables.filter((p) => p !== v).map((p) => '_' + p),
+    });
+  }
+}
+
 export function compileEntries(
   entries: ReadonlyArray<Entry>,
   declarations: Declarations,
@@ -1291,7 +1397,8 @@ export function compileEntries(
     skips.push(detail === undefined ? { id: e.id, reason } : { id: e.id, reason, detail });
   };
 
-  for (const e of [...entries].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const entry of [...entries].sort((a, b) => a.id.localeCompare(b.id))) {
+    const e = expandIndexedVariables(entry);
     const override = overrides.overrides?.[e.id];
 
     // 0. Curated exclusion
@@ -1335,6 +1442,22 @@ export function compileEntries(
       continue;
     }
     const guards = compiled.guards;
+    if (e !== entry) guardIndexedParameters(e, guards);
+    // A set membership can constrain an abstract character, but not a
+    // wildcard in operator position, such as chi(-1).
+    if (
+      guards.some(
+        (g) =>
+          g.k === 'member' &&
+          Array.isArray(g.set) &&
+          (g.set[0] === 'DirichletGroup' ||
+            g.set[0] === 'PrimitiveDirichletCharacters') &&
+          variableTypes(e)[g.wc.slice(1)] === 'function'
+      )
+    ) {
+      skip(e, 'guard-uncompilable', 'character applied as a function');
+      continue;
+    }
 
     // 5. Wildcardize + orient
     const lhsW = wildcardize(lhs, e.variables);

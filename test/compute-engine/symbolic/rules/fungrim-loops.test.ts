@@ -220,8 +220,8 @@ describe('artifact inverse-pair invariant', () => {
 
   it('boxes and keys every artifact rule', () => {
     expect(reverseKeyOf.size).toBe(FUNGRIM_CORE.rules.length);
-    // 1477 primary rules plus the ten solve templates.
-    expect(FUNGRIM_CORE.rules.length).toBe(1487);
+    // 1490 primary rules plus the ten solve templates.
+    expect(FUNGRIM_CORE.rules.length).toBe(1500);
     expect(FUNGRIM_CORE.rules.filter((r) => r.target === 'solve').length).toBe(
       10
     );
@@ -516,7 +516,7 @@ describe('whole-set soak', () => {
     // the match side to `1` on its own. See the rule-count test above.
     // Five of the eight DirichletL/DirichletCharacter rules were identities.
     // Recursive Or and Not guards add 51 simplification identities.
-    expect(identityRules.length).toBe(1135);
+    expect(identityRules.length).toBe(1148);
 
     const overBudget: [string, number][] = [];
     const unstable: string[] = [];

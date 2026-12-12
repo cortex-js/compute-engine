@@ -7,7 +7,7 @@
 //   npx tsx scripts/rubi/benchmark.ts \
 //       [--suite <path>]                 # default: $RUBI_TESTS or ~/dev/rubi/MathematicaSyntaxTestSuite-master
 //       [--chapter "1 Algebraic functions/1.1 Binomial products"]
-//       [--shipped | --rubi <section-dir>]
+//       [--shipped | --compare-postprocess | --rubi <section-dir>]
 //       [--limit <n>] [--sample <n>] [--seed <n>] [--report <path>]
 //
 // Per-problem outcomes:
@@ -26,16 +26,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 import { ComputeEngine } from '../../src/compute-engine.js';
-import type { BoxedExpression } from '../../src/compute-engine/global-types.js';
+import type { Expression } from '../../src/compute-engine/global-types.js';
+import type { Expr as BoxedExpression } from '../../src/compute-engine/rubi/types.js';
 import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards.js';
 
 import { loadTests, Problem } from './load-tests.js';
 import type { Json } from './wl-parser.js';
-import { readCorpusDocs, compileRuleDocs, errorFunctionRules } from './compile.js';
+import { readCorpusDocs, compileRuleDocs, specialFunctionRules } from './compile.js';
 import { RubiDriver } from '../../src/compute-engine/rubi/driver.js';
 import { loadIntegrationRules } from '../../src/integration-rules.js';
+import { simplifyAntiderivative } from '../../src/identities.js';
 
 // pass tolerance for central-difference verification (h=1e-4: truncation
 // ~1e-8 relative, roundoff ~1e-12)
@@ -88,6 +91,11 @@ type Outcome =
   | 'error';
 
 type ProblemResult = {
+  comparison?: {
+    enabled: ProblemResult;
+    calls: Rewrite[];
+    changed?: boolean;
+  };
   file: string;
   index: number;
   source: string;
@@ -104,6 +112,86 @@ type ProblemResult = {
   steps?: number;
   intMs?: number;
 };
+
+type Rewrite = {
+  ms: number;
+  nodes: number;
+  heads: string[];
+  error?: string;
+  before?: string;
+  after?: string;
+  afterNodes?: number;
+};
+
+// Retain the expressions only until the end of the pair. Keep traversal
+// and serialization out of the measured integration interval.
+function comparisonHarness() {
+  const off = new ComputeEngine();
+  const on = new ComputeEngine();
+  const samples: {
+    input: Expression;
+    output?: Expression;
+    error?: string;
+    ms: number;
+  }[] = [];
+  loadIntegrationRules(off);
+  loadIntegrationRules(on, {
+    postprocess(input) {
+      const start = performance.now();
+      try {
+        const output = simplifyAntiderivative(input);
+        samples.push({ input, output, ms: performance.now() - start });
+        return output;
+      } catch (error) {
+        samples.push({ input, ms: performance.now() - start, error: String(error) });
+        throw error;
+      }
+    },
+  });
+  // Check both paths before sampling. Use a separate variable so the
+  // warmup cannot infer a type for a corpus variable.
+  for (let i = 0; i < 3; i++) {
+    for (const ce of [off, on]) {
+      const integral = ce.expr(['Integrate', ['Gamma', ['Rational', 1, 2]], 'warm']);
+      const value = integral.evaluate();
+      const factor = ce === on ? ce.expr(['Sqrt', 'Pi']) : ce.expr(['Gamma', ['Rational', 1, 2]]);
+      if (!value.isSame(ce.function('Multiply', [ce.symbol('warm'), factor])))
+        throw Error('Gamma(1/2) postprocessing control failed');
+    }
+  }
+  const coldMs = samples[0].ms;
+  function pair(p: Problem, seed: number, i: number): ProblemResult {
+    samples.length = 0;
+    const outputs: Expression[] = [];
+    function run(ce: ComputeEngine) {
+      return runProblem(p, seed, { ce }, (result) => outputs.push(result));
+    }
+    const [first, second] = i % 2 ? [run(on), run(off)] : [run(off), run(on)];
+    const [baseline, enabled] = i % 2 ? [second, first] : [first, second];
+    const calls = samples.map(({ input, output, ms, error }) => {
+      const heads = new Set<string>();
+      function visit(e: BoxedExpression): number {
+        if (!e.ops) return 1;
+        heads.add(e.operator);
+        return 1 + e.ops.reduce((sum, op) => sum + visit(op), 0);
+      }
+      return {
+        ms, error, nodes: visit(input), heads: [...heads],
+        ...(output && !output.isSame(input) ? {
+          before: input.toString(), after: output.toString(), afterNodes: leafCount(output),
+        } : {}),
+      };
+    });
+    baseline.comparison = {
+      enabled, calls,
+      changed: outputs.length === 2
+        ? JSON.stringify(outputs[0].json) !== JSON.stringify(outputs[1].json)
+        : undefined,
+    };
+    return baseline;
+  }
+  return { pair, coldMs, precision: on.precision };
+}
 
 function histogram(values: (string | undefined)[]): Record<string, number> {
   const counts: Record<string, number> = Object.create(null);
@@ -237,7 +325,8 @@ function dF(
 function runProblem(
   p: Problem,
   seed: number,
-  rubi?: { ce: ComputeEngine; driver?: RubiDriver }
+  rubi?: { ce: ComputeEngine; driver?: RubiDriver },
+  capture?: (result: Expression) => void
 ): ProblemResult {
   const start = Date.now();
   let steps: number | undefined;
@@ -251,7 +340,7 @@ function runProblem(
     source: p.source,
     outcome,
     ms: Date.now() - start,
-    ...(steps !== undefined ? { steps, intMs } : {}),
+    ...(steps !== undefined || capture ? { steps, intMs } : {}),
     ...extra,
   });
 
@@ -272,8 +361,12 @@ function runProblem(
         ce.function('Integrate', [f, ce.symbol(p.variable)]);
       intMs = Date.now() - tInt;
       steps = rubi.driver.stats.steps;
-    } else
+    } else {
+      const start = performance.now();
       result = ce.expr(['Integrate', p.integrand as any, p.variable]).evaluate();
+      intMs = performance.now() - start;
+      capture?.(result);
+    }
 
     if (containsOperator(result, 'Integrate')) {
       const stats = rubi?.driver?.stats;
@@ -525,10 +618,14 @@ function main(): void {
   let reportPath = 'scripts/rubi/baseline-report.json';
   let rubiRules: string | null = null;
   let shipped = false;
+  let compare = false;
   let only = '';
   let keysFile = '';
   for (let i = 2; i < argv.length; i++) {
     switch (argv[i]) {
+      case '--compare-postprocess':
+        compare = true;
+        break;
       case '--shipped':
         shipped = true;
         break;
@@ -567,8 +664,8 @@ function main(): void {
     }
   }
 
-  if (shipped && rubiRules !== null)
-    throw Error('Choose either --shipped or --rubi <section-dir>');
+  if (Number(compare) + Number(shipped) + Number(rubiRules !== null) > 1)
+    throw Error('Choose one of --shipped, --compare-postprocess or --rubi');
   const { problems, errors } = loadTests(suite, chapter);
   console.log(
     `loaded ${problems.length} problems from "${chapter}" (${errors.length} parse errors)`
@@ -638,7 +735,7 @@ function main(): void {
     // (logarithms) is in the foundation because Chapter-2 §2.2 reduces
     // ∫(c+dx)^m·F^{gx}/(a+b·F^{gx}) into a Chapter-3 log/PolyLog integral, and
     // §8.8 (polylogarithm) terminates that telescope (∫x^m·PolyLog[n,·] →
-    // PolyLog[n+1]). Only the five selected §8.1 rules and §8.8 ship from
+    // PolyLog[n+1]). Selected §8.1–8.6 rules and §8.8 ship from
     // Chapter 8. The Chapter-4 §4.1 Sine / §4.3 Tangent / §4.5 Secant
     // sections are bundled (RUBI.md §5 Phases R4/R10/R12): the inverse-trig
     // `Subst` reductions (5.1.2#1 etc.) bottom out in `∫(a+b·x)^n·Cot[x]`-type
@@ -687,7 +784,7 @@ function main(): void {
       ...(foundationDirs.length > 0 &&
         path.basename(rubiRules) !== '8 Special functions' &&
         fs.existsSync(path.join(corpusRoot, '8 Special functions/8.1 Error functions.json'))
-        ? [errorFunctionRules(corpusRoot)]
+        ? specialFunctionRules(corpusRoot)
         : []),
       ...readCorpusDocs(rubiRules),
     ];
@@ -724,13 +821,14 @@ function main(): void {
   };
 
   const partialPath = reportPath + '.partial';
+  const comparison = compare ? comparisonHarness() : undefined;
   for (let i = 0; i < slice.length; i++) {
     const p = slice[i];
     const key = `${p.file}#${p.index}`;
     if (skip.has(key)) continue;
     // incremental progress marker — identifies the hanging problem if any
     fs.writeFileSync(partialPath, JSON.stringify({ at: key, i, results }));
-    const r = runProblem(p, seed, rubi);
+    const r = comparison?.pair(p, seed, i) ?? runProblem(p, seed, rubi);
     results.push(r);
     counts[r.outcome]++;
     if ((i + 1) % 50 === 0)
@@ -741,7 +839,13 @@ function main(): void {
 
   const summary = {
     suite,
-    rules: shipped ? 'shipped' : rubiRules ?? 'native',
+    rules: shipped || compare ? 'shipped' : rubiRules ?? 'native',
+    ...(comparison ? {
+      node: process.version, precision: comparison.precision,
+      coldMs: comparison.coldMs, parsed: problems.length, parseErrors: errors.length,
+      enabled: histogram(results.map((r) => r.comparison?.enabled.outcome)),
+      changed: results.filter((r) => r.comparison?.changed).length,
+    } : {}),
     chapter,
     seed,
     total: slice.length,

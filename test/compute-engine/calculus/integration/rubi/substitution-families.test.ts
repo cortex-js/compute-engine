@@ -494,6 +494,15 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
       check(ce.parse('\\ln(a\\csc(x)^2)'));
     }, 120_000);
 
+    test('3.5 #191, squared sine and cosine preserve the principal logarithm', () => {
+      check(ce.parse('\\sin(x)^2\\ln(\\sin(x))'));
+      check(ce.parse('\\sin(a+b x)^2\\ln(\\sin(a+b x))'));
+      check(ce.parse('\\cos(1-2x)^2\\ln(\\cos(1-2x))'));
+    }, 120_000);
+
+    test('the logarithm and square must have the same angle', () =>
+      expectInert(ce, '\\sin(2x)^2\\ln(\\sin(x))'));
+
     test('6.1.1 #245, repeated poles of Csch²', () =>
       check(ce.parse('\\frac{(t+f x)\\csch(c+d x)^2}{a+b\\sinh(c+d x)}')),
       120_000);

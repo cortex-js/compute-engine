@@ -30,6 +30,9 @@ import {
   getActiveCaches,
   polyCoeffsX,
   polyLogProduct,
+  affineErrorSquare,
+  exponentialIntegralProduct,
+  logSineSquare,
   rationalFnQ,
   zeroQ,
   hasActiveTrig,
@@ -1004,6 +1007,32 @@ export class RubiDriver {
           return null;
         }
         return c.mul(F);
+      }
+      const special = exponentialIntegralProduct(integrand, variable);
+      if (special !== null) {
+        this.record(entryNode, () => special, 'integrate.by-parts');
+        return special;
+      }
+      // The general logarithm rule leaves a mixed-angle product containing
+      // sin(2w) cot(w). Reduce this family before that rule splits it.
+      if (this.trigActive && ce.angularUnit === 'rad') {
+        const mark = this.mark();
+        const result = logSineSquare(integrand, variable, recurse);
+        this.truncate(mark);
+        if (result !== null) {
+          this.record(entryNode, () => result, 'integrate.by-parts');
+          return result;
+        }
+      }
+    }
+
+    if (integrand.operator === 'Power') {
+      const mark = this.mark();
+      const result = affineErrorSquare(integrand, variable, recurse);
+      this.truncate(mark);
+      if (result !== null) {
+        this.record(entryNode, () => result, 'integrate.by-parts');
+        return result;
       }
     }
 

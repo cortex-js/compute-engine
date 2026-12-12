@@ -82,6 +82,7 @@ import {
   hypergeometric1F1,
   bigHypergeometric2F1,
   bigHypergeometricPFQ,
+  bigHypergeometricPFQComplex,
   bigHypergeometric1F1,
   appellF1,
   agm,
@@ -1036,7 +1037,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
     HypergeometricPFQ: {
       description: [
         'Generalized hypergeometric function with two parameter lists.',
-        'Numeric evaluation sums the real series for positive lower parameters.',
+        'The series accepts a real or complex argument, real upper parameters',
+        'and positive real lower parameters.',
         'With one more upper than lower parameter, a nonterminating series',
         'requires |z| < 1. Slower series can stay symbolic.',
       ],
@@ -1051,19 +1053,38 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       complexity: 8800,
       evaluate: guardDigitsN(([a, b, z], { engine, numericApproximation }) => {
         if (!isFunction(a, 'List') || !isFunction(b, 'List')) return undefined;
-        const params = [...a.ops, ...b.ops, z];
+        if (!isNumber(z) || !z.isFinite) return undefined;
+        const params = [...a.ops, ...b.ops];
         if (!params.every((x) => isNumber(x) && !x.isComplex && x.isFinite))
           return undefined;
         if (!b.ops.every((x) => x.isPositive)) return undefined;
-        if (isNumber(z) && z.isSame(0))
-          return floatIfFloatOperand(params, engine.One);
-        if (!numericApproximation && params.every(isExactNumber))
+        if (z.isSame(0)) return floatIfFloatOperand([...params, z], engine.One);
+        if (
+          !numericApproximation &&
+          isExactNumber(z) &&
+          params.every(isExactNumber)
+        )
           return undefined;
         const real = (x: Expression) => bigRealOperand(engine, x);
+        const upper = a.ops.map(real);
+        const lower = b.ops.map(real);
+        if (z.isComplex) {
+          if (!Number.isFinite(z.re) || !Number.isFinite(z.im)) return undefined;
+          const value = bigHypergeometricPFQComplex(
+            engine,
+            upper,
+            lower,
+            bigComplexAt(engine, z.numericValue!),
+            engine.precision
+          );
+          return value === undefined
+            ? undefined
+            : engine.number(engine._inexactNumericValue(value));
+        }
         const value = bigHypergeometricPFQ(
           engine,
-          a.ops.map(real),
-          b.ops.map(real),
+          upper,
+          lower,
           real(z),
           engine.precision
         );

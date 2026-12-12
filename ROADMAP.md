@@ -496,8 +496,8 @@ scores, no wrong results.
 The shipped bundle (`src/compute-engine/rubi/rubi-rules-data.json`, through
 `@cortex-js/compute-engine/integration-rules`) holds Chapters 1 (Algebraic), 2
 (Exponentials), 3 (Logarithms), 5 (Inverse trig), 6 (Hyperbolics), 7 (Inverse
-hyperbolic), 4.1 Sine, 4.3 Tangent, 4.5 Secant, five §8.1 error function rules and §8.8 Polylogarithm: 6,579
-rules, 6.98 MB. CI checks that the bundle is up to date. The history of each
+hyperbolic), 4.1 Sine, 4.3 Tangent, 4.5 Secant, selected §8.1–8.6 rules and
+§8.8 Polylogarithm (6,631 rules). CI checks that the bundle is up to date. The history of each
 rung (R1 to R32: mechanism, score changes, dead ends) is in `docs/rubi/RUBI.md`
 §5 and in Git history; it is not repeated here.
 
@@ -607,9 +607,6 @@ Open items, in priority order:
   - **CE-170.1** Remaining by-parts residuals include `∫artanh(√)/x`
     and `ArcSinh·Log`. The adjacent-order PolyLog product and the
     order-zero reduction cover 3.1.5 #207, #209 and #219.
-  - **CE-170.2** 3.5 #191 still needs the mixed product
-    `Log[Sin[x]]·Sin[x]²`. Native differentiation now sees active trig
-    operators and the exponential substitution accepts simple poles.
   - **CE-170.3** 4 problems `∫Log[·]/rational` → `PolyLog[2]`; 3 problems
     `(a+b·Log[c(d+ex)ⁿ])^p × rational` with half-integer residuals; 4 problems
     with a fractional or negative power in the log argument →
@@ -630,9 +627,9 @@ Open items, in priority order:
   stay unsolved, not wrong). The complex-argument
   `ExpIntegralEi`/`SinIntegral`/`CosIntegral`, negative-order incomplete Γ and
   `Shi`/`Chi` kernels exist (branch details: `docs/rubi/RUBI.md` §5 R18/R21).
-- **CE-170.8** The real series for `HypergeometricPFQ` now covers
-  positive lower parameters inside the convergence disk. Continuation of
-  ₃F₂ outside it and complex arguments remain open.
+- **CE-170.8** Continuation of ₃F₂ outside the convergence disk remains open.
+  `HypergeometricPFQ` supports real and complex arguments inside the disk,
+  with real upper and positive real lower parameters.
 - Chapter 6 residuals (mostly shared capability):
   - **CE-170.9** Function-of-exp rows with a residual of degree 4 or more
     (`Sinh⁶/(a+b·Cosh²)`, `Csch⁴/(I+Sinh)²`, `Sinh⁴/(a+b·Sech²)²`,

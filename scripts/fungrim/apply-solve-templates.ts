@@ -40,12 +40,12 @@
 // solve change focused; the simplify rules remain whatever compile-rules.ts
 // last emitted. See FUNGRIM-PLAN-5-LOADER.md §2.6.
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import { ComputeEngine } from '../../src/compute-engine';
+import { ComputeEngine } from '../../src/compute-engine.js';
 
-import type { CompiledFungrimRule, MathJSON } from './compile-rules';
+import type { CompiledFungrimRule, MathJSON } from './compile-rules.js';
 
 type Artifact = {
   manifest: {
@@ -640,14 +640,13 @@ if (
   /apply-solve-templates\.(ts|js|mjs|cjs)$/.test(process.argv[1])
 ) {
   main();
-  // Refresh the derived user-facing reference (doc/98-reference-fungrim-
-  // identities.md) so it never goes stale relative to the artifact this step
+  // Refresh the generated Fungrim reference alongside the artifact this step
   // just finalized. Skipped on --check (CI gate; no write). Loaded via a
   // dynamic import inside this script-only guard so gen-reference-doc's
   // `import.meta` never reaches the CJS/jest path (this module is imported by
   // tests, which must stay free of import.meta).
   if (!process.argv.includes('--check')) {
-    void import('./gen-reference-doc')
+    void import('./gen-reference-doc.js')
       .then((m) => m.generateReferenceDoc())
       .catch((err) =>
         // Best-effort: the artifact is already written; a doc-refresh failure

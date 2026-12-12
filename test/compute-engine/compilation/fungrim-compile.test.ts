@@ -841,7 +841,18 @@ describe('fungrim-core-data.json artifact', () => {
     expect(primary + skipped).toBe(artifact.manifest.slice.entries);
   });
 
-  it('only unsupported domains still block guard compilation', () => {
+  it('binds each indexed coefficient and guards the differentiation variable', () => {
+    for (const id of ['0ed026', '30b67b']) {
+      const rule = artifact.rules.find((r) => r.id === 'fungrim:' + id);
+      expect(rule?.guards).toContainEqual({
+        k: 'independent',
+        variable: '_x',
+        parameters: ['_c_1', '_c_2', '_n'],
+      });
+    }
+  });
+
+  it('records unresolved domains and characters used as functions', () => {
     const report = JSON.parse(
       readFileSync(
         resolve(__dirname, '../../../scripts/fungrim/rule-compile-report.json'),
@@ -850,11 +861,13 @@ describe('fungrim-core-data.json artifact', () => {
     ) as { skips: { id: string; reason: string; detail?: string }[] };
     const skipped = report.skips.filter((r) => r.reason === 'guard-uncompilable');
     expect(artifact.manifest.ledger['guard-uncompilable']).toBe(skipped.length);
-    expect(skipped.map((r) => r.id)).toEqual([
-      '0851cf', '1c3957', '288207', '458198', '50adea', '5636db', '6c3fff',
-      '7c86d5', '97fe89', 'b788a1', 'b78a50', 'bdf58d', 'f5c3c5', 'f7a866',
+    expect(skipped.filter((r) => r.detail?.startsWith('unsupported domain '))
+      .map((r) => r.id)).toEqual([
+      '0851cf', '50adea', '5636db', '7c86d5', '97fe89', 'bdf58d', 'f5c3c5',
     ]);
-    for (const r of skipped) expect(r.detail).toMatch(/^unsupported domain /);
+    expect(skipped.filter((r) => r.detail === 'character applied as a function')
+      .map((r) => r.id)).toEqual(['1c3957', '288207', '458198', 'b788a1']);
+    expect(skipped).toHaveLength(11);
   });
 
   it('ledgers skips only under the enumerated reasons', () => {

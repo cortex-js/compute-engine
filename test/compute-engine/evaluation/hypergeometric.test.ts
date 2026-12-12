@@ -459,6 +459,17 @@ describe('hypergeometric precision and real argument transformations', () => {
 });
 
 describe('Generalized hypergeometric series', () => {
+  test('complex ₃F₃ preserves exact arguments and evaluates both parts at requested precision', () => {
+    const engine = new ComputeEngine({ precision: 36 });
+    const f = engine.expr([
+      'HypergeometricPFQ', ['List', 1, 1, 1], ['List', 2, 2, 2], 'ImaginaryUnit',
+    ]);
+    expect(f.evaluate().isSame(f)).toBe(true);
+    const value = f.N();
+    expect(value.bignumRe?.toString()).toBe('0.981810799391358088712795914159007303');
+    expect(value.bignumIm?.toString()).toBe('0.122434028796737838763955505519835242');
+  });
+
   test('the dilogarithm series stays exact until approximated', () => {
     const f = ce.expr(['HypergeometricPFQ', ['List', 1, 1, 1], ['List', 2, 2], ['Rational', 1, 2]]);
     expect(f.evaluate().isSame(f)).toBe(true);
@@ -481,6 +492,9 @@ describe('Generalized hypergeometric series', () => {
   });
 
   test('unsupported series stay symbolic, invalid parameter shapes are rejected', () => {
+    for (const [a, b] of [['ImaginaryUnit', 1], [1, 'ImaginaryUnit']])
+      expect(ce.expr(['HypergeometricPFQ', ['List', a], ['List', b], 'ImaginaryUnit'])
+        .N().operator).toBe('HypergeometricPFQ');
     for (const arg of [1, 2, ['Complex', 0, 1], 'x'])
       expect(ce.expr(['HypergeometricPFQ', ['List', 1, 1], ['List', 2], arg]).N().operator).toBe('HypergeometricPFQ');
     expect(ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 0], 0.5]).N().operator).toBe('HypergeometricPFQ');

@@ -1,6 +1,14 @@
 {
  "$comment": "Hand-maintained curation overrides for the Fungrim Phase-1 rule compiler (FUNGRIM-PLAN-5-LOADER.md \u00a72.3/\u00a72.6). Merged last by scripts/fungrim/compile-rules.ts. `overrides` entries ({ direction?, purpose?, target?, exclude?, note? }, keyed by corpus entry id) adjust or exclude compiled artifact rules. `transformAllowlist` promotes hand-vetted growth-neutral canonicalizations from 'expand' to 'transform' (the machine policy never emits 'transform'). `inject` is a list of hand-curated corpus-Entry-shaped synthetic entries appended to the slice and compiled through the FULL pipeline (guards, orientation, self-test) \u2014 for sound identities missing from the upstream corpus. `solveSeeds` is the \u00a72.6 hand-curated solve-template seed set: it is NOT compiled into the M1 artifact and does not affect default loading \u2014 the M2 runtime loader compiles these entries into UNIVARIATE_ROOTS-style templates behind loadIdentities(ce, { solve: true }) (off by default). PHASE 2 ACTIVATED: the separate post-step scripts/fungrim/apply-solve-templates.ts derives a UNIVARIATE_ROOTS-style root template from each seed's emitted inverse-composition simplify rule and appends it as a target:'solve' rule (id fungrim:<id>:solve); run it AFTER any compile-rules.ts run. recompileDivergence is the allowlist for scripts/fungrim/recompile-drift.ts (the no-silent-drops gate).",
  "overrides": {
+  "1d730a": {
+   "direction": "lhs-rhs",
+   "note": "Combine two arguments on the principal branch. In the reverse pattern the products fold before the four coordinates can be recovered."
+  },
+  "a020e9": {
+   "direction": "lhs-rhs",
+   "note": "Combine two arguments on the principal branch, as in 1d730a."
+  },
   "304559": {
    "exclude": true,
    "note": "Phase 3 triage: nondeterministic self-test (random-probe isEqual over Coulomb shell expressions) \u2014 see 01af55."

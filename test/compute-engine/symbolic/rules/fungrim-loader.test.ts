@@ -55,6 +55,84 @@ describe('importing the loader module', () => {
   });
 });
 
+describe('identities with indexed parameters', () => {
+  it('combines arguments only within the principal range (−π, π]', () => {
+    const ce = new ComputeEngine();
+    loadIdentities(ce, { topics: ['atan'] });
+    const rules = ce.rules(
+      ce.simplificationRules.filter(
+        (r) =>
+          typeof r === 'object' &&
+          r !== null &&
+          'id' in r &&
+          (r.id === 'fungrim:a020e9' || r.id === 'fungrim:1d730a')
+      )
+    );
+    const combine = (
+      op: 'Add' | 'Subtract',
+      y: number,
+      x: number,
+      v: number,
+      u: number | ReturnType<typeof ce.number>
+    ) => ce.expr([op, ['Arctan2', y, x], ['Arctan2', v, u]]).replace(rules);
+    expect(combine('Add', 3, 2, 7, 5)?.json).toEqual(['Arctan2', 29, -11]);
+    expect(combine('Subtract', 3, 2, 7, 5)?.json).toEqual(['Arctan2', 1, 31]);
+    expect(combine('Add', 1, 0, 1, 0)?.json).toEqual(['Arctan2', 0, -1]);
+    expect(combine('Add', -1, 0, -1, 0)).toBeNull();
+    expect(combine('Add', 0, -1, 0, -1)).toBeNull();
+    expect(combine('Add', 1, -1, 1, -1)).toBeNull();
+    expect(combine('Subtract', 0, 1, 0, -1)).toBeNull();
+    expect(combine('Subtract', 1, -1, -1, -1)).toBeNull();
+    expect(combine('Add', 0, 0, 1, 1)).toBeNull();
+    // Inexact coordinates decline. Exact sums can round to π on either
+    // side of the cut, so both signs must be decided algebraically.
+    expect(combine('Add', 1, 0, 1, -1e-100)).toBeNull();
+    const tiny = ce.number([1n, 10n ** 100n]);
+    expect(combine('Add', 1, 0, 1, tiny.neg())).toBeNull();
+    expect(combine('Add', 1, 0, 1, tiny)?.isSame(
+      ce.expr(['Arctan2', tiny, -1])
+    )).toBe(true);
+    ce.angularUnit = 'deg';
+    expect(combine('Add', 3, 2, 7, 5)).toBeNull();
+  });
+
+  it('keeps the coefficients of a differential equation constant', () => {
+    const ce = new ComputeEngine();
+    loadIdentities(ce, { topics: ['sine'] });
+    for (const v of ['a', 'b', 't']) ce.declare(v, 'complex');
+    const rules = ce.rules(ce.simplificationRules);
+    const apply = (coefficient: string | ['Random']) => {
+      const f = ce.expr([
+        'Add',
+        ['Multiply', coefficient, ['Sin', 't']],
+        ['Multiply', 'b', ['Cos', 't']],
+      ]);
+      return ce.expr([
+        'Add',
+        ['Apply', ['Derivative', ['Function', f, 't'], 2], 't'],
+        f,
+      ]).replace(rules);
+    };
+    expect(apply('a')?.isSame(0)).toBe(true);
+    expect(apply('t')?.isSame(0)).not.toBe(true);
+    expect(apply(['Random'])?.isSame(0)).not.toBe(true);
+    ce.assign('a', ce.expr(['Add', 't', 1]));
+    expect(apply('a')?.isSame(0)).not.toBe(true);
+  });
+});
+
+it('requires a primitive character for the exact Gauss sum modulus', () => {
+  const ce = new ComputeEngine();
+  loadIdentities(ce, { topics: ['dirichlet'] });
+  ce.declare('chi', 'function');
+  const magnitude = (q: number) => ce.expr(['Abs', ['GaussSum', q, 'chi']]);
+  ce.assume(['Element', 'chi', ['DirichletGroup', 3]]);
+  expect(magnitude(3).simplify().isSame(magnitude(3))).toBe(true);
+  ce.assume(['Element', 'chi', ['PrimitiveDirichletCharacters', 3]]);
+  expect(magnitude(3).simplify().isSame(ce.expr(['Sqrt', 3]))).toBe(true);
+  expect(magnitude(4).simplify().isSame(magnitude(4))).toBe(true);
+});
+
 // ---------------------------------------------------------------------------
 // Full load: report shape, idempotence, shells, before/after examples
 // ---------------------------------------------------------------------------
@@ -80,7 +158,7 @@ describe('loadIdentities (full artifact)', () => {
       (r) => r.target === 'simplify'
     ).length;
     expect(report.loaded).toBe(simplifyCount);
-    expect(report.loaded).toBe(1477);
+    expect(report.loaded).toBe(1490);
     // The only default-load skips are the solve templates (solve-disabled).
     expect(report.skipped.every((s) => s.reason === 'solve-disabled')).toBe(
       true
@@ -100,14 +178,14 @@ describe('loadIdentities (full artifact)', () => {
 
   it('reports byTarget and byPurpose consistent with the artifact manifest', () => {
     expect(report.byTarget).toEqual({
-      simplify: 1477,
+      simplify: 1490,
       solve: 0,
       harmonization: 0,
     });
     expect(report.byPurpose).toEqual({
-      simplify: 1390,
+      simplify: 1400,
       transform: 8,
-      expand: 79,
+      expand: 82,
     });
     expect(
       report.byPurpose.simplify +

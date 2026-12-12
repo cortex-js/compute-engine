@@ -1,8 +1,8 @@
 # Rubi → Compute Engine: Feasibility Analysis
 
-**Date:** 2026-06-10 (feasibility); last status update 2026-07-11.
+**Date:** 2026-06-10 (feasibility). Last status update 2026-12-12.
 **Status:** shipped bundle = **Chapters 1, 2, 3, 5, 6, 7 + 4.1 Sine + 4.3 Tangent +
-4.5 Secant + §8.8 Polylogarithm** (6,574 rules, 6.98 MB). Chapter-1 exhaustive
+4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,631 rules). Chapter-1 exhaustive
 ≈90–91%; ch2 ≈72% / ch6 ≈60% effective (R30: **71/120** s120 seed5, +9 over the
 R29 baseline via the rational-in-hyperbolic cyclotomic-factored substitution;
 R8: **+3** via the poly×hyperbolic single-exponential PolyLog fallback —
@@ -2270,7 +2270,83 @@ The historical `--rubi` comparison calls the driver directly with the
 selected chapter last. For the public evaluator, use `--shipped` instead.
 It loads the bundled order and tries native integration after incomplete
 rule chains. With the public evaluator 3.1.5 #219 and 3.5 #190 close too.
-The mixed product in 3.5 #191 remains unevaluated.
+The mixed product in 3.5 #191 remained unevaluated in this run.
+
+### Paired Fungrim comparison, 2026-12-12
+
+The first 20 identities changed **zero final results in 560 pairs**.
+The two engines returned the same MathJSON and the same derivative
+verdict on every row. There were 334 numerical passes, 218 unresolved
+integrals, four region-dependent formal results, two unevaluable
+primitives, one inconclusive check and the known 5.4.1 #50 negative-axis
+discrepancy. The derivative check uses finite differences on seeded
+points. It cannot establish equality across branch cuts.
+
+The callback ran 391 times in 346 problems. An integral can split into
+several terms or finish in the native fallback. The 128-node budget
+excluded 140 calls. Of the 251 remaining, 214 contained a function
+targeted by the selected rules somewhere in the tree. Only 4.2.10 #167
+changed internally. Replacing sin(3π/2) by −1 removed four nodes from an
+84-node primitive, but ordinary evaluation already performed the reduction.
+
+The median first call took 5.06 ms across 14 processes, including lazy
+rule preparation. Across the 391 measured calls, the median was 57 µs
+and the 95th percentile was 231 µs. The total was 30.32 ms. The median of
+the paired differences in integral evaluation time was +0.24 ms. A single
+pair per input cannot resolve that small a difference reliably. Three
+problems took about 120 seconds per configuration. Keep this pass opt-in.
+
+To reproduce, use the engine at `3178045b3` with the paired benchmark
+script and its compile helper. Run once per group for Chapters 1–3, 5–8
+and the seven individual sections 4.1–4.7. For example,
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '4 Trig functions/4.2 Cosine' --sample 40 --seed 5 --report /tmp/4.2.json
+```
+
+Node 26.13.0, source via tsx, 21 digits, shared machine lock. Each group
+uses separate enabled and baseline engines, three Γ(½) integrals to warm
+each, then alternating execution order. Sampling gave each group equal
+weight from 70,713 parsed rows in total. The parser skipped 90 rows.
+These results describe the sample, not a corpus-wide success rate.
+
+### Changes after the comparison
+
+- For 4.2.10 #167 the optional pass now collects rational multiples of π
+  in special-function arguments. Three cosine integrals become two when
+  identical arguments combine. No shift is dropped by periodicity.
+- For 3.5 #191 integrate by parts with w = a + bx and J′(w) = ln(sin w).
+  The primitive is (2J(w) + w + sin(w)cos(w)(1 − 2ln(sin w)))/(4b).
+  Keeping the logarithm intact preserves the local branch.
+- The new Chapter 8 rules cover selected affine arguments, powers,
+  products and quotients of error, Fresnel, exponential, logarithmic,
+  trigonometric and hyperbolic integral functions and upper incomplete
+  gamma. The complex argument series for ₚFq makes the conjugate pairs in
+  the Si and Ci quotients numerically evaluable.
+
+The Chapter 8 sample of 40 above went from 3 to 13 numerically verified
+answers with the expanded bundle, before the last six reductions below.
+No previously verified answer was lost. On a separate selection of 73
+problems targeting these families, the shipped engine went from 21
+verified answers at `3178045b3` to 65, with no losses. The eight remaining
+references contain `CannotIntegrate` or `Unintegrable`. This selection
+measures coverage of these families only.
+
+The final six gains came from expanding Γ(n,z) for small positive integer n
+in the second moments of Erf, Erfc and Erfi, keeping Ei(bx) on its local
+branch in the primitive of Ei(bx)/x, and integrating the first two moments
+of li(a+bx) by parts.
+
+To repeat the targeted check, pass `--shipped --chapter '8 Special functions'
+--seed 5 --keys <file>` to `scripts/rubi/benchmark.ts`. Use one relative
+suite path and index per line, e.g. `8 Special functions/8.1 Error functions.m#3`.
+
+| Section | Problem indices (inclusive) |
+| --- | --- |
+| 8.1 | 3–4, 10–11, 106–107, 113–114, 209–210, 216–217 |
+| 8.2 | 6–9, 26–29, 115–118, 135–138 |
+| 8.3 | 139, 154–157, 196–199, 203–206 |
+| 8.4 and 8.5, each | 3–6, 19–22, 71–74, 87–90 |
 
 ## 6. Roadmap Coupling (what to prioritize and why)
 

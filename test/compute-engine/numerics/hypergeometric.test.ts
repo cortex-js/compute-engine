@@ -2,7 +2,12 @@ import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { hypergeometric2F1Complex } from '../../../src/compute-engine/numerics/numeric-complex';
-import { bigHypergeometric2F1, bigHypergeometricPFQ, hypergeometric2F1 } from '../../../src/compute-engine/numerics/special-functions';
+import {
+  bigHypergeometric2F1,
+  bigHypergeometricPFQ,
+  bigHypergeometricPFQComplex,
+  hypergeometric2F1,
+} from '../../../src/compute-engine/numerics/special-functions';
 
 describe('GAUSS HYPERGEOMETRIC ₂F₁: CANCELLATION AND SLOW CONVERGENCE', () => {
   // Reference values from mpmath 1.4 hyp2f1 (mp.dps = 30 or 70).
@@ -278,4 +283,45 @@ test('₃F₂ in the inverse sine antiderivative and the alternating dilogarithm
   expect(value([1, 1, 1], [2], 0.1)).toBeUndefined();
   expect(value([1], [0], 0.1)).toBeUndefined();
   expect(value([1], [2], Infinity)).toBeUndefined();
+});
+
+describe('generalized hypergeometric series at complex arguments', () => {
+  const numbers = (xs: number[]) => xs.map((x) => new BigDecimal(x));
+  function series(a: number[], b: number[], re: number, im: number) {
+    const z = { re: new BigDecimal(re), im: new BigDecimal(im) };
+    const value = bigHypergeometricPFQComplex({}, numbers(a), numbers(b), z, 36);
+    return value && [value.re.toString(), value.im.toString()];
+  }
+
+  // mpmath 1.4.1, mp.dps = 75, rounded to 36 significant digits.
+  test('imaginary ₃F₃ arguments used in Si and Ci antiderivatives', () => {
+    expect(series([1, 1, 1], [2, 2, 2], 0, 1)).toEqual([
+      '0.981810799391358088712795914159007303',
+      '0.122434028796737838763955505519835242',
+    ]);
+    expect(series([1, 1, 1], [2, 2, 2], 0, -2.5)).toEqual([
+      '0.896341502310270777890148197906023635',
+      '-0.275351146882294768613220599448100169',
+    ]);
+  });
+
+  test('both components contribute to the term rotation and disk bound', () => {
+    expect(series([1, 1, 1], [2, 2], 0.5, 0.25)).toEqual([
+      '1.14469816733434263546243007125183766',
+      '0.105926314812366763899415241139948815',
+    ]);
+    expect(series([1, 1], [2], 0.8, 0.5)).toEqual([
+      '1.22505024409203685708421487440155718',
+      '0.722206034545641630482032922035674683',
+    ]);
+    expect(series([1, 1], [2], 0.8, 0.6)).toBeUndefined();
+    expect(series([1, 1], [2], 0.8, 0.8)).toBeUndefined();
+  });
+
+  test('termination outside the disk, cancellation and non-finite inputs', () => {
+    expect(series([-2], [], 3, 2)).toEqual(['0', '8']);
+    expect(series([], [], 0, 100)).toBeUndefined();
+    expect(series([], [], 1, Infinity)).toBeUndefined();
+    expect(series([1], [-1], 0, 1)).toBeUndefined();
+  });
 });

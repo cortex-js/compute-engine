@@ -1,40 +1,40 @@
 {
   "generator": "scripts/fungrim/compile-rules.ts",
   "sliceEntries": 1648,
-  "emitted": 1477,
+  "emitted": 1490,
   "ledger": {
-    "box-error": 10,
+    "box-error": 12,
     "compat-signature": 3,
     "curated-exclude": 4,
     "duplicate-undirected": 15,
-    "guard-uncompilable": 14,
+    "guard-uncompilable": 11,
     "lhs-not-value-form": 85,
-    "no-fire": 24,
+    "no-fire": 12,
     "not-equation": 8,
     "unorientable": 7,
     "wildcard-loss": 1
   },
   "byPurpose": {
-    "expand": 79,
-    "simplify": 1390,
+    "expand": 82,
+    "simplify": 1400,
     "transform": 8
   },
   "byClass": {
-    "identity": 1135,
+    "identity": 1148,
     "specific-value": 342
   },
   "byTarget": {
-    "simplify": 1477
+    "simplify": 1490
   },
   "sampleKinds": {
-    "numeric": 94,
-    "symbolic": 1383
+    "numeric": 96,
+    "symbolic": 1394
   },
   "headBuckets": {
-    "Multiply": 309,
-    "Add": 254,
+    "Multiply": 310,
+    "Add": 264,
     "Divide": 101,
-    "Apply": 67,
+    "Apply": 68,
     "JacobiTheta": 52,
     "Which": 48,
     "CarlsonRJ": 35,
@@ -63,13 +63,13 @@
     "ModularLambda": 11,
     "Map": 10,
     "Conjugate": 9,
+    "Abs": 8,
     "Argument": 8,
     "CarlsonHypergeometricR": 8,
     "ChebyshevU": 8,
     "EllipticPi": 8,
     "Imaginary": 8,
     "Sinc": 8,
-    "Abs": 7,
     "EisensteinG": 7,
     "Gamma": 7,
     "Hypergeometric2F1": 7,
@@ -130,7 +130,7 @@
     "WeierstrassSigma": 1,
     "WeierstrassZeta": 1
   },
-  "declaredShells": 84,
+  "declaredShells": 85,
   "injected": [
     "zeta-trivial-zeros"
   ],
@@ -179,11 +179,6 @@
       "detail": "canonical match collapses to 0"
     },
     {
-      "id": "07a654",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "07e35f",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -204,11 +199,6 @@
       "detail": "symbol"
     },
     {
-      "id": "0ed026",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "10cdf4",
       "reason": "compat-signature",
       "detail": "no-fire: no seed satisfying the guards"
@@ -221,17 +211,12 @@
     {
       "id": "1c3957",
       "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"DirichletGroup\""
+      "detail": "character applied as a function"
     },
     {
       "id": "1d65c2",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
-    },
-    {
-      "id": "1d730a",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
     },
     {
       "id": "2371b9",
@@ -261,7 +246,7 @@
     {
       "id": "288207",
       "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"PrimitiveDirichletCharacters\""
+      "detail": "character applied as a function"
     },
     {
       "id": "2a0316",
@@ -307,11 +292,6 @@
       "id": "304559",
       "reason": "curated-exclude",
       "detail": "Phase 3 triage: nondeterministic self-test (random-probe isEqual over Coulomb shell expressions) — see 01af55."
-    },
-    {
-      "id": "30b67b",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
     },
     {
       "id": "310f36",
@@ -365,7 +345,7 @@
     {
       "id": "458198",
       "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"DirichletGroup\""
+      "detail": "character applied as a function"
     },
     {
       "id": "47d430",
@@ -433,11 +413,6 @@
       "detail": "same equality as 499cfc"
     },
     {
-      "id": "61d8f3",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "634687",
       "reason": "no-fire",
       "detail": "rule did not fire"
@@ -469,8 +444,8 @@
     },
     {
       "id": "6c3fff",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"DirichletGroup\""
+      "reason": "box-error",
+      "detail": "invalid lhs: DirichletL(1, chi, Error(\"missing\"))"
     },
     {
       "id": "6d2709",
@@ -613,11 +588,6 @@
       "detail": "unsupported domain \"DirichletGroup\""
     },
     {
-      "id": "984d9c",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "98a765",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -641,11 +611,6 @@
       "id": "9ee737",
       "reason": "no-fire",
       "detail": "rule did not fire"
-    },
-    {
-      "id": "a020e9",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
     },
     {
       "id": "a07d28",
@@ -688,16 +653,6 @@
       "detail": "invalid lhs: DirichletL(s, DirichletCharacter(1, 1, Error(\"missing\")), Error(\"missing\"))"
     },
     {
-      "id": "aa15f0",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
-      "id": "ad8df6",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "b1357b",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -705,12 +660,7 @@
     {
       "id": "b788a1",
       "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"PrimitiveDirichletCharacters\""
-    },
-    {
-      "id": "b78a50",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"PrimitiveDirichletCharacters\""
+      "detail": "character applied as a function"
     },
     {
       "id": "b89166",
@@ -908,16 +858,6 @@
       "detail": "symbol"
     },
     {
-      "id": "eca10b",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
-      "id": "f1691f",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
-    },
-    {
       "id": "f178f2",
       "reason": "lhs-not-value-form",
       "detail": "Apply"
@@ -954,8 +894,8 @@
     },
     {
       "id": "f7a866",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported domain \"DirichletGroup\""
+      "reason": "box-error",
+      "detail": "invalid rhs: Which(chi == DirichletCharacter(q, 1, Error(\"missing\")), Totient(q) / q, \"True\", 0)"
     },
     {
       "id": "f8d280",
@@ -966,11 +906,6 @@
       "id": "f8dfaf",
       "reason": "compat-signature",
       "detail": "no-fire: no seed satisfying the guards"
-    },
-    {
-      "id": "faa118",
-      "reason": "no-fire",
-      "detail": "no seed satisfying the guards"
     },
     {
       "id": "fad16f",

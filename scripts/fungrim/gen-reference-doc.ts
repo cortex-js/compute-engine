@@ -7,7 +7,7 @@
 // (data/fungrim/corpus/*.json) for the rich metadata, renders the formula and
 // its conditions to LaTeX via the engine's own serializer, and emits a set of
 // markdown pages: an index plus one page per mathematical area (so no single
-// page carries all ~1380 formulas).
+// page carries all the formulas).
 //
 // Per identity it shows: the formula (LaTeX), the conditions/assumptions under
 // which it holds, the named symbols involved (with their human descriptions
@@ -21,11 +21,13 @@
 // Output is deterministic (no wall-clock timestamp; provenance is the artifact
 // manifest's upstream snapshot) so successive runs are diffable.
 //
+// Output defaults to build/fungrim-reference in this checkout. Set
+// FUNGRIM_DOC_DIR to check the pages in a separate website checkout.
 // Run:  npx tsx scripts/fungrim/gen-reference-doc.ts
 //       npx tsx scripts/fungrim/gen-reference-doc.ts --check   (CI: fail if stale)
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -34,7 +36,7 @@ import {
   withEntryScope,
   type Entry,
   type Declarations,
-} from './load';
+} from './load.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CORPUS_DIR = path.join(REPO, 'data/fungrim');
@@ -43,7 +45,6 @@ const ARTIFACT = path.join(
   'src/compute-engine/fungrim/fungrim-core-data.json'
 );
 const OVERRIDES = path.join(REPO, 'scripts/fungrim/curation-overrides.json');
-const DOC_DIR = path.join(REPO, 'doc');
 
 // Files this generator owns (index + per-area pages). Used to clean up stale
 // pages on regenerate and to scope the --check comparison.
@@ -341,7 +342,7 @@ function renderEntry(
 
 /**
  * Generate (or, with `check`, verify) the user-facing Fungrim identity
- * reference: an index page plus one page per mathematical area, under `doc/`.
+ * reference: an index page plus one page per mathematical area.
  * Returns a summary. Exported so the regen pipeline (apply-solve-templates.ts)
  * refreshes the doc automatically after it finalizes the artifact.
  */
@@ -355,6 +356,9 @@ export function generateReferenceDoc(
   changed: boolean;
 } {
   const check = opts.check ?? false;
+  const docDir =
+    (check && process.env.FUNGRIM_DOC_DIR) ||
+    path.join(REPO, 'build', 'fungrim-reference');
 
   const { usage, manifest } = loadUsage();
   const corpus = loadCorpus(CORPUS_DIR);
@@ -521,13 +525,16 @@ export function generateReferenceDoc(
   }
 
   // Compare / write.
+  if (!check) fs.mkdirSync(docDir, { recursive: true });
+  if (!fs.existsSync(docDir))
+    throw new Error(`Missing Fungrim reference directory: ${docDir}`);
   const existing = fs
-    .readdirSync(DOC_DIR)
+    .readdirSync(docDir)
     .filter((f) => FILE_PATTERN.test(f));
   const stale = existing.filter((f) => !outputs.has(f));
   let changed = stale.length > 0;
   for (const [f, content] of outputs) {
-    const p = path.join(DOC_DIR, f);
+    const p = path.join(docDir, f);
     const current = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
     if (current !== content) changed = true;
   }
@@ -546,7 +553,7 @@ export function generateReferenceDoc(
       const detail =
         stale.length > 0 ? ` (stale file(s): ${stale.join(', ')})` : '';
       console.error(
-        `FAIL — the Fungrim identity reference under doc/ is stale${detail}.\n` +
+        `FAIL — the Fungrim identity reference under ${docDir} is stale${detail}.\n` +
           'Regenerate with: npx tsx scripts/fungrim/gen-reference-doc.ts'
       );
       process.exit(1);
@@ -555,8 +562,8 @@ export function generateReferenceDoc(
     return summary;
   }
 
-  for (const [f, content] of outputs) fs.writeFileSync(path.join(DOC_DIR, f), content);
-  for (const f of stale) fs.rmSync(path.join(DOC_DIR, f));
+  for (const [f, content] of outputs) fs.writeFileSync(path.join(docDir, f), content);
+  for (const f of stale) fs.rmSync(path.join(docDir, f));
 
   console.log(
     `Wrote ${outputs.size} pages (1 index + ${renderedAreas} areas): ` +

@@ -8879,56 +8879,95 @@ function bigIsNonPositiveInteger(x: BigNum): boolean {
   return x.isInteger() && !x.isPositive();
 }
 
-/** Real generalized hypergeometric series with positive lower parameters.
- * Decline outside the disk of convergence, on excessive cancellation, or
- * if the tail cannot be bounded within the term budget. */
+/** Real argument of the generalized hypergeometric series. */
 export function bigHypergeometricPFQ(
-  ce: ComputeEngine,
+  ce: Pick<ComputeEngine, '_deadlineFrame'>,
   upper: readonly BigNum[],
   lower: readonly BigNum[],
   z: BigNum,
   precision: number
 ): BigNum | undefined {
+  return bigHypergeometricPFQComplex(
+    ce,
+    upper,
+    lower,
+    { re: z, im: BigDecimal.ZERO },
+    precision
+  )?.re;
+}
+
+/** Generalized hypergeometric series with real upper and positive lower
+ * parameters. Decline outside the disk of convergence, on excessive
+ * cancellation, or if the tail cannot be bounded within the term budget. */
+export function bigHypergeometricPFQComplex(
+  ce: Pick<ComputeEngine, '_deadlineFrame'>,
+  upper: readonly BigNum[],
+  lower: readonly BigNum[],
+  z: { re: BigNum; im: BigNum },
+  precision: number
+): { re: BigNum; im: BigNum } | undefined {
   if (
-    !z.isFinite() ||
+    !z.re.isFinite() ||
+    !z.im.isFinite() ||
     upper.some((a) => !a.isFinite()) ||
     lower.some((b) => !b.isFinite() || !b.isPositive())
   )
     return undefined;
   const one = BigDecimal.ONE;
-  if (z.isZero() || upper.some((a) => a.isZero())) return one;
+  const complex = !z.im.isZero();
+  if ((!complex && z.re.isZero()) || upper.some((a) => a.isZero()))
+    return { re: one, im: BigDecimal.ZERO };
+  const p = precision + 16;
+  const radius = complex
+    ? z.re.mul(z.re).add(z.im.mul(z.im), p).sqrt(p)
+    : z.re.abs();
   const denom = [one, ...lower];
   const terminating = upper.some(bigIsNonPositiveInteger);
   if (
     !terminating &&
     (upper.length > denom.length ||
-      (upper.length === denom.length && z.abs().gte(one)))
+      (upper.length === denom.length && radius.gte(one)))
   )
     return undefined;
 
-  const p = precision + 16;
   const tolerance = new BigDecimal(10).pow(-precision - 5, p);
   let term = one;
+  let termIm = BigDecimal.ZERO;
   let sum = one;
+  let sumIm = BigDecimal.ZERO;
   let magnitude = one;
   for (let k = 0; k < Math.max(10000, 40 * p); k++) {
     if ((k & 63) === 0) checkDeadline(ce._deadlineFrame);
     const n = new BigDecimal(k);
-    let ratio = z;
+    // Only z rotates a term. Form the real Pochhammer ratio once.
+    let ratio = complex ? one : z.re;
     for (let i = 0; i < Math.max(upper.length, denom.length); i++) {
       if (i < upper.length)
         ratio = ratio.mul(upper[i].add(n, p)).toPrecision(p);
       if (i < denom.length) ratio = ratio.div(denom[i].add(n, p), p);
     }
+    if (complex) {
+      const re = term.mul(z.re).sub(termIm.mul(z.im), p);
+      const im = term.mul(z.im).add(termIm.mul(z.re), p);
+      term = re;
+      termIm = im.mul(ratio).toPrecision(p);
+      if (!termIm.isFinite()) return undefined;
+      sumIm = sumIm.add(termIm, p);
+    }
     term = term.mul(ratio).toPrecision(p);
     if (!term.isFinite()) return undefined;
     sum = sum.add(term, p);
-    magnitude = magnitude.add(term.abs(), p);
-    if (!term.isZero()) {
-      if (terminating || term.abs().gt(tolerance.mul(sum.abs()))) continue;
+    // Bound |term| from above and |sum| from below without a square
+    // root at each step. On the imaginary axis every other term is real.
+    const size = complex ? term.abs().add(termIm.abs(), p) : term.abs();
+    const scale =
+      complex && sumIm.abs().gt(sum.abs()) ? sumIm.abs() : sum.abs();
+    magnitude = magnitude.add(size, p);
+    if (!size.isZero()) {
+      if (terminating || size.gt(tolerance.mul(scale))) continue;
       // Each |(a+n)/(b+n)| is bounded for later n by the larger of
       // its current value and 1. Unpaired reciprocal factors decrease.
-      let bound = z.abs();
+      let bound = radius;
       for (let i = 0; i < denom.length; i++) {
         const d = denom[i].add(n, p);
         if (i >= upper.length) bound = bound.div(d, p);
@@ -8939,12 +8978,12 @@ export function bigHypergeometricPFQ(
       }
       if (
         bound.gte(one) ||
-        term.abs().gt(tolerance.mul(sum.abs()).mul(one.sub(bound, p)))
+        size.gt(tolerance.mul(scale).mul(one.sub(bound, p)))
       )
         continue;
     }
-    if (magnitude.gt(sum.abs().mul(new BigDecimal(1e7)))) return undefined;
-    return sum.toPrecision(precision);
+    if (magnitude.gt(scale.mul(new BigDecimal(1e7)))) return undefined;
+    return { re: sum.toPrecision(precision), im: sumIm.toPrecision(precision) };
   }
   return undefined;
 }

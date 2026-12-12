@@ -304,7 +304,7 @@ MathJSON `HypergeometricPFQ` · `(upper: list<complex>, lower: list<complex>, z:
 
 Generalized hypergeometric function with two parameter lists.
 
-Numeric evaluation sums the real series for positive lower parameters.
+The series accepts a real or complex argument, real upper parameters and positive real lower parameters.
 
 With one more upper than lower parameter, a nonterminating series requires |z| &lt; 1. Slower series can stay symbolic.
 

@@ -4683,6 +4683,133 @@ function xPowerExponent(t: Expression, x: string): Expression | null {
   return null;
 }
 
+/** Two residuals of §8.3. A quotient of Ei needs a branch-local log.
+ * A moment of li with a nonzero shift needs the powers of the shifted
+ * variable expanded before applying the exponential integral. */
+export function exponentialIntegralProduct(
+  u: Expression,
+  x: string
+): Expression | null {
+  if (u.ops?.length !== 2) return null;
+  const [a, b] = u.ops;
+  const [f, weight] =
+    a.operator === 'ExpIntegralEi' || a.operator === 'LogIntegral'
+      ? [a, b] : [b, a];
+  if (
+    (f.operator !== 'ExpIntegralEi' && f.operator !== 'LogIntegral') ||
+    f.ops?.length !== 1 || !f.isPure ||
+    !isLibraryOperator(f, undefined, { calculus: true })
+  )
+    return null;
+  const ce = u.engine;
+  const X = ce.symbol(x);
+  const z = recanonicalize(ce, f.ops[0]);
+  const m = weight.symbol === x ? ce.One :
+    weight.operator === 'Power' && weight.ops?.length === 2 &&
+    weight.ops[0].symbol === x ? weight.ops[1] : null;
+  if (!isNumber(m) || !m.isInteger || polyDegreeX(z, x) !== 1) return null;
+  const coeffs = polyCoeffsX(z, x);
+  if (coeffs?.length !== 2 || zeroQ(coeffs[1])) return null;
+  const [shift, slope] = coeffs;
+  if (shift.has(x) || slope.has(x)) return null;
+  if (f.operator === 'ExpIntegralEi') {
+    if (!m.isSame(-1) || !shift.isSame(0)) return null;
+    // Sₖ(z) = Σ zⁿ/(n! n^(k−1)), n ≥ 1. For z = bx, S₃′ = S₂/x
+    // and (Ei(z) − S₂)′ = 1/x. Retain Ei itself on the negative axis.
+    const series = (k: number) => z.mul(ce.function('HypergeometricPFQ', [
+      ce.function('List', Array(k).fill(ce.One)),
+      ce.function('List', Array(k).fill(ce.number(2))),
+      z,
+    ]));
+    return ce.function('ExpIntegralEi', [z]).sub(series(2)).pow(2).div(2)
+      .add(series(3));
+  }
+  // After parts, expand (z − shift)ⁿ. Each zʲ/ln(z) integrates to
+  // Ei((j+1)ln(z)). Bound the expansion and leave unshifted cases to Rubi.
+  if (m.re < 1 || m.re > 8 || shift.isSame(0)) return null;
+  const n = m.re + 1;
+  const log = z.ln();
+  let sum = ce.Zero;
+  let choose = 1;
+  for (let j = 0; j <= n; j++) {
+    const ei = ce.function('ExpIntegralEi', [log.mul(j + 1)]);
+    sum = sum.add(ei.mul(shift.neg().pow(n - j)).mul(choose));
+    choose = (choose * (n - j)) / (j + 1);
+  }
+  return X.pow(n).mul(ce.function('LogIntegral', [z]))
+    .sub(sum.div(slope.pow(n))).div(n);
+}
+
+/** Apply 8.1 #4–6 in the affine argument itself. Otherwise the by-parts
+ * residual contains exp(±(a+bx)²) where #34–36 require exp(c+dx²). */
+export function affineErrorSquare(
+  u: Expression,
+  x: string,
+  integrate: Hooks['int']
+): Expression | null {
+  const f = u.op1;
+  if (
+    !f || !['Erf', 'Erfc', 'Erfi'].includes(f.operator) ||
+    f.ops?.length !== 1 || u.ops?.length !== 2 || !u.ops[1].isSame(2) ||
+    !isLibraryOperator(u, 'Power', { calculus: true }) ||
+    !isLibraryOperator(f, undefined, { calculus: true })
+  )
+    return null;
+  const w = recanonicalize(u.engine, f.ops[0]);
+  if (w.symbol === x || !w.isPure || polyDegreeX(w, x) !== 1) return null;
+  const slope = polyCoeffsX(w, x)?.[1];
+  if (!slope || zeroQ(slope)) return null;
+  const g = u.engine.function(f.operator, [u.engine.symbol(x)]);
+  const F = integrate(g.pow(2));
+  if (!F || F.has('Integrate')) return null;
+  return F.subs({ [x]: w }).div(slope);
+}
+
+/** For w = a + bx, S = sin(w), C = cos(w), and J′(w) = ln(S),
+ * 4b ∫ S² ln(S) dx = 2J(w) + w + SC (1 − 2 ln(S)).
+ * Integration by parts in w keeps the original logarithm on its branch.
+ * The driver's cofunction shift presents cosine as sine of w + π/2. */
+export function logSineSquare(
+  u: Expression,
+  x: string,
+  integrate: Hooks['int']
+): Expression | null {
+  if (u.operator !== 'Multiply' || u.ops?.length !== 2) return null;
+  const [a, b] = u.ops;
+  const [log, square] = a.operator === 'Ln' ? [a, b] : [b, a];
+  if (
+    log.operator !== 'Ln' ||
+    log.ops?.length !== 1 ||
+    log.op1?.operator !== 'sin' ||
+    log.op1.ops?.length !== 1 ||
+    square.operator !== 'Power' ||
+    square.ops?.length !== 2 ||
+    !isNumber(square.ops[1]) ||
+    !square.ops[1].isSame(2) ||
+    !square.ops[0].isSame(log.op1) ||
+    !isLibraryOperator(log, 'Ln', { calculus: true }) ||
+    !isLibraryOperator(square, 'Power', { calculus: true })
+  )
+    return null;
+  const ce = u.engine;
+  const w = recanonicalize(ce, log.op1.ops[0]);
+  if (!w.isPure || polyDegreeX(w, x) !== 1) return null;
+  const slope = polyCoeffsX(w, x)?.[1];
+  if (!slope || zeroQ(slope)) return null;
+  const s = ce.function('Sin', [w]);
+  const c = ce.function('Cos', [w]);
+  const L = ce.function('Ln', [s]);
+  if (![s, c, L].every((f) => isLibraryOperator(f, undefined, { calculus: true })))
+    return null;
+  const J = integrate(ce.function('Ln', [ce.function('Sin', [ce.symbol(x)])]));
+  if (!J || J.has('Integrate')) return null;
+  return J.subs({ [x]: w })
+    .mul(2)
+    .add(w)
+    .add(s.mul(c).mul(ce.One.sub(L.mul(2))))
+    .div(slope.mul(4));
+}
+
 /** Match the two terms in d(F · Li_s(c x^q)). The lower-order term
  * must have coefficient q F/x. Its integral can be unsolvable on its own,
  * so test this identity before the driver splits a sum. */
@@ -4916,6 +5043,23 @@ const VALUE_FNS: Record<string, ValueFn> = {
   // Simp[u, x] — Rubi's local normalizer; approximated by simplify()
   Simp: (args, ctx) => safeSimplify(build(args[0], ctx)),
   Simplify: (args, ctx) => safeSimplify(build(args[0], ctx)),
+  // §2.3 #24 requests FunctionExpand[Γ(n,z)]. For a small positive
+  // integer n the upper incomplete gamma is exp(−z) times a polynomial.
+  // Larger orders and other functions keep their unexpanded value.
+  FunctionExpand: (args, ctx) => {
+    const f = build(args[0], ctx);
+    if (f.ops?.length !== 2 || !isLibraryOperator(f, 'Gamma', { calculus: true }))
+      return f;
+    const [n, z] = f.ops;
+    if (!isNumber(n) || !n.isInteger || n.re < 1 || n.re > 12) return f;
+    let p = ctx.ce.One;
+    let coefficient = 1;
+    for (let j = n.re - 1; j > 0; j--) {
+      coefficient *= j;
+      p = p.mul(z).add(coefficient);
+    }
+    return p.mul(ctx.ce.function('Exp', [z.neg()]));
+  },
   Identity: (args, ctx) => build(args[0], ctx),
 
   // Rt[u, n] := RtAux[TogetherSimplify[u], n] — canonical n-th root;
