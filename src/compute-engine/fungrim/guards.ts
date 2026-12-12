@@ -65,7 +65,9 @@ function inPrincipalRange(
     return !(y.isSame(0) && v.isSame(0)) && imag.isNegative === false;
   // A negative sum must be strictly above −π. The difference 0 − π
   // also lands at this excluded endpoint.
-  if (sign === 1 ? y.isNegative && v.isNegative : !alphaPositive && betaPositive)
+  if (
+    sign === 1 ? y.isNegative && v.isNegative : !alphaPositive && betaPositive
+  )
     return imag.isNegative;
   return true;
 }

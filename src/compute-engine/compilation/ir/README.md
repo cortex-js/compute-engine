@@ -1875,12 +1875,11 @@ or a binary one, a left fold as the interpreter's (`Reduce(L, Subtract, 0)` is
 `((0 − L₁) − L₂) − L₃`). A list of one element is that element, and a list of 0
 elements keeps the loop (and the value of `Max` and `Min` of no element, NaN).
 On JavaScript outside interval and bigint modes, `Sum` and `Mean` of one fixed,
-nonempty list of real points use the tuple accumulator of indexed sums.
-Both the loop and its unrolled form add corresponding coordinates.
-An empty sum gives scalar 0, so a list of unknown length declines for
-`Sum`. When the type of `Mean` is a tuple, a list of any length compiles.
-For an empty list the zero accumulator divided by zero gives a tuple of
-NaNs, as in the interpreter.
+nonempty list of real points use the tuple accumulator of indexed sums. Both the
+loop and its unrolled form add corresponding coordinates. An empty sum gives
+scalar 0, so a list of unknown length declines for `Sum`. When the type of
+`Mean` is a tuple, a list of any length compiles. For an empty list the zero
+accumulator divided by zero gives a tuple of NaNs, as in the interpreter.
 
 Builds written out are at most 4,096 elements in a program, the budget of GLSL:
 past it, a build keeps its loop in the mode, where GLSL declines. `scalarize`
@@ -2228,11 +2227,11 @@ or lazily (each "with an effect declines" of this section, and `Zip`), does not
 count a read of a `vars` name (`Builder.changes()`): a `vars` entry is a value,
 the same at each read (the compile guide), and no instruction of the program
 writes it, so each read gives the value of the name that the interpreter reads
-once (`CountIf(L, t ↦ t > T)` with `vars: {T: …}` compiles; CE-1612).
-A draw from the caller's frame, a write and a call of a function of the
-host still decline. The text is still read
-at each use, once per element evaluated; a text with an effect (`'_.draw()'`)
-runs that many times, and its result is unspecified, as the guide says.
+once (`CountIf(L, t ↦ t > T)` with `vars: {T: …}` compiles; CE-1612). A draw
+from the caller's frame, a write and a call of a function of the host still
+decline. The text is still read at each use, once per element evaluated; a text
+with an effect (`'_.draw()'`) runs that many times, and its result is
+unspecified, as the guide says.
 
 `Comprehension(body, Element(i, L))` is a build of `body` over the source of `L`
 (a list, a `Range`); with a condition, `Element(i, L, cond)`, it is a `filter`
@@ -2336,27 +2335,27 @@ function such as `Map(Add, A, B)` declines, and so does a name written twice, of
 which the interpreter binds the first; the canonical form makes a literal of
 another arity and a scalar source an error); a tuple source and a list with an
 observable effect decline (the interpreter reads the lists up to the shortest).
-On JavaScript, `readToShortest()` accepts a source whose only effect is a
-draw site in its own seeded frame, as for a stored value (`drawSites()`).
-For example, `Zip(A, WithRandomSeed(7, RandomShuffle(Range(1, n))))`
-can build the whole shuffle even when `A` is shorter. A draw in the seed
-itself still uses the caller's frame and declines.
-In the interval mode lists of run-time lengths decline, as for `Zip`. `ListFrom(L)` of
-one list (a list of numbers, of points, of colours; a `Range`, a `Map`, a
-`Filter`, a `Zip`, a call) is `L`: every list of the slice is listed. Of a
-scalar, a tuple, a string or several operands (a list of one element, of the
-elements, of the characters, the concatenation, in the interpreter) it declines.
-`At(L, I)` of a list of numbers or of points `L` and a list of numbers `I` (not
-a tuple) is the build of `At(L, i)` over `I`, each index under the rule of `At`,
-as the interpreter's and as `Map(i ↦ At(L, i), I)`
-(`At([10, 20, 30], [1, -1, 0, 2.5])` is `[10, 30, NaN, NaN]`; of points, a point
-of NaN out of range, on JavaScript only); of a list of booleans (an index out of
-range would put `undefined` in a list of booleans) or of lists it declines, and
-so does an `At` of two index operands, one of them a list. `At(L, M)` of a flat
-list `M` on the boolean lane (a mask) and a list of numbers or of points `L` is
-a `filter` over the `Min` of the two lengths (as for `Map` of several lists),
-keeping `L[k]` where `M[k]`, as the interpreter's: a mask shorter than `L` keeps
-nothing past its end, and a longer one is read only as far as `L` goes
+On JavaScript, `readToShortest()` accepts a source whose only effect is a draw
+site in its own seeded frame, as for a stored value (`drawSites()`). For
+example, `Zip(A, WithRandomSeed(7, RandomShuffle(Range(1, n))))` can build the
+whole shuffle even when `A` is shorter. A draw in the seed itself still uses the
+caller's frame and declines. In the interval mode lists of run-time lengths
+decline, as for `Zip`. `ListFrom(L)` of one list (a list of numbers, of points,
+of colours; a `Range`, a `Map`, a `Filter`, a `Zip`, a call) is `L`: every list
+of the slice is listed. Of a scalar, a tuple, a string or several operands (a
+list of one element, of the elements, of the characters, the concatenation, in
+the interpreter) it declines. `At(L, I)` of a list of numbers or of points `L`
+and a list of numbers `I` (not a tuple) is the build of `At(L, i)` over `I`,
+each index under the rule of `At`, as the interpreter's and as
+`Map(i ↦ At(L, i), I)` (`At([10, 20, 30], [1, -1, 0, 2.5])` is
+`[10, 30, NaN, NaN]`; of points, a point of NaN out of range, on JavaScript
+only); of a list of booleans (an index out of range would put `undefined` in a
+list of booleans) or of lists it declines, and so does an `At` of two index
+operands, one of them a list. `At(L, M)` of a flat list `M` on the boolean lane
+(a mask) and a list of numbers or of points `L` is a `filter` over the `Min` of
+the two lengths (as for `Map` of several lists), keeping `L[k]` where `M[k]`, as
+the interpreter's: a mask shorter than `L` keeps nothing past its end, and a
+longer one is read only as far as `L` goes
 (`At([1, 2, 3, 4, 5], [True, False, True])` is `[1, 3]`). A list of 0 and 1 is a
 list of numbers, not a mask; an index typed as a union declines. A list on the
 boolean lane holds only true and false, so no compiled mask has an undefined
@@ -2577,30 +2576,29 @@ interpreter's value for every length, also 0:
 - On JavaScript, `Median`, `Mode`, `Skewness`, `Kurtosis`, `Quartiles` and
   `InterquartileRange` take one or more real numbers or flat numeric lists.
   `sampleData()` reuses a single list, packs scalar operands into a list and
-  concatenates mixed inputs in order with the same code as `ListJoin`.
-  Each operand is evaluated once, including for the three quartiles.
-  `Mode(L)`, `Skewness(L)`, `Kurtosis(L)`, `Quartiles(L)` and
-  `InterquartileRange(L)` of this sample, and
-  `Covariance(L, M)`, `PopulationCovariance(L, M)` and `Correlation(L, M)` of
-  two (`statistic()`, CE-1532; JavaScript only), are the interpreter's kernels
-  of `numerics/statistics.ts`, one operation each (`mode`, `skewness`,
-  `kurtosis`, `quartile1` and `quartile3`, `covariance`, `pcovariance`,
-  `correlation`; members of `_SYS`). `Quartiles` is the tuple of `quartile1`,
-  `median` and `quartile3` (so `At(Quartiles(L), 3)` reads the upper quartile),
-  and `InterquartileRange` is `quartile3 - quartile1`. The mode of several
-  values that occur equally often is the smallest one; a quartile is the median
-  of the lower or of the upper half of the sorted list, without the median of an
-  odd count, and the element itself for a list of one. NaN where the interpreter
-  gives NaN or an error: a NaN element (every statistic); no element; an
-  infinite element, one element or equal elements for `Skewness` and `Kurtosis`;
-  lists of two lengths and fewer than two pairs for the last three; a list of
-  equal elements for `Correlation`. An infinite element is ordered and counted
-  as a number by `Mode` and by the quartiles, as the interpreter's
+  concatenates mixed inputs in order with the same code as `ListJoin`. Each
+  operand is evaluated once, including for the three quartiles. `Mode(L)`,
+  `Skewness(L)`, `Kurtosis(L)`, `Quartiles(L)` and `InterquartileRange(L)` of
+  this sample, and `Covariance(L, M)`, `PopulationCovariance(L, M)` and
+  `Correlation(L, M)` of two (`statistic()`, CE-1532; JavaScript only), are the
+  interpreter's kernels of `numerics/statistics.ts`, one operation each (`mode`,
+  `skewness`, `kurtosis`, `quartile1` and `quartile3`, `covariance`,
+  `pcovariance`, `correlation`; members of `_SYS`). `Quartiles` is the tuple of
+  `quartile1`, `median` and `quartile3` (so `At(Quartiles(L), 3)` reads the
+  upper quartile), and `InterquartileRange` is `quartile3 - quartile1`. The mode
+  of several values that occur equally often is the smallest one; a quartile is
+  the median of the lower or of the upper half of the sorted list, without the
+  median of an odd count, and the element itself for a list of one. NaN where
+  the interpreter gives NaN or an error: a NaN element (every statistic); no
+  element; an infinite element, one element or equal elements for `Skewness` and
+  `Kurtosis`; lists of two lengths and fewer than two pairs for the last three;
+  a list of equal elements for `Correlation`. An infinite element is ordered and
+  counted as a number by `Mode` and by the quartiles, as the interpreter's
   (`Mode([+∞, +∞])` is `+∞`). The interpreter keeps an exact value of exact data
   (`Covariance([1, 2, 4], [2, 5, 9])` is `16/3`); the compiled value is its
-  numeric value. One list of pairs for the last three, a tuple, complex
-  elements and GLSL (no spelling of the operations) decline, as does the
-  interval mode (`<head> on interval-js`).
+  numeric value. One list of pairs for the last three, a tuple, complex elements
+  and GLSL (no spelling of the operations) decline, as does the interval mode
+  (`<head> on interval-js`).
 - `Any(L, p)` and `All(L, p)` (`p` a literal of one parameter, a user function
   or a library operator of one operand), and `Any(L)` and `All(L)` of a list of
   booleans, are the count of a `filter` of `L` by `p` (by its elements),
@@ -2824,9 +2822,9 @@ length, one length value (`PointList(D, Map(f, D))`), or the `Min` of the
 lengths at run time (`PointList(A1, A2, A3)` of three inputs of type
 `list<real>`). `Zip(A, B, …)` of lists of numbers is that value, as in the
 interpreter (a list of tuples as long as the shortest list), and is lowered as
-`PointList`. The same effect check as for multi-list `Map` applies. A list of tuples, a build of tuples
-(`Comprehension(Tuple(f(k), g(k)), Element(k, R))`) and the element of a list of
-tuples are tuples at their axis.
+`PointList`. The same effect check as for multi-list `Map` applies. A list of
+tuples, a build of tuples (`Comprehension(Tuple(f(k), g(k)), Element(k, R))`)
+and the element of a list of tuples are tuples at their axis.
 
 The lowering keeps the set of the values that are tuples (`Lowering.tuples`,
 with the axis of the tuple in the shape), and an operator reads a tuple only
@@ -3216,13 +3214,13 @@ host").
 `may-fail` (removed when unused; shared by the lowering with an evaluation of
 the same or an equal node that dominates it, and by `cse` for a call and for an
 instruction with regions; nothing else), `effectful` (keeps its place, count and
-order). Lowering and optimization both use `ownEffect()` in `effects.ts`.
-The builder counts each instruction once as it emits it, including those in
-child regions. A pass querying an existing instruction takes the maximum of
-its own effect and the effects of its child regions.
+order). Lowering and optimization both use `ownEffect()` in `effects.ts`. The
+builder counts each instruction once as it emits it, including those in child
+regions. A pass querying an existing instruction takes the maximum of its own
+effect and the effects of its child regions.
 
-The effect of a user function is the least fixed point over its calls,
-from `pure`, and from `may-fail` for a function on a cycle of calls: a recursive
+The effect of a user function is the least fixed point over its calls, from
+`pure`, and from `may-fail` for a function on a cycle of calls: a recursive
 function may not terminate, so it and its callers are at least `may-fail`, and a
 guarded recursive call is not evaluated before its guard. A node is memoised by
 the effect of what it emitted: a node whose lowering emitted an effectful
@@ -3646,31 +3644,30 @@ tuple; a result that is a tuple of such elements or of real or integer scalars
 point body of that length. With an unconstrained result (no result declaration,
 `any`, `unknown` or `value`), the lowered body can also settle a list under the
 same conditions as `list<unknown>` below. A result declared `number` still
-excludes a list. A result that is a list
-of elements of no stated type (`list<unknown>`, `list<unknown^3>`,
-`list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
-stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
-parameter types of the first call: a flat list of numbers or booleans, or a list
-of points, of the lengths that the type states (the engine types a call of it as
-its body, with the argument types). Elements of a union of a number and a list
-(`list<list<any> | number>`) decline (R3: a declaration settles them), as do a
-recursive call of such a function and a rank of 2 that is not a list of points.
-A parameter of no declared type, or of a type that is not a scalar
-(`collection<any> | tuple`, inferred from `PointX(p)` in the body), takes the
-point of its argument at the function's first call: the arguments of that call
-are lowered before the function, and a parameter whose lowered argument is a
-point (a tuple of real or integer numbers) is a point of its length, whatever
-the static type of the argument (a parameter passed on, `(1 − t)·a + t·b`); one
-function per binding, as for a list parameter below. `C_mod(C_mul(A, X(x, y)))`
-of three functions assigned with no declaration compiles on both targets. A
-later call with an argument of another shape declines, naming the function and
-the parameter. A call maps over a list argument, binds it whole or declines as
-the interpreter decides for that parameter (`listMapsAt()`, read from the
-signature of the binding, or of the literal for a name declared with the bare
-type `function`, whose annotated parameters then have the type of their
-annotation): the interpreter maps a list only at a parameter declared
-`broadcastable<T>` (`broadcastableParamSlots()`), and the parameter takes a `T`
-(`broadcastable<real>` of a flat list is mapped,
+excludes a list. A result that is a list of elements of no stated type
+(`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`, as the
+engine infers it for parameters of no stated type: `v(a, b) := [a, b]`) is the
+shape of the body, lowered with the parameter types of the first call: a flat
+list of numbers or booleans, or a list of points, of the lengths that the type
+states (the engine types a call of it as its body, with the argument types).
+Elements of a union of a number and a list (`list<list<any> | number>`) decline
+(R3: a declaration settles them), as do a recursive call of such a function and
+a rank of 2 that is not a list of points. A parameter of no declared type, or of
+a type that is not a scalar (`collection<any> | tuple`, inferred from
+`PointX(p)` in the body), takes the point of its argument at the function's
+first call: the arguments of that call are lowered before the function, and a
+parameter whose lowered argument is a point (a tuple of real or integer numbers)
+is a point of its length, whatever the static type of the argument (a parameter
+passed on, `(1 − t)·a + t·b`); one function per binding, as for a list parameter
+below. `C_mod(C_mul(A, X(x, y)))` of three functions assigned with no
+declaration compiles on both targets. A later call with an argument of another
+shape declines, naming the function and the parameter. A call maps over a list
+argument, binds it whole or declines as the interpreter decides for that
+parameter (`listMapsAt()`, read from the signature of the binding, or of the
+literal for a name declared with the bare type `function`, whose annotated
+parameters then have the type of their annotation): the interpreter maps a list
+only at a parameter declared `broadcastable<T>` (`broadcastableParamSlots()`),
+and the parameter takes a `T` (`broadcastable<real>` of a flat list is mapped,
 `broadcastable<tuple<real, real>>` of a list of points declines); every other
 parameter binds its argument whole (P1 and P2 of
 `docs/plans/2026-11-28-parameter-binding-model.md`). In a signature with no
@@ -4674,43 +4671,43 @@ tuple, the discharges of `absent()`.
   lowered in place, with the parameter bound to its argument as one of no stated
   type, and `Lowering.appliedParams` maps the definition of the parameter of the
   copy to that static type, which decides `MatchesType` of it as a held IR type
-  does (below), so the arm not taken is not lowered.
-  `MatchesType` of such a parameter whose static type does not decide (`any`,
-  `unknown`, a union) is decided by its IR type (`engineTypeOf()` of
-  `lower-match.ts`): a scalar of the lane `string`, `color`, `boolean`,
-  `integer`, `real` or `nothing` by that type; a record, a point or a list by an
-  engine type that holds every value of the IR type (`valueTypeOf()`): a record
-  by its nominal type (not a parameterized one); a record of no names by the
-  tuple of its fields (`tuple<tuple<number, number>, tuple<number, number>>` for
-  a box `((x0, y0), (x1, y1))`), or by that tuple or the list of the fields
-  where the fields do not join (`(t, "a")` and `[t, "a"]` are one IR type); the
-  axis of the tuple mark by a `tuple` of its length, another axis by a `list`; a
-  number of any lane by `number` (the interpreter's value can be `NaN`, which is
-  not a `real`). The test is decided with `isSubtype()` and `typesOverlap()`, as
-  the interpreter decides it on the value (`dynamicTypeTest()`):
-  `box is nothing` of a box is `False`, `(t, 1) is tuple` is `True`,
-  `[t, 1] is tuple` is `False`; a test that the type does not decide
-  (`k is integer` of a real, `(t, 1) is tuple<real, real>`, `(t, "a") is tuple`)
-  declines. A value `nothing` is still refused as the argument of a call
-  (`nothingRefusal()` of `index.ts`), so `Nothing` as an argument compiles where
-  the passes remove the call (`boxCenter(Nothing)`, whose result is the constant
-  `(0, 0)`). `Equal` and `NotEqual` of a string and a real, an integer, a
-  boolean, `nothing` or a tuple of reals are the constants `False` and `True`
-  (`apart()` of `lower.ts`), the interpreter's values for those types (checked:
-  `(0, 0) == "default"`, `2 == "a"`, `NaN == "a"`, `True == "a"`,
-  `Nothing == "a"` are `False`); a list threads, and a record or a colour with a
-  string is left unevaluated by the interpreter, so those still decline. Both
-  kinds of decided test are recorded in `Lowering.typeTests`; a condition of an
-  `If` or a `Which` made only of them (`And`, `Or`, `Not`; `typeDecided()` of
-  `lower.ts`) takes its arm and the other arm is not lowered, as for a decided
-  scalar condition (`docs/COMPILATION-MODEL.md`, "The arms of a conditional"):
-  such a condition declined before, so no program that compiled changes. A
-  parameter whose type settles no shape (`point` of `signatureTypes()`: no
-  stated type, `any`, `list`) is lowered once per shape of its argument (a
-  scalar, a point `p2`, a flat list `w3` that binds whole, of strings `w1s` on
-  JavaScript; `laneKey()`), so its arguments are lowered before the function is
-  chosen at every call, not only the first. A list of strings declines in a
-  record field, also as a literal (`figureOf("invalid", ["message"])`,
+  does (below), so the arm not taken is not lowered. `MatchesType` of such a
+  parameter whose static type does not decide (`any`, `unknown`, a union) is
+  decided by its IR type (`engineTypeOf()` of `lower-match.ts`): a scalar of the
+  lane `string`, `color`, `boolean`, `integer`, `real` or `nothing` by that
+  type; a record, a point or a list by an engine type that holds every value of
+  the IR type (`valueTypeOf()`): a record by its nominal type (not a
+  parameterized one); a record of no names by the tuple of its fields
+  (`tuple<tuple<number, number>, tuple<number, number>>` for a box
+  `((x0, y0), (x1, y1))`), or by that tuple or the list of the fields where the
+  fields do not join (`(t, "a")` and `[t, "a"]` are one IR type); the axis of
+  the tuple mark by a `tuple` of its length, another axis by a `list`; a number
+  of any lane by `number` (the interpreter's value can be `NaN`, which is not a
+  `real`). The test is decided with `isSubtype()` and `typesOverlap()`, as the
+  interpreter decides it on the value (`dynamicTypeTest()`): `box is nothing` of
+  a box is `False`, `(t, 1) is tuple` is `True`, `[t, 1] is tuple` is `False`; a
+  test that the type does not decide (`k is integer` of a real,
+  `(t, 1) is tuple<real, real>`, `(t, "a") is tuple`) declines. A value
+  `nothing` is still refused as the argument of a call (`nothingRefusal()` of
+  `index.ts`), so `Nothing` as an argument compiles where the passes remove the
+  call (`boxCenter(Nothing)`, whose result is the constant `(0, 0)`). `Equal`
+  and `NotEqual` of a string and a real, an integer, a boolean, `nothing` or a
+  tuple of reals are the constants `False` and `True` (`apart()` of `lower.ts`),
+  the interpreter's values for those types (checked: `(0, 0) == "default"`,
+  `2 == "a"`, `NaN == "a"`, `True == "a"`, `Nothing == "a"` are `False`); a list
+  threads, and a record or a colour with a string is left unevaluated by the
+  interpreter, so those still decline. Both kinds of decided test are recorded
+  in `Lowering.typeTests`; a condition of an `If` or a `Which` made only of them
+  (`And`, `Or`, `Not`; `typeDecided()` of `lower.ts`) takes its arm and the
+  other arm is not lowered, as for a decided scalar condition
+  (`docs/COMPILATION-MODEL.md`, "The arms of a conditional"): such a condition
+  declined before, so no program that compiled changes. A parameter whose type
+  settles no shape (`point` of `signatureTypes()`: no stated type, `any`,
+  `list`) is lowered once per shape of its argument (a scalar, a point `p2`, a
+  flat list `w3` that binds whole, of strings `w1s` on JavaScript; `laneKey()`),
+  so its arguments are lowered before the function is chosen at every call, not
+  only the first. A list of strings declines in a record field, also as a
+  literal (`figureOf("invalid", ["message"])`,
   `Figure("invalid", ["message"], …)`), and where a body reads one given to such
   a parameter (`g[1]` of `g: list` given `["a", "b"]`): "a list of strings other
   than a literal…". `N(x, p)` of a list or a tuple of reals (by its static type,
@@ -5049,12 +5046,12 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   of an element, a sample or a point of the stencil ("Lists"), so a `vars` text
   must give the same value at each read. The mapping wins over the engine's
   value of the name and is never folded; a local of the same name shadows it.
-  Its lane is the name's type (a wide or `any` type is a real). A read in a
-  root function literal (no such scope), or in a user function of a text other
-  than a read of the inputs object (see "User functions"), a call of a mapped
-  name, a list or complex type, and a text with `$` or `$#` and a digit (a
-  placeholder of a spelling) decline. A mapped name whose text the code holds
-  is in `freeSymbols` ("The report of the inputs").
+  Its lane is the name's type (a wide or `any` type is a real). A read in a root
+  function literal (no such scope), or in a user function of a text other than a
+  read of the inputs object (see "User functions"), a call of a mapped name, a
+  list or complex type, and a text with `$` or `$#` and a digit (a placeholder
+  of a spelling) decline. A mapped name whose text the code holds is in
+  `freeSymbols` ("The report of the inputs").
 - **Calling convention.** The result is `calling: 'expression'`, `run(inputs)`,
   or, for a root `Function` literal, `calling: 'lambda'`, `run(a0, a1, …)`, the
   convention of `implicitCompile()`; a literal of no parameter (`Function(42)`)

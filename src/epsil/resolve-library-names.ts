@@ -20,8 +20,14 @@ import {
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
 } from '../compute-engine/boxed-expression/function-literal.js';
-import { UNIT_ALIASES, unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
-import { getUnitDimension, parseUnitDSL } from '../compute-engine/numerics/unit-data.js';
+import {
+  UNIT_ALIASES,
+  unitSpelling,
+} from '../compute-engine/numerics/unit-aliases.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+} from '../compute-engine/numerics/unit-data.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
 
 import { canonicalLibraryName } from './library-names.js';
@@ -1008,7 +1014,8 @@ export function resolveLibraryNames(
       }
       const algebra = inUnit && op !== undefined && UNIT_ALGEBRA.has(op);
       for (let i = 1; i < fn.length; i++) {
-        const named = unitOperands && i >= first ? namedArgument(fn[i]) : undefined;
+        const named =
+          unitOperands && i >= first ? namedArgument(fn[i]) : undefined;
         const inSlot = named
           ? named.name === unitOperands?.name
           : unitOperands && i >= first

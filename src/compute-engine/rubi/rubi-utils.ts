@@ -4694,11 +4694,12 @@ function lambertMoment(w: Expression, q: number, v: number): Expression {
   if (q === 0) return v === 0 ? w.ln() : ce.One.div(index);
   const z = w.mul(ce.number([2 * q, 2]));
   if (v === 0) return ce.function('ExpIntegralEi', [z]).div(ce.E.pow(z));
-  if (v < 0)
-    return ce.One.sub(z.mul(lambertMoment(w, q, v + 1))).div(index);
+  if (v < 0) return ce.One.sub(z.mul(lambertMoment(w, q, v + 1))).div(index);
   // The regular solution for v > 0 is ₁F₁(1; v+1; −qw)/v. Unlike
   // reduction to erf or erfi divided by a root it stays finite at w = 0.
-  return ce.function('Hypergeometric1F1', [ce.One, index.add(1), z.neg()]).div(index);
+  return ce
+    .function('Hypergeometric1F1', [ce.One, index.add(1), z.neg()])
+    .div(index);
 }
 
 /** Rubi §8.9. Also handle W(a+bx) by expanding xᵐ in powers of a+bx. */
@@ -4711,7 +4712,7 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   let w: Expression | undefined;
   let divisor: Expression | undefined;
   let scaled = false;
-  for (const t of u.operator === 'Multiply' ? u.ops ?? [] : [u]) {
+  for (const t of u.operator === 'Multiply' ? (u.ops ?? []) : [u]) {
     const base = t.operator === 'Power' ? t.op1 : t;
     const k = t.operator === 'Power' ? t.op2 : ce.One;
     if (!base || !k) return null;
@@ -4727,10 +4728,20 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
       // Multiplication can distribute x^j over 1+w in the denominator.
       if (!divisor && weightPower.isSame(0)) {
         const [weight, product] = a.operator === 'Multiply' ? [b, a] : [a, b];
-        const j = weight.symbol === x ? ce.One :
-          weight.operator === 'Power' && weight.op1?.symbol === x ? weight.op2 : null;
-        if (!isNumber(j) || !j.isInteger || Math.abs(j.re) > 8 ||
-            product.operator !== 'Multiply' || product.ops?.length !== 2) return null;
+        const j =
+          weight.symbol === x
+            ? ce.One
+            : weight.operator === 'Power' && weight.op1?.symbol === x
+              ? weight.op2
+              : null;
+        if (
+          !isNumber(j) ||
+          !j.isInteger ||
+          Math.abs(j.re) > 8 ||
+          product.operator !== 'Multiply' ||
+          product.ops?.length !== 2
+        )
+          return null;
         const [l, r] = product.ops;
         divisor = l.isSame(weight) ? r : r.isSame(weight) ? l : undefined;
         weightPower = j.neg();
@@ -4738,19 +4749,28 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
       if (divisor?.operator !== 'LambertW') return null;
       continue;
     }
-    const dep = base.operator === 'Multiply'
-      ? base.ops?.filter((f) => f.has(x)) : [base];
-    if (w || dep?.length !== 1 || dep[0].operator !== 'LambertW' ||
-        !k.mul(2).isInteger) return null;
+    const dep =
+      base.operator === 'Multiply' ? base.ops?.filter((f) => f.has(x)) : [base];
+    if (
+      w ||
+      dep?.length !== 1 ||
+      dep[0].operator !== 'LambertW' ||
+      !k.mul(2).isInteger
+    )
+      return null;
     w = dep[0];
     scaled = base !== w;
     p = k.re;
     power = recanonicalize(ce, t);
   }
   w ??= divisor;
-  if (!w?.op1 || (divisor && !divisor.isSame(w)) ||
-      !isLibraryOperator(w, 'LambertW', { calculus: true }) ||
-      (w.ops?.length !== 1 && !(w.ops?.length === 2 && w.op2?.isInteger && !w.op2.has(x))))
+  if (
+    !w?.op1 ||
+    (divisor && !divisor.isSame(w)) ||
+    !isLibraryOperator(w, 'LambertW', { calculus: true }) ||
+    (w.ops?.length !== 1 &&
+      !(w.ops?.length === 2 && w.op2?.isInteger && !w.op2.has(x)))
+  )
     return null;
   const arg = w.op1;
   const W = recanonicalize(ce, w);
@@ -4759,7 +4779,13 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   // This polynomial has no removable division by W(0).
   const polynomial = (q: number): Expression | null => {
     const v = p + q;
-    if (scaled || q <= 0 || !Number.isInteger(q) || !Number.isInteger(v) || v < 1)
+    if (
+      scaled ||
+      q <= 0 ||
+      !Number.isInteger(q) ||
+      !Number.isInteger(v) ||
+      v < 1
+    )
       return null;
     let r = ce.One.div(q);
     for (let i = 1; i < v; i++) r = W.pow(i).sub(r.mul(i)).div(q);
@@ -4780,14 +4806,24 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
     if (n.isSame(0) || !(n.symbol || (isNumber(n) && n.isExact))) return null;
     const total = weightPower.add(1);
     const ratio = total.div(n);
-    if (!isNumber(ratio) || !ratio.isExact || !ratio.mul(2).isInteger ||
-        Math.abs(ratio.re) > 9 || !n.mul(ratio).isSame(total)) return null;
+    if (
+      !isNumber(ratio) ||
+      !ratio.isExact ||
+      !ratio.mul(2).isInteger ||
+      Math.abs(ratio.re) > 9 ||
+      !n.mul(ratio).isSame(total)
+    )
+      return null;
     const q = ratio.re;
     const regular = polynomial(q);
     if (regular) {
-      const a = arg.operator === 'Multiply' && arg.ops
-        ? ce.function('Multiply', arg.ops.filter((f) => !f.has(x)))
-        : ce.One;
+      const a =
+        arg.operator === 'Multiply' && arg.ops
+          ? ce.function(
+              'Multiply',
+              arg.ops.filter((f) => !f.has(x))
+            )
+          : ce.One;
       return regular.div(a.pow(q)).div(n);
     }
     return ce.symbol(x).pow(total).mul(power).mul(moment(q)).div(n);
@@ -4803,7 +4839,12 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   let sum = ce.Zero;
   let choose = 1;
   for (let j = 0; j <= m; j++) {
-    const term = polynomial(j + 1) ?? z.pow(j + 1).mul(moment(j + 1)).mul(power);
+    const term =
+      polynomial(j + 1) ??
+      z
+        .pow(j + 1)
+        .mul(moment(j + 1))
+        .mul(power);
     sum = sum.add(term.mul(a.neg().pow(m - j)).mul(choose));
     choose = (choose * (m - j)) / (j + 1);
   }
@@ -4819,17 +4860,30 @@ function generalizedExponentialMoment(
   integrate: Hooks['int']
 ): Expression | null {
   if (
-    f.ops?.length !== 2 || !f.isPure || !weight.isPure ||
+    f.ops?.length !== 2 ||
+    !f.isPure ||
+    !weight.isPure ||
     !isLibraryOperator(f, 'ExpIntegralE', { calculus: true }) ||
-    weight.operator !== 'Power' || weight.ops?.length !== 2
-  ) return null;
+    weight.operator !== 'Power' ||
+    weight.ops?.length !== 2
+  )
+    return null;
   const [n, arg] = f.ops;
   const [base, m] = weight.ops;
-  if (!isNumber(n) || !isNumber(m) || !m.isExact || !n.isExact ||
-      !(m.re < 0 && m.re >= -8)) return null;
+  if (
+    !isNumber(n) ||
+    !isNumber(m) ||
+    !m.isExact ||
+    !n.isExact ||
+    !(m.re < 0 && m.re >= -8)
+  )
+    return null;
   const zeroOrder = n.isSame(0) && m.isInteger;
-  const lowerOrder = n.type.matches('rational') && !n.isInteger &&
-    n.re > 2 && n.add(m).isSame(0);
+  const lowerOrder =
+    n.type.matches('rational') &&
+    !n.isInteger &&
+    n.re > 2 &&
+    n.add(m).isSame(0);
   if (!zeroOrder && !lowerOrder) return null;
   if (polyDegreeX(arg, x) !== 1 || polyDegreeX(base, x) !== 1) return null;
   const zc = polyCoeffsX(arg, x);
@@ -4850,7 +4904,10 @@ function generalizedExponentialMoment(
     const linear = ce.symbol(x).mul(b);
     const rest = integrate(next.mul(E(n.sub(ce.One), linear)));
     if (!rest || rest.has('Integrate')) return null;
-    return next.mul(E(n, linear)).add(b.mul(rest)).div(d.mul(m.add(1)));
+    return next
+      .mul(E(n, linear))
+      .add(b.mul(rest))
+      .div(d.mul(m.add(1)));
   }
 
   // t = (b/d)y, z = t+h. For k = −m, Iₖ = ∫ exp(−z)/(z tᵏ) dt.
@@ -4859,11 +4916,21 @@ function generalizedExponentialMoment(
   const ratio = b.div(d);
   const t = ratio.mul(y);
   const h = a.sub(ratio.mul(c));
-  if (zeroQ(h)) return y.pow(m).mul(E(ce.number(k + 1), z)).neg().div(b);
+  if (zeroQ(h))
+    return y
+      .pow(m)
+      .mul(E(ce.number(k + 1), z))
+      .neg()
+      .div(b);
   const scale = ce.E.pow(h.neg());
   let integral = E(ce.One, z).neg();
   for (let j = 1; j <= k; j++)
-    integral = scale.mul(t.pow(1 - j)).mul(E(ce.number(j), t)).neg().sub(integral).div(h);
+    integral = scale
+      .mul(t.pow(1 - j))
+      .mul(E(ce.number(j), t))
+      .neg()
+      .sub(integral)
+      .div(h);
   return ratio.pow(k).mul(integral).div(b);
 }
 
@@ -4877,23 +4944,32 @@ export function exponentialIntegralProduct(
 ): Expression | null {
   if (u.ops?.length !== 2) return null;
   const [a, b] = u.ops;
-  if (a.operator === 'ExpIntegralE') return generalizedExponentialMoment(a, b, x, integrate);
-  if (b.operator === 'ExpIntegralE') return generalizedExponentialMoment(b, a, x, integrate);
+  if (a.operator === 'ExpIntegralE')
+    return generalizedExponentialMoment(a, b, x, integrate);
+  if (b.operator === 'ExpIntegralE')
+    return generalizedExponentialMoment(b, a, x, integrate);
   const [f, weight] =
     a.operator === 'ExpIntegralEi' || a.operator === 'LogIntegral'
-      ? [a, b] : [b, a];
+      ? [a, b]
+      : [b, a];
   if (
     (f.operator !== 'ExpIntegralEi' && f.operator !== 'LogIntegral') ||
-    f.ops?.length !== 1 || !f.isPure ||
+    f.ops?.length !== 1 ||
+    !f.isPure ||
     !isLibraryOperator(f, undefined, { calculus: true })
   )
     return null;
   const ce = u.engine;
   const X = ce.symbol(x);
   const z = recanonicalize(ce, f.ops[0]);
-  const m = weight.symbol === x ? ce.One :
-    weight.operator === 'Power' && weight.ops?.length === 2 &&
-    weight.ops[0].symbol === x ? weight.ops[1] : null;
+  const m =
+    weight.symbol === x
+      ? ce.One
+      : weight.operator === 'Power' &&
+          weight.ops?.length === 2 &&
+          weight.ops[0].symbol === x
+        ? weight.ops[1]
+        : null;
   if (!isNumber(m) || !m.isInteger || polyDegreeX(z, x) !== 1) return null;
   const coeffs = polyCoeffsX(z, x);
   if (coeffs?.length !== 2 || zeroQ(coeffs[1])) return null;
@@ -4903,12 +4979,19 @@ export function exponentialIntegralProduct(
     if (!m.isSame(-1) || !shift.isSame(0)) return null;
     // Sₖ(z) = Σ zⁿ/(n! n^(k−1)), n ≥ 1. For z = bx, S₃′ = S₂/x
     // and (Ei(z) − S₂)′ = 1/x. Retain Ei itself on the negative axis.
-    const series = (k: number) => z.mul(ce.function('HypergeometricPFQ', [
-      ce.function('List', Array(k).fill(ce.One)),
-      ce.function('List', Array(k).fill(ce.number(2))),
-      z,
-    ]));
-    return ce.function('ExpIntegralEi', [z]).sub(series(2)).pow(2).div(2)
+    const series = (k: number) =>
+      z.mul(
+        ce.function('HypergeometricPFQ', [
+          ce.function('List', Array(k).fill(ce.One)),
+          ce.function('List', Array(k).fill(ce.number(2))),
+          z,
+        ])
+      );
+    return ce
+      .function('ExpIntegralEi', [z])
+      .sub(series(2))
+      .pow(2)
+      .div(2)
       .add(series(3));
   }
   // After parts, expand (z − shift)ⁿ. Each zʲ/ln(z) integrates to
@@ -4923,8 +5006,10 @@ export function exponentialIntegralProduct(
     sum = sum.add(ei.mul(shift.neg().pow(n - j)).mul(choose));
     choose = (choose * (n - j)) / (j + 1);
   }
-  return X.pow(n).mul(ce.function('LogIntegral', [z]))
-    .sub(sum.div(slope.pow(n))).div(n);
+  return X.pow(n)
+    .mul(ce.function('LogIntegral', [z]))
+    .sub(sum.div(slope.pow(n)))
+    .div(n);
 }
 
 /** Apply 8.1 #4–6 in the affine argument itself. Otherwise the by-parts
@@ -4936,8 +5021,11 @@ export function affineErrorSquare(
 ): Expression | null {
   const f = u.op1;
   if (
-    !f || !['Erf', 'Erfc', 'Erfi'].includes(f.operator) ||
-    f.ops?.length !== 1 || u.ops?.length !== 2 || !u.ops[1].isSame(2) ||
+    !f ||
+    !['Erf', 'Erfc', 'Erfi'].includes(f.operator) ||
+    f.ops?.length !== 1 ||
+    u.ops?.length !== 2 ||
+    !u.ops[1].isSame(2) ||
     !isLibraryOperator(u, 'Power', { calculus: true }) ||
     !isLibraryOperator(f, undefined, { calculus: true })
   )
@@ -4986,7 +5074,9 @@ export function logSineSquare(
   const s = ce.function('Sin', [w]);
   const c = ce.function('Cos', [w]);
   const L = ce.function('Ln', [s]);
-  if (![s, c, L].every((f) => isLibraryOperator(f, undefined, { calculus: true })))
+  if (
+    ![s, c, L].every((f) => isLibraryOperator(f, undefined, { calculus: true }))
+  )
     return null;
   const J = integrate(ce.function('Ln', [ce.function('Sin', [ce.symbol(x)])]));
   if (!J || J.has('Integrate')) return null;
@@ -5235,7 +5325,10 @@ const VALUE_FNS: Record<string, ValueFn> = {
   // Larger orders and other functions keep their unexpanded value.
   FunctionExpand: (args, ctx) => {
     const f = build(args[0], ctx);
-    if (f.ops?.length !== 2 || !isLibraryOperator(f, 'Gamma', { calculus: true }))
+    if (
+      f.ops?.length !== 2 ||
+      !isLibraryOperator(f, 'Gamma', { calculus: true })
+    )
       return f;
     const [n, z] = f.ops;
     if (!isNumber(n) || !n.isInteger || n.re < 1 || n.re > 12) return f;

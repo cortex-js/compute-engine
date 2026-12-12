@@ -1071,7 +1071,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         const upper = a.ops.map(real);
         const lower = b.ops.map(real);
         if (z.isComplex) {
-          if (!Number.isFinite(z.re) || !Number.isFinite(z.im)) return undefined;
+          if (!Number.isFinite(z.re) || !Number.isFinite(z.im))
+            return undefined;
           const value = bigHypergeometricPFQComplex(
             engine,
             upper,
@@ -1786,9 +1787,16 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       type: ([n, z], context) => {
         // Zero can be a pole. Negative arguments can have a nonzero
         // imaginary part even for positive integer orders.
-        const real = n && z && isSubtype(n.type, 'real') &&
-          isSubtype(z.type, 'real') && signOfType(z.type) === 'positive';
-        return BoxedType.forResult(real ? 'real' : 'number', context.engine._typeResolver);
+        const real =
+          n &&
+          z &&
+          isSubtype(n.type, 'real') &&
+          isSubtype(z.type, 'real') &&
+          signOfType(z.type) === 'positive';
+        return BoxedType.forResult(
+          real ? 'real' : 'number',
+          context.engine._typeResolver
+        );
       },
       evaluate: guardDigitsN(([n, z], { engine, numericApproximation }) => {
         if (!isNumber(n) || !n.isFinite || n.isComplex || !isNumber(z))
@@ -1798,7 +1806,10 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         if (z.isSame(0)) {
           if (n.isSame(1)) return engine.PositiveInfinity;
           if (n.isGreater(1))
-            return floatIfFloatOperand([n, z], engine.One.div(n.sub(engine.One)));
+            return floatIfFloatOperand(
+              [n, z],
+              engine.One.div(n.sub(engine.One))
+            );
           if (n.isInteger) return engine.ComplexInfinity;
           return undefined;
         }
@@ -1818,7 +1829,9 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           const scale = x.pow(s.neg(), p);
           const re = g.re.mul(scale).toPrecision(engine.precision);
           const im = g.im.mul(scale).toPrecision(engine.precision);
-          return engine.number(engine._inexactNumericValue(im.isZero() ? re : { re, im }));
+          return engine.number(
+            engine._inexactNumericValue(im.isZero() ? re : { re, im })
+          );
         }
         const g = bigIncompleteGammaUpper(engine, s, x, p);
         if (!g.isFinite() || g.isZero()) return undefined;

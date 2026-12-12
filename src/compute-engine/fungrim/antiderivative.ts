@@ -2,16 +2,32 @@ import type { Expression } from '../types-expression.js';
 import type { IComputeEngine } from '../types-engine.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { subsWithCapture } from '../boxed-expression/subs-capture-mode.js';
-import { boxCompiledRule, FUNGRIM_CORE, type BoxedRuleParts } from './loader.js';
+import {
+  boxCompiledRule,
+  FUNGRIM_CORE,
+  type BoxedRuleParts,
+} from './loader.js';
 
 // Use only identities that preserve the principal value, including at
 // endpoints. Never pull in solve templates or the host's simplify rules.
 const selected = new Set([
   '208da7', // Li₂(i)
-  '19d480', 'e68d11', 'f826a6', '48ac55', // Gamma
-  '157c6c', '3c1021', '645e30', '706783', 'c6c92a', // arctangent values
-  '699c83', '2f1f7b', // logarithm values
-  '1c22f1', 'da58f7', '56667c', '69c5ef', 'e2161b', // sine
+  '19d480',
+  'e68d11',
+  'f826a6',
+  '48ac55', // Gamma
+  '157c6c',
+  '3c1021',
+  '645e30',
+  '706783',
+  'c6c92a', // arctangent values
+  '699c83',
+  '2f1f7b', // logarithm values
+  '1c22f1',
+  'da58f7',
+  '56667c',
+  '69c5ef',
+  'e2161b', // sine
   '3cc884', // square root of a real square
   '4c1e1e', // principal log of an exponential
   'f516e3', // principal arctangent of a tangent
@@ -48,10 +64,28 @@ function index(ce: IComputeEngine): Index {
 // Traverse ordinary arithmetic only. In particular, a body under a binder
 // must never inherit assumptions about a same-named outer symbol.
 const transparent = new Set([
-  'Add', 'Negate', 'Multiply', 'Divide', 'Power', 'Sqrt', 'Abs',
-  'Ln', 'Sin', 'Cos', 'Tan', 'Arctan', 'Gamma', 'PolyLog',
-  'SinIntegral', 'CosIntegral', 'SinhIntegral', 'CoshIntegral',
-  'FresnelS', 'FresnelC', 'ExpIntegralEi', 'LogIntegral',
+  'Add',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Abs',
+  'Ln',
+  'Sin',
+  'Cos',
+  'Tan',
+  'Arctan',
+  'Gamma',
+  'PolyLog',
+  'SinIntegral',
+  'CosIntegral',
+  'SinhIntegral',
+  'CoshIntegral',
+  'FresnelS',
+  'FresnelC',
+  'ExpIntegralEi',
+  'LogIntegral',
 ]);
 
 // Cofunction shifts in Rubi can leave x/2 − π/2 + π/4 + π/4 inside
@@ -66,8 +100,12 @@ function collectPi(e: Expression): Expression {
   for (const term of e.ops) {
     if (term.isSame(ce.Pi)) total = total.add(1);
     else if (
-      isFunction(term) && term.operator === 'Multiply' && term.nops === 2 &&
-      term.op2.isSame(ce.Pi) && isNumber(term.op1) && term.op1.isExact &&
+      isFunction(term) &&
+      term.operator === 'Multiply' &&
+      term.nops === 2 &&
+      term.op2.isSame(ce.Pi) &&
+      isNumber(term.op1) &&
+      term.op1.isExact &&
       term.op1.type.matches('rational')
     )
       total = total.add(term.op1);
@@ -84,8 +122,12 @@ function cost(expr: Expression): number {
   let remaining = 128;
   function visit(e: Expression): number {
     if (--remaining < 0) return Infinity;
-    let total = e.operator === 'PolyLog' ? 13 :
-      ['Gamma', 'Arctan', 'Ln', 'Sin'].includes(e.operator) ? 5 : 1;
+    let total =
+      e.operator === 'PolyLog'
+        ? 13
+        : ['Gamma', 'Arctan', 'Ln', 'Sin'].includes(e.operator)
+          ? 5
+          : 1;
     if (isFunction(e)) {
       for (const op of e.ops) {
         total += visit(op);
@@ -99,7 +141,9 @@ function cost(expr: Expression): number {
 
 function rewrite(e: Expression, rule: BoxedRuleParts): Expression | undefined {
   const sub = e.match(rule.match, {
-    recursive: false, useVariations: false, matchPermutations: false,
+    recursive: false,
+    useVariations: false,
+    matchPermutations: false,
   });
   if (!sub) return undefined;
   // No tolerance-based matches of a literal or a coefficient.
@@ -112,7 +156,9 @@ function rewrite(e: Expression, rule: BoxedRuleParts): Expression | undefined {
   if (rule.id === 'fungrim:f516e3') {
     const angle = sub._theta;
     if (
-      !angle || !isNumber(angle) || !angle.type.matches('real') ||
+      !angle ||
+      !isNumber(angle) ||
+      !angle.type.matches('real') ||
       !(Math.abs(angle.re) <= 1)
     )
       return undefined;

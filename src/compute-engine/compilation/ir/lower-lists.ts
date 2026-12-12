@@ -4290,7 +4290,11 @@ export function listLowering(cx: Lowering) {
     if (h === 'Contains' || h === 'IndexOf') return search(e);
     const paired = PAIRED_STATISTICS.get(h);
     if (paired)
-      return cx.apply(e, op(paired), e.ops.map((x) => reals(e, cx.value(x)!)));
+      return cx.apply(
+        e,
+        op(paired),
+        e.ops.map((x) => reals(e, cx.value(x)!))
+      );
     if (STATISTICS.has(h)) return statistic(e);
     if (h === 'Sort' && e.nops === 2) return sortBy(e);
     // A list of strings (CE-1574), for `Sort` and `Unique`.

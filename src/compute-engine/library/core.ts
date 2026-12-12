@@ -935,7 +935,9 @@ function readsOutsideFunctionLiterals(
   if (sym(expr) === name) return !heldOnly || !expr.isCanonical;
   if (!isFunction(expr) || expr.operator === 'Function') return false;
   if (expr.operator === name && (!heldOnly || !expr.isCanonical)) return true;
-  return expr.ops.some((op) => readsOutsideFunctionLiterals(op, name, heldOnly));
+  return expr.ops.some((op) =>
+    readsOutsideFunctionLiterals(op, name, heldOnly)
+  );
 }
 
 /**

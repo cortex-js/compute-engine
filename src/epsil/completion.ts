@@ -555,7 +555,10 @@ export function epsilCompletions(
   if (inUnit || afterUnitOperator) {
     const items: Candidate[] = [];
     const spelling = prefix.normalize('NFC');
-    const names = new Set([...unitRegistrySymbols(), ...Object.keys(UNIT_ALIASES)]);
+    const names = new Set([
+      ...unitRegistrySymbols(),
+      ...Object.keys(UNIT_ALIASES),
+    ]);
     for (const label of names)
       if (label.startsWith(spelling) && unitName(label))
         items.push({ label, kind: 'value', detail: 'unit', rank: 1, tier: 0 });

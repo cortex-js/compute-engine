@@ -44,7 +44,10 @@ import {
   ParsingDiagnostic,
 } from './diagnostics.js';
 import { unitEnd } from './unit-literal.js';
-import { UNIT_ALIASES, unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
+import {
+  UNIT_ALIASES,
+  unitSpelling,
+} from '../compute-engine/numerics/unit-aliases.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { tokenize } from './lexer.js';
 import {
