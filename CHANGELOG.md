@@ -59,6 +59,16 @@
 
 ### Bug Fixes
 
+- **A type error names a type that the program cannot name with its
+  module** (CE-2818). In Epsil, a value of a private type `Square` of
+  `./shapes.epsil` given to a parameter of the type `Point` read "Expected
+  `Point`, got `Square`". It now reads "Expected `Point`, got
+  `Square (/shapes.epsil)`". The same holds for a type imported under
+  another name (`import Point as A`) and for a type that the program does
+  not import. A type that the program reads by its name keeps its name. An
+  error made in the code of a module names the types as the module reads
+  them.
+
 - **Compiled JavaScript integrates a product of sines and cosines with
   frequencies of irrational ratio over a half-line** (CE-2670). The
   compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now gives `0`

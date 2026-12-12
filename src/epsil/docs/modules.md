@@ -137,9 +137,13 @@ A module can declare types, protocols and conformances. They belong to the
 module: two modules that both declare `Point` declare two types, and a
 program that imports a function of the module can use the values that it
 returns, of a type that the program cannot name. A conformance adds to a type
-or a protocol that the module declares. A message that shows two types of
-one name writes each one with the identity of its module: "Expected
-`Point (/b.epsil)`, got `Point (/a.epsil)`".
+or a protocol that the module declares. A message writes a type of a module
+with the identity of its module when the program cannot name the type by its
+name: a private type of the module ("got `Square (/shapes.epsil)`"), a type
+that the program does not import or imports under another name, or one of
+two types of one name ("Expected `Point (/b.epsil)`, got
+`Point (/a.epsil)`"). An error made in the code of a module names the types
+as the module reads them.
 
 A problem in a module is reported at the `import` of the program that leads
 to it, with a note for each module on the way.

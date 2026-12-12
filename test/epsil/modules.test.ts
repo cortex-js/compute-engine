@@ -711,16 +711,78 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(result.value.latex).toBe('\\operatorname{Square}(1)');
   });
 
-  test('a private type of a module is named in a diagnostic', () => {
-    const { diagnostics } = runProgram(
-      { '/shapes.epsil': SHAPES },
-      [
-        'from "./shapes.epsil" import Point, unitSquare',
-        'function norm(q: Point) -> real { q.x }',
-        'norm(unitSquare())',
-      ].join('\n')
-    );
-    expect(diagnostics).toEqual(['Expected `Point`, got `Square`']);
+  test('a type that the program cannot name is written with its module (CE-2818)', () => {
+    const files = { '/shapes.epsil': SHAPES };
+    // A private type: the program reads no `Square`.
+    expect(
+      runProgram(
+        files,
+        [
+          'from "./shapes.epsil" import Point, unitSquare',
+          'function norm(q: Point) -> real { q.x }',
+          'norm(unitSquare())',
+        ].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point`, got `Square (/shapes.epsil)`']);
+    // A type imported under an alias: the program reads no `Point`.
+    expect(
+      runProgram(
+        files,
+        [
+          'from "./shapes.epsil" import Point as A',
+          'function size(q: A) -> real { q.x }',
+          'size(7)',
+        ].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point (/shapes.epsil)`, got `7`']);
+    // A type that the program does not import.
+    const main = [
+      'from "./shapes.epsil" import unitSquare',
+      'let p: real = unitSquare()',
+      'p',
+    ].join('\n');
+    expect(runProgram(files, main).diagnostics).toEqual([
+      'The value `unitSquare()` of type `Square (/shapes.epsil)` is not compatible with the declared type `real`',
+    ]);
+    // The static check of an editor writes the same text, and keeps the name
+    // of a type that the program imports by its name.
+    const statics = (source: string) => {
+      ce = new ComputeEngine();
+      const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+      const { resolveImport } = checker.check(source, { url: '/main.epsil' });
+      return checkEpsil(ce, source, {
+        url: '/main.epsil',
+        resolveImport,
+      }).diagnostics.map((d) => epsilDiagnosticMessage(d));
+    };
+    expect(statics(main)).toEqual([
+      'The value `unitSquare()` of type `Square (/shapes.epsil)` is not compatible with the declared type `real`',
+    ]);
+    expect(
+      statics('from "./shapes.epsil" import Point\nlet p: Point = 7\np')
+    ).toEqual([
+      expect.stringContaining(
+        'is not compatible with the declared type `Point`'
+      ),
+    ]);
+  });
+
+  test('an error made in the code of a module names its types as the module reads them', () => {
+    // The name is read where the error is made: in the scope of the module,
+    // `Square` reads its private type.
+    const files = {
+      '/m.epsil': [
+        'type Square = tuple<side: real>',
+        'export function sq(s: Square) -> real { s.side }',
+        'export function wrap(v) { sq(v) }',
+      ].join('\n'),
+    };
+    expect(
+      runProgram(files, 'from "./m.epsil" import sq\nsq(7)').diagnostics
+    ).toEqual(['Expected `Square (/m.epsil)`, got `7`']);
+    expect(
+      runProgram(files, 'from "./m.epsil" import wrap\nwrap(7)').value
+    ).toBe('Error(ErrorCode("incompatible-type", "Square", "7"), 7)');
   });
 
   test('a type and a protocol imported under other names', () => {
@@ -852,13 +914,26 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         ].join('\n')
       ).diagnostics
     ).toEqual(['Expected `Point`, got `Point (/a.epsil)`']);
-    // A message about one record of the name is not changed.
+    // A message about one record of the name writes its module only when
+    // the program does not read the record as `Point` (CE-2818). A new
+    // engine: the program above declared a `Point` of its own.
+    ce = new ComputeEngine();
     expect(
       runProgram(
         files,
-        [...imports, 'function k(q: B) { q.y }', 'k(7)'].join('\n')
+        [
+          'from "./b.epsil" import Point',
+          'function k(q: Point) { q.y }',
+          'k(7)',
+        ].join('\n')
       ).diagnostics
     ).toEqual(['Expected `Point`, got `7`']);
+    expect(
+      runProgram(
+        files,
+        [...imports, 'function k2(q: B) { q.y }', 'k2(7)'].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point (/b.epsil)`, got `7`']);
   });
 
   test('a variable of one of two types of one name, at the run and in the static check', () => {
@@ -909,16 +984,16 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       'from "./a.epsil" import Point as A',
       'from "./b.epsil" import Point as B',
     ];
-    expect(
-      statics2([...imports, 'let p: B = A(7)', 'p'].join('\n'))
-    ).toEqual([
+    expect(statics2([...imports, 'let p: B = A(7)', 'p'].join('\n'))).toEqual([
       expect.stringContaining(
         'of type `Point (/a.epsil)` is not compatible with the declared type `Point (/b.epsil)`'
       ),
     ]);
     expect(
       statics2(
-        [...imports, 'let k = (q: B) => q.y', 'let p: A = A(7)', 'k(p)'].join('\n')
+        [...imports, 'let k = (q: B) => q.y', 'let p: A = A(7)', 'k(p)'].join(
+          '\n'
+        )
       )
     ).toEqual(['Expected `Point (/b.epsil)`, got `Point (/a.epsil)`']);
     // An empty list fits both types: no error.
@@ -2128,7 +2203,7 @@ describe('NAMESPACE IMPORTS', () => {
       )
     ).toEqual([]);
     expect(check('function f(p: g::Point) -> real { p.x }\nf(1)')).toEqual([
-      expect.stringContaining('Expected `Point`'),
+      expect.stringContaining('Expected `Point (/shapes.epsil)`'),
     ]);
     expect(check('g::tau')).toEqual([
       '`g` does not export `tau`. A module exports a name with `export`',

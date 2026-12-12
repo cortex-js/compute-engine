@@ -12,15 +12,18 @@ import { reduceType } from '../common/type/reduce.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import { moduleOfScope } from './module-registry.js';
 import {
+  lookupRecord,
+  recordKey,
   recordOfKey,
   recordScope,
+  type ScopeHost,
   type ScopedRecord,
 } from './scoped-registry.js';
 
 import { asLatexString, isLatexString } from './latex-syntax/utils.js';
 import type { Expression, Metadata, ExpressionInput } from './global-types.js';
 
-type ValidationHost = {
+type ValidationHost = ScopeHost & {
   /** The type records of the engine, by name. */
   readonly _typeRegistry?: Readonly<Record<string, ScopedRecord>>;
   string(s: string, metadata?: Metadata): Expression;
@@ -112,11 +115,24 @@ function displayedExpectedType(expected: Type): string {
 }
 
 /**
- * The texts that `texts` writes, with each type of a name that names two
- * records in them written with its module: an argument of the type `Point`
- * of `/a.epsil` given for the type `Point` of `/b.epsil` reads "Expected
- * `Point (/b.epsil)`, got `Point (/a.epsil)`", not "Expected `Point`, got
- * `Point`". A record of no module keeps its name.
+ * The texts that `texts` writes, with a type of a module written with its
+ * module (`docs/plans/2026-12-10-ce2178-2-epsil-module-types.md`, section 2)
+ * when its bare name does not read it:
+ *
+ * - the name names two records in the texts: an argument of the type `Point`
+ *   of `/a.epsil` given for the type `Point` of `/b.epsil` reads "Expected
+ *   `Point (/b.epsil)`, got `Point (/a.epsil)`", not "Expected `Point`, got
+ *   `Point`";
+ * - the name, read in the current scope of `engine`, gives another record or
+ *   none: a value of the private type `Square` of `/shapes.epsil`, or of a
+ *   type imported under an alias (`import Point as A`), reads
+ *   `Square (/shapes.epsil)`, `Point (/shapes.epsil)`.
+ *
+ * The name is read where the error is made: an error made while a function
+ * of a module runs writes the types of the module as the module reads them
+ * (`Square`).
+ *
+ * A record of no module keeps its name.
  *
  * Such a text is for the reader: it does not parse back as a type.
  */
@@ -124,25 +140,41 @@ export function distinctRecordTexts(
   engine: ValidationHost,
   texts: () => [string, string]
 ): [string, string] {
-  // The identity keys of each name that the texts write.
+  const registry = engine._typeRegistry;
+  // The identity keys of each name that the texts write, and whether one
+  // of them is a record of a module.
   const keys = new Map<string, Set<string>>();
+  let ofModule = false;
   const plain = withRecordText((name, key) => {
     const ofName = keys.get(name);
     if (ofName === undefined) keys.set(name, new Set([key]));
     else ofName.add(key);
+    if (!ofModule && registry !== undefined)
+      ofModule = moduleOfKey(registry, key) !== undefined;
     return undefined;
   }, texts);
-  const registry = engine._typeRegistry;
-  if (registry === undefined || ![...keys.values()].some((k) => k.size > 1))
-    return plain;
+  if (registry === undefined || !ofModule) return plain;
   const recordText: RecordText = (name, key) => {
-    if ((keys.get(name)?.size ?? 0) < 2) return undefined;
-    const record = recordOfKey(registry, key);
-    const scope = record === undefined ? undefined : recordScope(record);
-    const module = scope === undefined ? undefined : moduleOfScope(scope);
-    return module === undefined ? undefined : ` (${module})`;
+    const module = moduleOfKey(registry, key);
+    if (module === undefined) return undefined;
+    if ((keys.get(name)?.size ?? 0) < 2) {
+      const read = lookupRecord(registry, name, engine);
+      if (read !== undefined && recordKey(read) === key) return undefined;
+    }
+    return ` (${module})`;
   };
   return withRecordText(recordText, texts);
+}
+
+/** The module that declares the record of `registry` whose identity key is
+ * `key`, or `undefined` for a record of no module. */
+function moduleOfKey(
+  registry: Readonly<Record<string, ScopedRecord>>,
+  key: string
+): string | undefined {
+  const record = recordOfKey(registry, key);
+  const scope = record === undefined ? undefined : recordScope(record);
+  return scope === undefined ? undefined : moduleOfScope(scope);
 }
 
 export function createTypeErrorExpression(
