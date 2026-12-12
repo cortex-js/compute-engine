@@ -677,6 +677,25 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(value).toBe('1');
   });
 
+  test('a value of a private type named like a library operator displays as a call', () => {
+    // `Square` is also the library operator x², whose notation is `2^2`
+    // (CE-2714). The value is displayed outside the scope of its module.
+    const main = 'from "./shapes.epsil" import unitSquare\nunitSquare()';
+    const session = createEpsilModuleSession(
+      ce,
+      memoryHost({ '/shapes.epsil': SHAPES }).host
+    );
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    expect(prep.diagnostics).toEqual([]);
+    const result = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: prep.resolveImport,
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe('Square(1)');
+    expect(result.value.latex).toBe('\\operatorname{Square}(1)');
+  });
+
   test('a private type of a module is named in a diagnostic', () => {
     const { diagnostics } = runProgram(
       { '/shapes.epsil': SHAPES },

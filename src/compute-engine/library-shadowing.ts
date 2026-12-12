@@ -281,6 +281,67 @@ export function shadowsLibraryOperator(
 }
 
 /**
+ * True when the call `node` has the name of a library operator, and is bound
+ * to a definition that a program made: the constructor of a type of the
+ * program (`type Square = tuple<side: real>`, `_mintedTypeConstructor`), a
+ * function made from a function literal (an Epsil `function Sqrt(x) { … }`,
+ * `ce.assign('Sqrt', ce.parse('x \\mapsto x+1'))`, `_isLambda`), a function
+ * of several clauses (`_isMultiClause`), or a function value (a parameter
+ * of a function literal, which has no operator definition). The text and
+ * LaTeX serializers write such a call as a call of its name (`Square(2)`),
+ * not with the notation of the library operator (`2^2`), which shows
+ * another operator.
+ *
+ * An operator definition that the host declares with handlers for a library
+ * name (`ce.declare('Sqrt', { … })`, a copy of the library definition with
+ * other handlers) gives false: the host replaces the operator and keeps its
+ * notation. A caller-supplied library (the constructor's `libraries` option)
+ * gives false too. A node with no definition gives false.
+ */
+export function callsProgramDefinitionOfLibraryName(
+  node: Parameters<typeof isLibraryOperator>[0]
+): boolean {
+  if (!shadowsLibraryOperator(node, { customLibrary: false })) return false;
+  const def = node.operatorDefinition as
+    | {
+        _mintedTypeConstructor?: unknown;
+        _isLambda?: boolean;
+        _isMultiClause?: boolean;
+      }
+    | undefined;
+  if (def === undefined) return node.valueDefinition !== undefined;
+  return (
+    def._mintedTypeConstructor !== undefined ||
+    def._isLambda === true ||
+    def._isMultiClause === true
+  );
+}
+
+/**
+ * True when the symbol `sym` has the name of a library operator and is bound
+ * to a definition that a program made, as for
+ * {@link callsProgramDefinitionOfLibraryName}: a parameter `Sin` of a
+ * function literal, or the name of a function made from a function literal.
+ * The serializers write such a symbol as its name, as they write a call of
+ * it, not with the notation of the library operator (`sin`, `\sin`): in
+ * `(Sin) ↦ Sin(x)`, the parameter and the head of the call are spelled the
+ * same way.
+ */
+export function namesProgramDefinitionOfLibraryName(sym: {
+  readonly symbol: string;
+  readonly operatorDefinition: object | undefined;
+  readonly valueDefinition: unknown;
+  readonly engine: Parameters<typeof isLibraryOperator>[0]['engine'];
+}): boolean {
+  return callsProgramDefinitionOfLibraryName({
+    operator: sym.symbol,
+    operatorDefinition: sym.operatorDefinition,
+    valueDefinition: sym.valueDefinition,
+    engine: sym.engine,
+  });
+}
+
+/**
  * True when a library rule that builds its result BY NAME in the current
  * scope must not apply to the call `node`. Such a rule (an antiderivative, a
  * derivative table, a piecewise or a discrete integration rule) applies only

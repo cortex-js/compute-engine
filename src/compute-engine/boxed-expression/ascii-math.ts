@@ -36,6 +36,10 @@ import {
   errorOpsWithoutTrace,
 } from './error-value.js';
 import { MAX_DISPLAYED_ARRAY_CELLS } from './object-walk.js';
+import {
+  callsProgramDefinitionOfLibraryName,
+  namesProgramDefinitionOfLibraryName,
+} from '../library-shadowing.js';
 
 /** Helper type for expressions known to be function expressions (in operator/function callbacks) */
 type FnExpr = Expression & FunctionInterface;
@@ -1205,7 +1209,18 @@ export function toAsciiMath(
   //
   // A symbol?
   //
-  if (isSymbol(expr)) return serializeSymbol(expr.symbol, options);
+  if (isSymbol(expr)) {
+    // A symbol bound to a definition that a program made for a library name
+    // (a parameter `Sin`) is written as its name, as a call of it is below,
+    // not with the spelling of the library operator (`sin`). A spelling
+    // that the caller gives for the name is used.
+    if (
+      !(options.symbols && Object.hasOwn(options.symbols, expr.symbol)) &&
+      namesProgramDefinitionOfLibraryName(expr)
+    )
+      return `"${expr.symbol}"`;
+    return serializeSymbol(expr.symbol, options);
+  }
 
   const serialize: AsciiMathSerializer = (expr, precedence = 0) =>
     toAsciiMath(expr, options, precedence);
@@ -1308,6 +1323,18 @@ export function toAsciiMath(
   // A tensor value is a plain `List` `BoxedFunction` (_kind = 'function').
   //
   const fnExpr = isFunction(expr) ? expr : null;
+  // A call bound to a definition that a program made for a library name (a
+  // type of the program named `Square`, an Epsil function named `Sqrt`) is a
+  // call of its name: the notation of the library operator (`2^2`) would
+  // show another operator. A spelling that the caller gives for the name is
+  // used.
+  if (
+    fnExpr &&
+    !(options.operators && Object.hasOwn(options.operators, expr.operator)) &&
+    !(options.functions && Object.hasOwn(options.functions, expr.operator)) &&
+    callsProgramDefinitionOfLibraryName(fnExpr)
+  )
+    return `${expr.operator}(${fnExpr.ops.map((x) => serialize(x)).join(', ')})`;
   if (
     fnExpr &&
     expr.operator === 'Range' &&

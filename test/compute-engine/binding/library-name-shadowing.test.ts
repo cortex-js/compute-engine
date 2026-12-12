@@ -157,3 +157,120 @@ describe('a user function shadows a head that canonicalization folds', () => {
     expect(ce.box(['Square', 3]).evaluate().toString()).toBe('103');
   });
 });
+
+// A call bound to a definition that a program made for a library name is
+// written as a call of that name: the notation of the library operator
+// (`2^2` for `Square`) shows another operator, and its LaTeX reads back as
+// that operator (CE-2714).
+describe('a call of a program definition of a library name displays as a call', () => {
+  test.each([
+    [
+      'type Square = tuple<side: real>\nSquare(2)',
+      'Square(2)',
+      '\\operatorname{Square}(2)',
+    ],
+    [
+      'type Sqrt = tuple<a: real>\n[Sqrt(4), Sqrt(9)]',
+      '[Sqrt(4),Sqrt(9)]',
+      '\\bigl\\lbrack\\operatorname{Sqrt}(4), \\operatorname{Sqrt}(9)\\bigr\\rbrack',
+    ],
+    [
+      'type Square = tuple<side: real>\nfunction unit() { Square(1) }\nunit()',
+      'Square(1)',
+      '\\operatorname{Square}(1)',
+    ],
+    [
+      'function Sqrt(x) { x + 100 }\n(y) => Sqrt(y)',
+      '(y) => Sqrt(y)',
+      'y\\mapsto\\operatorname{Sqrt}(y)',
+    ],
+    [
+      'function Sqrt(x: real) -> real { x + 100 }\nfunction Sqrt(x: string) -> real { 1 }\n(y) => Sqrt(y)',
+      '(y) => Sqrt(y)',
+      'y\\mapsto\\operatorname{Sqrt}(y)',
+    ],
+  ])('%j', (source, text, latex) => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(ce, source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe(text);
+    expect(r.value.latex).toBe(latex);
+  });
+
+  test('a value in a dictionary', () => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(
+      ce,
+      'type Square = tuple<side: real>\n{"a" -> Square(2)}'
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('{"a" -> Square(2)}');
+    expect(r.value.latex).toBe(
+      '\\operatorname{Dictionary}(\\operatorname{KeyValuePair}(\\text{a}, \\operatorname{Square}(2)))'
+    );
+  });
+
+  test('the LaTeX reads back as a call of the program definition', () => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(ce, 'type Square = tuple<side: real>\nSquare(2)');
+    const back = ce.parse(r.value.latex);
+    expect(back.json).toEqual(['Square', 2]);
+    expect(back.type.toString()).toBe('Square');
+  });
+
+  test('a function value assigned to a library name', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Sqrt', ce.parse('x \\mapsto x+1'));
+    const call = ce.box(['Sqrt', 'q']);
+    expect(call.toString()).toBe('Sqrt(q)');
+    expect(call.latex).toBe('\\operatorname{Sqrt}(q)');
+  });
+
+  test('a parameter named like a library operator is spelled as its calls', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', ['Add', ['Sin', 0], ['Sin', 'x']], 'Sin']);
+    expect(f.toString()).toBe('("Sin") => Sin(x) + Sin(0)');
+    expect(f.latex).toBe(
+      '\\mathrm{Sin}\\mapsto\\operatorname{Sin}(x)+\\operatorname{Sin}(0)'
+    );
+    expect(ce.parse(f.latex).json).toEqual([
+      'Function',
+      ['Block', ['Add', ['Sin', 'x'], ['Sin', 0]]],
+      'Sin',
+    ]);
+  });
+
+  test('a library power written as `Square` keeps its notation', () => {
+    // The LaTeX serializer receives `Power(x, 2)` as `["Square", "x"]`, the
+    // same form as the value of the type `Square`: both keep the library
+    // notation, which never shows a library call as a call of the type.
+    const ce = new ComputeEngine();
+    const power = ce.box(['Power', 'x', 2]);
+    executeEpsil(ce, 'type Square = tuple<side: real>');
+    const list = ce.function('List', [ce.box(['Square', 'x']), power]);
+    expect(list.toString()).toBe('[Square(x),x^2]');
+    expect(list.latex).toBe('\\bigl\\lbrack x^2, x^2\\bigr\\rbrack');
+  });
+
+  test('a call of the library operator keeps its notation', () => {
+    const ce = new ComputeEngine();
+    const square = ce.box(['Square', 'x']);
+    expect(square.toString()).toBe('x^2');
+    expect(square.latex).toBe('x^2');
+    // A call made before the program declares the name stays a call of the
+    // library operator
+    executeEpsil(ce, 'type Square = tuple<side: real>');
+    expect(square.toString()).toBe('x^2');
+    expect(square.latex).toBe('x^2');
+  });
+
+  test('a host operator definition of a library name keeps its notation', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Sqrt', {
+      ...ce.lookupDefinition('Sqrt')!.operator!,
+      canonical: (ops, { engine }) => engine._fn('Sqrt', ops),
+    });
+    expect(ce.box(['Sqrt', 8]).toString()).toBe('sqrt(8)');
+    expect(ce.box(['Sqrt', 8]).latex).toBe('\\sqrt{8}');
+  });
+});

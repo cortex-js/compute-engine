@@ -9,14 +9,23 @@ import type {
   JsonSerializationOptions,
 } from '../global-types.js';
 import { CancellationError } from '../../common/interruptible.js';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import {
+  shadowsLibraryName,
+  callsProgramDefinitionOfLibraryName,
+  namesProgramDefinitionOfLibraryName,
+} from '../library-shadowing.js';
 import {
   isCardinalityOperand,
   isPointListCoordinateSource,
   isPointListReading,
 } from '../collection-utils.js';
-import { isNumberExpression, stringValue } from '../../math-json/utils.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import {
+  isNumberExpression,
+  operator,
+  stringValue,
+  symbol,
+} from '../../math-json/utils.js';
+import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { containsObject } from './object-walk.js';
 import {
   isListReceivingAnnotatedParameter,
@@ -85,6 +94,8 @@ export function latexSerializeOptions(
   // Computed when the serializer first meets a `Count`, and only once.
   let countOperands: Map<string, boolean> | undefined;
   let sourceBindsAbs: boolean | undefined;
+  // Computed when the serializer first meets a call, and only once.
+  let userCalls: ReturnType<typeof userCallSpellings> | undefined;
   return {
     ...ce.latexOptions,
     ...options,
@@ -169,6 +180,23 @@ export function latexSerializeOptions(
     },
     // The same test as the canonical form of `D` (`isFunctionSymbolName()`).
     readsAsFunctionSymbol: (name: string) => isFunctionSymbolName(ce, name),
+    readsAsLibraryCall: (expr: MathJsonExpression) => {
+      if (source === undefined) return undefined;
+      const name = symbol(expr) ?? operator(expr);
+      try {
+        userCalls ??= ce._resolveOnly(() =>
+          userCallSpellings(source, sourceJson)
+        );
+        if (!userCalls.names.has(name)) return undefined;
+        return userCalls.calls.get(JSON.stringify(expr)) === true
+          ? false
+          : undefined;
+      } catch (e) {
+        // As for `readsAsPointList` above: the library notation is used
+        if (e instanceof CancellationError) throw e;
+        return undefined;
+      }
+    },
   };
 }
 
@@ -314,6 +342,116 @@ function addParameterDefinitions(param: Expression, into: Set<unknown>): void {
       if (e.valueDefinition !== undefined) into.add(e.valueDefinition);
     } else if (isFunction(e)) pending.push(...e.ops);
   }
+}
+
+/**
+ * The operators that the MathJSON serializer can write with the name of
+ * another operator (`serializePrettyJsonFunction()` and the exclusions of
+ * `serializeJsonFunction()` in `serialize.ts`): `Power(x, 2)` as
+ * `Square(x)`, `Add(a, Negate(b))` as `Subtract(a, b)`. Only a call of one
+ * of these has its display form compared with the names of
+ * `userCallSpellings()`, so that a call of another operator is not
+ * serialized a second time.
+ */
+const RENAMED_BY_DISPLAY: ReadonlySet<string> = new Set([
+  'Add',
+  'Complex',
+  'Divide',
+  'Exp',
+  'Function',
+  'Multiply',
+  'Negate',
+  'Pair',
+  'Power',
+  'Rational',
+  'Root',
+  'Single',
+  'Sqrt',
+  'Square',
+  'Subtract',
+  'Triple',
+  'Tuple',
+]);
+
+/**
+ * The calls of `expr` that have the name of a library operator and are
+ * bound to a definition that a program made
+ * (`callsProgramDefinitionOfLibraryName()`): a value of a type of the
+ * program named `Square`, a call of an Epsil function named `Sqrt`. Each
+ * such call is written as a call of its name (`readsAsLibraryCall` in
+ * `latexSerializeOptions()`). `names` holds their operator names, so that
+ * the serializer makes no key for a call of another name. `calls` is keyed
+ * by the JSON text of the MathJSON form of a call of one of these names,
+ * made as in `tupleOperandSources()`: the entry is `true` when each call of
+ * `expr` with this form is such a call. Two calls with the same form and
+ * different bindings give `false`: the library notation is then used for
+ * both. So does a library call that the options `jsonOptions` write with
+ * the name of another library operator (`Power(x, 2)` as `Square(x)`).
+ * A symbol bound to a program definition of a library name (a parameter
+ * `Sin`, `namesProgramDefinitionOfLibraryName()`) is collected the same
+ * way, so that it is spelled as its name.
+ *
+ * The test reads the definition each node is bound to, so it is right when
+ * `expr` is serialized outside the scope where it was bound (the value of a
+ * function of a file module).
+ */
+function userCallSpellings(
+  expr: Expression,
+  jsonOptions?: Readonly<Partial<JsonSerializationOptions>>
+): { names: ReadonlySet<string>; calls: Map<string, boolean> } {
+  const names = new Set<string>();
+  const calls = new Map<string, boolean>();
+  if (!expr.isCanonical && !expr.isStructural) return { names, calls };
+  const nodes: Expression[] = [];
+  // Whether the node is a call or a symbol bound to a program definition of
+  // a library name
+  const isUser = (e: Expression): boolean =>
+    isSymbol(e)
+      ? namesProgramDefinitionOfLibraryName(e)
+      : callsProgramDefinitionOfLibraryName(e);
+  const nameOf = (e: Expression): string =>
+    isSymbol(e) ? e.symbol : e.operator;
+  const visit = (e: Expression): void => {
+    if (isSymbol(e)) {
+      nodes.push(e);
+      if (isUser(e)) names.add(e.symbol);
+      return;
+    }
+    // A dictionary is written as its entries: its values are serialized
+    if (isDictionary(e)) {
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (!isFunction(e)) return;
+    nodes.push(e);
+    if (isUser(e)) names.add(e.operator);
+    for (const op of e.ops) visit(op);
+  };
+  visit(expr);
+  if (names.size === 0) return { names, calls };
+  for (const e of nodes) {
+    // A node that holds an object or an array has no key: its `.json` would
+    // read every cell of an array
+    if (containsObject(e)) continue;
+    if (names.has(nameOf(e))) {
+      const keys = [JSON.stringify(e.json)];
+      if (jsonOptions !== undefined)
+        keys.push(JSON.stringify(e.toMathJson(jsonOptions)));
+      const user = isUser(e);
+      for (const key of keys) calls.set(key, (calls.get(key) ?? true) && user);
+    } else if (
+      jsonOptions !== undefined &&
+      isFunction(e) &&
+      RENAMED_BY_DISPLAY.has(e.operator)
+    ) {
+      // The options can write a library call with the name of another
+      // library operator (`Power(x, 2)` as `Square(x)`): that form keeps the
+      // library notation
+      const json = e.toMathJson(jsonOptions);
+      if (names.has(operator(json))) calls.set(JSON.stringify(json), false);
+    }
+  }
+  return { names, calls };
 }
 
 /**

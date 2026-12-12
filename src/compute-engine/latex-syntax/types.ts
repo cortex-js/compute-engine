@@ -2364,6 +2364,22 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
    * @internal
    */
   readsAsFunctionSymbol?: (name: string) => boolean | undefined;
+
+  /**
+   * Whether the call or symbol `expr` denotes the operator that the
+   * dictionary entry of its name writes. A call bound to another definition
+   * of the name (a type of the program named `Square`, a user function
+   * named `Sqrt`) answers `false`, and it is written as a call of its name,
+   * `\operatorname{Square}(2)`, not with the notation of the library
+   * operator, `2^2`. A symbol that answers `false` (a parameter `Sin`) is
+   * spelled as its name, `\mathrm{Sin}`, not `\sin`. The compute engine
+   * supplies this function when it
+   * serializes an expression. A result of `undefined` means "unknown": the
+   * dictionary entry is then used, as when the function is not supplied.
+   *
+   * @internal
+   */
+  readsAsLibraryCall?: (expr: MathJsonExpression) => boolean | undefined;
 };
 
 /** The serialization options as seen by the serializer: the style options
@@ -2393,6 +2409,7 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'readsAsCardinality'
   | 'readsAsMatrixPowerBase'
   | 'readsAsFunctionSymbol'
+  | 'readsAsLibraryCall'
 > & {
   readsAsPointList:
     | ((operands: ReadonlyArray<MathJsonExpression>) => boolean | undefined)
@@ -2405,6 +2422,8 @@ export type ResolvedSerializeLatexOptions = Omit<
   readsAsMatrixPowerBase:
     ((base: MathJsonExpression) => boolean | undefined) | undefined;
   readsAsFunctionSymbol: ((name: string) => boolean | undefined) | undefined;
+  readsAsLibraryCall:
+    ((expr: MathJsonExpression) => boolean | undefined) | undefined;
   applyFunctionStyle: (
     expr: MathJsonExpression,
     level: number

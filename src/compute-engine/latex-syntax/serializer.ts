@@ -219,6 +219,7 @@ export class Serializer {
       readsAsCardinality: undefined,
       readsAsMatrixPowerBase: undefined,
       readsAsFunctionSymbol: undefined,
+      readsAsLibraryCall: undefined,
       exponentialE: '\\exponentialE',
       ...normalizeStyleOptions(options),
     } as Required<ResolvedSerializeLatexOptions>;
@@ -634,10 +635,15 @@ export class Serializer {
         //
         const symbolName = symbol(expr);
         if (symbolName !== null) {
-          return this.serializeSymbol(
-            expr,
-            this.dictionary.ids.get(symbolName)
-          );
+          const def = this.dictionary.ids.get(symbolName);
+          // A symbol bound to another definition of the name (a parameter
+          // `Sin`) is spelled as its name, as a call of it is below
+          if (
+            def !== undefined &&
+            this.options.readsAsLibraryCall?.(expr) === false
+          )
+            return this.serializeSymbol(expr, undefined);
+          return this.serializeSymbol(expr, def);
         }
 
         //
@@ -646,6 +652,14 @@ export class Serializer {
         const fnName = operator(expr);
         if (fnName) {
           const def = this.dictionary.ids.get(fnName);
+          // A call bound to another definition of the name (a type of the
+          // program named `Square`) is a call of that name: the notation of
+          // the library operator (`2^2`) would read back as that operator.
+          if (
+            def !== undefined &&
+            this.options.readsAsLibraryCall?.(expr) === false
+          )
+            return this.serializeFunction(expr, undefined);
           return this.serializeFunction(expr, def);
         }
 

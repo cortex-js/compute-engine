@@ -224,6 +224,20 @@
 
 ### Resolved Issues
 
+- **A value of a type of the program that has the name of a library
+  function displays as a call of that type** (CE-2714). After
+  `type Square = tuple<side: real>` in Epsil, `Square(2)` displayed as
+  `2^2` in `toString()` and in LaTeX, and now displays as `Square(2)` and
+  `\operatorname{Square}(2)`. The same is true for a call of a function
+  that the program defines with a library name: after
+  `function Sqrt(x) { x + 100 }`, `(y) => Sqrt(y)` displays as
+  `(y) => Sqrt(y)`, not `(y) => sqrt(y)`, and for a function assigned to
+  a library name with `ce.assign()`: after
+  `ce.assign('Sin', ce.parse('t \\mapsto t+1'))`, `Sin(x)^2` displays as
+  `Sin(x)^2`, not `sin(x)^2`. A parameter named like a library function
+  displays as its name: `["Function", ["Sin", "x"], "Sin"]` gives
+  `\mathrm{Sin}\mapsto\operatorname{Sin}(x)`, which reads back as the
+  same function.
 - **Arithmetic over a value that is either a point or a list of lists keeps
   both levels of the list in its type** (CE-2688). With `p` declared
   `tuple<number, number> | list<list<number>>`, the type of

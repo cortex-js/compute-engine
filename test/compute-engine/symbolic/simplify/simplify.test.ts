@@ -1268,7 +1268,7 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
         .expr(['Multiply', ['Sin', 'x'], ['Sin', 'x']])
         .simplify()
         .toString()
-    ).toBe('sin(x)^2');
+    ).toBe('Sin(x)^2');
   });
 
   // The arguments of a call of the user function stay visible to the rules.
@@ -1338,7 +1338,7 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
     }
     const pythagorean = engine.parse('\\sin(x)^2+\\cos(x)^2');
     expect(pythagorean.simplify({ strategy: 'fu' }).toString()).toBe(
-      'sin(x)^2 + cos(x)^2'
+      'Sin(x)^2 + Cos(x)^2'
     );
     expect(
       engine
@@ -1401,7 +1401,7 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
         .expr(['Function', ['Add', ['Sin', 0], ['Sin', 'x']], 'Sin'])
         .simplify()
         .toString()
-    ).toBe('(sin) => sin(x) + sin(0)');
+    ).toBe('("Sin") => Sin(x) + Sin(0)');
   });
 
   // The Fu strategy must not apply `sin² + cos² = 1` to the calls of a
