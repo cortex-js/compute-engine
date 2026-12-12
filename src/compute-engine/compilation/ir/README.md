@@ -5049,11 +5049,12 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   of an element, a sample or a point of the stencil ("Lists"), so a `vars` text
   must give the same value at each read. The mapping wins over the engine's
   value of the name and is never folded; a local of the same name shadows it.
-  Its lane is the name's type (a wide or `any` type is a real). A read in a root function literal (no such scope), or in a user
-  function of a text other than a read of the inputs object (see "User
-  functions"), a call of a mapped name, a list or complex type, and a text with
-  `$` or `$#` and a digit (a placeholder of a spelling) decline. A mapped name
-  whose text the code holds is in `freeSymbols` ("The report of the inputs").
+  Its lane is the name's type (a wide or `any` type is a real). A read in a
+  root function literal (no such scope), or in a user function of a text other
+  than a read of the inputs object (see "User functions"), a call of a mapped
+  name, a list or complex type, and a text with `$` or `$#` and a digit (a
+  placeholder of a spelling) decline. A mapped name whose text the code holds
+  is in `freeSymbols` ("The report of the inputs").
 - **Calling convention.** The result is `calling: 'expression'`, `run(inputs)`,
   or, for a root `Function` literal, `calling: 'lambda'`, `run(a0, a1, …)`, the
   convention of `implicitCompile()`; a literal of no parameter (`Function(42)`)
