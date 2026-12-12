@@ -953,6 +953,53 @@ describe('EPSIL COMPLETION: FIT', () => {
     expect(fit(result, 'A')).not.toBe('never');
   });
 
+  test('a list fits only the parameter declared broadcastable, also in a partial call', () => {
+    const source =
+      'function f(x: real, y: broadcastable<real>) { x + y }\n' +
+      'const xs: list<real> = [1, 2]\n';
+    for (const call of ['f(▮)', 'f(▮, 2)', 'f(x: ▮, y: 2)']) {
+      expect(fit(complete(source + call), 'xs')).toBe('never');
+      const checked = checkEpsil(ce, source + call.replace('▮', 'xs'));
+      expect(checked.diagnostics.map((d) => d.code)).toEqual(['incompatible-type']);
+    }
+    for (const call of ['f(2, ▮)', 'f(x: 2, y: ▮)'])
+      expect(fit(complete(source + call), 'xs')).toBe('match');
+  });
+
+  test('a scalar function can map in a pipe but cannot serve as a list callback', () => {
+    const source =
+      'function f(x: real) pure -> real { x }\n' +
+      'function g(x: broadcastable<real>) pure -> real { x }\n' +
+      'const xs: list<real> = [1, 2]\n';
+    expect(fit(complete(source + 'xs |> ▮'), 'f')).toBe('match');
+    const callback = complete(
+      source + 'function run(cb: (list<real>) pure -> real) { cb(xs) }\nrun(▮)'
+    );
+    expect(fit(callback, 'f')).toBe('never');
+    const list = complete(source + 'let ys: list<real> = ▮');
+    expect(fit(list, 'f')).toBe('never');
+    expect(fit(list, 'g')).toBe('maybe');
+  });
+
+  test('a mapped result stays visible for an element type declared in the source', () => {
+    const result = complete(
+      'type alias R = real\n' +
+        'function f(x: broadcastable<R>) pure -> real { x }\n' +
+        'let ys: list<real> = ▮'
+    );
+    expect(fit(result, 'f')).toBe('maybe');
+  });
+
+  test('the first clause cannot rule out a list accepted by a later clause', () => {
+    const source =
+      'function f(x: real) pure -> real { x }\n' +
+      'function f(x: list<real>) pure -> real { 1 }\n' +
+      'const xs: list<real> = [1, 2]\n';
+    expect(complete(source + 'f(▮)').expectedType).toBeUndefined();
+    expect(fit(complete(source + 'let h: (list<real>) pure -> real = ▮'), 'f'))
+      .toBe('match');
+  });
+
   test('a keyword that is not a value has no fit', () => {
     const result = complete('let a: integer = ▮');
     expect(fit(result, 'if')).toBeUndefined();

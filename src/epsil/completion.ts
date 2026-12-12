@@ -185,8 +185,8 @@ export type EpsilCompletionItem = {
    * other keywords (`if`, `let`) have no fit. A function name is judged by
    * the result of a call, or, where the position expects a function
    * (`filter(xs, ▮`, `x |> ▮`), by its signature. A position
-   * that maps a function over a list (a broadcastable operator, a function
-   * of the source) admits a list of the expected type too. A host may hide
+   * that maps a function over a list (a parameter declared
+   * `broadcastable<T>`) admits a list of the expected type too. A host may hide
    * the names that are `'never'`. */
   fit?: 'match' | 'maybe' | 'never';
   /** The characters of `label` that the typed word matched, for a hump
@@ -1082,21 +1082,21 @@ export function epsilCompletions(
       text,
       typeNames
     );
-    // A function of the source maps over a list argument whose elements
-    // are of a parameter type: it is a broadcast candidate.
+    // A pipe can map a scalar function over the elements of the left side.
+    // A direct call or a callback takes each parameter as declared.
+    const callables =
+      declaration?.kind === 'function'
+        ? sourceDefinitions(context, group).map((d) =>
+            sourceCallable(ce, d, text, typeNames)
+          )
+        : undefined;
     const fit: Fit | undefined =
       expectedType === undefined
         ? undefined
         : kind === 'type'
           ? 'maybe'
-          : declaration?.kind === 'function' && admitted !== undefined
-            ? fitOfFunction(
-                ce,
-                [sourceCallable(ce, declaration, text, typeNames)],
-                true,
-                admitted,
-                { pipe, openArity }
-              )
+          : callables !== undefined && admitted !== undefined
+            ? fitOfFunction(ce, callables, pipe, admitted, { pipe, openArity })
             : fitOfText(type);
     const local = group.scope[0] !== 0 || group.scope[1] !== textLength;
     // A name that needs backticks (`` `while` ``) is inserted with them.
@@ -1111,7 +1111,7 @@ export function epsilCompletions(
         ? snippetOf(
             spelling,
             sourceParameters(ce, group, declarations, text, typeNames),
-            [sourceCallable(ce, declaration, text, typeNames)]
+            callables
           )
         : {}),
       ...(detail === undefined ? {} : { detail }),
@@ -3053,30 +3053,22 @@ function expectedTypeAt(context: Context, k: number): string | undefined {
   if (head === '' || GRAMMAR_CONSTRUCTS.has(head) || head === 'Program')
     return undefined;
 
-  // A function of the source: the type of its parameter.
+  // An overload may accept a list where another takes a scalar. Only a
+  // type shared by all clauses can rule out an argument.
   const group = context.visible.get(head);
   if (group !== undefined) {
-    const declaration = declarationOf(group, context.declarations);
-    if (declaration?.kind !== 'function') return undefined;
-    const params = declaration.params.map((p, i) =>
-      p === undefined ||
-      (declaration.rest && i === declaration.params.length - 1)
-        ? undefined
-        : parseTypeString(ce, p)
-    );
-    const required = declaration.optional.filter(
-      (optional, i) =>
-        !optional && !(declaration.rest && i === params.length - 1)
-    ).length;
-    const topic = implicitTopicSlot(
-      context,
-      k,
-      params,
-      required,
-      declaration.rest
-    );
-    if (topic === null) return undefined;
-    return declaration.params[slotOfOperand(index, topic)];
+    const types = sourceDefinitions(context, group).map((declaration) => {
+      const { params, required, rest } = sourceCallable(
+        ce,
+        declaration,
+        context.text,
+        context.typeNames
+      );
+      const topic = implicitTopicSlot(context, k, params, required, rest);
+      if (topic === null) return undefined;
+      return declaration.params[slotOfOperand(index, topic)];
+    });
+    return types.every((t) => t === types[0]) ? types[0] : undefined;
   }
 
   // A library function: the parameter type of its signature.
@@ -3360,17 +3352,12 @@ function namedCallee(
   const { ce } = context;
   const group = library ? undefined : context.visible.get(head);
   if (group?.kind === 'function') {
-    const arms = group.occurrences
-      .filter((o) => o.role === 'definition')
-      .map((o) => context.declarations.get(o.start))
-      .filter(
-        (d): d is Extract<Declaration, { kind: 'function' }> =>
-          d?.kind === 'function'
-      )
-      .map((declaration) => sourceArm(ce, declaration));
+    const arms = sourceDefinitions(context, group).map((declaration) =>
+      sourceArm(ce, declaration)
+    );
     return arms.length === 0
       ? undefined
-      : { arms, broadcastable: true, topic: true };
+      : { arms, broadcastable: false, topic: true };
   }
   if (group !== undefined) {
     const declaration = declarationOf(group, context.declarations);
@@ -3813,6 +3800,17 @@ function stringLiteralUnion(type: string): string[] | undefined {
   return members.every((m) => /^"(?:[^"\\]|\\.)*"$/.test(m))
     ? members
     : undefined;
+}
+
+/** All clauses of a function visible under one name. */
+function sourceDefinitions(context: Context, group: BindingGroup) {
+  return group.occurrences
+    .filter((o) => o.role === 'definition')
+    .map((o) => context.declarations.get(o.start))
+    .filter(
+      (d): d is Extract<Declaration, { kind: 'function' }> =>
+        d?.kind === 'function'
+    );
 }
 
 /** A definition of a `function` of the source as a `CalleeArm`. */
@@ -4331,9 +4329,9 @@ function namedParameterAt(
  *   parameter or the element of a collection parameter
  *   (`filter([1, 2], ▮` admits `(integer) any -> boolean`); a variable left
  *   unbound is `unknown`.
- * - An argument of a broadcastable library function, or of a function of
- *   the source, admits a list of the type too (`A * A` with a matrix `A`):
- *   the call maps over it. A function type is not mapped over.
+ * - A broadcastable library function admits a list of the type too
+ *   (`A * A` with a matrix `A`). A function of the source declares
+ *   `broadcastable<T>` at each parameter that maps over a list.
  *
  * `undefined` when the expected type does not parse (a type of the source
  * that the engine does not know).
@@ -4374,7 +4372,6 @@ function admittedTypeAt(
     broadcast = named?.broadcastable ?? false;
   } else if (context.visible.get(head)?.kind === 'function') {
     type = parseTypeString(ce, expected);
-    broadcast = true;
   } else {
     const library = libraryParameterAt(context, k);
     if (library === undefined) type = parseTypeString(ce, expected);
@@ -5540,7 +5537,17 @@ function fitOfFunction(
     const fits = arms.map((arm) => {
       if (arm.result === undefined) return 'maybe';
       const fit = fitValue(ce, arm.result, expected);
-      if (fit !== 'never' || !broadcast) return fit;
+      if (fit !== 'never') return fit;
+      // A parameter whose type is unknown here may still map a list,
+      // for example broadcastable<R> with R declared in the source.
+      const mayMap =
+        broadcast ||
+        arm.params.some(
+          (p) =>
+            p === undefined ||
+            (typeof p === 'object' && p.kind === 'broadcastable')
+        );
+      if (!mayMap) return fit;
       return fitValue(ce, broadcastOf(arm.result), expected) === 'never'
         ? 'never'
         : 'maybe';

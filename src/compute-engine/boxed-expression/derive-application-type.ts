@@ -409,9 +409,8 @@ function genericSignatureRefusesOperand(
  *
  * - `unknown`, `any`, `error` and `never` are not refused: the type does not
  *   show the value.
- * - An absent value (`missing`) is refused at a parameter that is not
- *   numeric and does not admit it. At a numeric parameter it reads as
- *   `NaN`. A type with a `missing` arm is read without that arm.
+ * - A numeric or point parameter accepts an absent value (`missing`).
+ *   The call then gives `Missing` without running the body.
  * - A number is not refused at a numeric parameter (`NaN` included): the
  *   function answers for such a value.
  * - At a point parameter (a tuple type), a list of points is refused, and
@@ -440,7 +439,7 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
     return operandTypeRefusedAt(t0, param.elements);
   }
   if (t0 === 'missing')
-    return !isSubtype(param, 'number') && provablyDisjoint('missing', param);
+    return !acceptsAbsentOrNaNTypeAt(t0, param) && provablyDisjoint(t0, param);
   const scalarParam =
     !isPointParameterType(param) &&
     (isSubtype(param, 'number') ||

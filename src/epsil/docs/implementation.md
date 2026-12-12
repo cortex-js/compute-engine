@@ -803,11 +803,13 @@ of `map`, which takes one argument per source (`map(f, xs, ys)`). In a
 call at the right side of `|>` with no `_`, an argument expects the type of
 the parameter it binds once the piped value fills its slot: in
 `1..10 |> filter(▮)` the predicate, in `[1, 2] |> map(▮)` the mapping
-function. An argument of a function that maps over a list (`abs`, `*`, a function of the
-source) admits a list of the expected type too, and a tuple may fit there:
-the point arithmetic takes one (`2 * (1, 2)`), though no function maps over
-a tuple (`sin((1, 2))` is an error). A `let` or a `const` with a
-literal value has the type of the value: `const n = 5` is an `integer`,
+function. A parameter declared `broadcastable<T>` also admits a list of
+`T`. A function with a `real` parameter takes a real in a direct call,
+but `|>` can apply it to each element of a list. If the clauses of a
+function disagree on the type at an argument position, completion leaves
+the expected type unset. Point arithmetic accepts a tuple (`2 * (1, 2)`),
+though no function maps over a tuple (`sin((1, 2))` is an error).
+A `let` or a `const` with a literal value has the type of the value: `const n = 5` is an `integer`,
 `let x = 5` a `number`.
 
 ```ts
@@ -825,8 +827,9 @@ const source = "const A: matrix = identityMatrix(2)\nA |> inv";
 const result = epsilCompletions(ce, source, source.length);
 result.expectedType; // ➔ "(matrix) -> any"
 result.items.map((i) => [i.label, i.fit]);
-// ➔ [["inverse", "match"], ["inverseFunction", "maybe"],
-//    ["inverseHaversine", "maybe"], ["interval", "never"]]
+// ➔ [["inverse", "match"], ["inverseFourier", "match"],
+//    ["inverseFunction", "maybe"], ["inverseHaversine", "maybe"],
+//    ["arccos", "maybe"], ["arcsin", "maybe"]]
 ```
 
 After `.`, the items are the members of the value before the dot, and no

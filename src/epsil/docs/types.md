@@ -121,7 +121,7 @@ element of a list:
 - A parameter with **no type** (or `any`, `value`, `expression`, `unknown`)
   takes its argument whole. A local assigned from it is the same value.
 - A parameter declared **`broadcastable<T>`** is applied to each element of a
-  list, and to each component of a tuple when `T` cannot hold a tuple.
+  list. A tuple is passed whole and must be a `T`.
 - Any **other type** is strict: `double([1, 2, 3])` with `x: real` is an
   `incompatible-type` error.
 - A parameter that is not `broadcastable<T>` takes its argument whole in each
@@ -135,8 +135,8 @@ function w(v) { let u = v; mean(u) }
 w([1, 2, 3])      // 2
 
 function double(x: broadcastable<real>) { 2 * x }
-[double([1, 2, 3]), double((1, 2)), double([(1, 2), (3, 4)])]
-// [[2,4,6],(2, 4),[(2, 4),(6, 8)]]
+double([1, 2, 3]) // [2,4,6]
+double((1, 2))    // incompatible-type
 
 function k(xs: list<number>, n: broadcastable<integer>) { mean(xs) + n }
 k([1, 2, 6], [1, 2])   // [4,5]

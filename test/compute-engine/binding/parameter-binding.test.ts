@@ -1941,6 +1941,29 @@ describe('AN ABSENT ARGUMENT AT AN ANNOTATED PARAMETER OF A DECLARED LITERAL', (
     });
 });
 
+describe('CE-2840: completing a partial call with an absent first argument', () => {
+  test.each([
+    ['tuple<real, real>', 'missing'],
+    ['real', 'missing'],
+    ['tuple<string, string>', 'error'],
+    ['string', 'error'],
+  ])('%s has the same admission as a full call', (type, expected) => {
+    const ce = engine();
+    define(ce, 'f', fn(7, typed('x', type), typed('y', 'real')));
+    for (const call of [
+      ['f', 'Missing', 2],
+      [['f', 'Missing'], 2],
+      ['Apply', ['f', 'Missing'], 2],
+    ]) {
+      const e = ce.box(call);
+      expect(e.type.toString()).toBe(expected);
+      const result = e.evaluate();
+      if (expected === 'missing') expect(result.json).toBe('Missing');
+      else expect(errorCode(result)).toBe('incompatible-type');
+    }
+  });
+});
+
 describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
   // `f(If(0 < t, [1, 2, 3]))` maps over the list and keeps the restriction
   // in each cell, where `Sin` lifts it over the call. With `t := 1` both

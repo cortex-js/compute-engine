@@ -12,7 +12,13 @@
  */
 
 import { compile } from '../../../../src/compile';
-import { agrees, interpret, makeEngine, type Point } from '../../ir-slice-oracle';
+import {
+  agrees,
+  interpret,
+  makeEngine,
+  runSlice,
+  type Point,
+} from '../../ir-slice-oracle';
 
 type Json = unknown;
 type Kinded = { kind: string; value?: { lo: number; hi: number } };
@@ -70,6 +76,60 @@ const NESTED = MAP([
   ['Multiply', 'u', ['At', 'P', 'k']],
   ['Limits', 'k', 1, ['Length', 'P']],
 ]);
+
+describe('branch effects and collection shapes with and without passes', () => {
+  function compare(json: Json, points: Point[]) {
+    const expr = box(json);
+    const optimized = compile(expr, IR);
+    for (const point of points) {
+      const expected = interpret(ce, expr, point);
+      expect(expected).not.toBe('engine-error');
+      expect(expected).not.toBe('none');
+      expect(runSlice(expr, point, false)).toEqual(expected);
+      expect(optimized.run(point)).toEqual(expected);
+    }
+  }
+
+  test('only a selected draw advances the stream before the next draw', () => {
+    const draws = (condition: Json) => [
+      'WithRandomSeed',
+      3,
+      ['Tuple', ['If', condition, ['Random'], 0], ['Random']],
+    ];
+    compare(draws('p'), [{ p: true }, { p: false }]);
+    compare(draws(['Less', 2, 1]), [{}]);
+  });
+
+  test('a map draws once for each positive element', () => {
+    const draws = MAP(['If', ['Greater', 'u', 0], ['Random'], 0]);
+    // Materialize the lazy map while the seed is still in scope.
+    compare(['WithRandomSeed', 3, ['ListFrom', draws]], [
+      { P: [1, -2, 3, 0, 4] },
+      { P: [] },
+    ]);
+  });
+
+  test('an untaken branch never asserts that an empty list has a first element', () => {
+    compare(['If', 'p', 17, ['AssertPresent', ['First', 'D']]], [
+      { p: true, D: [] },
+      { p: false, D: [21] },
+    ]);
+  });
+
+  test('a shared conditional preserves the selected list and its length', () => {
+    const choice = [
+      'If',
+      'p',
+      ['Filter', 'D', ['Function', ['Greater', 'u', 0], 'u']],
+      ['Reverse', 'L'],
+    ];
+    compare(['Tuple', choice, ['Length', choice], ['Sum', choice]], [
+      { p: true, D: [-1, 1, 0, 2], L: [1, 2, 3] },
+      { p: true, D: [-1], L: [1, 2, 3] },
+      { p: false, D: [], L: [1, 2, 3] },
+    ]);
+  });
+});
 
 describe('merged: one loop, the interpreter’s value', () => {
   test('the reduced witness: X + X·X builds X once', () => {

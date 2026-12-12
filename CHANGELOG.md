@@ -40,6 +40,13 @@
 
 ### Behavior Changes
 
+- **Completing a partial call with a missing point gives the same type
+  as passing both arguments at once.** The result now has type `missing`
+  instead of `error` (CE-2840).
+- **Epsil completion respects declared parameter types.** A list no longer
+  ranks as a match for a `real` argument. A pipe can still apply a scalar
+  function to each element. When clauses disagree on an argument type,
+  completion leaves it unset so editors can show all valid candidates.
 - **A quadratic root close to zero relative to the other root keeps its
   significant digits.** With `b = 2^180`, the numerical value of
   `PolynomialRoot(x^2 + b*x + b, x, 2)` was `0` and is now about `−1`.
