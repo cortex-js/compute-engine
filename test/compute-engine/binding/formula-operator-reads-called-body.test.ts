@@ -1130,3 +1130,69 @@ describe('a function literal that reads the variable twice', () => {
     }
   });
 });
+
+describe('CE-2794: a called function reads the variable through a formula', () => {
+  const ce = new ComputeEngine();
+  ce.assign('P', ce.parse('x^2'));
+  ce.assign('g', ce.parse('a \\mapsto a P'));
+  ce.assign('G', ce.parse('g(2)'));
+
+  test.each(['g(2)', 'G'])('%s', (call) => {
+    expect(ce.box(['D', ce.parse(call), 'x']).evaluate().json).toEqual([
+      'Multiply', 4, 'x',
+    ]);
+    expect(ce.parse(`\\int_0^1 ${call}\\,dx`).evaluate().json).toEqual([
+      'Rational', 2, 3,
+    ]);
+    expect(ce.parse(`\\lim_{x\\to 3} ${call}`).evaluate().json).toBe(18);
+    const roots = ce.parse(`${call} + x = 3`).solve('x');
+    expect(Array.isArray(roots) && roots.map((root) => root.json)).toEqual([
+      1, ['Rational', -3, 2],
+    ]);
+  });
+
+  test('a stored formula calls a second function, with x assigned', () => {
+    const engine = new ComputeEngine();
+    engine.assign('x', 5);
+    engine.assign('P', engine.parse('x^2'));
+    engine.assign('h', engine.parse('t \\mapsto t P'));
+    engine.assign('Q', engine.parse('h(2)'));
+    engine.assign('g', engine.parse('a \\mapsto a Q'));
+    expect(engine.parse('\\lim_{x\\to 3} g(2)').evaluate().json).toBe(36);
+    expect(engine.box(['D', ['g', 2], 'x']).evaluate().json).toEqual([
+      'Multiply', 8, 'x',
+    ]);
+  });
+
+  test('a local P at the call site does not replace the P of the body', () => {
+    ce.pushScope();
+    try {
+      ce.declare('P', 'real');
+      ce.assign('P', 3);
+      expect(ce.parse('\\lim_{x\\to 3} g(2)').evaluate().json).toBe(18);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a parameter P hides the stored formula', () => {
+    const engine = new ComputeEngine();
+    engine.assign('P', engine.parse('x^2'));
+    engine.assign('g', engine.parse('P \\mapsto P^2'));
+    expect(engine.box(['D', ['g', 2], 'x']).evaluate().json).toBe(0);
+    expect(engine.parse('\\int_0^1 g(2)\\,dx').evaluate().json).toBe(4);
+  });
+
+  test('a cycle through a call stays unevaluated', () => {
+    const engine = new ComputeEngine();
+    engine.declare('P', 'real');
+    engine.assign('g', engine.parse('a \\mapsto a P'));
+    engine.assign('P', engine.parse('g(2)+x'));
+    for (const expr of [
+      engine.box(['D', ['g', 2], 'x']),
+      engine.parse('\\int_0^1 g(2)\\,dx'),
+      engine.parse('\\lim_{x\\to 3} g(2)'),
+    ])
+      expect(expr.evaluate().isSame(expr)).toBe(true);
+  });
+});

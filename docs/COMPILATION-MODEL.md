@@ -573,11 +573,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `(3, 0.9834569781146947)`. Its `Map` is a lazy view and `Length` draws
   nothing, where the compiled `Map` builds every element. The result carries
   the warning `seeded-draw-order`. A `Comprehension` with an effect declines.
-- `javascript` (crafted), `t: real`, `hostSq` a function of the host:
-  `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` at `t = 2` gives `4`, as the
-  interpreter does, and calls `hostSq` three times; the interpreter calls it
-  once. Its `Map` is a lazy view that evaluates only the positions read,
-  where the compiled `Map` builds every element ("Functions of the host").
 - `javascript` (crafted: the host changes a setting after the compilation),
   `hostSum` a function of the host: the code passes `hostSum(1..6)` a `List`
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
@@ -4643,7 +4638,15 @@ which compute the positions that are read. On JavaScript (not in the bigint
 and interval modes) a `Map` or a `Filter` is an array in the code only where
 the program needs the list: the result of the program, an argument of a
 function of the host ("Functions of the host"), an element of a list or a
-tuple, and a view read more than once (a local read twice). Where one reader
+tuple, and a view read more than once (a local read twice).
+For a direct read of a numeric or boolean `Map` at a constant index known to
+be in bounds, the compiler emits only the selected application, even for a
+host call or a random draw. The source is computed first, then the callback
+runs once. For example, `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` calls
+`hostSq` once. When the bounds are unknown, an effectful callback can still
+run for every position instead of just the one read.
+
+Where one reader
 reads it, a view whose callback has no effect and cannot fail builds no array:
 `First`, `Last` and `At` of a `Map` of reals apply the callback to that element
 of the source, with the range check of `At` and NaN out of range
@@ -4657,8 +4660,8 @@ same. A view whose length is a count known only at run time
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of
 the list: `Sum(Map(f, Range(1, n)))` and the gather `Sum(At(L, Range(a, b)))`
-are one loop. A view keeps its array where its callback has an effect or can
-fail (each element is then computed, "Known limitations"), at another reader
+are one loop. Outside the direct reads above, a view keeps its array where
+its callback has an effect or can fail, at another reader
 (`Sum` of a `Reverse`), and for `At` of a `Map` of integers or booleans
 (`compilation/ir/README.md`, "Lists").
 

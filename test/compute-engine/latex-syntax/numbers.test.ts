@@ -768,3 +768,16 @@ describe('Round trip of an imaginary part outside the double range', () => {
     expect(value.latex).toBe('2.5\\cdot10^{-800}+\\imaginaryI');
   });
 });
+
+test('CE-2822: auto notation applies the exponent range to plain floats', () => {
+  const options: Partial<SerializeLatexOptions> = { avoidExponentsInRange: [-4, 5] };
+  for (const n of [12345678.9, -12345678.9, 0.00001234, -0.00001234]) {
+    const latex = ce.number(n).toLatex(options);
+    expect(latex).toContain('10^{');
+    expect(ce.parse(latex).N().re).toBe(n);
+  }
+  for (const n of [0.0001234, 123456.7, 12345678])
+    expect(ce.number(n).toLatex(options)).not.toContain('10^{');
+  expect(ce.box(['Multiply', 12345678.9, 'x']).toLatex(options)).toContain('10^{7}');
+  expect(ce.number('12345678.912345678901').toLatex(options)).toContain('10^{7}');
+});

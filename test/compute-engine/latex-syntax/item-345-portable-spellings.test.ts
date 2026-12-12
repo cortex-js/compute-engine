@@ -140,3 +140,36 @@ describe('345 the glyphs of i and e are serialization options', () => {
     expect(ce.parse('\\mathrm{e}').isSame(ce.box('ExponentialE'))).toBe(true);
   });
 });
+
+test('CE-2772: the imaginary letter follows scope and can change on a live engine', () => {
+  const option = { imaginaryUnit: 'j' };
+  const configured = new ComputeEngine({ latexOptions: option });
+  expect(configured.box('j').evaluate().json).toEqual(['Complex', 0, 1]);
+  expect(configured.parse('j', { imaginaryUnit: 'i' }).evaluate().json).toBe('j');
+  expect(configured.parse('j').evaluate().json).toEqual(['Complex', 0, 1]);
+  const engine = new ComputeEngine();
+  const raw = engine.parse('3+2j', { ...option, canonical: false });
+  expect(raw.canonical.json).toEqual(['Complex', 3, 2]);
+  expect(engine.parse('i', option).evaluate().json).toBe('i');
+  expect(engine.parse('i+1', option).json).toEqual(['Add', 'i', 1]);
+  expect(engine.parse('i').json).toEqual(['Complex', 0, 1]);
+  engine.latexOptions = option;
+  expect(engine.parse('j=3', { canonical: false }).json).toEqual(['Equal', 'j', 3]);
+  expect(engine.libraryOf('j')).toBe('arithmetic');
+  expect(engine.libraryOf('i')).toBeUndefined();
+  const z = engine.parse('3+2j');
+  expect(z.json).toEqual(['Complex', 3, 2]);
+  expect(z.latex).toBe('3+2\\imaginaryJ');
+  expect(z.toString()).toBe('(3 + 2j)');
+  engine.declare('x', { type: 'list<number>', value: ['List', 10, 20, 30] });
+  expect(engine.parse('\\sum_{j=1}^{3} x_j').evaluate().json).toBe(60);
+  engine.pushScope();
+  engine.declare('j', 'real');
+  expect(engine.parse('j+1').json).toEqual(['Add', 'j', 1]);
+  expect(engine.parse(z.latex).json).toEqual(z.json);
+  engine.popScope();
+  expect(engine.parse('j').json).toEqual(['Complex', 0, 1]);
+  engine.latexOptions = {};
+  expect(engine.parse('j').json).toBe('j');
+  expect(engine.parse('i').json).toEqual(['Complex', 0, 1]);
+});

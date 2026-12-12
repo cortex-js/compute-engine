@@ -1312,7 +1312,10 @@ export function toAsciiMath(
         );
     }
     if (typeof num === 'number') return num.toString();
-    return num.toString(expr.engine.precision);
+    const text = num.toString(expr.engine.precision);
+    return num.isComplex && expr.engine.latexOptions.imaginaryUnit === 'j'
+      ? text.replace(/i(?=\)?$)/, 'j')
+      : text;
   }
 
   //

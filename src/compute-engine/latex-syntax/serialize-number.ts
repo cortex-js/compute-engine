@@ -528,6 +528,17 @@ function serializeAutoNotationNumber(
   }
 
   const avoid = options.avoidExponentsInRange;
+  // Plain floats also obey the range. Read the exponent from the digits
+  // without rounding a big decimal or taking a logarithm near a power of ten.
+  if (options.notation === 'auto' && isFloat && exp === 0 && avoid) {
+    const exponent = wholePart === '0'
+      ? -1 - fractionalPart.search(/[1-9]/)
+      : wholePart.length - 1;
+    if (exponent < avoid[0] || exponent > avoid[1]) {
+      const scientific = serializeScientificNotationNumber(valString, options, true);
+      if (scientific !== undefined) return scientific;
+    }
+  }
   if (exp !== 0 && avoid) {
     // Use the original exponent (before fractional part adjustment) for the avoid check
     if (originalExp >= avoid[0] && originalExp <= avoid[1]) {

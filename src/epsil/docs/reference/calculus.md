@@ -119,10 +119,10 @@ dSolve(D(y(x), x, x) == -y(x), y, x)
 
 ### derivative
 
-MathJSON `Derivative` · `(function, order: number*) -> function`
+MathJSON `Derivative` · `(function, order: integer<0..>*) -> function`
 
 - argument 1 — The function to differentiate. Sample: `sin`.
-- `order` — The order of the derivative; with several orders, one for each argument of the function (`1, 0` is the partial derivative in the first argument); by default, 1. Sample: `2`.
+- `order` — The nonnegative integer order of the derivative. With several orders, give one for each argument of the function (`1, 0` is the partial derivative in the first argument); by default, 1. Sample: `2`.
 
 Derivative operator that returns a derivative function.
 

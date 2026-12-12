@@ -382,7 +382,12 @@ export class LatexSyntax {
     // empty string for it, so an invalid `digits` must be rejected before
     // serializing: otherwise each number would silently disappear.
     validateDisplayDigits(options?.digits);
-    return serializeImpl(expr, this.indexed, { ...defaults, ...options });
+    const format = { ...defaults, ...options };
+    // Juxtaposition uses invisibleMultiply. At an explicit product the
+    // factors would merge or parse as a call without an operator.
+    if (!format.multiply) format.multiply = '\\times';
+    if (format.imaginaryUnit === 'j') format.imaginaryUnit = '\\imaginaryJ';
+    return serializeImpl(expr, this.indexed, format);
   }
 
   /**

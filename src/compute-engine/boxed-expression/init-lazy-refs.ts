@@ -62,7 +62,7 @@ _setValidateArguments(validateArguments);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
-_setFreeNames((expr) => freeNamesForSubs(expr, false));
+_setFreeNames((expr, onFree) => freeNamesForSubs(expr, false, onFree));
 _setMemberLiterals(memberImplementationLiterals);
 _setRenameBinder((node, names, values = []) =>
   renameCapturingBinder(node, names, values, false)

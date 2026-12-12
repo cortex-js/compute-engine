@@ -1999,13 +1999,13 @@ describe('Derivative order operand', () => {
   // checked against `number` without the inference a free symbol gets
   // elsewhere), and an order that is not a number was read as 1 at
   // evaluation, which would have made `f^{(n)}` the first derivative.
-  test('a symbolic order is inferred `number` and stays inert', () => {
+  test('a symbolic order is inferred `integer<0..>` and stays inert', () => {
     const ce = new ComputeEngine();
     ce.declare('f', '(number) -> number');
     const e = ce.parse('f^{(n)}');
     expect(e.json).toEqual(['Derivative', 'f', 'n']);
     expect(e.isValid).toBe(true);
-    expect(e.op2.type.toString()).toBe('number');
+    expect(e.op2.type.toString()).toBe('integer<0..>');
     expect(e.evaluate().json).toEqual(['Derivative', 'f', 'n']);
   });
 
@@ -2065,35 +2065,23 @@ describe('Derivative order operand', () => {
     ).toBe('(x) => x^2');
   });
 
-  test('an order that is not a non-negative integer stays inert', () => {
-    // Each order was rounded down, so `Derivative(Power, -1, 1)` was
-    // evaluated as `Derivative(Power, 0, 1)` and `Derivative(Sin, 1.5)` as
-    // the first derivative. `D(f, {x, n})` already stays inert for such `n`.
+  test('CE-2812: resolved orders must be nonnegative integers', () => {
     const ce = new ComputeEngine();
-    for (const orders of [
-      [-1, 1],
-      [1.5, 1],
-      [0.5, 0],
-      ['n', 1],
-    ]) {
-      expect(ce.box(['Derivative', 'Power', ...orders]).evaluate().json).toEqual(
-        ['Derivative', 'Power', ...orders]
-      );
-      expect(
-        ce.box(['Apply', ['Derivative', 'Power', ...orders], 2, 3]).evaluate()
-          .json
-      ).toEqual(['Apply', ['Derivative', 'Power', ...orders], 2, 3]);
+    for (const n of [-1, 1.5, 0.5, ['Complex', 1, 2]]) {
+      for (const d of [['Derivative', 'Sin', n], ['Derivative', 'Power', n, 1]]) {
+        expect(ce.box(d).isValid).toBe(false);
+        expect(ce.box(d).evaluate().operator).toBe('Error');
+        expect(ce.box(['Apply', d, 2, 3]).evaluate().operator).toBe('Error');
+      }
     }
-    expect(ce.box(['Derivative', 'Sin', 1.5]).evaluate().json).toEqual([
-      'Derivative',
-      'Sin',
-      1.5,
-    ]);
-    expect(ce.box(['Derivative', 'Sin', -1]).evaluate().json).toEqual([
-      'Derivative',
-      'Sin',
-      -1,
-    ]);
+    const symbolic = ['Derivative', 'Power', 'n', 1];
+    expect(ce.box(symbolic).evaluate().json).toEqual(symbolic);
+    ce.declare('k', 'number');
+    const named = ce.box(['Derivative', 'Sin', 'k']);
+    ce.assign('k', ce.number({ re: 1, im: 2 }));
+    expect(named.evaluate().operator).not.toBe('Function');
+    expect(ce.box(['Derivative', 'Sin', ['Add', 1, 1]]).evaluate().operator)
+      .toBe('Function');
   });
 
   test('the number of orders must agree with the number of arguments', () => {
@@ -2187,7 +2175,7 @@ describe('Derivative order operand', () => {
     );
   });
 
-  test('D of an applied Derivative with an invalid order stays inert', () => {
+  test('D never increments an invalid or symbolic derivative order', () => {
     // The chain rule over `Apply(Derivative(f, α), …)` bumps one order of
     // the multi-index. Each order was rounded down first, so
     // `D(f^{(1.5)}(x), x)` gave `f''(x)` and `D(f^{(-1)}(x), x)` gave
@@ -2198,7 +2186,8 @@ describe('Derivative order operand', () => {
         ['D', ['Apply', ['Derivative', 'f', o], 'x'], 'x'],
         ['D', ['Apply', ['Derivative', 'g', 1, o], 'x', 'y'], 'y'],
       ])
-        expect(ce.box(expr).evaluate().json).toEqual(expr);
+        if (o === 'n') expect(ce.box(expr).evaluate().json).toEqual(expr);
+        else expect(ce.box(expr).evaluate().operator).toBe('Error');
     }
     // A valid order is still bumped.
     expect(

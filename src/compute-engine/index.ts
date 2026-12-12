@@ -10,6 +10,7 @@ import {
   TypeString,
 } from '../common/type/types.js';
 import { BoxedType } from '../common/type/boxed-type.js';
+import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition.js';
 import { isMacroDef } from './boxed-expression/macro.js';
 import { staticViewDiverges } from './static-typing-view.js';
 import { dropSpacingOperands } from './latex-syntax/drop-spacing-operands.js';
@@ -1973,9 +1974,7 @@ export class ComputeEngine implements IComputeEngine {
 
     // Store engine-wide LaTeX options (merged into every parse/serialize call)
     if (options?.latexOptions) {
-      validateStyleOptions(options.latexOptions);
-      validateDisplayDigits(options.latexOptions.digits);
-      this._latexOptions = { ...options.latexOptions };
+      this.latexOptions = options.latexOptions;
     }
 
     hidePrivateProperties(this);
@@ -4724,7 +4723,43 @@ export class ComputeEngine implements IComputeEngine {
     // An invalid `digits` is reported here too, rather than at the next
     // `.latex` read of any expression.
     validateDisplayDigits(options.digits);
+    this._setImaginaryLetter(options.imaginaryUnit === 'j');
     this._latexOptions = { ...options };
+  }
+
+  // Move only the library alias. Declarations and local binders in closer
+  // scopes shadow the chosen letter as they do the default i.
+  private _usesJ = false;
+  private _inactiveUnit?: BoxedDefinition;
+
+  private _setImaginaryLetter(useJ: boolean): void {
+    if (useJ === this._usesJ) return;
+    const library = this.contextStack[0].lexicalScope.bindings;
+    const from = useJ ? 'i' : 'j';
+    const to = useJ ? 'j' : 'i';
+    const entry = this._libraryProvenance.get(from);
+    if (
+      entry?.library !== 'arithmetic' ||
+      library.get(from) !== entry.binding ||
+      library.has(to)
+    )
+      return;
+    // Keep both definitions so a switch back restores the original binding.
+    const binding = this._inactiveUnit ?? {
+      value: new _BoxedValueDefinition(this, 'j', {
+        description: 'The imaginary unit, whose square is −1.',
+        type: 'imaginary',
+        isConstant: true,
+        holdUntil: 'never',
+        value: (engine) => engine.I,
+      }),
+    };
+    this._inactiveUnit = entry.binding;
+    library.delete(from);
+    library.set(to, binding);
+    this._libraryProvenance.delete(from);
+    this._libraryProvenance.set(to, { library: entry.library, binding });
+    this._usesJ = useJ;
   }
 
   /**
@@ -4980,12 +5015,19 @@ export class ComputeEngine implements IComputeEngine {
         : undefined;
 
     const outerOracle = this._activeSymbolOracle;
+    const outerJ = this._usesJ;
+    const unit = parseOpts.imaginaryUnit ?? this._latexOptions.imaginaryUnit;
+    this._setImaginaryLetter(unit === 'j');
     this._activeSymbolOracle = userResolve;
     try {
       const result = syntax.parse(latex, {
         tolerance: this.tolerance,
         ...this._latexOptions,
         ...parseOpts,
+        // A bare letter must survive parsing until its scope is known.
+        ...(unit === 'j' || unit === 'i'
+          ? { imaginaryUnit: unit === 'j' ? '\\imaginaryJ' : '\\imaginaryI' }
+          : {}),
         resolveSymbol,
         resolveApplication,
         // Resolved diagnostics wiring wins over both spreads.
@@ -4997,11 +5039,19 @@ export class ComputeEngine implements IComputeEngine {
 
       if (result === null) return null;
 
+      // A per-call switch frees the previous letter only in this parse.
+      // Keep its binding with the result. Otherwise a bare free name would
+      // resolve to the restored library constant at evaluation.
+      if (outerJ !== this._usesJ) {
+        const free = outerJ ? 'j' : 'i';
+        if (!this.lookupDefinition(free)) supersededGuesses.add(free);
+      }
+
       // External facts live in an expression-owned scope. Declaring them in
       // the caller's scope would make a raw parse mutate its environment and
       // would let one parse's resolver affect unrelated later expressions.
       const parseScope: Scope | undefined =
-        facts.size || supersededGuesses.size
+        facts.size || supersededGuesses.size || outerJ !== this._usesJ
           ? {
               parent: this.context.lexicalScope,
               bindings: new Map(),
@@ -5011,6 +5061,14 @@ export class ComputeEngine implements IComputeEngine {
             }
           : undefined;
       let boxed = this._inScope(parseScope, () => {
+        // A raw result can be canonicalized after the library switch
+        // has been undone. Retain the selected alias in its own scope.
+        if (outerJ !== this._usesJ) {
+          const name = this._usesJ ? 'j' : 'i';
+          const alias = this._libraryProvenance.get(name)?.binding;
+          if (alias && this.lookupDefinition(name) === alias)
+            parseScope!.bindings.set(name, alias);
+        }
         // An occurrence decision may contradict an earlier inferred use.
         // Give that occurrence a fresh unknown binding and let its explicit
         // tree constrain it, without rewriting the ambient guess.
@@ -5120,6 +5178,7 @@ export class ComputeEngine implements IComputeEngine {
 
       return boxed;
     } finally {
+      this._setImaginaryLetter(outerJ);
       this._activeSymbolOracle = outerOracle;
     }
   }

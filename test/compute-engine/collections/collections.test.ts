@@ -7383,3 +7383,16 @@ describe('All and Any take no level', () => {
     );
   });
 });
+
+test('CE-2808: Count never rounds a level or discards its imaginary part', () => {
+  const ce = new ComputeEngine();
+  const count = (level: Expression) =>
+    ce.box(['Count', ['List', ['List', 1], 1], 1, level]).evaluate();
+  for (const n of [1.5, ['Complex', 2, 1], -1]) {
+    expect(count(n).isNumberLiteral).toBe(false);
+    expect(count(['List', n]).isNumberLiteral).toBe(false);
+    expect(count(['List', 1, n]).isNumberLiteral).toBe(false);
+  }
+  expect(count(['List', 1, 'PositiveInfinity']).json).toBe(2);
+  expect(count(['List', 2, 1]).operator).toBe('Count');
+});

@@ -2,6 +2,13 @@
 
 ### Breaking Changes
 
+- **`Derivative` requires nonnegative integer orders** (CE-2812). A
+  complex, fractional or negative literal order now gives a type error.
+  A symbolic order stays unevaluated until its value is known.
+- **`Count` checks the levels of a nested list** (CE-2808). Fractional or
+  complex levels no longer select a different level by rounding. Level zero
+  is available in a list specification such as `[0]`.
+
 - **Rounding steps, digit bases and widths, and other settings now take a
   single value.** `round([1.2, 2.5], 0.5)` still rounds both values.
   To vary a setting, use a pipe such as
@@ -35,6 +42,11 @@
 - **Epsil completion searches descriptions and keywords of names defined
   by the host or a prelude.** Typing `radiu` finds a prelude function
   named `circle` when its `///` comment mentions the radius.
+- **A direct read of a JavaScript `Map` at a known position in bounds
+  calls the callback once** (CE-1806). For numeric and boolean elements,
+  `First`, `Last` and constant indices can skip the mapped array, including
+  when the callback calls the host or makes a random draw.
+
 - **JavaScript compiles more plot formulas by reference.** A host compile
   handler can see the numeric list passed to a union parameter (CE-2756).
   A function can also map over a numeric list literal made from untyped
@@ -96,6 +108,13 @@
   unevaluated.
 
 ### Behavior Changes
+
+- **Setting `ce.latexOptions = { imaginaryUnit: "j" }` frees `i` for use as
+  a variable** (CE-2772). A declaration or local index can shadow `j`.
+  LaTeX uses `\imaginaryJ` for the constant and Epsil prints `j`.
+- **Automatic LaTeX notation applies `avoidExponentsInRange` to floats**
+  even when their original spelling has no exponent. Plain exact integers
+  keep their digits (CE-2822).
 
 - **A callback that must return one number for a list now rejects a
   function that maps over the list** (CE-2842). Passing a function of
@@ -255,6 +274,15 @@
   value typed `list<any>`).
 
 ### Resolved Issues
+
+- **A negative radical uses the same root style as its positive counterpart**
+  at the same nesting level (CE-2718).
+- **Differentiation, integration, limits and `solve()` follow stored formulas
+  read by a called function** (CE-2794). With `P := x²` and `g(a) := a P`,
+  the derivative of `g(2)` with respect to `x` is `4x`.
+- **An empty LaTeX `multiply` option keeps a sign where one is required**
+  (CE-2820). The product of 2 and 3 displays as `2\times3`, while `2x`
+  still needs no sign.
 
 - **A value of a type of the program that has the name of a library
   function displays as a call of that type** (CE-2714). After

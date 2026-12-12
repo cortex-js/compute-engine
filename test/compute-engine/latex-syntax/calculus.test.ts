@@ -2304,7 +2304,6 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       ['Apply', ['Derivative', 'f', 0], 'x'],
       ['Apply', ['Derivative', 'f', 4], 'x'],
       ['Apply', ['Derivative', 'f', 'k'], 'x'],
-      ['Apply', ['Derivative', 'f', 1.5], 'x'],
     ] as const) {
       const ce3 = new ComputeEngine();
       expect(ce3.parse(ce3.box(j).latex).json).toEqual(j);
@@ -2325,13 +2324,13 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     ]);
   });
 
-  test('a negative Derivative order is a function call that round-trips', () => {
+  test('invalid derivative orders retain their raw spelling and fail validation', () => {
     // `f^{(-1)}` would read as a power of `f` when `f` is not declared.
     const ce2 = new ComputeEngine();
-    expect(ce2.box(['Derivative', 'f', -1]).latex).toBe(
+    expect(ce2.box(['Derivative', 'f', -1], { form: 'raw' }).latex).toBe(
       '\\operatorname{Derivative}(f, -1)'
     );
-    expect(ce2.box(['Apply', ['Derivative', 'f', -1], 'x']).latex).toBe(
+    expect(ce2.box(['Apply', ['Derivative', 'f', -1], 'x'], { form: 'raw' }).latex).toBe(
       '\\operatorname{Apply}(\\operatorname{Derivative}(f, -1), x)'
     );
     for (const j of [
@@ -2340,8 +2339,12 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       ['Derivative', 'f', 1, -1],
       ['Derivative', 'f', ['Rational', -1, 2]],
       ['Apply', ['Derivative', 'f', -1], 'x'],
-    ] as const)
-      expect(ce2.parse(ce2.box(j).latex).json).toEqual(j);
+      ['Apply', ['Derivative', 'f', 1.5], 'x'],
+    ] as const) {
+      const text = ce2.box(j, { form: 'raw' }).latex;
+      expect(ce2.parse(text).json).toEqual(ce2.box(j).json);
+      expect(ce2.parse(text).isValid).toBe(false);
+    }
   });
 
   test('a multi-index Derivative order is read by the parser, not by canonicalization', () => {

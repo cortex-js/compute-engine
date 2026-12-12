@@ -2965,6 +2965,27 @@ function lowerOnce(
   };
 
   let lowered = 0;
+  // Only a direct Map has one reader. A local can share its list.
+  const readMap = (e: Fn, index: number): V | undefined => {
+    const map = e.ops[0];
+    if (
+      !options.javascript ||
+      bigint ||
+      interval ||
+      !isFunction(map, 'Map') ||
+      map.nops !== 2 ||
+      !isLibrary(map) ||
+      map.localScope ||
+      options.vars?.includes('Map') ||
+      !map.type.matches('list<number | boolean>')
+    )
+      return undefined;
+    return lists.build(map, map.ops[1], map.ops[0], false, {
+      index,
+      at: (list) => at(e, list, b.constant(index, 'integer')),
+    });
+  };
+
   const node = (
     e: Expression,
     want: boolean,
@@ -3384,6 +3405,14 @@ function lowerOnce(
             elementType(type(l))
           );
         }
+        if (
+          isNumber(e.ops[1]) &&
+          e.ops[1].isInteger &&
+          Number.isSafeInteger(e.ops[1].re)
+        ) {
+          const selected = readMap(e, e.ops[1].re);
+          if (selected !== undefined) return selected;
+        }
         // An element of an `Iterate`: the elements up to the index.
         if (lists.isIterate(e.ops[0])) {
           const i = scalar(e.ops[1]);
@@ -3466,6 +3495,8 @@ function lowerOnce(
         const k = { First: 1, Second: 2, Third: 3, Last: -1 }[e.operator]!;
         const p = part(e, e.ops[0], k);
         if (p !== undefined) return p;
+        const selected = readMap(e, k);
+        if (selected !== undefined) return selected;
         const i = b.constant(k, 'integer');
         if (lists.isIterate(e.ops[0]) && k > 0)
           return at(e, lists.iterateTo(e, e.ops[0], i), i);

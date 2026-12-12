@@ -2431,8 +2431,8 @@ function levelRange(
 ): [from: number, to: number] | undefined {
   const bound = (e: Expression): number | undefined => {
     if (e.isSame(ce.PositiveInfinity)) return Infinity;
-    const n = toInteger(e);
-    return n === null || n < 0 ? undefined : n;
+    if (!isNumber(e) || !e.isInteger || e.re < 0) return undefined;
+    return e.re;
   };
   if (isFunction(spec, 'List') && spec.nops >= 1 && spec.nops <= 2) {
     const from = bound(spec.op1);
@@ -15926,7 +15926,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `Count[expr, pattern, levelspec]`), for the value form: see
     // `countAtLevels`.
     signature:
-      '(xs: collection<any>, element: any?, levels: any?) -> integer | infinity',
+      '(xs: collection<any>, element: any?, levels: (integer<1..> | +oo | list<(integer<0..> | +oo)^1> | list<(integer<0..> | +oo)^2>)?) -> integer | infinity',
     parameters: {
       xs: {
         description:
@@ -15940,7 +15940,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       levels: {
         description:
-          'The levels of a nested list to count in, with a value to count: `n` for the levels 1 to `n`, `[n]` for the level `n` only, `[from, to]` for a range.',
+          'A positive integer `n` counts levels 1 through `n`. Use `[n]` for one level or `[from, to]` for an inclusive range. List endpoints may also be zero (the whole list). Use `+oo` for no upper bound.',
         sample: '2',
       },
     },

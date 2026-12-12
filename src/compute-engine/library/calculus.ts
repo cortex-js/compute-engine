@@ -41,6 +41,7 @@ import {
   resolveToList,
   collectBinderNames,
   inlineCallsReadingNames,
+  readValuesAndCalls,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
@@ -300,6 +301,7 @@ import {
 /** `list<any>`, parsed once when the module loads, so the list tests below
  * do not parse the string on each call. */
 const LIST_OF_ANY_TYPE = parseType('list<any>');
+const DERIVATIVE_ORDER = parseType('integer<0..>');
 
 /**
  * The highest order the `D(f, {x, n})` spelling expands into `n` repeated
@@ -7367,7 +7369,7 @@ volumes
       // The order argument is a multi-index: one differentiation order per
       // argument of the function. A single order is the ordinary (univariate)
       // n-th derivative; `Derivative(f, 1, 0)` is ∂f/∂arg₁ of a bivariate f.
-      signature: '(function, order:number*) -> function',
+      signature: '(function, order:integer<0..>*) -> function',
       examples: ['Derivative(Sin)', 'Apply(Derivative(x => x^3, 2), 1)'],
       // By position: `order` is a rest parameter, which a call cannot pass
       // by name.
@@ -7378,7 +7380,7 @@ volumes
         },
         {
           description:
-            'The order of the derivative; with several orders, one for each argument of the function (`1, 0` is the partial derivative in the first argument); by default, 1.',
+            'The nonnegative integer order of the derivative. With several orders, give one for each argument of the function (`1, 0` is the partial derivative in the first argument); by default, 1.',
           sample: '2',
         },
       ],
@@ -7462,7 +7464,7 @@ volumes
         const orders = ops.slice(1).map((o) => {
           const order = o.canonical;
           // A symbolic order — `f^{(n)}`, documented as `Derivative(f, n)` —
-          // is a free variable used as a number: infer it, as the function
+          // is a free variable used as a nonnegative integer. Infer it as the function
           // symbol above is inferred, instead of rejecting its still-`unknown`
           // type with `incompatible-type`.
           // Fact-blind: the guard reads the order's EFFECTIVE type, and an
@@ -7470,25 +7472,23 @@ volumes
           // narrowing — a contract that outlives the assumption — is stored.
           engine._withoutFacts(() => {
             if (isSymbol(order) && order.type.isUnknown)
-              order._infer(() => 'number');
+              order._infer(() => DERIVATIVE_ORDER);
           });
-          return checkType(engine, order, 'number');
+          return checkType(engine, order, DERIVATIVE_ORDER);
         });
         return engine._fn('Derivative', [fn, ...orders]);
       },
       evaluate: (ops, { engine: ce }) => {
         const op = ops[0].evaluate();
-        let orders = ops.slice(1).map((o) => o.N().re);
-        // An order that is not a number yet (`Derivative(f, n)` with `n`
-        // unassigned) has no closed form: stay inert. Reading it as 1 silently
-        // made `f^{(n)}` the FIRST derivative.
-        // A negative or fractional order is not an order of differentiation
-        // (fractional calculus and antiderivatives are not implemented), so
-        // the node stays inert too, as `D(f, {x, n})` does for such an `n`.
-        // Rounding the order down gave a derivative of the wrong order:
-        // `Derivative(Power, -1, 1)` was read as `Derivative(Power, 0, 1)`
-        // and `Derivative(g, 1.5)` as `Derivative(g, 1)`.
-        if (orders.some((n) => !Number.isInteger(n) || n < 0)) return undefined;
+        // Check the value before projecting to a machine number. A complex
+        // order can have an integral real part, and a fraction can round to one.
+        let orders: number[] = [];
+        for (const operand of ops.slice(1)) {
+          const order = operand.evaluate();
+          if (!isNumber(order) || !order.isInteger || order.re < 0)
+            return undefined;
+          orders.push(order.re);
+        }
         // Each unit of order is one differentiation pass, and each pass keeps
         // its result (the iterates of `derivative()`, the nested `D` tree of
         // the multi-index arm). The work and the memory thus scale with the
@@ -8206,6 +8206,13 @@ volumes
                   callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
                 (app) => functionParameterValue(ce, app)
               );
+
+              // The derivative rules follow a call into its body, but
+              // take a symbol there for a constant. Expand first when a
+              // stored formula in that body reads a variable of D.
+              const expanded = expandFormulaCalls(f, diffVars, true);
+              if (expanded === null) return undefined;
+              f = expanded ?? f;
 
               // A density or a distribution function of a continuous
               // distribution is differentiated in its closed form:
@@ -9255,7 +9262,7 @@ volumes
               return v !== undefined && v !== 'Nothing' ? [v] : [];
             })
           );
-          const inlined = inlineCallsReadingNames(lifted, names);
+          const inlined = expandFormulaCalls(lifted, names);
           if (inlined === null || holdsLiteralReadingTwice(lifted, names))
             return undefined;
           if (
@@ -11398,7 +11405,7 @@ volumes
             if (names.some((name) => read.has(name))) return undefined;
           }
           const inlined =
-            body === f ? undefined : inlineCallsReadingNames(body, names);
+            body === f ? undefined : expandFormulaCalls(body, names);
           if (inlined === null || holdsLiteralReadingTwice(body, names))
             return undefined;
           if (
@@ -11813,6 +11820,26 @@ function simplifyIndefiniteResult(
       return expr;
     throw e;
   }
+}
+
+/**
+ * A call can read a variable through a stored formula, which may itself
+ * call a function. Expand both together with a bound on the number of
+ * rounds, as `solve()` does. Rebuilding the calculus operator after each
+ * expansion would never stop with P := g(2) + x and g(a) := a·P.
+ * D has its own rules for a call that reads the variable directly.
+ */
+function expandFormulaCalls(
+  expr: Expression,
+  names: readonly string[],
+  derivative = false
+): Expression | null | undefined {
+  const hidden = namesReadByCalledFunctions(expr, false, true);
+  if (names.some((name) => hidden.has(name))) {
+    const expanded = readValuesAndCalls(expr, names, true);
+    return expanded === expr ? undefined : expanded;
+  }
+  return derivative ? undefined : inlineCallsReadingNames(expr, names);
 }
 
 /**

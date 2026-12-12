@@ -120,9 +120,10 @@ describe('CE-1806.2: one position of a Map', () => {
     const code = agrees('first(map(x => x * 0.5, 1..30))');
     expect(arrays(code)).toBe(0);
     expect(arrays(agrees('sum(map(x => x * 0.5, 1..30))'))).toBe(0);
-    // Of integers, `At` keeps the list: its NaN out of range is no
-    // integer.
-    expect(arrays(agrees('first(map(x => x * 2, 1..30))'))).toBe(1);
+    expect(arrays(agrees('first(map(x => x * 2, 1..30))'))).toBe(0);
+    expect(arrays(agrees('map(x => x > 15, 1..30)[-1]'))).toBe(0);
+    expect(arrays(agrees('last(map(x => x > 15, 1..30))'))).toBe(0);
+    expect(arrays(agrees('map(x => x * 2, 1..30)[31]'))).toBe(1);
   });
 });
 
@@ -324,8 +325,8 @@ describe('CE-1806.4 and CE-1806.7: a view of a length known at run time', () => 
   );
 
   test('a read at a constant index reads no length', () => {
-    // `First` of a `Map` of integers reads the element 0 of the build,
-    // which keeps the list (CE-1806.5); a `listlen` is put only where the
+    // The length of this integer Map is unknown at compile time,
+    // so it keeps the list. A `listlen` is put only where the
     // code reads the length.
     const { code } = compiled('first(map(x => x * 2, 1..k))');
     expect(code).not.toContain('_listlen(');
@@ -351,7 +352,14 @@ describe('a view that stays a list', () => {
     expect(arrays(filtered)).toBe(1);
   });
 
-  test('a callback with a draw', () => {
+  test('CE-1806: a known position draws once', () => {
+    const { code } = compiled('last(map(x => x + random(), 1..30))');
+    expect(arrays(code)).toBe(0);
+    expect(loops(code)).toBe(0);
+    expect(code.match(/drawNextRandomNumber/g)).toHaveLength(1);
+  });
+
+  test('a callback with a draw at an unknown length', () => {
     const { code } = compiled('first(map(x => x + random(), L))');
     expect(arrays(code)).toBe(1);
     const filtered = compiled('sum(filter(L, c => c > random()))');

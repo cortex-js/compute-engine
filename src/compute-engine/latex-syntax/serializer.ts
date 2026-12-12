@@ -192,6 +192,8 @@ export class Serializer {
   options: Readonly<Required<ResolvedSerializeLatexOptions>>;
   readonly dictionary: IndexedLatexDictionary;
   level = -1;
+  // A minus sign does not nest a radical any deeper than its positive peer.
+  private signs = 0;
   /**
    * How deeply the expression being written is nested: 0 for the expression
    * `serialize()` was called on, 1 for one of its operands, and so on. Unlike
@@ -609,6 +611,7 @@ export class Serializer {
   serialize(expr: MathJsonExpression | null | undefined): LatexString {
     if (expr === null || expr === undefined) return '';
 
+    const signs = this.signs;
     this.level += 1;
     this.depth += 1;
     try {
@@ -660,6 +663,9 @@ export class Serializer {
             this.options.readsAsLibraryCall?.(expr) === false
           )
             return this.serializeFunction(expr, undefined);
+          // Add already discounts its own level. Its subtraction spelling
+          // and a leading minus must have the same depth for root styles.
+          if (fnName === 'Negate' || fnName === 'Subtract') this.signs += 1;
           return this.serializeFunction(expr, def);
         }
 
@@ -689,8 +695,6 @@ export class Serializer {
           `Syntax error ${expr ? JSON.stringify(expr, undefined, 4) : ''}`
         );
       })();
-      this.level -= 1;
-      this.depth -= 1;
       return result ?? '';
     } catch {
       // Any error thrown while serializing this sub-expression becomes an
@@ -698,11 +702,12 @@ export class Serializer {
       // reason, an invalid option must be reported before serialization
       // starts (see `validateStyleOptions()` and `validateDisplayDigits()`),
       // not by a throw from here.
+      return '';
+    } finally {
+      this.signs = signs;
+      this.level -= 1;
+      this.depth -= 1;
     }
-
-    this.level -= 1;
-    this.depth -= 1;
-    return '';
   }
   applyFunctionStyle(expr: MathJsonExpression, level: number): DelimiterScale {
     return this.options.applyFunctionStyle(expr, level);
@@ -716,7 +721,7 @@ export class Serializer {
     expr: MathJsonExpression,
     level: number
   ): 'radical' | 'quotient' | 'solidus' {
-    return this.options.rootStyle(expr, level);
+    return this.options.rootStyle(expr, level - this.signs);
   }
 
   fractionStyle(

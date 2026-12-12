@@ -548,11 +548,11 @@ containsSequence([1, 2, 3, 4], [2, 3])
 
 ### count
 
-MathJSON `Count` · `(xs: collection<any>, element: any?, levels: any?) -> infinity | integer`
+MathJSON `Count` · `(xs: collection<any>, element: any?, levels: (+oo | integer<1..> | list<+oo | integer<0..>^1> | list<+oo | integer<0..>^2>)?) -> infinity | integer`
 
 - `xs` — The collection; with no other argument, the result is its number of elements, `+oo` for an unbounded one. Sample: `[1, 2, 1, 3, 1]`.
 - `element` — The value to count, compared structurally, or a predicate that each counted element satisfies. Sample: `1`.
-- `levels` — The levels of a nested list to count in, with a value to count: `n` for the levels 1 to `n`, `[n]` for the level `n` only, `[from, to]` for a range. Sample: `2`.
+- `levels` — A positive integer `n` counts levels 1 through `n`. Use `[n]` for one level or `[from, to]` for an inclusive range. List endpoints may also be zero (the whole list). Use `+oo` for no upper bound. Sample: `2`.
 
 `count(xs)`: the number of elements in the collection.
 

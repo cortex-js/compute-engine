@@ -2019,7 +2019,16 @@ reads. An `at` at a constant index that is 0 or not an integer is NaN with no
 read of the length, so its build stays. A `listlen` is put only where its build
 is removed, so a build that stays keeps its own guard. Only the passes put
 `listlen`, and only on JavaScript, so GLSL, the interval mode and the bigint
-mode have no spelling of it. A callback with an effect (a draw, a call of a
+mode have no spelling of it.
+
+Before these passes, `readMap` and `build` lower a direct JavaScript read
+of a numeric or boolean Map at a constant position in bounds to the source
+and one callback application. This works for an effectful callback because
+the effect trace starts after lowering. The source retains its evaluation
+order, and the callback draws or calls the host once. A count of 2^32 or
+more keeps the build and its length check.
+
+For other reads a callback with an effect (a draw, a call of a
 function of the host) or that can fail (`AssertPresent`) keeps the array, and so
 do a reader at an index the pass cannot prove is visited at most once and an
 `At` of integers or booleans (its value out of range, NaN or `undefined`, is not

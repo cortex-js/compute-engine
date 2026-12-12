@@ -1006,7 +1006,10 @@ function callsFunction(expr: Expression, name: string): boolean {
 // Lazy reference to break a circular dependency: `freeNamesForSubs()` is in
 // `function-utils.ts`, which imports this module
 // (`utils.ts → boxed-operator-definition.ts → function-utils.ts`).
-type FreeNamesFn = (expr: Expression) => ReadonlySet<string>;
+type FreeNamesFn = (
+  expr: Expression,
+  onFree?: (sym: Expression & { symbol: string }) => void
+) => ReadonlySet<string>;
 let _freeNames: FreeNamesFn;
 /** @internal */
 export function _setFreeNames(fn: FreeNamesFn): void {
@@ -1063,11 +1066,13 @@ function protocolMemberLiterals(call: Expression): Expression[] {
  * `function-utils.ts`). The variable of a `D` or of an indefinite
  * `Integrate` in the body is read: the value of the node is a function of
  * it. With `binders` set, the names that the bodies bind are in the set
- * too.
+ * too. With `throughValuesOnly`, count only names reached through a
+ * stored value. The derivative rules already follow calls themselves.
  */
 export function namesReadByCalledFunctions(
   expr: Expression,
-  binders = false
+  binders = false,
+  throughValuesOnly = false
 ): Set<string> {
   const names = new Set<string>();
   const seen = new Set<Expression>();
@@ -1076,10 +1081,21 @@ export function namesReadByCalledFunctions(
   // sharing, and it runs on every evaluation of `Integrate`, `Limit` and
   // `Solve`.
   const visited = new Set<Expression>();
+  // A free symbol can hold a formula in the variable (P := x² in the
+  // body a·P). Follow its binding, since a parameter of the caller can
+  // have the same name. Read each body or stored formula once, even when
+  // the formulas refer to one another.
+  const values = new Set<Expression>();
+  const readValue = (sym: Expression & { symbol: string }): void => {
+    const def = valueDefinitionOfOccurrence(sym);
+    if (!def || def.isConstant) return;
+    const value = def.value;
+    if (value && !isFunction(value, 'Function')) values.add(value);
+  };
   const read = (body: Expression): void => {
     if (seen.has(body)) return;
     seen.add(body);
-    for (const name of _freeNames(body)) names.add(name);
+    for (const name of _freeNames(body, readValue)) names.add(name);
     if (isFunction(body)) {
       if (binders) collectBinderNames(body.op1, names);
       visit(body.op1, false);
@@ -1112,6 +1128,17 @@ export function namesReadByCalledFunctions(
       for (const op of node.ops) visit(op, node.isCanonical);
   };
   visit(expr, false);
+  if (throughValuesOnly) {
+    names.clear();
+    seen.clear();
+    visited.clear();
+  }
+  // A Set iterator visits formulas added while reading a formula.
+  for (const value of values) {
+    for (const name of _freeNames(value, readValue)) names.add(name);
+    if (binders) collectBinderNames(value, names);
+    visit(value, false);
+  }
   return names;
 }
 

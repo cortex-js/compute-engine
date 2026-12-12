@@ -6710,7 +6710,8 @@ const SUBSTITUTES = { substitutes: true };
 function freeNamesOf(
   expr: Expression,
   operators = true,
-  pointVariables = false
+  pointVariables = false,
+  onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
   const names = new Set<string>();
   const placeholders = placeholderBindings(expr);
@@ -6726,7 +6727,10 @@ function freeNamesOf(
     (sym, shadowed) => {
       const def = (sym as { valueDefinition?: BoxedValueDefinition })
         .valueDefinition;
-      if (isFree(sym.symbol, def, shadowed)) names.add(sym.symbol);
+      if (isFree(sym.symbol, def, shadowed)) {
+        names.add(sym.symbol);
+        onFree?.(sym);
+      }
       return sym;
     },
     undefined,
@@ -7074,9 +7078,10 @@ export function heldBlockUndecidedLocals(
  */
 export function freeNamesForSubs(
   expr: Expression,
-  operators = true
+  operators = true,
+  onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, operators, true);
+  return freeNamesOf(expr, operators, true, onFree);
 }
 
 /**

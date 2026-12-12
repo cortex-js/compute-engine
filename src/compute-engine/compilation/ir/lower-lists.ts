@@ -1177,7 +1177,13 @@ export function listLowering(cx: Lowering) {
 
   /** A `Map` (or, with `filter`, a `Filter`) of the function literal `f`
    *  over the list `l`: a build whose body reads the element `k`. */
-  const build = (e: Fn, l: Expression, f: Expression, filter: boolean): V => {
+  const build = (
+    e: Fn,
+    l: Expression,
+    f: Expression,
+    filter: boolean,
+    read?: { index: number; at: (list: V) => V }
+  ): V => {
     f = operatorLiteral(f, cx.rows, 1);
     const param = isFunction(f, 'Function')
       ? parameterName(f.ops[1])
@@ -1190,14 +1196,28 @@ export function listLowering(cx: Lowering) {
     const s = source(l);
     // The element of a list that the interpreter holds is a value that it
     // holds (`heldList()`): a search can read it as a list (CE-646).
-    if (!heldList(l)) return over(e, s, param, f.ops[0], filter, f);
-    const exact = exactDoubles(l);
+    const held = heldList(l);
+    const exact = held && exactDoubles(l);
     const at = (k: V): V => {
       const x = s.at(k);
-      heldElements.set(x, exact);
+      if (held) heldElements.set(x, exact);
       return x;
     };
-    return over(e, { length: s.length, at }, param, f.ops[0], filter, f);
+    // A direct read of a lazy Map calls its function only at the selected
+    // position. Do this before the effect trace is recorded. A known index
+    // in range needs no absent value on the integer or boolean lane.
+    if (read) {
+      const n = cx.constant(s.length);
+      const j = elementIndex(n, read.index);
+      if (n !== undefined && n < 2 ** 32 && j !== undefined) {
+        const x = at(integer(j));
+        return indexed(param, x, () => cx.value(f.ops[0])!);
+      }
+    }
+    const list = over(
+      e, held ? { length: s.length, at } : s, param, f.ops[0], filter, f
+    );
+    return read ? read.at(list) : list;
   };
 
   /** `Map(f, L1, …, Ln)` of two lists or more and a function literal of

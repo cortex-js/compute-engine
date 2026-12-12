@@ -417,3 +417,26 @@ describe('engine-wide digits validation and cache', () => {
     expect(x.latex).toBe('1.235');
   });
 });
+
+test('CE-2718: both signs of a root use the same style in a list', () => {
+  const ce = new ComputeEngine();
+  const roots = ce.box(['Multiply', ['Rational', 1, 2],
+    ['List', ['Add', -1, ['Negate', ['Sqrt', 5]]], ['Add', -1, ['Sqrt', 5]]]])
+    .evaluate();
+  expect(roots.latex.match(/\\sqrt\{5\}/g)).toHaveLength(2);
+  expect(ce.parse(roots.latex).evaluate().isSame(roots)).toBe(true);
+  const solutions = ce.parse('3x^2-2x-4').solve('x')!;
+  const pair = ce.function('Pair', [ce.function('List', solutions), ce.symbol('y')]);
+  expect(pair.latex.match(/\\sqrt\{13\}/g)).toHaveLength(2);
+});
+
+test('CE-2820: an empty multiply preserves required operators', () => {
+  const ce = new ComputeEngine();
+  for (const factors of [[2, 3], [2, 1.5], [2, ['Power', 3, 2]],
+    ['x', 3, 4], ['s', ['Add', 'x', 1]], [2, 'x']]) {
+    const product = ce.box(['Multiply', ...factors], { form: 'raw' });
+    const text = product.toLatex({ multiply: '' });
+    expect(text).toBe(product.latex);
+    expect(ce.parse(text).isSame(product.canonical)).toBe(true);
+  }
+});

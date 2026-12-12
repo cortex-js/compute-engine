@@ -177,20 +177,18 @@ let g = (t: real) => if hostPositive(t) { 1 } else { 2 }`);
     expect(count).toBe(1);
   });
 
-  test('a call in a Map callback is made for each element (known limitation)', () => {
+  test('CE-1806: direct reads of a Map call the host in read order', () => {
     const { ce, calls } = engine('');
     ce.declare('u', 'real');
-    const e = ce.box([
-      'First',
-      [
-        'Map',
-        ['Function', ['hostSq', ['Multiply', 'x', 'u']], 'x'],
-        ['List', 1, 2, 3],
-      ],
+    const map = ce.box([
+      'Map',
+      ['Function', ['hostSq', ['Multiply', 'x', 'u']], 'x'],
+      ['List', 1, 2, 3],
     ]);
+    const e = ce.box(['List', ['Last', map], ['First', map], ['At', map, -2]]);
     const result = compile(e, { fallback: false });
-    expect((result.run as (a: object) => number)({ u: 2 })).toBe(4);
-    expect(calls.length).toBe(3);
+    expect(result.run!({ u: 2 })).toEqual([36, 4, 16]);
+    expect(calls).toEqual([['sq', 6], ['sq', 2], ['sq', 4]]);
   });
 
   test('an exact value is read as its number', () => {

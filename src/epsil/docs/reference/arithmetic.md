@@ -110,7 +110,12 @@ only. An infinity is a `number`, but it is not a `real`:
 // ➔ [false, true]
 ```
 
-A complex number is written with the imaginary unit `i`. The square root of a
+The default imaginary unit is `i`. When the host sets
+`ce.latexOptions = { imaginaryUnit: "j" }`, programs use `j` for the
+imaginary unit and can use `i` as a variable. A local declaration can
+shadow the letter. Printed complex values follow the setting.
+
+The square root of a
 negative number is imaginary, and the real root of a negative number is real:
 
 ```epsil

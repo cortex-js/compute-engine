@@ -883,25 +883,18 @@ of `f_Bm` (a Desmos `with` lowered to a `Block` of two statements) calls
 to be bound before the first statement and to stay valid across any assignment
 the statements make to a symbol the call reads.
 
-### CE-1806. Compiled JavaScript still builds the array of some `Map` and `Filter` views
+### CE-1806. Read one position of a JavaScript Map with dynamic bounds
 
 **Status:** ready; performance, M. Approved 2026-11-25.
-**Witness:** plausible; `first(map(x => x * 2, 1..30))`, and `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` with a host function `hostSq`.
+**Witness:** plausible; `first(map(x => x * 2, 1..n))` with an input `n`.
 
-The passes `forward` and `filters` of `compilation/ir/passes.ts` read a `Map`
-or a `Filter` with a pure callback where it is, with no array
-(`docs/COMPILATION-MODEL.md`, "Where a view is a list"). These views keep the
-array:
+A direct read at a constant index known to be in bounds computes one element.
+When the index can be out of range, two cases still build the array:
 
-- **CE-1806.5** A read of one position of a `Map` of integers or booleans
-  (`first(map(x => x * 2, 1..30))`): the IR has no value of those lanes for an
-  index out of range.
-- **CE-1806.6** A read of one position of a `Map` whose callback has an effect:
-  `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` calls `hostSq` three times, and the
-  interpreter once (a known limitation). A pass cannot remove an effectful
-  instruction (the effect-trace check of `runPasses`), so this is a change of
-  the lowering of `First` and `At` of a `Map`, with the seeded-draw warning
-  and the order of host calls to settle.
+- **CE-1806.5** Integer and boolean results need a representation of the absent
+  value on their IR lanes.
+- **CE-1806.6** An effectful callback needs a guard before the effect trace
+  is recorded, so an absent position makes no host call or random draw.
 
 ### CE-264. Clause sets that dispatch on `infinity`, `nan` or `non_finite_number` do not compile
 

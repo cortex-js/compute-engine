@@ -37,6 +37,16 @@ describe('EPSIL print', () => {
   });
   afterEach(() => spy.mockRestore());
 
+  test('CE-2772: print follows the engine imaginary unit and local names', () => {
+    const ce = new ComputeEngine({ latexOptions: { imaginaryUnit: 'j' } });
+    const source = 'let i = 4\nprint(3 + 2*j, sqrt(-1), i)';
+    const { diagnostics } = executeEpsil(ce, source, {
+      parseLatex: (latex) => ce.parse(latex).json,
+    });
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['(3 + 2j) j 4']);
+  });
+
   test('prints evaluated operands, strings unquoted', () => {
     const { diagnostics } = run('let x = 6\nprint("x is", x * 7)');
     expect(diagnostics).toEqual([]);
