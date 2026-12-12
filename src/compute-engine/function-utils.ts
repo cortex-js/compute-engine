@@ -1331,6 +1331,21 @@ export function canonicalFunctionLiteralArguments(
       secondBoxing: true,
     });
 
+  // The signature string `"() -> unknown"` as the only parameter operand
+  // states only that the literal has no parameter: the reading of
+  // `["Function", body]` would take the free slots of the body as the
+  // parameters (`canonicalFunctionLiteralOperands`), and the Epsil parser
+  // writes `function f() { map(_ + 1, xs) }` so. It desugars to the body
+  // alone, so it is dropped here, before the E2 pre-pass, which would count
+  // it as a parameter against a full-signature marker in the body slot
+  // (`function f() pure { … }`).
+  if (
+    ops.length === 2 &&
+    isString(ops[1]) &&
+    ops[1].string.replace(/\s+/g, '') === '()->unknown'
+  )
+    ops = [ops[0]];
+
   // ── The E2 pre-pass (generic-literals design §2.3), ordered FIRST ──────────
   //
   // A full-signature marker in the body slot is the literal's contract

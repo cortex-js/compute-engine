@@ -78,6 +78,11 @@
 
 ### Bug Fixes
 
+- **A callback written with `_` works in an Epsil function with no
+  parameters.** `function f() { map(_ + 1, [1, 2]) }` made the call `f()`
+  return a function of `_`. It now gives `[2, 3]`. The same applies to a
+  lambda `() => …` and to a definition `f() := …`.
+
 - **A `Join` follows a new value of a variable that has no declared type.**
   After `P := [(1, 2), (3, 4)]`, the expression `Join(At(P, 1), [3])` kept
   `At(P, 1)` as one element when `P` was later assigned

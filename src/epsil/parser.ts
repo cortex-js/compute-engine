@@ -44,6 +44,7 @@ import {
   ParsingDiagnostic,
 } from './diagnostics.js';
 import { unitEnd } from './unit-literal.js';
+import { NO_PARAMETER_SIGNATURE } from './utils.js';
 import {
   UNIT_ALIASES,
   unitSpelling,
@@ -3672,7 +3673,7 @@ export class Parser {
     return this.kvPair(
       key,
       this.wrap(
-        ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+        functionLiteralNode(ascribedBody, loweredParams),
         nameTok.start,
         end
       ),
@@ -5848,7 +5849,7 @@ export class Parser {
         : body;
 
     const fnNode = this.wrap(
-      ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+      functionLiteralNode(ascribedBody, loweredParams),
       nameTok.start,
       end
     );
@@ -6761,7 +6762,7 @@ export class Parser {
         : rhs;
 
     const fnNode = this.wrap(
-      ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+      functionLiteralNode(ascribedBody, loweredParams),
       nameTok.start,
       end
     );
@@ -8811,7 +8812,7 @@ export class Parser {
     // Rewrite into the engine `Function` shape `["Function", body, …params]`.
     if (def.name === 'MapsTo')
       return this.wrap(
-        ['Function', right, ...this.mapstoParams(left)] as MathJsonExpression[],
+        functionLiteralNode(right, this.mapstoParams(left)),
         start,
         end
       );
@@ -8827,7 +8828,7 @@ export class Parser {
     if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left)) {
       this.reportMapstoArrowExpected(left, right);
       return this.wrap(
-        ['Function', right, ...this.mapstoParams(left)] as MathJsonExpression[],
+        functionLiteralNode(right, this.mapstoParams(left)),
         start,
         end
       );
@@ -12466,6 +12467,26 @@ function mentionsWildcard(
   for (let i = 1; i < args.length; i++)
     if (mentionsWildcard(args[i], bound)) return true;
   return false;
+}
+
+/** The `Function` node of a literal written with a parameter list,
+ * `params` being the lowered parameters. A literal with an empty parameter
+ * list (`function f() { … }`, `() => …`, `f() := …`) whose body mentions a
+ * free placeholder gets the signature string `"() -> unknown"` as its
+ * parameter operand. Without a parameter operand, the engine reads the free
+ * placeholders of the body as the parameters, as in the shorthand
+ * `["Function", ["Add", "_", 1]]`: the `_` of the callback in
+ * `function f() { map(_ + 1, [1, 2]) }` made `f` a function of one
+ * argument, and `f()` gave a function, not `[2, 3]`. The signature string
+ * states that the literal has no parameter, and an `unknown` result adds no
+ * ascription. */
+function functionLiteralNode(
+  body: MathJsonExpression,
+  params: MathJsonExpression[]
+): MathJsonExpression[] {
+  if (params.length === 0 && mentionsWildcard(body))
+    return ['Function', body, { str: NO_PARAMETER_SIGNATURE }];
+  return ['Function', body, ...params];
 }
 
 /** Render an argument expression as plain text for pragma messages. */
