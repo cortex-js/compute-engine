@@ -188,6 +188,12 @@ const BINARY_OPS: Record<
   '>=': { op: 'GreaterEqual', prec: 9 },
 };
 
+/** The source text of a token, for an error message. */
+function tokenText(t: Token): string {
+  if (t.kind !== 'pattern') return t.value;
+  return `${t.name}_${t.head ?? ''}${t.optional ? '.' : ''}`;
+}
+
 class Parser {
   private i = 0;
   constructor(private tokens: Token[]) {}
@@ -200,10 +206,15 @@ class Parser {
     if (!t) throw new Error('unexpected end of input');
     return t;
   }
+  /** True when the next token is the punctuation `value`. */
+  private atPunct(value: string): boolean {
+    const t = this.peek();
+    return t?.kind === 'punct' && t.value === value;
+  }
   private expect(value: string): void {
     const t = this.next();
     if (t.kind !== 'punct' || t.value !== value)
-      throw new Error(`expected '${value}', got '${t.value}'`);
+      throw new Error(`expected '${value}', got '${tokenText(t)}'`);
   }
 
   atEnd(): boolean {
@@ -302,9 +313,9 @@ class Parser {
       }
       if (t.value === '{') {
         const items: Json[] = [];
-        if (!(this.peek()?.kind === 'punct' && this.peek()!.value === '}')) {
+        if (!this.atPunct('}')) {
           items.push(this.parseExpression(0));
-          while (this.peek()?.kind === 'punct' && this.peek()!.value === ',') {
+          while (this.atPunct(',')) {
             this.next();
             items.push(this.parseExpression(0));
           }
@@ -333,7 +344,7 @@ class Parser {
       if (t.value === "'") {
         // F' → Derivative[1][F]; chain for F''
         let order = 0;
-        while (this.peek()?.kind === 'punct' && this.peek()!.value === "'") {
+        while (this.atPunct("'")) {
           this.next();
           order++;
         }
@@ -344,10 +355,10 @@ class Parser {
       if (t.value !== '[' || t.spaceBefore) break;
       this.next();
       // Part: lst[[i, j]]
-      if (this.peek()?.kind === 'punct' && this.peek()!.value === '[') {
+      if (this.atPunct('[')) {
         this.next();
         const indices: Json[] = [this.parseExpression(0)];
-        while (this.peek()?.kind === 'punct' && this.peek()!.value === ',') {
+        while (this.atPunct(',')) {
           this.next();
           indices.push(this.parseExpression(0));
         }
@@ -358,9 +369,9 @@ class Parser {
         continue;
       }
       const args: Json[] = [];
-      if (!(this.peek()?.kind === 'punct' && this.peek()!.value === ']')) {
+      if (!this.atPunct(']')) {
         args.push(this.parseExpression(0));
-        while (this.peek()?.kind === 'punct' && this.peek()!.value === ',') {
+        while (this.atPunct(',')) {
           this.next();
           args.push(this.parseExpression(0));
         }
