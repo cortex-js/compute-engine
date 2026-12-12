@@ -19,6 +19,7 @@ import {
 import {
   carryLazyViewContexts,
   inLazyViewContext,
+  isLazyCallbackView,
 } from '../boxed-expression/lazy-view-context.js';
 import {
   markCallableHome,
@@ -191,7 +192,10 @@ import {
   isErrorTypedOperand,
   isErrorTypedWithoutErrorValue,
 } from '../boxed-expression/error-typed-operand.js';
-import { noteFailedWalk } from '../boxed-expression/incomplete-walks.js';
+import {
+  incompleteWalkCount,
+  noteFailedWalk,
+} from '../boxed-expression/incomplete-walks.js';
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import {
   runOperandSteps,
@@ -9085,6 +9089,7 @@ function* runNested(
   const skipAssign = name === 'Nothing';
   // Whether the domain gave an element (see the test after the loop).
   let walked = false;
+  const incompleteBefore = incompleteWalkCount();
   // The passes of a parallel loop are the elements of its FIRST clause.
   const passes = index === 0 && state.parallel === true;
   for (const value of passes
@@ -9163,8 +9168,20 @@ function* runNested(
   // domains with no element are not resolved: `Range(1, n)` with `n` unknown
   // has no count, and `Linspace(a, 1, 3)` with `a` unknown has a count of 3
   // but its elements cannot be computed.
+  //
+  // A view that applies a callback to its elements (`Filter`, `Map`) and
+  // that can be enumerated is known to be empty when its walk gave no element
+  // and missed none (`incomplete-walks.ts`). Its emptiness and its count are
+  // not read: each read walks the view again and applies the callback again,
+  // and a callback that changes a variable runs a second time
+  // (`[i for i in filter(1..3, keep)]` with `keep` that counts its calls).
   if (
     !walked &&
+    !(
+      isLazyCallbackView(collection) &&
+      collection.isEnumerableCollection === true &&
+      incompleteWalkCount() === incompleteBefore
+    ) &&
     collection.isEmptyCollection !== true &&
     collection.count !== 0
   )

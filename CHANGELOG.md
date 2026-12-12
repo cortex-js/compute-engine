@@ -44,6 +44,13 @@
   can share a name with a caller input, such as the angle of a polar
   curve, without causing a spurious conflict between definitions.
 
+- **A predicate or a guard with side effects runs once per element** when a
+  `Filter`, a `TakeWhile`, a `DropWhile`, a comprehension or a `Map` of
+  them is assigned, given to `ListFrom`, `TupleFrom`, `SetFrom` or
+  `ArrayFrom`, or walked by a loop (CE-1128). With `keep` counting its
+  calls, `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3
+  times. Previously it called it 6 times, or 9 when no element passed.
+
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes

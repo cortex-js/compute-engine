@@ -728,6 +728,47 @@ export function walkedElements(
 }
 
 /**
+ * The count of the finite collection `xs` that a handler reads before it
+ * lists `xs` with one walk (`ListFrom`, `ArrayFrom`), or `undefined` when
+ * only that walk gives the count.
+ *
+ * The count of a `Filter`, a `TakeWhile` and a `DropWhile` is read by a
+ * walk that applies the predicate, and the count of a comprehension whose
+ * domain or guard is not pure evaluates its domains and its guards. When a
+ * callback changes a variable, the element memo does not keep that walk, and
+ * the walk that lists `xs` applies the callbacks a second time:
+ * `[i for i in filter(1..3, keep)]` called `keep` six times. A `Map` reads
+ * the count of each of its sources, and its count is at most the count of
+ * each source (`map((x) => 2x, filter(1..3, keep))`). Such a count is never
+ * a `bigint` (a walk counts its elements in a number, a comprehension reads
+ * a `bigint` domain count as unknown, and the count of a `Map` is unknown
+ * when the count of a source is unknown), so the handler loses no test of
+ * size. It loses only the allocation test before the walk of `ArrayFrom`;
+ * the walk is tested as it grows.
+ */
+export function countBeforeListing(
+  xs: Expression
+): number | bigint | undefined {
+  return countIsReadByWalk(xs) ? undefined : xs.count;
+}
+
+/** See {@link countBeforeListing}. */
+function countIsReadByWalk(xs: Expression): boolean {
+  if (!isFunction(xs)) return false;
+  switch (xs.operator) {
+    case 'Filter':
+    case 'TakeWhile':
+    case 'DropWhile':
+      return true;
+    case 'Comprehension':
+      return comprehensionClausesAreImpure(xs.ops.slice(1));
+    case 'Map':
+      return xs.ops.slice(1).some(countIsReadByWalk);
+  }
+  return false;
+}
+
+/**
  * The asynchronous form of {@link listedFlatMapView}, for an `evaluateAsync`
  * handler, or `undefined` when `xs` is not such a view. The view is
  * evaluated with `evaluateAsync()` and the options of the handler (`signal`,

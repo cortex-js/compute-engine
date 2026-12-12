@@ -124,6 +124,7 @@ import {
   listedFlatMapView,
   listedFlatMapViewAsync,
   walkedElements,
+  countBeforeListing,
   uncountedCollectionCount,
   isInfiniteListing,
   markInfiniteListing,
@@ -1473,13 +1474,15 @@ function evaluateArrayFrom(
       return undefined;
     return ce.typeError('collection', xs.type, xs);
   } else {
-    if (!isWalkableFiniteCollection(xs) || typeof xs.count === 'bigint')
-      return undefined;
+    // The count is read only when no callback runs for it
+    // (`countBeforeListing()`).
+    if (!isWalkableFiniteCollection(xs)) return undefined;
+    const known = countBeforeListing(xs);
+    if (typeof known === 'bigint') return undefined;
     // The allocation limit of a run (`AllocationBudget`): a count that is
     // known is checked before the walk, and the walk is checked as it grows,
     // so that the gathered elements cannot exhaust the memory first.
     const frame = ce._allocationFrame;
-    const known = xs.count;
     if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
     for (const x of xs.each())
@@ -24578,8 +24581,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // out of memory (`ListFrom(Permutations(Range(1, 25)))`). It stays
           // unevaluated. A smaller collection is listed whatever its size,
           // because `ListFrom` is the explicit way to list a collection
-          // (`TupleFrom(Range(1, 300000))` is listed).
-          if (typeof xs.count === 'bigint') return undefined;
+          // (`TupleFrom(Range(1, 300000))` is listed). The count is read
+          // only when no callback runs for it (`countBeforeListing()`).
+          if (typeof countBeforeListing(xs) === 'bigint') return undefined;
           for (const x of walkedElements(xs, i)) elements.push(x);
         }
       }
@@ -24747,7 +24751,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // array exceeds the argument limit for a very large collection. A
           // collection whose count is a `bigint` stays unevaluated, as in
           // `ListFrom`.
-          if (typeof xs.count === 'bigint') return undefined;
+          if (typeof countBeforeListing(xs) === 'bigint') return undefined;
           // An operand walked once, as in `ListFrom` (`walkedElements()`).
           for (const x of walkedElements(xs, i)) elements.push(x);
         }
@@ -24817,7 +24821,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // array exceeds the argument limit for a very large collection. A
           // collection whose count is a `bigint` stays unevaluated, as in
           // `ListFrom`.
-          if (typeof xs.count === 'bigint') return undefined;
+          if (typeof countBeforeListing(xs) === 'bigint') return undefined;
           // An operand walked once, as in `ListFrom` (`walkedElements()`).
           for (const x of walkedElements(xs, i)) elements.push(x);
         }
