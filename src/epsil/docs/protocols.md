@@ -48,8 +48,9 @@ same scope, in the same program or in a later one, is
 the name again; that protocol is a new one, which shadows the outer one in
 that scope, and a protocol that extends the outer one keeps it.
 
-A [module](/epsil/modules/) exports a protocol with `export protocol Shape
-{…}`, and its functions one by one (`export Shape, area`). A program that
+A [module](/epsil/modules/) exports a protocol with
+`export protocol Shape {…}`, and its functions one by one
+(`export Shape, area`). A program that
 imports `Shape` conforms its own types to it, and the conformances that the
 module declares come with their types. A program cannot conform an imported
 type to an imported protocol (`protocol-conformance-not-owned`): only the
