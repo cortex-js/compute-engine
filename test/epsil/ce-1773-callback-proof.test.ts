@@ -257,6 +257,17 @@ function scene() { circ().on("click", e => do { r = r + 1 }) }
 scene()`);
   });
 
+  test('a top-level let whose literal invokes the callback (CE-2724)', () => {
+    const prelude = `let r = 1
+let callIt = g => g(1)`;
+    const body = 'callIt(x => do { r = r + x })';
+    refused(`${prelude}
+function f() { ${body} }`);
+    expect(effectsAfter(`${prelude}
+function f() scope { ${body} }`, 'f'))
+      .toEqual(['scope']);
+  });
+
   test('a named `scope` callback, given to a function that calls it', () => {
     refused(`let r = 1
 function step(t) scope { r = r + 1 }
@@ -285,17 +296,6 @@ function f() { alias(x => do { r = r + x }) }`,
         'f'
       )
     ).toEqual('any');
-  });
-
-  test('a function held by a `let`, which has no value when its caller is defined', () => {
-    expect(
-      effectsAfter(
-        `let r = 1
-let callIt = g => g(1)
-function f() { callIt(x => do { r = r + x }) }`,
-        'f'
-      )
-    ).toEqual(['scope']);
   });
 
   test('a parameter as the function that receives the callback', () => {
