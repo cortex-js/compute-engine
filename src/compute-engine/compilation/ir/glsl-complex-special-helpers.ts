@@ -239,18 +239,19 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
   return (mod(n, 2.0) == 0.0 ? -fact : fact) * h;
 }`,
   // ln Γ(z) for Re z >= 1/2 (up to a multiple of 2πi): the Lanczos sum
-  // (g = 7, n = 9) of _gpu_ir_gamma.
+  // (g = 7, n = 9) of _gpu_ir_gamma. Keep the reciprocals in a loop:
+  // eight separate calls to _gpu_ir_cinv make the first SwiftShader draw
+  // of PolyLog with a complex order about six times slower.
   _gpu_ir_clngamma_lanczos: `vec2 _gpu_ir_clngamma_lanczos(vec2 z) {
   vec2 w = z - vec2(1.0, 0.0);
-  vec2 x = vec2(0.99999999999980993, 0.0)
-    + 676.5203681218851 * _gpu_ir_cinv(w + vec2(1.0, 0.0))
-    - 1259.1392167224028 * _gpu_ir_cinv(w + vec2(2.0, 0.0))
-    + 771.32342877765313 * _gpu_ir_cinv(w + vec2(3.0, 0.0))
-    - 176.61502916214059 * _gpu_ir_cinv(w + vec2(4.0, 0.0))
-    + 12.507343278686905 * _gpu_ir_cinv(w + vec2(5.0, 0.0))
-    - 0.13857109526572012 * _gpu_ir_cinv(w + vec2(6.0, 0.0))
-    + 9.9843695780195716e-6 * _gpu_ir_cinv(w + vec2(7.0, 0.0))
-    + 1.5056327351493116e-7 * _gpu_ir_cinv(w + vec2(8.0, 0.0));
+  float c[8] = float[8](
+    676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012,
+    9.9843695780195716e-6, 1.5056327351493116e-7);
+  vec2 x = vec2(0.99999999999980993, 0.0);
+  for (int i = 0; i < 8; i++)
+    x += c[i] * _gpu_ir_cinv(w + vec2(float(i + 1), 0.0));
   vec2 t = w + vec2(7.5, 0.0);
   return vec2(0.9189385332046727, 0.0) + _gpu_ir_cz_mul(w + vec2(0.5, 0.0), _gpu_ir_cz_ln(t)) - t + _gpu_ir_cz_ln(x);
 }`,
