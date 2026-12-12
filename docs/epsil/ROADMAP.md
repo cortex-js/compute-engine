@@ -9,9 +9,9 @@ Items are demand-gated unless another roadmap gives them higher priority.
 
 ## Language design
 
-- **Unit literals.** Units currently enter through LaTeX islands or
-  `Quantity(value, unit)`. Native unit notation needs a grammar and
-  round-trip decision before implementation.
+- **Unit literals.** The [grammar and round-trip proposal](../plans/2026-12-11-epsil-unit-literals.md)
+  uses `2@m` and `36@"km/h"`. The spelling awaits a decision. Today use
+  a LaTeX island or `quantity(36, "km/h")`.
 
 ## Standard library
 
