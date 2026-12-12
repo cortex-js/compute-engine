@@ -37,6 +37,15 @@ describe('Space-separated quantity literals', () => {
     ['1 Ah / 1000 mAh', '1'],
     ['isCompatibleUnit(Wh, Ah)', 'false'],
     ['isCompatibleUnit(mAh, mA)', 'false'],
+    ['isCompatibleUnit(lb, lbf)', 'false'],
+    ['isCompatibleUnit(kg, kgf)', 'false'],
+    ['unitConvert(1 lb, kg)', '0.45359237 kg'],
+    ['unitConvert(1 lbf / 1 lb, "m/s^2")', '9.80665 m/s^2'],
+    ['unitConvert(1 kgf / 1 kg, "m/s^2")', '9.80665 m/s^2'],
+    ['unitConvert(1 lbf/inch^2, psi)', '1 psi'],
+    ['unitConvert(1 psi, "lbf/in^2")', '1 lbf/in^2'],
+    ['unitConvert(550 ft*lbf/s, hp)', '1 hp'],
+    ['1 kgf > 1 lbf', 'true'],
     ['unitConvert(20 degC, "degF")', '68 degF'],
     ['3 kg*m/s^2', '3 kg⋅m/s^2'],
     ['9.81 m/s²', '9.81 m/s^2'],
@@ -113,7 +122,7 @@ describe('Space-separated quantity literals', () => {
     expect(missed).toEqual(['in']);
   });
 
-  test.each(['Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh'])(
+  test.each(['Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh', 'lbf', 'kgf'])(
     'completion, formatting and serialization preserve %s',
     (unit) => {
       const source = '2 ' + unit;

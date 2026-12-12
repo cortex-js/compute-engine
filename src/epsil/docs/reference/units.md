@@ -74,6 +74,29 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## Force and mass
+
+Use `lbf` (pound-force) and `kgf` (kilogram-force) for the weight of one
+pound or one kilogram under standard gravity. Use `lb` and `kg` for mass.
+
+```epsil
+unitConvert(1 lbf, N)
+// ➔ 4.4482216152605 N
+```
+
+```epsil
+unitConvert(1 kgf, N)
+// ➔ 9.80665 N
+```
+
+For pounds-force per square inch, use `inch` in a literal because `in`
+tests membership.
+
+```epsil
+unitConvert(1 lbf/inch^2, psi)
+// ➔ 1 psi
+```
+
 ## Energy and electric charge
 
 A watt-hour (`Wh`) measures energy. An ampere-hour (`Ah`) measures electric

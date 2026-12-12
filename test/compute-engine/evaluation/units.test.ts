@@ -426,6 +426,11 @@ describe('A CONVERSION BETWEEN UNITS WITH EXACT SCALES ROUNDS ONCE', () => {
     [1, 'mAh', 'C', 3.6],
     [18, 'C', 'mAh', 5],
     [1, 'Ah', 'mAh', 1000],
+    [1, 'kgf', 'N', 9.80665],
+    [9.80665, 'N', 'kgf', 1],
+    [1, 'lbf', 'N', 4.4482216152605],
+    [4.4482216152605, 'N', 'lbf', 1],
+    [1, 'lbf', 'kgf', 0.45359237],
   ])('%p %s is %p %s', (mag, from, to, expected) => {
     const r = convert(['Quantity', mag, from], to);
     expect(r.operator).toBe('Quantity');

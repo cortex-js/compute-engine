@@ -288,11 +288,14 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
   'Wh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3600 },
   'Ah': { dimension: [0, 0, 1, 1, 0, 0, 0, 0], scale: 3600 },
   'kWh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3.6e6 },
-  // The scale of each unit from `psi` to `ly` is its exact definition, from
+  // The scale of each unit from `kgf` to `ly` is its exact definition, from
   // the international yard and pound (`ft`, `lb`), the standard gravity
   // 9.80665 m/s², the US gallon (`gal`), the Julian year and the speed of
   // light. A scale that is not a decimal number has an `exact` field.
-  // Pound-force per square inch: lb · 9.80665 m/s² / in².
+  // A kilogram or international pound under standard gravity.
+  'kgf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0], scale: 9.80665 },
+  'lbf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0], scale: 4.4482216152605 },
+  // Pound-force per square inch: lbf / in².
   'psi': {
     dimension: [-1, 1, -2, 0, 0, 0, 0, 0],
     scale: 44482216152605 / 6451600000,

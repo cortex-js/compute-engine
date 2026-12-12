@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### New Features
+
+- **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
+  Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
+
 ## 0.219.0 _2026-12-12_
 
 ### New Features
