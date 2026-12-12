@@ -39,6 +39,9 @@
 
 ### Improvements
 
+- **Editors can supply their own LaTeX commands for Epsil completion.**
+  Pass `latexCommands` to `epsilCompletions()` to replace the suggestions
+  in `$…$` islands. Omit it to keep the engine's commands.
 - **Epsil completion searches descriptions and keywords of names defined
   by the host or a prelude.** Typing `radiu` finds a prelude function
   named `circle` when its `///` comment mentions the radius.

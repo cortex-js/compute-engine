@@ -101,7 +101,6 @@ identities), `docs/mathnet/README.md` (MathNet parser corpus),
 - [Numeric evaluation and special functions](#numeric-evaluation-and-special-functions)
 - [Compilation](#compilation)
 - [LaTeX parsing and serialization](#latex-parsing-and-serialization)
-- [Epsil](#epsil)
 - [Performance](#performance)
 
 ## Collections, absence and broadcasting
@@ -1198,21 +1197,6 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 - **CE-297.4** `+-` is two signs (see the decision above).
 - **CE-297.5** `mod`, `pow`, `trunc`, `Re` and `Im` are not lenient function
   names. This may be a defect.
-
-## Epsil
-
-### CE-2644. A host supplies the LaTeX commands that completion offers in a `$…$` island
-
-**Status:** ready; capability, S. Approved 2026-12-11.
-
-In a `$…$` island, `epsilCompletions()` offers the commands that the LaTeX
-parser of the engine reads (`latexCommands()` in `src/epsil/completion.ts`,
-about 250). An editor whose math input knows more commands (MathLive's list)
-or other ones cannot offer them. Add an option of `epsilCompletions()` that
-gives the list of commands, each with an optional detail, in place of the
-engine's list or added to it; the choice between the two is part of the
-work. The `parseLatex` option of the island parser is the precedent for an
-option that replaces what the engine gives.
 
 ## Performance
 

@@ -470,7 +470,7 @@ function searchesDescriptions(
  * supplied yet come first (`count: `), and only them after a named argument
  * (`namedArgumentsAt`).
  *
- * The options are those of `parseEpsil()`: the type, protocol and sum
+ * As in `parseEpsil()`, the options specify the type, protocol and sum
  * variant names that the source may use without declaring them, and the
  * parser of the `$…$` LaTeX islands, which is by default the LaTeX syntax
  * of the engine, as in `executeEpsil()`. With `resolveImport`, as in
@@ -486,6 +486,10 @@ export function epsilCompletions(
     protocolNames?: readonly string[];
     sumVariants?: Readonly<Record<string, string>>;
     parseLatex?: (latex: string) => MathJsonExpression;
+    /** Replace the commands offered in `$…$` islands. Each label includes
+     * the backslash (e.g. `\frac`). An empty list disables command suggestions.
+     * This option is independent of `parseLatex`. */
+    latexCommands?: readonly LatexCommand[];
     /** The resolver of the `import` statements (`ce.importResolver`): an
      * imported name has the type of the definition that it resolves to.
      * Nothing is bound on the engine. */
@@ -525,7 +529,7 @@ export function epsilCompletions(
 
   if (insideLiteralOrComment(source, tokens, start))
     return (
-      latexCommandsAt(ce, source, tokens, offset) ?? {
+      latexCommandsAt(ce, source, tokens, offset, options.latexCommands) ?? {
         range,
         replaceEnd,
         items: [],
@@ -1282,12 +1286,12 @@ export function epsilCompletions(
  * dictionary has as a trigger: the parser reads them itself. */
 const STRUCTURAL_LATEX_COMMANDS = ['\\begin', '\\end', '\\mathrm', '\\right'];
 
+type LatexCommand = { label: string; detail?: string };
+
 /** The LaTeX commands that the parser of the engine reads, with the names
  * of the operators and symbols that they stand for. Not cached: an entry
  * added with `ce.latexSyntax.addEntries()` adds its command. */
-function latexCommands(
-  ce: ComputeEngine
-): ReadonlyMap<string, readonly string[]> {
+function latexCommands(ce: ComputeEngine): LatexCommand[] {
   const commands = new Map<string, string[]>();
   for (const { name, triggers } of ce.latexSyntax?.getNamedTriggers?.() ?? [])
     for (const trigger of triggers) {
@@ -1300,22 +1304,22 @@ function latexCommands(
   if (commands.size > 0)
     for (const command of STRUCTURAL_LATEX_COMMANDS)
       if (!commands.has(command)) commands.set(command, []);
-  return commands;
+  return Array.from(commands, ([label, names]) =>
+    names.length === 0 ? { label } : { label, detail: names.join(', ') }
+  );
 }
 
 /**
  * The completions of a LaTeX command typed in a `$…$` island (`$\fr▮`
  * gives `\frac`), or `undefined` when the offset is not after a `\` and
- * letters in an island. The items are the commands that the LaTeX parser
- * of the engine reads (its dictionary, `ce.latexSyntax`), whatever the
- * `parseLatex` option, with the names of the operators or symbols that each
- * one stands for as its `detail`. The range starts at the backslash.
+ * letters in an island. The range starts at the backslash.
  */
 function latexCommandsAt(
   ce: ComputeEngine,
   source: string,
   tokens: readonly Token[],
-  offset: number
+  offset: number,
+  commands?: readonly LatexCommand[]
 ): EpsilCompletions | undefined {
   const island = tokens.find(
     (t) => t.type === 'LATEX_ISLAND' && t.start < offset && offset <= t.end
@@ -1341,13 +1345,15 @@ function latexCommandsAt(
   if (slashes % 2 === 1) return undefined;
   let end = offset;
   while (end < island.end && isLetter(source[end])) end += 1;
-  const items: Candidate[] = [...latexCommands(ce)].map(([command, names]) => ({
-    label: command,
-    kind: 'latex-command',
-    rank: 0,
-    tier: 0,
-    ...(names.length === 0 ? {} : { detail: names.join(', ') }),
-  }));
+  const items: Candidate[] = (commands ?? latexCommands(ce)).map(
+    ({ label, detail }) => ({
+      label,
+      kind: 'latex-command',
+      rank: 0,
+      tier: 0,
+      ...(detail === undefined ? {} : { detail }),
+    })
+  );
   return {
     range: [start, offset],
     replaceEnd: end,

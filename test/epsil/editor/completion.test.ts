@@ -2630,6 +2630,29 @@ describe('EPSIL COMPLETION: LATEX COMMANDS IN AN ISLAND (CE-1664.11)', () => {
     expect(complete('let a = "\\fr▮"').items).toEqual([]);
   });
 
+  test('the host can replace the command list for one request (CE-2644)', () => {
+    const source = '$\\frac$';
+    const latexCommands = [
+      { label: '\\frost', detail: 'Frost symbol' },
+      { label: '\\frame' },
+      { label: '\\other' },
+    ] as const;
+    const result = epsilCompletions(ce, source, 4, { latexCommands });
+    expect(result.range).toEqual([1, 4]);
+    expect(result.replaceEnd).toBe(6);
+    expect(result.items).toEqual([
+      { label: '\\frame', kind: 'latex-command', rank: 0 },
+      { label: '\\frost', kind: 'latex-command', rank: 0, detail: 'Frost symbol' },
+    ]);
+    expect(labels(epsilCompletions(ce, source, 4))).toContain('\\frac');
+  });
+
+  test('an empty command list suppresses suggestions in an open island', () => {
+    const source = '$\\fr';
+    expect(epsilCompletions(ce, source, source.length, { latexCommands: [] }))
+      .toEqual({ range: [1, 4], replaceEnd: 4, items: [] });
+  });
+
   test('a command added to the dictionary of the engine is offered', () => {
     const engine = new ComputeEngine();
     const before = epsilCompletions(engine, 'let a = $\\myOp', 13);

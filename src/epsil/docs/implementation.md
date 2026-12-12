@@ -985,7 +985,7 @@ epsilCompletions(ce, value, value.length).items.slice(0, 2).map((i) => i.label);
 
 A member call and a call after `|>` give no key items.
 
-In a `$…$` LaTeX island, after a backslash and letters, the items are the
+In a `$…$` LaTeX island, after a backslash and letters, the default items are the
 LaTeX commands that the parser of the engine reads (its dictionary and the
 commands that the parser reads itself, such as `\begin` and `\right`), of
 kind `"latex-command"`, with the names of the operators or symbols that each
@@ -997,6 +997,22 @@ const source = "let a = $\\fr";
 const result = epsilCompletions(ce, source, source.length);
 result.range; // ➔ [9, 12]
 result.items[0]; // ➔ { label: "\\frac", kind: "latex-command", rank: 0, detail: "Divide" }
+```
+
+An editor can replace the engine's suggestions by passing `latexCommands`.
+Each `label` includes the backslash. The optional `detail` describes the
+command. Pass an empty list to suppress command suggestions. This option
+affects completion only. To change how the island is parsed, use `parseLatex`.
+
+```ts
+const source = "let a = $\\fr";
+const result = epsilCompletions(ce, source, source.length, {
+  latexCommands: [
+    { label: "\\frost", detail: "Frost symbol" },
+    { label: "\\frame" },
+  ],
+});
+result.items.map((item) => item.label); // ➔ ["\\frame", "\\frost"]
 ```
 
 ### Inlay hints
