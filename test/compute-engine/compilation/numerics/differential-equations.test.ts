@@ -178,6 +178,22 @@ function maxDerivativeOrder(expr: ReturnType<typeof engine.expr>): number {
 }
 
 describe('DSolve', () => {
+  test('an assignment to the independent variable stays outside the solution (CE-2762)', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const latex = "\\operatorname{DSolve}(y'(x)=3x^2-2x-4,y,x)";
+    const parsed = ce.parse(latex);
+    const solution = '[y(x) == x^3 - x^2 - 4x + ArbitraryConstant(1)]';
+    for (const expr of [
+      parsed,
+      ce.box(parsed.json),
+      ce.function('DSolve', parsed.ops!),
+    ]) {
+      expect(expr.evaluate().toString()).toBe(solution);
+      expect(ce.symbol('x').evaluate().re).toBe(5);
+    }
+  });
+
   test('solves y prime equals y', () => {
     const solution = dsolve(['Equal', ['D', ['y', 'x'], 'x'], ['y', 'x']]);
 

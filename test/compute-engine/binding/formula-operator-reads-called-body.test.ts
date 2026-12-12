@@ -500,6 +500,7 @@ let c = Circle(2)
     ['solve(area(c) + k == 10, k)', 'Solve'],
     ['integrate(area(c), k, 0, 1)', 'Integrate'],
     ['limit(area(c), k, 3)', 'Limit'],
+    ['D(area(c), k)', 'D'], // CE-2782
   ])('%s stays unevaluated', (call, operator) => {
     const ce = new ComputeEngine();
     expect(executeEpsil(ce, P + call).value.operator).toBe(operator);
@@ -625,6 +626,36 @@ describe('a body with a derivative', () => {
     ).toEqual(expected);
   });
 
+  // CE-2790: a substitution into dd(x) used to introduce x_1 into
+  // the result. With a constant argument the substitution is safe.
+  test('a derivative of a call whose body is a derivative', () => {
+    const ce = ddEngine();
+    expect(ce.box(['D', ['dd', 'x'], 'x']).evaluate().operator).toBe('D');
+    expect(ce.box(['D', ['dd', 2], 'x']).evaluate().json).toEqual([
+      'Multiply', 12, 'x',
+    ]);
+    expect(ce.box(['D', ['fp', 'x'], 'x']).evaluate().operator).toBe('D');
+    expect(ce.box(['D', ['fp', 2], 'x']).evaluate().json).toBe(0);
+    expect(
+      ce.box(['D', ['Add', ['fp', 'x'], ['dd', 2]], 'x']).evaluate().operator
+    ).toBe('D');
+    expect(ce.box(['D', ['fp', 'y'], 'y']).evaluate().json).toEqual([
+      'Multiply', 6, 'y',
+    ]);
+  });
+
+  test('a point variable in an indefinite integral through another call', () => {
+    const ce = ddEngine();
+    ce.assign('ii', ce.box(['Function', ['Integrate', ['Multiply', 'a', 'x'], 'x'], 'a']));
+    ce.assign('h', ce.box(['Function', ['ii', 'a'], 'a']));
+    for (const name of ['ii', 'h']) {
+      expect(ce.box(['D', [name, 'x'], 'x']).evaluate().operator).toBe('D');
+      expect(ce.box(['D', [name, 2], 'x']).evaluate().json).toEqual([
+        'Multiply', 2, 'x',
+      ]);
+    }
+  });
+
   // The argument has the name of the variable of the derivative: `dd(x)`
   // written in place is `D(x·x³, x)`, the substitution the derivative at
   // `a = x`. The call is not inlined.
@@ -654,6 +685,8 @@ describe('a function reached by an alias, a value or an argument', () => {
     ['integrate(2 |> g, x, 0, 1)', 'Integrate'],
     ['integrate(ap(g, 2), x, 0, 1)', 'Integrate'],
     ['limit(ap(g, 2), x, 3)', 'Limit'],
+    // CE-2792: the local alias is initialized by a Declare.
+    ['limit(do { let f = g; f(2) }, x, 3)', 'Limit'],
   ])('Epsil: %s stays unevaluated', (call, operator) => {
     expect(executeEpsil(new ComputeEngine(), G + call).value.operator).toBe(
       operator
@@ -834,6 +867,7 @@ let c = Circle(2)
     ['solve(cost(c) + k == 18, k)', 'Solve'],
     ['integrate(cost(c), k, 0, 1)', 'Integrate'],
     ['limit(cost(c), k, 3)', 'Limit'],
+    ['D(cost(c), k)', 'D'],
   ])('%s stays unevaluated', (call, operator) => {
     expect(executeEpsil(new ComputeEngine(), P + call).value.operator).toBe(
       operator
@@ -844,6 +878,7 @@ let c = Circle(2)
     // ∫₀¹ 4k dk
     ['integrate(area(Circle(2)), k, 0, 1)', 2],
     ['limit(area(Circle(2)), k, 3)', 12],
+    ['D(area(Circle(2)), k)', 4],
   ])('%s', (call, expected) => {
     expect(executeEpsil(new ComputeEngine(), P + call).value.json).toEqual(
       expected

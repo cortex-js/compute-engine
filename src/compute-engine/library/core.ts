@@ -11862,6 +11862,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         '(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.',
         "The unknown may be omitted: it defaults to the equation's single free",
         'variable, or to `x` when there are several and one of them is `x`.',
+        'If a host function returns an error while reducing a coefficient,',
+        'Solve stays unevaluated. An empty list means there are no solutions.',
         'The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or',
         '`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with',
         '`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown',
@@ -12237,15 +12239,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     N: {
       description: [
         'N(expr): numerically evaluate an expression.',
-        'N(expr, precision): evaluate to `precision` significant digits.',
-        'N(expr, (precision, accuracy)): evaluate with a precision goal and an accuracy goal.',
+        'N(expr, precision): truncate the precision to a whole number of',
+        'significant digits. A precision below 1 uses the engine precision.',
+        'N(expr, (precision, accuracy)): truncate precision and round accuracy',
+        'up. Precision must be at least 1. Use positive infinity for one goal',
+        'to request only the other. An unresolved precision leaves the call unevaluated.',
       ],
       lazy: true,
       // The goal `(p, a)` is a tuple. A collection is not a goal
       // (`resolveNRequest()`): `TupleFrom(xs)` makes a goal of a computed
       // collection.
       signature:
-        '(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) -> unknown',
+        '(any, (real | tuple<real<1..> | +oo, real | +oo>)?) -> unknown',
       examples: ['N(Pi)', 'N(1/3, 4)', 'N(Exp(100), (PositiveInfinity, 20))'],
       // A precision goal rounds the value, so the value can leave the range of
       // the operand: `N(1/3, 1)` is `0.3`, outside `0.33..0.34`.
@@ -12284,32 +12289,32 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // outer rounds to `p` — a different result from `N(x, p)`.)
         if (xs.length === 1 && xs[0].operator === 'N') return xs[0];
 
-        // A written goal `(p, a)` (`N(x, (p, a))`) is a tuple of two
-        // elements, and each element is a number: a tuple of another length,
-        // or an element of another type (a string), is a type error. A value
-        // that is not a valid goal (`(-1, 5)`) is found when the call is
-        // evaluated. A list or a set is also a type error: `TupleFrom` makes
-        // a goal of a collection.
-        if (isFunction(xs[1], 'List') || isFunction(xs[1], 'Set'))
+        // A written goal has two real components, either of which may be
+        // positive infinity. Check their values after evaluation, when a
+        // computed goal (including TupleFrom) has supplied both components.
+        const request = xs[1];
+        if (isFunction(request, 'Tuple') && request.nops === 2) {
+          const component = parseType('real | +oo');
+          const checked = request.ops.map((op) => checkType(ce, op, component));
+          if (checked.some((op, i) => op !== request.ops[i]))
+            xs[1] = ce._fn('Tuple', checked);
+        } else if (
+          isFunction(request, 'Tuple') ||
+          isFunction(request, 'List') ||
+          isFunction(request, 'Set')
+        )
           xs[1] = ce.typeError(
-            parseType('tuple<number, number>')!,
-            xs[1].type,
-            xs[1]
+            parseType('tuple<real | +oo, real | +oo>'),
+            request.type,
+            request
           );
-        else if (isFunction(xs[1], 'Tuple')) {
-          const goal = xs[1];
-          if (goal.nops !== 2)
-            xs[1] = ce.typeError(
-              parseType('tuple<number, number>')!,
-              goal.type,
-              goal
-            );
-          else if (goal.ops.some((op) => !op.type.matches('number')))
-            xs[1] = ce._fn(
-              goal.operator,
-              goal.ops.map((op) => checkType(ce, op, 'number'))
-            );
-        }
+        else if (
+          isNumber(request) ||
+          isString(request) ||
+          isSymbol(request, 'True') ||
+          isSymbol(request, 'False')
+        )
+          xs[1] = checkType(ce, request, 'real');
 
         return ce._fn('N', xs);
       },
@@ -16551,7 +16556,7 @@ function resolveNRequest(request: Expression): NRequest {
       ? { kind: 'invalid' }
       : { kind: 'goal', goal, request };
   }
-  if (request.isCollection) return { kind: 'invalid' };
+  if (!isNumber(request) || request.im !== 0) return { kind: 'invalid' };
   const p = request.re;
   if (!Number.isFinite(p) || p < 1) return { kind: 'plain' };
   return { kind: 'digits', p: Math.min(Math.trunc(p), 1000) };

@@ -93,6 +93,19 @@ describe('Color', () => {
 });
 
 describe('Colormap', () => {
+  test('a count and a position give different types (CE-2810)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('n', 'integer<2..10>');
+    engine.declare('t', 'real<0..1>');
+    engine.declare('x', 'real');
+    const sample = (...args: (string | number)[]) =>
+      engine.box(['Colormap', "'viridis'", ...args]).type.toString();
+    expect(sample()).toBe('list<color>');
+    for (const count of [2, 3, 'n']) expect(sample(count)).toBe('list<color>');
+    for (const t of [-1, 0.5, 1, 2.5, 't']) expect(sample(t)).toBe('color');
+    expect(sample('x')).toBe('color | list<color>');
+  });
+
   test('full palette returns list of Oklch colors', () => {
     const expr = ce.expr(['Colormap', "'tycho11'"]);
     const result = expr.evaluate();

@@ -601,8 +601,15 @@ transformer (`Expand(h(1))`) or in a body of several statements of the
 operand: they would otherwise take the call for a constant. The test reads
 the operand after the reduction of `reduceTransformerHead()`, which replaces
 a call of a host function or of a protocol member with no symbol in its
-operands by its value: `∫_0^1 area(Circle(2)) dk` is `2`. A call of a member
-with a symbol operand declines when any implementation reads the name: with
+operands by its value: `∫_0^1 area(Circle(2)) dk` is `2`. For a derivative,
+the same rule gives `D(area(Circle(2)), k) = 4` when the method multiplies the square
+of the radius by `k`. A local alias stored in the initializer of a
+`Declare` counts as a reference to its function. When a function body
+contains a derivative or an indefinite integral, `D` also checks whether
+an argument would be captured by the inner variable, including through
+a nested call. It leaves the derivative unevaluated if the capture
+cannot be avoided. A call of a member with a symbol operand declines when
+any implementation reads the name: with
 `let s = Sq(3)`, `solve(area(s) + k == 10, k)` stays unevaluated although the
 `area` of `Sq` reads no `k`. A function that the operand only stores or
 compares counts as a call too: `∫_0^1 x·Length([g, sq]) dx` stays

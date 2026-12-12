@@ -1447,6 +1447,17 @@ describe('Map fusion: a held operand of a lazy head is passed as written (CE-197
     expect(map.at(2)?.toString()).toBe('[4,5]');
   });
 
+  test('a numeric map supplies the denominator of a held division (CE-2814)', () => {
+    const map = ce.box([
+      'Map',
+      ['Function', ['Pipe', 'x', ['Divide', 1]], 'x'],
+      ['List', 1, 2],
+    ]);
+    expect(map.evaluate().toString()).toBe('[1,1/2]');
+    expect([...map.N().each()].map((x) => x.re)).toEqual([1, 0.5]);
+    expect(ce.box(['Divide', 1]).isValid).toBe(false);
+  });
+
   test('the stage reads a variable of an enclosing function', () => {
     const outer = ce.box([
       'Apply',

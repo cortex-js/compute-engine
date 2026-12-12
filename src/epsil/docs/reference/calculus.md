@@ -143,7 +143,7 @@ MathJSON `DSolve` · `(equation: expression, dependent: symbol, variable: symbol
 - `dependent` — The unknown function, or a list of them for a system. Sample: `y`.
 - `variable` — The independent variable. Sample: `x`.
 
-Symbolic differential equation solver.
+Solve a differential equation symbolically. The independent variable stays symbolic even if it has an assigned value.
 
 ```epsil
 dSolve([D(y(x), x) == y(x), y(0) == 2], y, x)

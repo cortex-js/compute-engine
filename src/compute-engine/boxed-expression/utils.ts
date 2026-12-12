@@ -469,17 +469,28 @@ export function reduceClosedFormCall(expr: Expression): Expression | undefined {
  * `TRANSFORMER_HEADS` member does: a caller that must keep a variable
  * symbolic shields it (`withValueShield()`).
  */
-function reduceHostCall(expr: Expression): Expression | undefined {
-  if (!isFunction(expr) || !expr.isCanonical) return undefined;
+function reduceHostCall(
+  expr: Expression,
+  onHostError?: () => void
+): Expression | undefined {
+  if (!canReduceHostCall(expr)) return undefined;
+  const value = expr.evaluate().canonical;
+  if (!value.isValid) {
+    onHostError?.();
+    return undefined;
+  }
+  if (value.operator === expr.operator || value.isNaN) return undefined;
+  return value;
+}
+
+function canReduceHostCall(expr: Expression): boolean {
+  if (!isFunction(expr) || !expr.isCanonical) return false;
   const def = expr.operatorDefinition as
     (BoxedOperatorDefinition & { _isLambda?: boolean }) | undefined;
-  if (def?.evaluate === undefined || def._isLambda) return undefined;
-  if (isLibraryOperator(expr)) return undefined;
-  if (expr.symbols.length > 0 || !expr.isPure) return undefined;
-  const value = expr.evaluate().canonical;
-  if (value.operator === expr.operator || !value.isValid || value.isNaN)
-    return undefined;
-  return value;
+  if (def?.evaluate === undefined || def._isLambda) return false;
+  if (isLibraryOperator(expr)) return false;
+  if (expr.symbols.length > 0 || !expr.isPure) return false;
+  return true;
 }
 
 /**
@@ -493,9 +504,10 @@ function reduceHostCall(expr: Expression): Expression | undefined {
  */
 function hostCallValueUnder(
   expr: Expression,
-  binderNames: ReadonlySet<string>
+  binderNames: ReadonlySet<string>,
+  onHostError?: () => void
 ): Expression | undefined {
-  const value = reduceHostCall(expr);
+  const value = reduceHostCall(expr, onHostError);
   if (value === undefined || capturedUnder(value, binderNames))
     return undefined;
   return value;
@@ -563,7 +575,8 @@ export function isTransformerCall(expr: Expression): boolean {
  */
 export function reduceTransformerHead(
   expr: Expression,
-  variables?: Iterable<string>
+  variables?: Iterable<string>,
+  onHostError?: () => void
 ): Expression {
   const budget: InlineBudget = {
     n: MAX_LAMBDA_INLINE,
@@ -572,8 +585,26 @@ export function reduceTransformerHead(
   return reduceTransformerHeads(
     reduceStructuralIndex(
       inlineLambdaApplications(reduceParseHeads(expr), budget)
-    )
+    ),
+    EMPTY_NAME_SET,
+    onHostError
   );
+}
+
+/**
+ * A host error leaves its call in place for symbolic transformations, but
+ * makes a root search undecidable. Rejecting candidates at such a call
+ * would report that the equation has no solution.
+ */
+export function reduceSolveEquation(
+  expr: Expression,
+  names?: Iterable<string>
+): Expression | undefined {
+  let failed = false;
+  const reduced = reduceTransformerHead(expr, names, () => {
+    failed = true;
+  });
+  return failed ? undefined : reduced;
 }
 
 /**
@@ -629,21 +660,31 @@ function rebuildCall(
  * declared name in the enclosing scope (`withOuterNames()`, `core.ts`), not
  * in the scope of the block, and the block evaluates the value when it runs.
  */
-function reduceTransformerHeads(expr: Expression): Expression {
+function reduceTransformerHeads(
+  expr: Expression,
+  binderNames: ReadonlySet<string>,
+  onHostError?: () => void
+): Expression {
   if (expr.operator === 'Declare') return expr;
-  if (TRANSFORMER_HEADS.has(expr.operator)) return expr.evaluate();
+  if (TRANSFORMER_HEADS.has(expr.operator)) {
+    const value = expr.evaluate();
+    return capturedUnder(value, binderNames) ? expr : value;
+  }
   const closedForm = reduceClosedFormCall(expr);
-  if (closedForm !== undefined) return closedForm;
-  const hostValue = reduceHostCall(expr);
+  if (closedForm !== undefined)
+    return capturedUnder(closedForm, binderNames) ? expr : closedForm;
+  const hostValue = hostCallValueUnder(expr, binderNames, onHostError);
   if (hostValue !== undefined) return hostValue;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
   const scope = expr.localScope;
+  const reduce = () =>
+    mapOperandsUnderBinders(expr, binderNames, (op, names) =>
+      reduceTransformerHeads(op, names, onHostError)
+    );
   const reduced =
-    scope === undefined
-      ? ops.map(reduceTransformerHeads)
-      : expr.engine._inScope(scope, () => ops.map(reduceTransformerHeads));
+    scope === undefined ? reduce() : expr.engine._inScope(scope, reduce);
   if (reduced.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, reduced);
 }
@@ -1066,16 +1107,19 @@ function protocolMemberLiterals(call: Expression): Expression[] {
  * `function-utils.ts`). The variable of a `D` or of an indefinite
  * `Integrate` in the body is read: the value of the node is a function of
  * it. With `binders` set, the names that the bodies bind are in the set
- * too. With `throughValuesOnly`, count only names reached through a
- * stored value. The derivative rules already follow calls themselves.
+ * too. With `indirect`, count only names reached through a stored value
+ * or, for a derivative, a protocol implementation or a point variable.
+ * The derivative rules follow ordinary calls themselves. A point variable
+ * of the body that also occurs in an argument needs the capture test of
+ * `betaReduceLambda()`, as in dd(x) with dd(a) := D(a·x³, x).
  */
 export function namesReadByCalledFunctions(
   expr: Expression,
   binders = false,
-  throughValuesOnly = false
+  indirect?: 'values' | 'derivative'
 ): Set<string> {
   const names = new Set<string>();
-  const seen = new Set<Expression>();
+  const seen = new Map<Expression, ReadonlySet<string>>();
   // A subtree reached through several operands (a shared node) is walked
   // once: without this, the walk is exponential in the depth of such
   // sharing, and it runs on every evaluation of `Integrate`, `Limit` and
@@ -1086,22 +1130,34 @@ export function namesReadByCalledFunctions(
   // have the same name. Read each body or stored formula once, even when
   // the formulas refer to one another.
   const values = new Set<Expression>();
+  let direct = indirect === undefined;
   const readValue = (sym: Expression & { symbol: string }): void => {
     const def = valueDefinitionOfOccurrence(sym);
     if (!def || def.isConstant) return;
     const value = def.value;
     if (value && !isFunction(value, 'Function')) values.add(value);
   };
-  const read = (body: Expression): void => {
-    if (seen.has(body)) return;
-    seen.add(body);
-    for (const name of _freeNames(body, readValue)) names.add(name);
+  const read = (body: Expression): ReadonlySet<string> => {
+    const known = seen.get(body);
+    if (known) return known;
+    const points = indirect === 'derivative' ? new Set<string>() : undefined;
+    const free = _freeNames(body, readValue);
+    seen.set(body, points ?? EMPTY_NAME_SET);
+    if (direct) for (const name of free) names.add(name);
     if (isFunction(body)) {
       if (binders) collectBinderNames(body.op1, names);
-      visit(body.op1, false);
+      // A subtree shared by two bodies contributes to both sets of
+      // point variables. Within one body visit it only once.
+      visit(body.op1, false, points, points ? new Set() : visited);
     }
+    return points ?? EMPTY_NAME_SET;
   };
-  const visit = (node: Expression, inCanonical: boolean): void => {
+  const visit = (
+    node: Expression,
+    inCanonical: boolean,
+    enclosingPoints?: Set<string>,
+    walked = visited
+  ): void => {
     // A symbol operand that denotes a user function (`Map(g, xs)`,
     // `2 |> g`, `ap(g, 2)`) can be called: its body is read. The symbol is
     // read through its binding: a parameter, a local or an index named `g`
@@ -1114,22 +1170,44 @@ export function namesReadByCalledFunctions(
       if (literal !== undefined) read(literal);
       return;
     }
-    if (!isFunction(node) || visited.has(node)) return;
-    visited.add(node);
+    if (!isFunction(node) || walked.has(node)) return;
+    walked.add(node);
+    if (enclosingPoints)
+      for (const name of pointVariableNames(node) ?? []) enclosingPoints.add(name);
     const literal = node.isCanonical
       ? userFunctionLiteral(node)
       : heldCallLiteral(node);
-    for (const body of literal !== undefined
-      ? [literal]
-      : protocolMemberLiterals(node))
-      read(body);
+    if (literal !== undefined) {
+      const points = read(literal);
+      if (points.size > 0) {
+        // An enclosing call can supply the clashing argument too:
+        // h(x) with h(a) := dd(a). A constant argument is safe.
+        if (enclosingPoints)
+          for (const name of points) enclosingPoints.add(name);
+        for (const arg of node.ops)
+          for (const name of _freeNames(arg))
+            if (points.has(name)) names.add(name);
+      }
+    } else {
+      for (const body of protocolMemberLiterals(node)) {
+        if (indirect === 'derivative') values.add(body);
+        else read(body);
+      }
+    }
+    // A block stores the initializer of `let f = g` in the attributes
+    // of Declare. The local f has no value yet, so follow g here.
+    if (node.operator === 'Declare' && isDictionaryNode(node.op2)) {
+      const initial = node.op2.get('value');
+      if (initial) visit(initial, false, enclosingPoints, walked);
+    }
     // A store-backed list holds numbers only, so it calls no function.
     if (node._numericStore === undefined)
-      for (const op of node.ops) visit(op, node.isCanonical);
+      for (const op of node.ops)
+        visit(op, node.isCanonical, enclosingPoints, walked);
   };
   visit(expr, false);
-  if (throughValuesOnly) {
-    names.clear();
+  if (indirect) {
+    direct = true;
     seen.clear();
     visited.clear();
   }
@@ -1170,7 +1248,8 @@ export function namesReadByCalledFunctions(
  */
 export function inlineCallsReadingNames(
   expr: Expression,
-  names: ReadonlyArray<string>
+  names: ReadonlyArray<string>,
+  solveMethod = false
 ): Expression | null | undefined {
   if (names.length === 0) return undefined;
   const parsed = reduceParseHeads(expr);
@@ -1188,10 +1267,13 @@ export function inlineCallsReadingNames(
   // (`area(Circle(2))`).
   const mentioned = namesReadByCalledFunctions(parsed, true);
   const mentions = names.some((name) => mentioned.has(name));
-  if (!mentions && !holdsTransformer(parsed)) return undefined;
+  if (!mentions && !needsReduction(parsed, solveMethod)) return undefined;
   const reduced = withValueShield(parsed.engine, names, () =>
-    reduceTransformerHead(parsed, names)
+    solveMethod
+      ? reduceSolveEquation(parsed, names)
+      : reduceTransformerHead(parsed, names)
   );
+  if (reduced === undefined) return null;
   const left = namesReadByCalledFunctions(reduced);
   if (names.some((name) => left.has(name))) return null;
   return mentions && reduced !== parsed ? reduced : undefined;
@@ -1214,8 +1296,8 @@ const MAX_VALUE_READS = 8;
  * can read a name (`namesReadByCalledFunctions()`), as the test of the
  * first reduction.
  *
- * With `onlyReadingNames` (the `solve()` method, whose `expr` is not
- * reduced), a symbol is read only when its value reads one of the `names`
+ * For the `solve()` method and calculus operators, a symbol is read only
+ * when its value reads one of the `names`
  * (`resolveBoundSymbols()`), and a call only when its body reads one
  * (`inlineCallsReadingNames()`, `null` when such a call is not inlined).
  *
@@ -1226,8 +1308,9 @@ const MAX_VALUE_READS = 8;
 export function readValuesAndCalls(
   expr: Expression,
   names: ReadonlyArray<string>,
-  onlyReadingNames = false
+  mode: 'equation' | 'method' | 'calculus' = 'equation'
 ): Expression | null {
+  const onlyReadingNames = mode !== 'equation';
   const protect = new Set(names);
   let current = expr;
   for (let round = 0; round < MAX_VALUE_READS; round++) {
@@ -1240,14 +1323,20 @@ export function readValuesAndCalls(
     );
     let next: Expression;
     if (onlyReadingNames) {
-      const inlined = inlineCallsReadingNames(resolved, names);
+      const inlined = inlineCallsReadingNames(
+        resolved,
+        names,
+        mode === 'method'
+      );
       if (inlined === null) return null;
       next = inlined ?? resolved;
     } else {
       if (resolved === current) return current;
-      next = withValueShield(resolved.engine, names, () =>
-        reduceTransformerHead(resolved, names)
+      const reduced = withValueShield(resolved.engine, names, () =>
+        reduceSolveEquation(resolved, names)
       );
+      if (reduced === undefined) return null;
+      next = reduced;
       const read = namesReadByCalledFunctions(next);
       if (names.some((name) => read.has(name))) return null;
     }
@@ -1284,14 +1373,15 @@ export function holdsLiteralReadingTwice(
   return expr.ops.some((op) => holdsLiteralReadingTwice(op, names));
 }
 
-/** Whether `expr` holds a call of an operator of `TRANSFORMER_HEADS`, at any
- * depth. */
-function holdsTransformer(expr: Expression): boolean {
+/** The solve() method, unlike Solve, receives the original equation.
+ * Check host coefficients for errors even without a transformer. */
+function needsReduction(expr: Expression, solveMethod: boolean): boolean {
   if (!isFunction(expr)) return false;
   if (TRANSFORMER_HEADS.has(expr.operator)) return true;
   // A store-backed list holds numbers only.
   if (expr._numericStore !== undefined) return false;
-  return expr.ops.some(holdsTransformer);
+  if (solveMethod && canReduceHostCall(expr)) return true;
+  return expr.ops.some((op) => needsReduction(op, solveMethod));
 }
 
 /**

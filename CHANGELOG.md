@@ -2,6 +2,11 @@
 
 ### Breaking Changes
 
+- **`N` accepts real precision and accuracy goals** (CE-2806). Precision
+  is truncated and accuracy is rounded up. A complex precision with a
+  nonzero imaginary part no longer silently supplies its real part.
+  A symbolic precision leaves the call unevaluated until its value is known.
+
 - **`Derivative` requires nonnegative integer orders** (CE-2812). A
   complex, fractional or negative literal order now gives a type error.
   A symbolic order stays unevaluated until its value is known.
@@ -302,6 +307,23 @@
   value typed `list<any>`).
 
 ### Resolved Issues
+
+- **`DSolve` keeps its independent variable symbolic** even when that
+  variable has an assigned value (CE-2762).
+- **`Solve` stays unevaluated when a host function returns an error in a
+  coefficient** (CE-2768, CE-2798). The `solve()` method returns `null`.
+  The solver no longer reports an empty solution list or prints an
+  assertion failure for a raw error.
+- **Derivatives account for protocol methods and nested derivatives**
+  (CE-2782, CE-2790). When expanding the call would change which variable
+  the derivative uses, it stays unevaluated.
+- **Limits respect local function aliases and free variables returned by
+  host functions** (CE-2792, CE-2800). A summation index no longer captures
+  a free variable of the same name in a host result.
+- **`Colormap` distinguishes a single color from a palette** when its
+  selector determines the result type (CE-2810).
+- **Numeric evaluation of a mapped pipe supplies the missing operand**
+  before checking a division such as `x |> Divide(1)` (CE-2814).
 
 - **A sum of points, or a number times a point, whose coordinates are
   undeclared symbols has coordinates of type `number` again** (CE-2742).

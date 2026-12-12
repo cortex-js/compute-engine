@@ -7,7 +7,10 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import { sameSyntactic } from '../boxed-expression/compare.js';
-import { inlineCallsReadingNames } from '../boxed-expression/utils.js';
+import {
+  inlineCallsReadingNames,
+  withValueShield,
+} from '../boxed-expression/utils.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -3319,19 +3322,19 @@ export function dSolve(
     dependent,
     independent
   );
-  const inlined = inlineCallsReadingVariables(
-    equation,
+  const names =
     independentName === undefined
       ? dependentNames
-      : [...dependentNames, independentName],
-    dependentNames
-  );
-  if (inlined === null) return undefined;
-  return withIntegrationConstants(
-    equation.engine,
-    [inlined, dependent, independent],
-    () => dSolveWithConstants(inlined, dependent, independent)
-  );
+      : [...dependentNames, independentName];
+  return withValueShield(equation.engine, names, () => {
+    const inlined = inlineCallsReadingVariables(equation, names, dependentNames);
+    if (inlined === null) return undefined;
+    return withIntegrationConstants(
+      equation.engine,
+      [inlined, dependent, independent],
+      () => dSolveWithConstants(inlined, dependent, independent)
+    );
+  });
 }
 
 /**

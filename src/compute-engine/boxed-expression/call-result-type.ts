@@ -26,6 +26,7 @@ import {
   isWildcardFunctionType,
   openDepthScalarArms,
   resolveTypeAlias,
+  signatureArms,
   stripMissingFromType,
   unfoldAliasOnDescent,
 } from '../../common/type/utils.js';
@@ -57,6 +58,7 @@ import {
   typeCouldBeUnkeyedCollection,
 } from '../collection-utils.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
+import { arityBounds } from './overload.js';
 import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
 import {
   isDictionary,
@@ -2720,6 +2722,18 @@ function literalBodyResultTypeInContext(
       // `f := n ↦ Match(n, MatchCase(_, 2n))`, `f(3) + 1` would be an
       // `incompatible-type` error.
       if (expr.operator === 'Match') return undefined;
+      // A held pipe stage may need the topic to complete its arguments.
+      // Its type handler expects the completed call (e.g. Divide(1, x)),
+      // so keep the declared result instead of typing Divide(1) on its own.
+      if (expr.operator === 'Pipe' && isFunction(expr.op2)) {
+        const stage = expr.op2;
+        const binding = engine.lookupDefinition(stage.operator);
+        if (binding && 'operator' in binding) {
+          const arms = signatureArms(binding.operator.signature.type);
+          if (arms?.every((arm) => stage.nops < arityBounds(arm).min))
+            return undefined;
+        }
+      }
       // A call whose head is a parameter or a local of the literal (a
       // function-valued parameter `h` in `(h, a) ↦ h(a)`) is not a call of
       // the function of that name in the engine's scope: nothing is known

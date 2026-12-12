@@ -407,6 +407,22 @@ describe('N(x, (p, a)): a precision goal and an accuracy goal', () => {
   // value with an absolute error below `10^-a`.
   const ce = new ComputeEngine();
 
+  test('real goals round precision down and accuracy up (CE-2806)', async () => {
+    expect(ce.box(['N', 'Pi', 4.5]).evaluate().json).toBe(3.142);
+    expect(ce.parse('N(\\pi, (4.5, 5.2))').evaluate().json).toBe(3.142);
+    const goal = ce.box(['N', 'Pi', ['Tuple', 'PositiveInfinity', 2.2]]);
+    expect((await goal.evaluateAsync()).json).toBe(3.142);
+    expect(ce.box(['N', 'Pi', 0]).evaluate().json).toEqual(ce.Pi.N().json);
+    expect(ce.box(['N', 'Pi', "'digits'"]).isValid).toBe(false);
+    expect(ce.box(['N', 'Pi', 'True']).isValid).toBe(false);
+    const symbolic = ce.box(['N', 'Pi', 'p']);
+    expect(symbolic.evaluate().operator).toBe('N');
+    expect(symbolic.subs({ p: 4.5 }).evaluate().json).toBe(3.142);
+    const complex = ['Complex', 4, 2];
+    expect(ce.box(['N', 'Pi', complex]).isValid).toBe(false);
+    expect(ce.box(['N', 'Pi', ['Tuple', 4, complex]]).isValid).toBe(false);
+  });
+
   test('an accuracy goal of 20 digits after the decimal point', () => {
     // 10^10 (e^100 - e^(999999999999/10^10)) is about 2.688e43: the result
     // has 44 + 20 = 64 digits. The reference digits are from mpmath at 400

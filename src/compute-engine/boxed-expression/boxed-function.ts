@@ -7751,7 +7751,7 @@ export class BoxedFunction
     // constant, and the evaluation of a root would then read its value
     // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
     // values of an inlined body are read in turn (`readValuesAndCalls()`).
-    const read = readValuesAndCalls(this, varNames, true);
+    const read = readValuesAndCalls(this, varNames, 'method');
     return read instanceof BoxedFunction
       ? read._solveWithValuesRead(varNames)
       : null;

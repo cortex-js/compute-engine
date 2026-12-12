@@ -8207,9 +8207,9 @@ volumes
                 (app) => functionParameterValue(ce, app)
               );
 
-              // The derivative rules follow a call into its body, but
-              // take a symbol there for a constant. Expand first when a
-              // stored formula in that body reads a variable of D.
+              // The derivative rules follow ordinary calls. A stored
+              // formula, protocol member or point variable in a called
+              // body needs the same expansion and capture test as a limit.
               const expanded = expandFormulaCalls(f, diffVars, true);
               if (expanded === null) return undefined;
               f = expanded ?? f;
@@ -10959,7 +10959,8 @@ volumes
     },
 
     DSolve: {
-      description: 'Symbolic differential equation solver.',
+      description:
+        'Solve a differential equation symbolically. The independent variable stays symbolic even if it has an assigned value.',
       examples: [
         'DSolve([D(y(x), x) == y(x), y(0) == 2], y, x)',
         'DSolve(D(y(x), x, x) == -y(x), y, x)',
@@ -11834,9 +11835,20 @@ function expandFormulaCalls(
   names: readonly string[],
   derivative = false
 ): Expression | null | undefined {
-  const hidden = namesReadByCalledFunctions(expr, false, true);
+  const hidden = namesReadByCalledFunctions(
+    expr,
+    false,
+    derivative ? 'derivative' : 'values'
+  );
   if (names.some((name) => hidden.has(name))) {
-    const expanded = readValuesAndCalls(expr, names, true);
+    const expanded = readValuesAndCalls(expr, names, 'calculus');
+    // A call that binds the point variable as a parameter can remain
+    // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
+    // before the substitution would give the derivative zero.
+    if (derivative && expanded !== null) {
+      const left = namesReadByCalledFunctions(expanded, false, 'derivative');
+      if (names.some((name) => left.has(name))) return null;
+    }
     return expanded === expr ? undefined : expanded;
   }
   return derivative ? undefined : inlineCallsReadingNames(expr, names);

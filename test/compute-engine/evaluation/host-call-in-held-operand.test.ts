@@ -207,6 +207,19 @@ describe('a call of a host operator that stays as it is for another reason', () 
     });
     const solve = ['Solve', ['Equal', ['Bad', 1], 4], 'x'];
     expect(ce.box(solve as never).evaluate().json).toEqual(solve);
+    // An error in a coefficient is not proof of no solution (CE-2768).
+    const equation = ce.box(['Equal', ['Add', 'x', ['Bad', 1]], 4]);
+    expect(equation.solve('x')).toBeNull();
+    expect(
+      ce.box(['Equal', ['Multiply', 'x', ['Bad', 1]], 4]).solve('x')
+    ).toBeNull();
+    for (const expr of [
+      ce.function('Solve', [equation, ce.symbol('x')]),
+      ce.box(['Solve', ['Equal', ['Multiply', 'x', ['Bad', 1]], 4], 'x']),
+      ce.parse('\\operatorname{Solve}(x + \\operatorname{Bad}(1) = 4, x)'),
+    ]) {
+      expect(expr.evaluate().operator).toBe('Solve');
+    }
     expect(ce.box(['Integrate', ['Bad', 1], 'x']).evaluate().json).toEqual([
       'Multiply',
       'x',
@@ -231,7 +244,15 @@ describe('a call of a host operator that stays as it is for another reason', () 
         engine.box(['Sin', 'x', 'x'], { canonical: false }),
     });
     const solve = ['Solve', ['Equal', ['RawError'], 1], 'x'];
-    expect(ce.box(solve as never).evaluate().json).toEqual(solve);
+    const assertions = jest.spyOn(console, 'assert');
+    try {
+      expect(ce.box(solve as never).evaluate().json).toEqual(solve);
+      expect(ce.box(['Equal', ['RawError'], 1]).solve('x')).toBeNull();
+      // The invalid raw result must never reach arithmetic (CE-2798).
+      expect(assertions.mock.calls.filter(([ok]) => !ok)).toEqual([]);
+    } finally {
+      assertions.mockRestore();
+    }
     expect(ce.box(['Integrate', ['RawError'], 'x']).evaluate().json).toEqual([
       'Multiply',
       'x',
@@ -429,6 +450,20 @@ describe('review fixes of CE-2758', () => {
       ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
     }
   );
+
+  // CE-2800: the x of a host value is free, even in the body of a sum.
+  test('a limit keeps a free symbol of a host value out of the index scope', () => {
+    const ce = new ComputeEngine();
+    const value = ce.parse('x^2');
+    ce.declare('Out', { signature: '(integer) -> any', evaluate: () => value });
+    const out = ce.box(['Out', 2]);
+    for (const term of [out, ce.function('Expand', [out])]) {
+      const sum = ce.box(['Sum', term, ['Limits', 'x', 1, 3]]);
+      const expected = ['Multiply', 3, ['Power', 'x', 2]];
+      expect(sum.evaluate().json).toEqual(expected);
+      expect(ce.box(['Limit', sum, 'y', 0]).evaluate().json).toEqual(expected);
+    }
+  });
 
   // The summand reads the index `x` and the value `x²` of the call, whose
   // `x` is not the index: Σ (x + x²) over the index alone would be `20`.

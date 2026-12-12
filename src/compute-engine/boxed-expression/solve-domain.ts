@@ -30,7 +30,7 @@ import {
 import {
   namesReadByCalledFunctions,
   readValuesAndCalls,
-  reduceTransformerHead,
+  reduceSolveEquation,
   reduceStructuralIndex,
   withValueShield,
 } from './utils.js';
@@ -790,6 +790,7 @@ function evaluateSolveOperands(
   // value AND is reintroduced by another bound symbol's value (`s := (9-w²)/4`,
   // `w := 9`): resolving `s` re-introduces `w`, which is still valueless here.
   const reduced = reduceWithUnknownsShielded(ce, eq, specs);
+  if (reduced === undefined) return undefined;
 
   // The reduction inlines the body of each called user function, and a
   // free symbol of the body with the name of an unknown is the unknown
@@ -1059,7 +1060,9 @@ function solveReducedOperands(
     if (ceq.has('_')) {
       const resolved = ceq.evaluate();
       if (resolved.has('_')) return undefined; // still unresolved → inert
-      ceq = reduceTransformerHead(resolved.canonical);
+      const equation = reduceSolveEquation(resolved.canonical);
+      if (equation === undefined) return undefined;
+      ceq = equation;
     }
     const unknown = implicitSolveUnknown(ce, ceq);
     if (unknown === undefined) return undefined;
@@ -1397,10 +1400,10 @@ function reduceWithUnknownsShielded(
   ce: ComputeEngine,
   eq: Expression,
   specs: ReadonlyArray<SolveSpec>
-): Expression {
+): Expression | undefined {
   const names = solveUnknownNames(eq, specs);
   return withValueShield(ce, names, () =>
-    reduceTransformerHead(eq.canonical, names)
+    reduceSolveEquation(eq.canonical, names)
   );
 }
 

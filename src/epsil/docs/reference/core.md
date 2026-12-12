@@ -1052,13 +1052,13 @@ apply(Module(Floor), 2.5)
 
 ### N
 
-`(any, (integer | tuple<+oo | integer<1..>, +oo | integer>)?) -> unknown`
+`(any, (real | tuple<+oo | real<1..>, +oo | real>)?) -> unknown`
 
 N(expr): numerically evaluate an expression.
 
-N(expr, precision): evaluate to `precision` significant digits.
+N(expr, precision): truncate the precision to a whole number of significant digits. A precision below 1 uses the engine precision.
 
-N(expr, (precision, accuracy)): evaluate with a precision goal and an accuracy goal.
+N(expr, (precision, accuracy)): truncate precision and round accuracy up. Precision must be at least 1. Use positive infinity for one goal to request only the other. An unresolved precision leaves the call unevaluated.
 
 ```epsil
 N(pi)
@@ -1548,6 +1548,8 @@ MathJSON `Solve` · `(any, any*) -> list`
 Solve(equation, unknown): the list of solutions of an equation for the unknown. The equation may be an `Equal` expression or a bare expression (read as `= 0`), e.g. `solve(x^2 - 1 == 0, x)` or `solve(x^2 - 1, x)`.
 
 The unknown may be omitted: it defaults to the equation's single free variable, or to `x` when there are several and one of them is `x`.
+
+If a host function returns an error while reducing a coefficient, Solve stays unevaluated. An empty list means there are no solutions.
 
 The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or `p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with `lambertW`: `solve(x·e^x == 2, x)` → `[lambertW(2)]`. For an unknown declared `real`, the roots are the principal branch `W₀` and, when `-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second real root; there is none for `z < -1/e`. For an unknown with no type, a linear `q` gives the family `lambertW(z, k)` for an integer `k`.
 

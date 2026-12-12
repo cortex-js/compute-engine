@@ -12,6 +12,8 @@ import {
 } from '@arnog/colors';
 import type { OklchColor, RgbColor } from '@arnog/colors';
 import type { FunctionSignature } from '../../common/type/types.js';
+import { BoxedType } from '../../common/type/boxed-type.js';
+import { operandLiteralValue } from './type-handlers.js';
 import { parseType } from '../../common/type/parse.js';
 import {
   isDictionary,
@@ -1296,6 +1298,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     description:
       'Sample colors from a named palette. With no second argument, the colors of the palette. ' +
       'With an integer n >= 2, a list of n colors. With a number t in [0, 1] (clamped), the color at position t. ' +
+      'The result type is `color` or `list<color>` when the selector determines which form applies. Otherwise it includes both. ' +
       'A sequential or diverging palette is a gradient: n gives n evenly spaced samples, and t an interpolated color. ' +
       'A categorical palette (such as "tycho11" or "tableau10") is a list of distinct colors and is never interpolated: ' +
       'n gives its first n colors, repeated from the start past the length of the palette, and t the nearest color, ' +
@@ -1303,6 +1306,19 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['Colormap("viridis", 0.5)', 'Colormap("tableau10", 3)'],
     complexity: 8000,
     signature: '(string, number?) -> color | list<color>',
+    type: ([, selector], context) => {
+      if (!selector) return BoxedType.forResult('list<color>');
+      const value = operandLiteralValue(selector);
+      if (value !== undefined)
+        return BoxedType.forResult(
+          isPaletteCount(value) ? 'list<color>' : 'color'
+        );
+      const t = context.engine.type(selector.type);
+      if (t.matches('integer<2..>')) return BoxedType.forResult('list<color>');
+      if (t.matches('real') && t.isDisjointFrom('integer<2..>'))
+        return BoxedType.forResult('color');
+      return undefined;
+    },
     // By position: the second argument is a count or a position depending
     // on its value, so no one name fits it.
     parameters: [
@@ -1342,7 +1358,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       // Variant 2: integer >= 2 -> n colors: the first n colors of a
       // categorical palette (repeated from the start past its length), or n
       // evenly spaced samples of a gradient
-      if (Number.isInteger(val) && val >= 2) {
+      if (isPaletteCount(val)) {
         const n = val;
         // One sample per requested color: the loop scales with the operand
         // VALUE, so past the cap the resampling stays symbolic.
@@ -2055,3 +2071,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+function isPaletteCount(value: number): boolean {
+  return Number.isInteger(value) && value >= 2;
+}
