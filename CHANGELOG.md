@@ -221,6 +221,12 @@
 
 ### Resolved Issues
 
+- **Arithmetic over a value that is either a point or a list of lists keeps
+  both levels of the list in its type** (CE-2688). With `p` declared
+  `tuple<number, number> | list<list<number>>`, the type of
+  `["Divide", "p", 2]` was `list<number> | tuple<number, number>`, but the
+  value for `p = [[1, 2]]` is `[[1/2, 1]]`. The type is now
+  `list<list<number>> | tuple<number, number>`.
 - **In Epsil, a call of a name that a module uses without defining it keeps
   its module in a list or in a function** (CE-2694). After
   `export const q = u(x)` in `m.epsil`, the MathJSON of `[q, 1]` was

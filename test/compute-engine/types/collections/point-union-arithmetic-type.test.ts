@@ -783,3 +783,90 @@ describe('a list literal of points of two tuple types', () => {
     expect(v.type.matches(q.type)).toBe(true);
   });
 });
+
+describe('a point-or-nested-list union', () => {
+  // A list of lists of numbers beside a point arm is typed with its own
+  // cells: the broadcast maps into each inner list. Before, `Divide` read the
+  // inner list as a number, and `p / 2` lost a level of nesting.
+  const TABLE = 'list<list<number>> | tuple<number, number>';
+  test.each([
+    [['Divide', 'p', 2], TABLE],
+    [['Divide', 2, 'p'], 'list<list<number>>'],
+    [['Multiply', 'p', 2], TABLE],
+    [['Negate', 'p'], TABLE],
+    [['Add', 'p', 1], 'list<list<number>>'],
+  ] as const)('%j is %s', (expr, expected) => {
+    const ce = scopedEngine;
+    ce.declare('p', 'tuple<number, number> | list<list<number>>');
+    expect(ce.box(expr as any).type.toString()).toBe(expected);
+  });
+
+  test('the value of p / 2 is in its type', () => {
+    const ce = scopedEngine;
+    ce.declare('p', 'tuple<number, number> | list<list<number>>');
+    const d = ce.box(['Divide', 'p', 2]);
+    ce.assign('p', ce.box(['List', ['List', 1, 2]]));
+    const v = d.evaluate();
+    expect(v.toString()).toBe('[[1/2,1]]');
+    expect(v.type.matches(d.type)).toBe(true);
+  });
+
+  test('three levels', () => {
+    const ce = scopedEngine;
+    ce.declare('p', 'tuple<number, number> | list<list<list<integer>>>');
+    expect(ce.box(['Divide', 'p', 2]).type.toString()).toBe(
+      'list<list<list<rational>>> | tuple<number, number>'
+    );
+  });
+
+  test('a list of lists beside a list keeps both levels', () => {
+    // `[1, 2] + [[1, 2], [3, 4]]` is `[[2, 3], [5, 6]]`: the deeper list
+    // gives the result its shape.
+    const ce = scopedEngine;
+    ce.declare('u', 'tuple<real, real> | list<real>');
+    ce.declare('w', 'list<list<real>>');
+    const s = ce.box(['Add', 'u', 'w']);
+    expect(s.type.toString()).toBe('list<list<real>>');
+    expect(ce.box(['Divide', 'w', 'u']).type.toString()).toBe(
+      'list<list<infinity | nan | real>>'
+    );
+    ce.assign('u', ce.box(['List', 1, 2]));
+    ce.assign('w', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+    const v = s.evaluate();
+    expect(v.toString()).toBe('[[2,3],[5,6]]');
+    expect(v.type.matches(s.type)).toBe(true);
+  });
+
+  // A nested list whose depth the descent cannot count is not typed arm by
+  // arm: the type it gets instead holds the value.
+  test.each([
+    [
+      'a list of lists of unknown depth',
+      { p: 'tuple<number, number> | list<list>' },
+      ['Divide', 'p', 2],
+      { p: ['List', ['List', ['List', 1, 2]]] },
+    ],
+    [
+      'a list of lists beside a list of vectors',
+      { p: 'tuple<real, real> | list<list<real>>', w: 'list<vector<real^2>>' },
+      ['Add', 'p', 'w'],
+      { p: ['List', ['List', 1, 2]], w: ['List', ['List', 10, 20]] },
+    ],
+  ] as const)('%s', (_, decl, expr, values) => {
+    const ce = scopedEngine;
+    for (const [k, t] of Object.entries(decl)) ce.declare(k, t);
+    const x = ce.box(expr as any);
+    for (const [k, v] of Object.entries(values)) ce.assign(k, ce.box(v as any));
+    expect(x.evaluate().type.matches(x.type)).toBe(true);
+  });
+
+  test('more nested lists than the descent reads', () => {
+    const ce = scopedEngine;
+    let t = 'integer';
+    for (let i = 0; i < 10; i += 1) t = `list<${t}>`;
+    ce.declare('p', `tuple<number, number> | ${t}`);
+    expect(ce.box(['Divide', 'p', 2]).type.toString()).toContain(
+      'list<list<list<list<list<list<list<list<list<list<rational>>>>>>>>>>'
+    );
+  });
+});

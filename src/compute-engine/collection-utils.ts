@@ -3745,6 +3745,9 @@ export function scalarOrListUnionCellType(t: Readonly<Type>): Type | undefined {
 type UnionArm = {
   cell: Type;
   rewrap: ((element: Type) => Type) | undefined;
+  /** The number of list levels `rewrap` puts around a cell, when it is more
+   * than one (`2` for the cell `number` of `list<list<number>>`). */
+  levels?: number;
   /** Set on the arms split from ONE collection branch's element union: the
    * elements of one list each pick their arm on their own (`[1, (1, 2)]`
    * is one `list<number | tuple<…>>`), so the answers of these arms are
@@ -3753,6 +3756,10 @@ type UnionArm = {
   group?: object;
 };
 
+/** The most levels of nested lists `collectionBranchArms` descends to find
+ * the cell of a collection branch. */
+const MAX_ARM_NESTING = 8;
+
 /** The arms of a collection branch `b` whose element type is `element`: one
  * arm per arm of the element (a `missing` arm, an absent cell of the list,
  * is not an arm; it is put back by the wrap), all in one group, all wrapped
@@ -3760,8 +3767,14 @@ type UnionArm = {
  * collection beside another arm (`list<tuple<…> | list<integer> | integer>`):
  * the broadcast maps into that cell, so the handler's answer for the cell is
  * not the result cell, and the caller types the list by its shape
- * (`broadcastShapedResultType`, which mirrors each arm of a ragged cell). */
-function collectionBranchArms(b: Type, element: Type): UnionArm[] | undefined {
+ * (`broadcastShapedResultType`, which mirrors each arm of a ragged cell).
+ * An element that is one dimensionless collection is not a cell: the arms
+ * are those of its element, `depth` levels down. */
+function collectionBranchArms(
+  b: Type,
+  element: Type,
+  depth = 0
+): UnionArm[] | undefined {
   // Only a `missing` ARM of the element is an absent cell. A `missing` arm
   // inside a tuple component (`tuple<number | missing, number>`, a point
   // with an absent coordinate) is a present point, and stays in its cell.
@@ -3786,12 +3799,40 @@ function collectionBranchArms(b: Type, element: Type): UnionArm[] | undefined {
   if (cells.length === 0)
     return [{ cell: e, rewrap: (r) => rewrapCollectionBranch(b, r), group }];
   const absent = cells.length < members.length;
-  const rewrap = (r: Type): Type =>
+  const wrap = (r: Type): Type =>
     rewrapCollectionBranch(
       b,
       absent ? reduceType({ kind: 'union', types: [r, 'missing'] }) : r
     );
-  return cells.map((cell) => ({ cell, rewrap, group }));
+  // An element that is itself a dimensionless collection (the `list<number>`
+  // of `list<list<number>>`) is not a cell: the broadcast maps into it, so
+  // the arms are those of its own element, wrapped back as both levels.
+  // Without this, `Divide` typed the cell `list<number>` as a number, and
+  // `p / 2` with `p: tuple<number, number> | list<list<number>>` lost a
+  // level (`list<number> | tuple<…>`). The branch is not armed (the caller
+  // keeps its one-cell typing) when the descent finds no cell that it can
+  // count the levels to: more than `MAX_ARM_NESTING` levels (an alias
+  // `type t = list<t>`), or a cell that can hold a list (the `any` of
+  // `list<list>`, a `vector<2>`), whose depth is not known.
+  if (cells.length === 1) {
+    const inner = dimensionlessIndexedElement(cells[0]);
+    if (inner !== undefined) {
+      if (depth >= MAX_ARM_NESTING) return undefined;
+      const innerArms = collectionBranchArms(cells[0], inner, depth + 1);
+      if (
+        innerArms === undefined ||
+        innerArms.some((arm) => !cannotHoldAList(arm.cell))
+      )
+        return undefined;
+      return innerArms.map((arm) => ({
+        cell: arm.cell,
+        rewrap: (r: Type): Type => wrap(arm.rewrap?.(r) ?? r),
+        levels: (arm.levels ?? 1) + 1,
+        group,
+      }));
+    }
+  }
+  return cells.map((cell) => ({ cell, rewrap: wrap, group }));
 }
 
 /**
@@ -3996,8 +4037,21 @@ export function armwiseUnionBroadcastResultType(
   let rejected = 0;
   const cells: (Type | undefined)[] = operandTypes.map(() => undefined);
   const chosen: string[] = [];
-  const visit = (i: number, rewrap: UnionArm['rewrap']): boolean => {
+  const visit = (
+    i: number,
+    rewrap: UnionArm['rewrap'],
+    levels: number
+  ): boolean => {
     if (i === operandTypes.length) {
+      // An arm of more than one list level beside a cell that can hold a
+      // list (`list<vector<2>>` read as the cell `vector<2>`): the levels of
+      // the two operands do not line up, and the wrap of the deeper arm
+      // would put the shaped answer one level too deep. Not armed.
+      if (
+        levels > 1 &&
+        cells.some((c) => c !== undefined && !cannotHoldAList(c))
+      )
+        return false;
       const r0 = cellResult(cells);
       if (r0 === undefined) return false;
       const r = r0;
@@ -4015,7 +4069,7 @@ export function armwiseUnionBroadcastResultType(
       return true;
     }
     const arms = armsPerOperand[i];
-    if (arms === undefined) return visit(i + 1, rewrap);
+    if (arms === undefined) return visit(i + 1, rewrap, levels);
     for (let j = 0; j < arms.length; j += 1) {
       const arm = arms[j];
       cells[i] = arm.cell;
@@ -4028,14 +4082,20 @@ export function armwiseUnionBroadcastResultType(
           ? `${i}:${j}`
           : `${i}:g${arms.findIndex((a) => a.group === arm.group)}`;
       // The first list arm taken gives the result its collection kind: two
-      // list arms zip into one collection.
-      if (!visit(i + 1, rewrap ?? arm.rewrap)) return false;
+      // list arms zip into one collection. A deeper list arm takes over
+      // (`[1, 2] + [[1, 2], [3, 4]]` is a list of lists).
+      const armLevels = arm.rewrap === undefined ? 0 : (arm.levels ?? 1);
+      const takes = armLevels > levels;
+      if (
+        !visit(i + 1, takes ? arm.rewrap : rewrap, takes ? armLevels : levels)
+      )
+        return false;
     }
     cells[i] = undefined;
     chosen[i] = '';
     return true;
   };
-  if (!visit(0, undefined)) return undefined;
+  if (!visit(0, undefined, 0)) return undefined;
   for (const { rewrap, types } of grouped.values())
     results.push(rewrap(reduceType({ kind: 'union', types })));
   if (results.length === 0) return rejected > 0 ? 'error' : undefined;
