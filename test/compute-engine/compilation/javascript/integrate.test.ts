@@ -159,6 +159,37 @@ describe('a compiled product of sines and cosines whose frequencies read inputs 
   });
 });
 
+describe('a compiled integrand that reads a name of `vars` (CE-2922)', () => {
+  // A plot host maps a slider to a name of `vars`. Its read gives the same
+  // value at each sample: it is not an effect of the integrand, which
+  // declined as "an integrand with an effect".
+  const engine = new ComputeEngine();
+  engine.declare('a', 'real');
+  engine.assign('a', Math.SQRT2);
+  const options = { vars: { a: '_.a' }, fallback: false } as const;
+
+  test('∫₀¹ cos(a·t) dt', () => {
+    const r = compile(engine.parse('\\int_0^1 \\cos(a t)\\,dt'), options);
+    expect(r.success).toBe(true);
+    for (const a of [Math.SQRT2, 3]) {
+      const v = r.run!({ a }) as number;
+      expect(Math.abs(v - Math.sin(a) / a)).toBeLessThan(1e-12);
+    }
+  });
+
+  test('∫₀^∞ sin t·cos(a·t)/t dt', () => {
+    const r = compile(
+      engine.parse('\\int_0^\\infty \\frac{\\sin t \\cos(a t)}{t} dt'),
+      { ...options, hideValues: ['a'] }
+    );
+    expect(r.success).toBe(true);
+    expect(Math.abs(r.run!({ a: Math.SQRT2 }) as number)).toBeLessThan(1e-9);
+    expect(Math.abs((r.run!({ a: 0.5 }) as number) - Math.PI / 2)).toBeLessThan(
+      1e-9
+    );
+  });
+});
+
 test('compiled ∫₀¹ sin(c·ln t)/t dt has no finite value', () => {
   // The parameter `c` keeps the integral from being folded at compile
   // time, so `_SYS.integrate` runs. It gave `−1.0876274586`.

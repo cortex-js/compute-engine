@@ -1516,7 +1516,9 @@ measure or with `fallback` can search twice for one integral, once per target; a
 search that timed out is recorded, and the second one ends at once. What the
 lowering declines on every target stays declined: several `Limits`, an integrand
 of several variables, an integrand that is not real, and an integrand with an
-effect (a read of a `vars` entry is one).
+effect. A read of a `vars` name is not counted (`Builder.changes()`): it gives
+the same value at each sample, as for a list operator below, so
+`∫₀¹ cos(a·t) dt` with `vars: { a: '_.a' }` compiles (CE-2922).
 
 Conditionals. An `if` is printed with each arm once (`Syntax.verdictIf`): the
 condition is bound to a name, the first arm runs unless it is `'false'`, the

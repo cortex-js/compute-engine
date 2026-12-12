@@ -125,6 +125,12 @@
   frequency can read an input or the index of a sum: with an input `a`,
   `\int_0^\infty \frac{\sin t \cos(a t)}{t} dt` gives `0` for `a = √2`.
 
+- **A compiled integral whose integrand reads a name of the `vars`
+  option compiles** (CE-2922). With `vars: { a: '_.a' }`, as a plot host
+  maps a slider, `\int_0^1 \cos(a t)\,dt` now compiles to JavaScript and
+  to `interval-js`. Previously it fell back to the interpreter with the
+  reason "an integrand with an effect".
+
 - **A space after the condition of a quantifier separates it from the body,
   as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
   `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously

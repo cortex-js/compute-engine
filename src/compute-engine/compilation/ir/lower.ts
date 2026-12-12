@@ -9105,7 +9105,11 @@ function lowerOnce(
       quadrature = { n: size.n, fn: cx.inFunction };
     }
     const [lo, hi] = suppliedBounds ?? integralBounds(bounds);
-    const effects = b.effects;
+    // A read of a `vars` name in the integrand is not an effect here: it
+    // gives the same value at each sample, as the interpreter's one value
+    // of the name (`Builder.changes()`), so a slider of a plot host can
+    // set a frequency (CE-2922).
+    const effects = b.changes();
     // The interval mode: a part of the integrand that does not read its
     // variable and is safe to compute early (`speculatable()`) is lowered
     // once before the region, and the memo of `value()` reads it there, as
@@ -9164,7 +9168,7 @@ function lowerOnce(
             undefined,
             product.trig
           );
-    if (b.effects !== effects) decline(e, 'an integrand with an effect');
+    if (b.changes() !== effects) decline(e, 'an integrand with an effect');
     quadrature = outer;
     return out;
   };

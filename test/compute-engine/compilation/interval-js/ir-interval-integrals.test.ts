@@ -610,10 +610,12 @@ describe('the interval mode, integrals: declines', () => {
     expect(() => mode(json)).toThrow(cause);
   });
 
-  test('an integrand that reads a vars entry declines (a read of the host is an effect)', () => {
-    expect(() => mode(I(['Multiply', 'a', 't'], 't', 0, 1), { vars: { a: '_.a' } })).toThrow(
-      /an integrand with an effect/
-    );
+  test('an integrand that reads a vars entry compiles (CE-2922)', () => {
+    // The read gives the same value at each sample: it is not an effect.
+    const r = mode(I(['Cos', ['Multiply', 'a', 't']], 't', 0, 1), { vars: { a: '_.a' } });
+    expect(r.code).toMatch(/_\.a/);
+    for (const a of [2, { lo: 2, hi: 2 }])
+      expect(contains(r.run({ a }), { v: Math.sin(2) / 2, err: 1e-12 }, `a = ${JSON.stringify(a)}`)).toEqual([]);
   });
 });
 
