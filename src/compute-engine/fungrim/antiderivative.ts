@@ -1,7 +1,7 @@
 import type { Expression } from '../types-expression.js';
 import type { IComputeEngine } from '../types-engine.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { subsWithCapture } from '../boxed-expression/subs-capture-mode.js';
 import {
   boxCompiledRule,
@@ -119,6 +119,28 @@ function collectPi(e: Expression): Expression {
   if (e.nops - rest.length < 2 || !isNumber(total) || !total.isExact) return e;
   if (!total.isSame(0)) rest.push(total.mul(ce.Pi));
   return ce.function('Add', rest);
+}
+
+// Compare Fungrim 16a1f4 at c = 1 and c = 2 with 02e3d2 and f8de2e.
+// The identities extend from positive arguments to the principal branch.
+// Keep the principal square root intact, including when z is a square.
+function upperGamma(s: Expression, z: Expression): Expression | undefined {
+  if (
+    !isNumber(s) ||
+    !s.isExact ||
+    !z.type.matches('number') ||
+    z.isFinite === false
+  )
+    return undefined;
+  const ce = z.engine;
+  if (s.isSame(1) && !shadowsLibraryName(ce, 'ExponentialE'))
+    return ce.E.pow(z.neg());
+  if (
+    s.isSame(ce.number([1, 2])) &&
+    !['Pi', 'Sqrt', 'Erfc'].some((name) => shadowsLibraryName(ce, name))
+  )
+    return ce.Pi.sqrt().mul(ce.function('Erfc', [ce.function('Sqrt', [z])]));
+  return undefined;
 }
 
 // At a = 1, b = 2 the series in Fungrim a61f01 gives
@@ -289,6 +311,11 @@ export function simplifyAntiderivative(primitive: Expression): Expression {
       ? e.engine.function(e.operator, ops)
       : e;
     const node = collectPi(rebuilt);
+    if (isFunction(node, 'Gamma') && node.nops === 2) {
+      if (attempts-- <= 0 || !isLibraryOperator(node, 'Gamma')) return node;
+      const next = upperGamma(node.op1, node.op2);
+      return next?.isValid && cost(next) < cost(node) ? next : node;
+    }
     let best = node;
     if (node.operator === 'Multiply' && isFunction(node)) {
       const m = node.ops.find((op) => op.operator === 'Hypergeometric1F1');

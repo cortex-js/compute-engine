@@ -1290,6 +1290,37 @@ describe('Rubi error functions and Fungrim special values', () => {
     }
   });
 
+  test('upper gamma quotients and independent affine factors', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const y = x.mul(3).add(4);
+    const g = (n: number, arg = z) => ce.function('Gamma', [ce.number(n), arg]);
+    for (const n of [-3, 0, 1, 3, 0.5]) {
+      checkPrimitive(ce, g(n, x.mul(2)).div(x));
+      checkPrimitive(ce, g(n).mul(y.pow(3)));
+      checkPrimitive(ce, g(n).div(z.mul(2)));
+    }
+    for (const n of [-3, 0, 2, 3])
+      checkPrimitive(ce, g(n).div(y.pow(4)));
+    checkPrimitive(ce, g(2).mul(x.pow(ce.number([1, 3]))));
+    checkPrimitive(ce, g(2).mul(y.pow(ce.symbol('m'))), { m: -0.5 });
+    checkPrimitive(ce, g(0.5).mul(z.mul(2).pow(2)));
+    for (const f of [g(0).div(y), g(-2).mul(y.pow(0.5))])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+  });
+
+  test('logarithmic upper gamma, including q=0 and q=h', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.pow(2).mul(3).ln().add(2);
+    for (const n of [0, 0.5, 2]) {
+      const g = ce.function('Gamma', [ce.number(n), z]);
+      for (const f of [g, g.div(x), g.mul(x), g.div(x.pow(2))])
+        checkPrimitive(ce, f);
+    }
+  });
+
   test('Fungrim expands the Rubi primitive at i on request', () => {
     const ce = new ComputeEngine();
     loadIntegrationRules(ce);

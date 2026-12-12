@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Integrate more upper incomplete gamma functions.** Rubi handles
+  selected shifted powers, quotients and logarithmic arguments. The
+  optional Fungrim pass reduces orders 1 and ½ to exponentials and
+  complementary error functions.
+
 - **Convert to a preferred metric unit.** Omit the target in Epsil
   `unitConvert` or MathJSON `UnitConvert`. For example, `unitConvert(5 mi)`
   gives `8.04672 km` and `unitConvert(60 mph)` gives `96.56064 km/h`.

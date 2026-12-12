@@ -2431,6 +2431,35 @@ logarithm intact avoids splitting it across branches. When h+q = 0,
 the residual is ln(z). When q = 0, integrate Ei(z) in z after the
 substitution in rule 21. Specialize singular parameters before integration.
 
+### Upper incomplete gamma products
+
+Section 8.6 rules 2–5 reduce Γ(n,z)/z by the order recurrence or a
+hypergeometric series. For rules 7–9, write y=c+dx, z=a+bx and t=by/d.
+The difference z−t is constant. Expand integer powers after integration
+by parts, or take partial fractions at z=0 and t=0 for inverse powers.
+This avoids changing Rubi's global `$UseGamma` flag. The driver bounds the
+finite expansions and uses the existing rule 6 for unshifted powers.
+
+For rules 20–22 with z=d(a+b ln(c xⁿ)), h=x z′ and q=m+1, the factor
+x (e x)ᵐ exp(−qz/h) is locally constant. Use separate formulas for q=0
+and q=h. Principal powers in the gamma argument preserve its branch.
+
+On Node 26.13.0 from source, the seed 5 derivative check went from 92
+verified at `eecc58dcd` to 175 of 233. All 83 gains were previously
+unsolved. The remaining 48 unsolved are 17 inert references in problems
+1–202 and the 31 later problems. Ten x¹⁰⁰ cases remained unevaluable.
+No wrong or inconclusive answers were observed at the sampled points.
+
+The paired check changed 36 answers with identical outcomes. The pass
+uses the order 1 and ½ identities from Fungrim 16a1f4, 02e3d2 and f8de2e.
+The cost model favors exponentials and erfc over incomplete gamma.
+The changed primitives grew from 1,336 to 1,395 nodes in total.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6.json
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see
