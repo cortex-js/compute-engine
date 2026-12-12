@@ -199,7 +199,10 @@
   declared type that the body does not use as a collection. A function that
   takes the list as one value is called with it, as before: `xs |> sum`,
   `xs |> l => length(l)`, `xs |> (l: list) => (l, l)`. A tuple, a string, a
-  set and a dictionary are always one value.
+  set and a dictionary are always one value. A pipe into the name of a
+  declared function keeps the function that the name had where the pipe was
+  made: when it is evaluated after that scope is closed, it filters or maps
+  as it did in that scope (CE-2732).
 
   A function literal with no declared parameter type is now applied to each
   element also when its body is not computed element by element:

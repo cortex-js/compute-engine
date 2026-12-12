@@ -66,9 +66,9 @@ describe('a predicate of one element filters', () => {
     // The result for one element is typed with the function that a name
     // holds, as with the function written in the pipe.
     expect(value('[true, false] |> b => b')).toBe('["True"]');
-    expect(
-      value('function pass(f) { [true, false] |> f }\npass(b => b)')
-    ).toBe('["True"]');
+    expect(value('function pass(f) { [true, false] |> f }\npass(b => b)')).toBe(
+      '["True"]'
+    );
   });
 });
 
@@ -91,9 +91,9 @@ describe('any other function of one element maps', () => {
 
   test('the name of a function', () => {
     expect(value('[1, 4, 9] |> sqrt')).toBe('[1,2,3]');
-    expect(
-      value('function sq(n: integer) { n * n }\n[1, 2, 3, 4] |> sq')
-    ).toBe('[1,4,9,16]');
+    expect(value('function sq(n: integer) { n * n }\n[1, 2, 3, 4] |> sq')).toBe(
+      '[1,4,9,16]'
+    );
     expect(value('function sq(n) { n * n }\n[1, 2, 3, 4] |> sq')).toBe(
       '[1,4,9,16]'
     );
@@ -131,9 +131,12 @@ describe('a function that takes the piped value as one value is called with it',
       ['Pipe', ['Tuple', 1, 2, 3], integerStage],
       ['Pipe', ['List', { str: 'a' }, { str: 'b' }], 'IsPrime'],
     ])
-      expect(ce.box(pipe as never).evaluate().toString()).toContain(
-        'incompatible-type'
-      );
+      expect(
+        ce
+          .box(pipe as never)
+          .evaluate()
+          .toString()
+      ).toContain('incompatible-type');
     // The static check of an Epsil program reports the call.
     for (const source of [
       '(1, 2, 3) |> (x: integer) => x > 1',
@@ -226,9 +229,9 @@ describe('the value decides when the static types do not', () => {
     );
   });
 
-  test('a name read outside the scope of its binding is called', () => {
-    // The pipe keeps the `f` of the popped scope. `Filter` would read the
-    // `f` of the current scope, so the pipe is the call of its own `f`.
+  test('a name read outside the scope of its binding keeps its route', async () => {
+    // The pipe keeps the `f` of the popped scope, and the `Filter` that it
+    // evaluates reads that `f`: the value is the value in that scope.
     const ce = new ComputeEngine();
     ce.declare('f', {
       signature: '(real) -> real',
@@ -242,13 +245,95 @@ describe('the value decides when the static types do not', () => {
     const pipe = ce.box(['Pipe', ['List', -1, 2], 'f']);
     expect(pipe.evaluate().toString()).toBe('[2]');
     ce.popScope();
-    expect(pipe.evaluate().toString()).toMatch(
-      /^Error\(ErrorCode\("incompatible-type", "real", /
-    );
+    expect(pipe.evaluate().toString()).toBe('[2]');
+    expect((await pipe.evaluateAsync()).toString()).toBe('[2]');
+    // The borrowed scope is popped: `f` reads the definition of this scope.
+    expect(ce.box(['f', 3]).evaluate().toString()).toBe('30');
     // A pipe boxed here reads the `f` of this scope.
     expect(
-      ce.box(['Pipe', ['List', -1, 2], 'f']).evaluate().toString()
+      ce
+        .box(['Pipe', ['List', -1, 2], 'f'])
+        .evaluate()
+        .toString()
     ).toBe('[-10,20]');
+  });
+
+  test('a name read outside the scope of its binding awaits the piped value', async () => {
+    // `evaluateAsync` awaits the piped value before it lends `f` its
+    // binding: `FetchRows` has only an `evaluateAsync` handler.
+    const ce = new ComputeEngine();
+    ce.declare('FetchRows', {
+      signature: '() -> list<real>',
+      evaluateAsync: async (_ops, { engine }) => engine.box(['List', -1, 2]),
+    });
+    ce.declare('f', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(10),
+    });
+    ce.pushScope();
+    ce.declare('f', {
+      signature: '(real) -> boolean',
+      evaluate: ([x], { engine }) => (x.re > 0 ? engine.True : engine.False),
+    });
+    const pipe = ce.box(['Pipe', ['FetchRows'], 'f']);
+    ce.popScope();
+    expect(
+      (await pipe.evaluateAsync({ materialization: false })).toString()
+    ).toBe('[2]');
+  });
+
+  test('a name read outside the scope of its binding reads exact elements under N', async () => {
+    // The awaited piped value is exact: `1 - 10^-400` is less than 1, and
+    // a value rounded before the predicate reads it would be 1.
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('f', {
+      signature: '(real) -> boolean',
+      evaluate: ([x], { engine }) => (x.isLess(1) ? engine.True : engine.False),
+    });
+    const pipe = ce.box([
+      'Pipe',
+      ['List', ['Subtract', 1, ['Power', 10, -400]], 2],
+      'f',
+    ]);
+    const inScope = (
+      await pipe.evaluateAsync({ numericApproximation: true })
+    ).toString();
+    ce.popScope();
+    const value = await pipe.evaluateAsync({ numericApproximation: true });
+    expect(value.nops).toBe(1);
+    expect(value.toString()).toBe(inScope);
+  });
+
+  test('a stage named Filter, read outside its scope, does not take the head of the call', () => {
+    // The `Filter` that the pipe builds is the library operator, also where
+    // the stage, lent its binding, is a user function named `Filter`.
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Filter', {
+      signature: '(real) -> boolean',
+      evaluate: ([x], { engine }) => (x.re > 0 ? engine.True : engine.False),
+    });
+    const pipe = ce.box(['Pipe', ['List', -1, 2], 'Filter']);
+    ce.popScope();
+    expect(pipe.evaluate().toString()).toBe('[2]');
+  });
+
+  test('a name read outside the scope of its binding maps', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', {
+      signature: '(real) -> boolean',
+      evaluate: ([x], { engine }) => (x.re > 0 ? engine.True : engine.False),
+    });
+    ce.pushScope();
+    ce.declare('g', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(10),
+    });
+    const pipe = ce.box(['Pipe', ['List', -1, 2], 'g']);
+    ce.popScope();
+    expect(pipe.evaluate().toString()).toBe('[-10,20]');
+    expect(pipe.N().toString()).toBe('[-10,20]');
   });
 
   test('a free symbol is one value', () => {
@@ -283,16 +368,40 @@ describe('the static type of the pipe holds its value', () => {
   const typed = (name: string, type: string) => ['Typed', name, { str: type }];
 
   test.each([
-    ['filter', ['Pipe', 'I', ['Function', ['Greater', 'x', 2], 'x']], 'list<integer>'],
+    [
+      'filter',
+      ['Pipe', 'I', ['Function', ['Greater', 'x', 2], 'x']],
+      'list<integer>',
+    ],
     ['filter, a library name', ['Pipe', 'I', 'IsPrime'], 'list<integer>'],
-    ['map', ['Pipe', 'I', ['Function', ['Tuple', 'x', 'x'], 'x']], 'list<tuple<integer, integer>>'],
-    ['map of rows', ['Pipe', 'XS', ['Function', ['Length', 'l'], typed('l', 'list<integer>')]], 'list<integer | signed_infinity>'],
-    ['whole', ['Pipe', 'I', ['Function', ['Length', 'l'], 'l']], 'integer | signed_infinity'],
+    [
+      'map',
+      ['Pipe', 'I', ['Function', ['Tuple', 'x', 'x'], 'x']],
+      'list<tuple<integer, integer>>',
+    ],
+    [
+      'map of rows',
+      [
+        'Pipe',
+        'XS',
+        ['Function', ['Length', 'l'], typed('l', 'list<integer>')],
+      ],
+      'list<integer | signed_infinity>',
+    ],
+    [
+      'whole',
+      ['Pipe', 'I', ['Function', ['Length', 'l'], 'l']],
+      'integer | signed_infinity',
+    ],
     ['whole, a library name', ['Pipe', 'I', 'Sum'], 'integer'],
     ['broadcast', ['Pipe', 'I', 'Negate'], 'list<integer>'],
     // The elements of a `list<any>` can be numbers or lists: `x > 2` is a
     // boolean or a list of booleans, so the types do not decide.
-    ['undecided', ['Pipe', 'U', ['Function', ['Greater', 'x', 2], 'x']], 'unknown'],
+    [
+      'undecided',
+      ['Pipe', 'U', ['Function', ['Greater', 'x', 2], 'x']],
+      'unknown',
+    ],
   ])('%s', (_name, json, expected) => {
     const pipe = ce.box(json as never);
     expect(pipe.type.toString()).toBe(expected);

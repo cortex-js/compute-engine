@@ -288,6 +288,7 @@ import {
   callableBindingInContext,
   evaluateInOwnBindings,
   markRefusedDeclaration,
+  withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
@@ -2363,6 +2364,16 @@ type PipeFinalStep =
       expr: Expression;
       /** An error that the value embeds is the value of the pipe. */
       embeddedError: boolean;
+      /** The binding that the name of the stage is lent while `expr` is
+       * evaluated (`pipeStageBorrow`). When the piped value `topic` of
+       * `expr` is not yet evaluated, `build` builds `expr` again from its
+       * value: `evaluateAsync` awaits that value outside the scope that
+       * lends the binding, which must not span an `await`. */
+      borrowed?: {
+        borrow: PipeStageBorrow;
+        topic?: Expression;
+        build?: (topic: Expression) => Expression;
+      };
     }
   | {
       kind: 'apply';
@@ -2823,6 +2834,46 @@ function pipeStageBinding(
   return callableBindingInContext(ce, callee.symbol, own, callee);
 }
 
+/** A name of a pipe stage and the binding that it is lent
+ * (`pipeStageBorrow`). */
+type PipeStageBorrow = { name: string; binding: BoxedDefinition };
+
+/**
+ * The binding that the name `callee` of a pipe stage is lent while the pipe
+ * is evaluated (`withBorrowedBinding()`): the binding that the name captured
+ * (`pipeStageBinding`), when it is not the definition that the current
+ * scope gives the name. A pipe boxed in a scope that declares `f`, and
+ * evaluated after that scope is popped, reads that `f`: its route, and the
+ * `Filter` or `Map` that it evaluates, read the name in the current scope.
+ * `undefined` when the stage is not a symbol, or when the current scope
+ * gives the name its binding.
+ */
+function pipeStageBorrow(
+  ce: ComputeEngine,
+  callee: Expression
+): PipeStageBorrow | undefined {
+  if (!isSymbol(callee)) return undefined;
+  const binding = pipeStageBinding(ce, callee);
+  if (
+    binding === undefined ||
+    sameDefinition(ce.lookupDefinition(callee.symbol), binding)
+  )
+    return undefined;
+  return { name: callee.symbol, binding };
+}
+
+/** Run `fn` with the name of a pipe stage lent its binding, when `borrow`
+ * names one (`pipeStageBorrow`). */
+function withPipeStageBorrow<T>(
+  ce: ComputeEngine,
+  borrow: PipeStageBorrow | undefined,
+  fn: () => T
+): T {
+  return borrow === undefined
+    ? fn()
+    : withBorrowedBinding(ce, borrow.name, borrow.binding, fn);
+}
+
 /**
  * The signature of a pipe stage, and in `broadcast` the type `T` of its
  * first parameter when that parameter is declared `broadcastable<T>`: it
@@ -2891,7 +2942,9 @@ function pipeFunctionRoute(
   // it (a pipe evaluated outside the scope where it was boxed): `Filter`,
   // `Map` and the typing of a call read the name in the current scope, so
   // the pipe is the call of the stage, which reads its own binding. The
-  // static types do not select that call: compiled code declines.
+  // static types do not select that call: compiled code declines. The
+  // evaluation reads the route with the name lent its binding
+  // (`pipeFunctionStep`), so it does not come here.
   if (
     isSymbol(callee) &&
     !sameDefinition(ce.lookupDefinition(callee.symbol), binding)
@@ -2985,6 +3038,11 @@ export function pipeFunctionStageAsCall(
  * from the value, which then is the piped value: it is not evaluated a
  * second time. With `evaluated`, `x` is already that value (the value of a
  * chained pipe).
+ *
+ * A name whose binding is not the definition that the current scope gives
+ * it is lent that binding (`pipeStageBorrow`) while the route is read and
+ * while the `Filter` or the `Map` is built and evaluated: the pipe gives the
+ * value that it gives in the scope where it was boxed.
  */
 function pipeFunctionStep(
   ce: ComputeEngine,
@@ -2993,19 +3051,41 @@ function pipeFunctionStep(
   numericApproximation: boolean | undefined,
   evaluated: boolean
 ): PipeStep {
-  const step = (topic: Expression, route: PipeRoute): PipeFinalStep => {
-    if (route === 'filter')
+  const borrow = pipeStageBorrow(ce, callee);
+  const inBorrow = <T>(fn: () => T): T => withPipeStageBorrow(ce, borrow, fn);
+  const routeOf = (topic: Expression, byValue: boolean): PipeRoute =>
+    inBorrow(() => pipeFunctionRoute(ce, topic, callee, byValue));
+  const step = (
+    topic: Expression,
+    route: PipeRoute,
+    topicIsValue: boolean
+  ): PipeFinalStep => {
+    if (route === 'filter' || route === 'map') {
+      const [head, ops] =
+        route === 'filter'
+          ? (['Filter', (t: Expression) => [t, callee]] as const)
+          : (['Map', (t: Expression) => [callee, t]] as const);
+      // With a borrowed binding, the call is bound to the library operator
+      // (`ce._libraryCall()`): the stage can be a user function named `Map`
+      // or `Filter`, which the borrowed scope gives the name.
+      const build = (t: Expression): Expression =>
+        borrow === undefined
+          ? ce.function(head, ops(t))
+          : inBorrow(
+              () => ce._libraryCall(head, ops(t)) ?? ce.function(head, ops(t))
+            );
       return {
         kind: 'evaluate',
-        expr: ce.function('Filter', [topic, callee]),
+        expr: build(topic),
         embeddedError: false,
+        borrowed:
+          borrow === undefined
+            ? undefined
+            : topicIsValue
+              ? { borrow }
+              : { borrow, topic, build },
       };
-    if (route === 'map')
-      return {
-        kind: 'evaluate',
-        expr: ce.function('Map', [callee, topic]),
-        embeddedError: false,
-      };
+    }
     // The call of the stage: `Apply(x ↦ …, xs)` for a literal, which binds
     // the piped value whole, or maps it at a parameter declared
     // `broadcastable<T>` (`applyLiteralMaps`).
@@ -3017,13 +3097,13 @@ function pipeFunctionStep(
       };
     return pipeApplicationStep(ce, topic, callee, numericApproximation);
   };
-  const route = pipeFunctionRoute(ce, x, callee, false);
-  if (route !== 'undecided') return step(x, route);
-  if (evaluated) return step(x, pipeFunctionRoute(ce, x, callee, true));
+  const route = routeOf(x, false);
+  if (route !== 'undecided') return step(x, route, evaluated);
+  if (evaluated) return step(x, routeOf(x, true), true);
   return {
     kind: 'evaluateTopic',
     topic: x,
-    next: (value) => step(value, pipeFunctionRoute(ce, value, callee, true)),
+    next: (value) => step(value, routeOf(value, true), true),
   };
 }
 
@@ -8972,11 +9052,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         else if (step.kind === 'evaluateTopic')
           step = step.next(step.topic.evaluate());
         if (step.kind === 'value') return step.value;
-        if (step.kind === 'evaluate')
+        if (step.kind === 'evaluate') {
+          const { expr } = step;
           return pipeEvaluatedValue(
             step,
-            step.expr.evaluate({ numericApproximation })
+            withPipeStageBorrow(ce, step.borrowed?.borrow, () =>
+              expr.evaluate({ numericApproximation })
+            )
           );
+        }
         const result = apply(step.callee, step.args, step.options);
         return pipeAfterApplication(result, numericApproximation);
       },
@@ -9038,8 +9122,44 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {
+          const { borrowed } = step;
+          let { expr } = step;
+          // A scope that lends a binding must not span an `await`: the
+          // piped value of the `Filter` or the `Map` of a name lent its
+          // binding (`pipeStageBorrow`) is awaited first, outside that
+          // scope, and the call is built from that value and evaluated
+          // synchronously in the scope. The piped value is evaluated
+          // exactly, as for the step `evaluateTopic`: under `N()` the stage
+          // still reads exact elements, as the `Filter` or the `Map` hands
+          // them.
+          if (borrowed !== undefined) {
+            const { borrow, topic: piped, build } = borrowed;
+            if (piped !== undefined && build !== undefined) {
+              const value = await inContext(() =>
+                piped.evaluateAsync(
+                  awaitedOperandOptions(options, {
+                    numericApproximation: false,
+                  })
+                )
+              );
+              expr = inContext(() => build(value));
+            }
+            const call = expr;
+            return inContext(() =>
+              pipeEvaluatedValue(
+                step,
+                withPipeStageBorrow(ce, borrow, () =>
+                  call.evaluate({
+                    numericApproximation,
+                    signal: options.signal,
+                  })
+                )
+              )
+            );
+          }
+          const call = expr;
           const value = await inContext(() =>
-            step.expr.evaluateAsync(awaitedOperandOptions(options))
+            call.evaluateAsync(awaitedOperandOptions(options))
           );
           return inContext(() => pipeEvaluatedValue(step, value));
         }
