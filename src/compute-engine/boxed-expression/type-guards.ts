@@ -461,6 +461,18 @@ export function isString(
   return expr?._kind === 'string';
 }
 
+/** True when `e` is an `Error` expression with the code `expected-function`:
+ * a name whose declared type excludes a function, applied to arguments. */
+export function isExpectedFunctionError(e: Expression): boolean {
+  if (!isFunction(e, 'Error')) return false;
+  const code = e.op1;
+  return (
+    isFunction(code, 'ErrorCode') &&
+    isString(code.op1) &&
+    code.op1.string === 'expected-function'
+  );
+}
+
 /**
  * Is this expression a **character** — exactly one grapheme cluster?
  *

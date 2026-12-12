@@ -56,10 +56,10 @@ import {
 import {
   isAbsentArithmeticOperand,
   isDictionary,
+  isExpectedFunctionError,
   isExpression,
   isFunction,
   isNumber,
-  isString,
   isSymbol,
   sym,
   readBinding,
@@ -4330,32 +4330,21 @@ function callOfDataSymbolError(
   return isExpectedFunctionError(boxedAgain) ? boxedAgain : undefined;
 }
 
-/** True when `e` is an `Error` expression with the code `expected-function`. */
-function isExpectedFunctionError(e: Expression): boolean {
-  if (!isFunction(e, 'Error')) return false;
-  const code = e.op1;
-  return (
-    isFunction(code, 'ErrorCode') &&
-    isString(code.op1) &&
-    code.op1.string === 'expected-function'
-  );
-}
-
 /**
  * The `expected-function` error that is the value of `expression` when it
  * holds a call whose head became a data symbol after the call was boxed
  * (`callOfDataSymbolError()`), or `undefined`. `expression` is the node of
  * an operator that reads its first operand without evaluating it (`D`,
- * `Limit`, `NIntegrate`), and the evaluate handler of that operator returns
- * this error in place of its own value.
+ * `Limit`, `NLimit`, `NIntegrate`), and the evaluate handler of that operator
+ * returns this error in place of its own value.
  *
  * Such an operator gives a value for the call: `D` differentiates `g(x)` to
- * `Apply(Derivative(g, 1), x)`, and `Limit` and `NIntegrate` sample it and
- * give `NaN`. The same expression boxed after the declaration holds the
- * error in place of the call, and the error is its value before the handler
- * runs. The error returned here is that value: the error of the first such
- * call that an error walk reaches (`errorValueWhere()`), with the same
- * breadcrumb frames.
+ * `Apply(Derivative(g, 1), x)`, and `Limit`, `NLimit` and `NIntegrate`
+ * sample it and give `NaN`. The same expression boxed after the declaration
+ * holds the error in place of the call, and the error is its value before
+ * the handler runs. The error returned here is that value: the error of the
+ * first such call that an error walk reaches (`errorValueWhere()`), with the
+ * same breadcrumb frames.
  *
  * A call below a selecting operator is not reached, because the error is
  * then not the value of the expression boxed after the declaration before
@@ -11540,7 +11529,14 @@ volumes
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: ([f, x, dir], { engine }) => {
+      evaluate: ([f, x, dir], { engine, expression }) => {
+        // A call whose head was declared as a data symbol after the call was
+        // boxed: the limit is the `expected-function` error that the same
+        // expression boxed after the declaration gives, not `NaN`
+        // (`dataSymbolCallError()`).
+        const refused = dataSymbolCallError(engine, expression);
+        if (refused !== undefined) return refused;
+
         // Uses compiled JS functions (machine arithmetic). Budgeted for the
         // same reason as Limit's numeric fallback above. A symbol that holds
         // a formula in the variable is read, as for `Limit`

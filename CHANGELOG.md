@@ -59,6 +59,13 @@
 
 ### Bug Fixes
 
+- **A call of a name declared as a number after the call was made is an
+  error** (CE-832). After `ce.box(['Add', ['g', 'x'], 1])` and then
+  `ce.declare('g', 'real')`, `evaluate()` gives the `expected-function`
+  error, and the call has the type `error`, as when the expression is made
+  after the declaration. Previously the call evaluated to itself, `Sum`
+  expanded it, and `NLimit` gave `NaN`.
+
 - **`parallel for` refuses a call of a top-level function variable that
   prints** (CE-2724). With `let f = () => print(1)`, `epsil check` now
   reports `parallel-effect` for `parallel for i in 1..2 { f() }`, and

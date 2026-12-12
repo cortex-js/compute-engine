@@ -314,6 +314,7 @@ import {
   freeBinding,
   hasInferredType,
   isAbsentValue,
+  isExpectedFunctionError,
 } from './type-guards.js';
 import {
   isElementwiseWhich,
@@ -792,7 +793,9 @@ type CalleeStamp = {
 type ForwardRebox = {
   half: { _writeVersion: number };
   version: number;
-  call: Expression;
+  /** `undefined` when the definition cannot be applied and the call boxed
+   * again is not an `Error`: the call stays as it is. */
+  call: Expression | undefined;
   scope?: Scope;
   unitCounter?: number;
   unitReads?: ObjectDeps;
@@ -2093,10 +2096,14 @@ export class BoxedFunction
    * the definition that its name resolves to now (`_boxedForFreeHead()`),
    * so that its type is the type of a call boxed after the declaration of
    * the name. `undefined` when the name resolves to no definition, when the
-   * definition cannot be applied (`isApplicableDef()`: the call stays as it
-   * is), when the call boxed again is still a call of the same name with no
-   * definition, and while the same call is being boxed again
-   * (`_freeHeadReboxing`).
+   * definition cannot be applied (`isApplicableDef()`) and the call boxed
+   * again is not an `Error` (the call stays as it is), when the call boxed
+   * again is still a call of the same name with no definition, and while
+   * the same call is being boxed again (`_freeHeadReboxing`).
+   *
+   * Example: `g(x) + 1` boxed before `ce.declare('g', 'real')` evaluates to
+   * the `expected-function` error, as when it is boxed after the
+   * declaration.
    *
    * The result is kept (`_forwardRebox`) under these keys, and the call is
    * boxed again when one of them changed:
@@ -2130,7 +2137,20 @@ export class BoxedFunction
     const current = found?.def;
     const half = calleeHalf(current);
     if (current === undefined || half === undefined) return undefined;
-    if (!isApplicableDef(current)) return undefined;
+    const applicable = isApplicableDef(current);
+    // A definition that cannot be applied can give only the
+    // `expected-function` error (see below), and `box.ts` gives that error
+    // only in a strict engine, for a declared type, and when no outer
+    // definition of the name can be applied (`lookupApplicable()`, which a
+    // call boxed after the declaration reads). In the other cases the call
+    // stays as it is, and it is not boxed again.
+    if (
+      !applicable &&
+      (!ce.strict ||
+        ('value' in current && current.value.inferredType) ||
+        lookupApplicable(this._operator, this._freeHeadScope!) !== current)
+    )
+      return undefined;
     const scope = found!.scope;
     const unitCounter = unitCounterOfOperands(this._ops);
     const typeGeneration = ce._typeCacheGeneration();
@@ -2163,6 +2183,31 @@ export class BoxedFunction
     // The reads of entries of the environments: a boxing whose reads find
     // the same entries gives the same call, also in another operation.
     const unitReads = reads?.filter(([ref]) => isUnitReadToken(ref.deref()));
+    // The keys are read again after the boxing: the boxing can itself write
+    // an inference, which moves them. With the keys read before, the next
+    // read would box the call again, with the same result.
+    const remember = (call: Expression | undefined) => {
+      this._forwardRebox = {
+        half,
+        version: half._writeVersion,
+        call,
+        scope,
+        unitCounter: unitCounterOfOperands(this._ops),
+        unitReads: unitReads?.length === 0 ? undefined : unitReads,
+        typeGeneration: ce._typeCacheGeneration(),
+        definitionVersion: ce._definitionVersion,
+      };
+      return call;
+    };
+    // A definition that cannot be applied (`isApplicableDef()`) gives the
+    // call boxed again only when that call is the `expected-function` error
+    // of a name declared with a type that excludes a function, as for a
+    // call boxed after the declaration. Any other result (a collection
+    // applied, `S(B)` with `S: set<number>`) leaves the call as it is, and
+    // that answer is kept too, so that the call is not boxed again at each
+    // read.
+    if (!applicable && !isExpectedFunctionError(fresh))
+      return remember(undefined);
     if (
       fresh === this ||
       !fresh.isCanonical ||
@@ -2171,20 +2216,7 @@ export class BoxedFunction
         !fresh._def)
     )
       return undefined;
-    // The keys are read again after the boxing: the boxing can itself write
-    // an inference, which moves them. With the keys read before, the next
-    // read would box the call again, with the same result.
-    this._forwardRebox = {
-      half,
-      version: half._writeVersion,
-      call: fresh,
-      scope,
-      unitCounter: unitCounterOfOperands(this._ops),
-      unitReads: unitReads?.length === 0 ? undefined : unitReads,
-      typeGeneration: ce._typeCacheGeneration(),
-      definitionVersion: ce._definitionVersion,
-    };
-    return fresh;
+    return remember(fresh);
   }
 
   constructor(
@@ -7630,9 +7662,11 @@ export class BoxedFunction
     // the call is boxed again against that definition, and the result is
     // evaluated (`_reboxedForFreeHead()`). The result can be another
     // expression than a call, when the canonical handler of the definition
-    // gives one (a literal). With no definition, with a definition that
-    // cannot be applied, or when the call boxed again is still a call of the
-    // same name with no definition, the call stays as it is.
+    // gives one (a literal). A definition that cannot be applied gives the
+    // `expected-function` error when the call boxed after the declaration
+    // gives it. With no definition, with another definition that cannot be
+    // applied, or when the call boxed again is still a call of the same name
+    // with no definition, the call stays as it is.
     if (this._freeHeadScope !== undefined) return this._reboxedForFreeHead();
     if (this._def !== null && !this._isStructural) return undefined;
     const canonical = this.canonical;
