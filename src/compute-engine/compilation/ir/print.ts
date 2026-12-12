@@ -8,7 +8,7 @@
  * part of one, or be a value of `once` that every call shares.
  */
 
-import type { TrigSum } from '../../numerics/oscillatory-quadrature.js';
+import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
@@ -46,7 +46,7 @@ export type RegionSpelling = (r: {
   args: string[];
   params: string[];
   pieces?: number;
-  trig?: TrigSum;
+  trig?: TrigPlan;
   closed?: boolean;
 }) => {
   open: string[];

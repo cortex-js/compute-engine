@@ -92,7 +92,11 @@ import {
 } from '../../library-shadowing.js';
 import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
 import { fixedListIntegrals, trigProductOf } from '../../library/calculus.js';
-import type { TrigSum } from '../../numerics/oscillatory-quadrature.js';
+import {
+  trigPlanFits,
+  trigSumOfPlan,
+  type TrigPlan,
+} from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
@@ -6683,7 +6687,7 @@ function lowerOnce(
     site: Expression,
     pieces?: number,
     closed?: Region,
-    trig?: TrigSum
+    trig?: TrigPlan
   ): V[] => {
     const body = b.region(params, f);
     const op = typeof which === 'string' ? which : which();
@@ -9146,7 +9150,7 @@ function lowerOnce(
           )
         : region(
             'integrate.trig',
-            [lo, hi],
+            [lo, hi, ...product.values],
             ...realBody(
               e,
               name,
@@ -9169,23 +9173,25 @@ function lowerOnce(
    *  `P(t)·g(t)` (`trigProductOf`, library/calculus.ts), with `P` a
    *  product of sines and cosines of linear arguments, when one bound is a
    *  literal infinity and the other is not, the engine reads angles in
-   *  radians, and each coefficient, frequency and phase of `P` is a
-   *  constant: it reads no name other than a constant of the library, and
-   *  no draw. The runtime then integrates each frequency of `P` on its own
-   *  when the lobes of the integrand do not give its integral, as the
-   *  interpreter does: `∫₀^∞ sin t·cos(√2·t)/t dt` was `NaN` (CE-2670). A
-   *  frequency that reads an input or a name bound in the program keeps
-   *  the plain quadrature (CE-2912). */
+   *  radians, and each coefficient, frequency and phase of `P` is pure and
+   *  lowers to a real. The runtime then integrates each frequency of `P` on
+   *  its own when the lobes of the integrand do not give its integral, as
+   *  the interpreter does: `∫₀^∞ sin t·cos(√2·t)/t dt` was `NaN`
+   *  (CE-2670). `trig` is the plan of `P`, and `values` are the values that
+   *  it reads, lowered before the region: a frequency can read an input or
+   *  a name bound in the program, `cos(a·t)` (CE-2912). */
   const trigProduct = (
     e: Fn,
     bounds: readonly Expression[],
     name: string,
     body: Expression
-  ): { trig: TrigSum; envelope: Expression } | undefined => {
+  ): { trig: TrigPlan; values: V[]; envelope: Expression } | undefined => {
     if (!options.javascript || interval || bigint || !e.isPure) return;
     const infinite = (x: Expression) => isNumber(x) && x.isInfinity === true;
     if (bounds.filter(infinite).length !== 1 || ce.angularUnit !== 'rad')
       return;
+    // The value of `x` at compile time: it reads no name other than a
+    // constant of the library, and no draw.
     const real = (x: Expression): number | undefined => {
       if (
         !x.isPure ||
@@ -9204,20 +9210,44 @@ function lowerOnce(
         ? v.re
         : undefined;
     };
-    const product = trigProductOf(ce, body, name, real);
+    // A part of `P` that lowers to a real, which the code computes before
+    // the region.
+    const lowersReal = (x: Expression) =>
+      trial(() => {
+        const v = scalar(x);
+        return isSubLane(type(v).lane, 'real') ? v : undefined;
+      }) !== undefined;
+    const product = trigProductOf(
+      ce,
+      body,
+      name,
+      real,
+      (x) => (x.isPure && lowersReal(x) ? x : undefined),
+      trigPlanFits
+    );
+    if (product === null) return;
     // With one frequency the lobes have a period, and the runtime would not
-    // use the decomposition (`integrateTrigProduct`).
-    if (
-      product === null ||
-      new Set(product.trig.map((t) => Math.abs(t.omega))).size < 2 ||
-      !product.trig.every(
-        (t) =>
-          Number.isFinite(t.c) &&
-          Number.isFinite(t.omega) &&
-          Number.isFinite(t.phi)
-      )
-    )
-      return;
+    // use the decomposition (`integrateTrigProduct`). Without the values,
+    // only a plan of one sine or cosine is known to have one frequency.
+    const constants = product.parts.map(real);
+    const cosines = (p: TrigPlan): number =>
+      'cos' in p
+        ? 1
+        : 'k' in p
+          ? 0
+          : 'neg' in p
+            ? cosines(p.neg)
+            : 'div' in p
+              ? cosines(p.div[0])
+              : ('add' in p ? p.add : p.mul).reduce(
+                  (n, x) => n + cosines(x),
+                  0
+                );
+    if (constants.every((c) => c !== undefined)) {
+      const trig = trigSumOfPlan(product.plan, constants);
+      if (trig === null || new Set(trig.map((t) => Math.abs(t.omega))).size < 2)
+        return;
+    } else if (cosines(product.plan) < 2) return;
     // The envelope is made of new nodes (`Divide(1, d)`, a `Multiply` of
     // the other factors): when it does not lower to a real, the integral
     // keeps the plain quadrature rather than declining.
@@ -9231,7 +9261,12 @@ function lowerOnce(
         return isSubLane(type(g).lane, 'real') ? g : undefined;
       })
     );
-    return lowers === undefined ? undefined : product;
+    if (lowers === undefined) return;
+    return {
+      trig: product.plan,
+      values: product.parts.map((x) => scalar(x)),
+      envelope: product.envelope,
+    };
   };
 
   /** The rank of the engine type of `x`: 0 for a scalar, 1 for a flat

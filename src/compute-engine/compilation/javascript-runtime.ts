@@ -159,6 +159,8 @@ import {
 import {
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
+  trigSumOfPlan,
+  type TrigPlan,
   type TrigSum,
 } from '../numerics/oscillatory-quadrature.js';
 import {
@@ -1387,12 +1389,15 @@ export type SysHelpers = typeof SYS_HELPERS &
     ir: typeof IR_FUNCTIONS;
     /** The integral of the profile `ir`: `integrate` with the live draw. */
     irIntegrate: (fn: (x: number) => number, a: number, b: number) => number;
-    /** The integral of an integrand `P(t)·g(t)`, `P` the sum of cosines
-     *  `trig`: `fn(t, false)` is the integrand, `fn(t, true)` the envelope
-     *  `g` (`integrate.trig`, compilation/ir/print-js.ts). */
+    /** The integral of an integrand `P(t)·g(t)`, `P` the sum of cosines of
+     *  the plan `trig` for `values`: `fn(t, false)` is the integrand,
+     *  `fn(t, true)` the envelope `g` (`integrate.trig`,
+     *  compilation/ir/print-js.ts). When the plan gives no sum of cosines (a
+     *  value that is not finite), the integral is the plain one. */
     irIntegrateTrig: (
       fn: (x: number, envelope: boolean) => number,
-      trig: TrigSum,
+      trig: TrigPlan,
+      values: readonly number[],
       a: number,
       b: number
     ) => number;
@@ -2473,11 +2478,17 @@ export function makeSysHelpers(source: RuntimeSource): SysHelpers {
     integrate: (fn, a, b, initialPanels) =>
       SYS_HELPERS.integrate(fn, a, b, initialPanels, draw),
     irIntegrate: (fn, a, b) => SYS_HELPERS.integrate(fn, a, b, undefined, draw),
-    irIntegrateTrig: (fn, trig, a, b) =>
-      SYS_HELPERS.integrate((x) => fn(x, false), a, b, undefined, draw, {
-        trig,
-        envelope: (x) => fn(x, true),
-      }),
+    irIntegrateTrig: (fn, plan, values, a, b) => {
+      const trig = trigSumOfPlan(plan, values);
+      return SYS_HELPERS.integrate(
+        (x) => fn(x, false),
+        a,
+        b,
+        undefined,
+        draw,
+        trig === null ? undefined : { trig, envelope: (x) => fn(x, true) }
+      );
+    },
     integrateMC: (fn, a, b) => SYS_HELPERS.integrateMC(fn, a, b, draw),
   };
   return Object.setPrototypeOf(own, SYS_HELPERS) as SysHelpers;

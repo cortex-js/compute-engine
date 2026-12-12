@@ -113,6 +113,52 @@ describe('a compiled semi-infinite integral of a product of sines and cosines (C
   });
 });
 
+describe('a compiled product of sines and cosines whose frequencies read inputs (CE-2912)', () => {
+  // The code computes the frequencies when it runs: with an input `a`,
+  // `∫₀^∞ sin t·cos(a·t)/t dt` was `NaN` for `a = √2`. The exact value is
+  // `π/4·(sign(1 + a) + sign(1 − a))`.
+  test.each([
+    [Math.SQRT2, 0],
+    [2, 0],
+    [0.5, Math.PI / 2],
+  ])('∫₀^∞ sin t·cos(a·t)/t dt with a = %d', (a, exact) => {
+    const r = compile(
+      ce.parse('\\int_0^\\infty \\frac{\\sin t \\cos(a t)}{t} dt')
+    );
+    expect(r.success).toBe(true);
+    expect(Math.abs((r.run!({ a }) as number) - exact)).toBeLessThan(1e-9);
+  });
+
+  test('a frequency and a phase of inputs', () => {
+    // `∫₀^∞ sin(b·t)·cos(a·t + c)/t dt = ½·sin c·ln(|a − b|/(a + b))` for
+    // `a > b > 0`.
+    const r = compile(
+      ce.parse('\\int_0^\\infty \\frac{\\sin(b t) \\cos(a t + c)}{t} dt')
+    );
+    expect(r.success).toBe(true);
+    const [a, b, c] = [Math.SQRT2, Math.PI / 3, 0.3];
+    const exact = 0.5 * Math.sin(c) * Math.log((a - b) / (a + b));
+    expect(Math.abs((r.run!({ a, b, c }) as number) - exact)).toBeLessThan(
+      1e-9
+    );
+  });
+
+  test('a frequency that reads the index of a sum', () => {
+    const engine = new ComputeEngine();
+    engine.declare('n', 'integer');
+    const r = compile(
+      engine.parse(
+        '\\sum_{k=1}^{n} \\int_0^\\infty \\frac{\\sin t \\cos(\\frac{k}{\\sqrt2} t)}{t} dt'
+      )
+    );
+    expect(r.success).toBe(true);
+    // `k/√2` is `0.71` (`π/2`), then `1.41` (0).
+    expect(Math.abs((r.run!({ n: 2 }) as number) - Math.PI / 2)).toBeLessThan(
+      1e-9
+    );
+  });
+});
+
 test('compiled ∫₀¹ sin(c·ln t)/t dt has no finite value', () => {
   // The parameter `c` keeps the integral from being folded at compile
   // time, so `_SYS.integrate` runs. It gave `−1.0876274586`.

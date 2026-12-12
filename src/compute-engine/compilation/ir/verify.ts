@@ -437,7 +437,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // closed form: no parameter, one real yield.
         const closed = i.op === 'integrate' ? i.regions[1] : undefined;
         if (
-          i.args.length !== row.args.length ||
+          (row.rest === undefined
+            ? i.args.length !== row.args.length
+            : i.args.length < row.args.length) ||
           i.regions.length !== (closed === undefined ? 1 : 2)
         )
           fail(`${i.op}: ${i.args.length} operands`);
@@ -447,7 +449,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             row.results(i.args, closed.yields.map(type), i.outs) === undefined)
         )
           fail(`${i.op}: its closed form`);
-        i.args.forEach((a, k) => sub(a, scalarType(row.args[k]), i.op));
+        i.args.forEach((a, k) =>
+          sub(a, scalarType(row.args[k] ?? row.rest!), i.op)
+        );
         const [r] = i.regions;
         if (r.params.length !== row.params.length)
           fail(`${i.op}: the parameters of its region`);

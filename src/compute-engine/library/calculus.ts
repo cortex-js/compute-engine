@@ -157,7 +157,8 @@ import {
 import {
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
-  multiplyTrigSums,
+  trigSumOfPlan,
+  type TrigPlan,
   type TrigSum,
 } from '../numerics/oscillatory-quadrature.js';
 import {
@@ -3367,20 +3368,30 @@ function trigProductParts(
     // The frequencies are read in radians; the compiled integrand follows
     // the angular unit.
     if (fn.engine.angularUnit !== 'rad') return null;
-    const product = trigProductOf(ce, fn.op1, variable, (x) => {
+    const real = (x: Expression) => {
       const v = shield(() => x.N());
       return isNumber(v) && v.im === 0 && Number.isFinite(v.re)
         ? v.re
         : undefined;
-    });
+    };
+    const product = trigProductOf(
+      ce,
+      fn.op1,
+      variable,
+      real,
+      real,
+      (plan, values) => trigSumOfPlan(plan, values) !== null
+    );
     if (product === null) return null;
+    const trig = trigSumOfPlan(product.plan, product.parts);
+    if (trig === null) return null;
     const parts = integrandPartsOf(
       ce,
       ce.expr(['Function', product.envelope, variable]),
       shield
     );
     if (!parts.compiled) return null;
-    return { trig: product.trig, envelope: parts.integrand };
+    return { trig, envelope: parts.integrand };
   };
   return (part) => {
     if (built === undefined) built = build();
@@ -3394,34 +3405,47 @@ function trigProductParts(
  * `trigProductParts`): `P`, a product of sums of sines and cosines of linear
  * arguments, as a sum of cosines, and the envelope `g`, the product of the
  * other factors. A `Block` of one expression is read as that expression.
- * `real` reads a coefficient, a frequency or a phase (a part of the body
- * that does not read `variable`) as a real number, or gives `undefined`.
  * The frequencies are in radians.
  *
+ * `P` is a plan (`TrigPlan`) whose coefficients, frequencies and phases are
+ * the elements of `parts`, so that the compiled `Integrate` of JavaScript
+ * (`compilation/ir/lower.ts`) can compute them when its code runs, and its
+ * quadrature takes the same path as the interpreter's. `slot` reads a part
+ * of the body that does not read `variable` (a coefficient, a frequency, a
+ * phase or a divisor) as an element of `parts`, or gives `undefined`. `real`
+ * reads an exponent as a real number, or gives `undefined`. `fits` tells
+ * whether a product of the plan, of the `parts` read so far, has at most 64
+ * terms: the interpreter, which knows the values, builds it
+ * (`trigSumOfPlan`); the compiled code, which does not, counts the terms of
+ * the plan (`trigPlanFits`). A factor whose product does not fit is a factor
+ * of the envelope.
+ *
  * `null` when the body binds a variable, when it has no such factor, when
- * `real` gives `undefined` for a part of a factor, or when `P` has more than
- * 64 terms. The compiled `Integrate` of JavaScript
- * (`compilation/ir/lower.ts`) reads the same decomposition, so that its
- * quadrature takes the same path as the interpreter's.
+ * `slot` gives `undefined` for a part of a factor, or when the product of
+ * the factors does not fit.
  */
-export function trigProductOf(
+export function trigProductOf<T>(
   ce: ComputeEngine,
   block: Expression,
   variable: string,
-  real: (x: Expression) => number | undefined
-): { trig: TrigSum; envelope: Expression } | null {
+  real: (x: Expression) => number | undefined,
+  slot: (x: Expression) => T | undefined,
+  fits: (plan: TrigPlan, parts: readonly T[]) => boolean
+): { plan: TrigPlan; parts: T[]; envelope: Expression } | null {
   const body =
     isFunction(block, 'Block') && block.nops === 1 ? block.op1 : block;
   if (holdsBinder(body)) return null;
-  const constant = (c: number): TrigSum => [{ c, omega: 0, phi: 0, q: 0 }];
-  const scale = (x: TrigSum | null, k: number): TrigSum | null =>
-    x === null ? null : x.map((t) => ({ ...t, c: k * t.c }));
-  // `x` as a sum of cosines, or `null` when it is not a sum of products of
-  // sines and cosines of linear arguments and real constants.
-  const trigSum = (x: Expression): TrigSum | null => {
+  const parts: T[] = [];
+  const part = (x: Expression): number | undefined => {
+    const v = slot(x);
+    return v === undefined ? undefined : parts.push(v) - 1;
+  };
+  // `x` as the plan of a sum of cosines, or `null` when it is not a sum of
+  // products of sines and cosines of linear arguments and real constants.
+  const trigSum = (x: Expression): TrigPlan | null => {
     if (!x.has(variable)) {
-      const v = real(x);
-      return v === undefined ? null : constant(v);
+      const k = part(x);
+      return k === undefined ? null : { k };
     }
     // A user function that shadows a library name is not rewritten.
     if (!isFunction(x) || !isLibraryOperator(x)) return null;
@@ -3430,20 +3454,24 @@ export function trigProductOf(
       if (polynomialDegree(x.op1, variable) !== 1) return null;
       const coefficients = getPolynomialCoefficients(x.op1, variable);
       if (coefficients === null || coefficients.length !== 2) return null;
-      const omega = real(coefficients[1]);
-      const phi = real(coefficients[0]);
+      const omega = part(coefficients[1]);
+      const phi = part(coefficients[0]);
       if (omega === undefined || phi === undefined) return null;
       // `sin θ = cos(θ − π/2)`: three quarter turns
-      return [{ c: 1, omega, phi, q: op === 'Sin' ? 3 : 0 }];
+      return { cos: [omega, phi], q: op === 'Sin' ? 3 : 0 };
     }
-    if (op === 'Negate') return scale(trigSum(x.op1), -1);
+    if (op === 'Negate') {
+      const y = trigSum(x.op1);
+      return y === null ? null : { neg: y };
+    }
     if (op === 'Subtract' && x.nops === 2) {
-      const [y, z] = [trigSum(x.op1), scale(trigSum(x.op2), -1)];
-      return y === null || z === null ? null : [...y, ...z];
+      const [y, z] = [trigSum(x.op1), trigSum(x.op2)];
+      return y === null || z === null ? null : { add: [y, { neg: z }] };
     }
     if (op === 'Divide' && !x.op2.has(variable)) {
-      const d = real(x.op2);
-      return d === undefined || d === 0 ? null : scale(trigSum(x.op1), 1 / d);
+      const d = part(x.op2);
+      const y = d === undefined ? null : trigSum(x.op1);
+      return y === null ? null : { div: [y, d!] };
     }
     if (op === 'Add' || op === 'Multiply' || op === 'Power') {
       const n = op === 'Power' ? real(x.op2) : undefined;
@@ -3452,21 +3480,20 @@ export function trigProductOf(
       if (op === 'Power' && !Number.isInteger(n)) return null;
       const operands =
         op === 'Power' ? Array<Expression>(n!).fill(x.op1) : x.ops;
-      let result: TrigSum | null = op === 'Add' ? [] : constant(1);
+      const terms: TrigPlan[] = [];
       for (const y of operands) {
         const term = trigSum(y);
         if (term === null) return null;
-        result =
-          op === 'Add' ? [...result, ...term] : multiplyTrigSums(result, term);
-        if (result === null) return null;
+        terms.push(term);
       }
-      return result;
+      const plan = op === 'Add' ? { add: terms } : { mul: terms };
+      return op === 'Add' || fits(plan, parts) ? plan : null;
     }
     return null;
   };
   // The factors of the body: a factor that is a sum of cosines is
   // multiplied into `trig`, and the other factors are the envelope.
-  let trig: TrigSum = constant(1);
+  const trig: TrigPlan[] = [];
   const envelope: Expression[] = [];
   const factor = (x: Expression): boolean => {
     // A user function with the name of an operator is an envelope factor.
@@ -3488,14 +3515,15 @@ export function trigProductOf(
       envelope.push(x);
       return true;
     }
-    const product = multiplyTrigSums(trig, s);
-    if (product === null) return false;
-    trig = product;
-    return true;
+    trig.push(s);
+    return fits({ mul: trig }, parts);
   };
-  if (!factor(body) || !trig.some((t) => t.omega !== 0)) return null;
+  // Each factor of `trig` reads the variable, so it holds a sine or a
+  // cosine.
+  if (!factor(body) || trig.length === 0) return null;
   return {
-    trig,
+    plan: trig.length === 1 ? trig[0] : { mul: trig },
+    parts,
     envelope:
       envelope.length === 0
         ? ce.One

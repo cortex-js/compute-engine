@@ -1064,7 +1064,7 @@ export function multiplyTrigSums(x: TrigSum, y: TrigSum): TrigSum | null {
   const result: { c: number; omega: number; phi: number; q: number }[] = [];
   for (const u of x)
     for (const v of y) {
-      if (result.length + 2 > MAX_TRIG_TERMS) return null;
+      if (result.length > MAX_TRIG_TERMS) return null;
       if (constant(u) || constant(v)) {
         const w = constant(u) ? v : u;
         result.push({ ...w, c: u.c * v.c });
@@ -1084,7 +1084,92 @@ export function multiplyTrigSums(x: TrigSum, y: TrigSum): TrigSum | null {
         q: (u.q - v.q) & 3,
       });
     }
+  return result.length > MAX_TRIG_TERMS ? null : result;
+}
+
+/**
+ * A sum of cosines (`TrigSum`) whose coefficients, frequencies and phases are
+ * read from a list of values when it is built (`trigSumOfPlan`), so that
+ * compiled code can compute them from its inputs when it runs (CE-2912).
+ * `{ k }` is the constant `values[k]`; `{ cos: [i, j], q }` is
+ * `cos(values[i]·t + values[j] + q·π/2)`; `add` and `mul` are the sum and
+ * the product of sums of cosines, `neg` the negation, and `div: [x, k]` the
+ * quotient of `x` by `values[k]`.
+ */
+export type TrigPlan =
+  | { k: number }
+  | { cos: [number, number]; q: number }
+  | { add: TrigPlan[] }
+  | { mul: TrigPlan[] }
+  | { neg: TrigPlan }
+  | { div: [TrigPlan, number] };
+
+/**
+ * The sum of cosines of `plan` for `values`. Returns `null` when a value that
+ * the plan reads is not finite, when a divisor is 0, or when a product has
+ * more than `MAX_TRIG_TERMS` terms (`multiplyTrigSums`).
+ */
+export function trigSumOfPlan(
+  plan: TrigPlan,
+  values: readonly number[]
+): TrigSum | null {
+  const read = (k: number) =>
+    Number.isFinite(values[k]) ? values[k] : undefined;
+  const scale = (x: TrigSum | null, k: number): TrigSum | null =>
+    x === null ? null : x.map((t) => ({ ...t, c: k * t.c }));
+  if ('k' in plan) {
+    const c = read(plan.k);
+    return c === undefined ? null : [{ c, omega: 0, phi: 0, q: 0 }];
+  }
+  if ('cos' in plan) {
+    const [omega, phi] = plan.cos.map(read);
+    return omega === undefined || phi === undefined
+      ? null
+      : [{ c: 1, omega, phi, q: plan.q }];
+  }
+  if ('neg' in plan) return scale(trigSumOfPlan(plan.neg, values), -1);
+  if ('div' in plan) {
+    const d = read(plan.div[1]);
+    return d === undefined || d === 0
+      ? null
+      : scale(trigSumOfPlan(plan.div[0], values), 1 / d);
+  }
+  let result: TrigSum | null =
+    'add' in plan ? [] : [{ c: 1, omega: 0, phi: 0, q: 0 }];
+  for (const x of 'add' in plan ? plan.add : plan.mul) {
+    const term = trigSumOfPlan(x, values);
+    if (term === null) return null;
+    result =
+      'add' in plan ? [...result, ...term] : multiplyTrigSums(result, term);
+    if (result === null) return null;
+  }
   return result;
+}
+
+/**
+ * Whether `multiplyTrigSums` builds the sum of cosines of `plan` for every
+ * list of values. The count of its terms is the count when no frequency and
+ * no phase is 0: a term with frequency 0, phase 0 and no quarter turn
+ * multiplies a term into one term, not two, so a value only makes it
+ * smaller.
+ */
+export function trigPlanFits(plan: TrigPlan): boolean {
+  // The terms of a plan: those that are constants, and the others.
+  const count = (x: TrigPlan): [number, number] => {
+    if ('k' in x) return [1, 0];
+    if ('cos' in x) return [0, 1];
+    if ('neg' in x) return count(x.neg);
+    if ('div' in x) return count(x.div[0]);
+    if ('add' in x)
+      return x.add
+        .map(count)
+        .reduce(([a, b], [c, d]) => [a + c, b + d], [0, 0]);
+    return x.mul
+      .map(count)
+      .reduce(([a, b], [c, d]) => [a * c, a * d + b * c + 2 * b * d], [1, 0]);
+  };
+  const [constants, others] = count(plan);
+  return constants + others <= MAX_TRIG_TERMS;
 }
 
 /**

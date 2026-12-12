@@ -117,13 +117,13 @@
   them.
 
 - **Compiled JavaScript integrates a product of sines and cosines with
-  frequencies of irrational ratio over a half-line** (CE-2670). The
-  compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now gives `0`
-  within `10^{-15}`, and
+  frequencies of irrational ratio over a half-line** (CE-2670, CE-2912).
+  The compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now
+  gives `0` within `10^{-15}`, and
   `\int_0^\infty \frac{\sin t \cos(\sqrt3 t)}{\sqrt t} dt` gives
-  `-0.353290807010`, as `N()` does. Previously both gave `NaN`. The
-  frequencies must be constants: with `\cos(a t)` and an input `a`, the
-  compiled integral still gives `NaN`.
+  `-0.353290807010`, as `N()` does. Previously both gave `NaN`. A
+  frequency can read an input or the index of a sum: with an input `a`,
+  `\int_0^\infty \frac{\sin t \cos(a t)}{t} dt` gives `0` for `a = √2`.
 
 - **A space after the condition of a quantifier separates it from the body,
   as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as

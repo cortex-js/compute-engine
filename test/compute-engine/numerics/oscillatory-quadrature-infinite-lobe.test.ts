@@ -3,6 +3,9 @@ import {
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   multiplyTrigSums,
+  trigPlanFits,
+  trigSumOfPlan,
+  type TrigPlan,
   type TrigSum,
 } from '../../../src/compute-engine/numerics/oscillatory-quadrature';
 import { engine } from '../../utils';
@@ -268,5 +271,56 @@ describe('A PRODUCT OF SINES AND COSINES (CE-186)', () => {
     if (r.isNaN) return;
     const value = r.operator === 'Measurement' ? r.op1.re : r.re;
     expect(Math.abs(value + 0.673078674119313)).toBeGreaterThan(0.1);
+  });
+});
+
+/**
+ * The plan of a sum of cosines (CE-2912): compiled code reads its
+ * coefficients, frequencies and phases when it runs, and builds the sum
+ * with `trigSumOfPlan`.
+ */
+describe('A PLAN OF A SUM OF COSINES (CE-2912)', () => {
+  // sin(a·t)·(2 + cos(b·t))/d with a = values[0], b = values[2],
+  // d = values[5]
+  const plan: TrigPlan = {
+    div: [
+      {
+        mul: [
+          { cos: [0, 1], q: 3 },
+          { add: [{ k: 4 }, { cos: [2, 3], q: 0 }] },
+        ],
+      },
+      5,
+    ],
+  };
+
+  test('the sum of cosines of the values', () => {
+    const values = [Math.SQRT2, 0, 3, 0.5, 2, 4];
+    const trig = trigSumOfPlan(plan, values)!;
+    const t = 0.7;
+    const sum = trig.reduce(
+      (s, u) => s + u.c * Math.cos(u.omega * t + u.phi + (u.q * Math.PI) / 2),
+      0
+    );
+    const exact = (Math.sin(Math.SQRT2 * t) * (2 + Math.cos(3 * t + 0.5))) / 4;
+    expect(Math.abs(sum - exact)).toBeLessThan(1e-15);
+  });
+
+  test('no sum for a value that is not finite or a divisor 0', () => {
+    expect(trigSumOfPlan(plan, [NaN, 0, 3, 0.5, 2, 4])).toBeNull();
+    expect(trigSumOfPlan(plan, [1, 0, 3, 0.5, Infinity, 4])).toBeNull();
+    expect(trigSumOfPlan(plan, [1, 0, 3, 0.5, 2, 0])).toBeNull();
+  });
+
+  test('a plan of more terms than a product can have', () => {
+    // `sin t·sin 2t·sin 4t·…`: a product of `n` sines has `2^(n−1)` terms.
+    const sines = (n: number): TrigPlan => ({
+      mul: Array.from({ length: n }, (_, k) => ({ cos: [k + 1, 0], q: 3 })),
+    });
+    const values = [0, 1, 2, 4, 8, 16, 32, 64, 128];
+    expect(trigPlanFits(sines(7))).toBe(true);
+    expect(trigSumOfPlan(sines(7), values)!.length).toBe(64);
+    expect(trigPlanFits(sines(8))).toBe(false);
+    expect(trigSumOfPlan(sines(8), values)).toBeNull();
   });
 });

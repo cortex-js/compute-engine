@@ -828,6 +828,9 @@ export type RegionRow = {
   readonly op: string;
   readonly effect: Effect;
   readonly args: readonly Lane[];
+  /** The lane of each operand after those of `args`, any number of them;
+   *  absent: no other operand. */
+  readonly rest?: Lane;
   readonly params: readonly Lane[];
   readonly results: (
     args: readonly V[],
@@ -1046,14 +1049,16 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
     results: real,
   },
   // JavaScript: `integrate` of an integrand `P(t)·g(t)` whose `P` is a sum
-  // of cosines of constant frequencies, the `trig` of the instruction. The
-  // region yields the integrand, then the envelope `g`; the runtime
-  // integrates each frequency on its own when the lobes of the integrand do
-  // not give its integral (CE-2670).
+  // of cosines, the `trig` of the instruction (a `TrigPlan`): the operands
+  // after the bounds are the values that it reads, its coefficients,
+  // frequencies and phases (CE-2912). The region yields the integrand, then
+  // the envelope `g`; the runtime integrates each frequency on its own when
+  // the lobes of the integrand do not give its integral (CE-2670).
   {
     op: 'integrate.trig',
     effect: 'may-fail',
     args: [R, R],
+    rest: R,
     params: [R],
     results: (_, ys) =>
       ys.length === 2 &&
