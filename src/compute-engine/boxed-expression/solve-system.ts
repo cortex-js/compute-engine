@@ -10,6 +10,7 @@ import {
   solveLinearInequalitySystem,
 } from './solve-linear-system.js';
 import { congruenceResidue } from './solve-congruence.js';
+import { unknownType } from './solve.js';
 import { arbitraryIntegers } from './arbitrary-constants.js';
 import { chineseRemainder, lcm } from '../numerics/numeric-bigint.js';
 
@@ -356,14 +357,19 @@ export function solveOr(
 /** Filter a multivariate solution by the declared types of the variables.
  * Returns true if the solution satisfies all type constraints.
  * Uses `=== false` instead of `!== true` so that symbolic/parametric
- * solutions (where type predicates return `undefined`) pass through. */
+ * solutions (where type predicates return `undefined`) pass through.
+ *
+ * The type of a variable is the one that the solver reads (`unknownType()`):
+ * a type inferred from an assigned value is not a type of the unknown. With
+ * `x := 5`, the inferred type `integer` dropped the root `5/3` of
+ * `[3x² − 2x − 4 = y, y = 1]`. */
 export function filterSolutionByTypes(
   ce: ComputeEngine,
   variables: string[],
   solution: Record<string, Expression>
 ): boolean {
   for (const v of variables) {
-    const varTypeObj = ce.symbol(v).type;
+    const varTypeObj = unknownType(ce, v);
     const vt = varTypeObj.type;
     if (typeof vt !== 'string' || vt === 'number' || vt === 'unknown') continue;
     const val = solution[v]?.evaluate();

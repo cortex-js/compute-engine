@@ -134,6 +134,12 @@
 
 ### Resolved Issues
 
+- **`Solve` of a system keeps every solution when an unknown has a value**
+  (CE-2760). After `ce.assign('x', 5)`,
+  `Solve([3x^2 - 2x - 4 = y, y = 1], [x, y])` gave `[(-1, 1)]`, and now
+  gives `[(5/3, 1), (-1, 1)]`, as with no value. The type that the
+  assignment gave `x` (`integer`) removed the solutions that are not
+  integers. A declared type still removes them.
 - **A type error about two types of one name from two modules tells them
   apart** (CE-2700). In Epsil, when `./a.epsil` and `./b.epsil` each export
   a type `Point`, and a value of the first is given to a parameter of the

@@ -320,6 +320,62 @@ describe('SOLVE A POLYNOMIAL SYSTEM BY A GRÖBNER BASIS', () => {
     ]);
   });
 
+  // CE-2760. The type that an assignment infers (`x := 5` gives `integer`)
+  // is not a type of the unknown: it dropped the root `5/3`.
+  test('the type inferred from an assigned value does not filter the solutions', () => {
+    const engine = new ComputeEngine();
+    engine.assign('x', 5);
+    const solve = (eqs: any[]) =>
+      engine
+        .box(['Solve', ['List', ...eqs], ['List', 'x', 'y']])
+        .evaluate()
+        .toString();
+    // The substitution strategy.
+    expect(
+      solve([
+        [
+          'Equal',
+          [
+            'Subtract',
+            [
+              'Subtract',
+              ['Multiply', 3, ['Power', 'x', 2]],
+              ['Multiply', 2, 'x'],
+            ],
+            4,
+          ],
+          'y',
+        ],
+        ['Equal', 'y', 1],
+      ])
+    ).toBe('[(5/3, 1),(-1, 1)]');
+    // The linear strategy.
+    expect(
+      solve([
+        ['Equal', ['Add', 'x', 'y'], 3],
+        ['Equal', ['Subtract', 'x', 'y'], 0],
+      ])
+    ).toBe('[(3/2, 3/2)]');
+    // A declared type still filters: no integer solution, and the solver
+    // does not state that there is none.
+    const declared = new ComputeEngine();
+    declared.declare('x', 'integer');
+    expect(
+      declared
+        .box([
+          'Solve',
+          [
+            'List',
+            ['Equal', ['Add', 'x', 'y'], 3],
+            ['Equal', ['Subtract', 'x', 'y'], 0],
+          ],
+          ['List', 'x', 'y'],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('Solve([x + y == 3,x - y == 0], x, y)');
+  });
+
   test('explain', () => {
     const steps = system('x+y+z=6\\\\xy+yz+zx=11\\\\xyz=6')
       .explain('solve', { variable: ['x', 'y', 'z'] })
