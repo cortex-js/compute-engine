@@ -119,15 +119,29 @@ describe('row 426: an applied literal is typed as its body over the argument', (
     expect(typeOf(ce, ['Join', 'M', 'N'])).toBe('list<real>');
   });
 
-  test('a scalar result is not refined, as on the named route', () => {
-    // `a ↦ Sum(a)` has the result type `number`. A call of a named user
-    // function with a scalar result keeps it (`callResultType` refines only
-    // collection results), and the applied literal does the same.
+  test('a scalar result is refined as on the named route (CE-2383)', () => {
+    // `a ↦ Sum(a)` has the result type `number`. The parameter has no
+    // annotation, so it receives the list whole, and a call of a named user
+    // function is typed from the body (`callResultType`). The applied
+    // literal is typed the same way.
     ce.declare('sumOf', 'function');
     ce.assign('sumOf', ce.box(F(['Sum', 'a'], 'a')));
     expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), 'M'])).toBe(
       typeOf(ce, ['sumOf', 'M'])
     );
+    expect(typeOf(ce, ['sumOf', 'M'])).toBe('real');
+    // The sum of a list of points is a point.
+    const points: Json = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), points])).toBe(
+      'tuple<integer, integer>'
+    );
+    expect(typeOf(ce, ['Apply', F(['Mean', 'a'], 'a'), 'M'])).toBe(
+      typeOf(ce, ['Mean', 'M'])
+    );
+    // A result type that the literal writes is a contract, and stays.
+    expect(
+      typeOf(ce, ['Apply', F(['Typed', ['Sum', 'a'], "'number'"], 'a'), points])
+    ).toBe('number');
   });
 
   test('typing the application does not change the literal', () => {
@@ -977,12 +991,7 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
     ce.declare('f', 'function');
     ce.assign(
       'f',
-      ce.box(
-        F(
-          ['Block', stmt, ['Assign', 'x', 100], ...after],
-          'x'
-        )
-      )
+      ce.box(F(['Block', stmt, ['Assign', 'x', 100], ...after], 'x'))
     );
     return ce.box(['f', 3]).evaluate().toString();
   };
@@ -1090,7 +1099,12 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
       .box([
         'Block',
         ['Declare', 'b', "'unknown'", 3],
-        ['Declare', 'r', "'unknown'", ['Hold', ['Assign', 'b', ['Add', 'b', 1]]]],
+        [
+          'Declare',
+          'r',
+          "'unknown'",
+          ['Hold', ['Assign', 'b', ['Add', 'b', 1]]],
+        ],
         ['Assign', 'b', 100],
         'r',
       ])

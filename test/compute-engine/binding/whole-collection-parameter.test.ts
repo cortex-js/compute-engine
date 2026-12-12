@@ -386,6 +386,43 @@ describe('Lifted: Max, Min, GCD, LCM, Sum, Product, ListFrom', () => {
     );
   });
 
+  test('a call of Sum over its parameter is typed from the argument (CE-2383)', () => {
+    // The one-operand `Sum(xs)` binds no index, so the walk of the body
+    // types it from the argument, as it types `Mean(xs)`. The signature
+    // result `number` does not hold the sum of a list of points.
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', ['Sum', 'xs'], 'xs']));
+    expect(ce.box('h').type.toString()).toBe('(xs: collection) -> number');
+    const points = ce.box(['h', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]]);
+    expect(points.type.toString()).toBe('tuple<integer, integer>');
+    expect(points.evaluate().toString()).toBe('(4, 6)');
+    const numbers = ce.box(['h', ['List', 1.5, 2]]);
+    expect(numbers.type.toString()).toBe('real');
+    expect(numbers.evaluate().toString()).toBe('3.5');
+    // The list can be empty, and its sum is then `0`.
+    ce.declare('L', 'list<tuple<real, real>>');
+    expect(ce.box(['h', 'L']).type.toString()).toBe(
+      'integer | tuple<real, real>'
+    );
+    ce.assign('p', ce.box(['Function', ['Product', 'xs'], 'xs']));
+    expect(ce.box(['p', ['List', 2, 3]]).type.toString()).toBe('integer');
+    // `Sum` refuses a tuple, so a tuple argument is not typed by the `Sum`
+    // type handler: the call is `any`, for an `incompatible-type` error.
+    const tuple = ce.box(['h', ['Tuple', 1, 2]]);
+    expect(tuple.type.toString()).toBe('any');
+    expect(tuple.evaluate().operator).toBe('Error');
+    // So is a string.
+    expect(ce.box(['h', { str: 'abc' }]).type.toString()).toBe('any');
+    // A call of a function that passes its parameter to `h` is typed the
+    // same way. A `collection` may be a string, which `Sum` refuses, so the
+    // signature keeps its result `number`.
+    ce.assign('w', ce.box(['Function', ['h', 'ys'], 'ys']));
+    expect(ce.box('w').type.toString()).toBe('(ys: collection) -> number');
+    expect(
+      ce.box(['w', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]]).type.toString()
+    ).toBe('tuple<integer, integer>');
+  });
+
   test('ListFrom', () => {
     const ce = new ComputeEngine();
     expect(

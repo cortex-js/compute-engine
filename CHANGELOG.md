@@ -59,6 +59,13 @@
 
 ### Bug Fixes
 
+- **A function that sums its argument has the type of the sum** (CE-2383).
+  With `h := xs ↦ Sum(xs)`, the call `h([(1, 2), (3, 4)])` now has the type
+  `tuple<integer, integer>`, the type of its value `(4, 6)`. Previously its
+  type was `number`. `Product(xs)` is typed the same way. A function
+  literal applied to a list, as in `Apply(xs ↦ Sum(xs), L)`, now has the
+  same type as the call of the named function.
+
 - **`Map` over a composition calls the functions that the composition was
   made with** (CE-1277). After `ce.assign('f', y ↦ 2y)`,
   `Map(Composition(f, Negate), L)` evaluated in a scope that declares another

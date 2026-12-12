@@ -509,6 +509,18 @@ function hasInferredSymbolType(arg: OperandDescriptor): boolean {
   return structure?.kind === 'symbol' && structure.inferred === true;
 }
 
+/** Whether the operand `x` of the walk of a body has a type, and that type,
+ * its absent arm removed, is a collection type (a list, a set, a range): not
+ * a string, a tuple, a scalar, or a union with such an arm. `Sum` refuses a
+ * string and a tuple, and its type handler does not see it. */
+function isCollectionOperand(x: OperandDescriptor | undefined): boolean {
+  if (x === undefined) return false;
+  const t = presentPart(x.type);
+  return (
+    t !== 'never' && provablyDisjoint(t, 'string') && isSubtype(t, 'collection')
+  );
+}
+
 /** Whether the type `t` holds `error` below its top level: a component of
  * a tuple, an element of a list, an arm of a union. */
 function hasErrorPart(t: Type, depth = 0): boolean {
@@ -1999,6 +2011,7 @@ export function appliedLiteralResultType(
   const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
   let outside = false;
   let wideCollection = false;
+  let wholeCollection = false;
   let keep = false;
   for (let i = 0; i < args.length; i++) {
     const slot = slots[i]?.type;
@@ -2035,6 +2048,29 @@ export function appliedLiteralResultType(
         continue;
       }
     }
+    // A collection at a parameter that the literal does not annotate is
+    // bound whole, and a call of a named function types it from the body
+    // (`argumentAtWideParameter` reads such a parameter as `unknown`). The
+    // result of the signature was inferred before the argument was known:
+    // `a ↦ Sum(a)` is typed `-> number`, and applied to `[(1, 2), (3, 4)]`
+    // its value is `(4, 6)`. A result type that the literal writes is a
+    // contract, and stays the result.
+    if (
+      isSubtype(t, slot) &&
+      !isScalarParameter(slot) &&
+      wideArgumentKind(args[i]) === 'collection'
+    ) {
+      const param = literal.ops[i + 1];
+      if (
+        param !== undefined &&
+        !isRestParameter(param) &&
+        !isDestructuringParameter(param) &&
+        functionLiteralParameterType(param) === undefined &&
+        functionLiteralReturnType(literal) === undefined
+      )
+        wholeCollection = true;
+      continue;
+    }
     if (isSubtype(t, slot)) continue;
     if (
       t === 'unknown' ||
@@ -2066,7 +2102,8 @@ export function appliedLiteralResultType(
     if (!outside) derives = false;
     else scalar = declared;
   } else if (outside) derives = false;
-  if (!derives && !dataArgument && !wideCollection) return undefined;
+  if (!derives && !dataArgument && !wideCollection && !wholeCollection)
+    return undefined;
   // An applied literal in the body of another is typed by this function
   // again, and the walk of its body is not memoized across the different
   // argument types it meets. Beyond a depth of 8 the result type of the
@@ -2085,6 +2122,25 @@ export function appliedLiteralResultType(
         derive
       );
       return t === undefined || t === 'unknown' ? 'any' : t;
+    }
+    // As for a named function (`callResultTypeOfBinding`): when the walk of
+    // the body gives no type, the rules below decide, and a body typed with
+    // an `error` part, or `error` over an argument whose type was only
+    // inferred, gives `any`.
+    if (wholeCollection) {
+      const t = literalBodyResultType(
+        literal.engine,
+        literal,
+        args,
+        'any',
+        derive
+      );
+      if (t !== undefined && t !== 'unknown')
+        return hasErrorPart(t) ||
+          (t === 'error' && args.some(hasInferredSymbolType))
+          ? 'any'
+          : t;
+      if (!derives && !dataArgument) return undefined;
     }
     if (derives) {
       let t = literalBodyResultType(
@@ -2702,8 +2758,23 @@ function literalBodyResultTypeInContext(
         return readsAnyName(expr, env) || callsRunningLiteral(expr, running)
           ? undefined
           : describe(expr);
+      // A scoped operator binds names that the walk does not type, and the
+      // walk stops there. `Sum` and `Product` with one operand (`Sum(xs)`,
+      // the sum of the elements of a collection) bind no name: they are
+      // typed as any other call, from the type of their operand. Without
+      // this, `h := xs ↦ Sum(xs)` kept the result of its signature,
+      // `number`, for `h([(1, 2), (3, 4)])`, whose value is `(4, 6)`. Only
+      // an operand that is a collection is typed so: `Sum` refuses a tuple
+      // (`Sum((1, 2))` is an `incompatible-type` error), which its type
+      // handler does not see, and an operand that may be a tuple or a scalar
+      // keeps the rules of the caller.
       if (
-        expr.operatorDefinition?.scoped ||
+        (expr.operatorDefinition?.scoped &&
+          !(
+            (expr.operator === 'Sum' || expr.operator === 'Product') &&
+            expr.nops === 1 &&
+            isCollectionOperand(walk(expr.op1))
+          )) ||
         [
           'Assign',
           'AddTo',
