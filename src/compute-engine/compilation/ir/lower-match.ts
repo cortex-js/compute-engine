@@ -415,9 +415,17 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       // kind of its value, which the code runs.
       if (cx.type(p).lane === 'sum')
         return sumTest(e, subject.symbol, p, s, settled);
-      const held = cx.heldParams.has(p)
-        ? engineTypeOf(e, cx.type(p), cx.tuples.get(p))
+      // A parameter of a stated union type of a function literal that
+      // `Apply` applies (CE-2876): the static type of its argument, which
+      // proves the union.
+      const applied = subject.valueDefinition
+        ? cx.appliedParams.get(subject.valueDefinition)
         : undefined;
+      const held =
+        applied ??
+        (cx.heldParams.has(p)
+          ? engineTypeOf(e, cx.type(p), cx.tuples.get(p))
+          : undefined);
       const known = held === undefined ? undefined : decide(held);
       if (known !== undefined) {
         cx.typeTests.set(e, known);

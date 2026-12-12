@@ -73,18 +73,19 @@ describe('Apply of a literal to a list of points (CE-1909)', () => {
           expect(result.run!(other as never)).toEqual(interpreted(json, other));
         });
 
-  test('a union with a scalar member still declines', () => {
+  // A declared union of shapes is settled on JavaScript by the static type
+  // of the argument, which proves it (CE-2876).
+  test('a union with a scalar member, given a list', () => {
     const json = [
       'Apply',
       ['Function', ['Length', 'v'], ['Typed', 'v', "'real | list'"]],
       'p',
     ];
-    expect(() => compile(ce.box(json as never), { fallback: false })).toThrow(
-      /a parameter of `Apply` whose type is not a scalar/
-    );
+    const result = compile(ce.box(json as never), { fallback: false });
+    expect(result.run!(INPUTS as never)).toEqual(interpreted(json));
   });
 
-  test('a declared union of shapes still declines', () => {
+  test('a declared union of shapes, given a point', () => {
     const json = [
       'Apply',
       [
@@ -94,8 +95,7 @@ describe('Apply of a literal to a list of points (CE-1909)', () => {
       ],
       ['Tuple', 1, 2],
     ];
-    expect(() => compile(ce.box(json as never), { fallback: false })).toThrow(
-      /a parameter of `Apply` whose type is not a scalar/
-    );
+    const result = compile(ce.box(json as never), { fallback: false });
+    expect(result.run!(INPUTS as never)).toEqual(interpreted(json));
   });
 });

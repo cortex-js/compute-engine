@@ -4661,7 +4661,15 @@ tuple, the discharges of `absent()`.
   `List` literal of the copy is held as written (`Listed`), so the host receives
   the interpreter's `List` for a list that the body makes. A union of scalar
   types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
-  proves the payload of a declared record type that its body copies it to.
+  proves the payload of a declared record type that its body copies it to. A
+  function literal that `Apply` applies, with a parameter of a stated union type
+  that no IR type settles (`real | list<real>`; CE-2876), is boxed again in the
+  same way on JavaScript (`retypeApplied()`), in the scope that holds the
+  literal, after the static type of the argument proves the union; its body is
+  lowered in place, with the parameter bound to its argument as one of no stated
+  type, and `Lowering.appliedParams` maps the definition of the parameter of the
+  copy to that static type, which decides `MatchesType` of it as a held IR type
+  does (below), so the arm not taken is not lowered.
   `MatchesType` of such a parameter whose static type does not decide (`any`,
   `unknown`, a union) is decided by its IR type (`engineTypeOf()` of
   `lower-match.ts`): a scalar of the lane `string`, `color`, `boolean`,

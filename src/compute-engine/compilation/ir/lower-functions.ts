@@ -369,7 +369,7 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
  *  type that the engine inferred from the body); then every such union is
  *  one (`real | dictionary`, `real | tuple<real, real>`; CE-2544), and the
  *  static type of each argument must prove it (`held()`). */
-function isUnionParam(t: Type, stated = false): boolean {
+export function isUnionParam(t: Type, stated = false): boolean {
   const u = present(t);
   if (typeof u !== 'object' || u.kind !== 'union' || inputType(u)) return false;
   if (stated) return true;
@@ -1689,16 +1689,49 @@ export function functionLowering(
         p.type?.proven !== undefined &&
         isSubtype(p.type.proven, 'list<number>')
     );
-    const mask = lists.join(',');
+    return retype(
+      e,
+      key,
+      literal,
+      at.map((x) => (x ? 'any' : undefined)),
+      lists
+    );
+  };
+
+  /** The function literal `literal`, boxed again with each parameter `i`
+   *  where `at[i]` is a type declared of that type (`any` for `asAny()`).
+   *  `lists[i]`: the parameter holds a flat list of numbers, which a host
+   *  handler reads (`cx.handlerLists`). `key`: the binding of the function
+   *  that `e` calls, whose scope holds it; with none, the literal is written
+   *  at `e` (`Apply`), and it is boxed in the scope that holds the literal.
+   *  `undefined` when the copy is not the same program. */
+  const retype = (
+    e: Fn,
+    key: object | undefined,
+    literal: Fn,
+    at: readonly (string | undefined)[],
+    lists: readonly boolean[]
+  ): Fn | undefined => {
+    // A copy for a call of a named function and one for `Apply` are boxed
+    // in different scopes.
+    const mask = JSON.stringify([key === undefined, at, lists]);
     let copies = retyped.get(literal);
     if (!copies) retyped.set(literal, (copies = new Map()));
     const known = copies.get(mask);
     if (known !== undefined) return known ?? undefined;
     const ce = e.engine as unknown as IComputeEngine;
-    // The scope that holds the function, from the scope of the walk.
-    const from = cx.scopes.at(-1) ?? ce.context?.lexicalScope;
+    // The scope that holds the function, from the scope of the walk; of a
+    // literal written at `e`, the scope where it was boxed.
+    const from =
+      (key === undefined ? literal.localScope?.parent : undefined) ??
+      cx.scopes.at(-1) ??
+      ce.context?.lexicalScope;
     let scope = from;
-    for (let s: Scope | undefined = from; s; s = s.parent ?? undefined) {
+    for (
+      let s: Scope | undefined = key === undefined ? undefined : from;
+      s;
+      s = s.parent ?? undefined
+    ) {
       const binding = s.bindings.get(e.operator);
       if (binding === undefined) continue;
       if (
@@ -1803,17 +1836,20 @@ export function functionLowering(
       const json = literal.json as unknown;
       if (!Array.isArray(json)) return undefined;
       const parts: unknown[] = json;
-      const any = (p: unknown): unknown =>
+      const typed = (p: unknown, t: string): unknown =>
         Array.isArray(p) && p[0] === 'Optional'
-          ? ['Optional', any(p[1]), ...p.slice(2)]
+          ? ['Optional', typed(p[1], t), ...p.slice(2)]
           : Array.isArray(p) && p[0] === 'Typed'
-            ? ['Typed', p[1], "'any'"]
+            ? ['Typed', p[1], `'${t}'`]
             : p;
       const again = ce.expr(
         [
           parts[0],
           parts[1],
-          ...parts.slice(2).map((p, i) => (at[i] ? any(p) : p)),
+          ...parts.slice(2).map((p, i) => {
+            const t = at[i];
+            return t === undefined ? p : typed(p, t);
+          }),
         ] as Parameters<IComputeEngine['expr']>[0],
         { scope }
       );
@@ -1822,7 +1858,9 @@ export function functionLowering(
         again.nops === literal.nops &&
         again.ops.slice(1).every((p, i) => {
           const q = literal.ops[i + 1];
-          return at[i] ? parameterName(p) === parameterName(q) : same(q, p);
+          return at[i] !== undefined
+            ? parameterName(p) === parameterName(q)
+            : same(q, p);
         }) &&
         same(literal.ops[0], again.ops[0])
       ) {
@@ -2736,7 +2774,9 @@ export function functionLowering(
           return;
       }
       const beside =
-        kind === 'points' ? 'a list of points' : 'a list that the call maps over';
+        kind === 'points'
+          ? 'a list of points'
+          : 'a list that the call maps over';
       decline(
         op,
         `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` beside ${beside} (the interpreter zips it with the ${kind} when it is a list)`,
@@ -3592,6 +3632,33 @@ export function functionLowering(
   return {
     call,
     capture,
+    /** The function literal `literal` that `Apply` applies at `e`, boxed
+     *  again in the scope that holds it with each parameter `i` where
+     *  `args[i]` is a type declared `any` (CE-2876), as `asAny()` boxes
+     *  the literal of a named function. `args[i]` is the static type of
+     *  the argument, which proves the stated union: `x is T` of the
+     *  parameter is decided by it (`Lowering.appliedParams`). `undefined`
+     *  when the copy is not the same program. */
+    retypeApplied: (
+      e: Fn,
+      literal: Fn,
+      args: readonly (Type | undefined)[]
+    ): Fn | undefined => {
+      const copy = retype(
+        e,
+        undefined,
+        literal,
+        args.map((t) => (t === undefined ? undefined : 'any')),
+        args.map((t) => t !== undefined && isSubtype(t, 'list<number>'))
+      );
+      args.forEach((t, i) => {
+        const p = copy?.ops[i + 1];
+        const a = isFunction(p, 'Optional') ? p.ops[0] : p;
+        const d = isFunction(a, 'Typed') ? a.ops[0].valueDefinition : undefined;
+        if (t !== undefined && d !== undefined) cx.appliedParams.set(d, t);
+      });
+      return copy;
+    },
     /** Whether `e`, which has no user binding of its own, is a recursive
      *  call of a function being lowered: its head is bound to the
      *  definition of that function, or it is a free call head

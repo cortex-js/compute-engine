@@ -1583,13 +1583,19 @@ settled shape, as in R3), or a union of such types and tuples
 (`collection<any> | tuple`, the type that the document preparation infers for
 a parameter read as a point), is read as no stated type, and the argument, of
 a shape settled in the same program, gives the shape of the parameter
-(CE-1909). Another union declines: one with a scalar member (`real | list`),
-and one with a collection of a settled element type, as the document
-preparation can write for a parameter that `Mean` reads:
-`Apply((v: collection<number> | collection<tuple> | value) ↦ Mean(v), p)`
-declines with `p`
-declared `list<real>`. The engine infers that type for an untyped `v` too,
-and the untyped literal compiles: only a declaration is read as a union.
+(CE-1909). Another union (`real | list<real>`, `real | tuple<real, real>`,
+or `collection<number> | collection<tuple> | value`, as the document
+preparation can write for a parameter that `Mean` reads) is settled on
+JavaScript by the argument, as at a parameter of a named function (below;
+CE-2876): the static type of the argument must prove the union, a list
+binds whole, and `v is T` in the body is decided by the static type of the
+argument. With `a: real`, `Apply((i: real | list<real>) ↦ i + 1, a)` gives
+`5` at `a = 4`, and with `L: list<real>`,
+`Apply((v: real | list<real>) ↦ If(v is real, v, Sum(v)), L)` gives `9` at
+`L = [2, 3, 4]`. An argument whose static type does not prove the union
+declines: with `x: real`, `Apply((v: real | string) ↦ v + 1, Sqrt(x - 5))`
+declines, as the argument has the static type `complex`. The other targets
+decline such a parameter.
 
 A parameter of a user function whose stated type is a union
 (`radius: real | dictionary`, `k: real | tuple<real, real>`,

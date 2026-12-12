@@ -30,6 +30,14 @@
   A function returning `any`, `unknown` or `value` can return a list when
   its body establishes the shape at compile time.
 
+- **Compile a function literal applied in place whose parameter has a
+  union type, on JavaScript.** With `a: real`,
+  `Apply(Function(Add(i, 1), Typed(i, "real | list<real>")), a)` used to
+  fall back to the interpreter and now compiles, as the same function
+  bound to a name does. The type of the argument chooses the arm: a list
+  binds whole, and `v is real` in the body is decided at compile time. An
+  argument whose type does not prove the union still falls back.
+
 - **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or
   `1 rpm` in Epsil. Conversion targets accept aliases too, as in
   `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm

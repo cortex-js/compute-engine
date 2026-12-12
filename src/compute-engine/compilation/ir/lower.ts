@@ -241,6 +241,7 @@ import {
   inputType,
   type EffectAssumption,
   isFreeMatrix,
+  isUnionParam,
   rowsElementLane,
   tupleAxis,
   tupleOrInputType,
@@ -4365,28 +4366,75 @@ function lowerOnce(
             e,
             '`Apply` of a value that is not a function literal of one parameter per argument'
           );
+        let applied: Fn = f;
         // The IR type of each typed parameter, from the literal's signature:
         // a scalar, or a list or a tuple of numbers, or on JavaScript a list
         // of lists of two lengths not stated (`rowsInput()`). A union
-        // (`real | list<real>`) and another type decline. A type that
+        // (`real | list<real>`) is settled by its argument (below); another
+        // type declines. A type that
         // settles no shape (`settlesNoShape()`: `collection<any> | tuple`,
         // the type that the document preparation writes for a parameter
         // read as a point) is no declaration of a shape: the parameter is
         // one of no stated type,
         // as the parameter of a user function (`define()`), and its
         // argument gives the shape (CE-1909).
-        const sig = f.type.type;
-        const declared = f.ops.slice(1).map((p, i) => {
+        //
+        // A union of shapes that the program states (`real | list<real>`)
+        // is settled on JavaScript by the argument, as at a parameter of a
+        // named function (CE-2544, CE-2876): the static type of the
+        // argument must prove the union, as the interpreter checks the
+        // argument. The literal is boxed again with the parameter declared
+        // `any` (`retypeApplied()`), so that no node of the body has the
+        // static type of the union: the parameter is one of no stated type,
+        // a list argument binds whole, and `v is real` in the body is
+        // decided by the static type of the argument, so the arm not taken
+        // is not lowered. Where the copy is not the same program, the
+        // literal is lowered as written, with the parameter read as one of
+        // no stated type.
+        const statedType = (lit: Fn, i: number): Type | undefined => {
+          const s = lit.type.type;
+          return isFunction(lit.ops[i + 1], 'Typed') &&
+            typeof s === 'object' &&
+            s.kind === 'signature'
+            ? s.args?.[i]?.type
+            : undefined;
+        };
+        const settledUnion = (t: Type | undefined): t is Type =>
+          t !== undefined &&
+          options.javascript === true &&
+          !bigint &&
+          !interval &&
+          !settlesNoShape(t) &&
+          (tupleOrInputType(t, cx.wide) ?? rowsInput(t)) === undefined &&
+          isUnionParam(t, true);
+        const unions = names.map((_, i) => {
+          const t = statedType(applied, i);
+          if (!settledUnion(t)) return undefined;
+          // A parameter of such a literal, declared `any`, holds a value of
+          // the static type of its own argument.
+          const own = args[i].valueDefinition;
+          const s = (own && cx.appliedParams.get(own)) ?? args[i].type.type;
+          if (isUntyped(s) || !isSubtype(s, t))
+            decline(
+              args[i],
+              `an argument of \`Apply\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(t)}\`, which does not prove an arm of the union`
+            );
+          return s;
+        });
+        if (unions.some((t) => t !== undefined))
+          applied = fns.retypeApplied(e, applied, unions) ?? applied;
+        const sig = applied.type.type;
+        const declared = applied.ops.slice(1).map((p, i) => {
           if (!isFunction(p, 'Typed')) return undefined;
-          const t =
-            typeof sig === 'object' && sig.kind === 'signature'
-              ? sig.args?.[i]?.type
-              : undefined;
+          const t = statedType(applied, i);
           if (t !== undefined && settlesNoShape(t)) return undefined;
           const ir =
             t === undefined
               ? undefined
               : (tupleOrInputType(t, cx.wide) ?? rowsInput(t));
+          // A proven union (above), of a literal that could not be boxed
+          // again.
+          if (unions[i] !== undefined && settledUnion(t)) return undefined;
           if (t === undefined || ir === undefined)
             decline(
               p,
@@ -4411,7 +4459,7 @@ function lowerOnce(
         // literal with a parameter declared `broadcastable<T>`, which the
         // interpreter maps (`applyLiteralMaps()`), declines above: its
         // `Typed` declaration is not a scalar, a list or a tuple of numbers.
-        const pointwise = pointwiseUntypedParameters(f, sig);
+        const pointwise = pointwiseUntypedParameters(applied, sig);
         const mapsAt = (i: number): boolean => pointwise[i] === true;
         const maps = pointwise.some((x) => x);
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
@@ -4561,15 +4609,24 @@ function lowerOnce(
                   role: 'index',
                 })
               );
-              return value(f.ops[0])!;
+              return value(applied.ops[0])!;
             });
-          return lists.over(e, { length, at: (k) => k }, '', cell, false, f);
+          return lists.over(
+            e,
+            { length, at: (k) => k },
+            '',
+            cell,
+            false,
+            applied
+          );
         }
         return withFrame(false, (frame) => {
           names.forEach((n, i) =>
             frame.names.set(n, { v: values[i], role: 'index' })
           );
-          return wholeValue ? wholeRows(f.ops[0]) : value(f.ops[0], want);
+          return wholeValue
+            ? wholeRows(applied.ops[0])
+            : value(applied.ops[0], want);
         });
       }
       // An order of two strings or two characters (CE-1574): the order of
@@ -8916,7 +8973,9 @@ function lowerOnce(
             };
             ce.pushScope();
             try {
-              const a = isNumber(bounds[0]) ? bounds[0] : bind('lowerBound', lo);
+              const a = isNumber(bounds[0])
+                ? bounds[0]
+                : bind('lowerBound', lo);
               const z = bind('upperBound', upper);
               const domain = ce._fn('Limits', [variable, a, z]);
               return [scalar(ce._fn('Integrate', [f, domain]))];
@@ -10631,6 +10690,7 @@ function lowerOnce(
     root,
     heldParams: new Set<V>(),
     handlerLists: new WeakSet(),
+    appliedParams: new WeakMap(),
     realParams,
     staticType,
     revokeReal,

@@ -552,6 +552,13 @@ export type Lowering = {
   /** Proven numeric list parameters in a fresh copy of a function
    *  (`asAny()`), by definition, for a host's `compile` handler. */
   readonly handlerLists: WeakSet<object>;
+  /** The definition of each parameter of a stated union type of a function
+   *  literal that `Apply` applies, boxed again with the parameter declared
+   *  `any` (`retypeApplied()` of `lower-functions.ts`; CE-2876), and the
+   *  static type of its argument, which proves the union. `x is T` of such
+   *  a parameter is decided by that type, a test of `typeTests`, as it is
+   *  for a parameter of `heldParams`. */
+  readonly appliedParams: WeakMap<object, Type>;
   /** On JavaScript, the parameters of no stated type whose value is a real
    *  number for every input of its declared type (CE-2104): a positional
    *  input of the root function literal outside the complex mode, and a
