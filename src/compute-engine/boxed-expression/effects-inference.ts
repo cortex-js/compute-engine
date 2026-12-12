@@ -3927,11 +3927,17 @@ class Walker {
       // effect even when the helper's literal uses fewer than it declares.
       const stated = local.stated;
       if (stated !== undefined) {
-        if (!local.inherited?.size || stated === 'any' || !stated.includes('scope')) {
+        if (
+          !local.inherited?.size ||
+          stated === 'any' ||
+          !stated.includes('scope')
+        ) {
           this.noteContributorEffects(stated);
           return;
         }
-        this.noteContributorEffects(stated.filter((effect) => effect !== 'scope'));
+        this.noteContributorEffects(
+          stated.filter((effect) => effect !== 'scope')
+        );
         // Walk the helper to see whether any write escapes the caller.
       }
       walkLiteral(
