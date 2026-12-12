@@ -276,6 +276,18 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
       expect(at(v, 'c', c)).toBeCloseTo(g(5) - 2 * g(0) + g(c), 12);
   });
 
+  test('undecided kink, infinite bound: ∫_c^∞ |x| e^{−x} dx (CE-2664)', () => {
+    // The antiderivative has `Sign(x)` terms: their limit at ∞ is 1.
+    const v = ev('\\int_c^\\infty |x| e^{-x}\\,dx');
+    expect(v.has('Integrate')).toBe(false);
+    expect(v.has('Limit')).toBe(false);
+    // c ≥ 0: (c + 1) e^{−c}. c < 0: 2 − (c + 1) e^{−c}.
+    for (const c of [0, 0.5, 3])
+      expect(at(v, 'c', c)).toBeCloseTo((c + 1) * Math.exp(-c), 12);
+    for (const c of [-2, -0.5])
+      expect(at(v, 'c', c)).toBeCloseTo(2 - (c + 1) * Math.exp(-c), 12);
+  });
+
   test('two undecided kinks: ∫_{−2}^{b} (|x| + |x − 1|) cos x dx', () => {
     const v = ev('\\int_{-2}^b (|x| + |x-1|)\\cos x\\,dx');
     expect(v.has('Integrate')).toBe(false);

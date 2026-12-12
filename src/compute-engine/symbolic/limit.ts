@@ -1638,6 +1638,26 @@ function limitAtPosInf(
     return undefined;
   }
 
+  // `Sign(u)` is constant on each side of 0: it tends to `±1` when `u` tends
+  // to `±∞` or to a limit with a proved sign. A limit of 0 (or one with no
+  // proved sign) gives no value: `u` can approach 0 from either side or
+  // reach it.
+  if (op === 'Sign' && isLibraryOperator(e, 'Sign')) {
+    const l = limitAtPosInf(o1(e), x, ce, depth + 1);
+    if (!l) return undefined;
+    const s =
+      l.isInfinity === true
+        ? l.isPositive === true
+          ? 1
+          : l.isNegative === true
+            ? -1
+            : 0
+        : isDefiniteValue(l)
+          ? constantSign(l)
+          : 0;
+    return s === 0 ? undefined : ce.number(s);
+  }
+
   if (op === 'Add') {
     // After the leading-order rewrite the surviving terms are co-dominant
     // (e.g. 1/x + 1/x², both → 0); sum their individual limits.

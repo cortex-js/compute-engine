@@ -32,6 +32,12 @@
 
 ### Improvements
 
+- **The limit of `Sign` at infinity now evaluates.**
+  `\lim_{x\to\infty}\operatorname{sgn}(x)` is now `1`, and it is `-1` at
+  `-\infty`. So an integral with an infinite bound whose antiderivative
+  has a `Sign` term now has a value: `\int_c^\infty |x|e^{-x}\,dx` stayed
+  unevaluated, and now gives `(c + 1)e^{-c}` for `c ≥ 0` and
+  `2 - (c + 1)e^{-c}` for `c < 0`, in one expression (CE-2664).
 - **`Quantile` accepts a list of probabilities for one sample or distribution.**
   `Quantile([1, 2, 3], [0, 1/2, 1])` gives `[1, 2, 3]`.
 - **The fit signatures distinguish coefficients from a fitted expression.**

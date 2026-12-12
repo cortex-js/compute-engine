@@ -106,6 +106,35 @@ describe('one-sided limits at jump discontinuities', () => {
     expect(limitOf(['Sign', ['Power', 'x', 2]], 0)).toBe('1');
   });
 
+  test('Sign at ±∞ (CE-2664)', () => {
+    const lim = (latex: string) => ce.parse(latex).evaluate().toString();
+    expect(lim('\\lim_{x\\to\\infty}\\operatorname{sgn}(x)')).toBe('1');
+    expect(lim('\\lim_{x\\to-\\infty}\\operatorname{sgn}(x)')).toBe('-1');
+    expect(lim('\\lim_{x\\to\\infty}\\operatorname{sgn}(1-x)')).toBe('-1');
+    // A nonzero finite limit of the argument.
+    expect(lim('\\lim_{x\\to\\infty}\\operatorname{sgn}(2+1/x)')).toBe('1');
+    expect(
+      lim('\\lim_{x\\to\\infty}(\\operatorname{sgn}(x)+1)(1-e^{-x})')
+    ).toBe('2');
+    // The argument tends to 0, or has no limit, or its sign is not known:
+    // no value.
+    for (const latex of [
+      '\\lim_{x\\to\\infty}\\operatorname{sgn}(1/x)',
+      '\\lim_{x\\to\\infty}\\operatorname{sgn}(\\sin x)',
+      '\\lim_{x\\to\\infty}\\operatorname{sgn}(a x)',
+    ])
+      expect(ce.parse(latex).evaluate().operator).toBe('Limit');
+  });
+
+  test('a user function named Sign gets no Sign rule at ∞', () => {
+    const ce2 = new ComputeEngine();
+    ce2.declare('Sign', 'function');
+    const v = ce2
+      .box(['Limit', ['Function', ['Sign', 'x'], 'x'], 'PositiveInfinity'])
+      .evaluate();
+    expect(v.operator).toBe('Limit');
+  });
+
   test('continuous cases are untouched', () => {
     expect(ce.parse('\\lim_{x\\to 0}\\frac{\\sin x}{x}').evaluate().toString())
       .toBe('1');
