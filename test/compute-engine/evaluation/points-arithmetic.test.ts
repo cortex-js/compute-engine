@@ -1755,6 +1755,8 @@ describe('CE-2742: a free symbol that a point literal writes out is a number com
   test.each([
     [['Add', ['Tuple', 'u', 'v'], ['Tuple', 1, 2]], 'tuple<number, number>'],
     [['Multiply', 2, ['Tuple', 'u', 'v']], 'tuple<number, number>'],
+    [['Negate', ['Tuple', 'u', 'v']], 'tuple<number, number>'],
+    [['Multiply', -1, ['Tuple', 'u', 'v']], 'tuple<number, number>'],
     [['Multiply', 'k', ['Tuple', 'u', 'v']], 'tuple<number, number>'],
     [
       ['Add', ['Tuple', 'a', 'b'], ['Tuple', 'c', 'd']],

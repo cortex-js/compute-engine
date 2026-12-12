@@ -2941,8 +2941,11 @@ that draws or integrates.
 
 An integral calls the quadrature of the runtime (`_SYS.irIntegrate`) and its
 Monte-Carlo fallback. On JavaScript, a scalar integrand with a scalar lower
-bound and a flat numeric list of upper bounds uses one quadrature per upper
-bound in list order. Both bounds are read once. A JavaScript definite
+bound and a flat numeric list of upper bounds reads both bounds once. The
+compiler searches once for a scalar closed form and evaluates it in list
+order. The scalar guards apply to each element, including the fallback to
+quadrature where the formula gives `NaN`. Without a suitable closed form
+each upper bound gets its own quadrature. A JavaScript definite
 integral with real bounds also admits a short literal list or a supported
 call mapped over a short fixed-length numeric list. It reads the bounds
 once and integrates each

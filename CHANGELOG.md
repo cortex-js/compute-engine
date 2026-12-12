@@ -23,6 +23,18 @@
 
 ### Bug Fixes
 
+- **JavaScript integrals with a list of upper limits reuse a closed form**
+  when the scalar integral supports one (CE-2892). For example, a normal
+  CDF can evaluate the error function at each limit.
+
+- **A local initializer can read an outer variable inside a transformer**
+  (CE-2848). With an outer `t = 4`, initializing a local `t` with
+  `Expand(2t)` or `Simplify(2t)` gives `8`.
+
+- **Negating a point with undeclared coordinates restores its numeric
+  type** (CE-2872). Both `-(u, v)` and `-1 * (u, v)` have type
+  `tuple<number, number>`.
+
 - **Compilation after leaving a scope** (CE-2880). A function parameter
   can share a name with a caller input, such as the angle of a polar
   curve, without causing a spurious conflict between definitions.

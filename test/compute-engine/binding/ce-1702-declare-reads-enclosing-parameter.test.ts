@@ -87,3 +87,18 @@ describe('the value of a Declare reads the enclosing parameter', () => {
     expect(run(['Apply', literal, 2])).toContain('variable-redeclaration');
   });
 });
+
+describe('a held initializer reads the enclosing name (CE-2848)', () => {
+  test.each(['Expand', 'ExpandAll', 'Simplify'])('%s', async (op) => {
+    const engine = new ComputeEngine();
+    engine.assign('t', 4);
+    const block = engine.box([
+      'Block',
+      ['Declare', 't', "'integer'", [op, ['Multiply', 2, 't']]],
+      't',
+    ]);
+    expect(block.evaluate().json).toBe(8);
+    expect((await block.evaluateAsync()).json).toBe(8);
+    expect(engine.box('t').evaluate().json).toBe(4);
+  });
+});

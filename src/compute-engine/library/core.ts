@@ -920,11 +920,15 @@ function readsListParameter(ce: ComputeEngine, x: Expression): boolean {
 
 /** Whether the symbol `name` is in `expr` outside every `Function`
  * literal of `expr`. */
-function readsOutsideFunctionLiterals(expr: Expression, name: string): boolean {
-  if (sym(expr) === name) return true;
+function readsOutsideFunctionLiterals(
+  expr: Expression,
+  name: string,
+  heldOnly = false
+): boolean {
+  if (sym(expr) === name) return !heldOnly || !expr.isCanonical;
   if (!isFunction(expr) || expr.operator === 'Function') return false;
-  if (expr.operator === name) return true;
-  return expr.ops.some((op) => readsOutsideFunctionLiterals(op, name));
+  if (expr.operator === name && (!heldOnly || !expr.isCanonical)) return true;
+  return expr.ops.some((op) => readsOutsideFunctionLiterals(op, name, heldOnly));
 }
 
 /**
@@ -18020,12 +18024,20 @@ function* declareValueSteps(
   const currentScopeBindings = ce.context.lexicalScope.bindings;
   type Binding = NonNullable<ReturnType<typeof currentScopeBindings.get>>;
   const hiddenStatementBindings: [string, Binding][] = [];
-  const hideStaleStatementBinding = (symbolName: string): void => {
+  const hideInitializerBinding = (symbolName: string): void => {
     const existing = currentScopeBindings.get(symbolName);
+    if (existing === undefined) return;
+    // A transformer such as Expand boxes its held operand only now.
+    // Hide the hoisted local for that read even on the first run, as
+    // withOuterNames does for an operand boxed earlier (CE-2848).
+    const heldRead =
+      isValueDef(existing) &&
+      existing.value._blockLocal &&
+      valueSource !== undefined &&
+      readsOutsideFunctionLiterals(valueSource, symbolName, true);
     if (
-      existing === undefined ||
-      (existing as { _declaredByStatement?: boolean })._declaredByStatement !==
-        true
+      !heldRead &&
+      !(existing as { _declaredByStatement?: boolean })._declaredByStatement
     )
       return;
     currentScopeBindings.delete(symbolName);
@@ -18040,8 +18052,8 @@ function* declareValueSteps(
   if (!isFunction(valueSource, 'Function')) {
     if (isFunction(ops[0], 'Tuple'))
       for (const leaf of tuplePatternNames(ops[0]))
-        hideStaleStatementBinding(leaf);
-    else if (isSymbol(ops[0])) hideStaleStatementBinding(ops[0].symbol);
+        hideInitializerBinding(leaf);
+    else if (isSymbol(ops[0])) hideInitializerBinding(ops[0].symbol);
   }
   const hasValue = valueSource !== undefined;
   // `let c: character = "a"` — see `narrowDeclaredCharacter`. The

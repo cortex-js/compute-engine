@@ -8880,13 +8880,14 @@ function lowerOnce(
         'an integrand whose parameter is not the variable of the integral'
       );
     // Read both bounds once. Each upper limit supplies one scalar
-    // quadrature, whose body still sees the original bindings (CE-2868).
+    // integral, whose body still sees the original bindings (CE-2868).
     if (
       suppliedBounds === undefined &&
       options.javascript &&
       !interval &&
       !bigint &&
       e.operator === 'Integrate' &&
+      variable !== undefined &&
       rankOf(bounds[1]) === 1
     ) {
       const [lo] = integralBounds([bounds[0]]);
@@ -8899,7 +8900,38 @@ function lowerOnce(
         'build',
         [source.length],
         [k],
-        () => [integral(e, [lo, source.at(k)])],
+        () => {
+          const upper = source.at(k);
+          if (!options.closedIntegrals || !e.isPure)
+            return [integral(e, [lo, upper])];
+          // Give the scalar closed-form search a name for this element.
+          // Keep literal bounds (including infinity) visible to the solver.
+          // Both the formula and its NaN fallback read the same IR values.
+          return withFrame(false, (frame) => {
+            const bind = (prefix: string, v: V) => {
+              let n = prefix;
+              while (
+                n === name ||
+                facts(e).names.has(n) ||
+                lookup(n) ||
+                ce.lookupDefinition(n)
+              )
+                n += '_';
+              ce.declare(n, 'real');
+              frame.names.set(n, { v, role: 'index' });
+              return ce.symbol(n);
+            };
+            ce.pushScope();
+            try {
+              const a = isNumber(bounds[0]) ? bounds[0] : bind('lowerBound', lo);
+              const z = bind('upperBound', upper);
+              const domain = ce._fn('Limits', [variable, a, z]);
+              return [scalar(ce._fn('Integrate', [f, domain]))];
+            } finally {
+              ce.popScope();
+            }
+          });
+        },
         e
       )[0];
     }

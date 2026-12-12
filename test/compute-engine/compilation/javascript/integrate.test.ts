@@ -119,6 +119,54 @@ describe('a list of upper limits in JavaScript (CE-2868)', () => {
     expect(result.run({ G: [-4, 0, 2, 2] })).toEqual([8, 0, 2, 2]);
   });
 
+  test('a list integrand cannot supply a scalar per upper limit', () => {
+    const result = compile(
+      engine.box([
+        'Integrate',
+        ['List', 't', ['Multiply', 2, 't']],
+        ['Limits', 't', 0, 'G'],
+      ]),
+      options
+    );
+    expect(result.success).toBe(false);
+  });
+
+  test('the bounds keep their bindings when the formula needs a fallback', () => {
+    const ce = new ComputeEngine();
+    ce.declare('G', 'list<number>');
+    ce.declare('lowerBound', 'real');
+    ce.declare('upperBound', 'real');
+    const result = compile(
+      ce.box([
+        'Integrate',
+        ['Multiply', 'upperBound', ['Ln', 't']],
+        ['Limits', 't', 'lowerBound', 'G'],
+      ]),
+      options
+    );
+    assert(result.success && result.run);
+    const values = result.run({ G: [1, 2], lowerBound: 0, upperBound: 2 });
+    assert(Array.isArray(values));
+    expect(values[0]).toBeCloseTo(-2, 10);
+    expect(values[1]).toBeCloseTo(4 * Math.log(2) - 4, 10);
+  });
+
+  test('normal probabilities use the scalar closed form per element (CE-2892)', () => {
+    engine.declare('s', 'real');
+    const result = compile(
+      engine.parse(String.raw`\frac{1}{\sqrt{2\pi}s}\int_{-\infty}^G e^{-z^2/(2s^2)}\,dz`),
+      options
+    );
+    assert(result.success && result.run);
+    expect(result.code).toContain('.erf(');
+    expect(result.code).toMatch(/isNaN[\s\S]*irIntegrate/);
+    const values = result.run({ G: [0.5, 0, -0.5], s: 0.5 });
+    assert(Array.isArray(values));
+    expect(values[0]).toBeCloseTo(0.841344746068543, 10);
+    expect(values[1]).toBeCloseTo(0.5, 10);
+    expect(values[2]).toBeCloseTo(0.158655253931457, 10);
+  });
+
   test('normal probabilities from a common infinite lower limit', () => {
     const result = compile(
       engine.parse(String.raw`\frac{1}{\sqrt{2\pi}}\int_{-\infty}^G e^{-t^2/2}\,dt`),

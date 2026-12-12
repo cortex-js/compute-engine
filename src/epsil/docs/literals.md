@@ -184,8 +184,12 @@ unitConvert(36 km/h, "m/s")
 
 Keep the operators inside a unit together. `2 m^2` gives two square
 metres and `(2 m)^2` gives four. A name that follows the number
-directly is a multiplier, so `2m` still means `2 * m`. An unknown
-unit, as in `2 x`, gives an `unknown-unit` diagnostic.
+directly is a multiplier. An unknown unit, as in `2 x`, gives an
+`unknown-unit` diagnostic.
+
+The space selects the unit even when a local variable has the same
+name. After `let m = 3`, `2 m` still means two metres. Write `2 * m`
+or `2m` to multiply by the variable and get `6`.
 
 The magnitude is a single number. Write `1e3 m` or `quantity(10^3, "m")`
 for a thousand metres. In `1/2 m` the entire quantity `2 m` is the

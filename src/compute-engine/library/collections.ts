@@ -5406,12 +5406,18 @@ function tupleTypeOfD(
 ): Type {
   return internType({
     kind: 'tuple',
-    elements: ops.map((op) => ({
-      type:
-        engine !== undefined && resultMayBeNothing(op, engine)
-          ? withNothing(storedComponentTypeD(op))
-          : storedComponentTypeD(op),
-    })),
+    elements: ops.map((op) => {
+      // Distributing a point negation builds -u without inferring u.
+      // As in a list, arithmetic on free symbols is numeric (CE-2872).
+      const t = storedComponentTypeD(op);
+      const type =
+        engine && t === 'unknown' && isArithmeticOverFreeSymbolsD(op, engine)
+          ? 'number'
+          : t;
+      return {
+        type: engine && resultMayBeNothing(op, engine) ? withNothing(type) : type,
+      };
+    }),
   });
 }
 
