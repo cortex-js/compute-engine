@@ -782,6 +782,139 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(value).toBe('[1,7,"False","True","True"]');
   });
 
+  test('a message about two types of one name names the module of each', () => {
+    const files = {
+      '/a.epsil': 'export type Point = tuple<x: real>',
+      '/b.epsil': 'export type Point = tuple<y: real>',
+    };
+    const imports = [
+      'from "./a.epsil" import Point as A',
+      'from "./b.epsil" import Point as B',
+    ];
+    expect(
+      runProgram(
+        files,
+        [...imports, 'function f(q: B) { q.y }', 'f(A(7))'].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point (/b.epsil)`, got `Point (/a.epsil)`']);
+    // In a type that holds the record.
+    expect(
+      runProgram(
+        files,
+        [...imports, 'function g(q: list<B>) { 1 }', 'g([A(7)])'].join('\n')
+      ).diagnostics
+    ).toEqual([
+      'Expected `list<Point (/b.epsil)>`, got `list<Point (/a.epsil)^1>`',
+    ]);
+    // A record of the program, which is of no module, keeps its name.
+    expect(
+      runProgram(
+        files,
+        [
+          imports[0],
+          'type Point = tuple<y: real>',
+          'function h(q: Point) { q.y }',
+          'h(A(7))',
+        ].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point`, got `Point (/a.epsil)`']);
+    // A message about one record of the name is not changed.
+    expect(
+      runProgram(
+        files,
+        [...imports, 'function k(q: B) { q.y }', 'k(7)'].join('\n')
+      ).diagnostics
+    ).toEqual(['Expected `Point`, got `7`']);
+  });
+
+  test('a variable of one of two types of one name, at the run and in the static check', () => {
+    const files = {
+      '/a.epsil': 'export type Point = tuple<x: real>',
+      '/b.epsil': 'export type Point = tuple<y: real>',
+    };
+    // The static check that reads the expected type of the message does not
+    // fail on the text with the module.
+    const byName = [
+      'from "./a.epsil" import Point as A',
+      'from "./b.epsil" import Point',
+      'function m(q: Point) { q.y }',
+      'let p: A = A(7)',
+      'm(p)',
+    ].join('\n');
+    expect(runProgram(files, byName).diagnostics).toEqual([
+      'Expected `Point (/b.epsil)`, got `Point (/a.epsil)`',
+    ]);
+    // The static check of an editor names the modules too, on an engine
+    // that did not run the program.
+    ce = new ComputeEngine();
+    const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+    const { resolveImport } = checker.check(byName, { url: '/main.epsil' });
+    const statics = checkEpsil(ce, byName, {
+      url: '/main.epsil',
+      resolveImport,
+    }).diagnostics;
+    expect(statics.map((d) => [epsilDiagnosticMessage(d), d.args])).toEqual([
+      [
+        'Expected `Point (/b.epsil)`, got `Point (/a.epsil)`',
+        ['Point (/b.epsil)', 'Point (/a.epsil)'],
+      ],
+    ]);
+    // A function literal in a variable: the flow of the static check compares
+    // the expected type, not its text, which does not parse. The check threw
+    // "Failed to parse type `Point`". The error of `k(p)` is not reported,
+    // as two types of one name are not found disjoint (CE-2816).
+    const statics2 = (main: string) => {
+      ce = new ComputeEngine();
+      const c = createEpsilModuleChecker(ce, memoryHost(files).host);
+      return checkEpsil(ce, main, {
+        url: '/main.epsil',
+        resolveImport: c.check(main, { url: '/main.epsil' }).resolveImport,
+      }).diagnostics.map((d) => epsilDiagnosticMessage(d));
+    };
+    expect(() =>
+      statics2(
+        [
+          'from "./a.epsil" import Point as A',
+          'from "./b.epsil" import Point as B',
+          'let k = (q: B) => q.y',
+          'let p: A = A(7)',
+          'k(p)',
+        ].join('\n')
+      )
+    ).not.toThrow();
+    // An empty list fits both types: no error.
+    expect(
+      statics2(
+        [
+          'from "./a.epsil" import Point as A',
+          'from "./b.epsil" import Point',
+          'function empty() -> list<A> { [] }',
+          'let p: list<A> = empty()',
+          'let k = (q: list<Point>) => 1',
+          'k(p)',
+        ].join('\n')
+      )
+    ).toEqual([]);
+  });
+
+  test('a message about two generic types of one name writes the module after the arguments', () => {
+    const { diagnostics } = runProgram(
+      {
+        '/a.epsil': 'export type Box<T> = tuple<v: T>',
+        '/b.epsil': 'export type Box<T> = tuple<w: T>',
+      },
+      [
+        'from "./a.epsil" import Box as A',
+        'from "./b.epsil" import Box as B',
+        'function f(q: B<real>) { q.w }',
+        'f(A(7))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([
+      'Expected `Box<real> (/b.epsil)`, got `Box<integer> (/a.epsil)`',
+    ]);
+  });
+
   test('a sum type exports its variants only when they are listed', () => {
     const files = {
       '/fig.epsil': [

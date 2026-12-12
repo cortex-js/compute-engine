@@ -89,6 +89,26 @@ export function noteModuleScope(
   }
 }
 
+/** The module of each scope that declares the types and the protocols of a
+ * module in the static pass of an editor (`createEpsilModuleChecker()`):
+ * the scope that encloses the scope of the pass. It is not a scope of the
+ * module for {@link moduleOfName}: a free name in it is not written with a
+ * module. */
+const RECORD_SCOPE_MODULES = new WeakMap<object, string>();
+
+/** Record `scope` as a scope that declares types and protocols of the module
+ * `id`, for {@link moduleOfScope} only. */
+export function noteModuleRecordScope(id: string, scope: object): void {
+  RECORD_SCOPE_MODULES.set(scope, id);
+}
+
+/** The identity of the module whose scope is `scope`, or that declares its
+ * types in `scope` ({@link noteModuleRecordScope}): the module of a record
+ * whose scope is `scope`. `undefined` for a scope of no module. */
+export function moduleOfScope(scope: object): string | undefined {
+  return SCOPE_MODULES.get(scope) ?? RECORD_SCOPE_MODULES.get(scope);
+}
+
 /** The scope registered under `id` on the engine `ce`, if it lives. */
 export function registeredModuleScope<S extends object>(
   ce: object,

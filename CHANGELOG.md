@@ -134,6 +134,14 @@
 
 ### Resolved Issues
 
+- **A type error about two types of one name from two modules tells them
+  apart** (CE-2700). In Epsil, when `./a.epsil` and `./b.epsil` each export
+  a type `Point`, and a value of the first is given to a parameter of the
+  second, the message read "Expected `Point`, got `Point`". It now reads
+  "Expected `Point (/b.epsil)`, got `Point (/a.epsil)`", with the identity
+  of each module. The two types of the `incompatible-type` error, and the
+  `args` of its diagnostic, have the same text. A type of the program,
+  which is in no module, keeps its name.
 - **A function that assigns a variable and is called before the `let` of
   that variable gives the error `read-before-initialization`** (CE-2650).
   In Epsil, `let a = String(g(1)); let t = 0` with

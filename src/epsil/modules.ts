@@ -20,6 +20,7 @@ import {
 } from '../compute-engine/import-views.js';
 import { checkDeadline, frameExpired } from '../common/interruptible.js';
 import {
+  noteModuleRecordScope,
   noteModuleScope,
   registerModuleScope,
 } from '../compute-engine/module-registry.js';
@@ -736,7 +737,11 @@ function createSession(
       );
     // The pass runs in a scope whose parent is the system scope, as the
     // run of the module: it sees no name of the program that imports it.
-    ce.pushScope(ce.createScope({}, systemScope(ce)));
+    const passScope = ce.createScope({}, systemScope(ce));
+    // The types of the module are declared in this scope: a message that
+    // shows one writes it with the module (`distinctRecordTexts()`).
+    noteModuleRecordScope(id, passScope);
+    ce.pushScope(passScope);
     let scope: Scope | undefined;
     try {
       scope = checkedProgramScope(ce, record.source!, {

@@ -29,8 +29,29 @@ import {
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { programStatementWrites } from '../compute-engine/library/control-structures.js';
 import type { ErrorFrameRef } from './error-location.js';
+import { typeErrorExpectedType } from '../compute-engine/engine-validation-entrypoints.js';
 
 type FlowError = { error: Expression; frame: ErrorFrameRef };
+
+/** Whether `type` has no value of the type that the `incompatible-type`
+ * error `error` expected: the type that `ce.typeError()` recorded, or else
+ * the expected text of the error. A text that names the module of a type
+ * (`Point (/b.epsil)`, `distinctRecordTexts()`) does not parse back, and is
+ * not known to be disjoint: the error is then dropped, not reported for a
+ * value that can fit. */
+function disjointFromExpected(
+  type: Expression['type'],
+  error: Expression,
+  text: string
+): boolean {
+  const expected = typeErrorExpectedType(error);
+  if (expected !== undefined) return type.isDisjointFrom(expected);
+  try {
+    return type.isDisjointFrom(text);
+  } catch {
+    return false;
+  }
+}
 
 export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
   const facts = new Map<BoxedValueDefinition, Expression>();
@@ -236,7 +257,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
           isString(code.op1) &&
           code.op1.string === 'incompatible-type' &&
           isString(code.op2) &&
-          !original.type.isDisjointFrom(code.op2.string)
+          !disjointFromExpected(original.type, error, code.op2.string)
         )
           return;
         const operands = [...error.ops];

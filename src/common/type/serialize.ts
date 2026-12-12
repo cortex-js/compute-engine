@@ -60,6 +60,37 @@ let ELIDE_STATED_PURE = false;
 let WRITE_RECORD_KEYS = false;
 
 /**
+ * The text written after a nominal reference in a message, after its
+ * arguments (` (/a.epsil)` for `Tree<real> (/a.epsil)`): its name and its
+ * identity key (the name for the first record of a name, `Point#2` for a
+ * later one) give the text, or `undefined` for none.
+ */
+export type RecordText = (name: string, key: string) => string | undefined;
+
+/**
+ * While set, {@link typeToString} writes after each nominal reference the
+ * text that it gives, except where {@link WRITE_RECORD_KEYS} asks for the
+ * key. Set by {@link withRecordText}.
+ */
+let RECORD_TEXT: RecordText | undefined;
+
+/**
+ * The value of `f`, with each nominal reference that {@link typeToString}
+ * writes for a message written by `recordText`: a message that shows two
+ * types of one name writes each one with its module (`Point (/a.epsil)`).
+ * A key ({@link typeToIdentityKey}) is not changed.
+ */
+export function withRecordText<T>(recordText: RecordText, f: () => T): T {
+  const previous = RECORD_TEXT;
+  RECORD_TEXT = recordText;
+  try {
+    return f();
+  } finally {
+    RECORD_TEXT = previous;
+  }
+}
+
+/**
  * The structural de-duplication key of a type: its serialization, with every
  * stated-pure arrow (`effects: []`) written as a bare arrow.
  *
@@ -140,6 +171,8 @@ export function typeToString(type: Type, precedence = 0): string {
           type.args === undefined
             ? name
             : `${name}<${type.args.map((t) => typeToString(t)).join(', ')}>`;
+        if (!WRITE_RECORD_KEYS && RECORD_TEXT !== undefined)
+          result += RECORD_TEXT(type.name, type.key ?? type.name) ?? '';
       }
       break;
 

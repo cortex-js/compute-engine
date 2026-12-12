@@ -3,14 +3,26 @@ import {
   inBroadcastCell,
   withoutBroadcastCellWidening,
 } from './boxed-expression/broadcast-cell-widening.js';
-import { typeToString } from '../common/type/serialize.js';
+import {
+  type RecordText,
+  typeToString,
+  withRecordText,
+} from '../common/type/serialize.js';
 import { reduceType } from '../common/type/reduce.js';
 import { BoxedType } from '../common/type/boxed-type.js';
+import { moduleOfScope } from './module-registry.js';
+import {
+  recordOfKey,
+  recordScope,
+  type ScopedRecord,
+} from './scoped-registry.js';
 
 import { asLatexString, isLatexString } from './latex-syntax/utils.js';
 import type { Expression, Metadata, ExpressionInput } from './global-types.js';
 
 type ValidationHost = {
+  /** The type records of the engine, by name. */
+  readonly _typeRegistry?: Readonly<Record<string, ScopedRecord>>;
   string(s: string, metadata?: Metadata): Expression;
   function(
     name: string,
@@ -99,6 +111,40 @@ function displayedExpectedType(expected: Type): string {
   return typeToString(expected);
 }
 
+/**
+ * The texts that `texts` writes, with each type of a name that names two
+ * records in them written with its module: an argument of the type `Point`
+ * of `/a.epsil` given for the type `Point` of `/b.epsil` reads "Expected
+ * `Point (/b.epsil)`, got `Point (/a.epsil)`", not "Expected `Point`, got
+ * `Point`". A record of no module keeps its name.
+ *
+ * Such a text is for the reader: it does not parse back as a type.
+ */
+export function distinctRecordTexts(
+  engine: ValidationHost,
+  texts: () => [string, string]
+): [string, string] {
+  // The identity keys of each name that the texts write.
+  const keys = new Map<string, Set<string>>();
+  const plain = withRecordText((name, key) => {
+    const ofName = keys.get(name);
+    if (ofName === undefined) keys.set(name, new Set([key]));
+    else ofName.add(key);
+    return undefined;
+  }, texts);
+  const registry = engine._typeRegistry;
+  if (registry === undefined || ![...keys.values()].some((k) => k.size > 1))
+    return plain;
+  const recordText: RecordText = (name, key) => {
+    if ((keys.get(name)?.size ?? 0) < 2) return undefined;
+    const record = recordOfKey(registry, key);
+    const scope = record === undefined ? undefined : recordScope(record);
+    const module = scope === undefined ? undefined : moduleOfScope(scope);
+    return module === undefined ? undefined : ` (${module})`;
+  };
+  return withRecordText(recordText, texts);
+}
+
 export function createTypeErrorExpression(
   engine: ValidationHost,
   expected: Type,
@@ -146,19 +192,37 @@ export function createTypeErrorExpression(
     // on one prints "[object Object]". A `BoxedType` has no `kind`
     // property, so its presence tells the two apart without an
     // `instanceof` (which fails across plugin-bundle boundaries).
-    const actualText =
-      typeof actual === 'object' && 'kind' in actual
-        ? typeToString(actual as Type)
-        : actual.toString();
-    return createErrorExpression(
+    const shown = actual;
+    const texts = (): [string, string] => [
+      displayedExpectedType(expected),
+      typeof shown === 'object' && 'kind' in shown
+        ? typeToString(shown as Type)
+        : shown.toString(),
+    ];
+    const error = createErrorExpression(
       engine,
-      ['incompatible-type', displayedExpectedType(expected), actualText],
+      ['incompatible-type', ...distinctRecordTexts(engine, texts)],
       where
     );
+    EXPECTED_TYPES.set(error, expected);
+    return error;
   }
-  return createErrorExpression(
+  const error = createErrorExpression(
     engine,
     ['incompatible-type', displayedExpectedType(expected)],
     where
   );
+  EXPECTED_TYPES.set(error, expected);
+  return error;
+}
+
+/** The expected type of each error made by {@link createTypeErrorExpression}:
+ * the text of the error is for the reader, and does not always parse back
+ * (`Point (/b.epsil)`, {@link distinctRecordTexts}). */
+const EXPECTED_TYPES = new WeakMap<Expression, Type>();
+
+/** The type that the `incompatible-type` error `error` expected, when
+ * {@link createTypeErrorExpression} made it. */
+export function typeErrorExpectedType(error: Expression): Type | undefined {
+  return EXPECTED_TYPES.get(error);
 }

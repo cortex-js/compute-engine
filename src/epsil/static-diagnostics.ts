@@ -91,6 +91,7 @@ import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expres
 import { kindRegistryRollbackPoint } from '../compute-engine/boxed-expression/value-kinds.js';
 import { keepScopeRecords } from '../compute-engine/import-views.js';
 import { noteStandInScope } from '../compute-engine/scoped-registry.js';
+import { distinctRecordTexts } from '../compute-engine/engine-validation-entrypoints.js';
 import { serializeEpsil } from './serialize-epsil.js';
 import { definitionSites } from './definition-sites.js';
 import {
@@ -1707,7 +1708,14 @@ function canonicalizationDiagnostics(
             const def = faulted.valueDefinition;
             const evidence =
               def === undefined ? undefined : flow.evidenceAt(boxed, def);
-            const expected = parseType(expectedText, ce._typeResolver);
+            // A text that names the module of a type (`Point (/b.epsil)`,
+            // `distinctRecordTexts()`) does not parse back: it gets no note.
+            let expected: ReturnType<typeof parseType> | undefined;
+            try {
+              expected = parseType(expectedText, ce._typeResolver);
+            } catch {
+              expected = undefined;
+            }
             if (
               evidence !== undefined &&
               expected !== undefined &&
@@ -3421,12 +3429,17 @@ function declaredTypeMismatch(
   const shown = snippet.includes('`')
     ? `\`\` ${snippet} \`\``
     : `\`${snippet}\``;
-  const lead = `The value ${shown} of type \`${value.type}\` is not compatible with the declared type \`${declared}\``;
+  // Two types of one name from two modules are written with their modules.
+  const [declaredText, valueText] = distinctRecordTexts(ce, () => [
+    declared.toString(),
+    value.type.toString(),
+  ]);
+  const lead = `The value ${shown} of type \`${valueText}\` is not compatible with the declared type \`${declaredText}\``;
   const hint = unboundSignatureHint(value, declared);
   return {
     message: hint === undefined ? lead : `${lead}. ${hint}`,
     provable: true,
-    args: [declared.toString(), value.type.toString()],
+    args: [declaredText, valueText],
   };
 }
 
