@@ -146,7 +146,7 @@ function wildcardTypes(rule: CompiledFungrimRule): Record<string, string> {
 /** The load-time-boxed parts of a compiled rule. Structurally a valid
  *  object `Rule`, but with the boxed types visible (needed by
  *  `wrapHotHeadRule`). */
-type BoxedRuleParts = {
+export type BoxedRuleParts = {
   match: Expression;
   replace: Expression;
   condition?: (sub: BoxedSubstitution) => boolean;
@@ -197,7 +197,7 @@ function realBranchRootFilter(
   };
 }
 
-function boxCompiledRule(
+export function boxCompiledRule(
   ce: IComputeEngine,
   rule: CompiledFungrimRule,
   onGuardUndecided: FungrimGuardUndecidedHandler | undefined

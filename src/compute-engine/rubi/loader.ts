@@ -17,6 +17,7 @@
 import RUBI_RULES_DATA from './rubi-rules-data.json';
 
 import type {
+  Expression as BoxedExpression,
   IComputeEngine as ComputeEngine,
   RuleSteps,
 } from '../global-types.js';
@@ -30,6 +31,10 @@ import {
 } from './driver.js';
 
 export interface IntegrationRulesLoadOptions {
+  /** Optional final rewrite of a closed primitive. Supply
+   * `simplifyAntiderivative` from the identities plugin for guarded Fungrim
+   * rewrites. The callback must preserve the value on the original domain. */
+  postprocess?: (primitive: BoxedExpression) => BoxedExpression;
   /** Per-integral step budget of the rule driver (default `RUBI_STEP_BUDGET`,
    * 300,000): a non-negative integer, or `Infinity` for no budget (the
    * wall-clock limit then decides). This budget decides when the driver gives up on an integrand,
@@ -76,6 +81,7 @@ export function loadIntegrationRules(
   options?: IntegrationRulesLoadOptions
 ): IntegrationRulesLoadReport {
   const stepBudget = options?.stepBudget;
+  const postprocess = options?.postprocess;
   if (
     stepBudget !== undefined &&
     !(
@@ -132,15 +138,32 @@ export function loadIntegrationRules(
     )
       return null;
     if (trace && records) {
-      // Replay the recorded steps into whole-state steps. No closing step is
-      // pushed here: the caller (`explainIntegrate`) appends a final
-      // 'integrate.simplify' step only when the evaluated result visibly
-      // differs from the last replayed state, so a representational
-      // difference (operand order, sign shape) doesn't show as a duplicate
-      // line.
+      // Replay before the optional rewrite. The caller accounts for any
+      // further simplification by the Integrate evaluator.
       for (const s of driver.replayTrace(records)) trace.push(s);
     }
-    return result;
+    if (!postprocess) return result;
+    let candidate: BoxedExpression;
+    try {
+      candidate = postprocess(result);
+    } catch (error) {
+      // A failed optional rewrite must not discard a closed primitive.
+      // Cancellation can cross the boundary between plugin bundles.
+      if (error instanceof Error && error.name === 'CancellationError')
+        throw error;
+      return result;
+    }
+    if (
+      !candidate ||
+      candidate.engine !== ce ||
+      candidate.isSame(result) ||
+      !candidate.isValid ||
+      containsIntegrate(candidate) ||
+      invalidResultReason(candidate) !== null
+    )
+      return result;
+    trace?.push({ value: candidate, because: 'integrate.simplify' });
+    return candidate;
   };
 
   return {

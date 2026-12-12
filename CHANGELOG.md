@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### New Features
+
+- **Simplify Rubi antiderivatives with Fungrim.** Pass
+  `{ postprocess: simplifyAntiderivative }` to `loadIntegrationRules()`
+  to reduce special values and guarded compositions without installing
+  global simplification rules. Import the helper from
+  `@cortex-js/compute-engine/identities`.
+
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes

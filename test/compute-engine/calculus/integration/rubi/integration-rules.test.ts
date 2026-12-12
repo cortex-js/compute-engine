@@ -1,6 +1,6 @@
-import { loadIdentities } from '../../../../../src/identities';
+import { loadIdentities, simplifyAntiderivative } from '../../../../../src/identities';
 import { ComputeEngine } from '../../../../../src/compute-engine';
-import type { Expression } from '../../../../../src/compute-engine/global-types';
+import type { Expression, RuleSteps } from '../../../../../src/compute-engine/global-types';
 import { loadIntegrationRules } from '../../../../../src/integration-rules';
 import { compileRuleDocs } from '../../../../../src/compute-engine/rubi/compile';
 import { RubiDriver } from '../../../../../src/compute-engine/rubi/driver';
@@ -1023,5 +1023,77 @@ describe('Rubi error functions and Fungrim special values', () => {
     const expanded = value.replace(rules, { recursive: true })?.simplify();
     expect(expanded?.isSame(ce.expr(['Subtract', ['Divide', ['Power', 'Pi', 2], 48],
       ['Multiply', 'ImaginaryUnit', 'CatalanConstant']]))).toBe(true);
+  });
+});
+
+describe('guarded Fungrim postprocessing', () => {
+  test('automatically reduces a closed primitive without installing identities', () => {
+    const ce = new ComputeEngine();
+    const before = ce.simplificationRules.slice();
+    const integral = ce.expr(['Integrate', ['Gamma', ['Rational', 1, 2]], 'x']);
+    loadIntegrationRules(ce, { postprocess: simplifyAntiderivative });
+    const expected = ce.expr(['Multiply', 'x', ['Sqrt', 'Pi']]);
+    expect(integral.evaluate().isSame(expected)).toBe(true);
+    const trace: RuleSteps = [];
+    const f = ce.expr(['Gamma', ['Rational', 1, 2]]);
+    expect(ce._integrationProvider!(f, 'x', trace)?.isSame(expected)).toBe(true);
+    expect(trace.at(-1)?.because).toBe('integrate.simplify');
+    expect(ce.simplificationRules).toEqual(before);
+    loadIntegrationRules(ce);
+    expect(ce._integrationProvider!(f, 'x')?.has('Gamma')).toBe(true);
+    loadIntegrationRules(ce, { postprocess: () => ce.NaN });
+    expect(ce._integrationProvider!(f, 'x')?.has('Gamma')).toBe(true);
+    loadIntegrationRules(ce, {
+      postprocess: () => { throw new Error('rewrite failed'); },
+    });
+    expect(ce._integrationProvider!(f, 'x')?.has('Gamma')).toBe(true);
+    const cancel = new CancellationError({ cause: 'timeout' });
+    loadIntegrationRules(ce, { postprocess: () => { throw cancel; } });
+    expect(() => ce._integrationProvider!(f, 'x')).toThrow(cancel);
+  });
+
+  test('reduces the substituted dilogarithm with no rule selection by the user', () => {
+    const ce = new ComputeEngine();
+    const p = ce.expr(['Negate', ['PolyLog', 2, 'x']]);
+    expect(simplifyAntiderivative(p)).toBe(p);
+    const value = simplifyAntiderivative(p.subs({ x: ce.I }));
+    expect(value.has('PolyLog')).toBe(false);
+    expect(value.has('CatalanConstant')).toBe(true);
+    expect(value.N().re).toBeCloseTo(Math.PI ** 2 / 48, 12);
+    expect(value.N().im).toBeCloseTo(-0.915965594177219, 12);
+    expect(simplifyAntiderivative(value)).toBe(value);
+  });
+
+  test('requires branch evidence and respects the current angular unit', () => {
+    const ce = new ComputeEngine();
+    ce.declare('z', 'complex');
+    ce.declare('t', 'real');
+    const log = (x: string) => ce.expr(['Ln', ['Exp', x]]);
+    const root = (x: string) => ce.expr(['Sqrt', ['Power', x, 2]]);
+    expect(simplifyAntiderivative(log('t')).isSame(ce.symbol('t'))).toBe(true);
+    expect(simplifyAntiderivative(root('t')).isSame(ce.expr(['Abs', 't']))).toBe(true);
+    for (const e of [
+      log('z'), root('z'), ce.expr(['Arctan', ['Tan', 2]]),
+      ce.expr(['Arctan', ['Tan', 't']]),
+      ce.expr(['Arctan', ['Tan', ['Divide', 'Pi', 2]]]),
+      ce.expr(['Gamma', 1.000000000000001]),
+    ])
+      expect(simplifyAntiderivative(e)).toBe(e);
+    const a = ce.expr(['Arctan', ['Tan', 1]]);
+    expect(simplifyAntiderivative(a).isSame(1)).toBe(true);
+    const shifted = ce.expr(['Sin', ['Add', 't', 'Pi']]);
+    expect(simplifyAntiderivative(shifted).isSame(ce.expr(['Negate', ['Sin', 't']]))).toBe(true);
+    ce.angularUnit = 'deg';
+    expect(simplifyAntiderivative(a)).toBe(a);
+    expect(simplifyAntiderivative(shifted)).toBe(shifted);
+  });
+
+  test('leaves binders, unrelated expressions and oversized inputs alone', () => {
+    const ce = new ComputeEngine();
+    const g = ce.expr(['Gamma', 1]);
+    const large = ce.function('Add', Array.from({ length: 65 }, (_, i) =>
+      ce.function('Multiply', [g, ce.symbol('v' + i)])));
+    for (const e of [large, ce.expr(['Function', ['Gamma', 1], 'x']), ce.expr(['Cos', 'x'])])
+      expect(simplifyAntiderivative(e)).toBe(e);
   });
 });

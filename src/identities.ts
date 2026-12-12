@@ -18,6 +18,8 @@
 
 export const version = '{{SDK_VERSION}}';
 
+export { simplifyAntiderivative } from './compute-engine/fungrim/antiderivative.js';
+
 export {
   loadIdentities,
   FUNGRIM_CORE,
