@@ -721,6 +721,8 @@ export type Lowering = {
    *  function, not a shadowed name, no host's `compile` handler that
    *  answers for it: one that defers keeps the library's). */
   isLibrary(e: Fn): boolean;
+  /** A repeated expression whose value may be computed once and copied. */
+  canReuseValue(e: Expression): boolean;
   /** The input `name` of the engine type `t`, which a function that the
    *  call `e` calls reads in the binding `def`, read at the call. */
   free(e: Fn, name: string, t: Type, def?: BoxedValueDefinition): V;

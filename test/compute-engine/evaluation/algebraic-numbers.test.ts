@@ -1273,6 +1273,16 @@ describe('N of a PolynomialRoot', () => {
     );
   });
 
+  test('CE-2826: a quadratic keeps the root of smaller magnitude for either sign of the linear term', () => {
+    const b = 2 ** 180;
+    const quadratic = (linear: number, constant: number): MathJsonExpression =>
+      ['Add', ['Power', 'x', 2], ['Multiply', linear, 'x'], constant];
+    expect(n(root(quadratic(b, b), 2)).re).toBe(-1);
+    expect(n(root(quadratic(-b, b), 1)).re).toBe(1);
+    expect(n(root(quadratic(b, 1), 2)).re).toBe(-1 / b);
+    expect(n(root(quadratic(0, 0), 2)).re).toBe(0);
+  });
+
   test('evaluate keeps the name of a root of degree 3 or more; a quadratic’s root is a radical', () => {
     expect(ce.expr(root(cubic, 1)).evaluate().json).toEqual(
       ce.expr(root(cubic, 1)).json

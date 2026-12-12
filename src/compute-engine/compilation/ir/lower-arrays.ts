@@ -863,7 +863,14 @@ export function arrayLowering(
       const t = arrayType(cells);
       const k = () => b.constant(makers.length, 'integer');
       const xs = e.ops[0];
-      if (isFunction(xs, 'Repeat') && xs.nops === 2) {
+      // Only a pure value can fill every cell. Otherwise the ordinary
+      // lowering of Repeat evaluates it once per element, in order.
+      if (
+        isFunction(xs, 'Repeat') &&
+        xs.nops === 2 &&
+        cx.isLibrary(xs) &&
+        cx.canReuseValue(xs.ops[0])
+      ) {
         const v = cx.value(xs.ops[0])!;
         const n = cx.scalar(xs.ops[1]);
         const vt = type(v);

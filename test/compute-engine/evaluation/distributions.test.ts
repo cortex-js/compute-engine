@@ -619,6 +619,28 @@ describe('distribution operators', () => {
       ).toContain('ErfInv');
     });
 
+    test('CE-2832 and CE-2834: binomial support survives substitution', () => {
+      const mass = ce.box(['PDF', ['BinomialDistribution', 'n', 'p'], 'k']).evaluate();
+      for (const [n, p, k] of [[3, 0, 0], [3, 1, 3], [0, 0, 0], [0, 1, 0]]) {
+        expect(ev(['PDF', ['BinomialDistribution', n, p], k])).toBe('1');
+        expect(mass.subs({ n, p, k }).evaluate().re).toBe(1);
+      }
+      const cdf = ce.box(['CDF', ['BinomialDistribution', 'n', ['Rational', 1, 2]], 3]).evaluate();
+      for (const n of [2, 3, 4])
+        expect(cdf.subs({ n }).evaluate().re).toBe(n <= 3 ? 1 : 15 / 16);
+    });
+
+    test('CE-2830: certain success after substitution puts all mass at zero', () => {
+      for (const d of [['GeometricDistribution', 'p'], ['NegativeBinomialDistribution', 2, 'p']]) {
+        const mass = ce.box(['PDF', d, 'k']).evaluate();
+        const top = ce.box(['Quantile', d, 1]).evaluate();
+        expect(mass.subs({ p: 1, k: 0 }).evaluate().re).toBe(1);
+        expect(mass.subs({ p: 1, k: 1 }).evaluate().re).toBe(0);
+        expect(top.subs({ p: 1 }).evaluate().re).toBe(0);
+        expect(top.subs({ p: 0.5 }).evaluate().re).toBe(Infinity);
+      }
+    });
+
     test('Binomial PMF is the exact rational Binomial(n,k)p^k(1-p)^{n-k}', () => {
       // PDF(Binomial(4, 1/2), 2) = C(4,2)(1/2)^2(1/2)^2 = 6/16 = 3/8
       expect(ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])).toBe(
@@ -987,6 +1009,42 @@ describe('distribution operators', () => {
       expect(ce.box(['Quantile', P150, 1e-60]).N().re).toBe(3);
     });
 
+    test('CE-2828: an exact geometric quantile near the integer size limit', () => {
+      const dist = ['GeometricDistribution', ['Rational', 1, 5500]];
+      const q = ce.box(['Quantile', dist, ['Rational', 1, 2]]).evaluate();
+      expect(q.isSame(3811)).toBe(true);
+      expect(q.isExact).toBe(true);
+    });
+
+    test('CE-2828: a probability below one may round to one as a double', () => {
+      const p = ['Subtract', 1, ['Power', 10, -18]];
+      const half = ['Rational', 1, 2];
+      const engine = new ComputeEngine();
+      for (const precision of [21, 'machine'] as const) {
+        engine.precision = precision;
+        for (const [dist, k] of [
+          [['BinomialDistribution', 100, half], 91],
+          [['BinomialDistribution', 1000, ['Rational', 1, 3]], 467],
+          [['HypergeometricDistribution', 50, 50, 100], 45],
+          [['PoissonDistribution', 1], 19],
+          [['GeometricDistribution', half], 59],
+          [['NegativeBinomialDistribution', 2, half], 64],
+        ] as const) {
+          const q = engine.box(['Quantile', dist, p]);
+          expect(q.evaluate().re).toBe(k);
+          const numeric = q.N();
+          expect(numeric.re).toBe(k);
+          expect(numeric.isExact).toBe(false);
+        }
+        const uniform = engine.box(['Quantile', ['UniformDistribution', 0, 1], p]);
+        expect(uniform.evaluate().isSame(engine.box(p).evaluate())).toBe(true);
+        expect(engine.box(['Quantile', ['NormalDistribution', 0, 1], p]).N().re)
+          .toBeCloseTo(8.757290348782315, 12);
+        expect(engine.box(['Quantile', ['ExponentialDistribution', 1], p]).N().re)
+          .toBeCloseTo(18 * Math.LN10, 12);
+      }
+    });
+
     test('float discrete Quantile near 1 agrees with the exact search', () => {
       // Above 1/2 the float search has an absolute tolerance of 6·10^-16 on
       // 1 − p: down to 1 − p = 10^-14 it gives the exact quantile.
@@ -1283,7 +1341,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     expect(ev(['PDF', ['GeometricDistribution', 1], 0])).toBe('1');
     expect(ev(['Quantile', ['GeometricDistribution', 1], 0.7])).toBe('0');
     expect(ev(['PDF', ['GeometricDistribution', 'p'], 'k'])).toBe(
-      'Which(floor(k) == k && 0 <= k, p * (1 - p)^k, "True", 0)'
+      'Which(floor(k) == k && 0 <= k, Which(k == 0, p, "True", p * (1 - p)^k), "True", 0)'
     );
   });
 

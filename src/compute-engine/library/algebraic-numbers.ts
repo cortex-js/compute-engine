@@ -1318,6 +1318,24 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
         return numericApproximation ? root.N() : root;
       }
       if (d === 2) {
+        if (numericApproximation) {
+          // With a positive leading coefficient the roots use −√D and +√D
+          // in that order. Where the radical would cancel −b, use the
+          // equivalent 2c/(−b ∓ √D). Keep the direct formula at b = 0
+          // because the alternate denominator vanishes at a double zero.
+          const [c, b, a] = primitivePolynomial(cs);
+          const disc = b * b - 4n * a * c;
+          if (disc >= 0n && (k === 2 ? b > 0n : b < 0n))
+            return boxed(ce, [
+              'Divide',
+              numberJson(2n * c),
+              [
+                'Add',
+                numberJson(-b),
+                ['Multiply', k === 2 ? -1 : 1, ['Sqrt', numberJson(disc)]],
+              ],
+            ]).N();
+        }
         // ax² + bx + c: (−b ∓ √(b² − 4ac)) / 2a, the smaller real root (or lower imaginary part) first.
         const [c, b, a] = cs.map(rationalJson);
         const disc = ['Subtract', ['Power', b, 2], ['Multiply', 4, a, c]];

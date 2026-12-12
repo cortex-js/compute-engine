@@ -40,6 +40,24 @@
 
 ### Behavior Changes
 
+- **A quadratic root close to zero relative to the other root keeps its
+  significant digits.** With `b = 2^180`, the numerical value of
+  `PolynomialRoot(x^2 + b*x + b, x, 2)` was `0` and is now about `−1`.
+- **A quantile distinguishes probabilities just below one from one.**
+  At `1 − 10^−18`, the numerical quantile of `BinomialDistribution(100, 1/2)`
+  was `100` and is now `91`. For `GeometricDistribution(1/2)` it was
+  infinite and is now `59`.
+- **Binomial, geometric and negative binomial probabilities keep their
+  endpoint cases through substitution.** `PDF(BinomialDistribution(3, 1), 3)`
+  now gives `1` instead of `NaN`. Substituting `n = 2` into the evaluated
+  `CDF(BinomialDistribution(n, 1/2), 3)` now gives `1` instead of an
+  unevaluated expression.
+- **Compiled JavaScript evaluates each draw in an array once.**
+  `ArrayFrom(Repeat(Random(), 4), "real")` used to copy a single draw
+  across all four cells. It now draws four times, as the interpreter does.
+  Reading an element from a range of cells also constructs the source
+  array once instead of twice.
+
 - **In Epsil, a named argument of a protocol member with the name of a
   library function must be a name of the library function when the first
   argument has no implementation of the member.** With a member

@@ -422,6 +422,53 @@ let g = (x: array<Byte>, i: integer) => x[i]`);
     expect(compiled(ce, 'g').result.arrays).toEqual([]);
   });
 
+  test('ArrayFrom evaluates a random Repeat once per cell, including none for an empty array', () => {
+    const ce = new ComputeEngine();
+    ce.declare('n', 'integer');
+    const draws = ce.box([
+      'WithRandomSeed',
+      3,
+      ['ListFrom', ['ArrayFrom', ['Repeat', ['Random'], 'n'], "'real'"]],
+    ]);
+    const run = compile(draws, { to: 'javascript', fallback: false }).run!;
+    const expected = draws.subs({ n: 4 }).evaluate();
+    expect(run({ n: 4 })).toEqual([...expected.each()].map((x) => x.re));
+    const after = ce.box([
+      'WithRandomSeed',
+      3,
+      [
+        'Tuple',
+        ['Length', ['ArrayFrom', ['Repeat', ['Random'], 'n'], "'real'"]],
+        ['Random'],
+      ],
+    ]);
+    const next = compile(after, { to: 'javascript', fallback: false }).run!;
+    const first = ce.box(['WithRandomSeed', 3, ['Random']]).evaluate().re;
+    expect(next({ n: 0 })).toEqual([0, first]);
+  });
+
+  test('an element of a gather constructs its source array once', () => {
+    const ce = new ComputeEngine();
+    ce.declare('i', 'integer');
+    const expr = ce.box([
+      'WithRandomSeed',
+      3,
+      [
+        'At',
+        ['At', ['ArrayFrom', ['List', ['Random'], 5], "'real'"], ['Range', 1, 2]],
+        'i',
+      ],
+    ]);
+    const expected = expr.subs({ i: 1 }).evaluate().re;
+    let created = 0;
+    ce.arrayCreated = () => {
+      created++;
+    };
+    const result = compile(expr, { to: 'javascript', fallback: false });
+    expect(result.run!({ i: 1 })).toBe(expected);
+    expect(created).toBe(1);
+  });
+
   test('ArrayFrom of compiled code is the engine construction', () => {
     const { ce } =
       engine(`let f = (n: integer) => do { let z = arrayFrom(repeat(5, n), "Byte"); z[2] = 9; z[1] + z[2] + length(z) }

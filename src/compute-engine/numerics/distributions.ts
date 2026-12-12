@@ -283,6 +283,10 @@ export function binomialQuantileExact(
     if (k <= n - k - 1) return d * head(k, a, q) >= c * bn;
     return d * head(n - k - 1, q, a) <= (d - c) * bn;
   };
+  // If the probability rounds to 1, the float quantile is the top of
+  // the support, possibly far more than 64 steps from the answer.
+  if (ratio(c, d) === 1)
+    return leastIntegerWith(atLeast, n, 0, n, deadline);
   const start = binomialQuantile(n, ratio(a, b), ratio(c, d), deadline);
   return stepToQuantile(atLeast, start, n, deadline);
 }
@@ -686,6 +690,27 @@ export function hypergeometricQuantile(
   return first + j;
 }
 
+/** A probability below one can have an infinite float quantile.
+ * Bracket with exact comparisons within the integer size budget.
+ * The search assumes its upper bound succeeds, so verify that case. */
+function boundedQuantile(
+  atLeast: (k: number) => boolean,
+  start: number,
+  limit: number,
+  deadline?: number
+): number | undefined {
+  if (!Number.isFinite(start)) {
+    const k = leastIntegerWith(atLeast, 0, 0, limit, deadline);
+    return k < limit || atLeast(limit) ? k : undefined;
+  }
+  return stepToQuantile(
+    (k) => (k <= limit ? atLeast(k) : undefined),
+    start,
+    Infinity,
+    deadline
+  );
+}
+
 /**
  * Exact quantile of `Geometric(a/b)` at `p = c/d`: the least `k ≥ 0` with
  * `(1 − a/b)^(k+1) ≤ 1 − c/d`, that is `d·(b − a)^(k+1) ≤ (d − c)·b^(k+1)`.
@@ -700,15 +725,15 @@ export function geometricQuantileExact(
   if (b <= 0n || a <= 0n || a > b || d <= 0n || c <= 0n || c >= d)
     return undefined;
   if (a === b) return 0;
-  const start = geometricQuantile(ratio(a, b), ratio(c, d), deadline);
-  if (!Number.isFinite(start)) return undefined;
   const bits = b.toString(2).length;
-  if ((start + 2) * bits > EXACT_BINOMIAL_MAX_BITS) return undefined;
+  const limit = Math.floor(EXACT_BINOMIAL_MAX_BITS / bits) - 1;
+  if (limit < 0) return undefined;
   const atLeast = (k: number): boolean => {
     const e = BigInt(k + 1);
     return d * (b - a) ** e <= (d - c) * b ** e;
   };
-  return stepToQuantile(atLeast, start, Infinity, deadline);
+  const start = geometricQuantile(ratio(a, b), ratio(c, d), deadline);
+  return boundedQuantile(atLeast, start, limit, deadline);
 }
 
 /**
@@ -727,10 +752,9 @@ export function negativeBinomialQuantileExact(
   if (b <= 0n || a <= 0n || a > b || d <= 0n || c <= 0n || c >= d)
     return undefined;
   if (a === b) return 0;
-  const start = negativeBinomialQuantile(n, ratio(a, b), ratio(c, d), deadline);
-  if (!Number.isFinite(start)) return undefined;
   const bits = b.toString(2).length;
-  if ((n + start + 64) * bits > EXACT_BINOMIAL_MAX_BITS) return undefined;
+  const limit = Math.floor(EXACT_BINOMIAL_MAX_BITS / bits) - n;
+  if (limit < 0) return undefined;
   const y = b - a;
   const an = a ** BigInt(n);
   const atLeast = (k: number): boolean => {
@@ -747,7 +771,8 @@ export function negativeBinomialQuantileExact(
     }
     return d * an * sum >= c * b ** BigInt(n + k);
   };
-  return stepToQuantile(atLeast, start, Infinity, deadline);
+  const start = negativeBinomialQuantile(n, ratio(a, b), ratio(c, d), deadline);
+  return boundedQuantile(atLeast, start, limit, deadline);
 }
 
 /** The largest population `N` of a hypergeometric distribution that the

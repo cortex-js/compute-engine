@@ -61,6 +61,7 @@ import {
 } from '../numerics/distributions.js';
 import type { BigNum } from '../numerics/types.js';
 import { BigDecimal } from '../../big-decimal/index.js';
+import { exactDecimalRational } from '../numerics/rationals.js';
 import { asRational, asSmallInteger } from '../boxed-expression/numerics.js';
 import {
   guardDigitsN,
@@ -1468,7 +1469,7 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       nanBehavior: ['reject', 'propagate'],
-      evaluate: ([dist, p], { numericApproximation, engine: ce }) => {
+      evaluate: ([dist, p], { numericApproximation, engine: ce, expression }) => {
         if (!dist || !p) return undefined;
         // No range check on `p` here: the whole condition `0 ≤ p ≤ 1` IS the
         // declared carrier `real<0..1>`, and this head has no `canonical`
@@ -1477,7 +1478,7 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         // dispatch-time conformance re-test for the value a symbol holds.
         // Both answer `incompatible-type`, where this handler used to answer
         // `out-of-range` at evaluation.
-        const pv = litVal(p);
+        let pv = litVal(p);
         // Empirical quantile of a data collection (distinguished from a
         // distribution by the first argument's shape).
         if (!isDistributionExpression(dist)) {
@@ -1489,9 +1490,34 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         // A float operand makes the quantile a float, as for `.N()`: for a
         // discrete distribution, the float search (`distributionQuantile`).
         const numeric = !!numericApproximation || hasFloat(dist, p);
+        const initialDist = dist;
+        const initialP = p;
+        // At machine precision the approximation may already be 1. Only
+        // read the original probability again when it has no effects.
+        if (numericApproximation && pv === 1 && isFunction(expression)) {
+          // Keep a rational parameter such as 1/3. Its approximation has
+          // a large denominator that can exhaust the exact search budget.
+          const source = expression.op1;
+          if (
+            isDiscrete(dist) &&
+            source.operator === dist.operator &&
+            source.isPure === true
+          ) {
+            const exact = source.evaluate();
+            if (exact.operator === dist.operator) dist = exact;
+          }
+          const original = expression.op2;
+          if (original.isPure === true) {
+            const exact = original.evaluate();
+            if (isFiniteRealLiteral(exact)) {
+              p = exact;
+              pv = litVal(p);
+            }
+          }
+        }
         const r = distributionQuantile(ce, dist, p, pv, numeric);
         if (!r) return undefined;
-        return floatIfFloat(dist, p, numeric ? r.N() : r.evaluate());
+        return floatIfFloat(initialDist, initialP, numeric ? r.N() : r.evaluate());
       },
     },
   },
@@ -1601,6 +1627,23 @@ function guardedMass(
   ]);
 }
 
+/** The probability of a particular sequence of trials includes a factor
+ * of one for an outcome that occurs zero times, even if it is impossible.
+ * Keep that case when substitution could turn the power into 0^0. */
+function trialPower(
+  ce: ComputeEngine,
+  probability: Expression,
+  count: Expression
+): Expression {
+  if (isNumber(count) && count.isSame(0)) return ce.One;
+  const power = ce.function('Power', [probability, count]);
+  if (isNumber(count) || (isNumber(probability) && !probability.isSame(0)))
+    return power;
+  return ce.function('Which', [
+    ce.function('Equal', [count, ce.Zero]), ce.One, ce.True, power,
+  ]);
+}
+
 function distributionPDF(
   ce: ComputeEngine,
   dist: Expression,
@@ -1650,8 +1693,8 @@ function distributionPDF(
       const k = x;
       const closed = mul([
         fn('Binomial', [n, k]),
-        pow(p, k),
-        pow(sub(ce.One, p), sub(n, k)),
+        trialPower(ce, p, k),
+        trialPower(ce, sub(ce.One, p).evaluate(), sub(n, k).evaluate()),
       ]);
       // A symbolic index takes the support guard the literal route decided
       // above (`discreteSupportGuard`).
@@ -1822,7 +1865,7 @@ function distributionPDF(
       const closed = mul([
         n.isSame(1) ? ce.One : fn('Binomial', [add([n, k, ce.NegativeOne]), k]),
         pow(p, n),
-        pow(sub(ce.One, p), k),
+        trialPower(ce, sub(ce.One, p).evaluate(), k),
       ]);
       if (isFiniteRealLiteral(x)) return closed;
       return guardedMass(
@@ -1955,7 +1998,7 @@ function distributionCDF(
         sub(n, k),
         add([k, ce.One]),
       ]);
-      if (isFiniteRealLiteral(x)) return closed;
+      if (rel === -1) return closed;
       // A symbolic point takes the support tests the literal route decided
       // above, so the two routes agree once the symbol is bound: `0` below
       // the support, `1` at or above its top.
@@ -2329,20 +2372,43 @@ function distributionQuantile(
   const neg = (a: Expression) => ce.function('Negate', [a]);
   const fn = (h: string, a: Expression[]) => ce.function(h, a);
 
+  // A double projection of 1 can stand for a probability below 1.
+  // At that boundary use the rational search even in numeric mode.
+  const atTop = pv === 1 && litOrder(ce, p, ce.One) === 0;
+  const rounded = pv === 1 && !atTop;
+  const rational = (x: Expression) => {
+    const r = asRational(x);
+    if (r || !rounded || !isFiniteRealLiteral(x)) return r;
+    const decimal = exactDecimalRational(x.bignumRe ?? ce.bignum(x.re));
+    return Array.isArray(decimal) ? decimal : undefined;
+  };
+
   switch (dist.operator) {
     case 'NormalDistribution': {
       const [mu, sigma] = distOps(dist);
       if (pv === 0) return ce.NegativeInfinity;
-      if (pv === 1) return ce.PositiveInfinity;
+      if (atTop) return ce.PositiveInfinity;
       // μ + σ·√2·ErfInv(2p − 1)
       const inner = fn('ErfInv', [sub(mul([ce.number(2), p]), ce.One)]);
-      return add([mu, mul([sigma, fn('Sqrt', [ce.number(2)]), inner])]);
+      const result = add([mu, mul([sigma, fn('Sqrt', [ce.number(2)]), inner])]);
+      if (!numericApproximation || !rounded) return result;
+      // Keep the digits of 1 − p through the argument of the inverse erf.
+      const tail = sub(ce.One, p).evaluate().re;
+      if (!(tail > 0)) return undefined;
+      const working = ce.precision;
+      return roundToWorkingPrecision(
+        ce._withTransientPrecision(
+          working + SPECIAL_FN_GUARD + Math.ceil(-Math.log10(tail)),
+          () => result.N()
+        ),
+        working
+      );
     }
 
     case 'UniformDistribution': {
       const [a, b] = distOps(dist);
       if (pv === 0) return a;
-      if (pv === 1) return b;
+      if (atTop) return b;
       // a + p·(b − a)
       return add([a, mul([p, sub(b, a)])]);
     }
@@ -2350,7 +2416,7 @@ function distributionQuantile(
     case 'ExponentialDistribution': {
       const [lambda] = distOps(dist);
       if (pv === 0) return ce.Zero;
-      if (pv === 1) return ce.PositiveInfinity;
+      if (atTop) return ce.PositiveInfinity;
       // −ln(1 − p)/λ
       return div(neg(fn('Ln', [sub(ce.One, p)])), lambda);
     }
@@ -2358,12 +2424,10 @@ function distributionQuantile(
     case 'BinomialDistribution': {
       const [n, p0] = distOps(dist);
       if (pv === 0) return ce.Zero;
-      // The support tops out at `n`, whatever its magnitude; only a
-      // non-literal `n` leaves the top of the support unknown. An exact `p`
+      // The support tops out at `n`, whatever its magnitude. An exact `p`
       // below 1 can round to the double `1` (`1 − 10^-400`): it goes to the
       // exact search below, which compares `p` itself.
-      if (pv === 1 && (numericApproximation || p.isSame(ce.One)))
-        return isFiniteRealLiteral(n) ? n : ce.PositiveInfinity;
+      if (atTop) return n;
       // A discrete quantile has no closed form. Under `.N()` (or with a
       // float operand) it is the float search of `numerics/distributions.ts`,
       // which compares the machine CDF, and a bignum CDF (`accurate`),
@@ -2378,10 +2442,10 @@ function distributionQuantile(
       // `CDF(k) ≥ p` with bigint rationals; it gives no value (the
       // application stays symbolic) for an operand that is not rational or
       // a distribution too large for it.
-      if (!numericApproximation) {
-        const nr = asRational(n);
-        const p0r = asRational(p0);
-        const pr = asRational(p);
+      if (!numericApproximation || rounded) {
+        const nr = rational(n);
+        const p0r = rational(p0);
+        const pr = rational(p);
         if (!nr || !p0r || !pr || BigInt(nr[1]) !== 1n) return undefined;
         const k = binomialQuantileExact(
           Number(nr[0]),
@@ -2419,13 +2483,12 @@ function distributionQuantile(
       if (pv === 0) return ce.Zero;
       // An exact `p` below 1 can round to the double `1`: it goes to the
       // exact search (see the binomial above).
-      if (pv === 1 && (numericApproximation || p.isSame(ce.One)))
-        return ce.PositiveInfinity;
+      if (atTop) return ce.PositiveInfinity;
       // See the binomial above: the float search under `.N()`, the exact one
       // under `evaluate()`.
-      if (!numericApproximation) {
-        const lr = asRational(lambda);
-        const pr = asRational(p);
+      if (!numericApproximation || rounded) {
+        const lr = rational(lambda);
+        const pr = rational(p);
         if (!lr || !pr) return undefined;
         const k = poissonQuantileExact(
           bigRational(lr),
@@ -2457,10 +2520,8 @@ function distributionQuantile(
       if (pv === 0) return t ? ce.NegativeInfinity : ce.Zero;
       // A `p` below 1 can round to the double `1`, and its quantile is
       // finite: the test is on the exact value.
-      if (pv === 1 && litOrder(ce, p, ce.One) === 0)
-        return dist.operator === 'BetaDistribution'
-          ? ce.One
-          : ce.PositiveInfinity;
+      if (atTop)
+        return dist.operator === 'BetaDistribution' ? ce.One : ce.PositiveInfinity;
       // The t distribution is symmetric about 0.
       if (t && p.isSame(ce.Half)) return ce.Zero;
       // No closed form: a numeric value only.
@@ -2474,15 +2535,19 @@ function distributionQuantile(
       const [n, p0] = geometric ? [ce.One, distOps(dist)[0]] : distOps(dist);
       // At p₀ = 1 the mass is all at 0.
       if (pv === 0 || (isNumber(p0) && p0.isSame(1))) return ce.Zero;
-      if (pv === 1 && (numericApproximation || p.isSame(ce.One)))
-        return ce.PositiveInfinity;
+      if (atTop) {
+        if (isFiniteRealLiteral(p0)) return ce.PositiveInfinity;
+        return fn('Which', [
+          fn('Equal', [p0, ce.One]), ce.Zero, ce.True, ce.PositiveInfinity,
+        ]);
+      }
       const nn = asSmallInteger(n);
       if (nn === null) return undefined;
       // The float search under `.N()`, the exact one under `evaluate()`, as
       // for the binomial above.
-      if (!numericApproximation) {
-        const p0r = asRational(p0);
-        const pr = asRational(p);
+      if (!numericApproximation || rounded) {
+        const p0r = rational(p0);
+        const pr = rational(p);
         if (!p0r || !pr) return undefined;
         const k = geometric
           ? geometricQuantileExact(
@@ -2511,10 +2576,9 @@ function distributionQuantile(
       if (params === undefined) return undefined;
       const [lo, hi] = hypergeometricSupport(...params);
       if (pv === 0) return ce.number(lo);
-      if (pv === 1 && (numericApproximation || p.isSame(ce.One)))
-        return ce.number(hi);
-      if (!numericApproximation) {
-        const pr = asRational(p);
+      if (atTop) return ce.number(hi);
+      if (!numericApproximation || rounded) {
+        const pr = rational(p);
         if (!pr) return undefined;
         const k = hypergeometricQuantileExact(
           ...params,

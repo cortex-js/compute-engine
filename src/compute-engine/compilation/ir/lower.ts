@@ -2276,8 +2276,14 @@ function lowerOnce(
    *  repeat: `x` of an array type, a name that holds an array or binds
    *  one, or a field of a record that holds an array. `undefined` for
    *  another `x`, which the caller lowers as before. */
-  const arrayBase = (x: Expression): V | undefined => {
-    let array = arrayCells(x.type.type) !== undefined;
+  const arrayBase = (x: Expression, component = false): V | undefined => {
+    const cells = arrayCells(x.type.type);
+    // A second index after a gather of numbers reads the gathered list.
+    // Leave the array to that lowering: constructing it here as well would
+    // repeat its allocation and any effects in its source.
+    if (component && typeof cells === 'object' && !cells.tuple && !cells.color)
+      return undefined;
+    let array = cells !== undefined;
     if (!array && isSymbol(x)) {
       const k = lookup(x.symbol);
       array =
@@ -2310,7 +2316,7 @@ function lowerOnce(
     k: number | string | undefined
   ): V | undefined => {
     if (!isFunction(cell, 'At') || cell.nops !== 2) return undefined;
-    const a = arrayBase(cell.ops[0]);
+    const a = arrayBase(cell.ops[0], true);
     // A field of a `color` cell that reads one byte; another field reads
     // the colour of the cell (`lower-colors.ts`), from the array lowered
     // here: a second lowering would repeat a construction
@@ -3968,8 +3974,7 @@ function lowerOnce(
       case 'Repeat': {
         if (e.nops !== 2)
           decline(e, '`Repeat` with no count (an unbounded list)');
-        const pure = e.ops[0].isPure && facts(e.ops[0]).writes.size === 0;
-        const v = pure ? value(e.ops[0])! : undefined;
+        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
         const n = scalar(e.ops[1]);
         if (type(n).lane !== 'integer' && type(n).lane !== 'real')
           decline(e.ops[1], 'a count of `Repeat` that is not a real number');
@@ -10445,6 +10450,7 @@ function lowerOnce(
     region,
     list,
     isLibrary,
+    canReuseValue: (e) => e.isPure && facts(e).writes.size === 0,
     free,
     stateOf,
     stateWrite: (e, name) => stateWrite(e, name),
