@@ -127,6 +127,7 @@ import {
   restParameterIndex,
   restParameterSymbol,
   resolveFunctionLiteralTypes,
+  isConformanceImplementation,
   isOptionalParameter,
   optionalParameterDefault,
   optionalParameterTarget,
@@ -3336,6 +3337,52 @@ function normalizeTypeOperand(
   if (isString(t)) return t;
   const s = sym(t);
   return s !== undefined ? ce.string(s) : t;
+}
+
+/**
+ * The annotated parameters of a literal, `["Typed", symbol, type]` (also
+ * inside an `Optional` wrapper), whose type does not resolve where the
+ * literal was boxed. A type name can resolve only later, where the literal
+ * is applied: a clause variable `T` of a conformance is solved when the
+ * member runs.
+ */
+function unresolvedTypedParameters(
+  params: ReadonlyArray<Expression>
+): Expression[] {
+  const result: Expression[] = [];
+  for (const p of params) {
+    const target = optionalParameterTarget(p);
+    if (
+      isFunction(target, 'Typed') &&
+      isString(target.op2) &&
+      functionLiteralParameterType(target) === undefined
+    )
+      result.push(target);
+  }
+  return result;
+}
+
+/**
+ * The error of the first parameter of `params` (see
+ * {@link unresolvedTypedParameters}) whose type does not parse in the
+ * current scope either, with the message of the type parser
+ * (``Unknown type `Nope` ``), as for the type of a `Declare`. Read as no
+ * annotation, the parameter would admit every argument.
+ */
+function unresolvedParameterTypeError(
+  ce: ComputeEngine,
+  params: ReadonlyArray<Expression>
+): Expression | undefined {
+  for (const p of params) {
+    if (!isFunction(p) || !isString(p.op2)) continue;
+    const text = p.op2.string;
+    try {
+      parseType(text, ce._typeResolver);
+    } catch (e) {
+      return signatureStringError(ce, text, e);
+    }
+  }
+  return undefined;
 }
 
 /** Rebuild an annotated parameter `["Typed", symbol, type]` with its type
@@ -10226,6 +10273,15 @@ function makeLambda(
   const hasAnnotatedParam = params.some(
     (p) => functionLiteralParameterType(p) !== undefined
   );
+  // The annotated parameters whose type does not resolve yet: each call
+  // reads them again, in its own scope. The conformance checks the
+  // parameters of its implementation literals.
+  const copySource = CANONICAL_COPY_SOURCES.get(expr);
+  const unresolvedParams =
+    isConformanceImplementation(expr) ||
+    (copySource !== undefined && isConformanceImplementation(copySource))
+      ? []
+      : unresolvedTypedParameters(params);
 
   // The index of the REST parameter (`(a, ...rest) => …`), or `-1` when the
   // literal has none. Canonicalization guarantees there is at most one and
@@ -11014,6 +11070,13 @@ function makeLambda(
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | undefined => {
     args = withDefaults(args);
+    // A parameter type that does not resolve where the call is made either
+    // (a misspelled name) makes the call an error, also for a parameter that
+    // the bound-variable route below removes.
+    if (unresolvedParams.length > 0) {
+      const unknownType = unresolvedParameterTypeError(ce, unresolvedParams);
+      if (unknownType !== undefined) return unknownType;
+    }
     // BOUND-VARIABLE parameters (`bindParameters`) are eliminated first, by
     // substitution: the parameter is replaced in the body by the symbol the
     // caller passed (every occurrence of the name, inner binders included —

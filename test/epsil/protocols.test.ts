@@ -1612,6 +1612,24 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
       // `T` is `integer | string`: the value keeps its grouping.
       ['let a: T | nothing = self[2]; a.size()', '[1, "b"].size()', '"s"'],
       ['function g(x: T) -> T { x }; g(self[1]).size()', '[1.5].size()', '"r"'],
+      // A nested literal reads `T` and `Self` in its parameters too: its call
+      // checks that each parameter annotation resolves (CE-2710).
+      [
+        'function g(x: T) -> string { x.size() }; g(self[1])',
+        '["x"].size()',
+        '"s"',
+      ],
+      ['let g = (x: T) => x.size(); g(self[1])', '[1.5].size()', '"r"'],
+      [
+        'function g(s: Self) -> string { s[1].size() }; g(self)',
+        '["x"].size()',
+        '"s"',
+      ],
+      [
+        'function g(x: T, n: integer = 2) -> string { x.size() }; g(self[1])',
+        '[1.5].size()',
+        '"r"',
+      ],
       // A type test reads `T` the same way.
       ['if (self[2] is T) { "yes" } else { "no" }', '[1, "b"].size()', '"yes"'],
       // …also in the initializer of a local that has no annotation.

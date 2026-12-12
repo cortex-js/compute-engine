@@ -122,6 +122,25 @@ export function resolvedTypeOperand(
 }
 
 /**
+ * The implementation literals of a conformance. The conformance checks their
+ * parameter annotations against its head pattern, and an annotation that
+ * names `Self` or a clause variable of a conditional conformance resolves in
+ * no scope: a call does not check that each one resolves (CE-2710).
+ */
+const CONFORMANCE_IMPLEMENTATIONS = new WeakSet<Expression>();
+
+/** Record `literal` as an implementation literal of a conformance. */
+export function markConformanceImplementation(literal: Expression): void {
+  CONFORMANCE_IMPLEMENTATIONS.add(literal);
+}
+
+/** Whether `literal` is an implementation literal of a conformance
+ * ({@link markConformanceImplementation}). */
+export function isConformanceImplementation(literal: Expression): boolean {
+  return CONFORMANCE_IMPLEMENTATIONS.has(literal);
+}
+
+/**
  * Force the resolution of a canonical `Function` literal's type operands while
  * the scope that declares those type names is still current.
  *

@@ -49,6 +49,14 @@
   simplifying `ln(exp(z))` and then substituting `4i` gives approximately
   `−2.283185307i`. Previously it gave `4i`.
 
+- **A call of a function whose parameter type does not exist is an error**
+  (CE-2710). After `import "./shapes.epsil" as g`, with
+  `function f(p: g::Nope) { p }`, `f(1)` now gives the
+  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously
+  the parameter had no type, and `f(1)` gave `1`. The same applies after
+  `import all`, and in MathJSON to
+  `["Apply", ["Function", "p", ["Typed", "p", "'nosuchtype'"]], 1]`.
+
 ### Bug Fixes
 
 - **`parallel for` refuses a call of a top-level function variable that

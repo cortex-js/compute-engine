@@ -143,6 +143,7 @@ import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definiti
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
 import {
   functionLiteralReturnMarker,
+  markConformanceImplementation,
   optionalParameterTarget,
   parseTypeOperand,
 } from './boxed-expression/function-literal.js';
@@ -1918,6 +1919,9 @@ function registerConformance(
     );
     if (failure !== null) return failure;
   }
+  for (const step of steps)
+    if (step.action !== 'none' && step.part !== undefined)
+      markValidatedImplementations(step.part);
 
   // Registering a conformance can WIDEN a dispatcher's DERIVED effect set (the
   // union over the conformers of a bare requirement), and a function annotated
@@ -3063,6 +3067,7 @@ export function settleConformancesAfterFill(ce: IComputeEngine): void {
           authored,
           edge.where
         );
+        if (failure === null) markValidatedImplementations(authored);
         const covered = settleFieldBacking(ce, record, edge);
         edge.pending = failure !== null || !covered;
       }
@@ -3539,6 +3544,18 @@ function groundedImplementationBlock(
   return result;
 }
 
+/** Record each implementation literal of `block`, which the conformance
+ * validated (`implementationProblem()`): a call of it does not check that
+ * its parameter annotations resolve (`markConformanceImplementation()`).
+ * Only a literal that passed the validation once is marked, and such a
+ * literal has no parameter annotation that fails to parse. */
+function markValidatedImplementations(
+  block: Record<string, Expression | JSImplementation>
+): void {
+  for (const value of Object.values(block))
+    if (isExpressionImplementation(value)) markConformanceImplementation(value);
+}
+
 /**
  * The scope that declared each implementation literal of a conformance, and
  * the table of the type names that its program resolved
@@ -3630,19 +3647,21 @@ function groundedImplementationBlockAt(
  * For a conditional edge (`type list<T> is P where T is Q { … }`), the
  * annotation of each declaration and the type of each type test in the body
  * of a function literal (`let a: T = self[1]`, `let s: Self = self`,
- * `x is T`) reads each clause variable as
+ * `x is T`), and each parameter annotation of a function literal nested in
+ * the body (`function g(x: T)`), reads each clause variable as
  * its solved value at the receiver and `Self` as the instantiated head, as a
  * ground conformance reads `Self` as its target. The block that the edge
  * stores is not grounded ({@link groundedImplementationBlock}), and no scope
  * declares the clause variables, so such an annotation does not otherwise
- * parse when the body runs.
+ * parse when the body runs, and a call of a nested literal with a parameter
+ * annotation that does not parse is an error.
  *
  * Only these texts change: the parameter annotations and the return
- * marker of the literal stay as written, as the implementation check reads
- * them against the head pattern. A text that the instance does not change is
- * kept as the author wrote it. A host callback, the implementation of an edge
- * that is not conditional and a receiver that the edge does not admit give
- * `impl`.
+ * marker of the literal itself stay as written, as the implementation check
+ * reads them against the head pattern. A text that the instance does not
+ * change is kept as the author wrote it. A host callback, the implementation
+ * of an edge that is not conditional and a receiver that the edge does not
+ * admit give `impl`.
  */
 function implementationAtReceiver(
   ce: IComputeEngine,
@@ -3652,13 +3671,34 @@ function implementationAtReceiver(
 ): Expression | JSImplementation {
   if (edge.where === undefined || !isExpressionImplementation(impl))
     return impl;
+  // The slot of the type text of `node`. `param` is true for a parameter of
+  // a function literal nested in the body (`function g(x: T)`): its
+  // annotation is read when that literal is applied, where no scope declares
+  // the clause variables either.
+  const typeSlot = (node: Expression, param: boolean): number | undefined =>
+    param &&
+    isFunction(node, 'Typed') &&
+    node.nops === 2 &&
+    typeTextOf(node.ops[1]) !== undefined
+      ? 1
+      : bodyTypeTextSlot(node);
+  // Whether the operand `i` of `node` is a parameter of a nested literal,
+  // or the parameter inside its `Optional` wrapper.
+  const isParameterOperand = (
+    node: Expression,
+    i: number,
+    param: boolean
+  ): boolean =>
+    (isFunction(node, 'Function') && node !== impl && i > 0) ||
+    (param && isFunction(node, 'Optional') && i === 0);
   // Most literals have no such annotation: skip the solve of the clause.
   let hasSlot = literalHasBodyTypeText.get(impl);
   if (hasSlot === undefined) {
-    const walk = (node: Expression): boolean =>
+    const walk = (node: Expression, param: boolean): boolean =>
       isFunction(node) &&
-      (bodyTypeTextSlot(node) !== undefined || node.ops.some(walk));
-    hasSlot = walk(impl);
+      (typeSlot(node, param) !== undefined ||
+        node.ops.some((op, i) => walk(op, isParameterOperand(node, i, param))));
+    hasSlot = walk(impl, false);
     literalHasBodyTypeText.set(impl, hasSlot);
   }
   if (!hasSlot) return impl;
@@ -3702,11 +3742,11 @@ function implementationAtReceiver(
       return undefined;
     }
   };
-  const rewrite = (node: Expression): Expression => {
+  const rewrite = (node: Expression, param: boolean): Expression => {
     if (!isFunction(node)) return node;
-    const slot = bodyTypeTextSlot(node);
+    const slot = typeSlot(node, param);
     const ops = node.ops.map((op, i) =>
-      i === slot ? op : rewrite(op)
+      i === slot ? op : rewrite(op, isParameterOperand(node, i, param))
     ) as Expression[];
     if (slot !== undefined) {
       const text = typeTextOf(node.ops[slot]);
@@ -3718,7 +3758,9 @@ function implementationAtReceiver(
     if (ops.every((op, i) => op === node.ops[i])) return node;
     return ce._fn(node.operator, ops, { canonical: false });
   };
-  const result = rewrite(impl);
+  const result = rewrite(impl, false);
+  // The copy keeps the parameter annotations of `impl` as written.
+  if (result !== impl) markConformanceImplementation(result);
   // The copy runs where the literal it copies runs. The rewritten texts name
   // the records of the receiver, which the home scope need not see (a
   // nominal type of a child scope, or one that shadows a type of the home):
@@ -3763,8 +3805,10 @@ function bodyTypeTextSlot(node: Expression): number | undefined {
   return undefined;
 }
 
-/** Whether a stored literal has a node that {@link bodyTypeTextSlot}
- * reads, keyed on the literal. */
+/** Whether a stored literal has a type text that
+ * {@link implementationAtReceiver} rewrites (a slot of
+ * {@link bodyTypeTextSlot}, or a parameter annotation of a nested literal),
+ * keyed on the literal. */
 const literalHasBodyTypeText = new WeakMap<Expression, boolean>();
 
 /** {@link implementationAtReceiver}'s results, keyed on the stored literal,

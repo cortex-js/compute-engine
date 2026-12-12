@@ -1189,6 +1189,18 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(value).toBe('5');
   });
 
+  test('after `import all`, a misspelled type in a parameter is an error', () => {
+    const files = { '/shapes.epsil': SHAPES };
+    const { problems, diagnostics } = runProgram(
+      files,
+      'from "./shapes.epsil" import all\nfunction f(p: Nope) { p }\nconst r = f(1)\n2'
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([
+      'Invalid type annotation: Unknown type `Nope` at `"Nope"`',
+    ]);
+  });
+
   test('a module that fails takes back its records and its imports of types', () => {
     const files = {
       '/shapes.epsil': SHAPES,
@@ -1878,6 +1890,20 @@ describe('NAMESPACE IMPORTS', () => {
       value: 'Point(1, 2)',
       diagnostics: [],
     });
+  });
+
+  test('a misspelled type of a namespace in a parameter is an error', () => {
+    // The error of the last statement is its value.
+    expect(run('function f(p: g::Nope) { p }\nf(1)')).toEqual({
+      value:
+        'Error(ErrorCode("invalid-type-annotation", "Unknown type `g::Nope`"), "\\"g::Nope\\"")',
+      diagnostics: [],
+    });
+    expect(
+      run('const h = (p: list<g::Nope>) => p\nconst r = h([1])\n2').diagnostics
+    ).toEqual([
+      'Invalid type annotation: Unknown type `g::Nope` at `"list<g::Nope>"`',
+    ]);
   });
 
   test('a protocol of a namespace in a type test', () => {
