@@ -76,6 +76,12 @@
 
 ### Behavior Changes
 
+- **JavaScript now compiles more list and dictionary operations.**
+  A chain such as `0 <= L <= 3` gives a boolean mask for a flat numeric
+  list. An `if` can select masks of different lengths, including an empty
+  one. For dictionaries with known keys, `keys(d)` and `length(d)` now
+  compile. `Flatten(g, 0)` preserves the rows of a ragged numeric list.
+  These expressions previously fell back to the interpreter.
 - **`PolynomialDegree` and the other polynomial operators refuse an absent
   argument** (CE-2648), as `Expand` and `Factor` refuse it.
   `PolynomialDegree(At(["a", "b"], 5), x)` gave `0` and

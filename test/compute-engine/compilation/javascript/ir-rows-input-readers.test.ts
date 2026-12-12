@@ -528,19 +528,21 @@ describe('Flatten of the rows (CE-1734)', () => {
     expect(c.code).toContain('for (const _row of _.L)');
   });
 
-  it.each([
-    ['to the depth 0, whose value is the rows', ['Flatten', 'L', 0], /depth 0/],
-    [
-      'to a depth known at run time',
-      ['Flatten', 'L', 'n'],
-      /not a constant non-negative integer/,
-    ],
-  ] as [string, MathJsonExpression, RegExp][])(
-    '%s declines',
-    (_, expr, why) => {
-      expect(() => compile(local.box(expr), { fallback: false })).toThrow(why);
+  it('depth zero preserves ragged rows, including empty rows', () => {
+    const keep = compile(local.box(['Flatten', 'L', 0]), { fallback: false });
+    const read = compile(local.box(['Length', ['Flatten', 'L', 0]]), {
+      fallback: false,
+    });
+    for (const L of [...GRAPHS, [[4, 5], [], [6]]]) {
+      expect(keep.run({ L })).toEqual(L);
+      expect(read.run({ L })).toBe(L.length);
     }
-  );
+  });
+
+  it('a depth known at run time declines', () => {
+    expect(() => compile(local.box(['Flatten', 'L', 'n']), { fallback: false }))
+      .toThrow(/not a constant non-negative integer/);
+  });
 
   it.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
     'declines on %o',

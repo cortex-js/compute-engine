@@ -96,6 +96,11 @@ function expectDeclines(
 }
 
 describe('a dictionary literal compiles on JavaScript', () => {
+  test('length counts the keys of a dictionary', () => {
+    expectAgrees('let d = {w -> t, a -> 3}; length(d)');
+    expectAgrees('length({->})');
+  });
+
   test.each([
     // The witness of CE-1771: `d["w"]` and `d.w`.
     'let d = {w -> t, fill -> "red"}; d["w"] + 1',
@@ -235,12 +240,6 @@ describe('a dictionary declines', () => {
     expectDeclines(
       'let d = {w -> t} if t > 0 else {v -> t}; 1',
       /arms of two types/
-    ));
-
-  test('the length of a dictionary', () =>
-    expectDeclines(
-      'let d = {w -> t, a -> 3}; length(d)',
-      /a scalar where a list is required/
     ));
 
   test.each(['glsl', 'interval-js'] as const)('on %s', (to) =>

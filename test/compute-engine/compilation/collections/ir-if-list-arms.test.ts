@@ -79,6 +79,23 @@ function matches(json: Json, oracle: Json = json): void {
 }
 
 describe('lists of two lengths on JavaScript: the interpreter values', () => {
+  test('a boolean mask carries the length of the selected arm', () => {
+    const mask = ['If', gt('x', 0), gt('D', 0), ['List', 'False']];
+    const result = js(mask);
+    const length = js(['Length', mask]);
+    for (const x of [1, -1]) {
+      const input = { x, D: [-1, 2] };
+      const expected = x > 0 ? [false, true] : [false];
+      expect(result.run(input)).toEqual(expected);
+      expect(length.run(input)).toBe(expected.length);
+    }
+    const empty = js(['If', gt('x', 0), ['List', 'True'], ['Block', ['List']]]);
+    expect(empty.run({ x: -1 })).toEqual([]);
+    expect(empty.run({ x: 1 })).toEqual([true]);
+    for (const to of [glsl, interval])
+      expect(failure(() => to(mask))).toBeDefined();
+  });
+
   const FORMS: [string, Json][] = [
     ['two stated lengths', C],
     ['two run-time lengths', R],

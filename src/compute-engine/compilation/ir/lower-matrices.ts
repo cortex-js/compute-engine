@@ -204,12 +204,7 @@ export function matrixLowering(
     const axes = [0, 1].map((axis) =>
       matrices.map((v) => length(type(v).shape[axis]))
     );
-    for (const lengths of axes) {
-      const known = lengths
-        .map((n) => lists.knownLength(n))
-        .filter((c) => c !== undefined);
-      if (new Set(known).size > 1) return undefined;
-    }
+    if (axes.some(lists.conflictingLengths)) return undefined;
     const [n, w] = axes.map((lengths) =>
       lengths.reduce((x, y) => lists.agreedLength(e, x, y)!)
     );
@@ -429,7 +424,7 @@ export function matrixLowering(
    *  or of such a part of a tuple input (`chunks()` of `lower-lists.ts`):
    *  the elements of its rows, in order, copied from the host's rows by
    *  the region `rows.flat`. A depth of 1 or more flattens the one nesting
-   *  level; a depth of 0, whose value is the rows, declines. `undefined`
+   *  level. A depth of 0 preserves the rows. `undefined`
    *  for another operand. */
   const flattenRows = (e: Fn): V | undefined => {
     const x = e.ops[0];
@@ -442,24 +437,21 @@ export function matrixLowering(
     const r = lists.chunks(x);
     if (r === undefined || typeof r === 'number' || r.row === undefined)
       return undefined;
-    if (flattenDepth(e) === 0)
-      decline(
-        e,
-        '`Flatten` to the depth 0 of a list of rows of different lengths (its value is the rows)'
-      );
     return rowsFlat(e, r.rows(), r.lane ?? lane);
   };
 
-  /** The elements of the rows of `g`, of the lane `rows` of elements of
-   *  `lane`, in order (the region `rows.flat`). */
-  const rowsFlat = (e: Fn, g: V, lane: 'integer' | 'real'): V =>
-    cx.region(
+  /** Depth zero keeps the rows and their lengths. Any positive depth
+   *  reads their elements in order (the region `rows.flat`). */
+  const rowsFlat = (e: Fn, g: V, lane: 'integer' | 'real'): V => {
+    if (flattenDepth(e) === 0) return g;
+    return cx.region(
       lane === 'integer' ? 'rows.flat.int' : 'rows.flat',
       [g],
       [],
       () => [],
       e
     )[1];
+  };
 
   /** The operators of `MATRIX_HEADS`. */
   const matrix = (e: Fn): V => {
@@ -531,14 +523,8 @@ export function matrixLowering(
     const m = numbers(e, e.ops[0]);
     // `Flatten` of a list of lists of run-time length whose rows can have
     // different lengths (CE-1736): the elements of its rows.
-    if (type(m).lane === 'rows') {
-      if (flattenDepth(e) === 0)
-        decline(
-          e,
-          '`Flatten` to the depth 0 of a list of rows of different lengths (its value is the rows)'
-        );
+    if (type(m).lane === 'rows')
       return rowsFlat(e, m, cx.rowsElements.get(m)!);
-    }
     const shape = type(m).shape;
     const rank = shape.length;
     // A matrix whose rows have a run-time length (an input or a parameter

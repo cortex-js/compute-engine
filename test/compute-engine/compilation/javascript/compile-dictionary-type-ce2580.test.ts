@@ -102,6 +102,27 @@ function declines(program: string, reason: string) {
   expect(run(program).error).toContain(reason);
 }
 
+describe('dictionary keys in compiled Epsil', () => {
+  test('key order, repeated keys and the empty dictionary', () => {
+    same('keys({z -> t, a -> true})');
+    same('keys({->})');
+    same('keys(dictionaryFrom([("z", t), ("2", t), ("1", t), ("z", 0)]))');
+  });
+
+  test('reading the keys or length evaluates the fields once', () => {
+    for (const op of ['keys', 'length'])
+      same(`do { let n = 0; let k = ${op}({z -> do { n = n+1; t }, a -> t}); (n, k) }`);
+  });
+
+  test('an explicit tag selects a branch of a common record layout', () => {
+    const program = `do {
+      let d = if t > 0 { {_tag -> "on", value -> t} } else { {_tag -> "off", value -> -t} }
+      if d._tag == "on" { d.value } else { 0 }
+    }`;
+    for (const t of [-2, 2]) same(program, t);
+  });
+});
+
 describe('CE-2580: N of a value of type dictionary', () => {
   test('a dictionary of numbers, points, booleans, lists and strings', () => {
     same('numeric({a -> t})');

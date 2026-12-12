@@ -1177,25 +1177,39 @@ export function loopPasses(
   return passes(entryOf(p).body);
 }
 
-/** The functions of `p` that are in a cycle of the call graph: one walk
- *  from each function, each function visited once per walk. */
+/** Cycles among the emitted functions, or among their sources when
+ *  specializations of one user function share storage. */
 export function recursiveFunctions(
-  functions: readonly IRFunction[]
+  functions: readonly IRFunction[],
+  by: 'name' | 'source' = 'name'
 ): Set<string> {
-  const callees = new Map<string, string[]>();
-  const calls = (r: Region): string[] =>
-    r.body.flatMap((i) => [
-      ...(i.k === 'call' ? [i.fn] : []),
-      ...regionsOf(i).flatMap(calls),
-    ]);
-  for (const f of functions) callees.set(f.name, calls(f.body));
-  const cyclic = new Set<string>();
+  const sources = by === 'source'
+    ? new Map(functions.map((f) => [f.name, f.source ?? f.name]))
+    : undefined;
+  const key = (name: string) => sources?.get(name) ?? name;
+  const callees = new Map<string, Set<string>>();
+  const calls = (r: Region, into: Set<string>): void => {
+    for (const i of r.body) {
+      if (i.k === 'call') into.add(key(i.fn));
+      for (const child of regionsOf(i)) calls(child, into);
+    }
+  };
   for (const f of functions) {
+    const name = key(f.name);
+    const edges = callees.get(name) ?? new Set<string>();
+    calls(f.body, edges);
+    callees.set(name, edges);
+  }
+  const cyclic = new Set<string>();
+  for (const [name, edges] of callees) {
     const seen = new Set<string>();
-    const pending = [...callees.get(f.name)!];
+    const pending = [...edges];
     while (pending.length > 0) {
       const g = pending.pop()!;
-      if (g === f.name) cyclic.add(g);
+      if (g === name) {
+        cyclic.add(name);
+        break;
+      }
       if (seen.has(g)) continue;
       seen.add(g);
       pending.push(...(callees.get(g) ?? []));

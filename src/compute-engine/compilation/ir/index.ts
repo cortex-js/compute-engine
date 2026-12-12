@@ -322,10 +322,13 @@ export function admits(
   }
   if (entry.tuple === true && profile.syntax.retTuple === undefined)
     return { head: 'Tuple', cause: 'a `Tuple` of elements of several shapes' };
-  if (!profile.recursion && recursiveFunctions(p.functions).size > 0)
-    return {
-      cause: `a recursive function (\`${[...recursiveFunctions(p.functions)].join('`, `')}\`)`,
-    };
+  if (!profile.recursion) {
+    const cyclic = recursiveFunctions(p.functions);
+    if (cyclic.size > 0)
+      return {
+        cause: `a recursive function (\`${[...cyclic].join('`, `')}\`)`,
+      };
+  }
   return undefined;
 }
 

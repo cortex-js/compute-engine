@@ -262,20 +262,24 @@ describe('IR slice: Mod(x, 1), the fractional part', () => {
 });
 
 describe('IR slice: a chain with a list', () => {
-  test('of three or more operands declines (no conditional on a list)', () => {
-    for (const json of [
-      ['Less', 'D', 0, 1],
-      ['Less', 'L', 0, 1],
-      ['Less', 0, 1, 'L'],
-    ])
-      expect(declineOf(() => js(json)).cause).toMatch(
-        /a chain of three or more operands with a list|arms of two types/
-      );
-    expect(js(['Less', 0, 'L']).run({ L: [1, -1, 0] })).toEqual([
-      true,
-      false,
-      false,
+  test('ordering threads every pair over the list', () => {
+    const L = [-1, 0, 1];
+    expect(js(['Less', 0, 'L']).run({ L })).toEqual([false, false, true]);
+    expect(js(['Less', 'L', 0, 1]).run({ L })).toEqual([true, false, false]);
+    expect(js(['Less', 1, 0, 'L']).run({ L })).toEqual([false, false, false]);
+    const mask = js(['LessEqual', 0, 'D', 3]);
+    expect(mask.run({ D: [-1, 0, 1, 3, 4] })).toEqual([
+      false, true, true, true, false,
     ]);
+    expect(mask.run({ D: [] })).toEqual([]);
+    const between = js(['Less', 0, 'D', 'E', 5]);
+    expect(between.run({ D: L, E: [1, 2, 3] })).toEqual([false, false, true]);
+    expect(() => between.run({ D: L, E: [1, 2] })).toThrow(RangeError);
+  });
+
+  test('an effectful operand keeps the chain on the interpreter', () => {
+    expect(declineOf(() => js(['Less', 0, 'D', ['Random']])).cause)
+      .toMatch(/pure scalars and flat lists/);
   });
 });
 

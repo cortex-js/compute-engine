@@ -111,6 +111,7 @@ import {
   widensTo,
   lengthValues,
   mapLengths,
+  recursiveFunctions,
   regionsOf,
   sameShape,
   scalarType,
@@ -1969,12 +1970,7 @@ function lowerOnce(
       ) {
         const sources = flat.map((v) => lists.listSource(v));
         // Two constants that a check proved the lengths equal to.
-        const known = new Set(
-          sources
-            .map((s) => lists.knownLength(s.length))
-            .filter((n) => n !== undefined)
-        );
-        if (known.size > 1)
+        if (lists.conflictingLengths(sources.map((s) => s.length)))
           decline(node, 'lists of different lengths or ranks');
         let length = sources[0].length;
         for (const s of sources.slice(1))
@@ -3317,6 +3313,16 @@ function lowerOnce(
         return knownJoin(e) ?? lists.join(e);
       case 'DictionaryFrom':
         return dictionaryFrom(e);
+      case 'Keys': {
+        if (!javascript || e.nops !== 1) decline(e, 'unsupported `Keys`');
+        const t = type(value(e.ops[0])!);
+        if (!isRecord(t) || t.head !== 'Dictionary')
+          decline(e, '`Keys` of a value other than a dictionary');
+        const keys = t.names ?? [];
+        return keys.length === 0
+          ? emptyList(e, 'string')
+          : list(e, keys.map((k) => b.constant(k, 'string')));
+      }
       case 'Join':
         return lists.joinLists(e);
       case 'RandomChoice': {
@@ -3806,8 +3812,13 @@ function lowerOnce(
           return apply(e, ofOp('text.length'), [s]);
         }
         // Of a row at an index known at run time: NaN where it is absent.
-        const s = lists.source(e.ops[0], false, true);
-        return rowLengths.get(s.length) ?? s.length;
+        const s = lists.source(e.ops[0], true, true);
+        if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
+        // Read the dictionary once, including effects in its fields.
+        const t = type(s);
+        if (isRecord(t) && t.head === 'Dictionary')
+          return b.constant(t.fields!.length, 'integer');
+        decline(e.ops[0], 'a scalar where a list is required');
       }
       case 'DeleteAt': {
         // Of the `List` of the arguments of a rest parameter (CE-2082);
@@ -4775,6 +4786,27 @@ function lowerOnce(
     // The pairs of a chain, joined by `And`.
     if (r.arity === 'chain') {
       if (e.nops < 2) decline(e, `\`${e.operator}\` with ${e.nops} operands`);
+      // A list makes an ordering chain an element-wise mask. Lower each
+      // operand once, including a shared middle operand. Scalar chains
+      // short-circuit, and equality of lists compares whole values.
+      if (
+        javascript &&
+        e.nops > 2 &&
+        ['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(e.operator) &&
+        e.ops.some((o) => o.type.matches('list'))
+      ) {
+        const before = b.effects;
+        const args = e.ops.map((o) => value(o)!);
+        if (
+          b.effects > before ||
+          facts(e).writes.size > 0 ||
+          !args.some((v) => type(v).shape.length === 1) ||
+          args.some((v) => tuples.has(v) || type(v).shape.length > 1)
+        )
+          decline(e, 'an ordering chain requires pure scalars and flat lists');
+        const pairs = args.slice(1).map((v, i) => apply(e, r, [args[i], v]));
+        return apply(e, 'And', pairs);
+      }
       let prev = value(e.ops[0])!;
       const pair = (i: number) => {
         const v = value(e.ops[i + 1])!;
@@ -6427,6 +6459,19 @@ function lowerOnce(
         x = b.reopen(a.region, () => colors.oklch(node, x));
         y = b.reopen(c.region, () => colors.oklch(node, y));
       }
+      // An empty literal defaults to integers, including one returned by
+      // an Epsil block. The other arm supplies the boolean element type.
+      if (
+        javascript &&
+        cause === ARMS_OF_TWO_TYPES &&
+        ((tx.lane === 'integer' && emptyLists.has(x) && ty.lane === 'boolean') ||
+          (ty.lane === 'integer' && emptyLists.has(y) && tx.lane === 'boolean')) &&
+        node.type.matches('list<boolean>')
+      ) {
+        if (tx.lane === 'integer')
+          x = b.reopen(a.region, () => emptyList(node, 'boolean'));
+        else y = b.reopen(c.region, () => emptyList(node, 'boolean'));
+      }
       let t = joinType(type(x), type(y));
       // An empty list and a list of lists of reals or integers (an input, a
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
@@ -6455,7 +6500,7 @@ function lowerOnce(
       // is a stated length; otherwise the length of the arm taken is a
       // result too, before the list (README, "Lists"). With `points` (a
       // list local written whole, `wholeLocal()`), lists of points of one
-      // stated length too, and a flat list of booleans of such a local.
+      // stated length too. JavaScript also joins flat boolean masks.
       const [n, m] = [type(x).shape, type(y).shape];
       const lane = joinType(scalarType(type(x).lane), scalarType(type(y).lane));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
@@ -6471,7 +6516,9 @@ function lowerOnce(
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
         (isSubLane(lane?.lane ?? 'boolean', 'real') ||
-          (whole !== undefined && n.length === 1 && lane?.lane === 'boolean'))
+          ((whole !== undefined || (javascript && cause === ARMS_OF_TWO_TYPES)) &&
+            n.length === 1 &&
+            lane?.lane === 'boolean'))
       ) {
         const k = stated(n[0]);
         const [p, q] = [rowLength(x), rowLength(y)];
@@ -8564,9 +8611,8 @@ function lowerOnce(
       // code is emitted, so the clause is a loop of one pass per key, in
       // the order of the keys, with `k` the key, a string (CE-1920): each
       // pass counts for the `iterationBudget`. A read `d[k]` is then a read
-      // of that key. `{->}` has no pass. With a `Break` or a `Continue`, in
-      // a `ParallelLoop`, or of a `Keys` that is not the library's, `Keys`
-      // declines below.
+      // of that key. `{->}` has no pass. With a `Break` or a `Continue` or
+      // in a `ParallelLoop`, the ordinary list loop reads the keys below.
       const keys = c.ops[1];
       if (
         javascript &&
@@ -9108,12 +9154,8 @@ function lowerOnce(
         decline(l, 'a list integrand whose list is not a list of reals');
       return lists.listSource(v);
     });
-    const known = new Set(
-      sources
-        .map((s) => lists.knownLength(s.length))
-        .filter((n) => n !== undefined)
-    );
-    if (known.size > 1) decline(e, 'lists of different lengths');
+    if (lists.conflictingLengths(sources.map((s) => s.length)))
+      decline(e, 'lists of different lengths');
     let length = sources[0].length;
     for (const s of sources.slice(1)) {
       const fixed = lists.knownLength(length);
@@ -10216,9 +10258,9 @@ function lowerOnce(
   /** `DictionaryFrom(L)` of a list whose elements are known when the code
    *  is emitted (`knownElements`, CE-1925), each a pair `(k, v)` whose key
    *  is a string known then: the dictionary record of these keys
-   *  (`dictionaryOf()` of `lower-records.ts`), in the order in which each
-   *  key first comes, each of the value of its last pair, as the
-   *  interpreter makes it. Otherwise, and on another target, it declines. */
+   *  (`dictionaryOf()` of `lower-records.ts`), in dictionary key order with
+   *  the value of the last pair for each key. Otherwise, and on another
+   *  target, it declines. */
   const dictionaryFrom = (e: Fn): V => {
     if (!isLibrary(e) || e.nops !== 1 || !options.javascript || bigint)
       decline(
@@ -10241,8 +10283,9 @@ function lowerOnce(
         e,
         '`DictionaryFrom` of a list whose elements are not known when the code is emitted'
       );
-    const names: string[] = [];
-    const values: V[] = [];
+    // BoxedDictionary enumerates Object.keys: array indices first in
+    // ascending order, then other keys in insertion order, last value wins.
+    const fields: Record<string, V> = Object.create(null);
     for (const p of pairs) {
       const kv = knownElements.get(p);
       if (kv === undefined || kv.length !== 2)
@@ -10255,13 +10298,9 @@ function lowerOnce(
           '`DictionaryFrom` of a pair whose key is not a string known when the code is emitted'
         );
       if (typeof c !== 'string') cx.readKnown(kv[0]);
-      const at = names.indexOf(key);
-      if (at < 0) {
-        names.push(key);
-        values.push(kv[1]);
-      } else values[at] = kv[1];
+      fields[key] = kv[1];
     }
-    return records.dictionaryOf(e, names, values);
+    return records.dictionaryOf(e, Object.keys(fields), Object.values(fields));
   };
 
   /** The value `x` written to a list local written whole of the lane `lane`
@@ -10559,31 +10598,7 @@ function lowerOnce(
     // user functions: the functions of one user function (one per lane of
     // its arguments) count as one, since they store the same slots.
     if (recordSlots.length > 0) {
-      const named = new Map(
-        p.functions.map((f) => [f.name, f.source ?? f.name])
-      );
-      const callees = new Map<string, Set<string>>();
-      const calls = (r: Region, into: Set<string>): void =>
-        r.body.forEach((i) => {
-          if (i.k === 'call') into.add(named.get(i.fn) ?? i.fn);
-          regionsOf(i).forEach((x) => calls(x, into));
-        });
-      for (const f of p.functions) {
-        const n = named.get(f.name)!;
-        calls(f.body, callees.get(n) ?? callees.set(n, new Set()).get(n)!);
-      }
-      const cyclic = (n: string): boolean => {
-        const seen = new Set<string>();
-        const pending = [...(callees.get(n) ?? [])];
-        while (pending.length > 0) {
-          const g = pending.pop()!;
-          if (g === n) return true;
-          if (seen.has(g)) continue;
-          seen.add(g);
-          pending.push(...(callees.get(g) ?? []));
-        }
-        return false;
-      };
+      const cyclic = recursiveFunctions(p.functions, 'source');
       const store = (r: Region): Expression | undefined => {
         for (const i of r.body) {
           const x =
@@ -10599,7 +10614,7 @@ function lowerOnce(
       };
       for (const g of p.functions) {
         const x =
-          g.source !== undefined && cyclic(g.source)
+          g.source !== undefined && cyclic.has(g.source)
             ? store(g.body)
             : undefined;
         if (x !== undefined)

@@ -1049,7 +1049,7 @@ elements `rows.get`, so `At`, `First` and `Last` of an element of an absent row
 are NaN; `Flatten` of `g` to a depth other than 0 (`flattenRows()` of
 `lower-matrices.ts`, CE-1734): the region `rows.flat` or `rows.flat.int`, whose
 results are the count and a new list of the elements of the rows in order, which
-every reader of a list reads (a depth of 0, whose value is the rows, declines);
+every reader of a list reads (depth 0 preserves the rows);
 and an argument of a call at a parameter of that lane, which takes it whole. The
 interpreter's absent row is `Missing`, and `Length` of it is `Missing`:
 `rowLengths` of `lower.ts` maps the count of the build to `rows.rowlen.nan` (NaN
@@ -1758,7 +1758,7 @@ parameter before it, the count of a `Filter` and of a `Range` an instruction.
 Two lists with the same length value have one length (`D + Map(f, D)`,
 `Range(1, n) + Range(1, n)`, after `cse`); the verifier checks that a length
 value is visible where a type names it. The arms of an `If` or a `Which` that
-are flat lists of reals or integers of two lengths (two length values, a stated
+are flat lists of reals, integers or booleans of two lengths (two length values, a stated
 length beside a length value, two stated lengths) give a list of the length of
 the arm taken: the `if` has that length as a result before the list, each arm
 yields its own, and the verifier reads the list yield of an arm against that
@@ -2332,11 +2332,12 @@ nothing past its end, and a longer one is read only as far as `L` goes
 list of numbers, not a mask; an index typed as a union declines. A list on the
 boolean lane holds only true and false, so no compiled mask has an undefined
 member (the interpreter's `Missing` or `NaN` member, which keeps nothing, comes
-from forms that decline: a `Which` with no default, a literal `Missing`). The
-rows that make a mask thread as the interpreter's: `Equal` and `NotEqual` of a
+from forms that decline: a `Which` with no default, a literal `Missing`). On
+JavaScript outside bigint mode, a pure ordering chain with flat lists lowers
+each operand once, then combines adjacent comparisons by element-wise `And`.
+The scalar case keeps its short circuit. The rows that make a mask thread as the interpreter's: `Equal` and `NotEqual` of a
 list and a scalar (`L[K = 1]`; of two lists the interpreter compares the lists,
-one boolean, `equality()` below; a chain of three operands with a list
-declines), and `Not`, `And` and `Or` of lists, with a scalar broadcast
+one boolean, `equality()` below; equality chains with a list decline), and `Not`, `And` and `Or` of lists, with a scalar broadcast
 (`And(False, M)` is a list of false); an `And` or an `Or` of a list lowers every
 operand, and one with an effect declines. Lists of two run-time lengths are
 compared at run time ("Lists"): a `RangeError` where they differ, the
@@ -3948,7 +3949,7 @@ is the binding's, declared or inferred by the engine: with no declaration,
 at N = 4; so is `F(k, p) := Which(k = 0, p, True, F(k − 1, p) + (1, 0))` of
 `(real, tuple<real, real>) -> tuple<real, real>`, `[4, 2]` for `F(3, (1, 2))`.
 The arms of a `Which` in such a body follow the rule of the arms ("Lists"): a
-list of points or of booleans and a list of another length in the two arms
+list of points and a list of another length in the two arms
 decline ("arms of two types"), and so do lists of two lengths on GLSL (which has
 no recursion either) and in the interval mode. Declined: a recursive call of a
 function whose list or tuple result has elements of no stated type
@@ -4464,8 +4465,9 @@ tuple, the discharges of `absent()`.
   (`IRType.head`), so two dictionaries of other keys are two record types and an
   `If` whose arms have two sets of keys declines ("arms of two types").
   `Field(d, "w")` (`d.w`) and `At(d, "w")` (`d["w"]`) give the field of that
-  name; `At` of an index that is not a constant key (`d[1]`), `First`, `Last`
-  and `Length` of a dictionary decline, as does a key that the literal does not
+  name. `Keys` builds a list of the names and `Length` counts the fields.
+  `At` of an index that is not a constant key (`d[1]`), `First` and `Last`
+  of a dictionary decline, as does a key that the literal does not
   have, and a dictionary with the key `__proto__` (an object literal of the
   result would set the prototype). `MatchesType` of a dictionary is not decided
   by its IR type (`valueTypeOf()` gives `undefined`). A parameter of no stated

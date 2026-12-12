@@ -421,6 +421,19 @@ export function listLowering(cx: Lowering) {
     return undefined;
   };
 
+  /** Strict broadcasting cannot join two different known lengths. Check
+   *  every axis before emitting any run-time agreement checks. */
+  const conflictingLengths = (lengths: readonly V[]): boolean => {
+    let known: number | undefined;
+    for (const n of lengths) {
+      const k = knownLength(n);
+      if (k === undefined) continue;
+      if (known !== undefined && known !== k) return true;
+      known = k;
+    }
+    return false;
+  };
+
   /** The length of a build that reads, at each index, two lists of the
    *  lengths `x` and `y` (`agree()`): `x` where they are one value or equal
    *  constants; on JavaScript, the length plus the value 0 of the check, so
@@ -4423,6 +4436,7 @@ export function listLowering(cx: Lowering) {
     checks,
     agree,
     agreedLength,
+    conflictingLengths,
     knownLength,
     reduce,
     reduction,

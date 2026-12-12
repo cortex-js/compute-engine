@@ -2425,7 +2425,7 @@ for a row is not a list, `Length`, `Count`, `IsEmpty`, `IndexWhere`, `Fold`,
 `Reduce`; #638); the row `g[i]` at an index known at run time, negative from
 the end, read by a reader of a list (#638, #639); `Flatten(g)`, a new list of
 the elements of its rows in order, which every reader of a list reads
-(`Flatten(g, 0)`, whose value is the rows, declines; CE-1734); and an
+(`Flatten(g, 0)` preserves the rows, including empty ones); and an
 argument of a call at a parameter of that type, which takes it whole. Out of
 range the interpreter's
 row is `Missing`: compiled, `Length(g[i])` is `NaN`, `First`, `Last` and an
@@ -4473,6 +4473,15 @@ Compiled pairing preserves shortest-input semantics. `PointList`, elementwise
 selection, Map lowering/fusion, exact-map proof, and collection callbacks must
 retain evaluation-once and effect ordering.
 
+On JavaScript outside the bigint mode, an ordering chain of pure real
+scalars and flat numeric lists compares adjacent operands and combines
+their masks element by element. Each operand is lowered once. With
+`L = [-1, 0, 1, 3, 4]`, `0 <= L <= 3` gives
+`[false, true, true, true, false]`. Equality of lists compares whole values,
+so a chain of equality comparisons with a list still declines. A scalar
+condition can select between flat boolean masks of different lengths,
+including an empty mask. The selected length travels with the mask.
+
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
 `Last` and the member reads read a component, an element-wise function maps
@@ -4728,13 +4737,15 @@ interval mode decline a list local that its block writes.
 
 On JavaScript a dictionary literal is a record (`compilation/ir/README.md`,
 "Records"): its values are the fields and its keys the field names.
-`d.a` and `d["a"]` read the field `a`; a key that the literal does not have,
-an index that is not a constant key (`d[1]`), and every other reader
-(`Length`, `Keys`, arithmetic, `Map`) decline. One exception (CE-1920): a
-`for k in keys(d)` is a pass per key, in the order of the keys, with `k`
-that key, so `d[k]` reads its field (Tycho's `figureStyled`). `{->}` has no
-pass. With a `break` or a `continue` in the body, or in a `parallel for`,
-`Keys` declines. A number read from a dictionary in this way, given to a
+`d.a` and `d["a"]` read the field `a`. `Length(d)` gives the number of
+keys and `Keys(d)` their list in dictionary order. Both evaluate the
+dictionary once. A missing key, an index that is not a constant key
+(`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+per key, in the order of the keys, with `k` that key, so `d[k]` reads its
+field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
+`break` or a `continue` in the body, or in a `parallel for`, the loop
+uses the ordinary list of strings and a run-time key cannot select a field.
+A number read from a dictionary in this way, given to a
 parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
 `v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
 of strings (`k in ["range", "smooth"]`) compiles too. As the result of the code,
@@ -4751,9 +4762,9 @@ and the `bigint` mode decline a dictionary literal ("records compile on
 javascript only").
 
 `DictionaryFrom` of a list of pairs whose keys are strings known when the
-code is emitted is the dictionary of these keys (CE-1925): a key comes in the
-place of its first pair, with the value of its last pair, as in the
-interpreter (`dictionaryFrom([("a", t), ("b", true), ("a", 3)])` is
+code is emitted is the dictionary of these keys (CE-1925): array index keys come
+first in ascending order, then other keys in order of first occurrence.
+Each key has the value of its last pair, as in the interpreter (`dictionaryFrom([("a", t), ("b", true), ("a", 3)])` is
 `{ a: 3, b: true }`). The list is a `List` literal, or a local declared
 `let pairs = []` that each write gives such a list: a `List` literal, or a
 `ListJoin` of the local and `List` literals (`pairs = [...pairs, (k, v)]`).
