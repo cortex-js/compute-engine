@@ -332,7 +332,7 @@ const POOL_BRAND = Symbol.for('@cortex-js/compute-engine/kernel-pool');
  * worker has its own stream, so its draws would not be the engine's.
  */
 const RANDOM_HELPERS =
-  /\b_SYS\.(drawNextRandomNumber|withRandomSeed|domainInterval|domainRange|domainList|randomPick|randomChoice|randomSample|shuffle|integrate|integrateMC|irIntegrate)\b/;
+  /\b_SYS\.(drawNextRandomNumber|withRandomSeed|domainInterval|domainRange|domainList|randomPick|randomChoice|randomSample|shuffle|integrate|integrateMC|irIntegrate|irIntegrateTrig)\b/;
 
 /** Whether the text of a compiled result can run on a worker. */
 export function isShippableCode(text: string): boolean {

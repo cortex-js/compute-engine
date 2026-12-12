@@ -1045,6 +1045,22 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
     params: [R],
     results: real,
   },
+  // JavaScript: `integrate` of an integrand `P(t)·g(t)` whose `P` is a sum
+  // of cosines of constant frequencies, the `trig` of the instruction. The
+  // region yields the integrand, then the envelope `g`; the runtime
+  // integrates each frequency on its own when the lobes of the integrand do
+  // not give its integral (CE-2670).
+  {
+    op: 'integrate.trig',
+    effect: 'may-fail',
+    args: [R, R],
+    params: [R],
+    results: (_, ys) =>
+      ys.length === 2 &&
+      ys.every((y) => y.shape.length === 0 && widensTo(y.lane, R))
+        ? [{ lane: R, shape: [] }]
+        : undefined,
+  },
   // The indices from 0 to `n - 1` sorted by the comparison that the region
   // yields (-1, 0 or 1) for the indices of its two parameters: the
   // interpreter's `Array.prototype.sort` of `Sort(L, (a, b) ↦ …)`.

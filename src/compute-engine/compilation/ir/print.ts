@@ -8,6 +8,7 @@
  * part of one, or be a value of `once` that every call shares.
  */
 
+import type { TrigSum } from '../../numerics/oscillatory-quadrature.js';
 import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
@@ -38,13 +39,14 @@ export type Spelling =
 
 /** The lines of a region instruction, around the lines of its body (the
  *  printer indents them): its results, operands and parameters by name,
- *  its `pieces`, and whether it has a second region (`closed`), whose
- *  lines `between` separates from those of the first. */
+ *  its `pieces` and its `trig`, and whether it has a second region
+ *  (`closed`), whose lines `between` separates from those of the first. */
 export type RegionSpelling = (r: {
   outs: string[];
   args: string[];
   params: string[];
   pieces?: number;
+  trig?: TrigSum;
   closed?: boolean;
 }) => {
   open: string[];
@@ -863,6 +865,7 @@ export function printProgram(
           args: i.args.map(use),
           params: inner.params.map(name),
           pieces: i.pieces,
+          ...(i.trig === undefined ? {} : { trig: i.trig }),
           ...(i.regions.length > 1 ? { closed: true } : {}),
         });
         s.open.forEach((x) => line(x));

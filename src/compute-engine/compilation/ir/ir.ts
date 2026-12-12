@@ -31,6 +31,7 @@ import type {
   BoxedValueDefinition,
   Expression,
 } from '../../global-types.js';
+import type { TrigSum } from '../../numerics/oscillatory-quadrature.js';
 
 export type Effect = 'pure' | 'may-fail' | 'effectful';
 
@@ -346,7 +347,9 @@ export type Instr =
     }
   | { k: 'call'; outs: V[]; fn: string; args: V[] }
   /** The region row `op`; `site` is the source text, for a warning.
-   *  `pieces`: the interval mode, the partition of an `integrate`. */
+   *  `pieces`: the interval mode, the partition of an `integrate`.
+   *  `trig`: the sum of cosines `P` of the integrand `P(t)·g(t)` of an
+   *  `integrate.trig`. */
   | {
       k: 'region';
       outs: V[];
@@ -355,6 +358,7 @@ export type Instr =
       regions: Region[];
       site?: string;
       pieces?: number;
+      trig?: TrigSum;
     };
 
 export type IRFunction = {

@@ -2965,7 +2965,15 @@ interpreter leaves the integral unevaluated. A scalar part that reads one of
 the lists (`Sum(E)` beside `Sin(x + E)`) declines. A sample that is not finite of a product with an exponential
 factor of the variable is its value in log space when that is finite, as in
 the interpreter: `∫₀^∞ x^100·e^−x dx` (its integrand is `∞·0` past about
-x = 1,200) is 100!. The fallback's estimate changes between runs, as in the
+x = 1,200) is 100!. On JavaScript, an integral with one bound a literal
+infinity whose integrand is a product of sines and cosines of linear
+arguments of constant frequencies and an envelope (`sin t·cos(√2·t)/t`)
+integrates each frequency on its own when its lobes give no value, as in the
+interpreter (`_SYS.irIntegrateTrig`): `∫₀^∞ sin t·cos(√2·t)/t dt` is 0.
+A frequency that reads an input or a name bound in the program (an index
+of `Sum`, a parameter) keeps the plain quadrature, which gives `NaN` for
+such lobes (CE-2912).
+The fallback's estimate changes between runs, as in the
 interpreter (`∫₀^1000 Mod(t, 1) dt` is about 500). A product with a
 rational constant `p/q` whose denominator is not a power of two is
 `(p · factors) / q`, so a quotient that is an integer in exact arithmetic is

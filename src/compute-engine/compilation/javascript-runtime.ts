@@ -156,7 +156,11 @@ import {
   insideQuadrature,
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
-import { integrateSemiInfiniteOscillatory } from '../numerics/oscillatory-quadrature.js';
+import {
+  integrateSemiInfiniteOscillatory,
+  integrateTrigProduct,
+  type TrigSum,
+} from '../numerics/oscillatory-quadrature.js';
 import {
   MAX_RANDOM_ELEMENT_COUNT,
   nextFrameDraw,
@@ -916,7 +920,11 @@ export const SYS_HELPERS = {
     // host capability registry — so a mocked or denied handler applies to
     // compiled code as it does to the interpreter. Absent only when the
     // static object is called directly, outside an engine.
-    draw?: () => number
+    draw?: () => number,
+    // The integrand as `P(t)·g(t)`, with `P` a sum of cosines and `g` the
+    // envelope, when the compiler found that form (`integrate.trig`,
+    // compilation/ir/lower.ts).
+    product?: { trig: TrigSum; envelope: (x: number) => number }
   ) => {
     // Dynamic nesting is bounded by a shared evaluation budget — see
     // `NESTED_QUADRATURE_BUDGET`. A nested entry that finds it gone has no
@@ -934,9 +942,27 @@ export const SYS_HELPERS = {
       if (Number.isFinite(a) !== Number.isFinite(b)) {
         const lo = Math.min(a, b);
         const hi = Math.max(a, b);
-        const osc = Number.isFinite(lo)
+        let osc = Number.isFinite(lo)
           ? integrateSemiInfiniteOscillatory(f, lo)
           : integrateSemiInfiniteOscillatory((t) => f(-t), -hi);
+        // The lobes give no value, and the integrand is a product of sines
+        // and cosines and an envelope: each frequency is integrated on its
+        // own, as in the interpreter (`integrateRealPart`,
+        // library/calculus.ts). `∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `NaN`:
+        // its lobes have no period. On `(−∞, hi]`, `t ↦ f(−t)` negates each
+        // frequency.
+        if ((osc === null || Number.isNaN(osc.estimate)) && product) {
+          const g = budgetedIntegrand(realFn(product.envelope));
+          const r = Number.isFinite(lo)
+            ? integrateTrigProduct(f, product.trig, g, lo)
+            : integrateTrigProduct(
+                (t) => f(-t),
+                product.trig.map((x) => ({ ...x, omega: -x.omega })),
+                (t) => g(-t),
+                -hi
+              );
+          if (r !== null) osc = r;
+        }
         // An exhausted nested budget: see the same test below.
         if (osc !== null)
           return nestedEvalsLeft < 0
@@ -1361,6 +1387,15 @@ export type SysHelpers = typeof SYS_HELPERS &
     ir: typeof IR_FUNCTIONS;
     /** The integral of the profile `ir`: `integrate` with the live draw. */
     irIntegrate: (fn: (x: number) => number, a: number, b: number) => number;
+    /** The integral of an integrand `P(t)·g(t)`, `P` the sum of cosines
+     *  `trig`: `fn(t, false)` is the integrand, `fn(t, true)` the envelope
+     *  `g` (`integrate.trig`, compilation/ir/print-js.ts). */
+    irIntegrateTrig: (
+      fn: (x: number, envelope: boolean) => number,
+      trig: TrigSum,
+      a: number,
+      b: number
+    ) => number;
     tick: (n?: number) => void;
   };
 
@@ -2438,6 +2473,11 @@ export function makeSysHelpers(source: RuntimeSource): SysHelpers {
     integrate: (fn, a, b, initialPanels) =>
       SYS_HELPERS.integrate(fn, a, b, initialPanels, draw),
     irIntegrate: (fn, a, b) => SYS_HELPERS.integrate(fn, a, b, undefined, draw),
+    irIntegrateTrig: (fn, trig, a, b) =>
+      SYS_HELPERS.integrate((x) => fn(x, false), a, b, undefined, draw, {
+        trig,
+        envelope: (x) => fn(x, true),
+      }),
     integrateMC: (fn, a, b) => SYS_HELPERS.integrateMC(fn, a, b, draw),
   };
   return Object.setPrototypeOf(own, SYS_HELPERS) as SysHelpers;

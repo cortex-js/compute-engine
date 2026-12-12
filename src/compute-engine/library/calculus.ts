@@ -3362,119 +3362,145 @@ function trigProductParts(
     if (!isFunction(fn, 'Function') || fn.nops !== 2) return null;
     const variable = functionLiteralParameterName(fn.ops[1]);
     if (variable === undefined || variable === 'Nothing') return null;
-    const body =
-      isFunction(fn.op1, 'Block') && fn.op1.nops === 1 ? fn.op1.op1 : fn.op1;
-    if (!isTransitivelyPure(fn) || holdsBinder(body)) return null;
+    if (!isTransitivelyPure(fn)) return null;
     // The frequencies are read in radians; the compiled integrand follows
     // the angular unit.
     if (fn.engine.angularUnit !== 'rad') return null;
-    const real = (x: Expression): number | undefined => {
+    const product = trigProductOf(ce, fn.op1, variable, (x) => {
       const v = shield(() => x.N());
       return isNumber(v) && v.im === 0 && Number.isFinite(v.re)
         ? v.re
         : undefined;
-    };
-    const constant = (c: number): TrigSum => [{ c, omega: 0, phi: 0, q: 0 }];
-    const scale = (x: TrigSum | null, k: number): TrigSum | null =>
-      x === null ? null : x.map((t) => ({ ...t, c: k * t.c }));
-    // `x` as a sum of cosines, or `null` when it is not a sum of products of
-    // sines and cosines of linear arguments and real constants.
-    const trigSum = (x: Expression): TrigSum | null => {
-      if (!x.has(variable)) {
-        const v = real(x);
-        return v === undefined ? null : constant(v);
-      }
-      // A user function that shadows a library name is not rewritten.
-      if (!isFunction(x) || !isLibraryOperator(x)) return null;
-      const op = x.operator;
-      if ((op === 'Sin' || op === 'Cos') && x.nops === 1) {
-        if (polynomialDegree(x.op1, variable) !== 1) return null;
-        const coefficients = getPolynomialCoefficients(x.op1, variable);
-        if (coefficients === null || coefficients.length !== 2) return null;
-        const omega = real(coefficients[1]);
-        const phi = real(coefficients[0]);
-        if (omega === undefined || phi === undefined) return null;
-        // `sin θ = cos(θ − π/2)`: three quarter turns
-        return [{ c: 1, omega, phi, q: op === 'Sin' ? 3 : 0 }];
-      }
-      if (op === 'Negate') return scale(trigSum(x.op1), -1);
-      if (op === 'Subtract' && x.nops === 2) {
-        const [y, z] = [trigSum(x.op1), scale(trigSum(x.op2), -1)];
-        return y === null || z === null ? null : [...y, ...z];
-      }
-      if (op === 'Divide' && !x.op2.has(variable)) {
-        const d = real(x.op2);
-        return d === undefined || d === 0 ? null : scale(trigSum(x.op1), 1 / d);
-      }
-      if (op === 'Add' || op === 'Multiply' || op === 'Power') {
-        const n = op === 'Power' ? real(x.op2) : undefined;
-        if (op === 'Power' && (n === undefined || !(n >= 1 && n <= 6)))
-          return null;
-        if (op === 'Power' && !Number.isInteger(n)) return null;
-        const operands =
-          op === 'Power' ? Array<Expression>(n!).fill(x.op1) : x.ops;
-        let result: TrigSum | null = op === 'Add' ? [] : constant(1);
-        for (const y of operands) {
-          const term = trigSum(y);
-          if (term === null) return null;
-          result =
-            op === 'Add'
-              ? [...result, ...term]
-              : multiplyTrigSums(result, term);
-          if (result === null) return null;
-        }
-        return result;
-      }
-      return null;
-    };
-    // The factors of the body: a factor that is a sum of cosines is
-    // multiplied into `trig`, and the other factors are the envelope.
-    let trig: TrigSum = constant(1);
-    const envelope: Expression[] = [];
-    const factor = (x: Expression): boolean => {
-      // A user function with the name of an operator is an envelope factor.
-      if (isFunction(x) && !isLibraryOperator(x)) {
-        envelope.push(x);
-        return true;
-      }
-      if (isFunction(x, 'Multiply')) return x.ops.every(factor);
-      if (isFunction(x, 'Negate')) {
-        envelope.push(ce.NegativeOne);
-        return factor(x.op1);
-      }
-      if (isFunction(x, 'Divide')) {
-        envelope.push(ce.function('Divide', [ce.One, x.op2]));
-        return factor(x.op1);
-      }
-      const s = x.has(variable) ? trigSum(x) : null;
-      if (s === null) {
-        envelope.push(x);
-        return true;
-      }
-      const product = multiplyTrigSums(trig, s);
-      if (product === null) return false;
-      trig = product;
-      return true;
-    };
-    if (!factor(body) || !trig.some((t) => t.omega !== 0)) return null;
-    const g =
-      envelope.length === 0
-        ? ce.One
-        : envelope.length === 1
-          ? envelope[0]
-          : ce.function('Multiply', envelope);
+    });
+    if (product === null) return null;
     const parts = integrandPartsOf(
       ce,
-      ce.expr(['Function', g, variable]),
+      ce.expr(['Function', product.envelope, variable]),
       shield
     );
     if (!parts.compiled) return null;
-    return { trig, envelope: parts.integrand };
+    return { trig: product.trig, envelope: parts.integrand };
   };
   return (part) => {
     if (built === undefined) built = build();
     if (built === null) return undefined;
     return { trig: built.trig, envelope: built.envelope[part] };
+  };
+}
+
+/**
+ * The body of an integrand of the variable `variable` as `P(t)·g(t)` (see
+ * `trigProductParts`): `P`, a product of sums of sines and cosines of linear
+ * arguments, as a sum of cosines, and the envelope `g`, the product of the
+ * other factors. A `Block` of one expression is read as that expression.
+ * `real` reads a coefficient, a frequency or a phase (a part of the body
+ * that does not read `variable`) as a real number, or gives `undefined`.
+ * The frequencies are in radians.
+ *
+ * `null` when the body binds a variable, when it has no such factor, when
+ * `real` gives `undefined` for a part of a factor, or when `P` has more than
+ * 64 terms. The compiled `Integrate` of JavaScript
+ * (`compilation/ir/lower.ts`) reads the same decomposition, so that its
+ * quadrature takes the same path as the interpreter's.
+ */
+export function trigProductOf(
+  ce: ComputeEngine,
+  block: Expression,
+  variable: string,
+  real: (x: Expression) => number | undefined
+): { trig: TrigSum; envelope: Expression } | null {
+  const body =
+    isFunction(block, 'Block') && block.nops === 1 ? block.op1 : block;
+  if (holdsBinder(body)) return null;
+  const constant = (c: number): TrigSum => [{ c, omega: 0, phi: 0, q: 0 }];
+  const scale = (x: TrigSum | null, k: number): TrigSum | null =>
+    x === null ? null : x.map((t) => ({ ...t, c: k * t.c }));
+  // `x` as a sum of cosines, or `null` when it is not a sum of products of
+  // sines and cosines of linear arguments and real constants.
+  const trigSum = (x: Expression): TrigSum | null => {
+    if (!x.has(variable)) {
+      const v = real(x);
+      return v === undefined ? null : constant(v);
+    }
+    // A user function that shadows a library name is not rewritten.
+    if (!isFunction(x) || !isLibraryOperator(x)) return null;
+    const op = x.operator;
+    if ((op === 'Sin' || op === 'Cos') && x.nops === 1) {
+      if (polynomialDegree(x.op1, variable) !== 1) return null;
+      const coefficients = getPolynomialCoefficients(x.op1, variable);
+      if (coefficients === null || coefficients.length !== 2) return null;
+      const omega = real(coefficients[1]);
+      const phi = real(coefficients[0]);
+      if (omega === undefined || phi === undefined) return null;
+      // `sin θ = cos(θ − π/2)`: three quarter turns
+      return [{ c: 1, omega, phi, q: op === 'Sin' ? 3 : 0 }];
+    }
+    if (op === 'Negate') return scale(trigSum(x.op1), -1);
+    if (op === 'Subtract' && x.nops === 2) {
+      const [y, z] = [trigSum(x.op1), scale(trigSum(x.op2), -1)];
+      return y === null || z === null ? null : [...y, ...z];
+    }
+    if (op === 'Divide' && !x.op2.has(variable)) {
+      const d = real(x.op2);
+      return d === undefined || d === 0 ? null : scale(trigSum(x.op1), 1 / d);
+    }
+    if (op === 'Add' || op === 'Multiply' || op === 'Power') {
+      const n = op === 'Power' ? real(x.op2) : undefined;
+      if (op === 'Power' && (n === undefined || !(n >= 1 && n <= 6)))
+        return null;
+      if (op === 'Power' && !Number.isInteger(n)) return null;
+      const operands =
+        op === 'Power' ? Array<Expression>(n!).fill(x.op1) : x.ops;
+      let result: TrigSum | null = op === 'Add' ? [] : constant(1);
+      for (const y of operands) {
+        const term = trigSum(y);
+        if (term === null) return null;
+        result =
+          op === 'Add' ? [...result, ...term] : multiplyTrigSums(result, term);
+        if (result === null) return null;
+      }
+      return result;
+    }
+    return null;
+  };
+  // The factors of the body: a factor that is a sum of cosines is
+  // multiplied into `trig`, and the other factors are the envelope.
+  let trig: TrigSum = constant(1);
+  const envelope: Expression[] = [];
+  const factor = (x: Expression): boolean => {
+    // A user function with the name of an operator is an envelope factor.
+    if (isFunction(x) && !isLibraryOperator(x)) {
+      envelope.push(x);
+      return true;
+    }
+    if (isFunction(x, 'Multiply')) return x.ops.every(factor);
+    if (isFunction(x, 'Negate')) {
+      envelope.push(ce.NegativeOne);
+      return factor(x.op1);
+    }
+    if (isFunction(x, 'Divide')) {
+      envelope.push(ce.function('Divide', [ce.One, x.op2]));
+      return factor(x.op1);
+    }
+    const s = x.has(variable) ? trigSum(x) : null;
+    if (s === null) {
+      envelope.push(x);
+      return true;
+    }
+    const product = multiplyTrigSums(trig, s);
+    if (product === null) return false;
+    trig = product;
+    return true;
+  };
+  if (!factor(body) || !trig.some((t) => t.omega !== 0)) return null;
+  return {
+    trig,
+    envelope:
+      envelope.length === 0
+        ? ce.One
+        : envelope.length === 1
+          ? envelope[0]
+          : ce.function('Multiply', envelope),
   };
 }
 

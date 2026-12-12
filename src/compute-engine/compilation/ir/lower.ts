@@ -90,7 +90,8 @@ import {
   shadowsLibraryName,
 } from '../../library-shadowing.js';
 import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
-import { fixedListIntegrals } from '../../library/calculus.js';
+import { fixedListIntegrals, trigProductOf } from '../../library/calculus.js';
+import type { TrigSum } from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
@@ -6622,7 +6623,8 @@ function lowerOnce(
     f: () => V[],
     site: Expression,
     pieces?: number,
-    closed?: Region
+    closed?: Region,
+    trig?: TrigSum
   ): V[] => {
     const body = b.region(params, f);
     const op = typeof which === 'string' ? which : which();
@@ -6674,6 +6676,7 @@ function lowerOnce(
       regions: closed === undefined ? [body] : [body, closed],
       site: text(site),
       ...(pieces === undefined ? {} : { pieces }),
+      ...(trig === undefined ? {} : { trig }),
     });
     return outs;
   };
@@ -9068,17 +9071,106 @@ function lowerOnce(
       interval && e.operator === 'Integrate' && e.isPure
         ? closedRegion(() => integralClosedForm(e.ops, options.varsTexts ?? {}))
         : undefined;
-    const [out] = region(
-      'integrate',
-      [lo, hi],
-      ...realBody(e, name, literal?.ops[0] ?? f, 'an integrand', true),
-      e,
-      interval ? quadrature!.n : undefined,
-      closed
-    );
+    const integrand = literal?.ops[0] ?? f;
+    const product = trigProduct(e, bounds, name, integrand);
+    const [out] =
+      product === undefined
+        ? region(
+            'integrate',
+            [lo, hi],
+            ...realBody(e, name, integrand, 'an integrand', true),
+            e,
+            interval ? quadrature!.n : undefined,
+            closed
+          )
+        : region(
+            'integrate.trig',
+            [lo, hi],
+            ...realBody(
+              e,
+              name,
+              integrand,
+              'an integrand',
+              true,
+              product.envelope
+            ),
+            e,
+            undefined,
+            undefined,
+            product.trig
+          );
     if (b.effects !== effects) decline(e, 'an integrand with an effect');
     quadrature = outer;
     return out;
+  };
+
+  /** JavaScript: the integrand `body` of the variable `name` of `e` as
+   *  `P(t)·g(t)` (`trigProductOf`, library/calculus.ts), with `P` a
+   *  product of sines and cosines of linear arguments, when one bound is a
+   *  literal infinity and the other is not, the engine reads angles in
+   *  radians, and each coefficient, frequency and phase of `P` is a
+   *  constant: it reads no name other than a constant of the library, and
+   *  no draw. The runtime then integrates each frequency of `P` on its own
+   *  when the lobes of the integrand do not give its integral, as the
+   *  interpreter does: `∫₀^∞ sin t·cos(√2·t)/t dt` was `NaN` (CE-2670). A
+   *  frequency that reads an input or a name bound in the program keeps
+   *  the plain quadrature (CE-2912). */
+  const trigProduct = (
+    e: Fn,
+    bounds: readonly Expression[],
+    name: string,
+    body: Expression
+  ): { trig: TrigSum; envelope: Expression } | undefined => {
+    if (!options.javascript || interval || bigint || !e.isPure) return;
+    const infinite = (x: Expression) => isNumber(x) && x.isInfinity === true;
+    if (bounds.filter(infinite).length !== 1 || ce.angularUnit !== 'rad')
+      return;
+    const real = (x: Expression): number | undefined => {
+      if (
+        !x.isPure ||
+        [...facts(x).names].some(
+          (n) =>
+            lookup(n) ||
+            !held(n)?.library ||
+            // A constant of the library that the host maps to an input
+            // (`vars: { Pi: … }`) is read when the code runs.
+            options.vars?.includes(n) === true
+        )
+      )
+        return undefined;
+      const v = x.N();
+      return isNumber(v) && v.im === 0 && Number.isFinite(v.re)
+        ? v.re
+        : undefined;
+    };
+    const product = trigProductOf(ce, body, name, real);
+    // With one frequency the lobes have a period, and the runtime would not
+    // use the decomposition (`integrateTrigProduct`).
+    if (
+      product === null ||
+      new Set(product.trig.map((t) => Math.abs(t.omega))).size < 2 ||
+      !product.trig.every(
+        (t) =>
+          Number.isFinite(t.c) &&
+          Number.isFinite(t.omega) &&
+          Number.isFinite(t.phi)
+      )
+    )
+      return;
+    // The envelope is made of new nodes (`Divide(1, d)`, a `Multiply` of
+    // the other factors): when it does not lower to a real, the integral
+    // keeps the plain quadrature rather than declining.
+    const lowers = trial(() =>
+      withFrame(true, (frame) => {
+        frame.names.set(name, {
+          v: b.newValue(scalarType('real')),
+          role: 'index',
+        });
+        const g = scalar(product.envelope);
+        return isSubLane(type(g).lane, 'real') ? g : undefined;
+      })
+    );
+    return lowers === undefined ? undefined : product;
   };
 
   /** The rank of the engine type of `x`: 0 for a scalar, 1 for a flat
@@ -9247,13 +9339,15 @@ function lowerOnce(
   };
 
   /** The parameter and the body of a region of one real parameter, bound to
-   *  `name`: the real value of `body` (`what`: the body, in a decline). */
+   *  `name`: the real value of `body` (`what`: the body, in a decline), and
+   *  with an `envelope`, its real value too, the second yield. */
   const realBody = (
     e: Fn,
     name: string,
     body: Expression,
     what: string,
-    log = false
+    log = false,
+    envelope?: Expression
   ): [V[], () => V[]] => {
     const t = b.newValue(scalarType('real'));
     return [
@@ -9264,10 +9358,18 @@ function lowerOnce(
           const y = scalar(body);
           if (!isSubLane(type(y).lane, 'real'))
             decline(e, `${what} that is not real`);
+          // The second yield: the envelope of `integrate.trig`.
+          const second = (): V[] => {
+            if (envelope === undefined) return [];
+            const g = scalar(envelope);
+            if (!isSubLane(type(g).lane, 'real'))
+              decline(e, `${what} whose envelope is not real`);
+            return [g];
+          };
           // A sample that is not finite: its finite value in log space, if any.
           const form =
             log && options.javascript && logSpaceProduct(body, [name]);
-          if (!form) return [y];
+          if (!form) return [y, ...second()];
           const big = b.constant(Infinity, 'real');
           const fin = (v: V) => apply(e, 'Less', [apply(e, 'Abs', [v]), big]);
           const keep = () => y;
@@ -9275,7 +9377,7 @@ function lowerOnce(
             const w = scalar(form);
             return branch(e, fin(w), () => w, keep, true);
           };
-          return [branch(e, fin(y), keep, alt, true)!];
+          return [branch(e, fin(y), keep, alt, true)!, ...second()];
         }),
     ];
   };

@@ -66,6 +66,53 @@ describe('a compiled semi-infinite oscillatory integral', () => {
   });
 });
 
+describe('a compiled semi-infinite integral of a product of sines and cosines (CE-2670)', () => {
+  // The lobes of `sin x·cos(√2·x)` have no period, so the runtime integrates
+  // each frequency on its own, as the interpreter does. It gave `NaN`. The
+  // exact value: `sin x·cos(b·x) = ½(sin((1 + b)x) + sin((1 − b)x))` and
+  // `∫₀^∞ sin(ωx)/x^p dx = sign(ω)·|ω|^(p−1)·Γ(1 − p)·cos(pπ/2)`.
+  const run = (lower: unknown, upper: unknown, p: number) => {
+    const r = compile(
+      ce.box([
+        'Integrate',
+        [
+          'Divide',
+          ['Multiply', ['Sin', x], ['Cos', ['Multiply', ['Sqrt', 2], x]]],
+          ['Power', x, 'p'],
+        ],
+        ['Limits', x, lower, upper],
+      ] as any)
+    );
+    expect(r.success).toBe(true);
+    // The runtime reads the engine's live draw for its Monte-Carlo fallback.
+    expect(r.shippable).toBe(false);
+    return r.run!({ p }) as number;
+  };
+  const b = Math.SQRT2;
+  const halfRoot =
+    0.5 *
+    (Math.sqrt(Math.PI / (2 * (1 + b))) - Math.sqrt(Math.PI / (2 * (b - 1))));
+  test.each([
+    [0, 'PositiveInfinity', 1, 0],
+    [0, 'PositiveInfinity', 0.5, halfRoot],
+    ['PositiveInfinity', 0, 0.5, -halfRoot],
+    ['NegativeInfinity', 0, 1, 0],
+  ])('∫ from %s to %s of sin x·cos(√2·x)/x^%d', (lower, upper, p, exact) => {
+    expect(Math.abs(run(lower, upper, p) - exact)).toBeLessThan(1e-9);
+  });
+
+  test('a square of a sine, from 1', () => {
+    const r = compile(
+      ce.parse('\\int_1^\\infty \\frac{\\sin^2 t \\cos(\\sqrt2 t)}{t} dt')
+    );
+    expect(r.success).toBe(true);
+    // The interpreter's value, `-0.2445006849675 ± 6e-12`.
+    expect(Math.abs((r.run!({}) as number) + 0.2445006849675)).toBeLessThan(
+      1e-10
+    );
+  });
+});
+
 test('compiled ∫₀¹ sin(c·ln t)/t dt has no finite value', () => {
   // The parameter `c` keeps the integral from being folded at compile
   // time, so `_SYS.integrate` runs. It gave `−1.0876274586`.

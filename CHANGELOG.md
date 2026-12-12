@@ -59,6 +59,15 @@
 
 ### Bug Fixes
 
+- **Compiled JavaScript integrates a product of sines and cosines with
+  frequencies of irrational ratio over a half-line** (CE-2670). The
+  compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now gives `0`
+  within `10^{-15}`, and
+  `\int_0^\infty \frac{\sin t \cos(\sqrt3 t)}{\sqrt t} dt` gives
+  `-0.353290807010`, as `N()` does. Previously both gave `NaN`. The
+  frequencies must be constants: with `\cos(a t)` and an input `a`, the
+  compiled integral still gives `NaN`.
+
 - **A space after the condition of a quantifier separates it from the body,
   as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
   `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously

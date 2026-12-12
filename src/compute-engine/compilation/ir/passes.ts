@@ -997,7 +997,7 @@ const cse: Pass = (p, rows) => {
             : x.k === 'op'
               ? `op ${x.op}`
               : x.k === 'region'
-                ? `region ${x.op} ${x.pieces}`
+                ? `region ${x.op} ${x.pieces} ${JSON.stringify(x.trig)}`
                 : x.k === 'call'
                   ? `call ${x.fn}`
                   : x.k === 'loop'
@@ -1394,11 +1394,17 @@ const invariants = (
 };
 
 /** The regions whose body the runtime calls as a function, any number of
- *  times and possibly never: the integrand of `integrate`, the stencil of
- *  `derivative`, the comparison of `sortby`. Only a pure instruction moves
- *  out of them (`invariants`): it is computed once, also where the body
- *  runs no time, which a pure instruction allows. */
-const CALLBACK_REGIONS = new Set(['integrate', 'derivative', 'sortby']);
+ *  times and possibly never: the integrand of `integrate` and of
+ *  `integrate.trig`, the stencil of `derivative`, the comparison of
+ *  `sortby`. Only a pure instruction moves out of them (`invariants`): it
+ *  is computed once, also where the body runs no time, which a pure
+ *  instruction allows. */
+const CALLBACK_REGIONS = new Set([
+  'integrate',
+  'integrate.trig',
+  'derivative',
+  'sortby',
+]);
 
 /** One backward pass per region: an instruction is kept when one of its
  *  values is read later (or names the length of a value read later), or

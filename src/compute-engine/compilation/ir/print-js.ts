@@ -569,6 +569,17 @@ export const JS: Syntax = deepFreeze({
       open: [`const ${out} = _SYS.irIntegrate((${t}) => {`],
       close: ([y]) => [`  return ${y};`, `}, ${a}, ${b});`],
     }),
+    // The callback gives the envelope when its second argument is `true`.
+    // Its statements run for both values; only the expressions inlined in
+    // the returned one are skipped. The runtime reads the envelope only
+    // when the lobes of the integrand give no value.
+    'integrate.trig': ({ outs: [out], args: [a, b], params: [t], trig }) => ({
+      open: [`const ${out} = _SYS.irIntegrateTrig((${t}, ${out}_g) => {`],
+      close: ([y, g]) => [
+        `  return ${out}_g ? ${g} : ${y};`,
+        `}, ${JSON.stringify(trig)}, ${a}, ${b});`,
+      ],
+    }),
     // The indices sorted by a comparison, as the interpreter sorts them.
     'sortby': ({ outs: [out], args: [n], params: [i, j] }) => ({
       open: [
