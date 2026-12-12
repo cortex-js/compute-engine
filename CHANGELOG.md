@@ -221,6 +221,13 @@
 
 ### Resolved Issues
 
+- **The numeric value of an integral in a call reads the parameter of the
+  call, when a function of the integrand reads a global with the same name**
+  (CE-2778). After `k := 2`, `g := a ↦ a·k` and `R := k ↦ ∫₀¹ g(k)·y dy`,
+  `R(3)` is `3`, but the numeric value of `R(3)` was `2`: the compiled
+  integrand read the parameter `k` as the global `k`. A compilation no
+  longer reads a parameter of the call in progress from another scope, and
+  the numeric value is `3`.
 - **An Epsil program that nests a list in itself many times no longer runs
   out of memory** (CE-2686). After `let t: list = [0, 0]` and
   `for i in 1..40 { t = [t, t] }`, `executeEpsil()` crashed the process,

@@ -710,17 +710,11 @@ describe('a parameter and a global symbol with the same name', () => {
     const ce = new ComputeEngine();
     ce.parse('g(f) := \\int f\\,dx').evaluate();
     // d/dx (x^2/2 + f x) = x + f
-    expect(ce.parse('g(f+x)').evaluate().toString()).toBe(
-      '1/2 * x^2 + f * x'
-    );
-    expect(ce.parse('g(a+x)').evaluate().toString()).toBe(
-      '1/2 * x^2 + a * x'
-    );
+    expect(ce.parse('g(f+x)').evaluate().toString()).toBe('1/2 * x^2 + f * x');
+    expect(ce.parse('g(a+x)').evaluate().toString()).toBe('1/2 * x^2 + a * x');
     expect(ce.parse('g(x^2)').evaluate().toString()).toBe('1/3 * x^3');
     expect(ce.parse('g(f)').evaluate().toString()).toBe('f * x');
-    expect(ce.parse('g(f+x)').evaluate().toString()).toBe(
-      '1/2 * x^2 + f * x'
-    );
+    expect(ce.parse('g(f+x)').evaluate().toString()).toBe('1/2 * x^2 + f * x');
   });
 
   test('integration: a global f created before the first call', () => {
@@ -744,5 +738,45 @@ describe('a parameter and a global symbol with the same name', () => {
     ce.parse('h(f) := \\frac{d}{dx} f').evaluate();
     ce.parse('f');
     expect(ce.parse('h(x^2)').evaluate().toString()).toBe('2x');
+  });
+});
+
+// A parameter `k` of the call in progress and a global `k := 2` that a
+// called function reads are two variables. The compiled integrand of the
+// numeric route is compiled in a scope that reads `k` as the call does: with
+// `R := k ↦ ∫₀¹ gk(k)·y dy` and `gk := a ↦ a·k`, `R(3)` is `3·2/2 = 3`, and
+// its numeric value was `2` (the parameter read as the global).
+describe('the numeric integral in a call whose parameter has the name of a global that a called function reads', () => {
+  function engine(integrand: unknown) {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'k', 2]).evaluate();
+    ce.box([
+      'Assign',
+      'gk',
+      ['Function', ['Multiply', 'a', 'k'], 'a'],
+    ]).evaluate();
+    ce.box([
+      'Assign',
+      'R',
+      ['Function', ['Integrate', integrand, ['Limits', 'y', 0, 1]], 'k'],
+    ] as never).evaluate();
+    return ce;
+  }
+
+  test.each([
+    // 3·2·∫₀¹ y dy = 3
+    [['Multiply', ['gk', 'k'], 'y'], '3', 3],
+    // 3·∫₀¹ 2y dy = 3
+    [['Multiply', 'k', ['gk', 'y']], '3', 3],
+    // 3·2·∫₀¹ sin y dy = 6 − 6 cos 1
+    [
+      ['Multiply', ['gk', 'k'], ['Sin', 'y']],
+      '6 - 6cos(1)',
+      6 - 6 * Math.cos(1),
+    ],
+  ])('%j', (integrand, exact, numeric) => {
+    const ce = engine(integrand);
+    expect(ce.box(['R', 3]).evaluate().toString()).toBe(exact);
+    expect(ce.box(['R', 3]).N().re).toBeCloseTo(numeric, 12);
   });
 });

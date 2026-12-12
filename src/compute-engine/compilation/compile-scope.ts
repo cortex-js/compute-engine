@@ -45,7 +45,11 @@ import { CompileDeclineError } from './diagnostics.js';
  * A name is looked up as it is from the scope of its occurrence when the
  * lookup from the scope gives the same definition (`lookup()`). An
  * occurrence that reads an activation (a parameter, the variable of a
- * binder, the local of a block) is not looked up.
+ * binder, the local of a block) is not looked up. When no binder, block or
+ * function literal of `expr` makes that activation (a parameter of the call
+ * in progress), the compiler reads the name in the scope of the compilation,
+ * so a scope other than the current one must read the name as the current
+ * scope does.
  *
  * The head of a function expression that is bound to a definition other
  * than that of the standard library only steers the choice: a scope whose
@@ -85,7 +89,8 @@ export function compilationScope(
   const seen = new Set<object>();
   // A node shared by several operands is visited once, with the names that
   // the first path to it binds. A path that binds other names visits it one
-  // more time, with no name bound: a held name of a shared node is then
+  // more time, with no name bound: a held name of a shared node, and a name
+  // of the node that reads an activation (`activationsRead`), is then
   // recorded, which can only decline.
   const visited = new Map<Expression, ReadonlySet<string> | undefined>();
   // The scopes of the binders, blocks and function literals of `expr` and
@@ -116,6 +121,13 @@ export function compilationScope(
   // The names of `inputs` that an occurrence reads. A name that the
   // compilation does not read plays no part in the choice.
   const inputsRead = new Set<string>();
+  // The names of the occurrences that read an activation that no binder,
+  // block or function literal of `expr` makes: a parameter of the call in
+  // progress (`k` in the body of `R := k ↦ ∫₀¹ g(k)·y dy`). The occurrence
+  // has no scope to read it from, and the compiler reads it by its name in
+  // the scope of the compilation: a scope other than the current one is
+  // chosen only when it reads each such name as the current scope does.
+  const activationsRead = new Set<string>();
   // The value of a name: not followed for a name that `inputs` (the `vars`
   // option) makes an input, whose stored value the compilation hides
   // (`withVarsValuesHidden()`), unless the value is a function literal.
@@ -153,7 +165,10 @@ export function compilationScope(
       const scope = (
         e as unknown as { _resolutionScope?(): Scope | undefined }
       )._resolutionScope?.();
-      if (scope === undefined) continue;
+      if (scope === undefined) {
+        if (!bound?.has(e.symbol)) activationsRead.add(e.symbol);
+        continue;
+      }
       const def = e.valueDefinition ?? e.operatorDefinition;
       // A symbol bound to the definition of the standard library reads it
       // wherever it is compiled (`["Module", "Pi"]`, `hidesLibraryBinding()`).
@@ -322,7 +337,7 @@ export function compilationScope(
   };
 
   const readsInputs = (scope: Scope): boolean => {
-    for (const name of inputsRead)
+    for (const name of [...inputsRead, ...activationsRead])
       if (lookup(name, scope) !== lookup(name, current)) return false;
     return true;
   };
