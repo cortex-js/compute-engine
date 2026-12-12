@@ -14,6 +14,18 @@ The historical chapter comparison calls the driver directly, loads
 the requested section last and uses a 30-second guard. Only the direct
 driver reports intermediate integrals and budget stops.
 
+Use `--compare-postprocess` instead of `--shipped` for paired runs with
+the shipped rules and the optional Fungrim postprocessor. Each process
+warms two separate engines with three Γ(½) integrals and checks both
+answers. It alternates which engine goes first. The baseline row holds
+the ordinary result. `comparison.enabled` holds the second configuration
+and `comparison.changed` compares the final MathJSON. Each `intMs` times
+boxing and evaluating the integral before derivative checks.
+`comparison.calls` records each closed Rubi primitive, its size and
+operator heads, and the time inside the helper. A changed primitive
+also records both forms. A native fallback can solve a row with no
+callback. The first warmup callback time is reported as `summary.coldMs`.
+
 This directory holds the benchmarks that compare Compute Engine against other
 computer-algebra systems and track its performance release over release.
 **Mathematica (the Wolfram kernel) is the reference baseline** throughout: it is

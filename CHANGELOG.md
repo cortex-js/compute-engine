@@ -21,6 +21,12 @@
   simplifying `ln(exp(z))` and then substituting `4i` gives approximately
   `−2.283185307i`. Previously it gave `4i`.
 
+### Bug Fixes
+
+- **Compilation after leaving a scope** (CE-2880). A function parameter
+  can share a name with a caller input, such as the angle of a polar
+  curve, without causing a spurious conflict between definitions.
+
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes
