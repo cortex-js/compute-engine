@@ -20,6 +20,7 @@
 
 import { existsSync } from 'node:fs';
 import { compile } from '../../../../src/compile';
+import { isCompileDeclineError } from '../../../../src/compute-engine/compilation/diagnostics.js';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
 import type { Expression } from '../../../../src/compute-engine/global-types';
@@ -534,12 +535,19 @@ describe('IR profile, batch G12: robustness', () => {
       const r = compile(sum, { ...IR, to });
       expect(r.code.length).toBeLessThan(200_000);
       expect(performance.now() - start).toBeLessThan(30_000);
-      // Near the depth at which a walk exceeds the call stack, which
-      // depends on the host: it compiles or declines.
+      // Near the host's stack limit, a second compilation can decline
+      // even when the first succeeded. Check the value from this attempt.
       start = performance.now();
-      const d = failure(() => compile(nested, { ...IR, to }));
-      if (d !== undefined) expect(d.message).toMatch(/too deep to compile/);
+      let result;
+      try {
+        result = compile(nested, { ...IR, to });
+      } catch (error) {
+        if (!isCompileDeclineError(error)) throw error;
+        expect(error.diagnostic.message).toMatch(/too deep to compile/);
+      }
       expect(performance.now() - start).toBeLessThan(30_000);
+      if (to === 'javascript' && result)
+        expect(result.run!({ x: 0.5 } as never)).toBe(1000.5);
     }
     expect(compile(sum, IR).run!({ x: 0.5 } as never)).toBeCloseTo(
       Array.from({ length: 1_000 }, (_, i) => (0.5 + i) ** 2).reduce(
@@ -547,10 +555,6 @@ describe('IR profile, batch G12: robustness', () => {
       ),
       3
     );
-    const n =
-      failure(() => compile(nested, IR)) ??
-      compile(nested, IR).run!({ x: 0.5 } as never);
-    if (typeof n === 'number') expect(n).toBe(1000.5);
   });
 
   test('nested loops with real bounds', () => {
