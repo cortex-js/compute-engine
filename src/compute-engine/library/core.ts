@@ -154,8 +154,13 @@ import {
   storedComponentTypeD,
 } from './type-handlers.js';
 import {
+  settleTypeOperand,
   settleTypeText,
+  settleTypeValue,
   settledTypeText,
+  typeValue,
+  typeValueOfType,
+  typeValueReadsHere,
   isPolytype,
   isValueForm,
   dynamicTypeTest,
@@ -5958,6 +5963,17 @@ function declareTypeStatement(
   let typeStr = typeOp
     ? ((isString(typeOp) ? typeOp.string : sym(typeOp)) ?? undefined)
     : undefined;
+  // A type value that names a record which this scope reads under another
+  // name, or not at all (`typeValueBindings()`): its text would declare the
+  // body that the names read here, not the type it holds.
+  const boundTypeValueDeclarationError = () =>
+    ce.error(
+      [
+        'invalid-type-declaration',
+        'The type value names a type that this scope does not read by that name',
+      ],
+      name
+    );
   // A TYPE VALUE operand (the reverse direction of the plan's string
   // acceptance, phase 3): a FUNCTION-shaped operand — `TypeFrom("…")`, a
   // `Type(x)` call — is not a type name, so evaluating it cannot
@@ -5994,6 +6010,7 @@ function declareTypeStatement(
         ],
         name
       );
+    if (!typeValueReadsHere(ce, v)) return boundTypeValueDeclarationError();
     // Report the settled text back, so the caller can rebuild its node with a
     // value instead of the computation that produced it — see the `settled`
     // parameter.
@@ -6010,6 +6027,8 @@ function declareTypeStatement(
     const held =
       def !== undefined && isValueDef(def) ? def.value.value : undefined;
     const tt = held !== undefined ? settledTypeText(held) : undefined;
+    if (tt !== undefined && !typeValueReadsHere(ce, held!))
+      return boundTypeValueDeclarationError();
     if (tt !== undefined) typeStr = tt;
   }
   if (!typeStr)
@@ -10714,16 +10733,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (!isSymbol(value, operand.symbol))
             type = inferTypeFromValue(ce, value);
         }
-        const text = type.toString() ?? 'unknown';
-        // Settle the observed text like any other construction. The text
-        // came from the engine's own serializer, so a parse failure here is
+        // Settle the observed type like any other construction. Its text
+        // comes from the engine's own serializer, so a parse failure here is
         // an engine bug — surfaced, not hidden. A generic function's
         // quantified signature is admissible (polytype VALUES are legal;
-        // only the comparison operators reject them).
-        const settled = settleTypeText(ce, text);
+        // only the comparison operators reject them). A record that this
+        // scope does not read by its name (a private type of a module, a
+        // type imported under an alias) is written by the name the scope
+        // reads, or bound to its record (`typeValueOfType()`).
+        const settled = typeValueOfType(ce, type.type);
         if ('error' in settled)
           return ce.error(['invalid-value', settled.error], x.toString());
-        return ce._fn('TypeFrom', [ce.string(settled.canonicalText)]);
+        return typeValue(ce, settled);
       },
     },
 
@@ -10767,10 +10788,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (err !== undefined) return err;
         const [text] = xs;
         if (text !== undefined && isString(text)) {
-          const settled = settleTypeText(ce, text.string);
+          // A text that a type value carries keeps its bindings.
+          const settled = settleTypeOperand(ce, text, text.string);
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], text.toString());
-          return ce._fn('TypeFrom', [ce.string(settled.canonicalText)]);
+          return typeValue(ce, settled);
         }
         return ce._fn('TypeFrom', xs);
       },
@@ -10781,10 +10803,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // here: it has evaluated to a string by now (the operand is strict),
         // and settling it completes the construction.
         if (text === undefined || !isString(text)) return undefined;
-        const settled = settleTypeText(ce, text.string);
+        const settled = settleTypeOperand(ce, text, text.string);
         if ('error' in settled)
           return ce.error(['invalid-value', settled.error], text.toString());
-        return ce._fn('TypeFrom', [ce.string(settled.canonicalText)]);
+        return typeValue(ce, settled);
       },
       // The `Equal` tier of type values: MUTUAL SUBTYPING, against the
       // CURRENT registry — it equates what reduction cannot see (an alias
@@ -10807,10 +10829,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // undecided, where `matches()` would wrongly rule them out).
           return b.type.couldMatch('type') ? undefined : false;
         }
+        // Each text is read with the bindings of its value.
         const ce = a.engine;
-        return (
-          ce.type(ta).matches(ce.type(tb)) && ce.type(tb).matches(ce.type(ta))
-        );
+        const sa = settleTypeValue(ce, a);
+        const sb = settleTypeValue(ce, b);
+        if (sa === undefined || 'error' in sa) return undefined;
+        if (sb === undefined || 'error' in sb) return undefined;
+        const [boxedA, boxedB] = [ce.type(sa.type), ce.type(sb.type)];
+        return boxedA.matches(boxedB) && boxedB.matches(boxedA);
       },
     },
 
@@ -10836,7 +10862,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const settled = settleTypeText(ce, op.string);
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], op.toString());
-          return ce._fn('TypeFrom', [ce.string(settled.canonicalText)]);
+          return typeValue(ce, settled);
         });
         const err = rewritten.find((x) => isFunction(x, 'Error'));
         if (err !== undefined) return err;
@@ -10853,9 +10879,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // text (settling is idempotent) and is what produces its `Type`.
         const types: Type[] = [];
         for (const op of [a, b]) {
-          const text = settledTypeText(op) ?? (isString(op) ? op.string : null);
-          if (text === null) return undefined;
-          const settled = settleTypeText(ce, text);
+          const settled =
+            settleTypeValue(ce, op) ??
+            (isString(op) ? settleTypeText(ce, op.string) : undefined);
+          if (settled === undefined) return undefined;
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], op.toString());
           types.push(settled.type);
@@ -10928,10 +10955,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const settled = settleTypeText(ce, t.string);
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], t.toString());
-          return ce._fn('MatchesType', [
-            xs[0],
-            ce._fn('TypeFrom', [ce.string(settled.canonicalText)]),
-          ]);
+          return ce._fn('MatchesType', [xs[0], typeValue(ce, settled)]);
         }
         return ce._fn('MatchesType', xs);
       },
@@ -10949,10 +10973,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Resolve the TYPE operand: a settled type value, or a string that
         // computed at evaluation (same forwarding-disabled parse as
         // construction — no route mutates the registry).
-        const tText =
-          settledTypeText(tv) ?? (isString(tv) ? tv.string : undefined);
-        if (tText === undefined) return undefined;
-        const settled = settleTypeText(ce, tText);
+        const settled =
+          settleTypeValue(ce, tv) ??
+          (isString(tv) ? settleTypeText(ce, tv.string) : undefined);
+        if (settled === undefined) return undefined;
         if ('error' in settled)
           return ce.error(['invalid-value', settled.error], tv.toString());
         if (isPolytype(settled.type))
@@ -11051,10 +11075,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // case stays symbolic this round
         // (`docs/TYPE-SYSTEM.md`, outcome
         // matrix).
-        const heldText = settledTypeText(v);
+        const settled = settleTypeValue(ce, v);
         let asked: Type;
-        if (heldText !== undefined) {
-          const settled = settleTypeText(ce, heldText);
+        if (settled !== undefined) {
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], v.toString());
           asked = settled.type;

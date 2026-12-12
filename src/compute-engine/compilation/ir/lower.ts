@@ -84,6 +84,7 @@ import {
 import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
+import { typeTextBindingsKey } from '../../boxed-expression/type-value-bindings.js';
 import {
   isLibraryLowering,
   isShadowedSymbol,
@@ -882,7 +883,8 @@ function lowerOnce(
         : isNumber(e)
           ? numberKey(e.numericValue)
           : isString(e)
-            ? `"${e.string}`
+            ? // The text of a type value with the records of its names.
+              `${typeTextBindingsKey(e)}"${e.string}`
             : undefined;
     k = key === undefined ? ++lastId : interned.get(key);
     if (k === undefined) interned.set(key!, (k = ++lastId));

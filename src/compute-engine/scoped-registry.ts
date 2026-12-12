@@ -745,6 +745,19 @@ export function recordViewOf<R extends ScopedRecord>(
   return undefined;
 }
 
+/** The names of the views of `table` that bind `record` in a live scope,
+ * each once, in the order of the table of views. A name of the list need
+ * not resolve to `record` in a given scope: the caller checks that. */
+export function viewNamesOf(table: object, record: ScopedRecord): string[] {
+  const state = VIEW_STATES.get(table);
+  if (state === undefined) return [];
+  const names: string[] = [];
+  for (const [name, list] of state.views)
+    if (list.some((v) => v.record === record && v.scope.deref() !== undefined))
+      names.push(name);
+  return names;
+}
+
 /** The names of `table` that a parse may read: the names of its records and
  * the names of the views of a live scope. */
 export function visibleNames(table: object): string[] {

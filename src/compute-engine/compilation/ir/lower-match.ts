@@ -19,7 +19,11 @@ import { domainToType } from '../../boxed-expression/number-set-types.js';
 import { isSubtype } from '../../../common/type/subtype.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
 import { typeToString } from '../../../common/type/serialize.js';
-import { isPolytype, settleTypeText } from '../../library/type-value-utils.js';
+import {
+  isPolytype,
+  settleTypeText,
+  typeValueBindings,
+} from '../../library/type-value-utils.js';
 import {
   decline,
   isDictionaryType,
@@ -372,7 +376,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         : undefined;
     if (text === undefined)
       decline(e, '`MatchesType` of a type that is not a literal');
-    const settled = settleTypeText(e.engine, text);
+    const settled = settleTypeText(e.engine, text, typeValueBindings(t));
     if ('error' in settled || isPolytype(settled.type))
       decline(e, '`MatchesType` of an invalid or a quantified type');
     // The subject is held raw: its type is the type of its canonical form

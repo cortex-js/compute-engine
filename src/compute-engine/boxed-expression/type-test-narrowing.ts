@@ -3,7 +3,12 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import type { Type } from '../../common/type/types.js';
+import type {
+  Type,
+  TypeReference,
+  TypeResolver,
+} from '../../common/type/types.js';
+import { typeTextBindings } from './type-value-bindings.js';
 import { isEmptyType, isSubtype, narrow } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import { reduceType } from '../../common/type/reduce.js';
@@ -310,12 +315,28 @@ function subjectTest(
 
 /** The type of the settled type operand `TypeFrom("<text>")` of a canonical
  * `MatchesType`, or `undefined` for another operand (a type computed when the
- * code runs) and for a polytype. */
+ * code runs) and for a polytype. A name that the type value binds
+ * (`type-value-bindings.ts`) reads its record. */
 function testedType(ce: ComputeEngine, op: Expression): Type | undefined {
   if (!isFunction(op, 'TypeFrom') || op.nops !== 1 || !isString(op.op1))
     return undefined;
+  const bindings = typeTextBindings(op.op1);
+  const resolver: TypeResolver =
+    bindings === undefined
+      ? ce._typeResolver
+      : {
+          get names() {
+            return ce._typeResolver.names;
+          },
+          resolve: (name) =>
+            (bindings.get(name) as TypeReference | undefined) ??
+            ce._typeResolver.resolve(name),
+          forward: (name) => ce._typeResolver.forward(name),
+          conformsTo: ce._typeResolver.conformsTo,
+          protocolKey: ce._typeResolver.protocolKey,
+        };
   try {
-    const t = reduceType(parseType(op.op1.string, ce._typeResolver));
+    const t = reduceType(parseType(op.op1.string, resolver));
     return isPolymorphicType(t) ? undefined : t;
   } catch {
     return undefined;

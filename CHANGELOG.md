@@ -59,6 +59,21 @@
 
 ### Bug Fixes
 
+- **Epsil: `type(v)` gives the type of a value whose type is private to a
+  module or imported under another name** (CE-2698). After
+  `from "./shapes.epsil" import Point as P, unitSquare`, where `Square` is a
+  private type of the module, `type(unitSquare())` now gives
+  `TypeFrom("Square")` and `type(P(1, 2))` gives `TypeFrom("P")`.
+  Previously both gave the error "Unknown type". The type value names the
+  type of the module, also where the program declares another type of the
+  same name: `MatchesType`, `Subtype`, `Conforms` and `==` read that type.
+  Two types of one name in one type value are written `Point` and
+  `Point_2`. The text of the value is unchanged, so `isSame` and the hash
+  are too, and `TypeFrom(StringFrom(t))` reads the names in the current
+  scope. `DeclareType` refuses such a type value with
+  `invalid-type-declaration` where the current scope reads one of its
+  names as another type, or as none.
+
 - **A type error names a type that the program cannot name with its
   module** (CE-2818). In Epsil, a value of a private type `Square` of
   `./shapes.epsil` given to a parameter of the type `Point` read "Expected

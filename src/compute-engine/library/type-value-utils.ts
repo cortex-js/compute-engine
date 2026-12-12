@@ -1,5 +1,12 @@
 import type { IComputeEngine, Expression } from '../global-types.js';
-import { lookupRecord } from '../scoped-registry.js';
+import {
+  lookupRecord,
+  recordScope,
+  rootScope,
+  viewNamesOf,
+  type ResolvedNames,
+  type ScopeHost,
+} from '../scoped-registry.js';
 import type {
   Type,
   TypeReference,
@@ -22,6 +29,10 @@ import {
   isSymbol,
   isDictionary,
 } from '../boxed-expression/type-guards.js';
+import {
+  setTypeTextBindings,
+  typeTextBindings,
+} from '../boxed-expression/type-value-bindings.js';
 
 /**
  * First-class type values (`TypeFrom`, `Subtype` — plan:
@@ -34,30 +45,68 @@ import {
  * immune to later type redeclarations. Semantic operations (`Subtype`, `==`)
  * re-parse that text against the CURRENT registry, so they see a
  * redeclared name's new meaning while the value's identity never moves.
+ *
+ * A name of the text that the scope which made the value does not read as
+ * the record it stands for (a private type of a module, a type that a
+ * declaration of the caller shadows) is BOUND: the value carries a table
+ * from that name to its record ({@link typeValueBindings}), and every parse
+ * of the text reads the table before the scope chain. The table is not part
+ * of the text, so it changes neither `isSame` nor the hash, and it adds no
+ * name to any scope.
  */
 
+/** The table from the names of the text of the type value `x` to the
+ * records they stand for, for the names that need one
+ * (`type-value-bindings.ts`); `undefined` for a type value whose names the
+ * reading scope resolves, and for anything else. A type value rebuilt from
+ * its text alone (a MathJSON round trip, `TypeFrom(StringFrom(t))`) has
+ * none, and its names are read in the scope that reads it. */
+export function typeValueBindings(x: Expression): ResolvedNames | undefined {
+  if (!isFunction(x, 'TypeFrom') || x.nops !== 1) return undefined;
+  return typeTextBindings(x.op1) as ResolvedNames | undefined;
+}
+
+/** The settled type value of `settled`: `TypeFrom(<canonical text>)`, with
+ * its bindings. */
+export function typeValue(
+  ce: IComputeEngine,
+  settled: { canonicalText: string; bindings?: ResolvedNames }
+): Expression {
+  const text = ce.string(settled.canonicalText);
+  if (settled.bindings !== undefined)
+    setTypeTextBindings(text, settled.bindings);
+  return ce._fn('TypeFrom', [text]);
+}
+
 /**
- * The engine resolver with forwarding DISABLED. Parsing a type value must
- * never mutate the type registry, and the resolver's `forward()` registers a
- * placeholder record as a side effect — so inside a type value the
- * forward-reference spelling `type X` is an error, not a registration.
- * Throwing (rather than returning `undefined`, which would yield a dangling
- * unresolved reference node) surfaces the rejection through the parser's
- * ordinary error path, with this message.
+ * The engine resolver with forwarding DISABLED, reading `bindings` first.
+ * Parsing a type value must never mutate the type registry, and the
+ * resolver's `forward()` registers a placeholder record as a side effect —
+ * so inside a type value the forward-reference spelling `type X` is an
+ * error, not a registration. Throwing (rather than returning `undefined`,
+ * which would yield a dangling unresolved reference node) surfaces the
+ * rejection through the parser's ordinary error path, with this message.
+ *
+ * Each name that `bindings` resolves goes in `used`.
  */
 function noForwardResolver(
   resolver: TypeResolver,
-  spellings: Map<TypeReference, string>
+  spellings: Map<TypeReference, string>,
+  bindings: ResolvedNames | undefined,
+  used: Set<string>
 ): TypeResolver {
   return {
     get names() {
       return resolver.names;
     },
     resolve: (name) => {
-      const r = resolver.resolve(name);
-      // A private spelling, and the alias of an imported type
-      // (`import Point as P`, a record view): the text keeps the name that
-      // the scope reads, not the name of the record.
+      const pinned = bindings?.get(name) as TypeReference | undefined;
+      if (pinned !== undefined) used.add(name);
+      const r = pinned ?? resolver.resolve(name);
+      // A private spelling, the alias of an imported type
+      // (`import Point as P`, a record view), and a bound name that is not
+      // the name of its record: the text keeps the name that the scope, or
+      // the bindings, read, not the name of the record.
       if (
         r !== undefined &&
         (name.startsWith(PRIVATE_TYPE_NAME_PREFIX) ||
@@ -80,40 +129,195 @@ function noForwardResolver(
 
 /**
  * Parse, reduce and re-serialize a type text — the SETTLING step of type
- * value construction. Returns the reduced `Type` and its canonical text, or
- * the parse/validation failure as a message for an `invalid-value` error.
- * Settling is idempotent: settling a canonical text yields that same text.
+ * value construction. Returns the reduced `Type`, its canonical text and
+ * the bindings of the names of the text that `bindings` resolved, or the
+ * parse/validation failure as a message for an `invalid-value` error.
+ * Settling is idempotent: settling a canonical text with its bindings yields
+ * that same text and those same bindings.
  *
- * A private spelling of a record ({@link PRIVATE_TYPE_NAME_PREFIX}), and the
- * alias of an imported type, stay in the canonical text: the text is read
- * again through the table of names, or the view, that maps it to its
- * record.
+ * `bindings` are the bindings of the type value whose text this is
+ * ({@link typeValueBindings}): a name they hold names its record, whatever
+ * the current scope reads under it.
+ *
+ * A private spelling of a record ({@link PRIVATE_TYPE_NAME_PREFIX}), the
+ * alias of an imported type and a bound name stay in the canonical text: the
+ * text is read again through the table of names, the view or the bindings
+ * that map it to its record.
  */
 export function settleTypeText(
   ce: IComputeEngine,
-  text: string
-): { canonicalText: string; type: Type } | { error: string } {
+  text: string,
+  bindings?: ResolvedNames
+):
+  | { canonicalText: string; type: Type; bindings?: ResolvedNames }
+  | { error: string } {
   try {
     const spellings = new Map<TypeReference, string>();
+    const used = new Set<string>();
     const parsed = parseType(
       text,
-      noForwardResolver(ce._typeResolver, spellings)
+      noForwardResolver(ce._typeResolver, spellings, bindings, used)
     );
     const reduced = reduceType(parsed);
-    return {
-      canonicalText: typeToString(
-        spellings.size === 0
-          ? reduced
-          : withPrivateNames(reduced, spellings, false)
-      ),
-      type: reduced,
-    };
+    const canonicalText = typeToString(
+      spellings.size === 0
+        ? reduced
+        : withPrivateNames(reduced, spellings, false)
+    );
+    if (used.size === 0) return { canonicalText, type: reduced };
+    // The table of the value is kept when the text uses each of its names.
+    if (used.size === bindings!.size)
+      return { canonicalText, type: reduced, bindings };
+    const kept: ResolvedNames = new Map();
+    for (const name of used) kept.set(name, bindings!.get(name)!);
+    return { canonicalText, type: reduced, bindings: kept };
   } catch (e) {
     const err = e as { rawMessage?: string };
     return {
       error: err.rawMessage ?? (e instanceof Error ? e.message : String(e)),
     };
   }
+}
+
+/** The settled type of the type value `x`: its text parsed with its
+ * bindings. `undefined` for anything that is not a settled type value. */
+export function settleTypeValue(
+  ce: IComputeEngine,
+  x: Expression
+): ReturnType<typeof settleTypeText> | undefined {
+  const text = settledTypeText(x);
+  if (text === undefined) return undefined;
+  return settleTypeText(ce, text, typeValueBindings(x));
+}
+
+/** Settle the string `text`, the operand of a `TypeFrom` node, with the
+ * bindings that the operand carries. */
+export function settleTypeOperand(
+  ce: IComputeEngine,
+  text: Expression,
+  string: string
+): ReturnType<typeof settleTypeText> {
+  return settleTypeText(
+    ce,
+    string,
+    typeTextBindings(text) as ResolvedNames | undefined
+  );
+}
+
+/** Whether the current scope reads each bound name of the type value `x`
+ * as its record, so that its text alone gives its type here. True for a
+ * value with no bindings. */
+export function typeValueReadsHere(ce: IComputeEngine, x: Expression): boolean {
+  const bindings = typeValueBindings(x);
+  if (bindings === undefined) return true;
+  for (const [name, record] of bindings)
+    if (visibleRecord(ce, name) !== record) return false;
+  return true;
+}
+
+/** The record that `name` names in the current scope, or `undefined`. */
+function visibleRecord(
+  ce: IComputeEngine,
+  name: string
+): TypeReference | undefined {
+  try {
+    const r = ce._typeResolver.resolve(name);
+    return r === undefined ? undefined : declarationOf(r);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The settled type value of the type `t`, observed in the current scope
+ * (the `Type` operator). Each record that `t` names is written:
+ *
+ * - by its own name, when the current scope reads that name as the record;
+ * - otherwise by the name of a record view that the current scope reads as
+ *   the record (`import Point as P` writes `P`), a name without a namespace
+ *   first;
+ * - otherwise by its own name, or, when another record of `t` already has
+ *   that name, by the name and a number (`Point_2`) that the current scope
+ *   reads as nothing.
+ *
+ * The name of each record that the root scope does not declare, and each
+ * name other than the name of its record, is bound to the record
+ * ({@link typeValueBindings}): the value can be read in another
+ * scope than the one that made it (a function of a module returns it), and
+ * it names the record it observed there too.
+ */
+export function typeValueOfType(
+  ce: IComputeEngine,
+  t: Type
+): ReturnType<typeof settleTypeText> {
+  // The records of `t`, in the order of their first reference.
+  const records: TypeReference[] = [];
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) {
+      for (const y of x) walk(y);
+      return;
+    }
+    if (typeof x !== 'object' || x === null) return;
+    const proto = Object.getPrototypeOf(x);
+    if (proto !== Object.prototype && proto !== null) return;
+    if ((x as { kind?: unknown }).kind === 'reference') {
+      const record = declarationOf(x as TypeReference);
+      if (!records.includes(record)) records.push(record);
+      walk((x as TypeReference).args);
+      return;
+    }
+    for (const v of Object.values(x)) walk(v);
+  };
+  walk(t);
+
+  // The name of each record: the names that the current scope reads first,
+  // so that an unread record does not take one of them.
+  const names = new Map<TypeReference, string>();
+  const taken = new Set<string>();
+  const unread: TypeReference[] = [];
+  for (const record of records) {
+    let name: string | undefined;
+    if (visibleRecord(ce, record.name) === record) name = record.name;
+    else
+      name = viewNamesOf(ce._typeRegistry, record)
+        .filter((view) => visibleRecord(ce, view) === record)
+        .sort((a, b) => Number(a.includes('::')) - Number(b.includes('::')))[0];
+    if (name === undefined) unread.push(record);
+    else {
+      names.set(record, name);
+      taken.add(name);
+    }
+  }
+  for (const record of unread) {
+    let name = record.name;
+    for (let n = 2; taken.has(name); n += 1) {
+      name = `${record.name}_${n}`;
+      if (visibleRecord(ce, name) !== undefined) name = record.name;
+    }
+    names.set(record, name);
+    taken.add(name);
+  }
+
+  const root = rootScope(ce as unknown as ScopeHost);
+  const spellings = new Map<TypeReference, string>();
+  const bindings: ResolvedNames = new Map();
+  for (const [record, name] of names) {
+    if (name !== record.name) spellings.set(record, name);
+    const scope = recordScope(record);
+    if (
+      name !== record.name ||
+      unread.includes(record) ||
+      (scope !== undefined && scope !== root)
+    )
+      bindings.set(name, record);
+  }
+  return settleTypeText(
+    ce,
+    typeToString(
+      spellings.size === 0 ? t : withPrivateNames(t, spellings, false)
+    ),
+    bindings.size === 0 ? undefined : bindings
+  );
 }
 
 /** The stored canonical text of a SETTLED type value, or `undefined` for

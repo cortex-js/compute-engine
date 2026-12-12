@@ -64,6 +64,10 @@ import {
 import { engineHasKindValues } from './value-kinds.js';
 import { isMergeable } from './effects-of.js';
 import {
+  sameTypeTextBindings,
+  someTypeTextBindings,
+} from './type-value-bindings.js';
+import {
   activationRecordOf,
   functionValueTemplateOf,
   isActivatedDefinition,
@@ -1116,6 +1120,43 @@ export function eqWithinTolerance(
 }
 
 /**
+ * Whether each type value (`TypeFrom`) of `a` carries the same bindings as
+ * the type value at its place in `b` (`type-value-bindings.ts`), for two
+ * trees that `isSame()` matched. A string that is not the text of a type
+ * value is compared by its text only. True at once while no string has
+ * bindings. Each pair of nodes is compared once, so a tree that shares
+ * nodes is walked in a time linear in its distinct nodes.
+ */
+function sameBoundTypeTexts(
+  a: Expression,
+  b: Expression,
+  seen: Map<Expression, Set<Expression>> = new Map()
+): boolean {
+  if (!someTypeTextBindings() || a === b) return true;
+  let pairs = seen.get(a);
+  if (pairs?.has(b)) return true;
+  if (pairs === undefined) seen.set(a, (pairs = new Set()));
+  pairs.add(b);
+  if (isDictionary(a) && isDictionary(b)) {
+    for (const key of a.keys) {
+      const va = a.get(key);
+      const vb = b.get(key);
+      if (
+        va !== undefined &&
+        vb !== undefined &&
+        !sameBoundTypeTexts(va, vb, seen)
+      )
+        return false;
+    }
+    return true;
+  }
+  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return true;
+  if (a.operator === 'TypeFrom' && b.operator === 'TypeFrom' && a.nops === 1)
+    return !isString(a.op1) || sameTypeTextBindings(a.op1, b.op1);
+  return a.ops.every((op, i) => sameBoundTypeTexts(op, b.ops[i], seen));
+}
+
+/**
  * Shared implementation of `eq()` and `eqIdentical()`.
  *
  * When `prover` is false, the free-variable branch (stochastic sampling +
@@ -1278,9 +1319,12 @@ function eqImpl(
     // `isSame()` compares operator names, not definitions, so the two trees
     // can name one function that only one of them knows to draw. A NaN leaf
     // decides first, since `NaN` is unequal to every value, a draw included.
+    //
+    // Two type values of one text can name other records
+    // (`type-value-bindings.ts`): such trees are compared by their parts.
     const tupleA = tupleComponents(a);
     const tupleB = tupleComponents(b);
-    if (a.isSame(b)) {
+    if (a.isSame(b) && sameBoundTypeTexts(a, b)) {
       if (
         ((a.isCollection && b.isCollection) || tupleA !== undefined) &&
         containsNaNLeaf(a)
@@ -1517,7 +1561,18 @@ function eqImpl(
   // For strings and tensors, mathematical equality is same as structural
   // equality of their values
   //
-  return same(a, b);
+  if (!same(a, b)) return false;
+  if (sameBoundTypeTexts(a, b)) return true;
+  // Two dictionaries whose type values of one text name other records
+  // (`type-value-bindings.ts`): compare the values.
+  if (isDictionary(a) && isDictionary(b)) {
+    for (const key of a.keys) {
+      const verdict = eqImpl(a.get(key)!, b.get(key)!, prover, withinTolerance);
+      if (verdict !== true) return verdict;
+    }
+    return true;
+  }
+  return undefined;
 }
 
 /**

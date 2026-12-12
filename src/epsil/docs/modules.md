@@ -145,6 +145,16 @@ two types of one name ("Expected `Point (/b.epsil)`, got
 `Point (/a.epsil)`"). An error made in the code of a module names the types
 as the module reads them.
 
+`type(v)` of such a value names the type of the module, also when the
+program cannot name it. The value is written with the name that the program
+reads (`P` after `import Point as P`), or else with the name that the module
+gives it, and a test such as `MatchesType(v, t)` or `t == type(w)` reads the
+type of the module, not a type of the program with the same name. When one
+type value holds two types of one name, the second one is written with a
+number: `tuple<Point, Point_2>`. The text alone, as `StringFrom(t)` gives
+it, does not name the type of the module: `TypeFrom(StringFrom(t))` reads
+the name in the program.
+
 A problem in a module is reported at the `import` of the program that leads
 to it, with a note for each module on the way.
 

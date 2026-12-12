@@ -11,6 +11,13 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { epsilCompletions, epsilHover } from '../../src/epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 import type { MathJsonExpression } from '../../src/math-json/types';
+import type { Expression } from '../../src/compute-engine/global-types';
+import {
+  typeValueBindings,
+  typeValueReadsHere,
+} from '../../src/compute-engine/library/type-value-utils';
+import { typeTextBindingsKey } from '../../src/compute-engine/boxed-expression/type-value-bindings';
+import { recordKey } from '../../src/compute-engine/scoped-registry';
 import {
   createEpsilModuleChecker,
   createEpsilModuleSession,
@@ -801,6 +808,155 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(value).toBe('[3,5,"True","True"]');
+  });
+
+  test('the type of a value of a private type, and of a type imported under an alias (CE-2698)', () => {
+    const { problems, value, diagnostics } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import Point as P, Shape, unitSquare',
+        'const s = type(unitSquare())',
+        'const p = type(P(1, 2))',
+        '[unitSquare() is Shape, s, p, MatchesType(unitSquare(), s), MatchesType(P(3, 4), p), MatchesType(unitSquare(), p), p == type(P(0, 0)), s == p, Subtype(p, "P"), Conforms(s, "Shape"), "\\(s) and \\(p)"]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(
+      '["True",TypeFrom("Square"),TypeFrom("P"),"True","True","False","True","False","True","True","Square and P"]'
+    );
+  });
+
+  test('the type of a value of a private type adds no name to the scope (CE-2698)', () => {
+    // The text of the type value names the private type; the text alone,
+    // read again, does not.
+    const { value } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      [
+        'from "./shapes.epsil" import unitSquare',
+        'const s = type(unitSquare())',
+        '[s, TypeFrom(StringFrom(s))]',
+      ].join('\n')
+    );
+    expect(value).toBe(
+      '[TypeFrom("Square"),Error(ErrorCode("invalid-value", "Unknown type `Square`"), "\\"Square\\"")]'
+    );
+    const { problems } = runProgram(
+      { '/shapes.epsil': SHAPES },
+      'from "./shapes.epsil" import Square'
+    );
+    expect(problems.map((p) => p.code)).toEqual(['import-not-exported']);
+  });
+
+  test('the types of two types of one name from two modules and the program (CE-2698)', () => {
+    const files = {
+      '/a.epsil': [
+        'export type Point = tuple<x: real, y: real>',
+        'export function a() { Point(1, 2) }',
+        'export function ta() { type(Point(1, 2)) }',
+      ].join('\n'),
+      '/b.epsil': [
+        'type Point = tuple<u: string>',
+        'export function b() { Point("s") }',
+        'export function tb() { type(Point("s")) }',
+      ].join('\n'),
+    };
+    const { problems, value, diagnostics } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import a, ta',
+        'from "./b.epsil" import b, tb',
+        'type Point = tuple<z: integer>',
+        'const pa = type(a())',
+        'const pb = type(b())',
+        'const pc = type(Point(1))',
+        'const all = type((a(), b(), Point(2)))',
+        'function f(u) { MatchesType(a(), u) }',
+        '[pa, all, pa == pb, pa == pc, MatchesType(a(), pa), MatchesType(b(), pa), MatchesType(b(), pb), MatchesType(Point(1), pa), MatchesType(Point(1), pc), MatchesType((a(), b(), Point(3)), all), MatchesType((b(), a(), Point(3)), all), ta() == pa, tb() == pb, ta() == tb(), f(pa), f(pb), map((u) => MatchesType(b(), u), [pa, pb])]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(
+      '[TypeFrom("Point"),TypeFrom("tuple<Point_2, Point_3, Point>"),"False","False","True","False","True","False","True","True","False","True","True","False","True","False",["False","True"]]'
+    );
+  });
+
+  test('a collection of type values of one text and other types is not equal (CE-2698)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real>\nexport function a() { Point(1) }',
+      '/b.epsil':
+        'type Point = tuple<u: string>\nexport function b() { Point("s") }',
+    };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import a',
+        'from "./b.epsil" import b',
+        'const pa = type(a())',
+        'const pb = type(b())',
+        '[[pa] == [pb], (pa, 1) == (pb, 1), {k -> pa} == {k -> pb}, [pa] == [type(a())], {k -> pa} == {k -> type(a())}]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('["False","False","False","True","True"]');
+  });
+
+  test('a copy of a type value keeps the records of its names (CE-2698)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real>\nexport function a() { Point(1) }',
+      '/b.epsil':
+        'type Point = tuple<u: string>\nexport function b() { Point("s") }',
+    };
+    const main =
+      'from "./a.epsil" import a\nfrom "./b.epsil" import b\n[type(a()), type(b()), type(1)]';
+    const session = createEpsilModuleSession(ce, memoryHost(files).host);
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    const v = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: prep.resolveImport,
+    }).value;
+    const keys = (x: Expression) =>
+      [...(typeValueBindings(x) ?? [])].map(
+        ([name, r]) => `${name}:${recordKey(r)}`
+      );
+    const [pa, pb, n] = v.ops!;
+    // The text and the hash are the text and the hash of the type value
+    // with no bindings.
+    expect(pa.isSame(pb)).toBe(true);
+    expect(pa.hash).toBe(pb.hash);
+    expect(pa.json).toEqual(['TypeFrom', "'Point'"]);
+    expect(keys(pa)).toEqual(['Point:Point']);
+    expect(keys(pb)).toEqual(['Point:Point#2']);
+    expect(keys(n)).toEqual([]);
+    for (const copy of [
+      v.subs({ q: 1 }),
+      v.structural,
+      ce.function('List', v.ops!),
+      ce.function('List', [pa.evaluate(), pb.evaluate()]),
+    ])
+      expect(copy.ops!.slice(0, 2).map(keys)).toEqual([
+        ['Point:Point'],
+        ['Point:Point#2'],
+      ]);
+    // A MathJSON round trip keeps the text only.
+    expect(keys(ce.box(pb.json))).toEqual([]);
+    // The keys of a compilation and the memo of shared evaluations tell the
+    // two texts apart, and read a copy as the same text.
+    expect(typeTextBindingsKey(pa.op1)).not.toBe(typeTextBindingsKey(pb.op1));
+    expect(typeTextBindingsKey(pa.evaluate().op1)).toBe(
+      typeTextBindingsKey(pa.op1)
+    );
+    expect(typeTextBindingsKey(n.op1)).toBe('');
+    // The text alone is a string like any other.
+    expect(pb.op1.isEqual(ce.string('Point'))).toBe(true);
+    expect(pa.op1.isEqual(pb.op1)).toBe(true);
+    // The scope of the host reads no `Point`: the text of a bound type value
+    // does not declare its type here.
+    expect(typeValueReadsHere(ce, pb)).toBe(false);
+    expect(typeValueReadsHere(ce, n)).toBe(true);
   });
 
   test('a module uses an imported type, and conforms its own type to an imported protocol', () => {

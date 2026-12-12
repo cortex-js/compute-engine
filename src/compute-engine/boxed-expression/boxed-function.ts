@@ -1,4 +1,5 @@
 import { typeWithFacts } from './constraint-subject.js';
+import { sameTypeTextBindings } from './type-value-bindings.js';
 import { valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
@@ -6240,8 +6241,10 @@ export class BoxedFunction
    * - a symbol: the same name, the same value and operator definitions
    *   (a symbol reads the binding that its own definition selects in the
    *   frame, `bindingInContext()`), and the same structural flag;
-   * - a number or a string: the same digest, which is lossless (`1/2` and
-   *   `0.5` differ);
+   * - a number: the same digest, which is lossless (`1/2` and `0.5`
+   *   differ);
+   * - a string: the same digest and the same bindings of a type text
+   *   (`type-value-bindings.ts`);
    * - any other node: the same object.
    *
    * Each pair of function nodes that the comparison accepts is recorded in
@@ -6275,8 +6278,12 @@ export class BoxedFunction
           (a as { _structuralForm?: boolean })._structuralForm ===
             (b as { _structuralForm?: boolean })._structuralForm
         );
-      if ((isNumber(a) && isNumber(b)) || (isString(a) && isString(b)))
-        return a.digest === b.digest;
+      if (isNumber(a) && isNumber(b)) return a.digest === b.digest;
+      // The text of a type value can carry the records of its names
+      // (`type-value-bindings.ts`): two texts with other records are read
+      // as other types.
+      if (isString(a) && isString(b))
+        return a.digest === b.digest && sameTypeTextBindings(a, b);
       return false;
     }
     const keys = (memo.copyKeys ??= new WeakMap());
