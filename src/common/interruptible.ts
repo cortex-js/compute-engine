@@ -10,9 +10,10 @@
  *    exceeded.
  *  - `'step-budget'`: an enclosing `ce.withStepBudget(...)` span (or an
  *    internal step budget) was spent — a deterministic budget, not the clock.
- *  - `'allocation-limit'`: a run with an allocation limit (the
- *    `allocationLimit` option of `executeEpsil()`) made collections with more
- *    elements in total than the limit (see `AllocationBudget`).
+ *  - `'allocation-limit'`: a span with an allocation limit
+ *    (`ce.withAllocationLimit(...)`, or a run with the `allocationLimit`
+ *    option of `executeEpsil()`) made collections with more elements in
+ *    total than the limit (see `AllocationBudget`).
  *  - `'iteration-limit-exceeded'`: a loop/iterator exceeded
  *    `engine.iterationLimit`.
  *  - `'recursion-depth-exceeded'`: user-function recursion exceeded
@@ -125,8 +126,8 @@ export interface StepBudget {
 
 /**
  * A budget of collection elements, armed by a span with an allocation limit
- * (`engine._withBudget({ allocation })`, the `allocationLimit` option of
- * `executeEpsil()`).
+ * (`engine._withBudget({ allocation })`, `ce.withAllocationLimit()`, the
+ * `allocationLimit` option of `executeEpsil()`).
  *
  * Each boxed collection that is made while the budget is in the deadline
  * frame of the engine, or in the frame of a run of `executeEpsilAsync()` in
@@ -161,6 +162,9 @@ export interface AllocationBudget {
   left: number;
   /** The number of elements that the span may make. */
   readonly limit: number;
+  /** The label of the span that armed the budget: the `attribution` of the
+   * error when this budget is the one that is spent. */
+  readonly owner?: string;
   readonly parent?: AllocationBudget;
 }
 
@@ -218,21 +222,25 @@ export function checkAllocation(
   frame: DeadlineFrame | undefined,
   pending = 0
 ): void {
+  // The outermost budget that the check spends owns the error, as for a
+  // step budget (`spendSteps()`).
+  let spent: AllocationBudget | undefined;
   for (let b = frame?.allocation; b !== undefined; b = b.parent)
-    if (b.left - pending < 0) {
-      // The refusal spends the budget, so that every later check, and
-      // `frameExpired()` for a caller that reads it, sees it spent.
-      chargeAllocation(frame, pending);
-      throw new CancellationError({
-        cause: 'allocation-limit',
-        message: allocationLimitMessage(b),
-        spans: frame!.spans,
-      });
-    }
+    if (b.left - pending < 0) spent = b;
+  if (spent === undefined) return;
+  // The refusal spends the budget, so that every later check, and
+  // `frameExpired()` for a caller that reads it, sees it spent.
+  chargeAllocation(frame, pending);
+  throw new CancellationError({
+    cause: 'allocation-limit',
+    message: allocationLimitMessage(spent),
+    attribution: spent.owner,
+    spans: frame!.spans,
+  });
 }
 
 function allocationLimitMessage(budget: AllocationBudget): string {
-  return `The run made collections with more than ${budget.limit} elements in total, the allocation limit`;
+  return `The evaluation made collections with more than ${budget.limit} elements in total, the allocation limit`;
 }
 
 /** The innermost spent allocation budget of `budget` and its parents, or

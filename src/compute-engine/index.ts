@@ -18,6 +18,7 @@ import { isValidPrimitiveType } from '../common/type/primitive.js';
 
 import type { OneOf } from '../common/one-of.js';
 import {
+  checkAllocation,
   frameNow,
   frameWallDeadline,
   pausedTime,
@@ -2299,6 +2300,66 @@ export class ComputeEngine implements IComputeEngine {
     return this._withBudget({ derivativeNodes: nodes, label }, fn);
   }
 
+  /**
+   * Run `fn` with a limit of `limit.elements` elements on the collections it
+   * makes, in total: a guard against an evaluation of untrusted input (a
+   * function that a document defines, applied to the input of a reader)
+   * that would use up the memory.
+   *
+   * Each boxed collection that `fn` makes is charged its number of
+   * elements: the operands of a list, a tuple or another function
+   * expression, the code units of a string, the cells of an array, the
+   * entries of a dictionary, the fields of an object. A lazy `Join` is
+   * charged the elements of its operands, as if it copied them. The charge
+   * is the total of what the span made, not the size of what is still
+   * alive. A collection that compiled code makes is not a boxed expression
+   * and is not charged.
+   *
+   * Over the limit, `fn` throws a `CancellationError` with
+   * `cause: 'allocation-limit'` and the span's `label` as its
+   * `attribution`. The evaluator checks the limit in its loops, so the
+   * overrun is at most the collections made since the last check; the span
+   * checks it again when `fn` returns, so a collection that is the last act
+   * of `fn` is refused too, also when `fn` catches the error and returns a
+   * value. `isTimeoutCancellation()` answers `true` for the error, as for a
+   * spent step budget.
+   *
+   * ```ts
+   * try {
+   *   ce.withAllocationLimit({ elements: 1_000_000, label: 'check' }, () =>
+   *     ce.function('Apply', [check, answer]).evaluate()
+   *   );
+   * } catch (e) {
+   *   if (e.name === 'CancellationError' && e.cause === 'allocation-limit')
+   *     report('the check makes too large a collection');
+   * }
+   * ```
+   *
+   * Spans nest: a collection counts against every enclosing limit, the
+   * `allocationLimit` of an `executeEpsil()` run included, so a nested span
+   * cannot raise the limit of an enclosing one. `elements` must be a
+   * non-negative integer no larger than `Number.MAX_SAFE_INTEGER`.
+   *
+   * **⚠️ `fn` MUST be synchronous**, for the reason given at
+   * `withTimeLimit`: the span ends when `fn` returns, so the collections
+   * made after an `await` are not charged.
+   */
+  withAllocationLimit<T>(
+    limit: { elements: number; label?: string },
+    fn: () => T extends Promise<unknown> ? never : T
+  ): T {
+    const { elements, label } = limit;
+    if (!Number.isSafeInteger(elements) || elements < 0)
+      throw new Error(
+        `withAllocationLimit: \`elements\` must be a non-negative integer no larger than Number.MAX_SAFE_INTEGER, got ${String(elements)}`
+      );
+    return this._withBudget({ allocation: elements, label }, () => {
+      const result = fn();
+      checkAllocation(this._runtimeState.deadlineFrame);
+      return result;
+    });
+  }
+
   /** See `IComputeEngine.derivativeBudgetSpent`. */
   get derivativeBudgetSpent(): boolean {
     let budget = this._runtimeState.deadlineFrame?.derivative;
@@ -2430,10 +2491,11 @@ export class ComputeEngine implements IComputeEngine {
     if (allocation !== undefined)
       frame.allocation =
         enclosingAllocation === undefined
-          ? { left: allocation, limit: allocation }
+          ? { left: allocation, limit: allocation, owner: label }
           : {
               left: allocation,
               limit: allocation,
+              owner: label,
               parent: enclosingAllocation,
             };
     else if (enclosingAllocation !== undefined)

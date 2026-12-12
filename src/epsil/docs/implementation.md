@@ -317,6 +317,21 @@ writes (or of the value of a statement that writes no name), counted over
 nested lists and tuples; over it, the statement gets
 `Error(message, "element-limit")` and no later statement runs.
 
+The limits of a run bound the run only. A function that the program defines
+and that the host calls after the run (an answer check applied to the answer
+of a reader) runs with no limit. Call it in a span:
+`ce.withAllocationLimit({ elements, label }, fn)` bounds the elements of the
+collections that `fn` makes, and throws a `CancellationError` with the cause
+`"allocation-limit"` over the limit; `ce.withTimeLimit` and
+`ce.withStepBudget` bound its time and its steps.
+
+```ts
+const check = executeEpsil(ce, source, { allocationLimit: 1_000_000 }).value;
+ce.withAllocationLimit({ elements: 1_000_000, label: 'check' }, () =>
+  ce.function('Apply', [check, answer]).evaluate()
+);
+```
+
 A host that runs a program it did not write (an answer check, a tool of an
 assistant) can keep the writes of the run in a scope of its own with the
 option `containWrites`. The program reads the names of the scopes around it,

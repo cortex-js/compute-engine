@@ -42,6 +42,13 @@
   global simplification rules. Import the helper from
   `@cortex-js/compute-engine/identities`.
 
+- **Limit the memory of any evaluation with `ce.withAllocationLimit()`.**
+  `ce.withAllocationLimit({ elements, label }, fn)` limits the total number
+  of elements of the collections that `fn` makes. Over the limit, `fn`
+  throws a `CancellationError` with the cause `"allocation-limit"`. Use it
+  to call a function that an Epsil program defined: the `allocationLimit`
+  option of `executeEpsil()` does not cover such a call (CE-2752).
+
 ### Behavior Changes
 
 - **The natural logarithm of an exponential keeps the principal branch
