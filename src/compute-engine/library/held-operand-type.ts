@@ -43,6 +43,10 @@ export function heldOperandType(
   if (s === undefined) return 'unknown';
   switch (s.kind) {
     case 'symbol': {
+      // A bound symbol whose name selects another binding where the type is
+      // read (a parameter that has the name of a global) has the type it
+      // carries, here `unknown`, not the type of that other binding.
+      if (s.lookupByName === false) return d.type;
       const def = context.engine.lookupDefinition(s.name);
       if (def?.value !== undefined) return def.value.type.type;
       if (def?.operator !== undefined) return def.operator.signature.type;

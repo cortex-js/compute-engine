@@ -7,9 +7,9 @@
  *
  * The name of a user function (`x |> f`) is bound in the scope of the pipe
  * when the pipe is canonicalized, as in the call `f(x)`, and the pipe is
- * typed as that call (`pipeUserFunctionStage`, `library/core.ts`). A name
- * that resolves to a value there, such as a function parameter, stays held
- * and is not typed: the type is read in another scope, where the name can
+ * typed as that call (`pipeBoundName`, `library/core.ts`). A name that
+ * resolves to a value there, such as a function parameter, is bound too, and
+ * is not typed by name: the type is read in another scope, where the name can
  * resolve to another binding.
  */
 
@@ -146,6 +146,77 @@ describe('a pipe whose stage is a user name', () => {
     const call = ce.box(['G', 'Sqrt']);
     expect(isSubtype(call.evaluate().type.type, call.type.type)).toBe(true);
     expect(call.type.toString()).not.toBe('string');
+  });
+});
+
+// CE-40. The pipe binds a name that a parameter or a local of the enclosing
+// literal shadows, so its type is not read from the global of that name.
+describe('a pipe over a parameter that has the name of a global', () => {
+  const withGlobal = () => {
+    const engine = new ComputeEngine();
+    engine.declare('xs', 'list<string>');
+    return engine;
+  };
+
+  test('the piped parameter is not typed by the global', () => {
+    const engine = withGlobal();
+    for (const body of [
+      ['Add', ['Pipe', 'xs', 'Sort'], 1],
+      ['Add', ['Pipe', 'xs', ['Take', 1]], 1],
+      ['Add', ['Pipe', ['Reverse', 'xs'], 'Sort'], 1],
+    ]) {
+      const f = engine.box(['Function', body, 'xs']);
+      expect(f.isValid).toBe(true);
+      engine.assign('g', f);
+      const call = engine.box(['g', ['List', 3, 1]]);
+      const value = call.evaluate();
+      expect(value.isValid).toBe(true);
+      expect(isSubtype(value.type.type, call.type.type)).toBe(true);
+    }
+  });
+
+  test('a filter of the parameter is not typed by the global', () => {
+    const engine = withGlobal();
+    const f = engine.box([
+      'Function',
+      ['Pipe', 'xs', ['Filter', ['Function', ['Greater', 'x', 1], 'x']]],
+      'xs',
+    ]);
+    expect(f.type.toString()).not.toMatch(/list<string>/);
+    engine.assign('g', f);
+    const call = engine.box(['g', ['List', 1, 2, 3]]);
+    const value = call.evaluate();
+    expect(value.toString()).toBe('[2,3]');
+    expect(isSubtype(value.type.type, call.type.type)).toBe(true);
+  });
+
+  test('on the LaTeX route', () => {
+    const engine = withGlobal();
+    const f = engine.parse(
+      '(\\operatorname{xs}) \\mapsto (\\operatorname{xs} \\triangleright \\operatorname{Sort}) + 1'
+    );
+    expect(f.isValid).toBe(true);
+    expect(f.type.toString()).not.toBe('error');
+  });
+
+  test('a parameter that has the name of a library operator is not typed by it', () => {
+    // `(Sqrt) ↦ 16 |> Sqrt` calls the parameter: with `x ↦ -x`, the value
+    // is `-16`, which is not in the type of the library `Sqrt(16)`.
+    const engine = new ComputeEngine();
+    engine.assign('h', engine.box(['Function', ['Pipe', 16, 'Sqrt'], 'Sqrt']));
+    const call = engine.box(['h', ['Function', ['Negate', 'x'], 'x']]);
+    const value = call.evaluate();
+    expect(value.toString()).toBe('-16');
+    expect(isSubtype(value.type.type, call.type.type)).toBe(true);
+  });
+
+  test('an Epsil program with such a parameter gets no error report', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let xs: list<string> = ["a"]\nlet f = (xs) => (xs |> sort) + 1\nf([3, 1, 2])'
+    );
+    expect(r.value.toString()).toBe('[2,3,4]');
+    expect(r.diagnostics).toEqual([]);
   });
 });
 

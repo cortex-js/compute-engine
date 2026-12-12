@@ -79,8 +79,9 @@ export function deriveApplicationOf(
  * function, a variable, a declared operator) is the usual name of a
  * parameter, so a handler resolves a held name only when this is true. A
  * parameter that has the name of a library operator (`(Sqrt) ↦ …`) is not
- * detected. The lookup of a held application head by name has the same
- * limit.
+ * detected, except by `Pipe`, whose canonical handler binds such a name
+ * (`pipeBoundName`, `library/core.ts`). The lookup of a held application
+ * head by name has the same limit.
  *
  * The system scope is the first entry of the engine's context stack. The
  * type handler's view of the engine (`PureEngineView`) does not include

@@ -103,6 +103,13 @@
   `d = {"a" -> d, "b" -> d}`. A shared list or dictionary that makes a
   random draw is still evaluated at each position.
 
+- **A pipe over a parameter is typed by the parameter, not by a global of
+  the same name** (CE-40). With a global `let xs: list<string> = ["a"]`,
+  `let f = (xs) => (xs |> sort) + 1` now gives no error report, and
+  `f([3, 1, 2])` is `[2, 3, 4]`. A parameter named as a library operator,
+  as in `["Function", ["Pipe", 16, "Sqrt"], "Sqrt"]`, is no longer typed
+  as that operator.
+
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes
