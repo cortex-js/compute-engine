@@ -861,7 +861,9 @@ MathJSON `First` · `(xs: indexed_collection<any> | tuple, default: any?) -> any
 - `xs` — The list or string. Sample: `[7, 8, 9]`.
 - `default` — The result for an empty collection; without it, an empty collection gives the absent value of its elements, `NaN` for numbers and `Missing` otherwise. Sample: `0`.
 
-The first element of a collection.
+The first element of an indexed collection or tuple.
+
+The call stays unevaluated while the source could still resolve to an indexed collection or tuple.
 
 ```epsil
 first([7, 8, 9])
@@ -1099,7 +1101,9 @@ MathJSON `Last` · `(xs: indexed_collection<any> | tuple, default: any?) -> any`
 - `xs` — The collection or string. Sample: `[7, 8, 9]`.
 - `default` — The value returned when the collection is empty; without it, an empty collection gives the absent value of its elements, `NaN` for numbers and `Missing` otherwise. Sample: `0`.
 
-The last element of a collection.
+The last element of an indexed collection or tuple.
+
+The call stays unevaluated while the source could still resolve to an indexed collection or tuple.
 
 ```epsil
 last([7, 8, 9])
@@ -1823,7 +1827,9 @@ MathJSON `Second` · `(xs: indexed_collection<any> | tuple) -> any`
 
 - `xs` — The collection; one with fewer than two elements gives `Missing`, or `NaN` when its elements are numbers. Sample: `[7, 8, 9]`.
 
-The second element of a collection.
+The second element of an indexed collection or tuple.
+
+The call stays unevaluated while the source could still resolve to an indexed collection or tuple.
 
 ```epsil
 second([7, 8, 9])
@@ -2107,7 +2113,9 @@ MathJSON `Third` · `(xs: indexed_collection<any> | tuple) -> any`
 
 - `xs` — The collection; one with fewer than three elements gives `Missing`, or `NaN` when its elements are numbers. Sample: `[7, 8, 9]`.
 
-The third element of a collection.
+The third element of an indexed collection or tuple.
+
+The call stays unevaluated while the source could still resolve to an indexed collection or tuple.
 
 ```epsil
 third([7, 8, 9])

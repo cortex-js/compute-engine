@@ -890,6 +890,13 @@ describe('Square', () => {
 });
 
 describe('Min/Max', () => {
+  test.each(['Min', 'Max'])('%s() is valid and gives NaN (#708)', (head) => {
+    const expr = ce.box([head]);
+    expect(expr.isValid).toBe(true);
+    expect(expr.sgn).toBe('unsigned');
+    expect(expr.evaluate().isNaN).toBe(true);
+  });
+
   test(`Max`, () => {
     expect(checkJson(['Max', 2.5])).toMatchSnapshot();
     expect(checkJson(['Max', 2.5, 1.1])).toMatchSnapshot();

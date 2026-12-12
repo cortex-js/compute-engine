@@ -23,6 +23,16 @@
 - **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
   Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
 
+### Behavior Changes
+
+- **`Min()` now returns `NaN`, like `Max()`.** Previously it reported a
+  missing argument. Both empty calls now report an unsigned result.
+
+- **`First`, `Second`, `Third` and `Last` wait for an unresolved source.**
+  For example, `First(x)` and `Last(f(x))` now stay symbolic instead of
+  reporting a type error. Thanks to @enumeratio for reporting both issues
+  in [#708](https://github.com/cortex-js/compute-engine/issues/708).
+
 ### Performance
 
 - **Faster cumulative sums in compiled JavaScript.** In a comprehension

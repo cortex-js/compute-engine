@@ -16638,7 +16638,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
   //
   {
     Max: {
-      description: 'Maximum of two or more numbers.',
+      description: 'Maximum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
       signature: '(value*) -> number',
@@ -16671,6 +16671,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         ),
       sgn: (ops) => {
+        if (ops.length === 0) return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN))
           return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN !== false))
@@ -16700,15 +16701,15 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     },
 
     Min: {
-      description: 'Minimum of two or more numbers.',
+      description: 'Minimum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
-      signature: '(value+) -> number',
+      signature: '(value*) -> number',
       examples: ['[Min(3, 7, 2), Min([3, 7, 2])]'],
       parameters: [
         {
           description:
-            'A number, or a collection or an interval whose elements are compared.',
+            'A number, or a collection or an interval whose elements are compared; with no argument the result is NaN.',
           sample: '3',
         },
       ],
@@ -16727,6 +16728,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         ),
       sgn: (ops) => {
+        if (ops.length === 0) return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN))
           return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN !== false))

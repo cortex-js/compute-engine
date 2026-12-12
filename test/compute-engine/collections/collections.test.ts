@@ -7091,6 +7091,31 @@ describe('Length of an infinite collection', () => {
   });
 });
 
+describe.each(['First', 'Second', 'Third', 'Last'])('%s (#708)', (head) => {
+  test('an unresolved source stays symbolic', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'any');
+    for (const source of ['x', 'a', ['f', 'u'], ['Map', 'g', 'v']]) {
+      const expr = ce.box([head, source]);
+      expect(expr.isValid).toBe(true);
+      expect(expr.evaluate().json).toEqual(expr.json);
+    }
+  });
+
+  test('a broadcast can resolve to a list or a scalar', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box([head, ['Sin', 'x']]);
+    expect(expr.evaluate().json).toEqual(expr.json);
+    expect(expr.subs({ x: ce.box(['List', 0, 0, 0]) }).evaluate().json).toBe(0);
+    expect(expr.subs({ x: ce.One }).evaluate().operator).toBe('Error');
+  });
+
+  test('a numeric empty range has a numeric absence marker', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box([head, ['Range', 1, 5, -1]]).evaluate().isNaN).toBe(true);
+  });
+});
+
 describe('Wolfram call forms of the list heads', () => {
   const ev = (expr: Expression): string =>
     engine.box(expr).evaluate({ materialization: true }).toString();

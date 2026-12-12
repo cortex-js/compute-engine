@@ -11744,7 +11744,9 @@ function componentAt(
     // Those have no positions at all: refuse them the way `Take`/`Drop`/`At`
     // do, rather than answering the position-preserving absence marker, which
     // would read as "that position is empty".
-    if (!xs.isIndexedCollection)
+    if (!xs.isIndexedCollection) {
+      // A view such as Map(f, x) has no positions yet when x is unresolved.
+      if (!isUnindexedCollectionValue(xs)) return undefined;
       return refusedOperandError(
         ce,
         operator,
@@ -11752,6 +11754,7 @@ function componentAt(
         INDEXED_COLLECTION_OR_TUPLE_TYPE,
         xs
       );
+    }
     const walksBefore = incompleteWalkCount();
     const v = xs.at(position);
     if (v !== undefined) return v;
@@ -11791,14 +11794,13 @@ function componentAt(
     if (!isProvablyOutOfRange(xs, position)) return undefined;
     return absenceMarker(ce, xs, expression?.type.type);
   }
-  if (xs.type.matches('indexed_collection<any>')) return undefined;
-  // A symbolic operand that may be absent as a whole — a symbol declared
-  // `missing | tuple<…>`, the type of a restricted point — is an indexed
-  // collection when it is present, so it stays symbolic too.
+  // A symbolic base need only admit a position when present. A free
+  // symbol can have the entire union inferred from the accessor.
   const present = stripMissingFromType(resolveTypeAlias(xs.type.type));
   if (
-    isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE) ||
-    isSubtype(present, 'tuple')
+    !provablyDisjoint(present, INDEXED_COLLECTION_OR_TUPLE_TYPE) ||
+    mapsOverUntypedOperand(xs, INDEXED_COLLECTION_OR_TUPLE_TYPE) ||
+    isMappedNumberApplication(xs)
   )
     return undefined;
   return refusedOperandError(
@@ -20552,7 +20554,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // for a point, a row, a string or an element of unknown type.
   First: {
     examples: ['First([7, 8, 9])'],
-    description: 'The first element of a collection.',
+    description: [
+      'The first element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     // The optional second operand is the value of an empty collection
     // (Wolfram's `First[expr, def]`): `First([], 0)` is `0`, and a collection
@@ -20583,7 +20588,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Second: {
     examples: ['Second([7, 8, 9])'],
-    description: 'The second element of a collection.',
+    description: [
+      'The second element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
@@ -20607,7 +20615,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Third: {
     examples: ['Third([7, 8, 9])'],
-    description: 'The third element of a collection.',
+    description: [
+      'The third element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
@@ -20781,7 +20792,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Last: {
     examples: ['Last([7, 8, 9])'],
-    description: 'The last element of a collection.',
+    description: [
+      'The last element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     // The optional second operand is the value of an empty collection, as for
     // `First`.
