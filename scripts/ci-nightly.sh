@@ -39,8 +39,9 @@
 #   1. Reads the HEAD of the main tree. When the last COMPLETE run PASSED at
 #      that same commit, it records an `unchanged` attempt and stops.
 #      `run --force` runs anyway. A commit whose run failed runs again.
-#   2. Takes the box lock, waiting at most WAIT_MINUTES for it, because a
-#      full suite uses 12 workers.
+#   2. Waits until no other run uses the worktree, then takes the box lock,
+#      waiting at most WAIT_MINUTES in all, because a full suite uses 12
+#      workers.
 #   3. Makes a detached worktree at that commit under STATE_DIR, links the
 #      main tree's node_modules into it, and runs, in order: `npm run
 #      typecheck`, the declaration build that the declaration test reads
@@ -193,19 +194,23 @@ NIGHTLY_PASS="$STATE_DIR/nightly-pass"
 # The tier of this run, set by cmd_run.
 TIER=nightly
 
+# worktree_busy: succeeds when another live run owns WT. A live pid counts
+# only when it is still a run of this script: after a crash, the system can
+# give the same pid to an unrelated process.
+worktree_busy() {
+  local owner
+  owner="$(cat "$WT_OWNER" 2>/dev/null)"
+  [ -n "$owner" ] && [ "$owner" != "$$" ] && kill -0 "$owner" 2>/dev/null &&
+    ps -p "$owner" -o command= 2>/dev/null | grep -q 'ci-nightly.sh'
+}
+
 # claim_worktree: returns 1 when a live run still uses WT. Otherwise removes
 # what an earlier run left (a run killed with no time to clean up) and the
 # per-run worktrees (`wt-*`) of older versions of this script, and records
 # this run as the owner of WT. Call it only while holding the box lock.
 claim_worktree() {
-  local owner wt
-  owner="$(cat "$WT_OWNER" 2>/dev/null)"
-  # A live pid counts only when it is still a run of this script: after a
-  # crash, the system can give the same pid to an unrelated process.
-  if [ -n "$owner" ] && [ "$owner" != "$$" ] && kill -0 "$owner" 2>/dev/null &&
-    ps -p "$owner" -o command= 2>/dev/null | grep -q 'ci-nightly.sh'; then
-    return 1
-  fi
+  local wt
+  worktree_busy && return 1
   for wt in "$WT" "$STATE_DIR"/wt-*; do
     [ -d "$wt" ] || continue
     node "$WT_NODE_MODULES" remove "$REPO" "$wt" >/dev/null 2>&1
@@ -284,7 +289,7 @@ on_interrupt() {
 }
 
 cmd_run() {
-  local force="" commit="" priority=() remote="" sha started log rc result failed=()
+  local force="" commit="" priority=() remote="" sha started log rc result failed=() lock_wait
   local start_epoch locked_epoch
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -343,11 +348,24 @@ cmd_run() {
   # On a terminal, the lines of the wait (one a minute while the lock is
   # held) also go to the console. Under launchd they go to the log only, so
   # that launchd.log does not repeat them.
-  echo "ci-nightly: $(clock) waiting for the box lock (at most $WAIT_MINUTES min)"
+  # Another run can still use the worktree after it gave up the box lock
+  # (a lock released by hand, or voided after its hold). Wait for that run
+  # to end before taking the lock, so that this run does not hold the box
+  # idle, and so that it runs instead of skipping. The wait counts against
+  # WAIT_MINUTES.
+  if worktree_busy; then
+    echo "ci-nightly: $(clock) another run (pid $(cat "$WT_OWNER")) still uses $WT; waiting for it to end" | tee -a "$log"
+    while worktree_busy && [ $(($(date +%s) - start_epoch)) -lt $((WAIT_MINUTES * 60)) ]; do
+      sleep 5
+    done
+  fi
+  lock_wait=$((WAIT_MINUTES - $(minutes_since "$start_epoch")))
+  [ "$lock_wait" -lt 1 ] && lock_wait=1
+  echo "ci-nightly: $(clock) waiting for the box lock (at most $lock_wait min)"
   if [ -t 1 ]; then
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
   else
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
   fi
   RUN_CHILD=$!
   wait "$RUN_CHILD"
