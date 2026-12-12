@@ -74,6 +74,31 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## Radians and daltons
+
+Radians (`rad`) and daltons (`Da`) accept SI prefixes. Case matters.
+For example, `mrad` means milliradians and `Mrad` means megaradians.
+
+```epsil
+unitConvert(1000 mrad, rad)
+// ➔ 1 rad
+```
+
+Trigonometric functions scale prefixed angles to radians. Here the angle
+is exactly π/2 radians.
+
+```epsil
+sin(quantity(500 * pi, mrad))
+// ➔ 1
+```
+
+Use `kDa` for kilodaltons, a unit of mass.
+
+```epsil
+unitConvert(1 kDa, Da)
+// ➔ 1000 Da
+```
+
 ## US and imperial volume
 
 Use `flOzUS` for a US fluid ounce. The symbol `oz` measures mass.

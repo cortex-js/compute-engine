@@ -92,7 +92,7 @@ import {
 } from './type-handlers.js';
 import { trigExpand, trigToExp, trigReduce } from '../symbolic/trig-rewrite.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
-import { exactUnitConversion, getUnitScale } from './unit-data.js';
+import { exactUnitConversion, getUnitScale, isAngularUnit } from './unit-data.js';
 import { isExactConstantExpression } from '../boxed-expression/compare.js';
 import {
   bigFresnelC,
@@ -2308,15 +2308,6 @@ const INVERSE_HAVERSINE_DOMAIN: RealDomain = {
   poleType: 'number',
 };
 
-const ANGULAR_UNITS = new Set([
-  'deg',
-  'rad',
-  'grad',
-  'turn',
-  'arcmin',
-  'arcsec',
-]);
-
 /**
  * If `expr` is a `Quantity` with an angular unit (deg, rad, grad, etc.),
  * return a plain numeric expression in radians.  Otherwise return `null`.
@@ -2340,7 +2331,7 @@ function angularQuantityToRadians(expr: Expression): Expression | null {
   if (!isSymbol(unitArg)) return null;
   const unitSymbol = unitArg.symbol;
 
-  if (!ANGULAR_UNITS.has(unitSymbol)) return null;
+  if (!isAngularUnit(unitSymbol)) return null;
 
   const m = expr.op1;
   // A magnitude that is a `Measurement` (`(30 ± 0.1) deg`) is scaled as a

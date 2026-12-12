@@ -163,5 +163,6 @@ and CE-2888 corrected the guide's currency dimension. The [units reference](../.
 lists the input aliases now supported. Adding `Wh` and `Ah` with SI prefixes
 raised the registry to 878 distinct spellings. The direct `kWh` entry keeps
 its original scale. The force units `lbf` and `kgf` and the volume units
-`flOzUS` and `galImp` bring the count to 882. The measurements above
-describe the revision named at the top.
+`flOzUS` and `galImp` raised the count to 882. SI prefixes on `rad` and
+`Da` bring it to 932. The measurements above describe the revision
+named at the top.

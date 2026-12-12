@@ -24,6 +24,7 @@ describe('AN EXACT ANGLE QUANTITY IS CONVERTED EXACTLY', () => {
     ['\\sin(1800\\,\\mathrm{arcmin})', '1/2'],
     ['\\sin(108000\\,\\mathrm{arcsec})', '1/2'],
     ['\\sin(\\pi\\,\\mathrm{rad})', '0'],
+    ['\\sin(500\\pi\\,\\mathrm{mrad})', '1'],
     ['\\sin(\\frac{\\pi}{6}\\,\\mathrm{rad})', '1/2'],
   ])('%s evaluates to %s', (latex, value) => {
     expect(evaluate(latex)).toBe(value);
@@ -34,6 +35,22 @@ describe('AN EXACT ANGLE QUANTITY IS CONVERTED EXACTLY', () => {
       'Sin',
       ['Multiply', ['Rational', 1, 6], 'Pi'],
     ]);
+  });
+
+  test.each(['µrad', 'μrad'])('%s keeps the exact micro prefix', (unit) => {
+    expect(ce.box(['Sin', ['Quantity', 1, unit]]).json).toEqual([
+      'Sin', ['Rational', 1, 1000000],
+    ]);
+  });
+
+  test('a floating-point angle in milliradians scales before evaluation', () => {
+    const angle = ce.box(['Sin', ['Quantity', 1.5, 'mrad']]);
+    expect(angle.N().re).toBeCloseTo(Math.sin(0.0015), 15);
+  });
+
+  test.each(['percent', 'kDa', 'xrad'])('%s stays a quantity', (unit) => {
+    const call = ['Sin', ['Quantity', 1, unit]] as const;
+    expect(ce.box(call).json).toEqual(call);
   });
 
   test('`.N()` gives the float', () => {

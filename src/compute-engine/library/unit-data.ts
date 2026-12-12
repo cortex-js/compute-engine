@@ -10,6 +10,7 @@ export {
   type UnitExpression,
   dimensionsEqual,
   isDimensionless,
+  isAngularUnit,
   getUnitDimension,
   getUnitScale,
   areCompatibleUnits,

@@ -54,6 +54,14 @@ describe('Space-separated quantity literals', () => {
     ['isCompatibleUnit(oz, flOzUS)', 'false'],
     ['1 galImp > 1 gal', 'true'],
     ['1 gal / 8 flOzUS', '16'],
+    ['unitConvert(1000 mrad, rad)', '1 rad'],
+    ['unitConvert(1 rad, "mrad")', '1000 mrad'],
+    ['sin(quantity(500 * pi, mrad))', '1'],
+    ['1 rad / 1 mrad', '1000'],
+    ['unitConvert(1 kDa, Da)', '1000 Da'],
+    ['unitConvert(1000 Da, kDa)', '1 kDa'],
+    ['1 kDa == 1000 Da', 'true'],
+    ['isCompatibleUnit(kDa, mrad)', 'false'],
     ['unitConvert(20 degC, "degF")', '68 degF'],
     ['3 kg*m/s^2', '3 kg⋅m/s^2'],
     ['9.81 m/s²', '9.81 m/s^2'],
@@ -132,6 +140,7 @@ describe('Space-separated quantity literals', () => {
 
   test.each([
     'Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh', 'lbf', 'kgf', 'flOzUS', 'galImp',
+    'mrad', 'kDa',
   ])(
     'completion, formatting and serialization preserve %s',
     (unit) => {

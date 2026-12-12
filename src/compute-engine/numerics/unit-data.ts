@@ -113,7 +113,7 @@ const SI_PREFIXES: Record<string, number> = {
 
 /**
  * Units that may receive an SI prefix.  Includes the 7 SI base units (with
- * `g` instead of `kg` for prefixing) and all 18 named derived SI units.
+ * `g` instead of `kg` for prefixing) and named derived SI units.
  */
 const PREFIXABLE_UNITS: Set<string> = new Set([
   // SI base (g replaces kg for prefixing)
@@ -125,6 +125,7 @@ const PREFIXABLE_UNITS: Set<string> = new Set([
   'mol',
   'cd',
   // Named derived SI
+  'rad',
   'Hz',
   'N',
   'Pa',
@@ -146,6 +147,7 @@ const PREFIXABLE_UNITS: Set<string> = new Set([
   'Sv',
   'kat',
   // Some non-SI that accept prefixes
+  'Da',
   'eV',
   'L',
   'bar',
@@ -502,6 +504,24 @@ export function unitRegistrySymbols(): string[] {
   );
   // Direct entries such as kg and kWh also have a prefix expansion.
   return [...new Set([...units, ...prefixed])];
+}
+
+// A zero dimension vector alone also admits ratios such as percent.
+const ANGULAR_UNITS = new Set([
+  'deg',
+  'rad',
+  'grad',
+  'turn',
+  'arcmin',
+  'arcsec',
+]);
+
+/** Whether a simple unit denotes a plane angle. */
+export function isAngularUnit(symbol: string): boolean {
+  return (
+    ANGULAR_UNITS.has(symbol) ||
+    parsePrefixedUnit(symbol)?.baseEntry === UNIT_TABLE.rad
+  );
 }
 
 /**

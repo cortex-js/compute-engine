@@ -1686,6 +1686,15 @@ describe('ADDED UNITS (yd, qt, pt, cup, wk)', () => {
     expect(getUnitDimension('flOz')).toBeNull();
   });
 
+  test('SI prefixes scale radians and the registered dalton mass', () => {
+    expect(convertUnit(1, 'Mrad', 'rad')).toBe(1e6);
+    expect(convertUnit(1, 'mrad', 'rad')).toBe(1e-3);
+    expect(convertUnit(1, 'kDa', 'kg')).toBe(1.6605390666e-24);
+    expect(exactUnitConversion('kDa', 'Da')?.factor).toEqual([1000n, 1n]);
+    expect(getUnitDimension('kkDa')).toBeNull();
+    expect(getUnitDimension('mgrad')).toBeNull();
+  });
+
   test('length relation: 1 yd = 3 ft', () => {
     expect(convertUnit(1, 'yd', 'ft')).toBe(3);
   });

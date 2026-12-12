@@ -2,6 +2,9 @@
 
 ### New Features
 
+- **Radians and daltons accept SI prefixes.** Use `mrad` for milliradians
+  and `kDa` for kilodaltons. Trigonometric functions accept prefixed radians.
+
 - **Integrate symbolic powers of Lambert W.** The optional Rubi library
   handles independent powers of x and Lambert W, including products
   divided by a constant multiple of one plus Lambert W. The optional
