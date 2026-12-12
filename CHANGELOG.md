@@ -218,6 +218,12 @@
 
 ### Resolved Issues
 
+- **An integral or a limit of a block reads the locals of the block when a
+  statement of the block holds `Expand` or another transformer** (CE-2766).
+  `Integrate(x · Block(Declare(a, integer), Assign(a, 3), Expand(2a)), x)`
+  gave `a·x²`, and now gives `3x²`. The block that `Expand` returns keeps
+  its locals too: with `k := 2`, `Expand(Block(Declare(j, integer),
+  Assign(j, 5), j·k·x))` evaluated again gave `2j·x`, and now gives `10x`.
 - **In Epsil, `join` accepts a character kept in a variable** (CE-2460).
   After `let c = "abc"[1]`, `join(c, "b")` was a type error, and now gives
   `["a", "b"]`, as `join("abc"[1], "b")` does. After `c = "xyz"`, the same

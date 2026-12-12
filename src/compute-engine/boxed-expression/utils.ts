@@ -81,6 +81,7 @@ import {
   mapOwnIndexClause,
   ownIndexClauseAt,
   pointVariableNames,
+  scopeForRebuild,
 } from './binding-sites.js';
 import { sameSyntactic } from './compare.js';
 import { subsIfCaptureFree } from './subs-capture-mode.js';
@@ -581,13 +582,23 @@ export function reduceTransformerHead(
  * alone reads the function that the name has in the current scope, which can
  * declare another function with that name. When the two are the same, the
  * rebuild is a plain `ce.function()`.
+ *
+ * A node that has a local scope (a `Block`, a `Function`, a `Sum`) is rebuilt
+ * on that scope (`scopeForRebuild()`): the operands that were not rewritten
+ * keep their bindings to it, and a fresh scope would hold other definitions
+ * of the same names. With a fresh scope, the `Assign` of a `Block` wrote to
+ * another `a` than the one that its last statement read
+ * (`docs/SCOPING-MODEL.md`, "Rebuilding a scoped node").
  */
 function rebuildCall(
   expr: Expression,
   ops: ReadonlyArray<Expression>
 ): Expression {
+  const ce = expr.engine;
   return withCallableBinding(expr, () =>
-    expr.engine.function(expr.operator, ops)
+    ce.function(expr.operator, ops, {
+      scope: scopeForRebuild(expr.localScope, ce, expr.operator, ops),
+    })
   );
 }
 
@@ -609,8 +620,17 @@ function rebuildCall(
  *
  * A call of a host operator with no symbol in its operands is replaced by
  * its value too (`reduceHostCall()`), under the same shield.
+ *
+ * The operands of a node that has a local scope are reduced in that scope:
+ * a transformer evaluated outside it boxes its result there, and a local of
+ * a `Block` in the result becomes a free name. With the local `a` of
+ * `Block(Declare(a, integer), Assign(a, 3), Expand(2a))`, the block gave
+ * `2a`, not `6`. A `Declare` is left as it is: its initial value reads the
+ * declared name in the enclosing scope (`withOuterNames()`, `core.ts`), not
+ * in the scope of the block, and the block evaluates the value when it runs.
  */
 function reduceTransformerHeads(expr: Expression): Expression {
+  if (expr.operator === 'Declare') return expr;
   if (TRANSFORMER_HEADS.has(expr.operator)) return expr.evaluate();
   const closedForm = reduceClosedFormCall(expr);
   if (closedForm !== undefined) return closedForm;
@@ -619,7 +639,11 @@ function reduceTransformerHeads(expr: Expression): Expression {
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
-  const reduced = ops.map(reduceTransformerHeads);
+  const scope = expr.localScope;
+  const reduced =
+    scope === undefined
+      ? ops.map(reduceTransformerHeads)
+      : expr.engine._inScope(scope, () => ops.map(reduceTransformerHeads));
   if (reduced.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, reduced);
 }

@@ -138,4 +138,110 @@ describe('Transformer-head reduction in hold operators', () => {
       expect(e.evaluate().json).toEqual(2);
     });
   });
+
+  // The reduction evaluates a transformer in the scope of the block that
+  // holds it, and rebuilds the block on its own scope: the statement then
+  // reads the local of the block (CE-2766).
+  describe('A transformer in a statement of a block', () => {
+    const block = (statement: unknown) => [
+      'Block',
+      ['Declare', 'a', "'integer'"],
+      ['Assign', 'a', 3],
+      statement,
+    ];
+
+    test('an integral reads the local of the block', () => {
+      const e = ce.box([
+        'Integrate',
+        ['Multiply', 'x', block(['Expand', ['Multiply', 2, 'a']])],
+        'x',
+      ]);
+      expect(e.evaluate().json).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    });
+
+    test('a limit reads the local of the block when the variable has a value', () => {
+      const ce2 = new ComputeEngine();
+      ce2.assign('x', 5);
+      const e = ce2.box([
+        'Limit',
+        block(['Expand', ['Multiply', 'a', 'x', ['Add', 'x', 1]]]),
+        'x',
+        1,
+      ]);
+      expect(e.evaluate().json).toEqual(6);
+    });
+
+    test('a limit reads the local of the block next to an inlined call', () => {
+      const ce2 = new ComputeEngine();
+      ce2
+        .box(['Assign', 'c0', ['Function', ['Multiply', 7, 'a'], 'a']])
+        .evaluate();
+      const e = ce2.box([
+        'Limit',
+        [
+          'Block',
+          ['Declare', 'c', "'integer'"],
+          ['Assign', 'c', 5],
+          ['Add', ['Multiply', 'c', ['Power', 'x', 2]], ['c0', 1]],
+        ],
+        'x',
+        1,
+      ]);
+      expect(e.evaluate().json).toEqual(12);
+    });
+
+    test('the block that Expand returns keeps its local', () => {
+      const ce2 = new ComputeEngine();
+      ce2.assign('k', 2);
+      const e = ce2.box([
+        'Expand',
+        [
+          'Block',
+          ['Declare', 'j', "'integer'"],
+          ['Assign', 'j', 5],
+          ['Multiply', 'j', 'k', 'x'],
+        ],
+      ]);
+      expect(e.evaluate().evaluate().json).toEqual(['Multiply', 10, 'x']);
+    });
+
+    test('a transformer in the initial value of a local is evaluated by the block', () => {
+      const ce2 = new ComputeEngine();
+      ce2.assign('t', 4);
+      const e = ce2.box([
+        'Integrate',
+        [
+          'Multiply',
+          'x',
+          [
+            'Block',
+            ['Declare', 'u', "'integer'", ['Expand', ['Multiply', 2, 't']]],
+            'u',
+          ],
+        ],
+        'x',
+      ]);
+      // The local `u` is 2 × 4 = 8, and ∫ 8x dx = 4x²
+      expect(e.evaluate().json).toEqual(['Multiply', 4, ['Power', 'x', 2]]);
+    });
+
+    test('a transformer under the index of a sum reads the index', () => {
+      const e = ce.box([
+        'Integrate',
+        [
+          'Sum',
+          ['Expand', ['Power', ['Add', 'n', 'x'], 2]],
+          ['Limits', 'n', 1, 3],
+        ],
+        'x',
+      ]);
+      // ∫ Σₙ (n + x)² dx = x³ + 6x² + 14x
+      expect(e.evaluate().json).toEqual([
+        'Add',
+        ['Power', 'x', 3],
+        ['Multiply', 6, ['Power', 'x', 2]],
+        ['Multiply', 14, 'x'],
+      ]);
+    });
+  });
 });
