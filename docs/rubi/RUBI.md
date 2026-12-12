@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-10 (feasibility). Last status update 2026-12-12.
 **Status:** shipped bundle = **Chapters 1, 2, 3, 5, 6, 7 + 4.1 Sine + 4.3 Tangent +
-4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,639 rules). Chapter-1 exhaustive
+4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,645 rules). Chapter-1 exhaustive
 ≈90–91%; ch2 ≈72% / ch6 ≈60% effective (R30: **71/120** s120 seed5, +9 over the
 R29 baseline via the rational-in-hyperbolic cyclotomic-factored substitution;
 R8: **+3** via the poly×hyperbolic single-exponential PolyLog fallback —
@@ -2411,6 +2411,25 @@ Fungrim products 98688d, abadc7 and be533c.
 ```sh
 npx tsx scripts/rubi/benchmark.ts --compare-postprocess --seed 5 --chapter '8 Special functions/8.9 Product logarithm function.m' --report /tmp/8.9-pair.json
 ```
+
+### Exponential integral products and logarithmic arguments
+
+On all 208 problems of §8.3, seed 5, the shipped engine went from 144
+verified at `f02d6ff07` to 168. Problems 143–145, 158–162, 175–183 and
+186–192 changed from unsolved to verified. No other outcome changed.
+All 40 remaining problems have inert references. The check samples
+derivatives, so it cannot establish identities across branch cuts.
+
+Rules 14–19 reduce squares and products by parts. Simplifying the combined
+slope before recursion lets opposite slopes produce a rational integrand.
+For a shifted Ei divided by xᵏ, partial fractions reduce the remaining
+exponential quotient for integer k from 2 through 8.
+
+For z = d(a + b ln(c xⁿ)), set h = x z′ = dbn and q = m+1.
+The factor x (e x)ᵐ exp(−q z/h) is locally constant. Keeping the
+logarithm intact avoids splitting it across branches. When h+q = 0,
+the residual is ln(z). When q = 0, integrate Ei(z) in z after the
+substitution in rule 21. Specialize singular parameters before integration.
 
 ## 6. Roadmap Coupling (what to prioritize and why)
 

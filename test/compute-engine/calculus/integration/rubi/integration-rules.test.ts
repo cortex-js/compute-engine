@@ -1195,8 +1195,73 @@ describe('Rubi error functions and Fungrim special values', () => {
       checkPrimitive(ce, f);
   }, 30_000);
 
-  function checkPrimitive(ce: ComputeEngine, f: Expression): void {
-    const p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+  test('Ei squares, shifted quotients and exponential products', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2);
+    const ei = ce.function('ExpIntegralEi', [z]);
+    const shifted = ce.function('ExpIntegralEi', [z.add(1)]);
+    for (const f of [
+      ei.pow(2),
+      x.mul(ei.pow(2)),
+      x.pow(2).mul(shifted.pow(2)),
+      shifted.div(x.pow(2)),
+      shifted.div(x.pow(3)),
+      x.pow(2).mul(ce.E.pow(x.add(1))).mul(shifted),
+      ce.E.pow(z).mul(ei).div(x.pow(3)),
+      ce.E.pow(z.add(1)).mul(ei).div(x),
+    ])
+      checkPrimitive(ce, f);
+
+    // Cancel opposite symbolic slopes before the residual reaches Ei(0).
+    const bx = ce.symbol('b').mul(x);
+    const f = ce.E.pow(bx.neg()).mul(ce.function('ExpIntegralEi', [bx]));
+    checkPrimitive(ce, f, { b: 2 });
+  });
+
+  test('Ei of a logarithm with power weights and vanishing exponents', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.pow(2).mul(3).ln().add(3);
+    const ei = ce.function('ExpIntegralEi', [z]);
+    for (const f of [ei, x.mul(ei), ei.div(x), ei.div(x.pow(3))])
+      checkPrimitive(ce, f);
+    const f = x.mul(2).pow(ce.symbol('m')).mul(
+      ce.function('ExpIntegralEi', [z.mul(2)])
+    );
+    checkPrimitive(ce, f, { m: 0.5 });
+
+    // A tiny exact q = m+1 still needs the second Ei term.
+    const q = ce.number([1, 10000000000000]);
+    for (const m of [q.sub(ce.One), q.sub(ce.number(3))]) {
+      const near = x.pow(m).mul(ei);
+      const p = ce.function('Integrate', [near, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      expect(p.toString().match(/ExpIntegralEi/g)).toHaveLength(2);
+    }
+  });
+
+  test('decline Ei reductions outside the substitution hypotheses', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    for (const f of [
+      ce.function('ExpIntegralEi', [x.pow(2).add(x).ln().add(1)]).div(x),
+      ce.function('ExpIntegralEi', [x.mul(3)]).mul(ce.E.pow(x.mul(2))).div(x.pow(2)),
+      ce.function('ExpIntegralEi', [x.mul(2).add(1)]).mul(ce.E.pow(x.mul(2))).div(x),
+    ])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+  });
+
+  function checkPrimitive(
+    ce: ComputeEngine,
+    f: Expression,
+    params?: Record<string, number>
+  ): void {
+    let p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+    if (params) {
+      p = p.subs(params);
+      f = f.subs(params);
+    }
     expect(p.has('Integrate')).toBe(false);
     for (const x of [0.43, 0.89]) {
       const h = 1e-5;

@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Integrate squares and products of the exponential integral.** The
+  optional Rubi library handles squares of `ExpIntegralEi(a + b x)`,
+  products with exponentials and selected powers of x, and logarithmic
+  arguments such as `ExpIntegralEi(3 + ln(x))`.
+
 - **Read ragged rows and use named collection callbacks in JavaScript.**
   `Map(Length, g)` counts the entries in each row and `Sort(g, Length)`
   orders the rows by size. `First`, `Second`, `Third` and `Last` can

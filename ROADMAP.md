@@ -497,7 +497,7 @@ The shipped bundle (`src/compute-engine/rubi/rubi-rules-data.json`, through
 `@cortex-js/compute-engine/integration-rules`) holds Chapters 1 (Algebraic), 2
 (Exponentials), 3 (Logarithms), 5 (Inverse trig), 6 (Hyperbolics), 7 (Inverse
 hyperbolic), 4.1 Sine, 4.3 Tangent, 4.5 Secant, selected §8.1–8.6 rules and
-§8.8 Polylogarithm (6,639 rules). CI checks that the bundle is up to date. The history of each
+§8.8 Polylogarithm (6,645 rules). CI checks that the bundle is up to date. The history of each
 rung (R1 to R32: mechanism, score changes, dead ends) is in `docs/rubi/RUBI.md`
 §5 and in Git history; it is not repeated here.
 

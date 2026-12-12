@@ -4961,14 +4961,105 @@ function generalizedExponentialMoment(
   return ratio.pow(k).mul(integral).div(b);
 }
 
-/** Two residuals of §8.3. A quotient of Ei needs a branch-local log.
- * A moment of li with a nonzero shift needs the powers of the shifted
- * variable expanded before applying the exponential integral. */
+// Return x z′ for z = d(a + b ln(c xⁿ)), without splitting the logarithm.
+function logSlope(z: Expression, x: string): Expression | null {
+  if (!z.ops) return null;
+  if (
+    z.operator === 'Ln' &&
+    z.ops.length === 1 &&
+    isLibraryOperator(z, 'Ln', { calculus: true })
+  )
+    return xPowerExponent(z.ops[0], x);
+  if (z.operator !== 'Add' && z.operator !== 'Multiply') return null;
+  const dep = z.ops.filter((t) => t.has(x));
+  if (dep.length !== 1) return null;
+  let h = logSlope(dep[0], x);
+  if (!h || z.operator === 'Add') return h;
+  for (const t of z.ops)
+    if (t !== dep[0]) h = h.mul(recanonicalize(z.engine, t));
+  return h;
+}
+
+// §8.3 #20–22. For weight (e x)^m, Y = x (e x)^m and q = m+1,
+// Y exp(−q z/h) is locally constant. Keep the original power intact.
+function logarithmicEi(
+  f: Expression,
+  weight: Expression | null,
+  x: string
+): Expression | null {
+  if (
+    !f.isPure ||
+    f.ops?.length !== 1 ||
+    !isLibraryOperator(f, 'ExpIntegralEi', { calculus: true })
+  )
+    return null;
+  const ce = f.engine;
+  const h = logSlope(f.ops[0], x);
+  if (!h || zeroQ(h)) return null;
+  const m =
+    weight === null
+      ? ce.Zero
+      : weight.symbol === x
+        ? ce.One
+        : weight.operator === 'Power' &&
+            weight.ops?.length === 2 &&
+            xPowerExponent(weight.ops[0], x)?.isSame(1) &&
+            !weight.ops[1].has(x)
+          ? recanonicalize(ce, weight.ops[1])
+          : null;
+  if (!m) return null;
+  const z = recanonicalize(ce, f.ops[0]);
+  const ei = ce.function('ExpIntegralEi', [z]);
+  const Y = ce.symbol(x).mul(weight ? recanonicalize(ce, weight) : ce.One);
+  const q = safeSimplify(m.add(1));
+  // The substitution in upstream #21 still needs an integral of Ei.
+  if (q.isSame(0)) return Y.mul(z.mul(ei).sub(ce.E.pow(z))).div(h);
+  const sum = safeSimplify(h.add(q));
+  const residual = sum.isSame(0)
+    ? z.ln()
+    : ce.function('ExpIntegralEi', [z.mul(sum).div(h)]);
+  return Y.mul(ei.sub(ce.E.pow(z.mul(q).div(h).neg()).mul(residual))).div(q);
+}
+
+// Base case of #19 for equal slopes, d(Ei(bx)²)/dx = 2 exp(bx) Ei(bx)/x.
+function exponentialEiQuotient(u: Expression, x: string): Expression | null {
+  const f = u.ops?.find((t) => t.operator === 'ExpIntegralEi');
+  if (
+    !f ||
+    f.ops?.length !== 1 ||
+    !f.isPure ||
+    !isLibraryOperator(f, 'ExpIntegralEi', { calculus: true })
+  )
+    return null;
+  const exp = u.ops!.find(
+    (t) => t.operator === 'Power' && t.op1?.symbol === 'ExponentialE'
+  );
+  if (
+    !exp?.op2 ||
+    !exp.isPure ||
+    !u.ops!.some(
+      (t) => t.operator === 'Power' && t.op1?.symbol === x && t.op2?.isSame(-1)
+    )
+  )
+    return null;
+  const ce = u.engine;
+  const z = recanonicalize(ce, f.ops[0]);
+  if (!xPowerExponent(z, x)?.isSame(1)) return null;
+  const delta = safeSimplify(recanonicalize(ce, exp.op2).sub(z));
+  if (delta.has(x)) return null;
+  return ce.E.pow(delta)
+    .mul(ce.function('ExpIntegralEi', [z]).pow(2))
+    .div(2);
+}
+
+/** Moments and residual integrals for §8.3. */
 export function exponentialIntegralProduct(
   u: Expression,
   x: string,
   integrate: Hooks['int']
 ): Expression | null {
+  if (u.operator === 'ExpIntegralEi') return logarithmicEi(u, null, x);
+  if (u.ops?.length === 3) return exponentialEiQuotient(u, x);
   if (u.ops?.length !== 2) return null;
   const [a, b] = u.ops;
   if (a.operator === 'ExpIntegralE')
@@ -4986,6 +5077,10 @@ export function exponentialIntegralProduct(
     !isLibraryOperator(f, undefined, { calculus: true })
   )
     return null;
+  if (f.operator === 'ExpIntegralEi') {
+    const result = logarithmicEi(f, weight, x);
+    if (result) return result;
+  }
   const ce = u.engine;
   const X = ce.symbol(x);
   const z = recanonicalize(ce, f.ops[0]);
@@ -5003,6 +5098,27 @@ export function exponentialIntegralProduct(
   const [shift, slope] = coeffs;
   if (shift.has(x) || slope.has(x)) return null;
   if (f.operator === 'ExpIntegralEi') {
+    if (m.re <= -2 && m.re >= -8 && !zeroQ(shift)) {
+      // Integration by parts leaves Jᵣ = ∫ exp(z)/(xʳ z) dx, z = a+bx.
+      // Partial fractions give a Jⱼ = exp(a) Kⱼ − b Jⱼ₋₁, Kⱼ = ∫ exp(bx)/xʲ dx.
+      const r = -m.re - 1;
+      const ei = ce.function('ExpIntegralEi', [z]);
+      const bx = slope.mul(X);
+      let J = ei.div(slope);
+      let K = ce.function('ExpIntegralEi', [bx]);
+      for (let j = 1; j <= r; j++) {
+        J = ce.E.pow(shift).mul(K).sub(slope.mul(J)).div(shift);
+        if (j < r)
+          K = slope
+            .mul(K)
+            .sub(ce.E.pow(bx).div(X.pow(j)))
+            .div(j);
+      }
+      return slope
+        .mul(J)
+        .sub(ei.div(X.pow(r)))
+        .div(r);
+    }
     if (!m.isSame(-1) || !shift.isSame(0)) return null;
     // Sₖ(z) = Σ zⁿ/(n! n^(k−1)), n ≥ 1. For z = bx, S₃′ = S₂/x
     // and (Ei(z) − S₂)′ = 1/x. Retain Ei itself on the negative axis.

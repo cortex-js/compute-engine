@@ -980,6 +980,13 @@ export class RubiDriver {
         tcs.map((tc) => recurse(tc) ?? inert(tc))
       );
     }
+    if (integrand.operator === 'ExpIntegralEi') {
+      const special = exponentialIntegralProduct(integrand, variable, recurse);
+      if (special !== null) {
+        this.record(entryNode, () => special, 'integrate.by-parts');
+        return special;
+      }
+    }
     // ∫ c·u dx = c·∫u dx
     if (integrand.operator === 'Multiply' && integrand.ops) {
       const free = integrand.ops.filter((o) => !o.has(variable));
