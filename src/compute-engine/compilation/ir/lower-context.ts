@@ -409,7 +409,12 @@ export type Frame = { names: Map<string, Binding>; loop: boolean };
 
 /** A list operand: its length, and its element at a value from 0 (a
  *  `Range` is a list only when its value is read). */
-export type Source = { length: V; at: (k: V) => V };
+export type Source = {
+  length: V;
+  at: (k: V) => V;
+  /** Range(1, n) or Range(1, n, 1). The former can also descend. */
+  unitFromOne?: boolean;
+};
 
 /** The heads that take a tuple (a point) as an operand, by how they read
  *  it: `each`, element by element (the negation of a point); `all`, every

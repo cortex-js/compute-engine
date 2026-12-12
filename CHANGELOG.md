@@ -15,6 +15,13 @@
 - **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
   Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
 
+### Performance
+
+- **Faster cumulative sums in compiled JavaScript.** In a comprehension
+  that sums from 1 to each successive index, the compiler can reuse the
+  previous sum when the term is independent of that index. Each row
+  starts a fresh sum. (CE-2926)
+
 ## 0.219.0 _2026-12-12_
 
 ### New Features

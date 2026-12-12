@@ -18,6 +18,7 @@ import {
   requiredArity,
 } from '../../../common/type/utils.js';
 import {
+  argsOf,
   isRecord,
   elementIndex,
   elementType,
@@ -507,7 +508,9 @@ export function listLowering(cx: Lowering) {
       : cx.apply(e, op('rangecount'), [lo, hi, step]);
     const at = (k: V) =>
       cx.apply(e, 'Add', [lo, cx.apply(e, 'Multiply', [k, step])]);
-    return { length, at };
+    const unitFromOne =
+      cx.constant(lo) === 1 && (given === undefined || cx.constant(given) === 1);
+    return { length, at, unitFromOne };
   }
 
   /** A shader reduction can consume a scalar comprehension of a small
@@ -1295,6 +1298,72 @@ export function listLowering(cx: Lowering) {
     return over(e, s, '', (_x, k) => sm.at(k), true, e);
   };
 
+  /** Comprehension(Sum(t(p), Limits(p, 1, k)), …, k in Range(1, n)).
+   *  Carry the last sum in an iterate. Keep the original loop for its
+   *  first term (or no term), then run just its last pass at each k > 1.
+   *  This keeps the order of addition, including the initial 0 + t(1).
+   *  The comprehension already excludes effects. Check the lowered term
+   *  for a read of k, including through a captured variable. */
+  const prefixSum = (e: Fn, s: Source) => {
+    const sum = e.ops[0];
+    if (
+      !checks ||
+      Number.isFinite(cx.budget) ||
+      !s.unitFromOne ||
+      !isFunction(e, 'Comprehension') ||
+      !isFunction(sum, 'Sum') ||
+      sum.nops !== 2 ||
+      !isFunction(sum.ops[1], 'Limits') ||
+      !cx.isLibrary(sum)
+    )
+      return undefined;
+    const zero = integer(0);
+    return (column: V, out: V) => {
+      const build = b.producers.get(out);
+      if (build?.k !== 'region' || build.op !== 'build') return;
+      const [row] = build.regions;
+      const loop = row.body.at(-1);
+      if (
+        loop?.k !== 'loop' ||
+        loop.outs.length !== 1 ||
+        row.yields[0] !== loop.outs[0] ||
+        loop.init[0] !== zero ||
+        cx.constant(loop.lo) !== 1 ||
+        loop.hi !== column ||
+        !isSubLane(type(loop.outs[0]).lane, 'real') ||
+        type(loop.outs[0]).shape.length !== 0
+      )
+        return;
+      const reads = (r: Region): boolean =>
+        r.yields.includes(column) ||
+        r.body.some(
+          (i) => argsOf(i).includes(column) || regionsOf(i).some(reads)
+        );
+      if (reads(loop.body)) return;
+
+      // The last clause varies fastest. k = 1 starts each new row.
+      const previous = b.newValue(type(loop.outs[0]));
+      build.op = 'iterate';
+      build.args.push(zero);
+      row.params.push(previous);
+      row.body.pop();
+      b.reopen(row, () => {
+        const lo = b.newValue(scalarType('integer'));
+        const init = b.newValue(type(previous));
+        b.emit({
+          k: 'if',
+          cond: cx.apply(e, 'Greater', [column, loop.lo]),
+          outs: [lo, init],
+          then: b.region([], () => [column, previous]),
+          else: b.region([], () => [loop.lo, zero]),
+        });
+        loop.lo = lo;
+        loop.init = [init];
+        row.body.push(loop);
+      });
+    };
+  };
+
   /** A build (with `filter`, a filter) over `s` of `body`, which reads the
    *  element as `name`, or of `body(x, k)` for the element `x` at the index
    *  `k`. */
@@ -1352,6 +1421,8 @@ export function listLowering(cx: Lowering) {
     let rows: 'integer' | 'real' | undefined;
     // The length of the row that the body gives (`rowWidths`).
     let width: V | undefined;
+    const prefix = filter ? undefined : prefixSum(e, s);
+    let column: V;
     const outs = cx.region(
       () =>
         rows === undefined
@@ -1366,6 +1437,7 @@ export function listLowering(cx: Lowering) {
       () =>
         cx.withFrame(true, (frame) => {
           const x = s.at(k);
+          column = x;
           frame.names.set(name, { v: x, role: 'index' });
           const v = element(x, k);
           if (!filter) {
@@ -1395,6 +1467,7 @@ export function listLowering(cx: Lowering) {
       e
     );
     const out = outs[outs.length - 1];
+    prefix?.(column!, out);
     if (rows !== undefined) {
       cx.rowsParams.add(out);
       cx.rowsElements.set(out, rows);
@@ -1736,6 +1809,8 @@ export function listLowering(cx: Lowering) {
       (s, x, j) => (j === 0 ? s : [mul(x.length, s[0]), ...s]),
       [integer(1)]
     );
+    const prefix = prefixSum(e, sources[sources.length - 1]);
+    let column: V;
     const k = b.newValue(scalarType('integer'));
     const [v] = cx.region(
       'build',
@@ -1748,7 +1823,8 @@ export function listLowering(cx: Lowering) {
               cx.apply(e, 'Divide', [k, strides[j]]),
             ]);
             const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
-            frame.names.set(names[j], { v: s.at(i), role: 'index' });
+            column = s.at(i);
+            frame.names.set(names[j], { v: column, role: 'index' });
           });
           const y = cx.value(e.ops[0])!;
           if (lengthValues(type(y)).length > 0)
@@ -1757,6 +1833,7 @@ export function listLowering(cx: Lowering) {
         }),
       e
     );
+    prefix?.(column!, v);
     if (b.changes() > before)
       decline(
         e,

@@ -2268,6 +2268,16 @@ the product of the lengths after it. A clause whose list reads an earlier index
 clause list or in the body decline (the interpreter evaluates a list once for
 each element of the clauses before it).
 
+On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
+scalar sums into an `iterate` (CE-2926). In
+`Comprehension(Sum(t(p), Limits(p, 1, k)), Element(k, Range(1, n)))`, the
+term must read no `k`, including in a nested loop or a conditional. For
+`k > 1` the loop starts at `k` with the previous sum, so the terms are still
+added in order. Each row starts at `k = 1` with zero. If the range descends,
+the remaining sums are empty. The last clause can also use an explicit
+step of one. Other steps, a filter, a finite `iterationBudget`, and the
+interval and bigint modes keep the ordinary lowering.
+
 `ListJoin(L1, …, Ln)` of lists and scalars (a scalar is an element) is a build
 over the sum of the lengths, whose element at `k` is read from the first list
 whose end is after `k` (a chain of `n − 1` tests per element); its lists are of
