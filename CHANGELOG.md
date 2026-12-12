@@ -66,6 +66,12 @@
 
 ### Bug Fixes
 
+- **`Sum`, `Product` and `Reduce` of a reversed or shortened list chosen by
+  a condition give their value** (CE-2844). `Sum(Reverse(If(c, [3, 4],
+  [1, 2])))` with `c` true now gives `7`. Previously the sum stayed
+  unevaluated. The same applies to `Rest`, `Most` and `Take` of such a
+  list.
+
 - **Epsil: `type(v)` gives the type of a value whose type is private to a
   module or imported under another name** (CE-2698). After
   `from "./shapes.epsil" import Point as P, unitSquare`, where `Square` is a

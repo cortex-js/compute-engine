@@ -24286,7 +24286,12 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * typed as a collection (`g(3)`), but it cannot read the elements of a
  * source typed as a number whose value is a list: with `u` and `v`
  * parameters with no declared type, `u + v` is typed `number`, and
- * `Sum(Take(u + v, 1))` stayed unevaluated. (CE-2333)
+ * `Sum(Take(u + v, 1))` stayed unevaluated. (CE-2333) Nor can it read the
+ * elements of an `If` that selects one of two collections whole
+ * (`isSelectedCollectionSource()`): the `If` is not a collection, and the
+ * walk of `Reverse(If(c, [3, 4], [1, 2]))` found no element, so its `Sum`
+ * stayed unevaluated. Such a source is selected whatever the finiteness of
+ * the view. (CE-2844)
  */
 export function isViewOverHeldEagerSource(
   x: Expression,
@@ -24300,7 +24305,11 @@ export function isViewOverHeldEagerSource(
   return x.ops.some(
     (op, index) =>
       (isHeldSourceOfView(x, op, index) &&
-        !(narrow && isTypedAsCollection(op))) ||
+        !(
+          narrow &&
+          isTypedAsCollection(op) &&
+          !isSelectedCollectionSource(op)
+        )) ||
       isViewOverHeldEagerSource(op, depth + 1, narrow)
   );
 }
