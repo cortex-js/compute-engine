@@ -7,6 +7,7 @@ import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { mayBeMatrixValued } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
+import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
 import type {
   Expression,
   ExpressionInput,
@@ -4670,6 +4671,14 @@ function differentiateNode(
   // `unknown`) takes the real rule.
   if (expr.operator === 'Abs' && expr.nops === 1 && hasNonRealPart(expr.op1))
     return dependsOnVariable(expr.op1, v) ? undefined : ce.Zero;
+
+  // An orthogonal polynomial of a literal degree is its polynomial
+  // (`ChebyshevT(3, g)` is `4g³ − 3g`), which differentiates by the chain rule.
+  const polynomial = dependsOnVariable(expr, v)
+    ? expandOrthogonalPolynomial(expr)
+    : undefined;
+  if (polynomial !== undefined)
+    return differentiate(polynomial, v, depth + 1, trace);
 
   // The special functions of `SPECIAL_FUNCTION_PARTIALS`: the chain rule over
   // the operands, each partial a closed form or, where none exists, the inert

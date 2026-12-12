@@ -1,3 +1,22 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **`Series` and `D` of an orthogonal polynomial of a literal degree give the
+  expansion and the derivative.** `ChebyshevT`, `ChebyshevU`, `HermiteH`,
+  `LegendreP` and `LaguerreL` of an integer degree `0 ≤ n ≤ 64` are their
+  polynomial before `Series` and `D` read them. `Series(ChebyshevT(3, x), x,
+  0, 4)` was unevaluated and is `4x³ − 3x`, with no `O(·)` term;
+  `Series(ChebyshevU(5, x), x, 1, 3)` is `6 + 70(x − 1) + 224(x − 1)² +
+  288(x − 1)³ + O((x − 1)⁴)`; `D(ChebyshevT(3, x), x)` was
+  `Apply(Derivative(ChebyshevT, 0, 1), 3, x)` and is `12x² − 3`, and the
+  chain rule runs through the argument (`D(ChebyshevT(3, Cos(x)), x)` is
+  `3 sin x − 12 sin x cos² x`). `evaluate()` and `.N()` agree. A symbolic,
+  negative or non-integer degree, and a degree past 64, stay unevaluated as
+  before. A compiled `D` of one is the compiled derivative polynomial;
+  `Series` has no compiled form, as before
+  (#709, contributed by [enumeratio](https://github.com/enumeratio))
+
 ## 0.217.1 _2026-12-11_
 
 ### New Features
