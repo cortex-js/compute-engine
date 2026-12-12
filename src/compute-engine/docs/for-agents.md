@@ -239,7 +239,7 @@ canceled; // ➔ true
 An operator that the host declares receives evaluated operands. Declare it
 `lazy: true` to read what an Epsil `hold function` received as written. The
 handler gets the parameter's symbol; `operand.canonical.value` is the held
-argument. A rest parameter (`...args`) holds a `Tuple` of the arguments, and
+argument. A rest parameter (`...args`) holds a `List` of the arguments, and
 each item evaluates with the caller's names:
 
 ```js
@@ -247,7 +247,9 @@ ce.declare('HeldArguments', {
   signature: '(any) -> list',
   lazy: true,
   evaluate: ([args]) => {
-    const items = args.canonical.value.ops;
+    const held = args.canonical.value;
+    held.operator; // ➔ "List"
+    const items = held.ops;
     return ce.function('List', [...items, ...items.map((x) => x.evaluate())]);
   },
 });
