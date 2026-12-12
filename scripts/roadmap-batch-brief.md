@@ -45,8 +45,9 @@ another repo, because the rule that protects the uncommitted work of that repo
 allows only reads and test runs there, and never in the main tree, because a
 file there enters the test runs and commits of the other sessions.
 
-Use the Edit tool for every source and test edit, including import paths,
-because a Python or sed script can silently change an unintended match.
+Use the Edit tool for every source and test edit, including repeated edits
+and import paths, because even a script that checks the number of matches
+can change the wrong occurrence.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole
