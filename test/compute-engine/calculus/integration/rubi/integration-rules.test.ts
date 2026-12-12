@@ -1321,6 +1321,52 @@ describe('Rubi error functions and Fungrim special values', () => {
     }
   });
 
+  test('affine log gamma and polynomial polygamma moments', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const y = x.mul(3).add(1);
+    const log = ce.function('LogGamma', [z]);
+    const principal = ce.function('Gamma', [z]).ln();
+    for (const f of [
+      log,
+      principal,
+      ce.function('Digamma', [z]).mul(y),
+      ce.function('Trigamma', [z]).mul(y.pow(2)),
+      ce.function('PolyGamma', [ce.One, z]).mul(x.pow(2)),
+    ])
+      checkPrimitive(ce, f);
+    checkPrimitive(ce, ce.function('PolyGamma', [ce.symbol('n'), z]).mul(y.pow(3)), { n: 4 });
+
+    // Repeated primitives below order −1 are symbolic. Differentiate
+    // through the ladder to check cancellation of the intermediate orders.
+    for (const f of [log.mul(y), log.mul(y.pow(3)), principal.mul(y.pow(2))]) {
+      const p = ce.function('Integrate', [f, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      expect(ce.expr(['D', p, 'x']).evaluate().sub(f).simplify().isSame(0)).toBe(true);
+    }
+  });
+
+  test('gamma powers and the derivative of a polygamma quotient', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const psi = (n: number) => ce.function('PolyGamma', [ce.number(n), z]);
+    const gamma = ce.function('Gamma', [z]);
+    const factorial = ce.function('Factorial', [x.mul(2)]);
+    for (const base of [gamma, factorial])
+      checkPrimitive(ce, base.pow(ce.symbol('n')).mul(psi(0)), { n: 1.5 });
+    const first = psi(1).div(x.pow(2));
+    checkPrimitive(ce, first.sub(psi(2).mul(2).div(x)));
+    for (const f of [
+      first.sub(psi(2).mul(3).div(x)),
+      psi(0).mul(ce.function('Gamma', [x])),
+      ce.function('PolyGamma', [x, z]),
+      ce.function('LogGamma', [z]).div(x),
+    ])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+  });
+
   test('Fungrim expands the Rubi primitive at i on request', () => {
     const ce = new ComputeEngine();
     loadIntegrationRules(ce);

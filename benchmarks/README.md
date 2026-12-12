@@ -8,6 +8,9 @@ The report groups unsolved rows by reference status, search stop reason and
 operator family. The residual is the last failed recursive integral, which
 can belong to a discarded alternative. An inert reference can be partial.
 Neither observation proves that the integral has no closed form.
+A symbol used directly as the order of a two-argument `PolyGamma` is
+sampled at integers from 0 through 6, including when the symbol occurs
+elsewhere in the same problem. Other parameters use generic positive reals.
 Use `--shipped` in place of `--rubi <directory>` to run the public
 integration provider and its native fallback with the default limits.
 The historical chapter comparison calls the driver directly, loads

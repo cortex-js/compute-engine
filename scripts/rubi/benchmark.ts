@@ -230,14 +230,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function collectSymbols(expr: Json, out: Set<string>): void {
+function collectSymbols(expr: Json, out: Set<string>, orders: Set<string>): void {
   if (typeof expr === 'string') {
     if (!KNOWN_CONSTANTS.has(expr)) out.add(expr);
     return;
   }
   if (Array.isArray(expr)) {
+    // The two-argument PolyGamma requires an integer order. Sampling a
+    // generic real there makes every check of a symbolic order invalid.
+    if (expr[0] === 'PolyGamma' && expr.length === 3 && typeof expr[1] === 'string')
+      orders.add(expr[1]);
     // skip the operator position for known string heads
-    for (let i = 1; i < expr.length; i++) collectSymbols(expr[i], out);
+    for (let i = 1; i < expr.length; i++) collectSymbols(expr[i], out, orders);
   }
 }
 
@@ -396,10 +400,17 @@ function runProblem(
     // D→simplify pipeline has an unsound x/√(x²) → 1 rewrite (loses
     // sign(x)) that poisons derivative-based checks. (See RUBI.md.)
     const params = new Set<string>();
-    collectSymbols(p.integrand, params);
+    const orders = new Set<string>();
+    collectSymbols(p.integrand, params, orders);
     params.delete(p.variable);
 
     const rand = mulberry32(seed ^ hash(`${p.file}#${p.index}`));
+    const sampleParameters = () => {
+      const assignment: Record<string, number> = {};
+      for (const name of params)
+        assignment[name] = orders.has(name) ? Math.floor(7 * rand()) : 0.5 + 2.5 * rand();
+      return assignment;
+    };
     let passes = 0;
     let fails = 0;
     let worst = 0;
@@ -452,9 +463,7 @@ function runProblem(
         budgetHit = true;
         break;
       }
-      const assignment: Record<string, number> = {};
-      for (const name of params)
-        assignment[name] = 0.5 + 2.5 * rand(); // generic positive reals
+      const assignment = sampleParameters();
       const Fk = result.subs(assignment);
       const fk = f.subs(assignment);
       assignmentIndex = k;
@@ -477,8 +486,7 @@ function runProblem(
     // identity of analytic functions, valid off the branch cuts
     if (passes === 0 && fails === 0 && !overBudget()) {
       for (let k = 0; k < PARAM_ASSIGNMENTS && !overBudget(); k++) {
-        const assignment: Record<string, number> = {};
-        for (const name of params) assignment[name] = 0.5 + 2.5 * rand();
+        const assignment = sampleParameters();
         const Fk = result.subs(assignment);
         const fk = f.subs(assignment);
         for (const xv of COMPLEX_POINTS) {

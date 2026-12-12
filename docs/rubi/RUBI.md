@@ -2460,6 +2460,36 @@ npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 G
 npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
 ```
 
+### Logarithmic gamma and polygamma
+
+For §8.6 #11–15 the driver integrates by parts up to degree 8, lowering
+the polygamma order with each step. Order −1 gives LogGamma. For the last
+term only, order −2 can use (z−1) LogGamma(z) − LogBarnesG(z) +
+z (ln(2π) − z + 1)/2, since the constant of integration is then free.
+The difference Ln(Gamma(z)) − LogGamma(z) is locally constant. Its
+weighted integral keeps the branch correction. For #16 the driver checks
+the derivative of a quotient before splitting a sum. Rules 18 and 19
+require matching arguments for the gamma or factorial power and digamma.
+
+On Node 26.13.0 from source, using the same integer-order sampler for
+both runs, §8.6 went from 175 verified at `0143580e3` to 186 of 233.
+Only problems 203–206, 212–214, 218–221 and 229–233 changed. Eleven
+became numerically verified and five (203–205, 212–213) returned symbolic
+primitives containing orders below −1. The optional Fungrim pass preserved
+every outcome. The 32 remaining unsolved references all include inert
+integrals. Ten earlier high-power results remain unevaluable.
+
+As a separate check of the five symbolic forms, set z=1+2x and y=1+3x.
+For k=2 through 5 evaluate ψ⁽⁻ᵏ⁾(z) by integrating
+(z−t)^(k−2) LogGamma(t)/(k−2)! from 0 to z using mpmath at 42 digits.
+At x=0.43 and 0.89 the central differences with step 10⁻¹² agreed with
+the integrands within 10⁻²¹. These checks are outside the benchmark count.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-base.json
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see

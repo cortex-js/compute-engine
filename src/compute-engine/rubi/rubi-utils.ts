@@ -13,7 +13,7 @@
 import type { Expr as Expression, Json } from './types.js';
 import type { IComputeEngine as ComputeEngine } from '../types-engine.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
@@ -5050,6 +5050,133 @@ function exponentialEiQuotient(u: Expression, x: string): Expression | null {
   return ce.E.pow(delta)
     .mul(ce.function('ExpIntegralEi', [z]).pow(2))
     .div(2);
+}
+
+// §8.6 #11–15, 18–19. Repeated integration by parts lowers the
+// polygamma order once per step. Stop at the degree of the weight.
+export function polygammaIntegral(u: Expression, x: string): Expression | null {
+  const ce = u.engine;
+  if (u.operator === 'Add' && u.ops?.length === 2) {
+    // #16 can leave two equal and opposite unsolved integrals. Recognize
+    // −(ψ⁽ⁿ⁾(a+bx)/x)′ before the driver integrates its terms separately.
+    for (const term of u.ops) {
+      if (term.operator !== 'Multiply' || term.ops?.length !== 2) continue;
+      const f = term.ops.find((t) => t.operator === 'PolyGamma');
+      if (
+        !f?.op2 ||
+        !f.op1 ||
+        f.op1.has(x) ||
+        !f.isPure ||
+        !isLibraryOperator(f, 'PolyGamma', { calculus: true })
+      )
+        continue;
+      const X = ce.symbol(x);
+      const z = recanonicalize(ce, f.op2);
+      if (polyDegreeX(z, x) !== 1) continue;
+      const b = polyCoeffsX(z, x)?.[1];
+      if (!b || b.has(x)) continue;
+      const g = recanonicalize(ce, f);
+      const next = ce.function('PolyGamma', [
+        recanonicalize(ce, f.op1).add(1),
+        z,
+      ]);
+      const other = u.ops[0] === term ? u.ops[1] : u.ops[0];
+      if (
+        term.isSame(toTimesPower(ce, g.div(X.pow(2)))) &&
+        other.isSame(toTimesPower(ce, b.mul(next).neg().div(X)))
+      )
+        return g.neg().div(X);
+    }
+    return null;
+  }
+  const factors = u.operator === 'Multiply' ? u.ops : [u];
+  if (!factors || factors.length > 2) return null;
+  const f = factors.find(
+    (t) =>
+      ['PolyGamma', 'LogGamma', 'Digamma', 'Trigamma'].includes(t.operator) ||
+      (t.operator === 'Ln' &&
+        t.op1?.operator === 'Gamma' &&
+        t.op1.ops?.length === 1)
+  );
+  if (
+    !f?.op1 ||
+    !f.isPure ||
+    !isLibraryOperator(f, undefined, { calculus: true })
+  )
+    return null;
+  const principal = f.operator === 'Ln';
+  if (principal && !isLibraryOperator(f.op1, 'Gamma', { calculus: true }))
+    return null;
+  const poly = f.operator === 'PolyGamma';
+  if (f.ops?.length !== (poly ? 2 : 1)) return null;
+  const z = recanonicalize(ce, poly ? f.op2! : principal ? f.op1.op1! : f.op1);
+  const n = poly
+    ? recanonicalize(ce, f.op1)
+    : ce.number(
+        f.operator === 'Trigamma' ? 1 : f.operator === 'Digamma' ? 0 : -1
+      );
+  if (n.has(x) || polyDegreeX(z, x) !== 1) return null;
+  const b = polyCoeffsX(z, x)?.[1];
+  if (!b || b.has(x) || zeroQ(b)) return null;
+  const weight =
+    factors.length === 2 ? factors[factors[0] === f ? 1 : 0] : undefined;
+  const power = weight?.operator === 'Power' && weight.ops?.length === 2;
+  const base = power ? weight.op1! : weight;
+  const m = power ? recanonicalize(ce, weight.op2!) : weight ? ce.One : ce.Zero;
+  if (m.has(x)) return null;
+  if (base && (base.operator === 'Gamma' || base.operator === 'Factorial')) {
+    if (
+      !n.isSame(0) ||
+      base.ops?.length !== 1 ||
+      !isLibraryOperator(base, undefined, { calculus: true }) ||
+      zeroQ(m)
+    )
+      return null;
+    const a = recanonicalize(ce, base.ops[0]);
+    if (!z.isSame(base.operator === 'Gamma' ? a : a.add(1))) return null;
+    return recanonicalize(ce, weight!).div(b.mul(m));
+  }
+  if (!isNumber(m) || !m.isInteger || m.re < 0 || m.re > 8) return null;
+  const y = base ? recanonicalize(ce, base) : ce.One;
+  if (base && polyDegreeX(y, x) !== 1) return null;
+  const d = base ? polyCoeffsX(y, x)?.[1] : ce.One;
+  if (!d || d.has(x) || zeroQ(d)) return null;
+  if (['LogGamma', 'PolyGamma'].some((name) => shadowsLibraryName(ce, name)))
+    return null;
+  const log = ce.function('LogGamma', [z]);
+  // Ln(Gamma(z)) and LogGamma(z) can differ by a locally constant
+  // multiple of 2πi. Integrate that difference with its weight.
+  let sum = principal
+    ? recanonicalize(ce, f)
+        .sub(log)
+        .mul(base ? y.pow(m.re + 1).div(d.mul(m.re + 1)) : ce.symbol(x))
+    : ce.Zero;
+  let coefficient = ce.One.div(b);
+  for (let j = 0; j <= m.re; j++) {
+    const order = n.sub(ce.number(j + 1));
+    let lower: Expression;
+    if (order.isSame(-1)) lower = log;
+    else if (
+      order.isSame(-2) &&
+      j === m.re &&
+      !['LogBarnesG', 'Pi', 'Ln'].some((name) => shadowsLibraryName(ce, name))
+    ) {
+      // (ln G)′ = (z−1)ψ(z) − z + (1+ln(2π))/2. Use this form
+      // only for the final term, where the integration constant is free.
+      lower = z
+        .sub(ce.One)
+        .mul(log)
+        .sub(ce.function('LogBarnesG', [z]))
+        .add(z.mul(ce.Pi.mul(2).ln().sub(z).add(1)).div(2));
+    } else lower = ce.function('PolyGamma', [order, z]);
+    sum = sum.add(coefficient.mul(y.pow(m.re - j)).mul(lower));
+    if (j < m.re)
+      coefficient = coefficient
+        .mul(d)
+        .mul(j - m.re)
+        .div(b);
+  }
+  return sum;
 }
 
 // §8.6 #2–5. Integrate Γ(n,z)/z in z. For integer orders reduce to

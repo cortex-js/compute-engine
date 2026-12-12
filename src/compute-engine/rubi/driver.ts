@@ -30,6 +30,7 @@ import {
   getActiveCaches,
   polyCoeffsX,
   polyLogProduct,
+  polygammaIntegral,
   affineErrorSquare,
   exponentialIntegralProduct,
   lambertIntegral,
@@ -951,6 +952,11 @@ export class RubiDriver {
       const r = x.pow(2).div(2);
       this.record(entryNode, () => r, 'integrate.variable');
       return r;
+    }
+    const polygamma = polygammaIntegral(integrand, variable);
+    if (polygamma !== null) {
+      this.record(entryNode, () => polygamma, 'integrate.by-parts');
+      return polygamma;
     }
     // ∫ (u + v) dx term-wise; unsolved terms stay inert
     if (integrand.operator === 'Add' && integrand.ops) {
