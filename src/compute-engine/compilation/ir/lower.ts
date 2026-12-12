@@ -226,6 +226,7 @@ import { derivativeClosedForm } from '../derivative-closed-form.js';
 import { logSpaceProduct } from '../../symbolic/log-space-product.js';
 import {
   hasTypedCompileInput,
+  compileInputType,
   isSymbolicCompileInput,
   withVarsValuesHidden,
 } from '../vars-inputs.js';
@@ -1191,7 +1192,11 @@ function lowerOnce(
   const inputs = new Map<string, { type: Type; declared: boolean }>();
   const note = (name: string, t: Type, def?: BoxedValueDefinition) => {
     seen.add(name);
-    if (!isUntyped(t)) typed.add(name);
+    // A name that `inputs` gives the type `unknown` or `any`: its
+    // occurrence has the type its uses require, which is not the host's.
+    const given = compileInputType(name);
+    if (!isUntyped(t) && (given === undefined || !isUntyped(given)))
+      typed.add(name);
     if (inputs.get(name)?.declared === true || cx.inFunction !== undefined)
       return;
     if (def !== undefined && !def.inferredType)

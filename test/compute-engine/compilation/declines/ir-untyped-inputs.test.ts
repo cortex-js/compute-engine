@@ -300,6 +300,35 @@ describe('IR profile: an input with no type', () => {
     ).toBe(true);
   });
 
+  // An occurrence of a name given `unknown` takes the type that its uses
+  // require (`number` in `external + 2`); the host's type is the one that
+  // counts (CE-1546).
+  test.each(['unknown', 'any'])(
+    'an input that the option inputs gives the type %s declines',
+    (type) => {
+      for (const to of ['javascript', 'glsl', 'interval-js']) {
+        const r = compiled(['Add', 'external', 2], {
+          to,
+          inputs: { external: type },
+        });
+        expect(r.success).toBe(false);
+        expect(r.diagnostic?.code).toBe('untyped-input');
+        expect(r.unsupported).toEqual(['external']);
+      }
+      expect(
+        compiled(['Add', 'external', 2], {
+          inputs: { external: type },
+        }).run?.({ external: [1, 2] })
+      ).toEqual([3, 4]);
+      // An input of no type that the expression does not read
+      expect(
+        compiled(['Add', 'y', 1], {
+          inputs: { external: type, y: 'real' },
+        }).success
+      ).toBe(true);
+    }
+  );
+
   test('an input of type number is wide: a real, or a complex in the complex mode', () => {
     const inputs = { u: 'number' };
     const ir = { profile: 'ir', fallback: false, inputs };

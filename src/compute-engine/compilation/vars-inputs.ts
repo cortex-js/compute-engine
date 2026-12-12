@@ -32,6 +32,17 @@ export function hasTypedCompileInput(name: string): boolean {
 }
 
 /**
+ * The type that the host gives the free name in the `inputs` option of this
+ * compilation, or `undefined`. An occurrence of a name given `unknown` takes
+ * the type that its uses require (`x` in `x + 2` is a `number`), as a name
+ * declared `unknown` does: the lowering reads this type to decline such an
+ * input with `untyped-input` (CE-1546).
+ */
+export function compileInputType(name: string): Type | undefined {
+  return typedInputs?.get(name);
+}
+
+/**
  * The names of the `symbolic` option of the compilation in progress
  * (`withSymbolicInputs()`), which hold the names of `inputs` too, or
  * `undefined`.

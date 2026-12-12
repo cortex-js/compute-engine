@@ -141,6 +141,13 @@
 
 ### Resolved Issues
 
+- **An input that the option `inputs` of `compile()` gives the type
+  `unknown` declines** (CE-1546). With
+  `compile(ce.box(['Add', 'external', 2]), { inputs: { external: 'unknown' } })`,
+  the code `_.external + 2` was made, and gave the string `"1,22"` for
+  `external = [1, 2]`. The compilation now falls back to the interpreter
+  with the diagnostic `untyped-input`, and `unsupported` holds `external`,
+  as for the type `any`.
 - **A function literal that a `let` puts in a list, a tuple or a
   dictionary reads the variable of that `let`** (CE-2652). In Epsil,
   `let t = 5; do { let t = [t, (n) => t]; t[2](0) }` gave `5`: the literal
