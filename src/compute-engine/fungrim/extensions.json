@@ -1,0 +1,745 @@
+[
+  {
+    "id": "fungrim:1eb5e7",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Fibonacci",
+      "Sum"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Fibonacci",
+        "_index"
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "Subtract",
+      [
+        "Fibonacci",
+        [
+          "Add",
+          "_n",
+          2
+        ]
+      ],
+      1
+    ]
+  },
+  {
+    "id": "fungrim:3bb7e4",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Fibonacci",
+      "Sum"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Fibonacci",
+        [
+          "Multiply",
+          2,
+          "_index"
+        ]
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "Subtract",
+      [
+        "Fibonacci",
+        [
+          "Add",
+          [
+            "Multiply",
+            2,
+            "_n"
+          ],
+          1
+        ]
+      ],
+      1
+    ]
+  },
+  {
+    "id": "fungrim:5eb446",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Fibonacci",
+      "Sum"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Fibonacci",
+        [
+          "Add",
+          [
+            "Multiply",
+            2,
+            "_index"
+          ],
+          1
+        ]
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "Fibonacci",
+      [
+        "Add",
+        [
+          "Multiply",
+          2,
+          "_n"
+        ],
+        2
+      ]
+    ]
+  },
+  {
+    "id": "fungrim:82373a",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Fibonacci",
+      "Sum"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Power",
+        [
+          "Fibonacci",
+          "_index"
+        ],
+        2
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "Multiply",
+      [
+        "Fibonacci",
+        "_n"
+      ],
+      [
+        "Fibonacci",
+        [
+          "Add",
+          "_n",
+          1
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "fungrim:ac4d13",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Binomial",
+      "Fibonacci",
+      "Sum"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Multiply",
+        [
+          "Binomial",
+          "_n",
+          "_index"
+        ],
+        [
+          "Fibonacci",
+          "_index"
+        ]
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "Fibonacci",
+      [
+        "Multiply",
+        2,
+        "_n"
+      ]
+    ]
+  },
+  {
+    "id": "fungrim:fdfdcc",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [],
+    "heads": [
+      "Fibonacci",
+      "Limit"
+    ],
+    "topics": [
+      "fibonacci"
+    ],
+    "class": "representation",
+    "match": [
+      "Limit",
+      [
+        "Function",
+        [
+          "Divide",
+          [
+            "Fibonacci",
+            [
+              "Add",
+              "_index",
+              1
+            ]
+          ],
+          [
+            "Fibonacci",
+            "_index"
+          ]
+        ],
+        "_index"
+      ],
+      "PositiveInfinity"
+    ],
+    "replace": "GoldenRatio"
+  },
+  {
+    "id": "fungrim:255576",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "BellNumber",
+      "Stirling",
+      "Sum"
+    ],
+    "topics": [
+      "stirling_numbers"
+    ],
+    "class": "representation",
+    "match": [
+      "Sum",
+      [
+        "Stirling",
+        "_n",
+        "_index"
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_n"
+      ]
+    ],
+    "replace": [
+      "BellNumber",
+      "_n"
+    ]
+  },
+  {
+    "id": "fungrim:906569",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "gt",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Product",
+      "Sin"
+    ],
+    "topics": [
+      "sine"
+    ],
+    "class": "representation",
+    "match": [
+      "Product",
+      [
+        "Sin",
+        [
+          "Divide",
+          [
+            "Multiply",
+            "_index",
+            "Pi"
+          ],
+          "_n"
+        ]
+      ],
+      [
+        "Limits",
+        "_index",
+        1,
+        [
+          "Subtract",
+          "_n",
+          1
+        ]
+      ]
+    ],
+    "replace": [
+      "Divide",
+      "_n",
+      [
+        "Power",
+        2,
+        [
+          "Subtract",
+          "_n",
+          1
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "fungrim:4039ec",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_x",
+        "t": "real"
+      }
+    ],
+    "heads": [
+      "Abs",
+      "Sin"
+    ],
+    "topics": [
+      "sine"
+    ],
+    "class": "inequality",
+    "match": [
+      "LessEqual",
+      [
+        "Abs",
+        [
+          "Sin",
+          "_x"
+        ]
+      ],
+      1
+    ],
+    "replace": "True"
+  },
+  {
+    "id": "fungrim:c47a86",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_x",
+        "t": "real"
+      }
+    ],
+    "heads": [
+      "Abs",
+      "Sin"
+    ],
+    "topics": [
+      "sine"
+    ],
+    "class": "inequality",
+    "match": [
+      "LessEqual",
+      [
+        "Abs",
+        [
+          "Sin",
+          "_x"
+        ]
+      ],
+      [
+        "Abs",
+        "_x"
+      ]
+    ],
+    "replace": "True"
+  },
+  {
+    "id": "fungrim:122e3d",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_z",
+        "t": "complex"
+      }
+    ],
+    "heads": [
+      "Integrate",
+      "SinIntegral",
+      "Sinc"
+    ],
+    "topics": [
+      "sinc"
+    ],
+    "class": "representation",
+    "match": [
+      "Integrate",
+      [
+        "Sinc",
+        "_index"
+      ],
+      [
+        "Limits",
+        "_index",
+        0,
+        "_z"
+      ]
+    ],
+    "replace": [
+      "SinIntegral",
+      "_z"
+    ]
+  },
+  {
+    "id": "fungrim:d6c29e",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_a",
+        "t": "complex"
+      },
+      {
+        "k": "type",
+        "wc": "_b",
+        "t": "complex"
+      }
+    ],
+    "heads": [
+      "Integrate",
+      "SinIntegral",
+      "Sinc"
+    ],
+    "topics": [
+      "sinc"
+    ],
+    "class": "representation",
+    "match": [
+      "Integrate",
+      [
+        "Sinc",
+        "_index"
+      ],
+      [
+        "Limits",
+        "_index",
+        "_a",
+        "_b"
+      ]
+    ],
+    "replace": [
+      "Subtract",
+      [
+        "SinIntegral",
+        "_b"
+      ],
+      [
+        "SinIntegral",
+        "_a"
+      ]
+    ]
+  },
+  {
+    "id": "fungrim:20f069",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_x",
+        "t": "real"
+      }
+    ],
+    "heads": [
+      "Abs",
+      "Sinc"
+    ],
+    "topics": [
+      "sinc"
+    ],
+    "class": "inequality",
+    "match": [
+      "LessEqual",
+      [
+        "Abs",
+        [
+          "Sinc",
+          "_x"
+        ]
+      ],
+      1
+    ],
+    "replace": "True"
+  },
+  {
+    "id": "fungrim:4986ed",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_x",
+        "t": "real"
+      },
+      {
+        "k": "cmp",
+        "wc": "_x",
+        "op": "gt",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Ln"
+    ],
+    "topics": [
+      "log"
+    ],
+    "class": "inequality",
+    "match": [
+      "LessEqual",
+      [
+        "Ln",
+        "_x"
+      ],
+      [
+        "Subtract",
+        "_x",
+        1
+      ]
+    ],
+    "replace": "True"
+  },
+  {
+    "id": "fungrim:24d810",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_x",
+        "t": "real"
+      },
+      {
+        "k": "cmp",
+        "wc": "_x",
+        "op": "gt",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Digamma",
+      "Ln"
+    ],
+    "topics": [
+      "digamma_function"
+    ],
+    "class": "inequality",
+    "match": [
+      "Less",
+      [
+        "Digamma",
+        "_x"
+      ],
+      [
+        "Ln",
+        "_x"
+      ]
+    ],
+    "replace": "True"
+  },
+  {
+    "id": "fungrim:fa3b53",
+    "purpose": "simplify",
+    "target": "simplify",
+    "guards": [
+      {
+        "k": "type",
+        "wc": "_n",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_n",
+        "op": "ge",
+        "bound": 0
+      },
+      {
+        "k": "type",
+        "wc": "_k",
+        "t": "integer"
+      },
+      {
+        "k": "cmp",
+        "wc": "_k",
+        "op": "ge",
+        "bound": 0
+      }
+    ],
+    "heads": [
+      "Binomial"
+    ],
+    "topics": [
+      "factorials"
+    ],
+    "class": "inequality",
+    "match": [
+      "LessEqual",
+      [
+        "Binomial",
+        "_n",
+        "_k"
+      ],
+      [
+        "Power",
+        2,
+        "_n"
+      ]
+    ],
+    "replace": "True"
+  }
+]

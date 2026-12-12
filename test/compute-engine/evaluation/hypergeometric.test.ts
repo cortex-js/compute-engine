@@ -457,3 +457,34 @@ describe('hypergeometric precision and real argument transformations', () => {
     );
   });
 });
+
+describe('Generalized hypergeometric series', () => {
+  test('the dilogarithm series stays exact until approximated', () => {
+    const f = ce.expr(['HypergeometricPFQ', ['List', 1, 1, 1], ['List', 2, 2], ['Rational', 1, 2]]);
+    expect(f.evaluate().isSame(f)).toBe(true);
+    expectApprox(f, Math.PI ** 2 / 6 - Math.log(2) ** 2, 1e-14);
+    expect(ce.parse(f.latex).isSame(f)).toBe(true);
+    expect(ce.expr(f.json).isSame(f)).toBe(true);
+  });
+
+  test('zero argument, empty lists and termination outside the disk', () => {
+    expect(ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 2], 0]).evaluate().json).toBe(1);
+    expectApprox(ce.expr(['HypergeometricPFQ', ['List'], ['List'], 1]), Math.E, 1e-14);
+    expectApprox(ce.expr(['HypergeometricPFQ', ['List', -2], ['List'], 3]), 4, 1e-14);
+  });
+
+  test('the derivative shifts the parameters and differentiates the argument', () => {
+    const derivative = ce.expr(['D', ['HypergeometricPFQ',
+      ['List', 1, 1, 1], ['List', 2, 2], ['Multiply', 2, 'x']], 'x']);
+    expect(derivative.evaluate().isSame(ce.expr(['Multiply', ['Rational', 1, 2],
+      ['HypergeometricPFQ', ['List', 2, 2, 2], ['List', 3, 3], ['Multiply', 2, 'x']]]))).toBe(true);
+  });
+
+  test('unsupported series stay symbolic, invalid parameter shapes are rejected', () => {
+    for (const arg of [1, 2, ['Complex', 0, 1], 'x'])
+      expect(ce.expr(['HypergeometricPFQ', ['List', 1, 1], ['List', 2], arg]).N().operator).toBe('HypergeometricPFQ');
+    expect(ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 0], 0.5]).N().operator).toBe('HypergeometricPFQ');
+    expect(ce.expr(['HypergeometricPFQ', 1, ['List', 1], 1]).isValid).toBe(false);
+    expect(ce.expr(['HypergeometricPFQ', ['List', 'True'], ['List', 1], 1]).isValid).toBe(false);
+  });
+});

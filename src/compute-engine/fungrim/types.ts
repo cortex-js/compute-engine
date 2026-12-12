@@ -22,6 +22,10 @@ export type FungrimMathJson = unknown;
  * definitive positive for the rule to fire (fail-closed).
  */
 export type GuardSpec =
+  /** Each alternative is a conjunction, as is a rule's top-level guard list. */
+  | { k: 'or'; branches: GuardSpec[][] }
+  /** Negate the entire conjunction, including all bounds of a domain. */
+  | { k: 'not'; guards: GuardSpec[] }
   | { k: 'type'; wc: string; t: 'integer' | 'real' | 'rational' | 'complex' }
   | {
       k: 'cmp';
@@ -54,7 +58,11 @@ export type GuardSpec =
   | { k: 'eval'; pred: FungrimMathJson };
 
 /** Corpus entry class of a compiled rule. */
-export type FungrimRuleClass = 'specific-value' | 'identity';
+export type FungrimRuleClass =
+  | 'specific-value'
+  | 'identity'
+  | 'representation'
+  | 'inequality';
 
 /** Which engine rule store a compiled rule is routed to. */
 export type FungrimRuleTarget = 'simplify' | 'solve' | 'harmonization';
@@ -135,7 +143,8 @@ export type FungrimGuardUndecidedHandler = (
 export type FungrimLoadOptions = {
   /** Only load rules tagged with at least one of these corpus topics. */
   topics?: ReadonlyArray<string>;
-  /** Only load rules of these classes. */
+  /** Only load rules of these classes. The bundled representation and
+   * inequality rules require explicit selection here. */
   classes?: ReadonlyArray<FungrimRuleClass>;
   /** Only load rules with these purposes. */
   purposes?: ReadonlyArray<RulePurpose>;

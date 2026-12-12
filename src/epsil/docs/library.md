@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 764 functions and constants of the standard library, by category.
+The 765 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -36,7 +36,7 @@ To search the library by concept rather than by name, use
 - [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
 - [Number theory](#number-theory) — 70 definitions · [full reference](/epsil/reference/number-theory/)
-- [Special functions](#special-functions) — 25 definitions · [full reference](/epsil/reference/special-functions/)
+- [Special functions](#special-functions) — 26 definitions · [full reference](/epsil/reference/special-functions/)
 - [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
 - [Units](#units) — 7 definitions · [full reference](/epsil/reference/units/)
@@ -791,6 +791,7 @@ The [Special functions reference](/epsil/reference/special-functions/) has the f
 | `hermiteH` | `HermiteH` | `(degree: broadcastable<real>, x: broadcastable<complex>) -> number` | Hermite polynomial Hₙ(x) of the physicists' convention, with H₀ = 1, H₁ = 2x and Hₙ₊₁ = 2x Hₙ − 2n Hₙ₋₁. |
 | `hypergeometric1F1` | `Hypergeometric1F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Kummer confluent hypergeometric function ₁F₁(a; b; z) = M(a, b, z). |
 | `hypergeometric2F1` | `Hypergeometric2F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, c: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Gauss hypergeometric function ₂F₁(a, b; c; z). |
+| `hypergeometricPFQ` | `HypergeometricPFQ` | `(upper: list<complex>, lower: list<complex>, z: complex) -> number` | Generalized hypergeometric function with two parameter lists. |
 | `jacobiTheta` | `JacobiTheta` | `(j: number, z: broadcastable<complex \| infinity>, tau: broadcastable<complex \| infinity>, r: number?) -> number` | Jacobi theta function θⱼ(z, τ), j ∈ &#123;1,2,3,4&#125;, nome q = e^&#123;iπτ&#125; (Fungrim convention). |
 | `laguerreL` | `LaguerreL` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Laguerre polynomial Lₙ(x) = Σₖ (−1)ᵏ C(n, k) xᵏ/k!; with three arguments, the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x) = Σₖ (−1)ᵏ C(n+a, n−k) xᵏ/k!, with LaguerreL(n, 0, x) = LaguerreL(n, x). |
 | `legendreP` | `LegendreP` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. |

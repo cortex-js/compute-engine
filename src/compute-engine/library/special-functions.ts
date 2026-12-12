@@ -81,6 +81,7 @@ import {
   hypergeometric2F1,
   hypergeometric1F1,
   bigHypergeometric2F1,
+  bigHypergeometricPFQ,
   bigHypergeometric1F1,
   appellF1,
   agm,
@@ -1029,6 +1030,38 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
               (a, b, c, z) => hypergeometric2F1Complex(a, b, c, z)
             )
           : undefined;
+      }),
+    },
+
+    HypergeometricPFQ: {
+      description: [
+        'Generalized hypergeometric function with two parameter lists.',
+        'Numeric evaluation sums the real series for positive lower parameters.',
+        'With one more upper than lower parameter, a nonterminating series',
+        'requires |z| < 1. Slower series can stay symbolic.',
+      ],
+      examples: ['N(HypergeometricPFQ([1, 1, 1], [2, 2], 1/2))'],
+      signature: '(upper: list<complex>, lower: list<complex>, z: complex) -> number',
+      parameters: {
+        upper: { description: 'Numerator parameters.', sample: '[1, 1, 1]' },
+        lower: { description: 'Denominator parameters.', sample: '[2, 2]' },
+        z: { description: 'Series argument.', sample: '1/2' },
+      },
+      complexity: 8800,
+      evaluate: guardDigitsN(([a, b, z], { engine, numericApproximation }) => {
+        if (!isFunction(a, 'List') || !isFunction(b, 'List')) return undefined;
+        const params = [...a.ops, ...b.ops, z];
+        if (!params.every((x) => isNumber(x) && !x.isComplex && x.isFinite))
+          return undefined;
+        if (!b.ops.every((x) => x.isPositive)) return undefined;
+        if (isNumber(z) && z.isSame(0))
+          return floatIfFloatOperand(params, engine.One);
+        if (!numericApproximation && params.every(isExactNumber)) return undefined;
+        const real = (x: Expression) => bigRealOperand(engine, x);
+        const value = bigHypergeometricPFQ(
+          engine, a.ops.map(real), b.ops.map(real), real(z), engine.precision
+        );
+        return value === undefined ? undefined : boxBignumApprox(engine, value);
       }),
     },
 

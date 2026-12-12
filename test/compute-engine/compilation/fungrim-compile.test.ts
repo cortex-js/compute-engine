@@ -7,21 +7,22 @@
 // wildcard-loss rejection and no-fire rejection — plus a sanity check of the
 // checked-in artifact.
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import {
   compileGuards,
+  guardWildcards,
   compileEntries,
   wildcardize,
   isSliceEntry,
-} from '../../../scripts/fungrim/compile-rules';
+} from '../../../scripts/fungrim/compile-rules.js';
 import type {
   GuardSpec,
   CompileResult,
   CurationOverrides,
-} from '../../../scripts/fungrim/compile-rules';
-import type { Entry, Declarations } from '../../../scripts/fungrim/load';
+} from '../../../scripts/fungrim/compile-rules.js';
+import type { Entry, Declarations } from '../../../scripts/fungrim/load.js';
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -371,11 +372,47 @@ describe('compileGuards: complex-domain mapping table (Phase 3)', () => {
 // ---------------------------------------------------------------------------
 
 describe('compileGuards: fail-closed', () => {
-  it('rejects Not and Or conjuncts (NotElement compiles since Phase 3)', () => {
-    expect(guardError(['Not', ['Equal', 'x', 0]], ['x'])).toMatch(/Not/);
+  it('keeps each domain and its bounds together under Or and Not', () => {
+    const result = guards(
+      [
+        'Or',
+        ['Element', 'x', 'PositiveIntegers'],
+        ['Not', ['And', ['Less', 'x', 'y'], ['Equal', 'z', 0]]],
+      ],
+      ['x', 'y', 'z']
+    );
+    expect(result).toEqual([
+      {
+        k: 'or',
+        branches: [
+          [
+            { k: 'type', wc: '_x', t: 'integer' },
+            { k: 'cmp', wc: '_x', op: 'gt', bound: 0 },
+          ],
+          [
+            {
+              k: 'not',
+              guards: [
+                { k: 'cmp', wc: '_x', op: 'lt', bound: '_y' },
+                { k: 'eval', pred: ['Equal', '_z', 0] },
+              ],
+            },
+          ],
+        ],
+      },
+    ]);
+    expect(guardWildcards(result[0])).toEqual(new Set(['_x', '_y', '_z']));
+  });
+
+  it('rejects malformed or unsupported nested predicates', () => {
+    expect(guardError(['Not', ['Unsupported', 'x']], ['x'])).toMatch(
+      /Unsupported/
+    );
     expect(
-      guardError(['Or', ['Element', 'x', 'Integers'], ['Equal', 'x', 0]], ['x'])
-    ).toMatch(/Or/);
+      guardError(['Not', ['And', ['Equal', 'x', 0], null]], ['x'])
+    ).toMatch(/unsupported/);
+    expect(guardError(['Not', 1, 2], [])).toMatch(/Not/);
+    expect(guardError(['Or', ['Equal', 'x', 0], null], ['x'])).toMatch(/Or/);
   });
 
   it('rejects unsupported domains', () => {
@@ -391,7 +428,7 @@ describe('compileGuards: fail-closed', () => {
           'aaaa01',
           ['Equal', ['Gamma', 'x'], ['Gamma', 'x']],
           ['x'],
-          ['Or', ['Element', 'x', 'Integers'], ['Equal', 'x', 0]]
+          ['Or', ['Element', 'x', 'Integers'], ['Unsupported', 'x']]
         ),
       ],
       EMPTY_DECLS
@@ -401,7 +438,7 @@ describe('compileGuards: fail-closed', () => {
       {
         id: 'aaaa01',
         reason: 'guard-uncompilable',
-        detail: 'unsupported conjunct "Or"',
+        detail: 'unsupported conjunct "Unsupported"',
       },
     ]);
   });
@@ -758,7 +795,7 @@ describe('compileEntries: compat-signature', () => {
 // ---------------------------------------------------------------------------
 
 describe('fungrim-core-data.json artifact', () => {
-  const artifactPath = path.resolve(
+  const artifactPath = resolve(
     __dirname,
     '../../../src/compute-engine/fungrim/fungrim-core-data.json'
   );
@@ -784,7 +821,7 @@ describe('fungrim-core-data.json artifact', () => {
   };
 
   beforeAll(() => {
-    artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+    artifact = JSON.parse(readFileSync(artifactPath, 'utf8'));
   });
 
   it('contains at least 1250 rules (Phase-3 acceptance floor; M1 floor was 550)', () => {
@@ -802,6 +839,22 @@ describe('fungrim-core-data.json artifact', () => {
     // one-disposition-per-slice-entry accounting.
     const primary = artifact.rules.filter((r) => r.target !== 'solve').length;
     expect(primary + skipped).toBe(artifact.manifest.slice.entries);
+  });
+
+  it('only unsupported domains still block guard compilation', () => {
+    const report = JSON.parse(
+      readFileSync(
+        resolve(__dirname, '../../../scripts/fungrim/rule-compile-report.json'),
+        'utf8'
+      )
+    ) as { skips: { id: string; reason: string; detail?: string }[] };
+    const skipped = report.skips.filter((r) => r.reason === 'guard-uncompilable');
+    expect(artifact.manifest.ledger['guard-uncompilable']).toBe(skipped.length);
+    expect(skipped.map((r) => r.id)).toEqual([
+      '0851cf', '1c3957', '288207', '458198', '50adea', '5636db', '6c3fff',
+      '7c86d5', '97fe89', 'b788a1', 'b78a50', 'bdf58d', 'f5c3c5', 'f7a866',
+    ]);
+    for (const r of skipped) expect(r.detail).toMatch(/^unsupported domain /);
   });
 
   it('ledgers skips only under the enumerated reasons', () => {
@@ -872,17 +925,13 @@ describe('fungrim-core-data.json artifact', () => {
     const collect = (x: unknown): void => {
       if (typeof x === 'string') referenced.add(x);
       else if (Array.isArray(x)) x.forEach(collect);
+      else if (x && typeof x === 'object') Object.values(x).forEach(collect);
     };
     for (const r of artifact.rules) {
       collect(r.match);
       collect(r.replace);
-      // Guard specs are objects whose MathJSON payloads (member sets,
-      // cmp bounds, ne sides, eval predicates) may reference shells that
-      // appear nowhere in match/replace (e.g. `Lattice` in the
-      // weierstrass NotElement member-guards, `Interior` in
-      // modular_lambda/b7174d) — mirror compile-rules.ts
-      // `guardShellPayload`.
-      for (const g of r.guards) collect(Object.values(g));
+      // A shell can be referenced only in a guard, including nested guards.
+      collect(r.guards);
     }
     for (const name of Object.keys(artifact.declarations))
       expect(referenced.has(name)).toBe(true);

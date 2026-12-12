@@ -42,12 +42,12 @@
  * its own engine instance.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { loadIdentities, FUNGRIM_CORE } from '../../../../src/identities';
-import { SIMPLIFY_CORPUS_FLAT } from '../../rule-dispatch-corpus';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { loadIdentities, FUNGRIM_CORE } from '../../../../src/identities.js';
+import { SIMPLIFY_CORPUS_FLAT } from '../../rule-dispatch-corpus.js';
 
-import { compileEntries } from '../../../../scripts/fungrim/compile-rules';
-import type { Entry, Declarations } from '../../../../scripts/fungrim/load';
+import { compileEntries } from '../../../../scripts/fungrim/compile-rules.js';
+import type { Entry, Declarations } from '../../../../scripts/fungrim/load.js';
 
 // ---------------------------------------------------------------------------
 // Budgets
@@ -220,29 +220,8 @@ describe('artifact inverse-pair invariant', () => {
 
   it('boxes and keys every artifact rule', () => {
     expect(reverseKeyOf.size).toBe(FUNGRIM_CORE.rules.length);
-    // 1435 simplify rules + 10 solve templates (apply-solve-templates.ts:
-    // 6 derived from seeds — incl. the ed7dac W₋₁ branch seed — + 4 curated
-    // LambertW templates: linear-exp and exp-bare, each with a W₋₁ branch
-    // companion). 2026-07-10: +9/−1 simplify rules from the set-builder
-    // re-encoding (Filter/Map replaces the literal-Set fiction; entries
-    // whose LHS previously fell to lhs-not-value-form now compile, and
-    // b7174d moved to an undischargeable guard level). 2026-08-05: −5 from
-    // the imaginary-unit unification (2eb54a √-1, 31b0df i², 67c262 1/i,
-    // 8be138 i³, e0425a i⁴ are now native canonicalization folds, so each
-    // rule became a no-op and no longer self-tests). Finite-by-default
-    // numeric flip: −1 (310f36, `z^0 → 1` guarded `_z: complex`). The bare
-    // name `complex` now denotes the FINITE complex numbers, so a base of
-    // that type can no longer be an infinity and native canonicalization
-    // folds `z^0` to `1` on its own. The compiler therefore skips the entry
-    // as `wildcard-loss` — the canonical match pattern has no `_z` left in
-    // it — which is what the artifact records. 09c107 (`Sign(i) → i`, the
-    // complex sign convention) is carried again since `Sign` extends to the
-    // complex plane.
-    // Eight fewer since DirichletL and DirichletCharacter are native heads
-    // (#395): the Fungrim shell rules over `DirichletL(s, χ)` and the
-    // two-operand `DirichletCharacter(q, l)` no longer box against Wolfram's
-    // `DirichletL(k, j, s)`, and the compiler's self-test skips them.
-    expect(FUNGRIM_CORE.rules.length).toBe(1436);
+    // 1477 primary rules plus the ten solve templates.
+    expect(FUNGRIM_CORE.rules.length).toBe(1487);
     expect(FUNGRIM_CORE.rules.filter((r) => r.target === 'solve').length).toBe(
       10
     );

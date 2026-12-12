@@ -1,3 +1,4 @@
+import { loadIdentities } from '../../../../../src/identities';
 import { ComputeEngine } from '../../../../../src/compute-engine';
 import type { Expression } from '../../../../../src/compute-engine/global-types';
 import { loadIntegrationRules } from '../../../../../src/integration-rules';
@@ -990,4 +991,37 @@ describe('∫ 1/(2+3x⁴)² dx with the Rubi rules (1.1.3.2 #703)', () => {
       expect(Math.abs(actual - expected)).toBeLessThan(1e-12 * expected);
     }
   }, 30_000);
+});
+
+describe('Rubi error functions and Fungrim special values', () => {
+  test.each(['Erf', 'Erfi', 'Erfc'])('affine %s and its quotient by x', (head) => {
+    const ce = rubiEngine();
+    const affine = ce.expr([head, ['Add', 1, ['Multiply', 2, 'x']]]);
+    const quotient = ce.expr(['Divide', [head, ['Multiply', 2, 'x']], 'x']);
+    for (const f of head === 'Erfc' ? [affine] : [affine, quotient]) {
+      const result = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+      expect(result.has('Integrate')).toBe(false);
+      if (f === quotient) expect(result.has('HypergeometricPFQ')).toBe(true);
+      const at = (x: number) => result.subs({ x }).N().re;
+      for (const x of [-0.4, 0.3])
+        expect((at(x + 1e-5) - at(x - 1e-5)) / 2e-5)
+          .toBeCloseTo(f.subs({ x }).N().re, 7);
+    }
+  });
+
+  test('Fungrim expands the Rubi primitive at i on request', () => {
+    const ce = new ComputeEngine();
+    loadIntegrationRules(ce);
+    const f = ['Divide', ['Ln', ['Subtract', 1, 'x']], 'x'];
+    const primitive = ce.expr(['Integrate', f, 'x']).evaluate();
+    const value = primitive.subs({ x: ce.I });
+    expect(value.has('PolyLog')).toBe(true);
+    loadIdentities(ce, { topics: ['imaginary_unit'] });
+    const rules = ce.simplificationRules.filter((r) =>
+      typeof r === 'object' && r !== null && 'id' in r && r.id === 'fungrim:208da7'
+    );
+    const expanded = value.replace(rules, { recursive: true })?.simplify();
+    expect(expanded?.isSame(ce.expr(['Subtract', ['Divide', ['Power', 'Pi', 2], 48],
+      ['Multiply', 'ImaginaryUnit', 'CatalanConstant']]))).toBe(true);
+  });
 });

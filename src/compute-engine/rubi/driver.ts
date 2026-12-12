@@ -29,6 +29,7 @@ import {
   installCaches,
   getActiveCaches,
   polyCoeffsX,
+  polyLogProduct,
   rationalFnQ,
   zeroQ,
   hasActiveTrig,
@@ -341,6 +342,9 @@ export type DriverStats = {
    * depend on the speed and the load of the machine, so a non-empty list
    * marks an answer that another machine can give differently. */
   hangs?: string[];
+  /** The last proper subproblem that returned no result, for corpus triage. */
+  residual?: Expression;
+  stoppedBy?: 'steps' | 'timeout';
 };
 
 /** Decide whether a caught error at a Rubi span (labelled `localLabel`) is a
@@ -422,6 +426,7 @@ export class RubiDriver {
        * `RUBI_STEP_BUDGET`). */
       stepBudget?: number;
       trace?: boolean;
+      collectResidual?: boolean;
       /** @internal Force the legacy full-scan dispatch (root-operator
        * prescreen only), bypassing the skeleton screen. Overrides the
        * `RUBI_NO_SKELETON` env default. For the A/B equivalence harness. */
@@ -601,6 +606,8 @@ export class RubiDriver {
       // Rubi's own spent budget from a caller's.
       if (reentrant) return body();
       this.stats.hangs = [];
+      this.stats.residual = undefined;
+      this.stats.stoppedBy = undefined;
       this.principalPowersResult = null;
       const result = this.ce._withBudget(
         {
@@ -663,7 +670,11 @@ export class RubiDriver {
           )
         )
           throw e;
-        if (!reentrant) this.noteHang(e, 'rubi:integrate');
+        if (!reentrant) {
+          this.noteHang(e, 'rubi:integrate');
+          if (e.cause === 'step-budget') this.stats.stoppedBy = 'steps';
+          if (e.cause === 'timeout') this.stats.stoppedBy = 'timeout';
+        }
         return null;
       }
       throw e;
@@ -896,7 +907,10 @@ export class RubiDriver {
         this.record(entryNode, () => result, 'integrate.partial-fractions');
     }
     this.memo.set(key, result);
-    if (result === null) this.stats.failures++;
+    if (result === null) {
+      this.stats.failures++;
+      if (this.options.collectResidual && depth > 0) this.stats.residual = entry;
+    }
     return result;
   }
 
@@ -936,6 +950,13 @@ export class RubiDriver {
     // ∫ (u + v) dx term-wise; unsolved terms stay inert
     if (integrand.operator === 'Add' && integrand.ops) {
       this.stats.preludeFirings++;
+      const mark = this.mark();
+      const product = polyLogProduct(integrand.ops, variable, recurse);
+      this.truncate(mark);
+      if (product !== null) {
+        this.record(entryNode, () => product, 'integrate.by-parts');
+        return product;
+      }
       const tcs = integrand.ops.map((t) => recanonicalize(ce, t));
       // Record the split BEFORE recursing (preorder): the replacement is a sum
       // of inert `Integrate(term)` placeholders, each patched by its term's own
@@ -1361,8 +1382,8 @@ export class RubiDriver {
 
     // ---- single-angle trig-rational → single-exponential fallback (R17) --
     // `∫P(x)·R(trig(w)) dx`, P a polynomial in x, w = e+f·x linear, R a rational
-    // function of sin/cos/csc/sec/tan/cot all of the SAME angle w, WITH an
-    // additive `(a+b·trig)`-type denominator. Rewrite every trig factor via the
+    // function with an additive denominator or a same-angle trig ratio
+    // with simple poles. Rewrite every trig factor via the
     // single exponential y = E^{i·w}, partial-fraction the resulting Q(y) over
     // its linear y-factors, and route each `∫P(x)·E^{k·i·w}/(a+b·E^{i·w})^s`
     // piece back through the driver — the §2.2 / Chapter-3 / §8.8 PolyLog
@@ -1372,8 +1393,7 @@ export class RubiDriver {
     //
     // Placed AFTER R16/R15: the pure reciprocal-square (`poly·csc²`, R16) and
     // rational×sin/cos (R15) shapes are handled — and closed — by those cheaper
-    // fallbacks first, and this fallback's gate declines them anyway (it requires
-    // an additive-trig denominator, which `csc²` / bare `sin` lack). Placed
+    // fallbacks first. Placed
     // BEFORE the hyperbolic function-of-exponential fallback, which is mutually
     // exclusive (that one gates on `containsHyperbolic`). Fail-closed with the
     // same numeric D-check as R15/R16; the emitted pieces are trig-free after the
@@ -1591,8 +1611,8 @@ export class RubiDriver {
 
     // ---- poly × single-angle-hyperbolic → single-exponential (R8) -----------
     // `∫P(x)·R(hyp(w)) dx`, P a NONTRIVIAL polynomial in x, w = c+d·x linear, and
-    // R a rational function of same-angle hyperbolics with an additive
-    // `(a+b·hyp)`-type denominator — the real-exponential analog of the R17 trig
+    // R a rational function of same-angle hyperbolics with a reciprocal
+    // head or additive denominator — the real-exponential analog of the R17 trig
     // fallback. Rewrite each hyperbolic via y = E^{w} (`sinh=(y²−1)/2y`, …; no
     // factor of i), linear-factor partial fraction (denominator roots
     // `(−a±√(a²+b²))/b`), then substitute back so each piece is
@@ -1850,8 +1870,8 @@ export class RubiDriver {
   }
 
   /** R17: `∫P(x)·R(trig(w)) dx` for P a polynomial in x, w = e+f·x linear, and R
-   * a rational function of same-angle trig heads with an additive `(a+b·trig)`-
-   * type denominator — closed by the single-exponential normalization y = E^{i·w}
+   * a rational function of same-angle trig heads, closed by the single
+   * exponential substitution y = E^{i·w}
    * (see `singleAngleExponentialPieces`) plus a linear-factor partial fraction,
    * routing each `∫P(x)·E^{k·i·w}/(a+b·E^{i·w})^s` piece back through the driver
    * (§2.2 / Chapter-3 / §8.8 telescope). Cheap syntactic pre-filter gates it to a
@@ -1864,8 +1884,6 @@ export class RubiDriver {
     variable: string,
     depth: number
   ): Expression | null {
-    // Cheap O(nodes) pre-filter: an additive-trig denominator must literally
-    // occur, else bail before any deactivation / factoring work.
     if (!hasSingleAngleTrigRationalCandidate(integrand)) return null;
     const ce = this.ce;
     try {
@@ -1891,8 +1909,7 @@ export class RubiDriver {
   }
 
   /** R8: `∫P(x)·R(hyp(w)) dx` for P a nontrivial polynomial in x, w = c+d·x
-   * linear, and R a rational function of same-angle hyperbolic heads with an
-   * additive `(a+b·hyp)`-type denominator — the real-exponential analog of R17,
+   * linear, and R a rational function of same-angle hyperbolic heads,
    * closed by the single-exponential normalization y = E^{w} (see
    * `singleAngleHyperbolicExponentialPieces`) plus a linear-factor partial
    * fraction, routing each `∫P(x)·E^{k·w}/(a+b·E^{w})^s` piece back through the
@@ -1907,9 +1924,6 @@ export class RubiDriver {
     variable: string,
     depth: number
   ): Expression | null {
-    // Cheap O(nodes) pre-filter: an additive-hyperbolic denominator must
-    // literally occur, else bail before any factoring work.
-    if (!hasSingleAngleHyperbolicRationalCandidate(integrand)) return null;
     const ce = this.ce;
     try {
       const pieces = singleAngleHyperbolicExponentialPieces(

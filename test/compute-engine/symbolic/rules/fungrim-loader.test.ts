@@ -12,9 +12,9 @@
  * each scenario gets its own engine instance.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { loadIdentities, FUNGRIM_CORE } from '../../../../src/identities';
-import type { FungrimRuleData } from '../../../../src/identities';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { loadIdentities, FUNGRIM_CORE } from '../../../../src/identities.js';
+import type { FungrimRuleData } from '../../../../src/identities.js';
 
 // ---------------------------------------------------------------------------
 // Import side effects
@@ -80,17 +80,7 @@ describe('loadIdentities (full artifact)', () => {
       (r) => r.target === 'simplify'
     ).length;
     expect(report.loaded).toBe(simplifyCount);
-    // One fewer since the finite-by-default numeric flip: the artifact no
-    // longer carries 310f36 (`z^0 -> 1` guarded `_z: complex`), whose match
-    // side a `complex`-typed — hence finite — base now folds to `1` at
-    // canonicalization. 09c107 (`Sign(i) -> i`, the complex sign convention
-    // `z/|z|`) is carried again now that `Sign` extends to the complex plane;
-    // it was dropped while `Sign` declined off the real line.
-    // Eight fewer since DirichletL and DirichletCharacter are native heads
-    // (#395): the Fungrim shell rules over `DirichletL(s, χ)` and the
-    // two-operand `DirichletCharacter(q, l)` no longer box against Wolfram's
-    // `DirichletL(k, j, s)`, and the compiler's self-test skips them.
-    expect(report.loaded).toBe(1426);
+    expect(report.loaded).toBe(1477);
     // The only default-load skips are the solve templates (solve-disabled).
     expect(report.skipped.every((s) => s.reason === 'solve-disabled')).toBe(
       true
@@ -110,26 +100,14 @@ describe('loadIdentities (full artifact)', () => {
 
   it('reports byTarget and byPurpose consistent with the artifact manifest', () => {
     expect(report.byTarget).toEqual({
-      simplify: 1426,
+      simplify: 1477,
       solve: 0,
       harmonization: 0,
     });
     expect(report.byPurpose).toEqual({
-      // 8 Digamma specific-value rules are tagged 'transform' (cost-gate
-      // exempt) so they fire in simplify() — SYM P2-25. Counts moved
-      // 1311/116 → 1304/123 in the 2026-08-14 regen (7 net
-      // simplify→expand re-labels among the 98 reoriented rules).
-      // Finite-by-default flip: −1 (310f36).
-      // 09c107 (`Sign(i) -> i`) is back since `Sign` extends to the complex
-      // plane.
-      // 46 rules moved expand → simplify on 2026-09-24: a rule inside the
-      // 10% cost margin is now tagged 'simplify' when its result is strictly
-      // cheaper (`tieBandPurpose()` in scripts/fungrim/compile-rules.ts).
-      // The eight DirichletL/DirichletCharacter rules left: 1349 → 1342,
-      // 77 → 76 (one was an 'expand').
-      simplify: 1342,
+      simplify: 1390,
       transform: 8,
-      expand: 76,
+      expand: 79,
     });
     expect(
       report.byPurpose.simplify +
@@ -311,6 +289,25 @@ describe('loadIdentities (full artifact)', () => {
         ce2.expr(['Multiply', ['Complex', 0, ['Rational', 1, 2]], 'Pi'])
       )
     ).toBe(true);
+  });
+
+  it('W(z, k) exp(W(z, k)) allows z = 0 only on the principal branch [fungrim:88168b]', () => {
+    const engine = new ComputeEngine();
+    loadIdentities(engine, { topics: ['lambertw'] });
+    engine.declare('z', 'complex');
+    const rules = engine.rules(
+      engine.simplificationRules.filter(
+        (r) => typeof r === 'object' && r !== null && 'id' in r && r.id === 'fungrim:88168b'
+      )
+    );
+    const apply = (z: number | string, k: number) => {
+      const w = engine.expr(['LambertW', z, k]);
+      return engine.expr(['Multiply', w, ['Exp', w]]).replace(rules);
+    };
+    expect(apply(2, 1)?.isSame(2)).toBe(true);
+    expect(apply(0, 0)?.isSame(0)).toBe(true);
+    expect(apply(0, 1)).toBeNull();
+    expect(apply('z', 1)).toBeNull();
   });
 
   it('0F1(3/2, -z²/4) → Sinc(z) under simplify()  [fungrim:e2878f]', () => {
@@ -1902,6 +1899,79 @@ describe('Phase 3: guard-closure semantics (synthetic artifact)', () => {
     loadIdentities(ce, { data: syntheticData, onGuardUndecided });
     return ce;
   };
+
+  it('distinguishes an unknown predicate from a false one inside Not and Or', () => {
+    const ce = new ComputeEngine();
+    const undecided: string[] = [];
+    // Not(Re(z) > 0 and Re(z) < 1) or Im(z) > 0
+    const data: FungrimRuleData = {
+      ...syntheticData,
+      rules: [
+        {
+          ...syntheticData.rules[0],
+          guards: [
+            {
+              k: 'or',
+              branches: [
+                [
+                  {
+                    k: 'not',
+                    guards: [
+                      { k: 'part-cmp', wc: '_z', part: 're', op: 'gt', bound: 0 },
+                      { k: 'part-cmp', wc: '_z', part: 're', op: 'lt', bound: 1 },
+                    ],
+                  },
+                ],
+                [{ k: 'part-cmp', wc: '_z', part: 'im', op: 'gt', bound: 0 }],
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    loadIdentities(ce, { data, onGuardUndecided: (id) => undecided.push(id) });
+    expect(ce.expr(['PartCmpF', 0]).simplify().isSame(0)).toBe(true);
+    const outside = ce.expr(['PartCmpF', 0.5]);
+    expect(outside.simplify().isSame(outside)).toBe(true);
+    ce.declare('z', 'complex');
+    const expr = ce.expr(['PartCmpF', 'z']);
+    expect(undecided).toEqual([]);
+    expect(expr.simplify().isSame(expr)).toBe(true);
+    expect(undecided).toContain('fungrim:test-part-cmp');
+    undecided.length = 0;
+    ce.assume(ce.expr(['Greater', ['Imaginary', 'z'], 0], { canonical: false }));
+    expect(expr.simplify().isSame(0)).toBe(true);
+    expect(undecided).toEqual([]);
+  });
+
+  it.each(['real', 'complex'] as const)(
+    'Not(Element(z, %s)) stays undecided for a symbol of unknown type',
+    (t) => {
+      const ce = new ComputeEngine();
+      const undecided: string[] = [];
+      const data: FungrimRuleData = {
+        ...syntheticData,
+        // A complex argument slot would narrow z as soon as we box the call.
+        declarations: { PartCmpF: { signature: '(any) -> complex' } },
+        rules: [
+          {
+            ...syntheticData.rules[0],
+            guards: [{ k: 'not', guards: [{ k: 'type', wc: '_z', t }] }],
+          },
+        ],
+      };
+      loadIdentities(ce, { data, onGuardUndecided: (id) => undecided.push(id) });
+      ce.declare('z', 'unknown');
+      const expr = ce.expr(['PartCmpF', 'z']);
+      expect(expr.simplify().isSame(expr)).toBe(true);
+      expect(undecided).toContain('fungrim:test-part-cmp');
+      undecided.length = 0;
+      const literal = ce.expr(['PartCmpF', 1]);
+      expect(literal.simplify().isSame(literal)).toBe(true);
+      expect(undecided).toEqual([]);
+      expect(ce.expr(['PartCmpF', 'PositiveInfinity']).simplify().isSame(0)).toBe(true);
+    }
+  );
 
   it('part-cmp: literal substitutions fold numerically (three-valued)', () => {
     const ce = load();

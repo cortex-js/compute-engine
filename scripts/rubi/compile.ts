@@ -4,22 +4,22 @@
 // benchmark/triage tooling; the shippable `loadIntegrationRules` loader uses
 // the bundled corpus + `compileRuleDocs` directly (no fs).
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import type { ComputeEngine } from '../../src/compute-engine/global-types';
-import type { RubiRuleDoc } from '../../src/compute-engine/rubi/types';
+import type { ComputeEngine } from '../../src/compute-engine/global-types.js';
+import type { RubiRuleDoc } from '../../src/compute-engine/rubi/types.js';
 import {
   compileRuleDocs,
   type CompileResult,
-} from '../../src/compute-engine/rubi/compile';
+} from '../../src/compute-engine/rubi/compile.js';
 
 export {
   compileRule,
   compileRuleDocs,
   type CompiledRule,
   type CompileResult,
-} from '../../src/compute-engine/rubi/compile';
+} from '../../src/compute-engine/rubi/compile.js';
 
 /** Read all corpus rule-docs under a section directory in dispatch-priority
  * order (sorted, recursive). This single walk defines rule priority for BOTH
@@ -47,4 +47,14 @@ export function compileSection(
   corpusDir: string
 ): CompileResult {
   return compileRuleDocs(ce, readCorpusDocs(corpusDir));
+}
+
+/** Only the direct affine integrals and the two quotients by x from
+ * section 8.1 have been validated for the shipped driver. */
+export function errorFunctionRules(root: string): RubiRuleDoc {
+  const file = path.join(root, '8 Special functions/8.1 Error functions.json');
+  const doc: RubiRuleDoc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const rules = doc.rules.filter((r) => [1, 2, 3, 10, 12].includes(r.index));
+  if (rules.length !== 5) throw Error('Missing Rubi error function rules');
+  return { ...doc, rules };
 }

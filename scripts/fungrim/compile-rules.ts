@@ -24,24 +24,30 @@
 //
 // Run with: npx tsx scripts/fungrim/compile-rules.ts
 //
-// `scripts/fungrim/load.ts` is reused read-only (loadCorpus, inferType,
+// `scripts/fungrim/load.ts` is reused read-only (loadCorpus,
 // variableTypes, COMPAT_OVERRIDES).
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 
-import { ComputeEngine } from '../../src/compute-engine';
-import type { Expression } from '../../src/compute-engine';
-import { sameSyntactic } from '../../src/compute-engine/boxed-expression/compare';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import type { Expression } from '../../src/compute-engine.js';
+import type { GuardSpec } from '../../src/compute-engine/fungrim/types.js';
+import {
+  buildGuardClosures as runtimeGuards,
+  CMP_TO_OPERATOR,
+  guardJson,
+  PART_TO_OPERATOR,
+} from '../../src/compute-engine/fungrim/guards.js';
+import { sameSyntactic } from '../../src/compute-engine/boxed-expression/compare.js';
 
 import {
   loadCorpus,
-  inferType,
   variableTypes,
   COMPAT_OVERRIDES,
   setify,
-} from './load';
-import type { Entry, Declarations } from './load';
+} from './load.js';
+import type { Entry, Declarations } from './load.js';
 
 // ---------------------------------------------------------------------------
 // Types (artifact schema per docs/fungrim/FUNGRIM-PLAN-5-LOADER.md §2.2)
@@ -50,24 +56,7 @@ import type { Entry, Declarations } from './load';
 /** Raw MathJSON — the corpus is plain JSON. */
 export type MathJSON = unknown;
 
-export type GuardSpec =
-  | { k: 'type'; wc: string; t: 'integer' | 'real' | 'rational' | 'complex' }
-  | { k: 'cmp'; wc: string; op: 'gt' | 'ge' | 'lt' | 'le'; bound: MathJSON }
-  // Phase 3: comparison over a part extractor of the substituted value —
-  // Greater(Re(z), 0), Less(Abs(q), 1), Element(Im(z), Interval(a, b)), …
-  | {
-      k: 'part-cmp';
-      wc: string;
-      part: 're' | 'im' | 'abs' | 'arg';
-      op: 'gt' | 'ge' | 'lt' | 'le';
-      bound: MathJSON;
-    }
-  // Phase 3: membership in an inert/compound set (HH, explicit Set(…), …).
-  // Fires only on a literal `True` from the Element evaluation — for inert
-  // shells like HH this is the Track-3 stored-membership exact-match path.
-  | { k: 'member'; wc: string; set: MathJSON }
-  | { k: 'ne'; lhs: MathJSON; rhs: MathJSON }
-  | { k: 'eval'; pred: MathJSON };
+export type { GuardSpec } from '../../src/compute-engine/fungrim/types.js';
 
 export type RuleClass = 'specific-value' | 'identity';
 export type RulePurpose = 'simplify' | 'transform' | 'expand';
@@ -202,15 +191,6 @@ function isSubset(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-/** The non-wildcard MathJSON payload(s) of a guard (for shell collection). */
-function guardShellPayload(g: GuardSpec): MathJSON {
-  if (g.k === 'cmp' || g.k === 'part-cmp') return g.bound;
-  if (g.k === 'member') return g.set;
-  if (g.k === 'ne') return [g.lhs, g.rhs];
-  if (g.k === 'eval') return g.pred;
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Guard compilation (§2.2 mapping table, fail-closed)
 // ---------------------------------------------------------------------------
@@ -229,8 +209,7 @@ function isInfiniteBound(b: MathJSON): boolean {
 }
 
 function flattenAnd(a: MathJSON): MathJSON[] {
-  if (a === null || a === undefined) return [];
-  if (Array.isArray(a) && a[0] === 'And')
+  if (Array.isArray(a) && a[0] === 'And' && a.length > 1)
     return a.slice(1).flatMap((x) => flattenAnd(x));
   return [a];
 }
@@ -243,15 +222,6 @@ const PART_HEADS: Record<string, 're' | 'im' | 'abs' | 'arg'> = {
   Argument: 'arg',
 };
 
-/** GuardSpec part tags → CE operator heads (used by the guard closures and
- *  the self-test assumption seeding). */
-export const PART_TO_OPERATOR: Record<'re' | 'im' | 'abs' | 'arg', string> = {
-  re: 'Real',
-  im: 'Imaginary',
-  abs: 'Abs',
-  arg: 'Argument',
-};
-
 /** `[PartHead, v]` for an entry variable `v` → the part tag, else null. */
 function partOfVariable(
   x: MathJSON,
@@ -261,7 +231,7 @@ function partOfVariable(
     Array.isArray(x) &&
     x.length === 2 &&
     typeof x[0] === 'string' &&
-    x[0] in PART_HEADS &&
+    Object.hasOwn(PART_HEADS, x[0]) &&
     typeof x[1] === 'string' &&
     variables.includes(x[1])
   )
@@ -441,12 +411,27 @@ export function compileGuards(
     le: 'ge',
   };
 
+  if (assumptions == null) return { guards };
   for (const cj of flattenAnd(assumptions)) {
     if (!Array.isArray(cj) || typeof cj[0] !== 'string')
       return { error: `unsupported conjunct ${JSON.stringify(cj)}` };
     const op = cj[0];
 
-    if (op === 'Element' && cj.length === 3) {
+    if ((op === 'Or' && cj.length >= 3) || (op === 'Not' && cj.length === 2)) {
+      const branches: GuardSpec[][] = [];
+      for (const operand of cj.slice(1)) {
+        const branch = compileGuards(operand, variables);
+        if ('error' in branch) return branch;
+        if (branch.guards.length === 0)
+          return { error: `empty operand in ${op}` };
+        branches.push(branch.guards);
+      }
+      guards.push(
+        op === 'Or'
+          ? { k: 'or', branches }
+          : { k: 'not', guards: branches[0] }
+      );
+    } else if (op === 'Element' && cj.length === 3) {
       const partSubject = partOfVariable(cj[1], variables);
       if (typeof cj[1] === 'string' && variables.includes(cj[1])) {
         const err = element(cj[1], cj[2]);
@@ -477,7 +462,7 @@ export function compileGuards(
       for (let i = 1; i < cj.length; i++)
         for (let j = i + 1; j < cj.length; j++)
           guards.push({ k: 'ne', lhs: W(cj[i]), rhs: W(cj[j]) });
-    } else if (op in CMP_OP && cj.length >= 3) {
+    } else if (Object.hasOwn(CMP_OP, op) && cj.length >= 3) {
       // decompose n-ary relational chains into consecutive pairs
       for (let i = 1; i < cj.length - 1; i++) {
         const a = cj[i];
@@ -507,13 +492,12 @@ export function compileGuards(
           });
         else guards.push({ k: 'eval', pred: [op, W(a), W(b)] });
       }
-    } else if (op === 'Equal') {
+    } else if (op === 'Equal' && cj.length >= 3) {
       guards.push({ k: 'eval', pred: W(cj) });
     } else if (op === 'Divides' && cj.length === 3) {
       // CE's `Divides` is a shell with no evaluator; Divides(d, n) ⇔ n mod d = 0
       guards.push({ k: 'eval', pred: ['Equal', ['Mod', W(cj[2]), W(cj[1])], 0] });
     } else {
-      // Not, Or, quantifiers, … — fail-closed
       return { error: `unsupported conjunct "${op}"` };
     }
   }
@@ -522,176 +506,18 @@ export function compileGuards(
 
 /** Wildcards referenced by a guard (its subject + any in bounds/operands). */
 export function guardWildcards(g: GuardSpec): Set<string> {
-  const out = new Set<string>();
-  if (g.k === 'type') out.add(g.wc);
-  else if (g.k === 'cmp' || g.k === 'part-cmp') {
-    out.add(g.wc);
-    collectWildcards(g.bound, out);
-  } else if (g.k === 'member') {
-    out.add(g.wc);
-    collectWildcards(g.set, out);
-  } else if (g.k === 'ne') {
-    collectWildcards(g.lhs, out);
-    collectWildcards(g.rhs, out);
-  } else collectWildcards(g.pred, out);
-  return out;
+  return collectWildcards(guardJson(g));
 }
-
-// ---------------------------------------------------------------------------
-// Guard closures (same semantics the M2 runtime loader will use, §2.2:
-// every predicate must return a definitive positive; unknown ⇒ false)
-// ---------------------------------------------------------------------------
 
 type Sub = Record<string, Expression>;
 
+/** The compiler accepts only guards that the runtime can prove. In
+ *  particular an unknown predicate must stay unknown until after negation. */
 export function buildGuardClosures(
   ce: ComputeEngine,
   guards: ReadonlyArray<GuardSpec>
 ): ((sub: Sub) => boolean)[] {
-  const boxGuardExpr = (x: MathJSON): Expression => {
-    try {
-      const b = ce.expr(x as never);
-      if (b.isValid) return b;
-    } catch {
-      /* fall through to raw boxing */
-    }
-    return ce.expr(x as never, { form: 'raw' });
-  };
-
-  return guards.map((g) => {
-    switch (g.k) {
-      case 'type': {
-        if (g.t === 'complex') {
-          // Fungrim CC = FINITE complex numbers. Literal fast path via the
-          // type lattice; symbols go through the boxed Element evaluation
-          // (mirrors `ComplexNumbers.contains`, and consults the Track-3
-          // type refinements made by `assume(Element(z, ComplexNumbers))`).
-          const pred = boxGuardExpr(['Element', g.wc, 'ComplexNumbers']);
-          return (sub: Sub) => {
-            const v = sub[g.wc];
-            if (v === undefined) return false;
-            if (v.type.matches('finite_complex')) return true;
-            try {
-              return pred.subs(sub).evaluate().json === 'True';
-            } catch {
-              return false;
-            }
-          };
-        }
-        return (sub: Sub) => {
-          const v = sub[g.wc];
-          if (v === undefined) return false;
-          // Fungrim's declared domains (ZZ/QQ/RR) are FINITE, matching the
-          // 'complex' guard above. A value PROVABLY non-finite (a ±∞ or ~∞
-          // literal has `isFinite === false`) is blocked; note that
-          // `(+∞).isExtendedReal === true`, so without this gate a real guard
-          // would fail open at infinity. Unknown finiteness
-          // (`isFinite === undefined`, e.g. a plain declared-real symbol)
-          // still passes, so ordinary symbols discharge as before. This
-          // mirrors the runtime twin in
-          // `src/compute-engine/fungrim/loader.ts`; the two must stay in step
-          // or a rule admitted at build time is refused at run time.
-          if (v.isFinite === false) return false;
-          if (g.t === 'integer') return v.isInteger === true;
-          if (g.t === 'real') return v.isExtendedReal === true;
-          return v.isRational === true;
-        };
-      }
-      case 'part-cmp': {
-        // Compare a part extractor of the substituted value: literal
-        // substitutions fold numerically (Re(1+2i) → 1); symbol
-        // substitutions consult the Track-3 part-bound facts
-        // (assume(Re(s) > 1) ⇒ Greater(Re(s), 0) evaluates to True).
-        // Fail-closed: anything but a literal True/False stays blocking.
-        const pred = boxGuardExpr([
-          CMP_TO_OPERATOR[g.op],
-          [PART_TO_OPERATOR[g.part], g.wc],
-          g.bound,
-        ]);
-        return (sub: Sub) => {
-          const v = sub[g.wc];
-          if (v === undefined) return false;
-          try {
-            const inst = pred.subs(sub);
-            const r = inst.evaluate().json;
-            if (r === 'True') return true;
-            if (r === 'False') return false;
-            // Composite constant bounds (2π, 1/e, …) do not fold exactly;
-            // retry numerically. Unknown stays false (fail-closed).
-            return inst.N().json === 'True';
-          } catch {
-            return false;
-          }
-        };
-      }
-      case 'member': {
-        // Membership via the boxed Element evaluation: literals through the
-        // set's `contains` handler; symbols through the Track-3
-        // stored-membership exact-match path (Element(tau, HH) assumed).
-        const pred = boxGuardExpr(['Element', g.wc, g.set]);
-        return (sub: Sub) => {
-          const v = sub[g.wc];
-          if (v === undefined) return false;
-          try {
-            return pred.subs(sub).evaluate().json === 'True';
-          } catch {
-            return false;
-          }
-        };
-      }
-      case 'cmp': {
-        const bound = boxGuardExpr(g.bound);
-        const compare = (
-          v: Expression,
-          b: Expression
-        ): boolean | undefined =>
-          g.op === 'gt'
-            ? v.isGreater(b)
-            : g.op === 'ge'
-              ? v.isGreaterEqual(b)
-              : g.op === 'lt'
-                ? v.isLess(b)
-                : v.isLessEqual(b);
-        return (sub: Sub) => {
-          const v = sub[g.wc];
-          if (v === undefined) return false;
-          try {
-            let b = bound.subs(sub);
-            if (!b.isCanonical) b = b.canonical;
-            let r = compare(v, b);
-            // Composite constant bounds (-π, π/2, 1/e …) are not directly
-            // comparable; retry on the numeric evaluations. Still fail-closed:
-            // an unknown remains `undefined` ⇒ false.
-            if (r === undefined) r = compare(v.N(), b.N());
-            return r === true;
-          } catch {
-            return false;
-          }
-        };
-      }
-      case 'ne': {
-        const lhs = boxGuardExpr(g.lhs);
-        const rhs = boxGuardExpr(g.rhs);
-        return (sub: Sub) => {
-          try {
-            return lhs.subs(sub).isEqual(rhs.subs(sub)) === false;
-          } catch {
-            return false;
-          }
-        };
-      }
-      case 'eval': {
-        const pred = boxGuardExpr(g.pred);
-        return (sub: Sub) => {
-          try {
-            return pred.subs(sub).evaluate().json === 'True';
-          } catch {
-            return false;
-          }
-        };
-      }
-    }
-  });
+  return runtimeGuards(ce, guards).map((test) => (sub) => test(sub) === true);
 }
 
 // ---------------------------------------------------------------------------
@@ -967,19 +793,18 @@ const COMPLEX_CANDIDATES: MathJSON[] = [
   ['Subtract', 1, 'ImaginaryUnit'],
 ];
 
-const CMP_TO_OPERATOR: Record<string, string> = {
-  gt: 'Greater',
-  ge: 'GreaterEqual',
-  lt: 'Less',
-  le: 'LessEqual',
-};
-
 /** Per-variable type implied by the compiled guards (else inferred). */
 function variableSeedTypes(
   e: Entry,
   guards: ReadonlyArray<GuardSpec>
 ): Record<string, string> {
-  const inferred = variableTypes(e);
+  // A domain in one alternative or under a negation cannot narrow the
+  // wildcard in the match. Only top-level type guards apply to every branch.
+  const inferred = variableTypes(
+    guards.some((g) => g.k === 'or' || g.k === 'not')
+      ? { ...e, assumptions: null }
+      : e
+  );
   const types: Record<string, string> = {};
   for (const v of e.variables) {
     const g = guards.find(
@@ -1206,7 +1031,11 @@ function selfTestScoped(
               { canonical: false }
             )
           );
-        } else if (Array.isArray(g.pred) && g.pred[0] === 'NotElement') {
+        } else if (
+          g.k === 'eval' &&
+          Array.isArray(g.pred) &&
+          g.pred[0] === 'NotElement'
+        ) {
           // Direct NotElement predicates (from SetMinus exclusions and
           // NotElement conjuncts) are assumable exclusion facts
           ce.assume(
@@ -1616,7 +1445,7 @@ export function compileEntries(
     const shellRefs = new Set<string>();
     collectSymbols(matchJson, shellRefs);
     collectSymbols(oriented.replace, shellRefs);
-    for (const g of guards) collectSymbols(guardShellPayload(g), shellRefs);
+    for (const g of guards) collectSymbols(guardJson(g), shellRefs);
     const shellHeads = [...shellRefs].filter((s) => s in declarations.declarations);
 
     const id = 'fungrim:' + e.id;
@@ -1650,7 +1479,7 @@ export function compileEntries(
   for (const r of rules) {
     collectSymbols(r.match, usedShells);
     collectSymbols(r.replace, usedShells);
-    for (const g of r.guards) collectSymbols(guardShellPayload(g), usedShells);
+    for (const g of r.guards) collectSymbols(guardJson(g), usedShells);
   }
   for (const name of Object.keys(declarations.declarations).sort()) {
     if (!usedShells.has(name)) continue;
@@ -1702,19 +1531,19 @@ export function emitArtifact(
 
 function main(): void {
   // argv[1] is this script (guaranteed by the guard below)
-  const scriptDir = path.dirname(path.resolve(process.argv[1]));
-  const rootDir = path.resolve(scriptDir, '../..');
-  const corpusDir = path.join(rootDir, 'data/fungrim');
-  const overridesPath = path.join(scriptDir, 'curation-overrides.json');
-  const artifactPath = path.join(
+  const scriptDir = dirname(resolve(process.argv[1]));
+  const rootDir = resolve(scriptDir, '../..');
+  const corpusDir = join(rootDir, 'data/fungrim');
+  const overridesPath = join(scriptDir, 'curation-overrides.json');
+  const artifactPath = join(
     rootDir,
     'src/compute-engine/fungrim/fungrim-core-data.json'
   );
-  const reportPath = path.join(scriptDir, 'rule-compile-report.json');
+  const reportPath = join(scriptDir, 'rule-compile-report.json');
 
   const corpus = loadCorpus(corpusDir);
-  const overrides: CurationOverrides = fs.existsSync(overridesPath)
-    ? JSON.parse(fs.readFileSync(overridesPath, 'utf8'))
+  const overrides: CurationOverrides = existsSync(overridesPath)
+    ? JSON.parse(readFileSync(overridesPath, 'utf8'))
     : {};
   // Curated injected entries are appended to the slice and compiled through
   // the full pipeline (guards, orientation, self-test) like corpus entries.
@@ -1728,7 +1557,7 @@ function main(): void {
   const elapsed = Date.now() - started;
 
   const upstream = JSON.parse(
-    fs.readFileSync(path.join(corpusDir, 'MANIFEST.json'), 'utf8')
+    readFileSync(join(corpusDir, 'MANIFEST.json'), 'utf8')
   );
 
   const ledger = countBy(result.skips, (s) => s.reason);
@@ -1761,8 +1590,8 @@ function main(): void {
     ledger,
   };
 
-  fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
-  fs.writeFileSync(
+  mkdirSync(dirname(artifactPath), { recursive: true });
+  writeFileSync(
     artifactPath,
     emitArtifact(manifest, result.declarations, result.rules)
   );
@@ -1784,7 +1613,7 @@ function main(): void {
     solveSeeds: Object.keys(overrides.solveSeeds ?? {}).sort(),
     skips: result.skips,
   };
-  fs.writeFileSync(reportPath, JSON.stringify(report, undefined, 2) + '\n');
+  writeFileSync(reportPath, JSON.stringify(report, undefined, 2) + '\n');
 
   // -- console summary
   console.log(`Fungrim rule compiler (${elapsed} ms)`);
@@ -1802,8 +1631,8 @@ function main(): void {
   console.log(
     `  accounted: ${accounted}/${slice.length} ${accounted === slice.length ? 'OK' : 'MISMATCH'}`
   );
-  console.log(`  artifact: ${path.relative(rootDir, artifactPath)}`);
-  console.log(`  report:   ${path.relative(rootDir, reportPath)}`);
+  console.log(`  artifact: ${relative(rootDir, artifactPath)}`);
+  console.log(`  report:   ${relative(rootDir, reportPath)}`);
 }
 
 // Run only as a script (not when imported by the tests — no `import.meta`

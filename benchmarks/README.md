@@ -2,6 +2,18 @@
 
 > Hand-maintained file.
 
+For Rubi chapter coverage from source, run
+`npx tsx scripts/rubi/benchmark.ts --rubi "data/rubi/corpus/3 Logarithms" --chapter "3 Logarithms" --sample 12 --seed 5 --report /tmp/logs.json`.
+The report groups unsolved rows by reference status, search stop reason and
+operator family. The residual is the last failed recursive integral, which
+can belong to a discarded alternative. An inert reference can be partial.
+Neither observation proves that the integral has no closed form.
+Use `--shipped` in place of `--rubi <directory>` to run the public
+integration provider and its native fallback with the default limits.
+The historical chapter comparison calls the driver directly, loads
+the requested section last and uses a 30-second guard. Only the direct
+driver reports intermediate integrals and budget stops.
+
 This directory holds the benchmarks that compare Compute Engine against other
 computer-algebra systems and track its performance release over release.
 **Mathematica (the Wolfram kernel) is the reference baseline** throughout: it is

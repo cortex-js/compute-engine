@@ -32,9 +32,9 @@
 // hyperbolic→exponential expansion and the FunctionOfExponential substitution)
 // that ship with the runtime regardless of the bundle; the corpus rules here
 // add the rule-driven nonlinear-argument families (ExpandTrigReduce).
-import * as fs from 'node:fs';
-import type { RubiRuleDoc } from '../../src/compute-engine/rubi/types';
-import { readCorpusDocs } from './compile';
+import fs from 'node:fs';
+import type { RubiRuleDoc } from '../../src/compute-engine/rubi/types.js';
+import { errorFunctionRules, readCorpusDocs } from './compile.js';
 
 const ch1Dir = 'data/rubi/corpus/1 Algebraic functions';
 const ch2Dir = 'data/rubi/corpus/2 Exponentials';
@@ -50,17 +50,13 @@ const ch5Dir = 'data/rubi/corpus/5 Inverse trig functions';
 // inline (no runtime cofunction machinery — all heads are active native CE
 // heads). Walked whole (716 rules, 0 skips). Result heads SinhIntegral/
 // CoshIntegral now numericize (Shi/Chi kernels); PolyLog/Erfi already do;
-// HypergeometricPFQ/Hypergeometric2F1 stay inert (no pFq head). See
+// HypergeometricPFQ can be evaluated on its real series domain. See
 // docs/rubi/RUBI.md §5 Phase R21.
 const ch7Dir = 'data/rubi/corpus/7 Inverse hyperbolic functions';
 const trigSineDir = 'data/rubi/corpus/4 Trig functions/4.1 Sine';
 const trigTangentDir = 'data/rubi/corpus/4 Trig functions/4.3 Tangent';
 const trigSecantDir = 'data/rubi/corpus/4 Trig functions/4.5 Secant';
-// Chapter 8 is a flat directory (each subsection is a single .m/.json file,
-// not a subdirectory), so only the PolyLog telescope file (§8.8, closes the
-// ∫x^m·PolyLog[n, d·F^{gx}] chain that Ch3 §3.5 reduces into) is bundled here
-// — not the rest of Chapter 8. `readCorpusDocs` walks a directory, so a
-// single file is read directly, mirroring its doc format.
+// The bundle includes five error function rules and the PolyLog recurrences.
 const ch8PolyLogFile =
   'data/rubi/corpus/8 Special functions/8.8 Polylogarithm function.json';
 const out = 'src/compute-engine/rubi/rubi-rules-data.json';
@@ -77,10 +73,11 @@ const docs = [
   ...readCorpusDocs(trigSineDir),
   ...readCorpusDocs(trigTangentDir),
   ...readCorpusDocs(trigSecantDir),
+  errorFunctionRules('data/rubi/corpus'),
   JSON.parse(fs.readFileSync(ch8PolyLogFile, 'utf8')) as RubiRuleDoc,
 ].map((d) => ({
   file: d.file,
-  rules: d.rules.map(({ source, ...rest }) => rest),
+  rules: d.rules.map(({ source: _source, ...rest }) => rest),
 }));
 fs.writeFileSync(out, JSON.stringify(docs));
 const rules = docs.reduce((n, d) => n + d.rules.length, 0);

@@ -2,7 +2,7 @@ import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { hypergeometric2F1Complex } from '../../../src/compute-engine/numerics/numeric-complex';
-import { bigHypergeometric2F1, hypergeometric2F1 } from '../../../src/compute-engine/numerics/special-functions';
+import { bigHypergeometric2F1, bigHypergeometricPFQ, hypergeometric2F1 } from '../../../src/compute-engine/numerics/special-functions';
 
 describe('GAUSS HYPERGEOMETRIC ₂F₁: CANCELLATION AND SLOW CONVERGENCE', () => {
   // Reference values from mpmath 1.4 hyp2f1 (mp.dps = 30 or 70).
@@ -263,4 +263,19 @@ describe('complex ₂F₁ connection formula boundaries', () => {
       expect(Date.now() - start).toBeLessThan(1000);
     expect(Number.isNaN(r.re) || Number.isFinite(r.re)).toBe(true);
   });
+});
+
+test('₃F₂ in the inverse sine antiderivative and the alternating dilogarithm series', () => {
+  // Independent references from mpmath.hyper at 50 decimal digits.
+  const ce = new ComputeEngine();
+  const numbers = (xs: number[]) => xs.map((x) => new BigDecimal(x));
+  const value = (a: number[], b: number[], z: number) =>
+    bigHypergeometricPFQ(ce, numbers(a), numbers(b), new BigDecimal(z), 36);
+  expect(value([1, 1.75, 1.75], [2.25, 2.75], 0.25)?.toString())
+    .toBe('1.14705369976837519760410295294058688');
+  expect(value([1, 1, 1], [2, 2], -0.5)?.toString())
+    .toBe('0.896828413847292404886128811831548642');
+  expect(value([1, 1, 1], [2], 0.1)).toBeUndefined();
+  expect(value([1], [0], 0.1)).toBeUndefined();
+  expect(value([1], [2], Infinity)).toBeUndefined();
 });

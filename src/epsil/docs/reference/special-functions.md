@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Special functions
 
-The 25 definitions of the special functions library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 26 definitions of the special functions library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -292,6 +292,25 @@ N(hypergeometric2F1(1, 1, 2, 1/2))
 ```epsil
 hypergeometric2F1(1, 2, 2, x)
 // ➔ 1 / (1 - x)
+```
+
+### hypergeometricPFQ
+
+MathJSON `HypergeometricPFQ` · `(upper: list<complex>, lower: list<complex>, z: complex) -> number`
+
+- `upper` — Numerator parameters. Sample: `[1, 1, 1]`.
+- `lower` — Denominator parameters. Sample: `[2, 2]`.
+- `z` — Series argument. Sample: `1/2`.
+
+Generalized hypergeometric function with two parameter lists.
+
+Numeric evaluation sums the real series for positive lower parameters.
+
+With one more upper than lower parameter, a nonterminating series requires |z| &lt; 1. Slower series can stay symbolic.
+
+```epsil
+N(hypergeometricPFQ([1, 1, 1], [2, 2], 1/2))
+// ➔ 1.16448105293002501181
 ```
 
 ### jacobiTheta

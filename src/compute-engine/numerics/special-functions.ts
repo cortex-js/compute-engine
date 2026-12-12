@@ -8879,6 +8879,69 @@ function bigIsNonPositiveInteger(x: BigNum): boolean {
   return x.isInteger() && !x.isPositive();
 }
 
+/** Real generalized hypergeometric series with positive lower parameters.
+ * Decline outside the disk of convergence, on excessive cancellation, or
+ * if the tail cannot be bounded within the term budget. */
+export function bigHypergeometricPFQ(
+  ce: ComputeEngine,
+  upper: readonly BigNum[],
+  lower: readonly BigNum[],
+  z: BigNum,
+  precision: number
+): BigNum | undefined {
+  if (
+    !z.isFinite() ||
+    upper.some((a) => !a.isFinite()) ||
+    lower.some((b) => !b.isFinite() || !b.isPositive())
+  ) return undefined;
+  const one = BigDecimal.ONE;
+  if (z.isZero() || upper.some((a) => a.isZero())) return one;
+  const denom = [one, ...lower];
+  const terminating = upper.some(bigIsNonPositiveInteger);
+  if (!terminating && (upper.length > denom.length ||
+      (upper.length === denom.length && z.abs().gte(one))))
+    return undefined;
+
+  const p = precision + 16;
+  const tolerance = new BigDecimal(10).pow(-precision - 5, p);
+  let term = one;
+  let sum = one;
+  let magnitude = one;
+  for (let k = 0; k < Math.max(10000, 40 * p); k++) {
+    if ((k & 63) === 0) checkDeadline(ce._deadlineFrame);
+    const n = new BigDecimal(k);
+    let ratio = z;
+    for (let i = 0; i < Math.max(upper.length, denom.length); i++) {
+      if (i < upper.length) ratio = ratio.mul(upper[i].add(n, p)).toPrecision(p);
+      if (i < denom.length) ratio = ratio.div(denom[i].add(n, p), p);
+    }
+    term = term.mul(ratio).toPrecision(p);
+    if (!term.isFinite()) return undefined;
+    sum = sum.add(term, p);
+    magnitude = magnitude.add(term.abs(), p);
+    if (!term.isZero()) {
+      if (terminating || term.abs().gt(tolerance.mul(sum.abs()))) continue;
+      // Each |(a+n)/(b+n)| is bounded for later n by the larger of
+      // its current value and 1. Unpaired reciprocal factors decrease.
+      let bound = z.abs();
+      for (let i = 0; i < denom.length; i++) {
+        const d = denom[i].add(n, p);
+        if (i >= upper.length) bound = bound.div(d, p);
+        else {
+          const a = upper[i].add(n, p).abs();
+          if (a.gt(d)) bound = bound.mul(a).div(d, p);
+        }
+      }
+      if (bound.gte(one) ||
+          term.abs().gt(tolerance.mul(sum.abs()).mul(one.sub(bound, p))))
+        continue;
+    }
+    if (magnitude.gt(sum.abs().mul(new BigDecimal(1e7)))) return undefined;
+    return sum.toPrecision(precision);
+  }
+  return undefined;
+}
+
 /**
  * The first index from which a small term of the Gauss series
  * Σ (a)ₙ(b)ₙ/((c)ₙ n!)·zⁿ (|z| < 1) can end the sum. Before it the terms can

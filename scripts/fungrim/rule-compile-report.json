@@ -1,53 +1,53 @@
 {
   "generator": "scripts/fungrim/compile-rules.ts",
   "sliceEntries": 1648,
-  "emitted": 1426,
+  "emitted": 1477,
   "ledger": {
     "box-error": 10,
     "compat-signature": 3,
     "curated-exclude": 4,
     "duplicate-undirected": 15,
-    "guard-uncompilable": 69,
+    "guard-uncompilable": 14,
     "lhs-not-value-form": 85,
-    "no-fire": 20,
+    "no-fire": 24,
     "not-equation": 8,
     "unorientable": 7,
     "wildcard-loss": 1
   },
   "byPurpose": {
-    "expand": 76,
-    "simplify": 1342,
+    "expand": 79,
+    "simplify": 1390,
     "transform": 8
   },
   "byClass": {
-    "identity": 1084,
+    "identity": 1135,
     "specific-value": 342
   },
   "byTarget": {
-    "simplify": 1426
+    "simplify": 1477
   },
   "sampleKinds": {
-    "numeric": 111,
-    "symbolic": 1315
+    "numeric": 94,
+    "symbolic": 1383
   },
   "headBuckets": {
-    "Multiply": 299,
-    "Add": 239,
-    "Divide": 99,
-    "Apply": 63,
+    "Multiply": 309,
+    "Add": 254,
+    "Divide": 101,
+    "Apply": 67,
     "JacobiTheta": 52,
-    "Which": 45,
+    "Which": 48,
     "CarlsonRJ": 35,
     "CarlsonRF": 24,
     "GCD": 24,
     "Negate": 22,
+    "AGM": 20,
+    "Arctan": 20,
     "HurwitzZeta": 20,
     "CarlsonRD": 19,
     "Sin": 19,
-    "Arctan": 18,
-    "AGM": 16,
-    "IncompleteEllipticE": 16,
-    "IncompleteEllipticF": 16,
+    "IncompleteEllipticE": 17,
+    "IncompleteEllipticF": 17,
     "Power": 16,
     "Digamma": 14,
     "LCM": 14,
@@ -59,11 +59,12 @@
     "DedekindEta": 12,
     "Sqrt": 12,
     "ChebyshevT": 11,
+    "LambertW": 11,
     "ModularLambda": 11,
-    "LambertW": 10,
     "Map": 10,
     "Conjugate": 9,
     "Argument": 8,
+    "CarlsonHypergeometricR": 8,
     "ChebyshevU": 8,
     "EllipticPi": 8,
     "Imaginary": 8,
@@ -83,13 +84,13 @@
     "Binomial": 5,
     "Ln": 5,
     "MultiZetaValue": 5,
+    "Real": 5,
     "FallingFactorial": 4,
     "Filter": 4,
     "Min": 4,
-    "Real": 4,
     "StieltjesGamma": 4,
     "Arctan2": 3,
-    "CarlsonHypergeometricR": 3,
+    "Max": 3,
     "RisingFactorial": 3,
     "Totient": 3,
     "WeierstrassP": 3,
@@ -100,7 +101,6 @@
     "Factorial": 2,
     "IncompleteBeta": 2,
     "KeiperLiLambda": 2,
-    "Max": 2,
     "SequenceLimitInferior": 2,
     "SequenceLimitSuperior": 2,
     "Sign": 2,
@@ -125,11 +125,12 @@
     "PolyLog": 1,
     "Spectrum": 1,
     "Tan": 1,
+    "UniqueSolution": 1,
     "UniqueZero": 1,
     "WeierstrassSigma": 1,
     "WeierstrassZeta": 1
   },
-  "declaredShells": 85,
+  "declaredShells": 84,
   "injected": [
     "zeta-trivial-zeros"
   ],
@@ -173,16 +174,6 @@
       "detail": "symbol"
     },
     {
-      "id": "06f229",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "073e1a",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "07731b",
       "reason": "unorientable",
       "detail": "canonical match collapses to 0"
@@ -203,11 +194,6 @@
       "detail": "unsupported domain \"DirichletGroup\""
     },
     {
-      "id": "08bd37",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "0bd544",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -218,19 +204,9 @@
       "detail": "symbol"
     },
     {
-      "id": "0cc301",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "0cf60d",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "0ed026",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
+      "reason": "no-fire",
+      "detail": "no seed satisfying the guards"
     },
     {
       "id": "10cdf4",
@@ -238,29 +214,14 @@
       "detail": "no-fire: no seed satisfying the guards"
     },
     {
-      "id": "12ce84",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "1448e3",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
     },
     {
-      "id": "14f8c2",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Not\""
-    },
-    {
       "id": "1c3957",
       "reason": "guard-uncompilable",
       "detail": "unsupported domain \"DirichletGroup\""
-    },
-    {
-      "id": "1d3fd7",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "1d65c2",
@@ -269,13 +230,8 @@
     },
     {
       "id": "1d730a",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Not\""
-    },
-    {
-      "id": "1fc63b",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
+      "reason": "no-fire",
+      "detail": "no seed satisfying the guards"
     },
     {
       "id": "2371b9",
@@ -354,8 +310,8 @@
     },
     {
       "id": "30b67b",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
+      "reason": "no-fire",
+      "detail": "no seed satisfying the guards"
     },
     {
       "id": "310f36",
@@ -412,11 +368,6 @@
       "detail": "unsupported domain \"DirichletGroup\""
     },
     {
-      "id": "47cf5d",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "47d430",
       "reason": "box-error",
       "detail": "invalid rhs: Map((\"ell\") => DirichletCharacter(q, \"ell\", Error(\"missing\")), Filter(Range(1, max(q, 2) - 1), (\"ell\") => gcd(\"ell\", q) == 1))"
@@ -467,11 +418,6 @@
       "detail": "Apply"
     },
     {
-      "id": "57af50",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "590136",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -485,11 +431,6 @@
       "id": "5aad5c",
       "reason": "duplicate-undirected",
       "detail": "same equality as 499cfc"
-    },
-    {
-      "id": "5ec9c0",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "61d8f3",
@@ -512,11 +453,6 @@
       "detail": "same equality as 61f98d"
     },
     {
-      "id": "649dc0",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "67bb53",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -525,21 +461,6 @@
       "id": "67c262",
       "reason": "no-fire",
       "detail": "rule did not fire"
-    },
-    {
-      "id": "6880d0",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "69e5fb",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "6b8963",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "6bcfa6",
@@ -557,19 +478,9 @@
       "detail": "symbol"
     },
     {
-      "id": "6d936e",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "6ed553",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
-    },
-    {
-      "id": "7189d6",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "722241",
@@ -577,29 +488,9 @@
       "detail": "symbol"
     },
     {
-      "id": "72b6ca",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "72cef9",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
-    },
-    {
-      "id": "73b76c",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "75e141",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "7609c8",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "769f6e",
@@ -612,24 +503,9 @@
       "detail": "symbol"
     },
     {
-      "id": "781eae",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "785668",
       "reason": "duplicate-undirected",
       "detail": "same equality as 563d18"
-    },
-    {
-      "id": "791c44",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "7b5755",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "7c86d5",
@@ -645,11 +521,6 @@
       "id": "7d559c",
       "reason": "duplicate-undirected",
       "detail": "same equality as 5d41b1"
-    },
-    {
-      "id": "8027e8",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "818008",
@@ -682,19 +553,9 @@
       "detail": "symbol"
     },
     {
-      "id": "86bc7d",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "86fcf1",
       "reason": "not-equation",
       "detail": "Equal"
-    },
-    {
-      "id": "88168b",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "8be138",
@@ -702,24 +563,9 @@
       "detail": "rule did not fire"
     },
     {
-      "id": "8d304b",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "8d486c",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "8ee7c9",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
-    },
-    {
-      "id": "8f71cb",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "8fab22",
@@ -747,19 +593,9 @@
       "detail": "symbol"
     },
     {
-      "id": "927e6e",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "95c04c",
       "reason": "not-equation",
       "detail": "EqualNearestDecimal"
-    },
-    {
-      "id": "95e270",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "9758ac",
@@ -797,11 +633,6 @@
       "detail": "canonical match collapses to \"ExponentialE\""
     },
     {
-      "id": "9d66de",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "9e9922",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -813,8 +644,8 @@
     },
     {
       "id": "a020e9",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Not\""
+      "reason": "no-fire",
+      "detail": "no seed satisfying the guards"
     },
     {
       "id": "a07d28",
@@ -825,11 +656,6 @@
       "id": "a249f6",
       "reason": "unorientable",
       "detail": "canonical match collapses to \"_z\""
-    },
-    {
-      "id": "a2af66",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "a4ac32",
@@ -872,19 +698,9 @@
       "detail": "no seed satisfying the guards"
     },
     {
-      "id": "afabeb",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "b1357b",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
-    },
-    {
-      "id": "b2cd79",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "b788a1",
@@ -912,19 +728,9 @@
       "detail": "same equality as b3fc6d"
     },
     {
-      "id": "bb5d67",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "bba4ec",
       "reason": "duplicate-undirected",
       "detail": "same equality as 90b26f"
-    },
-    {
-      "id": "bcdfc6",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "bd3faa",
@@ -935,16 +741,6 @@
       "id": "bdf58d",
       "reason": "guard-uncompilable",
       "detail": "unsupported domain \"DirichletGroup\""
-    },
-    {
-      "id": "bed7ee",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "c0dea0",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "c19cd6",
@@ -965,11 +761,6 @@
       "id": "c77f9a",
       "reason": "not-equation",
       "detail": "ComplexIndefiniteIntegralEqual"
-    },
-    {
-      "id": "c7f885",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "c87ff4",
@@ -1007,11 +798,6 @@
       "detail": "symbol"
     },
     {
-      "id": "d25d10",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "d280c5",
       "reason": "curated-exclude",
       "detail": "Phase 3 triage: nondeterministic self-test (random-probe isEqual over Coulomb shell expressions) — see 01af55."
@@ -1030,11 +816,6 @@
       "id": "d4e418",
       "reason": "duplicate-undirected",
       "detail": "same equality as a19141"
-    },
-    {
-      "id": "d60119",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "d6703a",
@@ -1087,11 +868,6 @@
       "detail": "Apply"
     },
     {
-      "id": "df52fc",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Not\""
-    },
-    {
       "id": "e0425a",
       "reason": "unorientable",
       "detail": "canonical match collapses to 1"
@@ -1102,11 +878,6 @@
       "detail": "same equality as adbc1a"
     },
     {
-      "id": "e1a3fb",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "e20db0",
       "reason": "compat-signature",
       "detail": "no-fire: no seed satisfying the guards"
@@ -1115,11 +886,6 @@
       "id": "e2bfdb",
       "reason": "not-equation",
       "detail": "EqualNearestDecimal"
-    },
-    {
-      "id": "e3d274",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "e4f73a",
@@ -1137,11 +903,6 @@
       "detail": "symbol"
     },
     {
-      "id": "e93f43",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
       "id": "e9a269",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
@@ -1150,16 +911,6 @@
       "id": "eca10b",
       "reason": "no-fire",
       "detail": "no seed satisfying the guards"
-    },
-    {
-      "id": "ed4f6f",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
-    },
-    {
-      "id": "f0414a",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "f1691f",
@@ -1195,11 +946,6 @@
       "id": "f5e0b0",
       "reason": "not-equation",
       "detail": "EqualNearestDecimal"
-    },
-    {
-      "id": "f6b4a2",
-      "reason": "guard-uncompilable",
-      "detail": "unsupported conjunct \"Or\""
     },
     {
       "id": "f78fa0",

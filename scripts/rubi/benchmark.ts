@@ -7,6 +7,7 @@
 //   npx tsx scripts/rubi/benchmark.ts \
 //       [--suite <path>]                 # default: $RUBI_TESTS or ~/dev/rubi/MathematicaSyntaxTestSuite-master
 //       [--chapter "1 Algebraic functions/1.1 Binomial products"]
+//       [--shipped | --rubi <section-dir>]
 //       [--limit <n>] [--sample <n>] [--seed <n>] [--report <path>]
 //
 // Per-problem outcomes:
@@ -18,23 +19,23 @@
 //   not-evaluable   — D(F) − f could not be numerically evaluated
 //   error           — box/evaluate threw
 //
-// CAUTION: CE evaluation is currently non-interruptible (ROADMAP item 2);
-// a hanging problem hangs the harness. The report is written incrementally
+// The report is written incrementally
 // (--report + .partial) so a hang is attributable to the last started
 // problem. RUBI_SKIP env: comma-separated `<file>#<index>` to skip.
 
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-import { ComputeEngine } from '../../src/compute-engine';
-import type { BoxedExpression } from '../../src/compute-engine/global-types';
-import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import type { BoxedExpression } from '../../src/compute-engine/global-types.js';
+import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards.js';
 
-import { loadTests, Problem } from './load-tests';
-import type { Json } from './wl-parser';
-import { readCorpusDocs, compileRuleDocs } from './compile';
-import { RubiDriver } from '../../src/compute-engine/rubi/driver';
+import { loadTests, Problem } from './load-tests.js';
+import type { Json } from './wl-parser.js';
+import { readCorpusDocs, compileRuleDocs, errorFunctionRules } from './compile.js';
+import { RubiDriver } from '../../src/compute-engine/rubi/driver.js';
+import { loadIntegrationRules } from '../../src/integration-rules.js';
 
 // pass tolerance for central-difference verification (h=1e-4: truncation
 // ~1e-8 relative, roundoff ~1e-12)
@@ -91,6 +92,10 @@ type ProblemResult = {
   index: number;
   source: string;
   outcome: Outcome;
+  decline?: string;
+  residual?: string;
+  family?: string;
+  stoppedBy?: 'steps' | 'timeout';
   result?: string;
   detail?: string;
   ms: number;
@@ -99,6 +104,31 @@ type ProblemResult = {
   steps?: number;
   intMs?: number;
 };
+
+function histogram(values: (string | undefined)[]): Record<string, number> {
+  const counts: Record<string, number> = Object.create(null);
+  for (const key of values)
+    if (key !== undefined) counts[key] = (counts[key] ?? 0) + 1;
+  return counts;
+}
+
+function hasInertReference(x: Json): boolean {
+  return Array.isArray(x) &&
+    (x[0] === 'Unintegrable' || x[0] === 'CannotIntegrate' ||
+      x.some(hasInertReference));
+}
+
+// Ignore coefficients and variable names when grouping failed subproblems.
+function family(expr: BoxedExpression): string {
+  const heads = new Set<string>();
+  function visit(x: BoxedExpression): void {
+    if (!x.ops) return;
+    heads.add(x.operator);
+    for (const arg of x.ops) visit(arg);
+  }
+  visit(expr);
+  return [...heads].sort().join('+') || expr.operator;
+}
 
 // Deterministic PRNG (mulberry32), same role as scripts/fungrim/sample.ts.
 function mulberry32(seed: number): () => number {
@@ -207,7 +237,7 @@ function dF(
 function runProblem(
   p: Problem,
   seed: number,
-  rubi?: { ce: ComputeEngine; driver: RubiDriver }
+  rubi?: { ce: ComputeEngine; driver?: RubiDriver }
 ): ProblemResult {
   const start = Date.now();
   let steps: number | undefined;
@@ -226,15 +256,17 @@ function runProblem(
   });
 
   // Fresh engine per problem (avoids cross-problem state) — except in
-  // --rubi mode, where compiled patterns are tied to a shared engine.
+  // when compiled rules are tied to a shared engine.
   const ce = rubi?.ce ?? new ComputeEngine();
 
   try {
     const f = ce.expr(p.integrand as any);
     let result: BoxedExpression;
-    if (rubi) {
+    if (rubi?.driver) {
       const tInt = Date.now();
       rubi.driver.stats.steps = undefined;
+      rubi.driver.stats.residual = undefined;
+      rubi.driver.stats.stoppedBy = undefined;
       result =
         rubi.driver.int(f, p.variable) ??
         ce.function('Integrate', [f, ce.symbol(p.variable)]);
@@ -243,8 +275,19 @@ function runProblem(
     } else
       result = ce.expr(['Integrate', p.integrand as any, p.variable]).evaluate();
 
-    if (containsOperator(result, 'Integrate'))
-      return done('unsolved', { result: result.toString() });
+    if (containsOperator(result, 'Integrate')) {
+      const stats = rubi?.driver?.stats;
+      const residual = stats?.residual;
+      return done('unsolved', {
+        result: result.toString(),
+        decline: hasInertReference(p.antiderivative)
+          ? 'inert-reference'
+          : stats?.stoppedBy ?? (residual ? 'subproblem' : 'unresolved'),
+        residual: residual?.toString(),
+        family: family(residual ?? f),
+        stoppedBy: stats?.stoppedBy,
+      });
+    }
 
     // verification on huge results can grind for minutes — call it
     // inconclusive rather than stalling the harness (numeric
@@ -481,10 +524,14 @@ function main(): void {
   let seed = 42;
   let reportPath = 'scripts/rubi/baseline-report.json';
   let rubiRules: string | null = null;
+  let shipped = false;
   let only = '';
   let keysFile = '';
   for (let i = 2; i < argv.length; i++) {
     switch (argv[i]) {
+      case '--shipped':
+        shipped = true;
+        break;
       case '--rubi':
         rubiRules = argv[++i];
         break;
@@ -520,6 +567,8 @@ function main(): void {
     }
   }
 
+  if (shipped && rubiRules !== null)
+    throw Error('Choose either --shipped or --rubi <section-dir>');
   const { problems, errors } = loadTests(suite, chapter);
   console.log(
     `loaded ${problems.length} problems from "${chapter}" (${errors.length} parse errors)`
@@ -565,8 +614,15 @@ function main(): void {
 
   // --rubi <corpus-section-dir>: use the compiled Rubi rule driver on a
   // shared engine instead of the built-in integrator.
-  let rubi: { ce: ComputeEngine; driver: RubiDriver } | undefined;
-  if (rubiRules !== null) {
+  let rubi: { ce: ComputeEngine; driver?: RubiDriver } | undefined;
+  if (shipped) {
+    // The public evaluator also tries native integration when Rubi
+    // returns an incomplete primitive. A direct driver call omits that step.
+    const ce = new ComputeEngine();
+    const report = loadIntegrationRules(ce);
+    console.log(`shipped: ${report.ruleCount} rules (${report.skipped} skips)`);
+    rubi = { ce };
+  } else if (rubiRules !== null) {
     const ce = new ComputeEngine();
     const t0 = Date.now();
     // The trig/exponential/hyperbolic chapters are NOT self-contained: their
@@ -582,9 +638,8 @@ function main(): void {
     // (logarithms) is in the foundation because Chapter-2 §2.2 reduces
     // ∫(c+dx)^m·F^{gx}/(a+b·F^{gx}) into a Chapter-3 log/PolyLog integral, and
     // §8.8 (polylogarithm) terminates that telescope (∫x^m·PolyLog[n,·] →
-    // PolyLog[n+1]). Only the 8.8 FILE is in the shipped bundle — preloading the
-    // rest of Chapter 8 here would diverge from production (and 8.7 Zeta has
-    // known compile skips). The Chapter-4 §4.1 Sine / §4.3 Tangent / §4.5 Secant
+    // PolyLog[n+1]). Only the five selected §8.1 rules and §8.8 ship from
+    // Chapter 8. The Chapter-4 §4.1 Sine / §4.3 Tangent / §4.5 Secant
     // sections are bundled (RUBI.md §5 Phases R4/R10/R12): the inverse-trig
     // `Subst` reductions (5.1.2#1 etc.) bottom out in `∫(a+b·x)^n·Cot[x]`-type
     // poly×trig sub-integrals that §4.3 Tangent closes to Log/PolyLog, so
@@ -629,6 +684,11 @@ function main(): void {
           ? readCorpusDocs(d)
           : [JSON.parse(fs.readFileSync(d, 'utf8'))]
       ),
+      ...(foundationDirs.length > 0 &&
+        path.basename(rubiRules) !== '8 Special functions' &&
+        fs.existsSync(path.join(corpusRoot, '8 Special functions/8.1 Error functions.json'))
+        ? [errorFunctionRules(corpusRoot)]
+        : []),
       ...readCorpusDocs(rubiRules),
     ];
     const { rules, skipped } = compileRuleDocs(ce, docs);
@@ -647,9 +707,8 @@ function main(): void {
       );
     rubi = {
       ce,
-      // The shipped limits: the step budget decides, the 30 s limit is the
-      // wall-clock guard of `loadIntegrationRules`.
-      driver: new RubiDriver(ce, rules, { timeLimitMs: 30_000 }),
+      // Keep the historical 30 s guard for comparisons with older runs.
+      driver: new RubiDriver(ce, rules, { timeLimitMs: 30_000, collectResidual: true }),
     };
   }
 
@@ -682,10 +741,13 @@ function main(): void {
 
   const summary = {
     suite,
+    rules: shipped ? 'shipped' : rubiRules ?? 'native',
     chapter,
     seed,
     total: slice.length,
     counts,
+    declines: histogram(results.map((r) => r.decline)),
+    families: histogram(results.map((r) => r.family)),
     solvedCorrectRate:
       slice.length > 0
         ? (counts['solved-correct'] / slice.length).toFixed(4)

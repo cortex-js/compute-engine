@@ -2227,6 +2227,51 @@ first four). Without them, the ~100 affected Chapter-1 rules can still be
   argument-unification layer above is its own project, the head-swap bridge
   already landed; Chapter 8 last (needs many special-function heads/kernels).
 
+### Coverage check, 2026-12-11
+
+Node 26.13.0, source at `e28a3dc0f` and the updated rules, default
+precision, one run each. Each chapter starts a new process with one
+engine for all its rows. These are counts of successful numeric derivative
+checks. They do not estimate performance or prove global branch agreement.
+The loader samples parsed problems only.
+
+| Sample (seed 5) | Before | After |
+| --- | ---: | ---: |
+| 12 per group, 9 groups | 82/108 | 83/108 |
+| Selected logarithmic integrals | 1/10 | 6/10 |
+| Selected inverse sine integrals | 0/10 | 9/10 |
+| Selected hyperbolic integrals | 1/5 | 5/5 |
+
+For the first row run this for chapters 1, 2, 3, 5, 6 and 7 and sections
+4.1, 4.3 and 4.5. Use the chapter directory for the rules even when
+selecting a section for the tests.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --rubi "data/rubi/corpus/3 Logarithms" --chapter "3 Logarithms" --sample 12 --seed 5 --report /tmp/logs.json
+```
+
+The changed row was 3.1.5 #209. Of the 23 remaining unsolved rows, seven
+have an inert term in the reference, twelve record a failed subproblem and
+four have no recorded subproblem. The same two other rows remained
+unverified in both runs. The elliptic result for 4.1.7 #561 could not be
+evaluated and 5.4.1 #50 disagreed at negative x (see R20).
+
+For the other three rows replace `--sample 12` with `--keys <path>`, one
+suite-relative `file.m#index` per line. The selections overlap the first row.
+
+- 3.1.5 #207, #209, #219 and 3.5 #13, #167, #177, #190, #191, #243, #305.
+- 5.1.4a #141, #142, #149–155 and #280. Nine existing primitives became
+  verifiable through the real generalized hypergeometric series.
+- 6.1.1 #230, #243, #245, #408 and #455. The exponential substitution now
+  reaches the existing partial fractions for simple complex and repeated
+  real roots.
+
+The historical `--rubi` comparison calls the driver directly with the
+selected chapter last. For the public evaluator, use `--shipped` instead.
+It loads the bundled order and tries native integration after incomplete
+rule chains. With the public evaluator 3.1.5 #219 and 3.5 #190 close too.
+The mixed product in 3.5 #191 remains unevaluated.
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see

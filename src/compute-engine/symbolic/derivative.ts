@@ -4675,6 +4675,25 @@ function differentiateNode(
   if (expr.operator === 'Abs' && expr.nops === 1 && hasNonRealPart(expr.op1))
     return dependsOnVariable(expr.op1, v) ? undefined : ce.Zero;
 
+  // The parameter lists are constant in this derivative. Differentiating
+  // each series term shifts every parameter by one.
+  if (expr.operator === 'HypergeometricPFQ' && expr.nops === 3) {
+    const [a, b, z] = expr.ops;
+    if (!isFunction(a, 'List') || !isFunction(b, 'List') ||
+        dependsOnVariable(a, v) || dependsOnVariable(b, v))
+      return undefined;
+    const dz = differentiate(z, v, depth + 1, trace);
+    if (!dz) return undefined;
+    const product = (params: readonly Expression[]) =>
+      params.length === 0 ? ce.One : ce.function('Multiply', params);
+    const shifted = (params: readonly Expression[]) =>
+      ce.function('List', params.map((x) => x.add(ce.One)));
+    const result = ce.function('HypergeometricPFQ', [shifted(a.ops), shifted(b.ops), z])
+      .mul(product(a.ops)).div(product(b.ops)).mul(dz);
+    recordD(trace, expr, v, 'derivative.known-derivative', () => result);
+    return simplifyDerivative(result);
+  }
+
   // The special functions of `SPECIAL_FUNCTION_PARTIALS`: the chain rule over
   // the operands, each partial a closed form or, where none exists, the inert
   // `Apply(Derivative(f, eᵢ), …)` of that slot.

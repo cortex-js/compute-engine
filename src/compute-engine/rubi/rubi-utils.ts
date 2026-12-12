@@ -13,6 +13,7 @@
 import type { Expr as Expression, Json } from './types.js';
 import type { IComputeEngine as ComputeEngine } from '../types-engine.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
@@ -4682,6 +4683,49 @@ function xPowerExponent(t: Expression, x: string): Expression | null {
   return null;
 }
 
+/** Match the two terms in d(F · Li_s(c x^q)). The lower-order term
+ * must have coefficient q F/x. Its integral can be unsolvable on its own,
+ * so test this identity before the driver splits a sum. */
+export function polyLogProduct(
+  terms: readonly Expression[],
+  x: string,
+  integrate: Hooks['int']
+): Expression | null {
+  if (terms.length !== 2 || !terms.every((t) => t.has('PolyLog'))) return null;
+  const ce = terms[0].engine;
+  const split = (t: Expression) => {
+    const factors = t.operator === 'Multiply' ? t.ops! : [t];
+    const li = factors.find((f) =>
+      isLibraryOperator(f, 'PolyLog', { calculus: true })
+    );
+    if (li?.ops?.length !== 2 || li.ops[0].has(x) || !li.isPure) return null;
+    const rest = factors.filter((f) => f !== li);
+    if (rest.some((f) => f.has('PolyLog') || !f.isPure)) return null;
+    return {
+      li: recanonicalize(ce, li),
+      coefficient: recanonicalize(ce, ce._fn('Multiply', rest)),
+    };
+  };
+  const a = split(terms[0]);
+  const b = split(terms[1]);
+  if (!a || !b || !a.li.op2!.isSame(b.li.op2!)) return null;
+  const q = xPowerExponent(a.li.op2!, x);
+  if (!q) return null;
+  for (const [upper, lower] of [[a, b], [b, a]]) {
+    // A symbolic order avoids rounding s−1 to s for large machine numbers.
+    if (!upper.li.op1!.symbol || !upper.li.op1!.sub(ce.One).isSame(lower.li.op1!))
+      continue;
+    const F = integrate(upper.coefficient);
+    if (!F || F.has('Integrate')) return null;
+    const required = recanonicalize(
+      ce,
+      toTimesPower(ce, F.mul(q).div(ce.symbol(x)))
+    );
+    if (required.isSame(lower.coefficient)) return F.mul(upper.li);
+  }
+  return null;
+}
+
 /** For a trig argument `arg`: the exponent k if `arg = c + d·xᵏ` (x-free c, one
  *  x-monomial term), else null. */
 function trigArgMonomialExponent(
@@ -5291,10 +5335,29 @@ const VALUE_FNS: Record<string, ValueFn> = {
   Numer: (args, ctx) => build(args[0], ctx).numerator,
   Denom: (args, ctx) => build(args[0], ctx).denominator,
 
+  // The native differentiator knows Tan, while the rule matcher uses tan.
   D: (args, ctx) =>
     ctx.ce
-      .function('D', [build(args[0], ctx), ctx.ce.symbol(ctx.x)])
+      .function('D', [
+        activateTrig(ctx.ce, build(args[0], ctx)),
+        ctx.ce.symbol(ctx.x),
+      ])
       .evaluate(),
+
+  // End the order-lowering recurrence with a rational integrand.
+  PolyLog: (args, ctx) => {
+    if (args.length !== 2) return fail('PolyLog arity');
+    const order = build(args[0], ctx);
+    const z = build(args[1], ctx);
+    const li = ctx.ce.function('PolyLog', [order, z]);
+    if (
+      isNumber(order) &&
+      order.isSame(0) &&
+      isLibraryOperator(li, 'PolyLog', { calculus: true })
+    )
+      return z.div(ctx.ce.One.sub(z));
+    return li;
+  },
 
   IntegerPart: (args, ctx) => {
     const r = realNum(build(args[0], ctx));
@@ -5746,7 +5809,7 @@ export function expandRationalOverComplexLinears(
 // Sin; CE deliberately INERTS linear-arg trig (`deactivateTrig`, load-bearing
 // for the whole chapter), so those rules can't fire — hence this driver-level
 // fallback. Declines fast (and fail-closed with the driver's numeric D-check) on
-// anything but the single-angle additive-denominator shape.
+// anything but the single-angle rational shape.
 // ---------------------------------------------------------------------------
 
 /** For an inert trig head, the pair [N(y), D(y)] with `head(w) = N(y)/D(y)` at
@@ -5952,7 +6015,7 @@ function freshYSymbol(
  *  variable name, and the factored y-rational tally `{C, roots}` of R (so that
  *  R(trig(w)) = C·∏(y−root)^exp at y = E^{i·w}). Returns null unless the
  *  integrand is a product of a nontrivial polynomial in x and single-angle trig
- *  factors WITH an additive `(a+b·trig)`-type denominator — the shape that
+ *  factors with an additive denominator or a ratio with simple poles. This
  *  distinguishes this fallback from the pure reciprocal-square (R16) and
  *  rational×sin/cos (R15) families. */
 function analyzeSingleAngleTrigRational(
@@ -5981,6 +6044,7 @@ function analyzeSingleAngleTrigRational(
   };
   const pFactors: Expression[] = [];
   let hasAddDenom = false;
+  let trigFactors = 0;
   for (const f of inert.ops) {
     if (!containsInertTrig(f)) {
       if (f.has(x)) pFactors.push(f);
@@ -5997,6 +6061,7 @@ function analyzeSingleAngleTrigRational(
       base = f.ops[0];
       p = pv;
     }
+    trigFactors++;
     const nd = trigAtomNumDen(ce, base, w, y, x);
     if (nd === null) return null;
     if (base.operator === 'Add' && p < 0) hasAddDenom = true;
@@ -6007,25 +6072,39 @@ function analyzeSingleAngleTrigRational(
     for (const r of fn.roots) addRoot(r, p);
     for (const r of fd.roots) addRoot(r, -p);
   }
-  if (!hasAddDenom) return null; // require an (a+b·trig)-type denominator
+  if (!hasAddDenom) {
+    // Logarithmic derivatives such as cos(w)/sin(w) and sec²(w)/tan(w)
+    // have simple poles after common factors cancel. Leave a lone csc or
+    // sec to its dedicated rules and bound the polynomial expansion.
+    if (trigFactors < 2 || [...roots.values()].some(({ exp }) => exp > 2))
+      return null;
+    const poles = [...roots.values()].filter(({ exp }) => exp < 0);
+    if (poles.length === 0 || poles.some(({ exp }) => exp < -1)) return null;
+  }
   const P =
     pFactors.length === 0
       ? ce.One
       : pFactors.length === 1
         ? pFactors[0]
         : ce.function('Multiply', pFactors);
-  if (polyDegreeX(P, x) < 1) return null; // require a nontrivial polynomial
+  const degree = polyDegreeX(P, x);
+  if (degree < 1 || (!hasAddDenom && degree > 3)) return null;
   if (polyCoeffsX(P, x) === null) return null;
   return { w, P, C, roots, yName };
 }
 
-/** Cheap O(nodes) syntactic pre-filter for the R17 single-angle trig→exp
- *  fallback: does an additive-trig DENOMINATOR literally occur — a
- *  `Power(Add, negative)` whose `Add` base contains a trig head (active or
- *  inert)? This is the `(a+b·sin)^{−n}` shape that distinguishes the fallback
- *  from the pure reciprocal-square (R16, `csc²`) and rational×sin/cos (R15)
- *  families, so it stays a near-zero-cost no-op off its shape. */
+/** Check for an additive denominator or a potential logarithmic
+ * derivative before factoring the single-angle rational function. */
 export function hasSingleAngleTrigRationalCandidate(e: Expression): boolean {
+  if (e.operator === 'tan' || e.operator === 'cot') return true;
+  if (
+    e.operator === 'Power' &&
+    e.op2 &&
+    isNumber(e.op2) &&
+    e.op2.isSame(-1) &&
+    (e.op1?.operator === 'sin' || e.op1?.operator === 'cos')
+  )
+    return true;
   if (e.operator === 'Power' && e.ops && e.ops.length === 2) {
     const [base, exp] = e.ops;
     if (
@@ -6053,7 +6132,7 @@ export function hasSingleAngleTrigRationalCandidate(e: Expression): boolean {
 
 /** True iff `integrand` is `∫P(x)·R(trig(w))` in the single-angle trig-rational
  *  shape the R17 fallback handles (nontrivial polynomial P in x, all trig heads
- *  sharing one LINEAR argument w, and an additive `(a+b·trig)`-type denominator).
+ *  sharing one linear argument w, with an additive denominator or simple poles).
  *  Declines pure reciprocal-square (`poly·csc²`, R16 territory), nonlinear trig
  *  arguments, and mixed-angle trig. The gate for the fallback and its tests. */
 export function singleAngleTrigRationalQ(
@@ -6069,7 +6148,7 @@ export function singleAngleTrigRationalQ(
  *  bundled rules close. Rewrites R to the y-rational tally, builds Q(y), partial-
  *  fractions it over its linear y-factors (reusing `expandRationalOverLinears`),
  *  and substitutes y = E^{i·w}. Returns null when the integrand is not in the
- *  single-angle additive-denominator shape. */
+ *  single-angle rational shape. */
 export function singleAngleExponentialPieces(
   ce: ComputeEngine,
   integrand: Expression,
@@ -6134,7 +6213,7 @@ export function singleAngleExponentialPieces(
 // stay ACTIVE (`Sinh`, `Cosh`, …), so we walk the integrand as-is via
 // `toTimesPower` and match the active capitalized heads (`HYPERBOLIC_HEADS`).
 // Declines fast (and fail-closed with the driver's branch-safe numeric D-check)
-// on anything but the single-angle additive-denominator shape.
+// on anything but the single-angle rational shape.
 // ---------------------------------------------------------------------------
 
 /** For an active hyperbolic head, the pair [N(y), D(y)] with `head(w) = N(y)/D(y)`
@@ -6283,7 +6362,7 @@ function hyperbolicAtomNumDen(
  *  name, and the factored y-rational tally `{C, roots}` of R (so that
  *  R(hyp(w)) = C·∏(y−root)^exp at y = E^{w}). Returns null unless the integrand is
  *  a product of a NONTRIVIAL polynomial in x and single-angle hyperbolic factors
- *  WITH an additive `(a+b·hyp)`-type denominator — the shape that distinguishes
+ *  with an additive denominator or reciprocal head. This distinguishes
  *  this R8 fallback from the pure rational-in-hyperbolic P=1 family (R30). */
 function analyzeSingleAngleHyperbolicRational(
   ce: ComputeEngine,
@@ -6309,6 +6388,7 @@ function analyzeSingleAngleHyperbolicRational(
     const cur = roots.get(k);
     roots.set(k, { root: r, exp: (cur?.exp ?? 0) + e });
   };
+  let hasAddDenom = false;
   const pFactors: Expression[] = [];
   for (const f of u.ops) {
     if (!containsHyperbolic(f)) {
@@ -6326,6 +6406,8 @@ function analyzeSingleAngleHyperbolicRational(
       base = f.ops[0];
       p = pv;
     }
+    if (base.operator === 'Add' && (p < 0 || containsReciprocalHyperbolic(base)))
+      hasAddDenom = true;
     const nd = hyperbolicAtomNumDen(ce, base, w, y, x);
     if (nd === null) return null;
     const fn = factorLinearsY(ce, nd.num, yName);
@@ -6335,25 +6417,24 @@ function analyzeSingleAngleHyperbolicRational(
     for (const r of fn.roots) addRoot(r, p);
     for (const r of fd.roots) addRoot(r, -p);
   }
-  // Require a genuine `(a+b·hyp)`-type denominator: a y-factor with a NONZERO
-  // root left in the denominator (net exp < 0). This is the hyperbolic analog of
-  // R17's `Add && p<0` gate, but broadened because the RECIPROCAL heads
-  // (Tanh/Coth/Sech/Csch) carry an intrinsic `y²±1` denominator (roots ±1) even
-  // at POSITIVE power — so `(a+b·Coth)³` (6.4.1 #47) is a genuine PolyLog shape
-  // although it has no syntactic `Add^{negative}`. A monomial `2y` denominator
-  // (root 0, from a bare Sinh/Cosh) does NOT count — those close by ordinary
-  // reduction and must not be preempted here.
-  const hasAddDenom = [...roots.values()].some(
-    ({ root, exp }) => exp < 0 && !zeroQ(root)
-  );
-  if (!hasAddDenom) return null;
+  // Csch² gives repeated roots ±1 and Tanh gives complex roots ±i.
+  // Keep a reciprocal even if its poles cancel, as in Sinh/Tanh.
+  // Bound the extra cases before partial fractions differentiate a high power.
+  if (hasAddDenom) {
+    if (![...roots.values()].some(({ root, exp }) => exp < 0 && !zeroQ(root)))
+      return null;
+  } else {
+    if (!containsReciprocalHyperbolic(u)) return null;
+    if ([...roots.values()].some(({ exp }) => Math.abs(exp) > 2)) return null;
+  }
   const P =
     pFactors.length === 0
       ? ce.One
       : pFactors.length === 1
         ? pFactors[0]
         : ce.function('Multiply', pFactors);
-  if (polyDegreeX(P, x) < 1) return null; // require a nontrivial polynomial
+  const degree = polyDegreeX(P, x);
+  if (degree < 1 || (!hasAddDenom && degree > 3)) return null;
   if (polyCoeffsX(P, x) === null) return null;
   return { w, P, C, roots, yName };
 }
@@ -6368,26 +6449,20 @@ function containsReciprocalHyperbolic(u: Expression): boolean {
   return (u.ops ?? []).some(containsReciprocalHyperbolic);
 }
 
-/** Cheap O(nodes) syntactic pre-filter for the R8 single-angle hyperbolic→exp
- *  fallback: does a genuine additive-hyperbolic DENOMINATOR literally occur — a
- *  `Power(Add, negative)` whose `Add` base contains a hyperbolic head (the
- *  `(a+b·sinh)^{−n}` shape), a positive-power `Power(Add, k)` whose `Add` base
- *  carries a RECIPROCAL head (Tanh/Coth/Sech/Csch, whose own `y²±1` denominator
- *  denominates even at positive power — e.g. `(a+b·Coth)³`, 6.4.1 #47), or the raw
- *  `Divide(_, Add-with-hyperbolic)` form? Keeps R8 a near-zero-cost no-op off its
- *  shape. */
+/** A reciprocal hyperbolic head or a sum in the denominator can
+ * yield poles away from zero after the exponential substitution. */
 export function hasSingleAngleHyperbolicRationalCandidate(
   e: Expression
 ): boolean {
+  if (RECIPROCAL_HYPERBOLIC_HEADS.has(e.operator)) return true;
   if (e.operator === 'Power' && e.ops && e.ops.length === 2) {
     const [base, exp] = e.ops;
     if (
       base.operator === 'Add' &&
       isNumber(exp) &&
       typeof exp.re === 'number' &&
-      exp.re !== 0 &&
-      containsHyperbolic(base) &&
-      (exp.re < 0 || containsReciprocalHyperbolic(base))
+      exp.re < 0 &&
+      containsHyperbolic(base)
     )
       return true;
   }
@@ -6406,7 +6481,7 @@ export function hasSingleAngleHyperbolicRationalCandidate(
  *  bundled rules close. Rewrites R to the y-rational tally, builds Q(y), partial-
  *  fractions it over its linear y-factors (reusing `expandRationalOverLinears`),
  *  and substitutes y = E^{w}. Returns null when the integrand is not in the
- *  single-angle additive-denominator shape. */
+ *  single-angle rational shape. */
 export function singleAngleHyperbolicExponentialPieces(
   ce: ComputeEngine,
   integrand: Expression,

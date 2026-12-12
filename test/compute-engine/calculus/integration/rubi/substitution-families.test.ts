@@ -471,6 +471,57 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
       verify('(a+b\\tanh(x)^2)^3\\tanh(x)^4'));
   });
 
+  describe('PolyLog reductions in logarithmic and hyperbolic integrals', () => {
+    const ce = rubiEngine();
+    const check = (u: ReturnType<ComputeEngine['parse']>) => {
+      const F = ce.box(['Integrate', u, 'x']).evaluate();
+      expect(F.has('Integrate')).toBe(false);
+      expect(F.has('Derivative')).toBe(false);
+      const params = { a: 2, b: 0.7, c: 0.5, d: 0.8, t: 0.6, f: 0.7, n: 2, q: 2, k: 3 };
+      const h = 1e-5;
+      for (const x of [-0.8, 0.45, 0.75]) {
+        const expected = u.subs({ ...params, x }).N();
+        const lo = F.subs({ ...params, x: x - h }).N();
+        const hi = F.subs({ ...params, x: x + h }).N();
+        expect((hi.re - lo.re) / (2 * h)).toBeCloseTo(expected.re, 5);
+        expect((hi.im - lo.im) / (2 * h)).toBeCloseTo(expected.im, 5);
+      }
+    };
+
+    // The imaginary derivative of ln(a tan x)'s primitive is π at −0.8.
+    test('3.5 #167 and #177, native differentiation of inert trig heads', () => {
+      check(ce.parse('\\ln(a\\tan(x))'));
+      check(ce.parse('\\ln(a\\csc(x)^2)'));
+    }, 120_000);
+
+    test('6.1.1 #245, repeated poles of Csch²', () =>
+      check(ce.parse('\\frac{(t+f x)\\csch(c+d x)^2}{a+b\\sinh(c+d x)}')),
+      120_000);
+
+    test('6.1.1 #408, complex poles and cancellation of Sinh/Tanh', () =>
+      check(ce.parse('\\frac{(t+f x)\\sinh(c+d x)^2\\tanh(c+d x)}{a+b\\sinh(c+d x)}')),
+      120_000);
+
+    const log = ce.parse('a+b\\ln(c x^n)');
+    const z = ce.parse('t x^q');
+    const sum = (scale: number) =>
+      ce.box([
+        'Subtract',
+        ['Divide', ['Multiply', scale, 'q', ['PolyLog', ['Subtract', 'k', 1], z]],
+          ['Multiply', 'b', 'n', 'x', log]],
+        ['Divide', ['PolyLog', 'k', z], ['Multiply', 'x', ['Power', log, 2]]],
+      ]);
+
+    test('3.1.5 #207, adjacent symbolic orders cancel the residual', () => {
+      check(sum(1));
+      expect(ce.box(['Integrate', sum(2), 'x']).evaluate().has('Integrate')).toBe(true);
+    }, 120_000);
+
+    test('3.1.5 #209, the last order reduction gives a rational factor', () =>
+      check(ce.box(['Multiply', 'x', log, ['PolyLog', 2, ['Multiply', 't', 'x']]])),
+      120_000);
+  });
+
   // R8: poly × single-angle-hyperbolic → single-exponential PolyLog fallback
   // (RUBI.md §5, Phase R8; driver `singleAngleHyperbolicExpFallback` + rubi-utils
   // `singleAngleHyperbolicExponentialPieces`). The real-exponential analog of R17:
