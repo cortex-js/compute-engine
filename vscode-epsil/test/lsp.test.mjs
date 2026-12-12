@@ -251,10 +251,12 @@ await scenario('signature notes', undefined, async (c) => {
 await scenario('user-defined callee', undefined, async (c) => {
   // The static pass checks calls to a function the file itself defines, so
   // the definition site is reachable — and becomes navigable related
-  // information rather than a sentence.
+  // information rather than a sentence. A named call must supply every
+  // required parameter; a positional call with fewer arguments is a partial
+  // application, checked at the end of this scenario.
   const diagnostics = await c.open(
     URI,
-    'function parseDigits(cs: string, i: integer) {\n  i\n}\n\nparseDigits("42")'
+    'function parseDigits(cs: string, i: integer) {\n  i\n}\n\nparseDigits(cs: "42")'
   );
   const [first] = diagnostics;
   check(
@@ -277,6 +279,15 @@ await scenario('user-defined callee', undefined, async (c) => {
     first?.range.start.line === 4 && first.range.start.character === 0,
     JSON.stringify(first?.range)
   );
+  const partial = await c.open(
+    URI,
+    'function parseDigits(cs: string, i: integer) {\n  i\n}\n\nparseDigits("42")'
+  );
+  check(
+    'a positional call with fewer arguments is a partial application, not an error',
+    partial.length === 0,
+    JSON.stringify(partial)
+  );
 });
 
 // ── Hover: the diagnostic's notes rendered rich ─────────────────────────
@@ -287,7 +298,7 @@ await scenario('user-defined callee', undefined, async (c) => {
 await scenario('diagnostic hover', undefined, async (c) => {
   await c.open(
     URI,
-    'function parseDigits(cs: string, i: integer) {\n  i\n}\n\nparseDigits("42")'
+    'function parseDigits(cs: string, i: integer) {\n  i\n}\n\nparseDigits(cs: "42")'
   );
 
   const onCall = await c.hover(URI, 4, 3);
@@ -326,7 +337,7 @@ await scenario('diagnostic hover', undefined, async (c) => {
   // served by the diagnostic alone — no symbol hover, no elision, and it
   // anchors to no range. The note reads like the declaration hover and
   // quotes the raw source LINE (brace included).
-  const inArgument = await c.hover(URI, 4, 13);
+  const inArgument = await c.hover(URI, 4, 17);
   const argValue = inArgument?.contents.value ?? '';
   check(
     'a diagnostic hover needs no identifier under the cursor',
@@ -348,14 +359,14 @@ await scenario('diagnostic hover', undefined, async (c) => {
   );
 
   // The overlap is half-open, matching the published range: the call's last
-  // character (the `)` at 16) is covered, the position just past it is not.
-  const atLastChar = await c.hover(URI, 4, 16);
+  // character (the `)` at 20) is covered, the position just past it is not.
+  const atLastChar = await c.hover(URI, 4, 20);
   check(
     'the diagnostic hover covers its last character',
     atLastChar?.contents.value.includes('`parseDigits` has signature') === true,
     JSON.stringify(atLastChar)
   );
-  const pastEnd = await c.hover(URI, 4, 17);
+  const pastEnd = await c.hover(URI, 4, 21);
   check(
     'and stops at the end of the underline',
     pastEnd === null,
@@ -372,11 +383,11 @@ await scenario(
     // must follow those rules, not just '\n'.
     await c.open(
       URI,
-      'function parseDigits(cs: string, i: integer) {\r  i\r}\r\rparseDigits("42")'
+      'function parseDigits(cs: string, i: integer) {\r  i\r}\r\rparseDigits(cs: "42")'
     );
     // Inside the argument string: no symbol hover, so the "defined here" note
     // renders in full.
-    const hover = await c.hover(URI, 4, 13);
+    const hover = await c.hover(URI, 4, 17);
     const value = hover?.contents.value ?? '';
     check(
       'the "defined here" quote is the definition line, not the whole document',
