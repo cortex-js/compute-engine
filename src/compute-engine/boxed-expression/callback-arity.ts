@@ -8,6 +8,7 @@ import {
 import { isFunction, isSymbol } from './type-guards.js';
 import { requiredParameterCount } from './function-literal.js';
 import type { Expression } from '../global-types.js';
+import type { BoxedDefinition } from '../types-definitions.js';
 
 /**
  * One admissible way an operator applies its callback: how many arguments it
@@ -99,13 +100,29 @@ export function callbackArity(fn: Expression): CallbackArity | undefined {
   if (isFunction(fn, 'Composition') && fn.nops > 0)
     return callbackArity(fn.ops[fn.nops - 1]);
   if (!isSymbol(fn)) return undefined;
-  if (fn.valueDefinition !== undefined)
-    return signatureArity(fn.valueDefinition.type.type);
-  const def = fn.engine.lookupDefinition(fn.symbol);
+  const def = callbackSymbolDefinition(fn);
   if (def === undefined) return undefined;
   const declared =
     'operator' in def ? def.operator.signature.type : def.value.type?.type;
   return signatureArity(declared);
+}
+
+/**
+ * The definition of the callback symbol `fn`: the binding of `fn` when it is
+ * bound, and otherwise the definition of its name in the current scope (a
+ * raw operand is not bound yet). The re-box of a call lends the name of the
+ * operator its own binding (`withCallableBinding()`), so in
+ * `Map(Map, [-1, 2])`, with a user function `Map` as the callback, a read of
+ * the callback by name gives the library `Map`.
+ */
+export function callbackSymbolDefinition(
+  fn: Expression
+): BoxedDefinition | undefined {
+  if (!isSymbol(fn)) return undefined;
+  if (fn.valueDefinition !== undefined) return { value: fn.valueDefinition };
+  if (fn.operatorDefinition !== undefined)
+    return { operator: fn.operatorDefinition };
+  return fn.engine.lookupDefinition(fn.symbol);
 }
 
 /** The parameter-count range of a callable TYPE — see {@link callbackArity}

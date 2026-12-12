@@ -66,6 +66,13 @@
 
 ### Bug Fixes
 
+- **A pipe into a user function named `Map` or `Filter` maps or filters
+  the list** (CE-2854). With a user function `Map` declared
+  `(real) -> real`, `["Pipe", ["List", -1, 2], "Map"]` now gives the list
+  of the values of `Map` for each element. Previously it gave an
+  `incompatible-type` error. The same applies to a predicate named
+  `Filter`.
+
 - **`Sum`, `Product` and `Reduce` of a reversed or shortened list chosen by
   a condition give their value** (CE-2844). `Sum(Reverse(If(c, [3, 4],
   [1, 2])))` with `c` true now gives `7`. Previously the sum stayed

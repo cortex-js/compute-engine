@@ -162,6 +162,7 @@ import {
 import type { CollectionHandlers } from '../types-definitions.js';
 import {
   callbackArityError,
+  callbackSymbolDefinition,
   type CallbackSupply,
 } from '../boxed-expression/callback-arity.js';
 import {
@@ -2755,7 +2756,7 @@ function callbackCompatibilityError(
   if (isSymbol(fn)) {
     // An OPERATOR name (`IsPrime`) reads its signature; a VALUE symbol its
     // declared/held type — the same two-branch read `callbackArity` uses.
-    const fnDef = ce.lookupDefinition(fn.symbol);
+    const fnDef = callbackSymbolDefinition(fn);
     opType =
       fn.valueDefinition?.type.type ??
       (fnDef && 'operator' in fnDef
@@ -2804,7 +2805,7 @@ function callbackCompatibilityError(
   // accepted and folded to `NaN`.
   const fnDef =
     isSymbol(fn) && fn.valueDefinition === undefined
-      ? ce.lookupDefinition(fn.symbol)
+      ? callbackSymbolDefinition(fn)
       : undefined;
   const fnTakesAbsence =
     fnDef !== undefined &&
@@ -2933,7 +2934,7 @@ function pointArithmeticAdmits(
 ): boolean {
   if (!isSymbol(fn) || fn.valueDefinition !== undefined) return false;
   const ce = fn.engine;
-  const def = ce.lookupDefinition(fn.symbol);
+  const def = callbackSymbolDefinition(fn);
   if (def === undefined || !('operator' in def)) return false;
   if (!def.operator.broadcastExemptions.includes('tuples')) return false;
   const args = supplyArrow.args ?? [];

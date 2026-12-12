@@ -258,6 +258,39 @@ describe('the value decides when the static types do not', () => {
     ).toBe('[-10,20]');
   });
 
+  test('a user function named Map or Filter maps or filters', async () => {
+    // The pipe builds the call of the library `Map` or `Filter`: a name
+    // read in the current scope would be the user function.
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Map', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(10),
+    });
+    ce.declare('Filter', {
+      signature: '(real) -> boolean',
+      evaluate: ([x], { engine }) => (x.re > 0 ? engine.True : engine.False),
+    });
+    const map = ce.box(['Pipe', ['List', -1, 2], 'Map']);
+    const filter = ce.box(['Pipe', ['List', -1, 2], 'Filter']);
+    expect(map.evaluate().toString()).toBe('[-10,20]');
+    expect(filter.evaluate().toString()).toBe('[2]');
+    // The user function is still called by its name.
+    expect(ce.box(['Map', 3]).evaluate().toString()).toBe('30');
+    ce.popScope();
+    // Out of its scope, the pipe lends the name its binding.
+    expect(map.evaluate().toString()).toBe('[-10,20]');
+    expect((await map.evaluateAsync()).toString()).toBe('[-10,20]');
+    expect(filter.evaluate().toString()).toBe('[2]');
+    // The library `Map` is not changed.
+    expect(
+      ce
+        .box(['Map', ['Function', ['Multiply', 'x', 2], 'x'], ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('[2,4]');
+  });
+
   test('a name read outside the scope of its binding awaits the piped value', async () => {
     // `evaluateAsync` awaits the piped value before it lends `f` its
     // binding: `FetchRows` has only an `evaluateAsync` handler.

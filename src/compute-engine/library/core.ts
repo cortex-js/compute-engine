@@ -304,6 +304,7 @@ import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
   isQualifiedName,
+  libraryFunction,
   markQualifiedName,
   shadowsLibraryName,
 } from '../library-shadowing.js';
@@ -3074,15 +3075,11 @@ function pipeFunctionStep(
         route === 'filter'
           ? (['Filter', (t: Expression) => [t, callee]] as const)
           : (['Map', (t: Expression) => [callee, t]] as const);
-      // With a borrowed binding, the call is bound to the library operator
-      // (`ce._libraryCall()`): the stage can be a user function named `Map`
-      // or `Filter`, which the borrowed scope gives the name.
+      // The call is of the library operator (`libraryFunction()`): the
+      // stage can be a user function named `Map` or `Filter`, which the
+      // current or the borrowed scope gives the name.
       const build = (t: Expression): Expression =>
-        borrow === undefined
-          ? ce.function(head, ops(t))
-          : inBorrow(
-              () => ce._libraryCall(head, ops(t)) ?? ce.function(head, ops(t))
-            );
+        inBorrow(() => libraryFunction(ce, head, ops(t)));
       return {
         kind: 'evaluate',
         expr: build(topic),
