@@ -73,6 +73,8 @@ describe('EPSIL RECOVERY — a missing comma', () => {
     ['f(x "a")', 'f(x, "a")'],
     ['[(1, 2) (3, 4)]', '[(1, 2), (3, 4)]'],
     ['{a -> 1 b -> 2}', '{a -> 1, b -> 2}'],
+    ['{a -> 1 m -> 2}', '{a -> 1, m -> 2}'],
+    ['{a -> 1 m b -> 2}', '{a -> 1 m, b -> 2}'],
     ['[1; 2]', '[1, 2]'],
   ])('%j', (source, result) => {
     const diagnostics = diagnosticsOf(source);

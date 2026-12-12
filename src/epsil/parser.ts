@@ -10095,6 +10095,15 @@ export class Parser {
     const number = this.parseNumber();
     if (this.pos > last) return number;
 
+    // In `{a -> 1 b -> 2}`, leave the next key to the list parser so
+    // it can suggest the missing comma, even when the key names a unit.
+    if (
+      this.brackets.at(-1)?.type === 'OPEN_BRACE' &&
+      this.tokens[this.pos - 2]?.text === '->' &&
+      this.peek().text === '->'
+    )
+      return number;
+
     const from = this.current.start;
     const end = this.tokens[last].end;
     // A suffix belongs to one number. Reject the easy misreading of
