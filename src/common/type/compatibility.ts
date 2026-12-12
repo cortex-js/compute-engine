@@ -4,7 +4,7 @@ import {
   type AliasDescent,
 } from './utils.js';
 import { freeTypeVariables, readTypeVariablesAsBounds } from './instantiate.js';
-import { provablyDisjoint } from './subtype.js';
+import { isSubtype, mappedCallbackResult, provablyDisjoint } from './subtype.js';
 import type { FunctionSignature, Type } from './types.js';
 
 /**
@@ -173,6 +173,7 @@ function armIncompatibility(
       arm = bounded;
   }
   const supplied = supply.args ?? [];
+  let maps = false;
   for (let i = 0; i < supplied.length; i++) {
     const p = supplied[i].type;
     // Bottom supply positions are VACUOUS (Design E §3 notes): a supply type
@@ -187,6 +188,16 @@ function armIncompatibility(
     if (q === undefined) continue;
     if (freeTypeVariables(p).size > 0 || freeTypeVariables(q).size > 0)
       continue;
+    // A required list at a broadcastable parameter guarantees a list
+    // result. A slot that itself declares broadcasting expects the result
+    // of one element, just as the callback does.
+    if (
+      typeof q === 'object' &&
+      q.kind === 'broadcastable' &&
+      !(typeof p === 'object' && p.kind === 'broadcastable') &&
+      isSubtype(p, 'list')
+    )
+      maps = true;
     if (provablyDisjoint(p, q))
       return {
         rule: 'disjoint-parameter',
@@ -204,7 +215,7 @@ function armIncompatibility(
   // ordinary value provably violates it — `provablyDisjoint` then fires
   // exactly as it should.
   const r = supply.result;
-  const s = arm.result;
+  const s = maps ? mappedCallbackResult(arm.result) : arm.result;
   if (s === 'never') return undefined;
   if (freeTypeVariables(r).size > 0 || freeTypeVariables(s).size > 0)
     return undefined;

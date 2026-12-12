@@ -1210,7 +1210,7 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ### CE-2642. Epsil completion finds a name of the engine by its description
 
-**Status:** waits for user (approval); capability, S.
+**Status:** ready; capability, S. Approved 2026-12-11.
 
 `epsilCompletions()` finds a standard-library name by a keyword of its
 definition or a word of the first paragraph of its description (`adjoint`
@@ -1226,7 +1226,7 @@ the counts of the library and the engine together. Tests in
 
 ### CE-2644. A host supplies the LaTeX commands that completion offers in a `$…$` island
 
-**Status:** waits for user (approval); capability, S.
+**Status:** ready; capability, S. Approved 2026-12-11.
 
 In a `$…$` island, `epsilCompletions()` offers the commands that the LaTeX
 parser of the engine reads (`latexCommands()` in `src/epsil/completion.ts`,

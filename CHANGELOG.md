@@ -76,6 +76,11 @@
 
 ### Behavior Changes
 
+- **A callback that must return one number for a list now rejects a
+  function that maps over the list** (CE-2842). Passing a function of
+  type `(broadcastable<real>) -> real` where `(list<real>) -> real` is
+  required now reports `incompatible-type`. Previously the caller could
+  receive a list of numbers.
 - **JavaScript now compiles more list and dictionary operations.**
   A chain such as `0 <= L <= 3` gives a boolean mask for a flat numeric
   list. An `if` can select masks of different lengths, including an empty

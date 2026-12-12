@@ -613,6 +613,27 @@ describe('Signature arity is checked in BOTH directions', () => {
   });
 });
 
+describe('Broadcasting in callback signatures (CE-2842)', () => {
+  test.each(['list<real>', 'matrix<real>', 'real | list<real>', 'range'])(
+    'a call with %s can lift the result',
+    (arg) => {
+      const f = parseType('(broadcastable<real>) -> real');
+      expect(isSubtype(f, parseType(`(${arg}) -> real`))).toBe(false);
+      expect(isSubtype(f, parseType(`(${arg}) -> real | tensor<real>`))).toBe(true);
+    }
+  );
+
+  test('optional and variadic positions can map', () => {
+    for (const suffix of ['?', '*'])
+      expect(
+        isSubtype(
+          parseType(`(broadcastable<real>${suffix}) -> real`),
+          parseType(`(list<real>${suffix}) -> real`)
+        )
+      ).toBe(false);
+  });
+});
+
 describe('Nullary signature vs variadic bound', () => {
   // Regression: a nullary signature has no `args` field, and the
   // signature-subtype rule used to crash on `lhs.args!.length` when the

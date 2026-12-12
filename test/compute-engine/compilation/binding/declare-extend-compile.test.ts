@@ -860,6 +860,16 @@ describe("extend: calculus: 'inherit' keeps D, Series and Integrate the library'
           },
           { extend: true }
         )
+      ).toThrow(/not a subtype/);
+      expect(ce.lookupDefinition('Measurement')!.operator).toBe(before);
+      // CE-2842 rejects the change to mapping at the signature check.
+      // Changing laziness alone still reaches the calculus check.
+      expect(() =>
+        ce.declare(
+          'Measurement',
+          { lazy: false, calculus: 'inherit' },
+          { extend: true }
+        )
       ).toThrow(/calculus/);
       expect(ce.lookupDefinition('Measurement')!.operator).toBe(before);
       expect(

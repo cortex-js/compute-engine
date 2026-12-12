@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { checkEpsil } from '../../src/epsil/check-epsil.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 //
@@ -101,5 +102,25 @@ describe('A CALLBACK DECLARED WITH A SCALAR PARAMETER', () => {
       expect(
         run(`function f(${param}) { 2 * x }\nmap(f, ${rows})`).value
       ).toEqual(['List', ['List', 2, 4], ['List', 6, 8, 10]]);
+  });
+});
+
+describe('A BROADCASTABLE CALLBACK (CE-2842)', () => {
+  const f = 'function f(x: broadcastable<real>) pure -> real { 1 }\n';
+
+  test('a callback that promises one number for a whole list cannot map', () => {
+    const source =
+      f + 'function run(g: (list<real>) pure -> real) { g([1,2]) }\nrun(f)';
+    const checked = checkEpsil(new ComputeEngine(), source);
+    expect(checked.diagnostics.map((d) => d.code)).toContain('incompatible-type');
+    expect(run(source).codes).toContain('incompatible-type');
+  });
+
+  test('a scalar call and a declared map both accept the callback', () => {
+    const scalar = f + 'function run(g: (real) pure -> real) { g(2) }\nrun(f)';
+    expect(run(scalar)).toEqual({ codes: [], value: 1 });
+    const mapped =
+      f + 'function run(g: (broadcastable<real>) pure -> real) { g([1,2]) }\nrun(f)';
+    expect(run(mapped)).toEqual({ codes: [], value: ['List', 1, 1] });
   });
 });

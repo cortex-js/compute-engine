@@ -114,6 +114,14 @@ describe('rule 3 — provably disjoint parameter', () => {
 });
 
 describe('rule 4 — provably disjoint result', () => {
+  it('checks the mapped result only for a definite list (CE-2842)', () => {
+    const f = '(broadcastable<real>) -> real';
+    expect(check('(list<real>) -> real', f)?.rule).toBe('disjoint-result');
+    expect(check('(list<real>) -> list<real>', f)).toBeUndefined();
+    expect(check('(real | list<real>) -> real', f)).toBeUndefined();
+    expect(check('(broadcastable<real>) -> real', f)).toBeUndefined();
+  });
+
   it('rejects a provably non-boolean predicate result', () => {
     expect(check('(integer) -> boolean', '(integer) -> integer')).toEqual({
       rule: 'disjoint-result',
@@ -140,6 +148,12 @@ describe('bottom types are vacuously compatible (variance-aware)', () => {
 
   it('a `never` OPERAND result is admissible (non-returning callback)', () => {
     expect(check('(integer) -> boolean', '(integer) -> never')).toBeUndefined();
+  });
+
+  it('an empty list can return even when the callback body cannot (CE-2842)', () => {
+    expect(
+      check('(list<real>) -> real', '(broadcastable<real>) -> never')?.rule
+    ).toBe('disjoint-result');
   });
 
   it('a `never` OPERAND parameter still rejects — the callback is uninvokable', () => {

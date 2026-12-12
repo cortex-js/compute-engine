@@ -127,6 +127,12 @@ element of a list:
 - A parameter that is not `broadcastable<T>` takes its argument whole in each
   call of the map.
 
+A callback of type `(list<real>) -> real` takes a whole list and returns
+one number. A function of type `(broadcastable<real>) -> real` maps over
+the list and returns a list of numbers, so it cannot serve as that callback.
+It can serve as a `(real) -> real` callback or one that also declares
+`(broadcastable<real>) -> real`.
+
 ```epsil
 function size(v) { length(v) }
 size([1, 2, 3])   // 3

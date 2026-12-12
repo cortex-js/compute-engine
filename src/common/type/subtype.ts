@@ -2740,7 +2740,24 @@ function sharesDimensionedListSubtype(a: Type, b: Type): boolean {
  * other arms states it, so `(unknown | missing) -> number` does not satisfy
  * `(any) -> number` either.
  */
-function acceptsParameter(accepting: Type, supplied: Type): boolean {
+function acceptsParameter(
+  accepting: Type,
+  supplied: Type,
+  result: Type,
+  expectedResult: Type
+): boolean {
+  // A broadcastable parameter maps a list even when its element type
+  // admits the list whole. Unless the caller also expects a map, its
+  // result contract must cover the lifted result at every possible rank.
+  if (
+    typeof accepting === 'object' &&
+    accepting.kind === 'broadcastable' &&
+    !(typeof supplied === 'object' && supplied.kind === 'broadcastable') &&
+    !cannotHoldAList(supplied) &&
+    !isSubtype(mappedCallbackResult(result), expectedResult)
+  )
+    return false;
+
   const unfold = (t: Type): Type =>
     isTransparentAliasReference(t) ? (aliasDefinitionAt(t) ?? t) : t;
   const resolved = unfold(accepting);
@@ -2758,6 +2775,13 @@ function acceptsParameter(accepting: Type, supplied: Type): boolean {
   return (
     markerStated('nothing') && markerStated('missing') && markerStated('error')
   );
+}
+
+/** A map may preserve any number of axes. When the callback itself can
+ * return lists, the nested result need not be rectangular. Even a body
+ * returning `never` maps an empty input to an empty list without running. */
+export function mappedCallbackResult(result: Type): Type {
+  return cannotHoldAList(result) ? tensorOf(result) : LIST_OF_ANY_TYPE;
 }
 
 /**
@@ -3774,7 +3798,8 @@ function isSubtypeRules(
       // The arity check above guarantees a parameter here, but a signature
       // with fewer positions than its own arity range would slip through.
       if (lhsParam === undefined) return false;
-      if (!acceptsParameter(lhsParam, rhsParam)) return false;
+      if (!acceptsParameter(lhsParam, rhsParam, lhs.result, rhs.result))
+        return false;
     }
 
     // A variadic rhs also supplies arguments PAST its named positions, all of
@@ -3782,7 +3807,8 @@ function isSubtypeRules(
     if (rhs.variadicArg) {
       const lhsTail = lhs.variadicArg?.type;
       if (lhsTail === undefined) return false;
-      if (!acceptsParameter(lhsTail, rhs.variadicArg.type)) return false;
+      if (!acceptsParameter(lhsTail, rhs.variadicArg.type, lhs.result, rhs.result))
+        return false;
     }
 
     return true;
