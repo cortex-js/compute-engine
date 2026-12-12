@@ -1,3 +1,4 @@
+import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { valueIsHidden } from './hidden-values.js';
@@ -8292,7 +8293,9 @@ export class BoxedFunction
    * ...) answer the capability question "is a value present that I can walk
    * now", and keep their own rules.
    *
-   * Three sources, in order:
+   * A slice returned by a literal function, or a ListJoin of such calls
+   * and literal lists, can give its count from integer bounds alone
+   * (`staticSliceCount()`, CE-2946). Otherwise:
    *
    * - an application that is a collection now answers from its collection
    *   facets (the base getter);
@@ -8317,7 +8320,19 @@ export class BoxedFunction
    * is checked.
    */
   get staticShape(): StaticShape | undefined {
-    if (this.isCollection) return super.staticShape;
+    if (this.isCollection) {
+      if (this.operator === 'ListJoin') {
+        const count = joinedSliceCount(this);
+        if (count !== undefined)
+          return { ...staticShapeOfType(this.type.type), count };
+      }
+      return super.staticShape;
+    }
+    if (this.operator === 'Apply') {
+      const count = staticSliceCount(this);
+      if (count !== undefined)
+        return { ...staticShapeOfType(this.type.type), count };
+    }
     // A tuple is not a collection, but its components are positional: its
     // shape names their count (`docs/plans/2026-11-29-tuple-as-value.md`).
     if (this.operator === 'Tuple') return staticShapeOfType(this.type.type);

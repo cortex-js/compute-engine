@@ -1516,7 +1516,16 @@ the code `'unsettled-shape'`, and `unsupported` holds the node: with
 `["If", "If(Less(0, x), List(1, 2), 3)"]`. This is the simple, sound version: it can decline
 where the interpreter has a value, but it never gives a different value. "A
 value with no settled shape declines", under "Fail closed", gives the
-details. A fold of the elements of a collection (a `Sum` or a `Product` of
+details.
+
+For example, in Tycho's `neyret/7vqnkhdhoj` a sum runs over `i = 0..o-1`
+and the phase is a number for `i < N` and a list of 400 numbers otherwise.
+The sliders allow `0 ≤ N ≤ o`. At `o = 0` the sum gives scalar zero, at
+`N = o > 0` it adds only numbers, and at `N < o` it can give a list.
+The host can specialize the bounds before compilation or use the interpreter.
+Replacing the scalar arms with constant lists would change the result shape.
+
+A fold of the elements of a collection (a `Sum` or a `Product` of
 one collection, a `Reduce` or a `Scan` by `Add` or `Multiply`) declines in
 the same way when the type does not settle the shape of the elements: the
 element type is `any`, `unknown`, `expression`, a `broadcastable<T>`, or a

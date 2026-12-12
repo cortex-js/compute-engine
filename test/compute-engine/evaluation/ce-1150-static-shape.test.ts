@@ -355,3 +355,64 @@ describe('CE-1150: staticShape', () => {
     expect(ce.box(['Sum', ['Sort', ['List', 2, 1]]]).evaluate().json).toBe(3);
   });
 });
+
+describe('CE-2946: the promised length of an applied slice', () => {
+  const scalar = 'real | signed_infinity | nan';
+  const param = (name: string) => [
+    'Typed', name, `'${scalar} | list<${scalar}>'`,
+  ];
+  const slice = ['At', 'T', ['Range', 1, 'i']];
+
+  test.each([0, 1, 2])('guarded slice at n = %i', (n) => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    ce.declare('n', 'real');
+    const body = ['Which', ['Less', 'i', 1], ['List'], 'True', slice];
+    const call = ['Apply', ['Function', body, param('i')], 'n'];
+    const join = ce.box(['ListJoin', call, ['List', 3]] as never);
+    expect(join.staticShape?.count).toBeUndefined();
+    const known = join.subs({ n });
+    expect(known.count).toBeUndefined();
+    expect(known.staticShape?.count).toBe(n + 1);
+    expect(ce.box(call as never).subs({ n }).staticShape?.count).toBe(n);
+    expectValueAgrees(known.subs({ T: ce.box(['List', 5, 6]) }));
+  });
+
+  test('a descending range and a large range need no source elements', () => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    const fn = ['Function', slice, param('i')];
+    const join = ce.box([
+      'ListJoin', ['Apply', fn, -1], ['Apply', fn, 1000000000],
+    ] as never);
+    expect(join.staticShape?.count).toBe(1000000003);
+  });
+
+  test('an overlay uses the shorter of two slices and keeps the inner binding', () => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    // Index in a row of four cells, with a stride of ten.
+    const offset = ['Add', 'i', -1];
+    const pos = ['Function', ['Add', 1, ['Mod', offset, 4],
+      ['Multiply', 10, ['Floor', ['Multiply', ['Rational', 1, 4], offset]]]],
+      ['Typed', 'i', "'broadcastable<number>'"]];
+    const indices = ['Range', ['Apply', pos, 'i'], ['Apply', pos, 'j']];
+    const zip = ['Zip', ['Multiply', 2, ['At', 'T', indices]],
+      ['At', 'T', ['Range', ['ElementMax', 'i', 1], ['ElementMin', 'j', 7]]]];
+    const body = ['Map', ['Function', ['At', 'z', 1], 'z'], zip];
+    const e = ce.box(['Apply', ['Function', body, param('i'), param('j')], 5, 8] as never);
+    expect(e.staticShape?.count).toBe(3);
+    const T = ce.box(['List', ...Array.from({ length: 14 }, (_, i) => i + 1)]);
+    expect(e.subs({ T }).evaluate().count).toBe(3);
+  });
+
+  test('a data-dependent bound stays unknown', () => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    const fn = ['Function', slice, param('i')];
+    const call = ['Apply', fn, ['At', 'T', 1]];
+    expect(ce.box(call as never).staticShape?.count).toBeUndefined();
+    expect(ce.box(['ListJoin', call, ['List', 3]] as never).staticShape?.count)
+      .toBeUndefined();
+  });
+});

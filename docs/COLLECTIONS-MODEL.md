@@ -314,6 +314,16 @@ With `f := n ↦ [n, n+1, n+2, n/2]`, the unevaluated `f(3)` types
   type. The count is the one that the getters already answer (the length of
   a broadcast, the `elementCount` of an eager producer), else the length
   that the type names.
+- **A slice returned by a function literal** (CE-2946) can promise its
+  length from integer arguments alone. For `T: list<real>`,
+  `Apply((i: real) ↦ T[1..i], 2)` promises two elements. A bounded walk
+  reads the two endpoints of a `Range`, including descending ranges,
+  and can select a `Which` arm by comparing known integers. It also
+  counts a `Map` over two zipped slices by their shorter length.
+  A `ListJoin` of such calls and literal lists adds their counts before
+  consulting the collection handlers. This proof reads no source elements
+  and runs no callbacks. An unavailable bound or unsupported calculation
+  gives no new evidence. The collection getters are unchanged.
 - **A selection** whose arms agree answers their shape: an `If` with an else
   branch or a `Which` whose arms all promise a collection, none a point or a
   string, is indexed when every arm is, with the count that every arm names
