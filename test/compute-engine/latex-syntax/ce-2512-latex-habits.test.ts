@@ -5,6 +5,7 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { LatexSyntax } from '../../../src/latex-syntax';
+import { _Parser } from '../../../src/compute-engine/latex-syntax/parse';
 
 const ce = new ComputeEngine();
 const json = (latex: string) => ce.parse(latex).json;
@@ -77,6 +78,184 @@ describe('CE-2512 READINGS', () => {
       json('\\forall x > 1000, P(x)')
     );
   });
+
+  // CE-2516
+  test('a spacing command ends the condition of a quantifier', () => {
+    const same = (spaced: string, comma: string) =>
+      expect([spaced, json(spaced)]).toEqual([spaced, json(comma)]);
+    same('\\forall x > 0\\; P(x)', '\\forall x > 0, P(x)');
+    same('\\forall x \\in S\\; P(x)', '\\forall x \\in S, P(x)');
+    same('\\forall x \\in S\\quad P(x)', '\\forall x \\in S, P(x)');
+    same('\\forall x \\in S\\, P(x)', '\\forall x \\in S, P(x)');
+    same('\\exists! x \\in S\\; P(x)', '\\exists! x \\in S, P(x)');
+    same('\\lnot\\forall x > 0\\; P(x)', '\\lnot\\forall x > 0, P(x)');
+    same('\\exists x \\in \\R\\; x^2 = 2', '\\exists x \\in \\R, x^2 = 2');
+    same('\\forall n \\in \\N\\; n! > 0', '\\forall n \\in \\N, n! > 0');
+    same('\\forall x \\in \\R^+\\; P(x)', '\\forall x \\in \\R^+, P(x)');
+    same('\\forall x > 0\\; \\neg P(x)', '\\forall x > 0, \\neg P(x)');
+    same('\\forall x > 0\\; \\sin x < x', '\\forall x > 0, \\sin x < x');
+    expect(
+      json('\\forall \\epsilon > 0\\; \\exists \\delta > 0\\; |x| < \\delta')
+    ).toEqual([
+      'ForAll',
+      ['Less', 0, 'epsilon'],
+      ['Exists', ['Less', 0, 'delta'], ['Less', ['Abs', 'x'], 'delta']],
+    ]);
+    same(
+      '\\forall x > 0\\; \\exists y > 0, x < y',
+      '\\forall x > 0, \\exists y > 0, x < y'
+    );
+    // The body ends where the body after a comma ends.
+    same(
+      '\\forall x > 0\\; P(x) \\implies Q',
+      '\\forall x > 0, P(x) \\implies Q'
+    );
+    same(
+      '\\forall x > 0\\; P(x) \\land (\\exists y > 0, Q(y))',
+      '\\forall x > 0, P(x) \\land (\\exists y > 0, Q(y))'
+    );
+    same(
+      '\\forall x \\in S\\; P(x) \\implies (\\forall y, Q(y))',
+      '\\forall x \\in S, P(x) \\implies (\\forall y, Q(y))'
+    );
+    // A comma after the spaces ends the condition: the spaces are in it.
+    expect(json('\\forall x > 2\\,y > 0, P(x)')).toEqual([
+      'ForAll',
+      ['Less', 0, ['Multiply', 2, 'y'], 'x'],
+      ['Predicate', 'P', 'x'],
+    ]);
+    // A space of `\;` or wider is not a space of the condition.
+    same(
+      '\\forall x \\in S\\; x > 0 \\quad (x \\in T)',
+      '\\forall x \\in S, x > 0 \\quad (x \\in T)'
+    );
+    same('\\forall x > 0\\; x \\quad y > 0', '\\forall x > 0, x \\quad y > 0');
+    // Before a comma of an enclosing list, `\;` is the separator.
+    same('f(\\forall x > 0\\; P(x), y)', 'f(\\forall x > 0, P(x), y)');
+    // A space before an operator of the condition is a space.
+    same('\\forall x\\;\\in S\\quad P(x)', '\\forall x \\in S, P(x)');
+    same(
+      '\\forall x \\in \\lbrace 0,1\\rbrace\\; P(x)',
+      '\\forall x \\in \\lbrace 0,1\\rbrace, P(x)'
+    );
+    // A `\text` in a group does not prevent the split.
+    same(
+      '\\forall x \\in \\{n \\mid n \\text{ odd}\\}\\; P(x)',
+      '\\forall x \\in \\{n \\mid n \\text{ odd}\\}, P(x)'
+    );
+    // A space inside the condition is not the separator.
+    same('\\forall x \\ge 2\\,\\pi\\; P(x)', '\\forall x \\ge 2\\pi, P(x)');
+    same('\\forall x \\in A\\,B\\; P(x)', '\\forall x \\in A B, P(x)');
+    same('\\forall x > 1\\,000\\; P(x)', '\\forall x > 1000, P(x)');
+    same('\\forall x \\in S\\; |x\\,y| < 1', '\\forall x \\in S, |x y| < 1');
+    // A value after the space is not a body: the space stays in the condition.
+    expect(json('\\forall x \\ge 2\\,\\pi')).toEqual([
+      'ForAll',
+      ['LessEqual', ['Multiply', 2, 'Pi'], 'x'],
+      'True',
+    ]);
+    expect(json('\\forall x \\in A\\,B')).toEqual([
+      'ForAll',
+      ['Element', 'x', ['Multiply', 'A', 'B']],
+      'True',
+    ]);
+    // The wider space is the separator, also before a relation.
+    same(
+      '\\forall x \\ge 2\\,\\pi\\; \\sin x \\le 1',
+      '\\forall x \\ge 2\\pi, \\sin x \\le 1'
+    );
+    same('\\forall x > 1\\,000\\; f(x) > 0', '\\forall x > 1000, f(x) > 0');
+    same('\\forall x \\in A\\,B\\; x > 0', '\\forall x \\in A B, x > 0');
+    same('\\forall x > 0\\; x\\,y > 0', '\\forall x > 0, x y > 0');
+    // A spaced quantifier in a group reads its own body.
+    same(
+      '\\forall x \\in \\{y \\mid \\forall z > 0\\; z > y\\}, P(x)',
+      '\\forall x \\in \\{y \\mid \\forall z > 0, z > y\\}, P(x)'
+    );
+    same(
+      '\\forall a > 0\\; (\\forall b > 0\\; P(b))',
+      '\\forall a > 0, (\\forall b > 0, P(b))'
+    );
+  });
+
+  // CE-2516: each spacing run is a candidate separator, and a candidate
+  // reads the rest of the input. The count of `parseExpression()` calls tells
+  // polynomial growth from exponential growth without a wall-clock bound.
+  test.each([
+    [
+      'spaced \\forall',
+      (n: number) =>
+        Array.from({ length: n }, (_, i) => `\\forall a_{${i}} > 0\\; `).join(
+          ''
+        ) + 'P(x) + (z > 0)',
+    ],
+    [
+      'spaced \\forall with a value after each space',
+      (n: number) =>
+        Array.from(
+          { length: n },
+          (_, i) => `\\forall a_{${i}} > 0\\; y\\; `
+        ).join('') + 'P)',
+    ],
+    [
+      'spaced \\text{for all}',
+      (n: number) =>
+        Array.from(
+          { length: n },
+          (_, i) => `x_{${i}} \\text{ for all } y_{${i}} > 0`
+        ).join(' \\; ') + ' + (z > 0)',
+    ],
+    [
+      'spaced \\forall nested in a set',
+      (n: number) => {
+        let s = 'P';
+        for (let i = n - 1; i >= 0; i--)
+          s = `\\forall x_{${i}} \\in \\{y \\mid ${s}\\}\\; Q`;
+        return s;
+      },
+    ],
+    [
+      'spaced \\forall nested in parentheses',
+      (n: number) => {
+        let s = 'P(x)';
+        for (let i = n - 1; i >= 0; i--) s = `\\forall a_{${i}} > 0\\; (${s})`;
+        return s;
+      },
+    ],
+    [
+      'spaced \\forall nested in a call',
+      (n: number) => {
+        let s = 'x';
+        for (let i = n - 1; i >= 0; i--) s = `\\forall a_{${i}} > 0\\; f(${s})`;
+        return s;
+      },
+    ],
+    [
+      'spaced \\forall nested in a call with two arguments',
+      (n: number) => {
+        let s = 'P(x)';
+        for (let i = n - 1; i >= 0; i--)
+          s = `f(\\forall a_{${i}} > 0\\; ${s}, y)`;
+        return s;
+      },
+    ],
+  ])(
+    'a chain of `%s` clauses parses in polynomial time',
+    (_, chain: (n: number) => string) => {
+      const parses = (n: number): number => {
+        const spy = jest.spyOn(_Parser.prototype, 'parseExpression');
+        try {
+          ce.parse(chain(n), { form: 'raw' });
+          return spy.mock.calls.length;
+        } finally {
+          spy.mockRestore();
+        }
+      };
+      // Twice the clauses, at most 2^3 = 8 times the parses: a cubic passes,
+      // and an exponential of base 1.3 or more fails.
+      expect(parses(16)).toBeLessThan(8 * parses(8));
+    }
+  );
 
   test('a bare bar in a set is the set-builder separator', () => {
     for (const [bar, mid] of [

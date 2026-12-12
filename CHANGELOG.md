@@ -59,6 +59,20 @@
 
 ### Bug Fixes
 
+- **A space after the condition of a quantifier separates it from the body,
+  as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
+  `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously
+  the space was read as a product, `["Element", "x", ["Multiply", "P", "S"]]`.
+  `\forall \epsilon > 0\; \exists \delta > 0\; |x| < \delta` nests the
+  `Exists` in the body of the `ForAll`. The spacing commands are `\,`, `\:`,
+  `\;`, `\enskip`, `\enspace`, `\quad` and `\qquad`. When the condition has
+  a space of its own, the wider space is the separator:
+  `\forall x \ge 2\,\pi\; \sin x \le 1` has the condition `x \ge 2\pi`. A
+  comma is still needed with the `\text{for all}` and `\text{there exists}`
+  forms, when only a space narrower than `\;` comes before a later comma
+  (`\forall x > 2\,y > 0, P(x)` keeps the condition `x > 2y > 0`), and
+  when a group in the condition holds another quantifier.
+
 - **A function that sums its argument has the type of the sum** (CE-2383).
   With `h := xs ↦ Sum(xs)`, the call `h([(1, 2), (3, 4)])` now has the type
   `tuple<integer, integer>`, the type of its value `(4, 6)`. Previously its

@@ -1192,10 +1192,8 @@ const QUANTIFIER_CONDITION_OPERATORS = new Set<string>([
  * it (`\forall x\, \in S`), when a separator follows it (it is then spacing
  * before the separator), or when the quantifier ends after it.
  *
- * A spacing command after a condition (`\forall x \in S\; P(x)`) is not a
- * separator: a condition can hold a spacing command of its own
- * (`\forall x \ge 2\,\pi, P(x)`), and the number parser reads `0\;` in
- * `x > 0\;` as part of the number (CE-2512, user decision 2026-12-06).
+ * A spacing command after a condition (`\forall x \in S\; P(x)`) is read by
+ * `parseQuantifierSplitAtSpace()`.
  */
 function matchQuantifierSpace(
   parser: Parser,
@@ -1219,8 +1217,279 @@ function matchQuantifierSpace(
   return false;
 }
 
+/** Tokens at the top level of a quantifier that end the search for a spacing
+ * run that separates the condition from the body: an explicit separator, a
+ * separator of an enclosing list or environment, the start of another
+ * quantifier, whose spacing runs are its own, and a keyword (`\text{for
+ * all}`, `\text{and}`), which starts a clause of its own. */
+const QUANTIFIER_SPACE_SCAN_STOPS = new Set<string>([
+  '\\text',
+  '\\keyword',
+  ',',
+  ';',
+  ':',
+  '\\colon',
+  '\\mid',
+  '&',
+  '\\\\',
+  '\\cr',
+  '\\end',
+  '\\forall',
+  '\\exists',
+]);
+
+/** True if the expression is a relation, a connective, a quantifier, a
+ * membership or a predicate application: an expression that can be the
+ * condition or the body of a quantifier, also in parentheses. A bare symbol
+ * is not one here. */
+function isCompoundProposition(expr: MathJsonExpression | null): boolean {
+  if (expr === null) return false;
+  const h = operator(expr);
+  if (h === '') return false;
+  if (h === 'Delimiter')
+    return nops(expr) >= 1 && isCompoundProposition(operand(expr, 1));
+  return isRelationalOperator(h) || PROPOSITION_OPERATORS.has(h);
+}
+
+/** The width in mu (1/18 em) of each spacing command of
+ * `QUANTIFIER_SPACE_SEPARATORS`. */
+const QUANTIFIER_SPACE_WIDTHS: Readonly<Record<string, number>> = {
+  '\\,': 3,
+  '\\:': 4,
+  '\\;': 5,
+  '\\enskip': 9,
+  '\\enspace': 9,
+  '\\quad': 18,
+  '\\qquad': 36,
+};
+
+/** The explicit separators after the condition of a quantifier. */
+const QUANTIFIER_EXPLICIT_SEPARATORS = new Set<string>([
+  ',',
+  ':',
+  '\\colon',
+  '\\mid',
+]);
+
+/** The commands that start a quantifier which can split at a space. */
+const QUANTIFIERS = new Set<string>(['\\forall', '\\exists']);
+
+/** The tokens that open or close a group or a delimiter, for the depth count
+ * in `parseQuantifierSplitAtSpace()`: the tokens of `OPENING_TOKENS` and
+ * `CLOSING_TOKENS`, and the spellings of a delimiter with distinct opening
+ * and closing commands. */
+const QUANTIFIER_SCAN_OPENING_TOKENS = new Set([
+  ...OPENING_TOKENS,
+  '\\[',
+  '\\lbrace',
+  '\\lparen',
+  '\\langle',
+  '\\lfloor',
+  '\\lceil',
+  '\\lvert',
+  '\\lVert',
+  '\\lbrack',
+  '\\lgroup',
+  '\\llbracket',
+]);
+const QUANTIFIER_SCAN_CLOSING_TOKENS = new Set([
+  ...CLOSING_TOKENS,
+  '\\]',
+  '\\rbrace',
+  '\\rparen',
+  '\\rangle',
+  '\\rfloor',
+  '\\rceil',
+  '\\rvert',
+  '\\rVert',
+  '\\rbrack',
+  '\\rgroup',
+  '\\rrbracket',
+]);
+
+function hasError(expr: MathJsonExpression | null): boolean {
+  if (expr === null) return false;
+  if (operator(expr) === 'Error') return true;
+  return operands(expr).some(hasError);
+}
+
+/**
+ * Read `<condition> <spacing> <body>`, a quantifier with a run of spacing
+ * commands (`\,`, `\;`, `\quad`, …) instead of a comma after its condition:
+ * `\forall x \in S\; P(x)`, `\forall \epsilon > 0\; \exists \delta > 0\;
+ * |x| < \delta`. The parser is at the start of the condition. Return the
+ * condition and the body, with the parser after the body, or `null` with the
+ * parser index not moved.
+ *
+ * A condition can hold a spacing command of its own (`2\,\pi`, `A\,B`), and
+ * the space after a condition is usually the wider one, so the runs at the
+ * top level are tried from the widest to the narrowest, and from left to
+ * right for runs of the same width: in `\forall x \ge 2\,\pi\; \sin x \le 1`,
+ * the `\;` is tried first. A run is the separator only when:
+ * - no other quantifier comes before it at the top level, and no explicit
+ *   separator (`:`, `\colon`, `\mid`) comes after it at the top level:
+ *   then the runs are spaces of the condition. Before a comma, only a run
+ *   of `\;` or wider can be the separator: `\forall x > 2\,y > 0, P(x)`
+ *   keeps its condition, and `f(\forall x > 0\; P(x), y)` has two
+ *   arguments;
+ * - no run of `\;` or wider comes before it, unless an operator follows
+ *   that run (`\forall x\; \in S\quad P(x)`): that run is the separator;
+ * - the condition before it and the body after it are each a relation, a
+ *   membership, a connective, a quantifier or a predicate application,
+ *   also in parentheses (not a bare symbol, so `\forall x \ge 2\,\pi` keeps
+ *   the condition `x \ge 2\pi`);
+ * - the body ends where a body after a comma ends: at the end of the
+ *   quantifier, at a connective, at a `;`, or at the comma that ended the
+ *   search;
+ * - neither holds an error.
+ *
+ * While the condition is read, the tokens of the run are in
+ * `parser._visualSpaceStops`: then `skipVisualSpace()` does not skip the run
+ * and the number parser does not read it as a digit group separator, so
+ * `x > 0\;` ends at the `0`.
+ *
+ * The search for runs stops at a keyword and at another quantifier, so the
+ * condition read for a run holds no quantifier at its top level. Otherwise,
+ * in a chain such as `\forall a > 0\; x_1 \text{ for all } y_1\; …`, each
+ * run would read the quantifiers after it again, and the number of reads
+ * would grow exponentially with the length of the chain. For the same
+ * reason, a run after a quantifier in a group is not a separator
+ * (`\forall x \in \{y \mid \forall z > 0, z > y\}\; P(x)` needs a comma),
+ * and a body that read a quantifier in a group is kept without the checks
+ * above (`\forall a > 0\; f(\forall b > 0\; P(b))`): otherwise each
+ * rejected run and the parse without a split would read the group again, at
+ * each level of nesting.
+ *
+ * While the condition is read, the stops of an enclosing parselet stay in
+ * `parser._visualSpaceStops`, with the run added to them.
+ */
+function parseQuantifierSplitAtSpace(
+  parser: Parser,
+  condTerminator: Readonly<
+    Partial<Terminator> & { condition: (p: Parser) => boolean }
+  >,
+  bodyTerminator: Readonly<Partial<Terminator>> | undefined,
+  terminator: Readonly<Terminator> | undefined
+): [MathJsonExpression, MathJsonExpression] | null {
+  const start = parser.index;
+
+  // Find each run of spacing commands at the top level: the token index
+  // where the run starts, the token index after the run, its width, and
+  // whether an operator of a condition follows it (`x\; \in S`).
+  let runs: [number, number, number, boolean][] = [];
+  let depth = 0;
+  // The token index of the first quantifier in a group, if any.
+  let nestedAt = Infinity;
+  // True if the scan stopped at a comma at the top level.
+  let atComma = false;
+  while (!parser.atEnd) {
+    const runStart = parser.index;
+    parser.skipSpace();
+    if (depth === 0 && QUANTIFIER_SPACE_SEPARATORS.has(parser.peek)) {
+      let width = 0;
+      while (QUANTIFIER_SPACE_SEPARATORS.has(parser.peek)) {
+        width += QUANTIFIER_SPACE_WIDTHS[parser.nextToken()] ?? 0;
+        parser.skipSpace();
+      }
+      runs.push([
+        runStart,
+        parser.index,
+        width,
+        QUANTIFIER_CONDITION_OPERATORS.has(parser.peek),
+      ]);
+      continue;
+    }
+    if (parser.atEnd) break;
+    if (depth === 0 && QUANTIFIER_SPACE_SCAN_STOPS.has(parser.peek)) {
+      // An explicit separator ends the condition: the spacing runs before
+      // it are in the condition (`\forall x > 2\,y > 0, P(x)`). A comma can
+      // also separate the items of an enclosing list
+      // (`f(\forall x > 0\; P(x), y)`), so a run of `\;` or wider stays a
+      // separator before a comma.
+      if (parser.peek === ',') {
+        atComma = true;
+        runs = runs.filter(([, , w]) => w >= 5);
+      } else if (QUANTIFIER_EXPLICIT_SEPARATORS.has(parser.peek)) runs = [];
+      break;
+    }
+    if (depth > 0 && nestedAt === Infinity && QUANTIFIERS.has(parser.peek))
+      nestedAt = parser.index;
+    const token = parser.nextToken();
+    if (QUANTIFIER_SCAN_OPENING_TOKENS.has(token)) depth += 1;
+    else if (QUANTIFIER_SCAN_CLOSING_TOKENS.has(token)) {
+      depth -= 1;
+      if (depth < 0) break;
+    }
+  }
+  parser.index = start;
+  // A run at the start is white space before the condition. A run after a
+  // quantifier in a group would read that group in each condition.
+  runs = runs.filter(([s, e]) => s !== start && e <= nestedAt);
+  // `sort()` is stable: runs of the same width stay from left to right.
+  const byWidth = [...runs].sort((a, b) => b[2] - a[2]);
+
+  const savedStops = parser._visualSpaceStops;
+  for (const [runStart, runEnd] of byWidth) {
+    // A run of `\;` or wider in the condition is a separator, not a space
+    // of the condition: `\forall x \in S\; x > 0 \quad (x \in T)`. A run
+    // before an operator (`\forall x\; \in S\quad P(x)`) is a space.
+    if (runs.some(([s, , w, beforeOp]) => s < runStart && w >= 5 && !beforeOp))
+      continue;
+    parser.index = start;
+    const stops = new Set<number>(savedStops);
+    for (let i = runStart; i < runEnd; i++) stops.add(i);
+    let condition: MathJsonExpression | null;
+    parser._visualSpaceStops = stops;
+    parser.enterQuantifierScope();
+    try {
+      condition = parser.parseExpression({
+        ...condTerminator,
+        condition: (p: Parser) =>
+          (p.index >= runStart && p.index <= runEnd) ||
+          condTerminator.condition(p),
+      });
+    } finally {
+      parser.exitQuantifierScope();
+      parser._visualSpaceStops = savedStops;
+    }
+    parser.skipSpace();
+    if (parser.index < runStart || parser.index > runEnd) continue;
+    if (!isCompoundProposition(condition) || hasError(condition)) continue;
+
+    parser.index = runEnd;
+    parser.enterQuantifierScope();
+    const body = parser.parseExpression(bodyTerminator);
+    parser.exitQuantifierScope();
+    parser.skipSpace();
+    if (body === null || hasError(body)) continue;
+    // A body that read a quantifier in a group is kept: after a rejection,
+    // the parse without a split would read the group again, and the reads
+    // would double at each level of nesting.
+    if (parser.index > nestedAt) return [condition!, body];
+    if (
+      isCompoundProposition(body) &&
+      (parser.atTerminator(terminator) ||
+        tightBindingCondition(parser, terminator) ||
+        parser.peek === ';' ||
+        (atComma && parser.peek === ','))
+    )
+      return [condition!, body];
+  }
+  parser.index = start;
+  return null;
+}
+
+/**
+ * The parse handler of a quantifier. With `splitAtSpace`, a run of spacing
+ * commands can separate the condition from the body
+ * (`parseQuantifierSplitAtSpace()`). The keyword forms (`\text{for all}`) go
+ * without it: in a chain of keyword clauses, the body read for a run reaches
+ * the next clause, and the parse after a rejected run reads it again, so the
+ * reads would double at each clause.
+ */
 export function parseQuantifier(
-  kind: 'NotForAll' | 'NotExists' | 'ForAll' | 'Exists' | 'ExistsUnique'
+  kind: 'NotForAll' | 'NotExists' | 'ForAll' | 'Exists' | 'ExistsUnique',
+  { splitAtSpace = true }: { splitAtSpace?: boolean } = {}
 ): (
   parser: Parser,
   terminator?: Readonly<Terminator>
@@ -1343,7 +1612,25 @@ export function parseQuantifier(
         parser.rebindSubscripts(body, names) ?? body,
       ] as MathJsonExpression;
     };
-    // 2a. `<condition> ( <body> )` with no separator, e.g.
+    // 2a. `<condition> <spacing> <body>`, e.g. `\forall x \in S\; P(x)`.
+    // Read before the group split below, which would otherwise read
+    // `x > 0\; P(x)` as the condition `x > 0 P` and the body `(x)`.
+    const spaced = splitAtSpace
+      ? parseQuantifierSplitAtSpace(
+          parser,
+          condTerminator,
+          useTightBinding
+            ? {
+                ...terminator,
+                condition: (p: Parser) => tightBindingCondition(p, terminator),
+              }
+            : terminator,
+          terminator
+        )
+      : null;
+    if (spaced) return bindQuantified(spaced[0], missingIfEmpty(spaced[1]));
+
+    // 2b. `<condition> ( <body> )` with no separator, e.g.
     // `\forall x > 0 (x^2 > 0)`. Parsing the condition greedily would absorb
     // the group as an implicit product, so first try with the group as a
     // terminator. The split is only accepted when the condition is compound
@@ -1428,7 +1715,7 @@ export function parseQuantifier(
       splitFrom = groupAt;
     }
 
-    // In quantifier scope for the same reason as the 2a split above: the
+    // In quantifier scope for the same reason as the 2b split above: the
     // condition is a proposition, and `\forall P(x), P(x)` must read its two
     // occurrences of `P(x)` identically.
     let condition = unsplitCondition;

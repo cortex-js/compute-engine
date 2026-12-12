@@ -1289,7 +1289,8 @@ const KEYWORDS: KeywordDef[] = [
     surface: 'for all',
     kind: 'prefix',
     precedence: 200, // Same as \forall
-    build: (parser, until) => parseQuantifier('ForAll')(parser, until!),
+    build: (parser, until) =>
+      parseQuantifier('ForAll', { splitAtSpace: false })(parser, until!),
   },
   {
     // Trailing qualifier form: `<body> \text{for all } n \ge 1`. The prefix
@@ -1319,7 +1320,8 @@ const KEYWORDS: KeywordDef[] = [
     surface: 'there exists',
     kind: 'prefix',
     precedence: 200, // Same as \exists
-    build: (parser, until) => parseQuantifier('Exists')(parser, until!),
+    build: (parser, until) =>
+      parseQuantifier('Exists', { splitAtSpace: false })(parser, until!),
   },
 
   // Variable binding / constraints
