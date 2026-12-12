@@ -170,6 +170,11 @@
 
 ### Resolved Issues
 
+- **In Epsil, `join` accepts a character kept in a variable** (CE-2460).
+  After `let c = "abc"[1]`, `join(c, "b")` was a type error, and now gives
+  `["a", "b"]`, as `join("abc"[1], "b")` does. After `c = "xyz"`, the same
+  call gives `"xyzb"`. A list literal with a spread, `[...c, "b"]`, accepts
+  the variable too.
 - **In Epsil, a named argument of a library function is accepted when a
   protocol has a member of the same name** (CE-1961). With a member
   `take(self: Self, n: integer)`, `take([1, 2, 3], count: 2)` gave the

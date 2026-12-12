@@ -1555,10 +1555,12 @@ export function enumerableFromSource(expr: Expression): boolean | undefined {
  * The `isEnumerable` handler of a collection operator that draws from SEVERAL
  * sources (`Zip`, `Join`, `Union`, …): every collection-typed operand must be
  * enumerable. Three-valued — one `false` decides, an `undefined` with no
- * `false` leaves the verdict unknown.
+ * `false` leaves the verdict unknown. An operand for which `oneElement` is
+ * true contributes one element, always available.
  */
 export function enumerableFromAllSources(
-  expr: Expression
+  expr: Expression,
+  oneElement?: (op: Expression) => boolean
 ): boolean | undefined {
   if (!isFunction(expr)) return undefined;
   let unknown = false;
@@ -1566,6 +1568,7 @@ export function enumerableFromAllSources(
     // Skip non-collection operands (a `Join` may mix scalars in): they
     // contribute themselves as a single element, always available.
     if (!op.isCollection && !typeCouldBeCollection(op.type.type)) continue;
+    if (oneElement?.(op) === true) continue;
     const e = op.isEnumerableCollection;
     if (e === false) return false;
     if (e === undefined) unknown = true;

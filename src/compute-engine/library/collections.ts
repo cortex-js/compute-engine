@@ -2192,6 +2192,40 @@ function validateAgainstDeclaration(
 // set accepts. The RESULT type is not read here; the `type:` handler
 // (`joinResultType`) owns it.
 const JOIN_SIGNATURE = parseType('(collection<any>*) -> collection');
+const CHARACTER_OR_STRING_TYPE = parseType('character | string');
+// The result of a `Join` of strings where an operand may also be a
+// character (`isTextJoinOperandType`): a string, or a list of characters.
+const JOINED_TEXT_TYPE = parseType('indexed_collection<character>');
+
+/**
+ * True when the type `t` of a `Join` operand admits a character and a
+ * string, and nothing else: `character | string`, the type that a local
+ * takes from a first value that is a character (`widenLocalType()`), as `c`
+ * in `let c = "abc"[1]`. Such an operand contributes characters whatever its
+ * value: a character is one element, and a string splices its characters.
+ * But the canonical form can neither wrap it as a scalar nor validate it as
+ * a collection, so it is kept as it is, and the evaluation, which builds the
+ * join again from the values of its operands, reads its value.
+ */
+function isTextJoinOperandType(t: Type): boolean {
+  return (
+    isSubtype(t, CHARACTER_OR_STRING_TYPE) &&
+    !isSubtype(t, 'string') &&
+    !isSubtype(t, 'character')
+  );
+}
+
+/**
+ * True when a `Join` operand of type `t` can make the join a string: a
+ * string, an operand typed `character | string` (`isTextJoinOperandType`),
+ * or a value of characters that may be a string, such as a nested join of
+ * such operands (`indexed_collection<character>`). A list of characters
+ * cannot be a string, and is not such an operand.
+ */
+function mayBeTextJoinOperandType(t: Type): boolean {
+  if (isSubtype(t, 'string') || isTextJoinOperandType(t)) return true;
+  return isSubtype(t, JOINED_TEXT_TYPE) && !provablyDisjoint(t, 'string');
+}
 // The full overload set of `Slice`. The custom `canonical` handler does the
 // argument validation that the default path would have done, against the
 // SAME contract that the engine registered, or a call that the definition
@@ -7982,6 +8016,10 @@ function joinedElementTypeD(
       eltTypes.push(op.type);
       continue;
     }
+    if (isTextJoinOperandType(op.type)) {
+      eltTypes.push('character');
+      continue;
+    }
     const elt = collectionElementType(op.type);
     if (elt !== undefined) eltTypes.push(elt);
     else if (op.type === 'unknown') wholeUnknown = true;
@@ -8056,6 +8094,12 @@ function cellsResultType(
 function joinResultTypeD(ops: ReadonlyArray<OperandDescriptor>): Type {
   if (ops.length > 0 && ops.every((op) => isSubtype(op.type, 'string')))
     return 'string';
+  // When the other operands are strings, an operand that may hold a string
+  // or a character (`isTextJoinOperandType`) gives a string when it holds a
+  // string, and a list of characters when it holds a character. So does a
+  // nested join of such operands, typed `indexed_collection<character>`.
+  if (ops.length > 0 && ops.every((op) => mayBeTextJoinOperandType(op.type)))
+    return JOINED_TEXT_TYPE;
   if (ops.some((op) => isRecordShapedType(op.type))) return 'record';
   if (ops.some((op) => isSubtype(op.type, DICTIONARY_SHAPE_TYPE)))
     return 'dictionary';
@@ -8073,6 +8117,7 @@ function joinResultTypeD(ops: ReadonlyArray<OperandDescriptor>): Type {
     const unstated = ops.some(
       (op) =>
         !isAtomicJoinOperandD(op) &&
+        !isTextJoinOperandType(op.type) &&
         (collectionElementType(op.type) ?? 'unknown') === 'unknown'
     );
     const elements = unstated ? undefined : joinedElementTypeD(ops);
@@ -13276,8 +13321,8 @@ const reduceEvaluate = <R>(
 function joinCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (!isFunction(expr)) return noSteps();
   if (route === undefined) {
-    // An operand whose value is now one number is one element
-    // (`settledScalarJoinOperand`): its `each()` has no element.
+    // An operand whose value is now one number or one character is one
+    // element (`settledScalarJoinOperand`): its `each()` does not give it.
     const sources = expr.ops.map((op) =>
       isAtomicJoinOperand(op) ? op : (settledScalarJoinOperand(op) ?? op.each())
     );
@@ -13349,8 +13394,8 @@ function* joinAtSteps(
   if (typeof index !== 'number' || !isFunction(expr)) return undefined;
 
   // An operand that the canonical form did not wrap (`2z`, CE-2195) and
-  // whose value is now one number is that value, one element, as in the
-  // `iterator` handler.
+  // whose value is now one number or one character is that value, one
+  // element, as in the `iterator` handler.
   const settled = new Set<Expression>();
   const ops = expr.ops.map((op) => {
     const value = settledScalarJoinOperand(op);
@@ -13505,7 +13550,14 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       )
     )
       return false;
-    return enumerableFromAllSources(expr);
+    // An operand typed `character | string` that holds a character is one
+    // element, always available, as for the iterator (`joinCells`).
+    return enumerableFromAllSources(
+      expr,
+      (op) =>
+        isTextJoinOperandType(op.type.type) &&
+        settledScalarJoinOperand(op) !== undefined
+    );
   },
   isLazy: (_expr) => true,
   // Without this, `materialize()` never reaches its key-value branch (it
@@ -13574,7 +13626,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     if (!isFunction(expr)) return undefined;
     if (expr.nops === 0) return true;
     // An atomic (tuple) operand IS one element, so it is never empty, and
-    // so is an operand whose value is now one number
+    // so is an operand whose value is now one number or one character
     // (`settledScalarJoinOperand`).
     return kleeneAnd(
       expr.ops.map((op) =>
@@ -18273,8 +18325,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // the join absent (`propagate`), as for every operator whose
     // parameters are all collections; the `tuple` arm makes the signature
     // say otherwise, so the behavior is declared.
+    // The third arm admits an operand typed `character | string`
+    // (`isTextJoinOperandType`), which the canonical form keeps as it is: a
+    // local whose first value is a character has that type. It is the last
+    // arm and the widest, so an operand that the second arm admits selects
+    // the second arm, and takes its inference.
     signature:
-      '((T+) -> T where T: string) & (((collection<any> | tuple)*) -> collection)',
+      '((T+) -> T where T: string) & (((collection<any> | tuple)*) -> collection) & (((collection<any> | tuple | character)*) -> collection)',
     missingBehavior: 'propagate',
     parameters: [
       {
@@ -18328,8 +18385,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     complexity: 8200,
     threadsConditionals: true,
     // A tuple operand is admitted, and an absent operand makes the list
-    // absent, as for `Join`.
-    signature: '((collection<any> | tuple)*) -> list',
+    // absent, as for `Join`. So is an operand typed `character | string`,
+    // with the second arm, as for `Join`.
+    signature:
+      '(((collection<any> | tuple)*) -> list) & (((collection<any> | tuple | character)*) -> list)',
     missingBehavior: 'propagate',
     canonical: (ops, { engine: ce }) => canonicalJoin(ce, 'ListJoin', ops),
     // A list literal is a value: evaluating it lists the elements of each
@@ -27817,11 +27876,19 @@ export function* reduceCollection<T>(
  * element, as in the evaluation. `undefined` for every other operand. Reads
  * the value by evaluating the operand, which is done only for an operand
  * whose type is not a collection (`2z` once `z` holds a number), never for
- * a source of elements such as `Sort(L)`.
+ * a source of elements such as `Sort(L)`. An operand typed
+ * `character | string` (`isTextJoinOperandType`) is read too, when it is a
+ * symbol or a pure expression: when it holds a character, that character is
+ * one element, and when it holds a string, it is evaluated again by its
+ * `each()`, which an operand with an effect must not be.
  */
 function settledScalarJoinOperand(op: Expression): Expression | undefined {
   if (isAtomicJoinOperand(op) || op.isCollection) return undefined;
-  if (typeCouldBeCollection(op.type.type)) return undefined;
+  if (
+    typeCouldBeCollection(op.type.type) &&
+    !(isTextJoinOperandType(op.type.type) && (isSymbol(op) || op.isPure))
+  )
+    return undefined;
   const value = op.evaluate();
   return !value.isCollection && isProvablyScalarJoinOperand(value)
     ? value
@@ -27830,8 +27897,8 @@ function settledScalarJoinOperand(op: Expression): Expression | undefined {
 
 /**
  * True when the `Join` operand `op` is one element: a tuple
- * (`isAtomicJoinOperand`), or an operand whose value is now one number
- * (`settledScalarJoinOperand`).
+ * (`isAtomicJoinOperand`), or an operand whose value is now one number or
+ * one character (`settledScalarJoinOperand`).
  */
 function isOneElementJoinOperand(op: Expression): boolean {
   return isAtomicJoinOperand(op) || settledScalarJoinOperand(op) !== undefined;
@@ -28291,7 +28358,9 @@ function canonicalJoin(
 /**
  * The operands `ops` of a `Join` or a `ListJoin`, validated against
  * `JOIN_SIGNATURE`, except each operand that `mayBeListOfPointsJoinOperand`
- * accepts: it keeps its position and is not validated. The signature is a
+ * accepts and each operand typed `character | string`
+ * (`isTextJoinOperandType`): it keeps its position and is not validated.
+ * The signature is a
  * sequence of one parameter type, so the validation of the other operands
  * does not depend on their positions.
  */
@@ -28302,8 +28371,9 @@ function validateJoinOperands(
   const kept = ops.map(
     (op) =>
       op.isValid &&
-      isTupleOrTupleUnionShapedType(op.type.type) &&
-      mayBeListOfPointsJoinOperand(op)
+      ((isTupleOrTupleUnionShapedType(op.type.type) &&
+        mayBeListOfPointsJoinOperand(op)) ||
+        isTextJoinOperandType(op.type.type))
   );
   const checked = ops.filter((_, i) => !kept[i]);
   const validated =

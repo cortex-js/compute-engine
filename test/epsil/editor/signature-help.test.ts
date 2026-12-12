@@ -66,6 +66,7 @@ describe('EPSIL SIGNATURE HELP: CALLEE', () => {
     expect(result?.signatures.map((s) => s.label)).toEqual([
       'join(T+) -> T where T: string',
       'join((collection<any> | tuple)*) -> collection',
+      'join((character | collection<any> | tuple)*) -> collection',
     ]);
   });
 
