@@ -1496,13 +1496,22 @@ export function functionLowering(
       // (`argType()`).
       const s =
         op === undefined ? undefined : argType(op, unionOf(p) ?? numbers);
+      // M - [0, 0, Y] in a wrapper can have type list<any^3> (CE-2756).
+      // The static type proves a list and the flat numeric IR proves its
+      // elements are numbers. Neither proves a narrower numeric subtype.
       const proven = cx.heldParams.has(v)
         ? t.proven
         : record?.head === 'Dictionary' && typeof index === 'number'
           ? record.fields?.[index]?.proven
           : s !== undefined && !isUntyped(s) && isSubtype(s, numbers)
             ? s
-            : undefined;
+            : point === undefined &&
+                unionOf(p) !== undefined &&
+                typeof s === 'object' &&
+                s.kind === 'list' &&
+                isUntyped(s.elements)
+              ? { kind: 'list' as const, elements: 'number' as const }
+              : undefined;
       const { proven: _, ...plain } = t;
       return proven === undefined ? undefined : { ...plain, proven };
     }
@@ -1643,8 +1652,8 @@ export function functionLowering(
     return v;
   };
 
-  /** `asAny()` of each function literal; `null` where it is `undefined`. */
-  const retyped = new Map<Fn, Fn | null>();
+  /** One copy per set of parameters holding lists. */
+  const retyped = new Map<Fn, Map<string, Fn | null>>();
   /** The function literal `literal` of the call `e`, boxed again with each
    *  parameter of a stated union type declared `any` (CE-2544): its body has
    *  the static types of the function whose parameter is of type `any`, and
@@ -1663,11 +1672,26 @@ export function functionLowering(
     e: Fn,
     key: object,
     literal: Fn,
-    sig: ReturnType<typeof signatureTypes>
+    sig: ReturnType<typeof signatureTypes>,
+    params: UserFunction['params']
   ): Fn | undefined => {
     const at = sig.params.map((p) => 'asAny' in p && p.asAny === true);
     if (!at.some((x) => x)) return undefined;
-    const known = retyped.get(literal);
+    // A host handler can ask for the type of a parameter (`At(a, 1)` in a
+    // dot product, CE-2756). Its answer is cached by node, so calls that
+    // hold lists at different positions need separate copies. Keep the
+    // body's annotation `any` for tests that read the held IR type.
+    const lists = params.map((p, i) =>
+      at[i] &&
+      p.shape.length === 1 &&
+      p.tuple === undefined &&
+      p.type?.proven !== undefined &&
+      isSubtype(p.type.proven, 'list<number>')
+    );
+    const mask = lists.join(',');
+    let copies = retyped.get(literal);
+    if (!copies) retyped.set(literal, (copies = new Map()));
+    const known = copies.get(mask);
     if (known !== undefined) return known ?? undefined;
     const ce = e.engine as unknown as IComputeEngine;
     // The scope that holds the function, from the scope of the walk.
@@ -1772,7 +1796,7 @@ export function functionLowering(
     let out: Fn | undefined;
     try {
       if (size(literal) > MAX_FOLD_EXPANDED_NODES) {
-        retyped.set(literal, null);
+        copies.set(mask, null);
         return undefined;
       }
       const json = literal.json as unknown;
@@ -1800,14 +1824,23 @@ export function functionLowering(
           return at[i] ? parameterName(p) === parameterName(q) : same(q, p);
         }) &&
         same(literal.ops[0], again.ops[0])
-      )
+      ) {
         out = again as Fn;
+        lists.forEach((list, i) => {
+          if (!list) return;
+          const p = again.ops[i + 1];
+          const a = isFunction(p, 'Optional') ? p.ops[0] : p;
+          if (!isFunction(a, 'Typed')) return;
+          const d = a.ops[0].valueDefinition;
+          if (d) cx.handlerLists.add(d);
+        });
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'CancellationError')
         throw error;
       out = undefined;
     }
-    retyped.set(literal, out ?? null);
+    copies.set(mask, out ?? null);
     return out;
   };
 
@@ -1825,9 +1858,6 @@ export function functionLowering(
     listedAt: (v: V) => Listed = (v) => listedOf(cx, v)
   ): UserFunction => {
     begun += 1;
-    // A parameter of a stated union type: the body of the function whose
-    // parameter is of type `any` (`asAny()`; CE-2544).
-    const literal = asAny(e, key, written, sig) ?? written;
     const { names } = sig;
     const params = sig.params.map((declared, i) => {
       // A record (or, at a parameter of no stated type or `any`, a string
@@ -2028,6 +2058,7 @@ export function functionLowering(
         );
       return p;
     });
+    const literal = asAny(e, key, written, sig, params) ?? written;
     // A parameter of no stated type that binds a list or a point whole
     // (P1): the engine inferred the result with that parameter read as a
     // scalar, so the body decides the result, as with no stated result.
@@ -2675,6 +2706,19 @@ export function functionLowering(
     return v;
   };
 
+  // In P(x,y) = f([x,y]), the type can be list<unknown>. The literal
+  // tells the interpreter to map, and the IR settles its numeric elements.
+  const numericListLiteral = (op: Expression, v: V): boolean => {
+    if (!isFunction(op, 'List') || op.nops === 0 || !cx.isLibrary(op))
+      return false;
+    const t = type(v);
+    return (
+      t.shape.length === 1 &&
+      (t.lane === 'real' || t.lane === 'integer') &&
+      !cx.tuples.has(v)
+    );
+  };
+
   /** A call of the user function that the head of `e` resolves to, or of
    *  the function of that name being lowered; with `given`, of the values
    *  of its arguments, already lowered. `nanForAbsent`: every reader of
@@ -2878,7 +2922,8 @@ export function functionLowering(
           if (
             sig.mapsAt(i, false) &&
             !sig.pointsAt(i) &&
-            hasUnsettledShape(op.type.type)
+            hasUnsettledShape(op.type.type) &&
+            !numericListLiteral(op, lowered[i])
           )
             decline(
               op,
@@ -3201,7 +3246,8 @@ export function functionLowering(
         if (
           fn.params[i].shape.length === 0 &&
           fn.mapsAt(i, false) &&
-          hasUnsettledShape(op.type.type)
+          hasUnsettledShape(op.type.type) &&
+          !numericListLiteral(op, values[i])
         )
           decline(
             op,

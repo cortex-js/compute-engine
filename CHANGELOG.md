@@ -35,6 +35,17 @@
 - **Epsil completion searches descriptions and keywords of names defined
   by the host or a prelude.** Typing `radiu` finds a prelude function
   named `circle` when its `///` comment mentions the radius.
+- **JavaScript compiles more plot formulas by reference.** A host compile
+  handler can see the numeric list passed to a union parameter (CE-2756).
+  A function can also map over a numeric list literal made from untyped
+  parameters on JavaScript, interval JavaScript and GLSL.
+- **JavaScript comprehensions can read a seeded random list whose length
+  depends on an input.** Each read site reuses the draws while the count
+  stays the same (CE-2864).
+- **Converting a list of colours to OKLab takes one conversion pass on
+  JavaScript.** The 31-colour HSV example now emits 3 loops including
+  construction, down from 79 (CE-2862).
+
 - **The limit of `Sign` at infinity now evaluates.**
   `\lim_{x\to\infty}\operatorname{sgn}(x)` is now `1`, and it is `-1` at
   `-\infty`. So an integral with an infinite bound whose antiderivative

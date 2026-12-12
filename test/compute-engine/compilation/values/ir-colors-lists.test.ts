@@ -17,6 +17,7 @@
 
 import { existsSync } from 'node:fs';
 import { compile } from '../../../../src/compile';
+import { createJavaScriptRuntime } from '../../../../src/runtime';
 import { compileSlice } from '../../../../src/compute-engine/compilation/ir/index';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
@@ -329,16 +330,41 @@ describe('IR profile, batch G24: a colour constructor of a list (JavaScript)', (
     );
   });
 
+  test('CE-2862: one conversion pass for neyret/z03scvxmie', () => {
+    const r = check(
+      ['AsOklab', ['Hsv', 200, 1, ['Divide', ['Range', 0, 30], 30]]],
+      [{}]
+    );
+    // One tick site per chunked loop, including the input list operations.
+    const source = `${r.preamble ?? ''}\n${r.code}`;
+    expect(source.match(/_SYS\.tick\(/g)?.length ?? 0).toBeLessThanOrEqual(4);
+    const got = r.run!();
+    expect(got).toHaveLength(31);
+    expect(r.run!()).toBe(got);
+    const load = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+    expect(load({})).toEqual(got);
+  });
+
+  test('AsOklab preserves alpha on a list of wide-gamut colours', () => {
+    const D = [0.25, 1, 0.75];
+    const r = check(['AsOklab', ['Oklch', 0.7, 0.5, 30, 'D']], [{ D }]);
+    expect(r.run!({ D } as never)).toMatchObject([
+      { space: 'oklab', alpha: 0.25 },
+      { space: 'oklab', alpha: undefined },
+      { space: 'oklab', alpha: 0.75 },
+    ]);
+    expect(r.run!({ D: [] } as never)).toEqual([]);
+  });
+
   test('AsOklab of a list of colours, and of a name that holds one', () => {
     check(['AsOklab', ['Hsv', ...ops('D')]], POINTS);
     check(['AsRgb', ['Oklch', 0.6, 0.1, ['Multiply', 300, 'D']]], POINTS);
     const r = check(['AsOklab', 'Cl'], [{}]);
     // A list of constant colours: the kernel of the runtime of each element
     // is computed once, when the code is loaded, not at each call.
-    expect(r.preambleOnce ?? '').toMatch(
-      /_SYS\.colorTo\('rgb', 'hsv', 10, 0\.5, 0\.5\)/
-    );
-    expect(r.code).not.toMatch(/_SYS\.colorTo\(/);
+    expect(r.preambleOnce ?? '').toMatch(/_SYS\.colorAsOklab\('hsv', v\d+\)/);
+    expect(r.code).not.toMatch(/_SYS\.colorAsOklab\(/);
+    expect(r.run!()).toBe(r.run!());
   });
 
   test('the result read by At, Length and Sum', () => {

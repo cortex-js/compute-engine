@@ -827,7 +827,6 @@ function lowerOnce(
       reads: [string, V | undefined][];
       tests?: (boolean | undefined)[];
       sums?: (ReturnType<Lowering['sumTests']['get']> | undefined)[];
-      seededAt?: number;
     }
   >();
   // The id of a node, and of a definition: equal ids for two nodes of the
@@ -1006,6 +1005,7 @@ function lowerOnce(
       ? `the compile handler of \`${e.operator}\` is not asked about a node of a value of more than ${MAX_FOLD_EXPANDED_NODES} nodes as a tree`
       : handlerAnswer(
           e,
+          cx.handlerLists,
           interval
             ? 'interval-javascript'
             : options.javascript
@@ -2576,16 +2576,6 @@ function lowerOnce(
       !emptyLanes.has(e) &&
       !lists.isRowsArgument(e);
     const id = shared ? idOf(e) : 0;
-    const seededChoice =
-      shared &&
-      options.javascript &&
-      !bigint &&
-      isFunction(e, 'WithRandomSeed') &&
-      e.nops === 2 &&
-      isNumber(e.ops[0]) &&
-      isFunction(e.ops[1], 'RandomChoice') &&
-      isLibrary(e) &&
-      isLibrary(e.ops[1]);
     if (shared) {
       const m = memo.get(id);
       if (
@@ -2594,8 +2584,6 @@ function lowerOnce(
         // A `mixed` opaque field is lowered at each read, where `field()` of
         // `lower-records.ts` admits only a copy into a constructor.
         type(m.v).opaque !== 'mixed' &&
-        (m.seededAt === undefined ||
-          (m.region === b.current() && m.seededAt === b.effects)) &&
         m.reads.every(([n, v]) => bound(n) === v)
       ) {
         const tests = m.tests;
@@ -2619,7 +2607,6 @@ function lowerOnce(
       }
     }
     const region = b.current();
-    const start = region.body.length;
     const effects = b.effects;
     const scope = isFunction(e) ? e.localScope : undefined;
     if (scope !== undefined) scopes.push(scope);
@@ -2639,31 +2626,7 @@ function lowerOnce(
       );
     if (lane === 'string' && (!options.javascript || bigint))
       decline(e, 'a string: text compiles on javascript only');
-    // A single built-in choice in a literal seed frame draws from a private
-    // stream. Reuse its list in this region after the original choice succeeds.
-    const repeatsChoice =
-      seededChoice &&
-      region.body.slice(start, -1).every((i) => i.k === 'const') &&
-      (() => {
-        const frame = region.body.at(-1);
-        if (frame?.k !== 'region' || frame.op !== 'seeded') return false;
-        const [inner] = frame.regions;
-        const choice = inner.body.at(-1);
-        return (
-          choice?.k === 'region' &&
-          choice.op === 'choice' &&
-          frame.outs.at(-1) === v &&
-          inner.yields.at(-1) === choice.outs.at(-1) &&
-          inner.body
-            .slice(0, -1)
-            .every(
-              (i) =>
-                i.k === 'const' ||
-                (i.k === 'op' && rowOfOp(rows, i.op)?.row.effect === 'pure')
-            )
-        );
-      })();
-    if (shared && v !== undefined && (b.effects === effects || repeatsChoice)) {
+    if (shared && v !== undefined && b.effects === effects) {
       const reads = [...facts(e).names].map((n): [string, V | undefined] => [
         n,
         bound(n),
@@ -2676,7 +2639,6 @@ function lowerOnce(
         reads,
         tests: tests.some((x) => x !== undefined) ? tests : undefined,
         sums: sumsOf.some((x) => x !== undefined) ? sumsOf : undefined,
-        ...(repeatsChoice ? { seededAt: b.effects } : {}),
       });
     }
     return unlisted(e, v);
@@ -6817,8 +6779,33 @@ function lowerOnce(
     want: boolean
   ): V | undefined => {
     const start = b.types.length;
-    const { region, result, after, bindings, before } = arm(f);
+    const mark = b.mark();
+    const { region: frame, result, after, bindings, before } = arm(f);
     const changed = bindings.filter((_, i) => after[i] !== before[i]);
+    // A single choice from a private stream has no effect on the caller.
+    // Check the lowered count too. Only pure instructions may leave the
+    // frame, and the choice can still throw at its original point of use.
+    const choice = frame.body.at(-1);
+    if (
+      want &&
+      options.javascript &&
+      !bigint &&
+      Number.isFinite(constant(seed)) &&
+      changed.length === 0 &&
+      choice?.k === 'region' &&
+      choice.op === 'choice' &&
+      choice.outs[1] === result &&
+      frame.body.slice(0, -1).every(
+        (i) =>
+          i.k === 'const' ||
+          (i.k === 'op' && rowOfOp(rows, i.op)?.row.effect === 'pure')
+      )
+    ) {
+      b.restore(mark);
+      frame.body.slice(0, -1).forEach((i) => b.current().body.push(i));
+      const args = [seed, choice.args[0]];
+      return region('choice.seeded', args, [], () => [], node)[1];
+    }
     if (want && result === undefined) decline(node, 'a frame with no value');
     // A value made in the frame is not visible after it: the length of a
     // list made in the frame is a result too (the row `seeded`), also that
@@ -6832,10 +6819,10 @@ function lowerOnce(
       ]),
     ];
     // A length before the lists whose types name it.
-    region.yields.push(...lengths);
-    region.yields.push(...changed.map((x) => after[bindings.indexOf(x)]));
-    if (want) region.yields.push(result!);
-    const ys = region.yields;
+    frame.yields.push(...lengths);
+    frame.yields.push(...changed.map((x) => after[bindings.indexOf(x)]));
+    if (want) frame.yields.push(result!);
+    const ys = frame.yields;
     const outs = ys.map((y) => keep(y, b.newValue(type(y))));
     regionRow('seeded')!
       .results([seed], ys.map(type), outs, ys)!
@@ -6845,7 +6832,7 @@ function lowerOnce(
       outs,
       op: 'seeded',
       args: [seed],
-      regions: [region],
+      regions: [frame],
       site: text(node),
     });
     changed.forEach((x, j) => (x.v = outs[lengths.length + j]));
@@ -10407,7 +10394,7 @@ function lowerOnce(
     r.body.some(
       (i) =>
         drawSite(i) ||
-        (i.k === 'region' && i.op === 'seeded') ||
+        (i.k === 'region' && (i.op === 'seeded' || i.op === 'choice.seeded')) ||
         regionsOf(i).some(draws)
     );
 
@@ -10450,6 +10437,7 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    handlerLists: new WeakSet(),
     realParams,
     staticType,
     revokeReal,

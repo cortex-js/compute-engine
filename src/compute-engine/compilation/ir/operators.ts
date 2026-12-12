@@ -712,6 +712,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // channels of a colour of the space `a` and of one of the space `b`, in
   // that order (APCA is not symmetric).
   ...COLOR_SPACES.flatMap((from) => [
+    // AsOklab on JavaScript lists reads the whole colour, alpha included.
+    row(undefined,    1,          [[[K], K, `color.oklab.${from}`]], {}),
     row(undefined,    3,          [[[R, R, R], K, `color.to.hsv.${from}`]], {}),
     // The OKLCh of a colour, the kernels of `numerics/color-kernels.ts` on
     // doubles: a conversion of an arm of a join of many arms.
@@ -850,6 +852,14 @@ const listOf = (element: IRType, n: Length): IRType =>
 const rowElement = (t: IRType): boolean =>
   t.shape.length === 1 && (t.lane === R || t.lane === I);
 
+const choiceResults: RegionRow['results'] = (_, ys, [count]) =>
+  ys.length === 0
+    ? [
+        { lane: I, shape: [] },
+        { lane: R, shape: [{ v: count }] },
+      ]
+    : undefined;
+
 export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
   {
     op: 'build',
@@ -896,13 +906,14 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
     effect: 'effectful',
     args: [R],
     params: [],
-    results: (_, ys, [count]) =>
-      ys.length === 0
-        ? [
-            { lane: I, shape: [] },
-            { lane: R, shape: [{ v: count }] },
-          ]
-        : undefined,
+    results: choiceResults,
+  },
+  {
+    op: 'choice.seeded',
+    effect: 'may-fail',
+    args: [R, R],
+    params: [],
+    results: choiceResults,
   },
   // `RandomSample(L, k)` of a list of `n` elements: the indices from 0 of
   // the `k` elements drawn as the interpreter draws them (its body is

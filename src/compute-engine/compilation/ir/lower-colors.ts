@@ -272,7 +272,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
 
   /** Every colour that `v` holds (`v` itself, the elements of a list, the
    *  fields of a record) has the alpha 1, as the code proves it: a colour
-   *  made of the constant alpha 1, a colour of a kernel of the runtime, and
+   *  made of the constant alpha 1, a colour of an opaque kernel, and
    *  a value made of such colours (a list, a join of an `if` or a `loop`, an
    *  element or a field read of them, the result of a call of a function
    *  whose value is such a colour). A parameter (also the carried value of
@@ -295,8 +295,9 @@ export function colorLowering(cx: Lowering): ColorLowering {
     if (i !== undefined) {
       if (/^color\.(rgb|hsl|hsv|oklab|oklch)$/.test(i.op))
         return i.args.length === 4 && cx.constant(i.args[3]) === 1;
-      // The kernels of the runtime give a colour of no alpha; no colour of
-      // a palette of `Colormap` has one.
+      // A whole-colour conversion preserves alpha. The kernels of real
+      // operands below give a colour with no alpha.
+      if (i.op.startsWith('color.oklab.')) return opaqueColors(i.args[0]);
       if (/^(color\.(to|via|gamut|oklch)\.|colormap$)/.test(i.op)) return true;
       // A read of an element or of a field holds the colours of its
       // operand.
@@ -479,6 +480,17 @@ export function colorLowering(cx: Lowering): ColorLowering {
       same(alpha, c.parts[3])
     )
       return c.v;
+    // On JavaScript a list operation costs a loop and a new list. Convert
+    // each colour in one pass, keeping the scalar arithmetic for one colour.
+    if (
+      space === 'oklab' &&
+      c.v !== undefined &&
+      type(c.v).shape.length > 0 &&
+      cx.runtimeLengths &&
+      !cx.interval &&
+      !cx.bigint
+    )
+      return cx.apply(e, opRow(`color.oklab.${c.space}`), [c.v]);
     switch (space) {
       case 'rgb':
         return make(e, 'rgb', [...srgb(e, c), alpha]);

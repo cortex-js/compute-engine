@@ -35,6 +35,8 @@ import type {
 } from '../numerics/color-conversion.js';
 import {
   oklabToOklchDoubles,
+  oklchToOklabDoubles,
+  srgbToOklabDoubles,
   srgbToOklchDoubles,
 } from '../numerics/color-kernels.js';
 import {
@@ -395,6 +397,19 @@ export const colorHelpers = {
         ? nanColor('rgb')
         : color('rgb', ...channelsToSrgb(space, ch), undefined);
     return { space: 'rgb', c0, c1, c2, alpha };
+  },
+  // One element of AsOklab on a list. As in the interpreter, convert
+  // OKLCh directly to OKLab to preserve colours outside the sRGB gamut.
+  colorAsOklab(from: ColorChannelSpace, c: CompiledColor): CompiledColor {
+    const ch = readColorChannels(from, c.c0, c.c1, c.c2);
+    if (ch === undefined) return color('oklab', NaN, NaN, NaN, c.alpha);
+    const lab =
+      from === 'oklab'
+        ? ch
+        : from === 'oklch'
+          ? oklchToOklabDoubles(...ch)
+          : srgbToOklabDoubles(...channelsToSrgb(from, ch));
+    return color('oklab', ...lab, c.alpha);
   },
   // `AsHsv` and `AsHsl` (`to` of `hsv`, `hsl`): of a colour of that space,
   // its channels read (the hue reduced, the others clamped); of another, the

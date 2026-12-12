@@ -1,0 +1,120 @@
+/** By-reference calls from the Tycho codegen audit, §§2.1 and 2.2. */
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+
+test('a mapped list literal in an untyped caller, P(x,y) = f([x,y])', () => {
+  const ce = new ComputeEngine();
+  ce.assign(
+    'f',
+    ce.box([
+      'Function',
+      ['Mod', 'x', 1],
+      ['Typed', 'x', 'broadcastable<number>'],
+    ])
+  );
+  ce.assign('P', ce.box(['Function', ['f', ['List', 'x', 'y']], 'x', 'y']));
+  ce.declare('x', 'real');
+  ce.declare('y', 'real');
+  const p = ce.expr(['P', 'x', 'y']);
+  const point = { x: 1.125, y: 2.5 };
+  expect(ce.expr(['P', point.x, point.y]).evaluate().json).toEqual([
+    'List',
+    0.125,
+    0.5,
+  ]);
+  expect(compile(p, { fallback: false }).run!(point as never)).toEqual([
+    0.125, 0.5,
+  ]);
+  const box = compile(p, { to: 'interval-js', fallback: false }).run!(
+    point as never
+  );
+  expect(box).toHaveLength(2);
+  for (const [i, n] of [0.125, 0.5].entries()) {
+    const { lo, hi } = (box as { value: { lo: number; hi: number } }[])[i]
+      .value;
+    expect(lo).toBeLessThanOrEqual(n);
+    expect(hi).toBeGreaterThanOrEqual(n);
+  }
+  expect(compile(p, { to: 'glsl', fallback: false }).success).toBe(true);
+});
+
+test('a host At handler sees the numeric list held by a union parameter (CE-2756)', () => {
+  const ce = new ComputeEngine();
+  const def = ce.lookupDefinition('At');
+  if (!def || !('operator' in def)) throw new Error('missing At');
+  const seen = new Set<string>();
+  def.operator.compile = ([base], _c, context) => {
+    const type = ce.type(context.typeOf!(base));
+    seen.add(type.toString());
+    if (!type.matches('list<number>')) throw new Error('unsettled read');
+    return undefined;
+  };
+  ce.assign(
+    'v',
+    ce.box([
+      'Function',
+      ['Sin', ['Multiply', 2, ['List', 'x', 'x']]],
+      ['Typed', 'x', 'broadcastable<number>'],
+    ])
+  );
+  ce.assign(
+    'd',
+    ce.box([
+      'Function',
+      ['Multiply', ['At', 'a', 1], ['At', 'a', 2]],
+      ['Typed', 'a', 'indexed_collection<number> | tuple'],
+    ])
+  );
+  ce.assign('Q', ce.box(['Function', ['d', ['v', 'x']], 'x']));
+  ce.declare('x', 'real');
+  const r = compile(ce.expr(['Q', 'x']), { to: 'javascript', fallback: false });
+  expect(r.run!({ x: 0.3 } as never)).toBeCloseTo(Math.sin(0.6) ** 2);
+  expect([...seen]).toEqual(['list<number>']);
+});
+
+test('a tuple call does not reuse the handler answer of a list call', () => {
+  const ce = new ComputeEngine();
+  const def = ce.lookupDefinition('At');
+  if (!def || !('operator' in def)) throw new Error('missing At');
+  def.operator.compile = ([base], _c, context) => {
+    const t = context.typeOf!(base);
+    if (typeof t === 'object' && t.kind === 'list') return ce.number(7);
+    return undefined;
+  };
+  ce.assign(
+    'd',
+    ce.box([
+      'Function',
+      ['At', 'a', 1],
+      ['Typed', 'a', 'indexed_collection<number> | tuple'],
+    ])
+  );
+  ce.declare('x', 'real');
+  const pair = ce.expr([
+    'List',
+    ['d', ['List', 'x', 2]],
+    ['d', ['Tuple', 3, 'x']],
+  ]);
+  const r = compile(pair, { to: 'javascript', fallback: false });
+  expect(r.run!({ x: 4 } as never)).toEqual([7, 3]);
+});
+
+test('a numeric vector difference proves the collection arm (CE-2756)', () => {
+  const ce = new ComputeEngine();
+  const param = ['Typed', 'M', 'indexed_collection<number> | tuple'];
+  ce.assign('component', ce.box(['Function', ['At', 'M', 3], param] as never));
+  ce.assign(
+    'shift',
+    ce.box([
+      'Function',
+      ['component', ['Subtract', 'M', ['List', 0, 0, 'y']]],
+      param,
+      'y',
+    ] as never)
+  );
+  ce.declare('x', 'real');
+  const r = compile(ce.expr(['shift', ['List', 0, 1, 'x'], 2]), {
+    fallback: false,
+  });
+  expect(r.run!({ x: 5 } as never)).toBe(3);
+});

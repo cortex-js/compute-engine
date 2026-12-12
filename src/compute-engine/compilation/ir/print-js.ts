@@ -519,6 +519,7 @@ export const JS: Syntax = deepFreeze({
     'rem': '($0 % $1)',
     ...Object.fromEntries(
       COLOR_SPACES.flatMap((from) => [
+        [`color.oklab.${from}`, `_SYS.colorAsOklab('${from}', $0)`],
         [`color.to.hsv.${from}`, `_SYS.colorTo('hsv', '${from}', $0, $1, $2)`],
         [`color.oklch.${from}`, `_SYS.colorTo('oklch', '${from}', $0, $1, $2)`],
         [`color.to.hsl.${from}`, `_SYS.colorTo('hsl', '${from}', $0, $1, $2)`],
@@ -591,6 +592,21 @@ export const JS: Syntax = deepFreeze({
     'derivative': ({ outs: [out], args: [x], params: [t] }) => ({
       open: [`const ${out} = _SYS.nd((${t}) => {`],
       close: ([y]) => [`  return ${y};`, `}, 1, 'scalar')(${x});`],
+    }),
+    // Function-scoped so a loop reuses the list after the first read.
+    // The seed is constant. The count can depend on a loop parameter.
+    'choice.seeded': ({ outs: [c, out], args: [seed, n] }) => ({
+      open: [
+        `var ${out}_cache, ${out}_count;`,
+        `const ${out}_n = ${n};`,
+        `if (${out}_count !== ${out}_n) {`,
+        `  ${out}_cache = _SYS.withRandomSeed(${seed}, () => _SYS.randomChoice(_SYS.domainInterval('RandomChoice', 0, 1), ${out}_n));`,
+        `  ${out}_count = ${out}_n;`,
+        '}',
+        `const ${out} = ${out}_cache;`,
+        `const ${c} = ${out}.length;`,
+      ],
+      close: () => [],
     }),
     'choice': ({ outs: [c, out], args: [n] }) => ({
       open: [
@@ -1673,12 +1689,10 @@ const COLOR_MAKES: ReadonlySet<string> = new Set(
   COLOR_SPACES.map((s) => `color.${s}`)
 );
 
-/** The kernels of the runtime that make a colour of real operands (HSL and
- *  HSV, a join arm in OKLCh, the gamut mapping, the palette): pure
- *  functions of their operands. `runtime()` of `lower-colors.ts` folds one
- *  of constant operands; one whose operands are constants only after a
- *  pass (a call that `inline` copied) is computed once here. */
-const COLOR_KERNELS = /^(color\.(to|via|oklch|gamut)\.|colormap$)/;
+/** Pure kernels that return a colour. Their operands may become constants
+ *  only after a pass, e.g. `inline` copying a call or `scalarize` writing
+ *  out a short list of colours converted to OKLab. */
+const COLOR_KERNELS = /^(color\.(to|via|oklab|oklch|gamut)\.|colormap$)/;
 
 /** The lists of constants (and of such lists) of at least 16 constants in
  *  all, and the lists that they hold, in any function and region, which the
@@ -1716,7 +1730,10 @@ function onceLists(
         (COLOR_MAKES.has(i.op) ||
           (COLOR_KERNELS.test(i.op) && p.types[i.out].lane === 'color')) &&
         // Constant scalars: a list of one constant has the size 1 too.
-        i.args.every((a) => size.get(a) === 1 && p.types[a].shape.length === 0)
+        i.args.every(
+          (a) =>
+            colors.has(a) || (size.get(a) === 1 && p.types[a].shape.length === 0)
+        )
       )
         colors.add(i.out);
       if (

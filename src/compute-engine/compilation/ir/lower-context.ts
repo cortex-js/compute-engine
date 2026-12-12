@@ -293,6 +293,7 @@ export function hasOwnLowering(
  *  their code. README, "Selecting the pipeline". */
 export function handlerAnswer(
   e: Fn,
+  lists: WeakSet<object>,
   language: string
 ): Expression | string | undefined {
   const own = `the definition of \`${e.operator}\` has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
@@ -302,7 +303,10 @@ export function handlerAnswer(
   try {
     const r: unknown = handler(e.ops, () => ((asked = true), '0'), {
       language,
-      typeOf: (x) => x.type.type,
+      typeOf: (x) =>
+        isSymbol(x) && x.valueDefinition && lists.has(x.valueDefinition)
+          ? { kind: 'list', elements: 'number' }
+          : x.type.type,
     });
     if (!asked && (r == null || r === '')) return undefined;
     return !asked && isExpression(r) ? r : own;
@@ -543,6 +547,9 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** Proven numeric list parameters in a fresh copy of a function
+   *  (`asAny()`), by definition, for a host's `compile` handler. */
+  readonly handlerLists: WeakSet<object>;
   /** On JavaScript, the parameters of no stated type whose value is a real
    *  number for every input of its declared type (CE-2104): a positional
    *  input of the root function literal outside the complex mode, and a

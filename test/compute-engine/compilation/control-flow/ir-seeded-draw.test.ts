@@ -10,7 +10,7 @@
 
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
-import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { isFunction, isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
 
 const IR = { profile: 'ir', fallback: false } as const;
 
@@ -438,6 +438,47 @@ describe('CE-1614, a value of seeded draws that reads an input', () => {
       expect(Number.isFinite(want)).toBe(true);
       expect(r.run!({ t: 0.25, N } as never)).toBeCloseTo(want, 12);
     }
+  });
+
+  test('CE-2864: neighbouring entries of a held list share one draw', () => {
+    const local = new ComputeEngine();
+    local.declare('N', 'real<-10..>');
+    local.assign('D', local.box(choice(7, 'N') as never));
+    local.assign('X', local.box(['Add', 'D', 0]));
+    for (const name of ['D', 'X']) {
+      const expr = local.parse(
+        String.raw`\left[\frac{${name}[i+1]-${name}[i]}{2} \operatorname{for} i=1..(N-1)\right]`
+      );
+      const r = compile(expr, IR);
+      expect(r.code?.match(/_SYS\.randomChoice\(/g)).toHaveLength(1);
+      for (const N of [4, 7, 3]) {
+        const values = local.box(choice(7, N) as never).evaluate();
+        if (!isFunction(values)) throw new Error('expected a list');
+        const draws = values.ops.map((x) => isNumber(x) ? x.re : NaN);
+        expect(r.run!({ N } as never)).toEqual(
+          draws.slice(1).map((x, i) => (x - draws[i]) / 2)
+        );
+      }
+    }
+  });
+
+  test('a private choice uses the count of the current iteration', () => {
+    const at = ['Length', choice(7, 'i')];
+    const expr = ['Comprehension', at, ['Element', 'i', ['Range', 1, 'N']]];
+    const r = compile(ce.box(expr as never), IR);
+    expect(r.run!({ N: 4 } as never)).toEqual([1, 2, 3, 4]);
+  });
+
+  test('an untaken arm does not draw an invalid count', () => {
+    const expr = ['If', ['Greater', 't', 0], ['Sum', choice(7, 't')], 0];
+    const r = compile(ce.box(expr as never), IR);
+    expect(r.run!({ t: -2 } as never)).toBe(0);
+  });
+
+  test('a live choice in a comprehension still declines', () => {
+    const at = ['At', ['RandomChoice', UNIT, 'N'], 'i'];
+    const expr = ['Comprehension', at, ['Element', 'i', ['Range', 1, 'N']]];
+    expect(() => compile(ce.box(expr as never), IR)).toThrow(/with an effect/);
   });
 
   test('the draws run in their frame, and the name is a dependency', () => {

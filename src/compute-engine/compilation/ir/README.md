@@ -640,6 +640,10 @@ alpha:
   so a constructor of list channels is a list of colours.
 - `color.c0`, `color.c1`, `color.c2`, `color.alpha` read a part (`$0.c0`, …,
   `($0.alpha ?? 1)`; `($0).x`, …, `($0).w`).
+- `color.oklab.<from>` converts a whole colour, including its alpha, in
+  `AsOklab` of a list on JavaScript. One call of `_SYS.colorAsOklab` per
+  element keeps the conversion in one pass (CE-2862). The scalar conversion
+  still emits the arithmetic of the channels.
 - `color.in` reads a colour input on JavaScript (`_SYS.colorIn($0)`,
   `may-fail`).
 - `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL), `select`
@@ -3311,9 +3315,12 @@ draws of a random frame that it holds are accepted, when the frame has one draw
 site evaluated once (a frame of the next paragraph that has no warning):
 `H := WithRandomSeed(139128, RandomChoice([0, 1), 4N))`, a seeded list whose
 length reads the input `N`, is a function of `N` (`drawSites()` of `lower.ts`).
-On JavaScript, a literal-seeded frame around one built-in choice can share its
-list at a second read in the same region when its inputs and the effect count
-are unchanged. The frame starts at its seed, so the seed can read an input too
+On JavaScript, a finite constant seed around one built-in choice with a pure
+count lowers to `choice.seeded` (CE-2864). This region can throw for an invalid
+count, but its private stream has no effect on other draws. A comprehension
+can therefore read the list. The first read at each site draws it, and later
+iterations reuse it while the count stays the same. The frame starts at its
+seed, so in the general case the seed can read an input too
 (`WithRandomSeed(N, Random())`). A held value still declines when it draws
 outside a frame (`L := Random() + N`), draws its seed, reads a name of `vars`,
 calls a user function that draws, or holds a frame of the warning

@@ -1502,6 +1502,9 @@ P3; `compilation/ir/README.md`, "User functions"):
   `incompatible-dimensions` error, and the JavaScript code throws
   `incompatible-dimensions`; `interval-js` and GLSL decline two lists of
   run-time lengths.
+  In `P(x, y) = f([x, y])`, a nonempty list literal whose lowered elements
+  are scalar numbers maps over a numeric broadcastable parameter of `f`
+  even when the formal types of `P` leave the element type unsettled.
 
 No test of a shape runs in these calls. An input that the host declares
 with a union of shapes declines (R4): an input declared
@@ -1632,6 +1635,12 @@ gives `4` at `t = 1`. These rules apply:
   tree), the literal is lowered as written, and a node that reads the parameter can
   decline where its static type proves no type that a field or a parameter
   requires.
+- On JavaScript, a list type with unknown elements together with a flat
+  numeric IR value proves `list<number>` for a union parameter. For example,
+  `M - [0, 0, Y]` in a wrapper can have type `list<any^3>`. This proves the
+  collection arm of `indexed_collection<number> | tuple` but proves no
+  narrower numeric subtype. A host compile handler sees `list<number>` for
+  the parameter through `context.typeOf` in that copy (CE-2756).
 - A union of scalar types with `nothing`, a string, a colour or a boolean
   (`fill: string | nothing`; CE-1949, "Declared record types") keeps its
   static type in its body: that type proves the type of a field that the
