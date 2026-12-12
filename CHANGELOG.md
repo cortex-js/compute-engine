@@ -65,6 +65,17 @@
   contains `N` serializes to LaTeX in about the same time as one with an
   undeclared `N`. Before, it took several times longer.
 
+- **Compiling a chain of variables that read each other is fast again.**
+  When each variable reads the previous one several times, and the first
+  holds a seeded draw such as `WithRandomSeed(7, RandomShuffle(L))`, the
+  compiled JavaScript computes each variable once. Reads in the functions
+  of two different `Map`s, with no read outside them, still compute the
+  variable once in each function. Before, the code and the time to
+  compile it grew exponentially with the length of the chain:
+  a list of colors computed from a chain of four took about 100 ms to
+  compile and gave about 190,000 characters of code. It now takes a few
+  milliseconds and gives about 4,600. (CE-2930)
+
 ### Bug Fixes
 
 - **A `Join` follows a new value of a variable that has no declared type.**

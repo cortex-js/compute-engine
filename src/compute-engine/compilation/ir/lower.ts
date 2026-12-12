@@ -5532,6 +5532,19 @@ function lowerOnce(
 
   // The names whose held value is being lowered (`expression()`).
   const expanding = new Set<string>();
+  // The lowerings of the held value of each name (`expression()`) whose
+  // region is open, each with the type of the read that lowered it, its
+  // region and the values of the names that it reads there.
+  const expanded = new Map<
+    string,
+    {
+      v: Expression;
+      type: string;
+      x: V;
+      region: Region;
+      reads: [string, V | undefined][];
+    }[]
+  >();
 
   /** The held value `v` of the name `name`, which is not a literal, lowered
    *  where `e` reads it. It declines when `v` reads `name` again, has an
@@ -5625,18 +5638,58 @@ function lowerOnce(
       unreadAsAbsent.clear();
       for (const x of nanAccepted) if (!nanForAbsent(x)) declineNanList(x);
     }
-    // The instructions of `v` are those that its lowering adds to the
-    // region that is open here.
-    const [effects, start] = [b.effects, b.current().body.length];
-    expanding.add(name);
+    // A later read of the name, where the region of an earlier lowering of
+    // `v` is open and the names that `v` reads have the same values, reads
+    // that lowering. The value of `v` depends only on those values: it has
+    // no write, and no draw outside a frame of one draw site (below), whose
+    // draws start at its seed at each read. Without it, the values of a
+    // chain of names that each read the previous one several times are
+    // lowered a number of times exponential in its length (CE-2930: a
+    // seeded shuffle is effectful, so the memo of `value()` does not share
+    // it). A name that `v` reads only through the value of another name
+    // needs no check: the interpreter reads it in the bindings of that
+    // value, and a write to it declines. Reads in two regions that do not
+    // enclose each other (the bodies of two `Map`s) lower `v` once each.
+    const readType = engineTypeToString(e.type.type);
+    const entries = (expanded.get(name) ?? []).filter((m) =>
+      b.isOpen(m.region)
+    );
+    const m = entries.find(
+      (m) =>
+        m.v === v &&
+        m.type === readType &&
+        // As in the memo of `value()`: a `mixed` opaque field is lowered at
+        // each read.
+        type(m.x).opaque !== 'mixed' &&
+        m.reads.every(([n, y]) => bound(n) === y)
+    );
     let x: V;
-    try {
-      x = value(seededValue(v) ?? v)!;
-    } finally {
-      expanding.delete(name);
+    if (m !== undefined) x = m.x;
+    else {
+      // The instructions of `v` are those that its lowering adds to the
+      // region that is open here.
+      const region = b.current();
+      const [effects, start] = [b.effects, region.body.length];
+      expanding.add(name);
+      try {
+        x = value(seededValue(v) ?? v)!;
+      } finally {
+        expanding.delete(name);
+      }
+      if (b.effects !== effects && drawSites(region.body.slice(start)) > 0)
+        decline(e, `the value of \`${name}\`, which has an effect`);
+      entries.push({
+        v,
+        type: readType,
+        x,
+        region,
+        reads: [...facts(v).names].map((n): [string, V | undefined] => [
+          n,
+          bound(n),
+        ]),
+      });
+      expanded.set(name, entries);
     }
-    if (b.effects !== effects && drawSites(b.current().body.slice(start)) > 0)
-      decline(e, `the value of \`${name}\`, which has an effect`);
     // A real value where the name is typed integer is read as it is when
     // the engine types the value `v` itself as integer: the engine can type
     // a value more narrowly than the lowering builds it (the call `f(2)` of
