@@ -86,6 +86,16 @@
 
 ### Bug Fixes
 
+- **Epsil: a function that calls a local helper function to change one of
+  its own locals needs no `scope` effect** (CE-2902). With
+  `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }`,
+  `w()` now gives `2`. Previously it gave the `scope-not-declared` error,
+  which said that `w` changes a variable outside it. This applies when
+  the body only calls the helper, and the helper changes only parameters
+  and locals declared before it. When the body also returns, stores or
+  passes the helper, the helper can outlive the call and the previous rule
+  applies.
+
 - **A pipe into a user function named `Map` or `Filter` maps or filters
   the list** (CE-2854). With a user function `Map` declared
   `(real) -> real`, `["Pipe", ["List", -1, 2], "Map"]` now gives the list

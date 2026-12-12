@@ -343,6 +343,26 @@ function bump() scope { n = n + 1; n }
 // ➔ [1, 2, 2]
 ```
 
+A local function that the body only calls, and that assigns only names that
+the body declares before it, does not write outside the body. The function
+that holds it needs no effect specifier:
+
+```epsil
+function count(xs) {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 } }
+  for x in xs { visit(x) }
+  n
+}
+count([1, -2, 3])
+// ➔ 2
+```
+
+This does not apply when the body returns or stores the local function,
+passes it to a function, calls it from a function literal, or assigns its
+name: the local function can then outlive the call, and a body that calls it
+or assigns a local that it assigns must declare the `scope` effect.
+
 A function that passes a function literal to a function that **keeps** it does not
 need the `scope` effect for the assignments of the function literal: they happen when
 the function literal is called, later. Here the host function `register` keeps a

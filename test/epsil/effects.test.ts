@@ -241,16 +241,17 @@ describe('EPSIL EFFECTS — regressions (no specifier anywhere)', () => {
     // the parens are the author's disambiguation, mirrored by the engine's
     // `isGroupedTypeText` gate. No specifier is emitted on round-trip.
     expectRoundTrip('function mk(x) -> ((real) random -> real) {x}');
-    expect(validEpsil('function mk(x) -> ((real) random -> real) { x }'))
-      .toStrictEqual([
-        'DefineFunction',
-        'mk',
-        [
-          'Function',
-          ['Typed', ['Block', 'x'], { str: '((real) random -> real)' }],
-          'x',
-        ],
-      ]);
+    expect(
+      validEpsil('function mk(x) -> ((real) random -> real) { x }')
+    ).toStrictEqual([
+      'DefineFunction',
+      'mk',
+      [
+        'Function',
+        ['Typed', ['Block', 'x'], { str: '((real) random -> real)' }],
+        'x',
+      ],
+    ]);
   });
 
   test('an EFFECT-FREE grouped return type is a grouped type too (ruled 2026-08-04)', () => {
@@ -337,7 +338,9 @@ describe('EPSIL EFFECTS — anonymous contract literals (option B, ruled 2026-08
     expect(ce.box(lit).type.toString()).toBe('(x: unknown) -> integer');
     // …and the reading it would have degraded to.
     expect(
-      ce.box(['Function', ['Add', 'x', 1], 'x'] as MathJsonExpression).type.toString()
+      ce
+        .box(['Function', ['Add', 'x', 1], 'x'] as MathJsonExpression)
+        .type.toString()
     ).toBe('(x: unknown) -> number');
 
     const out = serializeEpsil(lit);
@@ -363,7 +366,9 @@ describe('EPSIL EFFECTS — anonymous contract literals (option B, ruled 2026-08
   });
 
   test('an effect-free ascription stays transparent', () => {
-    expect(serializeEpsil(['Typed', 'x', { str: 'real' }] as MathJsonExpression)).toBe('x');
+    expect(
+      serializeEpsil(['Typed', 'x', { str: 'real' }] as MathJsonExpression)
+    ).toBe('x');
   });
 
   test('a GROUPED effectful return-type ascription stays transparent', () => {
@@ -402,7 +407,9 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
       'function roll(n) random -> integer {Random(Range(1, n))}\nroll(6)'
     );
     expect(diagnostics).toEqual([]);
-    expect(ce.box('roll').type.toString()).toBe('(n: unknown) random -> integer');
+    expect(ce.box('roll').type.toString()).toBe(
+      '(n: unknown) random -> integer'
+    );
   });
 
   test('an effects-only annotation leaves the return type inferred', () => {
@@ -447,11 +454,12 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
     expect(ce.box('f').type.toString()).not.toContain('scope');
   });
 
-  test('a local WRITTEN by an applied inner function still requires `scope`', () => {
+  test('a local WRITTEN by an inner function that the body only calls needs no `scope` (CE-2902)', () => {
     // The inner function `add` writes `acc`, so its own arrow carries
-    // `scope`, and `g` receives that `scope` where it applies `add`.
+    // `scope`. `g` only calls `add`, which cannot outlive the call, and
+    // `acc` is a local of `g`: the write is confined.
     const ce = new ComputeEngine();
-    const { diagnostics } = executeEpsil(
+    const { value, diagnostics } = executeEpsil(
       ce,
       [
         'function g(n) {',
@@ -463,10 +471,9 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
         'g(3)',
       ].join('\n')
     );
-    expect(diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
-    expect(String(diagnostics[0].message[1])).toBe(
-      '`g` changes a variable outside it or makes an assumption: declare the `scope` effect, `function g(…) scope { … }`'
-    );
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('3');
+    expect(ce.box('g').type.toString()).not.toContain('scope');
   });
 
   test('applying a pure `let`-bound lambda adds no effects', () => {
@@ -482,7 +489,25 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
     expect(ce.box('h').type.toString()).toBe('(n: unknown) -> unknown');
   });
 
-  test('applying a `let`-bound lambda that writes a local requires `scope`', () => {
+  test('applying a `let`-bound lambda that writes a local needs no `scope` when the body only calls it (CE-2902)', () => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(
+      ce,
+      [
+        'g(n) = do {',
+        '  let acc = 0',
+        '  let add = k => do { acc = acc + k }',
+        '  add(n)',
+        '  acc',
+        '}',
+        'g(3)',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('3');
+  });
+
+  test('applying a `let`-bound lambda that writes a local and is returned requires `scope`', () => {
     const ce = new ComputeEngine();
     const { diagnostics } = executeEpsil(
       ce,
@@ -491,7 +516,7 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
         '  let acc = 0',
         '  let add = k => do { acc = acc + k }',
         '  add(n)',
-        '  acc',
+        '  add',
         '}',
         'g(3)',
       ].join('\n')

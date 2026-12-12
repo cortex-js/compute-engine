@@ -57,9 +57,9 @@ function expectScopeError(source: string): void {
 
 describe('A LOCAL OF A FUNCTION BODY IS DECLARED WITH `let`', () => {
   test('an assignment to a name that no scope declares is an error', () => {
-    expect(
-      staticCodes('function g(k) { t = k + 1; t }\n[g(1), g(2)]')
-    ).toEqual(['assignment-to-undeclared-variable']);
+    expect(staticCodes('function g(k) { t = k + 1; t }\n[g(1), g(2)]')).toEqual(
+      ['assignment-to-undeclared-variable']
+    );
     expect(staticCodes('g(k) = do { t = k + 1; t }\n[g(1), g(2)]')).toEqual([
       'assignment-to-undeclared-variable',
     ]);
@@ -229,15 +229,12 @@ describe('AN ASSIGNMENT TO A NAME DECLARED OUTSIDE IS THE `scope` EFFECT', () =>
     expect(value).toEqual(['List', 2, 3, 3]);
   });
 
-  test('a parameter of an enclosing function', () => {
+  test('a parameter of an enclosing function, written by a closure it calls and returns', () => {
     expectScopeError(
-      'function f(t) { function g(k) { t = k + 1; t }; [g(1), t] }\nf(5)'
+      'function f(t) { function g(k) { t = k + 1; t }; [g(1), g] }\nf(5)'
     );
     expectScopeError(
-      'function f(t) { g(k) = do { t = k + 1; t }; g(1) }\nf(5)'
-    );
-    expectScopeError(
-      'function f(t) { let g = (k) => do { t = k + 1; t }; [g(1), t] }\nf(5)'
+      'function f(t) { let g = (k) => do { t = k + 1; t }; [g(1), g] }\nf(5)'
     );
   });
 
@@ -248,18 +245,141 @@ describe('AN ASSIGNMENT TO A NAME DECLARED OUTSIDE IS THE `scope` EFFECT', () =>
     );
   });
 
-  test('a local of an enclosing function', () => {
+  test('a local written by a closure that the function returns or calls through another closure', () => {
+    // The closure can outlive the call and keep the binding.
     expectScopeError(
-      'function f(n) { let t = 0; g(k) = do { t = k + 1; t }; [g(n), t] }\nf(1)'
+      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; inc(); inc }\ng(1)'
+    );
+    expectScopeError(
+      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; ' +
+        'let f = () => inc(); f(); t }\ng(1)'
+    );
+    expectScopeError(
+      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; ' +
+        'inc(); inc = () => 0; t }\ng(1)'
     );
   });
 
-  test('a local written by a closure that the function calls', () => {
-    // The closure can outlive the call and keep the binding, as with a
-    // `let` local.
+  test('a closure returned by a local function that the function only calls', () => {
     expectScopeError(
+      'function g(k) { let t = k; ' +
+        'let inc = () => do { t = t + 1; () => do { t = 0 } }; ' +
+        'let r = inc(); r }\ng(1)'
+    );
+  });
+
+  test('a local that an escaping closure also writes', () => {
+    expectScopeError(
+      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; inc(); ' +
+        '() => do { t = t + 1 } }\ng(1)'
+    );
+  });
+
+  test('a partial application of a helper, returned', () => {
+    expectScopeError(
+      'function f() { let t = 0; let inc = (a, b) => do { t = t + a + b }; ' +
+        'let later = inc(1); inc(1, 1); later }\nf()'
+    );
+  });
+
+  test('a helper kept in a dictionary of a returned closure', () => {
+    expectScopeError(
+      'function f() { let t = 0; let inc = () => do { t = t + 1 }; inc(); ' +
+        '() => {"inc" -> inc} }\nf()'
+    );
+  });
+
+  test('a local that a closure returned by an only-called helper writes', () => {
+    expectScopeError(
+      'function f() { let t = 0; let make = () => do { () => do { t = 0 } }; ' +
+        't = 1; make() }\nf()'
+    );
+  });
+
+  test('a helper declared in a branch, and a call of an outer function of the same name', () => {
+    const { diagnostics } = run(
+      'let t = 0\nfunction inc() scope { t = t + 1 }\n' +
+        'function g(k) { let a = 0; if k > 0 { function inc() { a = a + 1 }; inc() }; inc(); a }\n' +
+        '[g(1), t]'
+    );
+    expect(diagnostics.some((d) => d.includes(SCOPE_ERROR))).toBe(true);
+  });
+
+  test('a variable outside the function written by a local function that it only calls', () => {
+    expectScopeError(
+      'let t = 0\nfunction g(k) { let inc = () => do { t = t + 1 }; inc(); k }\n[g(1), t]'
+    );
+  });
+});
+
+describe('A LOCAL FUNCTION THAT THE FUNCTION ONLY CALLS WRITES ITS LOCALS (CE-2902)', () => {
+  test('a `function` helper that changes a local', () => {
+    const { ce, value, diagnostics } = run(
+      'function w() { let a = 1; function bump() scope { a = a + 1 }; bump(); a }\n[w(), w()]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 2, 2]);
+    expect(ce.box('w').type.toString()).not.toContain('scope');
+  });
+
+  test('a `let` closure that changes a local', () => {
+    const { ce, value, diagnostics } = run(
       'function g(k) { let t = k; let inc = () => do { t = t + 1 }; inc(); t }\n[g(1), g(2)]'
     );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 2, 3]);
+    expect(ce.box('g').type.toString()).not.toContain('scope');
+  });
+
+  test('a helper that changes a parameter of the function', () => {
+    // A local function definition needs no `scope` of its own: the binding
+    // it writes belongs to the enclosing function (`markLocalBinding()`).
+    for (const source of [
+      'function f(t) { function g(k) { t = k + 1; t }; [g(1), t] }\nf(5)',
+      'function f(t) { let g = (k) => do { t = k + 1; t }; [g(1), t] }\nf(5)',
+    ]) {
+      const { value, diagnostics } = run(source);
+      expect(diagnostics).toEqual([]);
+      expect(value).toEqual(['List', 2, 2]);
+    }
+    const { value, diagnostics } = run(
+      'function f(t) { g(k) = do { t = k + 1; t }; g(1) }\nf(5)'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(2);
+  });
+
+  test('a two-step local definition that changes a local', () => {
+    const { value, diagnostics } = run(
+      'function f(n) { let t = 0; g(k) = do { t = k + 1; t }; [g(n), t] }\nf(1)'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 2, 2]);
+  });
+
+  test('a helper called in a loop that changes a parameter and a local', () => {
+    const { value, diagnostics } = run(
+      'function g(k) { let t = 0; function add(d) scope { t = t + d; k = k + 1 }; ' +
+        'for i in 1..3 { add(i) }; t + k }\n[g(1), g(10)]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 10, 19]);
+  });
+
+  test('a helper whose type states `scope`', () => {
+    const { value, diagnostics } = run(
+      'function g(k) { let t = k; let inc: () scope -> unknown = () => do { t = t + 1 }; inc(); t }\ng(1)'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(2);
+  });
+
+  test('a local declared after the helper is not the one it writes', () => {
+    // `t` in `inc` is not the local `t` declared after it.
+    const { diagnostics } = run(
+      'let t = 0\nfunction g(k) { let inc = () => do { t = t + 1 }; let t = k; inc(); t }\n[g(1), t]'
+    );
+    expect(diagnostics.some((d) => d.includes(SCOPE_ERROR))).toBe(true);
   });
 });
 
@@ -274,7 +394,9 @@ describe('THE SCOPE OF A NAME IS DECIDED WHERE THE FUNCTION IS DEFINED', () => {
   });
 
   test('a later Program let is visible and an operator write needs scope', () => {
-    expectScopeError('function g(k) { t = k + 1; t }\nlet t = 0\n[g(1), g(2), t]');
+    expectScopeError(
+      'function g(k) { t = k + 1; t }\nlet t = 0\n[g(1), g(2), t]'
+    );
   });
 
   test('a top-level assignment after the function is not written', () => {
@@ -321,7 +443,9 @@ describe('THE SCOPE OF A NAME IS DECIDED WHERE THE FUNCTION IS DEFINED', () => {
       )[0] as never
     );
     expect(program.isValid).toBe(true);
-    expect(ce._inScope(program.localScope, () => ce.box('h').type.toString())).not.toContain('scope');
+    expect(
+      ce._inScope(program.localScope, () => ce.box('h').type.toString())
+    ).not.toContain('scope');
     expect(program.evaluate().json).toEqual(['List', 5, 10]);
   });
 
@@ -567,13 +691,22 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
   });
 
   test.each([
-    ['function g(k) { t = t + 1; t }\ng(1)', 'function g(k) { let t = t + 1; t }\ng(1)'],
-    ['function g(k) { (t, w) := (t, 1); t }\ng(1)', 'function g(k) { let (t, w) = (t, 1); t }\ng(1)'],
-  ])('an assignment that reads the name is an error, a let reads the outer name: %j', (source, withLet) => {
-    const run = (src: string) => executeEpsil(new ComputeEngine(), src);
-    expect(codes(source)).toEqual(['assignment-to-undeclared-variable']);
-    expect(withoutUnreadLocals(run(withLet).diagnostics)).toEqual([]);
-  });
+    [
+      'function g(k) { t = t + 1; t }\ng(1)',
+      'function g(k) { let t = t + 1; t }\ng(1)',
+    ],
+    [
+      'function g(k) { (t, w) := (t, 1); t }\ng(1)',
+      'function g(k) { let (t, w) = (t, 1); t }\ng(1)',
+    ],
+  ])(
+    'an assignment that reads the name is an error, a let reads the outer name: %j',
+    (source, withLet) => {
+      const run = (src: string) => executeEpsil(new ComputeEngine(), src);
+      expect(codes(source)).toEqual(['assignment-to-undeclared-variable']);
+      expect(withoutUnreadLocals(run(withLet).diagnostics)).toEqual([]);
+    }
+  );
 
   test.each([
     [
@@ -594,9 +727,12 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
         'assignment-to-undeclared-variable',
       ],
     ],
-  ])('an assignment in a branch to an undeclared name: %j', (source, expected) => {
-    expect(codes(source)).toEqual(expected);
-  });
+  ])(
+    'an assignment in a branch to an undeclared name: %j',
+    (source, expected) => {
+      expect(codes(source)).toEqual(expected);
+    }
+  );
 
   test('an assignment of two undeclared names in a loop body', () => {
     expect(
@@ -820,32 +956,67 @@ describe('THE STATIC CHECK READS THE NESTED BLOCKS OF A FUNCTION BODY', () => {
     ),
   ];
   test.each([
-    ['function g(c) { if c { u = t; t = 1 }; 0 }\ng(true)', 'assignment-to-undeclared-variable'],
-    ['function g(c) { if c { let u = t; let t = 1 }; 0 }\ng(true)', 'read-before-declaration'],
-    ['function g(c) { if c { t = 1 } else { u = t }; 0 }\ng(false)', 'assignment-to-undeclared-variable'],
-    ['function g() { do { let u = t; let t = 1 }; 0 }\ng()', 'read-before-declaration'],
-    ['function g() { for i in [1, 2] { s = t; t = i }; 0 }\ng()', 'assignment-to-undeclared-variable'],
-    ['function g(c) { if c { t = 1 }; t }', 'assignment-to-undeclared-variable'],
-    ['function g(c) { for i in [1, 2] { if c { u = t; t = 1 } }; 0 }', 'assignment-to-undeclared-variable'],
-    ['function g(c) { for i in [1, 2] { if c { let u = t; let t = 1 } }; 0 }', 'read-before-declaration'],
-    ['function g(xs) { for x in xs { t = x }; t }', 'assignment-to-undeclared-variable'],
+    [
+      'function g(c) { if c { u = t; t = 1 }; 0 }\ng(true)',
+      'assignment-to-undeclared-variable',
+    ],
+    [
+      'function g(c) { if c { let u = t; let t = 1 }; 0 }\ng(true)',
+      'read-before-declaration',
+    ],
+    [
+      'function g(c) { if c { t = 1 } else { u = t }; 0 }\ng(false)',
+      'assignment-to-undeclared-variable',
+    ],
+    [
+      'function g() { do { let u = t; let t = 1 }; 0 }\ng()',
+      'read-before-declaration',
+    ],
+    [
+      'function g() { for i in [1, 2] { s = t; t = i }; 0 }\ng()',
+      'assignment-to-undeclared-variable',
+    ],
+    [
+      'function g(c) { if c { t = 1 }; t }',
+      'assignment-to-undeclared-variable',
+    ],
+    [
+      'function g(c) { for i in [1, 2] { if c { u = t; t = 1 } }; 0 }',
+      'assignment-to-undeclared-variable',
+    ],
+    [
+      'function g(c) { for i in [1, 2] { if c { let u = t; let t = 1 } }; 0 }',
+      'read-before-declaration',
+    ],
+    [
+      'function g(xs) { for x in xs { t = x }; t }',
+      'assignment-to-undeclared-variable',
+    ],
     // A read of `t` in the condition makes a binding for the free symbol
     // `t`; that binding is not a declaration of the `t` that the branch
     // assigns.
-    ['function g() { if t > 0 { t = 1 }; 0 }\ng()', 'assignment-to-undeclared-variable'],
+    [
+      'function g() { if t > 0 { t = 1 }; 0 }\ng()',
+      'assignment-to-undeclared-variable',
+    ],
   ])('%j', (source, code) => {
     expect(codes(source)).toEqual([code]);
   });
 });
 
 describe('A TOP-LEVEL `let` OF A LIBRARY CONSTANT SHADOWS IT FROM ITS STATEMENT ON', () => {
-
   test('a protected global Pi declaration is refused on Program routes', () => {
     const source = 'function g() { Pi + 1 }\nlet Pi = 3\n[g(), Pi]';
     const expected = ['List', ['Add', 1, 'Pi'], 'Pi'];
     expect(run(source).value).toEqual(expected);
-    expect(new ComputeEngine().box(parseEpsil(source)[0] as never).evaluate().json).toEqual(expected);
-    expect(() => compile(new ComputeEngine().box(parseEpsil(source)[0] as never), {fallback:false})).toThrow();
+    expect(
+      new ComputeEngine().box(parseEpsil(source)[0] as never).evaluate().json
+    ).toEqual(expected);
+    expect(() =>
+      compile(new ComputeEngine().box(parseEpsil(source)[0] as never), {
+        fallback: false,
+      })
+    ).toThrow();
   });
 });
 
@@ -893,7 +1064,9 @@ describe('A CLOSURE MADE IN A NESTED BLOCK KEEPS THE LOCALS OF ITS BODY', () => 
   test('a read of the closure local before its assignment', () => {
     // A static error in the body of the closure.
     expect(
-      staticCodes('function g(c) { let h = () => do { let u = t; let t = 2; u }; h() }\ng(true)')
+      staticCodes(
+        'function g(c) { let h = () => do { let u = t; let t = 2; u }; h() }\ng(true)'
+      )
     ).toEqual(['read-before-declaration']);
   });
 });

@@ -2375,6 +2375,12 @@ function withBinderIndices(expr: Expression, ctx: WalkContext): WalkContext {
  *   applies the nested literal.
  *   `Assume` is never confined. Not provably confined ⇒ `scope`.
  *   Inference-only: the runtime `effectsOf` accounting stays conservative.
+ * - **A local function that the body only calls** (CE-2902,
+ *   `onlyCalledLocalLiterals()`) cannot outlive the application. Its own
+ *   writes are not in the closure-capture set (the writes of the literals
+ *   nested in it are), and where the body applies it, the literal is walked
+ *   with the names declared before its declaration, less the captured ones,
+ *   added to its own frontier: a write of it to one of them is confined.
  * - **Parameters are confined at entry.** A write to the literal's own
  *   parameter is call-local — the binding lives in the call frame and dies
  *   with the application; the caller's variable never changes (verified
@@ -2470,7 +2476,11 @@ function walkLiteral(
   /** The scope that the names of `literal` are read from, when it is not
    * the scope of its body (`literalHome()`): the scope of the block that
    * declares a local with this literal (`blockLocalLiteral()`). */
-  home?: Scope
+  home?: Scope,
+  /** Names of the enclosing body that a write of `literal` does not make
+   * escaping: the locals that the body declares before a local function
+   * that it only calls (`onlyCalledLocalLiterals()`). */
+  inherited?: ReadonlySet<string>
 ): void {
   if (depth > MAX_LITERAL_DEPTH) {
     state.effects = 'any';
@@ -2514,7 +2524,17 @@ function walkLiteral(
   // (`params`).
   walkHome = home ?? literalHome(literal) ?? outerHome;
   try {
-    walkBody(ce, body, state, params, paramTypes, selfName, depth, expanding);
+    walkBody(
+      ce,
+      body,
+      state,
+      params,
+      paramTypes,
+      selfName,
+      depth,
+      expanding,
+      inherited
+    );
   } finally {
     walkHome = outerHome;
   }
@@ -2565,15 +2585,21 @@ function walkBody(
   paramTypes: Map<string, Type>,
   selfName: string | undefined,
   depth: number,
-  expanding: Set<string>
+  expanding: Set<string>,
+  inherited: ReadonlySet<string> | undefined
 ): void {
+  // A local function that the body only calls cannot outlive the
+  // application, so its writes are judged where the body calls it
+  // (`Walker.applyNamed`), not here.
+  const helpers = onlyCalledLocalLiterals(body);
+
   // Closure capture: a symbol that a nested literal WRITES is shared between
   // this application and a closure that can outlive it, so a write to it is
   // never confined. A symbol that nested literals only READ is not in this
   // set: the closure observes the binding but cannot change it, so the
   // body's own writes to it still die with the application.
   const captured = new Set<string>();
-  collectNestedLiteralWrites(body, captured);
+  collectNestedLiteralWrites(body, captured, helpers);
 
   // Local symbols bound to a `Function` literal by a `Declare`/`Assign` in the
   // body: applying one of them projects the literal's latent effects, or the
@@ -2587,6 +2613,7 @@ function walkBody(
     paramTypes,
     captured,
     localLiterals,
+    helpers,
     selfName,
     depth,
     expanding,
@@ -2595,8 +2622,156 @@ function walkBody(
   // Parameters seed the confinement frontier: a parameter is bound on every
   // static path at entry, and a write to it is call-local (see "Parameters
   // are confined at entry" above). A parameter that a nested literal writes
-  // is still excluded by the `captured` check in `scopeWrite`.
-  walker.sequence([body], { declared: new Set(params.keys()) });
+  // is still excluded by the `captured` check in `scopeWrite`. The names
+  // `inherited` from the body that calls this literal seed it too.
+  const declared = new Set(params.keys());
+  if (inherited !== undefined) for (const name of inherited) declared.add(name);
+  walker.sequence([body], { declared });
+}
+
+/**
+ * The `Function` literals of the local functions of `body` that the body
+ * only calls: a name that one `Declare` or `DefineFunction` statement at the
+ * top level of `body` binds to a literal, and whose every other mention is
+ * the head of a call (`f(…)` or `Apply(f, …)`) outside every nested literal,
+ * with at least as many arguments as the literal has required parameters.
+ * Such a function cannot be returned, stored, passed, rebound or partially
+ * applied, so it cannot outlive an application of the body.
+ *
+ * A declaration of the name in a nested block, a branch or a loop excludes
+ * it: the walk records local literals in one map for the whole body
+ * (`Walker.recordLocalLiteral`), so a call after that block, of a function
+ * of an outer scope with the same name, would be read as a call of the
+ * local one. A mention of the name inside a nested literal, the literal of
+ * the function included (a recursive helper), excludes it too: a closure
+ * that calls the helper can outlive the application. The mentions inside a
+ * nested literal are read by {@link collectLiteralMentions}, which enters
+ * the values of dictionaries too: a parameter of the literal with the same
+ * name masks them, and the name of an operator applied there is collected.
+ */
+function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
+  const topLevel = new Set(topLevelStatements(body));
+  const literals = new Map<string, Expression[]>();
+  const excluded = new Set<string>();
+  const seen = new Set<Expression>();
+  const scan = (expr: Expression, callee: boolean): void => {
+    const name = sym(expr);
+    if (name !== undefined) {
+      if (!callee) excluded.add(name);
+      return;
+    }
+    if (isFunction(expr, 'Function')) {
+      collectLiteralMentions(expr, new Set(), excluded);
+      return;
+    }
+    const ops = walkedOperands(expr);
+    if (ops === undefined) return;
+    const declaration =
+      (isFunction(expr, 'Declare') || isFunction(expr, 'DefineFunction')) &&
+      sym(expr.ops[0]) !== undefined;
+    // Before the check of `seen`: a node shared between the top level and a
+    // nested block is a nested declaration too.
+    if (declaration && !topLevel.has(expr)) excluded.add(sym(expr.ops[0])!);
+    if (seen.has(expr)) return;
+    seen.add(expr);
+    if (declaration && isFunction(expr)) {
+      const target = sym(expr.ops[0])!;
+      const literal = localLiteralValue(expr);
+      if (literal === undefined) excluded.add(target);
+      else literals.set(target, [...(literals.get(target) ?? []), literal]);
+      for (const op of expr.ops.slice(1)) scan(op, false);
+      return;
+    }
+    if (isFunction(expr, 'Apply') || isFunction(expr, 'ApplyWhole')) {
+      const callee = sym(expr.ops[0]);
+      if (callee !== undefined) noteCall(callee, expr.nops - 1);
+      expr.ops.forEach((op, i) => scan(op, i === 0));
+      return;
+    }
+    if (isFunction(expr)) noteCall(expr.operator, expr.nops);
+    for (const op of ops) scan(op, false);
+  };
+  // The number of arguments of each call of a name. A call with fewer
+  // arguments than the required parameters of the literal is a partial
+  // application: it returns a function that keeps the helper.
+  const arities = new Map<string, number[]>();
+  const noteCall = (name: string, count: number): void => {
+    arities.set(name, [...(arities.get(name) ?? []), count]);
+  };
+  scan(body, false);
+  const result = new Set<Expression>();
+  for (const [name, found] of literals) {
+    if (found.length !== 1 || excluded.has(name)) continue;
+    const required = functionLiteralParameters(found[0]).filter(
+      (p) => !p.optional
+    ).length;
+    if ((arities.get(name) ?? []).every((count) => count >= required))
+      result.add(found[0]);
+  }
+  return result;
+}
+
+/** Collect into `out` every name that `expr` mentions, as a symbol or as
+ * the operator of a call, in function expressions and in the entry values
+ * of dictionaries, at any depth. The parameters of each `Function` literal
+ * mask the symbols of its subtree; `mask` holds those of the enclosing
+ * literals. */
+function collectLiteralMentions(
+  expr: Expression,
+  mask: ReadonlySet<string>,
+  out: Set<string>,
+  seen: Map<ReadonlySet<string>, Set<Expression>> = new Map()
+): void {
+  const name = sym(expr);
+  if (name !== undefined) {
+    if (!mask.has(name)) out.add(name);
+    return;
+  }
+  const ops = walkedOperands(expr);
+  if (ops === undefined) return;
+  let seenForMask = seen.get(mask);
+  if (seenForMask === undefined) {
+    seenForMask = new Set();
+    seen.set(mask, seenForMask);
+  }
+  if (seenForMask.has(expr)) return;
+  seenForMask.add(expr);
+  if (isFunction(expr)) out.add(expr.operator);
+  let inner = mask;
+  if (isFunction(expr, 'Function')) {
+    const extended = new Set(mask);
+    for (const bound of functionLiteralBoundNames(expr.ops.slice(1)))
+      extended.add(bound);
+    inner = extended;
+  }
+  for (const op of ops) collectLiteralMentions(op, inner, out, seen);
+}
+
+/** The statements of the top level of the body of a function literal: the
+ * operands of its `Block`, through a `Typed` that states the signature, or
+ * the body itself when it is not a block. */
+function topLevelStatements(body: Expression): readonly Expression[] {
+  const inner = isFunction(body, 'Typed') ? body.ops[0] : body;
+  return isFunction(inner, 'Block') ? inner.ops : [inner];
+}
+
+/** The `Function` literal that the `Declare` or `DefineFunction` `expr`
+ * binds its name to, read as {@link Walker.recordLocalLiteral} reads it:
+ * an operand after the name, or the `value` entry of the attributes
+ * dictionary that is the last operand of a `Declare`. */
+function localLiteralValue(expr: Expression): Expression | undefined {
+  if (!isFunction(expr)) return undefined;
+  const ops = expr.ops.slice(1);
+  for (const [i, op] of ops.entries()) {
+    const literal = isFunction(op, 'Function')
+      ? op
+      : isFunction(expr, 'Declare') && i === ops.length - 1
+        ? dictionaryEntry(op, 'value')
+        : undefined;
+    if (literal !== undefined && isFunction(literal, 'Function'))
+      return literal;
+  }
+  return undefined;
 }
 
 /** The names of the symbols that some nested `Function` literal of `expr`
@@ -2616,10 +2791,16 @@ function walkBody(
  * reachable along exponentially many paths (`test/compute-engine/
  * dag-shared-walks.test.ts`). The scan only ADDS names to `out`, so visiting
  * a node a second time contributes nothing — the `seen` set makes the walk
- * linear in distinct nodes instead of in paths. */
+ * linear in distinct nodes instead of in paths.
+ *
+ * The own writes of a literal of `skip` (a local function that the body
+ * only calls, `onlyCalledLocalLiterals()`) are not collected; the writes of
+ * the literals nested in it are, because the local function can return
+ * one of them. */
 function collectNestedLiteralWrites(
   expr: Expression,
   out: Set<string>,
+  skip: ReadonlySet<Expression>,
   seen: Set<Expression> = new Set()
 ): void {
   if (isSymbol(expr)) return;
@@ -2628,10 +2809,33 @@ function collectNestedLiteralWrites(
   if (seen.has(expr)) return;
   seen.add(expr);
   if (isFunction(expr, 'Function')) {
-    collectWritesMasked(expr, new Set(), out);
+    if (!skip.has(expr)) collectWritesMasked(expr, new Set(), out);
+    else {
+      const params = new Set(functionLiteralBoundNames(expr.ops.slice(1)));
+      for (const op of expr.ops) collectLiteralsWritesMasked(op, params, out);
+    }
     return;
   }
-  for (const op of ops) collectNestedLiteralWrites(op, out, seen);
+  for (const op of ops) collectNestedLiteralWrites(op, out, skip, seen);
+}
+
+/** Collect, as {@link collectWritesMasked} does under the mask `mask`, the
+ * writes of every `Function` literal nested in `expr`, and not the writes of
+ * `expr` outside them. */
+function collectLiteralsWritesMasked(
+  expr: Expression,
+  mask: ReadonlySet<string>,
+  out: Set<string>,
+  seen: Set<Expression> = new Set()
+): void {
+  if (isFunction(expr, 'Function')) {
+    collectWritesMasked(expr, mask, out);
+    return;
+  }
+  const ops = walkedOperands(expr);
+  if (ops === undefined || seen.has(expr)) return;
+  seen.add(expr);
+  for (const op of ops) collectLiteralsWritesMasked(op, mask, out, seen);
 }
 
 /**
@@ -2798,6 +3002,9 @@ class Walker {
     private paramTypes: Map<string, Type>,
     private captured: Set<string>,
     private localLiterals: Map<string, LocalLiteral>,
+    /** The literals of the local functions that the body only calls
+     * (`onlyCalledLocalLiterals()`). */
+    private helpers: ReadonlySet<Expression>,
     private selfName: string | undefined,
     private depth: number,
     /** See the parameter of the same name on {@link walkLiteral}. */
@@ -2883,53 +3090,51 @@ class Walker {
     for (const op of ops) {
       this.visit(op, { declared });
       if (isFunction(op, 'Declare') || isFunction(op, 'DefineFunction')) {
+        // The names declared before the statement, which the literal of a
+        // local function it declares can write without escaping.
+        const before = new Set(declared);
         for (const name of assignTargets(op)) {
           if (name === undefined) continue;
           declared.add(name);
         }
-        this.recordLocalLiteral(op, 1);
-      } else if (isFunction(op, 'Assign')) this.recordLocalLiteral(op, 1);
+        this.recordLocalLiteral(op, before);
+      } else if (isFunction(op, 'Assign')) this.recordLocalLiteral(op);
     }
   }
 
   /** Remember `name := (…) ↦ …` so a later application of `name` inside the
-   * same body projects the literal's latent effects. */
-  private recordLocalLiteral(expr: Expression, valueIndex: number): void {
+   * same body projects the literal's latent effects. `before` holds the
+   * names declared before a `Declare` or `DefineFunction`. */
+  private recordLocalLiteral(
+    expr: Expression,
+    before?: ReadonlySet<string>
+  ): void {
     if (!isFunction(expr)) return;
     const name = sym(expr.ops[0]);
     if (name === undefined) return;
-    // `Declare(n, type, value)` puts the value third; `Assign(n, value)`
-    // second. Scan the remaining operands for a literal. A `Declare` can
-    // also carry its value in a trailing attributes dictionary,
-    // `Declare(n, Dictionary(value: …))` or `Declare(n, type, Dictionary(
-    // value: …))`, which is how Epsil lowers `let n = …` and
-    // `let n: T = …`; the literal is then the dictionary's `value` entry.
-    // Only the LAST operand of a `Declare` is an attributes dictionary: the
-    // dictionary operand of an `Assign` is the value itself, a dictionary
-    // and not a function.
-    const isDeclare = isFunction(expr, 'Declare');
-    const ops = expr.ops.slice(valueIndex);
-    for (const [i, op] of ops.entries()) {
-      const literal = isFunction(op, 'Function')
-        ? op
-        : isDeclare && i === ops.length - 1
-          ? dictionaryEntry(op, 'value')
-          : undefined;
-      if (literal === undefined || !isFunction(literal, 'Function')) continue;
-      const stated = isDeclare ? declaredEffects(this.ce, expr) : undefined;
-      // A REBINDING invalidates the shared-node memos: a node visited under
-      // the old binding may resolve this name differently now. Re-recording
-      // the same literal changes nothing and keeps the memos.
-      const prior = this.localLiterals.get(name);
-      if (
-        prior === undefined ||
-        prior.literal !== literal ||
-        !sameEffectSet(prior.stated, stated)
-      )
-        this.localLiteralsGen++;
-      this.localLiterals.set(name, { literal, stated });
-      return;
-    }
+    const literal = localLiteralValue(expr);
+    if (literal === undefined) return;
+    const stated = isFunction(expr, 'Declare')
+      ? declaredEffects(this.ce, expr)
+      : undefined;
+    // A name that a closure of the body writes is shared with a closure that
+    // can outlive the application, so a write of the helper to it escapes.
+    const inherited =
+      this.helpers.has(literal) && before !== undefined
+        ? new Set([...before].filter((n) => !this.captured.has(n)))
+        : undefined;
+    // A REBINDING invalidates the shared-node memos: a node visited under
+    // the old binding may resolve this name differently now. Re-recording
+    // the same literal changes nothing and keeps the memos.
+    const prior = this.localLiterals.get(name);
+    if (
+      prior === undefined ||
+      prior.literal !== literal ||
+      !sameEffectSet(prior.stated, stated) ||
+      !sameNames(prior.inherited, inherited)
+    )
+      this.localLiteralsGen++;
+    this.localLiterals.set(name, { literal, stated, inherited });
   }
 
   visit(expr: Expression, ctx: WalkContext): void {
@@ -3712,8 +3917,11 @@ class Walker {
       // A declaration whose type STATES an effect set is the contract for the
       // local, as it is for an annotated parameter: `Declare` refuses a
       // literal whose effects are not in the stated set, so the stated set
-      // covers every literal the local can hold.
-      if (local.stated !== undefined) {
+      // covers every literal the local can hold. A local function that the
+      // body only calls holds one literal, which is walked instead: a write
+      // of it to a name declared before it (`inherited`) changes a binding
+      // of this application, which the call cannot outlive.
+      if (local.stated !== undefined && local.inherited === undefined) {
         this.noteContributorEffects(local.stated);
         return;
       }
@@ -3723,7 +3931,9 @@ class Walker {
         this.state,
         this.selfName,
         this.depth + 1,
-        this.expanding
+        this.expanding,
+        undefined,
+        local.inherited
       );
       return;
     }
@@ -4540,6 +4750,22 @@ function scanCalledParameters(
 interface LocalLiteral {
   literal: Expression;
   stated: EffectSet | undefined;
+  /** For a local function that the body only calls
+   * (`onlyCalledLocalLiterals()`), the names declared before its
+   * declaration: a write of the literal to one of them does not escape the
+   * application of the body. */
+  inherited: ReadonlySet<string> | undefined;
+}
+
+/** True when `a` and `b` are both absent or hold the same names. */
+function sameNames(
+  a: ReadonlySet<string> | undefined,
+  b: ReadonlySet<string> | undefined
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (a.size !== b.size) return false;
+  for (const name of a) if (!b.has(name)) return false;
+  return true;
 }
 
 /**

@@ -287,6 +287,43 @@ definition is accepted. Before the amendment the lambda's reference to
 `acc` made the loop's write escaping, and the definition was refused
 as a body that writes outside a function with no `scope` effect.
 
+**A local function that the body only calls** *(amendment 2026-12-12,
+user-ruled, CE-2902)* cannot outlive the application, so its writes are
+judged where the body calls it. A local function is a name that one
+`Declare` or `DefineFunction` statement at the top level of the body binds
+to a `Function` literal (a declaration of the name in a nested block, a
+branch or a loop excludes it); the body only calls it when every other
+mention of the name is the head of a call outside every nested literal
+(`f(…)`, `Apply(f, …)`) with at least as many arguments as the literal has
+required parameters: it is never read as a value (returned, stored,
+passed), assigned, partially applied, or mentioned in a nested literal, its
+own literal included. The own writes of such a literal are not counted in the
+closure-capture set of the body, so the body's own writes to a symbol it
+writes stay confined; the writes of the literals nested in it are counted,
+because it can return one of them. Where the body applies it, its literal
+is walked with the names declared before its declaration (the dominance
+frontier at that statement, parameters included), less the names in the
+closure-capture set, added to its own frontier: a write of the literal to
+one of them is confined, and a write to any other name is `scope` as
+before. The test is by spelling and conservative: a mention of
+the name inside any nested literal excludes it, so a recursive helper, or
+one that another closure calls, keeps the general rule.
+
+```epsil
+function count(xs) {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 } }
+  for x in xs { visit(x) }
+  n
+}
+count([1, -2, 3])
+// ➔ 2
+```
+
+`count` infers pure. When the body also returns `visit`, stores it in a list
+or calls it from a lambda, the general rule applies and `count` must declare
+`scope`.
+
 `Assume` is **never** confined. Destructuring and compound
 targets are judged per target symbol; a `Field` target
 (`Assign(Field(p, "name"), v)` — the property rebinding sugar
