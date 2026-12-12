@@ -88,12 +88,44 @@ import { CancellationError } from '../../common/interruptible.js';
  * algorithms would take the call for a constant in the variable. With
  * `h := a ↦ {b := a + 1; b·x − 2}`, `PolynomialDegree(h(1)·x, x)` would be
  * `1`, not `2`.
+ *
+ * An absent operand is refused, as `Expand` refuses it
+ * (`absentTransformerOperandError()`): `refused` is the error of the first
+ * reduced operand whose static type is `missing`, with `operator` and the
+ * position of the operand. `PolynomialDegree(At(["a", "b"], 5), x)` is an
+ * `incompatible-type` error, not `0`.
  */
 function polynomialOperands(
+  operator: string,
   varExpr: Expression | undefined,
   ...ops: Expression[]
-): { targets: Expression[]; variable: string } | undefined {
-  return resolvePolynomialOperands(varExpr, ops).resolved;
+):
+  | { targets: Expression[]; variable: string }
+  | { refused: Expression }
+  | undefined {
+  const { resolved, reduced } = resolvePolynomialOperands(varExpr, ops);
+  // When the resolution reduced nothing (a variable that is not a symbol),
+  // the operands are not reduced for this test either: the call stays
+  // unevaluated, and no producer in an operand runs.
+  const targets = reduced ?? ops.map((op) => op.canonical);
+  // The variable is a name, also when its value is absent, but its static
+  // type stays `missing` and makes the type of each operand that holds it
+  // `missing`. The type of such an operand cannot show an absent
+  // coefficient (`x + At(["a"], 5)`), so the call stays unevaluated: with
+  // `x := Missing`, `PolynomialDegree(x + 1, x)` is not evaluated.
+  const variable = resolved?.variable;
+  const absentVariable =
+    variable !== undefined && ops[0].engine.box(variable).type.is('missing');
+  let holdsAbsentVariable = false;
+  for (const [i, target] of targets.entries()) {
+    if (absentVariable && target.symbols.includes(variable)) {
+      holdsAbsentVariable = true;
+      continue;
+    }
+    const refused = absentTransformerOperandError(operator, i + 1, target);
+    if (refused) return { refused };
+  }
+  return holdsAbsentVariable ? undefined : resolved;
 }
 
 /**
@@ -554,8 +586,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(polynomial: value, variable: symbol?) -> integer',
       evaluate: ([poly, varExpr]) => {
         if (!poly) return undefined;
-        const resolved = polynomialOperands(varExpr, poly);
+        const resolved = polynomialOperands('PolynomialDegree', varExpr, poly);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
         const deg = polynomialDegree(target, variable);
@@ -586,8 +619,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(polynomial: value, variable: symbol?) -> list<value>',
       evaluate: ([poly, varExpr]) => {
         if (!poly) return undefined;
-        const resolved = polynomialOperands(varExpr, poly);
+        const resolved = polynomialOperands('CoefficientList', varExpr, poly);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
         const coeffs = getPolynomialCoefficients(target, variable);
@@ -621,8 +655,14 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         '(dividend: value, divisor: value, variable: symbol?) -> value',
       evaluate: ([dividend, divisor, varExpr]) => {
         if (!dividend || !divisor) return undefined;
-        const resolved = polynomialOperands(varExpr, dividend, divisor);
+        const resolved = polynomialOperands(
+          'PolynomialQuotient',
+          varExpr,
+          dividend,
+          divisor
+        );
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
         const result = polynomialDivide(left, right, variable);
@@ -655,8 +695,14 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         '(dividend: value, divisor: value, variable: symbol?) -> value',
       evaluate: ([dividend, divisor, varExpr]) => {
         if (!dividend || !divisor) return undefined;
-        const resolved = polynomialOperands(varExpr, dividend, divisor);
+        const resolved = polynomialOperands(
+          'PolynomialRemainder',
+          varExpr,
+          dividend,
+          divisor
+        );
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
         const result = polynomialDivide(left, right, variable);
@@ -681,8 +727,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(a: value, b: value, variable: symbol?) -> value',
       evaluate: ([a, b, varExpr]) => {
         if (!a || !b) return undefined;
-        const resolved = polynomialOperands(varExpr, a, b);
+        const resolved = polynomialOperands('PolynomialGCD', varExpr, a, b);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
         // The variable keeps no value during the computation: the
@@ -715,8 +762,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(a: value, b: value, variable: symbol?) -> value',
       evaluate: ([a, b, varExpr]) => {
         if (!a || !b) return undefined;
-        const resolved = polynomialOperands(varExpr, a, b);
+        const resolved = polynomialOperands('Resultant', varExpr, a, b);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
         return polynomialResultant(left, right, variable);
@@ -757,14 +805,24 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([polysExpr, varsExpr, optionsExpr]) => {
         if (!polysExpr || !varsExpr) return undefined;
         const ce = polysExpr.engine;
+        // An absent list is refused, as `Expand` refuses it, also when the
+        // variables or the options are not valid. On those paths the operand
+        // is not reduced, so no producer in it runs: an index read from a
+        // symbol (`At(S, k)`) is not resolved there.
+        const absentList = () =>
+          absentTransformerOperandError(
+            'GroebnerBasis',
+            1,
+            polysExpr.canonical
+          );
 
         // The variables are names: they are not replaced by their values.
         const varList = resolveToList(varsExpr.canonical);
-        if (!isFunction(varList, 'List')) return undefined;
+        if (!isFunction(varList, 'List')) return absentList();
         const vars: string[] = [];
         for (const v of varList.ops) {
           const name = sym(v);
-          if (name === undefined || vars.includes(name)) return undefined;
+          if (name === undefined || vars.includes(name)) return absentList();
           vars.push(name);
         }
 
@@ -779,7 +837,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
             ...(optionsValue ? [optionsValue] : []),
           ]);
         const options = groebnerOptions(optionsValue);
-        if (options === undefined) return unevaluated(polysExpr.canonical);
+        if (options === undefined)
+          return absentList() ?? unevaluated(polysExpr.canonical);
 
         // The variables keep no value while the operand is reduced and
         // expanded: the producers it holds (`Expand(x^2 - 1)`) are
@@ -805,6 +864,10 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           }
           return [list, polys] as const;
         });
+        // An absent element of a present list is not a polynomial: the call
+        // stays unevaluated.
+        const refused = absentTransformerOperandError('GroebnerBasis', 1, list);
+        if (refused) return refused;
         if (polys === null) return unevaluated(list);
 
         try {
@@ -954,8 +1017,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(polynomial: value, variable: symbol?) -> set<value>',
       evaluate: ([poly, varExpr]) => {
         if (!poly) return undefined;
-        const resolved = polynomialOperands(varExpr, poly);
+        const resolved = polynomialOperands('PolynomialRoots', varExpr, poly);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
         const roots = target.polynomialRoots(variable);
@@ -986,8 +1050,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(polynomial: value, variable: symbol?) -> value',
       evaluate: ([poly, varExpr]) => {
         if (!poly) return undefined;
-        const resolved = polynomialOperands(varExpr, poly);
+        const resolved = polynomialOperands('Discriminant', varExpr, poly);
         if (!resolved) return undefined;
+        if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
 

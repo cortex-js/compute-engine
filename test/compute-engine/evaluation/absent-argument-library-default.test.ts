@@ -11,7 +11,8 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 // the marker of their result), an operator that holds its operands, and a
 // parameter read as a form (`expression`, `symbol`) or admitting anything
 // (`any`, `unknown`). An expression transformer holds its operand but refuses
-// it when the operand it reduced is absent (CE-70).
+// it when the operand it reduced is absent (CE-70), and so does a polynomial
+// operator (CE-2648).
 //
 // The Epsil static check does not report a possibly absent argument at such
 // a parameter: `Missing` is a result only (user decision of 2026-11-02), and
@@ -47,13 +48,16 @@ describe('the evaluation default', () => {
     ['Parse', 'om', 'string'],
     ['Boole', 'ob', 'boolean'],
     ['IsSatisfiable', 'ob', 'boolean'],
-  ])('%s refuses an absent argument, naming the parameter', (op, arg, param) => {
-    const v = ce.box([op, arg]).evaluate();
-    expect(v.operator).toBe('Error');
-    expect(v.toString()).toBe(
-      `Error(ErrorCode("incompatible-type", "${param}", "missing"), "Missing")`
-    );
-  });
+  ])(
+    '%s refuses an absent argument, naming the parameter',
+    (op, arg, param) => {
+      const v = ce.box([op, arg]).evaluate();
+      expect(v.operator).toBe('Error');
+      expect(v.toString()).toBe(
+        `Error(ErrorCode("incompatible-type", "${param}", "missing"), "Missing")`
+      );
+    }
+  );
 
   test('the resolved rule reads the definition', () => {
     const def = (name: string) => ce.lookupDefinition(name)!.operator!;
@@ -238,6 +242,129 @@ describe('an expression transformer (CE-70)', () => {
   });
 });
 
+describe('a polynomial operator (CE-2648)', () => {
+  // The polynomial operators hold their operands, as the transformers do,
+  // and refuse each reduced operand whose static type is `missing`. They
+  // read an absent operand as a constant polynomial before: the degree of
+  // `At(["a", "b"], 5)` was `0`.
+  const OUT_OF_RANGE = ['At', ['List', "'a'", "'b'"], 5];
+  const refusal = (op: string, index: number) => [
+    'Error',
+    ['ErrorCode', "'incompatible-type'", "'value'", "'missing'"],
+    OUT_OF_RANGE,
+    ['ErrorTrace', ['ErrorFrame', `'${op}'`, index]],
+  ];
+
+  test.each([
+    ['PolynomialDegree', [OUT_OF_RANGE, 'x']],
+    ['CoefficientList', [OUT_OF_RANGE, 'x']],
+    ['PolynomialRoots', [OUT_OF_RANGE, 'x']],
+    ['Discriminant', [OUT_OF_RANGE, 'x']],
+    ['PolynomialQuotient', [OUT_OF_RANGE, ['Add', 'x', 1], 'x']],
+    ['PolynomialRemainder', [OUT_OF_RANGE, ['Add', 'x', 1], 'x']],
+    ['PolynomialGCD', [OUT_OF_RANGE, 'x', 'x']],
+    ['Resultant', [OUT_OF_RANGE, 'x', 'x']],
+    ['GroebnerBasis', [OUT_OF_RANGE, ['List', 'x']]],
+  ])('%s refuses an accessor out of range', (op, args) => {
+    const v = ce.box([op, ...(args as unknown[])] as any).evaluate();
+    expect(v.json).toEqual(refusal(op, 1));
+  });
+
+  test('the error names the position of the absent operand', () => {
+    const v = ce
+      .box(['PolynomialQuotient', ['Add', 'x', 1], OUT_OF_RANGE, 'x'] as any)
+      .evaluate();
+    expect(v.json).toEqual(refusal('PolynomialQuotient', 2));
+  });
+
+  test('without a variable, an absent operand is refused', () => {
+    const v = ce.box(['PolynomialDegree', OUT_OF_RANGE] as any).evaluate();
+    expect(v.json).toEqual(refusal('PolynomialDegree', 1));
+  });
+
+  test('a symbol that holds the absent value is refused', () => {
+    const v = ce.box(['PolynomialDegree', 'om', 'x']).evaluate();
+    expect(v.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "value", "missing"), "Missing")'
+    );
+    expect(v.json).toContainEqual([
+      'ErrorTrace',
+      ['ErrorFrame', "'PolynomialDegree'", 1],
+    ]);
+  });
+
+  test('an operand that holds a variable whose value is absent stays unevaluated', () => {
+    // The static type of `x` stays `missing`, and so does the type of each
+    // operand that holds it: the type cannot show an absent coefficient, so
+    // the call is neither refused nor evaluated.
+    ce.assign('x', ce.Missing);
+    const degree = (json: unknown) =>
+      ce.box(['PolynomialDegree', json, 'x'] as any).evaluate().operator;
+    expect(degree(['Add', 'x', 1])).toBe('PolynomialDegree');
+    expect(degree(['Add', 'x', ['At', ['List', "'a'"], 5]])).toBe(
+      'PolynomialDegree'
+    );
+    // An operand that does not hold the variable is still refused.
+    expect(
+      ce.box(['PolynomialDegree', OUT_OF_RANGE, 'x'] as any).evaluate().json
+    ).toEqual(refusal('PolynomialDegree', 1));
+  });
+
+  test('GroebnerBasis refuses an absent list before it reads the variables', () => {
+    const v = ce
+      .box(['GroebnerBasis', OUT_OF_RANGE, ['List', 'x', 2]] as any)
+      .evaluate();
+    expect(v.json).toEqual(refusal('GroebnerBasis', 1));
+    const w = ce
+      .box([
+        'GroebnerBasis',
+        OUT_OF_RANGE,
+        ['List', 'x'],
+        ['Dictionary', ['Tuple', "'order'", "'bad'"]],
+      ] as any)
+      .evaluate();
+    expect(w.json).toEqual(refusal('GroebnerBasis', 1));
+  });
+
+  test('an Epsil call refuses an element out of range', () => {
+    const r = run(
+      'let xs: list<string> = ["a"]\nlet i: integer = 3\npolynomialDegree(xs[i], x)'
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value).toBe(
+      'Error(ErrorCode("incompatible-type", "value", "missing"), At(["a"], 3))'
+    );
+  });
+
+  test('an absent element of a list of polynomials is not refused', () => {
+    // The list is present; its element is not a polynomial, so the call
+    // stays unevaluated.
+    const v = ce
+      .box(['GroebnerBasis', ['List', OUT_OF_RANGE, 'x'], ['List', 'x']] as any)
+      .evaluate();
+    expect(v.operator).toBe('GroebnerBasis');
+  });
+
+  test('a present operand gives its value as before', () => {
+    const value = (json: unknown) =>
+      ce
+        .box(json as any)
+        .evaluate()
+        .toString();
+    expect(
+      value(['PolynomialDegree', ['Add', ['Power', 'x', 2], 1], 'x'])
+    ).toBe('2');
+    expect(
+      value([
+        'PolynomialQuotient',
+        ['Subtract', ['Power', 'x', 3], 1],
+        ['Subtract', 'x', 1],
+        'x',
+      ])
+    ).toBe('x^2 + x + 1');
+  });
+});
+
 describe('the Epsil static check at a library parameter', () => {
   const XS = 'let xs: list<string> = ["a"]\nlet i: integer = 1\n';
 
@@ -268,7 +395,9 @@ describe('the Epsil static check at a library parameter', () => {
     const r = run(`${XS.replace('= 1', '= 3')}trim(xs[i]?!)`);
     expect(r.diagnostics).toEqual([]);
     expect(r.value).toContain('expected-present');
-    const u = run('let xs: list<string> = ["a"]\nlet i: integer = 3\ntrim(xs[i])');
+    const u = run(
+      'let xs: list<string> = ["a"]\nlet i: integer = 3\ntrim(xs[i])'
+    );
     expect(u.value).toContain('incompatible-type');
   });
 });

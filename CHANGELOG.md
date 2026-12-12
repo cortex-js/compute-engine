@@ -40,6 +40,14 @@
 
 ### Behavior Changes
 
+- **`PolynomialDegree` and the other polynomial operators refuse an absent
+  argument** (CE-2648), as `Expand` and `Factor` refuse it.
+  `PolynomialDegree(At(["a", "b"], 5), x)` gave `0` and
+  `PolynomialGCD(At(["a", "b"], 5), x)` gave `1`; each is now the error
+  `incompatible-type` that names the operator and the position of the
+  argument. The same applies to `CoefficientList`, `PolynomialQuotient`,
+  `PolynomialRemainder`, `PolynomialRoots`, `Discriminant`, `Resultant`
+  and to the list argument of `GroebnerBasis`.
 - **Completing a partial call with a missing point gives the same type
   as passing both arguments at once.** The result now has type `missing`
   instead of `error` (CE-2840).
