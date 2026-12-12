@@ -916,7 +916,8 @@ when negative) reads one. When every part is a flat list of reals or integers,
 (`listPartAt()` of `lower.ts`), whose arms are lists of two lengths; out of
 range it is a build of no element whose `Length` is NaN (`rowLengths`), the
 absent row of `At(g, k)` of a `rows` input, so the row as the result declines as
-that one does (#638). Any other read of the name (`T`, `Length(T)`, `At(T, n)`
+that one does (#638). `Length(T)` reads the declared number of parts
+of the tuple (CE-2573). Any other read of the name (`T`, `At(T, n)`
 of other parts, an argument of a call, a read in a user function) declines. The
 entry plan checks the input once, as a list (`plan.lists`), and its `lowered` is
 `point`. GLSL, the interval and the bigint modes, a positional parameter and a
@@ -1046,7 +1047,9 @@ of a `Chunk` (`chunks()` of `lower-lists.ts`, #638): the count of the rows is
 (`g[i].length`) elements `rows.get` or `rows.get.int` (`g[i][j]`), each index
 from 0 in range, so `Map` whose value for a row is not a list, `Length`,
 `Count`, `IsEmpty`, `IndexWhere`, `Fold` and `Reduce` over `g` read it; the row
-`At(g, i)` at an index known at run time (`row()` of `chunks()`): `rows.row`
+`At(g, i)` at an index known at run time (`row()` of `chunks()`), also
+when the index is fixed by `First`, `Second`, `Third` or `Last`. These
+accessors share `readRow()` in `lower.ts`. The operation `rows.row`
 (`_rowr`) is the index from 0 of the row, from the end when `i` is negative, -1
 out of range, and the row is the build of `rows.rowlen` (`_lenr`, 0 at -1)
 elements `rows.get`, so `At`, `First` and `Last` of an element of an absent row
@@ -3884,7 +3887,13 @@ or the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpret
 applies it (`operatorLiteral()`): at the arity of its row, or for a variadic row
 the number of lists of the `Map`, 1 for a `Filter` and 2 for the root (the
 combiner of the `Reduce` of the engine: `Reduce(L, Max, 0)` compiles `Max` as
-`Math.max(a0, a1)`). A name of a user function whose literal has as many
+`Math.max(a0, a1)`).
+A unary collection callback with a dedicated lowering uses the same
+literal when its arity permits one argument (`unaryCollection()`).
+For example, `Map(Length, g)` counts each row and `Sort(g, Length)`
+uses its length as a key. Boxing a library callback by name must still
+resolve to the definition on the original symbol.
+A name of a user function whose literal has as many
 parameters as the `Map` has lists (1 for a `Filter`, a `Count`, `Any`, `All` and
 a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 `n`th have a default value in the literal, is the literal

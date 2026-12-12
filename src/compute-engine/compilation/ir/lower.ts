@@ -203,6 +203,7 @@ import {
   integerList,
   operatorLiteral,
   parameterName,
+  type Rows,
 } from './lower-lists.js';
 import { SCALARIZE_LIMIT } from './passes.js';
 import {
@@ -2957,6 +2958,27 @@ function lowerOnce(
     return out;
   };
 
+  /** A row selected by At or a fixed-position accessor. Preserve the
+   *  distinction between an absent row and a present empty row. */
+  const readRow = (e: Fn, rows: Rows, index?: V): V => {
+    const s = rows.source();
+    const i = index ?? scalar(e.ops[1]);
+    const k = elementIndex(constant(s.length), constant(i));
+    if (k !== undefined)
+      return rows.groups?.[k] ?? s.at(b.constant(k, 'integer'));
+    if (rows.row === undefined)
+      decline(
+        e,
+        `\`${e.operator}\` of a \`Chunk\` or a \`Partition\` whose rows can have different lengths, at an index other than a constant in range of a constant count`
+      );
+    if (!isSubLane(type(i).lane, 'real'))
+      decline(e.ops[1], 'an index that is not a number');
+    const r = rows.row(i);
+    const n = type(r.row).shape[0];
+    if (typeof n !== 'number') rowLengths.set(n.v, r.length);
+    return r.row;
+  };
+
   let lowered = 0;
   // Only a direct Map has one reader. A local can share its list.
   const readMap = (e: Fn, index: number): V | undefined => {
@@ -3409,24 +3431,8 @@ function lowerOnce(
         // `rows`, also at another index (`row()`), where `Length` of the
         // row is NaN out of range (`rowLengths`).
         const rows = lists.chunks(e.ops[0]);
-        if (rows !== undefined && typeof rows !== 'number') {
-          const s = rows.source();
-          const i = scalar(e.ops[1]);
-          const k = elementIndex(constant(s.length), constant(i));
-          if (k !== undefined)
-            return rows.groups?.[k] ?? s.at(b.constant(k, 'integer'));
-          if (rows.row === undefined)
-            decline(
-              e,
-              '`At` of a `Chunk` or a `Partition` whose rows can have different lengths, at an index other than a constant in range of a constant count'
-            );
-          if (!isSubLane(type(i).lane, 'real'))
-            decline(e.ops[1], 'an index that is not a number');
-          const r = rows.row(i);
-          const n = type(r.row).shape[0];
-          if (typeof n !== 'number') rowLengths.set(n.v, r.length);
-          return r.row;
-        }
+        if (rows !== undefined && typeof rows !== 'number')
+          return readRow(e, rows);
         const [l, i] = [rows ?? value(e.ops[0])!, value(e.ops[1])!];
         const t = type(l);
         // A list of indexes into a list of numbers: the list of the `At` of
@@ -3484,7 +3490,11 @@ function lowerOnce(
         const i = b.constant(k, 'integer');
         if (lists.isIterate(e.ops[0]) && k > 0)
           return at(e, lists.iterateTo(e, e.ops[0], i), i);
-        return at(e, value(e.ops[0])!, i);
+        const rows =
+          rowsLaneOf(e.ops[0]) === undefined ? undefined : lists.chunks(e.ops[0]);
+        if (rows !== undefined && typeof rows !== 'number')
+          return readRow(e, rows, i);
+        return at(e, rows ?? value(e.ops[0])!, i);
       }
       case 'PointX':
       case 'PointY':

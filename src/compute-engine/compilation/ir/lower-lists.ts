@@ -74,7 +74,7 @@ import { textOrder } from './lower-strings.js';
  *  elements, and `row(i)` the row at the index `i` from 1 known at run
  *  time with `length`, the value of its `Length`, NaN where `i` is out of
  *  range. */
-type Rows = {
+export type Rows = {
   source: () => Source;
   rows: () => V;
   groups?: readonly V[];
@@ -92,7 +92,7 @@ export function parameterName(p: Expression): string | undefined {
 }
 
 /** The function literal `(p1, …, pn) ↦ Op(p1, …, pn)` of a symbol `f` that
- *  names the library operator `Op` of a row, which the interpreter applies
+ *  names a library operator `Op`, which the interpreter applies
  *  as the call `Op(a1, …, an)`, and `(p1, …, pn) ↦ f(p1, …, pn)` of a user
  *  function of `n` parameters; `f` itself otherwise (a user function of
  *  another arity or with no `n`, a shadowed name, a parameter, a name of
@@ -134,7 +134,12 @@ export function operatorLiteral(
       return f;
     return f.engine.box(['Function', [name, ...ps], ...ps]);
   }
-  const arity = rowOfHead(rows, name)?.arity;
+  // Collection operators with dedicated lowerings have no scalar row.
+  // In a unary callback use their existing arity rules. The body still
+  // has to compile for the actual element, just as in r ↦ Length(r).
+  const arity =
+    rowOfHead(rows, name)?.arity ??
+    (n === 1 && unaryCollection(name) ? 1 : undefined);
   const k = arity === 'variadic' ? (n ?? 2) : arity;
   if (
     typeof k !== 'number' ||
@@ -143,6 +148,19 @@ export function operatorLiteral(
     !isLibraryLowering(node as never, name)
   )
     return f;
+  // Boxing the literal resolves its head in the current scope. A later
+  // declaration must not replace the callback bound in the original Map.
+  // A raw name has no prior binding. isLibraryLowering already checked
+  // its spelling in the current scope.
+  if (node.operatorDefinition !== undefined) {
+    const binding = f.engine.lookupDefinition(name);
+    if (
+      !binding ||
+      !('operator' in binding) ||
+      binding.operator !== node.operatorDefinition
+    )
+      return f;
+  }
   const ps = Array.from({ length: k }, (_, i) => `_p${i + 1}`);
   return f.engine.box(['Function', [name, ...ps], ...ps]);
 }
@@ -201,6 +219,16 @@ const ARITY: Readonly<Record<string, readonly number[]>> = Object.freeze({
   EndsWith: [2],
   ContainsSequence: [2],
 });
+
+function unaryCollection(name: string): boolean {
+  return (
+    (Object.hasOwn(ARITY, name) && ARITY[name].includes(1)) ||
+    REDUCTIONS.has(name) ||
+    STATISTICS.has(name) ||
+    VARIANCES.includes(name) ||
+    ['Length', 'First', 'Second', 'Third', 'Last', 'Mean'].includes(name)
+  );
+}
 
 /** The list operators of CE-1531 (`more()`). */
 const MORE: ReadonlySet<string> = new Set([

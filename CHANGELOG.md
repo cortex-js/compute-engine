@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Read ragged rows and use named collection callbacks in JavaScript.**
+  `Map(Length, g)` counts the entries in each row and `Sort(g, Length)`
+  orders the rows by size. `First`, `Second`, `Third` and `Last` can
+  select a row for another operation, such as `Length(First(g))` (#638).
+
 - **Radians and daltons accept SI prefixes.** Use `mrad` for milliradians
   and `kDa` for kilodaltons. Trigonometric functions accept prefixed radians.
 
