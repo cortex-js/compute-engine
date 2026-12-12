@@ -139,6 +139,7 @@ import {
   isSymbol,
   sym,
 } from './boxed-expression/type-guards.js';
+import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definition.js';
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
 import {
   functionLiteralReturnMarker,
@@ -2418,7 +2419,18 @@ export function conformanceWideningViolations(
       // Innermost binding wins: an outer definition of a shadowed name cannot
       // be called, so its contract cannot be exercised.
       if (seenNames.has(name)) continue;
-      seenNames.add(name);
+      // The outermost scope has no more names to shadow. Most of its
+      // bindings are library operators with no function literal to check.
+      if (scope.parent) seenNames.add(name);
+      if (isOperatorDef(def)) {
+        const entry = deferredLibraryEntry(def);
+        if (
+          entry &&
+          (entry.evaluate === undefined || typeof entry.evaluate === 'function')
+        )
+          continue;
+        if (!def.operator.effectsDeclared) continue;
+      } else if (!isValueDef(def) || !def.value.effectsDeclared) continue;
       // One definition record bound under two names is one contract.
       if (seenDefs.has(def)) continue;
       seenDefs.add(def);
@@ -2449,7 +2461,6 @@ function contractViolation(
     const operator = def.operator;
     // No body, no re-derivation: a host operator's declared set describes host
     // code, which no conformance can change.
-    if (!operator.effectsDeclared) return null;
     if (
       skipTrusted &&
       (operator as { _contractTrusted?: boolean })._contractTrusted
@@ -2464,7 +2475,6 @@ function contractViolation(
   }
   if (isValueDef(def)) {
     const value = def.value;
-    if (!value.effectsDeclared) return null;
     const declared = signatureEffects(value.type.type);
     if (declared === undefined) return null;
     const literal = value.value;

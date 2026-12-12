@@ -105,3 +105,31 @@ test('a compiled inner integral inside a quadrature has no Monte-Carlo fallback'
   const noValue = values.filter(([, v]) => Number.isNaN(v)).length;
   expect(noValue).toBeGreaterThanOrEqual(5);
 });
+
+describe('a list of upper limits in JavaScript (CE-2868)', () => {
+  const engine = new ComputeEngine();
+  engine.declare('G', 'list<number>');
+  const options = { to: 'javascript', mode: 'strict', constantFold: false } as const;
+
+  test('the same integral follows the length and order of each input', () => {
+    const result = compile(engine.parse(String.raw`\int_0^G t\,dt`), options);
+    assert(result.success && result.run);
+    expect(result.run({ G: [2, 4] })).toEqual([2, 8]);
+    expect(result.run({ G: [] })).toEqual([]);
+    expect(result.run({ G: [-4, 0, 2, 2] })).toEqual([8, 0, 2, 2]);
+  });
+
+  test('normal probabilities from a common infinite lower limit', () => {
+    const result = compile(
+      engine.parse(String.raw`\frac{1}{\sqrt{2\pi}}\int_{-\infty}^G e^{-t^2/2}\,dt`),
+      options
+    );
+    assert(result.success && result.run);
+    const values = result.run({ G: [1, 0, -1] });
+    assert(Array.isArray(values));
+    expect(values).toHaveLength(3);
+    expect(values[0]).toBeCloseTo(0.841344746068543, 10);
+    expect(values[1]).toBeCloseTo(0.5, 10);
+    expect(values[2]).toBeCloseTo(0.158655253931457, 10);
+  });
+});

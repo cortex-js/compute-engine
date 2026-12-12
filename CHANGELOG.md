@@ -44,6 +44,9 @@
 
 ### Improvements
 
+- **Defining Epsil functions leaves unused library operators unloaded**
+  (CE-2870). Installing a function such as `function twice(x) { x + x }`
+  no longer builds unrelated operators such as `BesselJ`.
 - **JavaScript compilation accepts a list of upper limits for a definite
   integral** (CE-2868). With `G` declared as `list<number>`, the integral
   of `t` from 0 to `G` now compiles and gives `[2, 8]` for `G = [2, 4]`.

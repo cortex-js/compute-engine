@@ -34,6 +34,20 @@ function run(
 }
 
 describe('EPSIL EXECUTE — programs', () => {
+  test('installing functions leaves unused library operators deferred (CE-2870)', () => {
+    const ce = new ComputeEngine();
+    const binding = ce.lookupDefinition('BesselJ');
+    const getter = () => Object.getOwnPropertyDescriptor(binding, 'operator')?.get;
+    const before = getter();
+    expect(before).toBeDefined();
+    const result = executeEpsil(ce, 'function twice(x) { x + x }\ntwice(3)');
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.re).toBe(6);
+    expect(getter()).toBe(before);
+    expect(ce.box(['BesselJ', 0, 0]).evaluate().re).toBe(1);
+    expect(getter()).toBeUndefined();
+  });
+
   test('a declaration, a reassignment, and the last-statement value', () => {
     // Declarations persist across statements (one shared scope, no push/pop
     // around the program), so the reassignment sees `x` and the final bare

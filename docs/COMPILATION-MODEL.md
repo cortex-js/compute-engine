@@ -2940,9 +2940,12 @@ and `run()` is built by the same loader. `shippable` is `false` for code
 that draws or integrates.
 
 An integral calls the quadrature of the runtime (`_SYS.irIntegrate`) and its
-Monte-Carlo fallback. A JavaScript definite integral with real bounds also
-admits a short literal list or a supported call mapped over a short
-fixed-length numeric list. It reads the bounds once and integrates each
+Monte-Carlo fallback. On JavaScript, a scalar integrand with a scalar lower
+bound and a flat numeric list of upper bounds uses one quadrature per upper
+bound in list order. Both bounds are read once. A JavaScript definite
+integral with real bounds also admits a short literal list or a supported
+call mapped over a short fixed-length numeric list. It reads the bounds
+once and integrates each
 element separately. An integrand that is a list of a length known only when
 the program runs (`∫₀¹ x/ElementMax(E, x) dx` of `E: list<real>`) is a loop
 over the elements of its lists, one quadrature per element, when the body is

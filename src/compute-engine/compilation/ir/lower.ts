@@ -8886,6 +8886,30 @@ function lowerOnce(
         e,
         'an integrand whose parameter is not the variable of the integral'
       );
+    // Read both bounds once. Each upper limit supplies one scalar
+    // quadrature, whose body still sees the original bindings (CE-2868).
+    if (
+      suppliedBounds === undefined &&
+      options.javascript &&
+      !interval &&
+      !bigint &&
+      e.operator === 'Integrate' &&
+      rankOf(bounds[1]) === 1
+    ) {
+      const [lo] = integralBounds([bounds[0]]);
+      const hi = value(bounds[1]);
+      if (hi === undefined || !numbers(hi) || !isSubLane(type(hi).lane, 'real'))
+        decline(bounds[1], 'an upper bound that is not a list of reals');
+      const source = lists.listSource(hi);
+      const k = b.newValue(scalarType('integer'));
+      return region(
+        'build',
+        [source.length],
+        [k],
+        () => [integral(e, [lo, source.at(k)])],
+        e
+      )[0];
+    }
     if (
       suppliedBounds === undefined &&
       options.javascript &&
