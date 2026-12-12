@@ -551,7 +551,7 @@ describe('IR profile, batch G14: declines', () => {
     ['an integer after a list of points', ['Add', ['ga', 'P'], ['ga', ['Length', 'P']]], 'javascript', /the parameter `L` is a list of points of 2 numbers \(`integer` here\)/],
     ['a scalar after a PointList of lists', ['List', ['ga', ['PointList', 'D', 'E']], ['ga', 'x']], 'javascript', /the parameter `L` is a list of points of 2 numbers \(`real` here\)/],
     ['a list of points of 3 for a parameter declared of 2', ['fp', 'P3'], 'javascript', /"P3": an argument of `fp` that is not `list<tuple<real, real>>`$/],
-    ['a list of numbers for a parameter declared a list of points', ['fp', 'D'], 'javascript', /D: an argument of `fp` that is not `list<tuple<real, real>>`$/],
+    ['a list of numbers for a parameter declared a list of points', ['fp', 'D'], 'javascript', /"D": an argument of `fp` that is not `list<tuple<real, real>>`$/],
   ])('%s declines, with the cause', (_, json, to, cause) => {
     const d = failure(() => compile(box(json), { ...IR, to } as never));
     expect(d?.code).toBe('outside-profile');

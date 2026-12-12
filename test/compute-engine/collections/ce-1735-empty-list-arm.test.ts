@@ -87,19 +87,17 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
     expect(f.run!({ n: 0, x: 0 })).toEqual(value);
   });
 
-  // An arm of booleans or of points: the empty list of integers does not
-  // join with it (the join of two lengths takes flat lists of numbers
-  // only).
-  test.each([
-    [
-      'an arm of booleans',
-      ['If', ['Less', 'n', 1], ['List'], ['List', 'True']],
-    ],
-    [
-      'an arm of points',
-      ['If', ['Less', 'n', 1], ['List'], ['List', ['Tuple', 1, 2]]],
-    ],
-  ])('%s declines', (_, json) => {
+  test('an empty arm can join a list of booleans', () => {
+    const f = compile(
+      ce.box(['If', ['Less', 'n', 1], ['List'], ['List', 'True']]),
+      strict
+    );
+    expect(f.success).toBe(true);
+    expect([0, 1].map((n) => f.run!({ n, x: 0 }))).toEqual([[], [true]]);
+  });
+
+  test('an arm of points declines', () => {
+    const json = ['If', ['Less', 'n', 1], ['List'], ['List', ['Tuple', 1, 2]]];
     expect(() => compile(ce.box(json as never), strict)).toThrow(
       /arms of two types/
     );
