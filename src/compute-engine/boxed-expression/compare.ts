@@ -63,10 +63,7 @@ import {
 } from './kind-compare.js';
 import { engineHasKindValues } from './value-kinds.js';
 import { isMergeable } from './effects-of.js';
-import {
-  sameTypeTextBindings,
-  someTypeTextBindings,
-} from './type-value-bindings.js';
+import { sameBoundTypeTexts } from './same-value.js';
 import {
   activationRecordOf,
   functionValueTemplateOf,
@@ -1117,43 +1114,6 @@ export function eqWithinTolerance(
   prover: boolean
 ): boolean | undefined {
   return eqImpl(a, inputB, prover, true);
-}
-
-/**
- * Whether each type value (`TypeFrom`) of `a` carries the same bindings as
- * the type value at its place in `b` (`type-value-bindings.ts`), for two
- * trees that `isSame()` matched. A string that is not the text of a type
- * value is compared by its text only. True at once while no string has
- * bindings. Each pair of nodes is compared once, so a tree that shares
- * nodes is walked in a time linear in its distinct nodes.
- */
-function sameBoundTypeTexts(
-  a: Expression,
-  b: Expression,
-  seen: Map<Expression, Set<Expression>> = new Map()
-): boolean {
-  if (!someTypeTextBindings() || a === b) return true;
-  let pairs = seen.get(a);
-  if (pairs?.has(b)) return true;
-  if (pairs === undefined) seen.set(a, (pairs = new Set()));
-  pairs.add(b);
-  if (isDictionary(a) && isDictionary(b)) {
-    for (const key of a.keys) {
-      const va = a.get(key);
-      const vb = b.get(key);
-      if (
-        va !== undefined &&
-        vb !== undefined &&
-        !sameBoundTypeTexts(va, vb, seen)
-      )
-        return false;
-    }
-    return true;
-  }
-  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return true;
-  if (a.operator === 'TypeFrom' && b.operator === 'TypeFrom' && a.nops === 1)
-    return !isString(a.op1) || sameTypeTextBindings(a.op1, b.op1);
-  return a.ops.every((op, i) => sameBoundTypeTexts(op, b.ops[i], seen));
 }
 
 /**

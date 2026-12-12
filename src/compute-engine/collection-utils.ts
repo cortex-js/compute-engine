@@ -114,6 +114,7 @@ import {
   readsOtherBindings,
   someNameRead,
 } from './boxed-expression/names-read.js';
+import { isSameValue } from './boxed-expression/same-value.js';
 
 /** `list<number>`, parsed once when the module loads, so the predicates that
  * test against it do not parse the string on each call. */
@@ -8438,9 +8439,10 @@ export function collectionSourceOperands(
 }
 
 /**
- * Append `x` to `elements` unless an `isSame` element is already there, and
- * return whether it was appended. `kept` groups the elements by hash and
- * belongs to the same loop as `elements`. Two `isSame` expressions always
+ * Append `x` to `elements` unless an element of the same value
+ * (`isSameValue()`) is already there, and return whether it was appended.
+ * `kept` groups the elements by hash and belongs to the same loop as
+ * `elements`. Two `isSame` expressions always
  * have the same hash, so `x` is compared only with the kept elements that
  * have its hash, not with every kept element (CE-316).
  *
@@ -8464,7 +8466,7 @@ export function pushDistinct(
   }
   const bucket = kept.get(x.hash);
   if (bucket === undefined) kept.set(x.hash, [x]);
-  else if (bucket.some((e) => e.isSame(x))) return false;
+  else if (bucket.some((e) => isSameValue(e, x))) return false;
   else bucket.push(x);
   elements.push(x);
   return true;

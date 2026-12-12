@@ -17,6 +17,7 @@ import {
   typeValueReadsHere,
 } from '../../src/compute-engine/library/type-value-utils';
 import { typeTextBindingsKey } from '../../src/compute-engine/boxed-expression/type-value-bindings';
+import { isSameValue } from '../../src/compute-engine/boxed-expression/same-value';
 import { recordKey } from '../../src/compute-engine/scoped-registry';
 import {
   createEpsilModuleChecker,
@@ -901,6 +902,89 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(value).toBe('["False","False","False","True","True"]');
+  });
+
+  test('a set keeps two type values of one text that name other types (CE-2916)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real, y: real>\nexport function a() { Point(1, 2) }',
+      '/b.epsil':
+        'type Point = tuple<u: string>\nexport function b() { Point("s") }',
+    };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import a',
+        'from "./b.epsil" import b',
+        'const pa = type(a())',
+        'const pb = type(b())',
+        'const isB = (s) => map((u) => MatchesType(b(), u), ListFrom(s))',
+        '[Set(pa) == Set(pb), Count(Set(pa, pb)), Count(SetFrom([pa, pb])), Count(Union(Set(pa), Set(pb))), Set(pa, 1) == Set(pb, 1), Set(pa, pb) == Set(pb, pa), Set(Set(pa, pb)) == Set(Set(pb, pa)), Set(pa, pb) == Set(pa, pa), Set(pa, type(a())) == Set(pa), pa in Set(pb), pa in Set(pb, pa), Intersection(Set(pa), Set(pb)), isB(Intersection(Set(pa, pb), Set(pb))), isB(SetMinus(Set(pa, pb), pb)), isB(SetMinus(Set(pa, pb), Set(pa)))]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe(
+      '["False",2,2,2,"False","True","True","False","True","False","True","EmptySet",["True"],["False"],["True"]]'
+    );
+    // A tree that holds the same pair of type values at two places
+    expect(
+      runProgram(
+        files,
+        [
+          'from "./a.epsil" import a',
+          'from "./b.epsil" import b',
+          'const pa = type(a())',
+          'const pb = type(b())',
+          '[Set([Set(pa, pb), pa]) == Set([Set(pb, pa), pb]), Count(Set([Set(pa, pb), pa], [Set(pb, pa), pb]))]',
+        ].join('\n')
+      ).value
+    ).toBe('["False",2]');
+  });
+
+  test('two sets of type values in another order are compared element by element (CE-2916)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real>\nexport function a() { Point(1) }',
+      '/b.epsil':
+        'type Point = tuple<u: string>\nexport function b() { Point("s") }',
+    };
+    const main =
+      'from "./a.epsil" import a\nfrom "./b.epsil" import b\n[type(a()), type(b())]';
+    const session = createEpsilModuleSession(ce, memoryHost(files).host);
+    const prep = session.prepare(main, { url: '/main.epsil' });
+    const [pa, pb] = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: prep.resolveImport,
+    }).value.ops!;
+    // Built without the canonical order of the elements
+    const one = ce.number(1);
+    const s1 = ce._fn('Set', [pa, one]);
+    expect(s1.isSame(ce._fn('Set', [one, pb]))).toBe(true);
+    expect(isSameValue(s1, ce._fn('Set', [one, pb]))).toBe(false);
+    expect(isSameValue(s1, ce._fn('Set', [one, pa]))).toBe(true);
+    // Two copies of a function literal whose set reads its parameter
+    const f1 = ce.box(['Function', ['Set', 'x', 1], 'x']);
+    const f2 = ce.box(['Function', ['Set', 'x', 1], 'x']);
+    expect(f1.isSame(f2)).toBe(true);
+    expect(isSameValue(f1, f2)).toBe(true);
+  });
+
+  test('a set reads a type value with bindings and one that the scope reads as the same type as one element (CE-2916)', () => {
+    const files = {
+      '/a.epsil':
+        'export type Point = tuple<x: real, y: real>\nexport function a() { Point(1, 2) }',
+    };
+    const { problems, value } = runProgram(
+      files,
+      [
+        'from "./a.epsil" import a, Point',
+        'const pa = type(a())',
+        'const pc = TypeFrom("Point")',
+        '[pa == pc, Set(pa) == Set(pc), Count(Set(pa, pc)), Count(Set(pa, type(Point(3, 4)))), pa in Set(pc), Count(Union(Set(pa), Set(pc)))]',
+      ].join('\n')
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('["True","True",1,1,"True",1]');
   });
 
   test('a copy of a type value keeps the records of its names (CE-2698)', () => {

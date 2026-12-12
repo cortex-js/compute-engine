@@ -405,6 +405,7 @@ import {
 import { isNumberThatMayBeAbsent } from '../boxed-expression/tensor-view.js';
 import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
+import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
 import { everyOperand, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
@@ -14017,12 +14018,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return b.type.matches('set<any>') ? undefined : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       if (a.nops !== b.nops) return false;
-      // The elements are not indexed: each element of `a` must be `isSame`
-      // an element of `b`. Two `isSame` elements always have the same hash,
-      // so an element of `a` is compared only with the elements of `b` that
-      // have its hash. The cost is linear in the number of elements when
-      // their hashes are distinct, where a comparison with every element of
-      // `b` was quadratic (two sets of 20,000 elements took about 1.6 s).
+      // The elements are not indexed: each element of `a` must be the same
+      // value as an element of `b` (`isSameValue()`: `isSame`, and two type
+      // values of one text name the same types). Two `isSame` elements
+      // always have the same hash, so an element of `a` is compared only
+      // with the elements of `b` that have its hash. The cost is linear in
+      // the number of elements when their hashes are distinct, where a
+      // comparison with every element of `b` was quadratic (two sets of
+      // 20,000 elements took about 1.6 s).
       const byHash = new Map<number, Expression[]>();
       for (const y of b.ops) {
         const bucket = byHash.get(y.hash);
@@ -14035,7 +14038,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // two sets is undecided (`isMergeable()`).
       let undecided = false;
       for (const x of a.ops) {
-        const y = byHash.get(x.hash)?.find((y) => x.isSame(y));
+        const y = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
         if (y === undefined) return false;
         if (!isMergeable(x) || !isMergeable(y)) undecided = true;
       }
@@ -27046,12 +27049,13 @@ function canonicalSet(
   // its syntactic operands (body + indexing set)
   if (parseSetComprehension(ops) !== null) return engine._fn('Set', [...ops]);
 
-  // Check that each element is only present once. (A `Nothing` element is
-  // an element as any other.) Two `isSame` elements always have
-  // the same hash, so an element is compared only with the elements already
-  // kept that have its hash: the cost is linear in the number of elements
-  // when their hashes are distinct, where a comparison with every element
-  // kept was quadratic (20,000 elements took about 3 s).
+  // Check that each element is only present once (`isSameValue()`: two type
+  // values of one text that name other types are two elements). (A
+  // `Nothing` element is an element as any other.) Two `isSame` elements
+  // always have the same hash, so an element is compared only with the
+  // elements already kept that have its hash: the cost is linear in the
+  // number of elements when their hashes are distinct, where a comparison
+  // with every element kept was quadratic (20,000 elements took about 3 s).
   // Two occurrences of a term with a known effect (`Random()`, a call of a
   // function declared with the `random` effect) are two draws, not one
   // value, so both are kept (`isMergeable()`): merging them would change how
@@ -27069,7 +27073,7 @@ function canonicalSet(
     const h = op.hash;
     const bucket = kept.get(h);
     if (bucket === undefined) kept.set(h, [op]);
-    else if (bucket.some((y) => y.isSame(op))) continue;
+    else if (bucket.some((y) => isSameValue(y, op))) continue;
     else bucket.push(op);
     set.push(op);
   }
@@ -27375,7 +27379,7 @@ function indexedLiteralSetContains(
     LITERAL_SET_INDEX.set(expr, index);
   }
 
-  if (index.byHash.get(target.hash)?.some((op) => target.isSame(op)))
+  if (index.byHash.get(target.hash)?.some((op) => isSameValue(target, op)))
     return true;
 
   if (isClosedNumeric(target)) {
@@ -27526,7 +27530,15 @@ function literalSetContains(
   let indeterminate = false;
   const targetClosed = isClosedNumeric(target);
   for (const op of ops) {
-    if (target.isSame(op)) return true;
+    if (target.isSame(op)) {
+      if (isSameValue(target, op)) return true;
+      // Two trees of one text whose type values may name two types
+      // (`isSameValue()`): `==` decides them.
+      const eq = target.isEqual(op);
+      if (eq === true) return true;
+      if (eq !== false) indeterminate = true;
+      continue;
+    }
     if (targetClosed && isClosedNumeric(op)) {
       // Concrete numbers decide definitively: `ExponentialE` is not `3`
       const eq = target.isEqual(op);

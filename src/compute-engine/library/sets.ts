@@ -96,6 +96,7 @@ import {
 } from '../numerics/numeric.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { isSameValue } from '../boxed-expression/same-value.js';
 import { firstFailedElementError } from '../boxed-expression/error-value.js';
 import {
   orderIndependentSource,
@@ -2270,13 +2271,14 @@ function union(
   const totalSize = xs.reduce((acc, op) => acc + (smallCount(op) ?? 0), 0);
   if (totalSize > MAX_SIZE_EAGER_COLLECTION) return ce._fn('Union', xs);
 
-  // Keep only unique elements. Two `isSame` elements always have the same
-  // hash, so an element is compared only with the elements already kept that
-  // have its hash. Two elements with a known effect (`Random()`, a call of a
-  // function declared with the `random` effect) are two draws, not one
-  // value, so both are kept (`isMergeable()`). Such an element is kept
-  // without entering the buckets, so a long run of the same draw does not
-  // make each later element scan a long bucket.
+  // Keep only unique elements (`isSameValue()`). Two `isSame` elements
+  // always have the same hash, so an element is compared only with the
+  // elements already kept that have its hash. Two elements with a known
+  // effect (`Random()`, a call of a function declared with the `random`
+  // effect) are two draws, not one value, so both are kept
+  // (`isMergeable()`). Such an element is kept without entering the
+  // buckets, so a long run of the same draw does not make each later
+  // element scan a long bucket.
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
   for (const op of xs) {
@@ -2287,7 +2289,7 @@ function union(
       }
       const bucket = kept.get(elem.hash);
       if (bucket === undefined) kept.set(elem.hash, [elem]);
-      else if (bucket.some((e) => e.isSame(elem))) continue;
+      else if (bucket.some((e) => isSameValue(e, elem))) continue;
       else bucket.push(elem);
       elements.push(elem);
     }
@@ -3159,7 +3161,7 @@ function firstOccurrence(op: Expression): (elem: Expression) => boolean {
   return (elem) => {
     if (!isMergeable(elem)) return true;
     const bucket = seen.get(elem.hash);
-    if (bucket?.some((x) => x.isSame(elem))) return false;
+    if (bucket?.some((x) => isSameValue(x, elem))) return false;
     if (bucket) bucket.push(elem);
     else seen.set(elem.hash, [elem]);
     return true;
@@ -3400,7 +3402,7 @@ function setMinusExcludes(
   elem: Expression
 ): boolean | undefined {
   if (val.isCollection && !isTextAtom(val)) return memberOf(val, elem);
-  return val.isSame(elem);
+  return isSameValue(val, elem);
 }
 
 /**

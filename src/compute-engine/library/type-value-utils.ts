@@ -190,6 +190,26 @@ export function settleTypeValue(
   return settleTypeText(ce, text, typeValueBindings(x));
 }
 
+/**
+ * Whether the settled type values `a` and `b` name one type: each text is
+ * read with the bindings of its value, or in the current scope for a name
+ * with no binding, and the two types are subtypes of each other. The
+ * `Equal` tier of type values (`TypeFrom`'s `eq` handler). `undefined` when
+ * one of them is not a settled type value, or does not settle.
+ */
+export function typeValuesEqual(
+  a: Expression,
+  b: Expression
+): boolean | undefined {
+  const ce = a.engine;
+  const sa = settleTypeValue(ce, a);
+  const sb = settleTypeValue(ce, b);
+  if (sa === undefined || 'error' in sa) return undefined;
+  if (sb === undefined || 'error' in sb) return undefined;
+  const [boxedA, boxedB] = [ce.type(sa.type), ce.type(sb.type)];
+  return boxedA.matches(boxedB) && boxedB.matches(boxedA);
+}
+
 /** Settle the string `text`, the operand of a `TypeFrom` node, with the
  * bindings that the operand carries. */
 export function settleTypeOperand(

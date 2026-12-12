@@ -161,6 +161,7 @@ import {
   typeValue,
   typeValueOfType,
   typeValueReadsHere,
+  typeValuesEqual,
   isPolytype,
   isValueForm,
   dynamicTypeTest,
@@ -10827,13 +10828,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return b.type.couldMatch('type') ? undefined : false;
         }
         // Each text is read with the bindings of its value.
-        const ce = a.engine;
-        const sa = settleTypeValue(ce, a);
-        const sb = settleTypeValue(ce, b);
-        if (sa === undefined || 'error' in sa) return undefined;
-        if (sb === undefined || 'error' in sb) return undefined;
-        const [boxedA, boxedB] = [ce.type(sa.type), ce.type(sb.type)];
-        return boxedA.matches(boxedB) && boxedB.matches(boxedA);
+        return typeValuesEqual(a, b);
       },
     },
 
