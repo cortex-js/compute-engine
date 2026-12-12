@@ -1,10 +1,30 @@
 import type { Expression } from '../global-types.js';
-import { isNumber, isSymbol } from './type-guards.js';
+import { isEligibleRealRewrite } from '../function-properties/index.js';
+import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { asFloat, hasFloatOperand } from './float-result.js';
 import {
   typeCouldBeTuple,
   typeCouldBeUnkeyedCollection,
 } from '../collection-utils.js';
+
+/**
+ * Pulling an exponent out of a principal logarithm can lose a multiple
+ * of 2πi. Keep the generic-real convention for undeclared variables, but
+ * look through broad result types such as the `number` of `i*x` or `z^2`.
+ * A real result such as `Abs(z)` needs no check of its operands.
+ */
+export function isRealLogExponent(exponent: Expression): boolean {
+  let seen: Set<Expression> | undefined;
+  function visit(x: Expression): boolean {
+    if (!isEligibleRealRewrite(x)) return false;
+    if (!isFunction(x) || x.isExtendedReal === true || seen?.has(x))
+      return true;
+    seen ??= new Set();
+    seen.add(x);
+    return x.ops.every(visit);
+  }
+  return visit(exponent);
+}
 
 /**
  * Whether a logarithm operand could be a collection that the logarithm

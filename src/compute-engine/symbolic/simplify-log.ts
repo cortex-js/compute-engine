@@ -7,7 +7,10 @@ import {
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { gcd } from '../numerics/numeric-bigint.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
-import { logarithmAtExceptionalPoint } from '../boxed-expression/logarithm.js';
+import {
+  isRealLogExponent,
+  logarithmAtExceptionalPoint,
+} from '../boxed-expression/logarithm.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 
 /** Whether `logBase` is Euler's number — `Log(x, e)` is `Ln(x)`. */
@@ -507,12 +510,12 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       }
     }
 
-    // ln(x^n) -> n*ln(x) when x >= 0 or n is odd or n is irrational
     if (isFunction(arg, 'Power')) {
       const base = arg.op1;
       const exp = arg.op2;
       if (base && exp) {
-        // ln(x^n) -> n*ln(x) is unconditionally sound when x >= 0.
+        // A positive base alone cannot rule out a turn around the origin.
+        if (!isRealLogExponent(exp)) return undefined;
         if (base.isNonNegative === true) {
           return {
             value: exp.mul(ce._fn('Ln', [base])),
@@ -553,7 +556,11 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     if (isFunction(arg, 'Multiply')) {
       for (let i = 0; i < arg.ops.length; i++) {
         const factor = arg.ops[i];
-        if (isFunction(factor, 'Power') && sym(factor.op1) === 'ExponentialE') {
+        if (
+          isFunction(factor, 'Power') &&
+          sym(factor.op1) === 'ExponentialE' &&
+          isRealLogExponent(factor.op2)
+        ) {
           const exp = factor.op2;
           const otherFactors = arg.ops.filter((_, idx) => idx !== i);
           const remaining =
@@ -573,7 +580,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       if (
         arg.op1?.operator === 'Power' &&
         isFunction(arg.op1) &&
-        sym(arg.op1.op1) === 'ExponentialE'
+        sym(arg.op1.op1) === 'ExponentialE' &&
+        isRealLogExponent(arg.op1.op2)
       ) {
         return {
           value: arg.op1.op2.sub(ce._fn('Ln', [arg.op2])),
@@ -600,7 +608,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       if (
         arg.op2?.operator === 'Power' &&
         isFunction(arg.op2) &&
-        sym(arg.op2.op1) === 'ExponentialE'
+        sym(arg.op2.op1) === 'ExponentialE' &&
+        isRealLogExponent(arg.op2.op2)
       ) {
         return {
           value: ce._fn('Ln', [arg.op1]).sub(arg.op2.op2),
@@ -656,6 +665,9 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       };
     }
 
+    if (isFunction(arg, 'Power') && !isRealLogExponent(arg.op2))
+      return undefined;
+
     // log_c(c^x) -> x (not for a base that draws, as above)
     if (
       isFunction(arg, 'Power') &&
@@ -682,6 +694,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     if (
       isFunction(arg, 'Exp') &&
       arg.op1 &&
+      isRealLogExponent(arg.op1) &&
       !sym(logBase)?.match(/ExponentialE/)
     ) {
       return {
@@ -758,6 +771,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         if (
           isFunction(factor, 'Power') &&
           factor.op1?.isSame(logBase) &&
+          isRealLogExponent(factor.op2) &&
           isMergeable(logBase)
         ) {
           const exp = factor.op2;
@@ -780,6 +794,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         arg.op1?.operator === 'Power' &&
         isFunction(arg.op1) &&
         arg.op1.op1?.isSame(logBase) &&
+        isRealLogExponent(arg.op1.op2) &&
         isMergeable(logBase)
       ) {
         return {
@@ -795,6 +810,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         arg.op2?.operator === 'Power' &&
         isFunction(arg.op2) &&
         arg.op2.op1?.isSame(logBase) &&
+        isRealLogExponent(arg.op2.op2) &&
         isMergeable(logBase)
       ) {
         return {

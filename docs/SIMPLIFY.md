@@ -219,6 +219,13 @@ genuinely non-real values: its type matches `complex` or `imaginary`, but not
 - Declared real subtypes, such as `integer`, use the real-safe absolute-value
   form unless assumptions prove a sign.
 
+The exponent in `ln(b^z)` must also be real-eligible before it can leave
+the logarithm. This includes `ln(exp(z))` and logarithms in another base.
+For a broad type such as the `number` of `i*x`, check the operands too.
+A real result such as `Abs(z)` counts as real even for complex `z`.
+The principal logarithm has imaginary part in (−π, π], so both `−πi` and
+`πi` give `πi` after exponentiation and a principal logarithm.
+
 Branch-cut-sensitive logarithm combinations additionally consult the branch-cut
 guard and remain symbolic when an operand is provably on the negative-real
 cut.

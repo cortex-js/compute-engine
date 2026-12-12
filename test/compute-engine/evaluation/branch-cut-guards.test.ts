@@ -198,3 +198,66 @@ describe('branch-cut-safe behaviors that must not regress', () => {
     );
   });
 });
+
+describe('principal logarithms of exponentials (CE-2884)', () => {
+  const ce = new ComputeEngine();
+  ce.declare('z', 'complex');
+  const e = ce.expr(['Ln', ['Exp', 'z']]);
+  const at = { z: ce.expr(['Complex', 0, 4]) };
+
+  test('substitution after either rewrite preserves the principal value', () => {
+    for (const result of [e.simplify(), e.evaluate(), ce.expr(['Exp', 'z']).ln()]) {
+      const value = result.subs(at).N();
+      expect(value.re).toBeCloseTo(0, 12);
+      expect(value.im).toBeCloseTo(4 - 2 * Math.PI, 12);
+    }
+  });
+
+  test.each([-1, 1])('the endpoint %i·πi maps to +πi', (sign) => {
+    const z = ce.expr(['Multiply', sign, 'Pi', 'ImaginaryUnit']);
+    for (const result of [e.simplify(), e.evaluate()]) {
+      expect(result.subs({ z }).N().im).toBeCloseTo(Math.PI, 12);
+    }
+  });
+
+  test('a complex exponent inside a product, quotient or base-10 log', () => {
+    const exp = ce.expr(['Exp', 'z']);
+    const angle = 4 - 2 * Math.PI;
+    expect(exp.mul(2).ln().simplify().subs(at).N().im).toBeCloseTo(angle, 12);
+    const quotient = ce.expr(['Ln', ['Divide', 'x', exp]]);
+    expect(quotient.simplify().subs({ ...at, x: 2 }).N().im).toBeCloseTo(
+      -angle,
+      12
+    );
+    const log = ce.expr(['Log', ['Power', 10, 'z']]);
+    expect(log.simplify().subs(at).N().im).toBeCloseTo(
+      4 - (2 * Math.PI) / Math.LN10,
+      12
+    );
+  });
+
+  test('a broad numeric type can hide an imaginary factor', () => {
+    const expr = ce.expr(['Ln', ['Exp', ['Multiply', 'ImaginaryUnit', 'x']]]);
+    expect(expr.simplify().subs({ x: 4 }).N().im).toBeCloseTo(
+      4 - 2 * Math.PI,
+      12
+    );
+  });
+
+  test('a constant integrand keeps its branch in the primitive', () => {
+    const primitive = ce.expr(['Integrate', e, 'x']).evaluate();
+    expect(primitive.subs({ ...at, x: 2 }).N().im).toBeCloseTo(
+      2 * (4 - 2 * Math.PI),
+      12
+    );
+  });
+
+  test('real exponents and generic real symbols still cancel', () => {
+    ce.declare('t', 'real');
+    for (const x of [ce.symbol('t'), ce.symbol('x'), ce.expr(['Abs', 'z'])]) {
+      const log = ce.expr(['Ln', ['Exp', x]]);
+      expect(log.simplify().isSame(x)).toBe(true);
+      expect(log.evaluate().isSame(x)).toBe(true);
+    }
+  });
+});

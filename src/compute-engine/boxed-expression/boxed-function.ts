@@ -706,6 +706,7 @@ import {
   checkDeadlineEvery,
   isThenable,
 } from '../../common/interruptible.js';
+import { isRealLogExponent } from './logarithm.js';
 import {
   applyPoleOverride,
   isEligibleRealRewrite,
@@ -5160,7 +5161,7 @@ export class BoxedFunction
 
     // ln(exp(x)) = x (for natural log)
     // ln_c(exp(x)) = x / ln(c) (for other bases)
-    if (this.operator === 'Exp') {
+    if (this.operator === 'Exp' && isRealLogExponent(this.op1)) {
       if (!base) return this.op1; // natural log
       return this.op1.div(base.ln()); // log_c(e^x) = x / ln(c)
     }
@@ -5178,13 +5179,13 @@ export class BoxedFunction
 
     // ln(e^x) = x (for natural log)
     // ln_c(e^x) = x / ln(c) (for other bases)
-    if (this.operator === 'Power') {
+    if (this.operator === 'Power' && isRealLogExponent(this.op2)) {
       const [b, exp] = this.ops;
       if (b.isSame(this.engine.E)) {
         if (!base) return exp; // natural log: ln(e^x) = x
         return exp.div(base.ln()); // log_c(e^x) = x / ln(c)
       }
-      // ln(bⁿ) → n·ln(b) is unconditionally sound when b ≥ 0.
+      // For real n and positive b, ln(bⁿ) = n·ln(b).
       if (b.isNonNegative === true) return exp.mul(b.ln(base));
       // ln(b^{2k}) → 2k·ln(|b|) — sound for every real b (SYM P0-2); this was
       // the fail-open bug (`2·ln(b)` instead of `2·ln|b|`). Independent of the
