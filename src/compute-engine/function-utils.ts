@@ -109,6 +109,7 @@ import {
 import {
   functionLiteralBoundNames,
   functionLiteralDeclaredSignature,
+  functionLiteralReturnMarker,
   functionLiteralParameterName,
   functionLiteralParameterNames,
   functionLiteralParameterType,
@@ -3363,17 +3364,31 @@ function unresolvedTypedParameters(
 }
 
 /**
- * The error of the first parameter of `params` (see
- * {@link unresolvedTypedParameters}) whose type does not parse in the
- * current scope either, with the message of the type parser
- * (``Unknown type `Nope` ``), as for the type of a `Declare`. Read as no
- * annotation, the parameter would admit every argument.
+ * The return marker of the literal `expr`, `["Typed", statement, type]`
+ * ({@link functionLiteralReturnMarker}), when its type does not resolve
+ * where the literal was boxed, as for a parameter
+ * ({@link unresolvedTypedParameters}). After `import all`, the parser leaves
+ * an unknown name of a return type to the engine.
  */
-function unresolvedParameterTypeError(
+function unresolvedReturnMarker(expr: Expression): Expression | undefined {
+  const marker = functionLiteralReturnMarker(expr);
+  if (marker === undefined || !isString(marker.op2)) return undefined;
+  return parseTypeOperand(marker.op2) === undefined ? marker : undefined;
+}
+
+/**
+ * The error of the first annotation of `annotations`, each a `Typed` node
+ * ({@link unresolvedTypedParameters}, {@link unresolvedReturnMarker}), whose
+ * type does not parse in the current scope either, with the message of the
+ * type parser (``Unknown type `Nope` ``), as for the type of a `Declare`.
+ * Read as no annotation, a parameter would admit every argument and a return
+ * type every value.
+ */
+function unresolvedAnnotationError(
   ce: ComputeEngine,
-  params: ReadonlyArray<Expression>
+  annotations: ReadonlyArray<Expression>
 ): Expression | undefined {
-  for (const p of params) {
+  for (const p of annotations) {
     if (!isFunction(p) || !isString(p.op2)) continue;
     const text = p.op2.string;
     try {
@@ -10124,6 +10139,18 @@ function makeLambda(
   // expr is a canonical Function expression — it satisfies FunctionInterface
   const fnExpr = expr as Expression & FunctionInterface;
 
+  // Whether a call checks that the annotations of the literal resolve: the
+  // conformance checks the annotations of its implementation literals.
+  const copySource = CANONICAL_COPY_SOURCES.get(expr);
+  const checksAnnotations = !(
+    isConformanceImplementation(expr) ||
+    (copySource !== undefined && isConformanceImplementation(copySource))
+  );
+  // The return marker whose type does not resolve yet (CE-2898).
+  const unresolvedReturn = checksAnnotations
+    ? unresolvedReturnMarker(fnExpr)
+    : undefined;
+
   //
   // No parameters (nullary function). Extra arguments are ignored (historical
   // contract). Two cases:
@@ -10137,6 +10164,12 @@ function makeLambda(
     //     bare-expression bodies).
     if (!onlyBody.isScoped || !onlyBody.localScope)
       return wrapRecursion(ce, (_args, options) => {
+        // A return type that does not resolve where the call is made either
+        // makes the call an error, as on the parameterized `invoke` path.
+        if (unresolvedReturn !== undefined) {
+          const unknownType = unresolvedAnnotationError(ce, [unresolvedReturn]);
+          if (unknownType !== undefined) return unknownType;
+        }
         const value = onlyBody.evaluate(options);
         return keepsLoopControl ? value : strayLoopControl(ce, value);
       });
@@ -10152,6 +10185,10 @@ function makeLambda(
     //     arity-checked, preserving the nullary contract.
     const nullaryBody = onlyBody as Expression & FunctionInterface;
     const nullary = wrapRecursion(ce, (_args, options) => {
+      if (unresolvedReturn !== undefined) {
+        const unknownType = unresolvedAnnotationError(ce, [unresolvedReturn]);
+        if (unknownType !== undefined) return unknownType;
+      }
       // On the asynchronous route (`awaitStatements`), the statements are
       // awaited, as on the parameterized `invoke` path: an application that
       // another suspended application of this literal blocks waits until it
@@ -10273,15 +10310,14 @@ function makeLambda(
   const hasAnnotatedParam = params.some(
     (p) => functionLiteralParameterType(p) !== undefined
   );
-  // The annotated parameters whose type does not resolve yet: each call
-  // reads them again, in its own scope. The conformance checks the
-  // parameters of its implementation literals.
-  const copySource = CANONICAL_COPY_SOURCES.get(expr);
-  const unresolvedParams =
-    isConformanceImplementation(expr) ||
-    (copySource !== undefined && isConformanceImplementation(copySource))
-      ? []
-      : unresolvedTypedParameters(params);
+  // The annotated parameters whose type does not resolve yet, and the return
+  // marker in that case: each call reads them again, in its own scope.
+  const unresolvedAnnotations = checksAnnotations
+    ? [
+        ...unresolvedTypedParameters(params),
+        ...(unresolvedReturn !== undefined ? [unresolvedReturn] : []),
+      ]
+    : [];
 
   // The index of the REST parameter (`(a, ...rest) => …`), or `-1` when the
   // literal has none. Canonicalization guarantees there is at most one and
@@ -11070,11 +11106,11 @@ function makeLambda(
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | undefined => {
     args = withDefaults(args);
-    // A parameter type that does not resolve where the call is made either
-    // (a misspelled name) makes the call an error, also for a parameter that
-    // the bound-variable route below removes.
-    if (unresolvedParams.length > 0) {
-      const unknownType = unresolvedParameterTypeError(ce, unresolvedParams);
+    // A parameter type or a return type that does not resolve where the call
+    // is made either (a misspelled name) makes the call an error, also for a
+    // parameter that the bound-variable route below removes.
+    if (unresolvedAnnotations.length > 0) {
+      const unknownType = unresolvedAnnotationError(ce, unresolvedAnnotations);
       if (unknownType !== undefined) return unknownType;
     }
     // BOUND-VARIABLE parameters (`bindParameters`) are eliminated first, by

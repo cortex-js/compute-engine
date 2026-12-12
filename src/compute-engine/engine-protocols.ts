@@ -3648,14 +3648,15 @@ function groundedImplementationBlockAt(
  * For a conditional edge (`type list<T> is P where T is Q { … }`), the
  * annotation of each declaration and the type of each type test in the body
  * of a function literal (`let a: T = self[1]`, `let s: Self = self`,
- * `x is T`), and each parameter annotation of a function literal nested in
- * the body (`function g(x: T)`), reads each clause variable as
+ * `x is T`), and each parameter annotation and the return type of a function
+ * literal nested in the body (`function g(x: T) -> T`), reads each clause
+ * variable as
  * its solved value at the receiver and `Self` as the instantiated head, as a
  * ground conformance reads `Self` as its target. The block that the edge
  * stores is not grounded ({@link groundedImplementationBlock}), and no scope
  * declares the clause variables, so such an annotation does not otherwise
  * parse when the body runs, and a call of a nested literal with a parameter
- * annotation that does not parse is an error.
+ * annotation or a return type that does not parse is an error.
  *
  * Only these texts change: the parameter annotations and the return
  * marker of the literal itself stay as written, as the implementation check
@@ -3672,34 +3673,45 @@ function implementationAtReceiver(
 ): Expression | JSImplementation {
   if (edge.where === undefined || !isExpressionImplementation(impl))
     return impl;
-  // The slot of the type text of `node`. `param` is true for a parameter of
-  // a function literal nested in the body (`function g(x: T)`): its
-  // annotation is read when that literal is applied, where no scope declares
-  // the clause variables either.
-  const typeSlot = (node: Expression, param: boolean): number | undefined =>
-    param &&
+  // The slot of the type text of `node`. `role` is `param` for a parameter
+  // of a function literal nested in the body (`function g(x: T)`), `body`
+  // for the body of such a literal, and `marker` for the last statement of
+  // that body: a `Typed` there is the return type of the literal (`-> T`),
+  // as is a `Typed` body in the authoring form. The annotation of a
+  // parameter and the return type are read when the nested literal is
+  // applied, where no scope declares the clause variables either.
+  const typeSlot = (
+    node: Expression,
+    role: TypeTextRole
+  ): number | undefined =>
+    role !== 'none' &&
     isFunction(node, 'Typed') &&
     node.nops === 2 &&
     typeTextOf(node.ops[1]) !== undefined
       ? 1
       : bodyTypeTextSlot(node);
-  // Whether the operand `i` of `node` is a parameter of a nested literal,
-  // or the parameter inside its `Optional` wrapper.
-  const isParameterOperand = (
+  // The role of the operand `i` of `node`, whose role is `role`.
+  const operandRole = (
     node: Expression,
     i: number,
-    param: boolean
-  ): boolean =>
-    (isFunction(node, 'Function') && node !== impl && i > 0) ||
-    (param && isFunction(node, 'Optional') && i === 0);
+    role: TypeTextRole
+  ): TypeTextRole => {
+    if (isFunction(node, 'Function') && node !== impl)
+      return i > 0 ? 'param' : 'body';
+    if (role === 'param' && isFunction(node, 'Optional') && i === 0)
+      return 'param';
+    if (role === 'body' && isFunction(node, 'Block') && i === node.nops - 1)
+      return 'marker';
+    return 'none';
+  };
   // Most literals have no such annotation: skip the solve of the clause.
   let hasSlot = literalHasBodyTypeText.get(impl);
   if (hasSlot === undefined) {
-    const walk = (node: Expression, param: boolean): boolean =>
+    const walk = (node: Expression, role: TypeTextRole): boolean =>
       isFunction(node) &&
-      (typeSlot(node, param) !== undefined ||
-        node.ops.some((op, i) => walk(op, isParameterOperand(node, i, param))));
-    hasSlot = walk(impl, false);
+      (typeSlot(node, role) !== undefined ||
+        node.ops.some((op, i) => walk(op, operandRole(node, i, role))));
+    hasSlot = walk(impl, 'none');
     literalHasBodyTypeText.set(impl, hasSlot);
   }
   if (!hasSlot) return impl;
@@ -3743,11 +3755,11 @@ function implementationAtReceiver(
       return undefined;
     }
   };
-  const rewrite = (node: Expression, param: boolean): Expression => {
+  const rewrite = (node: Expression, role: TypeTextRole): Expression => {
     if (!isFunction(node)) return node;
-    const slot = typeSlot(node, param);
+    const slot = typeSlot(node, role);
     const ops = node.ops.map((op, i) =>
-      i === slot ? op : rewrite(op, isParameterOperand(node, i, param))
+      i === slot ? op : rewrite(op, operandRole(node, i, role))
     ) as Expression[];
     if (slot !== undefined) {
       const text = typeTextOf(node.ops[slot]);
@@ -3759,7 +3771,7 @@ function implementationAtReceiver(
     if (ops.every((op, i) => op === node.ops[i])) return node;
     return ce._fn(node.operator, ops, { canonical: false });
   };
-  const result = rewrite(impl, false);
+  const result = rewrite(impl, 'none');
   // The copy keeps the parameter annotations of `impl` as written.
   if (result !== impl) markConformanceImplementation(result);
   // The copy runs where the literal it copies runs. The rewritten texts name
@@ -3789,6 +3801,10 @@ function namesOfSolutions(
   return out;
 }
 
+/** The role of a node of an implementation literal for the type texts that
+ * {@link implementationAtReceiver} rewrites. */
+type TypeTextRole = 'none' | 'param' | 'body' | 'marker';
+
 /** The operand of `node` that holds the type text of a declaration
  * (`["Declare", name, T, …]`, slot 1) or of a type test (`x is T` lowers to
  * `["TypeFrom", T]`, slot 0), or `undefined`. Read by
@@ -3808,7 +3824,8 @@ function bodyTypeTextSlot(node: Expression): number | undefined {
 
 /** Whether a stored literal has a type text that
  * {@link implementationAtReceiver} rewrites (a slot of
- * {@link bodyTypeTextSlot}, or a parameter annotation of a nested literal),
+ * {@link bodyTypeTextSlot}, or a parameter annotation or the return type of
+ * a nested literal),
  * keyed on the literal. */
 const literalHasBodyTypeText = new WeakMap<Expression, boolean>();
 

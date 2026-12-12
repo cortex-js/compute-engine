@@ -182,6 +182,14 @@
   `import all`, and in MathJSON to
   `["Apply", ["Function", "p", ["Typed", "p", "'nosuchtype'"]], 1]`.
 
+- **A call of a function whose return type does not exist is an error**
+  (CE-2898). After `import "./shapes.epsil" as g`, with
+  `function f(p) -> g::Nope { p }`, `f(1)` now gives the
+  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously
+  the return type was ignored, and `f(1)` gave `1`. The same applies after
+  `import all`, and in MathJSON to
+  `["Apply", ["Function", ["Typed", "p", "'nosuchtype'"], "p"], 1]`.
+
 ### Bug Fixes
 
 - **Epsil: a function that calls a local helper function to change one of

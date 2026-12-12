@@ -1115,7 +1115,9 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         impl('function compare(self: Self, other: Self) -> string { "=" }')
       )
     ).toEqual([]);
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
   });
 
   test('`Self` and the target’s own name are SYNONYMS in an implementation', () => {
@@ -1178,7 +1180,9 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
         )
       )
     ).toEqual([]);
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
   });
 
   test('an explicit `pure` ceiling in the requirement rejects it', () => {
@@ -1266,7 +1270,9 @@ describe('EPSIL PROTOCOL IMPLEMENTATIONS', () => {
     );
     expect(r.value.toString()).toContain('protocol-signature-mismatch');
     expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).toBe(stored);
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
 
     // A VALID re-run replaces (P5).
     expect(
@@ -1629,6 +1635,14 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
         'function g(x: T, n: integer = 2) -> string { x.size() }; g(self[1])',
         '[1.5].size()',
         '"r"',
+      ],
+      // …and in its return type: its call checks that the return type
+      // resolves (CE-2898).
+      ['function g() -> T { self[1] }; g().size()', '[1.5].size()', '"r"'],
+      [
+        'function g(x) -> Self { [x] }; g(self[1])[1].size()',
+        '["x"].size()',
+        '"s"',
       ],
       // A type test reads `T` the same way.
       ['if (self[2] is T) { "yes" } else { "no" }', '[1, "b"].size()', '"yes"'],
@@ -2120,9 +2134,10 @@ describe('a named argument of a call of a member named like a library function',
 
   test('the body of a function declared before the conformance takes the names of the library function', () => {
     // A `function` is boxed before the conformances of its batch.
-    expect(
-      run('function h() { take([4, 5, 6], count: 2) }\nh()')
-    ).toEqual(['[4,5]', []]);
+    expect(run('function h() { take([4, 5, 6], count: 2) }\nh()')).toEqual([
+      '[4,5]',
+      [],
+    ]);
     // In that batch, the names of the member are accepted too: the call
     // dispatches when it runs, and reaches the library function.
     const r = executeEpsil(
