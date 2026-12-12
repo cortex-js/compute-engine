@@ -22,6 +22,11 @@
   previous sum when the term is independent of that index. Each row
   starts a fresh sum. (CE-2926)
 
+- **`.latex` is faster when a declared symbol has the name of a library
+  operator.** After `ce.declare('N', 'integer<1..20>')`, a large sum that
+  contains `N` serializes to LaTeX in about the same time as one with an
+  undeclared `N`. Before, it took several times longer.
+
 ## 0.219.0 _2026-12-12_
 
 ### New Features

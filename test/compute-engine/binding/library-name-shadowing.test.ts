@@ -264,6 +264,55 @@ describe('a call of a program definition of a library name displays as a call', 
     expect(square.latex).toBe('x^2');
   });
 
+  test('a parameter `Square` and a call of it, next to a library power', () => {
+    const ce = new ComputeEngine();
+    const symbolOnly = ce.box([
+      'Function',
+      ['List', 'Square', ['Power', 'x', 2]],
+      'Square',
+    ]);
+    expect(symbolOnly.latex).toBe(
+      '\\mathrm{Square}\\mapsto\\bigl\\lbrack\\mathrm{Square}, x^2\\bigr\\rbrack'
+    );
+    const mixed = ce.box([
+      'Function',
+      ['List', ['Square', 2], ['Power', 'x', 2]],
+      'Square',
+    ]);
+    expect(mixed.latex).toBe(
+      '\\mathrm{Square}\\mapsto\\bigl\\lbrack\\operatorname{Square}(2), x^2\\bigr\\rbrack'
+    );
+    expect(ce.parse(mixed.latex).json).toEqual([
+      'Function',
+      ['Block', ['List', ['Square', 2], ['Power', 'x', 2]]],
+      'Square',
+    ]);
+  });
+
+  test('a declared symbol `N` costs no second serialization (CE-2882)', () => {
+    // A symbol cannot have the display form of a call, so the serializer
+    // does not compare the display form of each call with `N`
+    const latex = '\\sin(Nx)^2+\\frac{\\cos(2Nx)}{N^2}+\\sqrt{N}';
+    const count = (declare: boolean): [string, number] => {
+      const ce = new ComputeEngine();
+      if (declare) ce.declare('N', 'integer<1..20>');
+      const expr = ce.parse(latex);
+      const proto = Object.getPrototypeOf(expr);
+      const spy = jest.spyOn(proto, 'toMathJson');
+      try {
+        const result = expr.latex;
+        return [result, spy.mock.calls.length];
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const [plain, plainCalls] = count(false);
+    const [declared, declaredCalls] = count(true);
+    expect(declared).toBe('\\sqrt{N}+\\frac{\\cos(2Nx)}{N^2}+\\sin(Nx)^2');
+    expect(declared).toBe(plain);
+    expect(declaredCalls).toBe(plainCalls);
+  });
+
   test('a host operator definition of a library name keeps its notation', () => {
     const ce = new ComputeEngine();
     ce.declare('Sqrt', {

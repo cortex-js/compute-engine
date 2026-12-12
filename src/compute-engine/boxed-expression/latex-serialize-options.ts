@@ -403,6 +403,9 @@ function userCallSpellings(
   const calls = new Map<string, boolean>();
   if (!expr.isCanonical && !expr.isStructural) return { names, calls };
   const nodes: Expression[] = [];
+  // Whether a call (not only a symbol) is bound to a program definition of a
+  // library name
+  let userCall = false;
   // Whether the node is a call or a symbol bound to a program definition of
   // a library name
   const isUser = (e: Expression): boolean =>
@@ -424,7 +427,10 @@ function userCallSpellings(
     }
     if (!isFunction(e)) return;
     nodes.push(e);
-    if (isUser(e)) names.add(e.operator);
+    if (isUser(e)) {
+      names.add(e.operator);
+      userCall = true;
+    }
     for (const op of e.ops) visit(op);
   };
   visit(expr);
@@ -440,13 +446,18 @@ function userCallSpellings(
       const user = isUser(e);
       for (const key of keys) calls.set(key, (calls.get(key) ?? true) && user);
     } else if (
+      userCall &&
       jsonOptions !== undefined &&
       isFunction(e) &&
       RENAMED_BY_DISPLAY.has(e.operator)
     ) {
       // The options can write a library call with the name of another
       // library operator (`Power(x, 2)` as `Square(x)`): that form keeps the
-      // library notation
+      // library notation. Only a `true` entry, which only a call bound to a
+      // program definition makes, needs this `false`: a missing key also
+      // keeps the library notation, and the key of a symbol is not the form
+      // of a call. So with no such call, the second serialization of each
+      // node is skipped.
       const json = e.toMathJson(jsonOptions);
       if (names.has(operator(json))) calls.set(JSON.stringify(json), false);
     }
