@@ -816,3 +816,101 @@ describe('a `_` of a destructuring pattern in a function with no parameters', ()
     expect(ce.box(['Apply', f.json, 5] as any).evaluate().json).toBe(6);
   });
 });
+
+//
+// A `_` of a `MatchCase` pattern is a wildcard, not an anonymous slot of the
+// body around it (CE-2942). The operand of a `Pin` in the pattern is a value,
+// and its slots are slots of the body.
+//
+describe('a `_` of a `match` pattern in a literal with no parameter list', () => {
+  const ce = new ComputeEngine();
+
+  test('a component skip and a catch-all', () => {
+    const f = ce.box([
+      'Function',
+      [
+        'Match',
+        ['Tuple', 1, 2],
+        ['MatchCase', ['Tuple', '_u', '_'], ['Multiply', 'u', 3]],
+        ['MatchCase', '_', 0],
+      ],
+    ] as any);
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Match',
+          ['Tuple', 1, 2],
+          ['MatchCase', ['Tuple', '_u', '_'], ['Multiply', 'u', 3]],
+          ['MatchCase', '_', 0],
+        ],
+      ],
+    ]);
+    expect(ce.box(['Apply', f.json] as any).evaluate().json).toBe(3);
+  });
+
+  test('a slot of the guard and of the body is a parameter', () => {
+    const f = ce.box([
+      'Function',
+      [
+        'Match',
+        4,
+        ['MatchCase', '_n', ['Greater', 'n', '_'], 1],
+        ['MatchCase', '_', ['Add', '_', 10]],
+      ],
+    ] as any);
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Match',
+          4,
+          ['MatchCase', '_n', ['Greater', 'n', '_1'], 1],
+          ['MatchCase', '_', ['Add', '_1', 10]],
+        ],
+      ],
+      '_1',
+    ]);
+    expect(ce.box(['Apply', f.json, 2] as any).evaluate().json).toBe(1);
+    expect(ce.box(['Apply', f.json, 5] as any).evaluate().json).toBe(15);
+  });
+
+  test('a slot of a `Pin` operand is a parameter', () => {
+    const f = ce.box([
+      'Function',
+      [
+        'Match',
+        3,
+        ['MatchCase', ['Pin', '_'], 'True'],
+        ['MatchCase', '_', 'False'],
+      ],
+    ] as any);
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Match',
+          3,
+          ['MatchCase', ['Pin', '_1'], 'True'],
+          ['MatchCase', '_', 'False'],
+        ],
+      ],
+      '_1',
+    ]);
+    expect(ce.box(['Apply', f.json, 3] as any).evaluate().json).toBe('True');
+    expect(ce.box(['Apply', f.json, 4] as any).evaluate().json).toBe('False');
+  });
+
+  test('an Epsil function with no parameter', () => {
+    const run = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value?.json;
+    expect(
+      run(
+        'function f() { let p = (1, 2); match p { (u, _) => u * 3; _ => 0 } }\nf()'
+      )
+    ).toBe(3);
+  });
+});

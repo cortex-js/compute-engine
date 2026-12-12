@@ -83,6 +83,12 @@
   return a function of `_`. It now gives `[2, 3]`. The same applies to a
   lambda `() => …` and to a definition `f() := …`.
 
+- **A `_` in a `Match` pattern is not a parameter of a function literal.**
+  The MathJSON `["Function", ["Match", p, ["MatchCase", "_", 0]]]` was a
+  function of one argument, because the wildcard `_` of the pattern was read
+  as its anonymous parameter. It now has no parameter. A `_` in the guard,
+  in the body or in a `Pin` of the pattern is still a parameter.
+
 - **A `Join` follows a new value of a variable that has no declared type.**
   After `P := [(1, 2), (3, 4)]`, the expression `Join(At(P, 1), [3])` kept
   `At(P, 1)` as one element when `P` was later assigned

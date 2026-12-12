@@ -1088,6 +1088,11 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
  * enter it. Its `_` skips a component of the value: read as a slot, it made
  * the body of `function f() { let (a, _) = (1, 2); a }` a function of `_1`.
  * An `Element` elsewhere is a membership test, whose operands are walked.
+ *
+ * The pattern of a `MatchCase` (its first operand) is not walked either,
+ * except the operand of each `Pin` in it (`mapPinOperands()`): each `_` of
+ * the pattern is a wildcard, as in `match p { (u, _) => u; _ => 0 }`. The
+ * guard and the body are walked.
  */
 export function mapSlotOperands(
   e: Expression,
@@ -1099,6 +1104,8 @@ export function mapSlotOperands(
     isFunction(e.ops[0], 'Tuple')
   )
     return [e.ops[0], ...e.ops.slice(1).map(f)];
+  if (e.operator === 'MatchCase' && (e.nops === 2 || e.nops === 3))
+    return [mapPinOperands(e.ops[0], f), ...e.ops.slice(1).map(f)];
   if (e.operator !== 'Loop' && e.operator !== 'Comprehension')
     return e.ops.map(f);
   // The first operand is the body, not a clause.
@@ -1109,6 +1116,26 @@ export function mapSlotOperands(
     if (rest.every((y, i) => y === x.ops[i + 1])) return x;
     return x.engine.function('Element', [x.ops[0], ...rest], { form: 'raw' });
   });
+}
+
+/**
+ * The pattern `pattern` of a `MatchCase`, the operand of each `Pin` in it
+ * replaced by `f(operand)`. A `Pin` operand is a value that `Match` evaluates
+ * in the enclosing scope (`matchPatternReferences()`, `pattern-utils.ts`),
+ * so its slots are slots of the enclosing body. The rest of the pattern is
+ * kept as it is. A changed node is rebuilt raw; unchanged subtrees are
+ * shared.
+ */
+function mapPinOperands(
+  pattern: Expression,
+  f: (operand: Expression) => Expression
+): Expression {
+  if (!isFunction(pattern)) return pattern;
+  const ops = pattern.ops.map((x) =>
+    pattern.operator === 'Pin' ? f(x) : mapPinOperands(x, f)
+  );
+  if (ops.every((x, i) => x === pattern.ops[i])) return pattern;
+  return pattern.engine.function(pattern.operator, ops, { form: 'raw' });
 }
 
 /**
