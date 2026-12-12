@@ -54,6 +54,9 @@ suite without the box lock. Do not pass `--testMatch`, because Jest takes each
 argument after it as one more pattern, so `--testMatch '**/*.test.ts' <path>`
 runs every test file. When Jest finds no test for a path that exists, stop and
 report it.
+Put every Jest option before `--` (`npx jest -w 2 -t 'name' -- <path>`),
+because Jest treats arguments after it as file patterns and can select
+the entire suite.
 
 The main tree is `{{REPO}}`.{{MACHINE}}
 
