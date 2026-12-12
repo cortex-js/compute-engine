@@ -161,10 +161,12 @@ is still going without the lock competes with the next holder.
    user's commit, and `stage` takes a markdown file whole, with the hunks of
    other sessions. `--patch` names a patch of your own hunks, for each file
    that also holds hunks of other sessions (CHANGELOG.md,
-   docs/COMPILATION-MODEL.md, issues/NEXT-<machine>.md): write
+   docs/COMPILATION-MODEL.md): write
    `git diff --binary HEAD -- <those files>` of the main tree to
    `/tmp/{{NAME}}.own.patch` and delete the hunks that are not yours with the
-   Edit tool. On exit 3 (the index lock is held), run `commit` again; on exit
+   Edit tool. Commit the counter in `issues/NEXT-<machine>.md` exactly as
+   the allocator wrote it, because each machine takes every other number.
+   On exit 3 (the index lock is held), run `commit` again; on exit
    4 (a file of yours is staged by another session), stop and report it. Step 2
    commits the same way.
 10. Remove the worktree with `{{REMOVE}}`
