@@ -2651,7 +2651,7 @@ function walkBody(
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   const topLevel = new Set(topLevelStatements(body));
-  const literals = new Map<string, Expression[]>();
+  const literals = new Map<string, Expression>();
   const excluded = new Set<string>();
   const seen = new Set<Expression>();
   const scan = (expr: Expression, callee: boolean): void => {
@@ -2677,8 +2677,8 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     if (declaration && isFunction(expr)) {
       const target = sym(expr.ops[0])!;
       const literal = localLiteralValue(expr);
-      if (literal === undefined) excluded.add(target);
-      else literals.set(target, [...(literals.get(target) ?? []), literal]);
+      if (literal === undefined || literals.has(target)) excluded.add(target);
+      else literals.set(target, literal);
       for (const op of expr.ops.slice(1)) scan(op, false);
       return;
     }
@@ -2691,22 +2691,21 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     if (isFunction(expr)) noteCall(expr.operator, expr.nops);
     for (const op of ops) scan(op, false);
   };
-  // The number of arguments of each call of a name. A call with fewer
+  // The fewest arguments in any call of a name. A call with fewer
   // arguments than the required parameters of the literal is a partial
   // application: it returns a function that keeps the helper.
-  const arities = new Map<string, number[]>();
+  const minArity = new Map<string, number>();
   const noteCall = (name: string, count: number): void => {
-    arities.set(name, [...(arities.get(name) ?? []), count]);
+    if (count < (minArity.get(name) ?? Infinity)) minArity.set(name, count);
   };
   scan(body, false);
   const result = new Set<Expression>();
-  for (const [name, found] of literals) {
-    if (found.length !== 1 || excluded.has(name)) continue;
-    const required = functionLiteralParameters(found[0]).filter(
+  for (const [name, literal] of literals) {
+    if (excluded.has(name)) continue;
+    const required = functionLiteralParameters(literal).filter(
       (p) => !p.optional
     ).length;
-    if ((arities.get(name) ?? []).every((count) => count >= required))
-      result.add(found[0]);
+    if ((minArity.get(name) ?? Infinity) >= required) result.add(literal);
   }
   return result;
 }
@@ -3092,12 +3091,11 @@ class Walker {
       if (isFunction(op, 'Declare') || isFunction(op, 'DefineFunction')) {
         // The names declared before the statement, which the literal of a
         // local function it declares can write without escaping.
-        const before = new Set(declared);
+        this.recordLocalLiteral(op, declared);
         for (const name of assignTargets(op)) {
           if (name === undefined) continue;
           declared.add(name);
         }
-        this.recordLocalLiteral(op, before);
       } else if (isFunction(op, 'Assign')) this.recordLocalLiteral(op);
     }
   }
