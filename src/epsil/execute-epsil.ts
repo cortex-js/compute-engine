@@ -49,6 +49,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
+import { withSharedJson } from '../compute-engine/boxed-expression/boxed-function.js';
 import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
 import { enterContainedRun } from '../compute-engine/contained-writes.js';
 import {
@@ -4022,9 +4023,13 @@ function scanConstantShadowingParams(
     scanConstantShadowingParams(ce, op, reported, diagnostics, stmt, source);
 }
 
-/** Preserve the call tree while treating mutable array cells as stored data. */
+/** Preserve the call tree while treating mutable array cells as stored data.
+ * A node that is an operand more than once gives the same array each time
+ * (`withSharedJson()`), so the tree is a graph with one node for each
+ * distinct node of `expr`; {@link scanUnknownFunctions} reads each of them
+ * once. */
 function diagnosticCallTree(expr: Expression): MathJsonExpression {
-  if (!containsObject(expr)) return expr.json;
+  if (!containsObject(expr)) return withSharedJson(() => expr.json);
   return expr.toMathJson({
     prettify: false,
     objects: (value) => (isMutableArray(value) ? 0 : undefined),
@@ -4060,6 +4065,11 @@ function diagnosticCallTree(expr: Expression): MathJsonExpression {
  * continues in the literal with `literalNames` and the parameters of the
  * literal as `bound`. When `literalNames` is `undefined`, the literal is not
  * scanned.
+ *
+ * `seen` holds the applications already scanned, for each `bound`: an
+ * application that `expr` holds more than once (the same array, see
+ * {@link diagnosticCallTree}) is scanned once, because a second scan with
+ * the same `bound` reports nothing new.
  */
 function scanUnknownFunctions(
   ce: ComputeEngine,
@@ -4070,10 +4080,21 @@ function scanUnknownFunctions(
   source: string,
   bound?: ReadonlySet<string>,
   literalNames?: ReadonlySet<string>,
-  moduleHeads?: () => ReadonlySet<string>
+  moduleHeads?: () => ReadonlySet<string>,
+  seen: Map<ReadonlySet<string> | undefined, Set<object>> = new Map()
 ): void {
   const head = operator(expr);
   if (head === '') return; // Not a function application (number/symbol/string).
+
+  if (typeof expr === 'object') {
+    let scanned = seen.get(bound);
+    if (scanned === undefined) {
+      scanned = new Set();
+      seen.set(bound, scanned);
+    }
+    if (scanned.has(expr)) return;
+    scanned.add(expr);
+  }
 
   if (
     !reported.has(head) &&
@@ -4147,7 +4168,8 @@ function scanUnknownFunctions(
       source,
       bound,
       literalNames,
-      moduleHeads
+      moduleHeads,
+      seen
     );
 }
 
@@ -4166,8 +4188,11 @@ function moduleCallHeads(expr: Expression): () => ReadonlySet<string> {
     if (heads !== undefined) return heads;
     const bound = new Set<string>();
     const other = new Set<string>();
+    // A node that `expr` holds more than once is read once.
+    const visited = new Set<Expression>();
     const walk = (x: Expression) => {
-      if (!isFunction(x)) return;
+      if (!isFunction(x) || visited.has(x)) return;
+      visited.add(x);
       if (moduleOfName(x.operator, x.operatorDefinition, undefined))
         bound.add(x.operator);
       else other.add(x.operator);

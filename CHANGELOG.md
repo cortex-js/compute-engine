@@ -218,6 +218,12 @@
 
 ### Resolved Issues
 
+- **An Epsil program that nests a list in itself many times no longer runs
+  out of memory** (CE-2686). After `let t: list = [0, 0]` and
+  `for i in 1..40 { t = [t, t] }`, `executeEpsil()` crashed the process,
+  although the value holds only 41 distinct lists: the check for calls of
+  unknown functions read each copy of a shared list again. It now reads
+  each distinct list once, and the program runs in less than 0.1 s.
 - **An integral or a limit of a block reads the locals of the block when a
   statement of the block holds `Expand` or another transformer** (CE-2766).
   `Integrate(x · Block(Declare(a, integer), Assign(a, 3), Expand(2a)), x)`

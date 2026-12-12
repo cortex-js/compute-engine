@@ -35,6 +35,7 @@ import {
   isLibraryCall,
   isLibraryOperator,
   libraryFn,
+  currentSerializationFrame,
   libraryFunction,
   markLibraryCall,
   noteStructuralScope,
@@ -909,6 +910,42 @@ let _inStructuralRead = false;
  * (`_computeStructural` calls `x.structural`), which takes no arguments.
  */
 let _transientStructural: Map<Expression, Expression> | undefined = undefined;
+
+/**
+ * The `json` of each function node that the current call of
+ * {@link withSharedJson} wrote, by the frame of the scopes of the serialized
+ * nodes (`currentSerializationFrame()`) and then by node. `undefined` outside
+ * such a call.
+ */
+let _sharedJson:
+  Map<object | undefined, Map<BoxedFunction, MathJsonExpression>> | undefined =
+  undefined;
+
+/**
+ * Run `serialize`, in which the `json` of each function node is computed once
+ * for each frame of the scopes of the serialized nodes: a node that is an
+ * operand more than once gives the same array each time.
+ *
+ * A value that holds the same node at each level (`t = [t, t]`, forty times)
+ * has a few distinct nodes but 2^depth paths from the root. Without this, its
+ * MathJSON is a tree with a node for each path, and a walk of it runs out of
+ * memory. In the span, the MathJSON is a graph with a node for each distinct
+ * node and frame, so a caller that reads it once for each distinct array (with
+ * a set of the arrays it read) takes time in proportion to the number of
+ * distinct nodes.
+ *
+ * The arrays are shared, so the caller must not change them. The memo is
+ * dropped when the outermost call returns, also when it throws.
+ */
+export function withSharedJson<T>(serialize: () => T): T {
+  if (_sharedJson !== undefined) return serialize();
+  _sharedJson = new Map();
+  try {
+    return serialize();
+  } finally {
+    _sharedJson = undefined;
+  }
+}
 
 /**
  * The results that the CURRENT top-level `subs()` call of a function
@@ -2825,6 +2862,25 @@ export class BoxedFunction
   }
 
   get json(): MathJsonExpression {
+    if (_sharedJson === undefined) return this._json();
+    // Inside `withSharedJson()`: the form of a node depends on the scopes of
+    // the scoped nodes around it (`inSerializationScope()`), so the memo
+    // keys on the frame of these scopes too.
+    const frame = currentSerializationFrame();
+    let memo = _sharedJson.get(frame);
+    if (memo === undefined) {
+      memo = new Map();
+      _sharedJson.set(frame, memo);
+    }
+    let json = memo.get(this);
+    if (json === undefined) {
+      json = this._json();
+      memo.set(this, json);
+    }
+    return json;
+  }
+
+  private _json(): MathJsonExpression {
     const s = this.structural;
     const canonicalOps = isFunction(s) ? s.ops : this._ops;
     const ops =
