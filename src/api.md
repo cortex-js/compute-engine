@@ -5181,6 +5181,7 @@ type OperandStructure =
   kind: "tuple";
   arity: number;
   elements: ReadonlyArray<OperandDescriptor>;
+  library: boolean;
  }
   | {
   kind: "list-literal";
@@ -5420,6 +5421,7 @@ default come after the required ones.
   `kind`: `"tuple"`;
   `arity`: `number`;
   `elements`: `ReadonlyArray`\<[`OperandDescriptor`](#operanddescriptor)\>;
+  `library`: `boolean`;
  \}
 
 #### OperandStructure.elements
@@ -5429,6 +5431,17 @@ elements: ReadonlyArray<OperandDescriptor>;
 ```
 
 One descriptor per component, in order.
+
+#### OperandStructure.library?
+
+```ts
+readonly library?: boolean;
+```
+
+True when the node is a call of the library `Tuple`, by the binding
+of the node (`isLibraryOperator`), not of the current scope. A call
+of a user operator named `Tuple` is described with this kind too,
+and its arguments need not be the components of its value.
 
 \{
   `kind`: `"list-literal"`;
@@ -11003,12 +11016,14 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   | "readsBackAsPointList"
   | "readsAsCardinality"
   | "readsAsMatrixPowerBase"
-  | "readsAsFunctionSymbol"> & {
+  | "readsAsFunctionSymbol"
+  | "readsAsLibraryCall"> & {
   readsAsPointList: ((operands) => boolean | undefined) | undefined;
   readsBackAsPointList: ((operands) => boolean | undefined) | undefined;
   readsAsCardinality: ((operand) => boolean | undefined) | undefined;
   readsAsMatrixPowerBase: ((base) => boolean | undefined) | undefined;
   readsAsFunctionSymbol: ((name) => boolean | undefined) | undefined;
+  readsAsLibraryCall: ((expr) => boolean | undefined) | undefined;
   applyFunctionStyle: (expr, level) => DelimiterScale;
   groupStyle: (expr, level) => DelimiterScale;
   rootStyle: (expr, level) => RootStyle;
