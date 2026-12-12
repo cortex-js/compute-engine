@@ -2448,6 +2448,37 @@ describe('EPSIL COMPLETION: NAMES THAT THE ENGINE DEFINES', () => {
     });
   });
 
+  test('a prelude description finds a visible function (CE-2642)', () => {
+    expect(item(at('radiu▮'), 'circle')?.matchedTerm).toBe('radius');
+    expect(item(at('let circle = 1\nradiu▮'), 'circle')).toBeUndefined();
+  });
+
+  test('host and library descriptions share the word limit (CE-2642)', () => {
+    const host = new ComputeEngine();
+    const search = (word: string) => epsilCompletions(host, word, word.length);
+    expect(item(search('rref'), 'rowReduce')?.matchedTerm).toBe('rref');
+    // One library description and 19 host descriptions. Count each once.
+    for (let i = 0; i < 19; i++)
+      host.declare(`tool${i}`, {
+        signature: '(real) -> real',
+        description: 'RREF in rref form.\n\nTachyon.',
+      });
+    expect(item(search('rref'), 'tool0')?.matchedTerm).toBe('rref');
+    expect(item(search('tachyon'), 'tool0')).toBeUndefined();
+    host.pushScope();
+    host.declare('extra', {
+      type: 'real',
+      description: 'RREF. Luminosity.',
+      keywords: ['matrix'],
+    });
+    expect(item(search('lumin'), 'extra')?.matchedTerm).toBe('luminosity');
+    expect(item(search('matrix'), 'extra')?.matchedTerm).toBe('matrix');
+    expect(item(search('rref'), 'rowReduce')).toBeUndefined();
+    expect(item(search('rre'), 'extra')).toBeUndefined();
+    host.popScope();
+    expect(item(search('rref'), 'rowReduce')?.matchedTerm).toBe('rref');
+  });
+
   test('a definition of the engine replaces the library item it shadows', () => {
     const items = at('trian▮').items.filter((i) => i.label === 'triangle');
     expect(items).toHaveLength(1);

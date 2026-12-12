@@ -1208,22 +1208,6 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ## Epsil
 
-### CE-2642. Epsil completion finds a name of the engine by its description
-
-**Status:** ready; capability, S. Approved 2026-12-11.
-
-`epsilCompletions()` finds a standard-library name by a keyword of its
-definition or a word of the first paragraph of its description (`adjoint`
-gives `conjugateTranspose`; `matchedTerm`). A name that the engine defines
-above the standard library (a function of a prelude that the host ran, a
-name declared with `ce.declare()`) has a description too, from its `///`
-comment or its definition, but is found by its name only. Give these
-entries (`engineEntries()` in `src/epsil/completion.ts`) search terms as
-`libraryEntries()` does. A prelude's descriptions are few, so the
-common-word rule (a word in more than 20 descriptions is not a term) needs
-the counts of the library and the engine together. Tests in
-`test/epsil/editor/completion.test.ts`.
-
 ### CE-2644. A host supplies the LaTeX commands that completion offers in a `$…$` island
 
 **Status:** ready; capability, S. Approved 2026-12-11.

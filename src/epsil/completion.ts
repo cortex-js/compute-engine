@@ -195,7 +195,7 @@ export type EpsilCompletionItem = {
    * `identityMatrix` at `[[0, 2], [8, 9]]`). Absent for a prefix match:
    * the first `range[1] - range[0]` characters of `label` matched. */
   matchRanges?: readonly [start: number, end: number][];
-  /** For a library name found by what it does (`adj` gives
+  /** For a library or engine name found by what it does (`adj` gives
    * `conjugateTranspose`, whose description says "adjoint"): the keyword
    * of its definition, or the word of the first paragraph of its
    * description, that starts with the typed word. An editor that filters
@@ -222,12 +222,12 @@ export type EpsilCompletions = {
    * character continues a hump or starts a later one). A label that holds
    * the characters of the word in order, with a run that starts inside a
    * hump, does not match (`fte` does not give `filter`). Then, for a word
-   * of three characters or more, the library names found by what they do
+   * of three characters or more, library and engine names found by what they do
    * (`matchedTerm`): first those with a keyword that starts with the word
    * (`antid` gives `integrate`), then those with a word of the first
    * paragraph of the description that does (`adjoint` gives
    * `conjugateTranspose` and `adjugateMatrix`). A word of the description
-   * that is in more than 20 of the library's descriptions (`return`,
+   * that is in more than 20 descriptions (`return`,
    * `matrix`) is not a search term, and a typed word that starts such a
    * word (`ret`, `the`) searches the keywords only. Within each group, the items are sorted by
    * `rank`, then the names that may fit before those that cannot (`fit`),
@@ -239,7 +239,7 @@ export type EpsilCompletions = {
 
 /** An item while the items are collected: `tier` sorts the items of one
  * rank (locals before globals); `terms` are the search terms of a library
- * name (`LibraryEntry.terms`) and `uses` the count of the name in Tycho's
+ * or engine name (`LibraryEntry.terms`) and `uses` the count of the name in Tycho's
  * notebooks (`LIBRARY_NAME_COUNTS`). */
 type Candidate = EpsilCompletionItem & {
   tier: number;
@@ -355,7 +355,7 @@ type Callable = {
   effects: EffectSet | null;
 };
 
-/** A library name as an item, computed once per engine. */
+/** A library or engine name as a completion item. */
 type LibraryEntry = {
   label: string;
   kind: 'library-function' | 'library-constant' | 'function' | 'variable';
@@ -379,16 +379,14 @@ type LibraryEntry = {
   terms?: SearchTerms;
 };
 
-/** The search terms of a library name, lowercase: the words of the
- * keywords of its definition, and the words of the first paragraph of its
- * description that are in at most `MAX_TERM_DESCRIPTIONS` descriptions. */
+/** The distinct lowercase words of the keywords and first paragraph. */
 type SearchTerms = {
   keywords: readonly string[];
   description: readonly string[];
 };
 
 /** A word of a description is a search term only when at most this many
- * descriptions of the library have it: a word in more (`return`, `value`,
+ * library and engine descriptions have it: a word in more (`return`, `value`,
  * `matrix`) names no function. Measured 2026-12-09: 49 of the 1,621 words
  * of the 631 first paragraphs are in more than 20. */
 const MAX_TERM_DESCRIPTIONS = 20;
@@ -403,24 +401,55 @@ function wordsOf(text: string): string[] {
   );
 }
 
-const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryEntry[]>();
+function searchTerms(
+  spelling: string,
+  entry: { description?: readonly string[]; keywords?: readonly string[] }
+): SearchTerms | undefined {
+  const label = spelling.toLowerCase();
+  const description = new Set(wordsOf(entry.description?.[0] ?? ''));
+  const keywords = new Set((entry.keywords ?? []).flatMap(wordsOf));
+  description.delete(label);
+  keywords.delete(label);
+  if (description.size === 0 && keywords.size === 0) return undefined;
+  return { keywords: [...keywords], description: [...description] };
+}
 
-/** The words of the first paragraphs of the descriptions of the library
- * that are in more than `MAX_TERM_DESCRIPTIONS` of them, per engine. */
-const COMMON_WORDS = new WeakMap<ComputeEngine, readonly string[]>();
+type LibraryIndex = {
+  entries: LibraryEntry[];
+  counts: Map<string, number>;
+  common: string[];
+};
+
+const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryIndex>();
 
 /**
- * Whether the word `prefix` searches the descriptions of the library: it
+ * Whether the word `prefix` searches the descriptions: it
  * has `MIN_TERM_PREFIX` characters or more and starts no word that is in
  * more than `MAX_TERM_DESCRIPTIONS` descriptions. A word that starts a
  * common word (`ret` of `return`, `the`) would find a function by
  * `returned` or `their`, which says nothing of what it does.
  */
-function searchesDescriptions(ce: ComputeEngine, prefix: string): boolean {
+function searchesDescriptions(
+  library: LibraryIndex,
+  engine: LibraryEntry[],
+  prefix: string
+): boolean {
   if (prefix.length < MIN_TERM_PREFIX) return false;
-  libraryEntries(ce);
   const word = prefix.toLowerCase();
-  return !(COMMON_WORDS.get(ce) ?? []).some((w) => w.startsWith(word));
+  if (library.common.some((w) => w.startsWith(word))) return false;
+
+  // Host definitions change between requests. Only words starting with
+  // this prefix can cross the threshold for this search.
+  const counts = new Map<string, number>();
+  for (const entry of engine) {
+    for (const w of entry.terms?.description ?? []) {
+      if (!w.startsWith(word)) continue;
+      const n = (counts.get(w) ?? library.counts.get(w) ?? 0) + 1;
+      if (n > MAX_TERM_DESCRIPTIONS) return false;
+      counts.set(w, n);
+    }
+  }
+  return true;
 }
 
 /**
@@ -1155,10 +1184,11 @@ export function epsilCompletions(
   // shadows them: the spelling reaches the engine's definition first
   // (`engineHover()`).
   const engine = engineEntries(ce);
+  const index = libraryEntries(ce);
   const defined = new Set(engine.map((entry) => entry.label));
   for (const entry of [
     ...engine.filter((entry) => !visible.has(entry.label)),
-    ...libraryEntries(ce).filter(
+    ...index.entries.filter(
       (entry) => !visible.has(entry.label) && !defined.has(entry.label)
     ),
   ]) {
@@ -1244,7 +1274,7 @@ export function epsilCompletions(
     range,
     replaceEnd,
     ...(expectedType === undefined ? {} : { expectedType }),
-    items: finish(items, prefix, searchesDescriptions(ce, prefix)),
+    items: finish(items, prefix, searchesDescriptions(index, engine, prefix)),
   };
 }
 
@@ -1518,7 +1548,7 @@ function finish(
 /**
  * How the label of `item` matches the word `prefix`, ignoring case: `order`
  * is 0 when it starts with the word, 1 when the word matches its humps, 2
- * when a keyword of a library name starts with it, 3 when a word of its
+ * when a keyword starts with it, 3 when a word of its
  * description does and `descriptions` is set (`searchesDescriptions()`;
  * `term` is that keyword or word), -1 when it does not match. A word whose
  * characters are only somewhere in the label, in order, does not match:
@@ -6167,7 +6197,6 @@ export function collectSourceTypes(
   return result;
 }
 
-/** The standard-library names of the engine, by their Epsil spelling. */
 /**
  * The names that the engine defines in the scopes above the standard
  * library, from the current scope out (an inner definition hides an outer
@@ -6230,6 +6259,7 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
       const documentation = entry.description?.[0]?.split('\n')[0]?.trim();
       entries.push({
         label: name,
+        terms: searchTerms(name, entry),
         kind: isFunction || arms !== undefined ? 'function' : 'variable',
         ...(entry.signature !== undefined || entry.type !== undefined
           ? { detail: entry.signature ?? entry.type }
@@ -6411,17 +6441,12 @@ export function protocolDocumentation(statement: MathJsonExpression): {
   return { ...(description === undefined ? {} : { description }), members };
 }
 
-function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
+/** Cache the library names and their word counts together. */
+function libraryEntries(ce: ComputeEngine): LibraryIndex {
   const cached = LIBRARY_ENTRIES.get(ce);
   if (cached !== undefined) return cached;
   const entries: LibraryEntry[] = [];
-  // The words of the keywords and of the first paragraph of the
-  // description of each entry, then how many descriptions have each word.
-  const words = new Map<
-    LibraryEntry,
-    { keywords: string[]; summary: string[] }
-  >();
-  const descriptions = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const [spelling, name] of epsilLibraryNames()) {
     const entry = describeName(ce, name);
     if (entry === undefined) continue;
@@ -6437,6 +6462,7 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
     const documentation = entry.description?.[0]?.split('\n')[0]?.trim();
     entries.push({
       label: spelling,
+      terms: searchTerms(spelling, entry),
       kind: isFunction ? 'library-function' : 'library-constant',
       ...(entry.signature !== undefined || entry.type !== undefined
         ? { detail: entry.signature ?? entry.type }
@@ -6455,34 +6481,14 @@ function libraryEntries(ce: ComputeEngine): LibraryEntry[] {
         ? { broadcastable: true }
         : {}),
     });
-    const label = spelling.toLowerCase();
-    const summary = [...new Set(wordsOf(entry.description?.[0] ?? ''))].filter(
-      (w) => w !== label
-    );
-    for (const w of summary)
-      descriptions.set(w, (descriptions.get(w) ?? 0) + 1);
-    words.set(entries[entries.length - 1], {
-      keywords: [...new Set((entry.keywords ?? []).flatMap(wordsOf))].filter(
-        (w) => w !== label
-      ),
-      summary,
-    });
   }
-  for (const [entry, { keywords, summary }] of words) {
-    const description = summary.filter(
-      (w) =>
-        !keywords.includes(w) &&
-        (descriptions.get(w) ?? 0) <= MAX_TERM_DESCRIPTIONS
-    );
-    if (keywords.length > 0 || description.length > 0)
-      entry.terms = { keywords, description };
-  }
-  COMMON_WORDS.set(
-    ce,
-    [...descriptions]
-      .filter(([, n]) => n > MAX_TERM_DESCRIPTIONS)
-      .map(([w]) => w)
-  );
-  LIBRARY_ENTRIES.set(ce, entries);
-  return entries;
+  for (const entry of entries)
+    for (const w of entry.terms?.description ?? [])
+      counts.set(w, (counts.get(w) ?? 0) + 1);
+  const common = [...counts]
+    .filter(([, n]) => n > MAX_TERM_DESCRIPTIONS)
+    .map(([w]) => w);
+  const index = { entries, counts, common };
+  LIBRARY_ENTRIES.set(ce, index);
+  return index;
 }

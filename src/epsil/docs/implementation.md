@@ -747,13 +747,17 @@ first `range[1] - range[0]` characters matched. Of the ways a word matches
 the humps, the one with the fewest ranges is chosen (`imat` on
 `identityMatrixAt` gives `i` and `Mat`).
 
-For a word of three characters or more, the standard-library names found by
-what they do follow: first those with a keyword of their definition that
-starts with the word (`antid` gives `integrate`, `average` gives `mean`),
-then those with a word of the first paragraph of their description that
+For a word of three characters or more, completion also searches the standard
+library and names defined on the engine by a host or prelude. A prelude
+function named `circle` whose `///` comment mentions the radius appears for
+`radiu`. Names in the edited source are searched by name alone.
+
+The first matches by search term have a keyword of their definition that
+starts with the word (`antid` gives `integrate`, `average` gives `mean`).
+Next come those with a word of the first paragraph of their description that
 does (`adjoint` gives `adjugateMatrix` and `conjugateTranspose`, `rref`
-gives `rowReduce`). A word of the descriptions that is in more than 20 of
-them (`return`, `matrix`) is not searched, and a typed word that starts
+gives `rowReduce`). A word in more than 20 descriptions across the library and
+engine (`return`, `matrix`) is not searched, and a typed word that starts
 such a word (`ret`, `the`) searches the keywords only. Such an item has
 `matchedTerm`, the keyword or the word of the description that the typed
 word starts, and no `matchRanges`; an editor that filters the items by

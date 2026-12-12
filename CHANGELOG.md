@@ -32,6 +32,9 @@
 
 ### Improvements
 
+- **Epsil completion searches descriptions and keywords of names defined
+  by the host or a prelude.** Typing `radiu` finds a prelude function
+  named `circle` when its `///` comment mentions the radius.
 - **The limit of `Sign` at infinity now evaluates.**
   `\lim_{x\to\infty}\operatorname{sgn}(x)` is now `1`, and it is `-1` at
   `-\infty`. So an integral with an infinite bound whose antiderivative
