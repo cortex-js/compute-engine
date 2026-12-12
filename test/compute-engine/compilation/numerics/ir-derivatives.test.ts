@@ -399,8 +399,6 @@ describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
   test('declines: a body with an effect, a list body, an order that is not a number', () => {
     // prettier-ignore
     expect(failure(() => js(['D', ['Min', ['Multiply', ['Random'], 'x'], 'x'], 'x']))).toMatch(/a derivative with no closed form/);
-    // prettier-ignore
-    expect(failure(() => js(['D', ['Min', ['Multiply', 'T', 'x'], 'x'], 'x'], { vars: { T: '_.T' } }))).toMatch(/a derivative with an effect/);
     expect(failure(() => js(['D', ['List', MIN, 'x'], 'x']))).toMatch(
       /a list where a scalar is required/
     );
@@ -419,6 +417,85 @@ describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
       expect(failure(() => f(['D', MIN, 'x']))).toMatch(
         /D\(Min\(Power\(x, 2\), Multiply\(2, x\)\), x\): a derivative with no closed form/
       );
+  });
+});
+
+describe('a compiled numeric derivative whose body reads a name of `vars` (CE-2924)', () => {
+  // A plot host maps a slider to a name of `vars`. Its read gives the same
+  // value at each point of the stencil: it is not an effect of the body,
+  // which declined as "a derivative with an effect".
+  const engine = new ComputeEngine();
+  engine.declare('a', 'real');
+  engine.assign('a', 2);
+  engine.declare('x', 'real');
+  engine.declare('f', '(real) -> real');
+  engine.assign('f', engine.parse('t \\mapsto \\int_0^t \\sin(a s^2) ds'));
+  const options = { vars: { a: '_.a' }, fallback: false } as const;
+  const near = (got: unknown, want: number) =>
+    expect(Math.abs((got as number) - want)).toBeLessThan(1e-6);
+
+  test('D of a body with no closed form', () => {
+    // `Min(a·x, x²)` at x = 3: `a·x` for a = 2, `x²` for a = 4.
+    const r = compile(
+      engine.box([
+        'D',
+        ['Min', ['Multiply', 'a', 'x'], ['Power', 'x', 2]],
+        'x',
+      ]),
+      options
+    );
+    expect(r.code).toContain('_SYS.nd(');
+    near(r.run!({ x: 3, a: 2 }), 2);
+    near(r.run!({ x: 3, a: 4 }), 6);
+  });
+
+  test('ND of a function literal', () => {
+    const r = compile(
+      engine.parse('\\operatorname{ND}(t \\mapsto \\sin(a t^2), x)'),
+      options
+    );
+    expect(r.code).toContain('_SYS.nd(');
+    for (const a of [2, 3])
+      near(r.run!({ x: 0.7, a }), 2 * a * 0.7 * Math.cos(a * 0.49));
+  });
+
+  test('the derivative of a user function applied to a point', () => {
+    // The engine keeps `Derivative(f, 1)` whole: the stencil of the call.
+    const r = compile(engine.parse("f'(x)"), options);
+    expect(r.code).toContain('_SYS.nd(');
+    for (const a of [2, 3]) near(r.run!({ x: 0.7, a }), Math.sin(a * 0.49));
+  });
+
+  test('the slider of a plot host: a vars text that is the name', () => {
+    // The host maps the name to an identifier of its scope; here a global.
+    const slider = { vars: { a: 'a' }, hideValues: ['a'], fallback: false };
+    const host = globalThis as { a?: number };
+    try {
+      const d = compile(
+        engine.box([
+          'D',
+          ['Min', ['Multiply', 'a', 'x'], ['Power', 'x', 2]],
+          'x',
+        ]),
+        slider
+      );
+      const nd = compile(
+        engine.parse('\\operatorname{ND}(t \\mapsto \\sin(a t^2), x)'),
+        slider
+      );
+      for (const a of [2, 4]) {
+        host.a = a;
+        near(d.run!({ x: 3 }), a * 3 < 9 ? a : 6);
+        near(nd.run!({ x: 0.7 }), 2 * a * 0.7 * Math.cos(a * 0.49));
+      }
+    } finally {
+      delete host.a;
+    }
+    // A text other than a read of the inputs object is not read in a user
+    // function (README of `compilation/ir/`, "`vars`").
+    expect(failure(() => compile(engine.parse("f'(x)"), slider))).toMatch(
+      /the vars name `a` in a function/
+    );
   });
 });
 

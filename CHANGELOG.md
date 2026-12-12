@@ -134,6 +134,13 @@
   to `interval-js`. Previously it fell back to the interpreter with the
   reason "an integrand with an effect".
 
+- **A compiled numeric derivative whose function reads a name of the
+  `vars` option compiles** (CE-2924). With `vars: { a: '_.a' }`, as a
+  plot host maps a slider, `\frac{d}{dx}\operatorname{Zeta}(a x)`,
+  `\operatorname{ND}(t \mapsto \sin(a t^2), x)` and `f'(x)` of a function
+  `f` that reads `a` now compile to JavaScript. Previously they fell back
+  to the interpreter with the reason "a derivative with an effect".
+
 - **A space after the condition of a quantifier separates it from the body,
   as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
   `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously

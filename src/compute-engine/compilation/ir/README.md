@@ -3830,8 +3830,11 @@ engine reads 2). A `D(f, x)` with no closed form (a derivative head stays in it:
 the region `derivative`, printed as its call
 `_SYS.nd((t) => …, 1, 'scalar')(x)`, so the value is its value bit for bit, at
 the value of the name `x` outside (`D` binds `x`). Its body is pure, of a real
-scalar value; one with an effect (a draw, a write, a `vars` read) declines, and
-so do GLSL and the interval mode. The region is `may-fail`, as `integrate`:
+scalar value; one with an effect (a draw, a write) declines, and so do GLSL and
+the interval mode. A read of a `vars` name is not counted (`Builder.changes()`):
+it gives the same value at each point of the stencil, so `D(Min(a·x, x²), x)`
+with `vars: { a: '_.a' }` compiles (CE-2924); the same holds for `ND` and for
+`Apply(Derivative(g, 1), a)` below. The region is `may-fail`, as `integrate`:
 `cse` merges it only with an equal visible region, and it moves out of a loop
 only as a whole. `ND(f, x)` of a function literal of one parameter is the same
 region, the parameter bound at the point: the interpreter's `ND` runs the same
@@ -5042,10 +5045,11 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
 - **`vars`.** A mapped name is read as the host's text at each use, in program
   order (an effectful operation, so `w - w` with `w: '_.draw()'` calls `draw`
   twice), in the scope of the entry, where `_` is the inputs object; a list
-  operator does not decline it as an effect of an element ("Lists"). The mapping
-  wins over the engine's value of the name and is never folded; a local of the
-  same name shadows it. Its lane is the name's type (a wide or `any` type is a
-  real). A read in a root function literal (no such scope), or in a user
+  operator, an integrand and a numeric derivative do not decline it as an effect
+  of an element, a sample or a point of the stencil ("Lists"), so a `vars` text
+  must give the same value at each read. The mapping wins over the engine's
+  value of the name and is never folded; a local of the same name shadows it.
+  Its lane is the name's type (a wide or `any` type is a real). A read in a root function literal (no such scope), or in a user
   function of a text other than a read of the inputs object (see "User
   functions"), a call of a mapped name, a list or complex type, and a text with
   `$` or `$#` and a digit (a placeholder of a spelling) decline. A mapped name

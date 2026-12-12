@@ -4167,14 +4167,18 @@ function lowerOnce(
         const point = scalar(lookup(name) ? x : ce.box(name));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        const effects = b.effects;
+        // A read of a `vars` name in the body is not an effect here: it
+        // gives the same value at each point of the stencil, as the
+        // interpreter's one value of the name (`Builder.changes()`), so a
+        // slider of a plot host can set a coefficient (CE-2924).
+        const effects = b.changes();
         const [out] = region(
           'derivative',
           [point],
           ...realBody(e, name, body, 'a derivative'),
           e
         );
-        if (b.effects !== effects) decline(e, 'a derivative with an effect');
+        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
         return out;
       }
       case 'ND': {
@@ -4201,14 +4205,15 @@ function lowerOnce(
         const point = scalar(x);
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        const effects = b.effects;
+        // A read of a `vars` name is not counted, as for `D` (CE-2924).
+        const effects = b.changes();
         const [out] = region(
           'derivative',
           [point],
           ...realBody(e, name, f.ops[0], 'a derivative'),
           e
         );
-        if (b.effects !== effects) decline(e, 'a derivative with an effect');
+        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
         return out;
       }
       case 'Limit': {
@@ -4340,14 +4345,15 @@ function lowerOnce(
             // The call holds `h` itself, so its binding is the one the
             // derivative was admitted for, not the one of a name in scope.
             const call = ce.function('Apply', [h, ce.symbol(name)]);
-            const effects = b.effects;
+            // A read of a `vars` name is not counted, as for `D` (CE-2924).
+            const effects = b.changes();
             const [out] = region(
               'derivative',
               [point],
               ...realBody(e, name, call, 'a derivative'),
               e
             );
-            if (b.effects !== effects)
+            if (b.changes() !== effects)
               decline(e, 'a derivative with an effect');
             return out;
           }
