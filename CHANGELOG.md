@@ -59,6 +59,13 @@
 
 ### Bug Fixes
 
+- **A function can assign a local that a nested destructuring `let`
+  declares** (CE-1262). `function f() { let (a, (b, c)) = (1, (2, 3)); b = 5;
+  b }` now gives `5` when called. Previously `f()` gave the
+  `scope-not-declared` error, as if `b` were a variable outside `f`. A `_`
+  that skips a component of such an assignment, `(a, _) := (k, 2)`, no
+  longer gives that error either.
+
 - **A call of a name declared as a number after the call was made is an
   error** (CE-832). After `ce.box(['Add', ['g', 'x'], 1])` and then
   `ce.declare('g', 'real')`, `evaluate()` gives the `expected-function`

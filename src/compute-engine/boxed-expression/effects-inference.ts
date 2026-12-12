@@ -4628,9 +4628,11 @@ function sameEffectSet(
 
 /**
  * The target symbols of an `Assign`/`Declare` first operand. A destructuring
- * `Tuple`/`List` yields one entry per component; `undefined` marks a component
- * the analysis cannot resolve to a symbol (e.g. `Assign(At(v, 1), …)`), which
- * forces the conservative `scope`.
+ * `Tuple`/`List` yields one entry per leaf, at any depth of nesting
+ * (`let (a, (b, c)) = …` yields `a`, `b` and `c`), with no entry for a `_`
+ * leaf; a pattern of `_` leaves only yields none. `undefined` marks a
+ * component the analysis cannot resolve to a symbol (e.g.
+ * `Assign(At(v, 1), …)`), which forces the conservative `scope`.
  */
 function assignTargets(expr: Expression): (string | undefined)[] {
   if (!isFunction(expr)) return [undefined];
@@ -4638,13 +4640,7 @@ function assignTargets(expr: Expression): (string | undefined)[] {
   if (target === undefined) return [undefined];
   const name = sym(target);
   if (name !== undefined) return [name];
-  if (
-    isFunction(target, 'Tuple') ||
-    isFunction(target, 'List') ||
-    isFunction(target, 'Delimiter') ||
-    isFunction(target, 'Sequence')
-  )
-    return target.ops.map((op) => sym(op));
+  if (isDestructuringPattern(target)) return patternLeaves(target);
   // A `Field`-target write — `Assign(Field(p, "name"), v)` — is judged on its
   // BASE symbol. This path is reached only for a receiver whose declared type
   // is DECIDED and is not an object: `Walker.propertyStoreTarget` claims every
@@ -4684,6 +4680,32 @@ function assignTargets(expr: Expression): (string | undefined)[] {
     if (base !== undefined) return [base];
   }
   return [undefined];
+}
+
+/** True when `expr` is a destructuring pattern: a `Tuple`, `List`,
+ * `Delimiter` or `Sequence` of targets. */
+function isDestructuringPattern(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Tuple') ||
+    isFunction(expr, 'List') ||
+    isFunction(expr, 'Delimiter') ||
+    isFunction(expr, 'Sequence')
+  );
+}
+
+/** The leaves of the destructuring pattern `pattern`, in order, with each
+ * nested `Tuple` replaced by its own leaves: the symbol of a leaf that is a
+ * symbol, `undefined` for any other leaf. A `_` leaf binds nothing and is
+ * left out. As `tuplePatternNames()`, the run time recurses only into a
+ * nested `Tuple`: a nested `List` is a leaf it refuses, so it gives
+ * `undefined` here. */
+function patternLeaves(pattern: Expression): (string | undefined)[] {
+  if (!isFunction(pattern)) return [undefined];
+  return pattern.ops.flatMap((op) => {
+    if (isFunction(op, 'Tuple')) return patternLeaves(op);
+    const name = sym(op);
+    return name === '_' ? [] : [name];
+  });
 }
 
 /** The operator definition bound to `name`, or `undefined` when `name` is

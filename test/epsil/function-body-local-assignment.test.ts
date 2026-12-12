@@ -158,6 +158,33 @@ describe('A LOCAL OF A FUNCTION BODY IS DECLARED WITH `let`', () => {
     expect(value).toEqual(['List', 2, 3]);
   });
 
+  test('a local declared by a nested destructuring pattern (CE-1262)', () => {
+    const { value, diagnostics } = run(
+      'function f(k) { let (a, (b, c)) = (1, (2, 3)); b = k + a + c; b }\n' +
+        '[f(1), f(2)]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 5, 6]);
+  });
+
+  test('a nested destructuring write to locals (CE-1262)', () => {
+    const { value, diagnostics } = run(
+      'function f(k) { let (a, (b, c)) = (1, (2, 3)); ' +
+        '(a, (b, c)) := (k, (k + 1, k + 2)); a + b + c }\n[f(1), f(2)]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 6, 9]);
+  });
+
+  test('a nested destructuring write with a `_` leaf (CE-1262)', () => {
+    const { value, diagnostics } = run(
+      'function f(k) { let (a, (b, c)) = (1, (2, 3)); ' +
+        '(a, (_, c)) := (k, (0, k + 2)); a + b + c }\n[f(1), f(2)]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 6, 8]);
+  });
+
   test('a function defined in a function body, with a local', () => {
     const { value, diagnostics } = run(
       'function f(n) { function g(k) { let t = k + 1; t }; g(n) }\n[f(1), f(2)]'
@@ -211,6 +238,13 @@ describe('AN ASSIGNMENT TO A NAME DECLARED OUTSIDE IS THE `scope` EFFECT', () =>
     );
     expectScopeError(
       'function f(t) { let g = (k) => do { t = k + 1; t }; [g(1), t] }\nf(5)'
+    );
+  });
+
+  test('a top-level `let` in a nested destructuring pattern (CE-1262)', () => {
+    expectScopeError(
+      'let b = 0\nfunction f(k) { let (a, c) = (1, 3); ' +
+        '(a, (b, c)) := (k, (k, k)); a + c }\n[f(1), b]'
     );
   });
 
